@@ -3790,6 +3790,18 @@ impl io::Write for Broken {
 
 #[test]
 fn reports_a_broken_output() {
+    let mut rendered = Memory::with(&[("case.json", SINE), ("patch.json", PATCH)]);
+    assert_eq!(
+        run(
+            &args(&["render", "case.json", "patch.json"]),
+            &mut rendered,
+            &mut Broken,
+            &mut Vec::new()
+        )
+        .map_err(|error| error.to_string()),
+        Err("cannot write to stdout: closed".to_owned()),
+        "render"
+    );
     let mut memory = conformance(&format!(r#"{{"sine":{}}}"#, sine_references()));
     assert_eq!(
         run(
@@ -3970,6 +3982,12 @@ fn disk_reads_writes_and_lists() {
         disk.read(&file, 5).map_err(|error| error.kind()),
         Err(io::ErrorKind::InvalidData),
         "not UTF-8"
+    );
+    // A directory opens as a file on the hosts the tests run on, then refuses its read.
+    assert_eq!(
+        disk.read(&dir, 5).map_err(|error| error.kind()),
+        Err(io::ErrorKind::IsADirectory),
+        "a directory read"
     );
     assert_eq!(disk.list(&dir).ok(), Some(vec![file.clone()]), "list");
     assert_eq!(
@@ -5928,6 +5946,35 @@ fn refuses_a_live_vector_of_a_patch_missing_or_of_no_case() {
             );
         }
     }
+}
+
+#[test]
+fn refuses_to_bless_beside_live_hashes_it_cannot_read() {
+    // The live vector beside hashes that are no record: bless reads them before writing
+    // anything, and stops, naming them.
+    let mut memory = conformance(&format!(r#"{{"sine":{}}}"#, sine_references()));
+    drop(memory.files.insert(
+        PathBuf::from("conf/live-limiter.json"),
+        LIVE.as_bytes().to_vec(),
+    ));
+    drop(memory.files.insert(
+        PathBuf::from("conf/live-references.json"),
+        b"[1]\n".to_vec(),
+    ));
+    let before = memory.files.clone();
+    assert_eq!(
+        run_with(&mut memory, &["bless", "conf"]),
+        (
+            Err(at_root(
+                "invalid conf/live-references.json: invalid type: sequence, expected a map at \
+                 line 1 column 0 (bless compares with it: restore conf/live-references.json \
+                 (see: git checkout HEAD -- /ROOT/conf/live-references.json))"
+            )),
+            String::new()
+        ),
+        "refused"
+    );
+    assert_eq!(memory.files, before, "nothing written");
 }
 
 #[test]
