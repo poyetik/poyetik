@@ -599,18 +599,32 @@ fn sets_every_output_on_entry_to_every_block() {
 
 #[test]
 fn ends_a_run_at_the_first_error() {
-    let mut calls = 0_usize;
-    let rendered =
-        run_blocks::<Binary32, usize>(&echo(Quirk::None), &[], BLOCKS, Binary32::ZERO, |_, _| {
-            calls = calls.saturating_add(1);
-            if calls == 2 { Err(calls) } else { Ok(()) }
-        });
-    assert_eq!(
-        rendered.map(|blocks| blocks.len()),
-        Err(2),
-        "the error of the second block"
-    );
-    assert_eq!(calls, 2, "no block after it");
+    // One closure, so one instantiation of the run: failing at its second block, then never.
+    for failing in [Some(2_usize), None] {
+        let mut calls = 0_usize;
+        let rendered = run_blocks::<Binary32, usize>(
+            &echo(Quirk::None),
+            &[],
+            BLOCKS,
+            Binary32::ZERO,
+            |_, _| {
+                calls = calls.saturating_add(1);
+                if Some(calls) == failing {
+                    Err(calls)
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        // The error of the second block and no block after it, or every block of the one
+        // outlet, each run.
+        let expected = failing.map_or((Ok(BLOCKS), BLOCKS), |block| (Err(block), block));
+        assert_eq!(
+            (rendered.map(|blocks| blocks.len()), calls),
+            expected,
+            "failing at {failing:?}"
+        );
+    }
 }
 
 /// An instance type that creates every box through its factory, then flips the lowest bit
@@ -673,6 +687,69 @@ fn measures_the_instances_of_each_precision() {
         distinct.len(),
         4,
         "binary64 and binary32 each measured through their own instance type: {prints:?}"
+    );
+}
+
+/// An instance type that creates every box type through its factory but one per precision,
+/// as an instance type that cannot create a box type in this build: in binary64 a box type
+/// without outlets, in binary32 one with two. One type both creates and refuses, so that
+/// one instantiation of the battery takes both ways, as coverage counts them.
+#[derive(Debug)]
+struct Picky<S: Sample>(Box<dyn BoxInstance<S>>);
+
+impl<S: Sample> Object<S> for Picky<S> {
+    fn process(&mut self, inputs: &[Block<S>], outputs: &mut [Block<S>]) {
+        self.0.process(inputs, outputs);
+    }
+}
+
+impl<S: Sample> BoxInstance<S> for Picky<S> {
+    fn receive(&mut self, values: &ParamValues) -> bool {
+        self.0.receive(values)
+    }
+
+    fn run_driven(
+        &mut self,
+        inputs: &[Block<S>],
+        outputs: &mut [Block<S>],
+        values: &DrivenValues,
+    ) -> bool {
+        self.0.run_driven(inputs, outputs, values)
+    }
+}
+
+impl<S: Sample> Dispatch<S> for Picky<S> {
+    fn create(rate: SampleRate, values: &ParamValues) -> Option<Self> {
+        let refused = match S::PRECISION {
+            Precision::Binary64 => 0,
+            Precision::Binary32 => 2,
+        };
+        if values.spec().outlets().len() == refused {
+            return None;
+        }
+        <Box<dyn BoxInstance<S>> as Dispatch<S>>::create(rate, values).map(Self)
+    }
+}
+
+#[test]
+fn stands_for_no_box_type_an_instance_type_of_either_precision_cannot_create() {
+    let picky = |spec: ObjectSpec| {
+        fingerprint::<Picky<Binary64>, Picky<Binary32>>(Box::leak(Box::new(spec)))
+    };
+    assert_eq!(
+        picky(echo(Quirk::None)),
+        Some(print(echo(Quirk::None))),
+        "created in both: the fingerprint of the factory"
+    );
+    assert_eq!(
+        picky(echo_to(Quirk::None, &[])),
+        None,
+        "binary64 not created"
+    );
+    assert_eq!(
+        picky(echo_to(Quirk::None, &[OUT, OUT])),
+        None,
+        "binary32 not created"
     );
 }
 
