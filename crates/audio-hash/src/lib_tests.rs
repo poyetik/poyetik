@@ -302,3 +302,35 @@ fn knows_the_format_and_the_length_of_its_samples() {
     assert_eq!(narrow.format(), RenderFormat::Binary32, "binary32");
     assert_eq!((narrow.len(), narrow.is_empty()), (0, true), "none");
 }
+
+/// A text output that takes as many writes as its count, then refuses every one, keeping
+/// what it took.
+struct Refusing(usize, alloc::string::String);
+
+impl core::fmt::Write for Refusing {
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {
+        if self.0 == 0 {
+            return Err(core::fmt::Error);
+        }
+        self.0 = self.0.saturating_sub(1);
+        self.1.push_str(text);
+        Ok(())
+    }
+}
+
+#[test]
+fn stops_showing_at_the_first_write_refused() {
+    use core::fmt::Write as _;
+    let shown = mono(&[]);
+    let digits = shown.to_string();
+    // A byte below 0x10 is written as its padding, then its digit: this one is not.
+    assert_ne!(digits.get(..1), Some("0"), "a first byte of two digits");
+    // The first byte's two digits are one write, taken; the second byte's is refused.
+    let mut output = Refusing(1, alloc::string::String::new());
+    assert_eq!(write!(output, "{shown}"), Err(core::fmt::Error), "refused");
+    assert_eq!(
+        output.1,
+        digits.get(..2).unwrap_or_default(),
+        "the first byte, then nothing"
+    );
+}
