@@ -873,12 +873,13 @@ fn changes_its_limiter_live_and_refuses_without_one() {
         detector: audio_core::Detector::Precise,
         limiter: audio_core::LimiterSettings::DEFAULT,
     });
-    assert_eq!(
-        Engine::<ENGINE_BLOCK>::new(LOUD.as_bytes(), 48_000, RenderFormat::Binary64, wrong)
-            .map(|_| ()),
-        Err("limiter maximum lookahead 9 ms is out of range (0.5 to 5 ms)".to_owned()),
-        "a maximum out of range"
-    );
+    for format in RenderFormat::ALL {
+        assert_eq!(
+            Engine::<ENGINE_BLOCK>::new(LOUD.as_bytes(), 48_000, format, wrong).map(|_| ()),
+            Err("limiter maximum lookahead 9 ms is out of range (0.5 to 5 ms)".to_owned()),
+            "{format}: a maximum out of range"
+        );
+    }
 }
 
 #[test]
