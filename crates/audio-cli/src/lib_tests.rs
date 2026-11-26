@@ -5978,6 +5978,30 @@ fn refuses_to_bless_beside_live_hashes_it_cannot_read() {
 }
 
 #[test]
+fn refuses_to_bless_a_case_it_cannot_prepare() {
+    // A case file whose fields are not a case, beside a patch that reads: bless reads the
+    // versions of the patch, then stops at the case, naming it, nothing written.
+    let mut memory = committed();
+    drop(memory.files.insert(
+        PathBuf::from("conf/cases/sine.json"),
+        br#"{"sample_rate":48000,"frames":0}"#.to_vec(),
+    ));
+    let before = memory.files.clone();
+    assert_eq!(
+        run_with(&mut memory, &["bless", "conf"]),
+        (
+            Err(
+                "conf/cases/sine.json: invalid case: frames must be between 1 and 536870912, got 0"
+                    .to_owned()
+            ),
+            String::new()
+        ),
+        "refused"
+    );
+    assert_eq!(memory.files, before, "nothing written");
+}
+
+#[test]
 fn refuses_the_live_hashes_beside_no_live_vector() {
     // `live-references.json` without the live vector is read by no command: `check` fails
     // on it as stale, as a reference of no case, and `bless` refuses it, writing nothing,
