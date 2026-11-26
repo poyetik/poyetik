@@ -56,7 +56,7 @@ const PATCH: &str = r#"{"format":1,
   "connections":[{"from":[1,0],"to":[2,0]},{"from":[1,0],"to":[2,1]}]}"#;
 
 /// Files kept in memory.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Memory {
     files: BTreeMap<PathBuf, Vec<u8>>,
     read_only: bool,
@@ -154,6 +154,41 @@ fn run_with(memory: &mut Memory, words: &[&str]) -> (Result<(), String>, String)
     let result =
         run(&args(words), memory, &mut out, &mut Vec::new()).map_err(|error| error.to_string());
     (result, String::from_utf8(out).expect("utf-8 output"))
+}
+
+/// Runs `words` with the box types of `registry` over copies of `memory`: once whole, holding
+/// that it writes `lines` lines (a count the caller knows apart from the command), then once
+/// per line, stdout closing after that many, holding that each run stops at the line refused
+/// with the closed output's error: every line a command writes is a write it checks, never
+/// one it ignores or ends on.
+fn stops_at_each_line_refused(
+    registry: super::case::Registry,
+    memory: &Memory,
+    words: &[&str],
+    lines: usize,
+) {
+    let mut out = Vec::new();
+    drop(super::cli::run_in(
+        registry,
+        &args(words),
+        &mut memory.clone(),
+        (&mut out, &mut Vec::new()),
+    ));
+    let written = String::from_utf8(out).expect("utf-8 output");
+    assert_eq!(written.lines().count(), lines, "{words:?}: {written}");
+    for at in 0..lines {
+        assert_eq!(
+            super::cli::run_in(
+                registry,
+                &args(words),
+                &mut memory.clone(),
+                (&mut Limited(at), &mut Vec::new())
+            )
+            .map_err(|error| error.to_string()),
+            Err("cannot write to stdout: closed".to_owned()),
+            "{words:?}, stdout closed after {at} line(s)"
+        );
+    }
 }
 
 /// How a usage error reads: its reason, then where to find the usage.
@@ -1087,6 +1122,19 @@ fn check_command_reports_every_problem() {
          MISSING  sine binary32: no reference hash (bless (see: cargo xtask bless))\n",
         "explained, format by format"
     );
+}
+
+#[test]
+fn stops_at_each_line_of_versions_refused() {
+    // A version missing, a version unused and versions without a case
+    // (`check_command_refuses_algorithm_versions_other_than_blessed`): after a line per
+    // format, each line a write checked.
+    let mut memory = conformance(&format!(r#"{{"sine":{}}}"#, sine_references()));
+    drop(memory.files.insert(
+        PathBuf::from("conf/algorithms.json"),
+        record(r#"{"sine":{"osc~":1,"env~":1},"gone":{"osc~":1}}"#).into_bytes(),
+    ));
+    stops_at_each_line_refused(&audio_boxes::REGISTRY, &memory, &["check", "conf"], 6);
 }
 
 #[test]
@@ -3123,6 +3171,17 @@ fn check_names_no_refused_command_while_the_battery_differs() {
     for (path, edit) in stale {
         refuses(path, &|memory| edit_json(memory, path, edit));
     }
+    // A line per format, then the battery's, each a write checked.
+    let mut memory = committed();
+    edit_records(&mut memory, older_battery);
+    let main = main_record(&memory);
+    drop(memory.files.insert(PathBuf::from("spent.json"), main));
+    stops_at_each_line_refused(
+        &audio_boxes::REGISTRY,
+        &memory,
+        &["check", "conf", "--spent", "spent.json"],
+        4,
+    );
 }
 
 /// At bless, with `--battery-changed` or without, a change made with a battery change is
@@ -3389,6 +3448,13 @@ fn check_command_says_when_it_cannot_compare_with_the_record_on_main() {
         memory
             .files
             .insert(PathBuf::from("main.json"), older.into_bytes()),
+    );
+    // A line per format, then the comparison skipped: each a write checked.
+    stops_at_each_line_refused(
+        &audio_boxes::REGISTRY,
+        &memory,
+        &["check", "conf", "--spent", "main.json"],
+        4,
     );
     assert_eq!(
         run_with(&mut memory, &["check", "conf", "--spent", "main.json"]),
@@ -4276,6 +4342,13 @@ fn export_command_writes_the_wav_of_every_case_in_order() {
         !memory.files.contains_key(Path::new("out/wav/notes.wav")),
         "only JSON cases"
     );
+    // A line per case and format, each a write checked.
+    stops_at_each_line_refused(
+        &audio_boxes::REGISTRY,
+        &two_cases(),
+        &["export", "conf", "out/wav"],
+        6,
+    );
 }
 
 #[test]
@@ -5146,7 +5219,15 @@ fn bless_refuses_every_case_whose_box_gives_a_nan_at_once() {
                 patch.into_bytes(),
             ));
         }
+        let unblessed = memory.clone();
         let (result, out, _) = run_nan(&mut memory, &["bless", "conf", "--from-nothing"]);
+        // Each refused render's line, a write checked.
+        stops_at_each_line_refused(
+            &NAN_REGISTRY,
+            &unblessed,
+            &["bless", "conf", "--from-nothing"],
+            3 * refused.len(),
+        );
         assert_eq!(
             result,
             Err(format!(
@@ -5185,7 +5266,10 @@ fn export_refuses_every_render_whose_box_gives_a_nan_and_writes_the_others() {
         ("conf/cases/z.json", SINE),
         ("conf/patches/z.json", PATCH),
     ]);
+    let unexported = memory.clone();
     let (result, out, _) = run_nan(&mut memory, &["export", "conf", "out"]);
+    // The lines of the renders written and of those refused, each a write checked.
+    stops_at_each_line_refused(&NAN_REGISTRY, &unexported, &["export", "conf", "out"], 12);
     assert_eq!(
         result,
         Err("export failed in conf: 6 render(s) refused".to_owned()),
@@ -5325,6 +5409,7 @@ fn blesses_and_checks_the_live_vector_beside_the_cases() {
         PathBuf::from("conf/live-limiter.json"),
         LIVE.as_bytes().to_vec(),
     ));
+    let unblessed = memory.clone();
     let (blessed, blessed_out) = run_with(&mut memory, &["bless", "conf"]);
     assert_eq!(blessed, Ok(()), "blessed: {blessed_out}");
     assert!(
@@ -5333,6 +5418,8 @@ fn blesses_and_checks_the_live_vector_beside_the_cases() {
         ),
         "{blessed_out}"
     );
+    // The references' line, then the live vector's: each a write checked.
+    stops_at_each_line_refused(&audio_boxes::REGISTRY, &unblessed, &["bless", "conf"], 2);
     let expected = live_references();
     assert_eq!(
         memory.text("conf/live-references.json"),
@@ -5347,6 +5434,8 @@ fn blesses_and_checks_the_live_vector_beside_the_cases() {
             "{format}: {checked_out}"
         );
     }
+    // A line per case and format, then per live format: each a write checked.
+    stops_at_each_line_refused(&audio_boxes::REGISTRY, &memory, &["check", "conf"], 6);
     // A hash written by hand: refused, then written again by bless, told
     // (`bless_refuses_a_changed_live_hash_unless_told`).
     let at = expected.find("\"binary64\": \"").expect("a hash") + "\"binary64\": \"".len();
