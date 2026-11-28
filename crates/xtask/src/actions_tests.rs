@@ -1871,7 +1871,7 @@ fn constructor_rules() -> Vec<Rule> {
     vec![(
         "delegating_new_gate",
         Action::DelegatingNewGate,
-        "step: crates/a/src/a.rs:2: a `new` holding more than one call to a function of another name, its parameters passed on: cargo-mutants never mutates a function named `new`, so move its body into one it mutates",
+        "step: crates/a/src/a.rs:2: a `new` that is not one call to a function of another name with its own parameters: cargo-mutants never mutates a method named `new`, so move its body into a function it mutates",
         |fake| {
             put(
                 fake,

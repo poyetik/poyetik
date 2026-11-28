@@ -3,81 +3,128 @@
 use super::delegating_new_gate;
 use crate::steps::Failure;
 
+/// The gate's verdict on one source at `path`.
+fn verdict_at(path: &str, text: &str) -> Result<(), Failure> {
+    delegating_new_gate(&[(path.to_owned(), text.to_owned())])
+}
+
 /// The gate's verdict on one source of a crate at `crates/a/src/lib.rs`.
 fn verdict(text: &str) -> Result<(), Failure> {
-    delegating_new_gate(&[("crates/a/src/lib.rs".to_owned(), text.to_owned())])
+    verdict_at("crates/a/src/lib.rs", text)
+}
+
+/// The problem of a `new` holding more, at `line` of `path`.
+fn holding_at(path: &str, line: usize) -> String {
+    format!(
+        "{path}:{line}: a `new` that is not one call to a function of another name with its own \
+         parameters: cargo-mutants never mutates a method named `new`, so move its body into a \
+         function it mutates"
+    )
 }
 
 /// The problem of a `new` holding more, at `line` of `crates/a/src/lib.rs`.
 fn holding(line: usize) -> String {
-    format!(
-        "crates/a/src/lib.rs:{line}: a `new` holding more than one call to a function of another \
-         name, its parameters passed on: cargo-mutants never mutates a function named `new`, so \
-         move its body into one it mutates"
-    )
+    holding_at("crates/a/src/lib.rs", line)
+}
+
+/// A `new` in an `impl A` block: `signature` from `fn new` to its body's brace, then `body`.
+fn new_of(signature: &str, body: &str) -> String {
+    format!("impl A {{\n    {signature} {{\n        {body}\n    }}\n}}\n")
 }
 
 #[test]
-fn accepts_a_new_passing_its_parameters_on_to_another_function() {
+fn accepts_a_new_passing_its_own_parameters_on_to_another_function() {
     for text in [
-        "impl A {\n    pub fn new(w: u32, h: u32) -> Self {\n        Self::checked(w, h)\n    }\n}\n",
-        "impl A {\n    pub const fn new<T: B<K>, const K: usize>() -> Self {\n        Self::made::<T, K>()\n    }\n}\n",
-        "impl A {\n    fn new(a: u8,) -> Self {\n        other::of(a,)\n    }\n}\n",
-        "trait A {\n    fn new() -> Self;\n}\n",
-        "fn renew() -> u8 {\n    1 + 1\n}\n",
+        new_of("pub fn new(w: u32, h: u32) -> Self", "Self::checked(w, h)"),
+        new_of("pub fn new(w: u32, h: u32) -> Self", "Self::checked(h, w)"),
+        new_of(
+            "pub const fn new<T: B<K>, const K: usize>() -> Self",
+            "Self::made::<T, K>()",
+        ),
+        new_of("fn new(a: u8,) -> Self", "other::of(a,)"),
+        new_of("fn new(mut a: u8, b: &str) -> Self", "Self::_inner(a, b)"),
+        new_of("fn new(self) -> Self", "Self::of(self)"),
+        // The forms of a signature a scan of its text could take for a body or its end.
+        new_of("fn new(a: u8) -> Result<[u8; 4], E>", "Self::of(a)"),
+        new_of(
+            "fn new<const N: usize>(a: u8) -> Self where [(); N]: Sized",
+            "Self::of::<N>(a)",
+        ),
+        new_of(
+            "fn new<F: Fn() -> [u8; 2]>(f: F) -> Self",
+            "Self::of::<F>(f)",
+        ),
+        new_of("fn new(a: u8) -> Sized<{ width(LANES) }>", "Self::of(a)"),
+        "trait A {\n    fn new() -> Self;\n}\n".to_owned(),
+        // `new` in a comment and in another name: no `fn new` in the tokens.
+        "// fn new() -> Self { Self(1) }\nfn renew() -> u8 {\n    1 + 1\n}\n".to_owned(),
     ] {
-        assert_eq!(verdict(text), Ok(()), "{text}");
+        assert_eq!(verdict(&text), Ok(()), "{text}");
     }
 }
 
 #[test]
 fn refuses_a_new_holding_more_naming_its_line() {
     for (text, line) in [
+        (new_of("fn new(a: u8) -> Self", "Self(a)"), 2),
         (
-            "impl A {\n    fn new(a: u8) -> Self {\n        Self(a)\n    }\n}\n",
-            2,
-        ),
-        (
-            "\nimpl A {\n    fn new(a: u8) -> Self {\n        Self { a }\n    }\n}\n",
+            format!("\n{}", new_of("fn new(a: u8) -> Self", "Self { a }")),
             3,
         ),
+        (new_of("fn new(a: u8) -> Option<Self>", "Some(a)"), 2),
+        // Two angle brackets closed together: neither is the arrow of a return type.
+        (new_of("fn new(a: u8) -> Option<Vec<u8>>", "Some(a)"), 2),
+        (new_of("fn new(a: u8) -> Self", "A::B(a)"), 2),
+        (new_of("fn new(a: u8) -> Self", "Self::new(a)"), 2),
+        (new_of("fn new() -> Self", "Self::default()"), 2),
+        (new_of("fn new(a: u8) -> Self", "Self::of(a + 1)"), 2),
+        (new_of("fn new(a: u8) -> Self", "Self::of((a))"), 2),
+        (new_of("fn new(a: u8) -> Self", "Self::of(1)"), 2),
+        (new_of("fn new(a: u8) -> Self", "Self::of(MAX)"), 2),
+        (new_of("fn new(a: u8) -> Self", "Self::of(&a)"), 2),
+        (new_of("fn new(a: u8) -> Self", "Self::of(|x| x)"), 2),
         (
-            "impl A {\n    fn new(a: u8) -> Self {\n        Self::new(a)\n    }\n}\n",
+            new_of("fn new(a: u8) -> Self", "let b = a;\n        Self::of(b)"),
             2,
         ),
+        (new_of("fn new(a: u8) -> Self", "Self::of(a).into()"), 2),
+        (new_of("fn new(a: u8) -> Self", "return Self::of(a);"), 2),
+        (new_of("fn new(a: u8) -> Self", "{ Self::of(a) }"), 2),
+        (new_of("fn new(a: u8) -> Self", "<Self as T>::of(a)"), 2),
+        (new_of("fn new(a: u8) -> Self", "Self::of::<u8>(a)"), 2),
+        (new_of("fn new(a: u8) -> Self", "Self::of::<u8(a)"), 2),
+        (new_of("fn new(a: u8) -> Self", "Self::\"of\"(a)"), 2),
         (
-            "impl A {\n    fn new(a: u8) -> Self {\n        Self::of(a + 1)\n    }\n}\n",
+            new_of("fn new((a, b): (u8, u8)) -> Self", "Self::of(a, b)"),
             2,
         ),
+        (new_of("fn new() -> Self", ""), 2),
+        (new_of("fn new() -> Self", "S::of"), 2),
+        // The rule holds for every `new`, in an `impl` of a trait and free alike.
         (
-            "impl A {\n    fn new(a: u8) -> Self {\n        Self::of((a))\n    }\n}\n",
+            "impl T for A {\n    fn new(a: u8) -> Self {\n        Self(a)\n    }\n}\n".to_owned(),
             2,
         ),
-        (
-            "impl A {\n    fn new(a: u8) -> Self {\n        let b = a;\n        Self::of(b)\n    }\n}\n",
-            2,
-        ),
-        (
-            "impl A {\n    fn new(a: u8) -> Self {\n        Self::of(a).into()\n    }\n}\n",
-            2,
-        ),
-        (
-            "impl A {\n    fn new(a: u8) -> Self {\n        Self::of::<u8(a)\n    }\n}\n",
-            2,
-        ),
-        ("impl A {\n    fn new() -> Self {}\n}\n", 2),
-        (
-            "impl A {\n    fn new() -> Self {\n        S::of\n    }\n}\n",
-            2,
-        ),
+        ("fn new(a: u8) -> A {\n    A(a)\n}\n".to_owned(), 1),
     ] {
-        assert_eq!(verdict(text), Err(Failure::from(holding(line))), "{text}");
+        assert_eq!(verdict(&text), Err(Failure::from(holding(line))), "{text}");
     }
 }
 
 #[test]
-fn reads_the_sources_of_crates_alone_and_lists_every_problem() {
-    let held = "impl A {\n    fn new(a: u8) -> Self {\n        Self(a)\n    }\n}\n".to_owned();
+fn reads_the_sources_of_crates_and_bindings_alone_and_lists_every_problem() {
+    let held = new_of("fn new(a: u8) -> Self", "Self(a)");
+    for path in [
+        "crates/visual-gpu/src/lib.rs",
+        "crates/a/src/bin/main.rs",
+        "bindings/b/src/lib.rs",
+    ] {
+        assert_eq!(
+            verdict_at(path, &held),
+            Err(Failure::from(holding_at(path, 2))),
+            "{path}"
+        );
+    }
     let sources = [
         ("crates/a/src/lib.rs".to_owned(), format!("{held}{held}")),
         ("crates/a/src/lib_tests.rs".to_owned(), held.clone()),
