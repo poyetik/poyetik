@@ -1,6 +1,8 @@
 //! Tests of case rendering, WAV encoding and the commands, with an in-memory file system.
 
 use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
+use core::cell::Cell;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -68,6 +70,9 @@ struct Memory {
     reads: BTreeMap<PathBuf, usize>,
     /// The spent record, when not the committed one ([`main_record`]).
     main: Option<Vec<u8>>,
+    /// How many files were written, shared with the output that notes it at each line
+    /// ([`Tallied`]).
+    written: Rc<Cell<usize>>,
 }
 
 impl Memory {
@@ -117,6 +122,7 @@ impl Files for Memory {
             return Err(io::Error::other("read-only"));
         }
         drop(self.files.insert(path.to_path_buf(), bytes.to_vec()));
+        self.written.set(self.written.get().saturating_add(1));
         Ok(())
     }
 
@@ -157,37 +163,104 @@ fn run_with(memory: &mut Memory, words: &[&str]) -> (Result<(), String>, String)
 }
 
 /// Runs `words` with the box types of `registry` over copies of `memory`: once whole, holding
-/// that it writes `lines` lines (a count the caller knows apart from the command), then once
-/// per line, stdout closing after that many, holding that each run stops at the line refused
-/// with the closed output's error: every line a command writes is a write it checks, never
-/// one it ignores or ends on.
+/// that it writes `lines` lines (a count the caller knows apart from the command) and noting
+/// how many files it had written at each, then once per line, stdout closing after that many,
+/// holding that each run stops at the line refused with the closed output's error: its one
+/// write refused, then no other write to stdout and no file written after it. Every line a
+/// command writes is a write it checks, never one it ignores, ends on, or carries on past.
 fn stops_at_each_line_refused(
     registry: super::case::Registry,
     memory: &Memory,
     words: &[&str],
     lines: usize,
 ) {
-    let mut out = Vec::new();
+    let mut whole = memory.clone();
+    whole.written = Rc::new(Cell::new(0));
+    let mut out = Tallied {
+        written: Rc::clone(&whole.written),
+        text: Vec::new(),
+        at_lines: Vec::new(),
+    };
     drop(super::cli::run_in(
         registry,
         &args(words),
-        &mut memory.clone(),
+        &mut whole,
         (&mut out, &mut Vec::new()),
     ));
-    let written = String::from_utf8(out).expect("utf-8 output");
+    let written = String::from_utf8(out.text).expect("utf-8 output");
     assert_eq!(written.lines().count(), lines, "{words:?}: {written}");
-    for at in 0..lines {
+    assert_eq!(out.at_lines.len(), lines, "{words:?}: a count per line");
+    for (at, files) in out.at_lines.iter().enumerate() {
+        let mut closed = memory.clone();
+        closed.written = Rc::new(Cell::new(0));
+        let mut stdout = Closing {
+            lines: at,
+            refused: 0,
+        };
         assert_eq!(
             super::cli::run_in(
                 registry,
                 &args(words),
-                &mut memory.clone(),
-                (&mut Limited(at), &mut Vec::new())
+                &mut closed,
+                (&mut stdout, &mut Vec::new())
             )
             .map_err(|error| error.to_string()),
             Err("cannot write to stdout: closed".to_owned()),
             "{words:?}, stdout closed after {at} line(s)"
         );
+        assert_eq!(
+            (stdout.refused, closed.written.get()),
+            (1, *files),
+            "{words:?}, stdout closed after {at} line(s): one write refused, and the files \
+             written before the line refused, none after it"
+        );
+    }
+}
+
+/// An output that keeps every line, noting before it how many files its run had written.
+struct Tallied {
+    /// The count of files written, shared with the run's [`Memory`].
+    written: Rc<Cell<usize>>,
+    /// What it took.
+    text: Vec<u8>,
+    /// How many files were written when each line ended.
+    at_lines: Vec<usize>,
+}
+
+impl io::Write for Tallied {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        for _ in buf.iter().filter(|byte| **byte == b'\n') {
+            self.at_lines.push(self.written.get());
+        }
+        self.text.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// An output that accepts `lines` complete lines, then refuses every write, counting them.
+struct Closing {
+    /// The lines left to accept.
+    lines: usize,
+    /// How many writes it refused.
+    refused: usize,
+}
+
+impl io::Write for Closing {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.lines == 0 {
+            self.refused = self.refused.saturating_add(1);
+            return Err(io::Error::other("closed"));
+        }
+        if buf.contains(&b'\n') {
+            self.lines = self.lines.saturating_sub(1);
+        }
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
