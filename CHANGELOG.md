@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `visual_core::Image::rows`, an image's rows from the top, to read, as `visual_core::Image::rows_mut` gives them to write.
+- `visual-cli export <dir> <out>` writes the images of every case of `<dir>/cases` to `<out>/<case>.rgba32f`, each value a little-endian 32-bit float, row by row from the top, image after image, for the independent oracle to reread: a file started empty and appended to one row at a time, so that no case is held whole.
+
+### Changed
+
+- **Breaking:** `visual_cli::Files` has a method `append`, which every implementation provides: appending to a file that exists, so that the export writes a large case piece by piece.
 
 ## [0.19.0] - 2026-12-03
 
