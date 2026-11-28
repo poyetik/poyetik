@@ -1145,6 +1145,22 @@ fn disk_reads_writes_and_lists() {
     let mut disk = Disk;
     assert!(disk.write(&file, b"hello").is_ok(), "write");
     assert_eq!(disk.read(&file, 5).ok(), Some("hello".to_owned()), "read");
+    assert!(disk.append(&file, b", world").is_ok(), "append");
+    assert_eq!(
+        disk.read(&file, 12).ok(),
+        Some("hello, world".to_owned()),
+        "appended after what was written"
+    );
+    assert!(
+        disk.write(&file, b"hello").is_ok(),
+        "write again, replacing it"
+    );
+    assert_eq!(
+        disk.append(&dir.join("missing"), b"x")
+            .map_err(|error| error.kind()),
+        Err(io::ErrorKind::NotFound),
+        "append to a missing file"
+    );
     assert_eq!(
         disk.read(&file, 4)
             .map_err(|error| (error.kind(), error.to_string())),
