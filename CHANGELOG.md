@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - `minimatch` 11.0.10 in place of 11.0.9 under `@stryker-mutator/core` (GHSA-3924-r96c-gp9w: a prototype key bypasses the weighting of its shared matcher cache, fixed in 11.0.10), pinned by an override and installed before it is a week old as a security fix of the release-age register; development tools only.
+### Added
+
+- `visual_core::Image::rows`, an image's rows from the top, to read, as `visual_core::Image::rows_mut` gives them to write.
 
 ## [0.19.0] - 2026-12-03
 

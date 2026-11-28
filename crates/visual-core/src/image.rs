@@ -188,6 +188,13 @@ impl Image {
         &self.values
     }
 
+    /// Its rows from the top, each `width × 4` values, to read.
+    pub fn rows(&self) -> core::slice::ChunksExact<'_, f32> {
+        let width = usize::try_from(self.size.width).unwrap_or(usize::MAX);
+        self.values
+            .chunks_exact(width.saturating_mul(Self::CHANNELS))
+    }
+
     /// Its rows from the top, each `width × 4` values, to write.
     pub fn rows_mut(&mut self) -> core::slice::ChunksExactMut<'_, f32> {
         let width = usize::try_from(self.size.width).unwrap_or(usize::MAX);

@@ -168,6 +168,16 @@ fn gives_its_rows_from_the_top() {
             .all(|value| value.to_bits() == 2.0_f32.to_bits()),
         "then the next"
     );
+    // Read back the same way, row by row from the top, each its own values.
+    let read: Vec<Vec<u32>> = image
+        .rows()
+        .map(|row| row.iter().map(|value| value.to_bits()).collect())
+        .collect();
+    assert_eq!(
+        read,
+        [1.0_f32, 2.0].map(|value| alloc::vec![value.to_bits(); 12]),
+        "the rows written, in order"
+    );
 }
 
 #[test]
