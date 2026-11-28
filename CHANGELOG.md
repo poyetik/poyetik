@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `visual_core::Image::rows`, an image's rows from the top, to read, as `visual_core::Image::rows_mut` gives them to write.
+
 ## [0.19.2] - 2026-12-05
 
 ### Fixed
