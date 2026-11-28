@@ -741,6 +741,17 @@ fn stands_for_no_box_type_an_instance_type_of_either_precision_cannot_create() {
         Some(print(echo(Quirk::None))),
         "created in both: the fingerprint of the factory"
     );
+    // The factory creates both box types in both precisions: each `None` below is the one
+    // precision the instance type refuses, never a box type no instance could create.
+    let unrefused = [
+        print(echo_to(Quirk::None, &[])),
+        print(echo_to(Quirk::None, &[OUT, OUT])),
+    ];
+    assert_eq!(
+        unrefused.map(|shown| shown.len()),
+        [64, 64],
+        "the factory creates both"
+    );
     assert_eq!(
         picky(echo_to(Quirk::None, &[])),
         None,
