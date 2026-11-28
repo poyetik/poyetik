@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-use crate::case::{MakeImage, hash_case_with};
+use crate::case::{MakeImage, hash_case_with, parse_case};
 use crate::display::{DISPLAY_FILE, display_corpus, display_text, first_difference};
 use crate::safe::remedied;
 use crate::status::Status;
@@ -21,6 +21,9 @@ usage: visual-cli <command>
                       display corpus's native encoding with <dir>/display.json
   bless <dir>         rewrite <dir>/references.json from the current renders, and
                       <dir>/display.json from the native encoding
+  export <dir> <out>  write the images of every case of <dir>/cases to <out>/<case>.rgba32f,
+                      each value a little-endian 32-bit float, row by row from the top,
+                      image after image
   help                print this help";
 
 /// What follows the reason of a usage error: where the usage is.
@@ -594,6 +597,58 @@ fn bless(
     )
 }
 
+/// Writes the images of every case of `<dir>/cases` to `<out>/<case>.rgba32f`, each image made
+/// by `image` ([`Seams`]): each value a little-endian 32-bit float, row by row from the top,
+/// image after image, the file started empty, then appended to one row at a time, so that no
+/// case is held whole; then says what it wrote, case by case.
+///
+/// A case that cannot be read or is not valid stops the export, naming its file, as `render`
+/// does: its fault is in its content, which no command fixes.
+fn export(
+    files: &mut dyn Files,
+    (dir, to): (&Path, &Path),
+    out: &mut dyn Write,
+    image: MakeImage,
+) -> Result<(), CliError> {
+    for (name, path) in case_files(files, dir)? {
+        let text = read(files, &path, MAX_CASE_BYTES)?;
+        let case = parse_case(&text)
+            .map_err(|error| CliError::Failed(format!("{}: {error}", path.display())))?;
+        let target = to.join(format!("{name}.rgba32f"));
+        let cannot_write = |error: std::io::Error| {
+            CliError::Failed(format!("cannot write {}: {error}", target.display()))
+        };
+        files.write(&target, &[]).map_err(cannot_write)?;
+        let mut bytes = Vec::new();
+        case.rows_with(image, &mut |row| {
+            bytes.clear();
+            bytes.extend(row.iter().flat_map(|value| value.to_le_bytes()));
+            files.append(&target, &bytes)
+        })
+        .map_err(|error| {
+            CliError::Failed(format!(
+                "{}: {}",
+                path.display(),
+                crate::case::CaseError::Size(error)
+            ))
+        })?
+        .map_err(cannot_write)?;
+        let size = case.size();
+        say(
+            out,
+            &format!(
+                "{} {name}: {} image(s) of {}x{} to {}",
+                Status::Wrote,
+                case.range().count(),
+                size.width(),
+                size.height(),
+                target.display()
+            ),
+        )?;
+    }
+    Ok(())
+}
+
 /// Runs the command `args` (without the program name) on `files`, writing its output on
 /// `out`, which is stdout.
 ///
@@ -660,10 +715,12 @@ pub(crate) fn run_with(
         }
         ("check", [dir]) => check(files, Path::new(dir), out, seams),
         ("bless", [dir]) => bless(files, Path::new(dir), out, seams),
+        ("export", [dir, to]) => export(files, (Path::new(dir), Path::new(to)), out, seams.image),
         ("help", []) => writeln!(out, "{USAGE}")
             .map_err(|error| CliError::Failed(format!("cannot write to stdout: {error}"))),
         ("render", _) => Err(expects("<case.json>")),
         ("check" | "bless", _) => Err(expects("<dir>")),
+        ("export", _) => Err(expects("<dir> <out>")),
         ("help", _) => Err(expects("no argument")),
         _ => Err(CliError::Usage(format!("unknown command \"{command}\""))),
     }

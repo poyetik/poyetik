@@ -32,6 +32,8 @@ struct Memory {
     read_only: bool,
     /// A path whose writes fail.
     unwritable: Option<PathBuf>,
+    /// A path whose appends fail, its writes taken.
+    unappendable: Option<PathBuf>,
 }
 
 impl Memory {
@@ -79,6 +81,18 @@ impl Files for Memory {
             return Err(io::Error::other("read-only"));
         }
         drop(self.files.insert(path.to_path_buf(), bytes.to_vec()));
+        Ok(())
+    }
+
+    /// Appends to a file the memory holds, refused as a write is, and for a file missing.
+    fn append(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        if self.read_only || self.unappendable.as_deref() == Some(path) {
+            return Err(io::Error::other("read-only"));
+        }
+        self.files
+            .get_mut(path)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such file"))?
+            .extend_from_slice(bytes);
         Ok(())
     }
 
@@ -1696,4 +1710,147 @@ fn stops_at_whichever_line_stdout_refuses() {
             );
         }
     }
+}
+
+/// The hash of the images of `bytes`, read as `export` writes them for the case `text`: each
+/// value a little-endian 32-bit float, row by row from the top, image after image.
+fn hash_of_export(text: &str, bytes: &[u8]) -> String {
+    let case = parse_case(text).expect("a valid case");
+    let size = case.size();
+    let mut image = Image::try_new(size).expect("room for it");
+    let mut hasher = visual_hash::ImageHasher::new(case.square().rate(), size, image.encoding());
+    let per_image = image.values().len().checked_mul(4).expect("a small image");
+    let images = usize::try_from(case.range().count()).expect("a small count");
+    assert_eq!(
+        Some(bytes.len()),
+        per_image.checked_mul(images),
+        "every value of every image, four bytes each"
+    );
+    for written in bytes.chunks_exact(per_image) {
+        let (floats, _) = written.as_chunks::<4>();
+        let mut values = floats.iter().map(|value| f32::from_le_bytes(*value));
+        for row in image.rows_mut() {
+            for value in row {
+                *value = values.next().expect("a value per place");
+            }
+        }
+        hasher.add(&image).expect("an image of the case's size");
+    }
+    hasher.finish().to_string()
+}
+
+#[test]
+fn exports_every_case_row_by_row_as_its_hash_reads_it() {
+    // Read back and hashed, each file gives its case's hash: the images, their order, their
+    // rows and their values as rendered.
+    let mut memory = corpus(&blessed());
+    assert_eq!(
+        run_words(&mut memory, &["export", "d", "o"]),
+        (
+            Ok(()),
+            "wrote    other: 2 image(s) of 4x3 to o/other.rgba32f\nwrote    small: 5 image(s) of \
+             17x9 to o/small.rgba32f\n"
+                .to_owned()
+        )
+    );
+    for (name, text) in [("other", OTHER), ("small", SMALL)] {
+        let written = memory
+            .files
+            .get(&PathBuf::from(format!("o/{name}.rgba32f")))
+            .expect("exported");
+        assert_eq!(hash_of_export(text, written), hash(text), "{name}");
+    }
+}
+
+#[test]
+fn names_what_it_cannot_export_and_writes_nothing_after() {
+    let failed = |message: &str| Err(CliError::Failed(message.to_owned()));
+    let invalid = parse_case("{}").expect_err("no case").to_string();
+    let mut bad = Memory::with(&[("d/cases/bad.json", "{}")]);
+    assert_eq!(
+        run_words(&mut bad, &["export", "d", "o"]),
+        (
+            failed(&format!("d/cases/bad.json: {invalid}")),
+            String::new()
+        ),
+        "a case that is not valid"
+    );
+    assert_eq!(
+        run_words(&mut Memory::default(), &["export", "d", "o"]),
+        (
+            failed("cannot list d/cases: no such directory"),
+            String::new()
+        ),
+        "no case directory"
+    );
+    let mut unreadable = corpus(&blessed());
+    unreadable.unreadable = Some((
+        PathBuf::from("d/cases/other.json"),
+        io::ErrorKind::PermissionDenied,
+    ));
+    assert_eq!(
+        run_words(&mut unreadable, &["export", "d", "o"]),
+        (
+            failed("cannot read d/cases/other.json: unreadable"),
+            String::new()
+        ),
+        "a case that cannot be read"
+    );
+    for refused in ["unwritable", "unappendable"] {
+        let mut memory = corpus(&blessed());
+        let target = Some(PathBuf::from("o/other.rgba32f"));
+        if refused == "unwritable" {
+            memory.unwritable = target;
+        } else {
+            memory.unappendable = target;
+        }
+        assert_eq!(
+            run_words(&mut memory, &["export", "d", "o"]),
+            (
+                failed("cannot write o/other.rgba32f: read-only"),
+                String::new()
+            ),
+            "{refused}"
+        );
+        assert!(
+            !memory.files.contains_key(Path::new("o/small.rgba32f")),
+            "{refused}: no case written after"
+        );
+    }
+    let refusing = Seams {
+        image: no_image_memory,
+        encode: display_text,
+    };
+    let mut out = Vec::new();
+    assert_eq!(
+        crate::cli::run_with(
+            &args(&["export", "d", "o"]),
+            &mut corpus(&blessed()),
+            &mut out,
+            refusing
+        ),
+        failed(
+            "d/cases/other.json: width and height: image 4x3 does not fit in this machine's \
+             memory: 192 bytes are needed"
+        ),
+        "an image the machine cannot hold"
+    );
+    assert_eq!(
+        run(
+            &args(&["export", "d"]),
+            &mut corpus(&blessed()),
+            &mut Vec::new()
+        ),
+        Err(CliError::Usage("export expects <dir> <out>".to_owned())),
+        "a usage error"
+    );
+    assert_eq!(
+        run(
+            &args(&["export", "d", "o"]),
+            &mut corpus(&blessed()),
+            &mut Lines(1)
+        ),
+        failed("cannot write to stdout: no storage space"),
+        "a stdout that refuses the second line"
+    );
 }
