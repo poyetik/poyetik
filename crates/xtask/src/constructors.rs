@@ -58,8 +58,7 @@ fn first_outside(tokens: &[Token], from: usize, wanted: &dyn Fn(&Token) -> bool)
     None
 }
 
-/// The names a function's group `tokens` (its generics or its parameters, delimiters apart)
-/// declares: the word before each `:` outside every group and angle bracket, or `self`, which
+/// The names a function's parameters `tokens` (delimiters apart) declare: the word before each `:` outside every group and angle bracket, or `self`, which
 /// takes none, so that a pattern (`(a, b): (u8, u8)`) declares no name.
 fn declared(tokens: &[Token]) -> Vec<&str> {
     let mut names = Vec::new();
@@ -86,10 +85,8 @@ fn declared(tokens: &[Token]) -> Vec<&str> {
     }
 }
 
-/// A `fn new` read from its tokens: the names it declares and its body.
+/// A `fn new` read from its tokens: the names of its parameters and its body.
 struct Constructor<'source> {
-    /// The names of its generic parameters (types and constants).
-    generics: Vec<&'source str>,
     /// The names of its parameters, `self` included.
     parameters: Vec<&'source str>,
     /// The tokens inside its braces.
@@ -100,16 +97,6 @@ struct Constructor<'source> {
 /// declaration).
 fn constructor(tokens: &[Token], at: usize) -> Option<Constructor<'_>> {
     let after = at.saturating_add(1);
-    let generics = tokens
-        .get(after)
-        .filter(|token| token.is_punct('<'))
-        .and_then(|_| {
-            first_outside(tokens, after.saturating_add(1), &|token| {
-                token.is_punct('>')
-            })
-        })
-        .and_then(|close| tokens.get(after.saturating_add(1)..close))
-        .unwrap_or_default();
     let open = first_outside(tokens, after, &|token| token.opens('('))?;
     let close = close_of(tokens, open);
     let parameters = tokens
@@ -120,7 +107,6 @@ fn constructor(tokens: &[Token], at: usize) -> Option<Constructor<'_>> {
     })
     .filter(|&end| tokens.get(end).is_some_and(|token| token.opens('{')))?;
     Some(Constructor {
-        generics: declared(generics),
         parameters: declared(parameters),
         body: tokens.get(body.saturating_add(1)..close_of(tokens, body))?,
     })
@@ -138,57 +124,59 @@ fn mutated(name: &str) -> bool {
 }
 
 /// Whether `new`'s body is one call to a function of another name, every argument one of its
-/// parameters, a turbofish naming only its generics: `Self::checked(width, height)`,
-/// `Self::made::<T, K>()`, `Factory::of(spec, instance)`.
+/// parameters: `Self::checked(width, height)`, `Self::made::<T, K>()`,
+/// `Factory::of(spec, instance)`. A turbofish is read past whole: it holds types and constant
+/// expressions (`::<[u8; N + 1]>`, `::<{ N }>`), evaluated when the code is compiled, never
+/// code that runs.
 fn delegates(new: &Constructor<'_>) -> bool {
     let body = new.body;
-    // The call's group: the first of the body, which closes at its end, so that a group
-    // among the arguments, or anything after the call, is refused.
-    let Some(open) = body
-        .iter()
-        .position(|token| token.kind == TokenKind::Open)
-        .filter(|&open| body.get(open).is_some_and(|token| token.opens('(')))
-        .filter(|&open| close_of(body, open).saturating_add(1) == body.len())
+    let mut angles = 0_usize;
+    let mut callee = None;
+    let mut word = false;
+    let mut index = 0_usize;
+    // The path to the call's group, outside every turbofish: words and `::` only, the last
+    // word the callee.
+    let call = loop {
+        let Some(token) = body.get(index) else {
+            break None;
+        };
+        if angles > 0 {
+            if token.kind == TokenKind::Open {
+                index = close_of(body, index);
+            } else if token.is_punct('<') {
+                angles = angles.saturating_add(1);
+            } else if closes_angle(body, index) {
+                angles = angles.saturating_sub(1);
+            }
+        } else if token.kind == TokenKind::Ident {
+            // Two words with no `::` between them are no path (`return Self::of(a)`).
+            if word {
+                break None;
+            }
+            callee = Some(token.text.as_str());
+        } else if token.is_punct('<') {
+            angles = 1;
+        } else if token.opens('(') {
+            break Some(index);
+        } else if !token.is_punct(':') {
+            break None;
+        }
+        word = token.kind == TokenKind::Ident;
+        index = index.saturating_add(1);
+    };
+    // The call's group closes at the body's end: nothing after it.
+    let Some(open) = call.filter(|&open| close_of(body, open).saturating_add(1) == body.len())
     else {
         return false;
     };
-    let path = body.get(..open).unwrap_or_default();
     let arguments = body
         .get(open.saturating_add(1)..body.len().saturating_sub(1))
         .unwrap_or_default();
-    let word_or = |token: &Token, marks: &[char]| {
-        token.kind == TokenKind::Ident || marks.iter().any(|&mark| token.is_punct(mark))
-    };
-    if !path
-        .iter()
-        .all(|token| word_or(token, &[':', '<', '>', ',']))
-    {
-        return false;
-    }
-    // The path's words: the last outside the turbofish is the callee, those inside it are the
-    // generics passed on.
-    let mut angles = 0_usize;
-    let mut callee = None;
-    let mut turbofish = Vec::new();
-    for token in path {
-        if token.is_punct('<') {
-            angles = angles.saturating_add(1);
-        } else if token.is_punct('>') {
-            angles = angles.saturating_sub(1);
-        } else if token.kind == TokenKind::Ident && angles == 0 {
-            callee = Some(token.text.as_str());
-        } else if token.kind == TokenKind::Ident {
-            turbofish.push(token.text.as_str());
-        }
-    }
     let passed_on = arguments.iter().all(|token| {
         token.is_punct(',')
             || (token.kind == TokenKind::Ident && new.parameters.contains(&token.text.as_str()))
     });
-    angles == 0
-        && passed_on
-        && turbofish.iter().all(|word| new.generics.contains(word))
-        && callee.is_some_and(mutated)
+    passed_on && callee.is_some_and(mutated)
 }
 
 /// The `fn new` of `source` whose body is anything but one call to a function of another
@@ -219,15 +207,15 @@ fn holding(source: &RustSource) -> Vec<String> {
 /// Checks that every `fn new` of a crate's sources is one call to a function of another name.
 ///
 /// The sources are `crates/<crate>/src/` and `bindings/<crate>/src/`, unit test files apart.
-/// Every argument of the call is one of the `new`'s parameters and every word of a turbofish
-/// one of its generics, so that no code goes unmutated in a function cargo-mutants never
-/// mutates; the callee is snake case (a type or a variant built is refused) and neither `new`
+/// Every argument of the call is one of the `new`'s parameters (a turbofish, which holds types
+/// and constant expressions only, is read past), so that no code goes unmutated in a function
+/// cargo-mutants never mutates; the callee is snake case (a type or a variant built is refused) and neither `new`
 /// nor `default`, which cargo-mutants skips too in an `impl Default` block. A `new` with no
 /// body (a trait's declaration) holds nothing. One rule for every `fn new`: a free function
 /// or one nested in another, which cargo-mutants does mutate, is held to it too.
 ///
 /// Not seen: a constructor of another name, which cargo-mutants mutates, a `new` a macro
-/// writes, and a `new` outside the sources read (a fixture's, a build script's), which no
+/// writes, a callee a macro writes (whose body cargo-mutants does not mutate either), and a `new` outside the sources read (a fixture's, a build script's), which no
 /// mutation run reaches.
 ///
 /// # Errors

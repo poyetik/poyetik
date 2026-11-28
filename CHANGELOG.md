@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `cargo xtask check` refuses a `fn new` of a crate's sources (`crates/<crate>/src/` and `bindings/<crate>/src/`, unit test files apart) holding anything but one call to a snake-case function other than `new` and `default`, every argument one of its own parameters and every word of a turbofish one of its generics, naming its file and line: cargo-mutants never mutates a method named `new`, nor an `impl Default` block, so whatever one holds would go unmutated.
+- `cargo xtask check` refuses a `fn new` of a crate's sources (`crates/<crate>/src/` and `bindings/<crate>/src/`, unit test files apart) holding anything but one call to a snake-case function other than `new` and `default`, every argument one of its own parameters (a turbofish, which holds types and constant expressions only, read past), naming its file and line: cargo-mutants never mutates a method named `new`, nor an `impl Default` block, so whatever one holds would go unmutated.
 
 ## [0.15.0] - 2026-11-29
 

@@ -55,7 +55,22 @@ fn accepts_a_new_passing_its_own_parameters_on_to_another_function() {
             "Self::of::<F>(f)",
         ),
         new_of("fn new(a: u8) -> Sized<{ width(LANES) }>", "Self::of(a)"),
+        // A turbofish read past whole, whatever types and constants it names.
+        new_of("fn new(a: u8) -> Self", "Self::of::<u8>(a)"),
+        new_of("fn new<T>(a: T) -> Self", "Self::of::<T>(a)"),
+        new_of(
+            "fn new<const N: usize>(a: u8) -> Self",
+            "Self::of::<[u8; N + 1]>(a)",
+        ),
+        new_of(
+            "fn new<F: Fn() -> u8, T: Copy>(f: F, t: T) -> Self",
+            "Self::of::<F, T>(f, t)",
+        ),
+        new_of("fn new(a: u8) -> Self", "<Self as T>::of(a)"),
+        // An arrow inside angle brackets closes none: the braced argument after it is no body.
+        new_of("fn new(a: u8) -> A<fn() -> u8, { N }>", "Self::of(a)"),
         "trait A {\n    fn new() -> Self;\n}\n".to_owned(),
+        "trait A {\n    fn new(a: u8) -> Self {\n        Self::of(a)\n    }\n}\n".to_owned(),
         // `new` in a comment and in another name: no `fn new` in the tokens.
         "// fn new() -> Self { Self(1) }\nfn renew() -> u8 {\n    1 + 1\n}\n".to_owned(),
     ] {
@@ -89,9 +104,30 @@ fn refuses_a_new_holding_more_naming_its_line() {
         ),
         (new_of("fn new(a: u8) -> Self", "Self::of(a).into()"), 2),
         (new_of("fn new(a: u8) -> Self", "return Self::of(a);"), 2),
+        (new_of("fn new(a: u8) -> Self", "return Self::of(a)"), 2),
+        (
+            new_of("fn new(a: u8) -> Self", "/// A doc.\n        Self::of(a)"),
+            2,
+        ),
+        // Behind each form of a signature a scan of its text could take for a body or its
+        // end, a body holding more: refused, which a scan stopping at the first brace or
+        // semicolon misses.
+        (
+            new_of("fn new(a: u8) -> Result<[u8; 4], E>", "Ok([a; 4])"),
+            2,
+        ),
+        (
+            new_of(
+                "fn new<const N: usize>(a: u8) -> Self where [(); N]: Sized",
+                "Self(a)",
+            ),
+            2,
+        ),
+        (
+            new_of("fn new<F: Fn() -> [u8; 2]>(f: F) -> Self", "Self(f)"),
+            2,
+        ),
         (new_of("fn new(a: u8) -> Self", "{ Self::of(a) }"), 2),
-        (new_of("fn new(a: u8) -> Self", "<Self as T>::of(a)"), 2),
-        (new_of("fn new(a: u8) -> Self", "Self::of::<u8>(a)"), 2),
         (new_of("fn new(a: u8) -> Self", "Self::of::<u8(a)"), 2),
         (new_of("fn new(a: u8) -> Self", "Self::\"of\"(a)"), 2),
         (
