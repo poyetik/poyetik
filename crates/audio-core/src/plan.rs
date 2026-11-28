@@ -69,8 +69,8 @@ enum Feed<K> {
 }
 
 impl<K: Copy> Feed<K> {
-    /// How `first`, then `rest`, in their summing order, feed a block: a block with a feed
-    /// has a first source by construction.
+    /// How `sources`, its first then the rest, in their summing order, feed a block: a block
+    /// with a feed has a first source by construction.
     fn new(sources: Sources<K>) -> Self {
         Self::made(sources)
     }

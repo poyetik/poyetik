@@ -179,8 +179,9 @@ struct Run {
 }
 
 impl Run {
-    /// The run of the box type `spec` by `motion` from `start`, whose values change every
-    /// `R` frames at most: over a block of the steady body, they stay at the last ones.
+    /// The run of the box type `spec` by the motion of `driven` from its start values, whose
+    /// values change every `R` frames at most: over a block of the steady body, they stay at the
+    /// last ones.
     fn new<const R: usize>(
         spec: &'static ObjectSpec,
         driven: (Motion, ParamValues),

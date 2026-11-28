@@ -275,6 +275,10 @@ impl<const N: usize> Engine<N> {
 
     /// [`Engine::new`]'s body, a function of its own so that mutation testing reaches it:
     /// cargo-mutants never mutates a function named `new`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Engine::new`].
     fn made(patch: &[u8], rate: u32, format: RenderFormat, output: Output) -> Result<Self, String> {
         let text = core::str::from_utf8(patch)
             .map_err(|error| alloc::format!("patch is not UTF-8: {error}"))?;

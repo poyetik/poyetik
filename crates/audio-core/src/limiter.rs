@@ -600,6 +600,10 @@ impl<S: Sample> TruePeakLimiter<S> {
 
     /// [`TruePeakLimiter::new`]'s body, a function of its own so that mutation testing reaches it:
     /// cargo-mutants never mutates a function named `new`.
+    ///
+    /// # Errors
+    ///
+    /// As [`TruePeakLimiter::new`].
     fn made(
         rate: SampleRate,
         channels: u16,

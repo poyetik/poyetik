@@ -430,8 +430,8 @@ pub struct Runs<S> {
 }
 
 impl<S: Sample> Runs<S> {
-    /// The runs at bytes `inputs` and `outputs` of a memory of `memory` bytes, of `frames`
-    /// frames each, as many buffers as `description` has inlets and outlets.
+    /// The runs at bytes `offsets` (the inputs', then the outputs') of a memory of `memory`
+    /// bytes, of `frames` frames each, as many buffers as `description` has inlets and outlets.
     ///
     /// # Errors
     ///
