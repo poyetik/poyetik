@@ -1281,6 +1281,10 @@
         {
           "title": "The changelog's version headings held line by line: every heading of a version, ## [X.Y.Z] - YYYY-MM-DD, stands on a line of its own, so that one glued to the end of an entry (as a scripted edit or a rebase can leave it, which the format gate and the unreleased-shape gate both read as entry text) is refused, wherever the text ## [ appears inside a line of CHANGELOG.md; the versions in strictly decreasing order and one heading per version, a version heading repeated refused; each with a fixture refused through the step that runs it, the glued form among them",
           "done": false
+        },
+        {
+          "title": "Every rule by which cargo-mutants skips code audited against the tree (an impl Default block, a function by its signature or attributes, an empty body, any other its source holds): for each rule, how much code of the tree it skips, whether that code is proven another way, and else a gate like the delegating constructor gate or a restructuring; the report lists each rule with its count, and CLAUDE.md's mutation rules name what the audit closes",
+          "done": false
         }
       ]
     },
