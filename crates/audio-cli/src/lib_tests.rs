@@ -193,10 +193,7 @@ fn stops_at_each_line_refused(
     for (at, files) in out.at_lines.iter().enumerate() {
         let mut closed = memory.clone();
         closed.written = Rc::new(Cell::new(0));
-        let mut stdout = Closing {
-            lines: at,
-            refused: 0,
-        };
+        let mut stdout = Closing::after(at);
         assert_eq!(
             super::cli::run_in(
                 registry,
@@ -240,12 +237,20 @@ impl io::Write for Tallied {
     }
 }
 
-/// An output that accepts `lines` complete lines, then refuses every write, counting them.
+/// An output that accepts `lines` complete lines, then refuses every write, counting them:
+/// every line a write ends counts, however many one write holds.
 struct Closing {
     /// The lines left to accept.
     lines: usize,
     /// How many writes it refused.
     refused: usize,
+}
+
+impl Closing {
+    /// An output that closes after `lines` lines, having refused nothing yet.
+    const fn after(lines: usize) -> Self {
+        Self { lines, refused: 0 }
+    }
 }
 
 impl io::Write for Closing {
@@ -254,9 +259,10 @@ impl io::Write for Closing {
             self.refused = self.refused.saturating_add(1);
             return Err(io::Error::other("closed"));
         }
-        if buf.contains(&b'\n') {
-            self.lines = self.lines.saturating_sub(1);
-        }
+        let ended = buf.iter().fold(0_usize, |ended, byte| {
+            ended.saturating_add(usize::from(*byte == b'\n'))
+        });
+        self.lines = self.lines.saturating_sub(ended);
         Ok(buf.len())
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -3923,7 +3929,7 @@ fn reports_a_broken_output() {
             &record(&format!("{{{}}}", sine_algorithms("sine"))),
         ),
     ]);
-    let mut three = Limited(3);
+    let mut three = Closing::after(3);
     assert_eq!(
         run(
             &args(&["check", "conf"]),
@@ -3939,7 +3945,7 @@ fn reports_a_broken_output() {
         r#"{{"sine":{}}}"#,
         sine_references().replace("binary32\"", "binary16\"")
     ));
-    let mut three_more = Limited(3);
+    let mut three_more = Closing::after(3);
     assert_eq!(
         run(
             &args(&["check", "conf"]),
@@ -3951,23 +3957,6 @@ fn reports_a_broken_output() {
         Err("cannot write to stdout: closed".to_owned()),
         "a line on a reference of no render format"
     );
-}
-
-/// An output that accepts `n` complete lines, then fails.
-struct Limited(usize);
-impl io::Write for Limited {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if self.0 == 0 {
-            return Err(io::Error::other("closed"));
-        }
-        if buf.contains(&b'\n') {
-            self.0 = self.0.saturating_sub(1);
-        }
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 /// A directory of one test below the system's temporary directory, removed with
