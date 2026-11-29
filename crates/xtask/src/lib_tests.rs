@@ -598,6 +598,14 @@ pub(crate) const CITATIONS_LISTED: (&str, &str) = (
     "",
 );
 
+/// How the fake lists the commits after the merge base that change the changelog, and what
+/// it answers: none.
+pub(crate) const RELEASED_LISTED: (&str, &str) = (
+    "git log --format=%H --no-merges fed4560000000000000000000000000000000000..HEAD -- \
+     CHANGELOG.md",
+    "",
+);
+
 /// The threads of the fake's machine: six, so that the jobs of a full check (three) differ
 /// from it.
 const FAKE_PARALLELISM: NonZeroUsize = NonZeroUsize::new(6).expect("six is not zero");
@@ -1448,18 +1456,19 @@ fn unviable_answers(fake: &mut Fake) {
     }
 }
 
-/// The fake's answers to the history listings: [`HISTORY_LINES`], then [`BREAKING_LISTED`]
-/// and [`CITATIONS_LISTED`].
+/// The fake's answers to the history listings: [`HISTORY_LINES`], then [`BREAKING_LISTED`],
+/// [`CITATIONS_LISTED`] and [`RELEASED_LISTED`].
 fn history_answers(fake: &mut Fake) {
     for (line, text) in HISTORY_LINES
         .into_iter()
-        .chain([BREAKING_LISTED.0, CITATIONS_LISTED.0])
+        .chain([BREAKING_LISTED.0, CITATIONS_LISTED.0, RELEASED_LISTED.0])
         .zip([
             HISTORY,
             HISTORY_FILES,
             HISTORY_SCOPED,
             BREAKING_LISTED.1,
             CITATIONS_LISTED.1,
+            RELEASED_LISTED.1,
         ])
     {
         let logged = fake

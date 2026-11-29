@@ -11,8 +11,9 @@ use crate::{
     citations::{citation_gate, citation_sources},
     cli::{bless, conformance},
     commit_citations::{
-        CITATIONS_SINCE, breaking_marks_gate, changelog_at_command, citations_gate,
-        citations_log_command, commit_hashes_gate, listed_commits, marked_commits,
+        CITATIONS_SINCE, breaking_marks_gate, changelog_at_command, changelog_commits_command,
+        citations_gate, citations_log_command, commit_hashes_gate, listed_commits, marked_commits,
+        released_history_gate,
     },
     commits::SCOPES_SINCE,
     conflicts::{GIT_ATTRIBUTES, binary_suffixes, conflict_marker_gate},
@@ -154,8 +155,9 @@ pub(crate) fn is_deletion(object: &str) -> bool {
 /// Reads the history of `main` and checks the gate's pins in it ([`pins_gate`]), then
 /// reads the history of `HEAD` and checks it, how its messages cite ([`citations_gate`]),
 /// that each commit marked `!` says what it breaks ([`breaking_marks_gate`], reading the
-/// changelog of each and of its parent), and that no tracked file names one of its commits
-/// by its hash ([`commit_hashes_gate`]).
+/// changelog of each and of its parent), that no commit after the merge base with `main`
+/// edits a released section of the changelog ([`released_history_gate`]), and that no
+/// tracked file names one of its commits by its hash ([`commit_hashes_gate`]).
 pub(crate) fn history(runner: &mut dyn Runner) -> Result<(), Failure> {
     let (base, against) = main_base(runner, "the commits the history gate is pinned to")?;
     let ancestors = runner.capture(&pins_command(&base)).map_err(|failure| {
@@ -183,6 +185,18 @@ pub(crate) fn history(runner: &mut dyn Runner) -> Result<(), Failure> {
         });
         marked.push((hash, before?, after?));
     }
+    let edited = runner
+        .capture(&changelog_commits_command(&base))
+        .map_err(|failure| Failure::from(format!("cannot read the history: {failure}")))?;
+    let mut changed = Vec::new();
+    for hash in edited.lines() {
+        let [before, after] = [format!("{hash}^"), hash.to_owned()].map(|revision| {
+            runner
+                .capture(&changelog_at_command(&revision))
+                .map_err(|failure| Failure::from(format!("cannot read the history: {failure}")))
+        });
+        changed.push((hash, before?, after?));
+    }
     let messages = messages?;
     let paths = tracked_text_files(runner)?;
     let sources = read_tracked_texts(runner, paths)?;
@@ -193,6 +207,7 @@ pub(crate) fn history(runner: &mut dyn Runner) -> Result<(), Failure> {
         commit_hashes_gate(&sources, &listed_commits(&messages), &pins),
         citations_gate(&cited, &ancestors),
         breaking_marks_gate(&marked),
+        released_history_gate(&changed),
     ])
 }
 

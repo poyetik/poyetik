@@ -1,14 +1,15 @@
 //! The history gates of what the history and the tree cite: a commit by its hash, which a
 //! rebase rewrites, a deep review's finding or a decision by a short id, which reads as
 //! either unless its review is named, and a break by `!` with the entry that says it
-//! (#24 step 147).
+//! (#24 step 147); and what each commit of a branch does to the changelog's released
+//! sections.
 
 use alloc::collections::BTreeSet;
 use core::ops::RangeInclusive;
 
 use crate::{
     history::{header_prefix, synthetic_merge},
-    release::{CHANGELOG, breaking, unreleased_entries},
+    release::{CHANGELOG, breaking, released_section_texts, unreleased, unreleased_entries},
     steps::{Cmd, Dir, Failure, verdict},
 };
 
@@ -461,6 +462,112 @@ pub fn breaking_marks_gate(marked: &[(&str, String, String)]) -> Result<(), Fail
         })
         .collect();
     verdict("the history breaks the breaking rule", problems)
+}
+
+/// Lists the commits after `base` that change `CHANGELOG.md`, one full hash per line.
+///
+/// A merge is left out (`--no-merges`: GitHub's merge for a pull request holds its branch's
+/// tree). Those are the commits [`released_history_gate`] reads the changelog of; the check
+/// passes the merge base with `main`.
+#[must_use]
+pub fn changelog_commits_command(base: &str) -> Cmd {
+    Cmd::new(
+        "git",
+        &[
+            "log",
+            "--format=%H",
+            "--no-merges",
+            &format!("{base}..HEAD"),
+            "--",
+            CHANGELOG,
+        ],
+        Dir::Root,
+    )
+}
+
+/// The `[Unreleased]` entries of `changelog`: what follows its `## [Unreleased]` heading up
+/// to its first released section, without white space at its ends; none without the heading.
+fn unreleased_body(changelog: &str) -> &str {
+    unreleased(changelog)
+        .split_once("## [Unreleased]\n")
+        .map_or("", |(_, body)| body.trim())
+}
+
+/// Checks that no commit of a branch edits a released section of the changelog.
+///
+/// `changed` holds, for each commit of [`changelog_commits_command`], its full hash, then
+/// `CHANGELOG.md` as its parent and as itself hold it ([`changelog_at_command`]). Every
+/// released section of the parent (from a `## [X.Y.Z] - YYYY-MM-DD` heading to the next) is
+/// in the commit byte for byte, so that a rebase that drops an entry into a released section
+/// fails at the commit it rewrites, not only at the tip. A section the parent lacks is a
+/// version commit's, and only in its shape: one new section, the first, holding exactly the
+/// parent's `[Unreleased]` entries, and `[Unreleased]` left empty; a version commit that also
+/// edits an older section is refused by the first rule.
+///
+/// It reads the commits after the merge base with `main` only, not a pin: every commit of
+/// `main` was read so as a commit of a branch before it reached `main`, which takes a pull
+/// request by a fast-forward after its CI ran this gate, and a commit pushed to `main`
+/// directly through the pre-push hook, which runs it over exactly the commits pushed; so the
+/// check costs what the branch holds, not what the history does. What it does not prove by
+/// itself is the history of `main` before the gate: measured on 2026-11-29, no commit of its
+/// last 876 changes a released section, and `released_sections_gate` holds the tip's
+/// sections to the merge base's. A merge base that cannot be found fails the step before this
+/// gate reads anything (`main_base`).
+///
+/// # Errors
+///
+/// Returns one line per commit at fault, naming it by its short hash, the section it edits
+/// or adds, and what to do instead.
+pub fn released_history_gate(changed: &[(&str, String, String)]) -> Result<(), Failure> {
+    let mut problems = Vec::new();
+    for (hash, parent, own) in changed {
+        let short: String = hash.chars().take(7).collect();
+        let before = released_section_texts(parent);
+        let after = released_section_texts(own);
+        problems.extend(
+            before
+                .iter()
+                .filter(|(version, _, text)| {
+                    !after
+                        .iter()
+                        .any(|(held, _, kept)| held == version && kept == text)
+                })
+                .map(|(version, ..)| {
+                    format!(
+                        "commit {short}: it edits the released section [{version}] its parent \
+                         holds: a released section is never edited, an entry goes under \
+                         [Unreleased] (a rebase may have moved one there)"
+                    )
+                }),
+        );
+        let added: Vec<&(_, usize, String)> = after
+            .iter()
+            .filter(|(version, ..)| !before.iter().any(|(held, ..)| held == version))
+            .collect();
+        // No section added reports nothing whatever `shaped` says: only one is read.
+        let shaped = match added.as_slice() {
+            [(version, _, text)] => {
+                let moved = text.split_once('\n').map_or("", |(_, body)| body.trim());
+                after.first().is_some_and(|(first, ..)| first == version)
+                    && moved == unreleased_body(parent)
+                    && unreleased_body(own).is_empty()
+            }
+            _ => false,
+        };
+        if !shaped {
+            problems.extend(added.iter().map(|(version, ..)| {
+                format!(
+                    "commit {short}: it adds the released section [{version}], which is not \
+                     its parent's [Unreleased] moved under one new heading, first, with nothing \
+                     else: a version commit only moves the entries"
+                )
+            }));
+        }
+    }
+    verdict(
+        "the history edits a released section of the changelog",
+        problems,
+    )
 }
 
 #[cfg(test)]
