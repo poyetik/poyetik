@@ -1365,6 +1365,14 @@
         {
           "title": "Prove the review of the limiter detector's `magnitude` in `float-zero-tests.txt` (`replace_then_limit`, olt zero): a true-peak filter sum can be subnormal under IEEE arithmetic and zero on a host that flushes subnormal numbers, so the peak's bits differ, and the review says every such peak gives a share of exactly -1 and a need of zero. Add an `audio-core` law that feeds the limiter samples whose tap sums fall in the subnormal range, at every ceiling of its range's edges and every rate, under fpenv's flushing mode and in IEEE arithmetic, and asserts every gain and every value of the state equal frame by frame (as `differs_on_no_host_through_a_release_tail` does), with a positive control showing a tap sum is subnormal under IEEE in the run; then cite the law in the review's reason.",
           "done": false
+        },
+        {
+          "title": "The history gate holds every commit to the released sections of CHANGELOG.md: no commit changes a released section (the text under a ## [X.Y.Z] - date heading) its parent holds, read through git cat-file blob for the commit and its parent, so that a rebase that drops an entry into a released section fails at that commit, not only at the tip, which released_sections_gate reads against main; the exception the version commit alone, recognized by the shape the version gate checks (its new heading, the [Unreleased] entries moved under it unchanged), so that a version commit that also edits an older section is refused; each refusal with its fixture, through the step that runs it and against real git",
+          "done": false
+        },
+        {
+          "title": "commit_hashes_gate reads only the prose of SOURCE_KINDS, never a data file: conformance/visual/display.json holds about 16,000 words of eight hexadecimal digits (float bit patterns), each of which comes to name a commit with a probability of about 1/16^8 per new commit (an eight-digit word is one of 16^8 values), so about 16,000 x 1/16^8, 3.7e-6, per new commit, a false refusal, never a missed one; the scope gate's list of kinds the source, a data file's hash-like word accepted with its fixture",
+          "done": false
         }
       ]
     },
