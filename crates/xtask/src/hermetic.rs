@@ -113,7 +113,7 @@ pub const SCRIPT_STARTS: [(&str, StartKind, &str); 10] = [
     (
         "tooling/oracle/test/visual-differential.test.ts",
         StartKind::NotGit,
-        "the visual-cli the check builds, reading each text the oracle reads",
+        "cargo, building visual-cli and naming it, then that visual-cli, reading each text the oracle reads",
     ),
     (
         "tooling/wasm-build/src/io.ts",
