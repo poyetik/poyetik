@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ImageHasher, LINEAR_RGBA_F32 } from "../src/image-hash.ts";
 import { expectedRow, placement } from "../src/square.ts";
 import { parseVisualCase } from "../src/visual-inputs.ts";
-import { renders } from "./fixtures.ts";
+import { blessedReferences, renders } from "./fixtures.ts";
 import { upTo } from "./repository.ts";
 
 // Runs the real entry point (disk, process) on a corpus in a temporary directory.
@@ -118,7 +118,7 @@ function writeVisualCorpus(): { readonly bytes: Uint8Array; readonly hash: strin
   mkdirSync(join(dir, "vis", "cases"), { recursive: true });
   mkdirSync(join(dir, "out"), { recursive: true });
   writeFileSync(join(dir, "vis", "cases", "square.json"), text);
-  writeFileSync(join(dir, "vis", "references.json"), JSON.stringify({ square: hash }));
+  writeFileSync(join(dir, "vis", "references.json"), blessedReferences({ square: hash }));
   writeFileSync(join(dir, "out", "square.rgba32f"), bytes);
   return { bytes, hash };
 }

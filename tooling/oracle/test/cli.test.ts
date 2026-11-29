@@ -3,12 +3,12 @@ import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { firstUnsafe } from "@poyetik/config/one-line";
 import { describe, expect, test } from "vitest";
-import { MAX_VISUAL_REFERENCES_BYTES, USAGE, guardStreams, main, readJson, shellWord, type Io } from "../src/cli.ts";
+import { MAX_VISUAL_REFERENCES_BYTES, USAGE, guardStreams, main, readExactText, readJson, shellWord, type Io } from "../src/cli.ts";
 import { RENDER_FORMATS } from "../src/format.ts";
 import { ImageHasher, LINEAR_RGBA_F32 } from "../src/image-hash.ts";
 import { expectedRow, placement } from "../src/square.ts";
 import { MAX_VISUAL_CASE_BYTES, parseVisualCase } from "../src/visual-inputs.ts";
-import { makeWav, once, renders, sineSamples, type Renders } from "./fixtures.ts";
+import { blessedReferences, makeWav, once, renders, sineSamples, type Renders } from "./fixtures.ts";
 
 /** The words of the error `call` throws, read from the runtime. */
 function wordsThrown(call: () => unknown): string {
@@ -226,7 +226,7 @@ function visualCorpus(reference: string): Record<string, string | Uint8Array> {
   return {
     "vis/cases/square.json": SQUARE_CASE,
     "vis/cases/README.md": "not a case",
-    "vis/references.json": JSON.stringify({ square: reference }),
+    "vis/references.json": blessedReferences({ square: reference }),
     "out/square.rgba32f": squareImages().bytes,
     "out/notes.txt": "not exported images",
   };
@@ -290,13 +290,19 @@ describe("main, visual", () => {
     ]);
   });
 
+  test("refuses references that are not UTF-8, naming the file", () => {
+    const io = memory({ ...visualCorpus(squareImages().hash), "vis/references.json": Uint8Array.from([0xff]) });
+    expect(main(["visual", "vis", "out"], io)).toBe(1);
+    expect(io.errors).toStrictEqual([`error: vis/references.json: ${wordsThrown(() => new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from([0xff])))}`]);
+  });
+
   test("names, in its remedies, the commands for the directories it judges", () => {
     const io = memory({
       ...visualCorpus(squareImages().hash),
       "vis/cases/fresh.json": SQUARE_CASE,
       "vis/cases/bad.json": "{}",
       "vis/cases/late.json": SQUARE_CASE,
-      "vis/references.json": JSON.stringify({ bad: "0".repeat(64), gone: "0".repeat(64), late: squareImages().hash, square: squareImages().hash }),
+      "vis/references.json": blessedReferences({ bad: "0".repeat(64), gone: "0".repeat(64), late: squareImages().hash, square: squareImages().hash }),
       "out/bad.rgba32f": squareImages().bytes,
     });
     expect(main(["visual", "vis", "out"], io)).toBe(1);
@@ -310,7 +316,7 @@ describe("main, visual", () => {
   });
 
   test("stops on one error line, printing no verdict, when an exported file cannot be read", () => {
-    const files = memory({ ...visualCorpus(squareImages().hash), "vis/cases/b.json": SQUARE_CASE, "vis/references.json": JSON.stringify({ b: squareImages().hash, square: squareImages().hash }) });
+    const files = memory({ ...visualCorpus(squareImages().hash), "vis/cases/b.json": SQUARE_CASE, "vis/references.json": blessedReferences({ b: squareImages().hash, square: squareImages().hash }) });
     // `b`'s exported file is listed, then cannot be opened.
     const io = { ...files, list: (dir: string): string[] => (dir === "out" ? ["b.rgba32f", "square.rgba32f"] : ["b.json", "square.json"]) };
     expect(main(["visual", "vis", "out"], io)).toBe(1);
@@ -371,6 +377,19 @@ describe("untrusted text in its output", () => {
 describe("readJson", () => {
   test("parses a JSON file", () => {
     expect(readJson(memory({ "a.json": '{"x":[1]}' }), "a.json", 9)).toStrictEqual({ x: [1] });
+  });
+
+  test("reads a text exactly, its byte order mark kept, and names the file with the decoder's error as the cause", () => {
+    expect(readExactText(memory({ "a.json": Uint8Array.from([0xef, 0xbb, 0xbf, 0x7b]) }), "a.json", 9)).toBe("\uFEFF{");
+    let thrown: unknown;
+    try {
+      readExactText(memory({ "b.json": Uint8Array.from([0xff]) }), "b.json", 9);
+    } catch (error) {
+      thrown = error;
+    }
+    const failure = thrown instanceof Error ? thrown : undefined;
+    expect(failure?.message).toBe(`b.json: ${wordsThrown(() => new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from([0xff])))}`);
+    expect(failure?.cause).toBeInstanceOf(TypeError);
   });
 
   test("names the file and keeps the parser's error as the cause", () => {

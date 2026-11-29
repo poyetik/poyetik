@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { ImageHasher, LINEAR_RGBA_F32 } from "../src/image-hash.ts";
+import { blessedReferences } from "./fixtures.ts";
 import { InputError } from "../src/inputs.ts";
 import { expectedRow, placement } from "../src/square.ts";
 import { checkImages, judgeVisual, parseImageReferences, type Pieces, type VisualCorpus } from "../src/visual-oracle.ts";
@@ -110,23 +111,70 @@ describe("checkImages", () => {
 });
 
 describe("parseImageReferences", () => {
-  test("reads each case's hash", () => {
-    const hash = "a".repeat(64);
-    expect(parseImageReferences({ one: hash, two: "0123456789abcdef".repeat(4) })).toStrictEqual(
+  const hash = "a".repeat(64);
+  const other = "0123456789abcdef".repeat(4);
+
+  test("reads the references only as visual-cli bless writes them, in the order of their names' UTF-8 bytes", () => {
+    expect(parseImageReferences(`{\n  "one": "${hash}",\n  "two": "${other}"\n}\n`)).toStrictEqual(
       new Map([
         ["one", hash],
-        ["two", "0123456789abcdef".repeat(4)],
+        ["two", other],
       ]),
     );
-    expect(parseImageReferences({})).toStrictEqual(new Map());
+    // UTF-8 order: "10" before "9", and a name past the Basic Multilingual Plane after "é".
+    expect(parseImageReferences(`{\n  "10": "${hash}",\n  "9": "${hash}"\n}\n`)).toStrictEqual(
+      new Map([
+        ["10", hash],
+        ["9", hash],
+      ]),
+    );
+    expect(parseImageReferences(`{\n  "é": "${hash}",\n  "😀": "${hash}"\n}\n`)).toStrictEqual(
+      new Map([
+        ["é", hash],
+        ["😀", hash],
+      ]),
+    );
+    // A key JavaScript holds specially is a name like another.
+    expect([...parseImageReferences(`{\n  "__proto__": "${hash}"\n}\n`).keys()]).toStrictEqual(["__proto__"]);
+    expect(blessedReferences({ two: other, one: hash })).toBe(`{\n  "one": "${hash}",\n  "two": "${other}"\n}\n`);
   });
 
-  test.each([null, [], "a", 1])("refuses %j, which is not an object", (value) => {
-    expect(() => parseImageReferences(value)).toThrow(new InputError("references.json is not an object"));
+  test.each([
+    ["another order", `{\n  "two": "${other}",\n  "one": "${hash}"\n}\n`],
+    ["the order of UTF-16 code units", `{\n  "😀": "${hash}",\n  "￿": "${hash}"\n}\n`],
+    ["a name written twice", `{\n  "one": "${hash}",\n  "one": "${hash}"\n}\n`],
+    ["one line", `{"one": "${hash}"}\n`],
+    ["no final newline", `{\n  "one": "${hash}"\n}`],
+    ["four spaces in", `{\n    "one": "${hash}"\n}\n`],
+    ["a trailing space", `{\n  "one": "${hash}" \n}\n`],
+  ])("refuses the references written in %s", (_name, text) => {
+    expect(() => parseImageReferences(text)).toThrow(new InputError("references.json is not as visual-cli bless writes it (names sorted, one a line, two spaces in, a final newline)"));
   });
 
-  test.each(["A".repeat(64), "a".repeat(63), "a".repeat(65), ` ${"a".repeat(63)}`, 1, null, ["a".repeat(64)]])("refuses the hash %j", (hash) => {
-    expect(() => parseImageReferences({ one: hash })).toThrow(new InputError("references.json: one is not a SHA-256 hash"));
+  test.each(["{}\n", "{\n\n}\n", "{}"])("refuses %j, which names no case", (text) => {
+    expect(() => parseImageReferences(text)).toThrow(new InputError("references.json names no case"));
+  });
+
+  test("refuses a name that is not well-formed Unicode, which JSON writes back unchanged", () => {
+    expect(() => parseImageReferences(`{\n  "\\ud800": "${hash}"\n}\n`)).toThrow(new InputError("references.json: a name is not well-formed Unicode"));
+  });
+
+  test.each(["null", "[]", "\"a\"", "1"])("refuses %s, which is not an object", (text) => {
+    expect(() => parseImageReferences(text)).toThrow(new InputError("references.json is not an object"));
+  });
+
+  test.each(["", "{", `\uFEFF{\n  "one": "${hash}"\n}\n`])("refuses %j, which is not JSON (a byte order mark included), naming the parser's reason", (text) => {
+    let reason = "parsed";
+    try {
+      JSON.parse(text);
+    } catch (error) {
+      reason = String(error);
+    }
+    expect(() => parseImageReferences(text)).toThrow(new InputError(`references.json is not JSON (${reason})`));
+  });
+
+  test.each([`"${"A".repeat(64)}"`, `"${"a".repeat(63)}"`, `"${"a".repeat(65)}"`, `" ${"a".repeat(63)}"`, "1", "null", `["${hash}"]`])("refuses the hash %s", (written) => {
+    expect(() => parseImageReferences(`{\n  "one": ${written}\n}\n`)).toThrow(new InputError("references.json: one is not a SHA-256 hash"));
   });
 });
 
@@ -137,10 +185,10 @@ describe("judgeVisual", () => {
   const largerBytes = exported(larger);
 
   /** A corpus of the given parts, every exported file read from `files`. */
-  function corpus(cases: Record<string, string>, references: unknown, files: Record<string, Uint8Array>): VisualCorpus {
+  function corpus(cases: Record<string, string>, references: Record<string, string>, files: Record<string, Uint8Array>): VisualCorpus {
     return {
       cases: new Map(Object.entries(cases)),
-      references,
+      references: blessedReferences(references),
       exported: new Set(Object.keys(files)),
       withImages: (name, check) => {
         const bytes = files[name];
@@ -166,8 +214,10 @@ describe("judgeVisual", () => {
     expect(verdict).toStrictEqual({ lines: [`ok       alpha ${hashOf(larger, largerBytes)}`, `ok       zeta ${hashOf(small, smallBytes)}`], failures: 0 });
   });
 
-  test("fails an empty corpus, which proves nothing", () => {
-    expect(judgeVisual(corpus({}, {}, {}))).toStrictEqual({ lines: ["FAIL     the visual corpus has no case"], failures: 1 });
+  test("judges a corpus of one name, its references never empty", () => {
+    expect(judgeVisual({ ...corpus({}, {}, {}), references: blessedReferences({ x: "0".repeat(64) }) }).lines).toStrictEqual([
+      "FAIL     x: missing case file, exported images: restore the case file, or remove what names it (see: git checkout HEAD -- /repo/vis/cases/x.json)",
+    ]);
   });
 
   test("names what each case lacks, every lack at once, and goes on with the others", () => {
@@ -228,7 +278,7 @@ describe("judgeVisual", () => {
       },
     };
     expect(() => judgeVisual(unreadable)).toThrow(new Error("cannot read one.rgba32f: EACCES"));
-    expect(() => judgeVisual(corpus({}, [], {}))).toThrow(new InputError("references.json is not an object"));
+    expect(() => judgeVisual({ ...corpus({}, {}, {}), references: "[]" })).toThrow(new InputError("references.json is not an object"));
   });
 });
 

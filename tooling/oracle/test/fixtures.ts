@@ -131,3 +131,15 @@ export function once<T>(make: () => T): () => T {
     return made.value;
   };
 }
+
+/**
+ * The text `visual-cli bless` writes for `hashes`, as the visual references hold them: one name
+ * and its hash a line, two spaces in, in the order of the names' UTF-8 bytes, a final newline.
+ * Written here from bless's own form (visual-cli's `references_text`), for the tests' corpora.
+ */
+export function blessedReferences(hashes: Readonly<Record<string, string>>): string {
+  const lines = Object.entries(hashes)
+    .sort(([one], [other]) => Buffer.compare(Buffer.from(one), Buffer.from(other)))
+    .map(([name, hash]) => `  ${JSON.stringify(name)}: ${JSON.stringify(hash)}`);
+  return `{\n${lines.join(",\n")}\n}\n`;
+}
