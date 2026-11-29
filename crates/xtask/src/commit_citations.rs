@@ -1,12 +1,14 @@
 //! The history gates of what the history and the tree cite: a commit by its hash, which a
-//! rebase rewrites, and a deep review's finding or a decision by a short id, which reads as
-//! either unless its review is named (#24 step 147).
+//! rebase rewrites, a deep review's finding or a decision by a short id, which reads as
+//! either unless its review is named, and a break by `!` with the entry that says it
+//! (#24 step 147).
 
 use alloc::collections::BTreeSet;
 use core::ops::RangeInclusive;
 
 use crate::{
-    history::synthetic_merge,
+    history::{header_prefix, synthetic_merge},
+    release::{CHANGELOG, breaking, unreleased_entries},
     steps::{Cmd, Dir, Failure, verdict},
 };
 
@@ -382,6 +384,83 @@ pub fn citations_gate(log: &str, main: &str) -> Result<(), Failure> {
         );
     }
     verdict("the history breaks the citation rules", problems)
+}
+
+/// The footers by which a commit marked `!` says what it breaks, as Conventional Commits
+/// writes them: `BREAKING CHANGE:` and its synonym `BREAKING-CHANGE:`. A line opening one,
+/// then saying what breaks (a footer with nothing after it says nothing), counts anywhere in
+/// the message: the gate does not tell the footers from the body.
+const BREAKING_FOOTERS: [&str; 2] = ["BREAKING CHANGE:", "BREAKING-CHANGE:"];
+
+/// The commits [`breaking_marks_gate`] reads the changelog of, by their full hashes.
+///
+/// Those of `log` (the output of [`citations_log_command`]) whose header carries `!`
+/// (`type(scope)!: summary`) and whose message has no line opening one of
+/// `BREAKING_FOOTERS`, at its start, in that case, then more than white space.
+#[must_use]
+pub fn marked_commits(log: &str) -> Vec<&str> {
+    log.split('\u{1e}')
+        .filter_map(|record| record.split_once('\u{1f}'))
+        .filter(|(_, message)| {
+            header_prefix(message.lines().next().unwrap_or_default()).1
+                && !message.lines().any(|line| {
+                    BREAKING_FOOTERS.iter().any(|footer| {
+                        line.strip_prefix(footer)
+                            .is_some_and(|said| !said.trim().is_empty())
+                    })
+                })
+        })
+        .map(|(hash, _)| hash)
+        .collect()
+}
+
+/// Gives `CHANGELOG.md` as `revision` holds it, its bytes as recorded, never through a
+/// filter or a conversion (`git cat-file blob`): what [`breaking_marks_gate`] compares, for
+/// a commit and its parent (`<commit>^`).
+#[must_use]
+pub fn changelog_at_command(revision: &str) -> Cmd {
+    Cmd::new(
+        "git",
+        &["cat-file", "blob", &format!("{revision}:{CHANGELOG}")],
+        Dir::Root,
+    )
+}
+
+/// Checks that each commit marked `!` says what it breaks in the changelog.
+///
+/// `marked` holds, for each commit of [`marked_commits`], its full hash, then `CHANGELOG.md`
+/// as its parent and as itself hold it ([`changelog_at_command`]). The commit adds or
+/// rewrites a breaking entry of `[Unreleased]` (an entry opening `- **Breaking`, read whole
+/// across its lines as the changelog's gates read it): one of its breaking entries is
+/// not, word for word, one of its parent's. A commit with a `BREAKING CHANGE:` footer that
+/// says what breaks is not read ([`marked_commits`]): its footer says it. The other way, a breaking entry
+/// added without `!`, is the bang gate's (`breaking_bang_gate`).
+///
+/// # Errors
+///
+/// Returns one line per commit at fault, naming it by its short hash and what to write.
+pub fn breaking_marks_gate(marked: &[(&str, String, String)]) -> Result<(), Failure> {
+    let breaking_entries = |changelog: &str| -> BTreeSet<String> {
+        unreleased_entries(changelog)
+            .into_iter()
+            .map(|(_, entry)| entry)
+            .filter(|entry| breaking(entry))
+            .collect()
+    };
+    let problems = marked
+        .iter()
+        .filter(|(_, before, after)| breaking_entries(after).is_subset(&breaking_entries(before)))
+        .map(|(hash, _, _)| {
+            let short: String = hash.chars().take(7).collect();
+            format!(
+                "commit {short}: its header carries `!`, but it adds or rewrites no breaking \
+                 entry of {CHANGELOG}'s [Unreleased] and has no `BREAKING CHANGE:` footer that \
+                 says what breaks: add the entry that says it (`- **Breaking:** …`), or drop \
+                 the `!`"
+            )
+        })
+        .collect();
+    verdict("the history breaks the breaking rule", problems)
 }
 
 #[cfg(test)]

@@ -62,7 +62,8 @@ pub use cli::{
     mutants_steps, mutation_target,
 };
 pub use commit_citations::{
-    CITATIONS_SINCE, DEPENDABOT_SIGN_OFF, citations_gate, citations_log_command, commit_hashes_gate,
+    CITATIONS_SINCE, DEPENDABOT_SIGN_OFF, breaking_marks_gate, changelog_at_command,
+    citations_gate, citations_log_command, commit_hashes_gate, marked_commits,
 };
 pub use commits::{
     CI_MARKER, CI_MARKER_EXEMPT, CI_PARTS_MARKER, COMMIT_HEADER_MAX, COMMIT_SCOPE_EXTRAS,
