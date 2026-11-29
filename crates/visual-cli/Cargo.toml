@@ -1,6 +1,6 @@
 [package]
 name = "visual-cli"
-description = "Visual offline renderer: renders the visual conformance cases to image hashes, and checks or rewrites their references and the display corpus's bytes"
+description = "Visual offline renderer: renders the visual conformance cases to image hashes and to image files for the oracle (export), prints the values a case holds (read), and checks or rewrites their references and the display corpus's bytes"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

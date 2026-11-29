@@ -20,8 +20,17 @@ The independent conformance oracle. For every case of `conformance/` and every r
 | `src/visual-oracle.ts` | The verdict on the visual corpus, one line per case: the exported file's size, the first value that is not the definition's (by image, row, column and channel), a file that shrank or grew while read, and its image hash against the reference, each problem with its remedy; it reads the references only as visual-cli bless writes them, refusing any other text and references naming no case, so that no corpus is judged empty |
 | `src/cli.ts`, `src/bin.ts` | The command-line tool (exit 0, 1 or 2; one `error:` line on failure or misuse; `help` prints the usage) |
 
+Its tests and its verdict read what the native side built and wrote: the differential test of `src/visual-inputs.ts` has cargo build `visual-cli` from the current source and runs the binary cargo names, and `pnpm oracle` judges the corpora the two command-line tools exported, which `cargo xtask check` prepares before this package's checks. To prepare them by hand, from the repository root:
+
+```sh
+cargo run -p audio-cli -- export conformance target/conformance
+cargo run -p visual-cli -- export conformance/visual target/visual-conformance
+```
+
+Then, in this folder:
+
 ```sh
 pnpm oracle   # judge the corpora exported to ../../target/conformance and ../../target/visual-conformance
-pnpm check    # types, lint, unit tests at 100% coverage, then the oracle itself
+pnpm check    # types, lint, unit tests at 100% coverage (they build and run visual-cli), then the oracle itself
 node src/bin.ts help   # the usage (`visual` is always the visual mode's keyword: an audio corpus in a directory of that name is given as `./visual`)
 ```

@@ -34,6 +34,10 @@ Values are hashed by their bits, never by their value: `0` and `-0` differ, ever
 
 The hash is written as 64 lowercase hexadecimal digits, the first byte of the digest first.
 
+## Exported images
+
+`visual-cli export` writes the images of every visual case to one file, `<case>.rgba32f`, for the independent oracle to reread. The file holds the bit pattern of every value of every image, each as an unsigned 32-bit integer, little-endian, image after image, in the order of "Input" above: exactly the bytes hashed from offset 32, and nothing else, no header and no number of images. Its size is width × height × 16 bytes per image, and its image hash is the SHA-256 of the 32 bytes of the header, the file's bytes, then the number of images. The rate, the size, the encoding (`1`, the only one so far) and the number of images are the case's, never read from the file. The file is not part of the hash's version: a change to it changes its writer (`visual-cli`'s `export`) and its reader (the oracle's `src/visual-oracle.ts`) together, in one commit that says why.
+
 ## Versioning
 
 The tag names the version of the scheme. Any change to the hashed bytes (their order, a field, a width, the hash function) takes a new tag (`image-hash/2`, …), never reused, and changes every reference hash, with a commit that says why. An image hash is only compared with a hash of the same version.
