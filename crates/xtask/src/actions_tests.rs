@@ -2179,6 +2179,25 @@ fn rules() -> Vec<Rule> {
 fn history_rules() -> Vec<Rule> {
     vec![
         (
+            "breaking_marks_gate",
+            Action::HistoryGate,
+            "step: the history breaks the breaking rule: commit 1b2b3b4: its header carries `!`, but it adds or rewrites no breaking entry of CHANGELOG.md's [Unreleased] and has no `BREAKING CHANGE:` footer that says what breaks: add the entry that says it (`- **Breaking:** …`), or drop the `!`",
+            |fake| {
+                put(
+                    fake,
+                    &format!("capture {}", crate::tests::CITATIONS_LISTED.0),
+                    "\u{1e}1b2b3b4b5b\u{1f}feat!: break\n",
+                );
+                for revision in ["1b2b3b4b5b^", "1b2b3b4b5b"] {
+                    put(
+                        fake,
+                        &format!("capture {}", crate::changelog_at_command(revision).line()),
+                        "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- **Breaking:** `a`.\n",
+                    );
+                }
+            },
+        ),
+        (
             "citations_gate",
             Action::HistoryGate,
             "step: the history breaks the citation rules: commit 1b2b3b4: it cites `D15` bare, which reads as a finding of a review it does not name: write a decision as `decision D15`",
@@ -2253,6 +2272,7 @@ const HISTORY_GATES: &[&str] = &[
     "breaking_bang_gate",
     "commit_hashes_gate",
     "citations_gate",
+    "breaking_marks_gate",
 ];
 
 /// The gates a step doing `action` runs: every action is classed here, with no wildcard, so

@@ -11,7 +11,8 @@ use crate::{
     citations::{citation_gate, citation_sources},
     cli::{bless, conformance},
     commit_citations::{
-        CITATIONS_SINCE, citations_gate, citations_log_command, commit_hashes_gate, listed_commits,
+        CITATIONS_SINCE, breaking_marks_gate, changelog_at_command, citations_gate,
+        citations_log_command, commit_hashes_gate, listed_commits, marked_commits,
     },
     commits::SCOPES_SINCE,
     conflicts::{GIT_ATTRIBUTES, binary_suffixes, conflict_marker_gate},
@@ -152,7 +153,9 @@ pub(crate) fn is_deletion(object: &str) -> bool {
 
 /// Reads the history of `main` and checks the gate's pins in it ([`pins_gate`]), then
 /// reads the history of `HEAD` and checks it, how its messages cite ([`citations_gate`]),
-/// and that no tracked file names one of its commits by its hash ([`commit_hashes_gate`]).
+/// that each commit marked `!` says what it breaks ([`breaking_marks_gate`], reading the
+/// changelog of each and of its parent), and that no tracked file names one of its commits
+/// by its hash ([`commit_hashes_gate`]).
 pub(crate) fn history(runner: &mut dyn Runner) -> Result<(), Failure> {
     let (base, against) = main_base(runner, "the commits the history gate is pinned to")?;
     let ancestors = runner.capture(&pins_command(&base)).map_err(|failure| {
@@ -171,6 +174,15 @@ pub(crate) fn history(runner: &mut dyn Runner) -> Result<(), Failure> {
     let cited = runner
         .capture(&citations_log_command(CITATIONS_SINCE))
         .map_err(|failure| Failure::from(format!("cannot read the history: {failure}")))?;
+    let mut marked = Vec::new();
+    for hash in marked_commits(&cited) {
+        let [before, after] = [format!("{hash}^"), hash.to_owned()].map(|revision| {
+            runner
+                .capture(&changelog_at_command(&revision))
+                .map_err(|failure| Failure::from(format!("cannot read the history: {failure}")))
+        });
+        marked.push((hash, before?, after?));
+    }
     let messages = messages?;
     let paths = tracked_text_files(runner)?;
     let sources = read_tracked_texts(runner, paths)?;
@@ -180,6 +192,7 @@ pub(crate) fn history(runner: &mut dyn Runner) -> Result<(), Failure> {
         breaking_bang_gate(&breaking),
         commit_hashes_gate(&sources, &listed_commits(&messages), &pins),
         citations_gate(&cited, &ancestors),
+        breaking_marks_gate(&marked),
     ])
 }
 
