@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The history gate refuses a tracked file that names a commit by its hash (`commit_hashes_gate`, #24 step 147): a word of seven to forty lowercase hexadecimal digits, a digit and a letter among them, that names a commit of the history, since a rebase rewrites it; a measurement or a change is named by its date and its content. A content's digest (after `SHA-256`, or of sixty-four digits) and the gate's pins are kept.
+
 ## [0.21.0] - 2026-12-06
 
 ### Added

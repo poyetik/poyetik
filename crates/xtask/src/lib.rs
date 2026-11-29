@@ -16,6 +16,7 @@ mod actions;
 mod changes;
 mod citations;
 mod cli;
+mod commit_citations;
 mod commits;
 mod conflicts;
 mod constructors;
@@ -60,6 +61,7 @@ pub use cli::{
     bless_benchmarks_steps, bless_command, bless_step, cli, conformance_command, file_at,
     mutants_steps, mutation_target,
 };
+pub use commit_citations::commit_hashes_gate;
 pub use commits::{
     CI_MARKER, CI_MARKER_EXEMPT, CI_PARTS_MARKER, COMMIT_HEADER_MAX, COMMIT_SCOPE_EXTRAS,
     COMMIT_TYPES, SCOPES_SINCE, ci_marker, ci_outputs, ci_parts, ci_parts_marker, commit_msg_gate,
