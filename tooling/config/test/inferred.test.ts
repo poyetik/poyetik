@@ -1,0 +1,199 @@
+import path from "node:path";
+import { ESLint, Linter, type Rule } from "eslint";
+import tseslint from "typescript-eslint";
+import { beforeAll, expect, test } from "vitest";
+import { INFERRED_RULE, inferredMessage, inferredRule } from "../inferred.ts";
+
+/** Whether `value` is a rule module: an object with a `create` function. */
+function isRule(value: unknown): value is Rule.RuleModule {
+  return typeof value === "object" && value !== null && "create" in value && typeof value.create === "function";
+}
+
+/** The policy's plugin entry `name` in `config`, as ESLint resolved it, or undefined. */
+function pluginRule(config: unknown, name: string): unknown {
+  const plugins: unknown = typeof config === "object" && config !== null ? Reflect.get(config, "plugins") : undefined;
+  const poyetik: unknown = typeof plugins === "object" && plugins !== null ? Reflect.get(plugins, "poyetik") : undefined;
+  const rules: unknown = typeof poyetik === "object" && poyetik !== null ? Reflect.get(poyetik, "rules") : undefined;
+  return typeof rules === "object" && rules !== null ? Reflect.get(rules, name) : undefined;
+}
+
+/**
+ * The rule as ESLint loads it, through this package's eslint.config.js, which calls `strict`
+ * as every package's does: the instance every package lints with, so that these tests run
+ * the rule the policy ships (and the one the coverage of this package measures, ESLint
+ * loading its configuration natively, beside the copy the tests import).
+ */
+let shipped: Rule.RuleModule = inferredRule;
+
+beforeAll(async () => {
+  const eslint = new ESLint({ cwd: path.join(import.meta.dirname, "..") });
+  const rule = pluginRule(await eslint.calculateConfigForFile(path.join(import.meta.dirname, "..", "eslint.ts")), INFERRED_RULE);
+  if (!isRule(rule)) {
+    throw new Error("the shared configuration has no rule poyetik/inferred-type-parameters");
+  }
+  shipped = rule;
+}, 60_000);
+
+/** What `rule` reports in `code`: each type parameter no required argument carries, as `<callable>: <parameter>`. */
+function reported(rule: Rule.RuleModule, code: string): string[] {
+  const linter = new Linter({ configType: "flat" });
+  const messages = linter.verify(
+    code,
+    { files: ["**/*.ts"], languageOptions: { parser: tseslint.parser }, plugins: { poyetik: { rules: { [INFERRED_RULE]: rule } } }, rules: { [`poyetik/${INFERRED_RULE}`]: "error" } },
+    "probe.ts",
+  );
+  return messages.map(({ ruleId, message }) => {
+    const named = /^Infer `([^`]+)` of `([^`]+)` from/u.exec(message);
+    if (ruleId !== `poyetik/${INFERRED_RULE}` || named === null) {
+      throw new Error(`not the rule's message: ${message}`);
+    }
+    const [, parameter = "", callable = ""] = named;
+    expect(message).toBe(inferredMessage(parameter, callable));
+    return `${callable}: ${parameter}`;
+  });
+}
+
+/**
+ * What the shipped rule reports in `code`, which the copy the tests import reports alike: both
+ * run every case, so that each instance is measured whole.
+ */
+function found(code: string): string[] {
+  const shippedFinds = reported(shipped, code);
+  expect(reported(inferredRule, code)).toStrictEqual(shippedFinds);
+  return shippedFinds;
+}
+
+test("loads the shipped rule, not the copy the tests import", () => {
+  expect(shipped).not.toBe(inferredRule);
+});
+
+test("refuses a type parameter no required argument carries, in every exported callable", () => {
+  expect(
+    found(`
+      export function optional<T>(rate: number, value?: T): T | number { return value ?? rate; }
+      export function defaulted<T>(value: T | number = 0): T | number { return value; }
+      export function rest<T>(...values: T[]): T[] { return values; }
+      export function returned<T>(text: string): T[] { return [text].flatMap(() => []); }
+      export function self<T>(this: T, text: string): string { return text; }
+      export function untyped<T>(value): T { return value; }
+      export default function <T>(text?: T): string { return String(text); }
+      export const arrow = <T>(text?: T): string => String(text);
+      export const expression = function <T>(text?: T): string { return String(text); };
+      export class Holder {
+        static make<T>(text?: T): string { return String(text); }
+        take<T>(text?: T): string { return String(text); }
+        public named<T>(text?: T): string { return String(text); }
+        ["computed"]<T>(text?: T): string { return String(text); }
+      }
+      export default class { take<T>(text?: T): string { return String(text); } }
+    `),
+  ).toStrictEqual([
+    "optional: T",
+    "defaulted: T",
+    "rest: T",
+    "returned: T",
+    "self: T",
+    "untyped: T",
+    "default: T",
+    "arrow: T",
+    "expression: T",
+    "Holder.make: T",
+    "Holder.take: T",
+    "Holder.named: T",
+    'Holder.["computed"]: T',
+    "default.take: T",
+  ]);
+});
+
+test("accepts a type parameter a required argument carries, however deep in its type", () => {
+  expect(
+    found(`
+      export function direct<T>(value: T): T { return value; }
+      export function element<T>(values: readonly T[]): T[] { return [...values]; }
+      export function callback<T>(make: () => T): T { return make(); }
+      export function record<K extends string>(keys: Readonly<Record<K, number>>): K[] { return []; }
+      export function second<A, B>(first: A, other: B): [A, B] { return [first, other]; }
+      export function plain(rate: number): number { return rate; }
+      export const arrow = <T>(value: T): T => value;
+      export class Holder { static make<T>(value: T): T { return value; } }
+    `),
+  ).toStrictEqual([]);
+});
+
+test("names each type parameter apart, a carried one and a free one of one signature", () => {
+  expect(found("export function mixed<A, B>(first: A, other?: B): A { return first; }")).toStrictEqual(["mixed: B"]);
+  // A name that only looks like the parameter's, qualified or as a value, carries nothing.
+  expect(found("export function look<T>(value: Space.T, other: typeof T): void {}")).toStrictEqual(["look: T"]);
+});
+
+test("reads no implementation behind overloads, each overload instead", () => {
+  expect(
+    found(`
+      export function stage(rate: number): number;
+      export function stage<O>(rate: number, output: O): O;
+      export function stage<O>(rate: number, output?: O): O | number { return output ?? rate; }
+      export function free(rate: number): number;
+      export function free<O>(rate: number, output?: O): O | number;
+      export function free<O>(rate: number, output?: O): O | number { return output ?? rate; }
+      export class Holder {
+        load(rate: number): number;
+        load<O>(rate: number, output: O): O;
+        load<O>(rate: number, output?: O): O | number { return output ?? rate; }
+        static open(rate: number): number;
+        open<O>(rate: number, output?: O): O | number { return output ?? rate; }
+      }
+    `),
+  ).toStrictEqual(["free: O", "Holder.open: O"]);
+});
+
+test("reads no callable that is not exported, nor a method that is not public", () => {
+  expect(
+    found(`
+      function local<T>(text?: T): string { return String(text); }
+      local("a statement that holds no modifier");
+      const arrow = <T>(text?: T): string => String(text);
+      class Local { take<T>(text?: T): string { return String(text); } }
+      export class Holder {
+        private hidden<T>(text?: T): string { return String(text); }
+        protected inherited<T>(text?: T): string { return String(text); }
+        #own<T>(text?: T): string { return String(text); }
+        constructor(readonly rate: number) {}
+      }
+      export interface Shape { take<T>(text?: T): string }
+      export const value = 1, missing;
+      export let later: <T>(text?: T) => string;
+    `),
+  ).toStrictEqual([]);
+});
+
+test("reports each finding at its parameter's name, with the policy's message", () => {
+  for (const rule of [shipped, inferredRule]) {
+    const linter = new Linter({ configType: "flat" });
+    const messages = linter.verify(
+      "const rate = 1;\nexport function loaded<Stage>(output?: Stage): Stage | number {\n  return output ?? rate;\n}\n",
+      { files: ["**/*.ts"], languageOptions: { parser: tseslint.parser }, plugins: { poyetik: { rules: { [INFERRED_RULE]: rule } } }, rules: { [`poyetik/${INFERRED_RULE}`]: "error" } },
+      "probe.ts",
+    );
+    expect(messages.map(({ ruleId, message, line, column, endLine, endColumn }) => ({ ruleId, message, line, column, endLine, endColumn }))).toStrictEqual([
+      {
+        ruleId: "poyetik/inferred-type-parameters",
+        message: inferredMessage("Stage", "loaded"),
+        line: 2,
+        column: 24,
+        endLine: 2,
+        endColumn: 29,
+      },
+    ]);
+  }
+  expect(inferredMessage("O", "loadPatch")).toBe(
+    "Infer `O` of `loadPatch` from a required argument, or split the signature into overloads that name it only where one carries it, so that no caller names a type its value does not have.",
+  );
+});
+
+test("the shared configuration, loaded as ESLint loads a package's, refuses it and accepts its overloads", async () => {
+  // This package's own eslint.config.js, which calls `strict` as every package's does, loaded by
+  // ESLint itself: the rule is wired into the policy every package lints with.
+  const eslint = new ESLint({ cwd: path.join(import.meta.dirname, ".."), ignore: false });
+  const [result] = await eslint.lintFiles([path.join(import.meta.dirname, "policy", "uninferred.ts")]);
+  expect(result?.messages.map(({ ruleId, line }) => ({ ruleId, line }))).toStrictEqual([{ ruleId: "poyetik/inferred-type-parameters", line: 8 }]);
+}, 60_000);

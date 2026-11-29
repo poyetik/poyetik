@@ -96,6 +96,7 @@ test("each rule of the policy rejects what it forbids, and only that", async () 
     "param-reassign": ["no-param-reassign"],
     "let-never-reassigned": ["prefer-const"],
     "short-name": ["id-length"],
+    uninferred: ["poyetik/inferred-type-parameters"],
     shadow: ["@typescript-eslint/no-shadow"],
     var: ["no-var"],
     "with-resolvers": ["no-restricted-properties"],
