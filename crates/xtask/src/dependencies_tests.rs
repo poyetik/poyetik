@@ -208,8 +208,8 @@ fn pins_the_bit_defining_dependencies_real_cargo_metadata_lists() {
 #[test]
 fn pins_every_crate_a_case_reader_reaches_through_normal_or_build_dependencies() {
     // audio-cli reaches b through a build dependency and c through b, a cycle back to
-    // audio-cli; d only through a development dependency, e through nothing, f through a
-    // crate the metadata does not list.
+    // audio-cli; d only through a development dependency, e through nothing (nor h, which e
+    // reaches), f through a crate the metadata does not list.
     let metadata = r#"{"packages":[
         {"name":"audio-cli","dependencies":[
             {"name":"b","kind":"build","path":"/b"},{"name":"d","kind":"dev","path":"/d"},
@@ -217,7 +217,7 @@ fn pins_every_crate_a_case_reader_reaches_through_normal_or_build_dependencies()
         {"name":"b","dependencies":[{"name":"c","path":"/c"},{"name":"x","req":"1"}]},
         {"name":"c","dependencies":[{"name":"audio-cli","path":"/a"},{"name":"x","req":"1"}]},
         {"name":"d","dependencies":[{"name":"x","req":"1"}]},
-        {"name":"e","dependencies":[{"name":"x","req":"1"}]},
+        {"name":"e","dependencies":[{"name":"x","req":"1"},{"name":"h","path":"/h"}]},
         {"name":"f","dependencies":[{"name":"x","req":"1"}]}]}"#;
     let reader = "conformance case reader";
     assert_eq!(
