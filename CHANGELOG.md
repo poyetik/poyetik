@@ -77,6 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `visual_core::Image::rows`, an image's rows from the top, to read, as `visual_core::Image::rows_mut` gives them to write.
 - `visual-cli export <dir> <out>` writes the images of every case of `<dir>/cases` to `<out>/<case>.rgba32f`, each value a little-endian 32-bit float, row by row from the top, image after image, for the independent oracle to reread: a file started empty and appended to one row at a time, so that no case is held whole.
+- `visual-cli read <case.json>` prints the values of a visual case as the commands hold them, once checked, as one line of JSON (or refuses it, naming the field), so that another reader of the corpus can be compared with it text by text; `visual_boxes::Square::side` and `Square::cycle` give the side and the cycle a square is made with.
 - The oracle judges the visual corpus (`node src/bin.ts visual <visual conformance dir> <dir of exported images>`, in `tooling/oracle`): for every case, the images `visual-cli export` wrote must be the exact size the case declares, hold in every value the bits of the square's definition, computed again in exact integers from `spec/visual-design.md`, and hash to the case's reference by its own image hash (`image-hash/1`, written again from `spec/image-hash.md` and tested against its vectors); a file is read row by row, never whole, and the first wrong value is named by image, row, column and channel.
 
 ### Changed

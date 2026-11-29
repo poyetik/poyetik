@@ -504,6 +504,34 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_case_to_one_line_of_its_values_or_refuses_it_on_one_error_line() {
+        let case = format!("{}/cases/square-320x180-at-60.json", corpus());
+        let output = visual_cli(&[OsStr::new("read"), OsStr::new(&case)]);
+        assert_eq!(output.status.code(), Some(0_i32), "a valid case is read");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "{\"rate\":[60,1],\"width\":320,\"height\":180,\"first\":0,\"images\":120,\"square\":{\"side\":21845,\"cycle\":[2,1]}}\n",
+            "its values, on one line of stdout"
+        );
+        assert!(output.stderr.is_empty(), "nothing on stderr");
+        let invalid = format!("{}/invalid/cases/cycle-0.json", corpus());
+        let refused = visual_cli(&[OsStr::new("read"), OsStr::new(&invalid)]);
+        assert_eq!(
+            refused.status.code(),
+            Some(1_i32),
+            "an invalid case is refused"
+        );
+        assert!(refused.stdout.is_empty(), "nothing on stdout");
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            said.starts_with(&format!("error: {invalid}: "))
+                && said.ends_with('\n')
+                && said.lines().count() == 1,
+            "one error line naming the file: {said}"
+        );
+    }
+
+    #[test]
     fn fails_with_exit_code_1_naming_the_file() {
         assert_error(
             &visual_cli(&[OsStr::new("render"), OsStr::new("missing.json")]),
