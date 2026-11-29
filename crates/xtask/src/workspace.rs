@@ -766,6 +766,10 @@ impl Coverage {
 /// before each export so that no file from an earlier run is judged.
 pub const CONFORMANCE_EXPORT: &str = "target/conformance";
 
+/// Where `visual-cli export` writes the images of every visual conformance case, for the
+/// oracle, emptied before each export so that no file from an earlier run is judged.
+pub const VISUAL_EXPORT: &str = "target/visual-conformance";
+
 /// Where cargo-mutants writes the report of its run, emptied before each run so that the
 /// gates read only what this run found.
 pub const MUTANTS_OUT: &str = "mutants.out";

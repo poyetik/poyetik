@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run --coverage",
-    "oracle": "node src/bin.ts ../../conformance ../../target/conformance",
+    "oracle": "node src/bin.ts ../../conformance ../../target/conformance && node src/bin.ts visual ../../conformance/visual ../../target/visual-conformance",
     "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm oracle"
   },
   "engines": {

@@ -188,8 +188,8 @@ pub use workspace::{
     MUTATION_BASES, Measured, Mode, NATIVE_PACKAGES, NATIVE_TARGETS, NIGHTLY_TOOLCHAIN,
     NO_STD_NOT_PORTABLE, OnFailure, PACKAGES, PORTABILITY_PACKAGES, PORTABILITY_TARGETS, Package,
     RUST_CRATES, Reading, RustCrate, SOURCE_KINDS, STRYKER_INCREMENTAL, SourceKind, SourceRole,
-    UNVIABLE_REPORT, UNVIABLE_REVIEWED, UNVIABLE_UPLOAD, WASM_PACKAGES, WASM_TARGET, build_outputs,
-    code_sources, crates_in, library_lints_gate, mutation_jobs, needed_builds,
+    UNVIABLE_REPORT, UNVIABLE_REVIEWED, UNVIABLE_UPLOAD, VISUAL_EXPORT, WASM_PACKAGES, WASM_TARGET,
+    build_outputs, code_sources, crates_in, library_lints_gate, mutation_jobs, needed_builds,
     no_std_portability_gate, package_jsons, reading_of, source_kinds, source_kinds_gate,
     stryker_sources, ts_sources, typescript_reports,
 };
