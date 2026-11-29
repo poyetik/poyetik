@@ -250,6 +250,8 @@ fn refuses_arguments_that_form_no_command() {
         (&["paint"][..], "unknown command \"paint\""),
         (&["render"][..], "render expects <case.json>"),
         (&["render", "a", "b"][..], "render expects <case.json>"),
+        (&["read"][..], "read expects <case.json>"),
+        (&["read", "a", "b"][..], "read expects <case.json>"),
         (&["check"][..], "check expects <dir>"),
         (&["check", "a", "b"][..], "check expects <dir>"),
         (&["bless"][..], "bless expects <dir>"),
@@ -297,6 +299,65 @@ fn renders_one_case_to_its_hash() {
     assert_eq!(
         run(
             &args(&["render", "a.json"]),
+            &mut memory,
+            &mut Pipe(io::ErrorKind::StorageFull)
+        ),
+        Err(CliError::Failed(
+            "cannot write to stdout: no storage space".to_owned()
+        )),
+        "a stdout that cannot be written"
+    );
+}
+
+#[test]
+fn reads_one_case_to_its_values_on_one_line() {
+    let mut memory = Memory::with(&[
+        ("a.json", SMALL),
+        (
+            "far.json",
+            r#"{"rate": [1000, 1], "width": 16384, "height": 1, "first": 18446744073709551615,
+          "images": 1, "square": {"side": 65536, "cycle": [4294967295, 4294967294]}}"#,
+        ),
+    ]);
+    assert_eq!(
+        run_words(&mut memory, &["read", "a.json"]),
+        (
+            Ok(()),
+            "{\"rate\":[24000,1001],\"width\":17,\"height\":9,\"first\":3,\"images\":5,\"square\":{\"side\":40000,\"cycle\":[1001,1000]}}\n"
+                .to_owned()
+        ),
+        "every value, in the order of a case file"
+    );
+    assert_eq!(
+        run_words(&mut memory, &["read", "far.json"]),
+        (
+            Ok(()),
+            "{\"rate\":[1000,1],\"width\":16384,\"height\":1,\"first\":18446744073709551615,\"images\":1,\"square\":{\"side\":65536,\"cycle\":[4294967295,4294967294]}}\n"
+                .to_owned()
+        ),
+        "every value at its largest, the first index exact"
+    );
+    assert_eq!(
+        run_words(&mut memory, &["read", "missing.json"]).0,
+        Err(CliError::Failed(
+            "cannot read missing.json: no such file".to_owned()
+        )),
+        "a missing file"
+    );
+    let mut invalid = Memory::with(&[("bad.json", r#"{"rate": [0, 1]}"#)]);
+    assert_eq!(
+        run_words(&mut invalid, &["read", "bad.json"]),
+        (
+            Err(CliError::Failed(
+                "bad.json: missing field `width` at line 1 column 16".to_owned()
+            )),
+            String::new()
+        ),
+        "an invalid case, named, nothing printed"
+    );
+    assert_eq!(
+        run(
+            &args(&["read", "a.json"]),
             &mut memory,
             &mut Pipe(io::ErrorKind::StorageFull)
         ),
