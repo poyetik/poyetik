@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ImageHasher, LINEAR_RGBA_F32 } from "../src/image-hash.ts";
+import { expectedRow, placement } from "../src/square.ts";
+import { parseVisualCase } from "../src/visual-inputs.ts";
 import { renders } from "./fixtures.ts";
 
 // Runs the real entry point (disk, process) on a corpus in a temporary directory.
@@ -100,6 +103,64 @@ test("refuses every case of the shared rejection corpus, read from disk as audio
   }
 });
 
+/** The shared rejection corpus of visual case files, found by walking up as {@link invalidCases} is. */
+function invalidVisualCases(): string {
+  return join(invalidCases(), "..", "..", "visual", "invalid", "cases");
+}
+
+/**
+ * Writes a visual corpus of one valid case, `square` (3 × 2 pixels, one image), in the test's
+ * directory: its case file and reference in `vis`, its exact images in `out`; returns those
+ * images and their hash.
+ */
+function writeVisualCorpus(): { readonly bytes: Uint8Array; readonly hash: string } {
+  const text = JSON.stringify({ rate: [25, 1], width: 3, height: 2, first: 0, images: 1, square: { side: 32_768, cycle: [2, 1] } });
+  const declared = parseVisualCase(text, "square");
+  const bytes = Uint8Array.from([0, 1].flatMap((row) => [...expectedRow(placement(declared, 0n), 3, row)]));
+  const hasher = new ImageHasher({ rate: declared.rate, width: 3, height: 2, encoding: LINEAR_RGBA_F32 });
+  hasher.update(bytes);
+  const hash = hasher.digest(1n);
+  mkdirSync(join(dir, "vis", "cases"), { recursive: true });
+  mkdirSync(join(dir, "out"), { recursive: true });
+  writeFileSync(join(dir, "vis", "cases", "square.json"), text);
+  writeFileSync(join(dir, "vis", "references.json"), JSON.stringify({ square: hash }));
+  writeFileSync(join(dir, "out", "square.rgba32f"), bytes);
+  return { bytes, hash };
+}
+
+test("refuses every case of the shared visual rejection corpus, read from disk as visual-cli reads it", async () => {
+  const names = readdirSync(invalidVisualCases()).filter((name) => name.endsWith(".json"));
+  expect(names.length).toBeGreaterThanOrEqual(30);
+  for (const name of names) {
+    // The corpus of one valid case, whose case file is replaced by the invalid one: the
+    // case file alone is at fault.
+    rmSync(join(dir, "vis"), { recursive: true, force: true });
+    rmSync(join(dir, "out"), { recursive: true, force: true });
+    writeVisualCorpus();
+    const file = join(dir, "vis", "cases", "square.json");
+    copyFileSync(join(invalidVisualCases(), name), file);
+    vi.resetModules();
+    const { stdout, stderr } = await runBin(["visual", join(dir, "vis"), join(dir, "out")]);
+    expect(process.exitCode, name).toBe(1);
+    expect(stdout, name).not.toMatch(/^ok /m);
+    expect(`${stdout}${stderr}`, name).toMatch(new RegExp(`^(FAIL {5}InputError: invalid conformance input: square\\b|error: cannot read ${file}: larger than 65536 bytes$|error: ${file}: )`, "m"));
+    vi.restoreAllMocks();
+  }
+});
+
+test("judges a visual corpus on disk, its images read from the exported file, and fails one wrong bit", async () => {
+  const { bytes, hash } = writeVisualCorpus();
+  expect(await runBin(["visual", join(dir, "vis"), join(dir, "out")])).toStrictEqual({ stdout: `ok       square ${hash}\n`, stderr: "" });
+  expect(process.exitCode).toBe(0);
+  bytes[3] = (bytes[3] ?? 0) ^ 0x01;
+  writeFileSync(join(dir, "out", "square.rgba32f"), bytes);
+  vi.resetModules();
+  const failed = await runBin(["visual", join(dir, "vis"), join(dir, "out")]);
+  expect(failed.stdout).toMatch(/^FAIL {5}square\.rgba32f: image 0, row 0, column 0, red: 0x[0-9a-f]{8}, not 0x[0-9a-f]{8}\n$/u);
+  expect(failed.stderr).toBe(`error: visual oracle failed on ${join(dir, "vis")} against ${join(dir, "out")}: 1 problem(s)\n`);
+  expect(process.exitCode).toBe(1);
+});
+
 test("fails with its message on stderr", async () => {
   const { stdout, stderr } = await runBin([join(dir, "missing"), dir]);
   expect(stdout).toBe("");
@@ -123,7 +184,7 @@ test("refuses a case file that is not UTF-8, with one error line naming it", asy
 test("rejects a usage error with one error line and exit code 2", async () => {
   const { stdout, stderr } = await runBin(["conf"]);
   expect(stdout).toBe("");
-  expect(stderr).toBe("error: expected <conformance dir> <dir of exported WAV files>, got 1 argument(s) (see: pnpm --filter @poyetik/oracle exec node src/bin.ts help)\n");
+  expect(stderr).toBe("error: expected <conformance dir> <dir of exported WAV files>, or visual <visual conformance dir> <dir of exported images>, got 1 argument(s) (see: pnpm --filter @poyetik/oracle exec node src/bin.ts help)\n");
   expect(process.exitCode).toBe(2);
 });
 
@@ -133,12 +194,12 @@ test.each(["../", "./"])("names, in a usage error, a command that runs as writte
   expect(hint).toBeDefined();
   const [program = "", ...args] = (hint ?? "").split(" ");
   const ran = spawnSync(program, args, { cwd: fileURLToPath(new URL(directory, import.meta.url)), encoding: "utf8" });
-  expect([ran.status, ran.stdout, ran.stderr]).toStrictEqual([0, "usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts help\n(in tooling/oracle)\n", ""]);
+  expect([ran.status, ran.stdout, ran.stderr]).toStrictEqual([0, "usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts visual <visual conformance dir> <dir of exported images>\n       node src/bin.ts help\n(in tooling/oracle)\n", ""]);
 });
 
 test("prints its usage on stdout when asked", async () => {
   const { stdout, stderr } = await runBin(["help"]);
-  expect(stdout).toBe("usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts help\n(in tooling/oracle)\n");
+  expect(stdout).toBe("usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts visual <visual conformance dir> <dir of exported images>\n       node src/bin.ts help\n(in tooling/oracle)\n");
   expect(stderr).toBe("");
   expect(process.exitCode).toBe(0);
 });

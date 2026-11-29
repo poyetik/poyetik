@@ -68,6 +68,42 @@ export function readBounded(path: string, limit: number): Uint8Array {
 }
 
 /**
+ * Runs `use` on the regular file at `path`, opened for reading from its start: its size when
+ * opened, and a reader that fills a buffer with its next bytes (fewer only at its end). The
+ * file is closed after `use`, whatever it does; anything but a regular file is refused
+ * before a read, as {@link readBounded} refuses it.
+ * @throws {Error} Naming `path`, when it cannot be opened or read, or is not a regular file.
+ */
+export function withFile<T>(path: string, use: (file: { readonly size: number; readonly read: (into: Uint8Array) => number }) => T): T {
+  const { descriptor, size } = naming("read", path, () => {
+    // Without waiting: opening a FIFO for reading would otherwise block until a writer comes.
+    const opened = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    const stats = fstatSync(opened);
+    if (!stats.isFile()) {
+      closeSync(opened);
+      throw new Error("not a regular file");
+    }
+    return { descriptor: opened, size: stats.size };
+  });
+  try {
+    const read = (into: Uint8Array): number =>
+      naming("read", path, () => {
+        let filled = 0;
+        for (;;) {
+          const got = readSync(descriptor, into.subarray(filled));
+          filled += got;
+          if (got === 0 || filled === into.length) {
+            return filled;
+          }
+        }
+      });
+    return use({ size, read });
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+/**
  * The names of the entries of the directory `dir`, in any order.
  * @throws {Error} Naming `dir`, when it cannot be listed.
  */

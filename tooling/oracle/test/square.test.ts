@@ -1,0 +1,152 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { expect, test } from "vitest";
+import { ImageHasher, LINEAR_RGBA_F32 } from "../src/image-hash.ts";
+import { expectedRow, placement, SUBPIXELS, type Placement } from "../src/square.ts";
+import { parseVisualCase, type VisualCase } from "../src/visual-inputs.ts";
+
+/**
+ * The visual conformance corpus, found by walking up from this file: the tests also run from
+ * a copy of the package (mutation testing sandbox), deeper in the repository.
+ */
+function corpus(): URL {
+  for (let directory = new URL("./", import.meta.url); directory.pathname !== "/"; directory = new URL("../", directory)) {
+    const candidate = new URL("conformance/visual/", directory);
+    if (existsSync(new URL("references.json", candidate))) {
+      return candidate;
+    }
+  }
+  throw new Error("conformance/visual/references.json not found");
+}
+
+/** The most pixels a case of the corpus may render to be checked here: the larger ones are the oracle's run on exported files. */
+const CHECKED_PIXELS = 1 << 20;
+
+/** The image hash of `declared` as this model renders it, image after image, row after row. */
+function modelHash(declared: VisualCase): string {
+  const hasher = new ImageHasher({ rate: declared.rate, width: declared.width, height: declared.height, encoding: LINEAR_RGBA_F32 });
+  for (let image = 0; image < declared.images; image += 1) {
+    const where = placement(declared, declared.first + BigInt(image));
+    for (let row = 0; row < declared.height; row += 1) {
+      hasher.update(expectedRow(where, declared.width, row));
+    }
+  }
+  return hasher.digest(BigInt(declared.images));
+}
+
+/** A case `width` × `height` pixels at `rate`, its square of `side` sweeping once per `cycle`. */
+function squareCase(width: number, height: number, side: number, rate: readonly [number, number] = [60, 1], cycle: readonly [number, number] = [1, 1]): VisualCase {
+  return { rate, width, height, first: 0n, images: 1, square: { side, cycle } };
+}
+
+/** The values of `row`, read back as floats: four per pixel, red, green, blue, alpha. */
+function floats(row: Uint8Array): number[] {
+  const view = new DataView(row.buffer);
+  return Array.from({ length: row.length / 4 }, (_value, index) => view.getFloat32(4 * index, true));
+}
+
+/** The bits of the values of `row`, as unsigned 32-bit integers. */
+function bits(row: Uint8Array): number[] {
+  const view = new DataView(row.buffer);
+  return Array.from({ length: row.length / 4 }, (_value, index) => view.getUint32(4 * index, true));
+}
+
+test("places a square of half the height sweeping a 4 × 2 image once a second at 60 images per second, worked by hand", () => {
+  // H = 8192 and W = 16 384 subpixel units, s = 32 768 × 8192 / 65 536 = 4096, so the left
+  // edge travels 12 288 units over a period p a = 60: ⌊r × 12 288 / 60⌋ = ⌊204.8 r⌋.
+  const square = squareCase(4, 2, 32_768);
+  expect(placement(square, 0n)).toStrictEqual({ left: 0, top: 2048, side: 4096 });
+  expect(placement(square, 1n)).toStrictEqual({ left: 204, top: 2048, side: 4096 });
+  expect(placement(square, 59n)).toStrictEqual({ left: 12_083, top: 2048, side: 4096 });
+  expect(placement(square, 60n)).toStrictEqual({ left: 0, top: 2048, side: 4096 });
+  expect(placement(square, 61n)).toStrictEqual({ left: 204, top: 2048, side: 4096 });
+});
+
+test("reads the rate and the cycle as fractions, each term where the definition puts it", () => {
+  // r = n q b mod p a, left = ⌊r × 12 288 / (p a)⌋: at 30 000 / 1001 images per second and a
+  // cycle of 3 / 2 seconds, p a = 90 000 and image 7 gives r = 7 × 1001 × 2 = 14 014.
+  const square = squareCase(4, 2, 32_768, [30_000, 1001], [3, 2]);
+  expect(placement(square, 7n).left).toBe(Math.floor((14_014 * 12_288) / 90_000));
+  // Swapping the terms of either fraction moves the square elsewhere.
+  expect(placement(squareCase(4, 2, 32_768, [1001, 30_000], [3, 2]), 7n).left).not.toBe(placement(square, 7n).left);
+  expect(placement(squareCase(4, 2, 32_768, [30_000, 1001], [2, 3]), 7n).left).not.toBe(placement(square, 7n).left);
+});
+
+test("rounds the side down to a subpixel unit and the top edge down, for an odd height", () => {
+  // H = 3 × 4096 = 12 288, s = ⌊12 288 × 21 845 / 65 536⌋ = 4095, top = ⌊(12 288 − 4095) / 2⌋ = 4096.
+  expect(placement(squareCase(2, 3, 21_845), 0n)).toStrictEqual({ left: 0, top: 4096, side: 4095 });
+  // s = ⌊4096 × 3 / 65 536⌋ = 0: a square too small for one subpixel unit has no side.
+  expect(placement(squareCase(1, 1, 3), 0n)).toStrictEqual({ left: 0, top: 2048, side: 0 });
+});
+
+test("keeps a square as wide as the image or wider still, clipped on the right", () => {
+  // A full-height square in a 1 × 4 image is 16 384 units wide, wider than the 4096 of the image.
+  expect(placement(squareCase(1, 4, 65_536), 37n)).toStrictEqual({ left: 0, top: 0, side: 16_384 });
+  // Exactly as wide: nothing to travel.
+  expect(placement(squareCase(1, 1, 65_536), 13n)).toStrictEqual({ left: 0, top: 0, side: 4096 });
+});
+
+test("places the square of the last index exactly, its product with the terms far beyond a number's precision", () => {
+  const last = (1n << 64n) - 1n;
+  const square = squareCase(16_384, 1, 1, [1000, 1], [0xffff_ffff, 0xffff_fffe]);
+  const period = 1000n * 0xffff_ffffn;
+  const remainder = (last * 1n * 0xffff_fffen) % period;
+  const travel = 16_384n * 4096n - 0n;
+  expect(placement(square, last).left).toBe(Number((remainder * travel) / period));
+  expect(placement(square, last).left).toBeLessThan(16_384 * 4096);
+});
+
+test("writes a row's exact coverage as each pixel's red, green and blue, and an alpha of 1", () => {
+  const where: Placement = { left: 204, top: 2048, side: 4096 };
+  // Each row covers 2048 units of the square's height; columns 0 and 1 cover 3892 and 204 of its width.
+  const expected = [(2048 * 3892) / 2 ** 24, (2048 * 204) / 2 ** 24, 0, 0];
+  for (const row of [0, 1]) {
+    expect(floats(expectedRow(where, 4, row))).toStrictEqual(expected.flatMap((value) => [value, value, value, 1]));
+  }
+  expect(floats(expectedRow(where, 4, 2))).toStrictEqual([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]);
+});
+
+test("writes an empty pixel as +0 and a covered one as the float of its coverage, little-endian", () => {
+  const row = expectedRow({ left: 0, top: 0, side: SUBPIXELS }, 2, 0);
+  expect(bits(row)).toStrictEqual([0x3f80_0000, 0x3f80_0000, 0x3f80_0000, 0x3f80_0000, 0, 0, 0, 0x3f80_0000]);
+  expect(Array.from(row.subarray(0, 4))).toStrictEqual([0, 0, 0x80, 0x3f]);
+  // The smallest coverage, one subpixel unit squared: 2⁻²⁴, a normal float.
+  expect(floats(expectedRow({ left: 4095, top: 4095, side: 1 }, 1, 0))).toStrictEqual([2 ** -24, 2 ** -24, 2 ** -24, 1]);
+});
+
+test("covers, summed over an image, exactly the area of the square inside it, for squares at every edge", () => {
+  const cases: readonly [Placement, number, number][] = [
+    [{ left: 0, top: 0, side: 0 }, 3, 2],
+    [{ left: 1, top: 4095, side: 8191 }, 3, 3],
+    [{ left: 5000, top: 17, side: 4096 * 3 }, 3, 4],
+    [{ left: 0, top: 0, side: 4096 * 5 }, 2, 5],
+    [{ left: 12_287, top: 6143, side: 1 }, 3, 2],
+  ];
+  for (const [where, width, height] of cases) {
+    let covered = 0;
+    for (let row = 0; row < height; row += 1) {
+      const values = floats(expectedRow(where, width, row));
+      for (let pixel = 0; pixel < width; pixel += 1) {
+        covered += (values[4 * pixel] ?? Number.NaN) * 2 ** 24;
+      }
+    }
+    const across = Math.min(where.left + where.side, width * SUBPIXELS) - where.left;
+    const down = Math.min(where.top + where.side, height * SUBPIXELS) - where.top;
+    expect(covered, JSON.stringify(where)).toBe(Math.max(across, 0) * Math.max(down, 0));
+  }
+});
+
+test("renders, from the definition alone, the reference hash of every case of the corpus up to a million pixels", () => {
+  const references: unknown = JSON.parse(readFileSync(new URL("references.json", corpus()), "utf8"));
+  const names = readdirSync(new URL("cases/", corpus())).filter((file) => file.endsWith(".json"));
+  let checked = 0;
+  for (const file of names) {
+    const name = file.slice(0, -".json".length);
+    const declared = parseVisualCase(readFileSync(new URL(`cases/${file}`, corpus()), "utf8"), name);
+    if (declared.width * declared.height * declared.images <= CHECKED_PIXELS) {
+      expect(modelHash(declared), name).toBe(typeof references === "object" && references !== null ? Reflect.get(references, name) : undefined);
+      checked += 1;
+    }
+  }
+  // Every case but the two largest (a 2560 × 1440 sequence and the largest image), which the oracle checks on exported files.
+  expect(checked).toBe(names.length - 2);
+});
