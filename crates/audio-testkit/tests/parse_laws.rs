@@ -19,7 +19,7 @@ static ALLOCATOR: audio_testkit::CountingAllocator = audio_testkit::CountingAllo
 mod tests {
     extern crate alloc;
 
-    use audio_boxes::{BuiltIn, REGISTRY};
+    use audio_boxes::{BuiltIn, registry};
     use audio_core::host::{Delivered, Raw};
     use audio_core::{Binary32, Binary64, Plan, Precision, Renderer, SampleRate};
     use audio_testkit::heap_operations_during;
@@ -199,7 +199,7 @@ mod tests {
     ) -> Result<(), String> {
         let Ok(plan) = Plan::<S, BuiltIn<S>>::build(
             patch,
-            &REGISTRY,
+            &registry(),
             rate,
             audio_core::ExecutionMode::Offline,
         ) else {
@@ -294,7 +294,7 @@ mod tests {
                 Ok(patch) => {
                     match Plan::<Binary64, BuiltIn<Binary64>>::build(
                         &patch,
-                        &REGISTRY,
+                        &registry(),
                         rate,
                         audio_core::ExecutionMode::Offline,
                     ) {

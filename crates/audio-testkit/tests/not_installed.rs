@@ -7,7 +7,7 @@
 mod tests {
     use audio_core::{
         AlgorithmVersion, Binary32, Binary64, Block, BoxInstance, Create, Driven, Object,
-        ObjectSpec, ParamSpec, Sample, SampleRate, Values,
+        ObjectSpec, ParamSpec, Sample, SampleRate, Spec, Values,
     };
 
     #[derive(Debug)]
@@ -27,7 +27,7 @@ mod tests {
         }
     }
 
-    static SILENT: ObjectSpec = ObjectSpec::new::<Silent, 0>(
+    const SILENT: ObjectSpec = ObjectSpec::new::<Silent, 0>(
         "silent~",
         "does nothing",
         &[],
@@ -39,7 +39,7 @@ mod tests {
     #[test]
     fn refuses_to_check_without_the_counting_allocator() {
         assert_eq!(
-            audio_testkit::check_laws(&SILENT),
+            audio_testkit::check_laws(&Spec::new(SILENT)),
             Err("CountingAllocator is not installed as the global allocator".to_owned()),
             "no vacuous pass"
         );
@@ -55,7 +55,7 @@ mod tests {
                 Box<dyn BoxInstance<Binary32>>,
                 Box<dyn BoxInstance<Binary32>>,
                 64,
-            >(&SILENT),
+            >(&Spec::new(SILENT)),
             Err("CountingAllocator is not installed as the global allocator".to_owned()),
             "no vacuous pass"
         );

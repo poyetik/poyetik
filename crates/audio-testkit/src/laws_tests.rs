@@ -2,11 +2,12 @@
 
 use core::hint::black_box;
 use core::sync::atomic::{AtomicU16, Ordering};
+use std::sync::LazyLock;
 
 use audio_core::host::Raw;
 use audio_core::{
     AlgorithmVersion, Binary64, Block, Capability, Create, Driven, Driving, Object, ObjectSpec,
-    ParamSpec, PortSpec, Precision, Sample, SampleRate, Values,
+    ParamSpec, PortSpec, Precision, Sample, SampleRate, Spec, Values,
 };
 
 use super::{check_description, check_laws, check_registry};
@@ -237,12 +238,12 @@ macro_rules! box_type {
 
 /// A `gain~` spec, as [`GOOD`]'s description but for the parameters and ports given (by
 /// default [`GAIN`], [`IN`] and [`OUT`]), whose instance is the [`Fixture`] a function of
-/// the sample rate and the parameters chooses: a static of its own box type.
+/// the sample rate and the parameters chooses: a box type of its own.
 macro_rules! gain {
     ($(params: $params:expr,)? $(inlets: $inlets:expr,)? $(outlets: $outlets:expr,)?
      |$rate:pat_param, $given:pat_param| $body:expr) => {{
         box_type!(Chosen, gain!(@or $($params)? ; &[GAIN]), |$rate, $given| $body);
-        leaked(good::<Chosen, _>(
+        shared(good::<Chosen, _>(
             "gain~",
             GAIN_DESCRIPTION,
             gain!(@or $($inlets)? ; &[IN]),
@@ -276,14 +277,14 @@ box_type!(Good, &[GAIN], |_, params| Fixture::Gain(
 ));
 
 /// A correct box: multiplies its input by its gain.
-static GOOD: ObjectSpec = good::<Good, 1>("gain~", GAIN_DESCRIPTION, &[IN], &[OUT]);
+static GOOD: LazyLock<Spec> =
+    LazyLock::new(|| Spec::new(good::<Good, 1>("gain~", GAIN_DESCRIPTION, &[IN], &[OUT])));
 
 static INSTANCES: AtomicU16 = AtomicU16::new(0);
 
-/// `spec`, for the rest of the test process: the laws take a static box type, as a plan's
-/// registry holds them.
-fn leaked(spec: ObjectSpec) -> &'static ObjectSpec {
-    Box::leak(Box::new(spec))
+/// `spec` made a box type, as a plan's registry holds them ([`Spec`]), as the laws take it.
+fn shared(spec: ObjectSpec) -> Spec {
+    Spec::new(spec)
 }
 
 /// What [`check_laws`] says of a box whose first broken law gives `problem`: in the first
@@ -296,13 +297,13 @@ fn refused(problem: &str) -> Result<(), String> {
 fn a_correct_box_passes_every_law() {
     assert_eq!(check_laws(&GOOD), Ok(()), "gain~ respects the laws");
     let no_ports = gain!(params: &[], inlets: &[], outlets: &[], |_, _| Fixture::Gain(1.0));
-    assert_eq!(check_laws(no_ports), Ok(()), "a box without ports");
+    assert_eq!(check_laws(&no_ports), Ok(()), "a box without ports");
 }
 
 #[test]
 fn catches_non_finite_output() {
     assert_eq!(
-        check_laws(gain!(|_, _| Fixture::Nan)),
+        check_laws(&gain!(|_, _| Fixture::Nan)),
         refused("special inputs: non-finite output with parameters [0.0]"),
         "NaN is caught"
     );
@@ -316,7 +317,7 @@ fn catches_a_broken_law_in_either_precision() {
             Precision::Binary32 => gain!(|_, _| Fixture::NanIn(Precision::Binary32)),
         };
         assert_eq!(
-            check_laws(spec),
+            check_laws(&spec),
             Err(format!(
                 "binary{}, at 8000 Hz: special inputs: non-finite output with parameters [0.0]",
                 precision.bits()
@@ -332,13 +333,13 @@ fn catches_subnormal_output() {
     // Each precision is checked against its own smallest normal: 2^-149 is subnormal in
     // binary32 and normal in binary64, where 2^-1074 is subnormal.
     assert_eq!(
-        check_laws(gain!(|_, _| Fixture::Subnormal)),
+        check_laws(&gain!(|_, _| Fixture::Subnormal)),
         refused("special inputs: subnormal output with parameters [0.0]"),
         "a subnormal is caught"
     );
     let narrow = gain!(|_, _| Fixture::Constant(f64::from(f32::from_bits(1))));
     assert_eq!(
-        check_laws(narrow),
+        check_laws(&narrow),
         Err(
             "binary32, at 8000 Hz: special inputs: subnormal output with parameters [0.0]"
                 .to_owned()
@@ -347,7 +348,7 @@ fn catches_subnormal_output() {
     );
     let negative = gain!(|_, _| Fixture::Constant(f64::from(f32::from_bits(0x8040_0000))));
     assert_eq!(
-        check_laws(negative),
+        check_laws(&negative),
         Err(
             "binary32, at 8000 Hz: special inputs: subnormal output with parameters [0.0]"
                 .to_owned()
@@ -362,7 +363,7 @@ fn catches_subnormal_output() {
         gain!(params: &[], inlets: &[], |_, _| Fixture::Constant(-0.0)),
     ];
     for spec in not_subnormal {
-        assert_eq!(check_laws(spec), Ok(()), "not subnormal");
+        assert_eq!(check_laws(&spec), Ok(()), "not subnormal");
     }
 }
 
@@ -373,7 +374,7 @@ fn catches_non_deterministic_output() {
         Fixture::Constant(f64::from(instance % 1000))
     });
     assert_eq!(
-        check_laws(spec),
+        check_laws(&spec),
         refused("special inputs: not deterministic with parameters [0.0]"),
         "instances differ"
     );
@@ -383,7 +384,7 @@ fn catches_non_deterministic_output() {
         Fixture::ConstantIn(Precision::Binary64, f64::from(instance % 1000))
     });
     assert_eq!(
-        check_laws(wide),
+        check_laws(&wide),
         refused("special inputs: not deterministic with parameters [0.0]"),
         "binary64 instances differ"
     );
@@ -392,7 +393,7 @@ fn catches_non_deterministic_output() {
         Fixture::ConstantIn(Precision::Binary32, f64::from(instance % 1000))
     });
     assert_eq!(
-        check_laws(narrow),
+        check_laws(&narrow),
         Err(
             "binary32, at 8000 Hz: special inputs: not deterministic with parameters [0.0]"
                 .to_owned()
@@ -409,7 +410,7 @@ fn catches_a_box_reading_its_outputs_in_either_precision() {
             Precision::Binary32 => gain!(|_, _| Fixture::ReadsOutputsIn(Precision::Binary32)),
         };
         assert_eq!(
-            check_laws(spec),
+            check_laws(&spec),
             Err(format!(
                 "binary{}, at 8000 Hz: special inputs: reads its outputs, leaves some of their \
                  samples unwritten, or differs between instances, with parameters [0.0]",
@@ -425,7 +426,7 @@ fn catches_a_box_leaving_samples_of_its_outputs_unwritten() {
     // The first block is written, then every other one: an outputs fill set once before
     // the first block would not see it.
     assert_eq!(
-        check_laws(gain!(|_, _| Fixture::Skips(0))),
+        check_laws(&gain!(|_, _| Fixture::Skips(0))),
         refused(
             "special inputs: reads its outputs, leaves some of their \
              samples unwritten, or differs between instances, with parameters [0.0]"
@@ -446,7 +447,7 @@ fn names_no_cause_its_renders_cannot_tell() {
         Fixture::Constant(f64::from(instance % 2) / 2.0)
     });
     assert_eq!(
-        check_laws(spec),
+        check_laws(&spec),
         refused(
             "special inputs: reads its outputs, leaves some of their \
              samples unwritten, or differs between instances, with parameters [0.0]"
@@ -459,7 +460,7 @@ fn names_no_cause_its_renders_cannot_tell() {
 fn catches_a_box_leaving_its_outputs_unwritten_in_silence() {
     // Every block of the special and random inputs holds a nonzero sample, so only a run
     // fed silence sees the box skip its work: the long run, its outputs NaN on entry.
-    let error = check_laws(gain!(|_, _| Fixture::SkipsWhenSilent))
+    let error = check_laws(&gain!(|_, _| Fixture::SkipsWhenSilent))
         .expect_err("outputs left unwritten in silence are seen");
     assert_eq!(
         error,
@@ -497,21 +498,21 @@ fn holds_an_offline_only_box_to_every_law_but_the_heap() {
             Fixture::Nan
         }
     }
-    let allocating = leaked(good::<OfflineAllocating, 1>(
+    let allocating = shared(good::<OfflineAllocating, 1>(
         "gain~",
         GAIN_DESCRIPTION,
         &[IN],
         &[OUT],
     ));
-    assert_eq!(check_laws(allocating), Ok(()), "offline-only, allocating");
-    let nan = leaked(good::<OfflineNan, 1>(
+    assert_eq!(check_laws(&allocating), Ok(()), "offline-only, allocating");
+    let nan = shared(good::<OfflineNan, 1>(
         "gain~",
         GAIN_DESCRIPTION,
         &[IN],
         &[OUT],
     ));
     assert_eq!(
-        check_laws(nan),
+        check_laws(&nan),
         refused("special inputs: non-finite output with parameters [0.0]"),
         "offline-only, not finite"
     );
@@ -520,7 +521,7 @@ fn holds_an_offline_only_box_to_every_law_but_the_heap() {
 #[test]
 fn catches_allocation_while_processing() {
     assert_eq!(
-        check_laws(gain!(|_, _| Fixture::Allocating)),
+        check_laws(&gain!(|_, _| Fixture::Allocating)),
         refused("special inputs: uses the heap while processing (16 heap operations)"),
         "allocation"
     );
@@ -530,7 +531,7 @@ fn catches_allocation_while_processing() {
 fn catches_a_release_while_processing() {
     let spec = gain!(|_, _| Fixture::Freeing(Some(vec![0_u8; 8])));
     assert_eq!(
-        check_laws(spec),
+        check_laws(&spec),
         refused("special inputs: uses the heap while processing (1 heap operations)"),
         "a release"
     );
@@ -550,7 +551,7 @@ fn checks_parameters_at_negative_zero_and_the_smallest_normal_and_never_below() 
         }
     });
     assert_eq!(
-        check_laws(negative_zero),
+        check_laws(&negative_zero),
         refused("special inputs: non-finite output with parameters [-0.0]"),
         "-0.0 is tried"
     );
@@ -565,7 +566,7 @@ fn checks_parameters_at_negative_zero_and_the_smallest_normal_and_never_below() 
         }
     });
     assert_eq!(
-        check_laws(subnormal),
+        check_laws(&subnormal),
         Ok(()),
         "no parameter below 2^-126 in magnitude but zero reaches a box"
     );
@@ -577,7 +578,7 @@ fn checks_parameters_at_negative_zero_and_the_smallest_normal_and_never_below() 
         }
     });
     assert_eq!(
-        check_laws(normal),
+        check_laws(&normal),
         refused("special inputs: non-finite output with parameters [1.1754943508222875e-38]"),
         "the smallest normal is tried"
     );
@@ -590,7 +591,7 @@ fn tries_every_case_at_every_rate_with_six_parameter_sets() {
         let _: u16 = CREATED.fetch_add(1, Ordering::Relaxed);
         Fixture::Gain(1.0)
     });
-    assert_eq!(check_laws(spec), Ok(()), "a correct box");
+    assert_eq!(check_laws(&spec), Ok(()), "a correct box");
     // Per precision and rate: (special inputs + 32 random cases) x 6 parameter sets x 2
     // runs, plus a long run per parameter set.
     let per_rate = (1_usize + 32) * 6 * 2 + 6;
@@ -608,7 +609,7 @@ fn tries_every_case_at_every_rate_with_six_parameter_sets() {
 fn feeds_inputs_across_the_whole_range() {
     // NaN as soon as an input is negative: the law must try negative inputs.
     assert_eq!(
-        check_laws(gain!(|_, _| Fixture::NegativeIsNan)),
+        check_laws(&gain!(|_, _| Fixture::NegativeIsNan)),
         refused("special inputs: non-finite output with parameters [0.0]"),
         "negatives"
     );
@@ -625,7 +626,7 @@ fn checks_parameters_at_minimum_default_and_maximum() {
         }
     });
     assert_eq!(
-        check_laws(spec),
+        check_laws(&spec),
         refused("special inputs: non-finite output with parameters [1.0]"),
         "maximum is checked"
     );
@@ -646,7 +647,7 @@ fn feeds_inputs_to_every_inlet_and_reads_every_outlet() {
     ];
     let spec = gain!(params: &[], inlets: &TWO, outlets: &TWO, |_, _| Fixture::SecondInlet);
     assert_eq!(
-        check_laws(spec),
+        check_laws(&spec),
         refused("special inputs: non-finite output with parameters []"),
         "the second inlet and outlet are exercised"
     );
@@ -657,7 +658,7 @@ fn checks_every_sample_rate_of_the_matrix() {
     // NaN at every rate but 48 kHz: the laws must try the other rates.
     let spec = gain!(|rate, _| Fixture::Constant(if rate.hz() == 48_000 { 0.0 } else { f64::NAN }));
     assert_eq!(
-        check_laws(spec),
+        check_laws(&spec),
         refused("special inputs: non-finite output with parameters [0.0]"),
         "other rates are checked"
     );
@@ -671,7 +672,7 @@ fn checks_every_sample_rate_of_the_matrix() {
         });
         ONLY.store(hz, Ordering::Relaxed);
         assert_eq!(
-            check_laws(only),
+            check_laws(&only),
             Err(format!(
                 "binary64, at {hz} Hz: special inputs: non-finite output with parameters [0.0]"
             )),
@@ -688,7 +689,7 @@ fn feeds_the_special_inputs() {
     // NaN only on a negative zero or a subnormal input of the precision: random inputs never
     // hit them, in either precision.
     assert_eq!(
-        check_laws(gain!(|_, _| Fixture::Special)),
+        check_laws(&gain!(|_, _| Fixture::Special)),
         refused("special inputs: non-finite output with parameters [0.0]"),
         "special inputs"
     );
@@ -703,7 +704,7 @@ fn feeds_random_inputs() {
     let mut input = [[0.0_f64; audio_core::BLOCK_SIZE]; audio_battery::BLOCKS];
     input[7][60] = 0.746_097_994_397_458_3_f64;
     assert_eq!(
-        check_laws(gain!(|_, _| Fixture::Middle)),
+        check_laws(&gain!(|_, _| Fixture::Middle)),
         refused(&format!(
             "Test failed: non-finite output with parameters [0.0].\n\
              minimal failing input: {input:#?}"
@@ -716,7 +717,7 @@ fn feeds_random_inputs() {
 fn runs_long_enough_to_reveal_late_failures() {
     // Breaks only after 512 blocks: the short runs never see it.
     assert_eq!(
-        check_laws(gain!(|_, _| Fixture::Drifts(0))),
+        check_laws(&gain!(|_, _| Fixture::Drifts(0))),
         refused(
             "long run: non-finite output, or outputs read or left unwritten (a NaN on entry), \
              with parameters [0.0]"
@@ -737,7 +738,7 @@ fn checks_parameters_away_from_their_default() {
         }
     });
     assert_eq!(
-        check_laws(spec),
+        check_laws(&spec),
         refused("special inputs: non-finite output with parameters [0.5]"),
         "the midpoint is checked"
     );
@@ -750,7 +751,7 @@ fn checks_parameters_away_from_their_default() {
         }
     });
     assert_eq!(
-        check_laws(shifted),
+        check_laws(&shifted),
         refused("special inputs: non-finite output with parameters [0.75]"),
         "a value away from the default"
     );
@@ -769,7 +770,7 @@ fn names_parameters_in_binary64() {
         }
     });
     assert_eq!(
-        check_laws(spec),
+        check_laws(&spec),
         refused("special inputs: non-finite output with parameters [0.30000000000000004]"),
         "the maximum"
     );
@@ -865,7 +866,7 @@ box_type!(
 const GAIN_DESCRIPTION: &str = "multiplies by a gain";
 
 /// Specs with one description problem each, and the expected message.
-static INVALID_DESCRIPTIONS: [(ObjectSpec, &str); 21] = [
+const INVALID_DESCRIPTIONS: [(ObjectSpec, &str); 21] = [
     (
         good::<Good, 1>("osc\u{200b}~", GAIN_DESCRIPTION, &[IN], &[OUT]),
         "box type name \"osc\\u{200b}~\" holds U+200B",
@@ -961,15 +962,15 @@ static INVALID_DESCRIPTIONS: [(ObjectSpec, &str); 21] = [
 
 #[test]
 fn rejects_invalid_descriptions() {
-    for (spec, message) in &INVALID_DESCRIPTIONS {
+    for (spec, message) in INVALID_DESCRIPTIONS {
         assert_eq!(
-            check_description(spec),
-            Err((*message).to_owned()),
+            check_description(&spec),
+            Err(message.to_owned()),
             "{message}"
         );
         assert_eq!(
-            check_laws(spec),
-            Err((*message).to_owned()),
+            check_laws(&Spec::new(spec)),
+            Err(message.to_owned()),
             "laws check the description first"
         );
     }
@@ -989,23 +990,27 @@ fn rejects_invalid_descriptions() {
 #[test]
 fn checks_a_registry() {
     let other = good::<Good, 1>("other~", GAIN_DESCRIPTION, &[IN], &[OUT]);
-    assert_eq!(check_registry(&[&GOOD, &other]), Ok(()), "valid registry");
+    assert_eq!(
+        check_registry(&[Spec::clone(&GOOD), Spec::new(other)]),
+        Ok(()),
+        "valid registry"
+    );
     assert_eq!(check_registry(&[]), Ok(()), "empty registry");
     assert_eq!(
-        check_registry(&[&GOOD, &GOOD]),
+        check_registry(&[Spec::clone(&GOOD), Spec::clone(&GOOD)]),
         Err("box type 1, its name \"gain~\" repeats item 0 of its list".to_owned()),
         "unique names"
     );
     // A name a port could have, but not a box type.
     let spaced = good::<Good, 1>("a b", GAIN_DESCRIPTION, &[IN], &[OUT]);
     assert_eq!(
-        check_registry(&[&GOOD, &spaced]),
+        check_registry(&[Spec::clone(&GOOD), Spec::new(spaced)]),
         Err("box type 1, its name \"a b\" holds a space".to_owned()),
         "each name checked as a box type's, before every box"
     );
     let bad = good::<Good, 1>("other~", "", &[IN], &[OUT]);
     assert_eq!(
-        check_registry(&[&GOOD, &bad]),
+        check_registry(&[Spec::clone(&GOOD), Spec::new(bad)]),
         Err("other~: description text is blank".to_owned()),
         "every box is checked"
     );
@@ -1028,8 +1033,9 @@ fn checks_a_registry() {
             "parameter \"gain\": its maximum 1e300",
         ),
     ] {
+        let spec = Spec::new(spec);
         assert_eq!(
-            check_registry(&[&GOOD, &spec]),
+            check_registry(&[Spec::clone(&GOOD), Spec::clone(&spec)]),
             Err(format!(
                 "other~: {problem} is not a binary32, as a patch of format version 1 writes a \
                  value (roadmap #3 step 7)"
@@ -1046,7 +1052,11 @@ fn checks_a_registry() {
     // (finding D2-n3 of the third deep review of #12 block 3): 2^-126 (1 + 2^-40) above is
     // not a binary32 and stays refused, being of the binade at 2^-126.
     let tiny = good::<TinyDefault, 1>("other~", GAIN_DESCRIPTION, &[IN], &[OUT]);
-    assert_eq!(check_registry(&[&GOOD, &tiny]), Ok(()), "a flushed default");
+    assert_eq!(
+        check_registry(&[Spec::clone(&GOOD), Spec::new(tiny)]),
+        Ok(()),
+        "a flushed default"
+    );
 }
 
 #[test]

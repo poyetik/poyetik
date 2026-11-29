@@ -8,7 +8,7 @@ use audio_core::DrivenValues;
 use audio_core::host::Raw as _;
 use audio_core::{
     AlgorithmVersion, Binary32, Binary64, Block, BoxInstance, BoxMode, Create, Dispatch, Driven,
-    Driving, Object, ObjectSpec, ParamSpec, ParamValues, PortSpec, Sample, SampleRate, Typed,
+    Driving, Object, ObjectSpec, ParamSpec, ParamValues, PortSpec, Sample, SampleRate, Spec, Typed,
     Values,
 };
 
@@ -423,21 +423,21 @@ impl<S: Sample, const N: usize> Dispatch<S, N> for Counted {
     }
 }
 
-/// The spec of the box type `T`, with the outlets `outlets`, for the rest of the test process.
-fn spec<T: Create<K>, const K: usize>(outlets: &'static [PortSpec]) -> &'static ObjectSpec {
-    Box::leak(Box::new(ObjectSpec::new::<T, K>(
+/// The spec of the box type `T`, with the outlets `outlets`, made a box type of its own.
+fn spec<T: Create<K>, const K: usize>(outlets: &'static [PortSpec]) -> Spec {
+    Spec::new(ObjectSpec::new::<T, K>(
         "probe~",
         "a ramp",
         &[IN],
         outlets,
         &[],
         AlgorithmVersion::FIRST,
-    )))
+    ))
 }
 
 /// What the laws say of the probe that goes wrong as `CHEAT` says, every frame checked.
 fn laws<const CHEAT: u8>() -> Result<(), String> {
-    check_driven_laws::<Held<CHEAT>, Held<CHEAT>, Held<CHEAT>, Held<CHEAT>, 1>(spec::<
+    check_driven_laws::<Held<CHEAT>, Held<CHEAT>, Held<CHEAT>, Held<CHEAT>, 1>(&spec::<
         Probe<CHEAT>,
         2,
     >(&[OUT]))
@@ -445,7 +445,7 @@ fn laws<const CHEAT: u8>() -> Result<(), String> {
 
 /// What they say of it every 16 frames.
 fn coarse_laws<const CHEAT: u8>() -> Result<(), String> {
-    check_driven_laws::<Held<CHEAT>, Held<CHEAT>, Held<CHEAT>, Held<CHEAT>, 16>(spec::<
+    check_driven_laws::<Held<CHEAT>, Held<CHEAT>, Held<CHEAT>, Held<CHEAT>, 16>(&spec::<
         Probe<CHEAT>,
         2,
     >(&[OUT]))
@@ -459,7 +459,7 @@ fn factory_laws<const CHEAT: u8>() -> Result<(), String> {
         Box<dyn BoxInstance<Binary32>>,
         Box<dyn BoxInstance<Binary32, 16>>,
         16,
-    >(spec::<Probe<CHEAT>, 2>(&[OUT]))
+    >(&spec::<Probe<CHEAT>, 2>(&[OUT]))
 }
 
 /// The laws accept a box whose bodies agree every 16 frames and through its factory; every
@@ -478,7 +478,9 @@ fn accepts_a_box_whose_bodies_agree() {
 #[test]
 fn renders_every_run_at_every_rate_in_both_precisions() {
     assert_eq!(
-        check_driven_laws::<Counted, Counted, Counted, Counted, 1>(spec::<Probe<RIGHT>, 2>(&[OUT])),
+        check_driven_laws::<Counted, Counted, Counted, Counted, 1>(&spec::<Probe<RIGHT>, 2>(&[
+            OUT
+        ])),
         Ok(()),
         "a box whose bodies agree"
     );
@@ -974,7 +976,7 @@ fn names_each_motion_and_place() {
 #[test]
 fn names_the_values_at_a_place() {
     use super::{Motion, Place, Run};
-    let spec = spec::<Probe<RIGHT>, 2>(&[OUT]);
+    let spec = &spec::<Probe<RIGHT>, 2>(&[OUT]);
     let motion = || (Motion::Ends, ParamValues::defaults(spec));
     let place = |frame| Place {
         block: 1,
@@ -1015,7 +1017,7 @@ fn moved(run: &super::Run, block: usize, frames: core::ops::Range<usize>) -> Vec
 #[test]
 fn moves_each_parameter_as_its_motion_says() {
     use super::{Motion, Run};
-    let spec = spec::<Probe<RIGHT>, 2>(&[OUT]);
+    let spec = &spec::<Probe<RIGHT>, 2>(&[OUT]);
     let defaults = ParamValues::defaults(spec);
     let run = |motion: Motion| {
         Run::new::<1>(
@@ -1083,7 +1085,7 @@ fn moves_each_parameter_as_its_motion_says() {
 #[test]
 fn steps_at_each_frame_of_a_block_once() {
     use super::{Motion, Run, STEPS};
-    let spec = spec::<Probe<RIGHT>, 2>(&[OUT]);
+    let spec = &spec::<Probe<RIGHT>, 2>(&[OUT]);
     assert_eq!(STEPS, 8, "8 runs of 8 blocks");
     let mut frames = Vec::new();
     for first in 0..8 {
@@ -1191,12 +1193,9 @@ fn refuses_an_instance_that_is_not_created_or_takes_no_parameter() {
         assert_eq!(result, refused("parameter set 0 held", problem), "refused");
     }
     assert_eq!(
-        check_driven_laws::<Held<UNCREATED>, Held<RIGHT>, Held<UNCREATED>, Held<RIGHT>, 1>(spec::<
-            Probe<RIGHT>,
-            2,
-        >(
-            &[OUT]
-        )),
+        check_driven_laws::<Held<UNCREATED>, Held<RIGHT>, Held<UNCREATED>, Held<RIGHT>, 1>(
+            &spec::<Probe<RIGHT>, 2>(&[OUT])
+        ),
         refused(
             "parameter set 0 held",
             "the box type is not built for engine blocks of 64 frame(s)"
@@ -1231,13 +1230,13 @@ fn checks_nothing_without_parameters_and_refuses_parameters_without_outlet() {
     // No instance is created: an instance type that creates none is not seen.
     assert_eq!(
         check_driven_laws::<Held<UNCREATED>, Held<UNCREATED>, Held<UNCREATED>, Held<UNCREATED>, 1>(
-            spec::<Plain, 0>(&[OUT])
+            &spec::<Plain, 0>(&[OUT])
         ),
         Ok(()),
         "one body"
     );
     assert_eq!(
-        check_driven_laws::<Held<RIGHT>, Held<RIGHT>, Held<RIGHT>, Held<RIGHT>, 1>(spec::<
+        check_driven_laws::<Held<RIGHT>, Held<RIGHT>, Held<RIGHT>, Held<RIGHT>, 1>(&spec::<
             Probe<RIGHT>,
             2,
         >(&[])),

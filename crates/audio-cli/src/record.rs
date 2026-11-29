@@ -10,7 +10,7 @@ use alloc::collections::BTreeMap;
 use std::path::Path;
 
 use audio_battery::{FINGERPRINT_BATTERY, fingerprint};
-use audio_boxes::{BuiltIn, REGISTRY};
+use audio_boxes::{BuiltIn, registry};
 use audio_core::{Binary32, Binary64, RENDER_RULES_VERSION};
 use audio_hash::SCHEME;
 use fpenv::DefaultMode;
@@ -66,7 +66,7 @@ pub(crate) fn current_fingerprints(_mode: DefaultMode<'_>) -> Fingerprints {
     // fingerprint of no box type, but nothing reports one never recorded.
     // `fingerprints_every_registered_box_type_at_its_version` requires every box type of the
     // registry measured in the build the tests run.
-    REGISTRY
+    registry()
         .iter()
         .filter_map(|spec| {
             fingerprint::<BuiltIn<Binary64>, BuiltIn<Binary32>>(spec).map(|measured| {

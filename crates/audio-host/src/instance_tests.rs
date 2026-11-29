@@ -161,7 +161,7 @@ fn loads_at_the_requested_rate() {
                 Box<dyn audio_core::BoxInstance<audio_core::Binary64>>,
             >::build(
                 &patch,
-                &audio_boxes::REGISTRY,
+                &audio_boxes::registry(),
                 rate,
                 audio_core::ExecutionMode::Offline,
             )

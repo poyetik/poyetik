@@ -9,8 +9,8 @@ use core::fmt;
 use audio_battery::{BLOCKS, param_sets, run_blocks, special_input, splitmix64};
 use audio_core::host::{ParamBounds as _, Raw};
 use audio_core::{
-    BLOCK_SIZE, Binary32, Binary64, Block, BoxInstance, Dispatch, DrivenValues, ObjectSpec,
-    ParamSpec, ParamValues, Precision, Sample, SampleRate,
+    BLOCK_SIZE, Binary32, Binary64, Block, BoxInstance, Dispatch, DrivenValues, ParamSpec,
+    ParamValues, Precision, Sample, SampleRate, Spec,
 };
 
 use crate::heap_operations_during;
@@ -92,7 +92,7 @@ impl fmt::Display for Motion {
 impl Motion {
     /// The motions that hold the values of the box type `spec`, one per parameter set of the
     /// battery, each with that set, which its instances are created with.
-    fn held(spec: &'static ObjectSpec) -> Vec<(Self, ParamValues)> {
+    fn held(spec: &Spec) -> Vec<(Self, ParamValues)> {
         param_sets(spec)
             .into_iter()
             .enumerate()
@@ -102,7 +102,7 @@ impl Motion {
 
     /// The motions that move the values of the box type `spec`, each with the defaults, which
     /// its instances are created with.
-    fn moving(spec: &'static ObjectSpec) -> Vec<(Self, ParamValues)> {
+    fn moving(spec: &Spec) -> Vec<(Self, ParamValues)> {
         [Self::Ends, Self::Random]
             .into_iter()
             .chain((0..STEPS).map(Self::Step))
@@ -183,7 +183,7 @@ impl Run {
     /// values change every `R` frames at most: over a block of the steady body, they stay at the
     /// last ones.
     fn new<const R: usize>(
-        spec: &'static ObjectSpec,
+        spec: &Spec,
         driven: (Motion, ParamValues),
         steady: [Body; BLOCKS],
     ) -> Self {
@@ -193,7 +193,7 @@ impl Run {
     /// [`Run::new`]'s body, a function of its own so that mutation testing reaches it:
     /// cargo-mutants never mutates a function named `new`.
     fn made<const R: usize>(
-        spec: &'static ObjectSpec,
+        spec: &Spec,
         (motion, start): (Motion, ParamValues),
         steady: [Body; BLOCKS],
     ) -> Self {
@@ -405,7 +405,7 @@ struct Makers<S, const R: usize> {
 /// instance refuses its values.
 fn reference<S: LawSample, const R: usize>(
     make: Creator<S, R>,
-    spec: &'static ObjectSpec,
+    spec: &Spec,
     rate: SampleRate,
     input: &[Block<S>],
     run: &Run,
@@ -446,7 +446,7 @@ fn reference<S: LawSample, const R: usize>(
 /// heap operations cannot be counted.
 fn driven<S: LawSample>(
     make: Creator<S, BLOCK_SIZE>,
-    spec: &'static ObjectSpec,
+    spec: &Spec,
     rate: SampleRate,
     input: &[Block<S>],
     run: &Run,
@@ -486,7 +486,7 @@ fn driven<S: LawSample>(
 /// there, then the first broken law of the samples, with its place, and of the heap.
 fn check_run<S: LawSample, const R: usize>(
     makers: &Makers<S, R>,
-    spec: &'static ObjectSpec,
+    spec: &Spec,
     rate: SampleRate,
     input: &[Block<S>],
     run: &Run,
@@ -536,7 +536,7 @@ fn check_run<S: LawSample, const R: usize>(
 /// refuses `values`, then the first sample that differs, with its place and both.
 fn check_created<S: LawSample>(
     make: Creator<S, BLOCK_SIZE>,
-    spec: &'static ObjectSpec,
+    spec: &Spec,
     rate: SampleRate,
     input: &[Block<S>],
     values: &ParamValues,
@@ -572,7 +572,7 @@ fn check_created<S: LawSample>(
 /// input and the run.
 fn check_precision<S: LawSample, const R: usize>(
     makers: &Makers<S, R>,
-    spec: &'static ObjectSpec,
+    spec: &Spec,
     runs: &[Run],
     held: &[(Motion, ParamValues)],
 ) -> Result<(), String> {
@@ -669,9 +669,7 @@ fn check_precision<S: LawSample, const R: usize>(
 /// heap, and an instance created with its values that renders otherwise than one given them;
 /// values refused are named with their block and frame, and a sample refused with its block,
 /// outlet and frame, its value and bits, those wanted, and the parameters there.
-pub fn check_driven_laws<W64, F64, W32, F32, const R: usize>(
-    spec: &'static ObjectSpec,
-) -> Result<(), String>
+pub fn check_driven_laws<W64, F64, W32, F32, const R: usize>(spec: &Spec) -> Result<(), String>
 where
     W64: Dispatch<Binary64> + 'static,
     F64: Dispatch<Binary64, R> + 'static,
@@ -698,7 +696,7 @@ where
 ///
 /// As [`check_driven_laws`].
 fn laws_of<const R: usize>(
-    spec: &'static ObjectSpec,
+    spec: &Spec,
     binary64: &Makers<Binary64, R>,
     binary32: &Makers<Binary32, R>,
 ) -> Result<(), String> {

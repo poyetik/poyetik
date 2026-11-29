@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), forbid(clippy::arithmetic_side_effects))]
 
 use alloc::boxed::Box;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
 use core::fmt;
@@ -429,7 +430,7 @@ macro_rules! param {
 #[repr(C)]
 pub struct ParamValues {
     /// The box type the values were checked against.
-    spec: &'static ObjectSpec,
+    spec: Spec,
     /// The values, one per parameter of `spec`, in order.
     values: Vec<Binary64>,
 }
@@ -597,7 +598,7 @@ impl ParamValues {
     /// Returns [`ParamError::Count`] unless there is one value per parameter, and
     /// [`ParamError::OutOfRange`] for the first value its range does not hold, or NaN, as
     /// it was given.
-    pub fn of(spec: &'static ObjectSpec, values: &[Binary64]) -> Result<Self, ParamError> {
+    pub fn of(spec: &Spec, values: &[Binary64]) -> Result<Self, ParamError> {
         if values.len() != spec.params.len() {
             return Err(ParamError::Count {
                 kind: spec.name,
@@ -618,15 +619,18 @@ impl ParamValues {
                 })
             })
             .collect::<Result<_, _>>()
-            .map(|values| Self { spec, values })
+            .map(|values| Self {
+                spec: Arc::clone(spec),
+                values,
+            })
     }
 
     /// The default values of the box type `spec`, each flushed as a plan flushes it: within
     /// its range, as [`ParamSpec::new`] checks.
     #[must_use]
-    pub fn defaults(spec: &'static ObjectSpec) -> Self {
+    pub fn defaults(spec: &Spec) -> Self {
         Self {
-            spec,
+            spec: Arc::clone(spec),
             values: spec
                 .params
                 .iter()
@@ -646,9 +650,9 @@ impl ParamValues {
     /// the engine runs is clamped or held (decision 5 of `spec/engine-design.md`, #12 step
     /// 15).
     #[must_use]
-    pub fn within(spec: &'static ObjectSpec, mut pick: impl FnMut(&ParamSpec) -> f64) -> Self {
+    pub fn within(spec: &Spec, mut pick: impl FnMut(&ParamSpec) -> f64) -> Self {
         Self {
-            spec,
+            spec: Arc::clone(spec),
             values: spec
                 .params
                 .iter()
@@ -661,14 +665,17 @@ impl ParamValues {
     /// against their ranges and flushed as [`ParamValues::of`] would: taken as they are, so
     /// that a patch's parameters are read with no second flush (the plan tests check what a
     /// box is given).
-    pub(crate) const fn flushed(spec: &'static ObjectSpec, values: Vec<Binary64>) -> Self {
-        Self { spec, values }
+    pub(crate) fn flushed(spec: &Spec, values: Vec<Binary64>) -> Self {
+        Self {
+            spec: Arc::clone(spec),
+            values,
+        }
     }
 
     /// The box type the values were checked against, whose instance they create.
     #[must_use]
-    pub const fn spec(&self) -> &'static ObjectSpec {
-        self.spec
+    pub const fn spec(&self) -> &Spec {
+        &self.spec
     }
 
     /// The values, borrowed, as a box is created with them and given them afterwards
@@ -700,7 +707,7 @@ impl ParamValues {
 #[derive(Debug, Clone)]
 pub struct DrivenValues<const N: usize = BLOCK_SIZE> {
     /// The box type the values were checked against.
-    spec: &'static ObjectSpec,
+    spec: Spec,
     /// A block of values per parameter of `spec`, in order.
     blocks: Vec<Block<Binary64, N>>,
 }
@@ -716,10 +723,7 @@ impl<const N: usize> DrivenValues<N> {
     /// Returns [`ParamError::Blocks`] unless there is one block per parameter, and
     /// [`ParamError::DrivenOutOfRange`] for the first value its range does not hold, or NaN,
     /// as it was given, with its frame, in the order of the parameters, then of the frames.
-    pub fn of(
-        spec: &'static ObjectSpec,
-        mut blocks: Vec<Block<Binary64, N>>,
-    ) -> Result<Self, ParamError> {
+    pub fn of(spec: &Spec, mut blocks: Vec<Block<Binary64, N>>) -> Result<Self, ParamError> {
         if blocks.len() != spec.params.len() {
             return Err(ParamError::Blocks {
                 kind: spec.name,
@@ -741,7 +745,10 @@ impl<const N: usize> DrivenValues<N> {
                     })?;
             }
         }
-        Ok(Self { spec, blocks })
+        Ok(Self {
+            spec: Arc::clone(spec),
+            blocks,
+        })
     }
 
     /// The values of the box type `spec` that `pick` picks, called with each parameter's
@@ -753,23 +760,23 @@ impl<const N: usize> DrivenValues<N> {
     /// engine's, as [`ParamValues::within`] says. Made on the heap, at any engine block: an
     /// array of the largest would not fit a thread's stack.
     #[must_use]
-    pub fn within(
-        spec: &'static ObjectSpec,
-        mut pick: impl FnMut(usize, &ParamSpec, usize) -> f64,
-    ) -> Self {
+    pub fn within(spec: &Spec, mut pick: impl FnMut(usize, &ParamSpec, usize) -> f64) -> Self {
         let mut blocks = silent_blocks::<Binary64, N>(spec.params.len());
         for (index, (block, param)) in blocks.iter_mut().zip(spec.params).enumerate() {
             for (frame, value) in block.iter_mut().enumerate() {
                 *value = param.kept(pick(index, param, frame));
             }
         }
-        Self { spec, blocks }
+        Self {
+            spec: Arc::clone(spec),
+            blocks,
+        }
     }
 
     /// The box type the values were checked against.
     #[must_use]
-    pub const fn spec(&self) -> &'static ObjectSpec {
-        self.spec
+    pub const fn spec(&self) -> &Spec {
+        &self.spec
     }
 }
 
@@ -1103,7 +1110,7 @@ fn created<T: Create<K>, const K: usize, S: Sample, const N: usize>(
 ) -> Option<Box<dyn BoxInstance<S, N>>> {
     let params = values.params().array::<K>()?;
     Some(Box::new(Typed::<_, K>::new(
-        values.spec,
+        &values.spec,
         T::create::<S, N>(rate, params),
     )))
 }
@@ -1359,7 +1366,7 @@ impl fmt::Display for AlgorithmVersion {
 /// Built only by [`ObjectSpec::new`], from the type implementing [`Create`], which gives
 /// both its parameters and its factory: no spec pairs a factory with parameters other
 /// than its own type's, so a box is created only from values checked against its own
-/// parameters. A box type is its spec, a static: neither cloned nor copied. A box type
+/// parameters. A spec is neither cloned nor copied: it is held shared ([`Spec`]). A box type
 /// whose creation and parameters are written once:
 ///
 /// ```
@@ -1401,13 +1408,12 @@ impl fmt::Display for AlgorithmVersion {
 /// }
 /// ```
 ///
-/// A box type is told by the address of its spec ([`Typed`]), so a spec is a `static`, whose
-/// address is one: it has a destructor, which does nothing ([`Drop`]), so that a reference to
-/// a `const` spec, which each use may copy to another address, is never promoted to a
-/// `'static` one, and such a spec does not reach a box:
+/// A box type is the [`Spec`] its values and instances share ([`Typed`]): one `Arc` of its
+/// spec, cloned to each of them, the spec released with the last. Two `Arc`s of equal content
+/// are two box types, so an engine makes each box type's `Arc` once and keeps it:
 ///
-/// ```compile_fail,E0515
-/// use audio_core::{AlgorithmVersion, ObjectSpec};
+/// ```
+/// use audio_core::{AlgorithmVersion, ObjectSpec, ParamValues, Spec};
 /// # use audio_core::{Block, BoxMode, Create, Driven, Object, ParamSpec, Sample, SampleRate, Values};
 /// # #[derive(Debug)]
 /// # struct Silent;
@@ -1422,39 +1428,13 @@ impl fmt::Display for AlgorithmVersion {
 /// #     }
 /// # }
 ///
-/// const SPEC: ObjectSpec =
+/// const SILENT: ObjectSpec =
 ///     ObjectSpec::new::<Silent, 0>("silent~", "silence", &[], &[], &[], AlgorithmVersion::FIRST);
 ///
-/// fn spec() -> &'static ObjectSpec {
-///     &SPEC
-/// }
-/// ```
-///
-/// while the same spec as a `static` does:
-///
-/// ```
-/// use audio_core::{AlgorithmVersion, ObjectSpec};
-/// # use audio_core::{Block, BoxMode, Create, Driven, Object, ParamSpec, Sample, SampleRate, Values};
-/// # #[derive(Debug)]
-/// # struct Silent;
-/// # impl<S: Sample, const N: usize> Object<S, N> for Silent {
-/// #     fn process(&mut self, _inputs: &[Block<S, N>], _outputs: &mut [Block<S, N>]) {}
-/// # }
-/// # impl Create<0> for Silent {
-/// #     const BOX_MODE: BoxMode = BoxMode::LiveCapable;
-/// #     const PARAMS: &'static [ParamSpec; 0] = &[];
-/// #     fn create<S: Sample, const N: usize>(_: SampleRate, _: Values<0>) -> impl Driven<S, N, 0> {
-/// #         Self
-/// #     }
-/// # }
-///
-/// static SPEC: ObjectSpec =
-///     ObjectSpec::new::<Silent, 0>("silent~", "silence", &[], &[], &[], AlgorithmVersion::FIRST);
-///
-/// fn spec() -> &'static ObjectSpec {
-///     &SPEC
-/// }
-/// # assert_eq!(spec().name(), "silent~");
+/// let kept = Spec::new(SILENT);
+/// let twin = Spec::new(SILENT);
+/// assert!(Spec::ptr_eq(ParamValues::defaults(&kept).spec(), &kept), "the values' box type");
+/// assert!(!Spec::ptr_eq(&kept, &twin), "another box type, of equal content");
 /// ```
 #[derive(Debug)]
 pub struct ObjectSpec {
@@ -1479,11 +1459,11 @@ pub struct ObjectSpec {
     algorithm_version: AlgorithmVersion,
 }
 
-/// Does nothing: a spec has a destructor only so that a reference to a `const` one is never
-/// promoted to a `'static` one, whose address each use may copy (see [`ObjectSpec`]).
-impl Drop for ObjectSpec {
-    fn drop(&mut self) {}
-}
+/// A box type's spec as the engine holds it: shared, released with its last user.
+///
+/// The `Arc` is the box type ([`ObjectSpec`]): values and instances carry a clone of the one
+/// they were made with, and are told apart by it ([`Typed`]).
+pub type Spec = Arc<ObjectSpec>;
 
 impl ObjectSpec {
     /// The box type `name`, described by `description`, with the ports `inlets` and
@@ -1491,7 +1471,8 @@ impl ObjectSpec {
     /// `algorithm_version`, whose parameters and instances are those of `T`
     /// ([`Create::PARAMS`], [`Create::create`]).
     ///
-    /// A `const fn`, so that a box type is a static. Its description, by the rules of a
+    /// A `const fn`, so that a box type's spec is a `const`, checked when it is compiled, and
+    /// made a [`Spec`] where an engine registers it. Its description, by the rules of a
     /// module's (`spec/box-contract.md`, section 4: texts that show, names that are unique and
     /// hold no character a message escapes), is checked by the box laws
     /// (`audio_testkit::check_description`).
@@ -1698,10 +1679,10 @@ pub trait BoxInstance<S: Sample, const N: usize = BLOCK_SIZE>: Object<S, N> {
 /// It hands the box only values checked against that box type, and answers `false` to any
 /// other, at each call.
 ///
-/// The box type is told by the address of its spec, as a plan holds it: a spec is a
-/// `static`, and values carry the reference they were checked against, so the values a plan
-/// checked against the spec it created a box from are taken, and those of another spec are
-/// refused, as many as they may be. One pointer compared per call, once per block at most,
+/// The box type is told by the `Arc` of its spec ([`Spec`]), as a plan holds it: values carry
+/// a clone of the one they were checked against, so the values a plan checked against the
+/// spec it created a box from are taken, and those of another `Arc`, of equal content or not,
+/// are refused, as many as they may be. One pointer compared per call, once per block at most,
 /// which left every box's count the same (`spec/benchmarks.md`, "Measured design choices",
 /// "A box's values tied to its box type").
 #[derive(Debug)]
@@ -1727,23 +1708,23 @@ impl<I, const K: usize> Typed<I, K> {
     /// body for none ([`Driven`]), so a `K` of 0 compiles for a box with parameters, an
     /// instance that takes no values of its own box type: the driven laws refuse it.
     #[must_use]
-    pub const fn new(spec: &'static ObjectSpec, instance: I) -> Self {
+    pub fn new(spec: &Spec, instance: I) -> Self {
         Self::made(spec, instance)
     }
 
     /// [`Typed::new`]'s body, a function of its own so that mutation testing reaches it:
     /// cargo-mutants never mutates a function named `new`.
-    const fn made(spec: &'static ObjectSpec, instance: I) -> Self {
+    fn made(spec: &Spec, instance: I) -> Self {
         Self {
-            box_type: BoxType(spec),
+            box_type: BoxType(Arc::clone(spec)),
             instance,
         }
     }
 
     /// Whether `spec` is the instance's box type.
     #[inline]
-    fn takes(&self, spec: &'static ObjectSpec) -> bool {
-        core::ptr::eq(spec, self.box_type.0)
+    fn takes(&self, spec: &Spec) -> bool {
+        Arc::ptr_eq(spec, &self.box_type.0)
     }
 }
 
@@ -1751,8 +1732,7 @@ impl<I, const K: usize> Typed<I, K> {
 /// would put the formatting of every one of them in a module that shows none
 /// (`spec/benchmarks.md`, "Measured design choices", "A box's values tied to its box
 /// type", where its bytes are dated).
-#[derive(Clone, Copy)]
-struct BoxType(&'static ObjectSpec);
+struct BoxType(Spec);
 
 impl fmt::Debug for BoxType {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -1773,7 +1753,7 @@ impl<S: Sample, const N: usize, I: Driven<S, N, K>, const K: usize> BoxInstance<
     #[inline]
     fn receive(&mut self, values: &ParamValues) -> bool {
         match values.params().array::<K>() {
-            Some(params) if self.takes(values.spec) => {
+            Some(params) if self.takes(&values.spec) => {
                 Driven::<S, N, K>::set(&mut self.instance, params);
                 true
             }
@@ -1789,7 +1769,7 @@ impl<S: Sample, const N: usize, I: Driven<S, N, K>, const K: usize> BoxInstance<
         values: &DrivenValues<N>,
     ) -> bool {
         match <&[Block<Binary64, N>; K]>::try_from(values.blocks.as_slice()) {
-            Ok(blocks) if self.takes(values.spec) => {
+            Ok(blocks) if self.takes(&values.spec) => {
                 Driven::<S, N, K>::process_driven(
                     &mut self.instance,
                     inputs,
@@ -1826,10 +1806,10 @@ impl<S: Sample, const N: usize, T: BoxInstance<S, N> + ?Sized> BoxInstance<S, N>
 /// were checked against, so that no caller can give a box type the values of another:
 ///
 /// ```compile_fail,E0061
-/// use audio_core::{Binary64, Dispatch, BoxInstance, ObjectSpec, ParamValues, SampleRate};
+/// use audio_core::{Binary64, Dispatch, BoxInstance, ParamValues, SampleRate, Spec};
 ///
 /// fn create(
-///     spec: &'static ObjectSpec,
+///     spec: &Spec,
 ///     rate: SampleRate,
 ///     values: &ParamValues,
 /// ) -> Option<Box<dyn BoxInstance<Binary64>>> {

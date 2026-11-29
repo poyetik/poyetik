@@ -19,7 +19,7 @@ use core::iter;
 use crate::math::{Lanes, add_two, sum_blocks};
 use crate::{
     BLOCK_SIZE, Binary64, Block, Capability, Connection, CoreError, Dispatch, ExecutionMode, Node,
-    NodeId, ObjectSpec, ParamValues, Patch, Sample, SampleRate,
+    NodeId, ObjectSpec, ParamValues, Patch, Sample, SampleRate, Spec,
 };
 
 /// One box instance in execution order, held as `I` ([`Dispatch`]), with its own input
@@ -215,12 +215,11 @@ struct Resolved<'patch> {
 /// it as a zero, which the migration from format 1 answers (#3 step 7).
 fn resolve<'patch>(
     node: &'patch Node,
-    registry: &[&'static ObjectSpec],
+    registry: &[Spec],
     first_slot: usize,
 ) -> Result<Resolved<'patch>, CoreError> {
     let spec = registry
         .iter()
-        .copied()
         .find(|spec| spec.name() == node.kind)
         .ok_or_else(|| CoreError::UnknownObject {
             node: node.id,
@@ -368,7 +367,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     /// ```
     pub fn build(
         patch: &Patch,
-        registry: &[&'static ObjectSpec],
+        registry: &[Spec],
         rate: SampleRate,
         mode: ExecutionMode,
     ) -> Result<Self, CoreError> {

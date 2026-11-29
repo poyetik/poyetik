@@ -11,17 +11,17 @@ use alloc::vec::Vec;
 use audio_core::host::{ParamBounds as _, Raw};
 use audio_core::{
     AlgorithmVersion, Binary32, Binary64, Block, BoxInstance, Dispatch, DrivenValues, Object,
-    ObjectSpec, ParamValues, PortSpec, Sample,
+    ObjectSpec, ParamValues, PortSpec, Sample, Spec,
 };
 use audio_testkit::matrix::{SPECIAL_INPUTS_BINARY64, sample_rates};
 
-use super::{BuiltIn, Kind, REGISTRY};
+use super::{BuiltIn, Kind, registry};
 
 #[test]
 fn every_box_passes_the_generic_laws() {
-    for spec in REGISTRY {
+    for spec in registry() {
         assert_eq!(
-            audio_testkit::check_laws(spec),
+            audio_testkit::check_laws(&spec),
             Ok(()),
             "{} breaks a law",
             spec.name()
@@ -31,7 +31,7 @@ fn every_box_passes_the_generic_laws() {
 
 #[test]
 fn every_box_gives_the_same_bits_by_either_body() {
-    for spec in REGISTRY {
+    for spec in registry() {
         assert_eq!(
             audio_testkit::check_driven_laws::<
                 BuiltIn<Binary64>,
@@ -39,7 +39,7 @@ fn every_box_gives_the_same_bits_by_either_body() {
                 BuiltIn<Binary32>,
                 BuiltIn<Binary32, 1>,
                 1,
-            >(spec),
+            >(&spec),
             Ok(()),
             "{}: a parameter changing at any frame",
             spec.name()
@@ -52,7 +52,7 @@ fn every_box_gives_the_same_bits_by_either_body() {
                 Box<dyn BoxInstance<Binary32>>,
                 Box<dyn BoxInstance<Binary32, 16>>,
                 16,
-            >(spec),
+            >(&spec),
             Ok(()),
             "{}: through its factory",
             spec.name()
@@ -62,12 +62,13 @@ fn every_box_gives_the_same_bits_by_either_body() {
 
 #[test]
 fn the_registry_is_consistent() {
+    let registry = registry();
     assert_eq!(
-        audio_testkit::check_registry(&REGISTRY),
+        audio_testkit::check_registry(&registry),
         Ok(()),
         "unique, valid names"
     );
-    let names: Vec<&str> = REGISTRY.iter().map(|spec| spec.name()).collect();
+    let names: Vec<&str> = registry.iter().map(|spec| spec.name()).collect();
     assert_eq!(names, ["osc~", "dac~"], "registered boxes");
 }
 
@@ -75,7 +76,7 @@ fn the_registry_is_consistent() {
 fn every_box_type_declares_its_algorithm_version() {
     // Each box type's version, as its algorithm stands (decision 29): a change of bits
     // takes a new one, and the conformance check refuses references blessed with another.
-    let versions: Vec<(&str, u32)> = REGISTRY
+    let versions: Vec<(&str, u32)> = registry()
         .iter()
         .map(|spec| (spec.name(), spec.algorithm_version().get()))
         .collect();
@@ -95,7 +96,7 @@ fn every_box_type_has_a_benchmark_and_every_benchmark_a_box_type() {
         .map(|entry| entry["box"].as_str().expect("a box type"))
         .collect();
     let registered: alloc::collections::BTreeSet<&str> =
-        REGISTRY.iter().map(|spec| spec.name()).collect();
+        registry().iter().map(|spec| spec.name()).collect();
     assert_eq!(
         measured, registered,
         "the box types of spec/benchmark-baseline.json are those of the registry"
@@ -103,9 +104,9 @@ fn every_box_type_has_a_benchmark_and_every_benchmark_a_box_type() {
 }
 
 /// A box type outside the registry: a second spec of `osc~`'s type, the one copy its own
-/// crate can write (its type, private, is named nowhere else), under another name, at
-/// another address: its parameters and instances are still `osc~`'s.
-static COPY: ObjectSpec = ObjectSpec::new::<crate::osc::Osc, 1>(
+/// crate can write (its type, private, is named nowhere else), under another name: its
+/// parameters and instances are still `osc~`'s.
+const COPY: ObjectSpec = ObjectSpec::new::<crate::osc::Osc, 1>(
     "copy~",
     "a second spec of the sine oscillator",
     &[],
@@ -119,7 +120,7 @@ static COPY: ObjectSpec = ObjectSpec::new::<crate::osc::Osc, 1>(
 
 /// A second spec of `dac~`'s type, as [`COPY`] is of `osc~`'s: the box type of no
 /// parameter whose values an instance of `dac~` refuses as another box type's.
-static DAC_COPY: ObjectSpec = ObjectSpec::new::<crate::dac::Dac, 0>(
+const DAC_COPY: ObjectSpec = ObjectSpec::new::<crate::dac::Dac, 0>(
     "dac-copy~",
     "a second spec of the output",
     &[],
@@ -128,23 +129,35 @@ static DAC_COPY: ObjectSpec = ObjectSpec::new::<crate::dac::Dac, 0>(
     AlgorithmVersion::FIRST,
 );
 
-/// A box type of as many parameters as `spec`, at another address: `osc~` and [`COPY`] each
+/// A box type of as many parameters as `spec`, of another `Arc`: `osc~` and [`COPY`] each
 /// the other's, [`DAC_COPY`] `dac~`'s, so that an instance of `spec` refusing its values
 /// refuses them by their box type, their number the same (the cheat of finding D14-1 of the
 /// second deep review of #12 block 3 ("3a")).
-fn twin_of(spec: &'static ObjectSpec) -> &'static ObjectSpec {
-    if core::ptr::eq(spec, &raw const COPY) {
-        &crate::osc::OSC
+fn twin_of(spec: &Spec) -> Spec {
+    if spec.name() == COPY.name() {
+        Spec::new(crate::osc::OSC)
     } else if spec.params().is_empty() {
-        &DAC_COPY
+        Spec::new(DAC_COPY)
     } else {
-        &COPY
+        Spec::new(COPY)
+    }
+}
+
+/// A second `Arc` of the spec `spec` was made from, [`COPY`]'s, [`crate::OSC`]'s or
+/// [`crate::DAC`]'s: a box type of equal content, which is another box type all the same.
+fn equal_to(spec: &Spec) -> Spec {
+    if spec.name() == COPY.name() {
+        Spec::new(COPY)
+    } else if spec.params().is_empty() {
+        Spec::new(crate::DAC)
+    } else {
+        Spec::new(crate::OSC)
     }
 }
 
 /// How [`BuiltIn`] holds an instance of `spec`: `"osc~"`, `"dac~"`, or `"other"` for the
 /// virtual table.
-fn held_as(spec: &'static ObjectSpec) -> &'static str {
+fn held_as(spec: &Spec) -> &'static str {
     let rate = sample_rates()[0];
     match BuiltIn::<Binary64>::create(rate, &ParamValues::defaults(spec))
         .expect("a test build creates every box type")
@@ -158,7 +171,7 @@ fn held_as(spec: &'static ObjectSpec) -> &'static str {
 
 #[test]
 fn calls_every_box_type_of_the_registry_directly() {
-    let held: Vec<(&str, &str)> = REGISTRY
+    let held: Vec<(&str, &str)> = registry()
         .iter()
         .map(|spec| (spec.name(), held_as(spec)))
         .collect();
@@ -168,7 +181,7 @@ fn calls_every_box_type_of_the_registry_directly() {
         "every registered box type has its own arm, none the virtual table"
     );
     assert_eq!(
-        held_as(&COPY),
+        held_as(&Spec::new(COPY)),
         "other",
         "a box type outside the registry, even a copy of one, goes through its factory"
     );
@@ -204,7 +217,7 @@ fn bits<S: Raw>(blocks: &[Block<S>]) -> Vec<u64> {
 
 /// The parameter lists `spec` is tried with: its defaults, then each parameter at its
 /// minimum, at its maximum and at three eighths of its range, the others at their default.
-fn param_lists(spec: &'static ObjectSpec) -> Vec<ParamValues> {
+fn param_lists(spec: &Spec) -> Vec<ParamValues> {
     let defaults: Vec<Binary64> = spec
         .params()
         .iter()
@@ -233,10 +246,9 @@ fn param_lists(spec: &'static ObjectSpec) -> Vec<ParamValues> {
 
 /// A box type of another number of parameters than `spec`'s: whose values and blocks of
 /// values an instance of `spec` refuses.
-fn other_than(spec: &'static ObjectSpec) -> &'static ObjectSpec {
-    REGISTRY
-        .iter()
-        .copied()
+fn other_than(spec: &Spec) -> Spec {
+    registry()
+        .into_iter()
         .find(|other| other.params().len() != spec.params().len())
         .expect("the registry holds box types of 0 and 1 parameters")
 }
@@ -265,7 +277,8 @@ fn driving(list: &ParamValues) -> DrivenValues {
 
 /// Gives `direct` and `reference` the values of `list`, then drives a block of `given`
 /// through both by [`driving`]; then the values and the blocks of another number of
-/// parameters, and those of a box type of as many ([`twin_of`]), which both refuse, leaving
+/// parameters, those of a box type of as many ([`twin_of`]) and those of a box type of
+/// equal content ([`equal_to`]), which both refuse, leaving
 /// their outputs as they were. The same answers, and
 /// the same bits, from NaN outputs on entry.
 fn driven_as_the_factory<S: Raw>(
@@ -295,8 +308,8 @@ fn driven_as_the_factory<S: Raw>(
     );
     assert_eq!(bits(&out), bits(&expected), "{name} driven, with {list:?}");
     let before = bits(&out);
-    for other in [other_than(spec), twin_of(spec)] {
-        let wrong = ParamValues::defaults(other);
+    for other in [other_than(spec), twin_of(spec), equal_to(spec)] {
+        let wrong = ParamValues::defaults(&other);
         let of = other.name();
         assert!(!direct.receive(&wrong), "{name}: {of}'s values");
         assert!(
@@ -325,7 +338,7 @@ fn driven_as_the_factory<S: Raw>(
 /// `spec` held by [`BuiltIn`] gives the same blocks, bit for bit, as its factory's instance,
 /// by either body ([`driven_as_the_factory`]), and that processing performs no heap
 /// operation.
-fn same_as_the_factory<S: Raw>(spec: &'static ObjectSpec) {
+fn same_as_the_factory<S: Raw>(spec: &Spec) {
     let params = param_lists(spec);
     for rate in sample_rates() {
         for list in &params {
@@ -359,9 +372,9 @@ fn same_as_the_factory<S: Raw>(spec: &'static ObjectSpec) {
 
 #[test]
 fn processes_every_box_type_as_its_factory_does() {
-    for spec in REGISTRY.iter().copied().chain([&COPY]) {
-        same_as_the_factory::<Binary64>(spec);
-        same_as_the_factory::<Binary32>(spec);
+    for spec in registry().into_iter().chain([Spec::new(COPY)]) {
+        same_as_the_factory::<Binary64>(&spec);
+        same_as_the_factory::<Binary32>(&spec);
     }
 }
 
@@ -400,7 +413,7 @@ fn engine_render<S: Rendered, const N: usize>(frames: usize) -> Vec<u64> {
     crate::EngineRenderer::<S, S::Float, N>::new(
         crate::EnginePlan::<S, N>::build(
             &sine_patch(false),
-            &REGISTRY,
+            &registry(),
             rate,
             audio_core::ExecutionMode::Offline,
         )
@@ -439,15 +452,15 @@ fn runs_the_built_in_box_types_at_any_engine_block_in_either_precision() {
 fn refuses_a_box_type_of_its_virtual_table_outside_the_engine_blocks<S: Raw>() {
     let rate = audio_core::SampleRate::new(44_100).expect("a valid rate");
     assert!(
-        BuiltIn::<S, 441>::create(rate, &ParamValues::defaults(&COPY)).is_none(),
+        BuiltIn::<S, 441>::create(rate, &ParamValues::defaults(&Spec::new(COPY))).is_none(),
         "no instance through the virtual table"
     );
     assert!(
-        BuiltIn::<S, 441>::create(rate, &ParamValues::defaults(&crate::OSC)).is_some(),
+        BuiltIn::<S, 441>::create(rate, &ParamValues::defaults(&Spec::new(crate::OSC))).is_some(),
         "a built-in one"
     );
-    let mut registry = REGISTRY.to_vec();
-    registry.push(&COPY);
+    let mut registry = registry().to_vec();
+    registry.push(Spec::new(COPY));
     assert_eq!(
         crate::EnginePlan::<S, 441>::build(
             &sine_patch(true),

@@ -1,7 +1,7 @@
 //! Tests of the C interface, at the pointer level: they use `unsafe` under the lifting of
 //! the FFI module that declares them, and run under Miri.
 
-use audio_boxes::REGISTRY;
+use audio_boxes::registry;
 use audio_core::{
     BLOCK_SIZE, Binary32, Binary64, Plan, RenderFormat, Renderer, SampleRate, SubnormalArithmetic,
     SubnormalsKept,
@@ -109,7 +109,7 @@ fn first_channels(
     let wide = || {
         Plan::<Binary64, Box<dyn audio_core::BoxInstance<Binary64>>>::build(
             &patch,
-            &REGISTRY,
+            &registry(),
             rate,
             audio_core::ExecutionMode::Offline,
         )
@@ -145,7 +145,7 @@ fn first_channels(
             Renderer::<_, _, f32>::new(
                 Plan::<Binary32, Box<dyn audio_core::BoxInstance<Binary32>>>::build(
                     &patch,
-                    &REGISTRY,
+                    &registry(),
                     rate,
                     audio_core::ExecutionMode::Offline,
                 )
@@ -218,7 +218,7 @@ fn follows_the_protocol() {
     let mut renderer = Renderer::new(
         Plan::<Binary64, Box<dyn audio_core::BoxInstance<Binary64>>>::build(
             &patch,
-            &REGISTRY,
+            &registry(),
             SampleRate::HZ_48000,
             audio_core::ExecutionMode::Offline,
         )

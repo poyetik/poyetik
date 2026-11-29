@@ -2,7 +2,7 @@
 //!
 //! Each box type lives in its own module and depends only on the `audio-core`
 //! contract, written once for both precisions: generic over `audio_core::Sample`, its
-//! arithmetic through the engine's math layer (this crate does not depend on `libm`). [`REGISTRY`]
+//! arithmetic through the engine's math layer (this crate does not depend on `libm`). [`registry`]
 //! lists every box type; being in the registry is enough for a box to be checked against the
 //! generic laws of `audio-testkit`. [`BuiltIn`] is how the engine's plans hold them, so that a
 //! built-in box is called with no indirect call.
@@ -29,18 +29,25 @@ mod dac;
 mod osc;
 
 use alloc::boxed::Box;
-use core::ptr;
 
 use audio_core::{
-    BLOCK_SIZE, Block, BoxInstance, Dispatch, DrivenValues, Endless, Object, ObjectSpec,
-    ParamValues, Plan, Renderer, Sample, SampleRate, Typed,
+    BLOCK_SIZE, Block, BoxInstance, Dispatch, DrivenValues, Endless, Object, ParamValues, Plan,
+    Renderer, Sample, SampleRate, Spec, Typed,
 };
 
 pub use dac::DAC;
 pub use osc::OSC;
 
-/// Every box type of the engine.
-pub static REGISTRY: [&ObjectSpec; 2] = [&OSC, &DAC];
+/// Every box type of the engine, each spec made a box type of its own ([`Spec`]).
+///
+/// Each call makes new box types: two calls' `osc~` are two box types, whose values each
+/// refuses from the other (`audio_core::Typed`). An engine builds it once and keeps it, giving
+/// it to each plan it builds, so that the values it makes for one of its plans are those of
+/// that plan's box types.
+#[must_use]
+pub fn registry() -> [Spec; 2] {
+    [Spec::new(OSC), Spec::new(DAC)]
+}
 
 /// The engine's plan computing in `S`, its box instances held as [`BuiltIn`].
 ///
@@ -54,7 +61,7 @@ pub type EnginePlan<S, const N: usize = BLOCK_SIZE> = Plan<S, BuiltIn<S, N>, N>;
 pub type EngineRenderer<S, D, const N: usize = BLOCK_SIZE, L = Endless> =
     Renderer<S, BuiltIn<S, N>, D, N, L>;
 
-/// An instance of a box type of [`REGISTRY`], called directly, or of any other box type
+/// An instance of a box type of [`registry`], called directly, or of any other box type
 /// (one loaded at run time), called through its virtual table.
 ///
 /// It is the instance type of the engine's plans ([`EnginePlan`], [`EngineRenderer`]),
@@ -136,15 +143,18 @@ impl<S: Sample, const N: usize> BoxInstance<S, N> for BuiltIn<S, N> {
 }
 
 impl<S: Sample, const N: usize> Dispatch<S, N> for BuiltIn<S, N> {
-    /// The box type is told by the address of the spec the values carry, the registry's
-    /// statics being the specs of the built-in box types: a spec is built only from its box
-    /// type's own parameters and instances (`audio_core::ObjectSpec::new`), and the types
-    /// of the built-in boxes are private to this crate, so another spec at another address
-    /// is another box type, created through its factory.
+    /// The box type is told by the name of the spec the values carry, which is sound under
+    /// the invariant that no other box type in a registry has a built-in's name: a spec
+    /// named `osc~` or `dac~` is then [`OSC`] or [`DAC`], a spec being built only from its box
+    /// type's own parameters and instances (`audio_core::ObjectSpec::new`) and the types of
+    /// the built-in boxes being private to this crate. Any other name is another box type,
+    /// created through its factory. The instance keeps the values' own spec, so it refuses
+    /// the values of any other box type, a built-in of another registry included
+    /// (`audio_core::Typed`).
     #[inline]
     fn create(rate: SampleRate, values: &ParamValues) -> Option<Self> {
         let spec = values.spec();
-        if ptr::eq(spec, &raw const OSC) {
+        if spec.name() == OSC.name() {
             let params = values.params().array();
             params.map(|params| {
                 Self(Kind::Osc(Box::new(Typed::new(
@@ -152,7 +162,7 @@ impl<S: Sample, const N: usize> Dispatch<S, N> for BuiltIn<S, N> {
                     osc::Osc::of(rate, params),
                 ))))
             })
-        } else if ptr::eq(spec, &raw const DAC) {
+        } else if spec.name() == DAC.name() {
             Some(Self(Kind::Dac(Typed::new(spec, dac::Dac))))
         } else {
             <Box<dyn BoxInstance<S, N>> as Dispatch<S, N>>::create(rate, values)

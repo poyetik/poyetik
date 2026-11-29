@@ -4,13 +4,13 @@ use std::path::Path;
 
 use audio_core::{
     BLOCK_SIZE, Binary32, Binary64, Detector, Lasting, LimiterError, LimiterMode, LimiterSettings,
-    MODE, ObjectSpec, OutputStage, Plan, RenderFormat, Renderer, Replaced, Sample, SampleRate,
+    MODE, OutputStage, Plan, RenderFormat, Renderer, Replaced, Sample, SampleRate, Spec,
     TruePeakLimiter,
 };
 use fpenv::DefaultMode;
 
 use crate::{HEADER_LEN, wav_header};
-use audio_boxes::{EnginePlan, EngineRenderer, REGISTRY};
+use audio_boxes::{EnginePlan, EngineRenderer, registry};
 use audio_core::host::Delivered;
 use audio_hash::{NotWholeFrames, RenderHash, Samples, render_hash};
 use serde::Deserialize;
@@ -245,10 +245,10 @@ fn stage_of<S: Sample, D: Delivered<S>>(
     )
 }
 
-/// The box types a patch may use: [`REGISTRY`], the engine's, for every command; the tests
-/// also give one with test-only box types (a box giving a NaN, so that the commands meet a
-/// render whose output stage replaced a sample).
-pub(crate) type Registry = &'static [&'static ObjectSpec];
+/// The box types a patch may use: [`registry`]'s, the engine's, built once for every
+/// command; the tests also give one with test-only box types (a box giving a NaN, so that the
+/// commands meet a render whose output stage replaced a sample).
+pub(crate) type Registry<'registry> = &'registry [Spec];
 
 /// Longest case, in frames: 2^29, about three hours at 48 kHz. Shared with the oracle,
 /// whose exact reference holds up to there; it also bounds the memory of a render.
@@ -547,7 +547,7 @@ pub fn prepare_case(
     format: RenderFormat,
     mode: DefaultMode<'_>,
 ) -> Result<Prepared, CaseError> {
-    prepare_in(case, patch, format, &REGISTRY, mode)
+    prepare_in(case, patch, format, &registry(), mode)
 }
 
 /// [`prepare_case`] with the box types of `registry`: how every command prepares a case,
@@ -560,7 +560,7 @@ pub(crate) fn prepare_in(
     case: &str,
     patch: &str,
     format: RenderFormat,
-    registry: Registry,
+    registry: Registry<'_>,
     _mode: DefaultMode<'_>,
 ) -> Result<Prepared, CaseError> {
     prepare_unproven(case, patch, format, registry)
@@ -577,7 +577,7 @@ pub(crate) fn prepare_unproven(
     case: &str,
     patch: &str,
     format: RenderFormat,
-    registry: Registry,
+    registry: Registry<'_>,
 ) -> Result<Prepared, CaseError> {
     let Object(case): Object<Case> = serde_json::from_str(case)
         .map_err(|error| CaseError::Case(format!("invalid case: {error}")))?;

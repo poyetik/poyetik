@@ -5,7 +5,7 @@ use alloc::collections::BTreeMap;
 use audio_core::host::{Fault, Field, ParamBounds as _, Part, Raw, TextKind, text_fault};
 use audio_core::{
     BLOCK_SIZE, Binary32, Binary64, Block, BoxInstance, BoxMode, Dispatch, Object, ObjectSpec,
-    ParamSpec, ParamValues, Precision, Sample as _, SampleRate,
+    ParamSpec, ParamValues, Precision, Sample as _, SampleRate, Spec,
 };
 use proptest::array::uniform;
 use proptest::collection::vec;
@@ -211,7 +211,7 @@ fn check_written(spec: &ObjectSpec) -> Result<(), String> {
 /// (`audio_core::host::text_fault`) or one given twice, named by the box type's position in
 /// the registry and unprefixed, since the names are checked before any box; then the first
 /// problem of a box, prefixed by its name.
-pub fn check_registry(registry: &[&ObjectSpec]) -> Result<(), String> {
+pub fn check_registry(registry: &[Spec]) -> Result<(), String> {
     let mut names = registry.iter().map(|spec| spec.name());
     unique_names(
         &|index| format!("box type {index}, its name"),
@@ -364,7 +364,7 @@ pub(crate) fn entry<S: LawSample>() -> S {
 /// that maps both values alike (the larger of the output and its input, which NaN and +0
 /// can both lose to) escapes the law: review only.
 fn check_input<S: LawSample>(
-    spec: &'static ObjectSpec,
+    spec: &Spec,
     rate: SampleRate,
     input: &[Block<S>],
 ) -> Result<(), String> {
@@ -395,7 +395,7 @@ fn check_input<S: LawSample>(
 /// sees: a box writing every sample of every outlet at every block gives the same bits
 /// whatever its outputs hold on entry (`audio_core::Object::process`). A NaN found is said
 /// with both causes it can have.
-fn check_long_run<S: LawSample>(spec: &'static ObjectSpec, rate: SampleRate) -> Result<(), String> {
+fn check_long_run<S: LawSample>(spec: &Spec, rate: SampleRate) -> Result<(), String> {
     for params in param_sets(spec) {
         let (rendered, operations) =
             render::<S>(&params, rate, &[], LONG_RUN_BLOCKS, entry::<S>())?;
@@ -411,11 +411,7 @@ fn check_long_run<S: LawSample>(spec: &'static ObjectSpec, rate: SampleRate) -> 
 }
 
 /// Checks every law at one sample rate, computing in `S`.
-fn check_rate<S: LawSample>(
-    spec: &'static ObjectSpec,
-    rate: SampleRate,
-    blocks: usize,
-) -> Result<(), String> {
+fn check_rate<S: LawSample>(spec: &Spec, rate: SampleRate, blocks: usize) -> Result<(), String> {
     check_input(spec, rate, &special_input::<S>(blocks))
         .map_err(|problem| format!("special inputs: {problem}"))?;
     check_long_run::<S>(spec, rate)?;
@@ -434,7 +430,7 @@ fn check_rate<S: LawSample>(
 }
 
 /// Checks every law at every sample rate of the [`crate::matrix`], computing in `S`.
-fn check_precision<S: LawSample>(spec: &'static ObjectSpec, blocks: usize) -> Result<(), String> {
+fn check_precision<S: LawSample>(spec: &Spec, blocks: usize) -> Result<(), String> {
     for rate in sample_rates() {
         check_rate::<S>(spec, rate, blocks)
             .map_err(|problem| format!("at {} Hz: {problem}", rate.hz()))?;
@@ -452,7 +448,7 @@ fn check_precision<S: LawSample>(spec: &'static ObjectSpec, blocks: usize) -> Re
 /// Returns a description of the first broken law, prefixed by the precision and the sample
 /// rate (`binary32, at 8000 Hz: …`). Also fails when [`crate::CountingAllocator`] is not
 /// installed, since the no-heap law could not be checked.
-pub fn check_laws(spec: &'static ObjectSpec) -> Result<(), String> {
+pub fn check_laws(spec: &Spec) -> Result<(), String> {
     let ((), _) = heap_operations_during(|| ())?;
     check_description(spec)?;
     let blocks = BLOCKS.saturating_mul(spec.inlets().len());

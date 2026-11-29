@@ -32,7 +32,7 @@ mod tests {
         Capability, Connection, CoreError, Create, Detector, Dispatch, Driven, DrivenValues,
         Driving, ENGINE_BLOCKS, LimiterMode, LimiterSettings, Node, NodeId, Object, ObjectSpec,
         OutputStage, ParamSpec, ParamValues, Patch, Plan, PortSpec, Precision, Renderer, Replaced,
-        Sample, SampleRate, TruePeakLimiter, Typed, Values,
+        Sample, SampleRate, Spec, TruePeakLimiter, Typed, Values,
     };
     use audio_testkit::matrix::{ENGINE_BLOCK_SIZES, HOST_BUFFER_SIZES, PRECISIONS, sample_rates};
     use audio_testkit::runner::{fork, runner};
@@ -40,6 +40,7 @@ mod tests {
     use proptest::collection::vec;
     use proptest::strategy::{Strategy, ValueTree};
     use proptest::test_runner::{TestCaseError, TestRunner};
+    use std::sync::LazyLock;
 
     const PORT: PortSpec = PortSpec {
         name: "x",
@@ -107,14 +108,16 @@ mod tests {
             Self(value.raw())
         }
     }
-    static CONST: ObjectSpec = ObjectSpec::new::<Const, 1>(
-        "const~",
-        "constant",
-        &[],
-        &[PORT],
-        &[],
-        AlgorithmVersion::FIRST,
-    );
+    static CONST: LazyLock<Spec> = LazyLock::new(|| {
+        Spec::new(ObjectSpec::new::<Const, 1>(
+            "const~",
+            "constant",
+            &[],
+            &[PORT],
+            &[],
+            AlgorithmVersion::FIRST,
+        ))
+    });
 
     /// Outputs on both outlets a running count of its samples (state across blocks),
     /// scaled down, plus its inputs halved: stateful and order-revealing.
@@ -155,14 +158,16 @@ mod tests {
             Self(0.0)
         }
     }
-    static MIX: ObjectSpec = ObjectSpec::new::<Mix, 0>(
-        "mix~",
-        "stateful mix",
-        &[PORT, PORT],
-        &[PORT, PORT],
-        &[],
-        AlgorithmVersion::FIRST,
-    );
+    static MIX: LazyLock<Spec> = LazyLock::new(|| {
+        Spec::new(ObjectSpec::new::<Mix, 0>(
+            "mix~",
+            "stateful mix",
+            &[PORT, PORT],
+            &[PORT, PORT],
+            &[],
+            AlgorithmVersion::FIRST,
+        ))
+    });
 
     /// Sends its two inlets to the engine output.
     #[derive(Debug)]
@@ -181,14 +186,16 @@ mod tests {
             Self
         }
     }
-    static OUT: ObjectSpec = ObjectSpec::new::<Out, 0>(
-        "out~",
-        "output",
-        &[PORT, PORT],
-        &[],
-        &[Capability::AudioOutput],
-        AlgorithmVersion::FIRST,
-    );
+    static OUT: LazyLock<Spec> = LazyLock::new(|| {
+        Spec::new(ObjectSpec::new::<Out, 0>(
+            "out~",
+            "output",
+            &[PORT, PORT],
+            &[],
+            &[Capability::AudioOutput],
+            AlgorithmVersion::FIRST,
+        ))
+    });
 
     /// Outputs a tenth of the sample rate it was created with: a plan handing boxes a
     /// wrong rate changes the samples.
@@ -212,14 +219,16 @@ mod tests {
             Self(f64::from(rate.hz() / 10))
         }
     }
-    static RATE: ObjectSpec = ObjectSpec::new::<Rate, 0>(
-        "rate~",
-        "sample rate",
-        &[],
-        &[PORT],
-        &[],
-        AlgorithmVersion::FIRST,
-    );
+    static RATE: LazyLock<Spec> = LazyLock::new(|| {
+        Spec::new(ObjectSpec::new::<Rate, 0>(
+            "rate~",
+            "sample rate",
+            &[],
+            &[PORT],
+            &[],
+            AlgorithmVersion::FIRST,
+        ))
+    });
 
     /// Outputs +∞, -∞, NaN, then 1 in turn, frame by frame from frame 0, whatever the
     /// engine block (its place in the cycle kept across blocks): a defect no real box has,
@@ -254,16 +263,26 @@ mod tests {
             Self(0)
         }
     }
-    static NON_FINITE: ObjectSpec = ObjectSpec::new::<NonFinite, 0>(
-        "nonfinite~",
-        "non-finite samples",
-        &[],
-        &[PORT],
-        &[],
-        AlgorithmVersion::FIRST,
-    );
+    static NON_FINITE: LazyLock<Spec> = LazyLock::new(|| {
+        Spec::new(ObjectSpec::new::<NonFinite, 0>(
+            "nonfinite~",
+            "non-finite samples",
+            &[],
+            &[PORT],
+            &[],
+            AlgorithmVersion::FIRST,
+        ))
+    });
 
-    static REGISTRY: [&ObjectSpec; 5] = [&CONST, &MIX, &OUT, &RATE, &NON_FINITE];
+    static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
+        Vec::from([
+            Spec::clone(&CONST),
+            Spec::clone(&MIX),
+            Spec::clone(&OUT),
+            Spec::clone(&RATE),
+            Spec::clone(&NON_FINITE),
+        ])
+    });
 
     /// Random patches per rate.
     const CASES: u32 = 64;
@@ -410,7 +429,6 @@ mod tests {
         let spec = |node: &Node| {
             REGISTRY
                 .iter()
-                .copied()
                 .find(|spec| spec.name() == node.kind)
                 .expect("a registered box")
         };
@@ -727,7 +745,7 @@ mod tests {
     /// case among them).
     fn engine_block_law<S: Bits>(
         patch: &Patch,
-        registry: &[&'static ObjectSpec],
+        registry: &[Spec],
         rate: SampleRate,
         frames: usize,
         limiting: Limiting,
@@ -860,7 +878,7 @@ mod tests {
     /// the limiter of `limiting`.
     fn at_block<S: Bits, I: Dispatch<S, N>, const N: usize>(
         patch: &Patch,
-        registry: &[&'static ObjectSpec],
+        registry: &[Spec],
         rate: SampleRate,
         frames: usize,
         limiting: Limiting,
@@ -939,17 +957,17 @@ mod tests {
         fn create(rate: SampleRate, values: &ParamValues) -> Option<Self> {
             let spec = values.spec();
             let params = values;
-            if core::ptr::eq(spec, &raw const CONST) {
+            if Spec::ptr_eq(spec, &CONST) {
                 held::<S, N, Const, 1>(rate, params)
-            } else if core::ptr::eq(spec, &raw const MIX) {
+            } else if Spec::ptr_eq(spec, &MIX) {
                 held::<S, N, Mix, 0>(rate, params)
-            } else if core::ptr::eq(spec, &raw const OUT) {
+            } else if Spec::ptr_eq(spec, &OUT) {
                 held::<S, N, Out, 0>(rate, params)
-            } else if core::ptr::eq(spec, &raw const RATE) {
+            } else if Spec::ptr_eq(spec, &RATE) {
                 held::<S, N, Rate, 0>(rate, params)
-            } else if core::ptr::eq(spec, &raw const NON_FINITE) {
+            } else if Spec::ptr_eq(spec, &NON_FINITE) {
                 held::<S, N, NonFinite, 0>(rate, params)
-            } else if core::ptr::eq(spec, &raw const BLOCKY) {
+            } else if Spec::ptr_eq(spec, &BLOCKY) {
                 held::<S, N, Blocky, 0>(rate, params)
             } else {
                 None
@@ -1040,14 +1058,16 @@ mod tests {
             Self
         }
     }
-    static BLOCKY: ObjectSpec = ObjectSpec::new::<Blocky, 0>(
-        "blocky~",
-        "the first frame of each block",
-        &[],
-        &[PORT],
-        &[],
-        AlgorithmVersion::FIRST,
-    );
+    static BLOCKY: LazyLock<Spec> = LazyLock::new(|| {
+        Spec::new(ObjectSpec::new::<Blocky, 0>(
+            "blocky~",
+            "the first frame of each block",
+            &[],
+            &[PORT],
+            &[],
+            AlgorithmVersion::FIRST,
+        ))
+    });
 
     #[test]
     fn the_engine_block_law_refuses_a_box_that_sees_its_block() {
@@ -1071,7 +1091,7 @@ mod tests {
         assert_eq!(
             engine_block_law::<Binary64>(
                 &cheat,
-                &[&BLOCKY, &OUT],
+                &[Spec::clone(&BLOCKY), Spec::clone(&OUT)],
                 rate,
                 200,
                 Limiting::RANDOM_PATCHES
@@ -1087,7 +1107,7 @@ mod tests {
             .expect("a valid patch");
         let compared = engine_block_law::<Binary64>(
             &fair,
-            &[&CONST, &OUT],
+            &[Spec::clone(&CONST), Spec::clone(&OUT)],
             rate,
             200,
             Limiting::RANDOM_PATCHES,
@@ -1290,7 +1310,7 @@ mod tests {
     /// history lost at every block.
     fn reset_at_every_block<S: Bits, const N: usize>(
         patch: &Patch,
-        registry: &[&'static ObjectSpec],
+        registry: &[Spec],
         rate: SampleRate,
         frames: usize,
         limiting: Limiting,
@@ -1346,7 +1366,7 @@ mod tests {
             vec![cable(0), cable(1)],
         )
         .expect("a valid patch");
-        let registry: [&'static ObjectSpec; 2] = [&RATE, &OUT];
+        let registry = [Spec::clone(&RATE), Spec::clone(&OUT)];
         let frames = latency + 200;
         let default = at_block::<Binary64, BuiltIn<Binary64, 64>, 64>(
             &patch, &registry, rate, frames, limiting,
@@ -1597,10 +1617,13 @@ mod tests {
                 .collect();
             let rate = SampleRate::new(44_100).map_err(|error| error.to_string())?;
             let patch = Patch::new(nodes, wires).map_err(|error| error.to_string())?;
+            // The registry's box types are made before the count, whichever test reaches them
+            // first: the bytes counted are the plan's alone.
+            let registry: &[Spec] = LazyLock::force(&REGISTRY);
             let (plan, bytes) = heap_bytes_during(|| {
                 Plan::<S, BuiltIn<S>>::build(
                     &patch,
-                    &REGISTRY,
+                    registry,
                     rate,
                     audio_core::ExecutionMode::Offline,
                 )
@@ -1689,10 +1712,13 @@ mod tests {
                 .collect();
             let rate = SampleRate::new(44_100).map_err(|error| error.to_string())?;
             let patch = Patch::new(nodes, Vec::new()).map_err(|error| error.to_string())?;
+            // The registry's box types are made before the count, whichever test reaches them
+            // first: the bytes counted are the plan's alone.
+            let registry: &[Spec] = LazyLock::force(&REGISTRY);
             let (plan, bytes) = heap_bytes_during(|| {
                 Plan::<S, BuiltIn<S>>::build(
                     &patch,
-                    &REGISTRY,
+                    registry,
                     rate,
                     audio_core::ExecutionMode::Offline,
                 )
@@ -1743,14 +1769,16 @@ mod tests {
             Self
         }
     }
-    static LEAKY: ObjectSpec = ObjectSpec::new::<Leaky, 0>(
-        "leaky~",
-        "outputs a subnormal",
-        &[],
-        &[PORT],
-        &[],
-        AlgorithmVersion::FIRST,
-    );
+    static LEAKY: LazyLock<Spec> = LazyLock::new(|| {
+        Spec::new(ObjectSpec::new::<Leaky, 0>(
+            "leaky~",
+            "outputs a subnormal",
+            &[],
+            &[PORT],
+            &[],
+            AlgorithmVersion::FIRST,
+        ))
+    });
 
     #[test]
     fn delivery_skips_the_flush_only_where_the_box_law_makes_it_change_no_bit() {
@@ -1760,7 +1788,7 @@ mod tests {
         // law forbids would reach the host), while two of them summed on a channel, a sum
         // the plan does not flush, are flushed at delivery, in both precisions.
         fn delivered_bits<S: Bits>(outputs: u32) -> Result<Vec<u64>, String> {
-            let registry: [&ObjectSpec; 2] = [&LEAKY, &OUT];
+            let registry = [Spec::clone(&LEAKY), Spec::clone(&OUT)];
             let node = |id: u32, kind: &str| Node {
                 id: NodeId(id),
                 kind: String::from(kind),
@@ -1892,14 +1920,16 @@ mod tests {
             Self(Some(vec![0.0; 8]))
         }
     }
-    static FREEING: ObjectSpec = ObjectSpec::new::<Freeing, 0>(
-        "free~",
-        "frees memory on its first call",
-        &[],
-        &[PORT],
-        &[],
-        AlgorithmVersion::FIRST,
-    );
+    static FREEING: LazyLock<Spec> = LazyLock::new(|| {
+        Spec::new(ObjectSpec::new::<Freeing, 0>(
+            "free~",
+            "frees memory on its first call",
+            &[],
+            &[PORT],
+            &[],
+            AlgorithmVersion::FIRST,
+        ))
+    });
 
     #[test]
     fn counts_heap_operations() {
@@ -1939,7 +1969,7 @@ mod tests {
         let plan = || {
             Plan::<Binary64, BuiltIn<Binary64>>::build(
                 &patch,
-                &[&FREEING, &OUT],
+                &[Spec::clone(&FREEING), Spec::clone(&OUT)],
                 rate,
                 audio_core::ExecutionMode::Offline,
             )
@@ -1957,7 +1987,7 @@ mod tests {
         );
         let narrow = Plan::<Binary32, BuiltIn<Binary32>>::build(
             &patch,
-            &[&FREEING, &OUT],
+            &[Spec::clone(&FREEING), Spec::clone(&OUT)],
             rate,
             audio_core::ExecutionMode::Offline,
         )

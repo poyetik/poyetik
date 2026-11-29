@@ -27,7 +27,7 @@ impl Create<0> for Dac {
 }
 
 /// The `dac~` box type.
-pub static DAC: ObjectSpec = ObjectSpec::new::<Dac, 0>(
+pub const DAC: ObjectSpec = ObjectSpec::new::<Dac, 0>(
     "dac~",
     "Audio output: left and right channels sent to the speakers or the host.",
     &[

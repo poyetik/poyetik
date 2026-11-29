@@ -14,7 +14,7 @@ use crate::host::{Delivered, Raw};
 use crate::{
     AlgorithmVersion, BLOCK_SIZE, Binary32, Binary64, Block, BoxInstance, Capability, Connection,
     CoreError, Create, Driven, Driving, Node, NodeId, Object, ObjectSpec, ParamSpec, Patch, Plan,
-    PortSpec, Precision, Renderer, Sample, SampleRate, Typed, Values,
+    PortSpec, Precision, Renderer, Sample, SampleRate, Spec, Typed, Values,
 };
 
 /// How these tests' plans hold their box instances: every box type through its virtual
@@ -99,7 +99,7 @@ constant!(
     ConstAbove,
     &[crate::param!("value", "value", 1.0, 1.0, 2.0)]
 );
-static CONST: ObjectSpec = ObjectSpec::new::<ConstValue, 1>(
+const CONST: ObjectSpec = ObjectSpec::new::<ConstValue, 1>(
     "const~",
     "constant",
     &[],
@@ -132,7 +132,7 @@ impl Create<0> for Ramp {
         Self(0.0)
     }
 }
-static RAMP: ObjectSpec =
+const RAMP: ObjectSpec =
     ObjectSpec::new::<Ramp, 0>("ramp~", "ramp", &[], &[PORT], &[], AlgorithmVersion::FIRST);
 
 /// Outputs on outlet 0 the sum of its inlets, and on outlet 1 ten times that sum.
@@ -172,7 +172,7 @@ impl Create<0> for Add {
         Self
     }
 }
-static ADD: ObjectSpec = ObjectSpec::new::<Add, 0>(
+const ADD: ObjectSpec = ObjectSpec::new::<Add, 0>(
     "add~",
     "sum",
     &[PORT, PORT],
@@ -198,7 +198,7 @@ impl Create<0> for Out {
         Self
     }
 }
-static OUT: ObjectSpec = ObjectSpec::new::<Out, 0>(
+const OUT: ObjectSpec = ObjectSpec::new::<Out, 0>(
     "out~",
     "output",
     &[PORT, PORT],
@@ -208,7 +208,7 @@ static OUT: ObjectSpec = ObjectSpec::new::<Out, 0>(
 );
 
 /// A mono output, to check the channel count.
-static MONO_OUT: ObjectSpec = ObjectSpec::new::<Out, 0>(
+const MONO_OUT: ObjectSpec = ObjectSpec::new::<Out, 0>(
     "mono~",
     "mono output",
     &[PORT],
@@ -238,7 +238,7 @@ impl Create<0> for Rate {
         Self(f64::from(rate.hz() / 10))
     }
 }
-static RATE: ObjectSpec = ObjectSpec::new::<Rate, 0>(
+const RATE: ObjectSpec = ObjectSpec::new::<Rate, 0>(
     "rate~",
     "sample rate",
     &[],
@@ -268,7 +268,7 @@ impl Create<0> for Pass {
         Self
     }
 }
-static PASS: ObjectSpec = ObjectSpec::new::<Pass, 0>(
+const PASS: ObjectSpec = ObjectSpec::new::<Pass, 0>(
     "pass~",
     "identity",
     &[PORT],
@@ -279,7 +279,7 @@ static PASS: ObjectSpec = ObjectSpec::new::<Pass, 0>(
 
 /// Outputs its level, which cannot be negative, with the smallest subnormal as default: a
 /// spec no real box should have, to show that defaults are flushed too.
-static LEVEL: ObjectSpec = ObjectSpec::new::<ConstLevel, 1>(
+const LEVEL: ObjectSpec = ObjectSpec::new::<ConstLevel, 1>(
     "level~",
     "a constant level",
     &[],
@@ -289,7 +289,7 @@ static LEVEL: ObjectSpec = ObjectSpec::new::<ConstLevel, 1>(
 );
 
 /// A constant whose range excludes zero: a subnormal written for it is refused.
-static ABOVE: ObjectSpec = ObjectSpec::new::<ConstAbove, 1>(
+const ABOVE: ObjectSpec = ObjectSpec::new::<ConstAbove, 1>(
     "above~",
     "constant",
     &[],
@@ -323,7 +323,7 @@ impl Create<0> for NonFinite {
         Self
     }
 }
-static NON_FINITE: ObjectSpec = ObjectSpec::new::<NonFinite, 0>(
+const NON_FINITE: ObjectSpec = ObjectSpec::new::<NonFinite, 0>(
     "nonfinite~",
     "non-finite samples",
     &[],
@@ -357,7 +357,7 @@ impl Create<0> for Huge {
         Self
     }
 }
-static HUGE: ObjectSpec = ObjectSpec::new::<Huge, 0>(
+const HUGE: ObjectSpec = ObjectSpec::new::<Huge, 0>(
     "huge~",
     "finite samples beyond binary32",
     &[],
@@ -395,7 +395,7 @@ impl Create<0> for HugeAt {
         Self(0)
     }
 }
-static HUGE_AT: ObjectSpec = ObjectSpec::new::<HugeAt, 0>(
+const HUGE_AT: ObjectSpec = ObjectSpec::new::<HugeAt, 0>(
     "huge-at~",
     "finite samples beyond binary32 at fixed frames",
     &[],
@@ -440,7 +440,7 @@ impl Create<0> for Count {
         Self
     }
 }
-static COUNT: ObjectSpec = ObjectSpec::new::<Count, 0>(
+const COUNT: ObjectSpec = ObjectSpec::new::<Count, 0>(
     "count~",
     "counts its blocks",
     &[],
@@ -468,7 +468,7 @@ impl Create<0> for Heavy {
         Self
     }
 }
-static HEAVY: ObjectSpec = ObjectSpec::new::<Heavy, 0>(
+const HEAVY: ObjectSpec = ObjectSpec::new::<Heavy, 0>(
     "heavy~",
     "0.5, offline only",
     &[],
@@ -477,21 +477,24 @@ static HEAVY: ObjectSpec = ObjectSpec::new::<Heavy, 0>(
     AlgorithmVersion::FIRST,
 );
 
-static REGISTRY: [&ObjectSpec; 13] = [
-    &HEAVY,
-    &COUNT,
-    &CONST,
-    &RAMP,
-    &ADD,
-    &OUT,
-    &MONO_OUT,
-    &RATE,
-    &PASS,
-    &LEVEL,
-    &NON_FINITE,
-    &HUGE,
-    &HUGE_AT,
-];
+/// The box types these tests' plans are built from, made anew at each call.
+fn registry() -> [Spec; 13] {
+    [
+        Spec::new(HEAVY),
+        Spec::new(COUNT),
+        Spec::new(CONST),
+        Spec::new(RAMP),
+        Spec::new(ADD),
+        Spec::new(OUT),
+        Spec::new(MONO_OUT),
+        Spec::new(RATE),
+        Spec::new(PASS),
+        Spec::new(LEVEL),
+        Spec::new(NON_FINITE),
+        Spec::new(HUGE),
+        Spec::new(HUGE_AT),
+    ]
+}
 
 fn rate() -> SampleRate {
     SampleRate::new(48_000).expect("valid sample rate")
@@ -524,7 +527,7 @@ fn build<S: Sample>(
     connections: Vec<Connection>,
 ) -> Result<Plan<S, Virtual<S>>, CoreError> {
     Patch::new(nodes, connections).and_then(|patch| {
-        Plan::<S, Virtual<S>>::build(&patch, &REGISTRY, rate(), crate::ExecutionMode::Offline)
+        Plan::<S, Virtual<S>>::build(&patch, &registry(), rate(), crate::ExecutionMode::Offline)
     })
 }
 
@@ -685,7 +688,7 @@ fn passes_the_sample_rate_to_boxes<S: Bits>() {
         .expect("valid patch");
         let rate = SampleRate::new(hz).expect("a supported rate");
         let mut plan =
-            Plan::<S, Virtual<S>>::build(&patch, &REGISTRY, rate, crate::ExecutionMode::Offline)
+            Plan::<S, Virtual<S>>::build(&patch, &registry(), rate, crate::ExecutionMode::Offline)
                 .expect("valid plan");
         let tenth = f64::from(u16::try_from(hz / 10).expect("small"));
         assert_eq!(run(&mut plan, 1), vec![block::<S>(tenth)], "{hz} Hz / 10");
@@ -853,8 +856,13 @@ fn treats_subnormal_parameters_as_zero<S: Bits>() {
     )
     .expect("a valid patch");
     assert_eq!(
-        Plan::<S, Virtual<S>>::build(&patch, &[&ABOVE], rate(), crate::ExecutionMode::Offline)
-            .map(|_| ()),
+        Plan::<S, Virtual<S>>::build(
+            &patch,
+            &[Spec::new(ABOVE)],
+            rate(),
+            crate::ExecutionMode::Offline
+        )
+        .map(|_| ()),
         Err(CoreError::ParamOutOfRange {
             node: NodeId(1),
             name: String::from("value"),
@@ -1512,7 +1520,7 @@ fn accepts_patches_up_to_the_limits_only<S: Bits>() {
     assert_eq!(cables.len(), Patch::MAX_CONNECTIONS, "exactly the limit");
     let patch = Patch::new(nodes, cables).expect("within the limits");
     let plan =
-        Plan::<S, Virtual<S>>::build(&patch, &REGISTRY, rate(), crate::ExecutionMode::Offline)
+        Plan::<S, Virtual<S>>::build(&patch, &registry(), rate(), crate::ExecutionMode::Offline)
             .expect("valid plan");
     assert_eq!(
         plan.execution_order().count(),
@@ -1948,7 +1956,7 @@ const PRODUCT_THEN_SUM: [u64; 2] = [0x3e50_0000_0100_0000, 0x3a00_0400];
 fn renders_a_product_then_a_sum_in_the_mode_of_the_build<S: Bits>() {
     // The positive control of the arithmetic mode: a box's `mul_then_add`, rendered through
     // a plan, gives what the mode of the build says, and only that function changes it.
-    static PRODUCT: ObjectSpec = ObjectSpec::new::<ProductThenSum, 0>(
+    const PRODUCT: ObjectSpec = ObjectSpec::new::<ProductThenSum, 0>(
         "product~",
         "a product then a sum",
         &[],
@@ -1963,7 +1971,7 @@ fn renders_a_product_then_a_sum_in_the_mode_of_the_build<S: Bits>() {
     .expect("valid patch");
     let plan = Plan::<S, Virtual<S>>::build(
         &patch,
-        &[&PRODUCT, &MONO_OUT],
+        &[Spec::new(PRODUCT), Spec::new(MONO_OUT)],
         rate(),
         crate::ExecutionMode::Offline,
     )
@@ -2301,8 +2309,13 @@ fn refuses_a_box_its_instance_type_cannot_create() {
     // The first box in execution order is named, with its box type and the engine block.
     let patch = Patch::new(vec![node(3, "const~"), node(1, "const~")], vec![]).expect("valid");
     assert_eq!(
-        Plan::<Binary64, Unbuilt>::build(&patch, &REGISTRY, rate(), crate::ExecutionMode::Offline)
-            .map(|_| ()),
+        Plan::<Binary64, Unbuilt>::build(
+            &patch,
+            &registry(),
+            rate(),
+            crate::ExecutionMode::Offline
+        )
+        .map(|_| ()),
         Err(CoreError::Unbuilt {
             node: NodeId(1),
             kind: String::from("const~"),
@@ -2313,7 +2326,7 @@ fn refuses_a_box_its_instance_type_cannot_create() {
     // The box types it creates make a plan, which runs.
     let mut created = Plan::<Binary64, Unbuilt>::build(
         &Patch::new(vec![node(1, "mono~")], vec![]).expect("valid"),
-        &REGISTRY,
+        &registry(),
         rate(),
         crate::ExecutionMode::Offline,
     )
@@ -2336,7 +2349,7 @@ fn runs_offline_only_boxes_in_every_mode_but_live<S: Bits>() {
     )
     .expect("valid patch");
     let render = |mode: crate::ExecutionMode| {
-        Plan::<S, Virtual<S>>::build(&patch, &REGISTRY, rate(), mode).map(|plan| {
+        Plan::<S, Virtual<S>>::build(&patch, &registry(), rate(), mode).map(|plan| {
             Renderer::new(plan)
                 .render(3)
                 .expect("small render")
@@ -2377,7 +2390,7 @@ fn runs_offline_only_boxes_in_every_mode_but_live<S: Bits>() {
     ]
     .map(|mode| {
         Renderer::new(
-            Plan::<S, Virtual<S>>::build(&live_capable, &REGISTRY, rate(), mode)
+            Plan::<S, Virtual<S>>::build(&live_capable, &registry(), rate(), mode)
                 .expect("a live-capable plan"),
         )
         .render(100)
@@ -2448,7 +2461,7 @@ fn renders_in_the_largest_engine_block<S: Bits>() {
     let samples = Renderer::new(
         Plan::<S, Direct<S, LARGEST>, LARGEST>::build(
             &patch,
-            &REGISTRY,
+            &registry(),
             rate(),
             crate::ExecutionMode::Offline,
         )
@@ -2478,7 +2491,7 @@ fn virtual_plan_at<S: Sample, const N: usize>() -> Option<CoreError> {
     .expect("valid patch");
     Plan::<S, Box<dyn BoxInstance<S, N>>, N>::build(
         &patch,
-        &REGISTRY,
+        &registry(),
         rate(),
         crate::ExecutionMode::Offline,
     )
@@ -2732,7 +2745,7 @@ fn replaced_as_given_at<const N: usize>() -> [crate::Replaced; 3] {
     let plan = || {
         Plan::<Binary64, Direct<Binary64, N>, N>::build(
             &patch,
-            &REGISTRY,
+            &registry(),
             rate(),
             crate::ExecutionMode::Offline,
         )

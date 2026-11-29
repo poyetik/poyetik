@@ -114,7 +114,7 @@ fn fingerprints_every_registered_box_type_at_its_version() {
     let now = fpenv::with_default_mode(current_fingerprints);
     assert_eq!(
         now.keys().map(String::as_str).collect::<BTreeSet<_>>(),
-        audio_boxes::REGISTRY
+        audio_boxes::registry()
             .iter()
             .map(|spec| spec.name())
             .collect::<BTreeSet<_>>(),

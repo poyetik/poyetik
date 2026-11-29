@@ -6,7 +6,7 @@ use audio_core::host::{Delivered, Raw};
 use audio_core::{
     AlgorithmVersion, BLOCK_SIZE, Binary32, Binary64, Block, BoxInstance, Create, Dispatch, Driven,
     Driving, Object, ObjectSpec, ParamSpec, ParamValues, PortSpec, Precision, Sample, SampleRate,
-    Values,
+    Spec, Values,
 };
 
 use core::convert::Infallible;
@@ -29,10 +29,10 @@ const GAIN: ParamSpec = audio_core::param!("gain", "gain", 0.5, 0.0, 1.0);
 /// are none of the engine's.
 type Virtual<S> = Box<dyn BoxInstance<S>>;
 
-/// The fingerprint of a copy of `spec`, made a static as a plan's box types are: one small
-/// copy per call, kept for the test process, through its factory.
+/// The fingerprint of `spec`, made a box type as a plan's box types are ([`Spec`]), through
+/// its factory.
 fn print(spec: ObjectSpec) -> String {
-    fingerprint::<Virtual<Binary64>, Virtual<Binary32>>(Box::leak(Box::new(spec)))
+    fingerprint::<Virtual<Binary64>, Virtual<Binary32>>(&Spec::new(spec))
         .expect("a test build creates every box type")
 }
 
@@ -433,19 +433,19 @@ fn tries_a_value_away_from_the_default_even_just_above_the_smallest_normal() {
 /// The bits of every parameter set the battery gives a box of the box type `T`, as the box
 /// is given them.
 fn given_sets<T: Create<1>>() -> Vec<Vec<u64>> {
-    let spec: &'static ObjectSpec = Box::leak(Box::new(ObjectSpec::new::<T, 1>(
+    let spec = Spec::new(ObjectSpec::new::<T, 1>(
         "echo~",
         "multiplies by a gain",
         &[IN],
         &[OUT],
         &[],
         AlgorithmVersion::FIRST,
-    )));
-    param_sets(spec)
+    ));
+    param_sets(&spec)
         .iter()
         .map(|set| {
-            let given = ParamValues::of(spec, &set.params()).expect("a set of the box type");
-            assert!(core::ptr::eq(set.spec(), spec), "of the box type");
+            let given = ParamValues::of(&spec, &set.params()).expect("a set of the box type");
+            assert!(Spec::ptr_eq(set.spec(), &spec), "of the box type");
             given.params().iter().map(|value| value.bits()).collect()
         })
         .collect()
@@ -668,13 +668,13 @@ fn measures_the_instances_of_each_precision() {
     // Each precision through the instance type given for it: an instance type behaving
     // otherwise in one precision is seen there, so a fingerprint taken through the factory
     // for one precision, whatever the instance type given, would fail here.
-    let spec: &'static ObjectSpec = Box::leak(Box::new(echo(Quirk::None)));
+    let spec = Spec::new(echo(Quirk::None));
     let through = |altered: [bool; 2]| {
         match altered {
-            [false, false] => fingerprint::<Virtual<Binary64>, Virtual<Binary32>>(spec),
-            [true, false] => fingerprint::<Altered<Binary64>, Virtual<Binary32>>(spec),
-            [false, true] => fingerprint::<Virtual<Binary64>, Altered<Binary32>>(spec),
-            [true, true] => fingerprint::<Altered<Binary64>, Altered<Binary32>>(spec),
+            [false, false] => fingerprint::<Virtual<Binary64>, Virtual<Binary32>>(&spec),
+            [true, false] => fingerprint::<Altered<Binary64>, Virtual<Binary32>>(&spec),
+            [false, true] => fingerprint::<Virtual<Binary64>, Altered<Binary32>>(&spec),
+            [true, true] => fingerprint::<Altered<Binary64>, Altered<Binary32>>(&spec),
         }
         .expect("a test build creates every box type")
     };
@@ -741,9 +741,8 @@ impl<S: Sample> Dispatch<S> for Picky<S> {
 
 #[test]
 fn stands_for_no_box_type_an_instance_type_of_either_precision_cannot_create() {
-    let picky = |spec: ObjectSpec| {
-        fingerprint::<Picky<Binary64>, Picky<Binary32>>(Box::leak(Box::new(spec)))
-    };
+    let picky =
+        |spec: ObjectSpec| fingerprint::<Picky<Binary64>, Picky<Binary32>>(&Spec::new(spec));
     assert_eq!(
         picky(echo(Quirk::None)),
         Some(print(echo(Quirk::None))),
@@ -809,7 +808,7 @@ fn pins_the_inputs_of_the_battery() {
         hasher.update(value.bits().to_le_bytes());
     }
     for spec in [echo(Quirk::None), route::<0>()] {
-        for set in param_sets(Box::leak(Box::new(spec))) {
+        for set in param_sets(&Spec::new(spec)) {
             hasher.update(
                 u64::try_from(set.params().len())
                     .expect("small")

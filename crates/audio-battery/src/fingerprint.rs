@@ -14,7 +14,7 @@ use core::convert::Infallible;
 use core::fmt::Write as _;
 
 use audio_core::host::Raw;
-use audio_core::{BLOCK_SIZE, Binary32, Binary64, Block, Dispatch, ObjectSpec, Precision};
+use audio_core::{BLOCK_SIZE, Binary32, Binary64, Block, Dispatch, ObjectSpec, Precision, Spec};
 use sha2::{Digest, Sha256};
 
 use crate::inputs::{BLOCKS, BatterySample, param_sets, special_input};
@@ -52,13 +52,13 @@ pub const FINGERPRINT_BATTERY: u32 = 2;
 /// Each run creates its instance as a plan holding its boxes as `I64` (binary64) or `I32`
 /// (binary32) does ([`Dispatch::create`]): given the engine's instance type
 /// (`audio_boxes::BuiltIn`, as `audio-cli` gives it), the fingerprint measures the
-/// code the engine runs, not only the box type's factory. `spec` is a static: a plan
-/// calls its box types by the specs of its registry, which `BuiltIn` tells apart by
-/// address. None when an instance type cannot create the box type
+/// code the engine runs, not only the box type's factory. `spec` is held as a plan
+/// holds the box types of its registry ([`Spec`]), which `BuiltIn` tells apart by name.
+/// None when an instance type cannot create the box type
 /// ([`Dispatch::create`]): no fingerprint stands for a box type not measured.
 #[must_use]
 pub fn fingerprint<I64: Dispatch<Binary64>, I32: Dispatch<Binary32>>(
-    spec: &'static ObjectSpec,
+    spec: &Spec,
 ) -> Option<String> {
     let mut hasher = Sha256::new();
     hasher.update(FINGERPRINT_BATTERY.to_le_bytes());
@@ -89,7 +89,7 @@ pub fn fingerprint<I64: Dispatch<Binary64>, I32: Dispatch<Binary32>>(
 /// Hashes every run of the battery computing in `S`, each instance created as `I`; none
 /// when `I` cannot create the box type.
 fn battery<S: BatterySample, I: Dispatch<S>>(
-    spec: &'static ObjectSpec,
+    spec: &Spec,
     blocks: usize,
     random: &[[f64; BLOCK_SIZE]],
     hasher: &mut Sha256,

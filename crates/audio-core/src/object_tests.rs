@@ -1,6 +1,9 @@
 //! Tests of the box contract: parameter specifications and algorithm versions.
 
+extern crate std;
+
 use alloc::format;
+use std::sync::LazyLock;
 
 use alloc::boxed::Box;
 use alloc::vec;
@@ -8,7 +11,7 @@ use alloc::vec::Vec;
 
 use super::{
     AlgorithmVersion, BoxInstance, Capability, Create, Dispatch, Driven, DrivenValues, Driving,
-    Object, ObjectSpec, ParamError, ParamSpec, ParamSpecError, ParamValues, PortSpec, Typed,
+    Object, ObjectSpec, ParamError, ParamSpec, ParamSpecError, ParamValues, PortSpec, Spec, Typed,
     Values,
 };
 use crate::host::{ParamBounds, Raw as _};
@@ -222,23 +225,23 @@ mute!(Silent, 0, &[]);
 
 /// A box type of two parameters: `a` from -1 to 2 (default 0.5), `b` from 0 to 20,000
 /// (default 440).
-static TWO: ObjectSpec = mute::<Two, 2>("two~");
+static TWO: LazyLock<Spec> = LazyLock::new(|| Spec::new(mute::<Two, 2>("two~")));
 
 /// A box type of one parameter whose default is below 2^-126 in magnitude.
-static TINY: ObjectSpec = mute::<Tiny, 1>("tiny~");
+static TINY: LazyLock<Spec> = LazyLock::new(|| Spec::new(mute::<Tiny, 1>("tiny~")));
 
 /// A box type of one parameter from 1 to 1e300, whose range holds no value below 2^-126 in
 /// magnitude.
-static FAR: ObjectSpec = mute::<Far, 1>("far~");
+static FAR: LazyLock<Spec> = LazyLock::new(|| Spec::new(mute::<Far, 1>("far~")));
 
 /// A box type of five parameters, each accepting -1,000 to 1,000.
-static FIVE: ObjectSpec = mute::<Five, 5>("five~");
+static FIVE: LazyLock<Spec> = LazyLock::new(|| Spec::new(mute::<Five, 5>("five~")));
 
 /// A parameter accepting -1,000 to 1,000.
 const WIDE: ParamSpec = crate::param!("w", "w", 0.0, -1_000.0, 1_000.0);
 
 /// A box type without parameters.
-static NONE: ObjectSpec = mute::<Silent, 0>("none~");
+static NONE: LazyLock<Spec> = LazyLock::new(|| Spec::new(mute::<Silent, 0>("none~")));
 
 /// The bits of `values`, as a box is given them.
 fn bits(values: &ParamValues) -> Vec<u64> {
@@ -986,10 +989,7 @@ fn takes_each_value_picked_its_range_accepts_else_the_default() {
         "picked once per parameter, in order"
     );
     assert!(
-        core::ptr::eq(
-            ParamValues::within(&TWO, |_| 0.0_f64).spec(),
-            &raw const TWO
-        ),
+        Spec::ptr_eq(ParamValues::within(&TWO, |_| 0.0_f64).spec(), &TWO),
         "of its box type"
     );
 }
@@ -1006,10 +1006,7 @@ fn drives_with_values_within_their_range_only_flushed_first() {
     let mut second = [Binary64::new(20_000.0); 64];
     second[5] = Binary64::new(SMALLEST);
     let driven = DrivenValues::of(&TWO, vec![first, second]).expect("within range");
-    assert!(
-        core::ptr::eq(driven.spec(), &raw const TWO),
-        "of its box type"
-    );
+    assert!(Spec::ptr_eq(driven.spec(), &TWO), "of its box type");
     let given: Vec<Vec<u64>> = driven
         .blocks
         .iter()
@@ -1110,7 +1107,6 @@ fn refuses_the_first_of_two_driven_frames_out_of_range() {
 /// the test's threads are given (`RUST_MIN_STACK`): a block made on the stack overflows it.
 #[test]
 fn drives_with_picked_values_at_the_largest_engine_block() {
-    extern crate std;
     const LAST: usize = crate::MAX_ENGINE_BLOCK - 1;
     const BLOCK: usize = size_of::<Block<Binary64, { crate::MAX_ENGINE_BLOCK }>>();
     assert_eq!(
@@ -1199,10 +1195,7 @@ fn drives_with_each_value_picked_its_range_accepts_else_the_default() {
         "-0 and 0.1 kept bit for bit, -1e-300 a zero of its sign, NaN and values beyond a \
          range their default"
     );
-    assert!(
-        core::ptr::eq(driven.spec(), &raw const TWO),
-        "of its box type"
-    );
+    assert!(Spec::ptr_eq(driven.spec(), &TWO), "of its box type");
     let tiny = DrivenValues::<2>::within(&TINY, |_, _, _| 2.0_f64);
     let flushed: Vec<[u64; 2]> = tiny
         .blocks
@@ -1219,13 +1212,13 @@ fn drives_with_each_value_picked_its_range_accepts_else_the_default() {
 #[test]
 fn keeps_the_box_type_its_values_were_checked_against() {
     let given = ParamValues::of(&TWO, &wide([0.25_f64, 1000.0_f64])).expect("within range");
-    assert!(core::ptr::eq(given.spec(), &raw const TWO), "of");
+    assert!(Spec::ptr_eq(given.spec(), &TWO), "of");
     assert!(
-        core::ptr::eq(ParamValues::defaults(&FIVE).spec(), &raw const FIVE),
+        Spec::ptr_eq(ParamValues::defaults(&FIVE).spec(), &FIVE),
         "defaults"
     );
     assert!(
-        core::ptr::eq(ParamValues::flushed(&NONE, vec![]).spec(), &raw const NONE),
+        Spec::ptr_eq(ParamValues::flushed(&NONE, vec![]).spec(), &NONE),
         "flushed"
     );
 }
@@ -1282,7 +1275,7 @@ impl Create<1> for Told {
 }
 
 /// The box type of [`Told`], of one parameter from 0 to 1,000.
-static TOLD: ObjectSpec = mute::<Told, 1>("told~");
+static TOLD: LazyLock<Spec> = LazyLock::new(|| Spec::new(mute::<Told, 1>("told~")));
 
 /// The first two frames of the instance computing in `S` that `values` create, at 8 kHz,
 /// through the virtual table.
@@ -1366,7 +1359,8 @@ fn an_instance_takes_its_parameters_by_either_way_and_no_other_number_of_them() 
 
 /// The cheat of the second deep review of #12 block 3 ("3a"), finding D14-1: values checked
 /// against another box type of as many parameters, outside the instance's own ranges, taken
-/// by its bodies as its own.
+/// by its bodies as its own; and those of a second `Arc` of the instance's own spec, of equal
+/// content, which is another box type all the same.
 #[test]
 fn an_instance_refuses_the_values_of_another_box_type_of_as_many_parameters() {
     let rate = SampleRate::new(8_000).expect("valid rate");
@@ -1385,6 +1379,16 @@ fn an_instance_refuses_the_values_of_another_box_type_of_as_many_parameters() {
     assert!(
         !told.run_driven(&[], &mut out, &blocks),
         "tiny~'s block of values"
+    );
+    // A second `Arc` of told~'s very spec: another box type, of equal content.
+    let twin = Spec::new(mute::<Told, 1>("told~"));
+    let twin_values = ParamValues::of(&twin, &[Binary64::new(3.0)]).expect("within range");
+    assert!(!told.receive(&twin_values), "the twin's value");
+    let twin_blocks =
+        DrivenValues::of(&twin, vec![[Binary64::new(3.0); 64]]).expect("within range");
+    assert!(
+        !told.run_driven(&[], &mut out, &twin_blocks),
+        "the twin's block of values"
     );
     assert_eq!(
         out[0].map(|sample| sample.raw().to_bits()),
@@ -1436,20 +1440,22 @@ impl Create<0> for Counting {
 }
 
 /// The box type of [`Counting`], of an inlet and an outlet.
-static COUNTING: ObjectSpec = ObjectSpec::new::<Counting, 0>(
-    "counting~",
-    "counts its frames",
-    &[PortSpec {
-        name: "in",
-        description: "a signal",
-    }],
-    &[PortSpec {
-        name: "out",
-        description: "a count",
-    }],
-    &[],
-    AlgorithmVersion::FIRST,
-);
+static COUNTING: LazyLock<Spec> = LazyLock::new(|| {
+    Spec::new(ObjectSpec::new::<Counting, 0>(
+        "counting~",
+        "counts its frames",
+        &[PortSpec {
+            name: "in",
+            description: "a signal",
+        }],
+        &[PortSpec {
+            name: "out",
+            description: "a count",
+        }],
+        &[],
+        AlgorithmVersion::FIRST,
+    ))
+});
 
 #[test]
 fn drives_a_box_without_parameters_by_its_one_body() {
@@ -1501,15 +1507,15 @@ fn takes_its_parameters_and_instances_from_its_type() {
         name: "out",
         description: "the signal",
     };
-    // Built at run time, not in a static, so that the constructor runs in the tests.
-    let spec: &'static ObjectSpec = Box::leak(Box::new(ObjectSpec::new::<Told, 1>(
+    // Built at run time, not in a constant, so that the constructor runs in the tests.
+    let spec = Spec::new(ObjectSpec::new::<Told, 1>(
         "told2~",
         "tells its value",
         &[IN],
         &[OUT, IN],
         &[Capability::AudioOutput],
         AlgorithmVersion::FIRST.next(),
-    )));
+    ));
     assert_eq!(
         (spec.name(), spec.description()),
         ("told2~", "tells its value"),
@@ -1532,7 +1538,7 @@ fn takes_its_parameters_and_instances_from_its_type() {
         "the parameters of its type"
     );
     assert_eq!(
-        created::<Binary64>(&ParamValues::of(spec, &wide([250.0_f64])).expect("within range")),
+        created::<Binary64>(&ParamValues::of(&spec, &wide([250.0_f64])).expect("within range")),
         [250.0_f64.to_bits(), 8_000.0_f64.to_bits()],
         "the instances of its type"
     );
@@ -1582,13 +1588,4 @@ fn are_errors_of_their_own() {
         ],
         "said as they display"
     );
-}
-
-/// A spec built at run time, not a `static`, is dropped as any value is: its destructor,
-/// there only to keep a `const` spec from being promoted to a `'static` one, does nothing.
-#[test]
-fn drops_a_spec_built_at_run_time() {
-    let spec = mute::<Two, 2>("dropped~");
-    assert_eq!(spec.name, "dropped~", "the spec built");
-    drop(spec);
 }

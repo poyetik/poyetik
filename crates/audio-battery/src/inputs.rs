@@ -4,7 +4,7 @@
 use alloc::vec::Vec;
 
 use audio_core::host::{ParamBounds, Raw};
-use audio_core::{Binary32, Binary64, Block, ObjectSpec, ParamSpec, ParamValues};
+use audio_core::{Binary32, Binary64, Block, ParamSpec, ParamValues, Spec};
 
 use crate::matrix::{SPECIAL_INPUTS, SPECIAL_INPUTS_BINARY64};
 
@@ -63,7 +63,7 @@ fn away_from_default(param: &ParamSpec) -> f64 {
 /// [`ParamValues::within`]: a value its range refuses is the default, which another set
 /// already tries, so every set is one of the box type's by construction.
 #[must_use]
-pub fn param_sets(spec: &'static ObjectSpec) -> [ParamValues; 6] {
+pub fn param_sets(spec: &Spec) -> [ParamValues; 6] {
     [
         ParamValues::within(spec, ParamBounds::minimum),
         ParamValues::within(spec, ParamBounds::default_value),

@@ -301,7 +301,7 @@ The end-to-end test "renders every box benchmark in both precisions within its b
 
 ## Adding a benchmark
 
-For a new box type (its registration in `audio-boxes`' `REGISTRY` requires one: a test of `audio-boxes` refuses a registry and a baseline that name different box types):
+For a new box type (its registration in `audio-boxes`' `registry` requires one: a test of `audio-boxes` refuses a registry and a baseline that name different box types):
 
 1. Add its settings to `BOX_BENCHMARKS` (`bindings/audio-wasm/benchmarks/suite.ts`): a `setting` in words, a sample rate, a `patch` holding the box, and `without`, the same patch without it. Choose settings that change its cost (rates, parameters that change its work, inlets fed or not), including the extremes of its parameters; give a box with inlets a source in both patches, so that only the box itself differs.
 2. Update the literal list of settings in `test/benchmarks/suite.test.ts`.

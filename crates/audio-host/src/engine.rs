@@ -4,14 +4,14 @@
 
 use alloc::string::{String, ToString};
 
-use audio_boxes::{EnginePlan, REGISTRY};
+use audio_boxes::EnginePlan;
 use audio_core::host::Delivered;
 
 use crate::ENGINE_BLOCK;
 
 use audio_core::{
     Binary32, Binary64, Block, Detector, LimiterError, LimiterMode, LimiterSettings, OutputStage,
-    Plan, RenderFormat, Replaced, Sample, SampleRate, TruePeakLimiter,
+    Plan, RenderFormat, Replaced, Sample, SampleRate, Spec, TruePeakLimiter,
 };
 
 /// The plan of a patch and its output stage, which holds its output blocks, in one render
@@ -217,12 +217,13 @@ pub struct Engine<const N: usize = ENGINE_BLOCK> {
     rendering: Rendering<N>,
 }
 
-/// Builds the plan of `patch` at `rate`, computing in `S`.
+/// Builds the plan of `patch` with the box types of `registry` at `rate`, computing in `S`.
 fn plan<S: Sample, const N: usize>(
     patch: &audio_core::Patch,
+    registry: &[Spec],
     rate: SampleRate,
 ) -> Result<EnginePlan<S, N>, String> {
-    Plan::build(patch, &REGISTRY, rate, audio_core::ExecutionMode::Live)
+    Plan::build(patch, registry, rate, audio_core::ExecutionMode::Live)
         .map_err(|error| error.to_string())
 }
 
@@ -285,19 +286,21 @@ impl<const N: usize> Engine<N> {
         let rate = SampleRate::new(rate).map_err(|error| error.to_string())?;
         let parsed = audio_patch::parse_patch(text).map_err(|error| error.to_string())?;
         let stage_error = |error: LimiterError| error.to_string();
+        // Built once for the engine, which builds its one plan from it.
+        let registry = audio_boxes::registry();
         let rendering = match format {
             RenderFormat::Binary64 => {
-                let plan = plan::<Binary64, N>(&parsed, rate)?;
+                let plan = plan::<Binary64, N>(&parsed, &registry, rate)?;
                 let stage = output.stage(rate, plan.channels()).map_err(stage_error)?;
                 Rendering::Binary64 { plan, stage }
             }
             RenderFormat::Binary64AsBinary32 => {
-                let plan = plan::<Binary64, N>(&parsed, rate)?;
+                let plan = plan::<Binary64, N>(&parsed, &registry, rate)?;
                 let stage = output.stage(rate, plan.channels()).map_err(stage_error)?;
                 Rendering::Binary64AsBinary32 { plan, stage }
             }
             RenderFormat::Binary32 => {
-                let plan = plan::<Binary32, N>(&parsed, rate)?;
+                let plan = plan::<Binary32, N>(&parsed, &registry, rate)?;
                 let stage = output.stage(rate, plan.channels()).map_err(stage_error)?;
                 Rendering::Binary32 { plan, stage }
             }

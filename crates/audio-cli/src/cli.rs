@@ -13,7 +13,7 @@ use audio_core::{RenderFormat, SampleRate};
 use audio_patch::MAX_PATCH_BYTES;
 use fpenv::{DefaultMode, with_default_mode};
 
-use audio_boxes::REGISTRY;
+use audio_boxes::registry;
 
 use crate::case::{Registry, prepare_in};
 use crate::record::{
@@ -248,7 +248,7 @@ fn stdout_error(error: &std::io::Error) -> String {
 /// A case of a conformance directory: its name, and the path and text of its case file
 /// and of its patch file.
 #[derive(Debug)]
-struct CaseFiles {
+struct CaseFiles<'registry> {
     /// The case name: its file name without `.json`.
     name: String,
     /// Path of the case file.
@@ -260,10 +260,10 @@ struct CaseFiles {
     /// Text of the patch file.
     patch: String,
     /// The box types its patch may use.
-    registry: Registry,
+    registry: Registry<'registry>,
 }
 
-impl CaseFiles {
+impl CaseFiles<'_> {
     /// Prepares the case in `format`, in the default floating-point mode that `mode`
     /// proves, naming the file at fault on failure.
     fn prepare(&self, format: RenderFormat, mode: DefaultMode<'_>) -> Result<Prepared, String> {
@@ -283,7 +283,7 @@ fn algorithms_path(dir: &Path) -> PathBuf {
 ///
 /// Returns why the patch cannot be read, or the box type no registered box type is: the
 /// render of such a case fails too.
-fn algorithms(case: &CaseFiles) -> Result<Versions, String> {
+fn algorithms(case: &CaseFiles<'_>) -> Result<Versions, String> {
     let patch = audio_patch::parse_patch(&case.patch)
         .map_err(|error| format!("{}: {error}", case.patch_path.display()))?;
     patch
@@ -342,7 +342,11 @@ fn json_files(files: &mut dyn Files, dir: &Path) -> Result<Vec<(String, PathBuf)
 /// Reads every case of `<dir>/cases` with its patch `<dir>/patches/<name>.json`, sorted
 /// by name, each to be built from the box types of `registry`. Every case needs its patch,
 /// and every patch its case.
-fn cases(files: &mut dyn Files, dir: &Path, registry: Registry) -> Result<Vec<CaseFiles>, String> {
+fn cases<'registry>(
+    files: &mut dyn Files,
+    dir: &Path,
+    registry: Registry<'registry>,
+) -> Result<Vec<CaseFiles<'registry>>, String> {
     let patches = dir.join("patches");
     let names = json_files(files, &dir.join("cases"))?;
     let patch_names = json_files(files, &patches)?;
@@ -480,7 +484,7 @@ fn hashed(hash: Result<RenderHash, audio_hash::NotWholeFrames>) -> Result<Render
 ///
 /// Returns why a case cannot be prepared or a render hashed, at the first.
 fn hashes(
-    cases: &[CaseFiles],
+    cases: &[CaseFiles<'_>],
     mode: DefaultMode<'_>,
 ) -> Result<Result<References, Vec<String>>, String> {
     let mut hashes = BTreeMap::new();
@@ -534,7 +538,7 @@ fn render(
     files: &mut dyn Files,
     (out, warnings): (&mut dyn Write, &mut dyn Write),
     args: &[String],
-    (registry, mode): (Registry, DefaultMode<'_>),
+    (registry, mode): (Registry<'_>, DefaultMode<'_>),
 ) -> Result<(), CliError> {
     let expects = || {
         CliError::Usage(
@@ -667,7 +671,7 @@ enum Verdict {
 /// its reference among `references`, `same_versions` saying whether the case's algorithm
 /// versions and render rules are those its references were blessed with.
 fn format_line(
-    case: &CaseFiles,
+    case: &CaseFiles<'_>,
     format: RenderFormat,
     references: Option<&BTreeMap<String, String>>,
     same_versions: bool,
@@ -1055,7 +1059,7 @@ fn check(
     out: &mut dyn Write,
     dir: &Path,
     spent: Option<&Path>,
-    (registry, mode): (Registry, DefaultMode<'_>),
+    (registry, mode): (Registry<'_>, DefaultMode<'_>),
 ) -> Result<(), String> {
     let cases = cases(files, dir, registry)?;
     let expected: References = read_blessed(files, &references_path(dir), MAX_REFERENCES_BYTES)?;
@@ -1167,7 +1171,7 @@ fn check(
 fn without_a_case(
     expected: &References,
     blessed: &BTreeMap<String, Versions>,
-    cases: &[CaseFiles],
+    cases: &[CaseFiles<'_>],
     hints: bool,
 ) -> Vec<String> {
     let stale = |name: &&String| !cases.iter().any(|case| case.name == **name);
@@ -1284,7 +1288,7 @@ fn bless(
     out: &mut dyn Write,
     dir: &Path,
     options: &BlessOptions,
-    (registry, mode): (Registry, DefaultMode<'_>),
+    (registry, mode): (Registry<'_>, DefaultMode<'_>),
 ) -> Result<(), String> {
     // One reading of the cases gives both the versions and the hashes. The versions first:
     // a patch that cannot be read stops the bless before any render.
@@ -1584,7 +1588,7 @@ fn export(
     out: &mut dyn Write,
     dir: &Path,
     target: &Path,
-    (registry, mode): (Registry, DefaultMode<'_>),
+    (registry, mode): (Registry<'_>, DefaultMode<'_>),
 ) -> Result<(), String> {
     let cases = cases(files, dir, registry)?;
     files
@@ -1645,7 +1649,7 @@ pub fn run(
     out: &mut dyn Write,
     warnings: &mut dyn Write,
 ) -> Result<(), CliError> {
-    run_in(&REGISTRY, args, files, (out, warnings))
+    run_in(&registry(), args, files, (out, warnings))
 }
 
 /// [`run`] with the box types of `registry`: the engine's for every command, the tests
@@ -1655,7 +1659,7 @@ pub fn run(
 ///
 /// Those of [`run`].
 pub(crate) fn run_in(
-    registry: Registry,
+    registry: Registry<'_>,
     args: &[String],
     files: &mut dyn Files,
     (out, warnings): (&mut dyn Write, &mut dyn Write),
@@ -1669,7 +1673,7 @@ fn dispatch(
     args: &[String],
     files: &mut dyn Files,
     (out, warnings): (&mut dyn Write, &mut dyn Write),
-    engine: (Registry, DefaultMode<'_>),
+    engine: (Registry<'_>, DefaultMode<'_>),
 ) -> Result<(), CliError> {
     let Some((command, rest)) = args.split_first() else {
         return Err(CliError::Usage("missing command".to_owned()));

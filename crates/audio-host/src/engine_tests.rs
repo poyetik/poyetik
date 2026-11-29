@@ -9,7 +9,7 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use audio_boxes::REGISTRY;
+use audio_boxes::registry;
 use audio_core::host::Raw;
 use audio_core::{
     BLOCK_SIZE, Binary32, Binary64, BoxMode, FirstReplaced, Plan, RenderFormat, Renderer, Replaced,
@@ -50,7 +50,7 @@ fn expected(
     let wide = || {
         Plan::<Binary64, Box<dyn audio_core::BoxInstance<Binary64>>>::build(
             patch,
-            &REGISTRY,
+            &registry(),
             rate,
             audio_core::ExecutionMode::Offline,
         )
@@ -72,7 +72,7 @@ fn expected(
         RenderFormat::Binary32 => Renderer::<_, _, f32>::new(
             Plan::<Binary32, Box<dyn audio_core::BoxInstance<Binary32>>>::build(
                 patch,
-                &REGISTRY,
+                &registry(),
                 rate,
                 audio_core::ExecutionMode::Offline,
             )
@@ -233,7 +233,8 @@ fn gives_each_format_in_its_own_width() {
 /// mode renders alike as long as every built-in box type runs live, which this holds.
 #[test]
 fn every_built_in_box_type_runs_live() {
-    let offline: Vec<&str> = REGISTRY
+    let registry = registry();
+    let offline: Vec<&str> = registry
         .iter()
         .filter(|spec| !matches!(spec.mode(), BoxMode::LiveCapable))
         .map(|spec| spec.name())
@@ -468,7 +469,7 @@ fn expected_protected(
         RenderFormat::Binary32 => {
             let plan = Plan::<Binary32, Box<dyn audio_core::BoxInstance<Binary32>>>::build(
                 patch,
-                &REGISTRY,
+                &registry(),
                 rate,
                 audio_core::ExecutionMode::Offline,
             )
@@ -485,7 +486,7 @@ fn expected_protected(
         wide @ (RenderFormat::Binary64 | RenderFormat::Binary64AsBinary32) => {
             let plan = Plan::<Binary64, Box<dyn audio_core::BoxInstance<Binary64>>>::build(
                 patch,
-                &REGISTRY,
+                &registry(),
                 rate,
                 audio_core::ExecutionMode::Offline,
             )

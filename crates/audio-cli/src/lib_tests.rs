@@ -169,7 +169,7 @@ fn run_with(memory: &mut Memory, words: &[&str]) -> (Result<(), String>, String)
 /// write refused, then no other write to stdout and no file written after it. Every line a
 /// command writes is a write it checks, never one it ignores, ends on, or carries on past.
 fn stops_at_each_line_refused(
-    registry: super::case::Registry,
+    registry: super::case::Registry<'_>,
     memory: &Memory,
     words: &[&str],
     lines: usize,
@@ -1082,7 +1082,7 @@ fn canonical(json: &str) -> String {
 /// is the slowest part of these tests and gives the same value whichever test asks first.
 static FINGERPRINTS: std::sync::LazyLock<BTreeMap<&'static str, String>> =
     std::sync::LazyLock::new(|| {
-        audio_boxes::REGISTRY
+        audio_boxes::registry()
             .iter()
             .map(|spec| {
                 (
@@ -1213,7 +1213,7 @@ fn stops_at_each_line_of_versions_refused() {
         PathBuf::from("conf/algorithms.json"),
         record(r#"{"sine":{"osc~":1,"env~":1},"gone":{"osc~":1}}"#).into_bytes(),
     ));
-    stops_at_each_line_refused(&audio_boxes::REGISTRY, &memory, &["check", "conf"], 6);
+    stops_at_each_line_refused(&audio_boxes::registry(), &memory, &["check", "conf"], 6);
 }
 
 #[test]
@@ -3256,7 +3256,7 @@ fn check_names_no_refused_command_while_the_battery_differs() {
     let main = main_record(&memory);
     drop(memory.files.insert(PathBuf::from("spent.json"), main));
     stops_at_each_line_refused(
-        &audio_boxes::REGISTRY,
+        &audio_boxes::registry(),
         &memory,
         &["check", "conf", "--spent", "spent.json"],
         4,
@@ -3530,7 +3530,7 @@ fn check_command_says_when_it_cannot_compare_with_the_record_on_main() {
     );
     // A line per format, then the comparison skipped: each a write checked.
     stops_at_each_line_refused(
-        &audio_boxes::REGISTRY,
+        &audio_boxes::registry(),
         &memory,
         &["check", "conf", "--spent", "main.json"],
         4,
@@ -4424,7 +4424,7 @@ fn export_command_writes_the_wav_of_every_case_in_order() {
     );
     // A line per case and format, each a write checked.
     stops_at_each_line_refused(
-        &audio_boxes::REGISTRY,
+        &audio_boxes::registry(),
         &two_cases(),
         &["export", "conf", "out/wav"],
         6,
@@ -5074,7 +5074,7 @@ fn renders_every_mode_and_detector_in_every_format() {
 /// Outputs silence but a NaN at the one frame its parameter `frame` names, counted from the
 /// first frame it renders: a defect no real box has, so that the commands meet a render
 /// whose output stage replaced a sample (`spec/engine-design.md`, decision 12). Test only,
-/// in [`NAN_REGISTRY`]; the third such box beside `audio-core`'s and the plan laws'
+/// in [`nan_registry`]; the third such box beside `audio-core`'s and the plan laws'
 /// `nonfinite~` (#24 step 38).
 #[derive(Debug)]
 struct NanAt {
@@ -5144,7 +5144,7 @@ impl audio_core::Create<1> for NanAt {
 }
 
 /// The `nan-at~` box type ([`NanAt`]).
-static NAN_AT: audio_core::ObjectSpec = audio_core::ObjectSpec::new::<NanAt, 1>(
+const NAN_AT: audio_core::ObjectSpec = audio_core::ObjectSpec::new::<NanAt, 1>(
     "nan-at~",
     "A NaN at one frame, silence elsewhere",
     &[],
@@ -5157,7 +5157,10 @@ static NAN_AT: audio_core::ObjectSpec = audio_core::ObjectSpec::new::<NanAt, 1>(
 );
 
 /// The engine's box types, and `nan-at~`.
-static NAN_REGISTRY: [&audio_core::ObjectSpec; 3] = [&audio_boxes::OSC, &audio_boxes::DAC, &NAN_AT];
+fn nan_registry() -> [audio_core::Spec; 3] {
+    let [osc, dac] = audio_boxes::registry();
+    [osc, dac, audio_core::Spec::new(NAN_AT)]
+}
 
 /// A patch whose `nan-at~` gives a NaN at `frame`, on the left channel of `dac~`.
 fn nan_patch(frame: u32) -> String {
@@ -5168,11 +5171,11 @@ fn nan_patch(frame: u32) -> String {
     )
 }
 
-/// Runs `words` with the box types of [`NAN_REGISTRY`]: the result, stdout and stderr.
+/// Runs `words` with the box types of [`nan_registry`]: the result, stdout and stderr.
 fn run_nan(memory: &mut Memory, words: &[&str]) -> (Result<(), String>, String, String) {
     let (mut out, mut warnings) = (Vec::new(), Vec::new());
     let result = super::cli::run_in(
-        &NAN_REGISTRY,
+        &nan_registry(),
         &args(words),
         memory,
         (&mut out, &mut warnings),
@@ -5304,7 +5307,7 @@ fn bless_refuses_every_case_whose_box_gives_a_nan_at_once() {
         let (result, out, _) = run_nan(&mut memory, &["bless", "conf", "--from-nothing"]);
         // Each refused render's line, a write checked.
         stops_at_each_line_refused(
-            &NAN_REGISTRY,
+            &nan_registry(),
             &unblessed,
             &["bless", "conf", "--from-nothing"],
             3 * refused.len(),
@@ -5350,7 +5353,7 @@ fn export_refuses_every_render_whose_box_gives_a_nan_and_writes_the_others() {
     let unexported = memory.clone();
     let (result, out, _) = run_nan(&mut memory, &["export", "conf", "out"]);
     // The lines of the renders written and of those refused, each a write checked.
-    stops_at_each_line_refused(&NAN_REGISTRY, &unexported, &["export", "conf", "out"], 12);
+    stops_at_each_line_refused(&nan_registry(), &unexported, &["export", "conf", "out"], 12);
     assert_eq!(
         result,
         Err("export failed in conf: 6 render(s) refused".to_owned()),
@@ -5500,7 +5503,7 @@ fn blesses_and_checks_the_live_vector_beside_the_cases() {
         "{blessed_out}"
     );
     // The references' line, then the live vector's: each a write checked.
-    stops_at_each_line_refused(&audio_boxes::REGISTRY, &unblessed, &["bless", "conf"], 2);
+    stops_at_each_line_refused(&audio_boxes::registry(), &unblessed, &["bless", "conf"], 2);
     let expected = live_references();
     assert_eq!(
         memory.text("conf/live-references.json"),
@@ -5516,7 +5519,7 @@ fn blesses_and_checks_the_live_vector_beside_the_cases() {
         );
     }
     // A line per case and format, then per live format: each a write checked.
-    stops_at_each_line_refused(&audio_boxes::REGISTRY, &memory, &["check", "conf"], 6);
+    stops_at_each_line_refused(&audio_boxes::registry(), &memory, &["check", "conf"], 6);
     // A hash written by hand: refused, then written again by bless, told
     // (`bless_refuses_a_changed_live_hash_unless_told`).
     let at = expected.find("\"binary64\": \"").expect("a hash") + "\"binary64\": \"".len();

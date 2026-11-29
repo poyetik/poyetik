@@ -134,7 +134,7 @@ impl Create<1> for Osc {
 }
 
 /// The `osc~` box type.
-pub static OSC: ObjectSpec = ObjectSpec::new::<Osc, 1>(
+pub const OSC: ObjectSpec = ObjectSpec::new::<Osc, 1>(
     "osc~",
     "Sine oscillator with a full-scale amplitude (-1 to 1), starting at phase 0.",
     &[],

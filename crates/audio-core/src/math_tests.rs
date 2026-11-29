@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use super::to_binary32;
 use crate::host::{Delivered, Raw};
 use crate::tests::{hann_sums_bounds, larger};
-use crate::{AlgorithmVersion, ObjectSpec, ParamSpec, ParamValues};
+use crate::{AlgorithmVersion, ObjectSpec, ParamSpec, ParamValues, Spec};
 use crate::{
     ArithmeticMode, ArithmeticOption, BLOCK_SIZE, Binary32, Binary64, Block, Create, Driven,
     Driving, Factory, MODE, Object, Precision, RenderFormat, Sample, SampleRate,
@@ -694,7 +694,7 @@ impl Create<2> for Width {
 }
 
 /// The box type of [`Width`], whose values these tests give unchecked.
-static WIDTH: ObjectSpec = ObjectSpec::new::<Width, 2>(
+const WIDTH: ObjectSpec = ObjectSpec::new::<Width, 2>(
     "width~",
     "the width of its samples",
     &[],
@@ -711,7 +711,7 @@ fn a_factory_creates_instances_in_either_precision() {
     factory
         .create::<Binary64, BLOCK_SIZE>(
             rate,
-            &ParamValues::flushed(&WIDTH, vec![wide(0.25), wide(0.5)]),
+            &ParamValues::flushed(&Spec::new(WIDTH), vec![wide(0.25), wide(0.5)]),
         )
         .expect("a test build holds every engine block")
         .process(&[], &mut out64);
@@ -720,7 +720,7 @@ fn a_factory_creates_instances_in_either_precision() {
     factory
         .create::<Binary32, BLOCK_SIZE>(
             rate,
-            &ParamValues::flushed(&WIDTH, vec![wide(0.25), wide(0.5)]),
+            &ParamValues::flushed(&Spec::new(WIDTH), vec![wide(0.25), wide(0.5)]),
         )
         .expect("a test build holds every engine block")
         .process(&[], &mut out32);
@@ -733,7 +733,10 @@ fn a_factory_creates_instances_in_either_precision() {
         let params = vec![wide(0.25); given];
         assert!(
             factory
-                .create::<Binary64, BLOCK_SIZE>(rate, &ParamValues::flushed(&WIDTH, params))
+                .create::<Binary64, BLOCK_SIZE>(
+                    rate,
+                    &ParamValues::flushed(&Spec::new(WIDTH), params)
+                )
                 .is_none(),
             "{given} value(s) for two parameters: no instance, never an invented value"
         );
