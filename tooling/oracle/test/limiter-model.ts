@@ -95,7 +95,21 @@ function ordered(terms: readonly number[], round: (sum: number) => number): numb
  */
 export function limit(input: (frame: number) => number, frames: number, rate: number, lookahead: number, phases: Phases, format: RenderFormat = "binary64", rounding: Rounding = "nearest"): number[] {
   const narrow = format === "binary32";
-  const received = (frame: number): number => (frame < 0 ? 0 : narrow ? Math.fround(input(frame)) : input(frame));
+  // Each frame of the input read once: `input` is a pure function of the frame, and every
+  // tap of every phase reads the same frames again, so its values are kept, the same bits.
+  const inputs: number[] = [];
+  const received = (frame: number): number => {
+    if (frame < 0) {
+      return 0;
+    }
+    const kept = inputs[frame];
+    if (kept !== undefined) {
+      return kept;
+    }
+    const value = narrow ? Math.fround(input(frame)) : input(frame);
+    inputs[frame] = value;
+    return value;
+  };
   const coefficients = narrow ? phases.map((phase) => phase.map(Math.fround)) : phases;
   const taps = phases[0]?.length ?? 0;
   const length = Math.max(1, Math.round((lookahead * rate) / 1000));
@@ -107,6 +121,8 @@ export function limit(input: (frame: number) => number, frames: number, rate: nu
   const slow = Math.exp(-1000 / (100 * rate));
   const needs: number[] = [];
   const released: number[] = [];
+  // The Hann window's factors, the same expression for every frame, computed once.
+  const window = Array.from({ length }, (_value, back) => 1 - Math.cos((2 * Math.PI * (back + 1)) / (length + 1)));
   let fastStage = 0;
   let slowStage = 0;
   /** The estimate of one phase at `frame`. */
@@ -136,7 +152,7 @@ export function limit(input: (frame: number) => number, frames: number, rate: nu
     released.push(Math.max(fastStage, slowStage));
     let smoothed = 0;
     for (let back = 0; back < length; back++) {
-      smoothed += ((released[frame - back] ?? 0) * (1 - Math.cos((2 * Math.PI * (back + 1)) / (length + 1)))) / (length + 1);
+      smoothed += ((released[frame - back] ?? 0) * (window[back] ?? 0)) / (length + 1);
     }
     const sample = received(frame - delay);
     if (smoothed === 0) {
