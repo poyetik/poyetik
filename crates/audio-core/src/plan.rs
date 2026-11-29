@@ -235,7 +235,7 @@ fn resolve<'patch>(
             .params()
             .iter()
             .zip(values.iter_mut())
-            .find(|(param, _)| param.name == name)
+            .find(|(param, _)| param.name() == name.as_str())
             .ok_or_else(|| CoreError::UnknownParam {
                 node: node.id,
                 name: name.clone(),

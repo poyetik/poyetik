@@ -1,6 +1,8 @@
 //! Tests of the fingerprint: stable for the same bits, changed by a bit of any run of the
 //! battery.
 
+use alloc::borrow::Cow;
+
 use audio_core::DrivenValues;
 use audio_core::host::{Delivered, Raw};
 use audio_core::{
@@ -16,12 +18,12 @@ use crate::inputs::{BLOCKS, param_sets};
 use sha2::{Digest, Sha256};
 
 const IN: PortSpec = PortSpec {
-    name: "in",
-    description: "a signal",
+    name: Cow::Borrowed("in"),
+    description: Cow::Borrowed("a signal"),
 };
 const OUT: PortSpec = PortSpec {
-    name: "out",
-    description: "a signal",
+    name: Cow::Borrowed("out"),
+    description: Cow::Borrowed("a signal"),
 };
 const GAIN: ParamSpec = audio_core::param!("gain", "gain", 0.5, 0.0, 1.0);
 

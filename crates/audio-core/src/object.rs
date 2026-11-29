@@ -2,7 +2,9 @@
 
 #![cfg_attr(not(test), forbid(clippy::arithmetic_side_effects))]
 
+use alloc::borrow::Cow;
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
@@ -35,16 +37,19 @@ pub enum Capability {
 }
 
 /// Description of an inlet or an outlet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Its texts are borrowed for a built-in box type (`Cow::Borrowed`, in a `const`) and owned
+/// for one loaded at run time ([`ObjectSpec::loaded`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_structs,
     reason = "built by literal in every box crate while a built-in port is an audio signal alone: it gains its kind, through a constructor, with the first other kind a built-in box has (#12 step 19)"
 )]
 pub struct PortSpec {
     /// Short name.
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// What flows through the port.
-    pub description: &'static str,
+    pub description: Cow<'static, str>,
 }
 
 /// Description of a parameter: its range and default value.
@@ -192,6 +197,30 @@ const fn within(value: f64, minimum: f64, maximum: f64) -> Option<Binary64> {
         Some(Binary64::new(flushed))
     } else {
         None
+    }
+}
+
+/// The text `held` holds, borrowed or owned, as a `const fn` reads it.
+#[expect(
+    clippy::ptr_arg,
+    reason = "a `const fn` cannot dereference a `Cow` (`Deref` is not const): it matches its variants, so it takes the `Cow` itself"
+)]
+const fn text<'held>(held: &'held Cow<'static, str>) -> &'held str {
+    match held {
+        Cow::Borrowed(text) => text,
+        Cow::Owned(text) => text.as_str(),
+    }
+}
+
+/// The list `held` holds, borrowed or owned, as a `const fn` reads it.
+#[expect(
+    clippy::ptr_arg,
+    reason = "a `const fn` cannot dereference a `Cow` (`Deref` is not const): it matches its variants, so it takes the `Cow` itself"
+)]
+const fn list<'held, T: Clone>(held: &'held Cow<'static, [T]>) -> &'held [T] {
+    match held {
+        Cow::Borrowed(list) => list,
+        Cow::Owned(list) => list.as_slice(),
     }
 }
 
@@ -479,15 +508,20 @@ impl core::error::Error for ParamSpecError {}
 /// ([`ParamValues::of`]), or blocks of values given one per parameter
 /// ([`DrivenValues::of`]).
 ///
+/// Each carries the box type refused ([`Spec`], a clone of its `Arc` made only when values
+/// are refused), so that the names it shows are those of the box type's own spec, borrowed or
+/// owned ([`ParamError::kind`], [`ParamError::parameter`]). Two are equal when they are of the
+/// same box type, the same `Arc` ([`Typed`]), and equal in every other field.
+///
 /// A number is written as Rust's `Debug` writes it, the shortest form that reads back
 /// exactly, with an exponent past 16 digits, as a module's description writes its refusals.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum ParamError {
     /// Not one value per parameter of the box type ([`ParamValues::of`]).
     Count {
         /// The box type.
-        kind: &'static str,
+        spec: Spec,
         /// How many parameters it has.
         expected: usize,
         /// How many values were given.
@@ -496,7 +530,7 @@ pub enum ParamError {
     /// Not one block of values per parameter of the box type ([`DrivenValues::of`]).
     Blocks {
         /// The box type.
-        kind: &'static str,
+        spec: Spec,
         /// How many parameters it has.
         expected: usize,
         /// How many blocks were given.
@@ -506,9 +540,9 @@ pub enum ParamError {
     /// ([`ParamValues::of`]).
     OutOfRange {
         /// The box type.
-        kind: &'static str,
-        /// The parameter.
-        name: &'static str,
+        spec: Spec,
+        /// The place of the parameter among the box type's, from 0.
+        param: usize,
         /// The bits of the binary64 value refused, as it was given.
         bits: u64,
         /// The bits of the parameter's lowest accepted value.
@@ -520,9 +554,9 @@ pub enum ParamError {
     /// ([`DrivenValues::of`]): the first, in the order of the parameters, then of the frames.
     DrivenOutOfRange {
         /// The box type.
-        kind: &'static str,
-        /// The parameter.
-        name: &'static str,
+        spec: Spec,
+        /// The place of the parameter among the box type's, from 0.
+        param: usize,
         /// The frame of the block, from 0.
         frame: usize,
         /// The bits of the binary64 value refused, as it was given.
@@ -534,31 +568,95 @@ pub enum ParamError {
     },
 }
 
-impl fmt::Display for ParamError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl ParamError {
+    /// The box type whose values are refused.
+    #[must_use]
+    pub const fn spec(&self) -> &Spec {
+        match self {
+            Self::Count { spec, .. }
+            | Self::Blocks { spec, .. }
+            | Self::OutOfRange { spec, .. }
+            | Self::DrivenOutOfRange { spec, .. } => spec,
+        }
+    }
+
+    /// The name of the box type whose values are refused.
+    #[must_use]
+    pub fn kind(&self) -> &str {
+        self.spec().name()
+    }
+
+    /// The name of the parameter whose value is refused, for a value out of its range; none
+    /// for a count refused, and for a place the box type has no parameter at, which no
+    /// refusal of [`ParamValues::of`] or [`DrivenValues::of`] holds.
+    #[must_use]
+    pub fn parameter(&self) -> Option<&str> {
+        match self {
+            Self::Count { .. } | Self::Blocks { .. } => None,
+            Self::OutOfRange { spec, param, .. } | Self::DrivenOutOfRange { spec, param, .. } => {
+                spec.params().get(*param).map(ParamSpec::name)
+            }
+        }
+    }
+
+    /// Every field but the box type, in one tuple per variant, as [`PartialEq`] compares them.
+    const fn fields(&self) -> (u8, [usize; 3], [u64; 3]) {
         match *self {
             Self::Count {
-                kind,
-                expected,
-                given,
+                expected, given, ..
+            } => (0, [expected, given, 0], [0; 3]),
+            Self::Blocks {
+                expected, given, ..
+            } => (1, [expected, given, 0], [0; 3]),
+            Self::OutOfRange {
+                param,
+                bits,
+                minimum,
+                maximum,
+                ..
+            } => (2, [param, 0, 0], [bits, minimum, maximum]),
+            Self::DrivenOutOfRange {
+                param,
+                frame,
+                bits,
+                minimum,
+                maximum,
+                ..
+            } => (3, [param, frame, 0], [bits, minimum, maximum]),
+        }
+    }
+}
+
+/// The same box type, the same `Arc` ([`Typed`]), the same variant and every other field
+/// equal.
+impl PartialEq for ParamError {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(self.spec(), other.spec()) && self.fields() == other.fields()
+    }
+}
+
+impl fmt::Display for ParamError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let kind = self.kind();
+        let name = self.parameter().unwrap_or_default();
+        match *self {
+            Self::Count {
+                expected, given, ..
             } => write!(
                 f,
                 "box type \"{kind}\" takes {expected} parameter value(s), not {given}"
             ),
             Self::Blocks {
-                kind,
-                expected,
-                given,
+                expected, given, ..
             } => write!(
                 f,
                 "box type \"{kind}\" takes {expected} block(s) of values, one per parameter, not {given}"
             ),
             Self::OutOfRange {
-                kind,
-                name,
                 bits,
                 minimum,
                 maximum,
+                ..
             } => write!(
                 f,
                 "parameter \"{name}\" of box type \"{kind}\": {} is not within [{}, {}]",
@@ -567,12 +665,11 @@ impl fmt::Display for ParamError {
                 Shown(maximum)
             ),
             Self::DrivenOutOfRange {
-                kind,
-                name,
                 frame,
                 bits,
                 minimum,
                 maximum,
+                ..
             } => write!(
                 f,
                 "parameter \"{name}\" of box type \"{kind}\", frame {frame}: {} is not within [{}, {}]",
@@ -601,18 +698,19 @@ impl ParamValues {
     pub fn of(spec: &Spec, values: &[Binary64]) -> Result<Self, ParamError> {
         if values.len() != spec.params.len() {
             return Err(ParamError::Count {
-                kind: spec.name,
+                spec: Arc::clone(spec),
                 expected: spec.params.len(),
                 given: values.len(),
             });
         }
         values
             .iter()
-            .zip(spec.params)
-            .map(|(&value, param)| {
+            .zip(spec.params())
+            .enumerate()
+            .map(|(index, (&value, param))| {
                 param.checked(value).ok_or_else(|| ParamError::OutOfRange {
-                    kind: spec.name,
-                    name: param.name,
+                    spec: Arc::clone(spec),
+                    param: index,
                     bits: value.raw().to_bits(),
                     minimum: param.minimum.to_bits(),
                     maximum: param.maximum.to_bits(),
@@ -726,18 +824,18 @@ impl<const N: usize> DrivenValues<N> {
     pub fn of(spec: &Spec, mut blocks: Vec<Block<Binary64, N>>) -> Result<Self, ParamError> {
         if blocks.len() != spec.params.len() {
             return Err(ParamError::Blocks {
-                kind: spec.name,
+                spec: Arc::clone(spec),
                 expected: spec.params.len(),
                 given: blocks.len(),
             });
         }
-        for (block, param) in blocks.iter_mut().zip(spec.params) {
+        for (index, (block, param)) in blocks.iter_mut().zip(spec.params()).enumerate() {
             for (frame, value) in block.iter_mut().enumerate() {
                 *value = param
                     .checked(*value)
                     .ok_or_else(|| ParamError::DrivenOutOfRange {
-                        kind: spec.name,
-                        name: param.name,
+                        spec: Arc::clone(spec),
+                        param: index,
                         frame,
                         bits: value.raw().to_bits(),
                         minimum: param.minimum.to_bits(),
@@ -762,7 +860,7 @@ impl<const N: usize> DrivenValues<N> {
     #[must_use]
     pub fn within(spec: &Spec, mut pick: impl FnMut(usize, &ParamSpec, usize) -> f64) -> Self {
         let mut blocks = silent_blocks::<Binary64, N>(spec.params.len());
-        for (index, (block, param)) in blocks.iter_mut().zip(spec.params).enumerate() {
+        for (index, (block, param)) in blocks.iter_mut().zip(spec.params()).enumerate() {
             for (frame, value) in block.iter_mut().enumerate() {
                 *value = param.kept(pick(index, param, frame));
             }
@@ -878,7 +976,8 @@ impl Deref for Params<'_> {
 /// precision: the plan calls [`Create::create`] with the [`Sample`] type of the render.
 ///
 /// Both belong to one implementation, for `K` parameters: a spec takes its parameters and
-/// its factory from the same one ([`ObjectSpec::new`]), so that a box is created only from
+/// its factory from the same one ([`ObjectSpec::new`], [`ObjectSpec::loaded`]), so that a box
+/// is created only from
 /// values checked against its own parameters, and receives exactly as many: a box taking
 /// its values apart names each, with no value to invent for a missing one:
 ///
@@ -1093,7 +1192,7 @@ pub trait Create<const K: usize> {
     /// [`Create::PARAMS`], in order, each within its range, in binary64, none below 2^-126 in
     /// magnitude but zero. The engine calls it only through the box type's [`Factory`], from
     /// values checked against a spec of this type ([`Dispatch::create`]), whose parameters are
-    /// this type's by construction ([`ObjectSpec::new`]).
+    /// this type's by construction ([`ObjectSpec::new`], [`ObjectSpec::loaded`]).
     fn create<S: Sample, const N: usize>(
         rate: SampleRate,
         params: Values<K>,
@@ -1149,7 +1248,8 @@ fn created<T: Create<K>, const K: usize, S: Sample, const N: usize>(
 /// ```
 ///
 /// Nor is its constructor, so a factory exists only inside the spec of its box type, with
-/// that type's parameters ([`ObjectSpec::new`]), and is neither cloned nor copied out of it:
+/// that type's parameters ([`ObjectSpec::new`], [`ObjectSpec::loaded`]), and is neither
+/// cloned nor copied out of it:
 ///
 /// ```compile_fail,E0624
 /// use audio_core::{
@@ -1269,7 +1369,7 @@ constructors! {
 
 impl Factory {
     /// The factory of the box type `T`: crate-private, so that it is built only by the spec
-    /// of `T` ([`ObjectSpec::new`]), with `T`'s parameters.
+    /// of `T` ([`ObjectSpec::new`], [`ObjectSpec::loaded`]), with `T`'s parameters.
     #[must_use]
     pub(crate) const fn new<T: Create<K>, const K: usize>() -> Self {
         Self::made::<T, K>()
@@ -1360,10 +1460,14 @@ impl fmt::Display for AlgorithmVersion {
     }
 }
 
-/// Static description of a box type: everything the editor, the AI assistant, the
-/// documentation and the plan builder need to know about it.
+/// Description of a box type: everything the editor, the AI assistant, the documentation and
+/// the plan builder need to know about it.
 ///
-/// Built only by [`ObjectSpec::new`], from the type implementing [`Create`], which gives
+/// Its texts and lists are borrowed for a built-in box type, a `const` ([`ObjectSpec::new`]),
+/// and owned for one loaded at run time ([`ObjectSpec::loaded`]).
+///
+/// Built only by [`ObjectSpec::new`] and [`ObjectSpec::loaded`], from the type implementing
+/// [`Create`], which gives
 /// both its parameters and its factory: no spec pairs a factory with parameters other
 /// than its own type's, so a box is created only from values checked against its own
 /// parameters. A spec is neither cloned nor copied: it is held shared ([`Spec`]). A box type
@@ -1438,20 +1542,22 @@ impl fmt::Display for AlgorithmVersion {
 /// ```
 #[derive(Debug)]
 pub struct ObjectSpec {
-    /// Name used in patches, for example `osc~`.
-    name: &'static str,
+    /// Name used in patches, for example `osc~`: borrowed for a built-in box type, owned for
+    /// one loaded at run time, as every text and list below.
+    name: Cow<'static, str>,
     /// What the box does.
-    description: &'static str,
+    description: Cow<'static, str>,
     /// Inlets, in order.
-    inlets: &'static [PortSpec],
+    inlets: Cow<'static, [PortSpec]>,
     /// Outlets, in order.
-    outlets: &'static [PortSpec],
-    /// Parameters, in order: those of the type its factory creates ([`Create::PARAMS`]).
+    outlets: Cow<'static, [PortSpec]>,
+    /// Parameters, in order: those of the type its factory creates ([`Create::PARAMS`]),
+    /// whose texts are its own, `'static`, whichever constructor built the spec.
     params: &'static [ParamSpec],
     /// The execution modes the box type may run in ([`Create::BOX_MODE`]).
     mode: crate::BoxMode,
     /// Capabilities the box needs from the host platform.
-    capabilities: &'static [Capability],
+    capabilities: Cow<'static, [Capability]>,
     /// Creates its instances, in either precision.
     create: Factory,
     /// The version of its algorithm (decision 29): a new one for any change that can
@@ -1475,7 +1581,8 @@ impl ObjectSpec {
     /// made a [`Spec`] where an engine registers it. Its description, by the rules of a
     /// module's (`spec/box-contract.md`, section 4: texts that show, names that are unique and
     /// hold no character a message escapes), is checked by the box laws
-    /// (`audio_testkit::check_description`).
+    /// (`audio_testkit::check_description`): this constructor checks nothing more than its
+    /// types do, so that no spec it builds is refused, at compile time or at run time.
     #[must_use]
     pub const fn new<T: Create<K>, const K: usize>(
         name: &'static str,
@@ -1506,13 +1613,44 @@ impl ObjectSpec {
         algorithm_version: AlgorithmVersion,
     ) -> Self {
         Self {
-            name,
-            description,
-            inlets,
-            outlets,
+            name: Cow::Borrowed(name),
+            description: Cow::Borrowed(description),
+            inlets: Cow::Borrowed(inlets),
+            outlets: Cow::Borrowed(outlets),
             params: T::PARAMS,
             mode: T::BOX_MODE,
-            capabilities,
+            capabilities: Cow::Borrowed(capabilities),
+            create: Factory::new::<T, K>(),
+            algorithm_version,
+        }
+    }
+
+    /// The box type `name` as [`ObjectSpec::new`] builds it, from the same pieces owned,
+    /// made at run time: the spec of a box type whose description is read then, its texts
+    /// and lists held by the spec and released with it (the last user of its [`Spec`]), its
+    /// parameters and instances those of `T` ([`Create::PARAMS`], [`Create::create`]).
+    ///
+    /// It checks what [`ObjectSpec::new`] checks, nothing more than its types do, so that it
+    /// returns its spec as `new` does, refusing none: its description is checked by the box
+    /// laws as a built-in box type's is (`audio_testkit::check_description`), and a store of
+    /// an engine refuses a name another of its box types has ([`crate::Store::load`]).
+    #[must_use]
+    pub const fn loaded<T: Create<K>, const K: usize>(
+        name: String,
+        description: String,
+        inlets: Vec<PortSpec>,
+        outlets: Vec<PortSpec>,
+        capabilities: Vec<Capability>,
+        algorithm_version: AlgorithmVersion,
+    ) -> Self {
+        Self {
+            name: Cow::Owned(name),
+            description: Cow::Owned(description),
+            inlets: Cow::Owned(inlets),
+            outlets: Cow::Owned(outlets),
+            params: T::PARAMS,
+            mode: T::BOX_MODE,
+            capabilities: Cow::Owned(capabilities),
             create: Factory::new::<T, K>(),
             algorithm_version,
         }
@@ -1520,8 +1658,8 @@ impl ObjectSpec {
 
     /// Name used in patches, for example `osc~`.
     #[must_use]
-    pub const fn name(&self) -> &'static str {
-        self.name
+    pub const fn name(&self) -> &str {
+        text(&self.name)
     }
 
     /// The execution modes the box type may run in, as it declares them ([`Create::BOX_MODE`]).
@@ -1532,32 +1670,32 @@ impl ObjectSpec {
 
     /// What the box does.
     #[must_use]
-    pub const fn description(&self) -> &'static str {
-        self.description
+    pub const fn description(&self) -> &str {
+        text(&self.description)
     }
 
     /// Inlets, in order.
     #[must_use]
-    pub const fn inlets(&self) -> &'static [PortSpec] {
-        self.inlets
+    pub const fn inlets(&self) -> &[PortSpec] {
+        list(&self.inlets)
     }
 
     /// Outlets, in order.
     #[must_use]
-    pub const fn outlets(&self) -> &'static [PortSpec] {
-        self.outlets
+    pub const fn outlets(&self) -> &[PortSpec] {
+        list(&self.outlets)
     }
 
     /// Parameters, in order: those of the type that creates its instances.
     #[must_use]
-    pub const fn params(&self) -> &'static [ParamSpec] {
+    pub const fn params(&self) -> &[ParamSpec] {
         self.params
     }
 
     /// Capabilities the box needs from the host platform.
     #[must_use]
-    pub const fn capabilities(&self) -> &'static [Capability] {
-        self.capabilities
+    pub const fn capabilities(&self) -> &[Capability] {
+        list(&self.capabilities)
     }
 
     /// The version of its algorithm (decision 29): a new one for any change that can
@@ -1736,7 +1874,7 @@ struct BoxType(Spec);
 
 impl fmt::Debug for BoxType {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(self.0.name, formatter)
+        fmt::Debug::fmt(self.0.name(), formatter)
     }
 }
 

@@ -23,6 +23,7 @@ static ALLOCATOR: audio_testkit::CountingAllocator = audio_testkit::CountingAllo
 mod tests {
     extern crate alloc;
 
+    use alloc::borrow::Cow;
     use alloc::collections::{BTreeMap, BTreeSet};
 
     use audio_boxes::BuiltIn;
@@ -43,8 +44,8 @@ mod tests {
     use std::sync::LazyLock;
 
     const PORT: PortSpec = PortSpec {
-        name: "x",
-        description: "test port",
+        name: Cow::Borrowed("x"),
+        description: Cow::Borrowed("test port"),
     };
 
     /// Every box type through its virtual table: the instance type of a plan that names no
@@ -1558,10 +1559,13 @@ mod tests {
         fn kept<S: Sample>() -> Result<usize, String> {
             let rate = SampleRate::new(44_100).map_err(|error| error.to_string())?;
             let patch = Patch::new(Vec::new(), Vec::new()).map_err(|error| error.to_string())?;
+            // The registry's box types are made before the count, whichever test reaches them
+            // first: the bytes counted are the plan's alone.
+            let registry: &[Spec] = LazyLock::force(&REGISTRY);
             let (plan, bytes) = heap_bytes_during(|| {
                 Plan::<S, BuiltIn<S>>::build(
                     &patch,
-                    &REGISTRY,
+                    registry,
                     rate,
                     audio_core::ExecutionMode::Offline,
                 )

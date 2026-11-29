@@ -4,6 +4,7 @@
 #[global_allocator]
 static ALLOCATOR: audio_testkit::CountingAllocator = audio_testkit::CountingAllocator;
 
+use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -76,7 +77,8 @@ fn the_registry_is_consistent() {
 fn every_box_type_declares_its_algorithm_version() {
     // Each box type's version, as its algorithm stands (decision 29): a change of bits
     // takes a new one, and the conformance check refuses references blessed with another.
-    let versions: Vec<(&str, u32)> = registry()
+    let registry = registry();
+    let versions: Vec<(&str, u32)> = registry
         .iter()
         .map(|spec| (spec.name(), spec.algorithm_version().get()))
         .collect();
@@ -95,8 +97,9 @@ fn every_box_type_has_a_benchmark_and_every_benchmark_a_box_type() {
         .iter()
         .map(|entry| entry["box"].as_str().expect("a box type"))
         .collect();
+    let registry = registry();
     let registered: alloc::collections::BTreeSet<&str> =
-        registry().iter().map(|spec| spec.name()).collect();
+        registry.iter().map(|spec| spec.name()).collect();
     assert_eq!(
         measured, registered,
         "the box types of spec/benchmark-baseline.json are those of the registry"
@@ -111,8 +114,8 @@ const COPY: ObjectSpec = ObjectSpec::new::<crate::osc::Osc, 1>(
     "a second spec of the sine oscillator",
     &[],
     &[PortSpec {
-        name: "out",
-        description: "The sine wave",
+        name: Cow::Borrowed("out"),
+        description: Cow::Borrowed("The sine wave"),
     }],
     &[],
     AlgorithmVersion::FIRST,
@@ -171,7 +174,8 @@ fn held_as(spec: &Spec) -> &'static str {
 
 #[test]
 fn calls_every_box_type_of_the_registry_directly() {
-    let held: Vec<(&str, &str)> = registry()
+    let registry = registry();
+    let held: Vec<(&str, &str)> = registry
         .iter()
         .map(|spec| (spec.name(), held_as(spec)))
         .collect();

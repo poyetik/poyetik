@@ -1,5 +1,7 @@
 //! `osc~`: a sine oscillator.
 
+use alloc::borrow::Cow;
+
 use audio_core::{
     AlgorithmVersion, Binary64, Block, Create, Driven, Driving, Object, ObjectSpec, ParamSpec,
     PortSpec, Sample, SampleRate, Values, param,
@@ -139,8 +141,8 @@ pub const OSC: ObjectSpec = ObjectSpec::new::<Osc, 1>(
     "Sine oscillator with a full-scale amplitude (-1 to 1), starting at phase 0.",
     &[],
     &[PortSpec {
-        name: "out",
-        description: "The sine wave",
+        name: Cow::Borrowed("out"),
+        description: Cow::Borrowed("The sine wave"),
     }],
     &[],
     AlgorithmVersion::FIRST,

@@ -2,6 +2,7 @@
 //! (`in_both_precisions!`): every instantiation of the generic plan is covered on its own.
 
 use crate::tests::in_both_precisions;
+use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -23,8 +24,8 @@ use crate::{
 type Virtual<S> = Box<dyn BoxInstance<S>>;
 
 const PORT: PortSpec = PortSpec {
-    name: "x",
-    description: "test port",
+    name: Cow::Borrowed("x"),
+    description: Cow::Borrowed("test port"),
 };
 
 /// The samples these tests read the bits of, in either precision, rendered as their own

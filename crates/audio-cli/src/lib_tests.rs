@@ -1,5 +1,6 @@
 //! Tests of case rendering, WAV encoding and the commands, with an in-memory file system.
 
+use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
 use core::cell::Cell;
@@ -1080,13 +1081,13 @@ fn canonical(json: &str) -> String {
 /// The fingerprint of every registered box type at its current version, through the
 /// engine's instances, by name: computed once for the whole test binary, since the battery
 /// is the slowest part of these tests and gives the same value whichever test asks first.
-static FINGERPRINTS: std::sync::LazyLock<BTreeMap<&'static str, String>> =
+static FINGERPRINTS: std::sync::LazyLock<BTreeMap<String, String>> =
     std::sync::LazyLock::new(|| {
         audio_boxes::registry()
             .iter()
             .map(|spec| {
                 (
-                    spec.name(),
+                    spec.name().to_owned(),
                     audio_battery::fingerprint::<
                         audio_boxes::BuiltIn<audio_core::Binary64>,
                         audio_boxes::BuiltIn<audio_core::Binary32>,
@@ -5149,8 +5150,8 @@ const NAN_AT: audio_core::ObjectSpec = audio_core::ObjectSpec::new::<NanAt, 1>(
     "A NaN at one frame, silence elsewhere",
     &[],
     &[audio_core::PortSpec {
-        name: "out",
-        description: "Silence, and a NaN at the frame given",
+        name: Cow::Borrowed("out"),
+        description: Cow::Borrowed("Silence, and a NaN at the frame given"),
     }],
     &[],
     audio_core::AlgorithmVersion::FIRST,

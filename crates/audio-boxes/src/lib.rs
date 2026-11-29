@@ -144,11 +144,13 @@ impl<S: Sample, const N: usize> BoxInstance<S, N> for BuiltIn<S, N> {
 
 impl<S: Sample, const N: usize> Dispatch<S, N> for BuiltIn<S, N> {
     /// The box type is told by the name of the spec the values carry, which is sound under
-    /// the invariant that no other box type in a registry has a built-in's name: a spec
+    /// the invariant that no other box type of an engine has a built-in's name, which the
+    /// engine's store enforces: made with [`registry`], it refuses to load a box type of a
+    /// built-in's name (`audio_core::Store::load`, `audio_core::LoadError::BuiltIn`). A spec
     /// named `osc~` or `dac~` is then [`OSC`] or [`DAC`], a spec being built only from its box
-    /// type's own parameters and instances (`audio_core::ObjectSpec::new`) and the types of
-    /// the built-in boxes being private to this crate. Any other name is another box type,
-    /// created through its factory. The instance keeps the values' own spec, so it refuses
+    /// type's own parameters and instances (`audio_core::ObjectSpec::new`,
+    /// `audio_core::ObjectSpec::loaded`) and the types of the built-in boxes being private to
+    /// this crate. Any other name is another box type, created through its factory. The instance keeps the values' own spec, so it refuses
     /// the values of any other box type, a built-in of another registry included
     /// (`audio_core::Typed`).
     #[inline]

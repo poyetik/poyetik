@@ -1,20 +1,22 @@
 //! The global allocator of this crate's test binary, and the tests of its library's own
 //! functions.
 
+use alloc::borrow::Cow;
+
 use audio_core::PortSpec;
 
 use super::CountingAllocator;
 
 /// The inlet of the boxes of the laws' tests, the box laws' and the driven laws'.
 pub(crate) const IN: PortSpec = PortSpec {
-    name: "in",
-    description: "a signal",
+    name: Cow::Borrowed("in"),
+    description: Cow::Borrowed("a signal"),
 };
 
 /// The outlet of the boxes of the laws' tests.
 pub(crate) const OUT: PortSpec = PortSpec {
-    name: "out",
-    description: "a signal",
+    name: Cow::Borrowed("out"),
+    description: Cow::Borrowed("a signal"),
 };
 
 /// The test binary of this crate counts heap operations, like every box test binary must.

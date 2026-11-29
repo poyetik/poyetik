@@ -5,7 +5,9 @@ extern crate std;
 use alloc::format;
 use std::sync::LazyLock;
 
+use alloc::borrow::Cow;
 use alloc::boxed::Box;
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -264,7 +266,7 @@ fn takes_one_value_per_parameter_of_the_box_type() {
         assert_eq!(
             ParamValues::of(&TWO, &values).map(|values| bits(&values)),
             Err(ParamError::Count {
-                kind: "two~",
+                spec: Spec::clone(&TWO),
                 expected: 2,
                 given
             }),
@@ -280,7 +282,7 @@ fn takes_one_value_per_parameter_of_the_box_type() {
         format!(
             "{}",
             ParamError::Count {
-                kind: "two~",
+                spec: Spec::clone(&TWO),
                 expected: 2,
                 given: 3
             }
@@ -344,8 +346,8 @@ fn takes_values_within_their_range_only_flushed_first() {
         assert_eq!(
             ParamValues::of(&TWO, &wide([first, second])).map(|values| bits(&values)),
             Err(ParamError::OutOfRange {
-                kind: "two~",
-                name,
+                spec: Spec::clone(&TWO),
+                param: usize::from(name == "b"),
                 bits: refused.to_bits(),
                 minimum: minimum.to_bits(),
                 maximum: maximum.to_bits(),
@@ -357,8 +359,8 @@ fn takes_values_within_their_range_only_flushed_first() {
         format!(
             "{}",
             ParamError::OutOfRange {
-                kind: "two~",
-                name: "b",
+                spec: Spec::clone(&TWO),
+                param: 1,
                 bits: 20_000.5_f64.to_bits(),
                 minimum: (-0.5_f64).to_bits(),
                 maximum: 20_000.0_f64.to_bits(),
@@ -375,8 +377,8 @@ fn takes_values_within_their_range_only_flushed_first() {
 #[test]
 fn holds_and_says_its_numbers_by_their_bits() {
     let refusal = |bits: u64, minimum: f64| ParamError::OutOfRange {
-        kind: "two~",
-        name: "a",
+        spec: Spec::clone(&TWO),
+        param: 0,
         bits,
         minimum: minimum.to_bits(),
         maximum: 1.0_f64.to_bits(),
@@ -404,8 +406,8 @@ fn holds_and_says_its_numbers_by_their_bits() {
         format!(
             "{}",
             ParamError::DrivenOutOfRange {
-                kind: "two~",
-                name: "a",
+                spec: Spec::clone(&TWO),
+                param: 0,
                 frame: 3,
                 bits: 0x7FF0_0000_0000_0001,
                 minimum: (-0.0_f64).to_bits(),
@@ -456,7 +458,7 @@ fn says_each_refusal_as_it_was_given() {
     ] {
         assert_eq!(
             error.map_err(|refused| format!("{refused}")),
-            Err(alloc::string::String::from(said))
+            Err(String::from(said))
         );
     }
 }
@@ -1035,7 +1037,7 @@ fn drives_with_values_within_their_range_only_flushed_first() {
         assert_eq!(
             DrivenValues::of(&TWO, blocks).map(|_| ()),
             Err(ParamError::Blocks {
-                kind: "two~",
+                spec: Spec::clone(&TWO),
                 expected: 2,
                 given: count,
             }),
@@ -1055,8 +1057,8 @@ fn drives_with_values_within_their_range_only_flushed_first() {
         assert_eq!(
             DrivenValues::of(&TWO, vec![wrong, also]).map(|_| ()),
             Err(ParamError::DrivenOutOfRange {
-                kind: "two~",
-                name: "a",
+                spec: Spec::clone(&TWO),
+                param: 0,
                 frame,
                 bits: refused.to_bits(),
                 minimum: (-1.0_f64).to_bits(),
@@ -1078,8 +1080,8 @@ fn refuses_the_first_of_two_driven_frames_out_of_range() {
     assert_eq!(
         DrivenValues::of(&TWO, vec![twice, second]).map(|_| ()),
         Err(ParamError::DrivenOutOfRange {
-            kind: "two~",
-            name: "a",
+            spec: Spec::clone(&TWO),
+            param: 0,
             frame: 17,
             bits: (-3.0_f64).to_bits(),
             minimum: (-1.0_f64).to_bits(),
@@ -1092,8 +1094,8 @@ fn refuses_the_first_of_two_driven_frames_out_of_range() {
     assert_eq!(
         DrivenValues::of(&TWO, vec![first, wrong]).map(|_| ()),
         Err(ParamError::DrivenOutOfRange {
-            kind: "two~",
-            name: "b",
+            spec: Spec::clone(&TWO),
+            param: 1,
             frame: 9,
             bits: (-SMALLEST).to_bits(),
             minimum: 0.0_f64.to_bits(),
@@ -1445,12 +1447,12 @@ static COUNTING: LazyLock<Spec> = LazyLock::new(|| {
         "counting~",
         "counts its frames",
         &[PortSpec {
-            name: "in",
-            description: "a signal",
+            name: Cow::Borrowed("in"),
+            description: Cow::Borrowed("a signal"),
         }],
         &[PortSpec {
-            name: "out",
-            description: "a count",
+            name: Cow::Borrowed("out"),
+            description: Cow::Borrowed("a count"),
         }],
         &[],
         AlgorithmVersion::FIRST,
@@ -1500,12 +1502,12 @@ fn drives_a_box_without_parameters_by_its_one_body() {
 #[test]
 fn takes_its_parameters_and_instances_from_its_type() {
     const IN: PortSpec = PortSpec {
-        name: "in",
-        description: "a signal",
+        name: Cow::Borrowed("in"),
+        description: Cow::Borrowed("a signal"),
     };
     const OUT: PortSpec = PortSpec {
-        name: "out",
-        description: "the signal",
+        name: Cow::Borrowed("out"),
+        description: Cow::Borrowed("the signal"),
     };
     // Built at run time, not in a constant, so that the constructor runs in the tests.
     let spec = Spec::new(ObjectSpec::new::<Told, 1>(
@@ -1544,6 +1546,153 @@ fn takes_its_parameters_and_instances_from_its_type() {
     );
 }
 
+/// A spec built at run time from owned texts ([`ObjectSpec::loaded`]) holds them as given,
+/// and its type's parameters, mode and instances, as [`ObjectSpec::new`] builds one.
+#[test]
+fn holds_the_owned_texts_of_a_spec_loaded_at_run_time() {
+    let port = |name: &str, description: &str| PortSpec {
+        name: Cow::Owned(String::from(name)),
+        description: Cow::Owned(String::from(description)),
+    };
+    let spec = Spec::new(ObjectSpec::loaded::<Told, 1>(
+        String::from("loaded~"),
+        String::from("tells its value, loaded"),
+        vec![port("in", "a signal")],
+        vec![port("out", "the signal"), port("again", "the signal again")],
+        vec![Capability::AudioOutput],
+        AlgorithmVersion::FIRST.next().next(),
+    ));
+    assert_eq!(
+        (spec.name(), spec.description()),
+        ("loaded~", "tells its value, loaded"),
+        "name and description as given"
+    );
+    assert_eq!(
+        (spec.inlets(), spec.outlets()),
+        (
+            &[port("in", "a signal")][..],
+            &[port("out", "the signal"), port("again", "the signal again")][..]
+        ),
+        "ports as given, in order"
+    );
+    assert_eq!(
+        spec.capabilities(),
+        [Capability::AudioOutput],
+        "capabilities"
+    );
+    assert_eq!(spec.algorithm_version().get(), 3, "its version");
+    assert_eq!(spec.mode(), crate::BoxMode::LiveCapable, "its type's mode");
+    assert_eq!(
+        spec.params(),
+        [crate::param!("v", "v", 1.0, 0.0, 1_000.0)],
+        "the parameters of its type"
+    );
+    assert_eq!(
+        created::<Binary64>(&ParamValues::of(&spec, &wide([250.0_f64])).expect("within range")),
+        [250.0_f64.to_bits(), 8_000.0_f64.to_bits()],
+        "the instances of its type"
+    );
+    assert_eq!(
+        ParamValues::of(&spec, &wide([1_000.5_f64]))
+            .map(|values| bits(&values))
+            .map_err(|refused| refused.to_string()),
+        Err(String::from(
+            "parameter \"v\" of box type \"loaded~\": 1000.5 is not within [0.0, 1000.0]"
+        )),
+        "its refusals say its owned name"
+    );
+}
+
+/// A refusal carries its box type's `Arc` and tells its names from it: equal to another only
+/// of the same `Arc`, the same variant and every other field equal.
+#[test]
+fn tells_its_box_type_and_parameter_from_the_spec_it_carries() {
+    let twin = Spec::new(mute::<Two, 2>("two~"));
+    let out_of_range = |spec: &Spec, param: usize, bits: u64| ParamError::OutOfRange {
+        spec: Spec::clone(spec),
+        param,
+        bits,
+        minimum: 0,
+        maximum: 1,
+    };
+    let driven = |param: usize, frame: usize| ParamError::DrivenOutOfRange {
+        spec: Spec::clone(&TWO),
+        param,
+        frame,
+        bits: 2,
+        minimum: 0,
+        maximum: 1,
+    };
+    let count = |expected: usize, given: usize| ParamError::Count {
+        spec: Spec::clone(&TWO),
+        expected,
+        given,
+    };
+    let blocks = |expected: usize, given: usize| ParamError::Blocks {
+        spec: Spec::clone(&TWO),
+        expected,
+        given,
+    };
+    assert_eq!(out_of_range(&TWO, 1, 2), out_of_range(&TWO, 1, 2), "equal");
+    for (other, what) in [
+        (out_of_range(&twin, 1, 2), "another Arc of equal content"),
+        (out_of_range(&TWO, 0, 2), "another parameter"),
+        (out_of_range(&TWO, 1, 3), "another value"),
+        (
+            ParamError::OutOfRange {
+                spec: Spec::clone(&TWO),
+                param: 1,
+                bits: 2,
+                minimum: 5,
+                maximum: 1,
+            },
+            "another minimum",
+        ),
+        (
+            ParamError::OutOfRange {
+                spec: Spec::clone(&TWO),
+                param: 1,
+                bits: 2,
+                minimum: 0,
+                maximum: 5,
+            },
+            "another maximum",
+        ),
+        (driven(1, 0), "a driven value"),
+    ] {
+        assert_ne!(out_of_range(&TWO, 1, 2), other, "{what}");
+    }
+    assert_eq!(driven(1, 4), driven(1, 4), "driven, equal");
+    assert_ne!(driven(1, 4), driven(1, 5), "driven, another frame");
+    assert_ne!(driven(1, 4), driven(0, 4), "driven, another parameter");
+    assert_eq!(count(2, 3), count(2, 3), "counts, equal");
+    assert_ne!(count(2, 3), count(2, 4), "another count given");
+    assert_ne!(count(2, 3), count(1, 3), "another count expected");
+    assert_ne!(count(2, 3), blocks(2, 3), "values, not blocks");
+    assert_eq!(blocks(2, 3), blocks(2, 3), "blocks, equal");
+    assert_ne!(blocks(2, 3), blocks(2, 4), "another count of blocks");
+    for (error, parameter) in [
+        (count(2, 3), None),
+        (blocks(2, 3), None),
+        (out_of_range(&TWO, 0, 2), Some("a")),
+        (out_of_range(&TWO, 1, 2), Some("b")),
+        (driven(1, 0), Some("b")),
+        (out_of_range(&TWO, 2, 2), None),
+    ] {
+        assert_eq!(
+            (error.kind(), error.parameter()),
+            ("two~", parameter),
+            "{error}"
+        );
+        assert!(Spec::ptr_eq(error.spec(), &TWO), "{error}: its Arc");
+    }
+    assert_eq!(
+        out_of_range(&TWO, 2, 2).to_string(),
+        "parameter \"\" of box type \"two~\": 1e-323 is not within [0.0, 5e-324]",
+        "a place without a parameter, which no refusal holds, names none"
+    );
+}
+
 #[test]
 fn creates_the_box_type_of_its_values() {
     let given = ParamValues::of(&TOLD, &wide([250.0_f64])).expect("within range");
@@ -1572,7 +1721,7 @@ fn are_errors_of_their_own() {
             rule: RangeRule::Default,
         }),
         Box::new(ParamError::Count {
-            kind: "two~",
+            spec: Spec::clone(&TWO),
             expected: 2,
             given: 1,
         }),

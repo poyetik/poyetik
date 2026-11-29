@@ -118,12 +118,12 @@ pub fn check_description(spec: &ObjectSpec) -> Result<(), String> {
     unique_names(
         &|index| inlet(index, Part::Name).to_string(),
         kind,
-        &mut spec.inlets().iter().map(|port| port.name),
+        &mut spec.inlets().iter().map(|port| &*port.name),
     )?;
     unique_names(
         &|index| outlet(index, Part::Name).to_string(),
         kind,
-        &mut spec.outlets().iter().map(|port| port.name),
+        &mut spec.outlets().iter().map(|port| &*port.name),
     )?;
     unique_names(
         &|index| param(index, Part::Name).to_string(),
@@ -138,11 +138,11 @@ pub fn check_description(spec: &ObjectSpec) -> Result<(), String> {
     };
     texts(
         &inlet,
-        &mut spec.inlets().iter().map(|port| port.description),
+        &mut spec.inlets().iter().map(|port| &*port.description),
     )?;
     texts(
         &outlet,
-        &mut spec.outlets().iter().map(|port| port.description),
+        &mut spec.outlets().iter().map(|port| &*port.description),
     )?;
     texts(
         &param,

@@ -1,5 +1,6 @@
 //! Tests of the laws: each law must catch a box that breaks it, in either precision.
 
+use alloc::borrow::Cow;
 use core::hint::black_box;
 use core::sync::atomic::{AtomicU16, Ordering};
 use std::sync::LazyLock;
@@ -637,12 +638,12 @@ fn feeds_inputs_to_every_inlet_and_reads_every_outlet() {
     // NaN only when the second inlet carries a non-zero signal.
     const TWO: [PortSpec; 2] = [
         PortSpec {
-            name: "a",
-            description: "a",
+            name: Cow::Borrowed("a"),
+            description: Cow::Borrowed("a"),
         },
         PortSpec {
-            name: "b",
-            description: "b",
+            name: Cow::Borrowed("b"),
+            description: Cow::Borrowed("b"),
         },
     ];
     let spec = gain!(params: &[], inlets: &TWO, outlets: &TWO, |_, _| Fixture::SecondInlet);
@@ -782,33 +783,33 @@ static DUP_PARAMS: [ParamSpec; 2] = [GAIN, GAIN];
 static UNDOCUMENTED_PORT: [PortSpec; 2] = [
     IN,
     PortSpec {
-        name: "x",
-        description: " ",
+        name: Cow::Borrowed("x"),
+        description: Cow::Borrowed(" "),
     },
 ];
 static EMPTY_PORT: [PortSpec; 1] = [PortSpec {
-    name: "",
-    description: "x",
+    name: Cow::Borrowed(""),
+    description: Cow::Borrowed("x"),
 }];
 
 static SPACED_PORT: [PortSpec; 2] = [
     IN,
     PortSpec {
-        name: "in ",
-        description: "x",
+        name: Cow::Borrowed("in "),
+        description: Cow::Borrowed("x"),
     },
 ];
 static BLANK_PORT: [PortSpec; 1] = [PortSpec {
-    name: " ",
-    description: "x",
+    name: Cow::Borrowed(" "),
+    description: Cow::Borrowed("x"),
 }];
 static HIDDEN_PORT: [PortSpec; 1] = [PortSpec {
-    name: "in\u{202e}",
-    description: "x",
+    name: Cow::Borrowed("in\u{202e}"),
+    description: Cow::Borrowed("x"),
 }];
 static LINES_PORT: [PortSpec; 1] = [PortSpec {
-    name: "x",
-    description: "a\nb",
+    name: Cow::Borrowed("x"),
+    description: Cow::Borrowed("a\nb"),
 }];
 
 box_type!(DupParams, &DUP_PARAMS, |_, _| Fixture::Gain(1.0));

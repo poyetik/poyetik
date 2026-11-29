@@ -1,5 +1,7 @@
 //! `dac~`: the audio output.
 
+use alloc::borrow::Cow;
+
 use audio_core::{
     AlgorithmVersion, Block, Capability, Create, Driven, Object, ObjectSpec, ParamSpec, PortSpec,
     Sample, SampleRate, Values,
@@ -32,12 +34,12 @@ pub const DAC: ObjectSpec = ObjectSpec::new::<Dac, 0>(
     "Audio output: left and right channels sent to the speakers or the host.",
     &[
         PortSpec {
-            name: "left",
-            description: "Left channel",
+            name: Cow::Borrowed("left"),
+            description: Cow::Borrowed("Left channel"),
         },
         PortSpec {
-            name: "right",
-            description: "Right channel",
+            name: Cow::Borrowed("right"),
+            description: Cow::Borrowed("Right channel"),
         },
     ],
     &[],

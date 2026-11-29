@@ -56,6 +56,7 @@ mod plan;
 mod rate;
 mod render;
 mod settings;
+mod store;
 mod subnormals;
 
 pub use block::{BLOCK_SIZE, Block, MAX_ENGINE_BLOCK, NAMED_ENGINE_BLOCK};
@@ -80,6 +81,7 @@ pub use settings::{
     AppliedSettings, Direction, HostSettings, InputChannels, MAX_CHANNELS, OutputChannels,
     Unhonored,
 };
+pub use store::{LoadError, Store, UnloadError};
 pub use subnormals::{SubnormalArithmetic, SubnormalsKept};
 
 #[cfg(test)]
