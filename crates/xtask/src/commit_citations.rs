@@ -1,9 +1,53 @@
 //! The history gates of what the history and the tree cite: a commit by its hash, which a
-//! rebase rewrites (#24 step 147).
+//! rebase rewrites, and a deep review's finding or a decision by a short id, which reads as
+//! either unless its review is named (#24 step 147).
 
+use alloc::collections::BTreeSet;
 use core::ops::RangeInclusive;
 
-use crate::steps::{Failure, verdict};
+use crate::{
+    history::synthetic_merge,
+    steps::{Cmd, Dir, Failure, verdict},
+};
+
+/// The last commit the citations gate does not hold to its rules ([`citations_gate`]): every
+/// commit after it cites a deep review's finding, a decision and a commit as that gate reads
+/// them.
+///
+/// The head of `main` when the gate came (2026-11-29): its history cites findings before
+/// naming their reviews, decisions by bare ids and commits by hashes no longer in it, and is
+/// not rewritten.
+pub const CITATIONS_SINCE: &str = "ee04972235e158a000f4eec8a317cd5323a38944";
+
+/// The ordinals a review is named by, `of the <ordinal> deep review of`, in lowercase.
+const ORDINALS: [&str; 20] = [
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+    "sixth",
+    "seventh",
+    "eighth",
+    "ninth",
+    "tenth",
+    "eleventh",
+    "twelfth",
+    "thirteenth",
+    "fourteenth",
+    "fifteenth",
+    "sixteenth",
+    "seventeenth",
+    "eighteenth",
+    "nineteenth",
+    "twentieth",
+];
+
+/// The words, in lowercase, that may stand right before a bare decision id, `D<n>`.
+const DECISION_WORDS: [&str; 2] = ["decision", "decisions"];
+
+/// The words that join ids in a list (`D3-5, D12-3 and D6-1`, `decisions D10 or D12`).
+const LIST_WORDS: [&str; 2] = ["and", "or"];
 
 /// The lengths of a word read as a commit's hash: seven hexadecimal digits, git's default
 /// abbreviation, to forty, a full SHA-1 hash. Git also accepts and prints shorter ones (four
@@ -146,6 +190,198 @@ pub fn commit_hashes_gate(
         })
         .collect();
     verdict("a tracked file names a commit by its hash", problems)
+}
+
+/// Whether `word` is a short id of a deep review's finding, as the history writes them: an
+/// uppercase letter (the review's axis or cluster), its number, `-`, then the finding's
+/// number, the `n` of a later pass before it allowed (`B04-1`, `D4-n2`, `D17-n`); a word
+/// whose part after `-` holds another letter or more (`L2-norm`, `F0-tracking`, `R2-d2`) is a
+/// word, not an id.
+fn finding_id(word: &str) -> bool {
+    let mut bytes = word.bytes();
+    let tail = |rest: &str| {
+        let digits = rest.strip_prefix('n').unwrap_or(rest);
+        !rest.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    bytes.next().is_some_and(|byte| byte.is_ascii_uppercase())
+        && word
+            .get(1..)
+            .and_then(|rest| rest.split_once('-'))
+            .is_some_and(|(number, rest)| {
+                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()) && tail(rest)
+            })
+}
+
+/// Whether `word` is a bare decision id, `D` then digits (`D15`).
+fn decision_id(word: &str) -> bool {
+    word.strip_prefix('D').is_some_and(|number| {
+        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
+/// The indexes, among `words`, where a review is named in full: `of the <ordinal> deep
+/// review of` ([`ORDINALS`]), in any case.
+fn qualifications(words: &[&str]) -> Vec<usize> {
+    words
+        .windows(6)
+        .enumerate()
+        .filter(|(_, window)| {
+            let lower: Vec<String> = window
+                .iter()
+                .map(|word| word.to_ascii_lowercase())
+                .collect();
+            matches!(
+                lower.iter().map(String::as_str).collect::<Vec<_>>().as_slice(),
+                ["of", "the", ordinal, "deep", "review", "of"] if ORDINALS.contains(ordinal)
+            )
+        })
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// The problems of one commit's message by the rules of [`citations_gate`], `main` the
+/// commits of `main`.
+fn message_problems(message: &str, main: &Commits<'_>) -> Vec<String> {
+    let words: Vec<&str> = words(message).into_iter().map(|(_, word)| word).collect();
+    let qualified = qualifications(&words);
+    let mut unqualified = BTreeSet::new();
+    let mut bare = BTreeSet::new();
+    // One pass: once a review is named, every id is keyed; before it, the ids of the list
+    // running up to its name (ids joined by list words) are pending, keyed when the name
+    // comes, refused when another word breaks the list or the message ends.
+    let mut named = false;
+    let mut pending: Vec<&str> = Vec::new();
+    for (at, word) in words.iter().enumerate() {
+        if qualified.contains(&at) {
+            named = true;
+            pending.clear();
+        }
+        if !named {
+            if finding_id(word) {
+                pending.push(word);
+            } else if !LIST_WORDS.contains(&word.to_ascii_lowercase().as_str()) {
+                unqualified.extend(core::mem::take(&mut pending));
+            }
+        }
+        if decision_id(word) {
+            let decided = words
+                .get(..at)
+                .unwrap_or_default()
+                .iter()
+                .rev()
+                .find(|before| {
+                    !decision_id(before)
+                        && !LIST_WORDS.contains(&before.to_ascii_lowercase().as_str())
+                })
+                .is_some_and(|before| {
+                    DECISION_WORDS.contains(&before.to_ascii_lowercase().as_str())
+                });
+            if !decided {
+                let _: bool = bare.insert(*word);
+            }
+        }
+    }
+    unqualified.extend(pending);
+    let quoted = |set: &BTreeSet<&str>| {
+        set.iter()
+            .map(|word| format!("`{word}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut problems = Vec::new();
+    if !unqualified.is_empty() {
+        problems.push(format!(
+            "it cites the findings {} before naming their deep review in full: name it at \
+             its first finding, as `finding B04-1 of the fourth deep review of block 2`",
+            quoted(&unqualified)
+        ));
+    }
+    if !bare.is_empty() {
+        problems.push(format!(
+            "it cites {} bare, which reads as a finding of a review it does not name: write \
+             a decision as `decision D15`",
+            quoted(&bare)
+        ));
+    }
+    let foreign: BTreeSet<&str> = hash_words(message)
+        .into_iter()
+        .map(|(_, word)| word)
+        .filter(|word| !main.names(word))
+        .collect();
+    if !foreign.is_empty() {
+        problems.push(format!(
+            "it cites {}, which names no commit of main (a branch's is rewritten by a \
+             rebase): name a change by its subject, or by its date and its content",
+            quoted(&foreign)
+        ));
+    }
+    problems
+}
+
+/// Lists every commit after `since` with its message, records separated by `0x1e`, each its
+/// full hash, `0x1f`, then its message: what [`citations_gate`] reads (the check passes
+/// [`CITATIONS_SINCE`]).
+#[must_use]
+pub fn citations_log_command(since: &str) -> Cmd {
+    Cmd::new(
+        "git",
+        &["log", "--format=%x1e%H%x1f%B", &format!("{since}..HEAD")],
+        Dir::Root,
+    )
+}
+
+/// The line Dependabot signs each of its commits with, alone on its line.
+///
+/// A message holding it describes another project's changes (its release notes, its
+/// compare links, whose hashes name that project's commits), never this repository's. Its
+/// author is no key: a rebase with the others rewrites it (the commits of the train of
+/// 2026-11-30 have the maintainer's), and keeps the line. A person writing that line by
+/// hand is an evasion, outside the scope of [`citations_gate`].
+pub const DEPENDABOT_SIGN_OFF: &str = "Signed-off-by: dependabot[bot] <support@github.com>";
+
+/// Whether `message` holds [`DEPENDABOT_SIGN_OFF`] as one of its lines, exactly.
+fn signed_by_dependabot(message: &str) -> bool {
+    message.lines().any(|line| line == DEPENDABOT_SIGN_OFF)
+}
+
+/// Checks how the messages of `log` (the output of [`citations_log_command`]) cite.
+///
+/// A short id of a deep review's finding (`finding_id`: `B04-1`, its letter the review's
+/// axis or cluster, never the review) comes after its review is named in full, `of the
+/// <ordinal> deep review of <block>`, or in the list of ids that names it (`findings D3-5
+/// and D12-3 of the third deep review of #12 block 3`): the review named once keys every
+/// later short id of the message. A bare decision id, `D15`, comes right after `decision`
+/// or `decisions`, through a list (`decisions D10 and D12`), since alone it reads as a
+/// finding. A word that reads as a commit's hash (`hash_words`) names a commit of `main`
+/// (`main`, the output of [`pins_command`](crate::pins_command)): a commit of a branch is
+/// rewritten by a rebase, and a hash of none names nothing. The one message GitHub writes
+/// for the merge it checks out to run a pull request, first of `log`, is not read, nor a
+/// message Dependabot signs ([`DEPENDABOT_SIGN_OFF`]), which cites another project's commits.
+///
+/// # Errors
+///
+/// Returns one line per rule a commit breaks, naming the commit by its short hash and what
+/// to write instead.
+pub fn citations_gate(log: &str, main: &str) -> Result<(), Failure> {
+    let main = Commits::new(main.lines());
+    let mut problems = Vec::new();
+    let records = log.split('\u{1e}').filter(|record| !record.is_empty());
+    for (index, record) in records.enumerate() {
+        let (hash, message) = record.split_once('\u{1f}').unwrap_or((record, ""));
+        if index == 0 && synthetic_merge(message) {
+            continue;
+        }
+        if signed_by_dependabot(message) {
+            continue;
+        }
+        let short: String = hash.chars().take(7).collect();
+        problems.extend(
+            message_problems(message, &main)
+                .into_iter()
+                .map(|problem| format!("commit {short}: {problem}")),
+        );
+    }
+    verdict("the history breaks the citation rules", problems)
 }
 
 #[cfg(test)]
