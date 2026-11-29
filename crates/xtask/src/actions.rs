@@ -62,8 +62,8 @@ use crate::{
         gpu_mutants_list_command, listed_above, verdict,
     },
     supply_chain::{
-        PNPM_SETTINGS_FILES, SUPPLY_CHAIN_FILES, cpu_reference_command, cpu_reference_gate,
-        supply_chain_gate,
+        PNPM_SETTINGS_FILES, PNPM_WORKSPACE, ROOT_PACKAGE_JSON, SUPPLY_CHAIN_FILES,
+        cpu_reference_command, cpu_reference_gate, supply_chain_gate,
     },
     test_code::{
         ESCAPED_ELSEWHERE, SPEC_INDEX, compile_fail_codes_gate, reader_tests_gate,
@@ -71,6 +71,7 @@ use crate::{
         test_data_gate, untested_targets_gate, unviable_names_gate, unviable_reasons_gate,
     },
     test_order::{baseline_times, nextest_configs_gate, order_suggestion, slow_group},
+    tied::{README, tied_versions_gate},
     unsafety::unsafe_gate,
     vocabulary::{VOCABULARY, vocabulary_gate, vocabulary_sources},
     workflow::NODE_VERSION_FILE,
@@ -177,8 +178,16 @@ pub(crate) fn preflight(runner: &mut dyn Runner, driver: GpuDriver) -> Result<()
         .collect();
     let node_version = read_file(runner, NODE_VERSION_FILE)?;
     let toolchain = read_file(runner, RUST_TOOLCHAIN_FILE)?;
+    let manifest = read_file(runner, ROOT_PACKAGE_JSON)?;
     let environment = runner.environment();
-    preflight_gate(&answers, &node_version, &toolchain, &environment, driver)
+    preflight_gate(
+        &answers,
+        &node_version,
+        &toolchain,
+        &manifest,
+        &environment,
+        driver,
+    )
 }
 
 /// The files tracked by git matching `patterns`, described as `what` if they cannot be
@@ -520,14 +529,24 @@ pub(crate) fn stryker_configs(runner: &mut dyn Runner) -> Result<(), Failure> {
 /// that they agree, that every line of `[Unreleased]` has a shape its gates read
 /// ([`unreleased_shape_gate`]), that it holds one entry per change
 /// ([`duplicate_entries_gate`]) and writes every breaking one as the gates read it
-/// ([`breaking_spellings_gate`]), that the released sections are as on main, and that each
-/// breaking entry cites something the last version has ([`breaking_names`]).
+/// ([`breaking_spellings_gate`]), that the released sections are as on main, that each
+/// breaking entry cites something the last version has ([`breaking_names`]), and that
+/// every pin more than one file states is its source's ([`tied_versions_gate`]).
 fn versions(runner: &mut dyn Runner) -> Result<(), Failure> {
     let cargo = read_file(runner, CARGO_TOML)?;
     let packages = read_all(runner, package_jsons())?;
     let changelog = read_file(runner, CHANGELOG)?;
+    let tied = read_file(runner, RUST_TOOLCHAIN_FILE).and_then(|toolchain| {
+        tied_versions_gate(
+            &toolchain,
+            &read_file(runner, PNPM_WORKSPACE)?,
+            &packages,
+            &read_file(runner, README)?,
+        )
+    });
     all_of([
         release_gate(&cargo, &packages, &changelog),
+        tied,
         unreleased_shape_gate(&changelog),
         duplicate_entries_gate(&changelog),
         breaking_spellings_gate(&changelog),

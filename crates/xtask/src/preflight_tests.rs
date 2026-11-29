@@ -20,6 +20,9 @@ const CLEAN: crate::Environment = crate::Environment {
     vulkan_searched: None,
 };
 
+/// A root manifest naming the pnpm release the fake's `pnpm` answers ([`tool_answer`]).
+const MANIFEST: &str = r#"{"packageManager": "pnpm@1.2.3+sha512.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#;
+
 /// What every command's preflight requires: a Vulkan driver on Linux.
 const REQUIRED: crate::GpuDriver = crate::GpuDriver::Required;
 
@@ -42,6 +45,7 @@ fn checks_the_tools_and_the_platform_first() {
             &present("v22.23.4\n"),
             "22.23.4\n",
             TOOLCHAIN,
+            MANIFEST,
             &crate::Environment {
                 os: "macos",
                 ..CLEAN
@@ -59,7 +63,14 @@ fn checks_the_tools_and_the_platform_first() {
         ("v22.23.4", "22.23"),
     ] {
         assert_eq!(
-            preflight_gate(&present(node), pinned, TOOLCHAIN, &CLEAN, REQUIRED),
+            preflight_gate(
+                &present(node),
+                pinned,
+                TOOLCHAIN,
+                MANIFEST,
+                &CLEAN,
+                REQUIRED
+            ),
             found(
                 "the checks cannot run here",
                 &[format!(
@@ -79,7 +90,7 @@ fn checks_the_tools_and_the_platform_first() {
         },
     });
     assert_eq!(
-        preflight_gate(&missing, "22.23.4", TOOLCHAIN, &crate::Environment { os: "windows", ..CLEAN }, REQUIRED),
+        preflight_gate(&missing, "22.23.4", TOOLCHAIN, MANIFEST, &crate::Environment { os: "windows", ..CLEAN }, REQUIRED),
         found("the checks cannot run here", &[
             "the checks run on macOS and Linux: on Windows, run them in WSL2".to_owned(),
             "`cargo mutants --version` exited with code 101: error: no such command: `mutants`; to install: cargo install --locked cargo-mutants@27.1.0".to_owned(),
@@ -110,6 +121,7 @@ fn requires_prlimit_on_linux_only() {
                 &answers,
                 "22.23.4",
                 TOOLCHAIN,
+                MANIFEST,
                 &crate::Environment { os, ..CLEAN },
                 REQUIRED
             ),
@@ -126,6 +138,7 @@ fn requires_prlimit_on_linux_only() {
             &answers,
             "22.23.4",
             TOOLCHAIN,
+            MANIFEST,
             &crate::Environment {
                 os: "macos",
                 ..CLEAN
@@ -136,7 +149,7 @@ fn requires_prlimit_on_linux_only() {
         "not read off Linux, where the mutation tests run without it"
     );
     assert_eq!(
-        preflight_gate(&answers, "22.23.4", TOOLCHAIN, &CLEAN, REQUIRED),
+        preflight_gate(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN, REQUIRED),
         failed(
             "the checks cannot run here: cannot run `prlimit --version`: No such file or \
              directory (os error 2); to install: install util-linux (its prlimit bounds the \
@@ -164,6 +177,7 @@ fn requires_a_vulkan_driver_on_linux_only() {
             &answers,
             "22.23.4",
             TOOLCHAIN,
+            MANIFEST,
             &crate::Environment {
                 os: "macos",
                 ..missing.clone()
@@ -174,7 +188,7 @@ fn requires_a_vulkan_driver_on_linux_only() {
         "not read off Linux, where Metal needs no driver to install"
     );
     assert_eq!(
-        preflight_gate(&answers, "22.23.4", TOOLCHAIN, &missing, REQUIRED),
+        preflight_gate(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &missing, REQUIRED),
         failed(
             "the checks cannot run here: no Vulkan driver declared to the loader (searched \
              /etc/vulkan/icd.d, /usr/share/vulkan/icd.d; VK_DRIVER_FILES, VK_ICD_FILENAMES \
@@ -186,7 +200,7 @@ fn requires_a_vulkan_driver_on_linux_only() {
         "missing on Linux, with where the loader looked and how to install one"
     );
     assert_eq!(
-        preflight_gate(&answers, "22.23.4", TOOLCHAIN, &CLEAN, REQUIRED),
+        preflight_gate(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN, REQUIRED),
         Ok(()),
         "a driver declared"
     );
@@ -195,6 +209,7 @@ fn requires_a_vulkan_driver_on_linux_only() {
             &answers,
             "22.23.4",
             TOOLCHAIN,
+            MANIFEST,
             &missing,
             crate::GpuDriver::Unneeded
         ),
@@ -478,6 +493,7 @@ fn requires_the_rust_release_of_the_toolchain_file() {
             &answers("rustc 1.99.1 (58cf8f9c3 2026-10-13)\n"),
             "22.23.4",
             TOOLCHAIN,
+            MANIFEST,
             &CLEAN,
             REQUIRED
         ),
@@ -498,7 +514,14 @@ fn requires_the_rust_release_of_the_toolchain_file() {
     ] {
         let channel = crate::toolchain_channel(toolchain).unwrap_or_default();
         assert_eq!(
-            preflight_gate(&answers(rustc), "22.23.4", toolchain, &CLEAN, REQUIRED),
+            preflight_gate(
+                &answers(rustc),
+                "22.23.4",
+                toolchain,
+                MANIFEST,
+                &CLEAN,
+                REQUIRED
+            ),
             found(
                 "the checks cannot run here",
                 &[format!(
@@ -520,6 +543,7 @@ fn requires_the_rust_release_of_the_toolchain_file() {
                 &answers("rustc 1.99.1 (58cf8f9c3 2026-10-13)"),
                 "22.23.4",
                 toolchain,
+                MANIFEST,
                 &CLEAN,
                 REQUIRED
             ),
@@ -618,7 +642,7 @@ fn refuses_what_changes_cargo_from_outside_the_repository() {
             .to_owned(),
     );
     assert_eq!(
-        preflight_gate(&answers, "22.23.4", TOOLCHAIN, &hostile, REQUIRED),
+        preflight_gate(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &hostile, REQUIRED),
         found("the checks cannot run here", &problems),
         "each by name"
     );
@@ -815,7 +839,7 @@ fn refuses_cargo_tools_at_other_versions() {
         .map(|tool| Ok(tool_answer(tool.program, tool.args.first().copied())))
         .collect();
     assert_eq!(
-        preflight_gate(&answers, "22.23.4", TOOLCHAIN, &CLEAN, REQUIRED),
+        preflight_gate(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN, REQUIRED),
         Ok(()),
         "the pinned versions"
     );
@@ -823,7 +847,7 @@ fn refuses_cargo_tools_at_other_versions() {
     older[5] = Ok("cargo-mutants 26.0.0\n".to_owned());
     older[6] = Ok("cargo-deny".to_owned());
     assert_eq!(
-        preflight_gate(&older, "22.23.4", TOOLCHAIN, &CLEAN, REQUIRED),
+        preflight_gate(&older, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN, REQUIRED),
         found("the checks cannot run here", &[
             "cargo-mutants 26.0.0 is installed, the checks need cargo-mutants 27.1.0: \
              cargo install --locked cargo-mutants@27.1.0".to_owned(),
@@ -911,7 +935,7 @@ fn reads_node_releases_alike_everywhere() {
             })
             .collect();
         assert_eq!(
-            preflight_gate(&answers, text, TOOLCHAIN, &CLEAN, REQUIRED).is_ok(),
+            preflight_gate(&answers, text, TOOLCHAIN, MANIFEST, &CLEAN, REQUIRED).is_ok(),
             crate::workflow_gate(&[crate::WORKFLOW.to_owned()], QUALITY, text).is_ok(),
             "{text:?}: the same verdict from the preflight and the workflow gate"
         );
@@ -1209,7 +1233,14 @@ fn refuses_what_changes_how_a_runtime_runs_the_checks() {
         vulkan_searched: None,
     };
     assert_eq!(
-        preflight_gate(&answers, "22.23.4", TOOLCHAIN, &environment, REQUIRED),
+        preflight_gate(
+            &answers,
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &environment,
+            REQUIRED
+        ),
         found(
             "the checks cannot run here",
             &[
@@ -1271,4 +1302,145 @@ fn refuses_every_node_variable_but_the_reviewed_exceptions() {
     }
     let other = [("PREFIX", "not Node.js's")];
     assert!(super::refused_runtime("PREFIX", &other).is_some());
+}
+
+/// The hash of [`MANIFEST`]'s packageManager, which every form of it below keeps.
+const HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+/// A root manifest whose packageManager is `field`.
+fn manifest(field: &str) -> String {
+    format!(r#"{{"name": "x", "packageManager": "{field}"}}"#)
+}
+
+#[test]
+fn reads_the_pnpm_release_only_in_the_form_corepack_writes() {
+    assert_eq!(HASH.len(), 128, "a SHA-512 hash in hexadecimal");
+    assert_eq!(
+        crate::PACKAGE_MANAGER_HASH_DIGITS,
+        128,
+        "512 bits, four per digit"
+    );
+    assert_eq!(
+        crate::package_manager_release(&manifest(&format!("pnpm@10.18.3+sha512.{HASH}"))),
+        crate::release::Version::parse("10.18.3"),
+        "the release"
+    );
+    assert_eq!(
+        crate::package_manager_release(MANIFEST).map(|release| release.to_string()),
+        Some("1.2.3".to_owned()),
+        "the fixture's"
+    );
+    let upper = HASH.to_uppercase();
+    let short = HASH.get(1..).unwrap_or_default();
+    for (case, text) in [
+        ("no hash", manifest("pnpm@10.18.3")),
+        (
+            "another hash",
+            manifest(&format!("pnpm@10.18.3+sha256.{HASH}")),
+        ),
+        (
+            "a hash one digit short",
+            manifest(&format!("pnpm@10.18.3+sha512.{short}")),
+        ),
+        (
+            "a hash one digit long",
+            manifest(&format!("pnpm@10.18.3+sha512.{HASH}0")),
+        ),
+        (
+            "an uppercase hash",
+            manifest(&format!("pnpm@10.18.3+sha512.{upper}")),
+        ),
+        (
+            "a digit out of hexadecimal",
+            manifest(&format!("pnpm@10.18.3+sha512.g{short}")),
+        ),
+        (
+            "another package manager",
+            manifest(&format!("yarn@4.5.0+sha512.{HASH}")),
+        ),
+        ("a range", manifest(&format!("pnpm@^10.18.3+sha512.{HASH}"))),
+        (
+            "a partial release",
+            manifest(&format!("pnpm@10.18+sha512.{HASH}")),
+        ),
+        ("no field", r#"{"name": "x"}"#.to_owned()),
+        (
+            "a field of another type",
+            r#"{"packageManager": 10}"#.to_owned(),
+        ),
+        ("no JSON", "{\"packageManager\": ".to_owned()),
+    ] {
+        assert_eq!(crate::package_manager_release(&text), None, "{case}");
+    }
+}
+
+#[test]
+fn runs_pnpm_only_at_the_release_package_manager_names() {
+    let answering = |pnpm: &str| -> Vec<Result<String, CommandFailure>> {
+        crate::TOOLS
+            .iter()
+            .map(|tool| {
+                Ok(if tool.program == "pnpm" {
+                    pnpm.to_owned()
+                } else {
+                    tool_answer(tool.program, tool.args.first().copied())
+                })
+            })
+            .collect()
+    };
+    assert_eq!(
+        preflight_gate(
+            &answering("1.2.3\n"),
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &CLEAN,
+            REQUIRED
+        ),
+        Ok(()),
+        "the release of packageManager"
+    );
+    let hint =
+        "corepack enable (which gives the pnpm release packageManager names in package.json)";
+    for pnpm in ["1.2.4", "1.2.2", "10.18.3", "1.2", "v1.2.3", "garbage"] {
+        assert_eq!(
+            preflight_gate(
+                &answering(pnpm),
+                "22.23.4",
+                TOOLCHAIN,
+                MANIFEST,
+                &CLEAN,
+                REQUIRED
+            ),
+            found(
+                "the checks cannot run here",
+                &[format!(
+                    "pnpm {pnpm} is installed, the checks need 1.2.3 of packageManager in \
+                     package.json: {hint}"
+                )]
+            ),
+            "{pnpm}"
+        );
+    }
+    for text in [manifest("pnpm@1.2.3"), "{}".to_owned()] {
+        assert_eq!(
+            preflight_gate(
+                &answering("1.2.3"),
+                "22.23.4",
+                TOOLCHAIN,
+                &text,
+                &CLEAN,
+                REQUIRED
+            ),
+            found(
+                "the checks cannot run here",
+                &[
+                    "package.json must name the pnpm release the checks run as its \
+                   packageManager: \"pnpm@X.Y.Z+sha512.<hash>\", as corepack writes it"
+                        .to_owned()
+                ]
+            ),
+            "{text}"
+        );
+    }
 }

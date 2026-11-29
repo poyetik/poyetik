@@ -1569,7 +1569,7 @@ pub(crate) fn passing() -> Fake {
             "retire `fake retired pattern` -- the fake list\n",
         ),
         (super::DEPENDABOT.to_owned(), super::DEPENDABOT_CONFIG),
-        (super::PNPM_WORKSPACE.to_owned(), PNPM),
+        (super::PNPM_WORKSPACE.to_owned(), PNPM_TYPED),
         (super::DENY_TOML.to_owned(), super::DENY_CONFIG),
         (
             super::DEPENDENCIES_REVIEWED.to_owned(),
@@ -1721,6 +1721,8 @@ fn with_package_checks(mut fake: Fake) -> Fake {
 fn fake_package(path: String) -> (String, &'static str) {
     let text = if path.starts_with("apps/") {
         APP_PACKAGE
+    } else if path == super::ROOT_PACKAGE_JSON {
+        ROOT_PACKAGE
     } else {
         PACKAGE
     };
@@ -1807,14 +1809,14 @@ pub(crate) fn tool_answer(program: &str, subcommand: Option<&str>) -> String {
         ("node", _) => "v22.23.4\n".to_owned(),
         ("git", _) => "git version 2.39.2 (Apple Git-143)\n".to_owned(),
         ("rustc", _) => "rustc 1.99.1 (58cf8f9c3 2026-10-13)\n".to_owned(),
+        ("pnpm", _) => "1.2.3\n".to_owned(),
         (_, Some((name, version))) => format!("{name} {version}\n"),
         _ => "1.0\n".to_owned(),
     }
 }
 
 /// A toolchain file pinning the release the fake's `rustc` answers.
-pub(crate) const TOOLCHAIN: &str =
-    "# Pinned.\n[toolchain]\nchannel = \"1.99.1\"\nprofile = \"minimal\"\n";
+pub(crate) const TOOLCHAIN: &str = "# Pinned.\n[toolchain]\nchannel = \"1.99.1\"\nprofile = \"minimal\"\ntargets = [\"aarch64-apple-darwin\", \"x86_64-unknown-linux-gnu\", \"wasm32-unknown-unknown\", \"thumbv7em-none-eabihf\"]\n";
 
 /// A history whose two commits follow the convention, the change of behavior with its
 /// changelog entry, as `git log` writes it for the history gate.
@@ -1856,7 +1858,9 @@ pub(crate) fn readmes() -> Vec<(String, String)> {
     let mut readmes: Vec<(String, String)> = [
         (
             "README.md",
-            format!("| `apps/` | | `bindings/` | | `crates/` | | `tooling/` |\n{README_LICENSE}"),
+            format!(
+                "| `apps/` | | `bindings/` | | `crates/` | | `tooling/` |\n- `cargo install --locked cargo-llvm-cov@0.9.1 cargo-mutants@27.1.0 cargo-deny@0.20.2 cargo-nextest@0.9.152`\n{README_LICENSE}"
+            ),
         ),
         ("crates/README.md", crates),
         ("apps/README.md", packages_in("apps/")),
@@ -2046,6 +2050,10 @@ static GPU_DENY: std::sync::LazyLock<String> = std::sync::LazyLock::new(crate::g
 pub(crate) const MEMBER: &str = "[package]\nversion.workspace = true\nrepository.workspace = true\n\n[lints]\nworkspace = true\n";
 
 pub(crate) const PACKAGE: &str = r#"{"name": "x", "license": "MIT OR Apache-2.0", "version": "0.2.0", "engines": {"node": ">=22.18"}}"#;
+
+/// [`PACKAGE`] at the root, naming the pnpm release the fake's `pnpm` answers
+/// ([`tool_answer`]).
+const ROOT_PACKAGE: &str = r#"{"name": "x", "license": "MIT OR Apache-2.0", "version": "0.2.0", "engines": {"node": ">=22.18"}, "packageManager": "pnpm@1.2.3+sha512.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#;
 
 /// [`PACKAGE`] under the license of the apps, as every manifest under `apps/` is.
 const APP_PACKAGE: &str = r#"{"name": "x", "license": "LicenseRef-PolyForm-Perimeter-1.0.1-Exports", "version": "0.2.0", "engines": {"node": ">=22.18"}}"#;
@@ -2435,6 +2443,10 @@ pub(crate) fn cite(text: &str) -> Result<(), Failure> {
 /// A pnpm workspace configuration as xtask accepts it: its five keys, with comments, blank
 /// lines and values.
 pub(crate) const PNPM: &str = "packages:\n  - \"apps/*\"\nnodeLinker: isolated\n# A comment.\nminimumReleaseAge: 10080\n\noverrides:\n  \"qs\": \"^6.16.1\"\n\ncatalog:\n  \"vitest\": \"^5.1.0\"\n";
+
+/// [`PNPM`] with the Node.js types its catalog pins for every package, as the fake
+/// repository holds it.
+pub(crate) const PNPM_TYPED: &str = "packages:\n  - \"apps/*\"\nnodeLinker: isolated\n# A comment.\nminimumReleaseAge: 10080\n\noverrides:\n  \"qs\": \"^6.16.1\"\n\ncatalog:\n  \"vitest\": \"^5.1.0\"\n  \"@types/node\": \"~22.18.0\"\n";
 
 /// The vocabulary of the fake repository, whose prose it all accepts.
 pub(crate) const FAKE_WORDS: &str = "forbid node -> box -- the glossary\n";

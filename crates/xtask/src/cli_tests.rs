@@ -635,9 +635,9 @@ fn ignores_a_closed_reader_but_not_other_output_errors() {
     );
 }
 
-/// What the preflight asks and reads in a passing fake: the twelve tools, `.node-version`
-/// and the toolchain file.
-const PREFLIGHT_RAN: [&str; 14] = [
+/// What the preflight asks and reads in a passing fake: the twelve tools, `.node-version`,
+/// the toolchain file and the root manifest.
+const PREFLIGHT_RAN: [&str; 15] = [
     "capture git --version",
     "capture cargo --version",
     "capture cargo +nightly-2026-11-01 --version",
@@ -652,6 +652,7 @@ const PREFLIGHT_RAN: [&str; 14] = [
     "capture rustc --version",
     "read .node-version",
     "read rust-toolchain.toml",
+    "read package.json",
 ];
 
 /// What the refusal of a mutant left in place runs in a passing fake: its search, which

@@ -44,6 +44,7 @@ mod steps;
 mod supply_chain;
 mod test_code;
 mod test_order;
+mod tied;
 mod unsafety;
 mod vocabulary;
 mod workflow;
@@ -105,10 +106,11 @@ pub use parts::{
 };
 pub use preflight::{
     CARGO_CONFIG_FILE, Environment, GPU_MANIFEST, GpuDriver, Install, NODE_FLOOR, Need,
-    PINNED_TOOLS, REFUSED_RUNTIME_PREFIXES, REFUSED_RUNTIME_VARIABLES, REFUSED_VARIABLE_PREFIXES,
-    REFUSED_VARIABLES, RUST_TOOLCHAIN_FILE, SHARED_MANIFEST_TABLES, TOOLS, Tool,
-    cargo_config_candidates, cargo_config_gate, gpu_manifest_gate, node_config_candidates,
-    node_release, preflight_gate, refused_variable, toolchain_channel,
+    PACKAGE_MANAGER_HASH_DIGITS, PINNED_TOOLS, REFUSED_RUNTIME_PREFIXES, REFUSED_RUNTIME_VARIABLES,
+    REFUSED_VARIABLE_PREFIXES, REFUSED_VARIABLES, RUST_TOOLCHAIN_FILE, SHARED_MANIFEST_TABLES,
+    TOOLS, Tool, cargo_config_candidates, cargo_config_gate, gpu_manifest_gate,
+    node_config_candidates, node_release, package_manager_release, preflight_gate,
+    refused_variable, toolchain_channel,
 };
 pub use proof_record::{
     LINKER_DRIVER, MEASURED_BASE, PROOF_RECORD_FORMAT, PROOF_RECORD_RULES, PROOF_RECORD_TAG,
@@ -162,6 +164,10 @@ pub use test_order::{
     FAST_TEST_MILLIS, OVERRIDE_HEADER, SLOW_PRIORITY_LINE, SLOW_TEST_MILLIS,
     SLOW_TEST_SUGGESTED_MILLIS, TestName, baseline_times, nextest_configs_gate, order_suggestion,
     slow_group,
+};
+pub use tied::{
+    DEPENDENCY_FIELDS, NODE_TYPES, README, install_command, node_types_line, tied_versions_gate,
+    toolchain_targets_line,
 };
 pub use unsafety::{
     ASSEMBLY_CALL, ASSEMBLY_FILES, ASSEMBLY_REFUSED_WORDS, DOC_TESTS_FORBID_UNSAFE_CODE,

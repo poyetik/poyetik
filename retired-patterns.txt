@@ -79,3 +79,6 @@ retire `{frames}-frame engine blocks` -- one wording of one refusal: "is not bui
 retire `is not a code of the box contract` -- a code may be one of a later version or of another field: "is none of its codes in this version of the box contract" (first deep review of #12 block 3, D8-3)
 retire `the description ends before it does` -- the refusal names the field it cuts, an item's part included: "the bytes end inside it" (first deep review of #12 block 3, D8-4)
 retire `an item repeats` -- a repeated name names the earlier item it repeats: "repeats item n of its list" (first deep review of #12 block 3, D8-1)
+retire `pnpm 10 (` -- a pinned release retyped in prose goes stale: pnpm runs exactly the release `packageManager` names in `package.json`, which the preflight holds it to (#24 step 30)
+retire `gives pnpm 10,` -- a pinned release retyped in a hint goes stale: `corepack enable` gives the release `packageManager` names, which the preflight holds pnpm to (#24 step 30)
+retire `accept 22.18 or later` -- the Node.js floor retyped in prose goes stale: the packages' `engines` accept every release from xtask's `NODE_FLOOR` on (#24 step 30)

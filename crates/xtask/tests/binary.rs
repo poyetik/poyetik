@@ -241,10 +241,12 @@ mod tests {
         let dir = scratch("pipe");
         let record = dir.join("record.txt");
         let stub = dir.join("pnpm");
+        // The stub answers the release the root manifest names, as corepack does: read from
+        // the manifest in the directory xtask runs it from, the repository's root.
         std::fs::write(
             &stub,
             format!(
-                "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 10.0.0; exit 0; fi\ni=0\nwhile [ $i -lt 1000 ]; do echo \"line $i\"; i=$((i+1)); done\necho finished > '{}'\nexit 3\n",
+                "#!/bin/sh\nif [ \"$1\" = --version ]; then sed -n 's/.*\"pnpm@\\([0-9.]*\\)+.*/\\1/p' package.json; exit 0; fi\ni=0\nwhile [ $i -lt 1000 ]; do echo \"line $i\"; i=$((i+1)); done\necho finished > '{}'\nexit 3\n",
                 record.display()
             ),
         )

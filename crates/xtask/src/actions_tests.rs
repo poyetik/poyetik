@@ -1731,7 +1731,7 @@ fn dependency_rules() -> Vec<Rule> {
         (
             "shipped_exceptions_gate",
             Action::LicenseGate,
-            "step: pnpm audit's exceptions: `GHSA-fc5q-39xc-vjpf` (react) is ignored by pnpm audit in a package an app ships (pnpm-workspace.yaml:12): an exception covers development tools only",
+            "step: pnpm audit's exceptions: `GHSA-fc5q-39xc-vjpf` (react) is ignored by pnpm audit in a package an app ships (pnpm-workspace.yaml:13): an exception covers development tools only",
             |fake| {
                 add(
                     fake,
@@ -2089,6 +2089,12 @@ fn changelog_and_machine_rules() -> Vec<Rule> {
             },
         ),
         (
+            "tied_versions_gate",
+            Action::VersionGate,
+            "step: the pins and their sources: pnpm-workspace.yaml must pin @types/node once, in its catalog, to the types of NODE_FLOOR: \"@types/node\": \"~22.18.0\"",
+            |fake| swap(fake, crate::PNPM_WORKSPACE, "~22.18.0", "~24.3.0"),
+        ),
+        (
             "changed_names_gate",
             Action::VersionGate,
             "step: the changed and fixed entries of the changelog: CHANGELOG.md:13: a changed or fixed entry cites no name that fed4560000000000000000000000000000000000 (merge base with origin/main) holds (newer): name what it changes as the last version has it %see%git diff --stat fed4560000000000000000000000000000000000), or say it in the entry under `### Added` of what the release adds",
@@ -2245,6 +2251,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::UnviableReviewsCurrent => &["unviable_reviews_gate"],
         Action::VersionGate => &[
             "release_gate",
+            "tied_versions_gate",
             "unreleased_shape_gate",
             "duplicate_entries_gate",
             "breaking_spellings_gate",
@@ -2544,7 +2551,7 @@ fn stops_each_gate_at_whichever_read_fails() {
     assert_eq!(unnamed, Vec::<String>::new(), "each failure named");
     // Exact, so that a gate whose calls are no longer all broken, or a new call, shows here
     // (the unviable gate's read of the GPU workspace's report added four, 2026-11-29).
-    assert_eq!(calls, 1376, "every way each gate's calls fail");
+    assert_eq!(calls, 1380, "every way each gate's calls fail");
 }
 
 #[test]

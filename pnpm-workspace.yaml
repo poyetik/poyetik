@@ -36,7 +36,8 @@ auditConfig:
     - GHSA-fc5q-39xc-vjpf
 
 # One version of each tool shared by several packages, referenced as "catalog:".
-# @types/node follows the Node version the packages require (engines: >=22.18).
+# @types/node is the release line of the oldest Node version the packages support
+# (xtask's NODE_FLOOR, held by its tied versions gate).
 catalog:
   "@axe-core/playwright": "^4.14.0"
   "axe-core": "^4.14.0"

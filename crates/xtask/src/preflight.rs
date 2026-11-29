@@ -10,6 +10,7 @@ use crate::{
     release::Version,
     runner::CommandFailure,
     steps::{Cmd, Dir, Failure, remedied, verdict},
+    supply_chain::ROOT_PACKAGE_JSON,
     workflow::{NIGHTLY_COMPONENTS, NODE_VERSION_FILE},
     workspace::NIGHTLY_TOOLCHAIN,
 };
@@ -240,6 +241,10 @@ pub enum Need {
     Pinned((&'static str, &'static str)),
     /// Node.js, exactly the release of [`NODE_VERSION_FILE`], which CI installs.
     NodeRelease,
+    /// pnpm, exactly the release the root manifest's `packageManager` names
+    /// ([`package_manager_release`]), which CI installs (`pnpm/action-setup` reads it) and
+    /// corepack gives: its answer, as in `10.18.3`.
+    PackageManager,
     /// The Rust compiler, exactly the release of [`RUST_TOOLCHAIN_FILE`]: the second word
     /// of its answer, as in `rustc 1.99.1 (…)`.
     Toolchain,
@@ -360,9 +365,9 @@ pub const TOOLS: [Tool; 12] = [
     Tool {
         program: "pnpm",
         args: &["--version"],
-        need: Need::Present,
+        need: Need::PackageManager,
         install: Install::Text(
-            "corepack enable (which gives pnpm 10, as packageManager in package.json)",
+            "corepack enable (which gives the pnpm release packageManager names in package.json)",
         ),
     },
     Tool {
@@ -730,6 +735,51 @@ pub fn node_release(text: &str) -> Option<Version> {
     Version::parse(text.strip_prefix('v').unwrap_or(text))
 }
 
+/// The pnpm release the root manifest's `packageManager` names.
+///
+/// It is read in the one form corepack writes and `pnpm/action-setup` reads:
+/// `pnpm@X.Y.Z+sha512.<hash>`, the hash 128 lowercase hexadecimal digits; anything else (another package manager, no hash, another hash, a
+/// range, a manifest that is no JSON object) is no release.
+#[must_use]
+pub fn package_manager_release(manifest: &str) -> Option<Version> {
+    let value = serde_json::from_str::<serde_json::Value>(manifest).ok()?;
+    let field = value.get("packageManager")?.as_str()?;
+    let (release, hash) = field.strip_prefix("pnpm@")?.split_once("+sha512.")?;
+    let hexadecimal = hash
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    if hash.len() == PACKAGE_MANAGER_HASH_DIGITS && hexadecimal {
+        Version::parse(release)
+    } else {
+        None
+    }
+}
+
+/// The hexadecimal digits of the SHA-512 hash `packageManager` carries: 512 bits, four
+/// per digit.
+pub const PACKAGE_MANAGER_HASH_DIGITS: usize = 128;
+
+/// What is wrong with pnpm answering `version` when the root manifest is `manifest`: a
+/// manifest naming no release, or another release than its; nothing when it is that one.
+fn pnpm_problem(version: &str, manifest: &str, install: Install) -> Option<String> {
+    package_manager_release(manifest).map_or_else(
+        || {
+            Some(format!(
+                "{ROOT_PACKAGE_JSON} must name the pnpm release the checks run as its \
+                 packageManager: \"pnpm@X.Y.Z+sha512.<hash>\", as corepack writes it"
+            ))
+        },
+        |release| {
+            (Version::parse(version) != Some(release)).then(|| {
+                format!(
+                    "pnpm {version} is installed, the checks need {release} of packageManager \
+                     in {ROOT_PACKAGE_JSON}: {install}"
+                )
+            })
+        },
+    )
+}
+
 /// Whether a Node.js release is at [`NODE_FLOOR`] or later.
 pub(crate) fn supported(release: Version) -> bool {
     (release.major, release.minor) >= NODE_FLOOR
@@ -748,7 +798,8 @@ pub const NODE_FLOOR: (u64, u64) = (22, 18);
 /// [`NODE_VERSION_FILE`], which CI installs, so that the local Node.js is CI's), and the Rust
 /// compiler at exactly the release of `toolchain` (the text of
 /// [`RUST_TOOLCHAIN_FILE`]: an override, a `+toolchain` or `RUSTUP_TOOLCHAIN` would replace
-/// it), on a platform the checks support (`environment.os`: macOS or Linux; Windows through
+/// it), pnpm at exactly the release `manifest` (the text of [`ROOT_PACKAGE_JSON`]) names
+/// ([`package_manager_release`]), on a platform the checks support (`environment.os`: macOS or Linux; Windows through
 /// WSL2), in an `environment` that sets none of the variables of [`refused_variable`] and has no Cargo
 /// configuration outside the repository's own, nor an npm or pnpm configuration file of the
 /// user's or the machine's ([`node_config_candidates`]); and, on Linux when `driver` is
@@ -759,13 +810,15 @@ pub const NODE_FLOOR: (u64, u64) = (22, 18);
 /// Returns one failure listing every problem found, each with how to fix it: an
 /// unsupported platform, a tool that did not answer (with its own reason), or a tool at a
 /// version the checks do not accept (Node.js included, which must be `node_version`, and
-/// the Rust compiler, which must be the channel of `toolchain`), a refused variable, a
+/// the Rust compiler, which must be the channel of `toolchain`, and pnpm, which must be the
+/// release of `manifest`, a manifest naming none refused too), a refused variable, a
 /// Cargo configuration file outside the repository, an npm or pnpm configuration file of the
 /// user's or the machine's, or a Vulkan driver required and not found.
 pub fn preflight_gate(
     answers: &[Result<String, CommandFailure>],
     node_version: &str,
     toolchain: &str,
+    manifest: &str,
     environment: &Environment,
     driver: GpuDriver,
 ) -> Result<(), Failure> {
@@ -797,6 +850,7 @@ pub fn preflight_gate(
                     ));
                 }
             }
+            Need::PackageManager => problems.extend(pnpm_problem(version, manifest, install)),
             Need::Toolchain => match toolchain_channel(toolchain) {
                 None => problems.push(format!(
                     "{RUST_TOOLCHAIN_FILE} must pin one release: channel = \"X.Y.Z\""
