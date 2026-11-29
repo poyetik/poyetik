@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { ImageHasher, imageHeader, imageTrailer, LINEAR_RGBA_F32, type ImageSequence } from "../src/image-hash.ts";
 import { once } from "./fixtures.ts";
+import { upTo } from "./repository.ts";
 
 /**
  * The known-answer vectors of the specification, found by walking up from this file: the
@@ -10,13 +11,7 @@ import { once } from "./fixtures.ts";
  * repository.
  */
 function vectorsFile(): URL {
-  for (let directory = new URL("./", import.meta.url); directory.pathname !== "/"; directory = new URL("../", directory)) {
-    const candidate = new URL("spec/image-hash-vectors.json", directory);
-    if (existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  throw new Error("spec/image-hash-vectors.json not found");
+  return upTo("spec/image-hash-vectors.json");
 }
 
 /** Reads a field of a JSON object. */

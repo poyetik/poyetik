@@ -1,21 +1,16 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { ImageHasher, LINEAR_RGBA_F32 } from "../src/image-hash.ts";
 import { expectedRow, placement, SUBPIXELS, type Placement } from "../src/square.ts";
 import { parseVisualCase, type VisualCase } from "../src/visual-inputs.ts";
+import { upTo } from "./repository.ts";
 
 /**
  * The visual conformance corpus, found by walking up from this file: the tests also run from
  * a copy of the package (mutation testing sandbox), deeper in the repository.
  */
 function corpus(): URL {
-  for (let directory = new URL("./", import.meta.url); directory.pathname !== "/"; directory = new URL("../", directory)) {
-    const candidate = new URL("conformance/visual/", directory);
-    if (existsSync(new URL("references.json", candidate))) {
-      return candidate;
-    }
-  }
-  throw new Error("conformance/visual/references.json not found");
+  return new URL("./", upTo("conformance/visual/references.json"));
 }
 
 /** The most pixels a case of the corpus may render to be checked here: the larger ones are the oracle's run on exported files. */

@@ -1,9 +1,10 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { readBounded } from "../src/files.ts";
 import { InputError } from "../src/inputs.ts";
 import { FULL_SIDE, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGES, MAX_RENDERED_PIXELS, MAX_IMAGES_PER_SECOND, MAX_VISUAL_CASE_BYTES, parseVisualCase } from "../src/visual-inputs.ts";
 import { splitMix } from "./split-mix.ts";
+import { upTo } from "./repository.ts";
 
 /** A valid case, the base of every malformed one below. */
 const BASE = `{"rate": [24000, 1001], "width": 17, "height": 9, "first": 3, "images": 5, "square": {"side": 40000, "cycle": [1001, 1000]}}`;
@@ -20,16 +21,7 @@ function replaced(from: string, to: string): string {
  * @throws {Error} When no directory up to the root holds it.
  */
 function visualConformance(from: URL = new URL(import.meta.url)): string {
-  for (let directory = new URL("./", from); ; directory = new URL("../", directory)) {
-    const candidate = new URL("conformance/visual/", directory);
-    if (existsSync(candidate)) {
-      return candidate.pathname;
-    }
-    // The root, where going up changes nothing: `/` here, `/C:/` on Windows.
-    if (new URL("../", directory).href === directory.href) {
-      throw new Error("conformance/visual not found");
-    }
-  }
+  return upTo("conformance/visual/", from).pathname;
 }
 
 /** The text of the file at `path`, read as `visual-cli` reads it: at most a case's bytes, UTF-8 only. */
@@ -275,6 +267,6 @@ test("reads any text to a case within its limits or refuses it as an input error
 
 test("stops looking for the conformance directory at the root, a Windows drive's included", () => {
   for (const root of ["file:///", "file:///C:/", "file:///C:/Users/nobody/"]) {
-    expect(() => visualConformance(new URL(root)), root).toThrow(new Error("conformance/visual not found"));
+    expect(() => visualConformance(new URL(root)), root).toThrow(new Error("conformance/visual/ not found"));
   }
 });
