@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-11-29
+
 ### Added
 
 - The patch document is kept collaborative (`spec/engine-design.md`, decisions 15 and 25, and `spec/patch-format.md`, "The document's layers"). A box's identity is part of its bits: format version 2's identifiers are compared as unsigned 128-bit values, the migration from version 1 keeps its order (held by identical bits), an identifier is never regenerated, and edits are swapped in batches. A parameter may declare a taper, its mapping from [0, 1] to its range. A document has three layers, semantics (its render identity), views and metadata, its positions integers in a unit its view names, nothing stored that a locale or a font computes, and endpoints are boxes of the semantics. It binds #3 steps 5 and 9, #12 step 30, #29 step 3 and #31 steps 1 and 6.
