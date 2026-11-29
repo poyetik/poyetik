@@ -5,6 +5,7 @@ import type { Linter } from "eslint";
 import { defineConfig, type Config } from "eslint/config";
 import jsdoc from "eslint-plugin-jsdoc";
 import tseslint from "typescript-eslint";
+import { INFERRED_RULE, inferredRule } from "./inferred.ts";
 
 /**
  * What `jsdoc/require-jsdoc` requires a comment on, besides functions, classes and their
@@ -378,6 +379,10 @@ export const RULES: Linter.RulesRecord = {
   // says it is dropped on purpose (`_`, with a comment saying why): a rejection's reason
   // above all, which a `.catch` callback must name (the restricted syntax above).
   "@typescript-eslint/no-unused-vars": ["error", { args: "all", argsIgnorePattern: "^_" }],
+  // A type parameter of an exported function, or of a public method of an exported class, is
+  // inferred from a required argument (`inferred.ts`): no caller names a type its value does
+  // not have.
+  [`poyetik/${INFERRED_RULE}`]: "error",
 };
 
 /**
@@ -452,6 +457,7 @@ export function strict(directory: string, ignores: readonly string[], ...extra: 
         // The global objects, so that `no-restricted-globals` sees a global reached through them.
         globals: { window: "readonly", self: "readonly" },
       },
+      plugins: { poyetik: { rules: { [INFERRED_RULE]: inferredRule } } },
       rules: RULES,
     },
     // Test code refuses the timers of a sleep too, and their modules.
