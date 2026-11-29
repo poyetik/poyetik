@@ -14,10 +14,13 @@ export const LINEAR_RGBA_F32 = 1;
 const TAG = "image-hash/1";
 
 /** The bytes of one value: a 32-bit float. */
-const VALUE_BYTES = 4;
+export const VALUE_BYTES = 4;
 
 /** The values of one pixel: red, green, blue, alpha. */
-const PIXEL_VALUES = 4;
+export const PIXEL_VALUES = 4;
+
+/** The bytes of one pixel: its four values. */
+export const PIXEL_BYTES = PIXEL_VALUES * VALUE_BYTES;
 
 /** The largest unsigned 32-bit integer. */
 const U32_MAX = 0xffff_ffff;
@@ -104,7 +107,7 @@ export class ImageHasher {
    */
   constructor(sequence: ImageSequence) {
     this.#hash = createHash("sha256").update(imageHeader(sequence));
-    this.#imageBytes = BigInt(sequence.width) * BigInt(sequence.height) * BigInt(PIXEL_VALUES * VALUE_BYTES);
+    this.#imageBytes = BigInt(sequence.width) * BigInt(sequence.height) * BigInt(PIXEL_BYTES);
   }
 
   /** Hashes `values`, the next bytes of the values, in order. */

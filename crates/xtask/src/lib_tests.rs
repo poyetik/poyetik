@@ -1933,6 +1933,41 @@ pub(crate) fn visual_steps() -> usize {
         .saturating_add(1)
 }
 
+/// The steps a check runs, counted once here for every test that expects them, each addend
+/// named (never derived from `check_steps`, which they check): `full` for `--full`, else the
+/// default check and the pre-push one.
+pub(crate) fn expected_checks(full: bool) -> usize {
+    // The steps the other addends do not name (the visual corpus's export for the oracle
+    // among them), two fewer in the full check.
+    let engine: usize = if full { 116 } else { 118 };
+    // The GPU workspace's formatting, lints, documentation, tests, supply chain, CPU reference
+    // and time benchmark, and in the full check its mutation testing.
+    let gpu: usize = if full { 8 } else { 7 };
+    [
+        engine,
+        visual_steps(),
+        added_package_steps(),
+        gpu,
+        // The coverage of the coordinating layer and of the page module.
+        2,
+        // The builds prepared beyond the engine's.
+        added_builds(),
+        // The build-time code gate.
+        1,
+        // The refusal of a mutant left in place.
+        1,
+        // The retired patterns and runnable hints gates.
+        2,
+        // The visual corpus's mutation testing: its report emptied, then its run.
+        2,
+        // The source kinds, list counts, hermetic git, delegating constructor and register names
+        // gates.
+        5,
+    ]
+    .into_iter()
+    .sum()
+}
+
 /// The TypeScript packages beyond the five these expectations were written for: the shared
 /// build of the WebAssembly modules (`tooling/wasm-build`) and the visual library in the
 /// browser (`bindings/visual-wasm`).

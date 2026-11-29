@@ -2,6 +2,10 @@
 
 import { RENDER_FORMATS, type RenderFormat } from "../src/format.ts";
 import { renderHash, STRICT } from "../src/hash.ts";
+import { ImageHasher, LINEAR_RGBA_F32 } from "../src/image-hash.ts";
+import { expectedRow, placement } from "../src/square.ts";
+import type { Pieces } from "../src/visual-oracle.ts";
+import type { VisualCase } from "../src/visual-inputs.ts";
 import { parseWav } from "../src/wav.ts";
 
 /** Fields of a 32- or 64-bit float WAV file, all overridable to build invalid files. */
@@ -142,4 +146,49 @@ export function blessedReferences(hashes: Readonly<Record<string, string>>): str
     .sort(([one], [other]) => Buffer.compare(Buffer.from(one), Buffer.from(other)))
     .map(([name, hash]) => `  ${JSON.stringify(name)}: ${JSON.stringify(hash)}`);
   return `{\n${lines.join(",\n")}\n}\n`;
+}
+
+/**
+ * The images of `declared` as the square's definition gives them.
+ * @yields {Uint8Array} Each row, image after image, top row first.
+ */
+function* squareRows(declared: VisualCase): Generator<Uint8Array> {
+  for (let image = 0; image < declared.images; image += 1) {
+    const where = placement(declared, declared.first + BigInt(image));
+    for (let row = 0; row < declared.height; row += 1) {
+      yield expectedRow(where, declared.width, row);
+    }
+  }
+}
+
+/** The bytes `visual-cli export` writes for `declared` when it renders the square exactly. */
+export function exportedImages(declared: VisualCase): Uint8Array {
+  return Uint8Array.from([...squareRows(declared)].flatMap((row) => [...row]));
+}
+
+/**
+ * The image hash of the images of `declared`: of `bytes` when given, else of the square's own
+ * rows, hashed one row at a time so that a large case is never held whole.
+ */
+export function imageHashOf(declared: VisualCase, bytes?: Uint8Array): string {
+  const hasher = new ImageHasher({ rate: declared.rate, width: declared.width, height: declared.height, encoding: LINEAR_RGBA_F32 });
+  for (const piece of bytes === undefined ? squareRows(declared) : [bytes]) {
+    hasher.update(piece);
+  }
+  return hasher.digest(BigInt(declared.images));
+}
+
+/** `bytes` read in order, as a file of that size; `size` and `extra` say it shrank or grew while read. */
+export function memoryPieces(bytes: Uint8Array, size = bytes.length, extra = new Uint8Array(0)): Pieces {
+  const all = Uint8Array.from([...bytes, ...extra]);
+  let at = 0;
+  return {
+    size,
+    read: (into) => {
+      const piece = all.subarray(at, at + into.length);
+      into.set(piece);
+      at += piece.length;
+      return piece.length;
+    },
+  };
 }

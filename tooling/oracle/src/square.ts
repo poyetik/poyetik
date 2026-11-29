@@ -5,22 +5,14 @@
  * value by value, so that a renderer and its own reference cannot agree on the same mistake.
  */
 
-import type { VisualCase } from "./visual-inputs.ts";
+import { PIXEL_BYTES, VALUE_BYTES } from "./image-hash.ts";
+import { FULL_SIDE, type VisualCase } from "./visual-inputs.ts";
 
 /** Subpixel units per pixel side (`spec/visual-design.md`, section 4). */
 export const SUBPIXELS = 4096;
 
 /** The coverage of a whole pixel: 4096², the denominator of every intensity. */
 const FULL_COVERAGE = SUBPIXELS * SUBPIXELS;
-
-/** Sides are in 65 536ths of the image height (section 6). */
-const SIDE_UNITS = 65_536n;
-
-/** The values of one pixel: red, green, blue, alpha. */
-const PIXEL_VALUES = 4;
-
-/** The bytes of one value: a 32-bit float. */
-const VALUE_BYTES = 4;
 
 /** Where the square stands in one image, in subpixel units: whole numbers of at most 2²⁶, exact as numbers. */
 export interface Placement {
@@ -45,7 +37,7 @@ export function placement(declared: VisualCase, index: bigint): Placement {
   const [cycleSeconds, cycles] = declared.square.cycle;
   const width = BigInt(declared.width) * BigInt(SUBPIXELS);
   const height = BigInt(declared.height) * BigInt(SUBPIXELS);
-  const side = (BigInt(declared.square.side) * height) / SIDE_UNITS;
+  const side = (BigInt(declared.square.side) * height) / BigInt(FULL_SIDE);
   // p a and index q b: the rate is p / q images per second, a cycle a / b seconds.
   const period = BigInt(images) * BigInt(cycleSeconds);
   const remainder = (index * BigInt(seconds) * BigInt(cycles)) % period;
@@ -66,12 +58,12 @@ function overlap(from: number, start: number, end: number): number {
  * value's bits little-endian, as the exported file holds them.
  */
 export function expectedRow(where: Placement, width: number, row: number): Uint8Array {
-  const bytes = new Uint8Array(width * PIXEL_VALUES * VALUE_BYTES);
+  const bytes = new Uint8Array(width * PIXEL_BYTES);
   const view = new DataView(bytes.buffer);
   const tall = overlap(row * SUBPIXELS, where.top, where.top + where.side);
   for (let column = 0; column < width; column += 1) {
     const intensity = (tall * overlap(column * SUBPIXELS, where.left, where.left + where.side)) / FULL_COVERAGE;
-    const at = column * PIXEL_VALUES * VALUE_BYTES;
+    const at = column * PIXEL_BYTES;
     view.setFloat32(at, intensity, true);
     view.setFloat32(at + VALUE_BYTES, intensity, true);
     view.setFloat32(at + 2 * VALUE_BYTES, intensity, true);
