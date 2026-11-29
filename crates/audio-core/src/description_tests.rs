@@ -231,15 +231,16 @@ fn refuses_any_byte_after_the_last() {
 
 /// The port kinds reserved, as the box contract names them (section 4), each refused on an
 /// inlet and on an outlet as reserved, not as unknown (decided 2026-11-25: code 1 waits for
-/// #12 step 19, code 2 for #12 step 42).
+/// #12 step 19, code 2 for #12 step 42; decided 2026-11-28: code 3, exact integers, waits for
+/// #12 step 19).
 #[test]
 fn refuses_the_port_kinds_a_later_version_defines_as_reserved() {
     assert_eq!(
         RESERVED_PORT_KINDS,
-        [1, 2],
-        "discontinuities, then spectral frames"
+        [1, 2, 3],
+        "discontinuities, spectral frames, then exact integers"
     );
-    for code in [1, 2] {
+    for code in [1, 2, 3] {
         let ports = list(&[port("in", "x", 0), port("later", "x", code)]);
         assert_eq!(
             refusal(5, &ports),
@@ -263,7 +264,8 @@ fn refuses_each_code_it_does_not_know() {
             "mode"
         );
     }
-    for code in [3, 255] {
+    // 4, the first code past the reserved ones, and the last.
+    for code in [4, 255] {
         let ports = list(&[port("in", "x", code)]);
         assert_eq!(
             refusal(5, &ports),

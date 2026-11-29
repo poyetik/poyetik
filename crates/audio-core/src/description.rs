@@ -170,8 +170,10 @@ pub enum PortKind {
 /// The codes of a port kind reserved for a later minor version of the box contract.
 ///
 /// 1 for audio sub-sample discontinuities (decision 31), whose fields, bound and buffers
-/// #12 step 19 defines, and 2 for spectral frames (decision 27), defined by #12 step 42.
-pub const RESERVED_PORT_KINDS: &[u8] = &[1, 2];
+/// #12 step 19 defines, 2 for spectral frames (decision 27), defined by #12 step 42, and 3
+/// for exact integers, a 64-bit integer per frame whose arithmetic wraps (decision 25,
+/// "Every built-in box opens into its definition"), defined with its leaves by #12 step 19.
+pub const RESERVED_PORT_KINDS: &[u8] = &[1, 2, 3];
 
 /// How a box's outputs depend on its inputs of the same frame, for delay-free loops
 /// (decision 3).
