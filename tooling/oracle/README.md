@@ -23,5 +23,5 @@ The independent conformance oracle. For every case of `conformance/` and every r
 ```sh
 pnpm oracle   # judge the corpora exported to ../../target/conformance and ../../target/visual-conformance
 pnpm check    # types, lint, unit tests at 100% coverage, then the oracle itself
-node src/bin.ts help   # the usage
+node src/bin.ts help   # the usage (`visual` is always the visual mode's keyword: an audio corpus in a directory of that name is given as `./visual`)
 ```

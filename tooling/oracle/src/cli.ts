@@ -1,6 +1,6 @@
 /** The `oracle` command, with its file access injected. */
 
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { oneLine } from "@poyetik/config/one-line";
 import { judge, type Verdict } from "./oracle.ts";
 import { judgeVisual, type Pieces } from "./visual-oracle.ts";
@@ -113,6 +113,16 @@ export function readJson(io: Io, path: string, limit: number): unknown {
   }
 }
 
+/**
+ * `path` from the root of the file system, as one word of a shell: as it is when it holds only
+ * letters, digits and `_./-`, else between single quotes, each quote of it escaped; so that a
+ * hint naming it runs from any directory, as visual-cli's hints do.
+ */
+export function shellWord(path: string): string {
+  const absolute = resolve(path);
+  return /^[A-Za-z0-9_./-]+$/u.test(absolute) ? absolute : `'${absolute.replaceAll("'", "'\\''")}'`;
+}
+
 /** Whether there are exactly two arguments. */
 function isPair(args: readonly string[]): args is readonly [string, string] {
   return args.length === 2;
@@ -132,7 +142,13 @@ export function main(args: readonly string[], io: Io): number {
     return 0;
   }
   const [mode, ...rest] = args;
-  if (mode === "visual" && isPair(rest)) {
+  if (mode === "visual") {
+    if (!isPair(rest)) {
+      io.err(
+        `error: visual expects <visual conformance dir> <dir of exported images>, got ${String(rest.length)} argument(s) (see: pnpm --filter @poyetik/oracle exec node src/bin.ts help)`,
+      );
+      return 2;
+    }
     const [visual, images] = rest;
     return report(io, `visual oracle failed on ${visual} against ${images}`, () =>
       judgeVisual({
@@ -140,6 +156,13 @@ export function main(args: readonly string[], io: Io): number {
         references: readJson(io, join(visual, "references.json"), MAX_VISUAL_REFERENCES_BYTES),
         exported: new Set(io.list(images).filter((file) => file.endsWith(IMAGES_EXTENSION)).map((file) => file.slice(0, -IMAGES_EXTENSION.length))),
         withImages: (name, check) => io.withFile(join(images, `${name}${IMAGES_EXTENSION}`), check),
+        commands: {
+          export: `cargo run -p visual-cli -- export ${shellWord(visual)} ${shellWord(images)}`,
+          bless: `cargo run -p visual-cli -- bless ${shellWord(visual)}`,
+          read: (path) => `cargo run -p visual-cli -- read ${shellWord(path)}`,
+          restore: (path) => `git checkout HEAD -- ${shellWord(path)}`,
+        },
+        casesDir: join(visual, "cases"),
       }),
     );
   }
