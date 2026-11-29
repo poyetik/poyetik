@@ -637,7 +637,7 @@ fn bless(
 
 /// Writes the images of every case of `<dir>/cases` to `<out>/<case>.rgba32f`, each image made
 /// by `image` ([`Seams`]): each value a little-endian 32-bit float, row by row from the top,
-/// image after image, the file started empty, then appended to one row at a time, so that no
+/// image after image (`spec/image-hash.md`, "Exported images"), the file started empty, then appended to one row at a time, so that no
 /// case is held whole; then says what it wrote, case by case: its size, not its hash, which the
 /// export never computes (it never holds a case whole; the oracle rehashes the file).
 ///

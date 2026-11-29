@@ -3,7 +3,10 @@
 //! Renders the visual conformance cases (`conformance/visual/cases/<name>.json`) with the
 //! exact CPU reference renderer, hashes each sequence of images (`spec/image-hash.md`), and
 //! checks the hashes against `conformance/visual/references.json`, or rewrites them, with the
-//! display corpus's bytes (`conformance/visual/display.json`).
+//! display corpus's bytes (`conformance/visual/display.json`). It also writes the images of
+//! every case to a file of their values for the independent oracle to reread (`export`), and
+//! prints the values a case holds once read (`read`), so that another reader of the corpus
+//! can be compared with it.
 //!
 //! Standalone, like the visual library: within the project it depends only on the visual
 //! library's crates, which xtask's library gate checks (`CrateRole::VisualTool`).
