@@ -1,4 +1,5 @@
-//! Tests of the box contract's ABI: versions and buffer runs.
+//! Tests of the box contract's ABI: versions, buffer runs, headers, and the window they are
+//! read through.
 
 #![forbid(unsafe_code)]
 
@@ -10,7 +11,8 @@ use alloc::vec::Vec;
 
 use super::{
     BufferRun, CONTRACT_VERSION, ContractVersion, CopyError, Header, HeaderError, Inputs, Outputs,
-    RunError, RunOffset, Runs, RunsError, SUPPORTED_VERSIONS, VersionError,
+    RunError, RunOffset, Runs, RunsError, SUPPORTED_VERSIONS, VersionError, Window, WindowMut,
+    placed,
 };
 use crate::host::Raw as _;
 use crate::host::{Description, Fault, Field};
@@ -372,7 +374,11 @@ fn writes_a_binary32_span_little_endian_then_zero_padding_and_nothing_else() {
     let run = BufferRun::<Binary32>::new(Inputs::new(64), 2, 2, 192).expect("a run");
     let mut memory = vec![UNTOUCHED; 192];
     let samples = [0x0403_0201, 0x8000_0000].map(|bits| Binary32::from_raw(f32::from_bits(bits)));
-    assert_eq!(run.write(1, &samples, &mut memory), Ok(()), "written");
+    assert_eq!(
+        run.write(1, &samples, WindowMut::whole(&mut memory)),
+        Ok(()),
+        "written"
+    );
     let mut expected = vec![UNTOUCHED; 128];
     expected.extend([1, 2, 3, 4, 0, 0, 0, 0x80]);
     expected.extend([0; 56]);
@@ -384,7 +390,11 @@ fn writes_a_binary64_span_little_endian_then_zero_padding_and_nothing_else() {
     let run = BufferRun::<Binary64>::new(Inputs::new(0), 9, 1, 192).expect("a run");
     let mut memory = vec![UNTOUCHED; 192];
     let samples = [Binary64::from_raw(f64::from_bits(0x0807_0605_0403_0201)); 9];
-    assert_eq!(run.write(0, &samples, &mut memory), Ok(()), "written");
+    assert_eq!(
+        run.write(0, &samples, WindowMut::whole(&mut memory)),
+        Ok(()),
+        "written"
+    );
     let mut expected = [1, 2, 3, 4, 5, 6, 7, 8].repeat(9);
     expected.extend([0; 56]);
     expected.extend([UNTOUCHED; 64]);
@@ -396,7 +406,11 @@ fn writes_a_nan_with_its_bits() {
     let run = BufferRun::<Binary64>::new(Inputs::new(0), 1, 1, 64).expect("a run");
     let mut memory = vec![UNTOUCHED; 64];
     let nan = Binary64::from_raw(f64::from_bits(0xfff8_0000_dead_beef));
-    assert_eq!(run.write(0, &[nan], &mut memory), Ok(()), "written");
+    assert_eq!(
+        run.write(0, &[nan], WindowMut::whole(&mut memory)),
+        Ok(()),
+        "written"
+    );
     assert_eq!(
         memory.first_chunk::<8>(),
         Some(&0xfff8_0000_dead_beef_u64.to_le_bytes()),
@@ -424,7 +438,11 @@ fn reads_a_binary64_span_with_its_nans_canonical_its_subnormals_flushed_never_th
     }
     memory.extend([0xff; 48]);
     let mut out = [Binary64::new(0.25); 10];
-    assert_eq!(run.read(0, &memory, &mut out), Ok(()), "read");
+    assert_eq!(
+        run.read(0, Window::whole(&memory), &mut out),
+        Ok(()),
+        "read"
+    );
     assert_eq!(
         out.map(Binary64::bits),
         [
@@ -464,7 +482,11 @@ fn reads_a_binary32_span_with_its_nans_canonical_its_subnormals_flushed_never_th
     }
     memory.extend([0xff; 24]);
     let mut out = [Binary32::from_raw(0.25); 10];
-    assert_eq!(run.read(0, &memory, &mut out), Ok(()), "read");
+    assert_eq!(
+        run.read(0, Window::whole(&memory), &mut out),
+        Ok(()),
+        "read"
+    );
     assert_eq!(
         out.map(Binary32::bits),
         [
@@ -496,7 +518,7 @@ fn copies_the_first_frames_of_a_span_zeros_after_them() {
             .map(|value| Binary64::new(f64::from(value)))
             .collect();
         assert_eq!(
-            run.write(1, &samples, &mut memory),
+            run.write(1, &samples, WindowMut::whole(&mut memory)),
             Ok(()),
             "{given} written"
         );
@@ -511,14 +533,18 @@ fn copies_the_first_frames_of_a_span_zeros_after_them() {
             "{given} samples, then zeros to the stride's end"
         );
         let mut out = vec![Binary64::new(-1.0); usize::from(given)];
-        assert_eq!(run.read(1, &memory, &mut out), Ok(()), "{given} read");
+        assert_eq!(
+            run.read(1, Window::whole(&memory), &mut out),
+            Ok(()),
+            "{given} read"
+        );
         assert_eq!(out, samples, "{given} read back");
     }
     let narrow = BufferRun::<Binary32>::new(Inputs::new(0), 5, 1, 64).expect("a run");
     let mut memory = vec![UNTOUCHED; 64];
     let samples = [Binary32::from_raw(f32::from_bits(0x0403_0201)); 2];
     assert_eq!(
-        narrow.write(0, &samples, &mut memory),
+        narrow.write(0, &samples, WindowMut::whole(&mut memory)),
         Ok(()),
         "binary32 written"
     );
@@ -530,7 +556,11 @@ fn copies_the_first_frames_of_a_span_zeros_after_them() {
         .collect::<Vec<u8>>();
     held.resize(64, UNTOUCHED);
     let mut out = [Binary32::from_raw(-1.0); 3];
-    assert_eq!(narrow.read(0, &held, &mut out), Ok(()), "binary32 read");
+    assert_eq!(
+        narrow.read(0, Window::whole(&held), &mut out),
+        Ok(()),
+        "binary32 read"
+    );
     assert_eq!(
         out.map(Binary32::bits),
         [1.0_f32, 2.0_f32, 3.0_f32].map(|value| u64::from(value.to_bits())),
@@ -550,11 +580,19 @@ fn reads_back_every_buffer_it_writes() {
                 .collect::<Vec<Binary64>>()
         });
         for (buffer, span) in [2_u32, 1, 0].into_iter().zip(spans.iter().rev()) {
-            assert_eq!(run.write(buffer, span, &mut memory), Ok(()), "write");
+            assert_eq!(
+                run.write(buffer, span, WindowMut::whole(&mut memory)),
+                Ok(()),
+                "write"
+            );
         }
         for (buffer, span) in (0_u32..).zip(&spans) {
             let mut out = vec![Binary64::new(-1.0); span.len()];
-            assert_eq!(run.read(buffer, &memory, &mut out), Ok(()), "read");
+            assert_eq!(
+                run.read(buffer, Window::whole(&memory), &mut out),
+                Ok(()),
+                "read"
+            );
             assert_eq!(&out, span, "buffer {buffer} of {frames} frames");
         }
     }
@@ -589,32 +627,44 @@ fn refuses_a_copy_that_is_not_the_runs_leaving_both_sides() {
             1,
             2,
             191,
-            CopyError::ShorterMemory {
-                memory: 191,
-                end: 192,
+            CopyError::OutsideWindow {
+                buffer: [128, 192],
+                window: [0, 191],
             },
         ),
         (
             0,
             2,
             64,
-            CopyError::ShorterMemory {
-                memory: 64,
-                end: 128,
+            CopyError::OutsideWindow {
+                buffer: [64, 128],
+                window: [0, 64],
             },
         ),
     ] {
         let given = full.get(..frames).expect("at most three");
         let mut memory = vec![UNTOUCHED; bytes];
-        assert_eq!(run.write(index, given, &mut memory), Err(refusal), "write");
+        assert_eq!(
+            run.write(index, given, WindowMut::whole(&mut memory)),
+            Err(refusal),
+            "write"
+        );
         assert_eq!(memory, vec![UNTOUCHED; bytes], "memory left, {refusal}");
         let mut out = given.to_vec();
-        assert_eq!(run.read(index, &memory, &mut out), Err(refusal), "read");
+        assert_eq!(
+            run.read(index, Window::whole(&memory), &mut out),
+            Err(refusal),
+            "read"
+        );
         assert_eq!(out, given, "samples left, {refusal}");
     }
     let mut memory = vec![UNTOUCHED; 128];
     assert_eq!(
-        run.write(0, full.first_chunk::<2>().expect("two"), &mut memory),
+        run.write(
+            0,
+            full.first_chunk::<2>().expect("two"),
+            WindowMut::whole(&mut memory)
+        ),
         Ok(()),
         "buffer 0 lies in a memory that ends with it"
     );
@@ -648,10 +698,18 @@ fn tells_the_first_fault_of_a_copy_that_holds() {
     ] {
         let given = many.get(..frames).expect("at most three");
         let mut memory = vec![UNTOUCHED; 8];
-        assert_eq!(run.write(index, given, &mut memory), Err(refusal), "write");
+        assert_eq!(
+            run.write(index, given, WindowMut::whole(&mut memory)),
+            Err(refusal),
+            "write"
+        );
         assert_eq!(memory, vec![UNTOUCHED; 8], "memory left, {refusal}");
         let mut out = given.to_vec();
-        assert_eq!(run.read(index, &memory, &mut out), Err(refusal), "read");
+        assert_eq!(
+            run.read(index, Window::whole(&memory), &mut out),
+            Err(refusal),
+            "read"
+        );
         assert_eq!(out, given, "samples left, {refusal}");
     }
 }
@@ -671,11 +729,12 @@ fn says_why_a_copy_is_refused() {
             "a copy of 3 frames, outside 1 to the 2 frame(s) of its run of buffers",
         ),
         (
-            CopyError::ShorterMemory {
-                memory: 9,
-                end: 128,
+            CopyError::OutsideWindow {
+                buffer: [64, 128],
+                window: [4_294_967_232, 4_294_967_241],
             },
-            "a buffer ends before byte 128, beyond a memory of 9 byte(s)",
+            "a buffer, bytes 64 to before 128, is outside the window of its memory, bytes \
+             4294967232 to before 4294967241",
         ),
     ] {
         assert_eq!(refusal.to_string(), said, "{refusal:?}");
@@ -696,7 +755,10 @@ fn finds_the_version_and_the_description_of_a_header() {
     for offset in [0, 1, 64, 1_021] {
         let mut memory = memory_with(offset, 131_077, 3, b"abc");
         memory.extend(b"after");
-        let header = Header::read(u32::try_from(offset).expect("a small offset"), &memory);
+        let header = Header::read(
+            u32::try_from(offset).expect("a small offset"),
+            Window::whole(&memory),
+        );
         assert_eq!(
             header.map(|header| (header.version(), header.description_bytes())),
             Ok((ContractVersion::new(2, 5), &b"abc"[..])),
@@ -711,7 +773,7 @@ fn finds_the_version_and_the_description_of_a_header() {
 #[test]
 fn refuses_a_zeroed_header_by_its_empty_description() {
     let memory = [0_u8; 8];
-    let header = Header::read(0, &memory).expect("inside its memory");
+    let header = Header::read(0, Window::whole(&memory)).expect("inside its memory");
     assert_eq!(header.version(), ContractVersion::new(0, 0), "version 0.0");
     assert_eq!(
         header.version().check(SUPPORTED_VERSIONS),
@@ -732,11 +794,11 @@ fn refuses_a_zeroed_header_by_its_empty_description() {
 #[test]
 fn reads_a_header_whose_description_ends_with_the_memory() {
     let memory = memory_with(8, 1, 4, b"last");
-    let header = Header::read(8, &memory).expect("inside its memory");
+    let header = Header::read(8, Window::whole(&memory)).expect("inside its memory");
     assert_eq!(header.description_bytes(), b"last", "description");
     let empty = memory_with(0, 1, 0, b"");
     assert_eq!(
-        Header::read(0, &empty).map(Header::description_bytes),
+        Header::read(0, Window::whole(&empty)).map(Header::description_bytes),
         Ok(&b""[..]),
         "none: the header gives them"
     );
@@ -754,16 +816,19 @@ fn refuses_a_header_that_ends_beyond_the_memory() {
     let memory = memory_with(0, 1, 0, b"");
     for offset in [1, 7, 8, 9, 1 << 31_u32, u32::MAX] {
         assert_eq!(
-            Header::read(offset, &memory).map(Header::version),
-            Err(HeaderError::Header { offset, memory: 8 }),
+            Header::read(offset, Window::whole(&memory)).map(Header::version),
+            Err(HeaderError::Header {
+                offset,
+                window: [0, 8]
+            }),
             "at {offset}"
         );
     }
     assert_eq!(
-        Header::read(0, &[]).map(Header::version),
+        Header::read(0, Window::whole(&[])).map(Header::version),
         Err(HeaderError::Header {
             offset: 0,
-            memory: 0
+            window: [0, 0]
         }),
         "no memory"
     );
@@ -774,11 +839,11 @@ fn refuses_a_description_that_ends_beyond_the_memory() {
     for length in [4, 5, 1 << 31_u32, u32::MAX] {
         let memory = memory_with(16, 1, length, b"abc");
         assert_eq!(
-            Header::read(16, &memory).map(Header::version),
+            Header::read(16, Window::whole(&memory)).map(Header::version),
             Err(HeaderError::Description {
                 offset: 24,
                 length,
-                memory: 27
+                window: [0, 27]
             }),
             "{length}"
         );
@@ -790,20 +855,22 @@ fn says_why_a_header_is_refused() {
     assert_eq!(
         HeaderError::Header {
             offset: 9,
-            memory: 12
+            window: [0, 12]
         }
         .to_string(),
-        "the module's header, 8 bytes at byte 9, ends before byte 17, beyond a memory of 12 byte(s)",
+        "the module's header, 8 bytes at byte 9, ends before byte 17, outside the window of its \
+         memory, bytes 0 to before 12",
         "header"
     );
     assert_eq!(
         HeaderError::Description {
             offset: 24,
             length: 4,
-            memory: 27
+            window: [16, 27]
         }
         .to_string(),
-        "the module's description, 4 byte(s) at byte 24, ends before byte 28, beyond a memory of 27 byte(s)",
+        "the module's description, 4 byte(s) at byte 24, ends before byte 28, outside the window \
+         of its memory, bytes 16 to before 27",
         "description"
     );
 }
@@ -1018,4 +1085,333 @@ fn starts_each_run_at_the_byte_of_its_own_offset() {
         (runs.inputs().bytes()[0], runs.outputs().bytes()[0]),
         (128, 256)
     );
+}
+
+/// The largest slice (`isize::MAX` bytes) on a 32-bit target, such as WebAssembly's, and on a
+/// 64-bit one: the largest window each width holds.
+const LARGEST: [u64; 2] = [(1_u64 << 31_u32) - 1, (1_u64 << 63_u32) - 1];
+
+/// The largest memory the contract defines, 32-bit: 2^32 bytes.
+const LARGEST_MEMORY: u64 = 1 << 32_u32;
+
+/// Starts of windows of each width, at 0, at 2^31 and at the last byte of a 32-bit memory.
+const STARTS: [u32; 3] = [0, 1 << 31_u32, u32::MAX];
+
+#[test]
+fn places_bytes_in_a_window_at_both_pointer_widths() {
+    for held in LARGEST {
+        for start in STARTS {
+            let first = u64::from(start);
+            assert_eq!(
+                placed(first, held, start, held),
+                Some([0, held]),
+                "the whole window of {held} bytes from {start}"
+            );
+            assert_eq!(
+                placed(first, held + 1, start, held),
+                None,
+                "one byte past a window of {held} bytes from {start}"
+            );
+            assert_eq!(
+                placed(first + held, 0, start, held),
+                Some([held, held]),
+                "no byte, at the end of a window of {held} bytes from {start}"
+            );
+            assert_eq!(
+                placed(first + held + 1, 0, start, held),
+                None,
+                "no byte, one past the end of a window of {held} bytes from {start}"
+            );
+            assert_eq!(
+                placed(first + 3, 5, start, held),
+                Some([3, 8]),
+                "five bytes, three into a window of {held} bytes from {start}"
+            );
+        }
+        for start in [1, 1 << 31_u32, u32::MAX] {
+            assert_eq!(
+                placed(u64::from(start) - 1, 2, start, held),
+                None,
+                "from one byte before a window of {held} bytes from {start}"
+            );
+        }
+    }
+}
+
+#[test]
+fn places_no_byte_beyond_its_arithmetic() {
+    assert_eq!(
+        placed(u64::MAX, 1, 0, u64::MAX),
+        None,
+        "the place after the last overflows"
+    );
+    assert_eq!(
+        placed(u64::MAX, 0, 0, u64::MAX),
+        Some([u64::MAX, u64::MAX]),
+        "the largest place, kept"
+    );
+    assert_eq!(
+        placed(0, u64::MAX, 0, u64::MAX),
+        Some([0, u64::MAX]),
+        "the longest"
+    );
+}
+
+/// A reader that subtracts the window's start without checking it, its places wrapping: a
+/// buffer from one byte before the window wraps far past it, and its end back inside.
+fn wrapping(first: u64, length: u64, start: u32, held: u64) -> Option<[u64; 2]> {
+    let from = first.wrapping_sub(u64::from(start));
+    let to = from.wrapping_add(length);
+    (to <= held).then_some([from, to])
+}
+
+/// A reader that turns a place into an index of a host of `width` bits by a cast, which keeps
+/// its low bits: on a 32-bit host, a place 2^32 bytes into the window reads as its first byte.
+fn truncated(first: u64, length: u64, start: u32, held: u64, width: u32) -> Option<[u64; 2]> {
+    let low = u64::MAX.checked_shr(64_u32.checked_sub(width)?)?;
+    let from = first.checked_sub(u64::from(start))? & low;
+    let to = from.checked_add(length)? & low;
+    (from <= to && to <= held).then_some([from, to])
+}
+
+/// The cheats a window's check refuses, each accepted by its reader and refused by
+/// [`placed`]: a start subtracted without a check, and a place cast to the host's width.
+#[test]
+fn refuses_what_a_wrapping_or_a_truncating_reader_accepts() {
+    for start in [1, 1 << 31_u32, u32::MAX] {
+        let before = u64::from(start) - 1;
+        assert_eq!(
+            wrapping(before, 2, start, LARGEST[0]),
+            Some([u64::MAX, 1]),
+            "accepted, wrapping, from {start}"
+        );
+        assert_eq!(
+            placed(before, 2, start, LARGEST[0]),
+            None,
+            "refused, from {start}"
+        );
+    }
+    for start in STARTS {
+        let far = u64::from(start) + LARGEST_MEMORY;
+        assert_eq!(
+            truncated(far, 64, start, 128, 32),
+            Some([0, 64]),
+            "accepted at 32 bits, from {start}"
+        );
+        assert_eq!(
+            truncated(far, 64, start, 128, 64),
+            None,
+            "refused at 64 bits, from {start}"
+        );
+        assert_eq!(placed(far, 64, start, 128), None, "refused, from {start}");
+    }
+}
+
+/// The bytes of a module as a window holds them, from its first byte: a header, its
+/// description of one inlet and one outlet, then, from byte 128, the inputs' buffer and the
+/// outputs', each two binary64 frames in 64 bytes. The outputs hold a NaN, a subnormal number
+/// and a normal one, to be read back canonical, flushed and kept.
+fn module_image() -> Vec<u8> {
+    let description = ports(1, 1);
+    let length = u32::try_from(description.len()).expect("a short description");
+    let mut image = memory_with(0, 0, length, &description);
+    assert!(image.len() <= 128, "the header fits before the runs");
+    image.resize(192, UNTOUCHED);
+    image.extend(0xfff8_0000_dead_beef_u64.to_le_bytes());
+    image.extend(1_u64.to_le_bytes());
+    image.extend([UNTOUCHED; 48]);
+    image
+}
+
+/// The bytes of [`module_image`].
+const IMAGE_BYTES: u32 = 256;
+
+/// What [`read_at`] reads a module to: its header's version and description, where its runs
+/// lie, the bytes of its inputs' buffer and the bits of its outputs.
+type Read = (ContractVersion, Vec<u8>, [[u64; 2]; 2], Vec<u8>, [u64; 2]);
+
+/// The input samples written in the laws of windows.
+const WRITTEN: [f64; 2] = [0.5, -2.0];
+
+/// What a module at byte `start` of its memory reads to through a window holding its bytes
+/// alone from there ([`module_image`]): its header's version and description, where its runs
+/// lie from `start`, the bytes of the inputs' buffer once [`WRITTEN`] is written into it, and
+/// the bits of the outputs read.
+fn read_at(start: u32) -> Read {
+    let mut image = module_image();
+    let header = Header::read(start, Window::new(&image, start)).expect("inside its window");
+    let (version, read) = (header.version(), header.description_bytes().to_vec());
+    let description = Description::read(&read).expect("a description");
+    let runs = Runs::<Binary64>::new(
+        &description,
+        Inputs::new(start.checked_add(128).expect("inside")),
+        Outputs::new(start.checked_add(192).expect("inside")),
+        2,
+        LARGEST_MEMORY,
+    )
+    .expect("apart, inside the memory");
+    let first = u64::from(start);
+    let lying = [runs.inputs(), runs.outputs()].map(|run| {
+        [run.start(0).expect("one buffer"), run.end()]
+            .map(|byte| byte.checked_sub(first).expect("from the start"))
+    });
+    let samples = WRITTEN.map(Binary64::new);
+    assert_eq!(
+        runs.inputs()
+            .write(0, &samples, WindowMut::new(&mut image, start)),
+        Ok(()),
+        "written at {start}"
+    );
+    let written = image.get(128..192).expect("the inputs' buffer").to_vec();
+    let mut out = [Binary64::new(-1.0); 2];
+    assert_eq!(
+        runs.outputs().read(0, Window::new(&image, start), &mut out),
+        Ok(()),
+        "read at {start}"
+    );
+    (version, read, lying, written, out.map(Binary64::bits))
+}
+
+/// A module's bytes read through a window read as they do from byte 0, wherever it starts:
+/// past 2^31, the largest slice of a 32-bit host, and up to the last place a 32-bit memory
+/// holds them, without a memory of that size.
+#[test]
+fn reads_a_module_at_any_start_as_at_byte_0() {
+    let mut written = [0.5_f64.to_bits(), (-2.0_f64).to_bits()]
+        .map(u64::to_le_bytes)
+        .concat();
+    written.resize(64, 0);
+    let at_0 = read_at(0);
+    assert_eq!(
+        at_0,
+        (
+            ContractVersion::new(0, 0),
+            ports(1, 1),
+            [[128, 192], [192, 256]],
+            written,
+            [0x7ff8_0000_0000_0000, 0]
+        ),
+        "at byte 0"
+    );
+    let last = u32::try_from(LARGEST_MEMORY - u64::from(IMAGE_BYTES)).expect("inside");
+    for start in [
+        64,
+        (1 << 31_u32) - IMAGE_BYTES,
+        (1 << 31_u32) - 64,
+        1 << 31_u32,
+        (1 << 31_u32) + 64,
+        last - IMAGE_BYTES,
+        last,
+    ] {
+        assert_eq!(read_at(start), at_0, "at byte {start}");
+    }
+    assert_eq!(
+        u64::from(last) + u64::from(IMAGE_BYTES),
+        LARGEST_MEMORY,
+        "the last ends with the largest memory"
+    );
+}
+
+/// A window refuses what is not all inside it, one byte before its first or past its last,
+/// and accepts what ends with it, past 2^31 and at the end of the largest memory.
+#[test]
+fn refuses_a_module_at_the_edges_of_its_window() {
+    let image = module_image();
+    assert_eq!(
+        u32::try_from(image.len()),
+        Ok(IMAGE_BYTES),
+        "the image's bytes"
+    );
+    let description = ports(1, 1);
+    let length = u32::try_from(description.len()).expect("a short description");
+    let header_end = 8 + description.len();
+    for start in [1 << 31_u32, u32::MAX - (IMAGE_BYTES - 1)] {
+        let first = u64::from(start);
+        let end = first + u64::from(IMAGE_BYTES);
+        assert_eq!(
+            Header::read(start - 1, Window::new(&image, start)).map(Header::version),
+            Err(HeaderError::Header {
+                offset: start - 1,
+                window: [first, end]
+            }),
+            "a header from one byte before the window at {start}"
+        );
+        let held = image.get(..header_end).expect("the header");
+        assert_eq!(
+            Header::read(start, Window::new(held, start)).map(Header::description_bytes),
+            Ok(description.as_slice()),
+            "a description that ends with the window at {start}"
+        );
+        let short = image.get(..header_end - 1).expect("the header");
+        let short_end = first + u64::try_from(header_end - 1).expect("a short header");
+        assert_eq!(
+            Header::read(start, Window::new(short, start)).map(Header::version),
+            Err(HeaderError::Description {
+                offset: first + 8,
+                length,
+                window: [first, short_end]
+            }),
+            "a description one byte past the window at {start}"
+        );
+        let inputs = BufferRun::<Binary64>::new(Inputs::new(start + 128), 2, 1, LARGEST_MEMORY)
+            .expect("a run");
+        let outputs = BufferRun::<Binary64>::new(Outputs::new(start + 192), 2, 1, LARGEST_MEMORY)
+            .expect("a run");
+        let after = image.get(129..).expect("from its second byte");
+        let after_bytes = u64::try_from(after.len()).expect("a short window");
+        assert_eq!(
+            wrapping(first + 128, 64, start + 129, after_bytes),
+            Some([u64::MAX, 63]),
+            "a reader that wraps reads the buffer from one byte before the window at {start}"
+        );
+        let before = CopyError::OutsideWindow {
+            buffer: [first + 128, first + 192],
+            window: [first + 129, end],
+        };
+        copies_nothing(inputs, after, start + 129, before);
+        let past = CopyError::OutsideWindow {
+            buffer: [first + 192, end],
+            window: [first, end - 1],
+        };
+        copies_nothing(
+            outputs,
+            image.get(..255).expect("all but the last"),
+            start,
+            past,
+        );
+        let mut out = [Binary64::new(-1.0); 2];
+        assert_eq!(
+            outputs.read(0, Window::new(&image, start), &mut out),
+            Ok(()),
+            "a buffer that ends with the window at {start}"
+        );
+    }
+    assert_eq!(
+        Header::read(u32::MAX, Window::new(&[0], u32::MAX)).map(Header::version),
+        Err(HeaderError::Header {
+            offset: u32::MAX,
+            window: [u64::from(u32::MAX), LARGEST_MEMORY]
+        }),
+        "a header at the last byte of the largest memory"
+    );
+}
+
+/// Asserts that buffer 0 of `run`, through a window of `bytes` from byte `start`, is refused
+/// as `refused`, both ways, the window's bytes and the samples left as they are.
+fn copies_nothing(run: BufferRun<Binary64>, bytes: &[u8], start: u32, refused: CopyError) {
+    let mut held = bytes.to_vec();
+    let samples = WRITTEN.map(Binary64::new);
+    assert_eq!(
+        run.write(0, &samples, WindowMut::new(&mut held, start)),
+        Err(refused),
+        "written"
+    );
+    assert_eq!(held, bytes, "the window's bytes left, {refused}");
+    let mut out = [Binary64::new(-1.0); 2];
+    assert_eq!(
+        run.read(0, Window::new(bytes, start), &mut out),
+        Err(refused),
+        "read"
+    );
+    assert_eq!(out, [Binary64::new(-1.0); 2], "the samples left, {refused}");
 }

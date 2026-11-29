@@ -22,7 +22,7 @@ mod tests {
 
     use audio_core::host::{
         BUFFER_ALIGNMENT, BufferRun, DESCRIPTION_BYTES_MAX, DescribedParam, DescribedPort,
-        Description, Fault, Field, Header, Inputs, Outputs, PORTS_MAX, Part,
+        Description, Fault, Field, Header, Inputs, Outputs, PORTS_MAX, Part, Window,
     };
     use audio_core::{
         AlgorithmVersion, Binary32, Binary64, Block, BoxInstance, BoxMode, Capability, Create,
@@ -521,7 +521,7 @@ mod tests {
         let (refused, refusing) = heap_reserved_during(|| {
             [
                 Description::read(longer).err(),
-                Header::read(0, &memory)
+                Header::read(0, Window::whole(&memory))
                     .ok()
                     .and_then(|header| Description::read(header.description_bytes()).err()),
             ]

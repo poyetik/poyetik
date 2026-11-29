@@ -168,6 +168,120 @@ impl fmt::Display for VersionError {
 /// An error of its own, with no cause: a host passes it on as any other.
 impl core::error::Error for VersionError {}
 
+/// A window into a module's memory: bytes a host holds of it, and the module's address of the
+/// first.
+///
+/// The readers of the contract read and write a module's memory through it
+/// (`spec/box-contract.md`, section 5, the window). A host that holds the module's memory whole gives it from byte 0 ([`Window::whole`]); one
+/// that cannot (a host of 32-bit addresses, whose slices are shorter than the largest memory,
+/// or one whose view of the module's memory is a part of it) gives the part it holds and where
+/// that part starts. Every address the module gives is checked against the window: the bytes it
+/// names are read when all of them are inside it, and refused otherwise, before its first byte
+/// or from the byte after its last on, with the window's bounds; never wrapping, never
+/// truncated to the host's width. Its start is a byte of a 32-bit memory, the one kind the
+/// contract defines, so that it cannot start beyond one.
+#[derive(Debug, Clone, Copy)]
+pub struct Window<'memory> {
+    /// The bytes held.
+    bytes: &'memory [u8],
+    /// The module's address of the first.
+    start: u32,
+}
+
+impl<'memory> Window<'memory> {
+    /// The window holding `bytes`, the first at byte `start` of the module's memory.
+    #[must_use]
+    pub const fn new(bytes: &'memory [u8], start: u32) -> Self {
+        Self::made(bytes, start)
+    }
+
+    /// [`Window::new`]'s body, a function of its own so that mutation testing reaches it:
+    /// cargo-mutants never mutates a function named `new`.
+    const fn made(bytes: &'memory [u8], start: u32) -> Self {
+        Self { bytes, start }
+    }
+
+    /// The window holding the whole of `memory`, from byte 0.
+    #[must_use]
+    pub const fn whole(memory: &'memory [u8]) -> Self {
+        Self::new(memory, 0)
+    }
+
+    /// Its first byte and the byte after it ([`bounds`]).
+    fn bounds(self) -> [u64; 2] {
+        bounds(self.start, self.bytes.len())
+    }
+
+    /// The `length` bytes from byte `first` of the module's memory, if all are inside it
+    /// ([`placed`]).
+    fn get(self, first: u64, length: u64) -> Option<&'memory [u8]> {
+        let [from, to] = placed(first, length, self.start, bytes_held(self.bytes.len()))?;
+        self.bytes.get(address(from)..address(to))
+    }
+}
+
+/// A window into a module's memory that may be written: [`Window`], its bytes held mutably.
+#[derive(Debug)]
+pub struct WindowMut<'memory> {
+    /// The bytes held.
+    bytes: &'memory mut [u8],
+    /// The module's address of the first.
+    start: u32,
+}
+
+impl<'memory> WindowMut<'memory> {
+    /// The window holding `bytes`, the first at byte `start` of the module's memory.
+    #[must_use]
+    pub const fn new(bytes: &'memory mut [u8], start: u32) -> Self {
+        Self::made(bytes, start)
+    }
+
+    /// [`WindowMut::new`]'s body, a function of its own so that mutation testing reaches it:
+    /// cargo-mutants never mutates a function named `new`.
+    const fn made(bytes: &'memory mut [u8], start: u32) -> Self {
+        Self { bytes, start }
+    }
+
+    /// The window holding the whole of `memory`, from byte 0.
+    #[must_use]
+    pub const fn whole(memory: &'memory mut [u8]) -> Self {
+        Self::new(memory, 0)
+    }
+
+    /// Its first byte and the byte after it ([`bounds`]).
+    fn bounds(&self) -> [u64; 2] {
+        bounds(self.start, self.bytes.len())
+    }
+
+    /// The `length` bytes from byte `first` of the module's memory, if all are inside it
+    /// ([`placed`]).
+    fn get_mut(self, first: u64, length: u64) -> Option<&'memory mut [u8]> {
+        let [from, to] = placed(first, length, self.start, bytes_held(self.bytes.len()))?;
+        self.bytes.get_mut(address(from)..address(to))
+    }
+}
+
+/// The first byte of a window of `held` bytes from byte `start` and the byte after it: a slice
+/// holds at most `isize::MAX` bytes, so never saturating.
+fn bounds(start: u32, held: usize) -> [u64; 2] {
+    let first = u64::from(start);
+    [first, first.saturating_add(bytes_held(held))]
+}
+
+/// Where the `length` bytes from byte `first` of a module's memory lie in a window of `held`
+/// bytes from byte `start`: the place of the first in the window and the place after the last,
+/// or `None` when one of them is outside it.
+///
+/// Counted in 64 bits, never wrapping, whatever the host's width, which is only the largest
+/// `held` may be: the length of a slice, at most `isize::MAX` bytes on its target. Both places
+/// are at most `held`, so that each is an index of the window's bytes, which [`address`] gives
+/// exactly on every target. Its tests give `held` at the largest of both widths as literals.
+fn placed(first: u64, length: u64, start: u32, held: u64) -> Option<[u64; 2]> {
+    let from = first.checked_sub(u64::from(start))?;
+    let to = from.checked_add(length)?;
+    (to <= held).then_some([from, to])
+}
+
 /// What a module says of itself, found in its memory before any of its code runs
 /// (`spec/box-contract.md`, section 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,40 +293,35 @@ pub struct Header<'memory> {
 }
 
 impl<'memory> Header<'memory> {
-    /// The header at byte `offset` of `memory`: the version, the length of the description,
-    /// then the description. Neither is checked here beyond its bounds ([`ContractVersion::check`],
-    /// [`crate::host::Description::read`]).
+    /// The header at byte `offset` of the module's memory, read through `window`: the
+    /// version, the length of the description, then the description. Neither is checked here
+    /// beyond its bounds ([`ContractVersion::check`], [`crate::host::Description::read`]).
     ///
     /// # Errors
     ///
     /// Returns the first of these that holds: [`HeaderError::Header`] when its two integers
-    /// end beyond `memory`, [`HeaderError::Description`] when the description does.
-    pub fn read(offset: u32, memory: &'memory [u8]) -> Result<Self, HeaderError> {
-        let bytes = bytes_held(memory.len());
-        let (version, length, rest) = memory
-            .get(address(u64::from(offset))..)
-            .and_then(|header| {
-                let (version, rest) = header.split_first_chunk()?;
-                let (length, rest) = rest.split_first_chunk()?;
-                Some((
-                    u32::from_le_bytes(*version),
-                    u32::from_le_bytes(*length),
-                    rest,
-                ))
-            })
-            .ok_or(HeaderError::Header {
+    /// are not all inside `window`, [`HeaderError::Description`] when the description is not.
+    pub fn read(offset: u32, window: Window<'memory>) -> Result<Self, HeaderError> {
+        let [v0, v1, v2, v3, l0, l1, l2, l3] = *window
+            .get(u64::from(offset), HEADER_BYTES)
+            .and_then(<[u8]>::first_chunk)
+            .ok_or_else(|| HeaderError::Header {
                 offset,
-                memory: bytes,
+                window: window.bounds(),
             })?;
+        let length = u32::from_le_bytes([l0, l1, l2, l3]);
+        // At most 2^32 − 1 + 8, so never saturating.
+        let first = u64::from(offset).saturating_add(HEADER_BYTES);
         let description =
-            rest.get(..address(u64::from(length)))
+            window
+                .get(first, u64::from(length))
                 .ok_or_else(|| HeaderError::Description {
-                    offset: u64::from(offset).saturating_add(HEADER_BYTES),
+                    offset: first,
                     length,
-                    memory: bytes,
+                    window: window.bounds(),
                 })?;
         Ok(Self {
-            version: ContractVersion::from_packed(version),
+            version: ContractVersion::from_packed(u32::from_le_bytes([v0, v1, v2, v3])),
             description,
         })
     }
@@ -237,41 +346,44 @@ const HEADER_BYTES: u64 = 8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum HeaderError {
-    /// Its two integers end beyond the memory.
+    /// Its two integers are not all inside the window.
     Header {
         /// Where the module says it is.
         offset: u32,
-        /// The bytes of the memory.
-        memory: u64,
+        /// The window's first byte and the byte after it ([`Window`]).
+        window: [u64; 2],
     },
-    /// The description ends beyond the memory.
+    /// The description is not all inside the window.
     Description {
         /// Its first byte, after the header's two integers.
         offset: u64,
         /// Its length, as the header gives it.
         length: u32,
-        /// The bytes of the memory.
-        memory: u64,
+        /// The window's first byte and the byte after it ([`Window`]).
+        window: [u64; 2],
     },
 }
 
 impl fmt::Display for HeaderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::Header { offset, memory } => write!(
+            Self::Header {
+                offset,
+                window: [start, end],
+            } => write!(
                 f,
                 "the module's header, {HEADER_BYTES} bytes at byte {offset}, ends before byte \
-                 {}, beyond a memory of {memory} byte(s)",
+                 {}, outside the window of its memory, bytes {start} to before {end}",
                 u64::from(offset).saturating_add(HEADER_BYTES)
             ),
             Self::Description {
                 offset,
                 length,
-                memory,
+                window: [start, end],
             } => write!(
                 f,
                 "the module's description, {length} byte(s) at byte {offset}, ends before byte \
-                 {}, beyond a memory of {memory} byte(s)",
+                 {}, outside the window of its memory, bytes {start} to before {end}",
                 offset.saturating_add(u64::from(length))
             ),
         }
@@ -476,9 +588,10 @@ impl<S: Sample> BufferRun<S> {
         u64::from(frames).saturating_mul(u64::from(S::PRECISION.bits().div_euclid(8)))
     }
 
-    /// Where buffer `index` lies in a memory, for a copy of `given` samples: its first byte,
-    /// the byte after its padding, and the bytes the samples take from its start.
-    fn slot(self, index: u32, given: usize) -> Result<(usize, usize, usize), CopyError> {
+    /// Where buffer `index` lies in a module's memory, for a copy of `given` samples: its
+    /// first byte, the bytes to the end of its padding, and the bytes the samples take from
+    /// its start.
+    fn slot(self, index: u32, given: usize) -> Result<(u64, u64, usize), CopyError> {
         let Some(start) = self.start(index) else {
             return Err(CopyError::NoBuffer {
                 index,
@@ -494,11 +607,7 @@ impl<S: Sample> BufferRun<S> {
                 span: self.frames,
             });
         };
-        Ok((
-            address(start),
-            address(start.saturating_add(self.stride())),
-            address(Self::bytes_of(copied)),
-        ))
+        Ok((start, self.stride(), address(Self::bytes_of(copied))))
     }
 
     /// The byte after `buffers` buffers: below 2^32 + 2^32 × 2^23, so never saturating.
@@ -669,22 +778,25 @@ impl Crossing for Binary32 {
 }
 
 impl<S: Crossing> BufferRun<S> {
-    /// Writes `samples`, the first frames of a span, into buffer `index` of the run in
-    /// `memory`, with their bits, then zeros to the end of its stride (`spec/box-contract.md`,
+    /// Writes `samples`, the first frames of a span, into buffer `index` of the run through
+    /// `window`, with their bits, then zeros to the end of its stride (`spec/box-contract.md`,
     /// section 5: a call processes 1 frame to a span).
+    ///
+    /// The window is checked once per call, for the whole buffer, before any sample is
+    /// written: the copy itself is [`Crossing::put`]'s loop, which checks nothing.
     ///
     /// # Errors
     ///
-    /// Returns the first that holds, `memory` left as it is: [`CopyError::NoBuffer`]
+    /// Returns the first that holds, the memory left as it is: [`CopyError::NoBuffer`]
     /// unless the run has that buffer, [`CopyError::Frames`] unless `samples` holds 1 frame
-    /// to the run's span, [`CopyError::ShorterMemory`] when `memory` does not hold the
-    /// buffer.
-    pub fn write(self, index: u32, samples: &[S], memory: &mut [u8]) -> Result<(), CopyError> {
-        let (first, end, written) = self.slot(index, samples.len())?;
-        let bytes = bytes_held(memory.len());
-        let buffer = memory
-            .get_mut(first..end)
-            .ok_or_else(|| shorter(bytes, end))?;
+    /// to the run's span, [`CopyError::OutsideWindow`] unless the buffer, its padding
+    /// included, is all inside `window`.
+    pub fn write(self, index: u32, samples: &[S], window: WindowMut<'_>) -> Result<(), CopyError> {
+        let (first, stride, written) = self.slot(index, samples.len())?;
+        let bounds = window.bounds();
+        let buffer = window
+            .get_mut(first, stride)
+            .ok_or_else(|| outside(first, stride, bounds))?;
         S::put(samples, buffer);
         for rest in buffer.iter_mut().skip(written) {
             *rest = 0;
@@ -692,18 +804,20 @@ impl<S: Crossing> BufferRun<S> {
         Ok(())
     }
 
-    /// Reads the first frames of buffer `index` of the run in `memory`, as many as `samples`
-    /// holds, into `samples`, every NaN made canonical and every subnormal number a zero of its
-    /// sign ([`Crossing::take`]), never the rest of the buffer.
+    /// Reads the first frames of buffer `index` of the run through `window`, as many as
+    /// `samples` holds, into `samples`, every NaN made canonical and every subnormal number a
+    /// zero of its sign ([`Crossing::take`]), never the rest of the buffer.
+    ///
+    /// The window is checked as [`BufferRun::write`] checks it, once per call.
     ///
     /// # Errors
     ///
     /// Those of [`BufferRun::write`], `samples` left as they are.
-    pub fn read(self, index: u32, memory: &[u8], samples: &mut [S]) -> Result<(), CopyError> {
-        let (first, end, _) = self.slot(index, samples.len())?;
-        let buffer = memory
-            .get(first..end)
-            .ok_or_else(|| shorter(bytes_held(memory.len()), end))?;
+    pub fn read(self, index: u32, window: Window<'_>, samples: &mut [S]) -> Result<(), CopyError> {
+        let (first, stride, _) = self.slot(index, samples.len())?;
+        let buffer = window
+            .get(first, stride)
+            .ok_or_else(|| outside(first, stride, window.bounds()))?;
         S::take(buffer, samples);
         Ok(())
     }
@@ -714,11 +828,12 @@ fn bytes_held(length: usize) -> u64 {
     u64::try_from(length).unwrap_or(u64::MAX)
 }
 
-/// The refusal of a memory of `memory` bytes for a buffer that ends before byte `end`.
-fn shorter(memory: u64, end: usize) -> CopyError {
-    CopyError::ShorterMemory {
-        memory,
-        end: bytes_held(end),
+/// The refusal of a buffer of `stride` bytes from byte `first` outside a window of `bounds`: it
+/// ends before a run's end, so never saturating.
+const fn outside(first: u64, stride: u64, window: [u64; 2]) -> CopyError {
+    CopyError::OutsideWindow {
+        buffer: [first, first.saturating_add(stride)],
+        window,
     }
 }
 
@@ -747,13 +862,13 @@ pub enum CopyError {
         /// The frames of the run's span.
         span: u32,
     },
-    /// The memory given does not hold the buffer: another memory than the run's, or a part
-    /// of it.
-    ShorterMemory {
-        /// The bytes of the memory.
-        memory: u64,
-        /// The byte the buffer, its padding included, ends before.
-        end: u64,
+    /// The buffer, its padding included, is not all inside the window given: a window of
+    /// another memory than the run's, or of a part of it that does not hold the buffer.
+    OutsideWindow {
+        /// The buffer's first byte and the byte after its padding.
+        buffer: [u64; 2],
+        /// The window's first byte and the byte after it ([`Window`]).
+        window: [u64; 2],
     },
 }
 
@@ -767,9 +882,13 @@ impl fmt::Display for CopyError {
                 f,
                 "a copy of {given} frames, outside 1 to the {span} frame(s) of its run of buffers"
             ),
-            Self::ShorterMemory { memory, end } => write!(
+            Self::OutsideWindow {
+                buffer: [first, end],
+                window: [start, after],
+            } => write!(
                 f,
-                "a buffer ends before byte {end}, beyond a memory of {memory} byte(s)"
+                "a buffer, bytes {first} to before {end}, is outside the window of its memory, \
+                 bytes {start} to before {after}"
             ),
         }
     }

@@ -17,7 +17,7 @@ static ALLOCATOR: audio_testkit::CountingAllocator = audio_testkit::CountingAllo
 mod tests {
     use audio_core::host::{
         BufferRun, Description, Fault, Field, Header, HeaderError, Inputs, Outputs, PortKind,
-        Response, RunError, Runs, RunsError,
+        Response, RunError, Runs, RunsError, Window,
     };
     use audio_core::{Binary32, Binary64, BoxMode, Capability, RangeRule, Sample};
     use audio_testkit::heap_operations_during;
@@ -400,11 +400,22 @@ mod tests {
         prop_oneof![3 => 0_u32..40, 1 => any::<u32>()]
     }
 
+    /// A window's first byte: 0, small, past 2^31, or any.
+    fn start() -> impl Strategy<Value = u32> {
+        prop_oneof![
+            2 => Just(0_u32),
+            2 => 0_u32..40,
+            1 => (1_u32 << 31_u32)..(1_u32 << 31_u32) + 40,
+            1 => any::<u32>()
+        ]
+    }
+
     /// Its generator reaches each answer of the model, by inspection rather than by a count:
-    /// offsets and lengths mostly below 40 against memories of 8 to 51 bytes give headers
-    /// inside and past their memory, and descriptions inside and past it.
+    /// offsets and lengths mostly below 40 against windows of 8 to 51 bytes from byte 0 or
+    /// near it give headers inside, before and past their window, and descriptions inside and
+    /// past it; a window from past 2^31 and an offset near it, the same.
     #[test]
-    fn a_header_is_read_within_its_memory_or_refused() {
+    fn a_header_is_read_within_its_window_or_refused() {
         let memory = (integer(), integer(), vec(any::<u8>(), 0..40), 0_usize..4).prop_map(
             |(version, length, rest, before)| {
                 [
@@ -416,28 +427,40 @@ mod tests {
                 .concat()
             },
         );
-        let result = runner(CASES).run(&(memory, integer()), |(memory, offset)| {
-            let refused_as = HeaderError::Header {
-                offset,
-                memory: wide(memory.len()),
-            };
-            // The model: its two integers, then its description, each within the memory.
-            let expected = within(&memory, offset.into(), 8)
+        let near = (start(), integer()).prop_map(|(start, offset)| {
+            // An offset from the window's start, or any, wrapping only in this generator.
+            (
+                start,
+                if offset < 40 {
+                    start.wrapping_add(offset)
+                } else {
+                    offset
+                },
+            )
+        });
+        let result = runner(CASES).run(&(memory, near), |(memory, (start, offset))| {
+            let window = [
+                u64::from(start),
+                u64::from(start).saturating_add(wide(memory.len())),
+            ];
+            let refused_as = HeaderError::Header { offset, window };
+            // The model: its two integers, then its description, each within the window.
+            let expected = within(&memory, start, offset.into(), 8)
                 .ok_or(refused_as)
                 .and_then(|integers| {
                     let mut parts = integers.into_iter();
                     let version = little(&mut parts);
                     let length = little(&mut parts);
                     let first = u64::from(offset).saturating_add(8);
-                    within(&memory, first, length.into())
+                    within(&memory, start, first, length.into())
                         .map(|description| (version, description))
-                        .ok_or_else(|| HeaderError::Description {
+                        .ok_or(HeaderError::Description {
                             offset: first,
                             length,
-                            memory: wide(memory.len()),
+                            window,
                         })
                 });
-            let read = Header::read(offset, &memory).map(|header| {
+            let read = Header::read(offset, Window::new(&memory, start)).map(|header| {
                 (
                     header.version().packed(),
                     header.description_bytes().to_vec(),
@@ -465,11 +488,13 @@ mod tests {
         })
     }
 
-    /// The `length` bytes of `memory` from byte `first`, if it holds them.
-    fn within(memory: &[u8], first: u64, length: u64) -> Option<Vec<u8>> {
+    /// The `length` bytes from byte `first` of a module's memory, if `memory`, its bytes from
+    /// byte `start`, holds them all.
+    fn within(memory: &[u8], start: u32, first: u64, length: u64) -> Option<Vec<u8>> {
+        let start = u64::from(start);
         let after = first.saturating_add(length);
-        (after <= wide(memory.len())).then(|| {
-            let held = (0_u64..).zip(memory);
+        (start <= first && after <= start.saturating_add(wide(memory.len()))).then(|| {
+            let held = (start..).zip(memory);
             held.filter(|(at, _)| (first..after).contains(at))
                 .map(|(_, byte)| *byte)
                 .collect()

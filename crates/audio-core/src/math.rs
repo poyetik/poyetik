@@ -1347,7 +1347,8 @@ impl Binary64 {
 /// them to the platform, hash them, read them back and test them, and the box contract's ABI.
 ///
 /// The ABI (`spec/box-contract.md`) is how a host is to meet a box type compiled to its own
-/// module: its version, its header, its description and its runs of buffers.
+/// module: its version, its header, its description and its runs of buffers, read through a
+/// window into its memory.
 ///
 /// A box crate does not name this module: xtask's math layer gate refuses it, with `f32`
 /// and `f64`, in a box crate's code (tests apart), so a box cannot leave the math layer.
@@ -1357,7 +1358,7 @@ pub mod host {
     pub use crate::abi::{
         BUFFER_ALIGNMENT, BufferRun, CONTRACT_VERSION, ContractVersion, CopyError, Crossing,
         Header, HeaderError, Inputs, Outputs, RunError, RunOffset, Runs, RunsError,
-        SUPPORTED_VERSIONS, VersionError,
+        SUPPORTED_VERSIONS, VersionError, Window, WindowMut,
     };
     pub use crate::description::{
         DESCRIPTION_BYTES_MAX, DescribedParam, DescribedPort, Description, DescriptionError, Fault,
