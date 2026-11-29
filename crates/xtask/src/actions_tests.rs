@@ -2177,20 +2177,34 @@ fn rules() -> Vec<Rule> {
 
 /// The rules of the gates over what the history and the tree cite (#24 step 147).
 fn history_rules() -> Vec<Rule> {
-    vec![(
-        "commit_hashes_gate",
-        Action::HistoryGate,
-        "step: a tracked file names a commit by its hash: a.md:1: `1b2b3b4` names a commit by its hash, which a rebase rewrites: name it by its date and its content",
-        |fake| {
-            swap(
-                fake,
-                &format!("capture {}", crate::tests::HISTORY_LINES[0]),
-                "bbbbbbbbbb",
-                "1b2b3b4b5b",
-            );
-            put(fake, "a.md", "Since 1b2b3b4.\n");
-        },
-    )]
+    vec![
+        (
+            "citations_gate",
+            Action::HistoryGate,
+            "step: the history breaks the citation rules: commit 1b2b3b4: it cites `D15` bare, which reads as a finding of a review it does not name: write a decision as `decision D15`",
+            |fake| {
+                put(
+                    fake,
+                    &format!("capture {}", crate::tests::CITATIONS_LISTED.0),
+                    "\u{1e}1b2b3b4b5b\u{1f}docs: follow D15\n",
+                );
+            },
+        ),
+        (
+            "commit_hashes_gate",
+            Action::HistoryGate,
+            "step: a tracked file names a commit by its hash: a.md:1: `1b2b3b4` names a commit by its hash, which a rebase rewrites: name it by its date and its content",
+            |fake| {
+                swap(
+                    fake,
+                    &format!("capture {}", crate::tests::HISTORY_LINES[0]),
+                    "bbbbbbbbbb",
+                    "1b2b3b4b5b",
+                );
+                put(fake, "a.md", "Since 1b2b3b4.\n");
+            },
+        ),
+    ]
 }
 
 #[test]
@@ -2238,6 +2252,7 @@ const HISTORY_GATES: &[&str] = &[
     "history_gate",
     "breaking_bang_gate",
     "commit_hashes_gate",
+    "citations_gate",
 ];
 
 /// The gates a step doing `action` runs: every action is classed here, with no wildcard, so
@@ -2628,7 +2643,7 @@ fn stops_each_gate_at_whichever_read_fails() {
     // (the unviable gate's read of the GPU workspace's report added four, 2026-11-29; the
     // supply-chain step's read of the lock file and capture of the commit's date four more;
     // the loaded-files gate's optimized build three more; the zero tests step four more).
-    assert_eq!(calls, 1568, "every way each gate's calls fail");
+    assert_eq!(calls, 1570, "every way each gate's calls fail");
 }
 
 #[test]

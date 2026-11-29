@@ -10,7 +10,9 @@ use crate::{
     changes::{licenses, main_base, rust_mutants_of_changed_lines, rust_mutants_of_changes},
     citations::{citation_gate, citation_sources},
     cli::{bless, conformance},
-    commit_citations::{commit_hashes_gate, listed_commits},
+    commit_citations::{
+        CITATIONS_SINCE, citations_gate, citations_log_command, commit_hashes_gate, listed_commits,
+    },
     commits::SCOPES_SINCE,
     conflicts::{GIT_ATTRIBUTES, binary_suffixes, conflict_marker_gate},
     corpus::{CORPUS_EXEMPT, corpus_mutants},
@@ -149,8 +151,8 @@ pub(crate) fn is_deletion(object: &str) -> bool {
 }
 
 /// Reads the history of `main` and checks the gate's pins in it ([`pins_gate`]), then
-/// reads the history of `HEAD` and checks it, and that no tracked file names one of its
-/// commits by its hash ([`commit_hashes_gate`]).
+/// reads the history of `HEAD` and checks it, how its messages cite ([`citations_gate`]),
+/// and that no tracked file names one of its commits by its hash ([`commit_hashes_gate`]).
 pub(crate) fn history(runner: &mut dyn Runner) -> Result<(), Failure> {
     let (base, against) = main_base(runner, "the commits the history gate is pinned to")?;
     let ancestors = runner.capture(&pins_command(&base)).map_err(|failure| {
@@ -166,6 +168,9 @@ pub(crate) fn history(runner: &mut dyn Runner) -> Result<(), Failure> {
     let breaking = runner
         .capture(&breaking_log_command(BREAKING_SINCE))
         .map_err(|failure| Failure::from(format!("cannot read the history: {failure}")))?;
+    let cited = runner
+        .capture(&citations_log_command(CITATIONS_SINCE))
+        .map_err(|failure| Failure::from(format!("cannot read the history: {failure}")))?;
     let messages = messages?;
     let paths = tracked_text_files(runner)?;
     let sources = read_tracked_texts(runner, paths)?;
@@ -174,6 +179,7 @@ pub(crate) fn history(runner: &mut dyn Runner) -> Result<(), Failure> {
         history_gate(&messages, &files?, &scoped?),
         breaking_bang_gate(&breaking),
         commit_hashes_gate(&sources, &listed_commits(&messages), &pins),
+        citations_gate(&cited, &ancestors),
     ])
 }
 

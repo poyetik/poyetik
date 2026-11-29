@@ -591,6 +591,13 @@ pub(crate) const BREAKING_LISTED: (&str, &str) = (
     "",
 );
 
+/// How the fake lists the messages of the commits after the citation rules' boundary, and
+/// what it answers: none.
+pub(crate) const CITATIONS_LISTED: (&str, &str) = (
+    "git log --format=%x1e%H%x1f%B ee04972235e158a000f4eec8a317cd5323a38944..HEAD",
+    "",
+);
+
 /// The threads of the fake's machine: six, so that the jobs of a full check (three) differ
 /// from it.
 const FAKE_PARALLELISM: NonZeroUsize = NonZeroUsize::new(6).expect("six is not zero");
@@ -1441,14 +1448,20 @@ fn unviable_answers(fake: &mut Fake) {
     }
 }
 
-/// The fake's answers to the history listings: [`HISTORY_LINES`], then [`BREAKING_LISTED`].
+/// The fake's answers to the history listings: [`HISTORY_LINES`], then [`BREAKING_LISTED`]
+/// and [`CITATIONS_LISTED`].
 fn history_answers(fake: &mut Fake) {
-    for (line, text) in HISTORY_LINES.into_iter().chain([BREAKING_LISTED.0]).zip([
-        HISTORY,
-        HISTORY_FILES,
-        HISTORY_SCOPED,
-        BREAKING_LISTED.1,
-    ]) {
+    for (line, text) in HISTORY_LINES
+        .into_iter()
+        .chain([BREAKING_LISTED.0, CITATIONS_LISTED.0])
+        .zip([
+            HISTORY,
+            HISTORY_FILES,
+            HISTORY_SCOPED,
+            BREAKING_LISTED.1,
+            CITATIONS_LISTED.1,
+        ])
+    {
         let logged = fake
             .files
             .insert(format!("capture {line}"), text.to_owned());
@@ -2395,13 +2408,17 @@ pub(crate) const MAIN_BASE: (&str, &str) = (
 
 /// The commits the history gate is pinned to, written out: `SCOPES_SINCE`,
 /// `CHANGELOG_SINCE`, `BREAKING_SINCE`, then the one commit of `CI_MARKER_EXEMPT`.
-pub(crate) const PINS: [(&str, &str); 4] = [
+pub(crate) const PINS: [(&str, &str); 5] = [
     ("SCOPES_SINCE", "8ff0722ec0273e176d23865891563e8bbe8a1c41"),
     (
         "CHANGELOG_SINCE",
         "a6614dfa18a3b69634f7f581f711d3f509bb5115",
     ),
     ("BREAKING_SINCE", "8ff0722ec0273e176d23865891563e8bbe8a1c41"),
+    (
+        "CITATIONS_SINCE",
+        "ee04972235e158a000f4eec8a317cd5323a38944",
+    ),
     (
         "CI_MARKER_EXEMPT",
         "431b8a141a99759fb5c2a5adefd4fc551c43276c",
@@ -2415,7 +2432,8 @@ pub(crate) const PINS_LISTED: (&str, &str) = (
     "fed4560000000000000000000000000000000000\n\
      8ff0722ec0273e176d23865891563e8bbe8a1c41\n\
      431b8a141a99759fb5c2a5adefd4fc551c43276c\n\
-     a6614dfa18a3b69634f7f581f711d3f509bb5115\n",
+     a6614dfa18a3b69634f7f581f711d3f509bb5115\n\
+     ee04972235e158a000f4eec8a317cd5323a38944\n",
 );
 
 /// How the fake lists the record of the conformance references at the base of the
