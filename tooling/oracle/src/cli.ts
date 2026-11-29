@@ -99,6 +99,21 @@ function readText(io: Io, path: string, limit: number): string {
 }
 
 /**
+ * Reads the text file at `path`, of at most `limit` bytes, as strict UTF-8, a leading byte order
+ * mark kept, for a reader that holds a file to its exact text.
+ * @throws {Error} Naming `path` when the file cannot be read, is larger than `limit` or is not
+ * UTF-8, with the decoder's error as its cause.
+ */
+export function readExactText(io: Io, path: string, limit: number): string {
+  const bytes = io.readBytes(path, limit);
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch (error) {
+    throw new Error(`${path}: ${String(error)}`, { cause: error });
+  }
+}
+
+/**
  * Reads and parses the JSON file at `path`, of at most `limit` bytes, as strict UTF-8 (see
  * {@link readText}).
  * @throws {Error} Naming `path` when the file cannot be read, is larger than `limit`, or is
@@ -153,7 +168,7 @@ export function main(args: readonly string[], io: Io): number {
     return report(io, `visual oracle failed on ${visual} against ${images}`, () =>
       judgeVisual({
         cases: caseFiles(io, join(visual, "cases"), (path) => readText(io, path, MAX_VISUAL_CASE_BYTES)),
-        references: readJson(io, join(visual, "references.json"), MAX_VISUAL_REFERENCES_BYTES),
+        references: readExactText(io, join(visual, "references.json"), MAX_VISUAL_REFERENCES_BYTES),
         exported: new Set(io.list(images).filter((file) => file.endsWith(IMAGES_EXTENSION)).map((file) => file.slice(0, -IMAGES_EXTENSION.length))),
         withImages: (name, check) => io.withFile(join(images, `${name}${IMAGES_EXTENSION}`), check),
         commands: {

@@ -42,8 +42,8 @@ export interface Pieces {
 export interface VisualCorpus {
   /** Case name → the text of its case file, parsed by `parseVisualCase`. */
   readonly cases: ReadonlyMap<string, string>;
-  /** The parsed JSON of `references.json`. */
-  readonly references: unknown;
+  /** The text of `references.json`, as its file holds it (a byte order mark kept). */
+  readonly references: string;
   /** The names of the cases with an exported file, `<case>.rgba32f` without its extension. */
   readonly exported: ReadonlySet<string>;
   /**
@@ -74,22 +74,54 @@ export interface VisualCommands {
 const NOT_BLESSED = "a defect of the renderer or of the oracle: fix it, never bless the reference to hide it";
 
 /**
- * Reads `references.json`: case name → its image hash, 64 lowercase hexadecimal digits, as
- * `visual-cli bless` writes it.
- * @throws {InputError} When it is not an object, or names a hash that is not one.
+ * The text `visual-cli bless` writes for `hashes`: one name and its hash a line, two spaces in,
+ * the names in the order of their UTF-8 bytes, then a final newline; written again here from
+ * what bless writes, so that the oracle shares no code with it.
  */
-export function parseImageReferences(value: unknown): Map<string, string> {
+function blessedText(hashes: ReadonlyMap<string, string>): string {
+  const lines = [...hashes]
+    .sort(([one], [other]) => Buffer.compare(Buffer.from(one), Buffer.from(other)))
+    .map(([name, hash]) => `  ${JSON.stringify(name)}: ${JSON.stringify(hash)}`);
+  return `{\n${lines.join(",\n")}\n}\n`;
+}
+
+/**
+ * Reads the text of `references.json`: case name → its image hash, 64 lowercase hexadecimal
+ * digits, only exactly as `visual-cli bless` writes it, as visual-cli reads it: a file of another
+ * layout, order or spacing, a name written twice (where JSON keeps the last), a leading byte
+ * order mark or no case at all is refused, never read as holding what it seems to.
+ * @throws {InputError} When it is not JSON, not an object, names a hash that is not one or a
+ * name that is not well-formed Unicode (a lone surrogate, which JSON writes back unchanged but
+ * visual-cli refuses), names no case, or is not as bless writes it.
+ */
+export function parseImageReferences(text: string): Map<string, string> {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    throw new InputError(`references.json is not JSON (${String(error)})`);
+  }
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new InputError("references.json is not an object");
   }
-  return new Map(
+  const hashes = new Map(
     Object.entries(value).map(([name, hash]) => {
       if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) {
         throw new InputError(`references.json: ${name} is not a SHA-256 hash`);
       }
+      if (/\p{Cs}/u.test(name)) {
+        throw new InputError("references.json: a name is not well-formed Unicode");
+      }
       return [name, hash];
     }),
   );
+  if (hashes.size === 0) {
+    throw new InputError("references.json names no case");
+  }
+  if (text !== blessedText(hashes)) {
+    throw new InputError("references.json is not as visual-cli bless writes it (names sorted, one a line, two spaces in, a final newline)");
+  }
+  return hashes;
 }
 
 /** Where the bytes of `expected` and `found` first differ, as the pixel and channel they belong to, with both values' bits. */
@@ -183,11 +215,9 @@ export function judgeVisual(corpus: VisualCorpus): Verdict {
     lines.push(`FAIL     ${line}`);
     failures += 1;
   };
+  // Never empty: references naming no case are refused, since a corpus judged empty would prove
+  // nothing.
   const names = [...new Set([...corpus.cases.keys(), ...references.keys(), ...corpus.exported])].sort();
-  if (names.length === 0) {
-    // A corpus judged empty proves nothing: it is a failure, not a pass.
-    return { lines: ["FAIL     the visual corpus has no case"], failures: 1 };
-  }
   for (const name of names) {
     const text = corpus.cases.get(name);
     const reference = references.get(name);
