@@ -30,7 +30,7 @@ use crate::{
     test_code::{in_crate, under_root},
     unsafety::test_declarations,
     workspace::{
-        CHANGES_DIFF, CargoWorkspace, CrateRole, Extent, GPU_WORKSPACE, MAIN_BASES, MUTATION_BASES,
+        CHANGES_DIFF, CargoWorkspace, CrateRole, GPU_WORKSPACE, MAIN_BASES, MUTATION_BASES,
         RUST_CRATES, RustCrate, code_sources,
     },
 };
@@ -1423,7 +1423,7 @@ pub(crate) fn rust_mutants_of_changes(
             out,
             &format!("  {GPU_WORKSPACE} reached: every mutant of the GPU workspace"),
         )?;
-        gpu_mutants(runner, out, Extent::Partial)?;
+        gpu_mutants(runner, out)?;
     }
     Ok(())
 }
@@ -1616,7 +1616,7 @@ pub(crate) fn rust_mutants_of_changed_lines(
                  mutated alone"
             ),
         )?;
-        gpu_mutants(runner, out, Extent::Partial)?;
+        gpu_mutants(runner, out)?;
     }
     Ok(())
 }

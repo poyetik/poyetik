@@ -1396,6 +1396,8 @@ fn unviable_answers(fake: &mut Fake) {
         "crates/a/src/b.rs: replace f -> T with Default::default() -- T has no Default\n";
     for (path, text) in [
         (UNVIABLE_REPORT.to_owned(), report.to_owned()),
+        // The GPU workspace's run, which found no unviable mutant.
+        (super::GPU_UNVIABLE_REPORT.to_owned(), String::new()),
         (UNVIABLE_REVIEWED.to_owned(), reviewed.to_owned()),
         // The same reviews at the merge base with main: none added since the last version.
         (
@@ -2079,11 +2081,8 @@ pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
             }
             Action::Coverage(coverage) => format!("coverage {}", coverage.command().line()),
             Action::CoverageLocality => "coverage locality".to_owned(),
-            Action::GpuMutants(extent) => {
-                format!(
-                    "gpu mutants ({extent:?}) {}",
-                    super::gpu_mutants_command().line()
-                )
+            Action::GpuMutants => {
+                format!("gpu mutants {}", super::gpu_mutants_command().line())
             }
             Action::RustMutantsOfChanges { jobs } => {
                 format!("rust mutants of the changes ({jobs} jobs)")
@@ -2442,7 +2441,7 @@ pub(crate) const FAKE_WORDS: &str = "forbid node -> box -- the glossary\n";
 
 /// The parts of the full check, by name, in order: the matrix of the CI workflow, then the
 /// final part.
-pub(crate) const PART_NAMES: [&str; 21] = [
+pub(crate) const PART_NAMES: [&str; 26] = [
     "rust",
     "coverage",
     "mutation-0",
@@ -2453,6 +2452,11 @@ pub(crate) const PART_NAMES: [&str; 21] = [
     "mutation-5",
     "mutation-6",
     "mutation-7",
+    "mutation-8",
+    "mutation-9",
+    "mutation-10",
+    "mutation-11",
+    "mutation-visual",
     "miri",
     "gates",
     "tooling-config",

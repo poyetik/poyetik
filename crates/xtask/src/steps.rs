@@ -116,10 +116,10 @@ pub enum Action {
     /// [`MUTANTS_OUT`], then the doc-test pass of the
     /// mutants it missed (`mutants_with_doc_tests`, `doc_test_pass_command`).
     RustMutants(Cmd),
-    /// Run every mutant of the GPU workspace ([`gpu_mutants_command`]), then add its
-    /// unviable mutants to the root's report of a run of this extent, their paths from the
-    /// root.
-    GpuMutants(Extent),
+    /// Run every mutant of the GPU workspace ([`gpu_mutants_command`]), then write its
+    /// unviable mutants, their paths from the root, to
+    /// [`GPU_UNVIABLE_REPORT`](crate::workspace::GPU_UNVIABLE_REPORT).
+    GpuMutants,
     /// Run cargo-mutants on the changes of [`Mode::Changes`]: the diff since the merge base
     /// of [`MUTATION_BASES`](crate::workspace::MUTATION_BASES), written to [`CHANGES_DIFF`]; nothing when there is no change.
     RustMutantsOfChanges {
@@ -390,7 +390,7 @@ impl Action {
             | Self::CoverageLocality
             | Self::RustMutants(_)
             | Self::RustMutantsOfChanges { .. }
-            | Self::GpuMutants(_)
+            | Self::GpuMutants
             | Self::CorpusMutants(_)
             | Self::RustMutantsOfChangedLines { .. }
             | Self::Conformance
@@ -425,7 +425,7 @@ impl Action {
         match self {
             Self::Run(cmd) | Self::ToolGate(cmd) => runs_gpu_command(cmd),
             Self::Coverage(coverage) => coverage.krate.workspace == CargoWorkspace::Gpu,
-            Self::GpuMutants(_)
+            Self::GpuMutants
             | Self::DocTests
             | Self::RustMutantsOfChanges { .. }
             | Self::RustMutantsOfChangedLines { .. } => true,
@@ -1484,12 +1484,12 @@ fn unviable_step(extent: Extent) -> Step {
     }
 }
 
-/// Every mutant of the GPU workspace, its unviable ones added to the root's report of a
-/// run of `extent` ([`Action::GpuMutants`]).
-fn gpu_mutants_step(extent: Extent) -> Step {
+/// Every mutant of the GPU workspace, its unviable ones in a report of their own
+/// ([`Action::GpuMutants`]).
+fn gpu_mutants_step() -> Step {
     Step {
         name: format!("Rust mutation testing{}", CargoWorkspace::Gpu.label()),
-        action: Action::GpuMutants(extent),
+        action: Action::GpuMutants,
     }
 }
 
@@ -1518,22 +1518,17 @@ pub(crate) fn rust_mutation_steps(mode: Mode) -> Vec<(Role, Step)> {
         ),
         (Role::AcrossShards, unviable_step(extent)),
     ];
-    // The GPU workspace's mutants: every one in a full check (in the first shard of CI),
-    // after the root's, whose report they add to; in the default check, only when the
-    // changes reach its crate, by the changes' own run (`rust_mutants_of_changes`).
+    // The GPU workspace's mutants: every one in a full check (in CI, a part of their own
+    // beside the root's shards, which they need nothing of: their unviable mutants have a
+    // report of their own); in the default check, only when the changes reach its crate, by
+    // the changes' own run (`rust_mutants_of_changes`).
     if matches!(mode, Mode::Full { .. }) {
-        steps.insert(
-            2,
-            (
-                Role::Proof(Part::Mutation(Shard::FIRST)),
-                gpu_mutants_step(extent),
-            ),
-        );
+        steps.insert(2, (Role::Proof(Part::VisualMutation), gpu_mutants_step()));
     }
-    // The corpus's adequacy: its own report, in the first shard of CI with the GPU
-    // workspace's mutants (`corpus`).
+    // The corpus's adequacy: its own report, in CI in the part of the GPU workspace's
+    // mutants (`corpus`).
     steps.extend(tagged(
-        Role::Proof(Part::Mutation(Shard::FIRST)),
+        Role::Proof(Part::VisualMutation),
         corpus_steps(mode).to_vec(),
     ));
     if matches!(mode, Mode::Changes { .. }) {
@@ -2058,7 +2053,7 @@ pub(crate) const fn default_rank(role: Role) -> Option<u8> {
         Role::Proof(Part::Coverage) => Some(2),
         Role::Proof(Part::Miri) => Some(3),
         Role::Proof(Part::Package(_)) => Some(4),
-        Role::Proof(Part::Mutation(_) | Part::Final)
+        Role::Proof(Part::Mutation(_) | Part::VisualMutation | Part::Final)
         | Role::EveryShard
         | Role::Sharded
         | Role::AcrossShards => Some(5),
@@ -2235,7 +2230,7 @@ impl NativePart {
                 workspace_tests_step(CargoWorkspace::Gpu),
                 gpu_time_step(),
                 fresh_mutation_report_step(),
-                gpu_mutants_step(Extent::Partial),
+                gpu_mutants_step(),
                 unviable_step(Extent::Partial),
             ],
         }

@@ -10,9 +10,9 @@ use crate::tests::{
     untested_targets_gate, unviable_names_gate, visual_binaries, visual_crates, visual_steps,
 };
 use crate::{
-    Action, CARGO_TOML, CHANGELOG, Cmd, Coverage, Dir, EQUIVALENT_REVIEWED, Extent, Failure,
-    MUTANTS_OUT, Mode, PACKAGES, Step, UNSAFE_FILES, UNVIABLE_REPORT, UNVIABLE_REVIEWED,
-    check_steps, package_jsons, run_steps,
+    Action, CARGO_TOML, CHANGELOG, Cmd, Coverage, Dir, EQUIVALENT_REVIEWED, Failure, MUTANTS_OUT,
+    Mode, PACKAGES, Step, UNSAFE_FILES, UNVIABLE_REPORT, UNVIABLE_REVIEWED, check_steps,
+    package_jsons, run_steps,
 };
 
 /// What each step of the default check does, in order, as `command_lines` says it.
@@ -494,11 +494,11 @@ fn prepares_what_a_part_needs_before_its_first_step_in_the_default_check() {
 fn without_gpu_mutants(full: Vec<Step>) -> Vec<Step> {
     let gpu = full
         .iter()
-        .filter(|step| matches!(step.action, Action::GpuMutants(Extent::Complete)))
+        .filter(|step| matches!(step.action, Action::GpuMutants))
         .count();
     assert_eq!(gpu, 1, "the GPU workspace's mutants, once, every one");
     full.into_iter()
-        .filter(|step| !matches!(step.action, Action::GpuMutants(_)))
+        .filter(|step| !matches!(step.action, Action::GpuMutants))
         .collect()
 }
 
@@ -832,10 +832,12 @@ fn nextest_reads() -> usize {
 /// and the root's manifest read by the gates that check them (17, counted on a run,
 /// 2026-11-16); its two builds the loaded-files gate reads, the code's and the tests' (3,
 /// counted on a run, 2026-11-19); and its shader test, read by the loaded-files gate for
-/// the shaders it validates and by the nine gates of every Rust source (1 + 9).
-/// Roadmap #24 step 107 derives each count from the registries.
+/// the shaders it validates and by the nine gates of every Rust source (1 + 9); and its
+/// report of unviable mutants, which the fake holds, read by the unviable gate beside the
+/// root's and by the citation gate as every tracked text file (2, counted on a run,
+/// 2026-11-29). Roadmap #24 step 107 derives each count from the registries.
 const fn gpu_operations() -> usize {
-    17 + 3 + 1 + 9
+    17 + 3 + 1 + 9 + 2
 }
 
 /// What the page adds to a default run: the coordinating layer's crate and the page
@@ -1146,9 +1148,9 @@ fn fails_when_unviable_files_are_missing_or_unreviewed() {
     };
     assert_eq!(
         run_steps(&check_steps(full), &mut no_report, &mut Vec::new()),
-        // Refused first by the GPU workspace's mutation testing, which adds to that report.
+        // Refused by the unviable gate, which reads it after a complete run.
         failed(format!(
-            "Rust mutation testing (GPU workspace): cannot read {UNVIABLE_REPORT}: missing"
+            "Rust unviable mutants reviewed: cannot read {UNVIABLE_REPORT}: missing"
         )),
         "a full run always writes its report"
     );
@@ -1418,7 +1420,7 @@ const fn carries_its_problems_alone(action: &Action) -> bool {
         | Action::RustMutants(_)
         | Action::Coverage(_)
         | Action::CoverageLocality
-        | Action::GpuMutants(_)
+        | Action::GpuMutants
         | Action::CorpusMutants(_)
         | Action::RustMutantsOfChanges { .. }
         | Action::RustMutantsOfChangedLines { .. }
@@ -3028,7 +3030,7 @@ fn rustdoc_checks_the_error_code_of_the_fixture_under_the_variable() {
 }
 
 #[test]
-fn adds_the_gpu_workspaces_unviable_mutants_to_the_roots_report() {
+fn writes_the_gpu_workspaces_unviable_mutants_to_a_report_of_their_own() {
     let command = crate::gpu_mutants_command();
     assert!(
         command
@@ -3059,7 +3061,7 @@ fn adds_the_gpu_workspaces_unviable_mutants_to_the_roots_report() {
         jobs: NonZeroUsize::MIN,
     })
     .into_iter()
-    .filter(|step| matches!(step.action, Action::GpuMutants(_)))
+    .filter(|step| matches!(step.action, Action::GpuMutants))
     .collect();
     let report = format!("{}/mutants.out/unviable.txt", crate::GPU_MUTANTS_OUT);
     let mut fake = passing();
@@ -3072,11 +3074,16 @@ fn adds_the_gpu_workspaces_unviable_mutants_to_the_roots_report() {
         .insert(report.clone(), "src/lib.rs: s\nsrc/lib.rs: t\n".to_owned());
     assert_eq!(run_steps(&gpu, &mut fake, &mut Vec::new()), Ok(()));
     assert_eq!(
+        fake.files
+            .get(crate::GPU_UNVIABLE_REPORT)
+            .map(String::as_str),
+        Some("crates/visual-gpu/src/lib.rs: s\ncrates/visual-gpu/src/lib.rs: t\n"),
+        "the GPU workspace's, from the root, in a report of their own"
+    );
+    assert_eq!(
         fake.files.get(UNVIABLE_REPORT).map(String::as_str),
-        Some(
-            "crates/a/src/b.rs: r\ncrates/visual-gpu/src/lib.rs: s\ncrates/visual-gpu/src/lib.rs: t\n"
-        ),
-        "the root's, then the GPU workspace's, from the root"
+        Some("crates/a/src/b.rs: r\n"),
+        "the root's report untouched"
     );
     let name = "Rust mutation testing (GPU workspace)";
     for (broken, expected) in [
@@ -3088,8 +3095,11 @@ fn adds_the_gpu_workspaces_unviable_mutants_to_the_roots_report() {
             ),
         ),
         (
-            format!("write {UNVIABLE_REPORT}"),
-            format!("{name}: cannot write {UNVIABLE_REPORT}: read-only"),
+            format!("write {}", crate::GPU_UNVIABLE_REPORT),
+            format!(
+                "{name}: cannot write {}: read-only",
+                crate::GPU_UNVIABLE_REPORT
+            ),
         ),
     ] {
         let mut broken_fake = passing();
@@ -3106,6 +3116,33 @@ fn adds_the_gpu_workspaces_unviable_mutants_to_the_roots_report() {
         run_steps(&gpu, &mut unreported, &mut Vec::new()),
         failed(format!("{name}: cannot read {report}: missing")),
         "a complete run always writes its report"
+    );
+}
+
+#[test]
+fn writes_the_gpu_workspaces_unviable_mutants_without_a_run_of_the_roots() {
+    let gpu: Vec<Step> = check_steps(Mode::Full {
+        jobs: NonZeroUsize::MIN,
+    })
+    .into_iter()
+    .filter(|step| matches!(step.action, Action::GpuMutants))
+    .collect();
+    let report = format!("{}/mutants.out/unviable.txt", crate::GPU_MUTANTS_OUT);
+    let mut alone = passing();
+    let _no_root = alone.files.remove(UNVIABLE_REPORT);
+    let _gpu_alone = alone.files.insert(report, "src/lib.rs: s\n".to_owned());
+    assert_eq!(
+        run_steps(&gpu, &mut alone, &mut Vec::new()),
+        Ok(()),
+        "no run of the root's needed, as in CI's part of the mutants not split"
+    );
+    assert_eq!(
+        alone
+            .files
+            .get(crate::GPU_UNVIABLE_REPORT)
+            .map(String::as_str),
+        Some("crates/visual-gpu/src/lib.rs: s\n"),
+        "its report written all the same"
     );
 }
 
@@ -3164,7 +3201,7 @@ fn tells_the_steps_that_run_code_of_the_gpu_workspace() {
         "the coverage of the GPU workspace's one crate alone, its library and its binary"
     );
     for action in [
-        Action::GpuMutants(Extent::Complete),
+        Action::GpuMutants,
         Action::DocTests,
         Action::RustMutantsOfChanges { jobs: FAKE_JOBS },
     ] {
@@ -3220,7 +3257,7 @@ fn runs_in_each_native_part_what_ci_cannot_prove() {
                 format!("Root: {} --workspace --locked -- --include-ignored", gpu.replacen("cargo", "cargo test", 1)),
                 format!("Root: {} --locked --quiet -- check", gpu.replacen("cargo", "cargo run", 1)),
                 "fresh mutants.out".to_owned(),
-                format!("gpu mutants (Partial) {}", crate::gpu_mutants_command().line()),
+                format!("gpu mutants {}", crate::gpu_mutants_command().line()),
                 "unviable gate (Partial)".to_owned(),
             ],
         ),
@@ -3257,8 +3294,8 @@ fn runs_in_each_native_part_what_ci_cannot_prove() {
 #[test]
 fn types_each_native_step_once_as_the_checks_type_it() {
     // Each step of a native part is a step of the default or the full check, the same name
-    // and the same action, but the one only the native check runs: every mutant of the GPU
-    // workspace as a partial run, the root's not run.
+    // and the same action: every mutant of the GPU workspace is the full check's own step,
+    // which needs no run of the root's, its unviable mutants in a report of their own.
     let jobs = FAKE_JOBS;
     let checks: Vec<Step> = [Mode::Full { jobs }, Mode::Changes { jobs }]
         .into_iter()
@@ -3272,8 +3309,8 @@ fn types_each_native_step_once_as_the_checks_type_it() {
         .collect();
     assert_eq!(
         own,
-        ["Rust mutation testing (GPU workspace)"],
-        "the steps of the native check alone"
+        Vec::<String>::new(),
+        "no step of the native check's own"
     );
 }
 

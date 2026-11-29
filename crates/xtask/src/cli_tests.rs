@@ -349,10 +349,7 @@ fn mutates_every_mutant_of_the_gpu_workspace_for_a_target_in_it() {
         "preflight".to_owned(),
         "mutant left gate".to_owned(),
         "fresh mutants.out".to_owned(),
-        format!(
-            "gpu mutants (Partial) {}",
-            crate::gpu_mutants_command().line()
-        ),
+        format!("gpu mutants {}", crate::gpu_mutants_command().line()),
         "unviable gate (Partial)".to_owned(),
     ];
     assert_eq!(lines("visual-gpu"), gpu, "the GPU workspace's crate");
@@ -403,6 +400,7 @@ fn cli_mutates_one_target() {
                 "cargo mutants --no-config --output=. --cap-lints=true --gitignore=true --cargo-arg=--locked --cargo-arg=--config=profile.test.debug=false --cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \"--as=4294967296\"] --test-tool=nextest --cargo-test-arg=--max-fail=1:immediate --cargo-test-arg=--no-tests=warn --package audio-core --jobs 3 --timeout-multiplier 15 --minimum-test-timeout 60 -- -- --include-ignored",
                 "read mutants.out/log/baseline.log",
                 "read mutants.out/unviable.txt",
+                "read mutants.out/unviable-gpu.txt",
                 "read mutants-unviable.txt",
             ]
         ]
@@ -1804,8 +1802,8 @@ fn refuses_usage_errors_in_one_line() {
         (vec!["check", "--gates", "x"], CHECK_USAGE),
         (vec!["check", "--full", "--gates"], CHECK_USAGE),
         (
-            vec!["check", "--full", "--part", "mutation-8"],
-            "unknown part \"mutation-8\" (see: cargo xtask list --full --parts)",
+            vec!["check", "--full", "--part", "mutation-12"],
+            "unknown part \"mutation-12\" (see: cargo xtask list --full --parts)",
         ),
         (
             vec!["check", "--full", "--part", "tooling/config"],
@@ -1996,6 +1994,7 @@ fn cli_mutates_the_lines_changed_since_a_revision() {
     assert!(
         changed.ran.ends_with(&[
             "read mutants.out/unviable.txt".to_owned(),
+            "read mutants.out/unviable-gpu.txt".to_owned(),
             "read mutants-unviable.txt".to_owned()
         ]),
         "its unviable mutants gated: {:?}",

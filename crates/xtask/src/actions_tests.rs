@@ -33,12 +33,44 @@ fn only_a_partial_run_may_leave_no_unviable_report() {
         Ok(()),
         "cargo-mutants writes no report when the changes hold no mutant"
     );
+    let mut partial_gpu = passing();
+    let _gpu_report = partial_gpu.files.remove(crate::GPU_UNVIABLE_REPORT);
+    assert_eq!(
+        run_steps(&gate(Extent::Partial), &mut partial_gpu, &mut Vec::new()),
+        Ok(()),
+        "the GPU workspace's run writes none when the changes do not reach it"
+    );
     let mut complete = passing();
     let _complete = complete.files.remove(UNVIABLE_REPORT);
     assert_eq!(
         run_steps(&gate(Extent::Complete), &mut complete, &mut Vec::new()),
         failed(format!("gate: cannot read {UNVIABLE_REPORT}: missing")),
         "a complete run always writes it"
+    );
+    let mut complete_gpu = passing();
+    let _gpu_missing = complete_gpu.files.remove(crate::GPU_UNVIABLE_REPORT);
+    assert_eq!(
+        run_steps(&gate(Extent::Complete), &mut complete_gpu, &mut Vec::new()),
+        failed(format!(
+            "gate: cannot read {}: missing",
+            crate::GPU_UNVIABLE_REPORT
+        )),
+        "nor the GPU workspace's, which a complete run always writes"
+    );
+    let mut both = passing();
+    let _gpu_unviable = both.files.insert(
+        crate::GPU_UNVIABLE_REPORT.to_owned(),
+        "crates/visual-gpu/src/lib.rs:1:1: replace f -> T with Default::default()\n".to_owned(),
+    );
+    assert_eq!(
+        run_steps(&gate(Extent::Complete), &mut both, &mut Vec::new())
+            .map_err(|failure| failure.summary),
+        Err(
+            "gate: unviable mutants must be reviewed in mutants-unviable.txt: not reviewed: \
+             crates/visual-gpu/src/lib.rs: replace f -> T with Default::default()"
+                .to_owned()
+        ),
+        "the gate reads the GPU workspace's report beside the root's"
     );
     let mut unreadable = Unreadable(passing());
     assert_eq!(
@@ -954,11 +986,10 @@ fn reads_the_gpu_workspace_s_baseline_and_slow_group_for_its_test_order() {
         format!("{}/unviable.txt", crate::GPU_MUTANTS_REPORT),
         String::new(),
     );
-    let _root = fake.files.insert(UNVIABLE_REPORT.to_owned(), String::new());
     let mut out = Vec::new();
     let step = Step {
         name: "g".to_owned(),
-        action: Action::GpuMutants(Extent::Complete),
+        action: Action::GpuMutants,
     };
     assert_eq!(run_steps(&[step], &mut fake, &mut out), Ok(()));
     let said = String::from_utf8(out).expect("UTF-8");
@@ -2235,7 +2266,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::Run(_)
         | Action::ToolGate(_)
         | Action::RustMutants(_)
-        | Action::GpuMutants(_)
+        | Action::GpuMutants
         | Action::RustMutantsOfChanges { .. }
         | Action::RustMutantsOfChangedLines { .. }
         | Action::Bless(_)
@@ -2511,8 +2542,9 @@ fn stops_each_gate_at_whichever_read_fails() {
         }
     }
     assert_eq!(unnamed, Vec::<String>::new(), "each failure named");
-    // Exact, so that a gate whose calls are no longer all broken, or a new call, shows here.
-    assert_eq!(calls, 1372, "every way each gate's calls fail");
+    // Exact, so that a gate whose calls are no longer all broken, or a new call, shows here
+    // (the unviable gate's read of the GPU workspace's report added four, 2026-11-29).
+    assert_eq!(calls, 1376, "every way each gate's calls fail");
 }
 
 #[test]

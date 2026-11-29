@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- xtask's `Part::VisualMutation`, the part of the full check that runs the mutants not split (the GPU workspace's, and the visual corpus's adequacy), named `mutation-visual`; `GPU_UNVIABLE_REPORT`, the GPU workspace's unviable mutants in a report of their own, their paths from the root; `UNVIABLE_UPLOAD`, the pattern by which each CI job uploads both reports; and `gpu_unviable_report`, where the final part reads the GPU workspace's.
+
+### Changed
+
+- **Breaking (`xtask`):** `Action::GpuMutants` takes no extent: the GPU workspace's run writes its unviable mutants to `GPU_UNVIABLE_REPORT` instead of adding them to the root's report, so that it needs no run of the root's; the unviable gate (`Action::UnviableGate`) reads both, each required after a complete run, and `Action::ShardsUnviableGate` the GPU workspace's from the part that runs its mutants (the parts gate requires it).
+- CI runs the root's Rust mutants in twelve shards instead of eight (`MUTATION_SHARDS`), and the GPU workspace's mutants with the visual corpus's in `mutation-visual`, where the first shard ran them after its own, so that no shard waits for them (`crates/xtask/README.md`, "Measured choices of the check's speed").
+
+### Removed
+
+- **Breaking (`xtask`):** `Shard::FIRST`, the shard that ran the mutants not split, which the part `mutation-visual` runs now.
+
 ## [0.16.0] - 2026-11-29
 
 ### Added

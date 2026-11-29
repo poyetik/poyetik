@@ -6,7 +6,7 @@ use crate::{
     steps::{Failure, step_verdict},
     workspace::{
         COVERAGE_DIR, CargoWorkspace, NIGHTLY_TOOLCHAIN, PACKAGES, UNVIABLE_REPORT,
-        typescript_reports,
+        UNVIABLE_UPLOAD, typescript_reports,
     },
 };
 
@@ -304,7 +304,7 @@ pub(crate) fn parts_job(ci: &str, timeout: u32) -> Vec<String> {
 /// all of them whatever fails (every part of [`matrix_parts`](crate::commits::matrix_parts) for a full check), after the
 /// browsers and the audio output ([`AUDIO_SINK`]) its live tests need, and the software
 /// GPU ([`SOFTWARE_GPU`]) its GPU tests need; each uploads the
-/// unviable mutants of its shard, if it ran one, as the artifact `unviable-<part>`
+/// unviable mutants it found, if it ran mutants ([`UNVIABLE_UPLOAD`]), as the artifact `unviable-<part>`
 /// ([`UNVIABLE_ARTIFACT`]), and, when it failed, every report ([`failure_uploads`]). The
 /// job `final` runs only when every part ran, needs every one, downloads their unviable
 /// mutants below [`SHARD_REPORTS`] and runs the final part, which reviews them together:
@@ -359,7 +359,7 @@ pub fn workflow_text() -> Vec<String> {
         "      - uses: actions/upload-artifact@".to_owned(),
         "        with:".to_owned(),
         format!("          name: {UNVIABLE_ARTIFACT}{each}"),
-        format!("          path: {UNVIABLE_REPORT}"),
+        format!("          path: {UNVIABLE_UPLOAD}"),
         "          if-no-files-found: ignore".to_owned(),
         "      - uses: actions/upload-artifact@".to_owned(),
         format!("        {failure}"),

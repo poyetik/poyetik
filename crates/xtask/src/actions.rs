@@ -75,10 +75,10 @@ use crate::{
     vocabulary::{VOCABULARY, vocabulary_gate, vocabulary_sources},
     workflow::NODE_VERSION_FILE,
     workspace::{
-        CargoWorkspace, EQUIVALENT_REVIEWED, Extent, GPU_MUTANTS_REPORT, GPU_WORKSPACE, Mode,
-        OnFailure, PACKAGES, Package, RUST_CRATES, UNVIABLE_REPORT, UNVIABLE_REVIEWED,
-        code_sources, library_lints_gate, no_std_portability_gate, package_jsons,
-        source_kinds_gate, stryker_sources, ts_sources,
+        CargoWorkspace, EQUIVALENT_REVIEWED, Extent, GPU_MUTANTS_REPORT, GPU_UNVIABLE_REPORT,
+        GPU_WORKSPACE, Mode, OnFailure, PACKAGES, Package, RUST_CRATES, UNVIABLE_REPORT,
+        UNVIABLE_REVIEWED, code_sources, library_lints_gate, no_std_portability_gate,
+        package_jsons, source_kinds_gate, stryker_sources, ts_sources,
     },
 };
 
@@ -686,23 +686,40 @@ pub(crate) fn disabled_mutants(runner: &mut dyn Runner) -> Result<Vec<Disable>, 
     Ok(found.into_iter().map(|(disable, _)| disable).collect())
 }
 
-/// The unviable mutants cargo-mutants reported ([`UNVIABLE_REPORT`]) in a run of `extent`.
+/// The unviable mutants of a run of `extent`: the root's ([`UNVIABLE_REPORT`]), then the GPU
+/// workspace's ([`GPU_UNVIABLE_REPORT`]), each read by [`unviable_file`].
 ///
-/// cargo-mutants writes no report when the changes hold no mutant, and its report directory
-/// was emptied just before it ran: after a partial run, a missing report means none found.
-/// A complete run always writes it.
+/// # Errors
+///
+/// Returns why a report cannot be read.
+pub(crate) fn unviable_report(runner: &mut dyn Runner, extent: Extent) -> Result<String, Failure> {
+    Ok(format!(
+        "{}{}",
+        unviable_file(runner, UNVIABLE_REPORT, extent)?,
+        unviable_file(runner, GPU_UNVIABLE_REPORT, extent)?
+    ))
+}
+
+/// The unviable mutants of the report `path` in a run of `extent`.
+///
+/// cargo-mutants writes no report when the changes hold no mutant, the GPU workspace's run
+/// writes none when the changes do not reach it, and the report directory was emptied just
+/// before they ran: after a partial run, a missing report means none found. A complete run
+/// always writes both.
 ///
 /// # Errors
 ///
 /// Returns why the report cannot be read.
-pub(crate) fn unviable_report(runner: &mut dyn Runner, extent: Extent) -> Result<String, Failure> {
-    match (runner.read(UNVIABLE_REPORT), extent) {
+pub(crate) fn unviable_file(
+    runner: &mut dyn Runner,
+    path: &str,
+    extent: Extent,
+) -> Result<String, Failure> {
+    match (runner.read(path), extent) {
         (Err(error), Extent::Partial) if error.kind() == io::ErrorKind::NotFound => {
             Ok(String::new())
         }
-        (read, _) => {
-            read.map_err(|error| Failure::from(format!("cannot read {UNVIABLE_REPORT}: {error}")))
-        }
+        (read, _) => read.map_err(|error| Failure::from(format!("cannot read {path}: {error}"))),
     }
 }
 
@@ -848,29 +865,23 @@ pub(crate) fn mutants_with_doc_tests(
     )
 }
 
-/// Runs every mutant of the GPU workspace ([`gpu_mutants_command`]), then adds the unviable
-/// mutants it reported to [`UNVIABLE_REPORT`], the root's run of `extent` (created when a
-/// partial run wrote none: [`unviable_report`]), each path from the root
-/// ([`GPU_WORKSPACE`] before it), so that the one review gate reads both.
+/// Runs every mutant of the GPU workspace ([`gpu_mutants_command`]), then writes the unviable
+/// mutants it reported to [`GPU_UNVIABLE_REPORT`], each path from the root ([`GPU_WORKSPACE`]
+/// before it), so that the review gate reads them beside the root's ([`unviable_report`])
+/// without depending on a run of the root's.
 ///
 /// # Errors
 ///
 /// Returns why the run failed (a mutant missed, even by the doc tests
-/// ([`mutants_with_doc_tests`]), or timed out among them), or why a report cannot be read
-/// (the root's missing after a complete run among them) or written.
-pub(crate) fn gpu_mutants(
-    runner: &mut dyn Runner,
-    out: &mut dyn Write,
-    extent: Extent,
-) -> Result<(), Failure> {
+/// ([`mutants_with_doc_tests`]), or timed out among them), or why its report cannot be read
+/// or written.
+pub(crate) fn gpu_mutants(runner: &mut dyn Runner, out: &mut dyn Write) -> Result<(), Failure> {
     mutants_with_doc_tests(runner, out, &gpu_mutants_command(), CargoWorkspace::Gpu)?;
     let report = format!("{GPU_MUTANTS_REPORT}/unviable.txt");
     let gpu = read_file(runner, &report)?;
-    let root = unviable_report(runner, extent)?;
-    let added = from_the_root(&gpu);
     runner
-        .write(UNVIABLE_REPORT, &format!("{root}{added}"))
-        .map_err(|error| Failure::from(format!("cannot write {UNVIABLE_REPORT}: {error}")))
+        .write(GPU_UNVIABLE_REPORT, &from_the_root(&gpu))
+        .map_err(|error| Failure::from(format!("cannot write {GPU_UNVIABLE_REPORT}: {error}")))
 }
 
 /// The mutants of `listed`, one a line as cargo-mutants of the GPU workspace writes them
@@ -1345,7 +1356,7 @@ pub(crate) fn run_action(
         }
         Action::EquivalentGate => equivalents(runner),
         Action::RustMutants(cmd) => mutants_with_doc_tests(runner, out, cmd, CargoWorkspace::Root),
-        Action::GpuMutants(extent) => gpu_mutants(runner, out, *extent),
+        Action::GpuMutants => gpu_mutants(runner, out),
         Action::CorpusMutants(mode) => corpus_mutants(runner, out, *mode),
         Action::RustMutantsOfChanges { jobs } => rust_mutants_of_changes(runner, out, *jobs),
         Action::RustMutantsOfChangedLines { jobs, since } => {

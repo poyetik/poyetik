@@ -41,6 +41,7 @@ fn mutates_the_changes_since_the_merge_base_with_the_upstream() {
             "cargo mutants --no-config --output=. --cap-lints=true --gitignore=true --cargo-arg=--locked --cargo-arg=--config=profile.test.debug=false --cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \"--as=4294967296\"] --test-tool=nextest --cargo-test-arg=--max-fail=1:immediate --cargo-test-arg=--no-tests=warn --workspace --in-diff target/xtask/changes.diff --jobs 3 --timeout-multiplier 15 --minimum-test-timeout 60 -- -- --include-ignored",
             "read mutants.out/log/baseline.log",
             "read mutants.out/unviable.txt",
+            "read mutants.out/unviable-gpu.txt",
             "read mutants-unviable.txt",
         ],
         "the diff since the merge base is written, then mutated; a change to no crate's test \
@@ -3565,8 +3566,13 @@ fn every_mutants_target_reaching_another_workspace_reviews_its_unviable_mutants(
                 &mut fake,
                 &mut Vec::new(),
             );
+            let written = if krate.workspace == crate::CargoWorkspace::Gpu {
+                crate::GPU_UNVIABLE_REPORT
+            } else {
+                UNVIABLE_REPORT
+            };
             assert_eq!(
-                fake.files.get(UNVIABLE_REPORT).cloned(),
+                fake.files.get(written).cloned(),
                 Some(format!(
                     "{}/src/lib.rs:1:1: replace f -> T with Default::default()\n",
                     krate.dir
@@ -3614,9 +3620,16 @@ fn mutates_the_gpu_workspace_whole_when_the_changes_reach_it() {
         fake.ran
     );
     assert_eq!(
-        fake.files.get(UNVIABLE_REPORT).map(String::as_str),
+        fake.files
+            .get(crate::GPU_UNVIABLE_REPORT)
+            .map(String::as_str),
         Some("crates/visual-gpu/src/lib.rs:1:1: replace f -> T with Default::default()\n"),
-        "its unviable mutants in the report it creates, from the root"
+        "its unviable mutants in a report of their own, from the root"
+    );
+    assert_eq!(
+        fake.files.get(UNVIABLE_REPORT),
+        None,
+        "and none written for the root's run, which wrote none"
     );
     // Unchanged, it is not tested.
     let mut root_only = passing();

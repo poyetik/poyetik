@@ -325,8 +325,8 @@ pub const GPU_WORKSPACE: &str = gpu_workspace!();
 
 /// Where cargo-mutants writes the report of the GPU workspace's run.
 ///
-/// Below [`MUTANTS_OUT`], so that emptying it empties both; its unviable mutants are then added to
-/// [`UNVIABLE_REPORT`], their paths from the root (`actions::gpu_mutants`).
+/// Below [`MUTANTS_OUT`], so that emptying it empties both; its unviable mutants are then written
+/// to [`GPU_UNVIABLE_REPORT`], their paths from the root (`actions::gpu_mutants`).
 pub const GPU_MUTANTS_OUT: &str = "mutants.out/gpu";
 
 /// The report cargo-mutants writes in [`GPU_MUTANTS_OUT`]: its `mutants.out` there.
@@ -773,6 +773,20 @@ pub const MUTANTS_OUT: &str = "mutants.out";
 /// Mutants that cargo-mutants could not build, as reported by the last run (in
 /// [`MUTANTS_OUT`]).
 pub const UNVIABLE_REPORT: &str = "mutants.out/unviable.txt";
+
+/// The unviable mutants of the GPU workspace's last run, each path from the repository's root.
+///
+/// Written by `actions::gpu_mutants`, a report of its own beside [`UNVIABLE_REPORT`], so that
+/// the GPU workspace's mutants need no run of the root's, and can be a part of their own in CI
+/// ([`Part::VisualMutation`](crate::parts::Part::VisualMutation)).
+pub const GPU_UNVIABLE_REPORT: &str = "mutants.out/unviable-gpu.txt";
+
+/// What each CI job uploads of the unviable mutants it found.
+///
+/// [`UNVIABLE_REPORT`] and [`GPU_UNVIABLE_REPORT`], by one pattern, so that the artifact holds
+/// each at its name, from [`MUTANTS_OUT`] (upload-artifact keeps the path after the first
+/// wildcard).
+pub const UNVIABLE_UPLOAD: &str = "mutants.out/unviable*.txt";
 
 /// Where the changes whose Rust mutants are tested are written, for `cargo mutants --in-diff`.
 ///

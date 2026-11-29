@@ -6,12 +6,12 @@ use core::num::NonZeroUsize;
 
 use crate::{
     steps::{Action, Cmd, Failure, Step, preflighted, roles, verdict, workspace_mutants_command},
-    workspace::{Extent, Mode, PACKAGES, Package},
+    workspace::{Extent, GPU_UNVIABLE_REPORT, Mode, PACKAGES, Package, UNVIABLE_REPORT},
 };
 
 /// How many shards the Rust mutation testing of the full check is split into in CI, each a
 /// part of its own ([`Part::Mutation`]).
-pub const MUTATION_SHARDS: usize = 8;
+pub const MUTATION_SHARDS: usize = 12;
 
 /// One shard of the Rust mutants: cargo-mutants' `--shard <index>/<MUTATION_SHARDS>`.
 ///
@@ -20,10 +20,6 @@ pub const MUTATION_SHARDS: usize = 8;
 pub struct Shard(usize);
 
 impl Shard {
-    /// The first shard, which also runs what is not split (the mutants of the GPU
-    /// workspace).
-    pub const FIRST: Self = Self(0);
-
     /// Every shard, in order.
     pub fn all() -> impl Iterator<Item = Self> {
         (0..MUTATION_SHARDS).map(Self)
@@ -65,6 +61,9 @@ pub enum Part {
     Coverage,
     /// One shard of the Rust mutants.
     Mutation(Shard),
+    /// The mutants that are not split: the GPU workspace's, and the visual corpus's
+    /// adequacy. A part of its own, so that no shard waits for them after its own mutants.
+    VisualMutation,
     /// Miri on the unsafe code.
     Miri,
     /// Conformance, supply chain and the gates on the repository.
@@ -85,6 +84,7 @@ impl Part {
             Self::Rust => "rust".to_owned(),
             Self::Coverage => "coverage".to_owned(),
             Self::Mutation(shard) => format!("mutation-{}", shard.index()),
+            Self::VisualMutation => "mutation-visual".to_owned(),
             Self::Miri => "miri".to_owned(),
             Self::Gates => "gates".to_owned(),
             Self::Package(package) => package.dir.replace('/', "-"),
@@ -98,9 +98,12 @@ impl Part {
         match self {
             Self::Gates => vec![Setup::JavaScript],
             Self::Package(package) => [&[Setup::JavaScript], package.needs].concat(),
-            Self::Rust | Self::Coverage | Self::Mutation(_) | Self::Miri | Self::Final => {
-                Vec::new()
-            }
+            Self::Rust
+            | Self::Coverage
+            | Self::Mutation(_)
+            | Self::VisualMutation
+            | Self::Miri
+            | Self::Final => Vec::new(),
         }
     }
 }
@@ -110,6 +113,7 @@ impl Part {
 pub fn full_parts() -> Vec<Part> {
     let mut parts = vec![Part::Rust, Part::Coverage];
     parts.extend(Shard::all().map(Part::Mutation));
+    parts.push(Part::VisualMutation);
     parts.extend([Part::Miri, Part::Gates]);
     parts.extend(PACKAGES.map(Part::Package));
     parts.push(Part::Final);
@@ -119,12 +123,37 @@ pub fn full_parts() -> Vec<Part> {
 /// Where the final part reads the unviable mutants of the shard `part` (named as by
 /// [`Part::name`]).
 ///
-/// The CI job of each shard uploads its [`UNVIABLE_REPORT`](crate::workspace::UNVIABLE_REPORT) as the artifact
+/// The CI job of each part uploads what it found of [`UNVIABLE_UPLOAD`](crate::workspace::UNVIABLE_UPLOAD) as the artifact
 /// `unviable-<part>`, which the final job downloads below [`SHARD_REPORTS`], one directory
-/// per artifact.
+/// per artifact, each report at its name in [`MUTANTS_OUT`](crate::workspace::MUTANTS_OUT): a shard's
+/// [`UNVIABLE_REPORT`].
 #[must_use]
 pub fn shard_unviable_report(part: &str) -> String {
-    format!("{SHARD_REPORTS}/{UNVIABLE_ARTIFACT}{part}/unviable.txt")
+    artifact_report(part, UNVIABLE_REPORT)
+}
+
+/// Where the final part reads the GPU workspace's unviable mutants, which the part `part`
+/// found ([`GPU_UNVIABLE_REPORT`], uploaded as [`shard_unviable_report`] says).
+#[must_use]
+pub fn gpu_unviable_report(part: &str) -> String {
+    artifact_report(part, GPU_UNVIABLE_REPORT)
+}
+
+/// Where the final part reads the report `report` (a path below [`MUTANTS_OUT`](crate::workspace::MUTANTS_OUT)) of
+/// the part `part`.
+fn artifact_report(part: &str, report: &str) -> String {
+    let name = report.rsplit('/').next().unwrap_or(report);
+    format!("{SHARD_REPORTS}/{UNVIABLE_ARTIFACT}{part}/{name}")
+}
+
+/// What the final part reads: the unviable mutants of every shard, in order, then the GPU
+/// workspace's.
+fn final_reports() -> Vec<String> {
+    let mut reports: Vec<String> = Shard::all()
+        .map(|shard| shard_unviable_report(&Part::Mutation(shard).name()))
+        .collect();
+    reports.push(gpu_unviable_report(&Part::VisualMutation.name()));
+    reports
 }
 
 /// Where the final part finds the reports of the shards, one directory per artifact.
@@ -142,7 +171,8 @@ pub(crate) enum Role {
     Setup(Setup),
     /// That part only.
     Proof(Part),
-    /// Every shard ([`Part::Mutation`]): the mutation report emptied.
+    /// Every shard ([`Part::Mutation`]) and the unsplit mutants ([`Part::VisualMutation`]):
+    /// the mutation report emptied.
     EveryShard,
     /// Split among the shards: each runs its own mutants.
     Sharded,
@@ -161,7 +191,9 @@ pub fn part_steps(part: Part, jobs: NonZeroUsize) -> Vec<Step> {
     let steps = roles(Mode::Full { jobs })
         .into_iter()
         .filter_map(|(role, step)| match (role, part) {
-            (Role::Frame, _) | (Role::EveryShard, Part::Mutation(_)) => Some(step),
+            (Role::Frame, _) | (Role::EveryShard, Part::Mutation(_) | Part::VisualMutation) => {
+                Some(step)
+            }
             (Role::Setup(setup), _) => needs.contains(&setup).then_some(step),
             (Role::Proof(owner), _) => (owner == part).then_some(step),
             (Role::Sharded, Part::Mutation(shard)) => Some(Step {
@@ -170,11 +202,7 @@ pub fn part_steps(part: Part, jobs: NonZeroUsize) -> Vec<Step> {
             }),
             (Role::AcrossShards, Part::Final) => Some(Step {
                 name: format!("{} (every shard)", step.name),
-                action: Action::ShardsUnviableGate(
-                    Shard::all()
-                        .map(|shard| shard_unviable_report(&Part::Mutation(shard).name()))
-                        .collect(),
-                ),
+                action: Action::ShardsUnviableGate(final_reports()),
             }),
             (Role::EveryShard | Role::Sharded | Role::AcrossShards, _) => None,
         })
@@ -347,7 +375,8 @@ pub(crate) fn shard_problems(
 /// run in shards, which runs whole in no part, every shard `k` from 0 to `n - 1` in exactly
 /// one part, a part running one shard at most; and the unviable-mutant gate, run over the
 /// shards in exactly one part, reading the report of every part that runs a shard
-/// ([`shard_unviable_report`]), in order. Part names are unique.
+/// ([`shard_unviable_report`]), in order, then the GPU workspace's of the part that runs its
+/// mutants ([`gpu_unviable_report`]). Part names are unique.
 ///
 /// So no step of the full check is lost or proven twice, and no part runs a step the full
 /// check does not (cargo-mutants itself splits the mutants exactly among the shards).
@@ -386,11 +415,19 @@ pub fn parts_gate(
             last = Some(index);
         }
     }
-    let reports: Vec<String> = origins
+    // The shards' reports in order, then the GPU workspace's, from each part that runs its
+    // mutants.
+    let mut reports: Vec<String> = origins
         .shard_parts
         .iter()
         .map(|part| shard_unviable_report(part))
         .collect();
+    reports.extend(
+        full.iter()
+            .zip(&origins.whole)
+            .filter(|(step, _)| step.action == Action::GpuMutants)
+            .flat_map(|(_, runners)| runners.iter().map(|part| gpu_unviable_report(part))),
+    );
     for (index, (step, whole)) in full.iter().zip(&origins.whole).enumerate() {
         let name = &step.name;
         if let Some(sharded) = origins.shards.get(&index) {
@@ -417,7 +454,7 @@ pub fn parts_gate(
             .map(|read| {
                 format!(
                     "the unviable-mutant gate over the shards reads {}, not the reports of the \
-                     shards: {}",
+                     parts that find unviable mutants: {}",
                     read.join(" "),
                     reports.join(" ")
                 )

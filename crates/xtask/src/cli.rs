@@ -367,7 +367,7 @@ pub fn mutants_steps(target: &Target, jobs: NonZeroUsize) -> Vec<Step> {
                     "Rust mutation testing of {what}: every mutant{}",
                     CargoWorkspace::Gpu.label()
                 ),
-                action: Action::GpuMutants(Extent::Partial),
+                action: Action::GpuMutants,
             },
             Step {
                 name: "Rust unviable mutants reviewed".to_owned(),

@@ -33,7 +33,7 @@ fn full_check() -> Vec<Step> {
 
 #[test]
 fn splits_the_full_check_into_named_parts() {
-    assert_eq!(crate::MUTATION_SHARDS, 8, "eight mutation shards");
+    assert_eq!(crate::MUTATION_SHARDS, 12, "twelve mutation shards");
     assert_eq!(
         crate::full_parts()
             .into_iter()
@@ -46,7 +46,7 @@ fn splits_the_full_check_into_named_parts() {
         crate::Shard::all()
             .map(crate::Shard::index)
             .collect::<Vec<_>>(),
-        [0, 1, 2, 3, 4, 5, 6, 7],
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
         "every shard, as cargo-mutants counts them"
     );
     for name in PART_NAMES {
@@ -88,7 +88,7 @@ fn runs_each_part_of_the_full_check_as_its_own_job() {
         lines("mutation-3"),
         frame(&[
             "fresh mutants.out",
-            "Root: cargo mutants --no-config --output=. --cap-lints=true --gitignore=true --cargo-arg=--locked --cargo-arg=--config=profile.test.debug=false --cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \"--as=4294967296\"] --test-tool=nextest --cargo-test-arg=--max-fail=1:immediate --cargo-test-arg=--no-tests=warn --workspace --shard 3/8 --sharding=round-robin --jobs 3 --timeout-multiplier 15 --minimum-test-timeout 60 -- -- --include-ignored",
+            "Root: cargo mutants --no-config --output=. --cap-lints=true --gitignore=true --cargo-arg=--locked --cargo-arg=--config=profile.test.debug=false --cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \"--as=4294967296\"] --test-tool=nextest --cargo-test-arg=--max-fail=1:immediate --cargo-test-arg=--no-tests=warn --workspace --shard 3/12 --sharding=round-robin --jobs 3 --timeout-multiplier 15 --minimum-test-timeout 60 -- -- --include-ignored",
         ]),
         "one shard of the mutants, round-robin"
     );
@@ -96,15 +96,15 @@ fn runs_each_part_of_the_full_check_as_its_own_job() {
         part_named("mutation-3")
             .get(4)
             .map(|step| step.name.as_str()),
-        Some("Rust mutation testing (shard 3/8)"),
+        Some("Rust mutation testing (shard 3/12)"),
         "named after its shard"
     );
     assert_eq!(
         lines("final"),
         frame(&[
-            "unviable gate over mutants.out/shards/unviable-mutation-0/unviable.txt mutants.out/shards/unviable-mutation-1/unviable.txt mutants.out/shards/unviable-mutation-2/unviable.txt mutants.out/shards/unviable-mutation-3/unviable.txt mutants.out/shards/unviable-mutation-4/unviable.txt mutants.out/shards/unviable-mutation-5/unviable.txt mutants.out/shards/unviable-mutation-6/unviable.txt mutants.out/shards/unviable-mutation-7/unviable.txt",
+            "unviable gate over mutants.out/shards/unviable-mutation-0/unviable.txt mutants.out/shards/unviable-mutation-1/unviable.txt mutants.out/shards/unviable-mutation-2/unviable.txt mutants.out/shards/unviable-mutation-3/unviable.txt mutants.out/shards/unviable-mutation-4/unviable.txt mutants.out/shards/unviable-mutation-5/unviable.txt mutants.out/shards/unviable-mutation-6/unviable.txt mutants.out/shards/unviable-mutation-7/unviable.txt mutants.out/shards/unviable-mutation-8/unviable.txt mutants.out/shards/unviable-mutation-9/unviable.txt mutants.out/shards/unviable-mutation-10/unviable.txt mutants.out/shards/unviable-mutation-11/unviable.txt mutants.out/shards/unviable-mutation-visual/unviable-gpu.txt",
         ]),
-        "the unviable mutants of every shard"
+        "the unviable mutants of every shard, then the GPU workspace's"
     );
     assert_eq!(
         lines("miri"),
@@ -191,9 +191,9 @@ fn requires_a_gpu_driver_only_of_the_parts_that_run_gpu_code() {
     }
     assert_eq!(
         requiring,
-        ["rust", "coverage", "mutation-0"],
+        ["rust", "coverage", "mutation-visual"],
         "the GPU workspace's tests, benchmark and doc tests, its coverage, and its mutants \
-         (the first shard's)"
+         (a part of their own, no shard of the root's)"
     );
     assert_eq!(
         crate::parts_gate(&full_check(), &every_part(), &crate::preparation_steps()),
@@ -268,9 +268,10 @@ fn the_parts_run_every_step_of_the_full_check_once() {
     }
     assert_eq!(
         steps_run,
-        (18 + added_packages()) * 4
+        (23 + added_packages()) * 4
             + (123 + visual_steps() + added_package_steps() - 4 - 7 - 2)
-            + 8 * 2
+            + 12 * 2
+            + 1
             + 1
             + 2
             + (6 + added_packages()) * 3
@@ -286,13 +287,15 @@ fn the_parts_run_every_step_of_the_full_check_once() {
         "each part's frame (four steps); every other step of the 122 (more with the visual \
          library's) once, but the seven \
          preparations (and each build prepared for the packages beyond the engine's, a step \
-         and a preparation both), the mutation run and its unviable gate; in each of the eight \
-         shards, the report emptied and the shard's run; the gate over the shards; the \
+         and a preparation both), the mutation run and its unviable gate; in each of the twelve \
+         shards, the report emptied and the shard's run; the report emptied in the part of the \
+         mutants not split; the gate over the shards; the \
          conformance export (two steps) for the oracle; the JavaScript preparation (three \
          steps) for the gates and each package; each build a package uses, in its part; the \
          GPU workspace's eight steps (formatting, lints, documentation, tests, supply chain, \
          CPU reference, time benchmark, mutation testing); the build-time code gate; the \
-         visual corpus's mutation report emptied and its run, in the first shard"
+         visual corpus's mutation report emptied and its run, in the part of the mutants not \
+         split"
     );
 }
 
@@ -514,7 +517,8 @@ fn refuses_a_final_part_that_reads_not_every_shard() {
         ),
         parts_refused(&[
             "the unviable-mutant gate over the shards reads mutants.out/shards/unviable-s0/unviable.txt, \
-             not the reports of the shards: mutants.out/shards/unviable-s0/unviable.txt \
+             not the reports of the parts that find unviable mutants: \
+             mutants.out/shards/unviable-s0/unviable.txt \
              mutants.out/shards/unviable-s1/unviable.txt"
         ]),
         "a shard's unviable mutants unread"
@@ -717,6 +721,86 @@ fn across(parts: &[&str]) -> Step {
                 .collect(),
         ),
     }
+}
+
+#[test]
+fn refuses_a_final_part_that_reads_not_the_gpu_workspace_s_report() {
+    let rr = ROUND_ROBIN;
+    let full = [
+        mutants("m", &["mutants", "--workspace", "--", "x"]),
+        Step {
+            name: "g".to_owned(),
+            action: Action::GpuMutants,
+        },
+        Step {
+            name: "u".to_owned(),
+            action: Action::UnviableGate(Extent::Complete),
+        },
+    ];
+    let gate = |reports: Vec<String>| {
+        crate::parts_gate(
+            &full,
+            &[
+                ("s0".to_owned(), vec![shard("m (shard 0/1)", "0/1", rr)]),
+                ("v".to_owned(), vec![full[1].clone()]),
+                (
+                    "f".to_owned(),
+                    vec![Step {
+                        name: "u (every shard)".to_owned(),
+                        action: Action::ShardsUnviableGate(reports),
+                    }],
+                ),
+            ],
+            &[],
+        )
+    };
+    assert_eq!(
+        crate::gpu_unviable_report("v"),
+        "mutants.out/shards/unviable-v/unviable-gpu.txt",
+        "where the final job downloads the GPU workspace's report"
+    );
+    assert_eq!(
+        gate(vec![
+            crate::shard_unviable_report("s0"),
+            crate::gpu_unviable_report("v")
+        ]),
+        Ok(()),
+        "the shard's report, then the GPU workspace's from the part that runs its mutants"
+    );
+    let refusal = |read: &str| {
+        parts_refused(&[&format!(
+            "the unviable-mutant gate over the shards reads {read}, not the reports of the parts \
+             that find unviable mutants: mutants.out/shards/unviable-s0/unviable.txt \
+             mutants.out/shards/unviable-v/unviable-gpu.txt"
+        )])
+    };
+    assert_eq!(
+        gate(vec![crate::shard_unviable_report("s0")]),
+        refusal("mutants.out/shards/unviable-s0/unviable.txt"),
+        "the GPU workspace's unviable mutants unread"
+    );
+    assert_eq!(
+        gate(vec![
+            crate::shard_unviable_report("s0"),
+            crate::gpu_unviable_report("s0")
+        ]),
+        refusal(
+            "mutants.out/shards/unviable-s0/unviable.txt \
+             mutants.out/shards/unviable-s0/unviable-gpu.txt"
+        ),
+        "read from a part that does not run them"
+    );
+    assert_eq!(
+        gate(vec![
+            crate::gpu_unviable_report("v"),
+            crate::shard_unviable_report("s0")
+        ]),
+        refusal(
+            "mutants.out/shards/unviable-v/unviable-gpu.txt \
+             mutants.out/shards/unviable-s0/unviable.txt"
+        ),
+        "out of order"
+    );
 }
 
 /// A full check of a mutation step `m` and its unviable-mutant gate `u`.

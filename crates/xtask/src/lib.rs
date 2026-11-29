@@ -100,8 +100,8 @@ pub use math_layer::{
     MATH_LAYER_SOURCES, REDUCTION_NAMES, VISUAL_BOX_ROOT, math_layer_gate, named_sources_gate,
 };
 pub use parts::{
-    MUTATION_SHARDS, Part, SHARD_REPORTS, Setup, Shard, UNVIABLE_ARTIFACT, full_parts, part_steps,
-    parts_gate, preparation_steps, shard_unviable_report,
+    MUTATION_SHARDS, Part, SHARD_REPORTS, Setup, Shard, UNVIABLE_ARTIFACT, full_parts,
+    gpu_unviable_report, part_steps, parts_gate, preparation_steps, shard_unviable_report,
 };
 pub use preflight::{
     CARGO_CONFIG_FILE, Environment, GPU_MANIFEST, GpuDriver, Install, NODE_FLOOR, Need,
@@ -178,13 +178,14 @@ pub use workflow::{
 pub use workspace::{
     CHANGES_DIFF, CONFORMANCE_EXPORT, COVERAGE_DIR, COVERAGE_LOCALITY, CargoWorkspace, Coverage,
     CrateRole, EQUIVALENT_REVIEWED, Extent, FIXTURES, GPU_MUTANTS_OUT, GPU_MUTANTS_REPORT,
-    GPU_WORKSPACE, LIBRARIES, LIBRARY_LINTS, Library, MAIN_BASES, MUTANTS_OUT, MUTATION_BASES,
-    Measured, Mode, NATIVE_PACKAGES, NATIVE_TARGETS, NIGHTLY_TOOLCHAIN, NO_STD_NOT_PORTABLE,
-    OnFailure, PACKAGES, PORTABILITY_PACKAGES, PORTABILITY_TARGETS, Package, RUST_CRATES, Reading,
-    RustCrate, SOURCE_KINDS, STRYKER_INCREMENTAL, SourceKind, SourceRole, UNVIABLE_REPORT,
-    UNVIABLE_REVIEWED, WASM_PACKAGES, WASM_TARGET, build_outputs, code_sources, crates_in,
-    library_lints_gate, mutation_jobs, needed_builds, no_std_portability_gate, package_jsons,
-    reading_of, source_kinds, source_kinds_gate, stryker_sources, ts_sources, typescript_reports,
+    GPU_UNVIABLE_REPORT, GPU_WORKSPACE, LIBRARIES, LIBRARY_LINTS, Library, MAIN_BASES, MUTANTS_OUT,
+    MUTATION_BASES, Measured, Mode, NATIVE_PACKAGES, NATIVE_TARGETS, NIGHTLY_TOOLCHAIN,
+    NO_STD_NOT_PORTABLE, OnFailure, PACKAGES, PORTABILITY_PACKAGES, PORTABILITY_TARGETS, Package,
+    RUST_CRATES, Reading, RustCrate, SOURCE_KINDS, STRYKER_INCREMENTAL, SourceKind, SourceRole,
+    UNVIABLE_REPORT, UNVIABLE_REVIEWED, UNVIABLE_UPLOAD, WASM_PACKAGES, WASM_TARGET, build_outputs,
+    code_sources, crates_in, library_lints_gate, mutation_jobs, needed_builds,
+    no_std_portability_gate, package_jsons, reading_of, source_kinds, source_kinds_gate,
+    stryker_sources, ts_sources, typescript_reports,
 };
 
 #[cfg(test)]
