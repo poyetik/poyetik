@@ -91,10 +91,18 @@ test("refuses every case of the shared rejection corpus, read from disk as audio
     const { stdout, stderr } = await runBin([join(dir, "conf"), join(dir, "wav")]);
     expect(process.exitCode, name).toBe(1);
     expect(stdout, name).not.toMatch(/^ok /m);
-    expect(`${stdout}${stderr}`, name).toMatch(new RegExp(`^(FAIL {5}tone: invalid conformance input: tone|error: cannot read ${file}: larger than 65536 bytes$)`, "m"));
+    expect(
+      lines(`${stdout}${stderr}`).some((line) => line.startsWith("FAIL     tone: invalid conformance input: tone") || line === `error: cannot read ${file}: larger than 65536 bytes`),
+      `${name}: ${stdout}${stderr}`,
+    ).toBe(true);
     vi.restoreAllMocks();
   }
 });
+
+/** The lines of `text`, without their newlines. */
+function lines(text: string): string[] {
+  return text.split("\n");
+}
 
 /** The shared rejection corpus of visual case files, found by walking up as {@link invalidCases} is. */
 function invalidVisualCases(): string {
@@ -134,7 +142,12 @@ test("refuses every case of the shared visual rejection corpus, read from disk a
     const { stdout, stderr } = await runBin(["visual", join(dir, "vis"), join(dir, "out")]);
     expect(process.exitCode, name).toBe(1);
     expect(stdout, name).not.toMatch(/^ok /m);
-    expect(`${stdout}${stderr}`, name).toMatch(new RegExp(`^(FAIL {5}square: invalid conformance input: square\\b|error: cannot read ${file}: larger than 65536 bytes$|error: ${file}: )`, "m"));
+    expect(
+      lines(`${stdout}${stderr}`).some(
+        (line) => /^FAIL {5}square: invalid conformance input: square\b/u.test(line) || line === `error: cannot read ${file}: larger than 65536 bytes` || line.startsWith(`error: ${file}: `),
+      ),
+      `${name}: ${stdout}${stderr}`,
+    ).toBe(true);
     vi.restoreAllMocks();
   }
 });
@@ -143,12 +156,31 @@ test("judges a visual corpus on disk, its images read from the exported file, an
   const { bytes, hash } = writeVisualCorpus();
   expect(await runBin(["visual", join(dir, "vis"), join(dir, "out")])).toStrictEqual({ stdout: `ok       square ${hash}\n`, stderr: "" });
   expect(process.exitCode).toBe(0);
+  // Pixel 0 of row 0 is half covered, 0.5 (0x3f000000); its last byte, flipped in its lowest
+  // bit, gives 0x3e000000.
+  expect(new DataView(bytes.buffer).getUint32(0, true)).toBe(0x3f00_0000);
   bytes[3] = (bytes[3] ?? 0) ^ 0x01;
   writeFileSync(join(dir, "out", "square.rgba32f"), bytes);
   vi.resetModules();
   const failed = await runBin(["visual", join(dir, "vis"), join(dir, "out")]);
-  expect(failed.stdout).toMatch(/^FAIL {5}square\.rgba32f: image 0, row 0, column 0, red: 0x[0-9a-f]{8}, not 0x[0-9a-f]{8}: a defect of the renderer or of the oracle: fix it, never bless the reference to hide it\n$/u);
+  expect(failed.stdout).toBe("FAIL     square.rgba32f: image 0, row 0, column 0, red: 0x3e000000, not 0x3f000000: a defect of the renderer or of the oracle: fix it, never bless the reference to hide it\n");
   expect(failed.stderr).toBe(`error: visual oracle failed on ${join(dir, "vis")} against ${join(dir, "out")}: 1 problem(s)\n`);
+  expect(process.exitCode).toBe(1);
+});
+
+test("fails a visual run whose images cannot be listed, naming the directory", async () => {
+  writeVisualCorpus();
+  rmSync(join(dir, "out"), { recursive: true });
+  expect(await runBin(["visual", join(dir, "vis"), join(dir, "out")])).toStrictEqual({ stdout: "", stderr: `error: cannot list ${join(dir, "out")}: ENOENT\n` });
+  expect(process.exitCode).toBe(1);
+});
+
+test("fails a visual run whose exported file is not a regular file, naming it", async () => {
+  writeVisualCorpus();
+  const file = join(dir, "out", "square.rgba32f");
+  rmSync(file);
+  mkdirSync(file);
+  expect(await runBin(["visual", join(dir, "vis"), join(dir, "out")])).toStrictEqual({ stdout: "", stderr: `error: cannot read ${file}: not a regular file\n` });
   expect(process.exitCode).toBe(1);
 });
 
