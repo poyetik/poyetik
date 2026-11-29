@@ -2170,8 +2170,27 @@ fn rules() -> Vec<Rule> {
         constructor_rules(),
         hint_rules(),
         changelog_and_machine_rules(),
+        history_rules(),
     ]
     .concat()
+}
+
+/// The rules of the gates over what the history and the tree cite (#24 step 147).
+fn history_rules() -> Vec<Rule> {
+    vec![(
+        "commit_hashes_gate",
+        Action::HistoryGate,
+        "step: a tracked file names a commit by its hash: a.md:1: `1b2b3b4` names a commit by its hash, which a rebase rewrites: name it by its date and its content",
+        |fake| {
+            swap(
+                fake,
+                &format!("capture {}", crate::tests::HISTORY_LINES[0]),
+                "bbbbbbbbbb",
+                "1b2b3b4b5b",
+            );
+            put(fake, "a.md", "Since 1b2b3b4.\n");
+        },
+    )]
 }
 
 #[test]
@@ -2210,6 +2229,15 @@ const TEST_CODE_GATES: [&str; 3] = [
     "test_code_gate",
     "exact_errors_gate",
     "host_mode_crates_gate",
+];
+
+/// The gates of the history step, which reads the history once for all of them; a list of
+/// its own, so that [`gates_of`] keeps within Clippy's length of a function.
+const HISTORY_GATES: &[&str] = &[
+    "pins_gate",
+    "history_gate",
+    "breaking_bang_gate",
+    "commit_hashes_gate",
 ];
 
 /// The gates a step doing `action` runs: every action is classed here, with no wildcard, so
@@ -2253,7 +2281,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::DependencyGate => &["dependency_gate"],
         Action::EquivalentGate => &["equivalent_gate"],
         Action::FloatMethodGate => &["float_gate"],
-        Action::HistoryGate => &["pins_gate", "history_gate", "breaking_bang_gate"],
+        Action::HistoryGate => HISTORY_GATES,
         Action::LicenseGate => &["license_gate", "shipped_exceptions_gate"],
         Action::MathLayerGate => &["named_sources_gate", "math_layer_gate"],
         Action::MembershipGate => &["membership_gate"],
@@ -2600,7 +2628,7 @@ fn stops_each_gate_at_whichever_read_fails() {
     // (the unviable gate's read of the GPU workspace's report added four, 2026-11-29; the
     // supply-chain step's read of the lock file and capture of the commit's date four more;
     // the loaded-files gate's optimized build three more; the zero tests step four more).
-    assert_eq!(calls, 1421, "every way each gate's calls fail");
+    assert_eq!(calls, 1568, "every way each gate's calls fail");
 }
 
 #[test]

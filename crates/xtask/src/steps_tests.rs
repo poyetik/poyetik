@@ -739,6 +739,13 @@ fn retired_gate_operations() -> usize {
     conflict_gate_reads().checked_add(3).expect("a small count")
 }
 
+/// The operations of the commit hashes gate in a run of [`passing`], in the history step: its
+/// listing of the tracked files, and the reads the conflict marker gate makes of the
+/// attributes file and of every tracked text file ([`conflict_gate_reads`]).
+fn commit_hashes_operations() -> usize {
+    conflict_gate_reads().checked_add(1).expect("a small count")
+}
+
 /// The operations of the list counts gate in a run of [`passing`]: its listing of the files
 /// a sentence can be written in ([`crate::citation_sources`]), and the read of every file
 /// it gives, as the fake lists them (the new Rust files apart); and the source kinds gate's
@@ -765,14 +772,16 @@ fn list_counts_and_kinds_operations() -> usize {
 }
 
 /// The operations of the retired patterns, runnable hints, list counts, source kinds,
-/// hermetic git and delegating constructor gates in a run of [`passing`]: the last two list and
-/// read the code files as the hints gate does, the READMEs apart.
+/// hermetic git, delegating constructor and commit hashes gates in a run of [`passing`]: the
+/// hermetic git and delegating constructor gates list and read the code files as the hints gate
+/// does, the READMEs apart.
 fn text_gate_operations() -> usize {
     let code_files = hint_gate_operations()
         .checked_sub(readme_reads().saturating_add(1))
         .expect("more reads than READMEs");
     [
         retired_gate_operations(),
+        commit_hashes_operations(),
         hint_gate_operations(),
         code_files,
         code_files,
