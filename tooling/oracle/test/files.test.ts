@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +9,7 @@ import { listNames, readBounded, withFile } from "../src/files.ts";
 /** The size of every read `readBounded` asked for, recorded by the mocked `readSync` (hoisted with it). */
 const asked: number[] = vi.hoisted(() => []);
 /** Whether the mocked `readSync` fails, as a disk error would, with `EIO`. */
-const failing = vi.hoisted(() => ({ reads: false, shortest: 0 }));
+const failing = vi.hoisted(() => ({ reads: false, stats: false, shortest: 0 }));
 /** The descriptors opened and not closed yet, recorded by the mocked `openSync` and `closeSync`. */
 const open: Set<number> = vi.hoisted(() => new Set<number>());
 
@@ -17,6 +18,12 @@ vi.mock("node:fs", async (original) => {
   return {
     ...fs,
     openSync: (path: string, flags: number): number => {
+      // A FIFO opened without O_NONBLOCK would block until a writer comes, and no test timeout
+      // can interrupt a synchronous open: fail at once instead, so that a reader that drops
+      // the flag fails its test rather than hanging it.
+      if ((flags & fs.constants.O_NONBLOCK) === 0 && fs.statSync(path, { throwIfNoEntry: false })?.isFIFO() === true) {
+        throw Object.assign(new Error("EWOULDBLOCK: would block, open"), { code: "EWOULDBLOCK" });
+      }
       const descriptor = fs.openSync(path, flags);
       open.add(descriptor);
       return descriptor;
@@ -24,6 +31,12 @@ vi.mock("node:fs", async (original) => {
     closeSync: (descriptor: number): void => {
       open.delete(descriptor);
       fs.closeSync(descriptor);
+    },
+    fstatSync: (descriptor: number): Fs.Stats => {
+      if (failing.stats) {
+        throw Object.assign(new Error("EIO: i/o error, fstat"), { code: "EIO" });
+      }
+      return fs.fstatSync(descriptor);
     },
     readSync: (descriptor: number, buffer: Uint8Array): number => {
       asked.push(buffer.length);
@@ -43,6 +56,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "oracle-files-"));
   asked.length = 0;
   failing.reads = false;
+  failing.stats = false;
   failing.shortest = 0;
 });
 
@@ -166,4 +180,20 @@ test("fills each buffer from as many short reads as it takes, never asking a rea
   // 3 + 3 + 1 bytes fill the first buffer, then 3 bytes and the end of the file the second:
   // every read asks for what is left of the buffer.
   expect(asked).toStrictEqual([7, 4, 1, 7, 4]);
+});
+
+test("closes the file when its status cannot be read, for either reader", () => {
+  const path = file(4);
+  failing.stats = true;
+  expect(() => withFile(path, () => 0)).toThrow(new Error(`cannot read ${path}: EIO`));
+  expect(() => readBounded(path, 4)).toThrow(new Error(`cannot read ${path}: EIO`));
+});
+
+test("refuses a FIFO before reading it, without waiting for a writer, in either reader", () => {
+  const pipe = join(dir, "pipe");
+  const made = spawnSync("mkfifo", [pipe], { encoding: "utf8" });
+  expect([made.status, made.stderr]).toStrictEqual([0, ""]);
+  expect(() => withFile(pipe, () => 0)).toThrow(new Error(`cannot read ${pipe}: not a regular file`));
+  expect(() => readBounded(pipe, 10)).toThrow(new Error(`cannot read ${pipe}: not a regular file`));
+  expect(asked).toStrictEqual([]);
 });
