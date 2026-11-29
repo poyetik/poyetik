@@ -447,13 +447,144 @@ pub(crate) fn exact_version(req: &str) -> bool {
     })
 }
 
+/// The crates whose code reads conformance cases: each [`CrateRole::CaseReader`], and every
+/// crate of the project it reaches, however indirectly, through normal or build dependencies
+/// (a dependency with a `path`, of no kind or `build`), as `packages` (cargo metadata's) list
+/// them; a dependency the metadata does not list is not followed (the library gate refuses
+/// it).
+fn case_read(packages: &[(String, serde_json::Value)]) -> BTreeSet<String> {
+    let mut read: BTreeSet<String> = crates_in(CrateRole::CaseReader)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let mut todo: Vec<String> = read.iter().cloned().collect();
+    while let Some(name) = todo.pop() {
+        let reached = packages
+            .iter()
+            .filter(|(listed, _)| *listed == name)
+            .filter_map(|(_, krate)| {
+                krate
+                    .get("dependencies")
+                    .and_then(serde_json::Value::as_array)
+            })
+            .flatten()
+            .filter(|dependency| dependency.get("path").is_some())
+            .filter(|dependency| {
+                matches!(
+                    dependency.get("kind").and_then(serde_json::Value::as_str),
+                    None | Some("build")
+                )
+            })
+            .filter_map(|dependency| dependency.get("name").and_then(serde_json::Value::as_str));
+        for dependency in reached {
+            if read.insert(dependency.to_owned()) {
+                todo.push(dependency.to_owned());
+            }
+        }
+    }
+    read
+}
+
+/// A feature of a dependency a crate's code relies on, which its manifest must request
+/// itself, never leave to another crate of the build that happens to unify it in: built alone,
+/// or once that other crate drops it, the crate would read other values.
+pub(crate) struct ReliedFeature {
+    /// The crate.
+    pub(crate) krate: &'static str,
+    /// Its normal dependency.
+    pub(crate) dependency: &'static str,
+    /// The feature of it the crate relies on.
+    pub(crate) feature: &'static str,
+}
+
+/// The features crates rely on, each requested in the crate's own manifest
+/// ([`features_gate`]): `serde_json`'s `float_roundtrip`, which reads a decimal as the nearest
+/// value (correctly rounded), as the oracle and the browsers read it, in the case reader
+/// `audio-cli` (a case's numbers) and the patch reader `audio-patch` (a parameter's value).
+/// `visual-cli`, the other case reader, reads only integers (a rate, a size, a count), so it
+/// relies on no feature of a number's reading.
+pub(crate) const RELIED_FEATURES: [ReliedFeature; 2] = [
+    ReliedFeature {
+        krate: "audio-cli",
+        dependency: "serde_json",
+        feature: "float_roundtrip",
+    },
+    ReliedFeature {
+        krate: "audio-patch",
+        dependency: "serde_json",
+        feature: "float_roundtrip",
+    },
+];
+
+/// Checks that each crate requests the features it relies on (`RELIED_FEATURES`) itself.
+///
+/// In `metadata` (the output of [`metadata_command`]), the crate's normal dependency on the
+/// dependency lists the feature among those its manifest requests.
+///
+/// # Errors
+///
+/// Returns every crate missing from the metadata, every dependency it does not have as a
+/// normal one, and every feature its manifest does not request, or why the metadata cannot be
+/// read.
+pub fn features_gate(metadata: &str) -> Result<(), Failure> {
+    let packages = cargo_packages(metadata)?;
+    let mut problems = Vec::new();
+    for relied in RELIED_FEATURES {
+        let Some((_, krate)) = packages.iter().find(|(name, _)| name == relied.krate) else {
+            problems.push(format!(
+                "{}: not in the cargo metadata, so its features cannot be checked",
+                relied.krate
+            ));
+            continue;
+        };
+        let requested = krate
+            .get("dependencies")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|dependency| {
+                dependency.get("name").and_then(serde_json::Value::as_str)
+                    == Some(relied.dependency)
+                    && dependency
+                        .get("kind")
+                        .and_then(serde_json::Value::as_str)
+                        .is_none()
+            })
+            .map(|dependency| {
+                dependency
+                    .get("features")
+                    .and_then(serde_json::Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .any(|feature| feature.as_str() == Some(relied.feature))
+            });
+        match requested {
+            None => problems.push(format!(
+                "{}: no normal dependency on {}, whose `{}` it relies on (RELIED_FEATURES)",
+                relied.krate, relied.dependency, relied.feature
+            )),
+            Some(false) => problems.push(format!(
+                "{}: its dependency on {} does not request `{}`, which it relies on: add \
+                 `features = [\"{}\"]` to it in its Cargo.toml",
+                relied.krate, relied.dependency, relied.feature, relied.feature
+            )),
+            Some(true) => {}
+        }
+    }
+    verdict(
+        "each crate requests the features it relies on in its own manifest",
+        problems,
+    )
+}
+
 /// Checks that every bit-defining dependency is pinned to one exact version.
 ///
 /// A dependency is bit-defining when its review in `reviewed` ([`DEPENDENCIES_REVIEWED`])
 /// gives a reason starting with [`BIT_DEFINING`]; every normal or build dependency of one
 /// of the [`LIBRARIES`] must be reviewed so, since its code runs in the library's, and so
-/// must every one of a conformance case reader ([`CrateRole::CaseReader`]), since it reads
-/// the values rendered and hashed. Each
+/// must every one of a conformance case reader ([`CrateRole::CaseReader`]) and of every
+/// crate of the project it reaches through normal or build dependencies (`case_read`),
+/// since their code reads the values rendered and hashed. Each
 /// must be required as `=X.Y.Z` in its crate's manifest (as `metadata`, the output of
 /// [`metadata_command`], gives it), so that an update, which can move bits, is a decision
 /// of its own and never a side effect of another.
@@ -472,7 +603,9 @@ pub fn pin_gate(metadata: &str, reviewed: &str) -> Result<(), Failure> {
         .map(|(key, _)| key.trim())
         .collect();
     let mut problems = Vec::new();
-    for (name, krate) in cargo_packages(metadata)? {
+    let packages = cargo_packages(metadata)?;
+    let read = case_read(&packages);
+    for (name, krate) in packages {
         let dependencies = krate
             .get("dependencies")
             .and_then(serde_json::Value::as_array)
@@ -488,8 +621,7 @@ pub fn pin_gate(metadata: &str, reviewed: &str) -> Result<(), Failure> {
                 .find(|library| crates_in(library.crates).contains(&name.as_str()))
                 .map(|library| library.name)
                 .or_else(|| {
-                    crates_in(CrateRole::CaseReader)
-                        .contains(&name.as_str())
+                    read.contains(name.as_str())
                         .then_some("conformance case reader")
                 })
                 .filter(|_| kind != "dev");

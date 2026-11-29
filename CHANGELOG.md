@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The pin gate holds `audio-cli` as a conformance case reader (`CrateRole::CaseReader`), as `visual-cli` is, and every crate of the project a case reader reaches through normal or build dependencies (`fpenv`, `audio-battery` today): each of their third-party dependencies must be reviewed bit-defining and pinned; and `features_gate` requires `audio-cli` and `audio-patch` to request `serde_json`'s `float_roundtrip` in their own manifests (#24 step 101).
+
 ## [0.24.0] - 2026-12-06
 
 ### Added

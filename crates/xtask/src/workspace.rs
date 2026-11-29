@@ -408,9 +408,10 @@ pub enum CrateRole {
     /// dependency for that role ([`library_gate`](crate::dependencies::library_gate)): its
     /// case reader is pinned for its role of [`CrateRole::CaseReader`].
     VisualTool,
-    /// A command-line tool reading conformance cases: its normal and build dependencies
-    /// read the values it renders and hashes, so [`pin_gate`](crate::dependencies::pin_gate)
-    /// requires each to be reviewed as bit-defining and pinned, as a library's.
+    /// A command-line tool reading conformance cases: its normal and build dependencies, and
+    /// those of every crate of the project it reaches through them, read the values it
+    /// renders and hashes, so [`pin_gate`](crate::dependencies::pin_gate) requires each to be
+    /// reviewed as bit-defining and pinned, as a library's.
     CaseReader,
     /// A crate that may depend on `libm` outside its tests (`spec/engine-design.md`,
     /// decision 10; [`math_layer_gate`](crate::math_layer::math_layer_gate)): the engine core, whose math layer is the only
@@ -632,7 +633,7 @@ pub const RUST_CRATES: [RustCrate; 22] = [
         dir: "crates/audio-cli",
         binary: true,
         test_data: &["conformance/"],
-        roles: &[],
+        roles: &[CrateRole::CaseReader],
         workspace: CargoWorkspace::Root,
     },
     RustCrate {
