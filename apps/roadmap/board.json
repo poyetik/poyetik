@@ -1,7 +1,7 @@
 {
   "version": 1,
   "title": "Poyetik",
-  "nextId": 55,
+  "nextId": 56,
   "cards": [
     {
       "id": 3,
@@ -2209,6 +2209,69 @@
         },
         {
           "title": "The editor: mark a subpatch, the whole patch (the root) included, for compilation, compile it, revert it to its plan form, and show its state: compiling, compiled, modified and to compile again; compilation runs off the interface's thread, and a law holds that no frame of the interface is delayed by it; editing a compiled subpatch puts it back in its plan form, never read-only",
+          "done": false
+        }
+      ]
+    },
+    {
+      "id": 55,
+      "title": "An audio measurement library to develop and prove sound processing, with proven limits, planned as a public deliverable",
+      "description": "Small Rust crates, their place among the standalone libraries decided at the design step, usable by any outside user, compilable to WebAssembly, with Python bindings later. A shared core: test signals with exactly known answers, spectral analysis, partial tracking, envelopes, comparison with a reference, and results typed as not identifiable outside their tested domain, with the reason. Modules on it, each published on its own: instrument physics (partials, inharmonicity against Fletcher's formula, beating, two-stage decay, the spectral centroid against velocity, the spectral distance to a recording); effects (frequency and phase response against the design formula, THD+N, aliasing, measured latency against the declared one, null tests); time (time-stretch and warp: pitch preserved, transient smearing, phase coherence, exact duration, onsets aligned to the grid); music analysis, a separate module that detects rather than measures (onsets, tempo and beat grid, pitch, key), added when score following or warp needs it, judged against reference annotations; and calibration, the inverse of measurement: given a parametric model (a box with its parameters and its render) and a recording, it finds the parameters, built on the core's measurements and distances; it first states which parameters the recording can identify (a Cramér-Rao bound at the candidate, a result typed as not identifiable with the reason), then fits them with optimizers (a grid for a few parameters, a gradient-free search, gradients where the model is differentiable) and with learned estimators trained on the model's own synthesized output and checked on held-out real recordings, with reproducible bits, built when a card for the physical-model instrument boxes is on the board and starts, never ahead. Each measurement has its positive control and its measured limits, and becomes a law for the matching engine boxes. Every result comes with a citable record: the measurement's version and its algorithm's version, each kept forever, the library's version, the input's hash with its decoding version and rate, and the parameters and the result as bits, with their bound or their typed refusal; results leave the library as their bits, the Python bindings included. A refusal as not identifiable is decided by exact comparisons, tested at each threshold and one step on each side. The same bits on every target is the library's own promise, kept apart from its agreement with an independent computation (the oracle, the Python cross-check), which holds within derived bounds. It holds only code the project writes; an independent music-analysis library in Python cross-checks it, never a dependency of the crates, a check tool registered as every tool is. Each measurement is built when a feature needs it, never ahead; among the modules, instrument physics comes first. The library is usable as the engine's analysis boxes, through two interfaces: light measurements through a streaming interface, block by block, with no allocation per block and the same bits whatever the span it is given; and heavy measurements through a resumable interface in fixed work units, so that a box can spread a job over blocks at a bounded, declared cost per block and give its result at a frame fixed by the work, never by the machine's speed (the same bits and the same frames everywhere, its latency declared), every iterative fit stopped by an exact convergence test, at most a fixed cap, the cap as its worst-case cost, as the engine's loop solvers are, a fit stopped at its cap without its test holding giving a result typed as not identifiable, the cap named as its reason, no allocation while a job runs, and the same bits whatever the slicing. A job that cannot be bounded runs only in an offline-only box, or in the coordinating layer, whose result enters through the control boundary as a scheduled event at a frame the job fixes, a late result reported as late.",
+      "column": "later",
+      "milestone": "M1 Engine",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "tasks": [
+        {
+          "title": "Design, from an inventory of the measurements the engine's boxes and tests need: the core's public interface and domain types (a signal with its known answer, a partial, an envelope, a result not identifiable with its reason), the split into crates, the library's name, and its two interfaces, streaming and resumable in fixed work units, every measurement stating which one it offers; its relation to the measurements of spec/measurements.md and audio_testkit::measure, which it extends, takes over or stands beside as its place allows, the oracle staying their independent second computation; its FFT, #12 step 25's or its own as its place allows; and its place among the standalone libraries, an open question: a neutral crate below them as the time crate is, or analysis boxes as externals through the box contract (#12 step 40), a change of the spec's decision on standalone libraries brought to the maintainer if it needs one, the design written as a spec document",
+          "done": false
+        },
+        {
+          "title": "The core, with its positive controls: test signals with exactly known answers, spectral analysis, partial tracking, envelopes, comparison with a reference, each with its measured limits, the citable result record, and refusals as not identifiable decided by exact comparisons, tested at each threshold and one step on each side, and both interfaces with their laws: the same bits for any span and any slicing, no allocation counted, and a fit stopped at its cap typed as not identifiable, tested at the cap and one step on each side",
+          "done": false
+        },
+        {
+          "title": "Instrument physics: partials with their fundamental and inharmonicity against Fletcher's formula, beating, two-stage decay, the spectral centroid against velocity, the spectral distance to a recording, each with its positive control and its measured limits, a result outside them typed as not identifiable",
+          "done": false
+        },
+        {
+          "title": "The WebAssembly build: every measurement gives the same bits natively and in WebAssembly, held by the project's conformance practice",
+          "done": false
+        },
+        {
+          "title": "The cross-check: an independent music-analysis library in Python run on the same signals where their measurements overlap, each difference explained within the stated limits; a check, never a dependency, its pinning decided at step 1",
+          "done": false
+        },
+        {
+          "title": "Laws for the engine's string, resonator and physical-model boxes, held to the instrument-physics measurements, each law with the cheat it catches, opened when those boxes are on the board",
+          "done": false
+        },
+        {
+          "title": "The effects module: frequency and phase response against the design formula, THD+N, aliasing, measured latency against the declared one, null tests, opened when its first user's card starts, with its positive controls and its measured limits, the same bits natively and in WebAssembly",
+          "done": false
+        },
+        {
+          "title": "The time module: time-stretch and warp measured for pitch preserved, transient smearing, phase coherence, exact duration and onsets aligned to the grid, opened when its first user's card starts, with its positive controls and its measured limits, the same bits natively and in WebAssembly",
+          "done": false
+        },
+        {
+          "title": "The music analysis module: onsets, tempo and beat grid, pitch and key, judged against reference annotations, opened when its first user's card starts, with its positive controls and its measured limits, the same bits natively and in WebAssembly",
+          "done": false
+        },
+        {
+          "title": "The calibration module: the parameters of a parametric model found from a recording, the identifiable ones stated first by a Cramér-Rao bound at the candidate, a result typed as not identifiable with the reason, fitted by a grid, a gradient-free search, gradients where the model is differentiable, and learned estimators trained on the model's own synthesized output and checked on held-out real recordings, its result written as binary64 bits with the core's citable record, plus the fit's algorithm version, the model's box type and algorithm version, and the optimizer's settings and seed, and, for a learned estimator, the hash of its weights and of the synthesized training set's generator settings and seed, so that the same fit gives the same bits again, opened when its first user's card starts, with its positive controls (known parameters recovered from synthesized notes with noise) and its measured limits, the same bits natively and in WebAssembly",
+          "done": false
+        },
+        {
+          "title": "The analysis boxes, streaming and resumable, opened when the matching box family starts, with their laws: the same bits and the same result frames for any slicing and any span, and their cost counted by the instruction-count benchmarks directly and through the box, exactly or within a per-call allowance derived and written for it",
+          "done": false
+        },
+        {
+          "title": "Python bindings, a thin layer over a C interface of the library built as #32 step 10 plans, giving the same results as their bits, with their records",
+          "done": false
+        },
+        {
+          "title": "Documentation, every public item documented and its examples run as tests, and publication of each crate as a public deliverable, on the maintainer's decision",
           "done": false
         }
       ]
