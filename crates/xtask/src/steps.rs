@@ -1805,8 +1805,8 @@ fn conformance_step() -> Step {
 pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
     let conformance = conformance_step();
     // The independent oracle (tooling/oracle) checks these files after the JavaScript
-    // dependencies are installed; exporting the visual cases builds visual-cli, which its
-    // differential test runs (`target/debug/visual-cli`).
+    // dependencies are installed; exporting the visual cases builds visual-cli, so that the
+    // build its differential test asks cargo for is already done.
     let export = vec![
         Step {
             name: "Fresh conformance export directories".to_owned(),

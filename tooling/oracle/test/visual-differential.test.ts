@@ -9,15 +9,18 @@
 // reference, `conformance/visual/invalid/cases` when both must refuse it. So a bug found once
 // never depends on a seed again.
 //
-// visual-cli is run as built: `POYETIK_VISUAL_CLI` when set, else the repository's
-// `target/debug/visual-cli`, which `cargo xtask check` builds before the oracle's checks.
+// The visual-cli it runs is the one cargo builds from the current source before the tests and
+// names (`cargo build --message-format=json`): never a binary found at a fixed path, through a
+// variable or left on disk by an earlier build, so that the reader compared is always the one
+// the sources hold, wherever cargo builds (`CARGO_TARGET_DIR` included). When the check has
+// just exported the visual corpus, that build is already done and costs a fraction of a second.
 // `visual-cli read <file>` prints the values it holds, or refuses.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test } from "vitest";
 import { parseVisualCase } from "../src/visual-inputs.ts";
 import { splitMix } from "./split-mix.ts";
 
@@ -34,23 +37,55 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/**
- * The path of the built visual-cli: `POYETIK_VISUAL_CLI` when set, else `target/debug/visual-cli`
- * found by walking up (the tests also run from a copy of the package, deeper in the repository).
- */
-function visualCli(): string {
-  const given = process.env["POYETIK_VISUAL_CLI"];
-  if (given !== undefined && given !== "") {
-    return given;
-  }
-  for (let directory = new URL("./", import.meta.url); directory.pathname !== "/"; directory = new URL("../", directory)) {
-    const candidate = new URL("target/debug/visual-cli", directory);
-    if (existsSync(candidate)) {
-      return fileURLToPath(candidate);
-    }
-  }
-  throw new Error("no visual-cli built: run cargo build -p visual-cli, as cargo xtask check does before the oracle's checks");
+/** Reads a field of a JSON value, or undefined when it is not an object holding it. */
+function field(json: unknown, key: string): unknown {
+  return typeof json === "object" && json !== null ? Reflect.get(json, key) : undefined;
 }
+
+/**
+ * The executable a line of cargo's JSON messages names for visual-cli's binary, or undefined for
+ * any other message: a `compiler-artifact` whose target is the `visual-cli` binary.
+ */
+function visualCliExecutable(line: string): string | undefined {
+  let message: unknown;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  const target = field(message, "target");
+  const kinds = field(target, "kind");
+  const executable = field(message, "executable");
+  const ours = field(message, "reason") === "compiler-artifact" && field(target, "name") === "visual-cli" && Array.isArray(kinds) && kinds.includes("bin");
+  return ours && typeof executable === "string" ? executable : undefined;
+}
+
+/**
+ * The longest a build of visual-cli may take before the tests give up, in milliseconds: a hang
+ * guard only, for a cold build of the crate and its dependencies, which can take minutes on one
+ * core; a build already done, as the check's export leaves it, took 0.05 to 0.08 s here.
+ */
+const BUILD_TIMEOUT_MS = 300_000;
+
+/** The visual-cli cargo built, set before the tests. */
+let binary = "";
+
+beforeAll(() => {
+  const build = spawnSync("cargo", ["build", "--package", "visual-cli", "--locked", "--offline", "--quiet", "--message-format=json"], {
+    cwd: fileURLToPath(new URL("./", import.meta.url)),
+    encoding: "utf8",
+    timeout: BUILD_TIMEOUT_MS,
+    killSignal: "SIGKILL",
+  });
+  if (build.error !== undefined || build.status !== 0) {
+    throw new Error(`cargo build --package visual-cli failed (${build.error?.message ?? `exit ${String(build.status)}`}): ${build.stderr}`);
+  }
+  const named = build.stdout.split("\n").map(visualCliExecutable).filter((path) => path !== undefined);
+  if (named.length !== 1 || named[0] === undefined) {
+    throw new Error(`cargo named ${String(named.length)} visual-cli binaries, not one`);
+  }
+  binary = named[0];
+}, BUILD_TIMEOUT_MS);
 
 /** A value drawn from `pool` by `random`. */
 function pick<T>(random: () => number, pool: readonly T[]): T {
@@ -183,28 +218,66 @@ function oracleReading(content: string): string | null {
   return JSON.stringify({ rate: read.rate, width: read.width, height: read.height, first: 0, images: read.images, square: { side: read.square.side, cycle: read.square.cycle } }).replace('"first":0', `"first":${String(read.first)}`);
 }
 
-/** What visual-cli reads in `content`: the line it prints, or null when it refuses it (exit 1, one error line). */
+/**
+ * The longest one run of visual-cli may take, in milliseconds: about 3 ms each, measured at a
+ * load of 12 on this machine, so a run that takes more has hung, killed rather than left to block
+ * the whole check (a test's own timeout cannot interrupt a synchronous spawn).
+ */
+const RUN_TIMEOUT_MS = 5000;
+
+/**
+ * What visual-cli reads in `content`: the line it prints, or null when it refuses the case (exit
+ * 1 and one line, `error: <file>: <why>`); a run that fails otherwise (it cannot start, it hangs,
+ * it cannot read the file) fails the test, naming the binary and what it printed.
+ */
 function cliReading(content: string): string | null {
   const file = join(dir, "case.json");
   writeFileSync(file, content);
-  const run = spawnSync(visualCli(), ["read", file], { encoding: "utf8" });
+  const run = spawnSync(binary, ["read", file], { encoding: "utf8", timeout: RUN_TIMEOUT_MS, killSignal: "SIGKILL" });
+  if (run.error !== undefined) {
+    throw new Error(`${binary}: ${run.error.message}`);
+  }
+  const said = `${binary} on ${JSON.stringify(content)}: stderr ${JSON.stringify(run.stderr)}`;
   if (run.status === 0) {
-    expect(run.stderr, content).toBe("");
+    expect(run.stderr, said).toBe("");
     return run.stdout.replace(/\n$/u, "");
   }
-  expect([run.status, run.stdout, run.stderr.split("\n").length], content).toStrictEqual([1, "", 2]);
+  expect(run.status, said).toBe(1);
+  expect(run.stdout, said).toBe("");
+  expect(run.stderr.startsWith(`error: ${file}: `) && run.stderr.endsWith("\n") && run.stderr.split("\n").length === 2, said).toBe(true);
   return null;
 }
+
+/**
+ * The longest the texts of one seed may take, in milliseconds: 500 runs of visual-cli took 1.45 s
+ * at a load of 12 on this machine; Stryker's instrumentation of the oracle slows its share at most
+ * three times, and a margin of more than ten remains.
+ */
+const SEED_TIMEOUT_MS = 60_000;
 
 test.each(SEEDS.map((seed) => ({ seed })))("reads the texts of seed $seed as visual-cli does, accepting the same ones with the same values", ({ seed }) => {
   const random = splitMix(seed);
   let accepted = 0;
   for (let index = 0; index < TEXTS_PER_SEED; index += 1) {
     const content = text(random);
-    expect(oracleReading(content), content).toBe(cliReading(content));
-    accepted += oracleReading(content) === null ? 0 : 1;
+    const read = oracleReading(content);
+    expect(read, content).toBe(cliReading(content));
+    accepted += read === null ? 0 : 1;
   }
   // Both kinds are drawn in numbers: a test that only ever refused, or only accepted, would compare little.
   expect(accepted).toBeGreaterThan(TEXTS_PER_SEED / 20);
   expect(accepted).toBeLessThan(TEXTS_PER_SEED - TEXTS_PER_SEED / 20);
+}, SEED_TIMEOUT_MS);
+
+test("names visual-cli's binary from cargo's messages, and nothing else", () => {
+  const artifact = (name: string, kind: string, executable: unknown): string =>
+    JSON.stringify({ reason: "compiler-artifact", target: { name, kind: [kind] }, executable });
+  expect(visualCliExecutable(artifact("visual-cli", "bin", "/t/debug/visual-cli"))).toBe("/t/debug/visual-cli");
+  expect(visualCliExecutable(artifact("visual-cli", "lib", "/t/debug/visual-cli"))).toBeUndefined();
+  expect(visualCliExecutable(artifact("audio-cli", "bin", "/t/debug/audio-cli"))).toBeUndefined();
+  expect(visualCliExecutable(artifact("visual-cli", "bin", null))).toBeUndefined();
+  expect(visualCliExecutable(JSON.stringify({ reason: "build-finished", success: true }))).toBeUndefined();
+  expect(visualCliExecutable(JSON.stringify({ reason: "compiler-artifact", target: { name: "visual-cli", kind: "bin" }, executable: "/x" }))).toBeUndefined();
+  expect(visualCliExecutable("not json")).toBeUndefined();
+  expect(visualCliExecutable("")).toBeUndefined();
 });

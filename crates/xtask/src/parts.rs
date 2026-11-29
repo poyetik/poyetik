@@ -44,8 +44,8 @@ pub enum Setup {
     /// the page module's.
     Build(&'static str),
     /// The conformance cases exported as WAV files ([`CONFORMANCE_EXPORT`](crate::workspace::CONFORMANCE_EXPORT)) and the
-    /// visual cases as images ([`VISUAL_EXPORT`](crate::workspace::VISUAL_EXPORT)), by a
-    /// visual-cli built in `target/debug`, for the oracle.
+    /// visual cases as images ([`VISUAL_EXPORT`](crate::workspace::VISUAL_EXPORT)), for the
+    /// oracle.
     ConformanceExport,
 }
 
