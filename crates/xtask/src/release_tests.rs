@@ -1041,6 +1041,302 @@ fn refuses_a_breaking_entry_spelled_otherwise_than_the_gates_read_it() {
 }
 
 #[test]
+fn refuses_an_entry_whose_straight_quotes_do_not_pair() {
+    let unpaired = failed(
+        "the breaking entries of the changelog: CHANGELOG.md:5: an entry holds an odd count of \
+         straight quotes (`\"`), which pair from one to the next: write an inch as `12-inch` or \
+         in a code span, or close the quotation",
+    );
+    for (entry, form) in [
+        (
+            "- The 12\" panel changed: a breaking change, see \"x\".\n",
+            "an inch mark pairing with a later quotation, hiding a phrasing between them",
+        ),
+        ("- The 12\" panel changed.\n", "an inch mark alone"),
+        (
+            "- The gate reads \"a, \"b\" and \"c\".\n",
+            "a quotation left open among closed ones",
+        ),
+    ] {
+        assert_eq!(
+            crate::breaking_spellings_gate(&unreleased_with(entry)),
+            unpaired,
+            "{form}"
+        );
+    }
+    assert_eq!(
+        crate::breaking_spellings_gate(&unreleased_with("- The `12\"` panel changed.\n")),
+        unpaired,
+        "a code span is no exemption: the count is of the whole entry"
+    );
+    assert_eq!(
+        crate::breaking_spellings_gate(&unreleased_with(
+            "- The 12-inch panel and the `12in` one changed, \"x\" and \"y\" too.\n"
+        )),
+        Ok(()),
+        "quotes paired, an inch written out"
+    );
+}
+
+#[test]
+fn reads_on_past_a_mark_nothing_closes() {
+    // A mark nothing closes quotes nothing: the words after it are read, never skipped.
+    let refused = failed(
+        "the breaking entries of the changelog: CHANGELOG.md:5: a breaking entry opens \
+         `- **Breaking:**` or `- **Breaking (<part>):**`, the forms the gates of breaking \
+         changes read",
+    );
+    for (entry, form) in [
+        (
+            "- `x changed: a breaking change.\n",
+            "after a backtick nothing closes",
+        ),
+        (
+            "- The \u{201c}x panel changed: a breaking change.\n",
+            "after a typographic quotation mark nothing closes",
+        ),
+        (
+            "- A span of two (`` ` ``), then `x`, then ``y: a breaking change.\n",
+            "after a run of two no run of two closes",
+        ),
+        (
+            "- `` `x` `` changed: a breaking change.\n",
+            "after a span of two holding a span of one",
+        ),
+    ] {
+        assert_eq!(
+            crate::breaking_spellings_gate(&unreleased_with(entry)),
+            refused,
+            "{form}"
+        );
+    }
+}
+
+#[test]
+fn quotes_every_word_up_to_the_mark_that_closes() {
+    // A phrasing deep inside a span or a quotation, after words of its own: a reader that
+    // ended the span early, at its first character or its first word, would read it.
+    for (entry, form) in [
+        (
+            "- The gate names \"each entry that breaks callers\" in its doc.\n",
+            "straight quotes",
+        ),
+        (
+            "- The gate names `each entry that breaks callers` in its doc.\n",
+            "a code span",
+        ),
+        (
+            "- The gate names ``each entry that breaks callers`` in its doc.\n",
+            "a span of two backticks",
+        ),
+        (
+            "- The gate names \u{201c}each entry that breaks callers\u{201d} in its doc.\n",
+            "typographic double quotes",
+        ),
+        (
+            "- The gate names \u{2018}each entry that breaks callers\u{2019} in its doc.\n",
+            "typographic single quotes",
+        ),
+    ] {
+        assert_eq!(
+            crate::breaking_spellings_gate(&unreleased_with(entry)),
+            Ok(()),
+            "{form}"
+        );
+    }
+}
+
+#[test]
+fn refuses_an_entry_that_says_it_breaks_inside_a_sentence() {
+    let refused = failed(
+        "the breaking entries of the changelog: CHANGELOG.md:5: a breaking entry opens \
+         `- **Breaking:**` or `- **Breaking (<part>):**`, the forms the gates of breaking \
+         changes read",
+    );
+    // Each phrasing, written out here rather than read from the list under test, in a
+    // sentence of its own: dropping one of the list fails its sentence, and adding one
+    // fails the count until its sentence is written.
+    let phrasings = [
+        "a breaking change",
+        "this breaking change",
+        "is breaking",
+        "breaks callers",
+        "breaks users",
+        "breaks existing",
+        "breaks compatibility",
+        "breaks backward",
+        "breaks backwards",
+        "breaks the API",
+        "breaks the public",
+        "incompatible change",
+        "incompatible changes",
+        "backward-incompatible",
+        "backwards-incompatible",
+        "backward incompatible",
+    ];
+    assert_eq!(phrasings.len(), super::BREAKING_PHRASES.len());
+    // Each denial before each denied compatibility, written out the same way.
+    let denied = [
+        "not backward compatible",
+        "not backwards compatible",
+        "not backward-compatible",
+        "not backwards-compatible",
+        "no longer backward compatible",
+        "no longer backwards compatible",
+        "no longer backward-compatible",
+        "no longer backwards-compatible",
+        "isn't backward compatible",
+        "isn't backwards compatible",
+        "isn't backward-compatible",
+        "isn't backwards-compatible",
+    ];
+    assert_eq!(
+        denied.len(),
+        super::DENIALS.len() * super::NOT_COMPATIBLE.len()
+    );
+    for phrase in phrasings.into_iter().chain(denied) {
+        let entry = format!("- `Released` changed, which {phrase} of it.\n");
+        assert_eq!(
+            crate::breaking_spellings_gate(&unreleased_with(&entry)),
+            refused,
+            "{phrase}"
+        );
+    }
+    for (entry, form) in [
+        ("- `x` changed: A Breaking Change.\n", "in another case"),
+        (
+            "- `x` changed, which is a\n  breaking change.\n",
+            "wrapped across two lines",
+        ),
+        (
+            "- `x` changed, which breaks\n  callers.\n",
+            "wrapped after its verb",
+        ),
+        (
+            "- `x` changed (not backward-compatible).\n",
+            "in parentheses",
+        ),
+        ("- `x` changed: a _breaking_ change.\n", "in emphasis"),
+        (
+            "- `x` isn\u{2019}t backward compatible.\n",
+            "with a typographic apostrophe",
+        ),
+    ] {
+        assert_eq!(
+            crate::breaking_spellings_gate(&unreleased_with(entry)),
+            refused,
+            "{form}"
+        );
+    }
+    assert_eq!(
+        crate::breaking_spellings_gate(&unreleased_with(
+            "- **Breaking:** `x` changed, a breaking change that breaks callers.\n"
+        )),
+        Ok(()),
+        "in a breaking entry of the one form"
+    );
+}
+
+#[test]
+fn accepts_every_class_of_the_changelog_s_other_uses_of_break() {
+    // Of each class the measurement found (CHANGELOG.md, 2026-11-29), a sentence of a
+    // released entry, word for word: a gate or its subject, a law a value breaks, a change
+    // breaking nothing, a line break, and a name holding the word.
+    for (entry, class) in [
+        (
+            "- The version step refuses an entry citing no name that is a word of that \
+             commit's tree (`breaking_names_gate`) and an entry saying it breaks in another \
+             form than `- **Breaking`.\n",
+            "a gate and its subject",
+        ),
+        (
+            "- It refuses an entry that marks itself breaking at its end, in parentheses or \
+             by its last word, outside the one form the gates of breaking changes read.\n",
+            "the gates of breaking changes",
+        ),
+        (
+            "- Each law is proven to catch a box that breaks it, at the last value of every \
+             dimension too.\n",
+            "a law a value breaks",
+        ),
+        (
+            "- `ParamSpecError` holds the parameter and the rule its range breaks \
+             (`RangeRule`, under Added).\n",
+            "a rule a value breaks",
+        ),
+        (
+            "- `VisualError`, `Trace`, `BoxError` and `SetupError`, so that adding one later \
+             breaks no caller.\n",
+            "a change breaking no caller",
+        ),
+        (
+            "- A match outside their crate needs a wildcard arm and a variant added later \
+             breaks none.\n",
+            "a change breaking none",
+        ),
+        (
+            "- Every error of the command is one line, wgpu's multi-line errors, a command \
+             holding a line break and a current directory it cannot read.\n",
+            "a line break",
+        ),
+        (
+            "- Its history gate refuses a commit after 0.6.0 (`BREAKING_SINCE`) that adds a \
+             breaking entry to the changelog without `!`.\n",
+            "a name holding the word",
+        ),
+        (
+            "- Stepping, slow motion, breakpoints and rewinding are host features on top.\n",
+            "a word holding it",
+        ),
+        (
+            "- The format is compatible, and not backward in time.\n",
+            "a near phrasing, made up",
+        ),
+        (
+            "- The history gate holds each commit after `CITATIONS_SINCE` whose header \
+             carries `!` to its changelog (`breaking_marks_gate`, #24 step 147): unless a \
+             `BREAKING CHANGE:` footer says what breaks, the commit adds or rewrites a \
+             breaking entry of `[Unreleased]`, read whole across its lines against its \
+             parent's.\n",
+            "a phrasing in a code span, the entry of 0.19.0",
+        ),
+        (
+            "- The gate refuses an entry that calls itself \"a breaking change\" in a \
+             sentence.\n",
+            "a phrasing quoted",
+        ),
+        (
+            "- `x` changed; breaks `callers`.\n",
+            "an object in a code span",
+        ),
+        (
+            "- A span of two, ``x ` y``, quotes a lone backtick and \"a breaking change\".\n",
+            "a phrasing quoted after a span of two backticks holding one",
+        ),
+        (
+            "- ``a breaking change`` and `x`.\n",
+            "a phrasing in a span of two backticks",
+        ),
+        (
+            "- The gate refuses an entry that calls itself \u{201c}a breaking change\u{201d} \
+             in a sentence.\n",
+            "a phrasing in typographic double quotes",
+        ),
+        (
+            "- The gate refuses an entry that calls itself \u{2018}a breaking change\u{2019} \
+             in a sentence.\n",
+            "a phrasing in typographic single quotes",
+        ),
+    ] {
+        assert_eq!(
+            crate::breaking_spellings_gate(&unreleased_with(entry)),
+            Ok(()),
+            "{class}"
+        );
+    }
+}
+
+#[test]
 fn refuses_every_line_of_unreleased_its_gates_do_not_read() {
     let refused = |lines: &[u8]| {
         let problems: Vec<String> = lines
