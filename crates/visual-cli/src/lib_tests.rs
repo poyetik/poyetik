@@ -1,6 +1,6 @@
 //! Tests of the commands, with an in-memory file system, and of the real one.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -34,6 +34,10 @@ struct Memory {
     unwritable: Option<PathBuf>,
     /// A path whose appends fail, its writes taken.
     unappendable: Option<PathBuf>,
+    /// The directories created, besides those that hold a file.
+    dirs: BTreeSet<PathBuf>,
+    /// Whether every directory's creation fails.
+    no_dirs: bool,
 }
 
 impl Memory {
@@ -48,6 +52,17 @@ impl Memory {
             );
         }
         memory
+    }
+
+    /// Whether `dir` is a directory the memory holds, as a real file system would: the current
+    /// one (the empty path), one created, or one above a file or a directory it holds.
+    fn holds_dir(&self, dir: &Path) -> bool {
+        dir.as_os_str().is_empty()
+            || self.dirs.iter().any(|held| held.starts_with(dir))
+            || self
+                .files
+                .keys()
+                .any(|file| file.parent().is_some_and(|parent| parent.starts_with(dir)))
     }
 
     /// The text of the file at `path`.
@@ -76,9 +91,13 @@ impl Files for Memory {
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
     }
 
+    /// Refuses a file whose directory the memory does not hold, as a real file system does.
     fn write(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         if self.read_only || self.unwritable.as_deref() == Some(path) {
             return Err(io::Error::other("read-only"));
+        }
+        if !self.holds_dir(path.parent().unwrap_or_else(|| Path::new(""))) {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "no such directory"));
         }
         drop(self.files.insert(path.to_path_buf(), bytes.to_vec()));
         Ok(())
@@ -93,6 +112,14 @@ impl Files for Memory {
             .get_mut(path)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such file"))?
             .extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn create_dir_all(&mut self, dir: &Path) -> io::Result<()> {
+        if self.no_dirs {
+            return Err(io::Error::other("read-only"));
+        }
+        let _: bool = self.dirs.insert(dir.to_path_buf());
         Ok(())
     }
 
@@ -1237,7 +1264,7 @@ fn disk_reads_writes_and_lists() {
         Err(io::ErrorKind::InvalidData),
         "not UTF-8"
     );
-    assert_eq!(disk.list(&dir).ok(), Some(vec![file]), "list");
+    assert_eq!(disk.list(&dir).ok(), Some(vec![file.clone()]), "list");
     assert_eq!(
         disk.list(&dir.join("missing"))
             .map_err(|error| error.kind()),
@@ -1261,6 +1288,25 @@ fn disk_reads_writes_and_lists() {
             .map_err(|error| error.kind()),
         Err(io::ErrorKind::NotFound),
         "unwritable: its directory is missing"
+    );
+    let deep = dir.join("made").join("deeper");
+    assert!(
+        disk.create_dir_all(&deep).is_ok(),
+        "created with its parent"
+    );
+    assert!(
+        disk.write(&deep.join("x"), b"").is_ok(),
+        "then written into"
+    );
+    assert!(
+        disk.create_dir_all(&deep).is_ok(),
+        "created again: no error"
+    );
+    assert_eq!(
+        disk.create_dir_all(&file.join("below"))
+            .map_err(|error| error.kind()),
+        Err(io::ErrorKind::NotADirectory),
+        "below a file"
     );
 }
 
@@ -1837,6 +1883,58 @@ fn exports_every_case_row_by_row_as_its_hash_reads_it() {
             .expect("exported");
         assert_eq!(hash_of_export(text, written), hash(text), "{name}");
     }
+    assert!(
+        memory.dirs.contains(Path::new("o")),
+        "its directory created"
+    );
+}
+
+#[test]
+fn validates_every_case_before_writing_any_and_creates_its_directory() {
+    let invalid = parse_case("{}").expect_err("no case").to_string();
+    let mut memory = Memory::with(&[("d/cases/a.json", SMALL), ("d/cases/b.json", "{}")]);
+    assert_eq!(
+        run_words(&mut memory, &["export", "d", "o"]),
+        (
+            Err(CliError::Failed(format!("d/cases/b.json: {invalid}"))),
+            String::new()
+        ),
+        "the second case refused"
+    );
+    assert!(
+        memory.dirs.is_empty() && !memory.files.contains_key(Path::new("o/a.rgba32f")),
+        "nothing created or written before it"
+    );
+    let mut refusing = corpus(&blessed());
+    refusing.no_dirs = true;
+    assert_eq!(
+        run_words(&mut refusing, &["export", "d", "o/deeper"]),
+        (
+            Err(CliError::Failed(
+                "cannot create o/deeper: read-only".to_owned()
+            )),
+            String::new()
+        ),
+        "a directory it cannot create"
+    );
+    // The fake refuses, as a disk does, a file whose directory nothing created.
+    let mut fresh = Memory::default();
+    assert_eq!(
+        fresh
+            .write(Path::new("o/x"), b"")
+            .map_err(|error| error.kind()),
+        Err(io::ErrorKind::NotFound),
+        "no directory o"
+    );
+    assert!(fresh.create_dir_all(Path::new("o")).is_ok(), "o created");
+    assert!(
+        fresh.write(Path::new("o/x"), b"").is_ok(),
+        "written once o exists"
+    );
+    assert!(
+        fresh.write(Path::new("top.txt"), b"").is_ok(),
+        "the current directory"
+    );
 }
 
 #[test]
