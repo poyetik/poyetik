@@ -2179,6 +2179,27 @@ fn rules() -> Vec<Rule> {
 fn history_rules() -> Vec<Rule> {
     vec![
         (
+            "released_history_gate",
+            Action::HistoryGate,
+            "step: the history edits a released section of the changelog: commit 1b2b3b4: it edits the released section [0.1.0] its parent holds: a released section is never edited, an entry goes under [Unreleased] (a rebase may have moved one there)",
+            |fake| {
+                put(
+                    fake,
+                    &format!("capture {}", crate::tests::RELEASED_LISTED.0),
+                    "1b2b3b4b5b\n",
+                );
+                for (revision, entry) in [("1b2b3b4b5b^", "- A."), ("1b2b3b4b5b", "- A.\n- B.")] {
+                    put(
+                        fake,
+                        &format!("capture {}", crate::changelog_at_command(revision).line()),
+                        &format!(
+                            "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-11-01\n\n### Added\n\n{entry}\n"
+                        ),
+                    );
+                }
+            },
+        ),
+        (
             "breaking_marks_gate",
             Action::HistoryGate,
             "step: the history breaks the breaking rule: commit 1b2b3b4: its header carries `!`, but it adds or rewrites no breaking entry of CHANGELOG.md's [Unreleased] and has no `BREAKING CHANGE:` footer that says what breaks: add the entry that says it (`- **Breaking:** …`), or drop the `!`",
@@ -2273,6 +2294,7 @@ const HISTORY_GATES: &[&str] = &[
     "commit_hashes_gate",
     "citations_gate",
     "breaking_marks_gate",
+    "released_history_gate",
 ];
 
 /// The gates a step doing `action` runs: every action is classed here, with no wildcard, so
@@ -2663,7 +2685,7 @@ fn stops_each_gate_at_whichever_read_fails() {
     // (the unviable gate's read of the GPU workspace's report added four, 2026-11-29; the
     // supply-chain step's read of the lock file and capture of the commit's date four more;
     // the loaded-files gate's optimized build three more; the zero tests step four more).
-    assert_eq!(calls, 1570, "every way each gate's calls fail");
+    assert_eq!(calls, 1572, "every way each gate's calls fail");
 }
 
 #[test]

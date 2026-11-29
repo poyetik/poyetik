@@ -2,7 +2,7 @@
 
 use super::{Commits, decision_id, finding_id, hash_words, listed_commits};
 use crate::tests::{hermetic_git, scratch, system};
-use crate::{CHANGELOG, changelog_at_command, marked_commits};
+use crate::{CHANGELOG, changelog_at_command, changelog_commits_command, marked_commits};
 use crate::{Failure, Runner as _};
 
 /// A full hash of the fake history.
@@ -564,5 +564,311 @@ fn compares_the_changelogs_git_really_holds() {
             unsaid.chars().take(7).collect::<String>()
         ))),
         "an entry added accepted, a mark with no entry refused"
+    );
+}
+
+/// A changelog whose `[Unreleased]` holds `unreleased`, then the released sections
+/// `released`, each a version and its entries, newest first.
+fn released(unreleased: &str, sections: &[(&str, &str)]) -> String {
+    let mut text = format!("# Changelog\n\nIntro.\n\n## [Unreleased]\n\n{unreleased}");
+    for (version, entries) in sections {
+        text.push_str("\n## [");
+        text.push_str(version);
+        text.push_str("] - 2026-11-01\n\n");
+        text.push_str(entries);
+    }
+    text
+}
+
+/// What the gate says of `edits` made by commit 1a1a1a1a1a, its parent's changelog `parent`.
+fn edits(parent: &str, own: &str) -> Result<(), Failure> {
+    crate::released_history_gate(&[("1a1a1a1a1a", parent.to_owned(), own.to_owned())])
+}
+
+/// The refusal of an edit of the released section `version` by commit 1a1a1a1.
+fn edited(version: &str) -> String {
+    format!(
+        "commit 1a1a1a1: it edits the released section [{version}] its parent holds: a released \
+         section is never edited, an entry goes under [Unreleased] (a rebase may have moved one \
+         there)"
+    )
+}
+
+/// The refusal of a section `version` added by commit 1a1a1a1 out of a version commit's shape.
+fn added(version: &str) -> String {
+    format!(
+        "commit 1a1a1a1: it adds the released section [{version}], which is not its parent's \
+         [Unreleased] moved under one new heading, first, with nothing else: a version commit \
+         only moves the entries"
+    )
+}
+
+#[test]
+fn accepts_an_entry_under_unreleased_and_a_version_commit_s_move() {
+    let parent = released(
+        "### Added\n\n- New.\n",
+        &[("0.2.0", "### Added\n\n- Two.\n"), ("0.1.0", "- One.\n")],
+    );
+    for own in [
+        // An entry added, rewritten, removed under [Unreleased].
+        released(
+            "### Added\n\n- New.\n- Newer.\n",
+            &[("0.2.0", "### Added\n\n- Two.\n"), ("0.1.0", "- One.\n")],
+        ),
+        released(
+            "### Added\n\n- New, reworded.\n",
+            &[("0.2.0", "### Added\n\n- Two.\n"), ("0.1.0", "- One.\n")],
+        ),
+        released(
+            "",
+            &[("0.2.0", "### Added\n\n- Two.\n"), ("0.1.0", "- One.\n")],
+        ),
+        // The version commit: [Unreleased] moved, whole, under one new heading, first.
+        released(
+            "",
+            &[
+                ("0.3.0", "### Added\n\n- New.\n"),
+                ("0.2.0", "### Added\n\n- Two.\n"),
+                ("0.1.0", "- One.\n"),
+            ],
+        ),
+    ] {
+        assert_eq!(edits(&parent, &own), Ok(()), "{own}");
+    }
+    assert_eq!(crate::released_history_gate(&[]), Ok(()), "no commit");
+}
+
+#[test]
+fn refuses_a_commit_that_edits_a_released_section() {
+    let parent = released(
+        "### Added\n\n- New.\n",
+        &[("0.2.0", "### Added\n\n- Two.\n"), ("0.1.0", "- One.\n")],
+    );
+    let one = |own: String, said: String| {
+        assert_eq!(
+            edits(&parent, &own),
+            Err(Failure::from(format!(
+                "the history edits a released section of the changelog: {said}"
+            ))),
+            "{own}"
+        );
+    };
+    // An entry a rebase dropped into the last release, one reworded there.
+    one(
+        released(
+            "### Added\n\n- New.\n",
+            &[
+                ("0.2.0", "### Added\n\n- New.\n- Two.\n"),
+                ("0.1.0", "- One.\n"),
+            ],
+        ),
+        edited("0.2.0"),
+    );
+    one(
+        released(
+            "### Added\n\n- New.\n",
+            &[("0.2.0", "### Added\n\n- Two.\n"), ("0.1.0", "- Uno.\n")],
+        ),
+        edited("0.1.0"),
+    );
+    // A section removed: the one above it, now last, loses the blank line that ended it.
+    assert_eq!(
+        edits(
+            &parent,
+            &released(
+                "### Added\n\n- New.\n",
+                &[("0.2.0", "### Added\n\n- Two.\n")]
+            )
+        ),
+        Err(Failure {
+            summary: "the history edits a released section of the changelog: 2 problems, \
+                      listed above"
+                .to_owned(),
+            details: vec![edited("0.2.0"), edited("0.1.0")],
+            usage: false,
+        }),
+        "a section removed"
+    );
+}
+
+#[test]
+fn refuses_a_released_section_added_out_of_a_version_commit_s_shape() {
+    let parent = released(
+        "### Added\n\n- New.\n",
+        &[("0.2.0", "### Added\n\n- Two.\n"), ("0.1.0", "- One.\n")],
+    );
+    let one = |own: String, said: String| {
+        assert_eq!(
+            edits(&parent, &own),
+            Err(Failure::from(format!(
+                "the history edits a released section of the changelog: {said}"
+            ))),
+            "{own}"
+        );
+    };
+    // A version commit that keeps an entry under [Unreleased], moves less or more than it,
+    // or puts its section below another.
+    one(
+        released(
+            "### Added\n\n- Kept.\n",
+            &[
+                ("0.3.0", "### Added\n\n- New.\n"),
+                ("0.2.0", "### Added\n\n- Two.\n"),
+                ("0.1.0", "- One.\n"),
+            ],
+        ),
+        added("0.3.0"),
+    );
+    one(
+        released(
+            "",
+            &[
+                ("0.3.0", "### Added\n\n- New, reworded.\n"),
+                ("0.2.0", "### Added\n\n- Two.\n"),
+                ("0.1.0", "- One.\n"),
+            ],
+        ),
+        added("0.3.0"),
+    );
+    one(
+        released(
+            "",
+            &[
+                ("0.2.0", "### Added\n\n- Two.\n"),
+                ("0.1.5", "### Added\n\n- New.\n"),
+                ("0.1.0", "- One.\n"),
+            ],
+        ),
+        added("0.1.5"),
+    );
+    // Two sections at once; and a version commit that also edits an older one.
+    assert_eq!(
+        edits(
+            &parent,
+            &released(
+                "",
+                &[
+                    ("0.4.0", "- New.\n"),
+                    ("0.3.0", "### Added\n\n- New.\n"),
+                    ("0.2.0", "### Added\n\n- Two.\n"),
+                    ("0.1.0", "- One.\n")
+                ]
+            )
+        ),
+        Err(Failure {
+            summary:
+                "the history edits a released section of the changelog: 2 problems, listed above"
+                    .to_owned(),
+            details: vec![added("0.4.0"), added("0.3.0")],
+            usage: false,
+        }),
+        "two sections"
+    );
+    assert_eq!(
+        edits(
+            &parent,
+            &released(
+                "",
+                &[
+                    ("0.3.0", "### Added\n\n- New.\n"),
+                    ("0.2.0", "### Added\n\n- Two, reworded.\n"),
+                    ("0.1.0", "- One.\n")
+                ]
+            )
+        ),
+        Err(Failure::from(format!(
+            "the history edits a released section of the changelog: {}",
+            edited("0.2.0")
+        ))),
+        "a version commit editing an older section"
+    );
+    // A parent with no [Unreleased] heading has nothing to move: a section with entries is
+    // made of nothing it held.
+    assert_eq!(
+        edits(
+            "# Changelog\n",
+            "# Changelog\n\n## [0.1.0] - 2026-11-01\n\n- One.\n"
+        ),
+        Err(Failure::from(format!(
+            "the history edits a released section of the changelog: {}",
+            added("0.1.0")
+        ))),
+        "entries from nothing"
+    );
+}
+
+#[test]
+fn reads_the_commits_of_a_branch_that_edit_the_changelog_from_real_git() {
+    let repo = scratch("released");
+    let _init = hermetic_git(&repo, &["init", "--quiet"]);
+    let commit = |message: &str, text: &str| {
+        std::fs::write(repo.join(CHANGELOG), text).expect("changelog written");
+        let _add = hermetic_git(&repo, &["add", CHANGELOG]);
+        let _made = hermetic_git(
+            &repo,
+            &["commit", "--quiet", "--allow-empty", "-m", message],
+        );
+        hermetic_git(&repo, &["rev-parse", "HEAD"])
+            .trim()
+            .to_owned()
+    };
+    let _before = commit(
+        "docs: before the base",
+        &released("", &[("0.1.0", "- One.\n")]),
+    );
+    let base = commit(
+        "docs: the base",
+        &released("- New.\n", &[("0.1.0", "- One.\n")]),
+    );
+    let _version = commit(
+        "chore(release): version 0.2.0",
+        &released("", &[("0.2.0", "- New.\n"), ("0.1.0", "- One.\n")]),
+    );
+    let _untouched = hermetic_git(
+        &repo,
+        &[
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "docs: no changelog",
+        ],
+    );
+    let dropped = commit(
+        "docs: an entry a rebase dropped",
+        &released(
+            "",
+            &[("0.2.0", "- New.\n- Later.\n"), ("0.1.0", "- One.\n")],
+        ),
+    );
+    let mut runner = system(repo.path());
+    let listed = runner
+        .capture(&changelog_commits_command(&base))
+        .expect("git log");
+    assert_eq!(
+        listed.lines().count(),
+        2,
+        "the commits after the base that change the changelog"
+    );
+    let changed: Vec<(&str, String, String)> = listed
+        .lines()
+        .map(|hash| {
+            let [before, after] = [format!("{hash}^"), hash.to_owned()].map(|revision| {
+                runner
+                    .capture(&changelog_at_command(&revision))
+                    .expect("the changelog")
+            });
+            (hash, before, after)
+        })
+        .collect();
+    assert_eq!(
+        crate::released_history_gate(&changed),
+        Err(Failure::from(format!(
+            "the history edits a released section of the changelog: commit {}: it edits the \
+             released section [0.2.0] its parent holds: a released section is never edited, an \
+             entry goes under [Unreleased] (a rebase may have moved one there)",
+            dropped.chars().take(7).collect::<String>()
+        ))),
+        "the version commit accepted, the entry dropped into its section refused"
     );
 }

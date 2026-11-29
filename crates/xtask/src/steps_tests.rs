@@ -973,27 +973,26 @@ fn runs_every_step_and_reports_success() {
         "all green"
     );
     let ran = fake.ran.len();
-    // The fifty-sixth and fifty-seventh captures are the breaking and citation rules'
-    // listings of the history, the fifty-eighth the GPU workspace's list of mutants, beside
-    // the root's, the fifty-ninth the proof record's version of the mutants' test runner, the last two the trees of the
-    // CPU reference in each workspace, then each workspace's resolved metadata for the
-    // build-time code gate. The refusal of a mutant left in place captures its search. The
-    // validated shaders gate lists the sources of the crates holding a shader, the README
-    // gate the specifications, and so does the gate of the names reviews and specifications
-    // cite, which also captures the merge base with main and the reviews there, and lists the
-    // TypeScript files, whose tests the index of the specifications names; the linked
-    // conformance gate lists the packages' crates and TypeScript files, and the shared
-    // constants gate the TypeScript files, and so does the module table gate. The visual
-    // corpus's mutation step empties its report, then captures the sources of the rendering
-    // code's crates, the merge base, the files changed since and the untracked files, in two
-    // listings (those no ignore names, and the code, test data and settings), which reach none
-    // of its inputs. The mutation step and the proof record each capture the index for the
-    // bytes git shows, and the proof record the untracked code, test data and settings. Each
-    // of the three readings of the tree's state (before the checks, after them, and the proof
-    // record's) captures the tracked files with their tags. The zero tests step captures the
-    // IR build of each package that builds a module.
+    // The fifty-sixth to fifty-eighth captures are the breaking, citation and released sections
+    // rules' listings of the history, the fifty-ninth the GPU workspace's list of mutants, beside
+    // the root's, the sixtieth the proof record's version of the mutants' test runner, the last two
+    // the trees of the CPU reference in each workspace, then each workspace's resolved metadata for
+    // the build-time code gate. The refusal of a mutant left in place captures its search. The
+    // validated shaders gate lists the sources of the crates holding a shader, the README gate the
+    // specifications, and so does the gate of the names reviews and specifications cite, which also
+    // captures the merge base with main and the reviews there, and lists the TypeScript files,
+    // whose tests the index of the specifications names; the linked conformance gate lists the
+    // packages' crates and TypeScript files, and the shared constants gate the TypeScript files,
+    // and so does the module table gate. The visual corpus's mutation step empties its report, then
+    // captures the sources of the rendering code's crates, the merge base, the files changed since
+    // and the untracked files, in two listings (those no ignore names, and the code, test data and
+    // settings), which reach none of its inputs. The mutation step and the proof record each
+    // capture the index for the bytes git shows, and the proof record the untracked code, test data
+    // and settings. Each of the three readings of the tree's state (before the checks, after them,
+    // and the proof record's) captures the tracked files with their tags.
+    // The zero tests step captures the IR build of each package that builds a module.
     // The conformance export empties the visual corpus's export directory too.
-    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 81, 4);
+    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 82, 4);
     // Three of the commands are the doc tests' with their error codes checked: the
     // fixture's, then each workspace's; one per package another uses is its build, prepared
     // for them; one is the visual corpus's export; one is the loaded-files gate's optimized
