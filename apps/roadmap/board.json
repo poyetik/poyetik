@@ -552,7 +552,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-11-28",
+      "updatedAt": "2026-11-29",
       "tasks": [
         {
           "title": "Patch reading: the format version is checked after the whole document parses, so a version-2 patch is reported as an unknown field; read format first. audio-cli and the oracle skip non-.json entries of cases/ and patches/ silently; refuse them",
@@ -1071,7 +1071,7 @@
           "done": true
         },
         {
-          "title": "audio-host errors as a closed EngineError keeping their cause (Load, Stage(audio_core::StageError: Raw, Limiter, Locked), and Instance's kinds: no engine loaded, an unknown mode, detector or protection code), rendered in words only at the C interface; each kind tested through it, a refused live command allocation-free: refusal_operations in audio-wasm's ffi tests becomes 0, and CLAUDE.md's refusal exception loses its module allocation",
+          "title": "audio-host errors as a closed EngineError keeping their cause (Load, Stage(audio_core::StageError: Raw, Limiter, Locked), and Instance's kinds: no engine loaded, an unknown mode, detector or protection code), rendered in words only at the C interface; each kind tested through it, a refused live command allocation-free: refusal_operations in audio-wasm's ffi tests becomes 0, and CLAUDE.md's refusal exception loses its module allocation; a refusal told as a code with typed arguments written into a buffer reserved at setup, sized by a law over every refusal, raw bytes escaped only at the edge, its English text specified in spec/ with vectors the Rust and TypeScript renderers of the messages both read",
           "done": false
         },
         {
