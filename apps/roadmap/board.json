@@ -1172,7 +1172,7 @@
         },
         {
           "title": "A lint refusing a type parameter of an exported TypeScript function that is not inferred from a required argument (today review and a type fixture per function), with its policy fixture",
-          "done": false
+          "done": true
         },
         {
           "title": "Time pnpm build:wasm cold and warm, and its disk use, with one target directory per module against one shared directory, and record both in tooling/wasm-build/README.md",
