@@ -281,6 +281,88 @@ impl fmt::Display for HeaderError {
 /// An error of its own, with no cause: a host passes it on as any other.
 impl core::error::Error for HeaderError {}
 
+/// The first byte of a module's run of input buffers, as `poyetik_inputs` gives it.
+///
+/// A type of its own (`spec/box-contract.md`, section 5), so that it cannot be given where
+/// the outputs' is ([`Runs::new`]), nor a count where an offset is ([`BufferRun::new`]):
+///
+/// ```compile_fail,E0308
+/// use audio_core::host::{Description, Inputs, Outputs, Runs};
+/// fn swapped(description: &Description<'_>) {
+///     let (inputs, outputs) = (Inputs::new(0), Outputs::new(64));
+///     let _ = Runs::<audio_core::Binary64>::new(description, outputs, inputs, 1, 128);
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Inputs(u32);
+
+impl Inputs {
+    /// The run of inputs starting at byte `byte`.
+    #[must_use]
+    pub const fn new(byte: u32) -> Self {
+        Self::made(byte)
+    }
+
+    /// [`Inputs::new`]'s body, a function of its own so that mutation testing reaches it:
+    /// cargo-mutants never mutates a function named `new`.
+    const fn made(byte: u32) -> Self {
+        Self(byte)
+    }
+}
+
+/// The first byte of a module's run of output buffers, as `poyetik_outputs` gives it.
+///
+/// A type of its own, as [`Inputs`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Outputs(u32);
+
+impl Outputs {
+    /// The run of outputs starting at byte `byte`.
+    #[must_use]
+    pub const fn new(byte: u32) -> Self {
+        Self::made(byte)
+    }
+
+    /// [`Outputs::new`]'s body, a function of its own so that mutation testing reaches it:
+    /// cargo-mutants never mutates a function named `new`.
+    const fn made(byte: u32) -> Self {
+        Self(byte)
+    }
+}
+
+/// Where a run of buffers starts: [`Inputs`] or [`Outputs`], and nothing else.
+///
+/// So a count of frames or buffers cannot stand for it:
+///
+/// ```compile_fail,E0277
+/// use audio_core::host::BufferRun;
+/// let _ = BufferRun::<audio_core::Binary64>::new(0_u32, 64, 1, 512);
+/// ```
+pub trait RunOffset: sealed::Sealed + Copy {
+    /// The byte the run starts at.
+    fn byte(self) -> u32;
+}
+
+impl RunOffset for Inputs {
+    fn byte(self) -> u32 {
+        self.0
+    }
+}
+
+impl RunOffset for Outputs {
+    fn byte(self) -> u32 {
+        self.0
+    }
+}
+
+/// The offsets a run may start at, and no other type.
+mod sealed {
+    /// [`super::Inputs`] and [`super::Outputs`].
+    pub trait Sealed {}
+    impl Sealed for super::Inputs {}
+    impl Sealed for super::Outputs {}
+}
+
 /// Where a run of buffers lies in a module's memory: one buffer per audio port, each holding a
 /// span of samples `S`, starting on [`BUFFER_ALIGNMENT`] and padded to a multiple of it.
 ///
@@ -298,16 +380,21 @@ pub struct BufferRun<S> {
 }
 
 impl<S: Sample> BufferRun<S> {
-    /// A run of `buffers` buffers of `frames` samples from byte `offset` of a memory of
-    /// `memory` bytes.
+    /// A run of `buffers` buffers of `frames` samples from byte `at` of a memory of `memory`
+    /// bytes.
     ///
     /// # Errors
     ///
-    /// Returns the first that holds: [`RunError::Misaligned`] unless `offset` is a multiple
+    /// Returns the first that holds: [`RunError::Misaligned`] unless `at` is a multiple
     /// of [`BUFFER_ALIGNMENT`], [`RunError::Span`] unless `frames` is 1 to
     /// [`MAX_ENGINE_BLOCK`], [`RunError::OutsideMemory`] when the run ends beyond `memory`.
-    pub fn new(offset: u32, frames: u32, buffers: u32, memory: u64) -> Result<Self, RunError> {
-        Self::checked(offset, frames, buffers, memory)
+    pub fn new(
+        at: impl RunOffset,
+        frames: u32,
+        buffers: u32,
+        memory: u64,
+    ) -> Result<Self, RunError> {
+        Self::checked(at, frames, buffers, memory)
     }
 
     /// [`BufferRun::new`]'s body, a function of its own so that mutation testing reaches it:
@@ -316,7 +403,13 @@ impl<S: Sample> BufferRun<S> {
     /// # Errors
     ///
     /// As [`BufferRun::new`].
-    fn checked(offset: u32, frames: u32, buffers: u32, memory: u64) -> Result<Self, RunError> {
+    fn checked(
+        at: impl RunOffset,
+        frames: u32,
+        buffers: u32,
+        memory: u64,
+    ) -> Result<Self, RunError> {
+        let offset = at.byte();
         if !offset.is_multiple_of(BUFFER_ALIGNMENT) {
             return Err(RunError::Misaligned { offset });
         }
@@ -430,8 +523,8 @@ pub struct Runs<S> {
 }
 
 impl<S: Sample> Runs<S> {
-    /// The runs at bytes `offsets` (the inputs', then the outputs') of a memory of `memory`
-    /// bytes, of `frames` frames each, as many buffers as `description` has inlets and outlets.
+    /// The runs at `inputs` and `outputs` of a memory of `memory` bytes, of `frames`
+    /// frames each, as many buffers as `description` has inlets and outlets.
     ///
     /// # Errors
     ///
@@ -440,11 +533,12 @@ impl<S: Sample> Runs<S> {
     /// [`RunsError::Overlap`] when the two share a byte.
     pub fn new(
         description: &Description<'_>,
-        offsets: [u32; 2],
+        inputs: Inputs,
+        outputs: Outputs,
         frames: u32,
         memory: u64,
     ) -> Result<Self, RunsError> {
-        Self::checked(description, offsets, frames, memory)
+        Self::checked(description, inputs, outputs, frames, memory)
     }
 
     /// [`Runs::new`]'s body, a function of its own so that mutation testing reaches it:
@@ -455,7 +549,8 @@ impl<S: Sample> Runs<S> {
     /// As [`Runs::new`].
     fn checked(
         description: &Description<'_>,
-        [inputs, outputs]: [u32; 2],
+        inputs: Inputs,
+        outputs: Outputs,
         frames: u32,
         memory: u64,
     ) -> Result<Self, RunsError> {

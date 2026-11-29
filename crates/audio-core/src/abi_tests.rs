@@ -9,8 +9,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{
-    BufferRun, CONTRACT_VERSION, ContractVersion, CopyError, Header, HeaderError, RunError, Runs,
-    RunsError, SUPPORTED_VERSIONS, VersionError,
+    BufferRun, CONTRACT_VERSION, ContractVersion, CopyError, Header, HeaderError, Inputs, Outputs,
+    RunError, RunOffset, Runs, RunsError, SUPPORTED_VERSIONS, VersionError,
 };
 use crate::host::Raw as _;
 use crate::host::{Description, Fault, Field};
@@ -217,8 +217,10 @@ fn pads_each_buffer_to_a_multiple_of_64_bytes() {
     for frames in [
         1, 7, 8, 9, 15, 16, 17, 63, 64, 65, 441, 1_048_575, 1_048_576,
     ] {
-        let wide = BufferRun::<Binary64>::new(0, frames, 3, u64::MAX).expect("binary64 run");
-        let narrow = BufferRun::<Binary32>::new(0, frames, 3, u64::MAX).expect("binary32 run");
+        let wide =
+            BufferRun::<Binary64>::new(Inputs::new(0), frames, 3, u64::MAX).expect("binary64 run");
+        let narrow =
+            BufferRun::<Binary32>::new(Inputs::new(0), frames, 3, u64::MAX).expect("binary32 run");
         assert_eq!(
             wide.stride(),
             counted_stride(frames, 8),
@@ -233,14 +235,15 @@ fn pads_each_buffer_to_a_multiple_of_64_bytes() {
         assert_eq!(wide.buffers(), 3, "buffers");
     }
     for (frames, stride) in [(1, 64), (8, 64), (9, 128), (64, 512)] {
-        let run = BufferRun::<Binary64>::new(0, frames, 1, 512).expect("a run");
+        let run = BufferRun::<Binary64>::new(Inputs::new(0), frames, 1, 512).expect("a run");
         assert_eq!(run.stride(), stride, "{frames} frames, as a literal");
     }
 }
 
 #[test]
 fn starts_each_buffer_one_stride_after_the_last() {
-    let run = BufferRun::<Binary64>::new(192, 9, 3, 576).expect("a run ending with its memory");
+    let run = BufferRun::<Binary64>::new(Inputs::new(192), 9, 3, 576)
+        .expect("a run ending with its memory");
     for (index, start) in [(0, Some(192)), (1, Some(320)), (2, Some(448)), (3, None)] {
         assert_eq!(run.start(index), start, "buffer {index}");
     }
@@ -250,7 +253,8 @@ fn starts_each_buffer_one_stride_after_the_last() {
 
 #[test]
 fn accepts_a_run_that_ends_with_its_memory_and_refuses_one_byte_less() {
-    let new = |memory| BufferRun::<Binary32>::new(64, 17, 2, memory).map(BufferRun::end);
+    let new =
+        |memory| BufferRun::<Binary32>::new(Inputs::new(64), 17, 2, memory).map(BufferRun::end);
     assert_eq!(new(320), Ok(320), "64 + 2 × 128");
     assert_eq!(
         new(319),
@@ -267,7 +271,8 @@ fn counts_the_end_of_the_largest_run_without_wrapping() {
     let offset = u32::MAX - 63;
     let end = 36_028_801_305_542_592;
     assert_eq!(
-        BufferRun::<Binary64>::new(offset, 1_048_576, u32::MAX, 4_294_967_296).map(BufferRun::end),
+        BufferRun::<Binary64>::new(Inputs::new(offset), 1_048_576, u32::MAX, 4_294_967_296)
+            .map(BufferRun::end),
         Err(RunError::OutsideMemory {
             end,
             memory: 4_294_967_296
@@ -275,7 +280,7 @@ fn counts_the_end_of_the_largest_run_without_wrapping() {
         "2^20 frames of 8 bytes in every buffer"
     );
     assert_eq!(
-        BufferRun::<Binary64>::new(offset, 1, 1, 4_294_967_296).map(BufferRun::end),
+        BufferRun::<Binary64>::new(Inputs::new(offset), 1, 1, 4_294_967_296).map(BufferRun::end),
         Ok(4_294_967_296),
         "the last 64 bytes of the largest memory"
     );
@@ -283,11 +288,12 @@ fn counts_the_end_of_the_largest_run_without_wrapping() {
 
 #[test]
 fn a_run_of_no_buffer_takes_no_byte() {
-    let run = BufferRun::<Binary64>::new(128, 64, 0, 128).expect("at the end of its memory");
+    let run =
+        BufferRun::<Binary64>::new(Inputs::new(128), 64, 0, 128).expect("at the end of its memory");
     assert_eq!(run.end(), 128, "no byte");
     assert_eq!(run.start(0), None, "no buffer");
     assert_eq!(
-        BufferRun::<Binary64>::new(192, 64, 0, 128).map(BufferRun::end),
+        BufferRun::<Binary64>::new(Inputs::new(192), 64, 0, 128).map(BufferRun::end),
         Err(RunError::OutsideMemory {
             end: 192,
             memory: 128
@@ -300,7 +306,7 @@ fn a_run_of_no_buffer_takes_no_byte() {
 fn refuses_an_offset_off_the_alignment() {
     for offset in [1, 8, 32, 63, 65, 96, u32::MAX] {
         assert_eq!(
-            BufferRun::<Binary64>::new(offset, 64, 1, u64::MAX).map(BufferRun::end),
+            BufferRun::<Binary64>::new(Inputs::new(offset), 64, 1, u64::MAX).map(BufferRun::end),
             Err(RunError::Misaligned { offset }),
             "{offset}"
         );
@@ -311,7 +317,7 @@ fn refuses_an_offset_off_the_alignment() {
 fn refuses_a_span_no_engine_block_has() {
     for frames in [0, 1_048_577, u32::MAX] {
         assert_eq!(
-            BufferRun::<Binary32>::new(0, frames, 1, u64::MAX).map(BufferRun::end),
+            BufferRun::<Binary32>::new(Inputs::new(0), frames, 1, u64::MAX).map(BufferRun::end),
             Err(RunError::Span { frames }),
             "{frames}"
         );
@@ -328,7 +334,7 @@ fn tells_the_first_fault_of_a_run_that_holds() {
         (64, 1_048_577, RunError::Span { frames: 1_048_577 }),
     ] {
         assert_eq!(
-            BufferRun::<Binary64>::new(offset, frames, 4, 64).map(BufferRun::end),
+            BufferRun::<Binary64>::new(Inputs::new(offset), frames, 4, 64).map(BufferRun::end),
             Err(refusal),
             "at {offset}, {frames} frames, beyond a memory of 64 bytes"
         );
@@ -363,7 +369,7 @@ const UNTOUCHED: u8 = 0xa5;
 
 #[test]
 fn writes_a_binary32_span_little_endian_then_zero_padding_and_nothing_else() {
-    let run = BufferRun::<Binary32>::new(64, 2, 2, 192).expect("a run");
+    let run = BufferRun::<Binary32>::new(Inputs::new(64), 2, 2, 192).expect("a run");
     let mut memory = vec![UNTOUCHED; 192];
     let samples = [0x0403_0201, 0x8000_0000].map(|bits| Binary32::from_raw(f32::from_bits(bits)));
     assert_eq!(run.write(1, &samples, &mut memory), Ok(()), "written");
@@ -375,7 +381,7 @@ fn writes_a_binary32_span_little_endian_then_zero_padding_and_nothing_else() {
 
 #[test]
 fn writes_a_binary64_span_little_endian_then_zero_padding_and_nothing_else() {
-    let run = BufferRun::<Binary64>::new(0, 9, 1, 192).expect("a run");
+    let run = BufferRun::<Binary64>::new(Inputs::new(0), 9, 1, 192).expect("a run");
     let mut memory = vec![UNTOUCHED; 192];
     let samples = [Binary64::from_raw(f64::from_bits(0x0807_0605_0403_0201)); 9];
     assert_eq!(run.write(0, &samples, &mut memory), Ok(()), "written");
@@ -387,7 +393,7 @@ fn writes_a_binary64_span_little_endian_then_zero_padding_and_nothing_else() {
 
 #[test]
 fn writes_a_nan_with_its_bits() {
-    let run = BufferRun::<Binary64>::new(0, 1, 1, 64).expect("a run");
+    let run = BufferRun::<Binary64>::new(Inputs::new(0), 1, 1, 64).expect("a run");
     let mut memory = vec![UNTOUCHED; 64];
     let nan = Binary64::from_raw(f64::from_bits(0xfff8_0000_dead_beef));
     assert_eq!(run.write(0, &[nan], &mut memory), Ok(()), "written");
@@ -400,7 +406,7 @@ fn writes_a_nan_with_its_bits() {
 
 #[test]
 fn reads_a_binary64_span_with_its_nans_canonical_its_subnormals_flushed_never_the_padding() {
-    let run = BufferRun::<Binary64>::new(64, 10, 1, 192).expect("a run");
+    let run = BufferRun::<Binary64>::new(Inputs::new(64), 10, 1, 192).expect("a run");
     let mut memory = vec![UNTOUCHED; 64];
     for bits in [
         0xfff0_0000_0000_0001_u64,
@@ -440,7 +446,7 @@ fn reads_a_binary64_span_with_its_nans_canonical_its_subnormals_flushed_never_th
 
 #[test]
 fn reads_a_binary32_span_with_its_nans_canonical_its_subnormals_flushed_never_the_padding() {
-    let run = BufferRun::<Binary32>::new(0, 10, 1, 64).expect("a run");
+    let run = BufferRun::<Binary32>::new(Inputs::new(0), 10, 1, 64).expect("a run");
     let mut memory = Vec::new();
     for bits in [
         0xff80_0001_u32,
@@ -483,7 +489,7 @@ fn reads_a_binary32_span_with_its_nans_canonical_its_subnormals_flushed_never_th
 /// the first frames of an output alone.
 #[test]
 fn copies_the_first_frames_of_a_span_zeros_after_them() {
-    let run = BufferRun::<Binary64>::new(64, 7, 2, 256).expect("a run");
+    let run = BufferRun::<Binary64>::new(Inputs::new(64), 7, 2, 256).expect("a run");
     for given in 1..=7_u8 {
         let mut memory = vec![UNTOUCHED; 256];
         let samples: Vec<_> = (1..=given)
@@ -508,7 +514,7 @@ fn copies_the_first_frames_of_a_span_zeros_after_them() {
         assert_eq!(run.read(1, &memory, &mut out), Ok(()), "{given} read");
         assert_eq!(out, samples, "{given} read back");
     }
-    let narrow = BufferRun::<Binary32>::new(0, 5, 1, 64).expect("a run");
+    let narrow = BufferRun::<Binary32>::new(Inputs::new(0), 5, 1, 64).expect("a run");
     let mut memory = vec![UNTOUCHED; 64];
     let samples = [Binary32::from_raw(f32::from_bits(0x0403_0201)); 2];
     assert_eq!(
@@ -535,7 +541,7 @@ fn copies_the_first_frames_of_a_span_zeros_after_them() {
 #[test]
 fn reads_back_every_buffer_it_writes() {
     for frames in [1_u32, 7, 8, 9, 64, 441] {
-        let run = BufferRun::<Binary64>::new(128, frames, 3, 65_536).expect("a run");
+        let run = BufferRun::<Binary64>::new(Inputs::new(128), frames, 3, 65_536).expect("a run");
         let mut memory = vec![UNTOUCHED; 65_536];
         // A value of its own for each frame of each buffer.
         let spans = [1.0_f64, 1_000.0_f64, 1_000_000.0_f64].map(|buffer| {
@@ -556,7 +562,7 @@ fn reads_back_every_buffer_it_writes() {
 
 #[test]
 fn refuses_a_copy_that_is_not_the_runs_leaving_both_sides() {
-    let run = BufferRun::<Binary64>::new(64, 2, 2, 192).expect("a run");
+    let run = BufferRun::<Binary64>::new(Inputs::new(64), 2, 2, 192).expect("a run");
     let full = [Binary64::new(0.5); 3];
     for (index, frames, bytes, refusal) in [
         (
@@ -618,7 +624,7 @@ fn refuses_a_copy_that_is_not_the_runs_leaving_both_sides() {
 /// left as they are.
 #[test]
 fn tells_the_first_fault_of_a_copy_that_holds() {
-    let run = BufferRun::<Binary64>::new(64, 2, 2, 192).expect("a run");
+    let run = BufferRun::<Binary64>::new(Inputs::new(64), 2, 2, 192).expect("a run");
     let many = [Binary64::new(0.5); 3];
     for (index, frames, refusal) in [
         (
@@ -839,7 +845,13 @@ fn runs_of(
 ) -> Result<Runs<Binary64>, RunsError> {
     let bytes = ports(inlets, outlets);
     let description = Description::read(&bytes).expect("a description");
-    Runs::new(&description, at, 2, memory)
+    Runs::new(
+        &description,
+        Inputs::new(at[0]),
+        Outputs::new(at[1]),
+        2,
+        memory,
+    )
 }
 
 #[test]
@@ -962,7 +974,7 @@ fn refuses_the_inputs_then_the_outputs_then_their_overlap() {
     let bytes = ports(1, 1);
     let description = Description::read(&bytes).expect("a description");
     assert_eq!(
-        Runs::<Binary64>::new(&description, [0, 64], 0, 1_024).err(),
+        Runs::<Binary64>::new(&description, Inputs::new(0), Outputs::new(64), 0, 1_024).err(),
         Some(RunsError::Inputs(RunError::Span { frames: 0 })),
         "a span no engine block has"
     );
@@ -989,4 +1001,21 @@ fn says_why_runs_are_refused() {
     ] {
         assert_eq!(refusal.to_string(), said, "{refusal:?}");
     }
+}
+
+/// Each offset gives the byte it holds, so that a run starts where its own export said: an
+/// `Outputs` read as the inputs' byte, or a byte fixed, fails here.
+#[test]
+fn starts_each_run_at_the_byte_of_its_own_offset() {
+    for byte in [0, 64, 4_294_967_232] {
+        assert_eq!(
+            (Inputs::new(byte).byte(), Outputs::new(byte).byte()),
+            (byte, byte)
+        );
+    }
+    let runs = runs_of(1, 1, [128, 256], 512).expect("two runs apart");
+    assert_eq!(
+        (runs.inputs().bytes()[0], runs.outputs().bytes()[0]),
+        (128, 256)
+    );
 }

@@ -10,10 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Every built-in box opens into its definition (`spec/engine-design.md`, decision 25): every built-in box type has a definition as a patch of smaller boxes, down to leaves, which either the plan runs or the native box renders bit for bit, held by a law over the box laws' matrix, so that later steps keep an exact integer port kind with its leaves (#12 step 19), reduction trees written out, tables built with the plan and a table-read leaf (#12 step 26), a channel permutation leaf (#12 step 24), a parameter's ramp as a leaf also exposed as a box (#12 step 41), and each new built-in box's definition named in its own step, its registry entry holding it or the board step that writes it; the FFT's order of operations is its specification (decision 27), so that a definition of it renders its bits.
+- `audio_core::host::Inputs` and `audio_core::host::Outputs`, the first bytes of a module's runs of input and output buffers as `poyetik_inputs` and `poyetik_outputs` give them, each a type of its own, and `RunOffset`, either of them and nothing else.
 
 ### Changed
 
 - `audio_core::host::RESERVED_PORT_KINDS` holds code 3 too, exact integers, a 64-bit integer per frame whose arithmetic wraps (`spec/box-contract.md`, section 4, defined with its leaves by #12 step 19): a module's description giving a port of that kind is refused as reserved (`host::Fault::Reserved`) instead of as an unknown code.
+- **Breaking (`audio-core`):** `audio_core::host::Runs::new` takes the offsets of a module's two runs as `Inputs` and `Outputs` instead of an array of two integers, and `BufferRun::new` takes its offset as either (`RunOffset`) instead of an integer, so that the two offsets cannot be swapped nor a count of frames or buffers given for one: neither compiles (each held by a `compile_fail` doc test with its error code).
 
 ## [0.29.2] - 2026-12-07
 

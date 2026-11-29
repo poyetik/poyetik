@@ -16,8 +16,8 @@ static ALLOCATOR: audio_testkit::CountingAllocator = audio_testkit::CountingAllo
 #[cfg(test)]
 mod tests {
     use audio_core::host::{
-        BufferRun, Description, Fault, Field, Header, HeaderError, PortKind, Response, RunError,
-        Runs, RunsError,
+        BufferRun, Description, Fault, Field, Header, HeaderError, Inputs, Outputs, PortKind,
+        Response, RunError, Runs, RunsError,
     };
     use audio_core::{Binary32, Binary64, BoxMode, Capability, RangeRule, Sample};
     use audio_testkit::heap_operations_during;
@@ -555,8 +555,15 @@ mod tests {
                 }
             }
         };
-        let read = Runs::<S>::new(&description, offsets, frames, memory)
-            .map(|runs| [runs.inputs(), runs.outputs()].map(BufferRun::end));
+        let [inputs, outputs] = offsets;
+        let read = Runs::<S>::new(
+            &description,
+            Inputs::new(inputs),
+            Outputs::new(outputs),
+            frames,
+            memory,
+        )
+        .map(|runs| [runs.inputs(), runs.outputs()].map(BufferRun::end));
         if read == expected {
             Ok(())
         } else {
