@@ -7,11 +7,14 @@ publish = false
 [lib]
 path = "lib.rs"
 
-# Refused: the native shell depends on libm, renamed.
+# Refused: the native shell depends on libm, renamed. A case reader: its dependencies, and
+# those of the test crate it reaches, are pinned; it requests the feature it relies on.
 [dependencies]
 audio-core = { path = "../audio-core" }
 audio-boxes = { path = "../audio-boxes" }
+audio-testkit = { path = "../audio-testkit" }
 fast-math = { package = "libm", version = "0.2" }
+serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [build-dependencies]
 serde = "1"
