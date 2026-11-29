@@ -1259,7 +1259,7 @@
           "done": false
         },
         {
-          "title": "Every constructor named new proven by mutation, validating or not: cargo-mutants never mutates a function named new in an impl, so each new becomes one expression delegating to a function of another name, which it mutates, and a gate refuses a new holding more. Sites, counted as every fn new in a crate's src outside its test files: audio-core 16, audio-host 3, audio-boxes 1, audio-cli 1, visual-core 4, visual-gpu 3, visual-host 2, visual-boxes 1, visual-hash 1, xtask 1. First confirm with cargo mutants --list that the delegated function's mutants are listed",
+          "title": "Every constructor named new proven by mutation, validating or not: cargo-mutants never mutates a function named new in an impl, so each new becomes one expression delegating to a function of another name, which it mutates, and a gate refuses a new holding more. Sites, counted as every fn new in a crate's src outside its test files: audio-core 20, audio-host 3, audio-boxes 1, audio-cli 1, audio-testkit 1, visual-core 4, visual-gpu 3, visual-host 2, visual-boxes 1, visual-hash 1, xtask 1 (38 in all). First confirm with cargo mutants --list that the delegated function's mutants are listed",
           "done": true
         },
         {
