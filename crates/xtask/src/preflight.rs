@@ -459,8 +459,16 @@ pub const REFUSED_RUNTIME_VARIABLES: [(&str, &str, &str); 6] = [
         "Node.js",
         "how the workspace's linked modules resolve",
     ),
-    ("PREFIX", "npm", "where its global configuration file is"),
-    ("DESTDIR", "npm", "where its global configuration file is"),
+    (
+        "PREFIX",
+        "npm",
+        "the prefix below which its global configuration file is",
+    ),
+    (
+        "DESTDIR",
+        "npm",
+        "the staging root above its prefix, where its global configuration file is",
+    ),
 ];
 
 /// The prefixes of the variables npm and pnpm read their settings from.
@@ -481,87 +489,109 @@ pub const REFUSED_RUNTIME_PREFIXES: [(&str, &str, &str); 2] = [
     ),
 ];
 
-/// The variables that change which GPU driver, or which code of it, the GPU workspace's
-/// tests run on, refused by the preflight, each with what it changes.
+/// The prefixes of the GPU drivers' families, refused by the preflight.
 ///
-/// The Vulkan loader's driver filters (which of the declared drivers it keeps) and its
-/// layers (which it enables, forces, allows or drops, and where it finds them), each of which
-/// sits between the tests and their driver; and Mesa's own: its device selection layer, which
-/// may reorder or hide devices, and the Vulkan version a driver reports. The variables that
-/// only declare a driver to the loader (`VK_DRIVER_FILES` and its two kin) are read, not refused:
-/// they are how a machine names its one driver. The loader's log (`VK_LOADER_DEBUG`) changes
-/// nothing the tests see. wgpu's own variables are not read: the GPU workspace opens its
-/// instance without the environment.
-pub const REFUSED_GPU_VARIABLES: [(&str, &str); 13] = [
-    (
-        "VK_LOADER_DRIVERS_SELECT",
-        "the Vulkan drivers the loader keeps",
-    ),
-    (
-        "VK_LOADER_DRIVERS_DISABLE",
-        "the Vulkan drivers the loader drops",
-    ),
-    (
-        "VK_INSTANCE_LAYERS",
-        "the Vulkan layers every instance enables",
-    ),
-    (
-        "VK_LOADER_LAYERS_ENABLE",
-        "the Vulkan layers the loader forces on",
-    ),
-    (
-        "VK_LOADER_LAYERS_DISABLE",
-        "the Vulkan layers the loader drops",
-    ),
-    (
-        "VK_LOADER_LAYERS_ALLOW",
-        "the Vulkan layers the loader lets through",
-    ),
-    ("VK_LAYER_PATH", "where the Vulkan loader finds its layers"),
-    (
-        "VK_ADD_LAYER_PATH",
-        "where the Vulkan loader finds its layers",
-    ),
-    (
-        "VK_IMPLICIT_LAYER_PATH",
-        "where the Vulkan loader finds its implicit layers",
-    ),
-    (
-        "VK_ADD_IMPLICIT_LAYER_PATH",
-        "where the Vulkan loader finds its implicit layers",
-    ),
-    (
-        "MESA_VK_DEVICE_SELECT",
-        "the Vulkan device Mesa's selection layer puts first",
-    ),
-    (
-        "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE",
-        "the Vulkan devices Mesa's selection layer shows",
-    ),
-    (
-        "MESA_VK_VERSION_OVERRIDE",
-        "the Vulkan version a Mesa driver reports",
-    ),
-];
-
-/// The prefixes of the software renderer's variables, refused by the preflight.
+/// Each with what its variables change: every variable of the Vulkan loader, of Mesa and of its software renderer
+/// (llvmpipe, lavapipe, gallivm, Gallium), of Mesa's shader compiler and its DRI drivers, and of
+/// Metal. Refused by default, as Node.js's are: a member a new release of the loader or of Mesa
+/// adds is refused before anyone has heard of it, and a name the machine needs is reviewed in
+/// the GPU exceptions (`GPU_VARIABLE_EXCEPTIONS`). One list on every system: Vulkan is not built on macOS, but a
+/// Mac's shell reaches Linux checks too (a container, a virtual machine).
 ///
-/// The GPU workspace's tests run on lavapipe, on llvmpipe, in CI: its threads, vector width,
-/// debug and performance switches and its code generation, each with what it changes.
-pub const REFUSED_GPU_PREFIXES: [(&str, &str); 2] = [
-    (
-        "LP_",
-        "the settings of the software renderer, llvmpipe and lavapipe",
-    ),
+/// Out of their reach, and of any list: the switches a layer installed on the machine reads
+/// (its own enable variable, named in its manifest), an open set with no common name, which a
+/// cleared environment for the GPU commands, planned on the roadmap, will reach.
+pub const REFUSED_GPU_PREFIXES: [(&str, &str); 11] = [
+    ("VK_", "the Vulkan loader's drivers, devices and layers"),
+    ("MESA_", "Mesa's drivers and their settings"),
+    ("LP_", "the settings of llvmpipe, Mesa's software renderer"),
     (
         "GALLIVM_",
-        "the code generation of the software renderer, gallivm",
+        "the code gallivm, the software renderer's compiler, generates",
+    ),
+    (
+        "GALLIUM_",
+        "the CPU features and drivers of Mesa's Gallium layer",
+    ),
+    (
+        "LVP_",
+        "the settings of lavapipe, Mesa's software Vulkan driver",
+    ),
+    ("NIR_", "the passes of NIR, Mesa's shader compiler"),
+    ("DRI_", "the GPU Mesa's DRI drivers pick"),
+    ("DRIRC_", "where Mesa's drivers read their configuration"),
+    ("MTL_", "Metal's validation and debug layers"),
+    ("METAL_", "Metal's device and what wraps it"),
+];
+
+/// The GPU drivers' variables no prefix of [`REFUSED_GPU_PREFIXES`] holds, refused by the
+/// preflight, each with what it changes.
+pub const REFUSED_GPU_VARIABLES: [(&str, &str); 1] = [(
+    "NODEVICE_SELECT",
+    "whether Mesa's device selection layer runs",
+)];
+
+/// The variables of the GPU families the preflight accepts, each with the reason it may be
+/// set: a reviewed list, where a contributor whose machine needs one asks for it. The two that
+/// only name the machine's one Vulkan driver, where the loader's directories hold none (the
+/// remedy the preflight gives when no driver is declared), and the loader's log, which changes
+/// nothing the tests see. `VK_ADD_DRIVER_FILES` is none of them: it adds a second device beside
+/// the system's, which the tests may then open.
+pub(crate) const GPU_VARIABLE_EXCEPTIONS: [(&str, &str); 3] = [
+    (
+        "VK_DRIVER_FILES",
+        "names the machine's one Vulkan driver, where the loader's directories hold none",
+    ),
+    (
+        "VK_ICD_FILENAMES",
+        "the older name the loader reads in place of VK_DRIVER_FILES",
+    ),
+    (
+        "VK_LOADER_DEBUG",
+        "makes the loader log what it does, and nothing else",
     ),
 ];
 
-/// What the GPU variable `name` changes, among [`REFUSED_GPU_VARIABLES`] and the names
-/// opening with one of [`REFUSED_GPU_PREFIXES`]; none for any other name.
+/// The dynamic linker's variables the preflight refuses.
+///
+/// Each with what it changes: what loads
+/// a library into every program of the checks before its own, or makes every program find its
+/// libraries elsewhere first. Not their prefixes: cargo itself sets the library path of every
+/// program it runs (`LD_LIBRARY_PATH` on Linux, `DYLD_FALLBACK_LIBRARY_PATH` on macOS, measured
+/// in `cargo xtask`'s own environment), which a refused prefix would refuse on every machine.
+pub const REFUSED_LOADER_VARIABLES: [(&str, &str); 5] = [
+    (
+        "LD_PRELOAD",
+        "a library loaded into every program before its own",
+    ),
+    (
+        "LD_AUDIT",
+        "a library that watches, and may change, how every program loads",
+    ),
+    (
+        "DYLD_INSERT_LIBRARIES",
+        "a library macOS loads into every program before its own",
+    ),
+    (
+        "DYLD_LIBRARY_PATH",
+        "where every program finds its libraries before the system's",
+    ),
+    (
+        "DYLD_FRAMEWORK_PATH",
+        "where every program finds its frameworks before the system's",
+    ),
+];
+
+/// What the GPU variable `name` changes: one of [`REFUSED_GPU_VARIABLES`] or a name opening with
+/// one of [`REFUSED_GPU_PREFIXES`], but the reviewed [`GPU_VARIABLE_EXCEPTIONS`]; none for any
+/// other name.
 fn refused_gpu(name: &str) -> Option<&'static str> {
+    if GPU_VARIABLE_EXCEPTIONS
+        .iter()
+        .any(|(accepted, _)| *accepted == name)
+    {
+        return None;
+    }
     REFUSED_GPU_VARIABLES
         .iter()
         .find(|(variable, _)| *variable == name)
@@ -570,6 +600,15 @@ fn refused_gpu(name: &str) -> Option<&'static str> {
                 .iter()
                 .find(|(prefix, _)| name.starts_with(prefix))
         })
+        .map(|(_, what)| *what)
+}
+
+/// What the dynamic linker's variable `name` changes, among [`REFUSED_LOADER_VARIABLES`]; none
+/// for any other name.
+fn refused_loader(name: &str) -> Option<&'static str> {
+    REFUSED_LOADER_VARIABLES
+        .iter()
+        .find(|(variable, _)| *variable == name)
         .map(|(_, what)| *what)
 }
 
@@ -613,12 +652,13 @@ fn refused_runtime(
 /// reviewed `NODE_VARIABLE_EXCEPTIONS`, a variable a crate reads at build time
 /// (`BUILD_VARIABLES`: the engine block a build names, where the checks build every engine
 /// block), a name starting with one of [`REFUSED_VARIABLE_PREFIXES`] other than
-/// `CARGO_TARGET_DIR`, or one of [`REFUSED_GPU_VARIABLES`] or a name opening with one of
-/// [`REFUSED_GPU_PREFIXES`].
+/// `CARGO_TARGET_DIR`, a GPU variable ([`REFUSED_GPU_PREFIXES`], [`REFUSED_GPU_VARIABLES`],
+/// but the reviewed `GPU_VARIABLE_EXCEPTIONS`), or one of [`REFUSED_LOADER_VARIABLES`].
 #[must_use]
 pub fn refused_variable(name: &str) -> bool {
     REFUSED_VARIABLES.contains(&name)
         || refused_gpu(name).is_some()
+        || refused_loader(name).is_some()
         || refused_runtime(name, &NODE_VARIABLE_EXCEPTIONS).is_some()
         || crate::test_code::BUILD_VARIABLES.contains(&name)
         || (name != "CARGO_TARGET_DIR"
@@ -662,10 +702,10 @@ pub enum GpuDriver {
     Unneeded,
 }
 
-/// The variables that name Vulkan driver manifests to the loader directly, in place of its
-/// directories or beside them.
-pub(crate) const VULKAN_DRIVER_VARIABLES: [&str; 3] =
-    ["VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES"];
+/// The variables that name the Vulkan driver manifests to the loader directly, in place of its
+/// directories: a driver they name is declared. Not `VK_ADD_DRIVER_FILES`, which adds a driver
+/// beside the system's and is refused (it would hide that the system declares none).
+pub(crate) const VULKAN_DRIVER_VARIABLES: [&str; 2] = ["VK_DRIVER_FILES", "VK_ICD_FILENAMES"];
 
 /// What the GPU workspace's tests need on Linux, where they render through Vulkan.
 const VULKAN_INSTALL: &str = "install a Vulkan driver, which the GPU workspace's tests render \
@@ -888,21 +928,22 @@ pub const NODE_FLOOR: (u64, u64) = (22, 18);
 fn refusal(name: &str) -> String {
     if let Some(what) = refused_gpu(name) {
         return format!(
-            "{name} is set, which changes which GPU driver the GPU workspace's \
-                         tests run on ({what}): unset it"
+            "{name} is set, which changes the GPU driver the GPU workspace's tests run on or \
+             how it runs ({what}): unset it"
+        );
+    }
+    if let Some(what) = refused_loader(name) {
+        return format!(
+            "{name} is set, which changes the code every program of the checks loads ({what}): \
+             unset it"
         );
     }
     refused_runtime(name, &NODE_VARIABLE_EXCEPTIONS).map_or_else(
-        || {
-            format!(
-                "{name} is set, which changes what cargo builds or how it lints: \
-                             unset it"
-            )
-        },
+        || format!("{name} is set, which changes what cargo builds or how it lints: unset it"),
         |(runtime, what)| {
             format!(
-                "{name} is set, which changes how {runtime} runs the TypeScript \
-                             checks and the processes their tests start ({what}): unset it"
+                "{name} is set, which changes how {runtime} runs the TypeScript checks and the \
+                 processes their tests start ({what}): unset it"
             )
         },
     )
@@ -1006,9 +1047,7 @@ pub fn preflight_gate(
             "no Vulkan driver declared to the loader (searched {}; {} unset); to install: \
              {VULKAN_INSTALL}",
             searched.join(", "),
-            VULKAN_DRIVER_VARIABLES
-                .join(", ")
-                .replacen(", VK_ADD", " and VK_ADD", 1)
+            VULKAN_DRIVER_VARIABLES.join(" and ")
         ));
     }
     problems.extend(environment.node_configs.iter().map(|path| {

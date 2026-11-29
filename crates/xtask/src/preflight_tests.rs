@@ -191,8 +191,8 @@ fn requires_a_vulkan_driver_on_linux_only() {
         preflight_gate(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &missing, REQUIRED),
         failed(
             "the checks cannot run here: no Vulkan driver declared to the loader (searched \
-             /etc/vulkan/icd.d, /usr/share/vulkan/icd.d; VK_DRIVER_FILES, VK_ICD_FILENAMES \
-             and VK_ADD_DRIVER_FILES unset); to install: install a Vulkan driver, which the \
+             /etc/vulkan/icd.d, /usr/share/vulkan/icd.d; VK_DRIVER_FILES and VK_ICD_FILENAMES \
+             unset); to install: install a Vulkan driver, which the \
              GPU workspace's tests render on (on Ubuntu, mesa-vulkan-drivers: lavapipe renders \
              on the CPU), or name its manifest with VK_DRIVER_FILES if your loader searches \
              other system directories than these"
@@ -215,6 +215,17 @@ fn requires_a_vulkan_driver_on_linux_only() {
         ),
         Ok(()),
         "not required where nothing renders on the GPU (the final part of CI)"
+    );
+}
+
+#[test]
+fn a_driver_added_beside_the_systems_declares_none() {
+    // `VK_ADD_DRIVER_FILES` is refused, and it does not hide that the system declares no driver.
+    let variable =
+        |name: &str| (name == "VK_ADD_DRIVER_FILES").then(|| OsString::from("/opt/icd.json"));
+    assert!(
+        crate::preflight::vulkan_searched(&variable, &|_| false).is_some(),
+        "the directories are still reported as searched"
     );
 }
 
@@ -304,7 +315,7 @@ fn looks_for_vulkan_drivers_where_the_loader_does() {
         Some(dirs(&home)),
         "a manifest where the loader does not look is none"
     );
-    for variable in ["VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES"] {
+    for variable in ["VK_DRIVER_FILES", "VK_ICD_FILENAMES"] {
         assert_eq!(
             searched(
                 &[variable, "HOME"].map(|name| (name, "/opt/icd.json")),
@@ -1182,45 +1193,155 @@ fn refuses_keys_before_the_gpu_manifests_first_table() {
 }
 
 #[test]
-fn refuses_what_changes_which_gpu_driver_the_tests_run_on() {
-    // #34 step 9: the Vulkan loader's driver filters and layers, Mesa's device selection and
-    // reported version, and the software renderer's own settings, each between the tests and
-    // their driver.
-    for (name, _) in crate::REFUSED_GPU_VARIABLES {
-        assert!(crate::refused_variable(name), "{name}");
-    }
+fn refuses_every_name_of_the_gpu_families() {
+    // #34 step 9, after its deep review: every variable of the GPU drivers' families, named here
+    // and never read from the tables, so that a row misspelled or dropped fails; and a member
+    // no release has yet, so that the refusal is held to the family, not to a list.
     for name in [
+        "VK_LOADER_DRIVERS_SELECT",
+        "VK_LOADER_DEVICE_SELECT",
+        "VK_LOADER_DISABLE_SELECT",
+        "VK_LOADER_DEVICE_ID_FILTER",
+        "VK_INSTANCE_LAYERS",
+        "VK_LAYER_PATH",
+        "VK_ADD_LAYER_PATH",
+        "VK_ADD_DRIVER_FILES",
+        "VK_LAYER_PATHS",
+        "VK_FUTURE_SWITCH",
+        "MESA_VK_DEVICE_SELECT",
+        "MESA_VK_VERSION_OVERRIDE",
+        "MESA_FUTURE_SWITCH",
         "LP_NUM_THREADS",
         "LP_NATIVE_VECTOR_WIDTH",
-        "LP_PERF",
+        "LP_FUTURE_SWITCH",
         "GALLIVM_PERF",
-        "GALLIVM_DEBUG",
+        "GALLIVM_FUTURE_SWITCH",
+        "GALLIUM_OVERRIDE_CPU_CAPS",
+        "GALLIUM_FUTURE_SWITCH",
+        "LVP_POISON_MEMORY",
+        "LVP_FUTURE_SWITCH",
+        "NIR_SKIP",
+        "NIR_FUTURE_SWITCH",
+        "DRI_PRIME",
+        "DRI_FUTURE_SWITCH",
+        "DRIRC_CONFIGDIR",
+        "DRIRC_FUTURE_SWITCH",
+        "MTL_SHADER_VALIDATION",
+        "MTL_DEBUG_LAYER",
+        "MTL_FUTURE_SWITCH",
+        "METAL_DEVICE_WRAPPER_TYPE",
+        "METAL_FUTURE_SWITCH",
+        "NODEVICE_SELECT",
+        "LD_PRELOAD",
+        "LD_AUDIT",
+        "DYLD_INSERT_LIBRARIES",
+        "DYLD_LIBRARY_PATH",
+        "DYLD_FRAMEWORK_PATH",
     ] {
         assert!(crate::refused_variable(name), "{name}");
     }
 }
 
 #[test]
-fn leaves_what_only_declares_the_gpu_driver_or_only_looks_alike() {
+fn accepts_the_reviewed_gpu_exceptions_and_what_cargo_sets() {
+    // The two names of the machine's one driver and the loader's log, reviewed; their near
+    // names stay refused, so that an exception is one name, never a prefix.
+    for name in ["VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_LOADER_DEBUG"] {
+        assert!(!crate::refused_variable(name), "{name}");
+    }
     for name in [
-        "VK_DRIVER_FILES",
-        "VK_ICD_FILENAMES",
-        "VK_ADD_DRIVER_FILES",
-        "VK_LOADER_DEBUG",
-        "VK_LAYER_PATHS",
+        "VK_DRIVER_FILESX",
+        "VK_ICD_FILENAMESX",
+        "VK_LOADER_DEBUGX",
+        "VK_LOADER_DEBU",
+    ] {
+        assert!(crate::refused_variable(name), "{name}");
+    }
+    // The library path cargo sets for every program it runs (measured in `cargo xtask`'s own
+    // environment): refusing it would refuse every machine.
+    for name in [
+        "LD_LIBRARY_PATH",
+        "DYLD_FALLBACK_LIBRARY_PATH",
+        "DYLD_FALLBACK_FRAMEWORK_PATH",
+    ] {
+        assert!(!crate::refused_variable(name), "{name}");
+    }
+    // Names that only look alike.
+    for name in [
         "XVK_INSTANCE_LAYERS",
-        "MESA_VK_DEVICE",
+        "VKX",
+        "VK",
         "lp_num_threads",
         "LP",
         "ALP_X",
         "GALLIVM",
+        "METALS",
+        "XLD_PRELOAD",
+        "LD_PRELOADX",
     ] {
         assert!(!crate::refused_variable(name), "{name}");
     }
 }
 
 #[test]
-fn says_what_each_gpu_variable_changes() {
+fn every_refusal_description_is_named_and_distinct() {
+    // Each row of every table of refusals and exceptions says what its own variable changes:
+    // no empty text, and no text two rows share (a reader could not tell them apart).
+    let tables: [(&str, Vec<&str>); 6] = [
+        (
+            "gpu prefixes",
+            crate::REFUSED_GPU_PREFIXES
+                .iter()
+                .map(|(_, what)| *what)
+                .collect(),
+        ),
+        (
+            "gpu variables",
+            crate::REFUSED_GPU_VARIABLES
+                .iter()
+                .map(|(_, what)| *what)
+                .collect(),
+        ),
+        (
+            "gpu exceptions",
+            super::GPU_VARIABLE_EXCEPTIONS
+                .iter()
+                .map(|(_, why)| *why)
+                .collect(),
+        ),
+        (
+            "loader variables",
+            crate::REFUSED_LOADER_VARIABLES
+                .iter()
+                .map(|(_, what)| *what)
+                .collect(),
+        ),
+        (
+            "runtime variables",
+            crate::REFUSED_RUNTIME_VARIABLES
+                .iter()
+                .map(|(_, _, what)| *what)
+                .collect(),
+        ),
+        (
+            "runtime prefixes",
+            crate::REFUSED_RUNTIME_PREFIXES
+                .iter()
+                .map(|(_, _, what)| *what)
+                .collect(),
+        ),
+    ];
+    for (table, texts) in tables {
+        let mut seen = alloc::collections::BTreeSet::new();
+        for text in texts {
+            assert!(!text.trim().is_empty(), "{table}: an empty text");
+            assert!(seen.insert(text), "{table}: {text:?} twice");
+        }
+    }
+}
+
+#[test]
+fn says_what_each_gpu_and_loader_variable_changes() {
     let answers: Vec<Result<String, CommandFailure>> = crate::TOOLS
         .iter()
         .map(|tool| Ok(tool_answer(tool.program, tool.args.first().copied())))
@@ -1228,10 +1349,11 @@ fn says_what_each_gpu_variable_changes() {
     let environment = crate::Environment {
         os: "linux",
         variables: vec![
-            "VK_LOADER_DRIVERS_SELECT".to_owned(),
+            "VK_ADD_DRIVER_FILES".to_owned(),
             "MESA_VK_VERSION_OVERRIDE".to_owned(),
             "LP_NATIVE_VECTOR_WIDTH".to_owned(),
-            "GALLIVM_PERF".to_owned(),
+            "NODEVICE_SELECT".to_owned(),
+            "LD_PRELOAD".to_owned(),
             "VK_DRIVER_FILES".to_owned(),
         ],
         cargo_configs: Vec::new(),
@@ -1250,23 +1372,53 @@ fn says_what_each_gpu_variable_changes() {
         found(
             "the checks cannot run here",
             &[
-                "VK_LOADER_DRIVERS_SELECT is set, which changes which GPU driver the GPU \
-                 workspace's tests run on (the Vulkan drivers the loader keeps): unset it"
+                "VK_ADD_DRIVER_FILES is set, which changes the GPU driver the GPU workspace's \
+                 tests run on or how it runs (the Vulkan loader's drivers, devices and layers): \
+                 unset it"
                     .to_owned(),
-                "MESA_VK_VERSION_OVERRIDE is set, which changes which GPU driver the GPU \
-                 workspace's tests run on (the Vulkan version a Mesa driver reports): unset it"
+                "MESA_VK_VERSION_OVERRIDE is set, which changes the GPU driver the GPU \
+                 workspace's tests run on or how it runs (Mesa's drivers and their settings): \
+                 unset it"
                     .to_owned(),
-                "LP_NATIVE_VECTOR_WIDTH is set, which changes which GPU driver the GPU \
-                 workspace's tests run on (the settings of the software renderer, llvmpipe and \
-                 lavapipe): unset it"
+                "LP_NATIVE_VECTOR_WIDTH is set, which changes the GPU driver the GPU workspace's \
+                 tests run on or how it runs (the settings of llvmpipe, Mesa's software \
+                 renderer): unset it"
                     .to_owned(),
-                "GALLIVM_PERF is set, which changes which GPU driver the GPU workspace's tests \
-                 run on (the code generation of the software renderer, gallivm): unset it"
+                "NODEVICE_SELECT is set, which changes the GPU driver the GPU workspace's tests \
+                 run on or how it runs (whether Mesa's device selection layer runs): unset it"
+                    .to_owned(),
+                "LD_PRELOAD is set, which changes the code every program of the checks loads (a \
+                 library loaded into every program before its own): unset it"
                     .to_owned(),
             ]
         ),
         "each refused, with what it changes; the driver's manifest variable read, not refused"
     );
+    // Every row renders its own reason, in the sentence of its kind.
+    for (prefix, what) in crate::REFUSED_GPU_PREFIXES {
+        let name = format!("{prefix}ANY");
+        assert_eq!(
+            super::refusal(&name),
+            format!(
+                "{name} is set, which changes the GPU driver the GPU workspace's tests run on or \
+                 how it runs ({what}): unset it"
+            )
+        );
+    }
+    for (name, what) in crate::REFUSED_GPU_VARIABLES {
+        assert!(
+            super::refusal(name).ends_with(&format!("or how it runs ({what}): unset it")),
+            "{name}"
+        );
+    }
+    for (name, what) in crate::REFUSED_LOADER_VARIABLES {
+        assert_eq!(
+            super::refusal(name),
+            format!(
+                "{name} is set, which changes the code every program of the checks loads ({what}): unset it"
+            )
+        );
+    }
 }
 
 #[test]
@@ -1345,7 +1497,8 @@ fn refuses_what_changes_how_a_runtime_runs_the_checks() {
                  reviewed in NODE_VARIABLE_EXCEPTIONS): unset it"
                     .to_owned(),
                 "PREFIX is set, which changes how npm runs the TypeScript checks and the \
-                 processes their tests start (where its global configuration file is): unset it"
+                 processes their tests start (the prefix below which its global configuration \
+                 file is): unset it"
                     .to_owned(),
                 "npm_config_registry is set, which changes how npm runs the TypeScript checks \
                  and the processes their tests start (a setting of every npm and pnpm command, \
