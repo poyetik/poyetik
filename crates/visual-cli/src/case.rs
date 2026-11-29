@@ -127,7 +127,9 @@ pub enum CaseError {
     Range(VisualError),
     /// The image rate.
     Rate(VisualError),
-    /// The width and height.
+    /// The width and height: refused as a size, or valid but an image this machine's memory
+    /// cannot hold (the visual library's convention: a size is refused for both reasons, the
+    /// message saying which).
     Size(VisualError),
     /// The cycle of the square.
     Cycle(VisualError),

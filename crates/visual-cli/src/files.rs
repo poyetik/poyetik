@@ -27,6 +27,10 @@ use std::path::{Path, PathBuf};
 ///         Err(io::ErrorKind::ReadOnlyFilesystem.into())
 ///     }
 ///
+///     fn create_dir_all(&mut self, _: &Path) -> io::Result<()> {
+///         Err(io::ErrorKind::ReadOnlyFilesystem.into())
+///     }
+///
 ///     fn list(&mut self, _: &Path) -> io::Result<Vec<PathBuf>> {
 ///         Ok(Vec::new())
 ///     }
@@ -63,6 +67,14 @@ pub trait Files {
     ///
     /// Returns an error when the file does not exist or cannot be written.
     fn append(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()>;
+
+    /// Creates the directory `dir` and every directory above it that is missing; one that
+    /// already exists is no error.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when one of them cannot be created.
+    fn create_dir_all(&mut self, dir: &Path) -> io::Result<()>;
 
     /// Lists the entries of a directory, in no particular order.
     ///
@@ -115,6 +127,10 @@ impl Files for Disk {
             .append(true)
             .open(path)?
             .write_all(bytes)
+    }
+
+    fn create_dir_all(&mut self, dir: &Path) -> io::Result<()> {
+        std::fs::create_dir_all(dir)
     }
 
     fn list(&mut self, dir: &Path) -> io::Result<Vec<PathBuf>> {

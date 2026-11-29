@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-use crate::case::{MakeImage, hash_case_with, parse_case};
+use crate::case::{MakeImage, PreparedCase, hash_case_with, parse_case};
 use crate::display::{DISPLAY_FILE, display_corpus, display_text, first_difference};
 use crate::safe::remedied;
 use crate::status::Status;
@@ -25,7 +25,7 @@ usage: visual-cli <command>
                       <dir>/display.json from the native encoding
   export <dir> <out>  write the images of every case of <dir>/cases to <out>/<case>.rgba32f,
                       each value a little-endian 32-bit float, row by row from the top,
-                      image after image
+                      image after image; every case is checked first, and <out> created
   help                print this help";
 
 /// What follows the reason of a usage error: where the usage is.
@@ -110,6 +110,16 @@ fn hash_of(files: &mut dyn Files, path: &Path, image: MakeImage) -> Result<Strin
         .map_err(|error| CliError::Failed(format!("{}: {error}", path.display())))
 }
 
+/// The case of the file at `path`, read and checked.
+///
+/// # Errors
+///
+/// Returns [`CliError::Failed`] naming `path`, when it cannot be read or is not a valid case.
+fn case_at(files: &mut dyn Files, path: &Path) -> Result<PreparedCase, CliError> {
+    let text = read(files, path, MAX_CASE_BYTES)?;
+    parse_case(&text).map_err(|error| CliError::Failed(format!("{}: {error}", path.display())))
+}
+
 /// Reads the case file at `path` and returns its values as the commands hold them, once
 /// checked: one line of JSON, its fields in the order of a case file (`rate`, `width`,
 /// `height`, `first`, `images`, `square` with `side` and `cycle`), every number written
@@ -119,9 +129,7 @@ fn hash_of(files: &mut dyn Files, path: &Path, image: MakeImage) -> Result<Strin
 ///
 /// Returns [`CliError::Failed`] naming `path`, when it cannot be read or is not a valid case.
 fn read_case(files: &mut dyn Files, path: &Path) -> Result<String, CliError> {
-    let text = read(files, path, MAX_CASE_BYTES)?;
-    let case = parse_case(&text)
-        .map_err(|error| CliError::Failed(format!("{}: {error}", path.display())))?;
+    let case = case_at(files, path)?;
     let square = case.square();
     let (rate, cycle) = (square.rate(), square.cycle());
     Ok(format!(
@@ -630,20 +638,30 @@ fn bless(
 /// Writes the images of every case of `<dir>/cases` to `<out>/<case>.rgba32f`, each image made
 /// by `image` ([`Seams`]): each value a little-endian 32-bit float, row by row from the top,
 /// image after image, the file started empty, then appended to one row at a time, so that no
-/// case is held whole; then says what it wrote, case by case.
+/// case is held whole; then says what it wrote, case by case: its size, not its hash, which the
+/// export never computes (it never holds a case whole; the oracle rehashes the file).
 ///
-/// A case that cannot be read or is not valid stops the export, naming its file, as `render`
-/// does: its fault is in its content, which no command fixes.
+/// Every case is read and checked first, as `audio-cli export` does, so that an unreadable or
+/// invalid case stops the export before any file is written, naming it; then `<out>` is
+/// created, with every directory above it that is missing. `<out>` is meant empty: a file of an
+/// earlier export it holds stays, and one the export writes replaces its namesake. A failure
+/// while writing (no memory for a case's image, a disk error) stops the export at that case and
+/// leaves its file empty or partial, which the oracle refuses by its size.
 fn export(
     files: &mut dyn Files,
     (dir, to): (&Path, &Path),
     out: &mut dyn Write,
     image: MakeImage,
 ) -> Result<(), CliError> {
+    let mut cases = Vec::new();
     for (name, path) in case_files(files, dir)? {
-        let text = read(files, &path, MAX_CASE_BYTES)?;
-        let case = parse_case(&text)
-            .map_err(|error| CliError::Failed(format!("{}: {error}", path.display())))?;
+        let case = case_at(files, &path)?;
+        cases.push((name, path, case));
+    }
+    files
+        .create_dir_all(to)
+        .map_err(|error| CliError::Failed(format!("cannot create {}: {error}", to.display())))?;
+    for (name, path, case) in cases {
         let target = to.join(format!("{name}.rgba32f"));
         let cannot_write = |error: std::io::Error| {
             CliError::Failed(format!("cannot write {}: {error}", target.display()))

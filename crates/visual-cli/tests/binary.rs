@@ -561,6 +561,63 @@ mod tests {
         assert!(output.stderr.is_empty(), "nothing on stderr");
     }
 
+    /// A scratch corpus of the two small cases `succeeds_when_nobody_reads_its_output` uses.
+    fn small_corpus(name: &str) -> Scratch {
+        let dir = scratch(name);
+        std::fs::create_dir_all(dir.join("cases")).expect("cases directory");
+        for case in ["square-one-column-at-1000", "square-320x180-at-60"] {
+            let from = Path::new(&corpus()).join(format!("cases/{case}.json"));
+            let copied =
+                std::fs::copy(from, dir.join(format!("cases/{case}.json"))).expect("copied");
+            assert!(copied > 0, "the case is copied");
+        }
+        dir
+    }
+
+    #[test]
+    fn exports_a_corpus_into_a_directory_it_creates() {
+        let dir = small_corpus("export");
+        let out = dir.join("missing").join("out");
+        let output = visual_cli(&[OsStr::new("export"), dir.as_os_str(), out.as_os_str()]);
+        assert_eq!(output.status.code(), Some(0_i32), "exported: exit code 0");
+        assert!(output.stderr.is_empty(), "no error line");
+        let said = String::from_utf8_lossy(&output.stdout).into_owned();
+        for (case, images, width, height) in [
+            ("square-one-column-at-1000", 50_u64, 1_u64, 64_u64),
+            ("square-320x180-at-60", 120, 320, 180),
+        ] {
+            let file = out.join(format!("{case}.rgba32f"));
+            assert_eq!(
+                std::fs::metadata(&file).map(|meta| meta.len()).ok(),
+                Some(images * width * height * 16),
+                "{case}: every value of every image, 16 bytes a pixel"
+            );
+            assert!(
+                said.contains(&format!(
+                    "{case}: {images} image(s) of {width}x{height} to {}",
+                    file.display()
+                )),
+                "{case}: its wrote line, in {said}"
+            );
+        }
+        assert_eq!(said.lines().count(), 2, "one line per case");
+        let invalid = dir.join("cases").join("square-zero.json");
+        std::fs::write(&invalid, "{}").expect("an invalid case");
+        let refused = visual_cli(&[OsStr::new("export"), dir.as_os_str(), out.as_os_str()]);
+        assert_eq!(
+            refused.status.code(),
+            Some(1_i32),
+            "an invalid case: exit code 1"
+        );
+        assert!(refused.stdout.is_empty(), "nothing written, nothing said");
+        let error = String::from_utf8_lossy(&refused.stderr).into_owned();
+        assert!(
+            error.starts_with(&format!("error: {}: ", invalid.display()))
+                && error.lines().count() == 1,
+            "one error line naming the case: {error}"
+        );
+    }
+
     #[test]
     fn succeeds_when_nobody_reads_its_output() {
         // Two small cases, so that the check writes several lines: the whole corpus would
@@ -595,5 +652,18 @@ mod tests {
             "the check passed: exit code 0"
         );
         assert!(output.stderr.is_empty(), "no error line");
+        // And the export, whose lines say what it wrote.
+        let (closed, export_writer) = std::io::pipe().expect("a pipe");
+        drop(closed);
+        let exported = Command::new(env!("CARGO_BIN_EXE_visual-cli"))
+            .arg("export")
+            .arg(dir.as_os_str())
+            .arg(dir.join("out").as_os_str())
+            .stdout(export_writer)
+            .stderr(Stdio::piped())
+            .output()
+            .expect("the binary runs");
+        assert_eq!(exported.status.code(), Some(0_i32), "exported: exit code 0");
+        assert!(exported.stderr.is_empty(), "no error line from the export");
     }
 }
