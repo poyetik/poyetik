@@ -22,7 +22,7 @@ const PIXEL_VALUES = 4;
 /** The bytes of one value: a 32-bit float. */
 const VALUE_BYTES = 4;
 
-/** Where the square stands in one image, in subpixel units, each exact below 2²⁶. */
+/** Where the square stands in one image, in subpixel units: whole numbers of at most 2²⁶, exact as numbers. */
 export interface Placement {
   /** Its left edge, from the image's left edge. */
   readonly left: number;
@@ -37,7 +37,8 @@ export interface Placement {
  * of `a / b` seconds, an image `W` × `H` subpixel units and a side `s` (the case's side times
  * `H`, over 65 536, rounded down), the remainder `r = index q b mod p a`, the left edge
  * `⌊r max(W − s, 0) / (p a)⌋` and the top edge `⌊(H − s) / 2⌋`. Computed in big integers:
- * `index q b` reaches 2¹²⁸, and every result is below 2²⁶, so it fits a number exactly.
+ * `index q b` exceeds 2⁵³ (it stays below 2¹²⁸), and every result is at most 2²⁶, so it fits a
+ * number exactly.
  */
 export function placement(declared: VisualCase, index: bigint): Placement {
   const [images, seconds] = declared.rate;
@@ -45,7 +46,7 @@ export function placement(declared: VisualCase, index: bigint): Placement {
   const width = BigInt(declared.width) * BigInt(SUBPIXELS);
   const height = BigInt(declared.height) * BigInt(SUBPIXELS);
   const side = (BigInt(declared.square.side) * height) / SIDE_UNITS;
-  // p a and n q b: the rate is p / q images per second, a cycle a / b seconds.
+  // p a and index q b: the rate is p / q images per second, a cycle a / b seconds.
   const period = BigInt(images) * BigInt(cycleSeconds);
   const remainder = (index * BigInt(seconds) * BigInt(cycles)) % period;
   // W − s, at most 2²⁶ either way: exact as a number.

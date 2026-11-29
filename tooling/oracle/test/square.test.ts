@@ -76,6 +76,8 @@ test("rounds the side down to a subpixel unit and the top edge down, for an odd 
 test("keeps a square as wide as the image or wider still, clipped on the right", () => {
   // A full-height square in a 1 × 4 image is 16 384 units wide, wider than the 4096 of the image.
   expect(placement(squareCase(1, 4, 65_536), 37n)).toStrictEqual({ left: 0, top: 0, side: 16_384 });
+  // At its extreme, a full-height side of the tallest image: 16 384 rows of 4096 subpixels, 2²⁶.
+  expect(placement(squareCase(1, 16_384, 65_536), 5n)).toStrictEqual({ left: 0, top: 0, side: 2 ** 26 });
   // Exactly as wide: nothing to travel.
   expect(placement(squareCase(1, 1, 65_536), 13n)).toStrictEqual({ left: 0, top: 0, side: 4096 });
 });
@@ -133,15 +135,17 @@ test("covers, summed over an image, exactly the area of the square inside it, fo
 test("renders, from the definition alone, the reference hash of every case of the corpus up to a million pixels", () => {
   const references: unknown = JSON.parse(readFileSync(new URL("references.json", corpus()), "utf8"));
   const names = readdirSync(new URL("cases/", corpus())).filter((file) => file.endsWith(".json"));
-  let checked = 0;
+  const left: string[] = [];
   for (const file of names) {
     const name = file.slice(0, -".json".length);
     const declared = parseVisualCase(readFileSync(new URL(`cases/${file}`, corpus()), "utf8"), name);
     if (declared.width * declared.height * declared.images <= CHECKED_PIXELS) {
       expect(modelHash(declared), name).toBe(typeof references === "object" && references !== null ? Reflect.get(references, name) : undefined);
-      checked += 1;
+    } else {
+      left.push(name);
     }
   }
-  // Every case but the two largest (a 2560 × 1440 sequence and the largest image), which the oracle checks on exported files.
-  expect(checked).toBe(names.length - 2);
+  // Every case but the two over a million pixels (120 images of 320 × 180, and one of
+  // 8192 × 4096), which the oracle checks on the exported files instead.
+  expect(left.toSorted()).toStrictEqual(["square-320x180-at-60", "square-largest-image-at-50"]);
 });

@@ -1,8 +1,12 @@
 // The oracle reads the visual cases exactly as visual-cli does: both readers are given the
-// same texts, thousands of them drawn from fixed seeds (the same texts on every run and every
-// machine), and must accept the same ones with the same values and refuse the others. The
-// texts mix valid cases, every field at and past its bounds, numbers written in every form
-// JSON allows, fields missing, unknown or written twice, and random edits of a valid text.
+// same texts and must accept the same ones with the same values and refuse the others.
+// Thousands are drawn from fixed seeds (the same texts on every run and every machine):
+// valid cases, each field at and past its own bounds, numbers no field accepts, fields
+// missing, unknown or written twice, and random edits of a valid text. Others are built one
+// by one from a valid case: the bounds that span fields (an image's pixels, a case's
+// rendered pixels), each at and one step past it, and a number in every form JSON's grammar
+// allows (with or without a sign, a fraction, an exponent in e or E, signed or not) in every
+// numeric field.
 //
 // A divergence this test ever finds is minimized and kept in the corpus both readers already
 // replay on every run: `conformance/visual/cases` when both must accept it, with its
@@ -21,7 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { parseVisualCase } from "../src/visual-inputs.ts";
+import { MAX_IMAGE_PIXELS, MAX_RENDERED_PIXELS, parseVisualCase } from "../src/visual-inputs.ts";
 import { splitMix } from "./split-mix.ts";
 
 /** The seeds of the texts: fixed, so that every run reads the same texts. */
@@ -267,6 +271,73 @@ test.each(SEEDS.map((seed) => ({ seed })))("reads the texts of seed $seed as vis
   // Both kinds are drawn in numbers: a test that only ever refused, or only accepted, would compare little.
   expect(accepted).toBeGreaterThan(TEXTS_PER_SEED / 20);
   expect(accepted).toBeLessThan(TEXTS_PER_SEED - TEXTS_PER_SEED / 20);
+}, SEED_TIMEOUT_MS);
+
+/** The numeric places of a case, each holding 1 in the case every built text starts from. */
+const PLACES = ["rate[0]", "rate[1]", "width", "height", "first", "images", "side", "cycle[0]", "cycle[1]"] as const;
+
+/** A numeric place of a case. */
+type Place = (typeof PLACES)[number];
+
+/** The text of a case whose every numeric place holds 1 but those `written` gives, as written there. */
+function built(written: Partial<Record<Place, string>>): string {
+  const at = (place: Place): string => written[place] ?? "1";
+  return `{"rate": [${at("rate[0]")}, ${at("rate[1]")}], "width": ${at("width")}, "height": ${at("height")}, "first": ${at("first")}, "images": ${at("images")}, "square": {"side": ${at("side")}, "cycle": [${at("cycle[0]")}, ${at("cycle[1]")}]}}`;
+}
+
+/**
+ * Every form of a JSON number on the values 0 and 1, by the grammar's optional parts: a sign, a
+ * fraction, an exponent in e or E, signed or not (56 forms).
+ */
+const FORMS = ["", "-"].flatMap((sign) =>
+  ["0", "1"].flatMap((whole) => ["", ".0"].flatMap((fraction) => ["", "e0", "E0", "e+0", "E+0", "e-0", "E-0"].map((exponent) => `${sign}${whole}${fraction}${exponent}`))),
+);
+
+/**
+ * Sizes at and one step past the bounds that span fields (spec/visual-design.md): an image of at
+ * most 2²⁵ pixels (`MAX_IMAGE_PIXELS`), a case of at most 2²⁸ rendered (`MAX_RENDERED_PIXELS`),
+ * each with whether a reader must accept it. The steps past are the nearest reachable, found by
+ * an exhaustive search over widths and heights up to 16 384 and up to 10 000 images: 2761 × 12153
+ * is 2²⁵ + 1 pixels; 3226 × 8321 × 10 is 2²⁸ + 4 (2²⁸ + 1 to + 3 have no factoring into a valid
+ * image); nine images of 2²⁵ are one image past 2²⁸.
+ */
+const JOINT_SIZES = [
+  { width: 16_384, height: 2048, images: 1, accepted: true },
+  { width: 2761, height: 12_153, images: 1, accepted: false },
+  { width: 16_384, height: 2048, images: 8, accepted: true },
+  { width: 8192, height: 4096, images: 8, accepted: true },
+  { width: 3226, height: 8321, images: 10, accepted: false },
+  { width: 16_384, height: 2048, images: 9, accepted: false },
+] as const;
+
+test("lays its sizes at and past the bounds that span fields, as the limits say", () => {
+  expect(FORMS).toHaveLength(56);
+  expect(JOINT_SIZES.map(({ width, height, images }) => [width * height - MAX_IMAGE_PIXELS, width * height * images - MAX_RENDERED_PIXELS])).toStrictEqual([
+    [0, -(7 * 2 ** 25)],
+    [1, 2 ** 25 + 1 - MAX_RENDERED_PIXELS],
+    [0, 0],
+    [0, 0],
+    [3226 * 8321 - MAX_IMAGE_PIXELS, 4],
+    [0, 2 ** 25],
+  ]);
+});
+
+test.each(JOINT_SIZES)("reads $width × $height × $images images as visual-cli does, accepted: $accepted", ({ width, height, images, accepted }) => {
+  const content = built({ width: String(width), height: String(height), images: String(images) });
+  const read = oracleReading(content);
+  expect(read, content).toBe(cliReading(content));
+  expect(read !== null, content).toBe(accepted);
+});
+
+test.each(PLACES.map((place) => ({ place })))("reads every form of a number in $place as visual-cli does, accepting only 1 and the zero the place allows", ({ place }) => {
+  // 1 is valid in every place; 0 only where a value starts at 0: the first image and the side.
+  const zeroAllowed = place === "first" || place === "side";
+  for (const form of FORMS) {
+    const content = built({ [place]: form });
+    const read = oracleReading(content);
+    expect(read, content).toBe(cliReading(content));
+    expect(read !== null, content).toBe(form === "1" || (form === "0" && zeroAllowed));
+  }
 }, SEED_TIMEOUT_MS);
 
 test("names visual-cli's binary from cargo's messages, and nothing else", () => {
