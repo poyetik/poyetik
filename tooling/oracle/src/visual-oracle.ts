@@ -3,7 +3,8 @@
  * `visual-cli export` wrote (`<case>.rgba32f`) must be exactly as many bytes as the case
  * declares, hold in every value the bits the definition of the square gives
  * (`square.ts`), and hash (`image-hash/1`) to the case's reference. A file is read row by
- * row, never whole, so that the largest case (4 GiB of values) costs one row of memory.
+ * row, never whole, so that the largest case the limits allow (2²⁸ pixels, 4 GiB of values)
+ * costs one row of memory.
  */
 
 import { ImageHasher, LINEAR_RGBA_F32 } from "./image-hash.ts";
