@@ -1837,13 +1837,13 @@ pub(crate) fn readmes() -> Vec<(String, String)> {
     let crates = super::RUST_CRATES
         .iter()
         .filter(|krate| krate.dir.starts_with("crates/"))
-        .map(|krate| format!("`{}`", krate.name))
+        .map(|krate| format!("| `{}` | The part |", krate.name))
         .collect::<Vec<_>>()
-        .join(" ");
+        .join("\n");
     let bindings = super::RUST_CRATES
         .iter()
         .filter_map(|krate| krate.dir.strip_prefix("bindings/"))
-        .map(|folder| format!("- [`{folder}/`]({folder}/)"))
+        .map(|folder| format!("| `{folder}/` | The part |"))
         .collect::<Vec<_>>()
         .join("\n");
     // Each folder of packages names its packages; each package has its own README.
@@ -1851,9 +1851,9 @@ pub(crate) fn readmes() -> Vec<(String, String)> {
         PACKAGES
             .iter()
             .filter_map(|package| package.dir.strip_prefix(folder))
-            .map(|name| format!("| `{name}/` |"))
+            .map(|name| format!("| `{name}/` | The part |"))
             .collect::<Vec<_>>()
-            .join(" ")
+            .join("\n")
     };
     let mut readmes: Vec<(String, String)> = [
         (
@@ -1955,7 +1955,7 @@ pub(crate) fn packages_beyond_the_five() -> impl Iterator<Item = &'static crate:
 pub(crate) const CARGO: &str = "[workspace]\nmembers = []\n\n[workspace.package]\nedition = \"2024\"\nversion = \"0.2.0\"\n\n[workspace.dependencies]\n\n[workspace.lints.rust]\nunsafe_code = \"deny\"\n\n[workspace.lints.rustdoc]\n\n[workspace.lints.clippy]\n\n[profile.release]\n\n[other]\nversion = \"9.9.9\"\n";
 
 /// The manifest of the GPU workspace: the tables it shares with [`CARGO`], then its crate.
-pub(crate) const GPU_CARGO: &str = "[workspace]\nresolver = \"3\"\nmembers = [\".\"]\n\n[workspace.package]\nedition = \"2024\"\nversion = \"0.2.0\"\n\n[workspace.lints.rust]\nunsafe_code = \"deny\"\n\n[workspace.lints.rustdoc]\n\n[workspace.lints.clippy]\n\n[package]\nversion.workspace = true\nrepository.workspace = true\n\n[dependencies]\n\n[dev-dependencies]\n\n[lints]\nworkspace = true\n";
+pub(crate) const GPU_CARGO: &str = "[workspace]\nresolver = \"3\"\nmembers = [\".\"]\n\n[workspace.package]\nedition = \"2024\"\nversion = \"0.2.0\"\n\n[workspace.lints.rust]\nunsafe_code = \"deny\"\n\n[workspace.lints.rustdoc]\n\n[workspace.lints.clippy]\n\n[package]\ndescription = \"The part\"\nversion.workspace = true\nrepository.workspace = true\n\n[dependencies]\n\n[dev-dependencies]\n\n[lints]\nworkspace = true\n";
 
 /// What the gates on the workspaces' builds read in a passing run: the CPU reference's tree
 /// at the root (the GPU workspace's is among [`gpu_workspace_files`]), each workspace's
@@ -2047,16 +2047,16 @@ pub(crate) const GPU_METADATA: &str = r#"{"workspace_root":"/r/crates/visual-gpu
 static GPU_DENY: std::sync::LazyLock<String> = std::sync::LazyLock::new(crate::gpu_deny_config);
 
 /// The manifest of a crate that takes the workspace version.
-pub(crate) const MEMBER: &str = "[package]\nversion.workspace = true\nrepository.workspace = true\n\n[lints]\nworkspace = true\n";
+pub(crate) const MEMBER: &str = "[package]\ndescription = \"The part\"\nversion.workspace = true\nrepository.workspace = true\n\n[lints]\nworkspace = true\n";
 
-pub(crate) const PACKAGE: &str = r#"{"name": "x", "license": "MIT OR Apache-2.0", "version": "0.2.0", "engines": {"node": ">=22.18"}}"#;
+pub(crate) const PACKAGE: &str = r#"{"name": "x", "description": "The part", "license": "MIT OR Apache-2.0", "version": "0.2.0", "engines": {"node": ">=22.18"}}"#;
 
 /// [`PACKAGE`] at the root, naming the pnpm release the fake's `pnpm` answers
 /// ([`tool_answer`]).
 const ROOT_PACKAGE: &str = r#"{"name": "x", "license": "MIT OR Apache-2.0", "version": "0.2.0", "engines": {"node": ">=22.18"}, "packageManager": "pnpm@1.2.3+sha512.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#;
 
 /// [`PACKAGE`] under the license of the apps, as every manifest under `apps/` is.
-const APP_PACKAGE: &str = r#"{"name": "x", "license": "LicenseRef-PolyForm-Perimeter-1.0.1-Exports", "version": "0.2.0", "engines": {"node": ">=22.18"}}"#;
+const APP_PACKAGE: &str = r#"{"name": "x", "description": "The part", "license": "LicenseRef-PolyForm-Perimeter-1.0.1-Exports", "version": "0.2.0", "engines": {"node": ">=22.18"}}"#;
 
 /// The license files, each starting with the line of its license, the Apache license's
 /// centered by spaces as its official text is.

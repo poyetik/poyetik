@@ -1,6 +1,6 @@
 [package]
 name = "visual-boxes"
-description = "Poyetik visual boxes: the square, checked against the visual box laws"
+description = "The visual boxes (the square), each checked against the visual box laws"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

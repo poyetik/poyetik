@@ -4,7 +4,7 @@
   "license": "LicenseRef-PolyForm-Perimeter-1.0.1-Exports",
   "version": "0.17.2",
   "type": "module",
-  "description": "Poyetik roadmap kanban: data in board.json (git), CLI driven by Claude, read-only web page.",
+  "description": "Public roadmap: data, CLI and static page",
   "scripts": {
     "roadmap": "node src/cli/bin.ts",
     "dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev",

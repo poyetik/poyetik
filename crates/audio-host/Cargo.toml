@@ -1,6 +1,6 @@
 [package]
 name = "audio-host"
-description = "The Poyetik engine as a host drives it: a patch loaded, rendered block by block in a render format through the output stage"
+description = "The engine as a host drives it: a patch loaded from its bytes, rendered block by block in its render format through the output stage, and the state a C interface forwards to; the WebAssembly module is a thin C interface over it"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

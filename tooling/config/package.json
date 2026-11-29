@@ -4,7 +4,7 @@
   "license": "MIT OR Apache-2.0",
   "version": "0.17.2",
   "type": "module",
-  "description": "Shared TypeScript and ESLint configuration of every poyetik TypeScript package: the strict typing policy, in one place.",
+  "description": "The strict TypeScript settings (tsconfig.base.json) and ESLint configuration (eslint.ts) every TypeScript package uses. Its tests prove the policy: each fixture in test/policy/ breaks one lint rule and test/compiler/ one compiler setting, and each must be rejected by exactly that rule",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",

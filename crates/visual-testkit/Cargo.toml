@@ -1,6 +1,6 @@
 [package]
 name = "visual-testkit"
-description = "Poyetik visual test bench: the laws every visual box must respect, over the shared visual test matrix"
+description = "Visual test bench: the laws every visual box must respect, over the shared visual test matrix"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -71,7 +71,7 @@ use crate::{
         test_data_gate, untested_targets_gate, unviable_names_gate, unviable_reasons_gate,
     },
     test_order::{baseline_times, nextest_configs_gate, order_suggestion, slow_group},
-    tied::{README, tied_versions_gate},
+    tied::{README, descriptions_gate, tied_versions_gate},
     unsafety::unsafe_gate,
     vocabulary::{VOCABULARY, vocabulary_gate, vocabulary_sources},
     workflow::NODE_VERSION_FILE,
@@ -349,7 +349,8 @@ pub(crate) fn membership(runner: &mut dyn Runner) -> Result<(), Failure> {
 }
 
 /// Lists the parts (the packages and the crates) and the READMEs tracked by git, then checks
-/// that every part is described.
+/// that every part is described, and by its manifests as by its folder's table
+/// ([`descriptions_gate`]).
 pub(crate) fn readmes(runner: &mut dyn Runner) -> Result<(), Failure> {
     let readmes = list_tracked(runner, &["*README.md"], "the *README.md files")?;
     let readmes = read_all(runner, readmes)?;
@@ -365,8 +366,21 @@ pub(crate) fn readmes(runner: &mut dyn Runner) -> Result<(), Failure> {
         .map_or("", |(_, text)| text.as_str());
     let sources = list_tracked(runner, &ts_sources(), "the TypeScript sources")?;
     let packages = PACKAGES.map(|package| package.dir);
+    let manifests = read_all(
+        runner,
+        PACKAGES
+            .iter()
+            .map(|package| format!("{}/package.json", package.dir))
+            .chain(
+                RUST_CRATES
+                    .iter()
+                    .map(|krate| format!("{}/Cargo.toml", krate.dir)),
+            )
+            .collect(),
+    )?;
     all_of([
         readme_gate(&parts, &readmes),
+        descriptions_gate(&manifests, &readmes),
         spec_index_gate(&specs, index),
         module_table_gate(&sources, &readmes, &packages),
     ])

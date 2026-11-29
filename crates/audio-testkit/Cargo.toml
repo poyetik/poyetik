@@ -1,6 +1,6 @@
 [package]
 name = "audio-testkit"
-description = "Poyetik test bench: runs boxes in isolation and checks the generic laws every box must respect"
+description = "Test bench, for tests only: the laws every registered box must respect, and the objective measurements of a signal (spec/measurements.md)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

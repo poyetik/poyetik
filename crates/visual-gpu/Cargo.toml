@@ -104,7 +104,7 @@ unseparated_literal_suffix = "deny"
 
 [package]
 name = "visual-gpu"
-description = "Poyetik visual library on the GPU through wgpu: the square bit for bit the CPU reference's image, and any image encoded for display byte for byte as the CPU encodes it, and its time benchmark"
+description = "The visual library on the GPU through wgpu (Metal, Vulkan, DirectX 12), a Cargo workspace of its own: the square by its WGSL shader, bit for bit the CPU reference's image, any image's display encoding byte for byte the CPU's, in bands past the GPU's buffers, no unsafe, and a time benchmark"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

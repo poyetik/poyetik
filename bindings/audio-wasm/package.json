@@ -4,7 +4,7 @@
   "license": "MIT OR Apache-2.0",
   "version": "0.17.2",
   "type": "module",
-  "description": "Poyetik engine in the browser (AudioWorklet): the WebAssembly module and its TypeScript glue. A Node entry point comes with the SDK (#32 step 15).",
+  "description": "The engine in browsers (AudioWorklet) and in Node",
   "exports": {
     "./web": {
       "types": "./dist/web.d.ts",

@@ -153,6 +153,137 @@ fn pins_of_types(workspace: &str) -> Vec<(&str, Option<&str>)> {
     pins
 }
 
+/// The most characters a part's summary may hold once plain ([`plain_summary`]).
+///
+/// A choice,
+/// not a measurement (decided 2026-11-29), so that every row of a folder's parts table, and
+/// the manifest description shown as plain text by crates.io and npm, reads as one summary.
+pub const SUMMARY_LIMIT: usize = 300;
+
+/// The row of `name` in a folder's parts table, `readme`: the text of its second cell, on
+/// the one line opening with `` | `name` `` or `` | `name/` ``.
+#[must_use]
+pub fn part_row<'text>(readme: &'text str, name: &str) -> Option<&'text str> {
+    let openings = [format!("| `{name}` "), format!("| `{name}/` ")];
+    readme.lines().find_map(|line| {
+        openings
+            .iter()
+            .find_map(|opening| line.strip_prefix(opening.as_str()))
+            .and_then(|rest| rest.split_once("| "))
+            .and_then(|(_, cell)| cell.strip_suffix(" |"))
+    })
+}
+
+/// A row's summary as a manifest states it.
+///
+/// It is the row's text without its one trailing
+/// parenthetical (`(no_std, no unsafe)`, the commands), the backticks dropped and every run of
+/// whitespace one space, as crates.io and npm show a description.
+#[must_use]
+pub fn plain_summary(row: &str) -> String {
+    let row = row.trim_end();
+    let mut depth = 0_usize;
+    let mut kept = row;
+    if row.ends_with(')') {
+        for (at, character) in row.char_indices().rev() {
+            match character {
+                ')' => depth = depth.saturating_add(1),
+                '(' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        kept = row.get(..at).unwrap_or(row);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    kept.replace('`', "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The description a manifest states, in its one form: a `Cargo.toml`'s one line
+/// `description = "…"` (no escape, no other string form), a `package.json`'s `description`.
+fn description(path: &str, manifest: &str) -> Option<String> {
+    if path.ends_with("package.json") {
+        let value = serde_json::from_str::<serde_json::Value>(manifest).ok()?;
+        return value.get("description")?.as_str().map(str::to_owned);
+    }
+    let lines: Vec<&str> = manifest
+        .lines()
+        .filter(|line| line.trim_start().starts_with("description"))
+        .collect();
+    let [line] = lines.as_slice() else {
+        return None;
+    };
+    let text = line.strip_prefix("description = \"")?.strip_suffix('"')?;
+    (!text.contains(['"', '\\'])).then(|| text.to_owned())
+}
+
+/// Checks that each part's manifest describes it as its folder's parts table does.
+///
+/// `manifests` are the `Cargo.toml` and `package.json` of every part, with their paths
+/// (`crates/audio-core/Cargo.toml`); `readmes` the tracked READMEs. Each part's folder
+/// README (one absent is the [`readme_gate`](crate::readme_gate)'s to report) holds a row for it ([`part_row`]), whose summary ([`plain_summary`]) is at most
+/// [`SUMMARY_LIMIT`] characters, and each manifest of the part states exactly that summary
+/// as its description, in its one form.
+///
+/// # Errors
+///
+/// Returns every part without a row, every row too long, and every manifest whose
+/// description is absent, in another form, or another text than its row's.
+pub fn descriptions_gate(
+    manifests: &[(String, String)],
+    readmes: &[(String, String)],
+) -> Result<(), Failure> {
+    let mut problems = Vec::new();
+    let mut long = alloc::collections::BTreeSet::new();
+    for (path, manifest) in manifests {
+        let Some((part, _)) = path.rsplit_once('/') else {
+            problems.push(format!("{path}: a manifest outside any part"));
+            continue;
+        };
+        let Some((folder, name)) = part.rsplit_once('/') else {
+            problems.push(format!("{path}: a part outside any folder of parts"));
+            continue;
+        };
+        let readme = format!("{folder}/README.md");
+        // A folder without a README is the README gate's to say.
+        let Some((_, text)) = readmes.iter().find(|(candidate, _)| *candidate == readme) else {
+            continue;
+        };
+        let Some(row) = part_row(text, name) else {
+            problems.push(format!(
+                "{readme} has no row for {name} in its parts table: | `{name}` | <its summary> |"
+            ));
+            continue;
+        };
+        let summary = plain_summary(row);
+        let length = summary.chars().count();
+        // Said once per row, not once per manifest of its part.
+        if length > SUMMARY_LIMIT && long.insert(part) {
+            problems.push(format!(
+                "{readme}: the row of {name} is {length} characters once plain, more than \
+                 SUMMARY_LIMIT ({SUMMARY_LIMIT}): move its detail to the part's own docs"
+            ));
+        }
+        match description(path, manifest) {
+            Some(found) if found == summary => {}
+            Some(found) => problems.push(format!(
+                "{path}: its description is \"{found}\", its row in {readme} says \"{summary}\""
+            )),
+            None => problems.push(format!(
+                "{path}: no description in its one form, which must be its row's in {readme}: \
+                 \"{summary}\""
+            )),
+        }
+    }
+    verdict("descriptions tied to the parts tables", problems)
+}
+
 #[cfg(test)]
 #[path = "tied_tests.rs"]
 mod tests;

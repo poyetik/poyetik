@@ -1,6 +1,6 @@
 [package]
 name = "alloc-counter"
-description = "Poyetik test support: a global allocator counting heap operations per thread, the only unsafe code of the test bench"
+description = "The global allocator counting heap operations (allocations and releases) in tests: the only unsafe of the test bench, audited and checked by Miri"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

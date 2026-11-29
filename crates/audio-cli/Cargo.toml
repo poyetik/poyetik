@@ -1,6 +1,6 @@
 [package]
 name = "audio-cli"
-description = "Offline renderer: renders conformance cases to WAV files and checks their hashes"
+description = "Offline renderer: renders conformance cases and the live vector in every render format to render hashes, the cases to WAV files too, and checks or rewrites the reference hashes"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1793,6 +1793,23 @@ fn build_rules() -> Vec<Rule> {
     ]
 }
 
+/// The rules of the gates holding a part's manifests to its folder's table.
+fn description_rules() -> Vec<Rule> {
+    vec![(
+        "descriptions_gate",
+        Action::ReadmeGate,
+        "step: descriptions tied to the parts tables: crates/audio-core/Cargo.toml: its description is \"The old part\", its row in crates/README.md says \"The part\"",
+        |fake| {
+            swap(
+                fake,
+                "crates/audio-core/Cargo.toml",
+                "The part",
+                "The old part",
+            );
+        },
+    )]
+}
+
 /// The rules of the gates over the packages and the history.
 fn package_rules() -> Vec<Rule> {
     vec![
@@ -2144,6 +2161,7 @@ fn rules() -> Vec<Rule> {
         dependency_rules(),
         build_rules(),
         package_rules(),
+        description_rules(),
         test_code_rules(),
         register_and_list_rules(),
         constructor_rules(),
@@ -2230,7 +2248,12 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::MathLayerGate => &["named_sources_gate", "math_layer_gate"],
         Action::MembershipGate => &["membership_gate"],
         Action::PartsGate => &["parts_gate"],
-        Action::ReadmeGate => &["readme_gate", "spec_index_gate", "module_table_gate"],
+        Action::ReadmeGate => &[
+            "readme_gate",
+            "descriptions_gate",
+            "spec_index_gate",
+            "module_table_gate",
+        ],
         Action::StrykerConfigGate => &["stryker_config_gate", "stryker_scripts_gate"],
         Action::PackageCheckGate => &[
             "package_check_gate",
@@ -2551,7 +2574,7 @@ fn stops_each_gate_at_whichever_read_fails() {
     assert_eq!(unnamed, Vec::<String>::new(), "each failure named");
     // Exact, so that a gate whose calls are no longer all broken, or a new call, shows here
     // (the unviable gate's read of the GPU workspace's report added four, 2026-11-29).
-    assert_eq!(calls, 1380, "every way each gate's calls fail");
+    assert_eq!(calls, 1410, "every way each gate's calls fail");
 }
 
 #[test]

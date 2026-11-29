@@ -166,8 +166,8 @@ pub use test_order::{
     slow_group,
 };
 pub use tied::{
-    DEPENDENCY_FIELDS, NODE_TYPES, README, install_command, node_types_line, tied_versions_gate,
-    toolchain_targets_line,
+    DEPENDENCY_FIELDS, NODE_TYPES, README, SUMMARY_LIMIT, descriptions_gate, install_command,
+    node_types_line, part_row, plain_summary, tied_versions_gate, toolchain_targets_line,
 };
 pub use unsafety::{
     ASSEMBLY_CALL, ASSEMBLY_FILES, ASSEMBLY_REFUSED_WORDS, DOC_TESTS_FORBID_UNSAFE_CODE,

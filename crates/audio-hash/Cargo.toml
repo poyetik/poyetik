@@ -1,6 +1,6 @@
 [package]
 name = "audio-hash"
-description = "Canonical hash of a rendered signal: identical bits give an identical hash on every target"
+description = "Canonical SHA-256 hash of a render, render-hash/2: its render format and arithmetic mode, then its samples"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "audio-boxes"
-description = "Poyetik boxes: one module per box type, plus the registry"
+description = "The boxes (osc~, dac~), each written once for both precisions, and their registry"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

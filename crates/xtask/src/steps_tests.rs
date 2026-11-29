@@ -907,6 +907,15 @@ fn counted_reads() -> usize {
     .expect("fewer reads ignored than counted")
 }
 
+/// The reads of the gates holding facts to their one source: the pnpm workspace
+/// configuration, which the license step reads for the register of `pnpm audit`'s exceptions
+/// it holds against what the apps ship; the root manifest, which the preflight reads for
+/// pnpm's release; the files of the tied versions gate's three pins; and every part's
+/// manifest, which the descriptions gate reads.
+fn tied_reads() -> usize {
+    [5, PACKAGES.len(), crate::RUST_CRATES.len()].iter().sum()
+}
+
 #[test]
 fn runs_every_step_and_reports_success() {
     let mut fake = passing();
@@ -941,10 +950,7 @@ fn runs_every_step_and_reports_success() {
     // for them.
     let commands = 82 + 2 * (visual_crates() + visual_binaries()) + crate::needed_builds().len();
     let read = counted_reads()
-        // The license step reads the pnpm workspace configuration, whose register of
-        // `pnpm audit`'s exceptions it holds against what the apps ship; the preflight reads the
-        // root manifest (pnpm's release), and the tied versions gate the files of three pins.
-        + 5
+        + tied_reads()
         // It reads the two license statements, README.md and CLAUDE.md, and CLAUDE.md, a
         // tracked Markdown file of the fake, is read by two gates of every text file too;
         // so are the corpus step's review file and report, held by the fake, whose reads its

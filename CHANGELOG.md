@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `cargo xtask check` ties each pin more than one file states to its one source (`tied_versions_gate`, in its version step): the targets `rust-toolchain.toml` installs are exactly `PORTABILITY_TARGETS`, the catalog pins `@types/node` to the release line of `NODE_FLOOR` and every package takes it through the catalog, and the README's `cargo install` line gives exactly `PINNED_TOOLS`; its preflight also refuses a pnpm other than the release the root manifest's `packageManager` names (`package_manager_release`), as it refuses another Node.js than `.node-version`'s.
+- Every part's manifests describe it as its folder's README table does (`descriptions_gate`, in the README step): each `Cargo.toml` and `package.json` description is its row's text as plain text (`plain_summary`: its one trailing parenthetical, the backticks and repeated whitespace dropped), and a row holds at most `SUMMARY_LIMIT` characters so, a choice; `bindings/README.md` lists its bindings in a table like the other folders.
 
 ## [0.17.2] - 2026-11-30
 

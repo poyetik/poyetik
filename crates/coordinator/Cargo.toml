@@ -1,6 +1,6 @@
 [package]
 name = "coordinator"
-description = "Poyetik's coordinating layer above the audio and the visual library: what spans sound and image, first the image shown at each audio frame"
+description = "The coordinating layer above the two libraries: what spans sound and image, which neither library may hold; first, the image a visual sequence shows at each frame of the audio clock, exact"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

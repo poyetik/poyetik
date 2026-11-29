@@ -1,6 +1,6 @@
 [package]
 name = "web-page"
-description = "Poyetik's page module, the product module a browser page loads: the visual library and the coordinating layer, one WebAssembly module (spec/engine-design.md, decision 33)"
+description = "The page module, the product module a browser page loads: the visual library's C interface and the coordinating layer's in one module, its own interface integers only, first which image the page shows at a frame of the audio clock"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

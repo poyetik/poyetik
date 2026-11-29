@@ -1,6 +1,6 @@
 [package]
 name = "audio-core"
-description = "Poyetik engine core: the box contract, across a module boundary too, strong types and the deterministic execution plan"
+description = "Box contract and its types across a module boundary, strong types, the math layer (the sample type, binary64 or binary32, and its math functions), the deterministic plan and its execution modes, the output stage with its true-peak limiter, the settings a host states"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

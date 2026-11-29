@@ -1,6 +1,6 @@
 [package]
 name = "audio-wasm"
-description = "Poyetik engine for WebAssembly: a minimal C interface for browsers (AudioWorklet) and Node"
+description = "The engine in browsers (AudioWorklet) and in Node"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

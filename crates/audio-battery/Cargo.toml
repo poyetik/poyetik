@@ -1,6 +1,6 @@
 [package]
 name = "audio-battery"
-description = "Poyetik fingerprint battery: the shared test matrix, the inputs every box is tried with, and the fingerprint of a box type's outputs over them"
+description = "The fingerprint battery (spec/engine-design.md, decision 29): the shared test matrix, the parameter sets and special inputs every box is tried with, and the fingerprint of a box type's outputs over them, which audio-cli records and the box laws share"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

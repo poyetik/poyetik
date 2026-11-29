@@ -1,6 +1,6 @@
 [package]
 name = "visual-hash"
-description = "Poyetik visual library: canonical hash of a sequence of images: identical bits give an identical hash on every target"
+description = "Canonical SHA-256 hash of a sequence of images (spec/image-hash.md)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
