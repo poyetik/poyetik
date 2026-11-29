@@ -143,27 +143,31 @@ fn keyword(name: &str) -> bool {
     )
 }
 
-/// Whether `token`, inside a turbofish, belongs to a type: a word, a literal (an array's
-/// length), `::`, an angle bracket, a comma, a lifetime, a reference, the arrow of a function
-/// type, the semicolon of an array type, or the brackets and parentheses of an array or a tuple.
-/// An operator or a brace is refused: cargo-mutants mutates the constant expressions they
-/// write (`{ LANES * 2 }`, `[u8; LANES + 1]`) in every other function. So is the `+` of
-/// `dyn A + Send` and the `*` of a raw pointer, which an operator's sign cannot be told from.
-fn in_a_type(tokens: &[Token], index: usize) -> bool {
-    let Some(token) = tokens.get(index) else {
-        return false;
-    };
+/// Whether `token`, inside a turbofish and followed by `rest`, belongs to a type: a word, a
+/// literal, `::`, an angle bracket, a comma, a lifetime, a reference, the arrow of a function
+/// type, the brackets and parentheses of an array or a tuple, and an array's length, one word or
+/// one literal (`[u8; N]`, `[u8; 4]`). Everything else is refused: an expression, which a type
+/// holds unbraced only as an array's length (`[u8; LANES + 1]`, `[u8; LANES & MASK]`), a brace
+/// (`{ LANES * 2 }`), and every other operator, since cargo-mutants mutates them in every other
+/// function. So are the `+` of `dyn A + Send`, the `*` of a raw pointer, the never type `!`
+/// and the `=` of an associated type (`Item = u8`), which an operator cannot be told from.
+fn in_a_type(token: &Token, rest: &[Token]) -> bool {
     let arrow = token.is_punct('-')
         && matches!(token.kind, TokenKind::Punct { joint: true })
-        && tokens
-            .get(index.saturating_add(1))
-            .is_some_and(|next| next.is_punct('>'));
+        && rest.first().is_some_and(|next| next.is_punct('>'));
+    let length = token.is_punct(';')
+        && matches!(
+            rest,
+            [size, close, ..]
+                if matches!(size.kind, TokenKind::Ident | TokenKind::Literal) && close.text == "]"
+        );
     match token.kind {
         TokenKind::Ident | TokenKind::Literal => true,
         TokenKind::Open | TokenKind::Close => !token.opens('{') && token.text != "}",
         TokenKind::Punct { .. } => {
             arrow
-                || [':', '<', '>', ',', '\'', '&', ';']
+                || length
+                || [':', '<', '>', ',', '\'', '&']
                     .iter()
                     .any(|&mark| token.is_punct(mark))
         }
@@ -187,7 +191,8 @@ fn delegates(new: &Constructor<'_>) -> bool {
             break None;
         };
         if angles > 0 {
-            if !in_a_type(body, index) {
+            let rest = body.get(index.saturating_add(1)..).unwrap_or_default();
+            if !in_a_type(token, rest) {
                 break None;
             }
             if token.is_punct('<') {
@@ -262,7 +267,8 @@ fn holding(source: &RustSource) -> Vec<String> {
 /// nothing. One rule for every `fn new`: a free function or one nested in another, which
 /// cargo-mutants does mutate, is held to it too.
 ///
-/// Not seen: a constructor of another name, which cargo-mutants mutates; a `new` a macro writes,
+/// Not seen: a constructor of another name, which cargo-mutants mutates (but an `impl Default`
+/// block's, left to #24 step 183); a `new` a macro writes,
 /// and a callee a macro writes, whose body cargo-mutants does not mutate either; a `new` outside
 /// the sources read (a fixture's, a build script's), which no mutation run reaches.
 ///

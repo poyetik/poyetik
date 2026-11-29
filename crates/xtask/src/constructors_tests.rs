@@ -110,24 +110,6 @@ fn refuses_a_new_holding_more_naming_its_line() {
         (new_of("fn new(a: u8) -> Self", "return Self::of(a);"), 2),
         (new_of("fn new(a: u8) -> Self", "return Self::of(a)"), 2),
         (new_of("fn new(a: u8) -> Self", "return(a)"), 2),
-        // A constant expression in a turbofish, which cargo-mutants mutates anywhere else.
-        (
-            new_of("fn new(a: u8) -> Self", "Self::of::<{ LANES * 2 }>(a)"),
-            2,
-        ),
-        (
-            new_of("fn new(a: u8) -> Self", "Self::of::<[u8; LANES + 1]>(a)"),
-            2,
-        ),
-        // A brace even around a word, and a mark no type holds right before an angle's close.
-        (
-            new_of(
-                "fn new<const N: usize>(a: u8) -> Self",
-                "Self::of::<{ N }>(a)",
-            ),
-            2,
-        ),
-        (new_of("fn new(a: u8) -> Self", "Self::of::<!>(a)"), 2),
         (
             new_of(
                 "fn new<const N: usize>(a: u8) -> Self",
@@ -174,6 +156,33 @@ fn refuses_a_new_holding_more_naming_its_line() {
         ("fn new(a: u8) -> A {\n    A(a)\n}\n".to_owned(), 1),
     ] {
         assert_eq!(verdict(&text), Err(Failure::from(holding(line))), "{text}");
+    }
+}
+
+/// A turbofish holding more than types is refused: a constant expression, which cargo-mutants
+/// mutates anywhere else, and every mark an operator cannot be told from.
+#[test]
+fn refuses_a_turbofish_holding_more_than_types() {
+    for text in [
+        // A constant expression in a turbofish, which cargo-mutants mutates anywhere else.
+        new_of("fn new(a: u8) -> Self", "Self::of::<{ LANES * 2 }>(a)"),
+        new_of("fn new(a: u8) -> Self", "Self::of::<[u8; LANES + 1]>(a)"),
+        // A brace even around a word, and the never type, refused with the operators its `!`
+        // cannot be told from.
+        new_of(
+            "fn new<const N: usize>(a: u8) -> Self",
+            "Self::of::<{ N }>(a)",
+        ),
+        new_of("fn new(a: u8) -> Self", "Self::of::<!>(a)"),
+        // An array's length is one word or literal: no operator, a lone `&` or a shift included.
+        new_of("fn new(a: u8) -> Self", "Self::of::<[u8; LANES & MASK]>(a)"),
+        new_of("fn new(a: u8) -> Self", "Self::of::<[u8; 1 << K]>(a)"),
+        new_of("fn new(a: u8) -> Self", "Self::of::<[u8; (N)]>(a)"),
+        new_of("fn new(a: u8) -> Self", "Self::of::<[*N]>(a)"),
+        new_of("fn new(a: u8) -> Self", "Self::of::<Item = u8>(a)"),
+        new_of("fn new(a: u8) -> Self", "Self::of::<u8 /** d */>(a)"),
+    ] {
+        assert_eq!(verdict(&text), Err(Failure::from(holding(2))), "{text}");
     }
 }
 
