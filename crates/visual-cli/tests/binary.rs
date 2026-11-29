@@ -522,12 +522,13 @@ mod tests {
             "an invalid case is refused"
         );
         assert!(refused.stdout.is_empty(), "nothing on stdout");
-        let said = String::from_utf8_lossy(&refused.stderr);
-        assert!(
-            said.starts_with(&format!("error: {invalid}: "))
-                && said.ends_with('\n')
-                && said.lines().count() == 1,
-            "one error line naming the file: {said}"
+        assert_eq!(
+            String::from_utf8_lossy(&refused.stderr),
+            format!(
+                "error: {invalid}: square: cycle: invalid duration 0/1 s: a reduced, nonzero \
+                 fraction is required\n"
+            ),
+            "one error line naming the file and its fault"
         );
     }
 
