@@ -1176,7 +1176,7 @@
         },
         {
           "title": "Remove the pnpm audit exception for GHSA-fc5q-39xc-vjpf (picomatch ReDoS, reached only by development tools) once pnpm audit passes without it; the exception register stays empty otherwise.",
-          "done": false
+          "done": true
         },
         {
           "title": "A preflight per xtask command: each command checks only the tools it starts (a bless needs neither cargo-mutants, cargo-deny, the coverage, Miri nor prlimit), the Vulkan driver included, required only by commands that run GPU code (a mutation run or a bless of targets that run none, and the gates, require it today), each tool tagged with the commands that start it and a gate keeping the tags true, and the least version of each tool the command needs where an option or a mechanism requires it (git 2.32 for GIT_CONFIG_GLOBAL, which keeps the tests from the user's configuration, and so for GIT_CONFIG_COUNT (2.31), which every git command of the checks relies on, older versions ignoring both silently; 2.30 for rev-parse --end-of-options; 2.37.1 (2.35.4 and 2.36.2 on their lines, whose words the test reads) for the test of @poyetik/config that reads a checkout as another owner's (GIT_TEST_ASSUME_DIFFERENT_OWNER, safe.directory = *); git 2.48 and 2.49 refused, whose git help --config lists no setting the family test reads), refused with the version found",

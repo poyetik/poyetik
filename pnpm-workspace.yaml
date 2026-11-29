@@ -27,13 +27,6 @@ overrides:
 # advisory is about, continued on lines opening with `#  `, citing the roadmap step that
 # removes it (checked by xtask, which refuses an advisory ignored in a package an app ships).
 # The key goes when the register is empty.
-# GHSA-fc5q-39xc-vjpf (picomatch): picomatch ReDoS (no fixed release yet), reached only by
-#   development tools, never by a package an app ships, tools that apply only the globs of
-#   the project's own configuration: no attacker-controlled pattern or path reaches it.
-#   Removed by #24 step 152, once `pnpm audit` passes without it.
-auditConfig:
-  ignoreGhsas:
-    - GHSA-fc5q-39xc-vjpf
 
 # One version of each tool shared by several packages, referenced as "catalog:".
 # @types/node is the release line of the oldest Node version the packages support
