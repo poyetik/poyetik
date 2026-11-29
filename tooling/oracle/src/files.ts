@@ -5,6 +5,7 @@
  */
 
 import { closeSync, constants, fstatSync, openSync, readdirSync, readSync } from "node:fs";
+import type { Pieces } from "./visual-oracle.ts";
 
 /** The size of each read: a case file is read in one, a WAV file in as many as it needs. */
 const CHUNK_BYTES = 64 * 1024;
@@ -69,12 +70,13 @@ export function readBounded(path: string, limit: number): Uint8Array {
 
 /**
  * Runs `use` on the regular file at `path`, opened for reading from its start: its size when
- * opened, and a reader that fills a buffer with its next bytes (fewer only at its end). The
+ * opened, and a reader that fills a buffer with its next bytes (fewer only at its end): the
+ * {@link Pieces} the visual judge reads. The
  * file is closed after `use`, whatever it does; anything but a regular file is refused
  * before a read, as {@link readBounded} refuses it.
  * @throws {Error} Naming `path`, when it cannot be opened or read, or is not a regular file.
  */
-export function withFile<T>(path: string, use: (file: { readonly size: number; readonly read: (into: Uint8Array) => number }) => T): T {
+export function withFile<T>(path: string, use: (file: Pieces) => T): T {
   // Without waiting: opening a FIFO for reading would otherwise block until a writer comes.
   const descriptor = naming("read", path, () => openSync(path, constants.O_RDONLY | constants.O_NONBLOCK));
   // From the open on, the one place the file is closed, whatever fails after it.

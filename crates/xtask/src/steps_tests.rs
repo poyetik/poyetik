@@ -4,10 +4,10 @@ use core::num::NonZeroUsize;
 use std::path::Path;
 
 use crate::tests::{
-    CHANGES_MODE, FAKE_JOBS, HISTORY_LINES, LICENSE_LINES, METADATA, PACKAGE, PINS_LISTED,
-    added_builds, added_package_steps, cite, command_lines, elapsed, failed, fixture_metadata,
-    one_mutant, passing, run_cli, scratch, targets_metadata, test_code_gate, test_data_gate,
-    untested_targets_gate, unviable_names_gate, visual_binaries, visual_crates, visual_steps,
+    CHANGES_MODE, FAKE_JOBS, HISTORY_LINES, LICENSE_LINES, METADATA, PACKAGE, PINS_LISTED, cite,
+    command_lines, elapsed, expected_checks, failed, fixture_metadata, one_mutant, passing,
+    run_cli, scratch, targets_metadata, test_code_gate, test_data_gate, untested_targets_gate,
+    unviable_names_gate, visual_binaries, visual_crates,
 };
 use crate::{
     Action, CARGO_TOML, CHANGELOG, Cmd, Coverage, Dir, EQUIVALENT_REVIEWED, Failure, MUTANTS_OUT,
@@ -1054,18 +1054,7 @@ fn runs_every_step_and_reports_success() {
         "coverage reports read"
     );
     let text = String::from_utf8(out).expect("utf-8 output");
-    // The GPU workspace's formatting, lints, documentation, tests, supply chain, CPU
-    // reference and time benchmark: seven; the coverage of the coordinating layer and of
-    // the page module: two; the builds prepared beyond the engine's.
-    // And the build-time code gate.
-    // And the refusal of a mutant left in place.
-    // And the retired patterns and runnable hints gates.
-    // And the visual corpus's mutation testing: its report emptied, then its run.
-    // And the source kinds, list counts, hermetic git, delegating constructor and register names
-    // gates.
-    // And the visual corpus's export, for the oracle.
-    let checks =
-        118 + visual_steps() + added_package_steps() + 7 + 2 + added_builds() + 1 + 1 + 2 + 2 + 5;
+    let checks = expected_checks(false);
     assert!(
         text.starts_with(&format!("▶ [1/{checks}] Tools and platform\n")),
         "numbered progress: {text}"

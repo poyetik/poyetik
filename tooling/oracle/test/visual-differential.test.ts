@@ -219,7 +219,9 @@ function oracleReading(content: string): string | null {
   } catch {
     return null;
   }
-  return JSON.stringify({ rate: read.rate, width: read.width, height: read.height, first: 0, images: read.images, square: { side: read.square.side, cycle: read.square.cycle } }).replace('"first":0', `"first":${String(read.first)}`);
+  // Written by hand rather than by JSON.stringify, which cannot write a big integer: `first` may
+  // exceed 2⁵³.
+  return `{"rate":${JSON.stringify(read.rate)},"width":${String(read.width)},"height":${String(read.height)},"first":${String(read.first)},"images":${String(read.images)},"square":{"side":${String(read.square.side)},"cycle":${JSON.stringify(read.square.cycle)}}}`;
 }
 
 /**
