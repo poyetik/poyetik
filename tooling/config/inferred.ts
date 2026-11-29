@@ -76,7 +76,15 @@ function methods(declaration: ts.ClassDeclaration): Callable[] {
   });
 }
 
-/** The callables `statement`, an exported statement among `statements`, declares. */
+/**
+ * The callables `statement`, an exported statement among `statements`, declares.
+ *
+ * One chain of `else if`, never an early `return` in an `if` without `else`: this file is
+ * loaded twice under the package's tests (by Vite, and by ESLint through each package's
+ * configuration), and vitest's v8 coverage merges the two copies into negative counts on the
+ * implicit `else` of such an `if` (measured 2026-11-29, vitest 5.1.0), failing the coverage
+ * gate on code every test runs.
+ */
 function declared(statement: ts.Statement, statements: readonly ts.Statement[]): Callable[] {
   if (ts.isFunctionDeclaration(statement)) {
     return implementation(statement, statements) ? [] : [{ name: statement.name?.text ?? "default", signature: statement }];
