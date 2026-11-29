@@ -233,8 +233,8 @@ fn derives_each_list_of_crates_from_their_roles() {
         ),
         (
             CrateRole::CaseReader,
-            &["visual-cli"][..],
-            "the conformance case reader whose dependencies are pinned by its role",
+            &["visual-cli", "audio-cli"][..],
+            "the conformance case readers, whose dependencies are pinned by their role",
         ),
         (
             CrateRole::VisualLibraryTests,

@@ -1687,6 +1687,21 @@ fn dependency_rules() -> Vec<Rule> {
             },
         ),
         (
+            "features_gate",
+            Action::PinGate,
+            "step: each crate requests the features it relies on in its own manifest: audio-cli: \
+             its dependency on serde_json does not request `float_roundtrip`, which it relies \
+             on: add `features = [\"float_roundtrip\"]` to it in its Cargo.toml",
+            |fake| {
+                swap(
+                    fake,
+                    &metadata(),
+                    r#""name":"audio-cli","manifest_path":"/r/crates/audio-cli/Cargo.toml","dependencies":[{"name":"serde_json","kind":null,"req":"=1.0.0","features":["float_roundtrip"]}]"#,
+                    r#""name":"audio-cli","manifest_path":"/r/crates/audio-cli/Cargo.toml","dependencies":[{"name":"serde_json","kind":null,"req":"=1.0.0","features":[]}]"#,
+                );
+            },
+        ),
+        (
             "library_gate",
             Action::LibraryGate,
             "step: audio-patch: not in the cargo metadata, so its dependencies cannot be checked",
@@ -2316,7 +2331,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
             "spec_names_gate",
             "reader_tests_gate",
         ],
-        Action::PinGate => &["pin_gate"],
+        Action::PinGate => &["pin_gate", "features_gate"],
         Action::LibraryGate => &["library_gate", "shared_tests_gate"],
         Action::PartLicenseGate => &["part_license_gate"],
         Action::CitationGate => &["citation_gate"],

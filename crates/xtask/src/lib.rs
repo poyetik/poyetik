@@ -82,8 +82,8 @@ pub use counts::list_counts_gate;
 pub use coverage::{TreeState, coverage_gate, tree_gate, ts_coverage_gate};
 pub use dependencies::{
     BIT_DEFINING, BUILD_TIME_REVIEWED, CARGO_CONFIG, DEPENDENCIES_REVIEWED, NPM_FIELDS,
-    build_time_gate, dependency_gate, library_gate, merged_metadata, metadata_command, pin_gate,
-    resolved_metadata_command, shared_tests_gate, shared_versions_gate,
+    build_time_gate, dependency_gate, features_gate, library_gate, merged_metadata,
+    metadata_command, pin_gate, resolved_metadata_command, shared_tests_gate, shared_versions_gate,
 };
 pub use exact_errors::{INEXACT_ERRORS, exact_errors_gate};
 pub use float::{

@@ -24,9 +24,9 @@ use crate::{
         ts_coverage_gate,
     },
     dependencies::{
-        BUILD_TIME_REVIEWED, DEPENDENCIES_REVIEWED, build_time_gate, dependency_gate, library_gate,
-        merged_metadata, metadata_command, pin_gate, resolved_metadata_command, shared_tests_gate,
-        shared_versions_gate,
+        BUILD_TIME_REVIEWED, DEPENDENCIES_REVIEWED, build_time_gate, dependency_gate,
+        features_gate, library_gate, merged_metadata, metadata_command, pin_gate,
+        resolved_metadata_command, shared_tests_gate, shared_versions_gate,
     },
     exact_errors::exact_errors_gate,
     float::float_methods,
@@ -1183,10 +1183,14 @@ pub(crate) fn build_time(runner: &mut dyn Runner) -> Result<(), Failure> {
     ])
 }
 
-/// Reads what the pin gate checks, and runs it ([`pin_gate`]).
+/// Reads what the pin gate checks, and runs it ([`pin_gate`]) and the gate of the features
+/// crates rely on ([`features_gate`]).
 pub(crate) fn pins(runner: &mut dyn Runner) -> Result<(), Failure> {
     let metadata = crates_metadata(runner)?;
-    pin_gate(&metadata, &read_file(runner, DEPENDENCIES_REVIEWED)?)
+    all_of([
+        pin_gate(&metadata, &read_file(runner, DEPENDENCIES_REVIEWED)?),
+        features_gate(&metadata),
+    ])
 }
 
 /// Reads what the part license gate checks, and runs it ([`part_license_gate`]).

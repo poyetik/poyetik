@@ -4958,7 +4958,8 @@ fn reads_the_decimals_of_a_case_correctly_rounded() {
     // A lookahead whose nearest binary64 is 0x3ff9_5f47_e53a_7889: serde_json's default
     // parser, which is not correctly rounded, reads it one ulp above. A case's values are
     // read as the oracle and the browsers read them (correctly rounded) because audio-cli
-    // asks for serde_json's `float_roundtrip` itself, not by the chance of another crate.
+    // asks for serde_json's `float_roundtrip` itself, not by the chance of another crate
+    // (xtask's `features_gate`, since a feature another crate unifies in passes this test).
     let read: f64 = serde_json::from_str("1.58576192419380597").expect("a number");
     assert_eq!(
         read.to_bits(),

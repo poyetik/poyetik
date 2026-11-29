@@ -7,5 +7,7 @@ publish = false
 [lib]
 path = "lib.rs"
 
+# Refused: it relies on serde_json's float_roundtrip, and does not request it.
 [dependencies]
 audio-core = { path = "../audio-core" }
+serde_json = { version = "=1.0.0", features = ["alloc"] }
