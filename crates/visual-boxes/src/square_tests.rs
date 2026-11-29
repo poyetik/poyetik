@@ -71,6 +71,24 @@ fn keeps_the_rate_it_is_made_for() {
     );
 }
 
+#[test]
+fn keeps_the_side_and_the_cycle_it_is_made_with() {
+    let made = square(per_second(), 40_000, (1001, 1000));
+    assert_eq!(made.side(), 40_000, "the side given");
+    assert_eq!(
+        made.cycle(),
+        Seconds::new(1001, 1000).expect("a valid cycle"),
+        "the cycle given"
+    );
+    let other = square(per_second(), Square::FULL_SIDE, (3, 2));
+    assert_eq!(other.side(), Square::FULL_SIDE, "the largest side");
+    assert_eq!(
+        other.cycle(),
+        Seconds::new(3, 2).expect("a valid cycle"),
+        "another cycle"
+    );
+}
+
 /// Renders image `index` of `visual` at `width` × `height`.
 fn rendered(visual: &mut Square, index: u64, width: u32, height: u32) -> Image {
     let mut image = Image::try_new(ImageSize::new(width, height).expect("a valid size"))

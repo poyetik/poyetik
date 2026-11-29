@@ -17,6 +17,8 @@ use visual_core::{Image, VisualError};
 pub const USAGE: &str = "\
 usage: visual-cli <command>
   render <case.json>  render a visual case, print its image hash
+  read <case.json>    read a visual case, print its values as one line of JSON (rate, width,
+                      height, first, images, square), as the commands hold them
   check <dir>         compare every case of <dir>/cases with <dir>/references.json, and the
                       display corpus's native encoding with <dir>/display.json
   bless <dir>         rewrite <dir>/references.json from the current renders, and
@@ -106,6 +108,34 @@ fn hash_of(files: &mut dyn Files, path: &Path, image: MakeImage) -> Result<Strin
     hash_case_with(&text, image)
         .map(|hash| hash.to_string())
         .map_err(|error| CliError::Failed(format!("{}: {error}", path.display())))
+}
+
+/// Reads the case file at `path` and returns its values as the commands hold them, once
+/// checked: one line of JSON, its fields in the order of a case file (`rate`, `width`,
+/// `height`, `first`, `images`, `square` with `side` and `cycle`), every number written
+/// whole. What another reader of the corpus compares its own reading with, text by text.
+///
+/// # Errors
+///
+/// Returns [`CliError::Failed`] naming `path`, when it cannot be read or is not a valid case.
+fn read_case(files: &mut dyn Files, path: &Path) -> Result<String, CliError> {
+    let text = read(files, path, MAX_CASE_BYTES)?;
+    let case = parse_case(&text)
+        .map_err(|error| CliError::Failed(format!("{}: {error}", path.display())))?;
+    let square = case.square();
+    let (rate, cycle) = (square.rate(), square.cycle());
+    Ok(format!(
+        r#"{{"rate":[{},{}],"width":{},"height":{},"first":{},"images":{},"square":{{"side":{},"cycle":[{},{}]}}}}"#,
+        rate.numerator(),
+        rate.denominator(),
+        case.size().width(),
+        case.size().height(),
+        case.range().first().0,
+        case.range().count(),
+        square.side(),
+        cycle.numerator(),
+        cycle.denominator(),
+    ))
 }
 
 /// Renders the case `name` at `path`: its hash, or the status line of why it cannot be
@@ -713,12 +743,16 @@ pub(crate) fn run_with(
             let hash = hash_of(files, Path::new(case), seams.image)?;
             say(out, &hash)
         }
+        ("read", [case]) => {
+            let values = read_case(files, Path::new(case))?;
+            say(out, &values)
+        }
         ("check", [dir]) => check(files, Path::new(dir), out, seams),
         ("bless", [dir]) => bless(files, Path::new(dir), out, seams),
         ("export", [dir, to]) => export(files, (Path::new(dir), Path::new(to)), out, seams.image),
         ("help", []) => writeln!(out, "{USAGE}")
             .map_err(|error| CliError::Failed(format!("cannot write to stdout: {error}"))),
-        ("render", _) => Err(expects("<case.json>")),
+        ("render" | "read", _) => Err(expects("<case.json>")),
         ("check" | "bless", _) => Err(expects("<dir>")),
         ("export", _) => Err(expects("<dir> <out>")),
         ("help", _) => Err(expects("no argument")),
