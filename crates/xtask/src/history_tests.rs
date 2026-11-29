@@ -680,3 +680,49 @@ fn says_which_changelog_of_a_marked_commit_it_cannot_read() {
         "the messages after the citation rules' boundary"
     );
 }
+
+#[test]
+fn says_which_changelog_of_a_branch_s_commit_it_cannot_read() {
+    let step: Vec<Step> = check_steps(CHANGES_MODE)
+        .into_iter()
+        .filter(|step| step.action == Action::HistoryGate)
+        .collect();
+    let mut fake = passing();
+    let _edited = fake.files.insert(
+        format!("capture {}", crate::tests::RELEASED_LISTED.0),
+        "1b2b3b4b5b\n".to_owned(),
+    );
+    let _after = fake.files.insert(
+        format!(
+            "capture {}",
+            crate::changelog_at_command("1b2b3b4b5b").line()
+        ),
+        "# Changelog\n".to_owned(),
+    );
+    assert_eq!(
+        run_steps(&step, &mut fake, &mut Vec::new()).map_err(|failure| failure.summary),
+        Err("Commit messages, and a changelog entry for each change of behavior: cannot read the history: `git cat-file blob 1b2b3b4b5b^:CHANGELOG.md` exited with code 1: failed".to_owned()),
+        "its parent's"
+    );
+    let _before = fake.files.insert(
+        format!(
+            "capture {}",
+            crate::changelog_at_command("1b2b3b4b5b^").line()
+        ),
+        "# Changelog\n".to_owned(),
+    );
+    assert_eq!(
+        run_steps(&step, &mut fake, &mut Vec::new()),
+        Ok(()),
+        "both read"
+    );
+    let _removed = fake.files.remove(&format!(
+        "capture {}",
+        crate::changelog_at_command("1b2b3b4b5b").line()
+    ));
+    assert_eq!(
+        run_steps(&step, &mut fake, &mut Vec::new()).map_err(|failure| failure.summary),
+        Err("Commit messages, and a changelog entry for each change of behavior: cannot read the history: `git cat-file blob 1b2b3b4b5b:CHANGELOG.md` exited with code 1: failed".to_owned()),
+        "its own"
+    );
+}
