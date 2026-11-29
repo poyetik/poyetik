@@ -659,6 +659,115 @@ pub fn duplicate_entries_gate(changelog: &str) -> Result<(), Failure> {
     verdict("the entries of [Unreleased]", problems)
 }
 
+/// The phrasings by which an entry marks itself breaking inside a sentence, as word
+/// sequences of [`says_it_breaks`]: each says that what the entry changes breaks, never that a
+/// value breaks a law or that a change breaks nothing. Chosen from a reading of every entry of
+/// `CHANGELOG.md` (2026-11-29): its other uses of "break" describe a gate, a law a value
+/// breaks, a change breaking nothing or a line break, none of which these match, each class a
+/// fixture the gate accepts; no entry yet marked itself so (#24 step 168).
+pub(crate) const BREAKING_PHRASES: [&[&str]; 16] = [
+    &["a", "breaking", "change"],
+    &["this", "breaking", "change"],
+    &["is", "breaking"],
+    &["breaks", "callers"],
+    &["breaks", "users"],
+    &["breaks", "existing"],
+    &["breaks", "compatibility"],
+    &["breaks", "backward"],
+    &["breaks", "backwards"],
+    &["breaks", "the", "api"],
+    &["breaks", "the", "public"],
+    &["incompatible", "change"],
+    &["incompatible", "changes"],
+    &["backward-incompatible"],
+    &["backwards-incompatible"],
+    &["backward", "incompatible"],
+];
+
+/// The phrasings of a denied compatibility: one of [`DENIALS`], then one of these
+/// ([`says_it_breaks`]).
+pub(crate) const NOT_COMPATIBLE: [&[&str]; 4] = [
+    &["backward", "compatible"],
+    &["backwards", "compatible"],
+    &["backward-compatible"],
+    &["backwards-compatible"],
+];
+
+/// The words that deny a compatibility of [`NOT_COMPATIBLE`]: "not", "no longer", and the
+/// `t` an apostrophe splits off "n't" ("isn't", "is no longer", "is not").
+pub(crate) const DENIALS: [&[&str]; 3] = [&["not"], &["no", "longer"], &["t"]];
+
+/// `entry` with what it quotes blanked out: the text of each code span and of each quotation,
+/// between straight quotes (`"`) or typographic ones (`“` and `”`, `‘` and `’`), which names or
+/// cites words rather than saying them (the footer `BREAKING CHANGE:`, the phrasing "a
+/// breaking change"). A code span is read as Markdown reads it, a backslash before a backtick
+/// apart: a run of backticks opens it, and the next run of as many closes it, so that a span
+/// of two holds a lone backtick. A mark no later mark closes quotes nothing: it is kept as text
+/// and the words after it are read. A straight quote pairs with the next, however far: an
+/// entry holding an odd count of them is refused before it is read ([`unpaired`]).
+fn unquoted(entry: &str) -> String {
+    let characters: Vec<char> = entry.chars().collect();
+    // Each run of backticks one chunk, every other character one of its own.
+    let chunks: Vec<&[char]> = characters
+        .chunk_by(|one, next| *one == '`' && *next == '`')
+        .collect();
+    let mut kept = String::with_capacity(entry.len());
+    let mut rest = chunks.as_slice();
+    while let Some((&first, tail)) = rest.split_first() {
+        // The chunk that closes `first`, when `first` opens a span or a quotation.
+        let closing: Option<&[char]> = match first.first() {
+            Some('`' | '"') => Some(first),
+            Some('“') => Some(&['”']),
+            Some('‘') => Some(&['’']),
+            _ => None,
+        };
+        // What follows the chunk that closes `first`.
+        let after = closing
+            .and_then(|closing| tail.iter().position(|&chunk| chunk == closing))
+            .and_then(|at| tail.get(at..))
+            .and_then(<[_]>::split_first)
+            .map(|(_, after)| after);
+        if let Some(after) = after {
+            kept.push(' ');
+            rest = after;
+        } else {
+            kept.extend(first);
+            rest = tail;
+        }
+    }
+    kept
+}
+
+/// Whether `entry` holds an odd count of straight quotes (`"`), one of which no other pairs:
+/// an inch mark (`12"`) or a quotation left open would pair with a later quote and hide the
+/// words between them from [`says_it_breaks`].
+fn unpaired(entry: &str) -> bool {
+    !entry.matches('"').count().is_multiple_of(2)
+}
+
+/// Whether `entry` marks itself breaking inside a sentence: the words of its prose (what
+/// [`unquoted`] keeps), in lower case and across the lines it is wrapped on (a word holds
+/// letters, digits, `-` and `_`, so that a name such as `breaking_names_gate` is one word,
+/// its emphasis `_` dropped at its ends), hold a phrasing of [`BREAKING_PHRASES`], or one of
+/// [`DENIALS`] then one of [`NOT_COMPATIBLE`].
+fn says_it_breaks(entry: &str) -> bool {
+    let lower = unquoted(entry).to_ascii_lowercase();
+    let words: Vec<&str> = lower
+        .split(|character: char| {
+            !(character.is_ascii_alphanumeric() || character == '-' || character == '_')
+        })
+        .map(|word| word.trim_matches('_'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let holds = |phrase: &[&str]| words.windows(phrase.len()).any(|run| run == phrase);
+    BREAKING_PHRASES.iter().any(|phrase| holds(phrase))
+        || DENIALS.iter().any(|denial| {
+            NOT_COMPATIBLE
+                .iter()
+                .any(|phrase| holds(&[*denial, phrase].concat()))
+        })
+}
+
 /// Checks that every entry of `[Unreleased]` that says it breaks opens in one of the two
 /// forms of `breaking_opening`: [`BREAKING_ENTRY`], then `:**` or ` (<part>):**`.
 ///
@@ -666,18 +775,31 @@ pub fn duplicate_entries_gate(changelog: &str) -> Result<(), Failure> {
 /// `breaking_bang_gate`): an entry whose first word, past any bold or italics (`*`, `_`), is
 /// "breaking" in another case or form (`- **BREAKING:**`, `- Breaking:`,
 /// `- __Breaking:__`), or that marks itself breaking at its end (`(breaking)`,
-/// `(breaking change)`, a last word "breaking"), would pass both unread; and one that opens
+/// `(breaking change)`, a last word "breaking"), or inside a sentence (a phrasing of
+/// `says_it_breaks`: "a breaking change", "breaks callers", "not backward compatible"),
+/// would pass both unread; and one that opens
 /// [`BREAKING_ENTRY`] otherwise (`- **Breaking(<part>):**`, two spaces before its part, its
 /// bold closed after the colon) would have its part read as names it breaks. An entry under
 /// another bullet, or with no space after its bullet, is refused by [`unreleased_shape_gate`].
 ///
+/// An entry holding an odd count of straight quotes is refused first, since one of them would
+/// pair with a later one and hide the words between them (`unquoted`).
+///
 /// # Errors
 ///
-/// Returns every such entry, with its line.
+/// Returns every such entry, and every entry holding an odd count of straight quotes, with
+/// its line.
 pub fn breaking_spellings_gate(changelog: &str) -> Result<(), Failure> {
     let problems = unreleased_entries(changelog)
         .into_iter()
-        .filter(|(_, entry)| {
+        .filter_map(|(line, entry)| {
+            if unpaired(&entry) {
+                return Some(format!(
+                    "{CHANGELOG}:{line}: an entry holds an odd count of straight quotes (`\"`), \
+                     which pair from one to the next: write an inch as `12-inch` or in a code \
+                     span, or close the quotation"
+                ));
+            }
             let lower = entry.to_ascii_lowercase();
             // Its first word, past any bold or italics, or a mark of it at its end, as an
             // honest edit writes it: "(breaking)", "(breaking change)", ", breaking.".
@@ -687,14 +809,15 @@ pub fn breaking_spellings_gate(changelog: &str) -> Result<(), Failure> {
                     .trim_end()
                     .trim_end_matches(['.', ')'])
                     .ends_with("breaking");
-            (first || marked) && breaking_opening(entry).is_none()
-        })
-        .map(|(line, _)| {
-            format!(
-                "{CHANGELOG}:{line}: a breaking entry opens `{BREAKING_ENTRY}{UNTAGGED_CLOSE}` \
-                 or `{BREAKING_ENTRY}{}<part>{}`, the forms the gates of breaking changes read",
-                TAG.0, TAG.1
-            )
+            ((first || marked || says_it_breaks(&entry)) && breaking_opening(&entry).is_none())
+                .then(|| {
+                    format!(
+                        "{CHANGELOG}:{line}: a breaking entry opens \
+                         `{BREAKING_ENTRY}{UNTAGGED_CLOSE}` or `{BREAKING_ENTRY}{}<part>{}`, the \
+                         forms the gates of breaking changes read",
+                        TAG.0, TAG.1
+                    )
+                })
         })
         .collect();
     verdict("the breaking entries of the changelog", problems)
