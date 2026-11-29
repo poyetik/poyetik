@@ -572,7 +572,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-03",
+      "updatedAt": "2026-12-04",
       "tasks": [
         {
           "title": "Patch reading: the format version is checked after the whole document parses, so a version-2 patch is reported as an unknown field; read format first. audio-cli and the oracle skip non-.json entries of cases/ and patches/ silently; refuse them",
@@ -1160,7 +1160,7 @@
         },
         {
           "title": "History gate on breaking marks and citations: from a new pin of the history gate, a commit with ! adds or rewrites a Breaking entry or carries a BREAKING CHANGE: footer, and a commit body cites no hash outside the history, and cites a deep review's finding in the qualified form the first time it cites that review, its later ids of that review then short (keyed on the review's letter), never a bare decision id nor a short id of a review it has not qualified; and no tracked file names a commit by its hash (a hexadecimal token of seven characters or more that resolves to a commit), since a rebase rewrites it: a measurement or a change is named by its date and content",
-          "done": false
+          "done": true
         },
         {
           "title": "A switchable output stage that starts limiting (a host's limiter bypass, limiting from its first frame): a LimiterMode of its own beside Protected (never switched to raw, StageError::Locked) and Switchable (raw first), when a host needs it (the mastering application, #39)",
