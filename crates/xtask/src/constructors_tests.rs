@@ -55,13 +55,17 @@ fn accepts_a_new_passing_its_own_parameters_on_to_another_function() {
             "Self::of::<F>(f)",
         ),
         new_of("fn new(a: u8) -> Sized<{ width(LANES) }>", "Self::of(a)"),
-        // A turbofish read past whole, whatever types and constants it names.
+        // A turbofish of types: words, arrays and tuples, references, lifetimes, functions.
         new_of("fn new(a: u8) -> Self", "Self::of::<u8>(a)"),
-        new_of("fn new<T>(a: T) -> Self", "Self::of::<T>(a)"),
         new_of(
             "fn new<const N: usize>(a: u8) -> Self",
-            "Self::of::<[u8; N + 1]>(a)",
+            "Self::of::<[u8; N], (u8, i8)>(a)",
         ),
+        new_of(
+            "fn new(a: u8) -> Self",
+            "Self::of::<[u8; 4], &'static str, fn(u8) -> u8>(a)",
+        ),
+        new_of("fn new<T>(a: T) -> Self", "Self::of::<T>(a)"),
         new_of(
             "fn new<F: Fn() -> u8, T: Copy>(f: F, t: T) -> Self",
             "Self::of::<F, T>(f, t)",
@@ -105,6 +109,32 @@ fn refuses_a_new_holding_more_naming_its_line() {
         (new_of("fn new(a: u8) -> Self", "Self::of(a).into()"), 2),
         (new_of("fn new(a: u8) -> Self", "return Self::of(a);"), 2),
         (new_of("fn new(a: u8) -> Self", "return Self::of(a)"), 2),
+        (new_of("fn new(a: u8) -> Self", "return(a)"), 2),
+        // A constant expression in a turbofish, which cargo-mutants mutates anywhere else.
+        (
+            new_of("fn new(a: u8) -> Self", "Self::of::<{ LANES * 2 }>(a)"),
+            2,
+        ),
+        (
+            new_of("fn new(a: u8) -> Self", "Self::of::<[u8; LANES + 1]>(a)"),
+            2,
+        ),
+        // A brace even around a word, and a mark no type holds right before an angle's close.
+        (
+            new_of(
+                "fn new<const N: usize>(a: u8) -> Self",
+                "Self::of::<{ N }>(a)",
+            ),
+            2,
+        ),
+        (new_of("fn new(a: u8) -> Self", "Self::of::<!>(a)"), 2),
+        (
+            new_of(
+                "fn new<const N: usize>(a: u8) -> Self",
+                "Self::of::<[u8; N - 1]>(a)",
+            ),
+            2,
+        ),
         (
             new_of("fn new(a: u8) -> Self", "/// A doc.\n        Self::of(a)"),
             2,
@@ -144,6 +174,18 @@ fn refuses_a_new_holding_more_naming_its_line() {
         ("fn new(a: u8) -> A {\n    A(a)\n}\n".to_owned(), 1),
     ] {
         assert_eq!(verdict(&text), Err(Failure::from(holding(line))), "{text}");
+    }
+}
+
+/// Every keyword the gate knows is refused as a callee, each one called with a parameter.
+#[test]
+fn refuses_every_keyword_as_a_callee() {
+    for word in [
+        "return", "break", "continue", "if", "match", "loop", "while", "for", "let", "unsafe",
+        "move", "async",
+    ] {
+        let text = new_of("fn new(a: u8) -> Self", &format!("{word}(a)"));
+        assert_eq!(verdict(&text), Err(Failure::from(holding(2))), "{word}");
     }
 }
 

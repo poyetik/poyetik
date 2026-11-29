@@ -58,8 +58,9 @@ fn first_outside(tokens: &[Token], from: usize, wanted: &dyn Fn(&Token) -> bool)
     None
 }
 
-/// The names a function's parameters `tokens` (delimiters apart) declare: the word before each `:` outside every group and angle bracket, or `self`, which
-/// takes none, so that a pattern (`(a, b): (u8, u8)`) declares no name.
+/// The names a function's parameters `tokens` (delimiters apart) declare: the word before each
+/// `:` outside every group and angle bracket, or `self`, which takes none, so that a pattern
+/// (`(a, b): (u8, u8)`) declares no name.
 fn declared(tokens: &[Token]) -> Vec<&str> {
     let mut names = Vec::new();
     let mut from = 0_usize;
@@ -123,11 +124,56 @@ fn mutated(name: &str) -> bool {
             .is_some_and(|first| first.is_ascii_lowercase() || first == '_')
 }
 
+/// Whether `name` is a keyword, never a function a `new` calls (`return(a)` builds a tuple).
+fn keyword(name: &str) -> bool {
+    matches!(
+        name,
+        "return"
+            | "break"
+            | "continue"
+            | "if"
+            | "match"
+            | "loop"
+            | "while"
+            | "for"
+            | "let"
+            | "unsafe"
+            | "move"
+            | "async"
+    )
+}
+
+/// Whether `token`, inside a turbofish, belongs to a type: a word, a literal (an array's
+/// length), `::`, an angle bracket, a comma, a lifetime, a reference, the arrow of a function
+/// type, the semicolon of an array type, or the brackets and parentheses of an array or a tuple.
+/// An operator or a brace is refused: cargo-mutants mutates the constant expressions they
+/// write (`{ LANES * 2 }`, `[u8; LANES + 1]`) in every other function. So is the `+` of
+/// `dyn A + Send` and the `*` of a raw pointer, which an operator's sign cannot be told from.
+fn in_a_type(tokens: &[Token], index: usize) -> bool {
+    let Some(token) = tokens.get(index) else {
+        return false;
+    };
+    let arrow = token.is_punct('-')
+        && matches!(token.kind, TokenKind::Punct { joint: true })
+        && tokens
+            .get(index.saturating_add(1))
+            .is_some_and(|next| next.is_punct('>'));
+    match token.kind {
+        TokenKind::Ident | TokenKind::Literal => true,
+        TokenKind::Open | TokenKind::Close => !token.opens('{') && token.text != "}",
+        TokenKind::Punct { .. } => {
+            arrow
+                || [':', '<', '>', ',', '\'', '&', ';']
+                    .iter()
+                    .any(|&mark| token.is_punct(mark))
+        }
+        TokenKind::Doc { .. } => false,
+    }
+}
+
 /// Whether `new`'s body is one call to a function of another name, every argument one of its
-/// parameters: `Self::checked(width, height)`, `Self::made::<T, K>()`,
-/// `Factory::of(spec, instance)`. A turbofish is read past whole: it holds types and constant
-/// expressions (`::<[u8; N + 1]>`, `::<{ N }>`), evaluated when the code is compiled, never
-/// code that runs.
+/// parameters, a turbofish of types only: `Self::checked(width, height)`,
+/// `Self::made::<T, K>()`, `Factory::of(spec, instance)`.
 fn delegates(new: &Constructor<'_>) -> bool {
     let body = new.body;
     let mut angles = 0_usize;
@@ -135,15 +181,16 @@ fn delegates(new: &Constructor<'_>) -> bool {
     let mut word = false;
     let mut index = 0_usize;
     // The path to the call's group, outside every turbofish: words and `::` only, the last
-    // word the callee.
+    // word the callee; inside a turbofish, the tokens of types only.
     let call = loop {
         let Some(token) = body.get(index) else {
             break None;
         };
         if angles > 0 {
-            if token.kind == TokenKind::Open {
-                index = close_of(body, index);
-            } else if token.is_punct('<') {
+            if !in_a_type(body, index) {
+                break None;
+            }
+            if token.is_punct('<') {
                 angles = angles.saturating_add(1);
             } else if closes_angle(body, index) {
                 angles = angles.saturating_sub(1);
@@ -176,7 +223,7 @@ fn delegates(new: &Constructor<'_>) -> bool {
         token.is_punct(',')
             || (token.kind == TokenKind::Ident && new.parameters.contains(&token.text.as_str()))
     });
-    passed_on && callee.is_some_and(mutated)
+    passed_on && callee.is_some_and(|name| mutated(name) && !keyword(name))
 }
 
 /// The `fn new` of `source` whose body is anything but one call to a function of another
@@ -207,16 +254,17 @@ fn holding(source: &RustSource) -> Vec<String> {
 /// Checks that every `fn new` of a crate's sources is one call to a function of another name.
 ///
 /// The sources are `crates/<crate>/src/` and `bindings/<crate>/src/`, unit test files apart.
-/// Every argument of the call is one of the `new`'s parameters (a turbofish, which holds types
-/// and constant expressions only, is read past), so that no code goes unmutated in a function
-/// cargo-mutants never mutates; the callee is snake case (a type or a variant built is refused) and neither `new`
-/// nor `default`, which cargo-mutants skips too in an `impl Default` block. A `new` with no
-/// body (a trait's declaration) holds nothing. One rule for every `fn new`: a free function
-/// or one nested in another, which cargo-mutants does mutate, is held to it too.
+/// Every argument of the call is one of the `new`'s parameters and a turbofish holds types only
+/// (no constant expression, which cargo-mutants mutates), so that no code goes unmutated in a
+/// function cargo-mutants never mutates; the callee is snake case (a type or a variant built is
+/// refused), no keyword, and neither `new` nor `default`, the method an `impl Default` block
+/// holds, which cargo-mutants skips too. A `new` with no body (a trait's declaration) holds
+/// nothing. One rule for every `fn new`: a free function or one nested in another, which
+/// cargo-mutants does mutate, is held to it too.
 ///
-/// Not seen: a constructor of another name, which cargo-mutants mutates, a `new` a macro
-/// writes, a callee a macro writes (whose body cargo-mutants does not mutate either), and a `new` outside the sources read (a fixture's, a build script's), which no
-/// mutation run reaches.
+/// Not seen: a constructor of another name, which cargo-mutants mutates; a `new` a macro writes,
+/// and a callee a macro writes, whose body cargo-mutants does not mutate either; a `new` outside
+/// the sources read (a fixture's, a build script's), which no mutation run reaches.
 ///
 /// # Errors
 ///
