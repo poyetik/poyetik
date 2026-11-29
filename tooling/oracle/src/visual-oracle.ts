@@ -52,7 +52,26 @@ export interface VisualCorpus {
    * not a regular file, or cannot be read (the message names it).
    */
   readonly withImages: <T>(name: string, check: (pieces: Pieces) => T) => T;
+  /** The directory of the case files, as a remedy names a case file in it. */
+  readonly casesDir: string;
+  /** The commands a remedy names, runnable from where the oracle runs. */
+  readonly commands: VisualCommands;
 }
+
+/** The commands the visual verdict's remedies name, for the directories the oracle judges. */
+export interface VisualCommands {
+  /** Exports the images of every case again (`visual-cli export`). */
+  readonly export: string;
+  /** Rewrites the references (`visual-cli bless`), for a new case only. */
+  readonly bless: string;
+  /** Shows how visual-cli reads the case file at a path (`visual-cli read`). */
+  readonly read: (path: string) => string;
+  /** Restores the case file at a path from the last commit. */
+  readonly restore: (path: string) => string;
+}
+
+/** The remedy of a value or a hash that differs: never the reference rewritten. */
+const NOT_BLESSED = "a defect of the renderer or of the oracle: fix it, never bless the reference to hide it";
 
 /**
  * Reads `references.json`: case name → its image hash, 64 lowercase hexadecimal digits, as
@@ -125,7 +144,37 @@ export function checkImages(declared: VisualCase, reference: string, pieces: Pie
   return hash === reference ? { ok: hash } : { problem: `image hash ${hash}, not the reference ${reference}` };
 }
 
-/** Judges every case of the visual corpus, sorted by name. */
+/**
+ * The remedy of a problem `checkImages` found: the export again for a file of the wrong size or
+ * that changed while read, which an earlier or interrupted export leaves; a fix of a defect, never
+ * a bless, for a value or a hash that differs.
+ */
+function imagesRemedy(problem: string, commands: VisualCommands): string {
+  return problem.startsWith("image ") ? NOT_BLESSED : `export the images again (see: ${commands.export})`;
+}
+
+/**
+ * The remedy of a case that lacks a piece, by the first piece it lacks: its case file restored
+ * (or what names it removed); a new case's reference written once its images are reviewed;
+ * else its images exported.
+ */
+function missingRemedy(hasCase: boolean, hasReference: boolean, casePath: string, commands: VisualCommands): string {
+  if (!hasCase) {
+    return `restore the case file, or remove what names it (see: ${commands.restore(casePath)})`;
+  }
+  if (!hasReference) {
+    return `a new case: review its images, then write its reference (see: ${commands.bless})`;
+  }
+  return `export them (see: ${commands.export})`;
+}
+
+/**
+ * Judges every case of the visual corpus, sorted by name: each line names the case and, on a
+ * problem, its remedy.
+ * @throws {Error} When an exported file cannot be opened or read, or an error other than a case's
+ * own fault occurs: the whole verdict stops on one error line, as the audio judge's does, since
+ * a fault of the machine is no fault of the corpus.
+ */
 export function judgeVisual(corpus: VisualCorpus): Verdict {
   const references = parseImageReferences(corpus.references);
   const lines: string[] = [];
@@ -145,24 +194,28 @@ export function judgeVisual(corpus: VisualCorpus): Verdict {
     const missing = [text === undefined ? "case file" : undefined, reference === undefined ? "reference hash" : undefined, corpus.exported.has(name) ? undefined : "exported images"].filter(
       (piece) => piece !== undefined,
     );
+    const casePath = `${corpus.casesDir}/${name}.json`;
     if (text === undefined || reference === undefined || !corpus.exported.has(name)) {
-      fail(`${name}: missing ${missing.join(", ")}`);
+      fail(`${name}: missing ${missing.join(", ")}: ${missingRemedy(text !== undefined, reference !== undefined, casePath, corpus.commands)}`);
       continue;
     }
     let declared;
     try {
       declared = parseVisualCase(text, name);
     } catch (error) {
-      // `parseVisualCase` throws only an `InputError`, naming the case: a fault of the corpus,
-      // said by its class and message, and the other cases are still judged.
-      fail(String(error));
-      continue;
+      // A case's own fault: named with its case, as the audio judge names it, and the other
+      // cases still judged; any other error is no fault of the corpus, and stops the verdict.
+      if (error instanceof InputError) {
+        fail(`${name}: ${error.message} (see: ${corpus.commands.read(casePath)})`);
+        continue;
+      }
+      throw error;
     }
     const judged = corpus.withImages(name, (pieces) => checkImages(declared, reference, pieces));
     if ("ok" in judged) {
       lines.push(`ok       ${name} ${judged.ok}`);
     } else {
-      fail(`${name}.rgba32f: ${judged.problem}`);
+      fail(`${name}.rgba32f: ${judged.problem}: ${imagesRemedy(judged.problem, corpus.commands)}`);
     }
   }
   return { lines, failures };

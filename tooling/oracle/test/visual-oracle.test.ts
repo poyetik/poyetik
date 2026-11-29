@@ -149,6 +149,13 @@ describe("judgeVisual", () => {
         }
         return check(pieces(bytes));
       },
+      casesDir: "vis/cases",
+      commands: {
+        export: "cargo run -p visual-cli -- export /repo/vis /repo/out",
+        bless: "cargo run -p visual-cli -- bless /repo/vis",
+        read: (path) => `cargo run -p visual-cli -- read /repo/${path}`,
+        restore: (path) => `git checkout HEAD -- /repo/${path}`,
+      },
     };
   }
 
@@ -167,21 +174,22 @@ describe("judgeVisual", () => {
     const hash = hashOf(small, smallBytes);
     const verdict = judgeVisual(
       corpus(
-        { full: caseText(2, 1, 1, 0), "no-file": caseText(2, 1, 1, 0), "no-hash": caseText(2, 1, 1, 0) },
+        { full: caseText(2, 1, 1, 0), "no-file": caseText(2, 1, 1, 0), "no-hash": caseText(2, 1, 1, 0), "only-case": caseText(2, 1, 1, 0) },
         { full: hash, "no-file": hash, "no-case": hash, "only-no-case": hash },
         { full: smallBytes, "no-hash": smallBytes, alone: smallBytes, "only-no-case": smallBytes },
       ),
     );
     expect(verdict).toStrictEqual({
       lines: [
-        "FAIL     alone: missing case file, reference hash",
+        "FAIL     alone: missing case file, reference hash: restore the case file, or remove what names it (see: git checkout HEAD -- /repo/vis/cases/alone.json)",
         `ok       full ${hash}`,
-        "FAIL     no-case: missing case file, exported images",
-        "FAIL     no-file: missing exported images",
-        "FAIL     no-hash: missing reference hash",
-        "FAIL     only-no-case: missing case file",
+        "FAIL     no-case: missing case file, exported images: restore the case file, or remove what names it (see: git checkout HEAD -- /repo/vis/cases/no-case.json)",
+        "FAIL     no-file: missing exported images: export them (see: cargo run -p visual-cli -- export /repo/vis /repo/out)",
+        "FAIL     no-hash: missing reference hash: a new case: review its images, then write its reference (see: cargo run -p visual-cli -- bless /repo/vis)",
+        "FAIL     only-case: missing reference hash, exported images: a new case: review its images, then write its reference (see: cargo run -p visual-cli -- bless /repo/vis)",
+        "FAIL     only-no-case: missing case file: restore the case file, or remove what names it (see: git checkout HEAD -- /repo/vis/cases/only-no-case.json)",
       ],
-      failures: 5,
+      failures: 6,
     });
   });
 
@@ -189,7 +197,26 @@ describe("judgeVisual", () => {
     const hash = hashOf(small, smallBytes);
     const verdict = judgeVisual(corpus({ bad: "{}", wrong: caseText(2, 1, 1, 0) }, { bad: hash, wrong: "0".repeat(64) }, { bad: smallBytes, wrong: smallBytes }));
     expect(verdict.failures).toBe(2);
-    expect(verdict.lines).toStrictEqual([`FAIL     ${errorOf(() => parseVisualCase("{}", "bad"))}`, `FAIL     wrong.rgba32f: image hash ${hash}, not the reference ${"0".repeat(64)}`]);
+    expect(verdict.lines).toStrictEqual([
+      `FAIL     bad: ${errorOf(() => parseVisualCase("{}", "bad"))} (see: cargo run -p visual-cli -- read /repo/vis/cases/bad.json)`,
+      `FAIL     wrong.rgba32f: image hash ${hash}, not the reference ${"0".repeat(64)}: a defect of the renderer or of the oracle: fix it, never bless the reference to hide it`,
+    ]);
+  });
+
+  test("gives each problem of an exported file its remedy: the export again for its size, a fix for its values", () => {
+    const hash = hashOf(small, smallBytes);
+    const changed = withValue(smallBytes, 0, 0x7fc0_0000);
+    const verdict = judgeVisual(
+      corpus(
+        { short: caseText(2, 1, 1, 0), value: caseText(2, 1, 1, 0) },
+        { short: hash, value: hash },
+        { short: smallBytes.subarray(0, 4), value: changed },
+      ),
+    );
+    expect(verdict.lines).toStrictEqual([
+      "FAIL     short.rgba32f: 4 bytes, not the 32 of 1 image(s) of 2x1: export the images again (see: cargo run -p visual-cli -- export /repo/vis /repo/out)",
+      `FAIL     value.rgba32f: image 0, row 0, column 0, red: 0x7fc00000, not 0x${new DataView(smallBytes.buffer).getUint32(0, true).toString(16).padStart(8, "0")}: a defect of the renderer or of the oracle: fix it, never bless the reference to hide it`,
+    ]);
   });
 
   test("lets an error that is no case's fault through: a file that cannot be read stops the judgement", () => {
@@ -205,12 +232,12 @@ describe("judgeVisual", () => {
   });
 });
 
-/** What `action` throws, as text: its class and message. */
+/** The message `action` throws. */
 function errorOf(action: () => unknown): string {
   try {
     action();
   } catch (error) {
-    return String(error);
+    return error instanceof Error ? error.message : String(error);
   }
   return "nothing thrown";
 }

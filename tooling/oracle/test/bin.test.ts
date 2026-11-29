@@ -138,7 +138,7 @@ test("refuses every case of the shared visual rejection corpus, read from disk a
     const { stdout, stderr } = await runBin(["visual", join(dir, "vis"), join(dir, "out")]);
     expect(process.exitCode, name).toBe(1);
     expect(stdout, name).not.toMatch(/^ok /m);
-    expect(`${stdout}${stderr}`, name).toMatch(new RegExp(`^(FAIL {5}InputError: invalid conformance input: square\\b|error: cannot read ${file}: larger than 65536 bytes$|error: ${file}: )`, "m"));
+    expect(`${stdout}${stderr}`, name).toMatch(new RegExp(`^(FAIL {5}square: invalid conformance input: square\\b|error: cannot read ${file}: larger than 65536 bytes$|error: ${file}: )`, "m"));
     vi.restoreAllMocks();
   }
 });
@@ -151,7 +151,7 @@ test("judges a visual corpus on disk, its images read from the exported file, an
   writeFileSync(join(dir, "out", "square.rgba32f"), bytes);
   vi.resetModules();
   const failed = await runBin(["visual", join(dir, "vis"), join(dir, "out")]);
-  expect(failed.stdout).toMatch(/^FAIL {5}square\.rgba32f: image 0, row 0, column 0, red: 0x[0-9a-f]{8}, not 0x[0-9a-f]{8}\n$/u);
+  expect(failed.stdout).toMatch(/^FAIL {5}square\.rgba32f: image 0, row 0, column 0, red: 0x[0-9a-f]{8}, not 0x[0-9a-f]{8}: a defect of the renderer or of the oracle: fix it, never bless the reference to hide it\n$/u);
   expect(failed.stderr).toBe(`error: visual oracle failed on ${join(dir, "vis")} against ${join(dir, "out")}: 1 problem(s)\n`);
   expect(process.exitCode).toBe(1);
 });
