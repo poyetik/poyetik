@@ -75,17 +75,17 @@ export function readBounded(path: string, limit: number): Uint8Array {
  * @throws {Error} Naming `path`, when it cannot be opened or read, or is not a regular file.
  */
 export function withFile<T>(path: string, use: (file: { readonly size: number; readonly read: (into: Uint8Array) => number }) => T): T {
-  const { descriptor, size } = naming("read", path, () => {
-    // Without waiting: opening a FIFO for reading would otherwise block until a writer comes.
-    const opened = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
-    const stats = fstatSync(opened);
-    if (!stats.isFile()) {
-      closeSync(opened);
-      throw new Error("not a regular file");
-    }
-    return { descriptor: opened, size: stats.size };
-  });
+  // Without waiting: opening a FIFO for reading would otherwise block until a writer comes.
+  const descriptor = naming("read", path, () => openSync(path, constants.O_RDONLY | constants.O_NONBLOCK));
+  // From the open on, the one place the file is closed, whatever fails after it.
   try {
+    const size = naming("read", path, () => {
+      const stats = fstatSync(descriptor);
+      if (!stats.isFile()) {
+        throw new Error("not a regular file");
+      }
+      return stats.size;
+    });
     const read = (into: Uint8Array): number =>
       naming("read", path, () => {
         let filled = 0;
