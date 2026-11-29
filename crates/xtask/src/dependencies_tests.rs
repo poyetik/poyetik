@@ -146,7 +146,8 @@ fn reviews_the_dependencies_real_cargo_metadata_lists() {
                     audio-testkit: sha2 (normal) -- r\naudio-boxes: libm (dev) -- r\n\
                     audio-cli: libm (normal) -- r\naudio-cli: serde (build) -- r\n\
                     audio-hash: serde_json (normal) -- r\naudio-hash: sha2 (normal) -- r\n\
-                    visual-hash: serde_json (normal) -- r\nvisual-cli: serde_json (normal) -- r\n";
+                    visual-hash: serde_json (normal) -- r\nvisual-cli: serde_json (normal) -- r\n\
+                    audio-cli: serde_json (normal) -- r\naudio-patch: serde_json (normal) -- r\n";
     assert_eq!(
         crate::dependency_gate(&metadata, &[], reviewed),
         failed(
@@ -182,7 +183,15 @@ fn pins_the_bit_defining_dependencies_real_cargo_metadata_lists() {
     assert_eq!(
         crate::pin_gate(&metadata, reviewed),
         step_found(&[
+            unmarked("audio-testkit: libm (normal)", "conformance case reader"),
             unpinned("audio-testkit: sha2 (normal)", "^0.11"),
+            unmarked("audio-cli: libm (normal)", "conformance case reader"),
+            unpinned("audio-cli: libm (normal)", "^0.2"),
+            unmarked("audio-cli: serde_json (normal)", "conformance case reader"),
+            unpinned("audio-cli: serde_json (normal)", "^1"),
+            unmarked("audio-cli: serde (build)", "conformance case reader"),
+            unpinned("audio-cli: serde (build)", "^1"),
+            unmarked("audio-patch: serde_json (normal)", "audio library"),
             unmarked("audio-hash: serde_json (normal)", "audio library"),
             unpinned("audio-hash: serde_json (normal)", "^1"),
             unmarked("visual-hash: serde_json (normal)", "visual library"),
@@ -191,7 +200,43 @@ fn pins_the_bit_defining_dependencies_real_cargo_metadata_lists() {
             unpinned("visual-cli: serde_json (normal)", "^1"),
         ]),
         "a reviewed one unpinned, one of each library and of a case reader neither reviewed \
-         so nor pinned; the libraries' tests, another crate's and a comment apart"
+         so nor pinned, and of the test crate the audio case reader reaches (audio-testkit's \
+         libm, pinned); the libraries' tests, another crate's and a comment apart"
+    );
+}
+
+#[test]
+fn pins_every_crate_a_case_reader_reaches_through_normal_or_build_dependencies() {
+    // audio-cli reaches b through a build dependency and c through b, a cycle back to
+    // audio-cli; d only through a development dependency, e through nothing, f through a
+    // crate the metadata does not list.
+    let metadata = r#"{"packages":[
+        {"name":"audio-cli","dependencies":[
+            {"name":"b","kind":"build","path":"/b"},{"name":"d","kind":"dev","path":"/d"},
+            {"name":"g","path":"/g"}]},
+        {"name":"b","dependencies":[{"name":"c","path":"/c"},{"name":"x","req":"1"}]},
+        {"name":"c","dependencies":[{"name":"audio-cli","path":"/a"},{"name":"x","req":"1"}]},
+        {"name":"d","dependencies":[{"name":"x","req":"1"}]},
+        {"name":"e","dependencies":[{"name":"x","req":"1"}]},
+        {"name":"f","dependencies":[{"name":"x","req":"1"}]}]}"#;
+    let reader = "conformance case reader";
+    assert_eq!(
+        crate::pin_gate(metadata, ""),
+        step_found(&[
+            unmarked("b: x (normal)", reader),
+            unpinned("b: x (normal)", "1"),
+            unmarked("c: x (normal)", reader),
+            unpinned("c: x (normal)", "1"),
+        ]),
+        "b and c read cases; d, e and f do not"
+    );
+    let packages = crate::math_layer::cargo_packages(metadata).expect("the packages");
+    assert_eq!(
+        super::case_read(&packages),
+        ["audio-cli", "b", "c", "g", "visual-cli"]
+            .map(str::to_owned)
+            .into(),
+        "each case reader, listed or not, and every crate it reaches, listed or not"
     );
 }
 
@@ -241,8 +286,8 @@ fn reads_one_exact_version_only() {
     );
     assert_eq!(
         crate::pin_gate(
-            r#"{"packages":[{"name":"audio-cli","dependencies":[{"name":"x","req":"1"}]}]}"#,
-            "audio-cli: x (normal) --bit-defining: no space\naudio-cli: x (normal)  -- reads\n"
+            r#"{"packages":[{"name":"xtask","dependencies":[{"name":"x","req":"1"}]}]}"#,
+            "xtask: x (normal) --bit-defining: no space\nxtask: x (normal)  -- reads\n"
         ),
         Ok(()),
         "a crate outside the library, a reason not starting with the mark"
@@ -999,5 +1044,100 @@ fn refuses_cargo_metadata_without_its_root_or_its_packages_in_every_reader() {
         )),
         Err("invalid cargo metadata: EOF while parsing a value at line 1 column 0".to_owned()),
         "the GPU workspace's metadata, read after the root's"
+    );
+}
+
+/// What the features gate says of `problems`.
+fn features_failed(problems: &[&str]) -> Result<(), crate::Failure> {
+    found(
+        "each crate requests the features it relies on in its own manifest",
+        &problems
+            .iter()
+            .map(|&problem| problem.to_owned())
+            .collect::<Vec<_>>(),
+    )
+}
+
+#[test]
+fn holds_the_features_crates_rely_on_real_cargo_metadata_lists() {
+    let (metadata, _) = fixture_metadata();
+    assert_eq!(
+        crate::features_gate(&metadata),
+        features_failed(&[
+            "audio-patch: its dependency on serde_json does not request `float_roundtrip`, \
+             which it relies on: add `features = [\"float_roundtrip\"]` to it in its Cargo.toml"
+        ]),
+        "audio-cli requests it; audio-patch requests another feature only"
+    );
+}
+
+#[test]
+fn refuses_each_way_a_crate_leaves_a_feature_it_relies_on_to_others() {
+    let gate = |cli: &str, patch: &str| {
+        crate::features_gate(&format!(
+            r#"{{"packages":[{cli}{{"name":"audio-patch","dependencies":[{patch}]}}]}}"#
+        ))
+    };
+    let requested = r#"{"name":"serde_json","kind":null,"features":["alloc","float_roundtrip"]}"#;
+    let cli = format!(r#"{{"name":"audio-cli","dependencies":[{requested}]}},"#);
+    assert_eq!(
+        gate(&cli, requested),
+        Ok(()),
+        "both request it, beside another"
+    );
+    let relies = "whose `float_roundtrip` it relies on (RELIED_FEATURES)";
+    for (patch, what) in [
+        (
+            r#"{"name":"serde_json","kind":"dev","features":["float_roundtrip"]}"#,
+            "only as a development dependency",
+        ),
+        (
+            r#"{"name":"serde_json","kind":"build","features":["float_roundtrip"]}"#,
+            "only as a build dependency",
+        ),
+        (
+            r#"{"name":"serde","features":["float_roundtrip"]}"#,
+            "another dependency",
+        ),
+        ("", "no dependency"),
+    ] {
+        assert_eq!(
+            gate(&cli, patch),
+            features_failed(&[&format!(
+                "audio-patch: no normal dependency on serde_json, {relies}"
+            )]),
+            "{what}"
+        );
+    }
+    let unrequested = "its dependency on serde_json does not request `float_roundtrip`, which \
+                       it relies on: add `features = [\"float_roundtrip\"]` to it in its \
+                       Cargo.toml";
+    for (patch, what) in [
+        (r#"{"name":"serde_json"}"#, "no features listed"),
+        (r#"{"name":"serde_json","features":[]}"#, "none requested"),
+        (
+            r#"{"name":"serde_json","features":["float"]}"#,
+            "another feature",
+        ),
+        (r#"{"name":"serde_json","features":[1]}"#, "not a name"),
+    ] {
+        assert_eq!(
+            gate(&cli, patch),
+            features_failed(&[&format!("audio-patch: {unrequested}")]),
+            "{what}"
+        );
+    }
+    assert_eq!(
+        gate("", r#"{"name":"serde_json"}"#),
+        features_failed(&[
+            "audio-cli: not in the cargo metadata, so its features cannot be checked",
+            &format!("audio-patch: {unrequested}"),
+        ]),
+        "a crate missing, and every problem told"
+    );
+    assert_eq!(
+        crate::features_gate("[]").map_err(|failure| failure.summary),
+        Err("cargo metadata lists no packages".to_owned()),
+        "the metadata's error"
     );
 }
