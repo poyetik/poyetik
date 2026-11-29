@@ -1,21 +1,16 @@
 // The limits the oracle shares with the engine, tied to their source: the Rust constants
 // and the corpus README, read as text. A change on either side fails here until the other
 // follows.
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { MAX_CASE_BYTES, MAX_EXPECTATIONS_BYTES, MAX_REFERENCES_BYTES, MAX_VISUAL_REFERENCES_BYTES, MAX_WAV_BYTES } from "../src/cli.ts";
 import { FULL_SIDE, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGES, MAX_IMAGES_PER_SECOND, MAX_RENDERED_PIXELS, MAX_VISUAL_CASE_BYTES } from "../src/visual-inputs.ts";
 import { MAX_RATE, MIN_RATE } from "../src/inputs.ts";
+import { upTo } from "./repository.ts";
 
 /** A file of the repository, found by walking up: the tests also run from a copy of the package, deeper in the repository. */
 function repositoryText(path: string): string {
-  for (let directory = new URL("./", import.meta.url); directory.pathname !== "/"; directory = new URL("../", directory)) {
-    const candidate = new URL(path, directory);
-    if (existsSync(candidate)) {
-      return readFileSync(candidate, "utf8");
-    }
-  }
-  throw new Error(`${path} not found`);
+  return readFileSync(upTo(path), "utf8");
 }
 
 /**
