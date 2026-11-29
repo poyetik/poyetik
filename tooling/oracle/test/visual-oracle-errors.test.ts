@@ -14,7 +14,7 @@ test("lets an error of the visual case reader that is not an input error through
   expect(() =>
     judgeVisual({
       cases: new Map([["square", "{}"]]),
-      references: { square: "0".repeat(64) },
+      references: `{\n  "square": "${"0".repeat(64)}"\n}\n`,
       exported: new Set(["square"]),
       withImages: () => {
         throw new Error("never opened");
