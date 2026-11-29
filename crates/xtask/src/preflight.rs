@@ -481,6 +481,98 @@ pub const REFUSED_RUNTIME_PREFIXES: [(&str, &str, &str); 2] = [
     ),
 ];
 
+/// The variables that change which GPU driver, or which code of it, the GPU workspace's
+/// tests run on, refused by the preflight, each with what it changes.
+///
+/// The Vulkan loader's driver filters (which of the declared drivers it keeps) and its
+/// layers (which it enables, forces, allows or drops, and where it finds them), each of which
+/// sits between the tests and their driver; and Mesa's own: its device selection layer, which
+/// may reorder or hide devices, and the Vulkan version a driver reports. The variables that
+/// only declare a driver to the loader (`VK_DRIVER_FILES` and its two kin) are read, not refused:
+/// they are how a machine names its one driver. The loader's log (`VK_LOADER_DEBUG`) changes
+/// nothing the tests see. wgpu's own variables are not read: the GPU workspace opens its
+/// instance without the environment.
+pub const REFUSED_GPU_VARIABLES: [(&str, &str); 13] = [
+    (
+        "VK_LOADER_DRIVERS_SELECT",
+        "the Vulkan drivers the loader keeps",
+    ),
+    (
+        "VK_LOADER_DRIVERS_DISABLE",
+        "the Vulkan drivers the loader drops",
+    ),
+    (
+        "VK_INSTANCE_LAYERS",
+        "the Vulkan layers every instance enables",
+    ),
+    (
+        "VK_LOADER_LAYERS_ENABLE",
+        "the Vulkan layers the loader forces on",
+    ),
+    (
+        "VK_LOADER_LAYERS_DISABLE",
+        "the Vulkan layers the loader drops",
+    ),
+    (
+        "VK_LOADER_LAYERS_ALLOW",
+        "the Vulkan layers the loader lets through",
+    ),
+    ("VK_LAYER_PATH", "where the Vulkan loader finds its layers"),
+    (
+        "VK_ADD_LAYER_PATH",
+        "where the Vulkan loader finds its layers",
+    ),
+    (
+        "VK_IMPLICIT_LAYER_PATH",
+        "where the Vulkan loader finds its implicit layers",
+    ),
+    (
+        "VK_ADD_IMPLICIT_LAYER_PATH",
+        "where the Vulkan loader finds its implicit layers",
+    ),
+    (
+        "MESA_VK_DEVICE_SELECT",
+        "the Vulkan device Mesa's selection layer puts first",
+    ),
+    (
+        "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE",
+        "the Vulkan devices Mesa's selection layer shows",
+    ),
+    (
+        "MESA_VK_VERSION_OVERRIDE",
+        "the Vulkan version a Mesa driver reports",
+    ),
+];
+
+/// The prefixes of the software renderer's variables, refused by the preflight.
+///
+/// The GPU workspace's tests run on lavapipe, on llvmpipe, in CI: its threads, vector width,
+/// debug and performance switches and its code generation, each with what it changes.
+pub const REFUSED_GPU_PREFIXES: [(&str, &str); 2] = [
+    (
+        "LP_",
+        "the settings of the software renderer, llvmpipe and lavapipe",
+    ),
+    (
+        "GALLIVM_",
+        "the code generation of the software renderer, gallivm",
+    ),
+];
+
+/// What the GPU variable `name` changes, among [`REFUSED_GPU_VARIABLES`] and the names
+/// opening with one of [`REFUSED_GPU_PREFIXES`]; none for any other name.
+fn refused_gpu(name: &str) -> Option<&'static str> {
+    REFUSED_GPU_VARIABLES
+        .iter()
+        .find(|(variable, _)| *variable == name)
+        .or_else(|| {
+            REFUSED_GPU_PREFIXES
+                .iter()
+                .find(|(prefix, _)| name.starts_with(prefix))
+        })
+        .map(|(_, what)| *what)
+}
+
 /// The variables named `NODE_*` the preflight accepts, each with the reason it may be set: a
 /// reviewed list, where a contributor whose machine needs one asks for it.
 pub(crate) const NODE_VARIABLE_EXCEPTIONS: [(&str, &str); 0] = [];
@@ -520,11 +612,13 @@ fn refused_runtime(
 /// with one of [`REFUSED_RUNTIME_PREFIXES`] in any case, or with `NODE_` in that case but the
 /// reviewed `NODE_VARIABLE_EXCEPTIONS`, a variable a crate reads at build time
 /// (`BUILD_VARIABLES`: the engine block a build names, where the checks build every engine
-/// block), or a name starting with one of [`REFUSED_VARIABLE_PREFIXES`] other than
-/// `CARGO_TARGET_DIR`.
+/// block), a name starting with one of [`REFUSED_VARIABLE_PREFIXES`] other than
+/// `CARGO_TARGET_DIR`, or one of [`REFUSED_GPU_VARIABLES`] or a name opening with one of
+/// [`REFUSED_GPU_PREFIXES`].
 #[must_use]
 pub fn refused_variable(name: &str) -> bool {
     REFUSED_VARIABLES.contains(&name)
+        || refused_gpu(name).is_some()
         || refused_runtime(name, &NODE_VARIABLE_EXCEPTIONS).is_some()
         || crate::test_code::BUILD_VARIABLES.contains(&name)
         || (name != "CARGO_TARGET_DIR"
@@ -789,6 +883,31 @@ pub(crate) fn supported(release: Version) -> bool {
 /// every `package.json` is exactly `>=` this release (checked by [`release_gate`](crate::release::release_gate)).
 pub const NODE_FLOOR: (u64, u64) = (22, 18);
 
+/// Why the refused variable `name` stops the checks, and that it is to be unset: what it
+/// changes, by the kind of variable it is (a GPU one, a runtime's, else cargo's).
+fn refusal(name: &str) -> String {
+    if let Some(what) = refused_gpu(name) {
+        return format!(
+            "{name} is set, which changes which GPU driver the GPU workspace's \
+                         tests run on ({what}): unset it"
+        );
+    }
+    refused_runtime(name, &NODE_VARIABLE_EXCEPTIONS).map_or_else(
+        || {
+            format!(
+                "{name} is set, which changes what cargo builds or how it lints: \
+                             unset it"
+            )
+        },
+        |(runtime, what)| {
+            format!(
+                "{name} is set, which changes how {runtime} runs the TypeScript \
+                             checks and the processes their tests start ({what}): unset it"
+            )
+        },
+    )
+}
+
 /// Checks the platform and the tools the checks need.
 ///
 /// `answers` holds what each of [`TOOLS`] answered: its version line, or why asking failed
@@ -877,22 +996,7 @@ pub fn preflight_gate(
             .variables
             .iter()
             .filter(|name| refused_variable(name))
-            .map(|name| {
-                refused_runtime(name, &NODE_VARIABLE_EXCEPTIONS).map_or_else(
-                    || {
-                        format!(
-                            "{name} is set, which changes what cargo builds or how it lints: \
-                             unset it"
-                        )
-                    },
-                    |(runtime, what)| {
-                        format!(
-                            "{name} is set, which changes how {runtime} runs the TypeScript \
-                             checks and the processes their tests start ({what}): unset it"
-                        )
-                    },
-                )
-            }),
+            .map(|name| refusal(name)),
     );
     if os == "linux"
         && driver == GpuDriver::Required

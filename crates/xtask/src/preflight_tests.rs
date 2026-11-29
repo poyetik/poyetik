@@ -1182,6 +1182,94 @@ fn refuses_keys_before_the_gpu_manifests_first_table() {
 }
 
 #[test]
+fn refuses_what_changes_which_gpu_driver_the_tests_run_on() {
+    // #34 step 9: the Vulkan loader's driver filters and layers, Mesa's device selection and
+    // reported version, and the software renderer's own settings, each between the tests and
+    // their driver.
+    for (name, _) in crate::REFUSED_GPU_VARIABLES {
+        assert!(crate::refused_variable(name), "{name}");
+    }
+    for name in [
+        "LP_NUM_THREADS",
+        "LP_NATIVE_VECTOR_WIDTH",
+        "LP_PERF",
+        "GALLIVM_PERF",
+        "GALLIVM_DEBUG",
+    ] {
+        assert!(crate::refused_variable(name), "{name}");
+    }
+}
+
+#[test]
+fn leaves_what_only_declares_the_gpu_driver_or_only_looks_alike() {
+    for name in [
+        "VK_DRIVER_FILES",
+        "VK_ICD_FILENAMES",
+        "VK_ADD_DRIVER_FILES",
+        "VK_LOADER_DEBUG",
+        "VK_LAYER_PATHS",
+        "XVK_INSTANCE_LAYERS",
+        "MESA_VK_DEVICE",
+        "lp_num_threads",
+        "LP",
+        "ALP_X",
+        "GALLIVM",
+    ] {
+        assert!(!crate::refused_variable(name), "{name}");
+    }
+}
+
+#[test]
+fn says_what_each_gpu_variable_changes() {
+    let answers: Vec<Result<String, CommandFailure>> = crate::TOOLS
+        .iter()
+        .map(|tool| Ok(tool_answer(tool.program, tool.args.first().copied())))
+        .collect();
+    let environment = crate::Environment {
+        os: "linux",
+        variables: vec![
+            "VK_LOADER_DRIVERS_SELECT".to_owned(),
+            "MESA_VK_VERSION_OVERRIDE".to_owned(),
+            "LP_NATIVE_VECTOR_WIDTH".to_owned(),
+            "GALLIVM_PERF".to_owned(),
+            "VK_DRIVER_FILES".to_owned(),
+        ],
+        cargo_configs: Vec::new(),
+        node_configs: Vec::new(),
+        vulkan_searched: None,
+    };
+    assert_eq!(
+        preflight_gate(
+            &answers,
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &environment,
+            REQUIRED
+        ),
+        found(
+            "the checks cannot run here",
+            &[
+                "VK_LOADER_DRIVERS_SELECT is set, which changes which GPU driver the GPU \
+                 workspace's tests run on (the Vulkan drivers the loader keeps): unset it"
+                    .to_owned(),
+                "MESA_VK_VERSION_OVERRIDE is set, which changes which GPU driver the GPU \
+                 workspace's tests run on (the Vulkan version a Mesa driver reports): unset it"
+                    .to_owned(),
+                "LP_NATIVE_VECTOR_WIDTH is set, which changes which GPU driver the GPU \
+                 workspace's tests run on (the settings of the software renderer, llvmpipe and \
+                 lavapipe): unset it"
+                    .to_owned(),
+                "GALLIVM_PERF is set, which changes which GPU driver the GPU workspace's tests \
+                 run on (the code generation of the software renderer, gallivm): unset it"
+                    .to_owned(),
+            ]
+        ),
+        "each refused, with what it changes; the driver's manifest variable read, not refused"
+    );
+}
+
+#[test]
 fn refuses_what_changes_how_a_runtime_runs_the_checks() {
     // Node.js's options reach every TypeScript check and the processes its tests spawn: a
     // preload or an inspector would change a run from outside the repository. Findings

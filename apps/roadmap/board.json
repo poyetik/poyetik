@@ -1919,7 +1919,7 @@
         },
         {
           "title": "The preflight refuses every variable that changes which GPU driver the tests run on: the Vulkan loader's driver filters and layers, and the software renderer's own, besides the driver lists it already refuses",
-          "done": false
+          "done": true
         },
         {
           "title": "Deep review: every finding analyzed and applied, then a fresh review",
