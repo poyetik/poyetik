@@ -1,7 +1,10 @@
-/** Entry point: `node src/bin.ts <conformance dir> <dir of exported WAV files>`, or `node src/bin.ts help`. */
+/**
+ * Entry point: `node src/bin.ts <conformance dir> <dir of exported WAV files>`, `node src/bin.ts
+ * visual <visual conformance dir> <dir of exported images>`, or `node src/bin.ts help`.
+ */
 
 import { guardStreams, main } from "./cli.ts";
-import { listNames, readBounded } from "./files.ts";
+import { listNames, readBounded, withFile } from "./files.ts";
 
 guardStreams(process.stdout, process.stderr, () => {
   // Stream errors come after `main` has set the exit code: a 1 or a 2 already tells a
@@ -12,6 +15,7 @@ guardStreams(process.stdout, process.stderr, () => {
 });
 process.exitCode = main(process.argv.slice(2), {
   readBytes: readBounded,
+  withFile,
   list: listNames,
   out: (line) => {
     process.stdout.write(`${line}\n`);
