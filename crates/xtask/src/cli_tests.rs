@@ -6,9 +6,8 @@ use std::io;
 
 use crate::tests::{
     Broken, CHANGES_MODE, Fake, GIT_DIR, HERMETIC, MAIN_BASE, MERGE_BASE, PART_NAMES, PUSH_STATUS,
-    REVISION, added_builds, added_package_steps, command_lines, elapsed, failed, fake_revision,
-    hermetic_git, hermetic_git_refusal, one_mutant, passing, revision_answers, run_cli, scratch,
-    system, visual_steps,
+    REVISION, command_lines, elapsed, expected_checks, failed, fake_revision, hermetic_git,
+    hermetic_git_refusal, one_mutant, passing, revision_answers, run_cli, scratch, system,
 };
 use crate::{
     Action, BestEffort, Failure, PACKAGES, Step, SystemRunner, UNVIABLE_REPORT, UNVIABLE_REVIEWED,
@@ -1563,19 +1562,7 @@ fn checks_a_push_then_runs_every_check() {
         0,
         "clean push"
     );
-    // The GPU workspace's formatting, lints, documentation, tests, supply chain, CPU
-    // reference and time benchmark: seven.
-    // And the coverage of the coordinating layer and of the page module: two; and the
-    // builds prepared beyond the engine's.
-    // And the build-time code gate.
-    // And the refusal of a mutant left in place.
-    // And the retired patterns and runnable hints gates.
-    // And the visual corpus's mutation testing: its report emptied, then its run.
-    // And the source kinds, list counts, hermetic git, delegating constructor and register names
-    // gates.
-    // And the visual corpus's export, for the oracle.
-    let checks =
-        118 + visual_steps() + added_package_steps() + 7 + 2 + added_builds() + 1 + 1 + 2 + 2 + 5;
+    let checks = expected_checks(false);
     assert!(
         String::from_utf8(out).expect("UTF-8").ends_with(&format!(
             "✔ all {checks} checks passed in {}\n",
@@ -1661,19 +1648,7 @@ fn prints_the_details_of_a_failure_on_stdout_and_one_line_on_stderr() {
         ),
         "every mutant, in half the threads of the machine"
     );
-    // The GPU workspace's formatting, lints, documentation, tests, supply chain, CPU
-    // reference, time benchmark and, in the full check, mutation testing: eight steps.
-    // And the coverage of the coordinating layer and of the page module: two; and the
-    // builds prepared beyond the engine's.
-    // And the build-time code gate.
-    // And the refusal of a mutant left in place.
-    // And the retired patterns and runnable hints gates.
-    // And the visual corpus's mutation testing: its report emptied, then its run.
-    // And the source kinds, list counts, hermetic git, delegating constructor and register names
-    // gates.
-    // And the visual corpus's export, for the oracle.
-    let checks =
-        116 + visual_steps() + added_package_steps() + 8 + 2 + added_builds() + 1 + 1 + 2 + 2 + 5;
+    let checks = expected_checks(true);
     let took = elapsed(checks);
     assert_eq!(
         String::from_utf8(err).expect("UTF-8"),

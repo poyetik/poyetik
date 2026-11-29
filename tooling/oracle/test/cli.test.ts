@@ -5,10 +5,8 @@ import { firstUnsafe } from "@poyetik/config/one-line";
 import { describe, expect, test } from "vitest";
 import { MAX_VISUAL_REFERENCES_BYTES, USAGE, guardStreams, main, readExactText, readJson, shellWord, type Io } from "../src/cli.ts";
 import { RENDER_FORMATS } from "../src/format.ts";
-import { ImageHasher, LINEAR_RGBA_F32 } from "../src/image-hash.ts";
-import { expectedRow, placement } from "../src/square.ts";
 import { MAX_VISUAL_CASE_BYTES, parseVisualCase } from "../src/visual-inputs.ts";
-import { blessedReferences, makeWav, once, renders, sineSamples, type Renders } from "./fixtures.ts";
+import { blessedReferences, exportedImages, imageHashOf, makeWav, once, renders, sineSamples, type Renders } from "./fixtures.ts";
 
 /** The words of the error `call` throws, read from the runtime. */
 function wordsThrown(call: () => unknown): string {
@@ -214,11 +212,8 @@ const SQUARE_CASE = JSON.stringify({ rate: [60, 1], width: 2, height: 1, first: 
 /** The images `visual-cli export` writes for `SQUARE_CASE`, exactly, and their hash. */
 const squareImages = once(() => {
   const declared = parseVisualCase(SQUARE_CASE, "square");
-  const rows = [0, 1].map((image) => expectedRow(placement(declared, declared.first + BigInt(image)), declared.width, 0));
-  const bytes = Uint8Array.from(rows.flatMap((row) => [...row]));
-  const hasher = new ImageHasher({ rate: declared.rate, width: declared.width, height: declared.height, encoding: LINEAR_RGBA_F32 });
-  hasher.update(bytes);
-  return { bytes, hash: hasher.digest(2n) };
+  const bytes = exportedImages(declared);
+  return { bytes, hash: imageHashOf(declared, bytes) };
 });
 
 /** A visual conformance directory, `vis`, with the one case `square`, and its exported images in `out`. */

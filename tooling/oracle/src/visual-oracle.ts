@@ -7,24 +7,24 @@
  * costs one row of memory.
  */
 
-import { ImageHasher, LINEAR_RGBA_F32 } from "./image-hash.ts";
+import { ImageHasher, LINEAR_RGBA_F32, PIXEL_BYTES, VALUE_BYTES } from "./image-hash.ts";
 import { InputError } from "./inputs.ts";
 import type { Verdict } from "./oracle.ts";
 import { expectedRow, placement } from "./square.ts";
 import { parseVisualCase, type VisualCase } from "./visual-inputs.ts";
 
-/** The bytes of one pixel: four 32-bit floats. */
-const PIXEL_BYTES = 16;
+/** The extension of a file of exported images, `<case>.rgba32f`. */
+export const IMAGES_EXTENSION = ".rgba32f";
 
 /** The channel of the value `offset` bytes into its pixel, in the order of a pixel's values. */
 function channel(offset: number): string {
   if (offset === 0) {
     return "red";
   }
-  if (offset === 4) {
+  if (offset === VALUE_BYTES) {
     return "green";
   }
-  return offset === 8 ? "blue" : "alpha";
+  return offset === 2 * VALUE_BYTES ? "blue" : "alpha";
 }
 
 /** A file of exported images, read from its start, in order. */
@@ -246,7 +246,7 @@ export function judgeVisual(corpus: VisualCorpus): Verdict {
     if ("ok" in judged) {
       lines.push(`ok       ${name} ${judged.ok}`);
     } else {
-      fail(`${name}.rgba32f: ${judged.problem}: ${imagesRemedy(judged.problem, corpus.commands)}`);
+      fail(`${name}${IMAGES_EXTENSION}: ${judged.problem}: ${imagesRemedy(judged.problem, corpus.commands)}`);
     }
   }
   return { lines, failures };

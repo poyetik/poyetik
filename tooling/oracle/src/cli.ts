@@ -3,7 +3,7 @@
 import { join, resolve } from "node:path";
 import { oneLine } from "@poyetik/config/one-line";
 import { judge, type Verdict } from "./oracle.ts";
-import { judgeVisual, type Pieces } from "./visual-oracle.ts";
+import { IMAGES_EXTENSION, judgeVisual, type Pieces } from "./visual-oracle.ts";
 import { MAX_VISUAL_CASE_BYTES } from "./visual-inputs.ts";
 
 /** Usage of the command, printed on stdout by `node src/bin.ts help`, run in tooling/oracle. */
@@ -12,9 +12,6 @@ export const USAGE =
 
 /** Largest visual `references.json`, in bytes: 1 MiB, as `visual-cli` reads it (`MAX_REFERENCES_BYTES`). */
 export const MAX_VISUAL_REFERENCES_BYTES = 1024 * 1024;
-
-/** The extension of a file of exported images, as `visual-cli export` names it. */
-const IMAGES_EXTENSION = ".rgba32f";
 
 /** Largest case file, in bytes: 64 KiB, as `audio-cli` reads it (`MAX_CASE_BYTES`). */
 export const MAX_CASE_BYTES = 64 * 1024;

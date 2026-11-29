@@ -4,10 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { ImageHasher, LINEAR_RGBA_F32 } from "../src/image-hash.ts";
-import { expectedRow, placement } from "../src/square.ts";
 import { parseVisualCase } from "../src/visual-inputs.ts";
-import { blessedReferences, renders } from "./fixtures.ts";
+import { blessedReferences, exportedImages, imageHashOf, renders } from "./fixtures.ts";
 import { upTo } from "./repository.ts";
 
 // Runs the real entry point (disk, process) on a corpus in a temporary directory.
@@ -111,10 +109,8 @@ function invalidVisualCases(): string {
 function writeVisualCorpus(): { readonly bytes: Uint8Array; readonly hash: string } {
   const text = JSON.stringify({ rate: [25, 1], width: 3, height: 2, first: 0, images: 1, square: { side: 32_768, cycle: [2, 1] } });
   const declared = parseVisualCase(text, "square");
-  const bytes = Uint8Array.from([0, 1].flatMap((row) => [...expectedRow(placement(declared, 0n), 3, row)]));
-  const hasher = new ImageHasher({ rate: declared.rate, width: 3, height: 2, encoding: LINEAR_RGBA_F32 });
-  hasher.update(bytes);
-  const hash = hasher.digest(1n);
+  const bytes = exportedImages(declared);
+  const hash = imageHashOf(declared, bytes);
   mkdirSync(join(dir, "vis", "cases"), { recursive: true });
   mkdirSync(join(dir, "out"), { recursive: true });
   writeFileSync(join(dir, "vis", "cases", "square.json"), text);

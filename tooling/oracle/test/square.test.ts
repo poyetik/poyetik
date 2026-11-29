@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { ImageHasher, LINEAR_RGBA_F32 } from "../src/image-hash.ts";
 import { expectedRow, placement, SUBPIXELS, type Placement } from "../src/square.ts";
 import { parseVisualCase, type VisualCase } from "../src/visual-inputs.ts";
+import { imageHashOf } from "./fixtures.ts";
 import { upTo } from "./repository.ts";
 
 /**
@@ -15,18 +15,6 @@ function corpus(): URL {
 
 /** The most pixels a case of the corpus may render to be checked here: the larger ones are the oracle's run on exported files. */
 const CHECKED_PIXELS = 1 << 20;
-
-/** The image hash of `declared` as this model renders it, image after image, row after row. */
-function modelHash(declared: VisualCase): string {
-  const hasher = new ImageHasher({ rate: declared.rate, width: declared.width, height: declared.height, encoding: LINEAR_RGBA_F32 });
-  for (let image = 0; image < declared.images; image += 1) {
-    const where = placement(declared, declared.first + BigInt(image));
-    for (let row = 0; row < declared.height; row += 1) {
-      hasher.update(expectedRow(where, declared.width, row));
-    }
-  }
-  return hasher.digest(BigInt(declared.images));
-}
 
 /** A case `width` × `height` pixels at `rate`, its square of `side` sweeping once per `cycle`. */
 function squareCase(width: number, height: number, side: number, rate: readonly [number, number] = [60, 1], cycle: readonly [number, number] = [1, 1]): VisualCase {
@@ -140,7 +128,7 @@ test("renders, from the definition alone, the reference hash of every case of th
     const name = file.slice(0, -".json".length);
     const declared = parseVisualCase(readFileSync(new URL(`cases/${file}`, corpus()), "utf8"), name);
     if (declared.width * declared.height * declared.images <= CHECKED_PIXELS) {
-      expect(modelHash(declared), name).toBe(typeof references === "object" && references !== null ? Reflect.get(references, name) : undefined);
+      expect(imageHashOf(declared), name).toBe(typeof references === "object" && references !== null ? Reflect.get(references, name) : undefined);
     } else {
       left.push(name);
     }

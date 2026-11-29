@@ -287,17 +287,16 @@ fn the_parts_run_every_step_of_the_full_check_once() {
             + 1
             + 2,
         "each part's frame (four steps); every other step of the 124 (more with the visual \
-         library's) once, but the eight \
-         preparations (and each build prepared for the packages beyond the engine's, a step \
-         and a preparation both), the mutation run and its unviable gate; in each of the twelve \
-         shards, the report emptied and the shard's run; the report emptied in the part of the \
-         mutants not split; the gate over the shards; the \
-         conformance export (three steps: the fresh directories, the sounds, the images) for the oracle; the JavaScript preparation (three \
-         steps) for the gates and each package; each build a package uses, in its part; the \
-         GPU workspace's eight steps (formatting, lints, documentation, tests, supply chain, \
-         CPU reference, time benchmark, mutation testing); the build-time code gate; the \
-         visual corpus's mutation report emptied and its run, in the part of the mutants not \
-         split"
+         library's) once, but the eight preparations (and each build prepared for the packages \
+         beyond the engine's, a step and a preparation both), the mutation run and its unviable \
+         gate; in each of the twelve shards, the report emptied and the shard's run; the report \
+         emptied in the part of the mutants not split; the gate over the shards; the conformance \
+         export (three steps: the fresh directories, the sounds, the images) for the oracle; the \
+         JavaScript preparation (three steps) for the gates and each package; each build a \
+         package uses, in its part; the GPU workspace's eight steps (formatting, lints, \
+         documentation, tests, supply chain, CPU reference, time benchmark, mutation testing); \
+         the build-time code gate; the visual corpus's mutation report emptied and its run, in \
+         the part of the mutants not split"
     );
 }
 
