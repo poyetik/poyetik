@@ -2,6 +2,7 @@
 
 use super::{Commits, decision_id, finding_id, hash_words, listed_commits};
 use crate::tests::{hermetic_git, scratch, system};
+use crate::{CHANGELOG, changelog_at_command, marked_commits};
 use crate::{Failure, Runner as _};
 
 /// A full hash of the fake history.
@@ -399,5 +400,169 @@ fn reads_the_messages_after_the_boundary_from_real_git() {
             usage: false,
         }),
         "the commits after the boundary only, their whole messages"
+    );
+}
+
+#[test]
+fn reads_the_changelog_of_each_commit_marked_without_a_footer() {
+    assert_eq!(
+        marked_commits(&log(&[
+            "feat(audio-core)!: break\n\nWhy.",
+            "refactor!: break\n\nBREAKING CHANGE: the command is renamed",
+            "feat: no mark!",
+            "docs!: drop a page",
+        ])),
+        ["1a1a1a1a1a", "4d4d4d4d4d"]
+    );
+    // Conventional Commits' synonym is a footer too; an indented line, another case or a
+    // plural is none, so the changelog of those commits is read.
+    assert_eq!(
+        marked_commits(&log(&[
+            "fix!: break\n\nBREAKING-CHANGE: the command is renamed",
+            "fix!: break\n\n  BREAKING CHANGE: the command is renamed",
+            "fix!: break\n\nBreaking change: the command is renamed",
+            "fix!: break\n\nBREAKING CHANGES: the command is renamed",
+        ])),
+        ["2b2b2b2b2b", "3c3c3c3c3c", "4d4d4d4d4d"]
+    );
+    // A footer that says nothing of what breaks, empty or blank, exempts nothing.
+    assert_eq!(
+        marked_commits(&log(&[
+            "fix!: break\n\nBREAKING CHANGE:",
+            "fix!: break\n\nBREAKING-CHANGE:   ",
+            "fix!: break\n\nBREAKING CHANGE: x",
+        ])),
+        ["1a1a1a1a1a", "2b2b2b2b2b"]
+    );
+    assert_eq!(marked_commits(""), Vec::<&str>::new());
+    assert_eq!(
+        changelog_at_command("1a1a1a1a1a^").line(),
+        "git cat-file blob 1a1a1a1a1a^:CHANGELOG.md"
+    );
+}
+
+/// A changelog whose `[Unreleased]` holds `entries`, then a release holding `released`.
+fn changelog(entries: &str, released: &str) -> String {
+    format!(
+        "# Changelog\n\n## [Unreleased]\n\n### Changed\n\n{entries}\n## [0.1.0] - 2026-11-01\n\n### Added\n\n{released}"
+    )
+}
+
+#[test]
+fn holds_a_mark_to_a_breaking_entry_it_adds_or_rewrites() {
+    let before = changelog(
+        "- **Breaking:** `a` is renamed,\n  wrapped.\n- A change.\n",
+        "- **Breaking:** `r`.\n",
+    );
+    let accepted = [
+        // Added, rewritten on its first line, rewritten on a line it wraps to.
+        changelog(
+            "- **Breaking:** `a` is renamed,\n  wrapped.\n- **Breaking:** `b`.\n- A change.\n",
+            "- **Breaking:** `r`.\n",
+        ),
+        changelog(
+            "- **Breaking:** `a` is renamed `c`,\n  wrapped.\n- A change.\n",
+            "- **Breaking:** `r`.\n",
+        ),
+        changelog(
+            "- **Breaking:** `a` is renamed,\n  wrapped again.\n- A change.\n",
+            "- **Breaking:** `r`.\n",
+        ),
+    ];
+    for after in accepted {
+        assert_eq!(
+            crate::breaking_marks_gate(&[("1a1a1a1a1a", before.clone(), after.clone())]),
+            Ok(()),
+            "{after}"
+        );
+    }
+    let refused = [
+        // Unchanged; another entry changed; the breaking entry removed; one added only to a
+        // released section.
+        before.clone(),
+        changelog(
+            "- **Breaking:** `a` is renamed,\n  wrapped.\n- A change, reworded.\n",
+            "- **Breaking:** `r`.\n",
+        ),
+        changelog("- A change.\n", "- **Breaking:** `r`.\n"),
+        changelog(
+            "- **Breaking:** `a` is renamed,\n  wrapped.\n- A change.\n",
+            "- **Breaking:** `r`.\n- **Breaking:** `s`.\n",
+        ),
+    ];
+    for after in refused {
+        assert_eq!(
+            crate::breaking_marks_gate(&[("1a1a1a1a1a", before.clone(), after.clone())]),
+            Err(Failure::from(
+                "the history breaks the breaking rule: commit 1a1a1a1: its header carries `!`, \
+                 but it adds or rewrites no breaking entry of CHANGELOG.md's [Unreleased] and \
+                 has no `BREAKING CHANGE:` footer that says what breaks: add the entry that \
+                 says it (`- **Breaking:** …`), or drop the `!`"
+                    .to_owned()
+            )),
+            "{after}"
+        );
+    }
+    assert_eq!(crate::breaking_marks_gate(&[]), Ok(()), "no commit marked");
+}
+
+#[test]
+fn compares_the_changelogs_git_really_holds() {
+    let repo = scratch("marks");
+    let _init = hermetic_git(&repo, &["init", "--quiet"]);
+    let commit = |message: &str, entries: &str| {
+        std::fs::write(repo.join(CHANGELOG), changelog(entries, "")).expect("changelog written");
+        let _add = hermetic_git(&repo, &["add", CHANGELOG]);
+        let _made = hermetic_git(
+            &repo,
+            &["commit", "--quiet", "--allow-empty", "-m", message],
+        );
+        hermetic_git(&repo, &["rev-parse", "HEAD"])
+            .trim()
+            .to_owned()
+    };
+    let since = commit("docs: the boundary", "- A change.\n");
+    let _marked = commit("feat!: break a", "- A change.\n- **Breaking:** `a`.\n");
+    let unsaid = commit(
+        "feat!: break b, unsaid",
+        "- Another change.\n- **Breaking:** `a`.\n",
+    );
+    let _footed = commit(
+        "feat!: break c\n\nBREAKING CHANGE: c is gone",
+        "- Another change.\n- **Breaking:** `a`.\n",
+    );
+    // A filter the attributes name is never applied: the bytes as recorded.
+    std::fs::write(repo.join(".git/info/attributes"), "*.md filter=hide\n").expect("attributes");
+    let _filter = hermetic_git(&repo, &["config", "filter.hide.smudge", "true"]);
+    let mut runner = system(repo.path());
+    let listed = runner
+        .capture(&crate::citations_log_command(&since))
+        .expect("git log");
+    let marked: Vec<(&str, String, String)> = marked_commits(&listed)
+        .into_iter()
+        .map(|hash| {
+            let [before, after] = [format!("{hash}^"), hash.to_owned()].map(|revision| {
+                runner
+                    .capture(&changelog_at_command(&revision))
+                    .expect("the changelog")
+            });
+            (hash, before, after)
+        })
+        .collect();
+    assert_eq!(
+        marked.len(),
+        2,
+        "the marked commits after the boundary, without a footer"
+    );
+    assert_eq!(
+        crate::breaking_marks_gate(&marked),
+        Err(Failure::from(format!(
+            "the history breaks the breaking rule: commit {}: its header carries `!`, but it \
+             adds or rewrites no breaking entry of CHANGELOG.md's [Unreleased] and has no \
+             `BREAKING CHANGE:` footer that says what breaks: add the entry that says it \
+             (`- **Breaking:** …`), or drop the `!`",
+            unsaid.chars().take(7).collect::<String>()
+        ))),
+        "an entry added accepted, a mark with no entry refused"
     );
 }

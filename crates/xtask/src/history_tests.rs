@@ -631,3 +631,52 @@ fn reads_the_breaking_mark_of_a_header_one_way() {
         assert_eq!(crate::history::header_prefix(header), read, "{header}");
     }
 }
+
+#[test]
+fn says_which_changelog_of_a_marked_commit_it_cannot_read() {
+    let step: Vec<Step> = check_steps(CHANGES_MODE)
+        .into_iter()
+        .filter(|step| step.action == Action::HistoryGate)
+        .collect();
+    let mut fake = passing();
+    let _marked = fake.files.insert(
+        format!("capture {}", crate::tests::CITATIONS_LISTED.0),
+        "\u{1e}1b2b3b4b5b\u{1f}feat!: break\n".to_owned(),
+    );
+    let _after = fake.files.insert(
+        format!(
+            "capture {}",
+            crate::changelog_at_command("1b2b3b4b5b").line()
+        ),
+        "# Changelog\n".to_owned(),
+    );
+    assert_eq!(
+        run_steps(&step, &mut fake, &mut Vec::new()).map_err(|failure| failure.summary),
+        Err("Commit messages, and a changelog entry for each change of behavior: cannot read the history: `git cat-file blob 1b2b3b4b5b^:CHANGELOG.md` exited with code 1: failed".to_owned()),
+        "its parent's"
+    );
+    let _before = fake.files.insert(
+        format!(
+            "capture {}",
+            crate::changelog_at_command("1b2b3b4b5b^").line()
+        ),
+        "# Changelog\n".to_owned(),
+    );
+    let _removed = fake.files.remove(&format!(
+        "capture {}",
+        crate::changelog_at_command("1b2b3b4b5b").line()
+    ));
+    assert_eq!(
+        run_steps(&step, &mut fake, &mut Vec::new()).map_err(|failure| failure.summary),
+        Err("Commit messages, and a changelog entry for each change of behavior: cannot read the history: `git cat-file blob 1b2b3b4b5b:CHANGELOG.md` exited with code 1: failed".to_owned()),
+        "its own"
+    );
+    let _unread = fake
+        .files
+        .remove(&format!("capture {}", crate::tests::CITATIONS_LISTED.0));
+    assert_eq!(
+        run_steps(&step, &mut fake, &mut Vec::new()).map_err(|failure| failure.summary),
+        Err("Commit messages, and a changelog entry for each change of behavior: cannot read the history: `git log --format=%x1e%H%x1f%B ee04972235e158a000f4eec8a317cd5323a38944..HEAD` exited with code 1: failed".to_owned()),
+        "the messages after the citation rules' boundary"
+    );
+}
