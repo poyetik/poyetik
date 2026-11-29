@@ -57,6 +57,8 @@ fn accepts_a_new_passing_its_own_parameters_on_to_another_function() {
         new_of("fn new(a: u8) -> Sized<{ width(LANES) }>", "Self::of(a)"),
         // A turbofish of types: words, arrays and tuples, references, lifetimes, functions.
         new_of("fn new(a: u8) -> Self", "Self::of::<u8>(a)"),
+        // A generic nested in a turbofish, its angle brackets counted to the last.
+        new_of("fn new(a: u8) -> Self", "Self::of::<Vec<Option<u8>>>(a)"),
         new_of(
             "fn new<const N: usize>(a: u8) -> Self",
             "Self::of::<[u8; N], (u8, i8)>(a)",
