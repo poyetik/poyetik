@@ -14,15 +14,18 @@
 // never depends on a seed again.
 //
 // The visual-cli it runs is the one cargo builds from the current source before the tests and
-// names (`cargo build --message-format=json`): never a binary found at a fixed path, through a
-// variable or left on disk by an earlier build, so that the reader compared is always the one
-// the sources hold, wherever cargo builds (`CARGO_TARGET_DIR` included). When the check has
-// just exported the visual corpus, that build is already done and costs a fraction of a second.
+// names (`cargo build --message-format=json`), copied at once into the test's own directory and
+// run from there: never a binary found at a fixed path, through a variable or left on disk by an
+// earlier build, and never the path cargo named, which another build into the same target
+// directory (`CARGO_TARGET_DIR` shared by two checkouts) would overwrite while the tests run. So
+// the reader compared is the one the sources hold; the one window left is between the build's
+// end and the copy, a few milliseconds. When the check has just exported the visual corpus, that
+// build is already done and costs a fraction of a second.
 // `visual-cli read <file>` prints the values it holds, or refuses.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { MAX_IMAGE_PIXELS, MAX_RENDERED_PIXELS, parseVisualCase } from "../src/visual-inputs.ts";
@@ -65,13 +68,29 @@ function visualCliExecutable(line: string): string | undefined {
 }
 
 /**
+ * The diagnostic a line of cargo's JSON messages carries, as rustc renders it, or undefined for
+ * any other message: in JSON mode rustc's errors go to stdout, and stderr says only that the
+ * crate did not compile, so a failed build names them from here.
+ */
+function renderedDiagnostic(line: string): string | undefined {
+  let message: unknown;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  const rendered = field(field(message, "message"), "rendered");
+  return field(message, "reason") === "compiler-message" && typeof rendered === "string" ? rendered : undefined;
+}
+
+/**
  * The longest a build of visual-cli may take before the tests give up, in milliseconds: a hang
  * guard only, for a cold build of the crate and its dependencies, which can take minutes on one
  * core; a build already done, as the check's export leaves it, took 0.05 to 0.08 s here.
  */
 const BUILD_TIMEOUT_MS = 300_000;
 
-/** The visual-cli cargo built, set before the tests. */
+/** The copy, in the test's own directory, of the visual-cli cargo built, set before the tests. */
 let binary = "";
 
 beforeAll(() => {
@@ -82,13 +101,15 @@ beforeAll(() => {
     killSignal: "SIGKILL",
   });
   if (build.error !== undefined || build.status !== 0) {
-    throw new Error(`cargo build --package visual-cli failed (${build.error?.message ?? `exit ${String(build.status)}`}): ${build.stderr}`);
+    const diagnostics = build.stdout.split("\n").map(renderedDiagnostic).filter((rendered) => rendered !== undefined);
+    throw new Error(`cargo build --package visual-cli failed (${build.error?.message ?? `exit ${String(build.status)}`}): ${build.stderr}${diagnostics.join("")}`);
   }
   const named = build.stdout.split("\n").map(visualCliExecutable).filter((path) => path !== undefined);
   if (named.length !== 1 || named[0] === undefined) {
     throw new Error(`cargo named ${String(named.length)} visual-cli binaries, not one`);
   }
-  binary = named[0];
+  binary = join(dir, basename(named[0]));
+  copyFileSync(named[0], binary);
 }, BUILD_TIMEOUT_MS);
 
 /** A value drawn from `pool` by `random`. */
@@ -351,6 +372,16 @@ test("names visual-cli's binary from cargo's messages, and nothing else", () => 
   expect(visualCliExecutable(artifact("visual-cli", "bin", null))).toBeUndefined();
   expect(visualCliExecutable(JSON.stringify({ reason: "build-finished", success: true }))).toBeUndefined();
   expect(visualCliExecutable(JSON.stringify({ reason: "compiler-artifact", target: { name: "visual-cli", kind: "bin" }, executable: "/x" }))).toBeUndefined();
+  expect(visualCliExecutable(JSON.stringify({ reason: "compiler-message", target: { name: "visual-cli", kind: ["bin"] }, executable: "/x" }))).toBeUndefined();
   expect(visualCliExecutable("not json")).toBeUndefined();
   expect(visualCliExecutable("")).toBeUndefined();
+});
+
+test("names the diagnostics of a failed build from cargo's messages, and nothing else", () => {
+  const said = (reason: string, rendered: unknown): string => JSON.stringify({ reason, message: { rendered } });
+  expect(renderedDiagnostic(said("compiler-message", "error[E0308]: mismatched types\n"))).toBe("error[E0308]: mismatched types\n");
+  expect(renderedDiagnostic(said("compiler-artifact", "error[E0308]: mismatched types\n"))).toBeUndefined();
+  expect(renderedDiagnostic(said("compiler-message", null))).toBeUndefined();
+  expect(renderedDiagnostic(JSON.stringify({ reason: "compiler-message" }))).toBeUndefined();
+  expect(renderedDiagnostic("not json")).toBeUndefined();
 });
