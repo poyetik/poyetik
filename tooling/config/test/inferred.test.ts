@@ -65,6 +65,12 @@ function found(code: string): string[] {
 
 test("loads the shipped rule, not the copy the tests import", () => {
   expect(shipped).not.toBe(inferredRule);
+  // A problem, taking no option (ESLint refuses one given), described as the policy states it.
+  expect(shipped.meta).toStrictEqual({
+    type: "problem",
+    schema: [],
+    docs: { description: "Infer every type parameter of an exported callable from a required argument." },
+  });
 });
 
 test("refuses a type parameter no required argument carries, in every exported callable", () => {
@@ -144,9 +150,17 @@ test("reads no implementation behind overloads, each overload instead", () => {
       }
     `),
   ).toStrictEqual(["free: O", "Holder.open: O"]);
+  // A default export's overloads have no name: its implementation, unnamed too, is not read.
+  expect(
+    found(`
+      export default function (rate: number): number;
+      export default function <O>(rate: number, output: O): O;
+      export default function <O>(rate: number, output?: O): O | number { return output ?? rate; }
+    `),
+  ).toStrictEqual([]);
 });
 
-test("reads no callable that is not exported, nor a method that is not public", () => {
+test("reads no callable that is not exported, nor a method that is not public or of a class a constant holds", () => {
   expect(
     found(`
       function local<T>(text?: T): string { return String(text); }
@@ -161,6 +175,7 @@ test("reads no callable that is not exported, nor a method that is not public", 
       }
       export interface Shape { take<T>(text?: T): string }
       export const value = 1, missing;
+      export const Made = class <T> { take(): T | undefined { return undefined; } };
       export let later: <T>(text?: T) => string;
     `),
   ).toStrictEqual([]);
