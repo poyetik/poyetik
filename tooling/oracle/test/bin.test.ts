@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,7 @@ import { ImageHasher, LINEAR_RGBA_F32 } from "../src/image-hash.ts";
 import { expectedRow, placement } from "../src/square.ts";
 import { parseVisualCase } from "../src/visual-inputs.ts";
 import { renders } from "./fixtures.ts";
+import { upTo } from "./repository.ts";
 
 // Runs the real entry point (disk, process) on a corpus in a temporary directory.
 /** The temporary directory of the current test, created before and removed after each one. */
@@ -66,13 +67,7 @@ function writeCorpus(): void {
 
 /** The shared rejection corpus of case files, found by walking up: the tests also run from a copy of the package, deeper in the repository. */
 function invalidCases(): string {
-  for (let directory = new URL("./", import.meta.url); directory.pathname !== "/"; directory = new URL("../", directory)) {
-    const candidate = new URL("conformance/invalid/cases/", directory);
-    if (existsSync(candidate)) {
-      return candidate.pathname;
-    }
-  }
-  throw new Error("conformance/invalid/cases not found");
+  return upTo("conformance/invalid/cases/").pathname;
 }
 
 test("judges a corpus on disk", async () => {
