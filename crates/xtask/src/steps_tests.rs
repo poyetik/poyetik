@@ -973,9 +973,9 @@ fn runs_every_step_and_reports_success() {
         "all green"
     );
     let ran = fake.ran.len();
-    // The fifty-sixth capture is the breaking rule's listing of the history, the
-    // fifty-seventh the GPU workspace's list of mutants, beside the root's, the fifty-eighth
-    // the proof record's version of the mutants' test runner, the last two the trees of the
+    // The fifty-sixth and fifty-seventh captures are the breaking and citation rules'
+    // listings of the history, the fifty-eighth the GPU workspace's list of mutants, beside
+    // the root's, the fifty-ninth the proof record's version of the mutants' test runner, the last two the trees of the
     // CPU reference in each workspace, then each workspace's resolved metadata for the
     // build-time code gate. The refusal of a mutant left in place captures its search. The
     // validated shaders gate lists the sources of the crates holding a shader, the README
@@ -993,7 +993,7 @@ fn runs_every_step_and_reports_success() {
     // record's) captures the tracked files with their tags. The zero tests step captures the
     // IR build of each package that builds a module.
     // The conformance export empties the visual corpus's export directory too.
-    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 80, 4);
+    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 81, 4);
     // Three of the commands are the doc tests' with their error codes checked: the
     // fixture's, then each workspace's; one per package another uses is its build, prepared
     // for them; one is the visual corpus's export; one is the loaded-files gate's optimized
@@ -1739,7 +1739,8 @@ fn checks_the_pins_in_the_history_of_main() {
         format!("capture {}", PINS_LISTED.0),
         "fed4560000000000000000000000000000000000\n\
              a6614dfa18a3b69634f7f581f711d3f509bb5115\n\
-             431b8a141a99759fb5c2a5adefd4fc551c43276c\n"
+             431b8a141a99759fb5c2a5adefd4fc551c43276c\n\
+             ee04972235e158a000f4eec8a317cd5323a38944\n"
             .to_owned(),
     );
     assert!(listed.is_some(), "the passing fake lists the pins");
