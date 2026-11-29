@@ -692,7 +692,9 @@ fn measures_the_instances_of_each_precision() {
 
 /// An instance type that creates every box type through its factory but one per precision,
 /// as an instance type that cannot create a box type in this build: in binary64 a box type
-/// without outlets, in binary32 one with two. One type both creates and refuses, so that
+/// without outlets, in binary32 one with two; and, in binary64, a box type with three
+/// outlets at 48 kHz only, so that a battery skipping the one creation refused, and
+/// fingerprinting the other rates, is caught. One type both creates and refuses, so that
 /// one instantiation of the battery takes both ways, as coverage counts them.
 #[derive(Debug)]
 struct Picky<S: Sample>(Box<dyn BoxInstance<S>>);
@@ -724,7 +726,13 @@ impl<S: Sample> Dispatch<S> for Picky<S> {
             Precision::Binary64 => 0,
             Precision::Binary32 => 2,
         };
-        if values.spec().outlets().len() == refused {
+        // At 48 kHz only, a count of outlets binary32 never gives.
+        let refused_at_48000 = match S::PRECISION {
+            Precision::Binary64 => 3,
+            Precision::Binary32 => usize::MAX,
+        };
+        let outlets = values.spec().outlets().len();
+        if outlets == refused || (outlets == refused_at_48000 && rate == SampleRate::HZ_48000) {
             return None;
         }
         <Box<dyn BoxInstance<S>> as Dispatch<S>>::create(rate, values).map(Self)
@@ -761,6 +769,21 @@ fn stands_for_no_box_type_an_instance_type_of_either_precision_cannot_create() {
         picky(echo_to(Quirk::None, &[OUT, OUT])),
         None,
         "binary32 not created"
+    );
+    // Refused at one rate only, a rate the battery renders at: no fingerprint either.
+    assert!(
+        crate::matrix::sample_rates().contains(&SampleRate::HZ_48000),
+        "a rate of the battery"
+    );
+    assert_eq!(
+        print(echo_to(Quirk::None, &[OUT, OUT, OUT])).len(),
+        64,
+        "the factory creates it at every rate"
+    );
+    assert_eq!(
+        picky(echo_to(Quirk::None, &[OUT, OUT, OUT])),
+        None,
+        "binary64 not created at one rate"
     );
 }
 
