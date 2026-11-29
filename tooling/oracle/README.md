@@ -21,8 +21,7 @@ The independent conformance oracle. For every case of `conformance/` and every r
 | `src/cli.ts`, `src/bin.ts` | The command-line tool (exit 0, 1 or 2; one `error:` line on failure or misuse; `help` prints the usage) |
 
 ```sh
-pnpm oracle   # judge the corpus exported to ../../target/conformance
+pnpm oracle   # judge the corpora exported to ../../target/conformance and ../../target/visual-conformance
 pnpm check    # types, lint, unit tests at 100% coverage, then the oracle itself
-node src/bin.ts visual ../../conformance/visual <dir>   # judge the images visual-cli export wrote to <dir>
 node src/bin.ts help   # the usage
 ```

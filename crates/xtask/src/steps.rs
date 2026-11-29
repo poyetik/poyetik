@@ -15,7 +15,8 @@ use crate::{
         CHANGES_DIFF, CONFORMANCE_EXPORT, COVERAGE_DIR, CargoWorkspace, Coverage, Extent,
         MUTANTS_OUT, Measured, Mode, NATIVE_PACKAGES, NATIVE_TARGETS, NIGHTLY_TOOLCHAIN, PACKAGES,
         PORTABILITY_PACKAGES, PORTABILITY_TARGETS, Package, RUST_CRATES, RustCrate,
-        STRYKER_INCREMENTAL, build_outputs, needed_builds, package_args, typescript_reports,
+        STRYKER_INCREMENTAL, VISUAL_EXPORT, build_outputs, needed_builds, package_args,
+        typescript_reports,
     },
 };
 
@@ -1804,11 +1805,15 @@ fn conformance_step() -> Step {
 pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
     let conformance = conformance_step();
     // The independent oracle (tooling/oracle) checks these files after the JavaScript
-    // dependencies are installed.
+    // dependencies are installed; exporting the visual cases builds visual-cli, which its
+    // differential test runs (`target/debug/visual-cli`).
     let export = vec![
         Step {
-            name: "Fresh conformance export directory".to_owned(),
-            action: Action::FreshDirs(vec![CONFORMANCE_EXPORT.to_owned()]),
+            name: "Fresh conformance export directories".to_owned(),
+            action: Action::FreshDirs(vec![
+                CONFORMANCE_EXPORT.to_owned(),
+                VISUAL_EXPORT.to_owned(),
+            ]),
         },
         run(
             "Conformance export (native WAV files)",
@@ -1823,6 +1828,22 @@ pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
                 "export",
                 "conformance",
                 CONFORMANCE_EXPORT,
+            ],
+            Dir::Root,
+        ),
+        run(
+            "Visual conformance export (the images of every visual case)",
+            "cargo",
+            &[
+                "run",
+                "--package",
+                "visual-cli",
+                "--locked",
+                "--quiet",
+                "--",
+                "export",
+                "conformance/visual",
+                VISUAL_EXPORT,
             ],
             Dir::Root,
         ),

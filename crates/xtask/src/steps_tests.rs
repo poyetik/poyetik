@@ -123,8 +123,9 @@ const DEFAULT_PIPELINE: &[&str] = &[
     "Package(\"tooling/config\"): pnpm exec stryker run stryker.config.json --incremental --incrementalFile reports/stryker-incremental.json",
     "typescript reports gate of tooling/config",
     "typescript scope gate of tooling/config",
-    "fresh target/conformance",
+    "fresh target/conformance target/visual-conformance",
     "Root: cargo run --package audio-cli --locked --quiet -- export conformance target/conformance",
+    "Root: cargo run --package visual-cli --locked --quiet -- export conformance/visual target/visual-conformance",
     "Package(\"tooling/oracle\"): pnpm run typecheck",
     "Package(\"tooling/oracle\"): pnpm run lint",
     "Package(\"tooling/oracle\"): pnpm run test",
@@ -310,8 +311,9 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Mutation testing of tooling/config (what changed since the last run)",
     "TypeScript coverage and mutation reports of tooling/config",
     "Every TypeScript source of tooling/config measured and mutated, or reviewed",
-    "Fresh conformance export directory",
+    "Fresh conformance export directories",
     "Conformance export (native WAV files)",
+    "Visual conformance export (the images of every visual case)",
     "Conformance oracle (independent, TypeScript): typecheck",
     "Conformance oracle (independent, TypeScript): lint",
     "Conformance oracle (independent, TypeScript): test",
@@ -947,11 +949,12 @@ fn runs_every_step_and_reports_success() {
     // bytes git shows, and the proof record the untracked code, test data and settings. Each
     // of the three readings of the tree's state (before the checks, after them, and the proof
     // record's) captures the tracked files with their tags.
-    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 16, 37, 76, 4);
+    // The conformance export empties the visual corpus's export directory too.
+    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 76, 4);
     // Three of the commands are the doc tests' with their error codes checked: the
     // fixture's, then each workspace's; one per package another uses is its build, prepared
-    // for them.
-    let commands = 82 + 2 * (visual_crates() + visual_binaries()) + crate::needed_builds().len();
+    // for them; one is the visual corpus's export.
+    let commands = 83 + 2 * (visual_crates() + visual_binaries()) + crate::needed_builds().len();
     let read = counted_reads()
         + tied_reads()
         // It reads the two license statements, README.md and CLAUDE.md, and CLAUDE.md, a
@@ -1060,8 +1063,9 @@ fn runs_every_step_and_reports_success() {
     // And the visual corpus's mutation testing: its report emptied, then its run.
     // And the source kinds, list counts, hermetic git, delegating constructor and register names
     // gates.
+    // And the visual corpus's export, for the oracle.
     let checks =
-        117 + visual_steps() + added_package_steps() + 7 + 2 + added_builds() + 1 + 1 + 2 + 2 + 5;
+        118 + visual_steps() + added_package_steps() + 7 + 2 + added_builds() + 1 + 1 + 2 + 2 + 5;
     assert!(
         text.starts_with(&format!("▶ [1/{checks}] Tools and platform\n")),
         "numbered progress: {text}"
@@ -1143,7 +1147,7 @@ fn reports_a_directory_that_cannot_be_emptied() {
     fake.broken = Some("fresh target/conformance".to_owned());
     assert_eq!(
         run_steps(&check_steps(CHANGES_MODE), &mut fake, &mut Vec::new()),
-        failed("Fresh conformance export directory: cannot empty target/conformance: busy"),
+        failed("Fresh conformance export directories: cannot empty target/conformance: busy"),
         "named and explained"
     );
 }
