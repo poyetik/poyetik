@@ -566,7 +566,7 @@ fn read_unreleased(changelog: &str) -> (Vec<(usize, String)>, Vec<String>) {
 
 /// Whether `entry`, an entry's text without its bullet ([`unreleased_entries`]), opens
 /// [`BREAKING_ENTRY`], the one form the gates of breaking changes read.
-fn breaking(entry: &str) -> bool {
+pub(crate) fn breaking(entry: &str) -> bool {
     BREAKING_ENTRY
         .strip_prefix("- ")
         .is_some_and(|form| entry.starts_with(form))
