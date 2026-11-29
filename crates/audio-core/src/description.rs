@@ -3,7 +3,9 @@
 
 #![cfg_attr(not(test), forbid(clippy::arithmetic_side_effects))]
 
+use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
@@ -71,6 +73,37 @@ pub fn text_fault(text: &str, kind: TextKind) -> Option<Fault> {
                 .then_some(Fault::StraySpace),
             TextKind::DescriptionText => None,
         })
+}
+
+/// `text` as what shows or reads a description's text is given it (`spec/limitations.md`,
+/// "What a description text may hide").
+///
+/// Each character that shows nothing but whitespace (a
+/// default-ignorable code point, U+2800, the format characters [`text_fault`] names), and
+/// the backslash, written as its escape, `\u{200b}`, the form `char::escape_unicode` writes
+/// and the safe-message rule uses; every other character as it is.
+///
+/// The module's bytes are kept unchanged, and this form is computed from them: a run no person
+/// sees shows at once, as many escapes as characters, and since the backslash is escaped too,
+/// two texts never give the same form. Borrowed when nothing is escaped, so that a text
+/// without such a character costs no allocation.
+#[must_use]
+pub fn shown_text(text: &str) -> Cow<'_, str> {
+    let escaped = |character: char| {
+        character == '\\' || (shows_nothing(character) && !white_space(character))
+    };
+    if !text.chars().any(escaped) {
+        return Cow::Borrowed(text);
+    }
+    let mut shown = String::with_capacity(text.len());
+    for character in text.chars() {
+        if escaped(character) {
+            shown.extend(character.escape_unicode());
+        } else {
+            shown.push(character);
+        }
+    }
+    Cow::Owned(shown)
 }
 
 /// Whether `character` shows nothing: whitespace, a default-ignorable code point, U+2800, the

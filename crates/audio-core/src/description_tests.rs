@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 
 use super::{
     DescribedParam, DescribedPort, Description, DescriptionError, Fault, Field, PORTS_MAX, Part,
-    PortKind, RESERVED_PORT_KINDS, Response,
+    PortKind, RESERVED_PORT_KINDS, Response, shown_text, shows_nothing, white_space,
 };
 use crate::tests::{list, port, text};
 use crate::{Bound, BoxMode, Capability, ParamSpec, ParamSpecError, RangeRule};
@@ -507,7 +507,7 @@ fn refuses_in_names_the_whitespace_that_reads_as_another() {
 fn holds_the_whitespace_of_unicode_14_as_the_toolchain_gives_it() {
     let differ: Vec<char> = (0..=0x0010_ffff_u32)
         .filter_map(char::from_u32)
-        .filter(|&character| super::white_space(character) != character.is_whitespace())
+        .filter(|&character| white_space(character) != character.is_whitespace())
         .collect();
     assert_eq!(
         differ,
@@ -1144,4 +1144,107 @@ fn says_the_values_of_a_parameter_it_refuses() {
             "{fault:?}"
         );
     }
+}
+
+/// The text a shown form was made from: each `\\u{…}` read back as its character, every other
+/// character as it is; `None` for a backslash that opens no escape, which a shown form never
+/// holds. Written apart from [`shown_text`], as a reader of the form would read it.
+fn unshown(shown: &str) -> Option<alloc::string::String> {
+    let mut text = alloc::string::String::new();
+    let mut rest = shown;
+    while let Some((before, after)) = rest.split_once('\\') {
+        text.push_str(before);
+        let (hex, next) = after.strip_prefix("u{")?.split_once('}')?;
+        text.push(char::from_u32(u32::from_str_radix(hex, 16).ok()?)?);
+        rest = next;
+    }
+    text.push_str(rest);
+    Some(text)
+}
+
+/// Whether `show` gives a shown form by the law of [`shown_text`], over every Unicode scalar
+/// value between two letters: no character that shows nothing but whitespace is left in it,
+/// and the text is read back from it whole, so that nothing is hidden and nothing is lost.
+fn shown_law(show: impl Fn(&str) -> alloc::string::String) -> Result<(), alloc::string::String> {
+    for character in (0..=0x10_ffff_u32).filter_map(char::from_u32) {
+        let text = format!("a{character}b");
+        let shown = show(&text);
+        if let Some(hidden) = shown.chars().find(|&shown_character| {
+            shows_nothing(shown_character) && !white_space(shown_character)
+        }) {
+            return Err(format!(
+                "{}: {} left hidden",
+                character.escape_unicode(),
+                hidden.escape_unicode()
+            ));
+        }
+        if unshown(&shown).as_deref() != Some(text.as_str()) {
+            return Err(format!(
+                "{}: its shown form does not read back",
+                character.escape_unicode()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Every character that shows nothing but whitespace is written as its escape, the backslash
+/// too, and the text reads back whole from its shown form, over every Unicode scalar value;
+/// with the two cheats the law refuses: a form that removes the hidden characters (the
+/// module's text is lost, an emoji's joiner with it), and one that escapes the
+/// default-ignorable code points only (U+2800 stays hidden).
+#[test]
+fn shows_every_hidden_character_and_loses_none() {
+    assert_eq!(shown_law(|text| shown_text(text).into_owned()), Ok(()));
+    let removed = shown_law(|text| {
+        text.chars()
+            .filter(|&kept| !shows_nothing(kept) || white_space(kept))
+            .map(|kept| {
+                if kept == '\\' {
+                    kept.escape_unicode().to_string()
+                } else {
+                    kept.to_string()
+                }
+            })
+            .collect()
+    });
+    assert_eq!(
+        removed,
+        Err("\\u{ad}: its shown form does not read back".into())
+    );
+    let ignorable_only = shown_law(|text| {
+        text.chars()
+            .map(|each| {
+                if each == '\\' || super::default_ignorable(each) {
+                    each.escape_unicode().to_string()
+                } else {
+                    each.to_string()
+                }
+            })
+            .collect()
+    });
+    assert_eq!(
+        ignorable_only,
+        Err("\\u{2800}: \\u{2800} left hidden".into())
+    );
+}
+
+/// The shown form of texts a module may give: a hidden run as many escapes as characters, an
+/// emoji's zero-width joiner shown too (the refinement that keeps Unicode's emoji sequences
+/// is not made), whitespace and every other character kept, and a text with nothing to
+/// escape borrowed, not copied.
+#[test]
+fn writes_each_hidden_character_as_its_escape() {
+    assert_eq!(shown_text("gain\u{200b}\u{200b}"), "gain\\u{200b}\\u{200b}");
+    assert_eq!(shown_text("a\u{e0041}\u{e007f}b"), "a\\u{e0041}\\u{e007f}b");
+    assert_eq!(
+        shown_text("\u{1f469}\u{200d}\u{1f52c}"),
+        "\u{1f469}\\u{200d}\u{1f52c}"
+    );
+    assert_eq!(shown_text("1\\2"), "1\\u{5c}2");
+    assert_eq!(shown_text("a\u{a0}b \u{2003}c"), "a\u{a0}b \u{2003}c");
+    assert!(matches!(
+        shown_text("low-pass, 12 dB"),
+        alloc::borrow::Cow::Borrowed("low-pass, 12 dB")
+    ));
 }
