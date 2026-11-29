@@ -14,9 +14,10 @@ use crate::{
 /// The last commit the history gate does not hold to the changelog rule: every change of
 /// behavior after it must update `CHANGELOG.md` in the same commit.
 ///
-/// The rule itself is older (9a32301), but it was enforced only when the gate came, after
-/// this commit: this commit and 81509cf, before it, added their entries in later commits,
-/// and the history is not rewritten to move them.
+/// The rule itself is older (the commit that enforced the docs, versioning, changelog and
+/// commit format, 2026-11-07), but it was enforced only when the gate came, after this
+/// commit: this commit and one before it added their entries in later commits, and the
+/// history is not rewritten to move them.
 pub const CHANGELOG_SINCE: &str = "a6614dfa18a3b69634f7f581f711d3f509bb5115";
 
 /// The last commit the history gate does not hold to the breaking rule: every commit after
