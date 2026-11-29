@@ -593,6 +593,47 @@ fn installs_every_system_package_at_its_version_from_a_fixed_snapshot() {
 }
 
 #[test]
+fn prepares_apt_before_the_check_jobs_first_use_of_it_and_installs_nothing_there() {
+    let text = crate::workflow_text();
+    let at = |wanted: &str| {
+        text.iter()
+            .position(|line| line.trim() == wanted)
+            .unwrap_or(usize::MAX)
+    };
+    let setup = crate::APT_SETUP.map(at);
+    let first_apt = text
+        .iter()
+        .position(|line| line.contains("apt-get") || line.contains("--with-deps"))
+        .unwrap_or_default();
+    let [first, second] = setup;
+    assert!(
+        first != usize::MAX && second == first.saturating_add(1) && second < first_apt,
+        "the setup lines, in order, come before the job's first use of apt ({first_apt}): \
+         {setup:?}"
+    );
+    assert!(
+        text.get(first_apt..)
+            .unwrap_or_default()
+            .iter()
+            .any(|line| line.contains("--with-deps")),
+        "Playwright's install comes after the setup"
+    );
+    assert_eq!(
+        install_lines(&crate::APT_SETUP),
+        Vec::<(&str, Vec<&str>)>::new(),
+        "the setup installs nothing: every install stays exact"
+    );
+    assert_eq!(
+        crate::APT_SETUP,
+        [
+            "sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list.d | xargs -0r sudo rm --",
+            "printf 'Acquire::Retries \"10\";\\n' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null",
+        ],
+        "the source dropped and the retries set, as the outages of 2026-11-25 to 11-27 asked"
+    );
+}
+
+#[test]
 fn uploads_the_module_of_every_package_that_builds_one() {
     let uploads = crate::failure_uploads();
     for package in crate::WASM_PACKAGES {

@@ -126,6 +126,22 @@ pub const AUDIO_SINK: [&str; 8] = [
     "pactl get-default-sink | grep --quiet --line-regexp null || { echo \"::error::no audio sink: Firefox cannot play live (the runner has no sound card)\"; exit 1; }",
 ];
 
+/// The commands that prepare apt for every install of a job of the check's matrix, run first,
+/// before Playwright's `--with-deps` (the job's first use of apt) and every install after it.
+///
+/// Both answer outages that failed CI runs (2026-11-25 to 11-27: runs 45580867109,
+/// 45965521153, 46025898673 among them), and change no installed byte:
+/// - the first drops the package sources the runner's image holds for
+///   `packages.microsoft.com`, from which nothing of the check installs: when that archive
+///   answered 403 and was "no longer signed", `apt-get update` failed the job;
+/// - the second sets apt's retries of a failed download (`Acquire::Retries`, apt.conf(5)) to
+///   10: `snapshot.ubuntu.com` answered 503 to index and package downloads for long enough to
+///   fail them as apt retried with its own setting.
+pub const APT_SETUP: [&str; 2] = [
+    "sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list.d | xargs -0r sudo rm --",
+    "printf 'Acquire::Retries \"10\";\\n' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null",
+];
+
 /// The commands that give each job of the check's matrix a software GPU, in this order.
 ///
 /// The final job's part runs no code of the GPU workspace, so its preflight requires no
@@ -340,6 +356,9 @@ pub fn workflow_text() -> Vec<String> {
     lines.extend([
         "      - name: Install Playwright browsers".to_owned(),
         "        run: |".to_owned(),
+    ]);
+    lines.extend(APT_SETUP.map(|line| format!("          {line}")));
+    lines.extend([
         "          pnpm install --frozen-lockfile".to_owned(),
         "          pnpm --dir apps/roadmap exec playwright install --with-deps chromium firefox \
          webkit"

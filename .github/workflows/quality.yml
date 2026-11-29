@@ -126,8 +126,13 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
+      # apt first (xtask's APT_SETUP): the runner's packages.microsoft.com sources, which
+      # nothing here installs from, dropped (its 403 failed apt-get update), and apt's
+      # download retries raised to 10 (snapshot.ubuntu.com's 503s). No installed byte changes.
       - name: Install Playwright browsers
         run: |
+          sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list.d | xargs -0r sudo rm --
+          printf 'Acquire::Retries "10";\n' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null
           pnpm install --frozen-lockfile
           pnpm --dir apps/roadmap exec playwright install --with-deps chromium firefox webkit
 

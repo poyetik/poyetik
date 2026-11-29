@@ -170,7 +170,7 @@ pub use unsafety::{
 };
 pub use vocabulary::{VOCABULARY, vocabulary_gate, vocabulary_sources};
 pub use workflow::{
-    AUDIO_SINK, JOB_TIMEOUTS, MIRI_TIMEOUT, NIGHTLY_COMPONENTS, NODE_VERSION_FILE,
+    APT_SETUP, AUDIO_SINK, JOB_TIMEOUTS, MIRI_TIMEOUT, NIGHTLY_COMPONENTS, NODE_VERSION_FILE,
     PLAYWRIGHT_OUTPUTS, RUNNER, SOFTWARE_GPU, WASM_MODULES, WORKFLOW, WORKFLOW_CONDITIONS,
     WORKFLOW_PERMISSIONS, WORKFLOW_TRIGGERS, failure_uploads, workflow_concurrency, workflow_gate,
     workflow_text,

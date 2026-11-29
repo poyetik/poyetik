@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- xtask's `APT_SETUP`, the first commands of the check job's first apt step: the runner's `packages.microsoft.com` sources dropped, since nothing of the check installs from them and that archive's outage failed `apt-get update`, and apt's download retries set to 10 against `snapshot.ubuntu.com`'s outages. No installed byte changes.
+
 ## [0.17.1] - 2026-11-30
 
 ### Changed
