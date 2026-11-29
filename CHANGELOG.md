@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-11-29
+
 ### Added
 
 - `cargo xtask check` refuses a `fn new` of a crate's sources (`crates/<crate>/src/` and `bindings/<crate>/src/`, unit test files apart) holding anything but one call to a snake-case function other than `new` and `default`, every argument one of its own parameters and a turbofish of types only, no constant expression (an array's length one word or one literal), naming its file and line: cargo-mutants never mutates a method named `new`, nor an `impl Default` block, so whatever one holds would go unmutated.
