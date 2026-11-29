@@ -527,6 +527,29 @@ pub struct GpuSquare {
     wait: fn(&wgpu::Device) -> Result<wgpu::PollStatus, wgpu::PollError>,
 }
 
+/// What a wgpu instance of `backends` is made with, every choice explicit so that it depends
+/// neither on the machine nor on the build: no display; the flags of a release build
+/// (`VALIDATION_INDIRECT_CALL` alone, where a debug build's default adds `DEBUG`, which makes
+/// naga write debug SPIR-V, and `VALIDATION`, which loads the validation layer when one is
+/// installed), so that the tests run the modules a release ships; and on DirectX 12 the FXC
+/// shader compiler, part of Windows, where wgpu's default (`Auto`) searches the DLL search path
+/// for DXC's library. Built without `from_env` or `with_env`, it reads none of wgpu's `WGPU_`
+/// variables.
+fn described(backends: wgpu::Backends) -> wgpu::InstanceDescriptor {
+    wgpu::InstanceDescriptor {
+        backends,
+        flags: wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL,
+        backend_options: wgpu::BackendOptions {
+            dx12: wgpu::Dx12BackendOptions {
+                shader_compiler: wgpu::Dx12Compiler::Fxc,
+                ..wgpu::Dx12BackendOptions::default()
+            },
+            ..wgpu::BackendOptions::default()
+        },
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    }
+}
+
 impl GpuSquare {
     /// Opens the first GPU of `backends` (all of them: [`wgpu::Backends::all`]) and compiles
     /// both shaders. `backends` is the pinned wgpu's own type: the crate is not published, and
@@ -565,10 +588,7 @@ impl GpuSquare {
         limits: fn(wgpu::Limits) -> wgpu::Limits,
         with_clock: bool,
     ) -> Result<Self, GpuError> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
+        let instance = wgpu::Instance::new(described(backends));
         // Replaced by the answer once the request has completed ([`block_on`]).
         let mut adapter = Err(GpuError::NoAdapter(NOT_ANSWERED.to_owned()));
         block_on(pin!(async {
