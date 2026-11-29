@@ -73,11 +73,12 @@ test("keeps a square as wide as the image or wider still, clipped on the right",
 test("places the square of the last index exactly, its product with the terms far beyond a number's precision", () => {
   const last = (1n << 64n) - 1n;
   const square = squareCase(16_384, 1, 1, [1000, 1], [0xffff_ffff, 0xffff_fffe]);
-  const period = 1000n * 0xffff_ffffn;
-  const remainder = (last * 1n * 0xffff_fffen) % period;
-  const travel = 16_384n * 4096n - 0n;
-  expect(placement(square, last).left).toBe(Number((remainder * travel) / period));
-  expect(placement(square, last).left).toBeLessThan(16_384 * 4096);
+  // Worked out once in Python's big integers from the definition, not from this code: p a =
+  // 1000 × 4294967295, r = (2⁶⁴ − 1) × 1 × 4294967294 mod p a = 1365799599810, a side of
+  // 1 × 4096 / 65536 = 0 subpixels, so a travel of 16384 × 4096 = 2²⁶, and ⌊r × 2²⁶ / (p a)⌋ =
+  // 21340618; the top edge is ⌊(4096 − 0) / 2⌋ = 2048. The corpus case square-last-images-at-extreme-terms checks such terms on the
+  // renderer's exported images.
+  expect(placement(square, last)).toStrictEqual({ left: 21_340_618, top: 2048, side: 0 });
 });
 
 test("writes a row's exact coverage as each pixel's red, green and blue, and an alpha of 1", () => {

@@ -178,13 +178,17 @@ export function imageHashOf(declared: VisualCase, bytes?: Uint8Array): string {
   return hasher.digest(BigInt(declared.images));
 }
 
-/** `bytes` read in order, as a file of that size; `size` and `extra` say it shrank or grew while read. */
-export function memoryPieces(bytes: Uint8Array, size = bytes.length, extra = new Uint8Array(0)): Pieces {
+/**
+ * `bytes` read in order, as a file of that size; `size` and `extra` say it shrank or grew while
+ * read, and `asked` records the length of every read asked for.
+ */
+export function memoryPieces(bytes: Uint8Array, size = bytes.length, extra = new Uint8Array(0), asked: number[] = []): Pieces {
   const all = Uint8Array.from([...bytes, ...extra]);
   let at = 0;
   return {
     size,
     read: (into) => {
+      asked.push(into.length);
       const piece = all.subarray(at, at + into.length);
       into.set(piece);
       at += piece.length;

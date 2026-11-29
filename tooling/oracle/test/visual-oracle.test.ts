@@ -50,6 +50,13 @@ describe("checkImages", () => {
     expect(checkImages(declared, reference, memoryPieces(changed))).toStrictEqual({ problem: `image 5, row 0, column ${String(column)}, ${channel}: 0x7fc00000, not 0x${expectedBits}` });
   });
 
+  test("reads one row at a time, never the file whole, then one byte past its end", () => {
+    const asked: number[] = [];
+    expect(checkImages(declared, reference, memoryPieces(bytes, bytes.length, new Uint8Array(0), asked))).toStrictEqual({ ok: reference });
+    // 2 images of 2 rows of 3 pixels, 48 bytes a row.
+    expect(asked).toStrictEqual([48, 48, 48, 48, 1]);
+  });
+
   test("tells a negative zero from a zero, by its bits", () => {
     // The square of image 5 stands at the left: the last pixel of its first row, column 2, is black.
     expect(new DataView(bytes.buffer).getUint32(4 * 8, true)).toBe(0);
