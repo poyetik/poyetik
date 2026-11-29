@@ -1,7 +1,8 @@
 //! Tests of the history gates of what the history and the tree cite.
 
-use super::{Commits, hash_words, listed_commits};
-use crate::Failure;
+use super::{Commits, decision_id, finding_id, hash_words, listed_commits};
+use crate::tests::{hermetic_git, scratch, system};
+use crate::{Failure, Runner as _};
 
 /// A full hash of the fake history.
 const FIRST: &str = "1a2b3c4d5e6f708192a3b4c5d6e7f80910111213";
@@ -132,5 +133,271 @@ fn refuses_a_tracked_file_naming_a_commit_by_its_hash() {
                 .to_owned()
         )),
         "one problem"
+    );
+}
+
+#[test]
+fn reads_a_finding_s_short_id_and_a_decision_s_as_the_history_writes_them() {
+    for word in ["B04-1", "D3-4", "V3-1", "A14-4", "D4-n2", "D17-n", "H11-12"] {
+        assert!(finding_id(word), "{word}");
+    }
+    for word in [
+        "B04",
+        "B-1",
+        "b04-1",
+        "BB04-1",
+        "B04-",
+        "B04-1x",
+        "B04-N2",
+        "PRIV-9",
+        "",
+        "-",
+        "L2-norm",
+        "F0-tracking",
+        "A4-paper",
+        "D4-nn2",
+        "D4-n2x",
+        "R2-d2",
+        "D17-x",
+        "A4-a1",
+    ] {
+        assert!(!finding_id(word), "{word}");
+    }
+    for word in ["D1", "D15", "D123"] {
+        assert!(decision_id(word), "{word}");
+    }
+    for word in ["D", "D15a", "d15", "E15", "D3-4", "DD15"] {
+        assert!(!decision_id(word), "{word}");
+    }
+}
+
+/// A log of the commits `messages`, each under a fake hash, its letter its place: as
+/// [`crate::citations_log_command`] writes it.
+fn log(messages: &[&str]) -> String {
+    messages
+        .iter()
+        .zip(["1a1a1a1a1a", "2b2b2b2b2b", "3c3c3c3c3c", "4d4d4d4d4d"])
+        .fold(String::new(), |mut log, (message, hash)| {
+            log.push('\u{1e}');
+            log.push_str(hash);
+            log.push('\u{1f}');
+            log.push_str(message);
+            log.push('\n');
+            log
+        })
+}
+
+#[test]
+fn accepts_every_form_of_citation_the_history_uses() {
+    let main = format!("{FIRST}\n{SECOND}\n");
+    for message in [
+        // A finding named in full, then its review's short ids.
+        "fix: x\n\nFinding D3-4 of the third deep review of #12 block 3: a\nrecord. Then D3-5.",
+        // A list of ids that names its review, wrapped across lines, in any case.
+        "fix: x\n\nFindings D3-5, D12-3 and D6-1 OF THE THIRD\nDeep Review of #12 block 3; D7-13 too.",
+        // Clusters named with their review, then their findings.
+        "docs: x\n\nThe findings of clusters C8 and C9 of the third deep review of\n#12 block 3:\n- D6-2: a.\n- D15-1: b.",
+        // A later pass's ids.
+        "fix: x\n\nFindings D10-n2 and G9-n2 of the fourth deep review of block 2.",
+        // Decisions, alone and in lists.
+        "docs: x\n\nDecision D15, decisions D10 and D12, decisions D3 or\nD4.",
+        // Hashes of main, a content's digest, a run's id, numbers.
+        "docs: x\n\nSince 1a2b3c4 and 9f8e7d6c5b; SHA-256 0a0b0c0d; run 19823344556; 3,840.",
+        "docs: plain",
+    ] {
+        assert_eq!(
+            crate::citations_gate(&log(&[message]), &main),
+            Ok(()),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn refuses_a_citation_its_reader_cannot_key() {
+    let main = format!("{FIRST}\n");
+    assert_eq!(
+        crate::citations_gate(
+            &log(&[
+                "fix: x\n\nFindings D10-5, D7-4 and D6-8: words. Then finding D2-1 of the third\ndeep review of block 3, and D10-5 again.",
+                "docs: x\n\nThe limiter runs in binary64 (D1), as decision D2 and D3 say; D4.",
+                "docs: x\n\nSince 2a2b3c4d, a commit of a branch, and 1a2b3c4.",
+                "docs: x\n\nD6-2 of the review, the third deep review of block 3.",
+            ]),
+            &main
+        ),
+        Err(Failure {
+            summary: "the history breaks the citation rules: 4 problems, listed above".to_owned(),
+            details: vec![
+                "commit 1a1a1a1: it cites the findings `D10-5`, `D6-8`, `D7-4` before naming \
+                 their deep review in full: name it at its first finding, as `finding B04-1 of \
+                 the fourth deep review of block 2`"
+                    .to_owned(),
+                "commit 2b2b2b2: it cites `D1`, `D4` bare, which reads as a finding of a review \
+                 it does not name: write a decision as `decision D15`"
+                    .to_owned(),
+                "commit 3c3c3c3: it cites `2a2b3c4d`, which names no commit of main (a branch's \
+                 is rewritten by a rebase): name a change by its subject, or by its date and its \
+                 content"
+                    .to_owned(),
+                "commit 4d4d4d4: it cites the findings `D6-2` before naming their deep review in \
+                 full: name it at its first finding, as `finding B04-1 of the fourth deep review \
+                 of block 2`"
+                    .to_owned(),
+            ],
+            usage: false,
+        }),
+        "a short id before its review (a later one after it kept), bare decisions, a hash of no \
+         commit of main, a review named without `of the <ordinal> deep review of`"
+    );
+    assert_eq!(
+        crate::citations_gate(&log(&["docs: x\n\nD15 and D3-1."]), ""),
+        Err(Failure {
+            summary: "the history breaks the citation rules: 2 problems, listed above".to_owned(),
+            details: vec![
+                "commit 1a1a1a1: it cites the findings `D3-1` before naming their deep review in \
+                 full: name it at its first finding, as `finding B04-1 of the fourth deep review \
+                 of block 2`"
+                    .to_owned(),
+                "commit 1a1a1a1: it cites `D15` bare, which reads as a finding of a review it \
+                 does not name: write a decision as `decision D15`"
+                    .to_owned(),
+            ],
+            usage: false,
+        }),
+        "both rules in one message"
+    );
+}
+
+#[test]
+fn names_a_review_only_by_its_ordinal() {
+    assert_eq!(
+        crate::citations_gate(
+            &log(&["docs: x\n\nOf the last deep review of block 3, D6-2."]),
+            ""
+        ),
+        Err(Failure::from(
+            "the history breaks the citation rules: commit 1a1a1a1: it cites the findings \
+             `D6-2` before naming their deep review in full: name it at its first finding, as \
+             `finding B04-1 of the fourth deep review of block 2`"
+                .to_owned()
+        )),
+        "`last` names no review"
+    );
+}
+
+#[test]
+fn reads_no_message_dependabot_signs_and_every_other_alike() {
+    // Dependabot's message for an action's update, as the train of 2026-11-30 holds it (its
+    // author rewritten by the rebase, its sign-off kept): its compare link cites the
+    // action's own commits, which name none of main.
+    let signed = "ci: Bump taiki-e/install-action from 2.90.3 to 2.90.7\n\n- [Commits](https://github.com/taiki-e/install-action/compare/cfdb7ed4ccc7c7dce37759eae89dc5674b469b39...25f51f6b1bf4e18876107cece836f4f77ac17c8c)\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>";
+    assert_eq!(
+        crate::DEPENDABOT_SIGN_OFF,
+        "Signed-off-by: dependabot[bot] <support@github.com>"
+    );
+    let main = format!("{FIRST}\n");
+    assert_eq!(
+        crate::citations_gate(&log(&[signed]), &main),
+        Ok(()),
+        "signed by Dependabot"
+    );
+    let refused = Err(Failure::from(
+        "the history breaks the citation rules: commit 1a1a1a1: it cites \
+         `25f51f6b1bf4e18876107cece836f4f77ac17c8c`, \
+         `cfdb7ed4ccc7c7dce37759eae89dc5674b469b39`, which names no commit of main (a \
+         branch's is rewritten by a rebase): name a change by its subject, or by its date \
+         and its content"
+            .to_owned(),
+    ));
+    for (message, what) in [
+        (
+            signed.replace("Signed-off-by: dependabot[bot] <support@github.com>\n", ""),
+            "no sign-off",
+        ),
+        (
+            signed.replace("<support@github.com>", "<someone@example.com>"),
+            "another signer",
+        ),
+        (
+            signed.replace("Signed-off-by:", "> Signed-off-by:"),
+            "the line quoted",
+        ),
+        (
+            signed.replace(
+                "Signed-off-by: dependabot[bot] <support@github.com>",
+                "Signed-off-by: dependabot[bot] <support@github.com>.",
+            ),
+            "more on its line",
+        ),
+    ] {
+        assert_eq!(
+            crate::citations_gate(&log(&[&message]), &main),
+            refused,
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn reads_github_s_merge_only_as_the_commit_checked_out() {
+    let merge = format!("Merge {SECOND} into {FIRST}");
+    let main = format!("{FIRST}\n");
+    assert_eq!(
+        crate::citations_gate(&log(&[&merge]), &main),
+        Ok(()),
+        "checked out"
+    );
+    assert_eq!(
+        crate::citations_gate(&log(&["docs: plain", &merge]), &main),
+        Err(Failure::from(format!(
+            "the history breaks the citation rules: commit 2b2b2b2: it cites `{SECOND}`, which \
+             names no commit of main (a branch's is rewritten by a rebase): name a change by its \
+             subject, or by its date and its content"
+        ))),
+        "anywhere else"
+    );
+    assert_eq!(crate::citations_gate("", ""), Ok(()), "no commit");
+}
+
+#[test]
+fn reads_the_messages_after_the_boundary_from_real_git() {
+    let repo = scratch("citations");
+    let _init = hermetic_git(&repo, &["init", "--quiet"]);
+    let commit = |message: &str| {
+        let _made = hermetic_git(
+            &repo,
+            &["commit", "--quiet", "--allow-empty", "-m", message],
+        );
+        hermetic_git(&repo, &["rev-parse", "HEAD"])
+            .trim()
+            .to_owned()
+    };
+    let _before = commit("docs: before the boundary, D15");
+    let since = commit("docs: the boundary itself, D16");
+    let after = commit("docs: after it\n\nAs D17 says, wrapped\nacross lines: D3-4.");
+    let mut runner = system(repo.path());
+    let listed = runner
+        .capture(&crate::citations_log_command(&since))
+        .expect("git log");
+    let short: String = after.chars().take(7).collect();
+    assert_eq!(
+        crate::citations_gate(&listed, &format!("{since}\n")),
+        Err(Failure {
+            summary: "the history breaks the citation rules: 2 problems, listed above".to_owned(),
+            details: vec![
+                format!(
+                    "commit {short}: it cites the findings `D3-4` before naming their deep review \
+                     in full: name it at its first finding, as `finding B04-1 of the fourth deep \
+                     review of block 2`"
+                ),
+                format!(
+                    "commit {short}: it cites `D17` bare, which reads as a finding of a review it \
+                     does not name: write a decision as `decision D15`"
+                ),
+            ],
+            usage: false,
+        }),
+        "the commits after the boundary only, their whole messages"
     );
 }
