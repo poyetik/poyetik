@@ -1918,7 +1918,7 @@
           "done": true
         },
         {
-          "title": "The preflight refuses every variable that changes which GPU driver the tests run on: the Vulkan loader's driver filters and layers, and the software renderer's own, besides the driver lists it already refuses",
+          "title": "The preflight refuses every variable of the GPU drivers' families (the Vulkan loader's, Mesa's and its software renderer's, Metal's), but a reviewed list of exceptions that only name the machine's driver or only log, and the dynamic linker's preloads; the switches of the layers installed on a machine are out of its reach",
           "done": true
         },
         {
