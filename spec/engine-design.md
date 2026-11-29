@@ -350,6 +350,14 @@ Building off the audio thread, per host:
 - **browser**: built inside the engine's WebAssembly instance in **slices of bounded work per render quantum**, while the old plan keeps playing, from memory reserved in advance so that the module's memory never grows on the audio thread; when cross-origin isolation and WebAssembly threads are available, built by a worker in shared memory instead. An edit too large for the reserved memory creates a second engine processor and crossfades the two in the browser's audio graph.
 - The construction of the browser's engine processor itself (compiling, instantiating, the first plan) stays on the audio thread, once, before it renders: bounded and measured on the three browser engines (step 3).
 
+Sub-decisions:
+
+- **A box's identity is part of its bits** (decided 2026-11-28). A box's identifier orders execution among the boxes ready at the same frame and the terms of every sum into an inlet (decision 28), and carries its state across a swap. So later steps keep these properties:
+  - format version 2's 128-bit identifiers are compared as unsigned 128-bit values, never by their text unless its order is proven the same, tested at equal prefixes and with the top bit set; no second key orders boxes and cables beside them (#3 step 5);
+  - the migration from version 1 maps its integers to identifiers in the same order, held by a law that a migrated patch renders the same bits, with a fixture of a mapping that reorders two identifiers, which the law refuses (#3 step 5);
+  - an identifier, once given, is never regenerated; a copied box takes a new one, and the place it then takes in the order is part of the render identity (`patch-format.md`, "The document's layers");
+  - edits are swapped in batches: one plan built for the state after a batch, one swap event; a newer batch replaces a stale build in flight, never queues behind it, which is live only: an offline render replays the swaps the log records, each with the patch it installed (decision 19) (#12 step 30, #31 step 6).
+
 **Why.** Live coding and live patching need edits that are heard immediately and never click.
 
 Why the browser's plan is built in the worklet's own instance:
@@ -580,6 +588,7 @@ Sub-decisions:
   - a box's state is a record of its box type, its state version and its bytes, and a composed state is a list of such records keyed by inner box id, kept bit for bit by the compiled form, so that a swap in either direction copies each record (#12 steps 28 and 30, decision 24);
   - a module is compiled and its memory reserved off the audio thread, and the audio thread only attaches it, at a frame, in bounded work (#12 steps 30 and 40);
   - in the strict mode, a compiled subpatch gives the bits of the same subpatch played by the plan, over the whole test matrix: the same operations in the same order (decisions 10, 11 and 28, and *Compile-friendly* above); under an arithmetic profile of decision 10, it may differ by that profile's stated margin only.
+- **A parameter's taper** (decided 2026-11-28): an optional field of a parameter's description, the mapping from a normalized value in [0, 1] to the parameter's range, so that an exported plugin's automation, the editor and the public API map the same value to the same bits everywhere; a pure function of the math layer, versioned with the box type and tested at both ends of its domain and at each point where its formula changes; added to the box contract by a minor version before its 1.0 (#29 step 3).
 - **Routing is resolved when the plan is built**: sends and receives by name, buses, watched cables and named destinations all become direct edges in the plan; nothing is looked up by name while processing. Changing a route is a patch edit, played through a hot swap (decision 15).
 - **Externals are referenced by content**: a patch names an external by the SHA-256 of its module, with a readable name, so the same patch always plays the same external.
 

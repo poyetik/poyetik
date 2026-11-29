@@ -10,7 +10,7 @@
       "column": "next",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-07",
-      "updatedAt": "2026-11-27",
+      "updatedAt": "2026-11-29",
       "tasks": [
         {
           "title": "Version 1: boxes, parameters and cables (spec/patch-format.md, read by audio-patch)",
@@ -42,6 +42,10 @@
         },
         {
           "title": "The format of each engine decision that adds to a patch, with the step that builds it (spec/engine-design.md, each decision's Consequences): subpatches with their block and resampling; message cables, the order of an outlet's cables and message contents; the event quantum; channel layouts; box state; the seed; external references and resources; cables between discontinuity ports; time maps, meters, grooves and transports",
+          "done": false
+        },
+        {
+          "title": "The document's layers (spec/patch-format.md, \"The document's layers\"): semantics, views and metadata; the render identity, the SHA-256 of the semantics in canonical form, specified with its vectors and read by two independent readers; positions as integers of at most 2^24 in magnitude in a view's unit; endpoints as param and display boxes, a control of the interface view bound to one by its identifier; held by tests that an edit of a view or of the metadata keeps the render identity, that an edit changing the semantics changes it, and that one patch laid out under two locales and two fonts gives the same document bits",
           "done": false
         }
       ]
@@ -136,10 +140,10 @@
       "column": "next",
       "milestone": "M2 Editor",
       "createdAt": "2026-11-09",
-      "updatedAt": "2026-11-25",
+      "updatedAt": "2026-11-29",
       "tasks": [
         {
-          "title": "Patch model and command layer: every edit a command (add, remove, move, connect, disconnect, set parameter), each tested for success, rejection and undo/redo round trip, with property tests over random command sequences",
+          "title": "Patch model and command layer: every edit a command (add, remove, move, connect, disconnect, set parameter), an operation naming the objects it touches by their identifiers, its inverse computed when it is applied, undo and redo kept per author; each tested for success, rejection and undo/redo round trip, with property tests over random command sequences and a property test that commands on disjoint objects commute",
           "done": false
         },
         {
@@ -210,7 +214,7 @@
       "column": "next",
       "milestone": "",
       "createdAt": "2026-11-09",
-      "updatedAt": "2026-11-26",
+      "updatedAt": "2026-11-29",
       "tasks": [
         {
           "title": "License chosen by the maintainer",
@@ -221,7 +225,7 @@
           "done": false
         },
         {
-          "title": "Stabilize the public API: entry points, host settings, events, the box contract, versioned; the box contract's 1.0: its major version 0 closed once the contents of #12 steps 15, 16, 18 and 41 are in it, one module instance per box kept or replaced after measuring it against one instance per box type in memory and in loading time, the bound on a module's description chosen",
+          "title": "Stabilize the public API: entry points, host settings, events, the box contract, versioned; the box contract's 1.0: its major version 0 closed once the contents of #12 steps 15, 16, 18 and 41 are in it, one module instance per box kept or replaced after measuring it against one instance per box type in memory and in loading time, the bound on a module's description chosen; the parameter taper (spec/engine-design.md, decision 25) added by a minor version before it",
           "done": false
         },
         {
