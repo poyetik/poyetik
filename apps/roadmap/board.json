@@ -1675,7 +1675,7 @@
           "done": false
         },
         {
-          "title": "Proof tiers declared per visual box: exact (logic, CPU reference, integer GPU operations if proven), measured (floating-point GPU within derived thresholds), not guaranteed; shown by the editor",
+          "title": "Proof tiers declared per visual box: exact (logic, CPU reference, integer GPU operations if proven), measured (floating-point GPU within derived thresholds), not guaranteed; shown by the editor; an exact-tier box's shader relying on no contraction or reassociation a translator may choose (the shader linter's rule), and, where a GPU's choice of contraction cannot be ruled out, that choice probed per adapter at start against the CPU reference's bits, a box falling back to the measured tier on an adapter whose probe disagrees, the fallback recorded with the adapter",
           "done": false
         },
         {
