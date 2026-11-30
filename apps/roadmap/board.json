@@ -975,7 +975,7 @@
           "done": false
         },
         {
-          "title": "Pin gate: audio-cli holds CrateRole::CaseReader like visual-cli, so that a new dependency of its case reader must be reviewed bit-defining and pinned, and so must every crate a case reader reaches through normal dependencies (fpenv and audio-battery today); and the features a crate relies on (serde_json's float_roundtrip in audio-cli, a case's decimals, and audio-patch, a parameter's value) are held by a gate on the manifests",
+          "title": "Pin gate: audio-cli holds CrateRole::CaseReader like visual-cli, so that a new dependency of its case reader must be reviewed bit-defining and pinned, and so must every crate a case reader reaches through normal or build dependencies; and the features a crate relies on (serde_json's float_roundtrip in audio-cli, a case's decimals, in audio-patch, a parameter's value, and in audio-host's tests, the cases they read) are held by a gate on the manifests",
           "done": true
         },
         {
@@ -1412,6 +1412,14 @@
         },
         {
           "title": "poyetik/inferred-type-parameters accepts, or states as refused in its doc, a parameter carried by the first element of a rest tuple (...args: [T, ...unknown[]]) and one fixed only by the constraint of another parameter (U extends T, given a U), with fixtures",
+          "done": false
+        },
+        {
+          "title": "features_gate reads a relied dependency only where every build has it: an entry for one target only, or an optional one, requests nothing for the crate's other builds; require an entry with no target that is not optional, or check every entry of the name, with a fixture of each",
+          "done": false
+        },
+        {
+          "title": "History's changes_behavior reads the breaking footers from the citations gate's one list (BREAKING_FOOTERS, shared), so that a BREAKING-CHANGE: footer counts as a change of behavior as BREAKING CHANGE: does, with a fixture of each",
           "done": false
         }
       ]
