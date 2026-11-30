@@ -38,6 +38,8 @@ struct Memory {
     dirs: BTreeSet<PathBuf>,
     /// Whether every directory's creation fails.
     no_dirs: bool,
+    /// The length of every append, in order.
+    appends: Vec<usize>,
 }
 
 impl Memory {
@@ -112,6 +114,7 @@ impl Files for Memory {
             .get_mut(path)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such file"))?
             .extend_from_slice(bytes);
+        self.appends.push(bytes.len());
         Ok(())
     }
 
@@ -1887,6 +1890,33 @@ fn exports_every_case_row_by_row_as_its_hash_reads_it() {
         memory.dirs.contains(Path::new("o")),
         "its directory created"
     );
+}
+
+#[test]
+fn appends_a_case_in_pieces_of_whole_rows_of_at_least_a_mib_then_what_is_left() {
+    // Rows of 16 384 pixels are 256 KiB: four make the first piece of 1 MiB.
+    let case = |height: u32| {
+        format!(
+            r#"{{"rate": [60, 1], "width": 16384, "height": {height}, "first": 0, "images": 1, "square": {{"side": 32768, "cycle": [1, 1]}}}}"#
+        )
+    };
+    for (height, appends) in [
+        (1, vec![262_144]),
+        (4, vec![1_048_576]),
+        (5, vec![1_048_576, 262_144]),
+        (9, vec![1_048_576, 1_048_576, 262_144]),
+    ] {
+        let text = case(height);
+        let mut memory = Memory::with(&[("d/cases/wide.json", text.as_str())]);
+        let (result, _) = run_words(&mut memory, &["export", "d", "o"]);
+        assert_eq!(result, Ok(()), "{height} rows");
+        assert_eq!(memory.appends, appends, "{height} rows");
+        let written = memory
+            .files
+            .get(Path::new("o/wide.rgba32f"))
+            .expect("exported");
+        assert_eq!(hash_of_export(&text, written), hash(&text), "{height} rows");
+    }
 }
 
 #[test]

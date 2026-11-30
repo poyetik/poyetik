@@ -635,10 +635,17 @@ fn bless(
     )
 }
 
+/// The bytes `export` gathers before it appends them, in whole rows: 1 MiB, so that a case
+/// costs one append per MiB written, not one per row (at the limits, 2²⁸ pixels in rows of one
+/// pixel, 1.6 × 10⁸ rows), and holds at most this and one row (256 KiB at the widest) in memory.
+const APPEND_BYTES: usize = 1 << 20;
+
 /// Writes the images of every case of `<dir>/cases` to `<out>/<case>.rgba32f`, each image made
 /// by `image` ([`Seams`]): each value a little-endian 32-bit float, row by row from the top,
-/// image after image (`spec/image-hash.md`, "Exported images"), the file started empty, then appended to one row at a time, so that no
-/// case is held whole; then says what it wrote, case by case: its size, not its hash, which the
+/// image after image (`spec/image-hash.md`, "Exported images"), the file started empty, then
+/// appended to in pieces of whole rows, each the first to reach [`APPEND_BYTES`] and the last
+/// what is left, so that no case is held whole and the appends are bounded by the bytes
+/// written, not by the rows; then says what it wrote, case by case: its size, not its hash, which the
 /// export never computes (it never holds a case whole; the oracle rehashes the file).
 ///
 /// Every case is read and checked first, as `audio-cli export` does, so that an unreadable or
@@ -669,9 +676,13 @@ fn export(
         files.write(&target, &[]).map_err(cannot_write)?;
         let mut bytes = Vec::new();
         case.rows_with(image, &mut |row| {
-            bytes.clear();
             bytes.extend(row.iter().flat_map(|value| value.to_le_bytes()));
-            files.append(&target, &bytes)
+            if bytes.len() < APPEND_BYTES {
+                return Ok(());
+            }
+            let appended = files.append(&target, &bytes);
+            bytes.clear();
+            appended
         })
         .map_err(|error| {
             CliError::Failed(format!(
@@ -681,6 +692,9 @@ fn export(
             ))
         })?
         .map_err(cannot_write)?;
+        if !bytes.is_empty() {
+            files.append(&target, &bytes).map_err(cannot_write)?;
+        }
         let size = case.size();
         say(
             out,
