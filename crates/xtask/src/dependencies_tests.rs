@@ -710,7 +710,7 @@ fn requires_every_third_party_build_script_and_procedural_macro_to_be_reviewed()
     let root = r#"{"packages":[{"name":"audio-core","version":"0.6.0","source":null,"targets":[{"kind":["custom-build"]}]},{"name":"libm","version":"0.2.16","source":"registry+x","targets":[{"kind":["lib"]},{"kind":["custom-build"]}]},{"name":"serde_derive","version":"1.0.0","source":"registry+x","targets":[{"kind":["proc-macro"]}]},{"name":"itoa","version":"1.0.0","source":"registry+x","targets":[{"kind":["lib"]}]}]}"#;
     let gpu = r#"{"packages":[{"name":"libm","version":"0.2.16","source":"registry+x","targets":[{"kind":["custom-build"]}]},{"name":"rustversion","version":"1.0.23","source":"registry+x","targets":[{"kind":["proc-macro"]},{"kind":["custom-build"]}]}]}"#;
     let metadata = [root.to_owned(), gpu.to_owned()];
-    let reviewed = "# A comment.\nlibm@0.2.16 (build script) -- emits cfgs\nrustversion@1.0.23 (build script) -- probes rustc\nrustversion@1.0.23 (proc macro) -- reads its version\nserde_derive@1.0.0 (proc macro) -- derives from tokens\n";
+    let reviewed = "# A comment.\nlibm@0.2.16 (build script) -- emits cfgs\nrustversion@1.0.23 (build script) -- probes rustc\nrustversion@1.0.23 (proc macro) -- reads rustc's version; reads no CARGO_PKG_VERSION of the crate it expands in\nserde_derive@1.0.0 (proc macro) -- derives from tokens; expands in no crate of either workspace\n";
     assert_eq!(
         crate::build_time_gate(&metadata, reviewed),
         Ok(()),
@@ -720,9 +720,10 @@ fn requires_every_third_party_build_script_and_procedural_macro_to_be_reviewed()
     assert_eq!(
         crate::build_time_gate(
             &metadata,
-            &reviewed
-                .replace("libm@0.2.16", "libm@0.2.15")
-                .replace(" -- derives from tokens", "")
+            &reviewed.replace("libm@0.2.16", "libm@0.2.15").replace(
+                " -- derives from tokens; expands in no crate of either workspace",
+                ""
+            )
         ),
         found(
             "code third-party crates run at build time must be reviewed in build-time-code.txt",
@@ -734,6 +735,35 @@ fn requires_every_third_party_build_script_and_procedural_macro_to_be_reviewed()
             ]
         ),
         "a new version, a review without a reason"
+    );
+    assert_eq!(
+        crate::build_time_gate(
+            &metadata,
+            &reviewed
+                .replace("reads no CARGO_PKG_VERSION", "reads no version")
+                .replace(
+                    "expands in no crate of either workspace",
+                    "expands elsewhere"
+                )
+                .replace(
+                    "(build script) -- emits cfgs",
+                    "(build script) -- emits cfgs, reads nothing"
+                )
+        ),
+        found(
+            "code third-party crates run at build time must be reviewed in build-time-code.txt",
+            &[
+                "rustversion@1.0.23 (proc macro): its review states neither that it reads no \
+                 CARGO_PKG_VERSION of the crate it expands in nor that it expands in no crate of \
+                 either workspace"
+                    .to_owned(),
+                "serde_derive@1.0.0 (proc macro): its review states neither that it reads no \
+                 CARGO_PKG_VERSION of the crate it expands in nor that it expands in no crate of \
+                 either workspace"
+                    .to_owned(),
+            ]
+        ),
+        "a procedural macro's review that states neither clause; a build script's needs none"
     );
     assert_eq!(
         crate::build_time_gate(&["{".to_owned()], "").map_err(|failure| failure.summary),
