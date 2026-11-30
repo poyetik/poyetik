@@ -1159,7 +1159,7 @@
           "done": false
         },
         {
-          "title": "History gate on breaking marks and citations: from a new pin of the history gate, a commit with ! adds or rewrites a Breaking entry or carries a BREAKING CHANGE: footer, and a commit body cites no hash outside the history, and cites a deep review's finding in the qualified form the first time it cites that review, its later ids of that review then short (keyed on the review's letter), never a bare decision id nor a short id of a review it has not qualified; and no tracked file names a commit by its hash (a hexadecimal token of seven characters or more that resolves to a commit), since a rebase rewrites it: a measurement or a change is named by its date and content",
+          "title": "History gate on breaking marks and citations: from a new pin of the history gate, a commit with ! adds or rewrites a Breaking entry or carries a BREAKING CHANGE: footer that says what breaks, and a commit body cites no hash outside the history, and cites a deep review's finding in the qualified form before its short ids, a short id coming after a deep review named in full (the review it names, keyed per review, is step 196), never a bare decision id; and no tracked file names a commit by its hash (a hexadecimal token of seven characters or more that resolves to a commit), since a rebase rewrites it: a measurement or a change is named by its date and content",
           "done": true
         },
         {
@@ -1368,10 +1368,34 @@
         },
         {
           "title": "The history gate holds every commit to the released sections of CHANGELOG.md: no commit changes a released section (the text under a ## [X.Y.Z] - date heading) its parent holds, read through git cat-file blob for the commit and its parent, so that a rebase that drops an entry into a released section fails at that commit, not only at the tip, which released_sections_gate reads against main; the exception the version commit alone, recognized by the shape the version gate checks (its new heading, the [Unreleased] entries moved under it unchanged), so that a version commit that also edits an older section is refused; each refusal with its fixture, through the step that runs it and against real git",
-          "done": false
+          "done": true
         },
         {
           "title": "commit_hashes_gate reads only the prose of SOURCE_KINDS, never a data file: conformance/visual/display.json holds about 16,000 words of eight hexadecimal digits (float bit patterns), each of which comes to name a commit with a probability of about 1/16^8 per new commit (an eight-digit word is one of 16^8 values), so about 16,000 x 1/16^8, 3.7e-6, per new commit, a false refusal, never a missed one; the scope gate's list of kinds the source, a data file's hash-like word accepted with its fixture",
+          "done": false
+        },
+        {
+          "title": "Short ids keyed per review in citations_gate: a short id of a deep review's finding passes only after its own review is named in full, keyed on the review it names, never after another review's; one review named in a message lets every later short id pass until then",
+          "done": false
+        },
+        {
+          "title": "released_history_gate from a pin of the history gate: read every commit since a pinned commit of main, not only those after the merge base, so that a commit pushed to main with --no-verify (the second exception to the hooks) that edits a released section is read by the full run on main that follows it",
+          "done": false
+        },
+        {
+          "title": "released_history_gate tells a missing [Unreleased] heading from an empty [Unreleased]: a commit whose changelog lacks the heading is refused, with a fixture of a version commit that drops it",
+          "done": false
+        },
+        {
+          "title": "citations_gate ends a list of ids, and the look back before a bare decision id, at the end of a sentence (a period, a semicolon, a colon), so that a bare id after another sentence's decision id is refused, with a fixture for each mark",
+          "done": false
+        },
+        {
+          "title": "The history gates refuse a log record without its field separator, naming it, instead of reading it as empty or dropping it (citations_gate, marked_commits, listed_commits), with a fixture",
+          "done": false
+        },
+        {
+          "title": "citations_gate reads a hash a message cites against the history of origin/main, not of the merge base, so that a commit that reached main after the branch forked is a commit of main; a word of hexadecimal digits that names no commit (a float's bits) is exempted by its context or stated as the limit",
           "done": false
         }
       ]
