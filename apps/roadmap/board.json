@@ -1337,6 +1337,10 @@
         {
           "title": "Each job of the check's matrix installs only what its part's steps need: cargo xtask installs --part <part> names, from the part's preflight and from whether its steps run a browser or the GPU, the installs beyond the actions (the nightly toolchain, cargo-fuzz, Playwright's browsers, the audio sink, lavapipe), which the job's shell steps run alone, so that the workflow gains no condition and the workflow gate still holds it to xtask's text; a law refuses a part whose steps run a browser without Playwright and the sink or the GPU without lavapipe, and a part that installs what none of its steps uses; a missing install fails its job, never skips a step, so that no proof is lost; the gain recorded in crates/xtask/README.md from the green full run 46266282980 on main (2026-11-29): Playwright and the audio sink took 48 to 89 s per job, the twelve jobs that run no browser (rust, coverage, Miri, the gates and the eight mutation shards) spending 793 s on them, about 13 of the run's 800 runner-minutes (under 2%), lavapipe 5 to 9 s per job; a Windows job, once one exists, held to the same law",
           "done": false
+        },
+        {
+          "title": "audio-host's own unit tests prove what two unviable reviews of its engine rest on: Blocks::as_ptr is the address of the first block in each render format (a safe pointer comparison), so that a wrong address that is not null fails a test of the mutated crate; and no box of the built-in registry is offline-only, a tripwire whose message says to add the test that the engine refuses such a box in a live plan and to name it in the review of engine::plan built in another execution mode; then both reviews in mutants-unviable.txt name these tests",
+          "done": false
         }
       ]
     },
