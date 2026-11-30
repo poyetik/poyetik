@@ -40,6 +40,8 @@ struct Memory {
     no_dirs: bool,
     /// The length of every append, in order.
     appends: Vec<usize>,
+    /// The length of every append refused, in order.
+    refused_appends: Vec<usize>,
 }
 
 impl Memory {
@@ -108,6 +110,7 @@ impl Files for Memory {
     /// Appends to a file the memory holds, refused as a write is, and for a file missing.
     fn append(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         if self.read_only || self.unappendable.as_deref() == Some(path) {
+            self.refused_appends.push(bytes.len());
             return Err(io::Error::other("read-only"));
         }
         self.files
@@ -1917,6 +1920,35 @@ fn appends_a_case_in_pieces_of_whole_rows_of_at_least_a_mib_then_what_is_left() 
             .expect("exported");
         assert_eq!(hash_of_export(&text, written), hash(&text), "{height} rows");
     }
+}
+
+#[test]
+fn stops_a_case_at_its_first_piece_refused() {
+    // Nine rows of 256 KiB make two full pieces then a last one: the first refused stops the
+    // export there, its error named, with no other append tried and the file left empty.
+    let text = r#"{"rate": [60, 1], "width": 16384, "height": 9, "first": 0, "images": 1, "square": {"side": 32768, "cycle": [1, 1]}}"#;
+    let mut memory = Memory::with(&[("d/cases/wide.json", text)]);
+    memory.unappendable = Some(PathBuf::from("o/wide.rgba32f"));
+    assert_eq!(
+        run_words(&mut memory, &["export", "d", "o"]),
+        (
+            Err(CliError::Failed(
+                "cannot write o/wide.rgba32f: read-only".to_owned()
+            )),
+            String::new()
+        ),
+        "the first piece refused"
+    );
+    assert_eq!(
+        memory.refused_appends,
+        vec![1_048_576],
+        "the first full piece refused, no other append tried"
+    );
+    assert_eq!(
+        memory.files.get(Path::new("o/wide.rgba32f")),
+        Some(&Vec::new()),
+        "the file left empty"
+    );
 }
 
 #[test]

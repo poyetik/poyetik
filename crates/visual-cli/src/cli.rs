@@ -637,7 +637,8 @@ fn bless(
 
 /// The bytes `export` gathers before it appends them, in whole rows: 1 MiB, so that a case
 /// costs one append per MiB written, not one per row (at the limits, 2²⁸ pixels in rows of one
-/// pixel, 1.6 × 10⁸ rows), and holds at most this and one row (256 KiB at the widest) in memory.
+/// pixel, 1.6 × 10⁸ rows), gathering at most this and one row (256 KiB at the widest) at a
+/// time, never a case whole (the buffer's capacity is the vector's own growth, not bounded by this).
 const APPEND_BYTES: usize = 1 << 20;
 
 /// Writes the images of every case of `<dir>/cases` to `<out>/<case>.rgba32f`, each image made
