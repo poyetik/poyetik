@@ -1344,7 +1344,7 @@
         },
         {
           "title": "audio-host's own unit tests prove what two unviable reviews of its engine rest on: Blocks::as_ptr is the address of the first block in each render format (a safe pointer comparison), so that a wrong address that is not null fails a test of the mutated crate; and engine::plan's review, whose viable variants include a plan built in another execution mode, which renders alike while no box of the built-in registry is offline-only, names a tripwire test asserting that none is, whose message says to add the test that the engine refuses such a box in a live plan; then both reviews in mutants-unviable.txt name these tests",
-          "done": false
+          "done": true
         },
         {
           "title": "The flush points' rounding under each host's flush-to-zero held to a test, as fpenv's flushes_at_the_rounding_to_binary32_as_each_mode_decides_tininess holds the rounding to binary32: the limiter's product of a sample and its gain (math::with_gain), in both formats and of each sign, and the oscillator's binary32 output, its binary64 output and negative side shown unreachable, each given results whose exact magnitude lies in each half of the range just below the smallest normal of its format ([2^-126 − 2^-150, 2^-126) in binary32, [2^-1022 − 2^-1075, 2^-1022) in binary64), asserted the smallest normal in the default mode, a zero of its sign under a flush deciding tininess before rounding, and a zero in the lower half only under one deciding it after, on x86_64 in CI and aarch64 by cargo xtask check --native, so that spec/limitations.md's entry is a measured fact on each architecture",
