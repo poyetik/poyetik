@@ -125,7 +125,8 @@ const DEFAULT_PIPELINE: &[&str] = &[
     "typescript scope gate of tooling/config",
     "fresh target/conformance target/visual-conformance",
     "Root: cargo run --package audio-cli --locked --quiet -- export conformance target/conformance",
-    "Root: cargo run --package visual-cli --locked --quiet -- export conformance/visual target/visual-conformance",
+    "Root: cargo run --release --package visual-cli --locked --quiet -- export conformance/visual target/visual-conformance",
+    "Root: cargo build --package visual-cli --locked --quiet",
     "Package(\"tooling/oracle\"): pnpm run typecheck",
     "Package(\"tooling/oracle\"): pnpm run lint",
     "Package(\"tooling/oracle\"): pnpm run test",
@@ -314,6 +315,7 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Fresh conformance export directories",
     "Conformance export (native WAV files)",
     "Visual conformance export (the images of every visual case)",
+    "Build of visual-cli unoptimized, for the oracle's differential test",
     "Conformance oracle (independent, TypeScript): typecheck",
     "Conformance oracle (independent, TypeScript): lint",
     "Conformance oracle (independent, TypeScript): test",
@@ -954,7 +956,10 @@ fn runs_every_step_and_reports_success() {
     // Three of the commands are the doc tests' with their error codes checked: the
     // fixture's, then each workspace's; one per package another uses is its build, prepared
     // for them; one is the visual corpus's export.
-    let commands = 83 + 2 * (visual_crates() + visual_binaries()) + crate::needed_builds().len();
+    // One more command than the 83: the unoptimized build of visual-cli for the oracle's
+    // differential test.
+    let commands =
+        83 + 1 + 2 * (visual_crates() + visual_binaries()) + crate::needed_builds().len();
     let read = counted_reads()
         + tied_reads()
         // It reads the two license statements, README.md and CLAUDE.md, and CLAUDE.md, a

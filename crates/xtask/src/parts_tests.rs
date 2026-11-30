@@ -115,12 +115,13 @@ fn runs_each_part_of_the_full_check_as_its_own_job() {
         "Miri alone"
     );
     assert_eq!(
-        lines("tooling-oracle").get(3..7).map(<[String]>::to_vec),
+        lines("tooling-oracle").get(3..8).map(<[String]>::to_vec),
         Some(
             [
                 "fresh target/conformance target/visual-conformance",
                 "Root: cargo run --package audio-cli --locked --quiet -- export conformance target/conformance",
-                "Root: cargo run --package visual-cli --locked --quiet -- export conformance/visual target/visual-conformance",
+                "Root: cargo run --release --package visual-cli --locked --quiet -- export conformance/visual target/visual-conformance",
+                "Root: cargo build --package visual-cli --locked --quiet",
                 "Root: pnpm install --frozen-lockfile",
             ]
             .map(str::to_owned)
@@ -152,6 +153,7 @@ fn runs_each_part_of_the_full_check_as_its_own_job() {
             "Fresh conformance export directories",
             "Conformance export (native WAV files)",
             "Visual conformance export (the images of every visual case)",
+            "Build of visual-cli unoptimized, for the oracle's differential test",
             "JavaScript dependencies",
             "Fresh TypeScript report directories",
             "Fresh TypeScript build outputs",
@@ -272,6 +274,8 @@ fn the_parts_run_every_step_of_the_full_check_once() {
         steps_run,
         (23 + added_packages()) * 4
             + (124 + visual_steps() + added_package_steps() - 4 - 8 - 2)
+            // The unoptimized build of visual-cli for the oracle's differential test.
+            + 1
             + 12 * 2
             + 1
             + 1
