@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `visual_cli::Files` has two methods every implementation provides: `append`, appending to a file that exists, so that the export writes a large case piece by piece, and `create_dir_all`, creating a directory with every directory above it that is missing, so that the export creates `<out>`.
 - The GPU's wgpu instance (`visual-gpu`) is made with every choice explicit, so that it depends neither on the machine nor on the build: a release build's flags in every build, where a debug build's defaults wrote debug SPIR-V and loaded the validation layer when one was installed, so that the tests run the modules a release ships; and on DirectX 12 the FXC shader compiler, part of Windows, where wgpu's default searched the DLL search path for DXC's library.
 
+### Fixed
+
+- A limiter setting is checked as a parameter is taken (`spec/engine-design.md`, decisions 11 and 12): `Setting::checked`, and so every setting of `LimiterSettings` and the maximum lookahead, takes a value in (−2^-126, 2^-126) as a zero of its sign before comparing it with its range, so that it is accepted (the ceiling at 0 dBTP, the adaptivity at 0) or refused (the lookahead, the maximum lookahead, the release) alike on every host, where a host flushing subnormal numbers answered otherwise for 2^-1074 than one keeping them; one past a range's end of zero is now ±2^-126. A range's bound is told reachable from bits an optimizing build cannot turn into a float comparison, which LLVM did at opt-level 2, answering otherwise under flush-to-zero.
+
 ## [0.19.2] - 2026-12-05
 
 ### Fixed

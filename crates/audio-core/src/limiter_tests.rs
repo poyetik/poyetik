@@ -398,7 +398,21 @@ fn accepts_each_setting_at_its_limits_and_refuses_one_past() {
                 "{setting:?} at its {end} end, taken as it is"
             );
         }
-        for refused in [low.next_down(), high.next_up(), f64::NAN, f64::INFINITY] {
+        // One past an end of zero is ±2^-126: every value nearer zero is taken as a zero of
+        // its sign, which the range holds (`takes_a_setting_below_the_smallest_normal_binary32_as_a_zero_of_its_sign`).
+        let past = |end: f64, beyond: fn(f64) -> f64| {
+            if end.to_bits() & !(1_u64 << 63_u32) == 0 {
+                beyond(0.0).signum() * f64::from(f32::MIN_POSITIVE)
+            } else {
+                beyond(end)
+            }
+        };
+        for refused in [
+            past(low, f64::next_down),
+            past(high, f64::next_up),
+            f64::NAN,
+            f64::INFINITY,
+        ] {
             assert_eq!(
                 with(index, refused)
                     .map(|_| ())
@@ -608,6 +622,90 @@ fn checks_one_setting_at_its_limits() {
             "{setting:?} {refused}"
         );
     }
+}
+
+/// Every setting at the values a parameter takes as zero (below 2^-126 in magnitude, either
+/// sign, the smallest binary64 subnormal and the largest value below 2^-126 included) and at
+/// ±2^-126, which it keeps, with the answer decision 11's rule gives, as bits: a value it
+/// takes as zero is checked as a zero of its sign, so that the ranges ending at zero (the
+/// ceiling's top, the adaptivity's bottom) accept it as that zero and the others refuse it.
+fn subnormal_settings() -> Vec<(Setting, f64, Result<u64, ()>)> {
+    let tiny = [
+        f64::from_bits(1),                     // 2^-1074
+        f64::MIN_POSITIVE / 2.0_f64,           // 2^-1023, subnormal in binary64
+        f64::from_bits(0x380f_ffff_ffff_ffff), // the largest below 2^-126
+    ];
+    let smallest_normal_32 = f64::from(f32::MIN_POSITIVE); // 2^-126, kept
+    let mut cases = Vec::new();
+    for setting in [
+        Setting::Ceiling,
+        Setting::Lookahead,
+        Setting::MaximumLookahead,
+        Setting::Release,
+        Setting::Adaptivity,
+    ] {
+        // Whether the range ends at zero above (the ceiling) or below (the adaptivity).
+        let (zero_top, zero_bottom) = (setting == Setting::Ceiling, setting == Setting::Adaptivity);
+        for magnitude in tiny {
+            for sign in [0_u64, 1_u64 << 63_u32] {
+                let given = f64::from_bits(magnitude.to_bits() | sign);
+                let answer = if zero_top || zero_bottom {
+                    Ok(sign)
+                } else {
+                    Err(())
+                };
+                cases.push((setting, given, answer));
+            }
+        }
+        for (kept, accepted) in [
+            (smallest_normal_32, zero_bottom),
+            (-smallest_normal_32, zero_top),
+        ] {
+            cases.push((
+                setting,
+                kept,
+                if accepted {
+                    Ok(kept.to_bits())
+                } else {
+                    Err(())
+                },
+            ));
+        }
+    }
+    cases
+}
+
+/// What [`Setting::checked`] answers for each of [`subnormal_settings`], as bits.
+fn subnormal_answers() -> Vec<Result<u64, ()>> {
+    subnormal_settings()
+        .into_iter()
+        .map(|(setting, given, _)| {
+            setting
+                .checked(value(given))
+                .map(|kept| kept.raw().to_bits())
+                .map_err(|_| ())
+        })
+        .collect()
+}
+
+#[test]
+fn takes_a_setting_below_the_smallest_normal_binary32_as_a_zero_of_its_sign() {
+    let expected: Vec<_> = subnormal_settings()
+        .into_iter()
+        .map(|(.., answer)| answer)
+        .collect();
+    // The control: the rule accepts some and refuses some, zeros of both signs among them.
+    for wanted in [Ok(0_u64), Ok(1_u64 << 63_u32), Err(())] {
+        assert!(expected.contains(&wanted), "the cases hold {wanted:?}");
+    }
+    assert_eq!(subnormal_answers(), expected, "in the default mode");
+    // A host that flushes subnormal numbers compares them as zeros, so a check that compared
+    // the value unflushed answered otherwise there (#24 step 180).
+    let Flushed(flushed) = flushing(subnormal_answers);
+    assert_eq!(
+        flushed, expected,
+        "on a host that flushes subnormal numbers"
+    );
 }
 
 #[test]
@@ -2094,6 +2192,110 @@ fn alike_on_both_hosts(
         "{context}: every field at the end"
     );
     ieee
+}
+
+/// A signal at `scale` times [`Noise`] through a limiter of `S` with `detector`, at the
+/// lowest rate of the test matrix, on a host that flushes subnormal numbers ([`flushing`])
+/// and in IEEE arithmetic: the frames whose output bits differ between the two, the blocks
+/// after which their control states ([`control_state`]) differ, and how many windows' true
+/// peaks, computed by the detector's own sum ([`crate::math::true_peak`]), differ.
+fn tiny_signal_on_both_hosts<S: Sample>(
+    detector: super::Detector,
+    scale: f64,
+) -> (Vec<usize>, Vec<usize>, usize) {
+    let rate = rates()[0];
+    let built = || {
+        TruePeakLimiter::<S>::new(
+            rate,
+            1,
+            value(5.0_f64),
+            detector,
+            settings(-1.0_f64, 1.5_f64, 10.0_f64, 0.5_f64),
+            LimiterMode::Protected,
+        )
+        .expect("a limiter")
+    };
+    let (mut flushed, mut ieee) = (built(), built());
+    let mut noise = Noise::new();
+    // Eight blocks: more than every detector's taps and the 1.5 ms delay at the lowest rate.
+    let input: Vec<S> = (0..8 * BLOCK_SIZE)
+        .map(|_| of::<S>(scale * noise.next()))
+        .collect();
+    let (mut outputs, mut states) = (Vec::new(), Vec::new());
+    let (blocks, rest) = input.as_chunks::<BLOCK_SIZE>();
+    assert!(rest.is_empty(), "whole blocks");
+    for (index, given) in blocks.iter().enumerate() {
+        let (mut on_flushing, mut on_ieee) = ([*given], [*given]);
+        let Flushed(()) = flushing(|| flushed.apply(&mut on_flushing));
+        ieee.apply(&mut on_ieee);
+        let bits = |sample: &S| sample.to_binary64().raw().to_bits();
+        outputs.extend(
+            on_flushing[0]
+                .iter()
+                .zip(&on_ieee[0])
+                .enumerate()
+                .filter(|(_, (one, other))| bits(one) != bits(other))
+                .map(|(frame, _)| index.saturating_mul(BLOCK_SIZE).saturating_add(frame)),
+        );
+        if control_state(&flushed) != control_state(&ieee) {
+            states.push(index);
+        }
+    }
+    let taps = detector.taps();
+    let filter = &ieee.filter;
+    let peaks = |window: &[S]| {
+        crate::math::true_peak(window, filter, taps)
+            .to_binary64()
+            .raw()
+            .to_bits()
+    };
+    let differing = input
+        .windows(taps)
+        .filter(|window| {
+            let Flushed(on_flushing) = flushing(|| peaks(window));
+            on_flushing != peaks(window)
+        })
+        .count();
+    (outputs, states, differing)
+}
+
+#[test]
+fn detects_alike_on_both_hosts_where_its_sums_meet_the_subnormal_numbers() {
+    // A signal small enough that the detector's products, a tap times a sample, fall into
+    // the subnormal numbers of its format (`spec/engine-design.md`, decision 11): a host
+    // that flushes them computes another true peak, but every peak so small needs no
+    // reduction (below the lowest ceiling, -20 dBTP, by a factor beyond 2^90), so the gain
+    // is none on both, the samples pass through bit for bit, and the control state is the
+    // same (#24 step 180).
+    for detector in super::Detector::ALL {
+        for (format, (outputs, states, differing)) in [
+            (
+                "binary32",
+                tiny_signal_on_both_hosts::<Binary32>(detector, libm::exp2(-120.0_f64)),
+            ),
+            (
+                "binary64",
+                tiny_signal_on_both_hosts::<Binary64>(detector, libm::exp2(-1016.0_f64)),
+            ),
+        ] {
+            let context = format!("{detector:?} in {format}");
+            // The control: the two hosts' sums differ somewhere, so the regime is reached.
+            assert!(
+                differing > 0,
+                "{context}: no true peak differs between the hosts"
+            );
+            assert_eq!(
+                outputs,
+                Vec::<usize>::new(),
+                "{context}: frames whose output differs"
+            );
+            assert_eq!(
+                states,
+                Vec::<usize>::new(),
+                "{context}: blocks whose state differs"
+            );
+        }
+    }
 }
 
 #[test]
