@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-11-30
+
 ### Added
 
 - xtask's `Part::VisualMutation`, the part of the full check that runs the mutants not split (the GPU workspace's, and the visual corpus's adequacy), named `mutation-visual`; `GPU_UNVIABLE_REPORT`, the GPU workspace's unviable mutants in a report of their own, their paths from the root; `UNVIABLE_UPLOAD`, the pattern by which each CI job uploads both reports; and `gpu_unviable_report`, where the final part reads the GPU workspace's.
