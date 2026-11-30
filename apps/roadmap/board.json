@@ -1401,6 +1401,18 @@
         {
           "title": "breaking_spellings_gate's further phrasings: breaking changes without an article, breaks followed by every, all or each before callers or users, an incompatible API change, not compatible with a version; each refused by a fixture of its own, beside the changelog's breaks no caller, still accepted",
           "done": false
+        },
+        {
+          "title": "poyetik/inferred-type-parameters reads a class's own type parameters against its constructor's required arguments (new Box<Protected>(48_000) names a type its value does not have), the public properties of an exported class that hold a function, and a class an exported constant holds, each with a fixture refused and its remedy accepted",
+          "done": false
+        },
+        {
+          "title": "poyetik/inferred-type-parameters stops at a nested signature or a mapped type that declares the same name as the parameter it looks for, states as its limit, or refuses, a parameter carried only where a caller's value does not fix it (a callback's argument, (value: T) => boolean) or by a part that may be empty (an array, a tuple's rest, an index signature: pick<O>([]) names a type no value has), and refuses one carried only by a part a named type makes optional (Partial<{ output: O }>, an alias of an optional property), with fixtures",
+          "done": false
+        },
+        {
+          "title": "poyetik/inferred-type-parameters accepts, or states as refused in its doc, a parameter carried by the first element of a rest tuple (...args: [T, ...unknown[]]) and one fixed only by the constraint of another parameter (U extends T, given a U), with fixtures",
+          "done": false
         }
       ]
     },

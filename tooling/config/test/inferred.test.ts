@@ -34,13 +34,16 @@ beforeAll(async () => {
   shipped = rule;
 }, 60_000);
 
-/** What `rule` reports in `code`: each type parameter no required argument carries, as `<callable>: <parameter>`. */
-function reported(rule: Rule.RuleModule, code: string): string[] {
+/**
+ * What `rule` reports in `code`, a file named `file`: each type parameter no required argument
+ * carries, as `<callable>: <parameter>`.
+ */
+function reported(rule: Rule.RuleModule, code: string, file: string): string[] {
   const linter = new Linter({ configType: "flat" });
   const messages = linter.verify(
     code,
-    { files: ["**/*.ts"], languageOptions: { parser: tseslint.parser }, plugins: { poyetik: { rules: { [INFERRED_RULE]: rule } } }, rules: { [`poyetik/${INFERRED_RULE}`]: "error" } },
-    "probe.ts",
+    { files: ["**/*.ts", "**/*.tsx"], languageOptions: { parser: tseslint.parser }, plugins: { poyetik: { rules: { [INFERRED_RULE]: rule } } }, rules: { [`poyetik/${INFERRED_RULE}`]: "error" } },
+    file,
   );
   return messages.map(({ ruleId, message }) => {
     const named = /^Infer `([^`]+)` of `([^`]+)` from/u.exec(message);
@@ -57,9 +60,9 @@ function reported(rule: Rule.RuleModule, code: string): string[] {
  * What the shipped rule reports in `code`, which the copy the tests import reports alike: both
  * run every case, so that each instance is measured whole.
  */
-function found(code: string): string[] {
-  const shippedFinds = reported(shipped, code);
-  expect(reported(inferredRule, code)).toStrictEqual(shippedFinds);
+function found(code: string, file = "probe.ts"): string[] {
+  const shippedFinds = reported(shipped, code, file);
+  expect(reported(inferredRule, code, file)).toStrictEqual(shippedFinds);
   return shippedFinds;
 }
 
@@ -111,6 +114,66 @@ test("refuses a type parameter no required argument carries, in every exported c
   ]);
 });
 
+test("refuses a parameter a required argument carries only beside what a caller may pass instead", () => {
+  expect(
+    found(`
+      export function absent<O>(rate: number, output: O | undefined): O | number { return output ?? rate; }
+      export function empty<O>(rate: number, output: O | null): O | number { return output ?? rate; }
+      export function other<O>(output: O | string): O | string { return output; }
+      export function deep<O>(outputs: readonly (O | undefined)[]): O[] { return []; }
+      export function blocked<O>(output: NoInfer<O>): O { return output; }
+      export function property<O>({ output }: { output?: O }): O | undefined { return output; }
+      export function method<O>(source: { make?(): O }): O | undefined { return source.make?.(); }
+      export function element<O>(pair: [number, O?]): O | undefined { return pair[1]; }
+      export function member<O>(pair: [rate: number, output?: O]): O | undefined { return pair[1]; }
+      export function mapped<O>(outputs: { [K in "a" | "b"]?: O }): O | undefined { return outputs.a; }
+      export function marked<O>(outputs: { [K in "a" | "b"]+?: O }): O | undefined { return outputs.a; }
+    `),
+  ).toStrictEqual(["absent: O", "empty: O", "other: O", "deep: O", "blocked: O", "property: O", "method: O", "element: O", "member: O", "mapped: O", "marked: O"]);
+});
+
+test("reads a callable exported by a list or as the default, by its local name", () => {
+  expect(
+    found(`
+      function load<O>(rate: number, output?: O): O | number { return output ?? rate; }
+      function read<O>(rate: number, output?: O): O | number { return output ?? rate; }
+      const open = <O>(rate: number, output?: O): O | number => output ?? rate;
+      const kept = <O>(rate: number, output?: O): O | number => output ?? rate, other = <O>(output?: O): O | undefined => output;
+      class Stage { take<T>(text?: T): string { return String(text); } }
+      function unlisted<O>(output?: O): O | undefined { return output; }
+      export { load, read as reader, kept, Stage };
+      export { unlisted as remote } from "./elsewhere.ts";
+      export default open;
+    `),
+  ).toStrictEqual(["load: O", "read: O", "open: O", "kept: O", "Stage.take: T"]);
+});
+
+test("reads a default exported expression and an initializer wrapped in parentheses or satisfies", () => {
+  expect(
+    found(`
+      export default <T>(text?: T): string => String(text);
+      export const wrapped = (<T>(text?: T): string => String(text));
+      export const checked = (<T>(text?: T): string => String(text)) satisfies (text?: never) => string;
+    `),
+  ).toStrictEqual(["default: T", "wrapped: T", "checked: T"]);
+  expect(found("export default (function <T>(text?: T): string { return String(text); });")).toStrictEqual(["default: T"]);
+  expect(found("const rate = 1;\nexport default rate;\nexport default 2;")).toStrictEqual([]);
+});
+
+test("reads a file of JSX as the compiler does, by its name", () => {
+  // Read as plain TypeScript, the apostrophe of the text opens a string that swallows the
+  // next function: the file's name decides how it parses.
+  expect(
+    found(
+      `
+      export function Panel(): unknown { return <p>it's {"a"} test</p>; }
+      export function late<T>(text?: T): string { return String(text); }
+    `,
+      "probe.tsx",
+    ),
+  ).toStrictEqual(["late: T"]);
+});
+
 test("accepts a type parameter a required argument carries, however deep in its type", () => {
   expect(
     found(`
@@ -122,6 +185,14 @@ test("accepts a type parameter a required argument carries, however deep in its 
       export function plain(rate: number): number { return rate; }
       export const arrow = <T>(value: T): T => value;
       export class Holder { static make<T>(value: T): T { return value; } }
+      export function either<T>(value: T | readonly T[]): T[] { return []; }
+      export function named<T>({ output }: { output: T }): T { return output; }
+      export function made<T>(source: { make(): T }): T { return source.make(); }
+      export function pair<T>(values: [number, T]): T { return values[1]; }
+      export function labeled<T>(values: [rate: number, value: T]): T { return values[1]; }
+      export function required<T>(values: { [K in "a"]-?: T }): T { return values.a; }
+      export function each<T>(values: { [K in "a"]: T }): T { return values.a; }
+      export function both<T>(source: { make?(): T; value: T }): T { return source.value; }
     `),
   ).toStrictEqual([]);
 });
