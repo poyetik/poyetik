@@ -205,8 +205,10 @@ pub enum PortKind {
 /// 1 for audio sub-sample discontinuities (decision 31), whose fields, bound and buffers
 /// #12 step 19 defines, 2 for spectral frames (decision 27), defined by #12 step 42, and 3
 /// for exact integers, a 64-bit integer per frame whose arithmetic wraps (decision 25,
-/// "Every built-in box opens into its definition"), defined with its leaves by #12 step 19.
-pub const RESERVED_PORT_KINDS: &[u8] = &[1, 2, 3];
+/// "Every built-in box opens into its definition"), defined with its leaves by #12 step 19,
+/// and 4 for physical ports, an effort and a flow or waves in a typed domain (decision 3,
+/// "Physical cables"), defined by #12 step 26.
+pub const RESERVED_PORT_KINDS: &[u8] = &[1, 2, 3, 4];
 
 /// How a box's outputs depend on its inputs of the same frame, for delay-free loops
 /// (decision 3).
