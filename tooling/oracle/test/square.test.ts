@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { expectedRow, placement, SUBPIXELS, type Placement } from "../src/square.ts";
+import { placement, SUBPIXELS, writeExpectedRow, type Placement } from "../src/square.ts";
 import { parseVisualCase, type VisualCase } from "../src/visual-inputs.ts";
-import { imageHashOf } from "./fixtures.ts";
+import { expectedRow, imageHashOf } from "./fixtures.ts";
 import { upTo } from "./repository.ts";
 
 /**
@@ -89,6 +89,23 @@ test("writes a row's exact coverage as each pixel's red, green and blue, and an 
     expect(floats(expectedRow(where, 4, row))).toStrictEqual(expected.flatMap((value) => [value, value, value, 1]));
   }
   expect(floats(expectedRow(where, 4, 2))).toStrictEqual([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]);
+});
+
+test("rewrites every byte of the row it is given, whatever it held and wherever it starts", () => {
+  const first: Placement = { left: 204, top: 2048, side: 4096 };
+  const second: Placement = { left: 9000, top: 4096, side: 2048 };
+  // 16 bytes a pixel (4 channels of 4 bytes). A row of 3 pixels inside a larger buffer, at a
+  // byte offset, every byte first set to 0xff (a NaN pattern no row holds), then written for one
+  // placement and again for another: each time it must hold exactly a fresh row's bytes, and
+  // the bytes around it stay untouched.
+  const whole = new Uint8Array(3 * 16 + 8).fill(0xff);
+  const into = whole.subarray(4, 4 + 3 * 16);
+  writeExpectedRow(into, first, 0);
+  expect(Array.from(into)).toStrictEqual(Array.from(expectedRow(first, 3, 0)));
+  writeExpectedRow(into, second, 1);
+  expect(Array.from(into)).toStrictEqual(Array.from(expectedRow(second, 3, 1)));
+  expect(Array.from(expectedRow(second, 3, 1))).not.toStrictEqual(Array.from(expectedRow(first, 3, 0)));
+  expect([...whole.subarray(0, 4), ...whole.subarray(4 + 3 * 16)]).toStrictEqual(Array<number>(8).fill(0xff));
 });
 
 test("writes an empty pixel as +0 and a covered one as the float of its coverage, little-endian", () => {

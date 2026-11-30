@@ -10,7 +10,7 @@
 import { ImageHasher, LINEAR_RGBA_F32, PIXEL_BYTES, VALUE_BYTES } from "./image-hash.ts";
 import { InputError } from "./inputs.ts";
 import type { Verdict } from "./oracle.ts";
-import { expectedRow, placement } from "./square.ts";
+import { placement, writeExpectedRow } from "./square.ts";
 import { parseVisualCase, type VisualCase } from "./visual-inputs.ts";
 
 /** The extension of a file of exported images, `<case>.rgba32f`. */
@@ -137,9 +137,9 @@ function firstDifference(expected: Uint8Array, found: Uint8Array): string {
   return `column ${String(Math.floor(at / PIXEL_BYTES))}, ${channel(at % PIXEL_BYTES)}: ${hex(got.getUint32(at, true))}, not ${hex(want.getUint32(at, true))}`;
 }
 
-/** Whether the bytes of `left` and `right`, of the same length, are the same. */
+/** Whether the bytes of `left` and `right` are the same, compared in one native call (no callback per byte). */
 function same(left: Uint8Array, right: Uint8Array): boolean {
-  return left.every((byte, index) => byte === right[index]);
+  return Buffer.from(left.buffer, left.byteOffset, left.byteLength).equals(right);
 }
 
 /**
@@ -155,6 +155,8 @@ export function checkImages(declared: VisualCase, reference: string, pieces: Pie
   }
   const hasher = new ImageHasher({ rate: declared.rate, width: declared.width, height: declared.height, encoding: LINEAR_RGBA_F32 });
   const found = new Uint8Array(rowBytes);
+  // One expected row, rewritten in full for each row read.
+  const expected = new Uint8Array(rowBytes);
   for (let image = 0; image < declared.images; image += 1) {
     const index = declared.first + BigInt(image);
     const where = placement(declared, index);
@@ -163,7 +165,7 @@ export function checkImages(declared: VisualCase, reference: string, pieces: Pie
       if (read !== rowBytes) {
         return { problem: `ends inside image ${String(index)}, row ${String(row)}: the file shrank while it was read` };
       }
-      const expected = expectedRow(where, declared.width, row);
+      writeExpectedRow(expected, where, row);
       if (!same(expected, found)) {
         return { problem: `image ${String(index)}, row ${String(row)}, ${firstDifference(expected, found)}` };
       }
