@@ -55,18 +55,32 @@ pub fn resolved_metadata_command(workspace: CargoWorkspace) -> Cmd {
     )
 }
 
+/// What the review of each procedural macro states, one of them ([`build_time_gate`]): that
+/// it reads no version of the crate it expands in, or that it expands in no crate of either
+/// workspace, only in third-party crates, whose versions a version commit leaves. A
+/// procedural macro expands with the environment of the crate it expands in, which rustc
+/// does not record, so only its review holds that a version commit changes nothing it
+/// generates ([`version_change`](crate::changes::version_change)).
+pub(crate) const MACRO_VERSION_CLAUSES: [&str; 2] = [
+    "reads no CARGO_PKG_VERSION of the crate it expands in",
+    "expands in no crate of either workspace",
+];
+
 /// Checks that every third-party build script and procedural macro is reviewed.
 ///
 /// Each crate a workspace builds that runs code at build time, a build script or a
 /// procedural macro, is reviewed in `reviewed` ([`BUILD_TIME_REVIEWED`]) at its exact
 /// version, and every review is current: `metadata` holds each
 /// workspace's resolved metadata ([`resolved_metadata_command`]). A crate both workspaces
-/// build is reviewed once; the workspaces' own crates are reviewed as code.
+/// build is reviewed once; the workspaces' own crates are reviewed as code. The review of
+/// each procedural macro states one of `MACRO_VERSION_CLAUSES`: the words are checked,
+/// what they say is review.
 ///
 /// # Errors
 ///
-/// Returns every unreviewed one, every stale review and every review without a reason, or
-/// why a workspace's metadata cannot be read.
+/// Returns every unreviewed one, every stale review, every review without a reason and
+/// every review of a procedural macro without one of `MACRO_VERSION_CLAUSES`, or why a
+/// workspace's metadata cannot be read.
 pub fn build_time_gate(metadata: &[String], reviewed: &str) -> Result<(), Failure> {
     let mut found = BTreeSet::new();
     for listed in metadata {
@@ -109,6 +123,18 @@ pub fn build_time_gate(metadata: &[String], reviewed: &str) -> Result<(), Failur
     }
     let mut problems = Vec::new();
     compare_reviews(&count(found), Extent::Complete, reviewed, &mut problems);
+    for (entry, reason) in reviewed.lines().filter_map(|line| line.split_once(" -- ")) {
+        if entry.ends_with(" (proc macro)")
+            && !MACRO_VERSION_CLAUSES
+                .iter()
+                .any(|clause| reason.contains(clause))
+        {
+            let [reads, expands] = MACRO_VERSION_CLAUSES;
+            problems.push(format!(
+                "{entry}: its review states neither that it {reads} nor that it {expands}"
+            ));
+        }
+    }
     verdict(
         &format!(
             "code third-party crates run at build time must be reviewed in {BUILD_TIME_REVIEWED}"

@@ -46,6 +46,7 @@ fn refuses_test_code_and_files_not_rust_in_the_code() {
         configuration: None,
         of_tests,
         files: files.iter().map(|file| (*file).to_owned()).collect(),
+        variables: Vec::new(),
     };
     let tracked: Vec<String> = [
         "crates/audio-core/src/lib.rs",
@@ -656,8 +657,11 @@ fn refuses_the_reads_of_test_data_it_cannot_follow() {
     for text in [
         "fn f() { let _ = std::env::var_os(CHILD); let _ = var(\"HOME\"); }\n".to_owned(),
         "fn f() { let _ = var(r\"CARGO_PKG_NAME\"); let _ = var_os(r#\"CARGO\"#); }\n".to_owned(),
-        "fn f() { let _ = env!(\"CARGO_BIN_EXE_audio-cli\"); let _ = env!(\"CARGO_PKG_VERSION\"); }\n"
+        "fn f() { let _ = env!(\"CARGO_BIN_EXE_audio-cli\"); let _ = env!(\"CARGO_PKG_NAME\"); }\n"
             .to_owned(),
+        "fn f() { let _ = env!(\"CARGO_PKG_VERSIONS\"); let _ = var(\"CARGO_PKG_VERSION_X\"); }\n"
+            .to_owned(),
+        "fn f() { let _ = var(VERSION); let _ = var(\"CARGO_PKG_VERSION_X\"); }\n".to_owned(),
         format!(
             "fn f() {{ let _ = Path::new(env!({manifest})).join(\"src\").display(); let var = 1; }}\n"
         ),
@@ -675,6 +679,49 @@ fn refuses_the_reads_of_test_data_it_cannot_follow() {
              reads `spec/measurement-vectors.json`, outside its crate: only tests read test data"
         ),
         "a library's read is no input any crate declares"
+    );
+}
+
+#[test]
+fn refuses_every_read_of_the_version_in_every_form_and_file() {
+    let with = |path: &str, text: &str| {
+        let mut sources = test_data_reader_sources();
+        sources.push((path.to_owned(), text.to_owned()));
+        test_data_gate(&sources)
+    };
+    for name in crate::test_code::VERSION_VARIABLES {
+        for (read, form) in [
+            (format!("env!(\"{name}\")"), "`env!`"),
+            (format!("option_env!(\"{name}\")"), "`option_env!`"),
+            (format!("std::env::var(\"{name}\")"), "`var`"),
+            (format!("var_os ( \"{name}\" )"), "`var_os`"),
+        ] {
+            for file in [
+                "crates/audio-hash/src/more_tests.rs",
+                "crates/audio-hash/src/lib.rs",
+                "crates/audio-hash/tests/laws.rs",
+            ] {
+                assert_eq!(
+                    with(file, &format!("fn f() {{ let _ = {read}; }}\n")),
+                    failed(format!(
+                        "{file}:1: {form} of `{name}`, the version, which a version commit \
+                         changes without widening the mutation testing"
+                    )),
+                    "{read} in {file}"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        crate::test_code::VERSION_VARIABLES.map(|name| name.strip_prefix("CARGO_PKG_VERSION")),
+        [
+            Some(""),
+            Some("_MAJOR"),
+            Some("_MINOR"),
+            Some("_PATCH"),
+            Some("_PRE")
+        ],
+        "the five variables Cargo sets for a package's version"
     );
 }
 
