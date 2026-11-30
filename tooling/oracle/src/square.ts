@@ -52,22 +52,22 @@ function overlap(from: number, start: number, end: number): number {
 }
 
 /**
- * The bytes row `row` of an image `width` pixels wide must hold, the square at `where`:
- * every pixel's red, green and blue the exact area of it the square covers over 4096²
- * (`coverage / 2²⁴`, a float with no rounding), and its alpha 1, white on opaque black; each
- * value's bits little-endian, as the exported file holds them.
+ * Writes into `into` the bytes row `row` of an image must hold, the square at `where`, one
+ * pixel per {@link PIXEL_BYTES} of it (its length a whole number of pixels, the image's width): every pixel's red, green and blue the exact area of it
+ * the square covers over 4096² (`coverage / 2²⁴`, a float with no rounding), and its alpha 1,
+ * white on opaque black; each value's bits little-endian, as the exported file holds them.
+ * Every byte of `into` is rewritten, whatever it held, so that one buffer serves every row
+ * of a check without a row allocated per row.
  */
-export function expectedRow(where: Placement, width: number, row: number): Uint8Array {
-  const bytes = new Uint8Array(width * PIXEL_BYTES);
-  const view = new DataView(bytes.buffer);
+export function writeExpectedRow(into: Uint8Array, where: Placement, row: number): void {
+  const view = new DataView(into.buffer, into.byteOffset, into.byteLength);
   const tall = overlap(row * SUBPIXELS, where.top, where.top + where.side);
-  for (let column = 0; column < width; column += 1) {
+  for (let at = 0; at < into.byteLength; at += PIXEL_BYTES) {
+    const column = at / PIXEL_BYTES;
     const intensity = (tall * overlap(column * SUBPIXELS, where.left, where.left + where.side)) / FULL_COVERAGE;
-    const at = column * PIXEL_BYTES;
     view.setFloat32(at, intensity, true);
     view.setFloat32(at + VALUE_BYTES, intensity, true);
     view.setFloat32(at + 2 * VALUE_BYTES, intensity, true);
     view.setFloat32(at + 3 * VALUE_BYTES, 1, true);
   }
-  return bytes;
 }
