@@ -1442,6 +1442,7 @@ const fn carries_its_problems_alone(action: &Action) -> bool {
         | Action::BuildTimeGate
         | Action::TypeScriptMutationGate { .. }
         | Action::TypeScriptReportsGate(_)
+        | Action::TypeScriptCoverageGate(_)
         | Action::TypeScriptScopeGate(_)
         | Action::UnsafeGate
         | Action::LibraryLintsGate
@@ -1468,6 +1469,7 @@ const fn carries_its_problems_alone(action: &Action) -> bool {
         | Action::OptimizedBuild
         | Action::ZeroTests
         | Action::DocTests
+        | Action::DocCodesChecked
         | Action::TreeRecorded
         | Action::TreeUnchanged
         | Action::MutantLeftGate
