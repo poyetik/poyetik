@@ -1263,23 +1263,11 @@ fn holds_the_tracked_specifications_to_their_index() {
 }
 
 #[test]
-fn reads_the_reviews_of_the_last_version_and_the_specifications() {
+fn reads_the_reviews_and_the_specifications() {
     let step = [Step {
         name: "names".to_owned(),
         action: Action::UnviableNamesGate,
     }];
-    let at_base = format!(
-        "capture git show {}:{}",
-        crate::tests::MAIN_BASE.1.trim(),
-        crate::UNVIABLE_REVIEWED
-    );
-    let mut unread = passing();
-    let _gone = unread.files.remove(&at_base);
-    assert_eq!(
-        run_steps(&step, &mut unread, &mut Vec::new()).map_err(|failure| failure.summary),
-        Err("names: cannot read mutants-unviable.txt at the merge base fed4560000000000000000000000000000000000: `git show fed4560000000000000000000000000000000000:mutants-unviable.txt` exited with code 1: failed".to_owned()),
-        "the reviews of the last version cannot be read"
-    );
     let mut cited = passing();
     let _spec = cited.files.insert(
         "spec/benchmarks.md".to_owned(),
@@ -1296,9 +1284,7 @@ fn reads_the_reviews_of_the_last_version_and_the_specifications() {
     );
     let _added = cited.files.insert(
         crate::UNVIABLE_REVIEWED.to_owned(),
-        "crates/a/src/b.rs: replace f -> T with Default::default() -- T has no Default\n\
-         crates/a/src/b.rs: replace g with () -- a reason naming no test\n"
-            .to_owned(),
+        "crates/a/src/b.rs: replace g with () -- a reason naming no test\n".to_owned(),
     );
     assert_eq!(
         run_steps(&step, &mut cited, &mut Vec::new()).map_err(|failure| format!(
@@ -1306,8 +1292,8 @@ fn reads_the_reviews_of_the_last_version_and_the_specifications() {
             failure.summary,
             failure.details.join("\n")
         )),
-        Err("names: 2 gates failed, listed above\nmutants-unviable.txt:2: its reason names no test: a review added since the last version names the test that kills its mutant's viable variant\nspec/benchmarks.md:1: names `rebuilds_a_new_path_by_sixteen_turns`, which no Rust source defines as a function: a specification names a test as it is now, or says what it measured without the name".to_owned()),
-        "both refusals, the review added since the last version and the specification"
+        Err("names: 2 gates failed, listed above\nmutants-unviable.txt:1: its reason names no test: a review names the test that kills its mutant's viable variant\nspec/benchmarks.md:1: names `rebuilds_a_new_path_by_sixteen_turns`, which no Rust source defines as a function: a specification names a test as it is now, or says what it measured without the name".to_owned()),
+        "both refusals, the review, however old, and the specification"
     );
     // The TypeScript tests, and the index among the specifications: the test of a reader no
     // row names, then named by one; test code alone is read.
@@ -1346,13 +1332,13 @@ fn reads_the_reviews_of_the_last_version_and_the_specifications() {
              mutants-corpus-exempt.txt:2: names `renamed_since_it_was_reviewed`, which no Rust \
              source defines as a function: a review names the test that kills its viable variant \
              as it is now\n\
-             mutants-corpus-exempt.txt:2: its reason names no test: a review added since the \
-             last version names the test that kills its mutant's viable variant",
+             mutants-corpus-exempt.txt:2: its reason names no test: a review names the test that kills its \
+             mutant's viable variant",
         ),
         (
             "no test named",
-            "names: mutants-corpus-exempt.txt:2: its reason names no test: a review added since \
-             the last version names the test that kills its mutant's viable variant\n",
+            "names: mutants-corpus-exempt.txt:2: its reason names no test: a review names the \
+             test that kills its mutant's viable variant\n",
         ),
     ] {
         let mut stale = passing();
@@ -1556,13 +1542,13 @@ fn test_code_rules() -> Vec<Rule> {
         (
             "unviable_names_gate",
             Action::UnviableNamesGate,
-            "mutants-unviable.txt:1: names `a_test_now_gone`, which no Rust source defines as a function: a review names the test that kills its viable variant as it is now\nmutants-unviable.txt:1: its reason names no test: a review added since the last version names the test that kills its mutant's viable variant\nstep: 2 gates failed, listed above",
+            "mutants-unviable.txt:1: names `a_test_now_gone`, which no Rust source defines as a function: a review names the test that kills its viable variant as it is now\nmutants-unviable.txt:1: its reason names no test: a review names the test that kills its mutant's viable variant\nstep: 2 gates failed, listed above",
             |fake| {
                 swap(
                     fake,
                     crate::UNVIABLE_REVIEWED,
-                    "T has no Default",
-                    "T has no Default; killed by a_test_now_gone",
+                    "killed by traces_a_point_of_its_image",
+                    "killed by a_test_now_gone",
                 );
             },
         ),
@@ -2505,7 +2491,7 @@ const HELD_ELSEWHERE: [(&str, &[&str]); 32] = [
         &["test_code_gate"],
     ),
     (
-        "reads_the_reviews_of_the_last_version_and_the_specifications",
+        "reads_the_reviews_and_the_specifications",
         &[
             "unviable_reasons_gate",
             "review_names_gate",
@@ -2775,8 +2761,10 @@ fn stops_each_gate_at_whichever_read_fails() {
     // the loaded-files gate's optimized build three more; the zero tests step four more; the
     // light check's seven, 2026-11-30: its coverage gate's five reads, its summary, the
     // sources, the Stryker configuration, the summary again and the reviews, each failing one
-    // way, and its doc codes control's one command, failing two ways).
-    assert_eq!(calls, 1579, "every way each gate's calls fail");
+    // way, and its doc codes control's one command, failing two ways; the names gate's reads
+    // of the merge base and of the reviews there, gone with #24 step 166, took four,
+    // 2026-11-30).
+    assert_eq!(calls, 1575, "every way each gate's calls fail");
 }
 
 #[test]

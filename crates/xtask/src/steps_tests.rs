@@ -225,7 +225,7 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "The tests of each crate read only its declared test data; each Rust command-line tool's tests read the shared vectors",
     "Tests turned off only where no test can hide, doc tests kept, each compile_fail \
              naming its error code",
-    "Every function a review or a specification names exists, each new review naming its test; each reader of a file only a tool writes is named in the index",
+    "Every function a review or a specification names exists, each review naming its test; each reader of a file only a tool writes is named in the index",
     "Conformance (native)",
     "Visual conformance (native)",
     "Rust supply chain",
@@ -980,8 +980,7 @@ fn runs_every_step_and_reports_success() {
     // the build-time code gate. The refusal of a mutant left in place captures its search. The
     // validated shaders gate lists the sources of the crates holding a shader, the README gate the
     // specifications, and so does the gate of the names reviews and specifications cite, which also
-    // captures the merge base with main and the reviews there, and lists the TypeScript files,
-    // whose tests the index of the specifications names; the linked conformance gate lists the
+    // lists the TypeScript files, whose tests the index of the specifications names; the linked conformance gate lists the
     // packages' crates and TypeScript files, and the shared constants gate the TypeScript files,
     // and so does the module table gate. The visual corpus's mutation step empties its report, then
     // captures the sources of the rendering code's crates, the merge base, the files changed since
@@ -992,7 +991,7 @@ fn runs_every_step_and_reports_success() {
     // and the proof record's) captures the tracked files with their tags.
     // The zero tests step captures the IR build of each package that builds a module.
     // The conformance export empties the visual corpus's export directory too.
-    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 82, 4);
+    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 80, 4);
     // Three of the commands are the doc tests' with their error codes checked: the
     // fixture's, then each workspace's; one per package another uses is its build, prepared
     // for them; one is the visual corpus's export; one is the loaded-files gate's optimized
@@ -1196,7 +1195,7 @@ fn fails_when_unviable_files_are_missing_or_unreviewed() {
     assert_eq!(
         run_steps(&check_steps(CHANGES_MODE), &mut no_reviews, &mut Vec::new()),
         failed(format!(
-            "Every function a review or a specification names exists, each new review naming its test; each reader of a file only a tool writes is named in the index: cannot read \
+            "Every function a review or a specification names exists, each review naming its test; each reader of a file only a tool writes is named in the index: cannot read \
              {UNVIABLE_REVIEWED}: missing"
         )),
         "missing reviews"
@@ -1208,7 +1207,7 @@ fn fails_when_unviable_files_are_missing_or_unreviewed() {
     assert_eq!(
         run_steps(&check_steps(CHANGES_MODE), &mut unreviewed, &mut Vec::new())
             .map_err(|failure| failure.summary),
-        Err("Rust unviable mutants reviewed: unviable mutants must be reviewed in mutants-unviable.txt: not reviewed: crates/a/src/b.rs: replace f -> T with Default::default()".to_owned()),
+        Err("Rust unviable mutants reviewed: unviable mutants must be reviewed in mutants-unviable.txt: not reviewed: crates/visual-core/src/image.rs: replace f -> T with Default::default()".to_owned()),
         "unreviewed mutant"
     );
 }
@@ -3135,7 +3134,7 @@ fn runs_the_static_gates_of_the_full_check_alone() {
             "The tests of each crate read only its declared test data; each Rust command-line tool's tests read the shared vectors",
             "Tests turned off only where no test can hide, doc tests kept, each compile_fail \
              naming its error code",
-            "Every function a review or a specification names exists, each new review naming its test; each reader of a file only a tool writes is named in the index",
+            "Every function a review or a specification names exists, each review naming its test; each reader of a file only a tool writes is named in the index",
             "Rust supply chain",
             "Rust supply chain (GPU workspace)",
             "Every direct dependency reviewed",

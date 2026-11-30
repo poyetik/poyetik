@@ -1032,11 +1032,10 @@ fn mutant_left(runner: &mut dyn Runner) -> Result<(), Failure> {
     mutant_left_gate(&found)
 }
 
-/// Reads the tracked Rust files, the reviews of unviable mutants (now and at the merge base
-/// with `main`, the last version's), the corpus's exemptions ([`CORPUS_EXEMPT`]) and the
+/// Reads the tracked Rust files, the reviews of unviable mutants, the corpus's exemptions ([`CORPUS_EXEMPT`]) and the
 /// specifications, then checks that every function they name exists
 /// ([`unviable_names_gate`], [`review_names_gate`], [`spec_names_gate`]), that each
-/// review added since the last version, and each exemption, names its test
+/// review and each exemption names its test
 /// ([`unviable_reasons_gate`], [`review_reasons_gate`]), and, the TypeScript tests read too,
 /// that the index of the specifications names each reader's test ([`reader_tests_gate`]).
 ///
@@ -1047,12 +1046,6 @@ fn mutant_left(runner: &mut dyn Runner) -> Result<(), Failure> {
 fn named_functions(runner: &mut dyn Runner) -> Result<(), Failure> {
     let sources = rust_sources(runner)?;
     let reviews = read_file(runner, UNVIABLE_REVIEWED)?;
-    let (base, _) = main_base(runner, "the unviable reviews of the last version")?;
-    let released = git_output(
-        runner,
-        &["show", &format!("{base}:{UNVIABLE_REVIEWED}")],
-        &format!("read {UNVIABLE_REVIEWED} at the merge base {base}"),
-    )?;
     let specs = list_tracked(runner, &["spec/*.md"], "the specifications")?;
     let specs = read_all(runner, specs)?;
     // An index that is gone names no reader, so that the gate refuses every one.
@@ -1063,14 +1056,13 @@ fn named_functions(runner: &mut dyn Runner) -> Result<(), Failure> {
     let mut scripts = list_tracked(runner, &ts_sources(), "the TypeScript sources")?;
     scripts.retain(|path| is_test(path));
     let scripts = read_all(runner, scripts)?;
-    // The corpus's exemptions are in the form of the unviable reviews, and every one of
-    // them came with the rule that a reason names its test: none is read as released.
+    // The corpus's exemptions are in the form of the unviable reviews.
     let exempt = read_file(runner, CORPUS_EXEMPT)?;
     all_of([
         unviable_names_gate(&reviews, &sources),
-        unviable_reasons_gate(&reviews, &released, &sources),
+        unviable_reasons_gate(&reviews, &sources),
         review_names_gate(CORPUS_EXEMPT, &exempt, &sources),
-        review_reasons_gate(CORPUS_EXEMPT, &exempt, "", &sources),
+        review_reasons_gate(CORPUS_EXEMPT, &exempt, &sources),
         spec_names_gate(&specs, &sources),
         reader_tests_gate(index, &sources, &scripts),
     ])
