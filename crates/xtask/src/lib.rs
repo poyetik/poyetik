@@ -139,14 +139,15 @@ pub use runner::{
 pub use rust_source::RustSource;
 pub use steps::{
     Action, BOOTSTRAP_VARIABLE, Cmd, DOC_CODES_FIXTURE, DOC_TESTS_TARGET, Dir, FUSED_CONFIG,
-    FUSED_PROOF, FUSED_TARGET, Failure, INCLUDE_IGNORED, MAX_MESSAGE_CHARS, MUTANT_BUILD_CONFIG,
-    MUTANT_FAIL_FAST, MUTANT_MEMORY_LIMIT, MUTANT_NO_TESTS, MUTANT_TEST_RUNNER, MUTANT_TEST_TOOL,
-    MUTANT_TIMEOUT_FLOOR, MUTANT_TIMEOUT_MARGIN, NativePart, RUNNING_SUBCOMMANDS, Step,
-    UNCHECKED_CODE, VISUAL_CONFORMANCE, bootstrapped, changes_list_command,
-    changes_mutants_command, check_steps, doc_codes_fixture_command, doc_tests_command,
-    fused_command, fused_gate, gates_steps, gpu_mutants_command, gpu_mutants_list_command,
-    miri_command, mutant_timeout_args, native_steps, preflighted, runs_gpu_command, safe_message,
-    stryker_command, unsafe_crates, workspace_mutants_command,
+    FUSED_PROOF, FUSED_TARGET, Failure, HOST_MODE_PACKAGES, INCLUDE_IGNORED, MAX_MESSAGE_CHARS,
+    MUTANT_BUILD_CONFIG, MUTANT_FAIL_FAST, MUTANT_MEMORY_LIMIT, MUTANT_NO_TESTS,
+    MUTANT_TEST_RUNNER, MUTANT_TEST_TOOL, MUTANT_TIMEOUT_FLOOR, MUTANT_TIMEOUT_MARGIN, NativePart,
+    OPTIMIZED_CONFIG, OPTIMIZED_PROOF, OPTIMIZED_TARGET, RUNNING_SUBCOMMANDS, Step, UNCHECKED_CODE,
+    VISUAL_CONFORMANCE, bootstrapped, changes_list_command, changes_mutants_command, check_steps,
+    doc_codes_fixture_command, doc_tests_command, fused_command, fused_gate, gates_steps,
+    gpu_mutants_command, gpu_mutants_list_command, host_mode_crates_gate, miri_command,
+    mutant_timeout_args, native_steps, optimized_command, optimized_gate, preflighted,
+    runs_gpu_command, safe_message, stryker_command, unsafe_crates, workspace_mutants_command,
 };
 pub use supply_chain::{
     AUDIT_CONFIG, CPU_REFERENCE, DENY_CONFIG, DENY_TOML, DEPENDABOT, DEPENDABOT_CONFIG,

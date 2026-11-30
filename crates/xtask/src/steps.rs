@@ -4,6 +4,7 @@ use core::num::NonZeroUsize;
 use std::path::Path;
 use std::path::PathBuf;
 
+use crate::rust_source::RustSource;
 use crate::{
     cli::Revision,
     corpus::corpus_steps,
@@ -281,6 +282,11 @@ pub enum Action {
     /// option ([`fused_command`]), and require the option to have been in force
     /// ([`fused_gate`]).
     FusedBuild,
+    /// Require the crates whose code forces a host mode to be [`HOST_MODE_PACKAGES`]
+    /// ([`host_mode_crates_gate`]), then build and test them at opt-level 2
+    /// ([`optimized_command`]) and require that level and their law
+    /// ([`optimized_gate`]).
+    OptimizedBuild,
     /// Require every function a review of an unviable mutant names to exist
     /// ([`unviable_names_gate`](crate::test_code::unviable_names_gate)), each review added
     /// since the last version to name its test
@@ -403,6 +409,7 @@ impl Action {
             | Self::TypeScriptReportsGate(_)
             | Self::TypeScriptScopeGate(_)
             | Self::FusedBuild
+            | Self::OptimizedBuild
             | Self::DocTests
             | Self::ShardsUnviableGate(_)
             | Self::TreeRecorded
@@ -473,6 +480,7 @@ impl Action {
             | Self::PartLicenseGate
             | Self::CitationGate
             | Self::FusedBuild
+            | Self::OptimizedBuild
             | Self::UnviableNamesGate
             | Self::LoadedFilesGate
             | Self::MathLayerGate
@@ -905,6 +913,7 @@ pub(crate) fn static_steps() -> Vec<Step> {
                 .to_owned(),
             action: Action::FusedBuild,
         },
+        optimized_step(),
     ]);
     steps
 }
@@ -1053,6 +1062,185 @@ pub fn fused_gate(output: &str) -> Result<(), Failure> {
         Err(Failure::from(format!(
             "the fused test build ran without its option: `{FUSED_PROOF}` is missing from its \
              output"
+        )))
+    }
+}
+
+/// The step of the optimized test build of the host-mode laws ([`Action::OptimizedBuild`]),
+/// a step of the Rust part and of `cargo xtask check --native`'s tests.
+pub(crate) fn optimized_step() -> Step {
+    Step {
+        name: "Host-mode laws unchanged on an optimized build (opt-level 2)".to_owned(),
+        action: Action::OptimizedBuild,
+    }
+}
+
+/// The target directory of the optimized test build of the host-mode laws.
+///
+/// Apart from the main one, so that neither build replaces the other's artifacts.
+pub const OPTIMIZED_TARGET: &str = "target/optimized";
+
+/// The configuration of the optimized test build of the host-mode laws.
+///
+/// The dev profile, which the test profile inherits, at opt-level 2, given on the command
+/// line of this step only (`.cargo/config.toml` holds no build flag, and the preflight refuses Cargo's
+/// profile variables), so that no other build sees it.
+pub const OPTIMIZED_CONFIG: &str = "profile.dev.opt-level=2";
+
+/// The crates whose tests force a host's floating-point mode (`fpenv::host::as_host`).
+///
+/// Every law that runs code as on a host flushing subnormal numbers, run optimized too by
+/// [`optimized_command`]. Every crate that calls it is listed ([`host_mode_crates_gate`]).
+pub const HOST_MODE_PACKAGES: [&str; 4] = ["audio-cli", "audio-core", "fpenv", "visual-cli"];
+
+/// The line of the host-mode law an optimizing build broke before #24 step 180, whose
+/// pass the optimized build's output must show ([`optimized_gate`]).
+pub const OPTIMIZED_PROOF: &str = "test object::tests::answers_alike_under_every_host_mode ... ok";
+
+/// The optimized test build of the host-mode laws.
+///
+/// Every test of [`HOST_MODE_PACKAGES`], built at opt-level 2 ([`OPTIMIZED_CONFIG`]),
+/// cargo's records of what it built given as JSON so that [`optimized_gate`] sees the level
+/// each test was built at.
+///
+/// An optimizing build may turn a test of a float's bits into a float comparison that a
+/// host flushing subnormal numbers answers otherwise (`spec/engine-design.md`, decision 11;
+/// #24 step 180), which no debug build shows.
+#[must_use]
+pub fn optimized_command() -> Cmd {
+    Cmd::new(
+        "cargo",
+        &[
+            optimized_args(),
+            vec![
+                "--message-format=json-render-diagnostics",
+                "--",
+                INCLUDE_IGNORED,
+            ],
+        ]
+        .concat(),
+        Dir::Root,
+    )
+}
+
+/// The arguments of the optimized test build ([`optimized_command`]) that choose what it
+/// builds, which the loaded-files gate builds too
+/// ([`loaded_files_commands`](crate::loaded_files::loaded_files_commands)).
+pub(crate) fn optimized_args() -> Vec<&'static str> {
+    let mut args = vec!["test", "--locked"];
+    args.extend(package_args(&HOST_MODE_PACKAGES));
+    args.extend([
+        "--target-dir",
+        OPTIMIZED_TARGET,
+        "--config",
+        OPTIMIZED_CONFIG,
+    ]);
+    args
+}
+
+/// Checks the output of [`optimized_command`].
+///
+/// Every test of each of [`HOST_MODE_PACKAGES`] built at opt-level 2, as cargo records it (a `compiler-artifact`
+/// message of a test target, its profile's `opt_level`), every test cargo built at that
+/// level, and the law an optimizing build broke passed ([`OPTIMIZED_PROOF`]): the proof
+/// that the option was in force and that the laws ran under it.
+///
+/// # Errors
+///
+/// Returns a failure naming a package with no test built, a test built at another level,
+/// a message of cargo that is no JSON object, or the proof line missing.
+pub fn optimized_gate(output: &str) -> Result<(), Failure> {
+    let mut built: Vec<String> = Vec::new();
+    for line in output.lines().filter(|line| line.starts_with('{')) {
+        let message: serde_json::Value = serde_json::from_str(line).map_err(|error| {
+            Failure::from(format!(
+                "the optimized test build gave a message of cargo that is no JSON: {error}"
+            ))
+        })?;
+        let field = |value: &serde_json::Value, key: &str| value.get(key).cloned();
+        let profile = field(&message, "profile").unwrap_or_default();
+        if field(&message, "reason")
+            .as_ref()
+            .and_then(serde_json::Value::as_str)
+            != Some("compiler-artifact")
+            || field(&profile, "test")
+                .as_ref()
+                .and_then(serde_json::Value::as_bool)
+                != Some(true)
+        {
+            continue;
+        }
+        let path = field(&message, "manifest_path").unwrap_or_default();
+        let manifest = path.as_str().unwrap_or_default();
+        let package = manifest
+            .strip_suffix("/Cargo.toml")
+            .and_then(|dir| dir.rsplit('/').next())
+            .unwrap_or(manifest);
+        let level = field(&profile, "opt_level").unwrap_or_default();
+        if level.as_str() != Some("2") {
+            return Err(Failure::from(format!(
+                "the optimized test build built a test of {} at opt-level {}, not 2",
+                safe_message(package),
+                safe_message(&level.to_string())
+            )));
+        }
+        built.push(package.to_owned());
+    }
+    let missing: Vec<&str> = HOST_MODE_PACKAGES
+        .into_iter()
+        .filter(|package| !built.iter().any(|name| name == package))
+        .collect();
+    if !missing.is_empty() {
+        return Err(Failure::from(format!(
+            "the optimized test build built no test of {}",
+            missing.join(", ")
+        )));
+    }
+    if output.lines().any(|line| line == OPTIMIZED_PROOF) {
+        Ok(())
+    } else {
+        Err(Failure::from(format!(
+            "the optimized test build ran without its law: `{OPTIMIZED_PROOF}` is missing from \
+             its output"
+        )))
+    }
+}
+
+/// Requires every crate whose Rust code calls `as_host` to be one of [`HOST_MODE_PACKAGES`].
+///
+/// The call is the identifier followed by a call's parenthesis, read as tokens: a comment,
+/// a doc or a string never counts. So that a law forcing a host mode added to another crate runs
+/// optimized too. A listed crate that no longer calls it is not refused: it only costs the
+/// optimized build the time of its tests, and loses no proof.
+///
+/// # Errors
+///
+/// Returns a failure naming the crates that call it unlisted.
+pub fn host_mode_crates_gate(sources: &[RustSource]) -> Result<(), Failure> {
+    let mut unlisted: Vec<&str> = sources
+        .iter()
+        .filter(|source| {
+            source.tokens.windows(2).any(
+                |pair| matches!(pair, [name, open] if name.is_ident("as_host") && open.opens('(')),
+            )
+        })
+        .filter_map(|source| {
+            RUST_CRATES
+                .iter()
+                .find(|krate| krate.holds(&source.path).is_some())
+                .map(|krate| krate.name)
+        })
+        .filter(|name| !HOST_MODE_PACKAGES.contains(name))
+        .collect();
+    unlisted.sort_unstable();
+    unlisted.dedup();
+    if unlisted.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::from(format!(
+            "every crate whose code forces a host mode (calls `as_host`) must be in \
+             HOST_MODE_PACKAGES, so that its laws run optimized too: {} is not",
+            unlisted.join(", ")
         )))
     }
 }
@@ -2258,7 +2446,7 @@ impl NativePart {
     #[must_use]
     pub fn steps(self) -> Vec<Step> {
         match self {
-            Self::Tests => vec![workspace_tests_step(CargoWorkspace::Root)],
+            Self::Tests => vec![workspace_tests_step(CargoWorkspace::Root), optimized_step()],
             Self::Audio => vec![conformance_step()],
             Self::Visual => vec![visual_conformance_step()],
             // The time before the mutants, which load the machine; the mutants as a partial

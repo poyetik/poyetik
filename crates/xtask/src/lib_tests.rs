@@ -789,14 +789,14 @@ pub(crate) fn dep_info(output: &str, files: &[&str]) -> String {
 }
 
 /// Gives the fake the builds of [`super::loaded_files_commands`]: of each, one of the
-/// assembly file's crate (with its tests for the second, the host's test build, without
-/// for the others), each reading the assembly file only, and a message of no build and one
+/// assembly file's crate (with its tests for the second, the host's test build, and for
+/// the optimized test build, without for the others), each reading the assembly file only, and a message of no build and one
 /// of a registry package between them.
 fn loaded_answers(fake: &mut Fake) {
     let word = super::ASSEMBLY_FILES[0];
     let registry = r#"{"reason":"compiler-artifact","package_id":"registry+https://github.com/rust-lang/crates.io-index#serde@1.0.0","profile":{"test":false}}"#;
     for (number, command) in (1_usize..).zip(super::loaded_files_commands()) {
-        let tested = number == 2;
+        let tested = number == 2 || command.configuration == Some("optimized");
         let stem = format!("/t/debug/deps/fpenv-{number}");
         let output = if tested {
             stem.clone()
@@ -1477,6 +1477,25 @@ fn fused_answer(fake: &mut Fake) {
     assert!(fused.is_none(), "fresh fake");
 }
 
+/// The optimized test build's answer in a passing run: every test of the crates whose code
+/// forces a host mode built at opt-level 2, and the law that proves it ran.
+fn optimized_answer(fake: &mut Fake) {
+    let built = super::HOST_MODE_PACKAGES
+        .iter()
+        .map(|package| {
+            format!(
+                "{{\"reason\":\"compiler-artifact\",\"manifest_path\":\"/r/crates/{package}/Cargo.toml\",\"profile\":{{\"opt_level\":\"2\",\"test\":true}}}}\n"
+            )
+        })
+        .collect::<Vec<_>>()
+        .concat();
+    let optimized = fake.files.insert(
+        format!("capture {}", super::optimized_command().line()),
+        format!("{built}running 1 test\n{}\n", super::OPTIMIZED_PROOF),
+    );
+    assert!(optimized.is_none(), "fresh fake");
+}
+
 /// What the visual corpus's mutation step reads in a passing fake: no untracked file (so
 /// that the default check's step sees only the scripted diff, which reaches no input of
 /// it), one mutant missed, its review, and the test of the mutated crate it names.
@@ -1503,6 +1522,13 @@ fn corpus_answers(fake: &mut Fake) {
     }
 }
 
+/// The answers of the test builds of other configurations: the fused build's and the
+/// optimized build's.
+fn other_build_answers(fake: &mut Fake) {
+    fused_answer(fake);
+    optimized_answer(fake);
+}
+
 /// An empty fake on a Linux host, CI's, whatever machine runs the tests: every tool of the
 /// preflight is then needed.
 fn on_linux() -> Fake {
@@ -1514,7 +1540,7 @@ fn on_linux() -> Fake {
 pub(crate) fn passing() -> Fake {
     let mut fake = on_linux();
     doc_codes_answers(&mut fake);
-    fused_answer(&mut fake);
+    other_build_answers(&mut fake);
     loaded_answers(&mut fake);
     coverage_reports(&mut fake);
     unviable_answers(&mut fake);
@@ -1962,6 +1988,8 @@ pub(crate) fn expected_checks(full: bool) -> usize {
         // The unoptimized build of visual-cli for the oracle's differential test (the corpus
         // itself is exported by the optimized build).
         1,
+        // The optimized build of the host-mode laws.
+        1,
     ]
     .into_iter()
     .sum()
@@ -2198,6 +2226,7 @@ pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
             Action::DelegatingNewGate => "delegating new gate".to_owned(),
             Action::RegisterNamesGate => "register names gate".to_owned(),
             Action::FusedBuild => "fused build".to_owned(),
+            Action::OptimizedBuild => "optimized build".to_owned(),
             Action::DocTests => "doc tests".to_owned(),
             Action::LoadedFilesGate => "loaded files gate".to_owned(),
             Action::UnviableNamesGate => "unviable names gate".to_owned(),

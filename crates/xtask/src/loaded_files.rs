@@ -8,7 +8,7 @@ use crate::{
     release::CARGO_TOML,
     runner::{Ran, Runner},
     rust_source::{RustSource, Token, TokenKind, close_of, quoted},
-    steps::{Cmd, Dir, Failure, add_untracked, fused_args, remedied, step_verdict},
+    steps::{Cmd, Dir, Failure, add_untracked, fused_args, optimized_args, remedied, step_verdict},
     test_code::under_root,
     workflow::{NODE_VERSION_FILE, WORKFLOW, workflow_gate},
     workspace::{
@@ -195,7 +195,11 @@ pub struct LoadedCommand {
 /// On the host: every library and binary of the workspace without its tests (`cargo
 /// check`), then what the Rust tests step builds (`cargo test --no-run`, its builds
 /// reused), of which only the builds of tests are read. Then the fused test build's own
-/// builds ([`fused_command`](crate::steps::fused_command) with `--no-run`, which the fused step reuses), the crates of
+/// builds ([`fused_command`](crate::steps::fused_command) with `--no-run`, which the fused
+/// step reuses) and the optimized test build's
+/// ([`optimized_command`](crate::steps::optimized_command), likewise; only its builds of
+/// tests read, as the Rust tests step's, its libraries and binaries compiled from the same
+/// files as the first build's, since an optimization level sets no `cfg`), the crates of
 /// both libraries for each of [`PORTABILITY_TARGETS`] ([`PORTABILITY_PACKAGES`], with [`WASM_PACKAGES`] for
 /// [`WASM_TARGET`]) and the native crates, their tests included, for each of
 /// [`NATIVE_TARGETS`] ([`NATIVE_PACKAGES`]), each checked (`cargo check`: type-checked, no
@@ -226,6 +230,11 @@ pub fn loaded_files_commands() -> Vec<LoadedCommand> {
             &[fused_args(), vec!["--no-run", JSON]].concat(),
             false,
             Some("fused"),
+        ),
+        cargo(
+            &[optimized_args(), vec!["--no-run", JSON]].concat(),
+            true,
+            Some("optimized"),
         ),
     ];
     // Every other workspace's builds, as the root's: the GPU renderer's.

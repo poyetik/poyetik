@@ -2289,6 +2289,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::CoverageLocality => &["coverage_locality"],
         Action::CorpusMutants(_) => &["corpus_gate", "corpus_sources_gate"],
         Action::FusedBuild => &["fused_gate"],
+        Action::OptimizedBuild => &["host_mode_crates_gate", "optimized_gate"],
         Action::DocTests => &["doc_tests"],
         Action::TreeUnchanged => &["tree_gate"],
         Action::MutantLeftGate => &["mutant_left_gate"],
@@ -2314,7 +2315,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
 /// review only (finding MG-3 of the seventh deep review of visual block 2, #34). But the
 /// parts gate's, which shows its function alone: its step reads constants, which no
 /// test edits, so that the arm of `run_action` running it is review only.
-const HELD_ELSEWHERE: [(&str, &[&str]); 29] = [
+const HELD_ELSEWHERE: [(&str, &[&str]); 31] = [
     (
         "names_a_failed_step_once_as_the_user_reads_it",
         &["test_code_gate"],
@@ -2425,6 +2426,14 @@ const HELD_ELSEWHERE: [(&str, &[&str]); 29] = [
     (
         "requires_the_fused_build_to_have_run_with_its_option",
         &["fused_gate"],
+    ),
+    (
+        "requires_the_optimized_build_at_its_level_with_its_law",
+        &["optimized_gate"],
+    ),
+    (
+        "refuses_a_crate_forcing_a_host_mode_unlisted",
+        &["host_mode_crates_gate"],
     ),
     (
         "refuses_checks_that_change_the_working_tree",
@@ -2574,8 +2583,9 @@ fn stops_each_gate_at_whichever_read_fails() {
     assert_eq!(unnamed, Vec::<String>::new(), "each failure named");
     // Exact, so that a gate whose calls are no longer all broken, or a new call, shows here
     // (the unviable gate's read of the GPU workspace's report added four, 2026-11-29; the
-    // supply-chain step's read of the lock file and capture of the commit's date four more).
-    assert_eq!(calls, 1414, "every way each gate's calls fail");
+    // supply-chain step's read of the lock file and capture of the commit's date four more;
+    // the loaded-files gate's optimized build three more).
+    assert_eq!(calls, 1417, "every way each gate's calls fail");
 }
 
 #[test]

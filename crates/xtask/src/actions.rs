@@ -59,7 +59,8 @@ use crate::{
         Action, Cmd, DOC_CODES_FIXTURE, DOC_TEST_PASS, Dir, Failure, MUTANTS_MISSED_EXIT, Step,
         UNCHECKED_CODE, all_of, check_steps, doc_codes_fixture_command, doc_test_pass_command,
         doc_tests_command, fused_command, fused_gate, gpu_mutants_command,
-        gpu_mutants_list_command, listed_above, verdict,
+        gpu_mutants_list_command, host_mode_crates_gate, listed_above, optimized_command,
+        optimized_gate, verdict,
     },
     supply_chain::{
         PNPM_LOCK, PNPM_SETTINGS_FILES, PNPM_WORKSPACE, ROOT_PACKAGE_JSON, SUPPLY_CHAIN_FILES,
@@ -1177,6 +1178,17 @@ fn list_counts(runner: &mut dyn Runner) -> Result<(), Failure> {
     list_counts_gate(&read_all(runner, paths)?)
 }
 
+/// Holds the crates whose code forces a host mode to their list
+/// ([`host_mode_crates_gate`]), then runs the optimized test build of their laws
+/// ([`optimized_command`]) and checks the level and the law ([`optimized_gate`]).
+pub(crate) fn optimized_build(runner: &mut dyn Runner) -> Result<(), Failure> {
+    host_mode_crates_gate(&rust_sources(runner)?)?;
+    let output = runner
+        .capture(&optimized_command())
+        .map_err(|failure| Failure::from(format!("the optimized test build failed: {failure}")))?;
+    optimized_gate(&output)
+}
+
 /// Runs the fused test build ([`fused_command`]) and checks its option was in force.
 pub(crate) fn fused_build(runner: &mut dyn Runner) -> Result<(), Failure> {
     let output = runner
@@ -1370,6 +1382,7 @@ pub(crate) fn run_action(
         Action::SupplyChainGate => supply_chain(runner),
         Action::CpuReferenceGate => cpu_reference(runner),
         Action::FusedBuild => fused_build(runner),
+        Action::OptimizedBuild => optimized_build(runner),
         Action::DocTests => doc_tests(runner),
         Action::LoadedFilesGate => loaded_files_of_the_workspace(runner),
         Action::UnviableNamesGate => named_functions(runner),

@@ -273,7 +273,7 @@ fn the_parts_run_every_step_of_the_full_check_once() {
     assert_eq!(
         steps_run,
         (23 + added_packages()) * 4
-            + (124 + visual_steps() + added_package_steps() - 4 - 8 - 2)
+            + (125 + visual_steps() + added_package_steps() - 4 - 8 - 2)
             // The unoptimized build of visual-cli for the oracle's differential test.
             + 1
             + 12 * 2
