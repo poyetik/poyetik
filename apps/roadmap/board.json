@@ -1423,7 +1423,19 @@
           "done": false
         },
         {
-          "title": "A light check for the pre-push hook: cargo xtask check --light runs the static gates, formatting and lints of each workspace, then, for the crates a change reaches and every crate depending on them, their tests, doc tests, the loaded-files gate over their builds and their coverage, and the reached TypeScript packages' checks without Stryker; no mutation testing, which a pull request's full CI run proves before main. The pre-push hook runs it, and the full check when a tag is pushed.",
+          "title": "A light check for the pre-push hook: cargo xtask check --light runs the static gates, formatting and lints of each workspace, then, for the crates a change reaches and every crate depending on them, their builds for each target the full check builds them for, their tests, doc tests and coverage, and, for the TypeScript packages it reaches, their setups, checks and coverage without Stryker; no mutation testing, which a pull request's full CI run proves before main. The pre-push hook runs it, and the full check when a tag is pushed.",
+          "done": false
+        },
+        {
+          "title": "Each TypeScript package declares the files outside it that its tests read (under spec/ and conformance/), held true by a gate as a Rust crate's test data are, so that the light check reaches only the packages reading a changed file instead of every package",
+          "done": false
+        },
+        {
+          "title": "A push to main outside a pull request is followed by its full run on main, enforced: CI starts the full run itself on such a push, or the next full check refuses while a pushed commit of main has no green full run",
+          "done": false
+        },
+        {
+          "title": "The scope gate's test holds two scopes at once, one with a mutation report and one without, so that a gate leaving out the unreported reviews of every scope when one lacks its report fails",
           "done": false
         }
       ]

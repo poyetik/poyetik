@@ -1038,11 +1038,11 @@ pub fn bypass_gate(sources: &[(String, String)], reviewed: &str) -> Result<(), F
 /// does not mutate, and one with statements that the `mutate` globs select but the mutation
 /// report lacks (Stryker found no mutant in it, or read another configuration). Every other
 /// review of that file belongs to [`bypass_gate`].
-pub const SCOPE_REVIEWS: [&str; 3] = [
-    ": not measured",
-    ": measured, not mutated",
-    ": mutated, no mutant reported",
-];
+pub const SCOPE_REVIEWS: [&str; 3] = [": not measured", ": measured, not mutated", UNREPORTED];
+
+/// The suffix of a review of [`SCOPE_REVIEWS`] only a mutation report shows: a source the
+/// `mutate` globs select that the report lacks.
+pub(crate) const UNREPORTED: &str = ": mutated, no mutant reported";
 
 /// The key of a review line: what precedes its reason.
 pub(crate) fn review_key(line: &str) -> &str {
@@ -1091,8 +1091,12 @@ pub struct Scope {
     /// absolute paths of the files measured.
     pub summary: String,
     /// The text of its mutation report (Stryker `json`), complete: its `files` are the
-    /// sources Stryker read, relative to the package.
-    pub mutation: String,
+    /// sources Stryker read, relative to the package. `None` when the check runs no
+    /// mutation testing (the light check): the occurrences only the report shows
+    /// (`mutated, no mutant reported`) are then not read, nor their reviews, which only the report can
+    /// find current (the full check reads them all); every other occurrence and review is
+    /// checked as with one.
+    pub mutation: Option<String>,
 }
 
 /// Whether `rel`, a path relative to its package, is test code: under `test/`, or a test or
@@ -1152,18 +1156,64 @@ pub(crate) fn glob_matches(pattern: &[&str], segments: &[&str]) -> bool {
 /// rather than read wrongly.
 pub(crate) const GLOB_UNSUPPORTED: [char; 9] = ['{', '}', '[', ']', '?', '!', '(', ')', '@'];
 
-/// The Stryker configuration, the coverage summary and the mutation report of `scope`, or
-/// the first that cannot be read.
-pub(crate) fn parse_scope(scope: &Scope) -> Result<[serde_json::Value; 3], String> {
+/// The Stryker configuration, the coverage summary and the mutation report (when the check
+/// has one) of `scope`, or the first that cannot be read.
+pub(crate) fn parse_scope(
+    scope: &Scope,
+) -> Result<
+    (
+        serde_json::Value,
+        serde_json::Value,
+        Option<serde_json::Value>,
+    ),
+    String,
+> {
     let dir = scope.dir;
     let parse = |text: &str, what: &str| {
         serde_json::from_str(text).map_err(|error| format!("{dir}: invalid {what}: {error}"))
     };
-    Ok([
+    Ok((
         parse(&scope.stryker, "Stryker configuration")?,
         parse(&scope.summary, "coverage summary")?,
-        parse(&scope.mutation, "mutation report")?,
-    ])
+        scope
+            .mutation
+            .as_deref()
+            .map(|text| parse(text, "mutation report"))
+            .transpose()?,
+    ))
+}
+
+/// Each source of `sources` (relative to the package `dir`) the coverage `summary` measures,
+/// with whether it has statements: one without any (only declarations) has nothing to
+/// mutate, and Stryker leaves it out of its report. A file measured that is no source is
+/// added to `problems`.
+fn measured_sources<'source>(
+    dir: &str,
+    sources: &[&'source str],
+    summary: &serde_json::Value,
+    problems: &mut Vec<String>,
+) -> BTreeMap<&'source str, bool> {
+    let mut measured = BTreeMap::new();
+    for (file, entry) in summary
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| *key != "total")
+    {
+        match sources
+            .iter()
+            .find(|rel| file.ends_with(&format!("/{dir}/{rel}")))
+        {
+            Some(rel) => {
+                let statements = entry.pointer("/statements/total");
+                let _new = measured.insert(*rel, statements != Some(&0_u64.into()));
+            }
+            None => problems.push(format!(
+                "{dir}: the coverage measures {file}, which is not a tracked source of the package"
+            )),
+        }
+    }
+    measured
 }
 
 /// Checks that every TypeScript source of the packages of `scopes` is both measured and
@@ -1182,7 +1232,9 @@ pub(crate) fn parse_scope(scope: &Scope) -> Result<[serde_json::Value; 3], Strin
 /// [`STRYKER_CONFIG`]. Each is to be reviewed in `reviewed`
 /// ([`BYPASSES_REVIEWED`], whose other reviews are [`bypass_gate`]'s), every review of a
 /// file of these packages current (a review of a file in no package is the bypass gate's
-/// to refuse, so that each package can be checked alone). So the coverage `include` and the Stryker
+/// to refuse, so that each package can be checked alone; of a scope that has no mutation
+/// report, [`Scope::mutation`], the occurrences only the report shows and their reviews are
+/// not read). So the coverage `include` and the Stryker
 /// `mutate` of a package select the same sources, but for reviewed differences, and no source
 /// escapes both unseen.
 ///
@@ -1203,7 +1255,7 @@ pub fn scope_gate(tracked: &[String], scopes: &[Scope], reviewed: &str) -> Resul
             .filter_map(|path| path.strip_prefix(&prefix))
             .filter(|rel| !is_test(rel))
             .collect();
-        let [stryker, summary, mutation] = match parse_scope(scope) {
+        let (stryker, summary, mutation) = match parse_scope(scope) {
             Ok(parsed) => parsed,
             Err(problem) => {
                 problems.push(problem);
@@ -1217,32 +1269,18 @@ pub fn scope_gate(tracked: &[String], scopes: &[Scope], reviewed: &str) -> Resul
             .flatten()
             .filter_map(serde_json::Value::as_str)
             .collect();
-        let Some(reported) = mutation.get("files").and_then(serde_json::Value::as_object) else {
-            problems.push(format!("{dir}: the mutation report lists no `files`"));
-            continue;
-        };
-        // Each source measured, with whether it has statements: one without any (only
-        // declarations) has nothing to mutate, and Stryker leaves it out of its report.
-        let mut measured = BTreeMap::new();
-        for (file, entry) in summary
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(key, _)| *key != "total")
+        let reported = match mutation
+            .as_ref()
+            .map(|report| report.get("files").and_then(serde_json::Value::as_object))
         {
-            match sources
-                .iter()
-                .find(|rel| file.ends_with(&format!("/{prefix}{rel}")))
-            {
-                Some(rel) => {
-                    let statements = entry.pointer("/statements/total");
-                    let _new = measured.insert(*rel, statements != Some(&0_u64.into()));
-                }
-                None => problems.push(format!(
-                    "{dir}: the coverage measures {file}, which is not a tracked source of the package"
-                )),
+            Some(Some(files)) => Some(files),
+            Some(None) => {
+                problems.push(format!("{dir}: the mutation report lists no `files`"));
+                continue;
             }
-        }
+            None => None,
+        };
+        let measured = measured_sources(dir, &sources, &summary, &mut problems);
         let mut used = BTreeSet::new();
         for glob in &globs {
             if glob.contains(GLOB_UNSUPPORTED) {
@@ -1261,8 +1299,8 @@ pub fn scope_gate(tracked: &[String], scopes: &[Scope], reviewed: &str) -> Resul
                 .collect();
             used.extend(matching.iter().copied());
             match (measured.get(rel), !matching.is_empty()) {
-                (Some(true), true) if !reported.contains_key(*rel) => {
-                    keys.push(format!("{prefix}{rel}: mutated, no mutant reported"));
+                (Some(true), true) if reported.is_some_and(|files| !files.contains_key(*rel)) => {
+                    keys.push(format!("{prefix}{rel}{UNREPORTED}"));
                 }
                 (Some(_), true) => {}
                 (None, true) => problems.push(format!(
@@ -1282,12 +1320,22 @@ pub fn scope_gate(tracked: &[String], scopes: &[Scope], reviewed: &str) -> Resul
         );
     }
     let dirs: Vec<&str> = scopes.iter().map(|scope| scope.dir).collect();
-    compare_reviews(
-        &count(keys),
-        Extent::Complete,
-        &scope_reviews_below(reviewed, &dirs),
-        &mut problems,
-    );
+    // Without a mutation report, the reviews of what only the report shows are left out:
+    // only the report can find them current, and the full check reads them.
+    let unreported: Vec<&str> = scopes
+        .iter()
+        .filter(|scope| scope.mutation.is_none())
+        .map(|scope| scope.dir)
+        .collect();
+    let reviews = scope_reviews_below(reviewed, &dirs)
+        .lines()
+        .filter(|line| {
+            let key = review_key(line);
+            !(key.ends_with(UNREPORTED) && reviews_below(key, &unreported))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    compare_reviews(&count(keys), Extent::Complete, &reviews, &mut problems);
     verdict(
         &format!(
             "TypeScript sources outside coverage or mutation testing must be reviewed in {BYPASSES_REVIEWED}"
