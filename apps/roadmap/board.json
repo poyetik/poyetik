@@ -55,6 +55,10 @@
         {
           "title": "The patch's size limits (boxes, cables, subpatch depth) declared in the format, each tested at the limit and one past it",
           "done": false
+        },
+        {
+          "title": "Exposed parameters (format version 2, before it freezes): a table of the patch's public entries, each with a stable u32 id never reused across edits and exports (the id plugin hosts save automation and presets by), a text id, what it drives (a box's parameter or an inlet, its range possibly narrowed), its name, unit, taper (linear or logarithmic), step labels, and a value formatter given as data (unit scales such as Hz and kHz, a precision rule, and parsing of what it prints), specified in spec/ with shared vectors that every formatter and parser passes; read-only entries for meters and scopes, mapped to their latest-value slots; and a panel that binds only these ids, kept as its own versioned document beside the patch, each checked against the other (a missing id, or a control bound to an entry of an incompatible kind, refused)",
+          "done": false
         }
       ]
     },
@@ -1416,7 +1420,7 @@
           "block": 5
         },
         {
-          "title": "Control boundary: events stamped by the host (immediate or scheduled), times from other bases converted to the nearest frame by exact integer arithmetic; quotas and horizons enforced on the sending side, identical live and offline; a return path that never waits (timestamped streams, latest-value slots, engine reports, gaps reported exactly); a live event log replaying bit for bit; the output stage's live commands (the limiter's settings and its protected mode) among the commands that change bits, stamped and replayed like the others; a message queue full at the control boundary: the message refused, counted, reported and logged",
+          "title": "Control boundary: events stamped by the host (immediate or scheduled), times from other bases converted to the nearest frame by exact integer arithmetic; quotas and horizons enforced on the sending side, identical live and offline; a return path that never waits (timestamped streams, latest-value slots, engine reports, gaps reported exactly); a live event log replaying bit for bit; the output stage's live commands (the limiter's settings and its protected mode) among the commands that change bits, stamped and replayed like the others; a message queue full at the control boundary: the message refused, counted, reported and logged; a slot's summary may be a fixed-size block (a scope's window of samples, or min/max pairs per column), its size fixed when the plan is built; the applied value of each exposed parameter offered to a reader with no host mirroring it (a page, an app): a latest-value slot per exposed parameter or a report of applied parameter events, chosen with the coordinating layer",
           "done": false,
           "block": 5
         },
