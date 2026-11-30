@@ -4326,3 +4326,318 @@ fn stops_each_widened_mutation_at_whichever_call_fails() {
         "each broken call refused or said"
     );
 }
+
+/// The lock of the lock tests ([`lock_text`]) with every crate of the workspace at `version`
+/// (none of [`LOCKED_REGISTRY`] is at 0.1.0) and `registry` as its registry packages.
+fn lock_at(version: &str, registry: &[Registered<'_>]) -> String {
+    lock_text(&LOCKED_WORKSPACE, registry)
+        .replace("version = \"0.1.0\"", &format!("version = \"{version}\""))
+}
+
+/// A manifest at `version`, in its workspace's shared package fields and its own package,
+/// with `rest` after them.
+fn manifest_at(version: &str, rest: &str) -> String {
+    format!(
+        "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.package]\nversion = \"{version}\"\n\
+         edition = \"2024\"\n\n[package]\nname = \"x\"\nversion = \"{version}\"\n{rest}"
+    )
+}
+
+/// A dependency table of [`manifest_at`] with a version of its own.
+const SERDE_TABLE: &str = "\n[dependencies.serde]\nversion = \"1.0.0\"\n";
+
+#[test]
+fn tells_a_manifest_changed_in_the_workspaces_own_versions_alone() {
+    use crate::changes::versions_alone;
+    let base = manifest_at("0.15.0", SERDE_TABLE);
+    let bumped = manifest_at("0.16.0", SERDE_TABLE);
+    assert!(
+        versions_alone("Cargo.toml", &base, &bumped),
+        "both tables' versions, as a version commit writes them"
+    );
+    assert!(
+        versions_alone(
+            "Cargo.toml",
+            &base,
+            &base.replacen("version = \"0.15.0\"", "version = \"0.16.0\"", 1)
+        ),
+        "the workspace's alone"
+    );
+    assert!(
+        versions_alone(
+            "Cargo.toml",
+            &base,
+            &base.replace(
+                "name = \"x\"\nversion = \"0.15.0\"",
+                "name = \"x\"\nversion = \"0.16.0\""
+            )
+        ),
+        "the package's alone"
+    );
+    for (other, why) in [
+        (base.clone(), "nothing changed"),
+        (
+            manifest_at("0.16.0", &SERDE_TABLE.replace("1.0.0", "1.0.1")),
+            "a dependency's version too",
+        ),
+        (
+            base.replace("1.0.0", "1.0.1"),
+            "a dependency table's version alone",
+        ),
+        (
+            bumped.replace("edition = \"2024\"", "edition = \"2021\""),
+            "another field of the table too",
+        ),
+        (
+            base.replacen("version = \"0.15.0\"", " version = \"0.16.0\"", 1),
+            "a version line not as written",
+        ),
+        (
+            base.replacen("version = \"0.15.0\"", "version = 16", 1),
+            "a version that is no string",
+        ),
+        (format!("{bumped}\n"), "a line added"),
+        (
+            bumped.replace("[workspace.package]", "[workspace.packages]"),
+            "a table header",
+        ),
+    ] {
+        assert!(!versions_alone("Cargo.toml", &base, &other), "{why}");
+        assert!(
+            !versions_alone("Cargo.toml", &other, &base),
+            "{why}, the other way"
+        );
+    }
+    assert!(
+        !versions_alone("Cargo.toml", "version = \"1\"\n", "version = \"2\"\n"),
+        "a version line in no table"
+    );
+    assert!(
+        !versions_alone("build.rs", &base, &bumped),
+        "a file that is neither a manifest nor a lock file"
+    );
+}
+
+#[test]
+fn tells_a_lock_file_changed_in_the_workspaces_own_versions_alone() {
+    use crate::changes::versions_alone;
+    let base = lock_at("0.15.0", &LOCKED_REGISTRY);
+    assert!(
+        versions_alone("Cargo.lock", &base, &lock_at("0.16.0", &LOCKED_REGISTRY)),
+        "a version commit's lock"
+    );
+    let mut checksum = LOCKED_REGISTRY.to_vec();
+    checksum[0] = ("libm", "0.2.16", "c9", &[]);
+    let mut version = LOCKED_REGISTRY.to_vec();
+    version[4] = ("itoa", "1.0.1", "c5", &[]);
+    let mut source = LOCKED_REGISTRY.to_vec();
+    source[3] = ("serde_json", "1.0.0", "c4", &[]);
+    let duplicated =
+        |lock: &str| format!("{lock}\n[[package]]\nname = \"audio-core\"\nversion = \"0.9.0\"\n");
+    for (other, why) in [
+        (base.clone(), "nothing changed"),
+        (lock_at("0.16.0", &checksum), "a third-party checksum too"),
+        (lock_at("0.16.0", &version), "a third-party version too"),
+        (lock_at("0.16.0", &source), "a third-party package's dependencies too"),
+        (
+            lock_at("0.16.0", &LOCKED_REGISTRY).replacen(" \"libm\",", " \"rand\",", 1),
+            "a workspace crate's dependencies too",
+        ),
+        (
+            lock_at("0.16.0", &LOCKED_REGISTRY).replacen(
+                "version = \"0.16.0\"",
+                "version = \"0.16.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"c0\"",
+                1,
+            ),
+            "a workspace crate now from the registry",
+        ),
+        (
+            duplicated(&lock_at("0.16.0", &LOCKED_REGISTRY)),
+            "two crates of no source by one name",
+        ),
+        ("nonsense\n".to_owned(), "a lock not as Cargo writes it"),
+    ] {
+        assert!(!versions_alone("Cargo.lock", &base, &other), "{why}");
+        assert!(!versions_alone("Cargo.lock", &other, &base), "{why}, the other way");
+    }
+    assert!(
+        !versions_alone(
+            "Cargo.lock",
+            &duplicated(&base),
+            &duplicated(&lock_at("0.16.0", &LOCKED_REGISTRY))
+        ),
+        "two crates of no source by one name on both sides"
+    );
+    assert!(
+        !versions_alone("Cargo.toml", &base, &lock_at("0.16.0", &LOCKED_REGISTRY)),
+        "a lock file's text read as a manifest's"
+    );
+}
+
+/// A passing fake whose base holds `before` at `path`, and whose tree holds `now`.
+fn file_fake(path: &str, before: &str, now: &str) -> Fake {
+    let mut fake = passing();
+    let base = MERGE_BASE.1.trim();
+    for (key, value) in [
+        (
+            format!("capture git ls-tree --name-only {base} -- {path}"),
+            format!("{path}\n"),
+        ),
+        (format!("capture git show {base}:{path}"), before.to_owned()),
+        (path.to_owned(), now.to_owned()),
+    ] {
+        drop(fake.files.insert(key, value));
+    }
+    fake
+}
+
+#[test]
+fn reads_the_versions_alone_in_the_cargo_files_of_a_workspace_and_its_crates() {
+    let base = MERGE_BASE.1.trim();
+    let manifests = [
+        manifest_at("0.15.0", SERDE_TABLE),
+        manifest_at("0.16.0", SERDE_TABLE),
+    ];
+    let locks = [
+        lock_at("0.15.0", &LOCKED_REGISTRY),
+        lock_at("0.16.0", &LOCKED_REGISTRY),
+    ];
+    for (path, [before, now], expected) in [
+        ("Cargo.toml", &manifests, true),
+        ("Cargo.lock", &locks, true),
+        ("crates/audio-core/Cargo.toml", &manifests, true),
+        ("crates/visual-gpu/Cargo.toml", &manifests, true),
+        ("crates/visual-gpu/Cargo.lock", &locks, true),
+        ("crates/audio-core/Cargo.lock", &locks, false),
+        (
+            "crates/xtask/tests/fixtures/workspace/Cargo.toml",
+            &manifests,
+            false,
+        ),
+        (
+            "crates/xtask/tests/fixtures/workspace/Cargo.lock",
+            &locks,
+            false,
+        ),
+        ("tooling/Cargo.toml", &manifests, false),
+        (
+            "Cargo.toml",
+            &[manifests[0].clone(), manifests[0].replace("2024", "2021")],
+            false,
+        ),
+        (
+            "Cargo.lock",
+            &[locks[0].clone(), lock_text(&LOCKED_WORKSPACE, &[])],
+            false,
+        ),
+        ("Cargo.toml", &locks, false),
+    ] {
+        let mut fake = file_fake(path, before, now);
+        assert_eq!(
+            crate::changes::version_change(&mut fake, base, path),
+            expected,
+            "{path}"
+        );
+    }
+    let mut unreadable = file_fake("Cargo.lock", &locks[0], &locks[1]);
+    drop(unreadable.files.remove("Cargo.lock"));
+    assert!(
+        !crate::changes::version_change(&mut unreadable, base, "Cargo.lock"),
+        "a file that cannot be read here"
+    );
+    let mut missing = file_fake("Cargo.lock", &locks[0], &locks[1]);
+    drop(missing.files.insert(
+        format!("capture git ls-tree --name-only {base} -- Cargo.lock"),
+        String::new(),
+    ));
+    assert!(
+        !crate::changes::version_change(&mut missing, base, "Cargo.lock"),
+        "a file missing at the base"
+    );
+}
+
+#[test]
+fn widens_no_crate_for_a_version_commit_and_says_so() {
+    let base = MERGE_BASE.1.trim();
+    let change = [one_line_change("Cargo.lock"), one_line_change("Cargo.toml")].concat();
+    let mut fake = locked_fake(&LOCKED_REGISTRY, &change);
+    for (key, value) in [
+        (
+            format!("capture git show {base}:Cargo.lock"),
+            lock_at("0.15.0", &LOCKED_REGISTRY),
+        ),
+        ("Cargo.lock".to_owned(), lock_at("0.16.0", &LOCKED_REGISTRY)),
+        (
+            format!("capture git ls-tree --name-only {base} -- Cargo.toml"),
+            "Cargo.toml\n".to_owned(),
+        ),
+        (
+            format!("capture git show {base}:Cargo.toml"),
+            manifest_at("0.15.0", SERDE_TABLE),
+        ),
+        ("Cargo.toml".to_owned(), manifest_at("0.16.0", SERDE_TABLE)),
+    ] {
+        drop(fake.files.insert(key, value));
+    }
+    let said = mutate_changes(&mut fake);
+    for path in ["Cargo.lock", "Cargo.toml"] {
+        assert!(
+            said.contains(&format!(
+                "  {path} changed in the versions of the workspaces' own crates alone: it widens \
+                 to no crate\n"
+            )),
+            "{path}: {said}"
+        );
+    }
+    assert!(
+        !said.contains("every Rust mutant") && !said.contains("every mutant of"),
+        "no crate widened: {said}"
+    );
+    assert_eq!(
+        fake.files.get(CHANGES_DIFF).cloned(),
+        None,
+        "no Rust line changed, no crate widened: nothing to mutate"
+    );
+    let mut bumped = LOCKED_REGISTRY.to_vec();
+    bumped[4] = ("itoa", "1.0.1", "c5", &[]);
+    drop(
+        fake.files
+            .insert("Cargo.lock".to_owned(), lock_at("0.16.0", &bumped)),
+    );
+    let widened = mutate_changes(&mut fake);
+    assert!(
+        widened.contains("  Cargo.lock changed: every mutant of xtask\n")
+            && widened.contains(
+                "  Cargo.toml changed in the versions of the workspaces' own crates alone"
+            ),
+        "a version commit with a dependency changed widens as that change does: {widened}"
+    );
+}
+
+#[test]
+fn keeps_every_crate_a_record_proves_across_a_version_commit() {
+    let mut fake = proven_fake(&proof_record(PROVEN[2]), &one_line_change("Cargo.lock"));
+    for (key, value) in [
+        (
+            format!(
+                "capture git ls-tree --name-only {} -- Cargo.lock",
+                PROVEN[0]
+            ),
+            "Cargo.lock\n".to_owned(),
+        ),
+        (
+            format!("capture git show {}:Cargo.lock", PROVEN[0]),
+            lock_at("0.15.0", &LOCKED_REGISTRY),
+        ),
+        ("Cargo.lock".to_owned(), lock_at("0.16.0", &LOCKED_REGISTRY)),
+    ] {
+        drop(fake.files.insert(key, value));
+    }
+    let said = mutate_changes(&mut fake);
+    assert!(
+        said.contains(&proven_line("audio-core"))
+            && said.contains(&proven_line("audio-hash"))
+            && !said.contains("ignored the mutation proof record"),
+        "the record still proves every crate a version alone reaches: {said}"
+    );
+}
