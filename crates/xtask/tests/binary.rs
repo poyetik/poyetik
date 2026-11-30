@@ -262,9 +262,14 @@ mod tests {
         drop(reader);
         let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
         // The variables a tool running these tests sets (cargo-mutants' lint cap, the
-        // coverage's instrumentation), which the preflight would refuse before the command.
+        // coverage's instrumentation), which the preflight would refuse before the command;
+        // and the library paths, which hold, under `cargo xtask mutants`, the target directory
+        // of the xtask that started the run, outside the copy these tests run in (the
+        // preflight checks their entries).
         for (name, _) in std::env::vars_os() {
-            if name.to_str().is_some_and(xtask::refused_variable) {
+            if name.to_str().is_some_and(|name| {
+                xtask::refused_variable(name) || xtask::LIBRARY_PATH_VARIABLES.contains(&name)
+            }) {
                 let _without = command.env_remove(name);
             }
         }

@@ -1918,7 +1918,7 @@
           "done": true
         },
         {
-          "title": "The preflight refuses every variable of the GPU drivers' families (the Vulkan loader's, Mesa's and its software renderer's, Metal's), but a reviewed list of exceptions that only name the machine's driver or only log, and the dynamic linker's preloads; the switches of the layers installed on a machine are out of its reach",
+          "title": "The preflight refuses every variable of the GPU families it names (the Vulkan loader's, Mesa's and its Vulkan drivers' own prefixes, AMD's, NVIDIA's, Metal's) and of both dynamic linkers, but reviewed exceptions held to a typed list: the loader's log, a driver manifest named only where the system holds none, and the library paths cargo sets, each entry accepted only when it resolves into the target directory or the toolchain; the switches of installed layers, the directories the loader searches and dyld's default library directories are out of its reach",
           "done": true
         },
         {
