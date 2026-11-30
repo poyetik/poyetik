@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking (`xtask`):** `unviable_reasons_gate` and `review_reasons_gate` take no released reviews: every review of `mutants-unviable.txt` names the test that kills its mutant's viable variant, those older than the rule included, so the unviable names gate reads every review and no longer reads the reviews at the merge base with `main` (#24 step 166). The reviews that named no test are reworded, each naming its test, and two tests of `audio-patch` and `audio-core` named in two words, which the gate does not read as names, are renamed.
+
 ## [0.26.0] - 2026-12-06
 
 ### Added

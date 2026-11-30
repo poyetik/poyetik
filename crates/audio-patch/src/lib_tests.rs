@@ -378,7 +378,7 @@ fn rejects_missing_and_mistyped_fields() {
 }
 
 #[test]
-fn describes_errors() {
+fn describes_each_error_and_its_cause() {
     assert_eq!(
         PatchError::Invalid(String::from("bad")).to_string(),
         "invalid patch: bad",

@@ -993,7 +993,7 @@ fn estimates_a_phase_overflowing_both_ways_as_infinite_in_each_precision() {
 }
 
 #[test]
-fn crossfades_reductions() {
+fn crossfades_reductions_down_to_the_least_kept() {
     let (quarter, half) = (super::Binary64(0.25_f64), super::Binary64(0.5_f64));
     // Below the least value kept, `2^-100`, a crossfaded reduction is zero; at it, kept.
     let least = libm::exp2(-100.0_f64);
