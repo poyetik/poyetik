@@ -2012,7 +2012,7 @@ pub(crate) fn visual_steps() -> usize {
 
 /// The steps a check runs, counted once here for every test that expects them, each addend
 /// named (never derived from `check_steps`, which they check): `full` for `--full`, else the
-/// default check and the pre-push one.
+/// default check.
 pub(crate) fn expected_checks(full: bool) -> usize {
     // The steps the other addends do not name (the visual corpus's export for the oracle
     // among them), two fewer in the full check.
