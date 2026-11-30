@@ -29,21 +29,24 @@ mod tests;
 /// a storage array (`var<storage, read_write> o: array<u32>`) and writing to it, its
 /// templates and its index (two levels, a load of an access in naga's tree) counted.
 ///
-/// naga reads a source on a stack of 256 KiB, its base, and 64 KiB a level of it
-/// ([`Depth::stack`]): reserved, and used only by a source that deep. A system that commits a thread's stack when it reserves
-/// it (strict overcommit, a tight limit of the address space) may refuse it, as
-/// [`Stage::Thread`](crate::Stage::Thread), whatever the source; sizing the stack from the
-/// levels a source reaches is roadmap #46 step 35. A depth bounds the stack, not the time,
+/// naga reads a source on a stack of 64 KiB a level it reaches, at least 2 MiB: the levels
+/// of its deepest expression, of its longest chain of `else if`, of its braces and of its
+/// declarations, added, as a source may nest them all, a brace counting two levels. A source
+/// at every limit of this depth at once reaches about three times its levels and 254 more for
+/// its braces, a third of them for its chain at four a link: about 784 MiB at
+/// [`Depth::DEFAULT`] and 3 GiB at [`Depth::MOST`], reserved, not used,
+/// until a source that deep comes, and refused as a thread the system will not give (never
+/// an abort) where the system will not reserve it. A depth bounds the stack, not the time,
 /// which a [`Breadth`] bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Depth(u32);
 
 impl Depth {
-    /// The depth of every call that names none: 4,096 levels, on 256 MiB of stack and its
-    /// base of 256 KiB.
+    /// The depth of every call that names none: 4,096 levels, on at most about 784 MiB of
+    /// stack.
     pub const DEFAULT: Self = Self(4_096);
 
-    /// The deepest allowed: 16,384 levels, on 1 GiB of stack and its base of 256 KiB.
+    /// The deepest allowed: 16,384 levels, on at most about 3 GiB of stack.
     pub const MOST: Self = Self(16_384);
 
     /// A depth of `levels`, if it is one: from 1 to [`Depth::MOST`].
@@ -76,15 +79,11 @@ impl Depth {
         links.saturating_add(1).saturating_add(BRACES)
     }
 
-    /// The stack naga is given for a source this deep, in bytes: a base of 256 KiB, then
-    /// 64 KiB a level, reserved, and used only by a source that deep.
+    /// The stack of this depth's levels, in bytes: 64 KiB a level, what a source this deep in
+    /// one construct alone is given.
     #[must_use]
     pub fn stack(self) -> usize {
-        usize::try_from(self.0).map_or(usize::MAX, |levels| {
-            levels
-                .saturating_mul(STACK_PER_LEVEL)
-                .saturating_add(STACK_BASE)
-        })
+        Stack(self.0).bytes()
     }
 }
 
@@ -153,31 +152,67 @@ impl Default for Breadth {
     }
 }
 
-/// The stack a level of depth may take, at most: 64 KiB, 2.5 times the 25,785 bytes a level
-/// of an expression took in a debug build of `Kernel::new` on an Apple M2 Pro, the most
-/// measured a level of one construct, and its four levels 6.4 times the 40,590 bytes a link
-/// of `else if`, which counts four, took, each ratio rounded down to a tenth (the WGSL tools
-/// workspace's README, "Measurements", "Stack a level": the figures, their date and machine,
-/// and what was not measured, among them `x86_64`, Windows and the coverage build). A source
-/// mixing an expression at the limit with a chain at its own limit needs both at once, 1.82
-/// times less than the depth's stack, rounded down to a hundredth; what declarations and
-/// braces take is not measured.
+/// The stack a level of depth may take, at most: 64 KiB, at least twice what a level of each
+/// construct took in a debug build of `Kernel::new` on an Apple M2 Pro (2026-11-30): 25,693
+/// bytes a level of an expression, 40,495 bytes a link of `else if` (four levels, about
+/// 10.1 KB each), 2,662 bytes or less a declaration, and 40,501 bytes a brace, which counts
+/// [`WEIGHT_BRACE`] levels for it (the WGSL tools workspace's README, "Measurements",
+/// "Stack a level": the figures, their date and machine, and what was not measured, among
+/// them `x86_64`, Windows and the coverage build). A source is given the stack of the levels
+/// its constructs reach, added ([`scan`]): sources mixing them read on less than half of it
+/// (a margin of 3.6 and 3.8 measured), where the stack of their largest construct alone
+/// would leave 1.2 and 1.3.
 pub(crate) const STACK_PER_LEVEL: usize = 64 * 1024;
 
-/// The stack naga's work takes whatever the depth of its source, given beside the levels':
-/// 256 KiB, 1.9 times the 133 KiB the most measured, an ordinary source of two `else if`
-/// links, took on CI's `x86_64` Linux runner, rounded down to a tenth (the WGSL tools
-/// workspace's README, "Measurements", "Stack of a source's base": the figures, their runs,
-/// and how a depth of 1 overflowed on Linux where 64 KiB a level and no base held on macOS).
-pub(crate) const STACK_BASE: usize = 256 * 1024;
+/// The levels of [`STACK_PER_LEVEL`] one level of an expression counts for: one, its
+/// 25,693 bytes within half of a level.
+pub(crate) const WEIGHT_EXPRESSION: u32 = 1;
 
-/// Runs `work` on a thread of the stack a source no deeper than `depth` needs, which also
+/// The levels one of the four levels of a link of `else if` counts for: one, a link's
+/// 40,495 bytes about 10.1 KB a level.
+pub(crate) const WEIGHT_LINK_LEVEL: u32 = 1;
+
+/// The levels a brace open counts for: two, its 40,501 bytes more than half a level (a
+/// construct counts as many levels as keep it within half of each).
+pub(crate) const WEIGHT_BRACE: u32 = 2;
+
+/// The levels a declaration or type constructor counts for: one, 2,662 bytes at most
+/// measured (constants; functions 710, structures 534, inferred types 33).
+pub(crate) const WEIGHT_DECLARATION: u32 = 1;
+
+/// The fewest levels of stack naga's thread is given, whatever little a source reaches:
+/// 2 MiB, the stack Rust gives a thread by default, on which the harness ran naga before it
+/// gave it a thread of its own, every shader of the project's tests included. More than
+/// twice the largest stack measured at depth 0 rounded up to whole levels (118,039 bytes,
+/// `Kernel::new` before a chain of `else if`: 4 levels), so that it bounds the fixed cost;
+/// and 15 times, rounded down, the most an ordinary source took on CI's `x86_64` Linux
+/// runner, 133 KiB for two `else if` links, where the Mac's took 113 (the WGSL tools
+/// workspace's README, "Measurements", "Stack of a source's base").
+pub(crate) const FLOOR: Stack = Stack(32);
+
+/// The stack naga's thread is given, in levels of [`STACK_PER_LEVEL`]: those a source
+/// reaches, its constructs added ([`scan`]), with no bound but `u32`'s, which a source within
+/// [`Depth::MOST`] never nears (about 3 × 16,384 levels).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Stack(pub(crate) u32);
+
+impl Stack {
+    /// The stack of the `levels` a source reaches, at least [`FLOOR`].
+    pub(crate) fn of(levels: u32) -> Self {
+        Self(levels.max(FLOOR.0))
+    }
+
+    /// In bytes: 64 KiB a level, as many as `usize` holds.
+    pub(crate) fn bytes(self) -> usize {
+        usize::try_from(self.0).map_or(usize::MAX, |levels| levels.saturating_mul(STACK_PER_LEVEL))
+    }
+}
+
+/// Runs `work` on a thread of `stack`, what a source needs ([`scan`]), which also
 /// drops there whatever `work` builds and does not hand out, so that naga's recursion, in
 /// its walks and in the drop of what it builds, never meets the caller's smaller stack. What
 /// `work` hands out is dropped where its owner drops it, off this thread: a pipeline holds
-/// wgpu's own copy of the module. A driver that compiles a pipeline only when it is first
-/// dispatched (lavapipe among them) does so on the thread that runs the kernel, which no
-/// depth sizes. Not
+/// wgpu's own copy of the module. Not
 /// generic, so that its one instantiation is the one its tests cover: `work` stores its own
 /// result. `spawn` starts the thread: [`spawned`], the system's, but in the tests that refuse
 /// it.
@@ -186,14 +221,14 @@ pub(crate) const STACK_BASE: usize = 256 * 1024;
 ///
 /// Returns why `spawn` refused the thread.
 pub(crate) fn on_deep_stack(
-    depth: Depth,
+    stack: Stack,
     work: &mut (dyn FnMut() + Send),
     spawn: Spawn,
 ) -> Result<(), String> {
     std::thread::scope(|scope| {
         let builder = std::thread::Builder::new()
             .name(NAGA_THREAD.to_owned())
-            .stack_size(depth.stack());
+            .stack_size(stack.bytes());
         spawn(scope, builder, work)
             .map_err(|refusal| refusal.to_string())?
             .join()
@@ -264,10 +299,15 @@ pub(crate) struct Deep {
 /// chains of `else if` at most a quarter of it, declarations and type constructors at most
 /// `depth` in all, braces at most as deep as naga allows.
 ///
+/// Returns the levels of stack the source reaches ([`Counts::reached`]: its constructs
+/// added), from which naga's thread is sized: a source is given the stack of its own levels,
+/// above the floor, and reads at the margin of [`STACK_PER_LEVEL`] a source at the limit reads
+/// at.
+///
 /// # Errors
 ///
 /// Returns where the first limit is passed.
-pub(crate) fn scan(source: &str, depth: u32, breadth: Breadth) -> Result<(), Deep> {
+pub(crate) fn scan(source: &str, depth: u32, breadth: Breadth) -> Result<u32, Deep> {
     let mut counts = Counts::new(depth);
     let mut spread = Spread::new(breadth);
     let mut rest = source;
@@ -284,7 +324,7 @@ pub(crate) fn scan(source: &str, depth: u32, breadth: Breadth) -> Result<(), Dee
         spread.read(token, at)?;
         previous = Some(token);
     }
-    Ok(())
+    Ok(counts.reached())
 }
 
 /// Whether `count` of `construct` is within `limit`, at byte `at`.
@@ -495,6 +535,20 @@ struct Counts {
     links: u32,
     /// The declarations and type constructors so far.
     declared: u32,
+    /// The most each construct reached so far: the deepest expression, the longest chain
+    /// of `else if` and the most braces open.
+    most: Most,
+}
+
+/// The most a source's constructs reached, as [`Counts`] read them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Most {
+    /// The deepest expression.
+    expression: u32,
+    /// The longest chain of `else if`, along the braces open.
+    links: u32,
+    /// The most braces open.
+    braces: u32,
 }
 
 impl Counts {
@@ -510,7 +564,27 @@ impl Counts {
             braces: Vec::new(),
             links: 0,
             declared: 0,
+            most: Most::default(),
         }
+    }
+
+    /// The levels of stack the source read so far reaches: its deepest expression, four
+    /// levels a link of its longest chain of `else if` (the limit's own ratio), its braces and
+    /// its declarations, each times its weight, added, as one source may nest them all
+    /// (an expression inside a chain inside braces). Each is within the depth, so that the
+    /// sum is within about three times it, far from `u32::MAX`.
+    const fn reached(&self) -> u32 {
+        self.most
+            .expression
+            .saturating_mul(WEIGHT_EXPRESSION)
+            .saturating_add(
+                self.most
+                    .links
+                    .saturating_mul(4)
+                    .saturating_mul(WEIGHT_LINK_LEVEL),
+            )
+            .saturating_add(self.most.braces.saturating_mul(WEIGHT_BRACE))
+            .saturating_add(self.declared.saturating_mul(WEIGHT_DECLARATION))
     }
 
     /// Counts `token`, at byte `at`, which follows `previous`, the token before it.
@@ -572,6 +646,7 @@ impl Counts {
                 self.end();
                 self.braces.push(core::mem::take(&mut self.chain));
                 let nested = u32::try_from(self.braces.len()).unwrap_or(u32::MAX);
+                self.most.braces = self.most.braces.max(nested);
                 limited(Construct::Braces, nested, BRACES, at)
             }
             Token::Unbrace => {
@@ -590,6 +665,7 @@ impl Counts {
                     self.links = self.links.saturating_sub(self.chain);
                     self.chain = 0;
                 }
+                self.most.links = self.most.links.max(self.links);
                 limited(Construct::ElseIf, self.links, self.else_ifs, at)
             }
             Token::Word(word) if DECLARING.contains(&word) => {
@@ -621,7 +697,7 @@ impl Counts {
     /// # Errors
     ///
     /// Returns where the expression passes its limit.
-    const fn level(&mut self, at: usize) -> Result<(), Deep> {
+    fn level(&mut self, at: usize) -> Result<(), Deep> {
         let top = &mut self.top;
         top.levels = top.levels.saturating_add(1);
         self.check(at)
@@ -634,12 +710,13 @@ impl Counts {
     /// # Errors
     ///
     /// Returns where it is not.
-    const fn check(&self, at: usize) -> Result<(), Deep> {
+    fn check(&mut self, at: usize) -> Result<(), Deep> {
         let top = self.top;
         let current = self
             .below
             .saturating_add(top.own)
             .saturating_add(top.current());
+        self.most.expression = self.most.expression.max(current);
         limited(Construct::Expression, current, self.depth, at)
     }
 

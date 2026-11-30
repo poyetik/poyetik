@@ -7,7 +7,7 @@ use super::{BLANKS, BRACES, Breadth, Construct, Deep, Depth, LINE_BREAKS, scan};
 
 /// The scan of `source` under a depth of 8: expressions 8, `else if` 2, declarations 8.
 fn at8(source: &str) -> Result<(), Deep> {
-    scan(source, 8, Breadth::MOST)
+    scan(source, 8, Breadth::MOST).map(drop)
 }
 
 /// The construct `source` passes its limit with under a depth of 8.
@@ -221,39 +221,114 @@ fn says_where_the_first_limit_is_passed() {
     );
     assert_eq!(
         scan(&source, 9, Breadth::MOST),
-        Ok(()),
-        "within a larger depth"
+        Ok(12),
+        "within a larger depth: nine operators, a brace of two levels and a function, twelve \
+         levels added"
+    );
+}
+
+#[test]
+fn states_the_floor_s_margin_over_linux_as_the_record_and_the_constant_give_it() {
+    // From the record's figure ("Stack of a source's base", the WGSL tools workspace's
+    // README: run 48022898963 on CI's x86_64 Linux) and `FLOOR`, rounded down as its doc
+    // says: the 133 KiB of two `else if` links, the most an ordinary source took there.
+    let floor = u64::try_from(super::FLOOR.bytes()).expect("a size");
+    assert_eq!(floor / (133 * 1_024), 15, "15 times");
+    assert!(
+        include_str!("depth.rs").contains("/// and 15 times, rounded down, the most an ordinary"),
+        "the doc states the ratio"
     );
 }
 
 #[test]
 fn reserves_64_kib_of_stack_a_level() {
-    // Exact at each end of the domain (finding A5-11 of the second deep
+    // Exact at each end of the domain and at the floor (finding A5-11 of the second deep
     // review of WGSL block 1): a depth is at most 16,384 levels, so no size saturates.
     for (depth, bytes, what) in [
-        (
-            Depth::at_most(1).expect("a depth"),
-            327_680,
-            "a level on its base: 320 KiB",
-        ),
+        (Depth::at_most(1).expect("a depth"), 65_536, "a level"),
         (
             Depth::DEFAULT,
-            268_697_600,
-            "the default depth: 256 MiB on its base",
+            256_usize << 20_u32,
+            "the default depth: 256 MiB",
         ),
-        (Depth::MOST, 1_074_003_968, "the deepest: 1 GiB on its base"),
+        (Depth::MOST, 1_usize << 30_u32, "the deepest: 1 GiB"),
     ] {
         assert_eq!(depth.stack(), bytes, "{what}");
+    }
+    assert_eq!(super::FLOOR.0, 32, "2 MiB of 64 KiB levels");
+    assert_eq!(super::FLOOR.bytes(), 2_usize << 20_u32, "the floor: 2 MiB");
+    // A stack's levels have no bound but u32's: its most, 256 TiB, still exact on a 64-bit
+    // host.
+    assert_eq!(
+        super::Stack::of(u32::MAX).bytes(),
+        usize::try_from(u64::from(u32::MAX) << 16_u32).unwrap_or(usize::MAX),
+        "the most levels"
+    );
+}
+
+#[test]
+fn gives_a_stack_the_levels_reached_at_least_the_floor() {
+    for (levels, given) in [(0, 32), (1, 32), (32, 32), (33, 33), (49_279, 49_279)] {
+        assert_eq!(super::Stack::of(levels).0, given, "{levels} levels");
     }
 }
 
 #[test]
+fn says_a_stack_the_system_will_not_reserve_as_a_refused_thread() {
+    // The system's own refusal, not the tests' seam: 256 TiB, more than any address space
+    // a test machine gives, is refused as a thread, never an abort, and the work never runs.
+    let mut ran = false;
+    let refused = super::on_deep_stack(
+        super::Stack::of(u32::MAX),
+        &mut || ran = true,
+        super::spawned,
+    );
+    assert!(refused.is_err(), "refused: {refused:?}");
+    assert!(!ran, "the work never ran");
+}
+
+#[test]
+fn reaches_the_levels_of_its_constructs_added() {
+    // The levels naga's thread is sized from (finding A2-1 of the second deep review of
+    // WGSL block 1, summed by #46 step 35): an expression's levels, four a link of `else
+    // if`, as their limits count them, the braces and the declarations, added.
+    let operators = |count: usize| format!("const a = 1{};", " + 1".repeat(count));
+    for count in [1, 5, 9] {
+        assert_eq!(
+            scan(&operators(count), 9, Breadth::MOST),
+            Ok(u32::try_from(count + 1).expect("a count")),
+            "{count} operators and their constant"
+        );
+    }
+    let links = |count: usize| {
+        format!(
+            "fn f() {{ if true {{}}{} }}",
+            " else if true {}".repeat(count)
+        )
+    };
+    for count in [1, 2] {
+        assert_eq!(
+            scan(&links(count), 8, Breadth::MOST),
+            Ok(u32::try_from(4 * count + 6).expect("a count")),
+            "{count} links of else if, four levels each, the level of `f()`'s parenthesis, two braces of two levels each and a \
+             function"
+        );
+    }
+    assert_eq!(
+        scan(&format!("{} {}", operators(3), links(2)), 8, Breadth::MOST),
+        Ok(17),
+        "a mix reaches the sum of its constructs: three operators, two links, two braces of two \
+         levels each, two declarations"
+    );
+}
+
+#[test]
 fn runs_its_work_on_a_thread_of_its_own_and_passes_on_a_panic() {
-    // The stack's size is `Depth::stack`'s, asserted by the tests above: no thread of the
+    // The stack's size is `Stack::bytes`', asserted by the tests above: no thread of the
     // standard library says its own.
     let mut ran_on = None;
     let started = super::on_deep_stack(
-        Depth::at_most(1).expect("a depth"),
+        super::FLOOR,
         &mut || {
             ran_on = std::thread::current().name().map(str::to_owned);
         },
@@ -267,7 +342,7 @@ fn runs_its_work_on_a_thread_of_its_own_and_passes_on_a_panic() {
     );
     let panicked = std::panic::catch_unwind(|| {
         drop(super::on_deep_stack(
-            Depth::at_most(1).expect("a depth"),
+            super::FLOOR,
             &mut || panic!("naga panicked"),
             super::spawned,
         ));
@@ -288,8 +363,8 @@ fn a_depth_is_from_one_level_to_the_most() {
     assert_eq!(Depth::at_most(u32::MAX), None, "far past it");
     assert_eq!(Depth::DEFAULT.levels(), 4_096, "by default");
     assert_eq!(Depth::default(), Depth::DEFAULT, "the default");
-    assert_eq!(Depth::DEFAULT.stack(), 268_697_600, "256 MiB and 256 KiB");
-    assert_eq!(Depth::MOST.stack(), 1_074_003_968, "1 GiB and 256 KiB");
+    assert_eq!(Depth::DEFAULT.stack(), 256_usize << 20_u32, "256 MiB");
+    assert_eq!(Depth::MOST.stack(), 1_usize << 30_u32, "1 GiB");
 }
 
 /// A deterministic source of choices for the law below: xorshift64, seeded, so that a
@@ -624,7 +699,7 @@ fn never_counts_less_than_naga_recurses_whatever_the_source() {
         tokens.push("}".to_owned());
         let source = rendered(&tokens, &mut choices, &mut families);
         let depth = u32::try_from(height - 2).expect("a depth");
-        if scan(&source, depth, Breadth::MOST) == Ok(()) {
+        if scan(&source, depth, Breadth::MOST).map(drop) == Ok(()) {
             failures.push(format!(
                 "height {height} accepted at depth {depth}: {source:?}"
             ));
@@ -662,7 +737,7 @@ fn never_counts_less_than_naga_recurses_whatever_the_source() {
             source.push_str(token);
         }
         let depth = u32::try_from(4 * (links - 1)).expect("a depth");
-        if scan(&source, depth, Breadth::MOST) == Ok(()) {
+        if scan(&source, depth, Breadth::MOST).map(drop) == Ok(()) {
             failures.push(format!(
                 "{links} links accepted at depth {depth}: {source:?}"
             ));
@@ -772,7 +847,7 @@ fn bounds_what_it_holds_by_the_depth_and_naga_s_braces() {
     // Braces past naga's own limit, which naga refuses too.
     let deepest = format!("fn f() {}{}", "{".repeat(127), "}".repeat(127));
     assert_eq!(
-        scan(&deepest, 8, Breadth::MOST),
+        scan(&deepest, 8, Breadth::MOST).map(drop),
         Ok(()),
         "naga's deepest braces"
     );
@@ -995,11 +1070,7 @@ fn reads_every_token_of_a_source_of_one_byte_tokens() {
 fn says_a_refused_thread_without_running_the_work() {
     let refuse: super::Spawn = |_, _, _| Err(std::io::Error::other("refused"));
     let mut ran = false;
-    let refused = super::on_deep_stack(
-        Depth::at_most(3).expect("a depth"),
-        &mut || ran = true,
-        refuse,
-    );
+    let refused = super::on_deep_stack(super::Stack::of(3), &mut || ran = true, refuse);
     assert_eq!(refused, Err("refused".to_owned()), "the refusal as said");
     assert!(!ran, "the work never ran");
 }
@@ -1049,6 +1120,7 @@ fn broad(source: &str, tokens: u32) -> Result<(), Deep> {
         Depth::MOST.levels(),
         Breadth::at_most(tokens).expect("a breadth"),
     )
+    .map(drop)
 }
 
 #[test]
@@ -1121,52 +1193,6 @@ fn counts_functions_named_anywhere() {
         }),
         "the third, refused at its name"
     );
-}
-
-#[test]
-fn states_the_base_s_margin_as_the_record_and_the_constant_give_it() {
-    // From the record's figures ("Stack of a source's base", the WGSL tools workspace's
-    // README: run 48022898963 on CI's x86_64 Linux) and `STACK_BASE`, rounded down as its
-    // doc says: the 133 KiB of two `else if` links, the most an ordinary source took.
-    let base = u64::try_from(super::STACK_BASE).expect("a size");
-    let most = 133_u64 * 1_024;
-    assert_eq!(base.saturating_mul(10) / most, 19, "1.9");
-    assert!(
-        include_str!("depth.rs").contains("256 KiB, 1.9 times the 133 KiB"),
-        "the doc states the ratio"
-    );
-}
-
-#[test]
-fn states_the_stack_s_margins_as_the_record_and_the_constant_give_them() {
-    // From the record's figures ("Stack a level", the WGSL tools workspace's README) and
-    // `STACK_PER_LEVEL`, each rounded down as the doc says: an expression's 25,785 bytes a
-    // level and a link's 40,590 for its four levels, alone and together at the default
-    // depth's limits (findings A16-6 and A10-15 of the second deep review of WGSL block 1).
-    let per_level = u64::try_from(super::STACK_PER_LEVEL).expect("a size");
-    let (expression, link) = (25_785_u64, 40_590_u64);
-    let tenths = |stack: u64, need: u64| stack.saturating_mul(10) / need;
-    let mixed = per_level.saturating_mul(4_096).saturating_mul(100)
-        / expression
-            .saturating_mul(4_096)
-            .saturating_add(link.saturating_mul(1_024));
-    assert_eq!(
-        (
-            tenths(per_level, expression),
-            tenths(per_level.saturating_mul(4), link),
-            mixed
-        ),
-        (25, 64, 182),
-        "2.5, 6.4 and 1.82"
-    );
-    let doc = include_str!("depth.rs");
-    for stated in [
-        "2.5 times the 25,785 bytes",
-        "6.4 times the 40,590 bytes",
-        "1.82\n/// times less than the depth's stack",
-    ] {
-        assert!(doc.contains(stated), "the doc states {stated:?}");
-    }
 }
 
 #[test]
@@ -1360,7 +1386,7 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
         nested += u32::from(expression.contains("o[o[") || expression.matches('[').count() > 1);
         words += u32::from(!expression.is_ascii());
         let depth = u32::try_from(height.saturating_sub(2)).expect("a depth");
-        if depth > 0 && scan(&source, depth, Breadth::MOST) == Ok(()) {
+        if depth > 0 && scan(&source, depth, Breadth::MOST).is_ok() {
             failures.push(format!(
                 "height {height} accepted at depth {depth}: {source:?}"
             ));

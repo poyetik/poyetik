@@ -452,15 +452,15 @@ fn says_a_refused_thread_apart_from_an_invalid_shader() {
     assert_eq!(
         refused,
         Err(RunError::NoThread {
-            depth: crate::Depth::DEFAULT,
+            stack: 2_usize << 20_u32,
             why: "no\u{1b}room".to_owned(),
         }),
-        "the refusal and the depth that sized the stack"
+        "the refusal and the stack asked: the floor's 2 MiB, for a shallow shader"
     );
     assert_eq!(
         refused.map_err(|error| error.to_string()),
         Err(
-            "no thread: the system refused a thread of 268697600 bytes of stack for naga: \
+            "no thread: the system refused a thread of 2097152 bytes of stack for naga: \
              no\\u{1b}room"
                 .to_owned()
         ),
@@ -2121,5 +2121,36 @@ fn refuses_a_kernel_whose_tier_is_malformed() {
         matches!(&refused, Err(RunError::InvalidShader(invalid)) if invalid.stage() == crate::Stage::Tier
             && invalid.location().map(|at| (at.line(), at.column())) == Some((1, 1))),
         "{refused:?}"
+    );
+}
+
+#[test]
+fn compiles_a_mixed_kernel_on_the_sum_of_its_constructs_levels() {
+    // #46 step 35: a kernel nesting an expression and a chain of `else if` in braces is given
+    // the levels of all of them added, never the largest alone (on which the mixes measured
+    // kept a margin of 1.2 to 1.3, against 3.6 to 3.8 on the sum: the WGSL tools' README,
+    // "Stack a level, by construct"); within the bracket nesting Metal's compiler takes.
+    let links = (1..=8_u32)
+        .map(|index| format!(" else if x == {index}u {{ x = 2u; }}"))
+        .collect::<Vec<_>>()
+        .concat();
+    let source = format!(
+        "@group(0) @binding(0) var<storage, read_write> o: array<u32>;\n\
+         @compute @workgroup_size(1) fn main() {{ var x = o[1]; {} x = x{}; \
+         if x == 0u {{ x = 1u; }}{links} {} o[0] = x; }}\n",
+        "{".repeat(32),
+        " + x".repeat(32),
+        "}".repeat(32)
+    );
+    assert_eq!(
+        crate::validation::scanned(&source, crate::Depth::DEFAULT, crate::Breadth::DEFAULT)
+            .map(|stack| stack.0),
+        Ok(136),
+        "32 operators, 8 links of four levels, 34 braces (the body's and the else-if blocks' \
+         with the 32) of two levels each, and 4 declarations, added"
+    );
+    assert!(
+        Kernel::new(gpu(), &source, "main").is_ok(),
+        "compiled on that stack"
     );
 }

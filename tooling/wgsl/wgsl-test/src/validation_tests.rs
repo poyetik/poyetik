@@ -343,16 +343,19 @@ fn holds_every_construct_of_the_corpus_exactly_at_its_limit() {
     // Each fixture is read at the default depth and refused one below it, by the counter of
     // its own construct: none sits short of its limit, nor reaches it through another.
     use crate::depth::Construct::{Declarations, ElseIf, Expression};
+    // The last column: the levels each reaches, its construct's 4,096 and the few levels of
+    // its other constructs (its braces, two levels each, and declarations, a chain's
+    // expressions), added.
     let expected = [
-        ("binary", Expression, 4_095),
-        ("prefix", Expression, 4_095),
-        ("swizzle", Expression, 4_095),
+        ("binary", Expression, 4_095, 4_101),
+        ("prefix", Expression, 4_095, 4_101),
+        ("swizzle", Expression, 4_095, 4_101),
         // A quarter of the depth, rounded down.
-        ("else if", ElseIf, 1_023),
-        ("functions", Declarations, 4_095),
-        ("structures", Declarations, 4_095),
-        ("inferred types", Declarations, 4_095),
-        ("constants", Declarations, 4_095),
+        ("else if", ElseIf, 1_023, 4_106),
+        ("functions", Declarations, 4_095, 4_101),
+        ("structures", Declarations, 4_095, 4_101),
+        ("inferred types", Declarations, 4_095, 4_101),
+        ("constants", Declarations, 4_095, 4_101),
     ];
     assert_eq!(
         at_the_limit().map(|(construct, _)| construct),
@@ -364,11 +367,13 @@ fn holds_every_construct_of_the_corpus_exactly_at_its_limit() {
         4_096,
         "the limit the corpus is written for"
     );
-    for ((construct, source), (_, counter, limit)) in at_the_limit().into_iter().zip(expected) {
+    for ((construct, source), (_, counter, limit, reached)) in
+        at_the_limit().into_iter().zip(expected)
+    {
         assert_eq!(
             crate::depth::scan(&source, 4_096, crate::Breadth::MOST),
-            Ok(()),
-            "{construct}: read at its limit"
+            Ok(reached),
+            "{construct}: read at its limit, which it reaches with its other constructs"
         );
         assert_eq!(
             crate::depth::scan(&source, 4_095, crate::Breadth::MOST)
@@ -414,7 +419,8 @@ fn validates_within_the_depth_given() {
 #[test]
 fn says_a_refused_thread_with_its_stack_and_the_system_s_words() {
     // A spawner refusing as a system short of address space would, with a control
-    // character in its words: the stack is the depth's, written as bytes.
+    // character in its words: the stack is that of the levels the source reaches, at least
+    // the floor of 2 MiB, written as bytes.
     let refuse: crate::depth::Spawn = |_, _, _| Err(std::io::Error::other("no\nroom"));
     let refused = validate_spawned(VALID, Depth::DEFAULT, crate::Breadth::DEFAULT, refuse)
         .expect_err("refused");
@@ -425,17 +431,19 @@ fn says_a_refused_thread_with_its_stack_and_the_system_s_words() {
     );
     assert_eq!(
         refused.of_file("a.wgsl"),
-        "a.wgsl: no thread: the system refused a thread of 268697600 bytes of stack for naga: \
+        "a.wgsl: no thread: the system refused a thread of 2097152 bytes of stack for naga: \
          no\\u{a}room",
-        "one line, the file named"
+        "one line, the file named; a shallow shader asks the floor, whatever the depth"
     );
+    let reaching = format!("const a = 1{};", " + 1".repeat(100));
     assert_eq!(
-        validate_spawned(VALID, Depth::MOST, crate::Breadth::DEFAULT, refuse)
+        validate_spawned(&reaching, Depth::MOST, crate::Breadth::DEFAULT, refuse)
             .expect_err("refused")
             .to_string(),
-        "no thread: the system refused a thread of 1074003968 bytes of stack for naga: \
+        "no thread: the system refused a thread of 6619136 bytes of stack for naga: \
          no\\u{a}room",
-        "the stack of the depth asked"
+        "the stack of the 101 levels the source reaches (100 operators and their constant), \
+         not the deepest depth's"
     );
 }
 
@@ -865,10 +873,43 @@ fn bounds_a_source_once_for_the_command_line_and_the_library() {
 }
 
 #[test]
+fn gives_naga_the_stack_of_the_levels_a_source_reaches() {
+    // Scanned on the caller's thread before naga's is started, so that an ordinary shader
+    // reserves a few MiB, not the depth's (finding A2-1 of the second deep review of WGSL
+    // block 1): at least the floor, the levels it reaches above it.
+    let operators = |count: usize| format!("const a = 1{};", " + 1".repeat(count));
+    for (source, depth, levels) in [
+        // VALID: its expressions, braces and declarations added, within the floor.
+        (VALID.to_owned(), Depth::DEFAULT, 32),
+        (VALID.to_owned(), Depth::MOST, 32),
+        // An expression's levels and its constant's declaration, added.
+        (operators(30), Depth::DEFAULT, 32),
+        (operators(31), Depth::DEFAULT, 32),
+        (operators(32), Depth::DEFAULT, 33),
+        (operators(4_096), Depth::DEFAULT, 4_097),
+    ] {
+        assert_eq!(
+            crate::validation::scanned(&source, depth, crate::Breadth::MOST).map(|stack| stack.0),
+            Ok(levels),
+            "{} bytes at depth {}",
+            source.len(),
+            depth.levels()
+        );
+    }
+    assert_eq!(
+        crate::validation::scanned(&operators(4_097), Depth::DEFAULT, crate::Breadth::MOST)
+            .map(|stack| stack.0)
+            .map_err(|refused| refused.stage()),
+        Err(Stage::Depth),
+        "past the depth, refused before any thread"
+    );
+}
+
+#[test]
 fn reads_an_expression_at_its_limit_inside_a_chain_at_its_own() {
-    // Both at once, the mix the stack's margin is narrowest for: 1.82 against 2.5 for one
-    // construct alone (finding A16-6 of the second deep review of WGSL block 1), read within
-    // the depth's stack in the build that takes the most a level, a debug one.
+    // Both at once (finding A16-6 of the second deep review of WGSL block 1): its stack is the
+    // sum of the levels its constructs reach (#46 step 35), and the source reads within it in
+    // the build that takes the most a level, a debug one.
     let deepest = format!("x = x{};", " + x".repeat(4_096));
     let links = (1..1_024_u32).fold(String::new(), |mut links, index| {
         // Writing to a String cannot fail.
@@ -878,6 +919,13 @@ fn reads_an_expression_at_its_limit_inside_a_chain_at_its_own() {
     let source = format!(
         "@compute @workgroup_size(1) fn main() {{ var x = 0u; if x == 0u {{ x = 1u; }}{links} \
          else if x == 1024u {{ {deepest} }} }}"
+    );
+    assert_eq!(
+        crate::validation::scanned(&source, Depth::DEFAULT, crate::Breadth::DEFAULT)
+            .map(|stack| stack.0),
+        Ok(8_198),
+        "the expression and the chain each at the depth, added, with two braces of two levels \
+         each, a function and a variable"
     );
     assert_eq!(validate(&source), Ok(()), "read on its stack, whole");
 }

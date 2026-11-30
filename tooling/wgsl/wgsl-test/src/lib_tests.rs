@@ -55,6 +55,6 @@ pub(crate) fn validated(
     depth: crate::Depth,
     breadth: crate::Breadth,
 ) -> Result<(naga::Module, naga::valid::ModuleInfo), crate::Invalid> {
-    crate::validation::scanned(source, depth, breadth)?;
+    let _reached = crate::validation::scanned(source, depth, breadth)?;
     crate::validation::naga_checked(source)
 }

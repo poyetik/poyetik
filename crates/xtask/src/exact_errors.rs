@@ -24,7 +24,7 @@ const PARTIAL: [&str; 3] = ["starts_with", "ends_with", "contains"];
 /// Its words are another program's, which its version decides, or hold what the test does not
 /// know (a sampled case, a scratch directory), or the error is asserted whole beside, by the
 /// same test or another.
-pub const INEXACT_ERRORS: [(&str, &str, &str); 11] = [
+pub const INEXACT_ERRORS: [(&str, &str, &str); 12] = [
     (
         "crates/audio-cli/src/lib_tests.rs",
         "check_names_no_refused_command_while_the_battery_differs",
@@ -74,6 +74,15 @@ pub const INEXACT_ERRORS: [(&str, &str, &str); 11] = [
         "crates/xtask/src/steps_tests.rs",
         "rustdoc_checks_the_error_code_of_the_fixture_under_the_variable",
         "the command line holds the scratch directory; what rustdoc refused is asserted beside",
+    ),
+    (
+        concat!(
+            crate::workspace::wgsl_workspace!(),
+            "/wgsl-test/src/depth_tests.rs"
+        ),
+        "says_a_stack_the_system_will_not_reserve_as_a_refused_thread",
+        "the system's own words for a thread it will not reserve, which the platform decides: \
+         the test asserts that the refusal returns and the work never ran",
     ),
     (
         concat!(

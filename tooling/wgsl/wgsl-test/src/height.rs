@@ -48,7 +48,7 @@ impl NagaHeight {
 
 /// How tall naga's tree of `source` is, once it is validated as [`validate`](crate::validate)
 /// validates it: within the default depth and breadth, naga reading it on a thread whose
-/// stack the depth sizes.
+/// stack the levels it reaches size.
 ///
 /// # Errors
 ///

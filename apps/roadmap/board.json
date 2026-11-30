@@ -2799,8 +2799,8 @@
           "done": false
         },
         {
-          "title": "Size naga's thread from the depth a source reaches, once the stack a brace and a declaration take and the fixed stack naga and wgpu take at depth 0 are measured (by a probe that runs validate and Kernel::new on sources of rising depth in a debug build): the sum of the levels each construct reaches, never above the depth's stack, at least a floor derived from that fixed stack, with a mixed source at a reduced reach run through Kernel::new and shown to fail on a version sized by the most of them, so that a system that commits a thread's stack validates an ordinary shader",
-          "done": false
+          "title": "Size naga's thread from the depth a source reaches: measure the stack a brace and a declaration take per level and the fixed stack naga and wgpu take at depth 0, by a probe running validate and Kernel::new on sources of rising depth in a debug build; reserve the sum of the levels each construct reaches, a construct costing more than half a level counted as the levels it needs, uncapped by the depth (at most about three times the depth's stack, stated in Depth's doc; a reservation the system refuses is a refused thread, never an abort, tested), and never below a floor derived from that fixed stack; run mixed sources whole within half the summed stack, and record each one's margin against the stack the largest of its constructs alone would give, so that a system that commits a thread's stack validates an ordinary shader",
+          "done": true
         },
         {
           "title": "The stack a level of a chain of nested indices measured where naga's writers recurse on its tree's height, Metal and DirectX 12 (two levels an index, a load of an access): the corpus's index chain at the limit run under the depth's stack on an Apple GPU and on WARP, its stack a level in the depth tests' table beside the other constructs, and the README's figures updated",

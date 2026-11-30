@@ -11,7 +11,7 @@ use core::fmt;
 use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
 use naga::{Block, Module, Span, Statement};
 
-use crate::depth::{Breadth, Construct, Deep, Depth, Spawn, on_deep_stack, scan, spawned};
+use crate::depth::{Breadth, Construct, Deep, Depth, Spawn, Stack, on_deep_stack, scan, spawned};
 use crate::safe::safe_message;
 
 #[cfg(test)]
@@ -263,8 +263,9 @@ fn validate_spawned(
 }
 
 /// The module naga makes of `source` once it is scanned within `depth` and `breadth`,
-/// parsed and validated on a thread whose stack the depth sizes, started by `spawn`: the
-/// one path of [`validate_within`] and [`naga_height_within`](crate::naga_height_within).
+/// parsed and validated on a thread whose stack the levels it reaches size, started by
+/// `spawn`: the one path of [`validate_within`] and
+/// [`naga_height_within`](crate::naga_height_within).
 ///
 /// # Errors
 ///
@@ -275,7 +276,7 @@ pub(crate) fn checked_spawned(
     breadth: Breadth,
     spawn: Spawn,
 ) -> Result<Module, Invalid> {
-    scanned(source, depth, breadth)?;
+    let reached = scanned(source, depth, breadth)?;
     // Replaced by the validation's outcome, as the thread's work stores it: an error until
     // then, never a validation it has not made.
     let mut outcome = Err(Invalid {
@@ -284,7 +285,7 @@ pub(crate) fn checked_spawned(
         message: UNRUN.to_owned(),
     });
     on_deep_stack(
-        depth,
+        reached,
         &mut || {
             outcome = naga_checked(source).map(|(module, _)| module);
         },
@@ -293,33 +294,35 @@ pub(crate) fn checked_spawned(
     .map_err(|why| Invalid {
         stage: Stage::Thread,
         location: None,
-        message: thread_refused(depth, &why),
+        message: thread_refused(reached.bytes(), &why),
     })?;
     outcome
 }
 
 /// Checks, on the caller's thread and before naga reads it, that naga can address `source`
 /// and that it is no deeper than `depth` and no broader than `breadth` (the scan has no
-/// recursion), so that a source refused never costs a thread.
+/// recursion); returns the stack naga's thread is given for it, the levels it reaches
+/// ([`scan`]), at least [`FLOOR`](crate::depth::FLOOR): an ordinary shader reserves a few
+/// MiB of stack, not the depth's.
 ///
 /// # Errors
 ///
 /// Returns [`Stage::Size`], [`Stage::Depth`] or [`Stage::Breadth`] for the first limit the
 /// source passes.
-pub(crate) fn scanned(source: &str, depth: Depth, breadth: Breadth) -> Result<(), Invalid> {
+pub(crate) fn scanned(source: &str, depth: Depth, breadth: Breadth) -> Result<Stack, Invalid> {
     addressable(u64::try_from(source.len()).unwrap_or(u64::MAX))?;
-    scan(source, depth.levels(), breadth).map_err(|deep| too_deep(source, deep))
+    let reached = scan(source, depth.levels(), breadth).map_err(|deep| too_deep(source, deep))?;
+    Ok(Stack::of(reached))
 }
 
 /// What a value a work stores its result in holds until the work runs: an error, never a
 /// success, so that a change that skips the work fails instead of passing.
 pub(crate) const UNRUN: &str = "the work did not run";
 
-/// What a refusal of naga's thread, of the stack of `depth`, for `why`, says: one safe line.
-pub(crate) fn thread_refused(depth: Depth, why: &str) -> String {
+/// What a refusal of naga's thread, of `stack` bytes, for `why`, says: one safe line.
+pub(crate) fn thread_refused(stack: usize, why: &str) -> String {
     safe_message(&format!(
-        "the system refused a thread of {} bytes of stack for naga: {why}",
-        depth.stack()
+        "the system refused a thread of {stack} bytes of stack for naga: {why}"
     ))
 }
 

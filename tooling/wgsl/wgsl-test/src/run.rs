@@ -55,11 +55,13 @@ pub enum RunError {
     },
     /// The shader is not a valid WGSL module ([`validate`](crate::validate)'s refusal).
     InvalidShader(Invalid),
-    /// The system refused the thread, of the large stack the depth needs, that naga reads the
-    /// shader on, whatever the shader.
+    /// The system refused the thread that naga reads the shader on, of the stack of the levels
+    /// the shader reaches, at least 2 MiB.
     NoThread {
-        /// The depth the device's kernels may reach, which sizes the stack.
-        depth: Depth,
+        /// The stack asked, in bytes: 64 KiB a level the shader reaches, its constructs added,
+        /// at least 2 MiB (about three times the device's depth and 254 levels for braces at most,
+        /// [`Depth`]).
+        stack: usize,
         /// The system's refusal, as Rust's standard library says it.
         why: String,
     },
@@ -169,8 +171,8 @@ impl fmt::Display for RunError {
                 safe_message(why)
             ),
             Self::InvalidShader(invalid) => write!(formatter, "invalid shader: {invalid}"),
-            Self::NoThread { depth, why } => {
-                write!(formatter, "no thread: {}", thread_refused(*depth, why))
+            Self::NoThread { stack, why } => {
+                write!(formatter, "no thread: {}", thread_refused(*stack, why))
             }
             Self::BadKernel(why) => write!(formatter, "bad kernel: {}", safe_message(why)),
             Self::BadLayout {
@@ -900,19 +902,19 @@ impl<'gpu> Kernel<'gpu> {
         entry: &str,
         spawn: Spawn,
     ) -> Result<Self, RunError> {
-        scanned(source, gpu.depth, gpu.breadth).map_err(RunError::InvalidShader)?;
+        let reached = scanned(source, gpu.depth, gpu.breadth).map_err(RunError::InvalidShader)?;
         let tier = Tier::declared(source).map_err(RunError::InvalidShader)?;
         // Replaced by the kernel, as the thread's work stores it.
         let mut kernel = Err(RunError::BadKernel(UNRUN.to_owned()));
         on_deep_stack(
-            gpu.depth,
+            reached,
             &mut || {
                 kernel = Self::compiled(gpu, source, entry);
             },
             spawn,
         )
         .map_err(|why| RunError::NoThread {
-            depth: gpu.depth,
+            stack: reached.bytes(),
             why,
         })?;
         kernel.map(|kernel| Self { tier, ..kernel })
