@@ -1313,6 +1313,10 @@
         {
           "title": "Fuzz targets for the engine's command layer (bytes through the C interface: accepted or refused with its code, a refusal keeping the engine's state, compared by its values), for the safe-message rule (one bounded line without a control character, whatever the input), and for the visual case reader, each replaying a versioned corpus in every check, after #3 step 4's tooling",
           "done": false
+        },
+        {
+          "title": "The GPU workspace's tests record the adapter and the driver they ran on (wgpu's name, backend, driver and driver version) in their report, and CI asserts the software driver its runners install, lavapipe: a run on another driver, or with none named, fails, and a local run says which GPU it measured",
+          "done": false
         }
       ]
     },
