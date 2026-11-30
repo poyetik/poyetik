@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Where a host flushing subnormal numbers can change a bit is stated whole (`spec/engine-design.md`, decision 11, and `spec/limitations.md`): not only the rounding of a binary64 sample to binary32 that `flushes_before_rounding_to_binary32_on_aarch64_only` pins, but every result rounded just before a flush point (the limiter's reduced samples, a box's outputs), whose exact magnitude lies from 2^-126 − 2^-150 up to 2^-126 in binary32 or from 2^-1022 − 2^-1075 up to 2^-1022 in binary64: the smallest normal in IEEE arithmetic and under x86_64's flush-to-zero, a zero of its sign under aarch64's, which no supported runtime uses today.
 - **Breaking:** `visual_cli::Files` has two methods every implementation provides: `append`, appending to a file that exists, so that the export writes a large case piece by piece, and `create_dir_all`, creating a directory with every directory above it that is missing, so that the export creates `<out>`.
 - The GPU's wgpu instance (`visual-gpu`) is made with every choice explicit, so that it depends neither on the machine nor on the build: a release build's flags in every build, where a debug build's defaults wrote debug SPIR-V and loaded the validation layer when one was installed, so that the tests run the modules a release ships; and on DirectX 12 the FXC shader compiler, part of Windows, where wgpu's default searched the DLL search path for DXC's library.
 
