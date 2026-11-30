@@ -1,7 +1,8 @@
 //! Poyetik engine core: the contract every box implements, strong types, the math layer,
 //! the deterministic execution plan and its execution modes, the output stage with its
-//! true-peak limiter, the settings a host states, and the types of the box contract across a
-//! module boundary (`spec/box-contract.md`), in its `host` module.
+//! true-peak limiter, the settings a host states, the types of the box contract across a
+//! module boundary (`spec/box-contract.md`), in its `host` module, and a store of the box
+//! types a host loads at run time ([`Store`]).
 //!
 //! The engine computes in binary64 by default and in binary32 as a host setting
 //! ([`Precision`]): the plan and every box are generic over the [`Sample`] type, the
