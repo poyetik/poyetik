@@ -456,7 +456,10 @@ impl<'gpu> Buffers<'gpu> {
     ///
     /// Returns [`Mismatch::Unread`] when the buffer cannot be read back (or was made by
     /// another set), and otherwise, as [`Mismatch::In`] naming the buffer
-    /// ([`Place::Buffer`]): [`Mismatch::Kinds`] when the reference is not of the buffer's
+    /// ([`Place::Buffer`]): [`Mismatch::BadTolerance`] for a tolerance other
+    /// exact on values proven [`Tier::Exact`] (put by the test, or
+    /// computed from such values by kernels whose shaders all declare that tier),
+    /// [`Mismatch::Kinds`] when the reference is not of the buffer's
     /// scalar, or what [`compare`](crate::compare()) returns, a difference naming the
     /// adapter.
     /// The buffer cannot be read back as [`Buffers::bytes`] says: [`RunError::Abandoned`],

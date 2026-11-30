@@ -75,7 +75,7 @@ fn refuses_a_source_that_declares_no_tier() {
     ] {
         assert_eq!(
             read(source),
-            Err(format!("no tier: no tier declared: {FORMS}")),
+            Err(format!("tier: no tier declared: {FORMS}")),
             "{source:?}"
         );
     }
@@ -100,9 +100,7 @@ fn refuses_each_malformed_declaration_at_its_line() {
         let said = format!("// {line}").trim_end().to_owned();
         assert_eq!(
             read(&source),
-            Err(format!(
-                "2:1: no tier: \"{said}\" declares no tier: {FORMS}"
-            )),
+            Err(format!("2:1: tier: \"{said}\" declares no tier: {FORMS}")),
             "{line:?}"
         );
     }
@@ -112,12 +110,12 @@ fn refuses_each_malformed_declaration_at_its_line() {
 fn refuses_a_second_declaration_at_its_line() {
     assert_eq!(
         read("// tier: exact\n// tier: exact\n"),
-        Err("2:1: no tier: a second tier declared: declare one".to_owned()),
+        Err("2:1: tier: a second tier declared: declare one".to_owned()),
         "even the same"
     );
     assert_eq!(
         read("// tier: exact\n\n// tier: measured\nfn f() {}\n"),
-        Err("3:1: no tier: a second tier declared: declare one".to_owned()),
+        Err("3:1: tier: a second tier declared: declare one".to_owned()),
         "another"
     );
 }
@@ -132,8 +130,8 @@ fn refuses_a_declaration_after_the_first_line_of_code() {
         assert_eq!(
             read(source),
             Err(format!(
-                "{line}:1: no tier: a tier declared after the file's first line that is not a \
-                 comment: declare it in the comments that open the file"
+                "{line}:1: tier: a tier declared after the file's first line that is neither blank nor a `//` \
+                 comment: declare it in the `//` comments that open the file"
             )),
             "{source:?}"
         );
@@ -141,11 +139,25 @@ fn refuses_a_declaration_after_the_first_line_of_code() {
 }
 
 #[test]
+fn reads_a_declaration_after_a_byte_order_mark() {
+    assert_eq!(
+        read("\u{feff}// tier: exact\nfn f() {}\n"),
+        Ok(Tier::Exact),
+        "the mark opens no code"
+    );
+    assert_eq!(
+        read("// A shader.\n\u{feff}// tier: exact\n"),
+        Err(format!("tier: no tier declared: {FORMS}")),
+        "only the file's first character may be one"
+    );
+}
+
+#[test]
 fn makes_a_declaration_s_words_safe_to_show() {
     assert_eq!(
         read("// tier: \u{1b}[2J\n"),
         Err(format!(
-            "1:1: no tier: \"// tier: \\u{{1b}}[2J\" declares no tier: {FORMS}"
+            "1:1: tier: \"// tier: \\u{{1b}}[2J\" declares no tier: {FORMS}"
         )),
         "a control character escaped"
     );
@@ -162,7 +174,7 @@ fn declares_none_or_a_tier_for_a_kernel() {
     assert_eq!(
         Tier::declared("// tier: exactly\n").map_err(|refused| refused.to_string()),
         Err(format!(
-            "1:1: no tier: \"// tier: exactly\" declares no tier: {FORMS}"
+            "1:1: tier: \"// tier: exactly\" declares no tier: {FORMS}"
         )),
         "a malformed one refused all the same"
     );

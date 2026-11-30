@@ -536,6 +536,11 @@ fn paired<'values, T: Copy>(
 
 /// Compares `actual` with the reference `expected`, value by value, within `tolerance`.
 ///
+/// Values given here carry no proof: a tolerance is taken whatever computed them, a shader
+/// declaring the exact tier included. Only [`Outputs::check`](crate::Outputs::check) and
+/// [`Buffers::check`](crate::Buffers::check), which know what computed the values, hold
+/// values proven exact to bit for bit.
+///
 /// # Errors
 ///
 /// Returns why they do not match, the first that holds of: values of different kinds, a

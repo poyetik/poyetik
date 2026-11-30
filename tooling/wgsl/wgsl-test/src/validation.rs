@@ -97,7 +97,7 @@ impl Stage {
             Self::Parse => "parse error",
             Self::Validation => "invalid",
             Self::Panic => "naga panicked",
-            Self::Tier => "no tier",
+            Self::Tier => "tier",
         }
     }
 }

@@ -135,9 +135,9 @@ fn refuses_a_file_that_declares_no_tier_or_misspells_it() {
     );
     assert_eq!(
         out,
-        "undeclared.wgsl: no tier: no tier declared: write one line of \"// tier: exact\", \
+        "undeclared.wgsl: tier: no tier declared: write one line of \"// tier: exact\", \
          \"// tier: measured\", \"// tier: not-guaranteed\" in the comments that open the file\n\
-         misspelt.wgsl:2:1: no tier: \"// Tier: exact\" declares no tier: write one line of \
+         misspelt.wgsl:2:1: tier: \"// Tier: exact\" declares no tier: write one line of \
          \"// tier: exact\", \"// tier: measured\", \"// tier: not-guaranteed\" in the comments \
          that open the file\n",
         "one line each, the misspelt one at its line"

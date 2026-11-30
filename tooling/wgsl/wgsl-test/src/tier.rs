@@ -19,7 +19,9 @@ mod tests;
 #[non_exhaustive]
 pub enum Tier {
     /// The same bits on every target, compared bit for bit with a reference: a
-    /// [`Tolerance`](crate::Tolerance) other than exact is refused for what it writes.
+    /// [`Tolerance`](crate::Tolerance) other than exact is refused by the checks of what it
+    /// writes from values proven exact too (those the test put, or that kernels declaring
+    /// this tier computed from them).
     Exact,
     /// Within a tolerance stated, with its derivation, before the run.
     Measured,
@@ -84,7 +86,8 @@ impl Tier {
     /// Returns a [`Stage::Tier`](crate::Stage::Tier) refusal, at the line concerned, when
     /// no line declares a tier, when a comment line names one otherwise than as written
     /// above (another spelling, another name, something after it), when two lines declare
-    /// one, or when the declaration comes after the first line that is not a comment.
+    /// one, or when the declaration comes after the first line that is neither blank nor a `//`
+    /// comment (a block comment, `/* */`, ends the opening comments).
     pub fn of(source: &str) -> Result<Self, Invalid> {
         Self::declared(source)?
             .ok_or_else(|| tier_refused(None, &format!("no tier declared: {}", expected())))
@@ -102,6 +105,12 @@ impl Tier {
         for (index, line) in source.split('\n').enumerate() {
             let number = u32::try_from(index.saturating_add(1)).unwrap_or(u32::MAX);
             let at = Some(Location::at(number, 1));
+            // A byte order mark opens no line of code: naga refuses it on its own terms.
+            let line = if index == 0 {
+                line.strip_prefix('\u{feff}').unwrap_or(line)
+            } else {
+                line
+            };
             let trimmed = line.trim();
             let comment = trimmed.strip_prefix("//").map(str::trim);
             if comment.is_none() && !trimmed.is_empty() {
@@ -114,8 +123,8 @@ impl Tier {
             if !in_header {
                 return Err(tier_refused(
                     at,
-                    "a tier declared after the file's first line that is not a comment: \
-                     declare it in the comments that open the file",
+                    "a tier declared after the file's first line that is neither blank nor a `//` \
+                     comment: declare it in the `//` comments that open the file",
                 ));
             }
             let tier = text

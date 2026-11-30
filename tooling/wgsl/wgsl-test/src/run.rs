@@ -876,7 +876,8 @@ impl<'gpu> Kernel<'gpu> {
     ///
     /// # Errors
     ///
-    /// Returns [`RunError::InvalidShader`] when the source is not valid,
+    /// Returns [`RunError::InvalidShader`] when the source is not valid or declares its tier
+    /// otherwise than as [`Tier::of`] reads one (a source may declare none),
     /// [`RunError::BadKernel`] when it has no compute entry point named `entry`, binds
     /// something other than a buffer, or uses an override constant with no default value
     /// (setting one is roadmap #46 step 16), and [`RunError::Device`] when the device refuses the
@@ -1230,7 +1231,9 @@ impl Outputs {
     /// # Errors
     ///
     /// Returns [`Mismatch::NotWritten`] when the kernel does not write that binding, and
-    /// otherwise, as [`Mismatch::In`] naming the binding ([`Place::Binding`]):
+    /// otherwise, as [`Mismatch::In`] naming the binding ([`Place::Binding`]): [`Mismatch::BadTolerance`] for a tolerance other
+    /// exact on values proven [`Tier::Exact`] (put by the test, or
+    /// computed from such values by kernels whose shaders all declare that tier),
     /// [`Mismatch::Kinds`] when the reference is not of the scalar the shader declares (raw
     /// bytes compare with any binding, and are the only reference of a binding of mixed
     /// members), or what [`compare`](crate::compare()) returns.
