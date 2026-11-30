@@ -1,8 +1,9 @@
 //! Poyetik engine core: the contract every box implements, strong types, the math layer,
 //! the deterministic execution plan and its execution modes, the output stage with its
 //! true-peak limiter, the settings a host states, the types of the box contract across a
-//! module boundary (`spec/box-contract.md`), in its `host` module, and a store of the box
-//! types a host loads at run time ([`Store`]).
+//! module boundary (`spec/box-contract.md`), in its `host` module, a store of the box
+//! types a host loads at run time ([`Store`]), and the ramps of a parameter's message
+//! changes ([`Ramp`]).
 //!
 //! The engine computes in binary64 by default and in binary32 as a host setting
 //! ([`Precision`]): the plan and every box are generic over the [`Sample`] type, the
@@ -54,6 +55,7 @@ mod object;
 mod output;
 mod patch;
 mod plan;
+mod ramp;
 mod rate;
 mod render;
 mod settings;
@@ -76,6 +78,7 @@ pub use object::{
 pub use output::{AsComputed, FirstReplaced, LimiterMode, OutputStage, Replaced, StageError};
 pub use patch::{Connection, Node, NodeId, Patch};
 pub use plan::Plan;
+pub use ramp::{MAX_RAMP_FRAMES, Ramp, RampError, ramp_frames};
 pub use rate::SampleRate;
 pub use render::{Endless, Lasting, Length, Renderer};
 pub use settings::{

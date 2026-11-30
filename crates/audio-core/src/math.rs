@@ -1343,6 +1343,42 @@ impl Binary64 {
     }
 }
 
+/// A ramp's arithmetic (`spec/measurements.md`, "Ramps"): each frame in binary64 from its
+/// index, each operation rounded once to the nearest, and its duration in exact integers.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "IEEE 754 binary64 arithmetic on finite ends, and a duration's product in u128, below 2^96, far from overflow"
+)]
+pub(crate) mod ramp {
+    /// Microseconds in a second, the unit of a ramp's duration.
+    const MICROSECONDS: u128 = 1_000_000;
+
+    /// `count` as a binary64, exactly for every count up to 2^53: its high and low 32 bits,
+    /// each exact, then a sum exact below 2^53.
+    pub(crate) fn exact(count: u64) -> f64 {
+        let high = u32::try_from(count >> 32_u32).unwrap_or(u32::MAX);
+        let low = u32::try_from(count & 0xffff_ffff_u64).unwrap_or(u32::MAX);
+        f64::from(high) * 4_294_967_296.0_f64 + f64::from(low)
+    }
+
+    /// The target less the start, rounded once.
+    pub(crate) fn width(start: f64, target: f64) -> f64 {
+        target - start
+    }
+
+    /// Frame `index` of a linear ramp of `length` frames: `start + width · (index / length)`,
+    /// each of the three operations rounded once.
+    pub(crate) fn linear(start: f64, width: f64, index: u64, length: f64) -> f64 {
+        start + width * (exact(index) / length)
+    }
+
+    /// The frames of `microseconds` at `hz`: `round(µs · hz / 10^6)`, a tie rounded away from
+    /// zero, in exact integers (the product below 2^64 · 2^32).
+    pub(crate) fn frames(microseconds: u64, hz: u32) -> u128 {
+        (u128::from(microseconds) * u128::from(hz) + MICROSECONDS / 2) / MICROSECONDS
+    }
+}
+
 /// What a host, never a box, needs of the engine: its samples' floats and their bits, to give
 /// them to the platform, hash them, read them back and test them, and the box contract's ABI.
 ///
