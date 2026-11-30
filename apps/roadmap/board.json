@@ -1207,7 +1207,7 @@
           "done": false
         },
         {
-          "title": "Run audio-core's unit tests on wasm32 (a WASI runner) and on a 32-bit target in CI: settle the pointer-wide literals of its tests and its fpenv dev-dependency (gated to the architectures fpenv supports, with the host differential), and state the targets its tests prove",
+          "title": "Run audio-core's and audio-boxes' unit tests on wasm32 (a WASI runner) and on a 32-bit target in CI: settle the pointer-wide literals of their tests and their fpenv dev-dependency (gated to the architectures fpenv supports, with the host-mode tests), and state the targets their tests prove",
           "done": false
         },
         {
