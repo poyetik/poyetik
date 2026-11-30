@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-11-30
+
 ### Changed
 
 - Dependency updates: `@types/audioworklet` 0.0.102, `typescript-eslint` 8.73.0, `eslint-plugin-jsdoc` 65.5.2 and `taiki-e/install-action` 2.90.7; Dependabot no longer proposes a major version of `typescript` (its next major is a migration of its own, a card of the roadmap's Later column) nor of `@types/node`, which follows the Node version the packages require.
