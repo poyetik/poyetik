@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- The shared lint policy refuses a type parameter of an exported function, or of a public method of an exported class, that no required argument carries (`poyetik/inferred-type-parameters`, `@poyetik/config`'s `inferred.ts`): an optional, defaulted or rest argument, or none, let a caller name a type its value does not have; overloads, each naming the parameter only where a required argument carries it, are the remedy, and an overload's implementation is not read (#24 step 150).
+- The shared lint policy refuses a type parameter of an exported function, or of a public method of an exported class, that no required argument carries (`poyetik/inferred-type-parameters`, `@poyetik/config`'s `inferred.ts`): an optional, defaulted or rest argument, a union beside another type (`O | undefined`), a part written optional (a property, a method, a tuple's element, a mapped type's values) or `NoInfer`, or none, let a caller name a type its value does not have; overloads, each naming the parameter only where a required argument carries it, are the remedy, and an overload's implementation is not read (#24 step 150). It reads a function exported by its declaration, a list or as the default, in `.ts` and `.tsx` files alike; a class's own type parameters, its properties holding a function and a class a constant holds are not read yet (#24 step 208), nor a part a named type makes optional (`Partial<…>`, #24 step 209).
 
 ## [0.23.0] - 2026-12-06
 
