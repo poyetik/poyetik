@@ -1963,6 +1963,9 @@ pub(crate) fn expected_checks(full: bool) -> usize {
         // The source kinds, list counts, hermetic git, delegating constructor and register names
         // gates.
         5,
+        // The unoptimized build of visual-cli for the oracle's differential test (the corpus
+        // itself is exported by the optimized build).
+        1,
     ]
     .into_iter()
     .sum()
