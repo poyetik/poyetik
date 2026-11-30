@@ -1339,7 +1339,7 @@
           "done": false
         },
         {
-          "title": "audio-host's own unit tests prove what two unviable reviews of its engine rest on: Blocks::as_ptr is the address of the first block in each render format (a safe pointer comparison), so that a wrong address that is not null fails a test of the mutated crate; and no box of the built-in registry is offline-only, a tripwire whose message says to add the test that the engine refuses such a box in a live plan and to name it in the review of engine::plan built in another execution mode; then both reviews in mutants-unviable.txt name these tests",
+          "title": "audio-host's own unit tests prove what two unviable reviews of its engine rest on: Blocks::as_ptr is the address of the first block in each render format (a safe pointer comparison), so that a wrong address that is not null fails a test of the mutated crate; and engine::plan's review, whose viable variants include a plan built in another execution mode, which renders alike while no box of the built-in registry is offline-only, names a tripwire test asserting that none is, whose message says to add the test that the engine refuses such a box in a live plan; then both reviews in mutants-unviable.txt name these tests",
           "done": false
         }
       ]
