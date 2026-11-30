@@ -2257,7 +2257,13 @@ fn built_test(package: &str, level: &str) -> String {
 
 #[test]
 fn requires_the_optimized_build_at_its_level_with_its_law() {
-    let every = ["audio-cli", "audio-core", "fpenv", "visual-cli"];
+    let every = [
+        "audio-boxes",
+        "audio-cli",
+        "audio-core",
+        "fpenv",
+        "visual-cli",
+    ];
     let built = |level: &str, packages: &[&str]| -> String {
         packages
             .iter()
@@ -2278,11 +2284,12 @@ fn requires_the_optimized_build_at_its_level_with_its_law() {
     for (output, message) in [
         (
             format!("{}{proof}\n", built("2", &every[1..])),
-            "the optimized test build built no test of audio-cli".to_owned(),
+            "the optimized test build built no test of audio-boxes".to_owned(),
         ),
         (
             format!("{proof}\n"),
-            "the optimized test build built no test of audio-cli, audio-core, fpenv, visual-cli"
+            "the optimized test build built no test of audio-boxes, audio-cli, audio-core, fpenv, \
+             visual-cli"
                 .to_owned(),
         ),
         (
@@ -2296,7 +2303,7 @@ fn requires_the_optimized_build_at_its_level_with_its_law() {
         ),
         (
             format!("{}{proof}\n", built("3", &every)),
-            "the optimized test build built a test of audio-cli at opt-level \"3\", not 2"
+            "the optimized test build built a test of audio-boxes at opt-level \"3\", not 2"
                 .to_owned(),
         ),
         (
@@ -2332,7 +2339,7 @@ fn requires_the_optimized_build_at_its_level_with_its_law() {
     }
     assert_eq!(
         crate::optimized_command().line(),
-        "cargo test --locked --package audio-cli --package audio-core --package fpenv \
+        "cargo test --locked --package audio-boxes --package audio-cli --package audio-core --package fpenv \
          --package visual-cli --target-dir target/optimized --config profile.dev.opt-level=2 \
          --message-format=json-render-diagnostics -- --include-ignored",
         "the command, written out"
@@ -2341,9 +2348,15 @@ fn requires_the_optimized_build_at_its_level_with_its_law() {
 
 #[test]
 fn refuses_a_failed_or_unoptimized_build_through_its_step() {
-    let built: String = ["audio-cli", "audio-core", "fpenv", "visual-cli"]
-        .map(|package| built_test(package, "0") + "\n")
-        .concat();
+    let built: String = [
+        "audio-boxes",
+        "audio-cli",
+        "audio-core",
+        "fpenv",
+        "visual-cli",
+    ]
+    .map(|package| built_test(package, "0") + "\n")
+    .concat();
     let proof = "test object::tests::answers_alike_under_every_host_mode ... ok";
     let steps: Vec<Step> = check_steps(CHANGES_MODE)
         .into_iter()
@@ -2369,7 +2382,7 @@ fn refuses_a_failed_or_unoptimized_build_through_its_step() {
     );
     assert_eq!(
         run_steps(&steps, &mut debug, &mut Vec::new()).map_err(|refused| refused.summary),
-        Err("Host-mode laws unchanged on an optimized build (opt-level 2): the optimized test build built a test of audio-cli at opt-level \"0\", not 2".to_owned()),
+        Err("Host-mode laws unchanged on an optimized build (opt-level 2): the optimized test build built a test of audio-boxes at opt-level \"0\", not 2".to_owned()),
         "a build without the option fails"
     );
 }

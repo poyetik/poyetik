@@ -21,6 +21,7 @@ version = "0.19.2"
 dependencies = [
  "audio-core",
  "audio-testkit",
+ "fpenv",
  "libm",
  "serde_json",
 ]

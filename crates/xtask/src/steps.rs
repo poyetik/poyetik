@@ -1091,7 +1091,13 @@ pub const OPTIMIZED_CONFIG: &str = "profile.dev.opt-level=2";
 ///
 /// Every law that runs code as on a host flushing subnormal numbers, run optimized too by
 /// [`optimized_command`]. Every crate that calls it is listed ([`host_mode_crates_gate`]).
-pub const HOST_MODE_PACKAGES: [&str; 4] = ["audio-cli", "audio-core", "fpenv", "visual-cli"];
+pub const HOST_MODE_PACKAGES: [&str; 5] = [
+    "audio-boxes",
+    "audio-cli",
+    "audio-core",
+    "fpenv",
+    "visual-cli",
+];
 
 /// The line of the host-mode law an optimizing build broke before #24 step 180, whose
 /// pass the optimized build's output must show ([`optimized_gate`]).
