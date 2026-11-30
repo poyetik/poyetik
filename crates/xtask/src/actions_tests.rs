@@ -2202,6 +2202,13 @@ fn each_gate_refuses_through_the_step_that_runs_it() {
     }
 }
 
+/// The gates of the test code step, which reads every Rust source once for the three.
+const TEST_CODE_GATES: [&str; 3] = [
+    "test_code_gate",
+    "exact_errors_gate",
+    "host_mode_crates_gate",
+];
+
 /// The gates a step doing `action` runs: every action is classed here, with no wildcard, so
 /// that a new one does not compile before it is, and
 /// [`holds_every_gate_of_the_check_to_a_refusal`] then asks for the refusal of each.
@@ -2210,7 +2217,7 @@ fn each_gate_refuses_through_the_step_that_runs_it() {
 /// only), or one of the two functions that judge a step of no such gate.
 const fn gates_of(action: &Action) -> &'static [&'static str] {
     match action {
-        Action::TestCodeGate => &["test_code_gate", "exact_errors_gate"],
+        Action::TestCodeGate => &TEST_CODE_GATES,
         Action::TestDataGate => &["test_data_gate", "safe_vectors_gate"],
         Action::UntestedTargetsGate => &["untested_targets_gate", "compile_fail_codes_gate"],
         Action::UnviableNamesGate => &[
@@ -2289,7 +2296,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::CoverageLocality => &["coverage_locality"],
         Action::CorpusMutants(_) => &["corpus_gate", "corpus_sources_gate"],
         Action::FusedBuild => &["fused_gate"],
-        Action::OptimizedBuild => &["host_mode_crates_gate", "optimized_gate"],
+        Action::OptimizedBuild => &["optimized_gate"],
         Action::DocTests => &["doc_tests"],
         Action::TreeUnchanged => &["tree_gate"],
         Action::MutantLeftGate => &["mutant_left_gate"],

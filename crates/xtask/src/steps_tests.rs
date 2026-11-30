@@ -925,17 +925,6 @@ fn tied_reads() -> usize {
     [5, PACKAGES.len(), crate::RUST_CRATES.len()].iter().sum()
 }
 
-/// What a run recorded, and the files the optimized build's gates read in it: each Rust
-/// source the fake holds once the run is over (the steps before the gate having added
-/// theirs, listed once the run's operations are counted), and the dependency information of
-/// the loaded-files gate's optimized build. That build also lists the Rust sources and
-/// captures its output: one listing and one capture of the counts of a passing run.
-fn ran_and_optimized_reads(fake: &mut crate::tests::Fake) -> (usize, usize) {
-    let ran = fake.ran.len();
-    let listed = crate::Runner::tracked(fake, &["*.rs"]).expect("the fake lists");
-    (ran, listed.len().saturating_add(1))
-}
-
 /// Asserts that a passing run of the default check numbered its progress over every step.
 fn numbers_its_progress(text: &str) {
     let checks = expected_checks(false);
@@ -971,7 +960,7 @@ fn runs_every_step_and_reports_success() {
         Ok(()),
         "all green"
     );
-    let (ran, optimized_reads) = ran_and_optimized_reads(&mut fake);
+    let ran = fake.ran.len();
     // The fifty-sixth capture is the breaking rule's listing of the history, the
     // fifty-seventh the GPU workspace's list of mutants, beside the root's, the fifty-eighth
     // the proof record's version of the mutants' test runner, the last two the trees of the
@@ -991,7 +980,7 @@ fn runs_every_step_and_reports_success() {
     // of the three readings of the tree's state (before the checks, after them, and the proof
     // record's) captures the tracked files with their tags.
     // The conformance export empties the visual corpus's export directory too.
-    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 38, 77, 4);
+    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 77, 4);
     // Three of the commands are the doc tests' with their error codes checked: the
     // fixture's, then each workspace's; one per package another uses is its build, prepared
     // for them; one is the visual corpus's export; one is the loaded-files gate's optimized
@@ -1019,7 +1008,8 @@ fn runs_every_step_and_reports_success() {
         + added_package_operations()
         // Each package's TypeScript sources, read by the shared constants gate.
         + constants
-        + optimized_reads
+        // The dependency information of the loaded-files gate's optimized build.
+        + 1
         // Each file the math layer gate names, held by the fake as the gate requires it,
         // read by ten gates of Rust sources besides the conflict marker gate's read above.
         + 10 * crate::MATH_LAYER_NAMED.len()
@@ -2395,10 +2385,10 @@ fn refuses_a_crate_forcing_a_host_mode_unlisted() {
         crate::host_mode_crates_gate(&[
             source("crates/audio-core/src/limiter_tests.rs", calling),
             source("crates/fpenv/src/host.rs", "pub fn as_host() {}\n"),
-            // Named, never called: an import, a doc, a comment, a string.
+            // Never named in code: a doc, a comment, a string.
             source(
                 "crates/audio-host/src/a.rs",
-                "//! Calls `as_host(…)`.\nuse fpenv::host::as_host;\n// as_host(x)\nconst A: &str = \"as_host(x)\";\n",
+                "//! Calls `as_host(…)`.\n// as_host(x)\nconst A: &str = \"as_host(x)\";\n",
             ),
             // In no crate of the list of crates.
             source("tools/x.rs", calling),
@@ -2419,11 +2409,33 @@ fn refuses_a_crate_forcing_a_host_mode_unlisted() {
             ],
             "audio-host, visual-core",
         ),
+        // With its type arguments, imported under an alias, passed as a value.
+        (
+            vec![source(
+                "crates/audio-host/src/lib_tests.rs",
+                "fn run() {\n    fpenv::host::as_host::<()>(WORD, || ());\n}\n",
+            )],
+            "audio-host",
+        ),
+        (
+            vec![source(
+                "crates/visual-core/src/a_tests.rs",
+                "use fpenv::host::as_host as forced;\nfn run() { forced(WORD, || ()); }\n",
+            )],
+            "visual-core",
+        ),
+        (
+            vec![source(
+                "crates/audio-testkit/src/b.rs",
+                "fn run() { [WORD].map(|w| (w, fpenv::host::as_host)); }\n",
+            )],
+            "audio-testkit",
+        ),
     ] {
         assert_eq!(
             crate::host_mode_crates_gate(&sources),
             failed(format!(
-                "every crate whose code forces a host mode (calls `as_host`) must be in \
+                "every crate whose code forces a host mode (names `as_host`) must be in \
                  HOST_MODE_PACKAGES, so that its laws run optimized too: {unlisted} is not"
             )),
             "{unlisted}"
@@ -2431,7 +2443,7 @@ fn refuses_a_crate_forcing_a_host_mode_unlisted() {
     }
     let steps: Vec<Step> = check_steps(CHANGES_MODE)
         .into_iter()
-        .filter(|step| step.action == Action::OptimizedBuild)
+        .filter(|step| step.action == Action::TestCodeGate)
         .collect();
     let mut unlisted = passing();
     let _added = unlisted.files.insert(
@@ -2441,8 +2453,9 @@ fn refuses_a_crate_forcing_a_host_mode_unlisted() {
     assert_eq!(
         run_steps(&steps, &mut unlisted, &mut Vec::new()).map_err(|refused| refused.summary),
         Err(
-            "Host-mode laws unchanged on an optimized build (opt-level 2): every crate whose \
-             code forces a host mode (calls `as_host`) must be in HOST_MODE_PACKAGES, so that \
+            "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an \
+             error whole: every crate whose \
+             code forces a host mode (names `as_host`) must be in HOST_MODE_PACKAGES, so that \
              its laws run optimized too: audio-host is not"
                 .to_owned()
         ),

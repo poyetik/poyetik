@@ -269,10 +269,15 @@ fn retired_patterns(runner: &mut dyn Runner) -> Result<(), Failure> {
 }
 
 /// Reads the tracked Rust files, then checks where their test code stands
-/// ([`test_code_gate`]) and that it asserts errors whole ([`exact_errors_gate`]).
+/// ([`test_code_gate`]), that it asserts errors whole ([`exact_errors_gate`]), and that each
+/// crate whose tests force a host mode runs them optimized too ([`host_mode_crates_gate`]).
 fn test_code(runner: &mut dyn Runner) -> Result<(), Failure> {
     let sources = rust_sources(runner)?;
-    all_of([test_code_gate(&sources), exact_errors_gate(&sources)])
+    all_of([
+        test_code_gate(&sources),
+        exact_errors_gate(&sources),
+        host_mode_crates_gate(&sources),
+    ])
 }
 
 /// Reads the tracked Rust files, then checks the test data their tests read
@@ -1178,11 +1183,10 @@ fn list_counts(runner: &mut dyn Runner) -> Result<(), Failure> {
     list_counts_gate(&read_all(runner, paths)?)
 }
 
-/// Holds the crates whose code forces a host mode to their list
-/// ([`host_mode_crates_gate`]), then runs the optimized test build of their laws
-/// ([`optimized_command`]) and checks the level and the law ([`optimized_gate`]).
+/// Runs the optimized test build of the host-mode laws ([`optimized_command`]) and checks
+/// the level and the law ([`optimized_gate`]); the crates it builds are held to the code that
+/// forces a host mode by the test code step ([`host_mode_crates_gate`]).
 pub(crate) fn optimized_build(runner: &mut dyn Runner) -> Result<(), Failure> {
-    host_mode_crates_gate(&rust_sources(runner)?)?;
     let output = runner
         .capture(&optimized_command())
         .map_err(|failure| Failure::from(format!("the optimized test build failed: {failure}")))?;

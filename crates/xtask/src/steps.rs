@@ -241,8 +241,10 @@ pub enum Action {
     /// ([`nextest_configs_gate`](crate::test_order::nextest_configs_gate)).
     CargoConfigGate,
     /// Require Rust test code to live only in `tests/` and declared `*_tests.rs` files
-    /// ([`test_code_gate`](crate::test_code::test_code_gate)), and to assert an error whole
-    /// ([`exact_errors_gate`](crate::exact_errors::exact_errors_gate)).
+    /// ([`test_code_gate`](crate::test_code::test_code_gate)), to assert an error whole
+    /// ([`exact_errors_gate`](crate::exact_errors::exact_errors_gate)), and every crate whose
+    /// code forces a host mode to be one of [`HOST_MODE_PACKAGES`]
+    /// ([`host_mode_crates_gate`]).
     TestCodeGate,
     /// Require the tests of each crate to read only its declared test data
     /// ([`test_data_gate`](crate::test_code::test_data_gate)), and the shared vectors of
@@ -282,10 +284,9 @@ pub enum Action {
     /// option ([`fused_command`]), and require the option to have been in force
     /// ([`fused_gate`]).
     FusedBuild,
-    /// Require the crates whose code forces a host mode to be [`HOST_MODE_PACKAGES`]
-    /// ([`host_mode_crates_gate`]), then build and test them at opt-level 2
-    /// ([`optimized_command`]) and require that level and their law
-    /// ([`optimized_gate`]).
+    /// Build and test the crates whose code forces a host mode ([`HOST_MODE_PACKAGES`]) at
+    /// opt-level 2 of the dev profile ([`optimized_command`]) and require that level and
+    /// their law ([`optimized_gate`]).
     OptimizedBuild,
     /// Require every function a review of an unviable mutant names to exist
     /// ([`unviable_names_gate`](crate::test_code::unviable_names_gate)), each review added
@@ -1082,8 +1083,10 @@ pub const OPTIMIZED_TARGET: &str = "target/optimized";
 
 /// The configuration of the optimized test build of the host-mode laws.
 ///
-/// The dev profile, which the test profile inherits, at opt-level 2, given on the command
-/// line of this step only (`.cargo/config.toml` holds no build flag, and the preflight refuses Cargo's
+/// The dev profile, which the test profile inherits, at opt-level 2, its debug assertions
+/// and overflow checks kept and with no link-time optimization: not the release profile's
+/// code (opt-level 3, fat LTO, one codegen unit), which #24 step 195 reads. Given on the
+/// command line of this step only (`.cargo/config.toml` holds no build flag, and the preflight refuses Cargo's
 /// profile variables), so that no other build sees it.
 pub const OPTIMIZED_CONFIG: &str = "profile.dev.opt-level=2";
 
@@ -1105,7 +1108,8 @@ pub const OPTIMIZED_PROOF: &str = "test object::tests::answers_alike_under_every
 
 /// The optimized test build of the host-mode laws.
 ///
-/// Every test of [`HOST_MODE_PACKAGES`], built at opt-level 2 ([`OPTIMIZED_CONFIG`]),
+/// Every test of [`HOST_MODE_PACKAGES`], built at opt-level 2 of the dev profile
+/// ([`OPTIMIZED_CONFIG`]),
 /// cargo's records of what it built given as JSON so that [`optimized_gate`] sees the level
 /// each test was built at.
 ///
@@ -1146,10 +1150,11 @@ pub(crate) fn optimized_args() -> Vec<&'static str> {
 
 /// Checks the output of [`optimized_command`].
 ///
-/// Every test of each of [`HOST_MODE_PACKAGES`] built at opt-level 2, as cargo records it (a `compiler-artifact`
-/// message of a test target, its profile's `opt_level`), every test cargo built at that
-/// level, and the law an optimizing build broke passed ([`OPTIMIZED_PROOF`]): the proof
-/// that the option was in force and that the laws ran under it.
+/// At least one test of each of [`HOST_MODE_PACKAGES`] built, as cargo records it (a
+/// `compiler-artifact` message of a test target, its profile's `opt_level`), every test cargo
+/// built at opt-level 2, and the law an optimizing build broke passed ([`OPTIMIZED_PROOF`]):
+/// the proof that the option was in force and that the laws ran under it. Which test targets
+/// a package has is cargo's to choose (`cargo test -p` builds every one), not read here.
 ///
 /// # Errors
 ///
@@ -1212,24 +1217,25 @@ pub fn optimized_gate(output: &str) -> Result<(), Failure> {
     }
 }
 
-/// Requires every crate whose Rust code calls `as_host` to be one of [`HOST_MODE_PACKAGES`].
+/// Requires every crate whose Rust code names `as_host` to be one of [`HOST_MODE_PACKAGES`].
 ///
-/// The call is the identifier followed by a call's parenthesis, read as tokens: a comment,
-/// a doc or a string never counts. So that a law forcing a host mode added to another crate runs
-/// optimized too. A listed crate that no longer calls it is not refused: it only costs the
-/// optimized build the time of its tests, and loses no proof.
+/// Any token `as_host` counts, read as tokens: a call, a call with its type arguments
+/// (`as_host::<T>(…)`), an import (which an alias may then call under another name), a
+/// function passed as a value; a comment, a doc or a string never counts. So that a law
+/// forcing a host mode added to another crate runs optimized too. A crate that forces a mode
+/// only through a helper another crate defines is out of its scope, which no crate does: the
+/// helper's crate is listed, the caller's is not seen. A source of no crate of
+/// [`RUST_CRATES`] (the GPU workspace's) is out of its scope too: the optimized build runs
+/// the root workspace's tests only. A listed crate that no longer names it is not refused: it
+/// only costs the optimized build the time of its tests, and loses no proof.
 ///
 /// # Errors
 ///
-/// Returns a failure naming the crates that call it unlisted.
+/// Returns a failure naming the crates that name it unlisted.
 pub fn host_mode_crates_gate(sources: &[RustSource]) -> Result<(), Failure> {
     let mut unlisted: Vec<&str> = sources
         .iter()
-        .filter(|source| {
-            source.tokens.windows(2).any(
-                |pair| matches!(pair, [name, open] if name.is_ident("as_host") && open.opens('(')),
-            )
-        })
+        .filter(|source| source.tokens.iter().any(|token| token.is_ident("as_host")))
         .filter_map(|source| {
             RUST_CRATES
                 .iter()
@@ -1244,7 +1250,7 @@ pub fn host_mode_crates_gate(sources: &[RustSource]) -> Result<(), Failure> {
         Ok(())
     } else {
         Err(Failure::from(format!(
-            "every crate whose code forces a host mode (calls `as_host`) must be in \
+            "every crate whose code forces a host mode (names `as_host`) must be in \
              HOST_MODE_PACKAGES, so that its laws run optimized too: {} is not",
             unlisted.join(", ")
         )))
