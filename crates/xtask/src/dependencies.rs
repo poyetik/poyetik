@@ -491,26 +491,64 @@ fn case_read(packages: &[(String, serde_json::Value)]) -> BTreeSet<String> {
 pub(crate) struct ReliedFeature {
     /// The crate.
     pub(crate) krate: &'static str,
-    /// Its normal dependency.
+    /// The kind of its dependency that relies on the feature: its code's, or its tests'.
+    pub(crate) kind: DependencyKind,
+    /// Its dependency.
     pub(crate) dependency: &'static str,
     /// The feature of it the crate relies on.
     pub(crate) feature: &'static str,
 }
 
+/// The kind of a dependency, as cargo's metadata tells it.
+#[derive(Clone, Copy)]
+pub(crate) enum DependencyKind {
+    /// A dependency of the crate's code (`[dependencies]`).
+    Normal,
+    /// A dependency of its tests only (`[dev-dependencies]`).
+    Dev,
+}
+
+impl DependencyKind {
+    /// Its `kind` in cargo's metadata, where a normal dependency has none.
+    const fn metadata(self) -> Option<&'static str> {
+        match self {
+            Self::Normal => None,
+            Self::Dev => Some("dev"),
+        }
+    }
+
+    /// How a problem names it.
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Dev => "development",
+        }
+    }
+}
+
 /// The features crates rely on, each requested in the crate's own manifest
 /// ([`features_gate`]): `serde_json`'s `float_roundtrip`, which reads a decimal as the nearest
 /// value (correctly rounded), as the oracle and the browsers read it, in the case reader
-/// `audio-cli` (a case's numbers) and the patch reader `audio-patch` (a parameter's value).
-/// `visual-cli`, the other case reader, reads only integers (a rate, a size, a count), so it
-/// relies on no feature of a number's reading.
-pub(crate) const RELIED_FEATURES: [ReliedFeature; 2] = [
+/// `audio-cli` (a case's numbers), the patch reader `audio-patch` (a parameter's value) and
+/// the tests of `audio-host`, which read the conformance cases and the live vector's settings
+/// they render. `visual-cli`, the other case reader, reads only integers (a rate, a size, a
+/// count), so it relies on no feature of a number's reading.
+pub(crate) const RELIED_FEATURES: [ReliedFeature; 3] = [
     ReliedFeature {
         krate: "audio-cli",
+        kind: DependencyKind::Normal,
         dependency: "serde_json",
         feature: "float_roundtrip",
     },
     ReliedFeature {
         krate: "audio-patch",
+        kind: DependencyKind::Normal,
+        dependency: "serde_json",
+        feature: "float_roundtrip",
+    },
+    ReliedFeature {
+        krate: "audio-host",
+        kind: DependencyKind::Dev,
         dependency: "serde_json",
         feature: "float_roundtrip",
     },
@@ -518,14 +556,14 @@ pub(crate) const RELIED_FEATURES: [ReliedFeature; 2] = [
 
 /// Checks that each crate requests the features it relies on (`RELIED_FEATURES`) itself.
 ///
-/// In `metadata` (the output of [`metadata_command`]), the crate's normal dependency on the
-/// dependency lists the feature among those its manifest requests.
+/// In `metadata` (the output of [`metadata_command`]), the crate's dependency of the kind it
+/// relies on the feature through lists the feature among those its manifest requests.
 ///
 /// # Errors
 ///
-/// Returns every crate missing from the metadata, every dependency it does not have as a
-/// normal one, and every feature its manifest does not request, or why the metadata cannot be
-/// read.
+/// Returns every crate missing from the metadata, every dependency it does not have of the
+/// kind it relies on, and every feature its manifest does not request, or why the metadata
+/// cannot be read.
 pub fn features_gate(metadata: &str) -> Result<(), Failure> {
     let packages = cargo_packages(metadata)?;
     let mut problems = Vec::new();
@@ -545,10 +583,8 @@ pub fn features_gate(metadata: &str) -> Result<(), Failure> {
             .find(|dependency| {
                 dependency.get("name").and_then(serde_json::Value::as_str)
                     == Some(relied.dependency)
-                    && dependency
-                        .get("kind")
-                        .and_then(serde_json::Value::as_str)
-                        .is_none()
+                    && dependency.get("kind").and_then(serde_json::Value::as_str)
+                        == relied.kind.metadata()
             })
             .map(|dependency| {
                 dependency
@@ -560,8 +596,11 @@ pub fn features_gate(metadata: &str) -> Result<(), Failure> {
             });
         match requested {
             None => problems.push(format!(
-                "{}: no normal dependency on {}, whose `{}` it relies on (RELIED_FEATURES)",
-                relied.krate, relied.dependency, relied.feature
+                "{}: no {} dependency on {}, whose `{}` it relies on (RELIED_FEATURES)",
+                relied.krate,
+                relied.kind.word(),
+                relied.dependency,
+                relied.feature
             )),
             Some(false) => problems.push(format!(
                 "{}: its dependency on {} does not request `{}`, which it relies on: add \
