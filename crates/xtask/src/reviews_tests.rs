@@ -1190,6 +1190,7 @@ fn requires_every_source_mutated_in_the_mutation_report() {
         stryker: serde_json::json!({ "mutate": ["src/**/*.ts"] }).to_string(),
         summary,
         mutation: Some(r#"{"files":{"src/a.ts":{"mutants":[]}}}"#.to_owned()),
+        halves: &[],
     };
     let context = "TypeScript sources outside coverage or mutation testing must be reviewed in \
                    proof-bypasses.txt";
@@ -1275,6 +1276,7 @@ fn reads_no_mutation_report_when_the_check_ran_no_mutation_testing() {
         })
         .to_string(),
         mutation: None,
+        halves: &[],
     };
     let context = "TypeScript sources outside coverage or mutation testing must be reviewed in \
                    proof-bypasses.txt";
@@ -1421,6 +1423,7 @@ fn requires_every_typescript_source_measured_and_mutated_or_reviewed() {
         stryker: "{".to_owned(),
         summary: String::new(),
         mutation: Some(String::new()),
+        halves: &[],
     };
     assert_eq!(
         crate::scope_gate(&tracked, &[unreadable], "").map_err(|failure| failure.summary),
@@ -1457,6 +1460,7 @@ fn scope(dir: &'static str, mutate: &[&str], measured: &[&str]) -> crate::Scope 
         stryker: serde_json::json!({ "mutate": mutate }).to_string(),
         summary: serde_json::Value::Object(files).to_string(),
         mutation: Some(serde_json::json!({ "files": reported }).to_string()),
+        halves: &[],
     }
 }
 
@@ -2396,4 +2400,117 @@ fn reads_an_exported_constant_only_as_written_on_one_line() {
     ] {
         assert_eq!(exported_constant(line), None, "{line}");
     }
+}
+
+#[test]
+fn holds_the_halves_of_a_split_mutation_testing_to_the_sources_it_mutates() {
+    let tracked: Vec<String> = ["p/src/a.ts", "p/src/b.ts", "p/src/c.ts", "p/test/a.test.ts"]
+        .map(str::to_owned)
+        .to_vec();
+    let measured = ["/r/p/src/a.ts", "/r/p/src/b.ts", "/r/p/src/c.ts"];
+    let split = |halves: &'static [&'static [&'static str]]| {
+        let scope = crate::Scope {
+            halves,
+            ..scope("p", &["src/**/*.ts"], &measured)
+        };
+        crate::scope_gate(&tracked, &[scope], "").map_err(|failure| failure.summary)
+    };
+    let context = "TypeScript sources outside coverage or mutation testing must be reviewed in \
+                   proof-bypasses.txt";
+    assert_eq!(
+        split(&[&["src/a.ts", "src/c.ts"], &["src/b.ts"]]),
+        Ok(()),
+        "a partition of the sources"
+    );
+    assert_eq!(
+        split(&[&["src/a.ts"], &["src/b.ts"]]),
+        Err(format!(
+            "{context}: p/src/c.ts is mutated but in no half of its mutation testing \
+             (`mutation_halves` in xtask's PACKAGES)"
+        )),
+        "a source in no half"
+    );
+    assert_eq!(
+        split(&[&["src/a.ts", "src/b.ts"], &["src/b.ts", "src/c.ts"]]),
+        Err(format!(
+            "{context}: p/src/b.ts is in two halves of its mutation testing, 0 and 1"
+        )),
+        "a source in two halves"
+    );
+    assert_eq!(
+        split(&[&["src/a.ts", "src/b.ts"], &["src/c.ts", "test/a.test.ts"]]),
+        Err(format!(
+            "{context}: p: half 1 of its mutation testing names test/a.test.ts, which Stryker \
+             does not mutate there"
+        )),
+        "a half naming a file Stryker does not mutate"
+    );
+}
+
+#[test]
+fn merges_the_mutation_reports_of_the_halves_each_holding_its_own_sources() {
+    let halves: &[&[&str]] = &[&["src/a.ts", "src/b.ts"], &["src/c.ts"]];
+    let report = |files: serde_json::Value| {
+        serde_json::json!({ "schemaVersion": "1", "files": files }).to_string()
+    };
+    let of_a = serde_json::json!({ "mutants": [{ "id": "1" }] });
+    let of_c = serde_json::json!({ "mutants": [] });
+    // A source with no statement has no mutant, and Stryker leaves it out: `src/b.ts`.
+    let first = report(serde_json::json!({ "src/a.ts": of_a }));
+    let second = report(serde_json::json!({ "src/c.ts": of_c }));
+    let merged = crate::merged_halves("p", halves, &[first.clone(), second.clone()])
+        .map(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    assert_eq!(
+        merged,
+        Ok(Some(serde_json::json!({
+            "schemaVersion": "1",
+            "files": { "src/a.ts": of_a, "src/c.ts": of_c },
+        }))),
+        "the first's fields, the files of both"
+    );
+    // Each problem, the context before a lone one.
+    let refused = |reports: &[String]| {
+        crate::merged_halves("p", halves, reports).map_err(|failure| {
+            if failure.details.is_empty() {
+                vec![failure.summary]
+            } else {
+                failure.details
+            }
+        })
+    };
+    let context = "the mutation reports of the halves cannot be merged";
+    assert_eq!(
+        refused(core::slice::from_ref(&first)),
+        Err(vec![format!(
+            "{context}: p: 1 mutation reports for 2 halves"
+        )]),
+        "a report missing"
+    );
+    assert_eq!(
+        refused(&["[]".to_owned(), "{".to_owned()]),
+        Err(vec![
+            "p: the mutation report of half 0 is not a JSON object".to_owned(),
+            "p: the mutation report of half 1 is not a JSON object".to_owned(),
+        ]),
+        "reports that are no object"
+    );
+    assert_eq!(
+        refused(&[report(serde_json::json!([])), second.clone()]),
+        Err(vec![format!(
+            "{context}: p: the mutation report of half 0 lists no `files`"
+        )]),
+        "a report without its files"
+    );
+    assert_eq!(
+        refused(&[
+            report(serde_json::json!({ "src/a.ts": of_a, "src/c.ts": of_c })),
+            second
+        ]),
+        Err(vec![
+            "p: the mutation report of half 0 holds src/c.ts, a source of no half or of another"
+                .to_owned(),
+            "p: src/c.ts is in the mutation reports of two halves".to_owned(),
+        ]),
+        "a source of the other half, then in both"
+    );
 }
