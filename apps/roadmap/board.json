@@ -1239,7 +1239,7 @@
           "done": false
         },
         {
-          "title": "Tool-written files read by every checking reader only as their tool writes them: the engine benchmarks' baseline (spec/benchmark-baseline.json, whose parseBaseline accepts any JSON layout), the live limiter's references (a test editing conformance/live-references.json's layout), the visual benchmark baseline refusing a file holding no count ({}); the register of those files, spec/README.md's table of files only a tool writes, held by a gate (every tool-written file and every checking reader of it, in every language, named there with its round-trip and emptied-file tests); reader_tests_gate already holds the tests whose name says \"only as … writes it\" and the titles the table names; a byte order mark refused by every checking reader (a lint on a fatal TextDecoder without ignoreBOM, proven to refuse; the engine benchmarks' and the roadmap's readers)",
+          "title": "Tool-written files read by every checking reader only as their tool writes them: the engine benchmarks' baseline (spec/benchmark-baseline.json, whose parseBaseline accepts any JSON layout), the live limiter's references (a test editing conformance/live-references.json's layout), the independent oracle's reader of the audio references (conformance/references.json, whose parseReferences accepts any JSON layout and a repeated key), the visual benchmark baseline refusing a file holding no count ({}); the register of those files, spec/README.md's table of files only a tool writes, held by a gate (every tool-written file and every checking reader of it, in every language, named there with its round-trip and emptied-file tests); reader_tests_gate already holds the tests whose name says \"only as … writes it\" and the titles the table names; a byte order mark refused by every checking reader (a lint on a fatal TextDecoder without ignoreBOM, proven to refuse; the engine benchmarks' and the roadmap's readers)",
           "done": false
         },
         {
@@ -1316,6 +1316,18 @@
         },
         {
           "title": "The GPU workspace's tests record the adapter and the driver they ran on (wgpu's name, backend, driver and driver version) in their report, and CI asserts the software driver its runners install, lavapipe: a run on another driver, or with none named, fails, and a local run says which GPU it measured",
+          "done": false
+        },
+        {
+          "title": "The commands that run GPU code start in a cleared environment with a reviewed allowlist, so that a layer's own switch or a preload the preflight cannot name never reaches the GPU tests; decided and recorded first",
+          "done": false
+        },
+        {
+          "title": "Give every FAIL line of the audio conformance oracle the remedy for its kind of problem, as the visual judge's lines do: a missing or short exported WAV file names the export command to rerun as a `(see: ...)` hint; a wrong sample, level or hash says it is a defect of the engine or of the oracle and never a reason to bless the reference; one table test asserts every line exactly and follows each hint",
+          "done": false
+        },
+        {
+          "title": "A gate holds every command-line tool's descriptions to its usage: each command its USAGE lists appears, backquoted, in its crate or package doc and in its row of its folder's README, so that a command added to a tool cannot leave its descriptions behind",
           "done": false
         }
       ]
