@@ -1301,6 +1301,14 @@
         {
           "title": "Panics in the engine counted: every function of the release WebAssembly module reachable from its exports that calls a panic or abort path (core::panicking::*, rust_begin_unwind and the abort shim, read from its name section), measured once, then held by a gate with an allowlist that may only shrink",
           "done": false
+        },
+        {
+          "title": "Raw HTML from data refused by the shared ESLint policy before the editor shows patch text: `dangerouslySetInnerHTML`, assignments to `innerHTML` and `outerHTML`, `insertAdjacentHTML` and `document.write` refused everywhere, each with a policy fixture; and `require-trusted-types-for 'script'` added to the playground's Content Security Policy where the supported browsers enforce it (#17), its end-to-end probe showing it in force",
+          "done": false
+        },
+        {
+          "title": "Panics at an exported plugin's host entry points counted: every function of the plugin binary reachable from what its host calls (its entry, its state's save and load, activation and processing) that calls a panic or abort path, read from the binary's symbols, measured once on the first exported plugin, then held by a gate with an allowlist that may only shrink, since a panic there aborts the host with the user's project open",
+          "done": false
         }
       ]
     },
@@ -1485,7 +1493,7 @@
           "block": 8
         },
         {
-          "title": "Hot swap: patch edits while playing without a dropout, state transferred by box identity, optional crossfade; plans built off the audio thread, in the browser in bounded slices",
+          "title": "Hot swap: patch edits while playing without a dropout, state transferred by box identity, optional crossfade; plans built off the audio thread, in the browser in bounded slices; a module compiled off the audio thread too, in the browser and natively, so that no patch or module the user did not write can stall audio while it loads; this step done before the editor or the playground opens a patch or a module from a file, a link or another person",
           "done": false,
           "block": 8
         },
@@ -1520,7 +1528,7 @@
           "block": 10
         },
         {
-          "title": "External processor boxes for third-party plugins: declared latency, imposed block size, opaque state, marked non-deterministic and excluded from hash guarantees",
+          "title": "External processor boxes for third-party plugins: declared latency, imposed block size, opaque state, marked non-deterministic and excluded from hash guarantees; a patch names a plugin and never makes the engine load one: the host loads only a plugin the user installed, after the user confirms it the first time a patch asks for it, and a patch whose plugin is missing or refused plays with that box silent and reported",
           "done": false,
           "block": 10
         },
@@ -1551,6 +1559,10 @@
         },
         {
           "title": "A fault stays local: a law every registered box runs, rendering a patch with a box poisoned at a chosen frame (a trap, a non-finite state) and without it, every branch not downstream of it bit-identical, with a positive control showing the law sees a changed branch; a box's recursive state checked at the end of each call, reset to zero there when non-finite, so that the next call starts from zero, the call's first frame reported, the non-finite samples of that call itself replaced and reported by the output stage (decision 12); after step 40",
+          "done": false
+        },
+        {
+          "title": "Third-party modules bounded: a module's memory bounded by a maximum its description declares, enforced by the runtime (the memory's declared maximum at instantiation, and the runtime's resource limiter), a growth beyond it treated as a trap, and every plan given a memory budget by its host, the declared maxima, the buffers of every box's ports and the plan's own buffers summed and refused with a code before any instantiation or allocation when they exceed it, tested at the budget and one past it; a declared cost bounded, and a plan whose summed declared costs exceed what its host can render refused with a code in live mode (decision 20), an offline or build render taking the time it needs, so that fuel never allows a module more than a live host can afford; a module's bytes, its functions, its locals and its nesting bounded at load, each refused with its code, tested at the limit and one past it; a runtime's security advisory (natively, the runtime the engine ships; in the browser, the supported versions of #17) blocking a release until the runtime is updated, and the interpreter against the compiler weighed for third-party modules (attack surface, cost), the choice recorded in spec/engine-design.md",
           "done": false
         }
       ]
@@ -1731,7 +1743,7 @@
       "column": "later",
       "milestone": "M2 Editor",
       "createdAt": "2026-11-09",
-      "updatedAt": "2026-11-27",
+      "updatedAt": "2026-11-30",
       "tasks": [
         {
           "title": "Box contract expressible across a WebAssembly boundary: a stable, versioned interface, the same for built-in boxes",
@@ -1766,7 +1778,7 @@
           "done": false
         },
         {
-          "title": "Export: externals translated ahead of time, or compiled from source when they follow the engine's rules, proven identical to the WebAssembly version by conformance",
+          "title": "Export: externals translated ahead of time, or compiled from source when they follow the engine's rules, proven identical to the WebAssembly version by conformance; an export carrying only externals translated or compiled when it is built, never loading a module at run time, so that a host (a DAW, an app, a board) never runs a module it was not built with",
           "done": false
         },
         {
@@ -2201,7 +2213,7 @@
       "column": "later",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-28",
-      "updatedAt": "2026-11-28",
+      "updatedAt": "2026-11-30",
       "tasks": [
         {
           "title": "Decide subpatch fusion (a subpatch compiled into one box) for performance, so that a chain built as a patch, a mastering chain among them, costs no more than dedicated boxes: what is fused, how it is generated, and its cost against the plan measured on such a chain and at the root's scale (fusion across subpatches)",
@@ -2216,11 +2228,11 @@
           "done": false
         },
         {
-          "title": "The compiled export: Rust generated from a frozen patch (its boxes' functions called in order), compiled with the usual optimizer and no reordering of floating-point operations, its renders held to the plan's by the conformance suite",
+          "title": "The compiled export: Rust generated from a frozen patch (its boxes' functions called in order), compiled with the usual optimizer and no reordering of floating-point operations, its renders held to the plan's by the conformance suite; no text of the patch (a box's or a parameter's name, a comment, an argument) ever written into generated code but as a string literal escaped by one function, every identifier generated (from the box's identifier, never its name), held by a fuzz test that every file generated from a random patch parses and declares exactly the expected items",
           "done": false
         },
         {
-          "title": "The fused build: the externals and the compiled subpatches of a built patch linked into the patch's one module (from relocatable WebAssembly or source), called directly, sharing the engine's memory, the crossing's checks replaced by build-time laws or fused into each box's loop, at built-in bits and built-in cost",
+          "title": "The fused build: the externals and the compiled subpatches of a built patch linked into the patch's one module (from relocatable WebAssembly or source), called directly, sharing the engine's memory, the crossing's checks replaced by build-time laws or fused into each box's loop, at built-in bits and built-in cost; only code whose source the engine's rules hold (built-in boxes, compiled subpatches, and externals compiled from their source under those rules, #36 step 9) fused into the patch's module, since fused code shares the engine's memory; any other external kept an instance of its own, isolated as the box contract requires",
           "done": false
         },
         {
