@@ -491,17 +491,24 @@ pub const REFUSED_RUNTIME_PREFIXES: [(&str, &str, &str); 2] = [
 
 /// The prefixes of the GPU drivers' families, refused by the preflight.
 ///
-/// Each with what its variables change: every variable of the Vulkan loader, of Mesa and of its software renderer
-/// (llvmpipe, lavapipe, gallivm, Gallium), of Mesa's shader compiler and its DRI drivers, and of
-/// Metal. Refused by default, as Node.js's are: a member a new release of the loader or of Mesa
-/// adds is refused before anyone has heard of it, and a name the machine needs is reviewed in
-/// the GPU exceptions (`GPU_VARIABLE_EXCEPTIONS`). One list on every system: Vulkan is not built on macOS, but a
-/// Mac's shell reaches Linux checks too (a container, a virtual machine).
+/// Each with what its variables change: the Vulkan loader; Mesa, its software renderer
+/// (llvmpipe, lavapipe, gallivm, Gallium), its shader compiler, its DRI drivers and the Vulkan
+/// drivers of its own prefixes (RADV and its compiler ACO, ANV and Intel's, Turnip, Venus, NVK,
+/// `PowerVR`, `V3DV`, `PanVK`, Zink); AMD's driver switch; NVIDIA's and GLVND's switches; and Metal.
+/// Refused by default within each family, as Node.js's are: a member a new release of the
+/// loader or of a driver adds is refused before anyone has heard of it, and a name the machine
+/// needs is reviewed in the GPU exceptions (`GPU_VARIABLE_EXCEPTIONS`). One list on every
+/// system: Vulkan is not built on macOS, but a Mac's shell reaches Linux checks too (a
+/// container, a virtual machine).
 ///
-/// Out of their reach, and of any list: the switches a layer installed on the machine reads
-/// (its own enable variable, named in its manifest), an open set with no common name, which a
-/// cleared environment for the GPU commands, planned on the roadmap, will reach.
-pub const REFUSED_GPU_PREFIXES: [(&str, &str); 11] = [
+/// Out of their reach, and of any list: a driver whose variables share no prefix of these, the
+/// switches a layer installed on the machine reads (its own enable variable, named in its
+/// manifest), the directories the loader searches for drivers and layers, which `HOME` and
+/// the XDG variables choose, and the libraries in dyld's default fallback directories
+/// (`/usr/local/lib`, where Homebrew on an Intel Mac puts a Vulkan loader, among them), which
+/// dyld searches with no variable set: an open set, which a cleared environment for the GPU
+/// commands, planned on the roadmap, will reach where a variable chooses it.
+pub const REFUSED_GPU_PREFIXES: [(&str, &str); 27] = [
     ("VK_", "the Vulkan loader's drivers, devices and layers"),
     ("MESA_", "Mesa's drivers and their settings"),
     ("LP_", "the settings of llvmpipe, Mesa's software renderer"),
@@ -520,6 +527,49 @@ pub const REFUSED_GPU_PREFIXES: [(&str, &str); 11] = [
     ("NIR_", "the passes of NIR, Mesa's shader compiler"),
     ("DRI_", "the GPU Mesa's DRI drivers pick"),
     ("DRIRC_", "where Mesa's drivers read their configuration"),
+    (
+        "RADV_",
+        "the settings of RADV, Mesa's Vulkan driver for AMD GPUs",
+    ),
+    ("ACO_", "the code ACO, RADV's shader compiler, generates"),
+    (
+        "ANV_",
+        "the settings of ANV, Mesa's Vulkan driver for Intel GPUs",
+    ),
+    (
+        "INTEL_",
+        "the settings of Mesa's Intel drivers and their compiler",
+    ),
+    (
+        "TU_",
+        "the settings of Turnip, Mesa's Vulkan driver for Adreno GPUs",
+    ),
+    (
+        "VN_",
+        "the settings of Venus, Mesa's Vulkan driver of virtual machines",
+    ),
+    (
+        "NVK_",
+        "the settings of NVK, Mesa's Vulkan driver for NVIDIA GPUs",
+    ),
+    (
+        "PVR_",
+        "the settings of Mesa's Vulkan driver for PowerVR GPUs",
+    ),
+    (
+        "V3DV_",
+        "the settings of V3DV, Mesa's Vulkan driver for Broadcom GPUs",
+    ),
+    (
+        "PANVK_",
+        "the settings of PanVK, Mesa's Vulkan driver for Mali GPUs",
+    ),
+    ("ZINK_", "the settings of Zink, Mesa's OpenGL on Vulkan"),
+    ("AMD_", "which AMD Vulkan driver runs, and its settings"),
+    ("__NV_", "NVIDIA's driver, and which GPU renders"),
+    ("__VK_", "the device filters of NVIDIA's Vulkan layers"),
+    ("__GL_", "the settings of NVIDIA's driver"),
+    ("__GLX_", "which vendor's library GLVND loads"),
     ("MTL_", "Metal's validation and debug layers"),
     ("METAL_", "Metal's device and what wraps it"),
 ];
@@ -533,10 +583,12 @@ pub const REFUSED_GPU_VARIABLES: [(&str, &str); 1] = [(
 
 /// The variables of the GPU families the preflight accepts, each with the reason it may be
 /// set: a reviewed list, where a contributor whose machine needs one asks for it. The two that
-/// only name the machine's one Vulkan driver, where the loader's directories hold none (the
-/// remedy the preflight gives when no driver is declared), and the loader's log, which changes
-/// nothing the tests see. `VK_ADD_DRIVER_FILES` is none of them: it adds a second device beside
-/// the system's, which the tests may then open.
+/// name the machine's one Vulkan driver, where the loader's directories hold none (the remedy
+/// the preflight gives when no driver is declared), accepted only so: one manifest file, and
+/// no driver in the loader's directories ([`vulkan_override`]), so that they never replace the
+/// system's driver nor add a second; and the loader's log, which changes nothing the tests
+/// see. `VK_ADD_DRIVER_FILES` is none of them: it adds a second device beside the system's,
+/// which the tests may then open.
 pub(crate) const GPU_VARIABLE_EXCEPTIONS: [(&str, &str); 3] = [
     (
         "VK_DRIVER_FILES",
@@ -552,35 +604,41 @@ pub(crate) const GPU_VARIABLE_EXCEPTIONS: [(&str, &str); 3] = [
     ),
 ];
 
-/// The dynamic linker's variables the preflight refuses.
+/// The prefixes of the dynamic linkers' variables, refused by the preflight.
 ///
-/// Each with what it changes: what loads
-/// a library into every program of the checks before its own, or makes every program find its
-/// libraries elsewhere first. Not their prefixes: cargo itself sets the library path of every
-/// program it runs (`LD_LIBRARY_PATH` on Linux, `DYLD_FALLBACK_LIBRARY_PATH` on macOS, measured
-/// in `cargo xtask`'s own environment), which a refused prefix would refuse on every machine.
-pub const REFUSED_LOADER_VARIABLES: [(&str, &str); 5] = [
+/// Each with what its variables change: what loads a library into every program of the checks before its own,
+/// where every program finds its libraries first, which variant of a library loads, and how.
+/// Refused by default, but the library paths cargo itself sets (`LIBRARY_PATH_VARIABLES`),
+/// checked by their value instead.
+pub const REFUSED_LOADER_PREFIXES: [(&str, &str); 2] = [
     (
-        "LD_PRELOAD",
-        "a library loaded into every program before its own",
+        "LD_",
+        "the preloads, library paths and settings of the GNU dynamic linker",
     ),
     (
-        "LD_AUDIT",
-        "a library that watches, and may change, how every program loads",
-    ),
-    (
-        "DYLD_INSERT_LIBRARIES",
-        "a library macOS loads into every program before its own",
-    ),
-    (
-        "DYLD_LIBRARY_PATH",
-        "where every program finds its libraries before the system's",
-    ),
-    (
-        "DYLD_FRAMEWORK_PATH",
-        "where every program finds its frameworks before the system's",
+        "DYLD_",
+        "the insertions, library paths and variants of macOS's dynamic linker",
     ),
 ];
+
+/// The dynamic linker's variables no prefix of [`REFUSED_LOADER_PREFIXES`] holds, refused by
+/// the preflight, each with what it changes.
+pub const REFUSED_LOADER_VARIABLES: [(&str, &str); 1] = [(
+    "GLIBC_TUNABLES",
+    "the C library's tunables, which choose the variant of a library that loads",
+)];
+
+/// The library paths cargo sets for every program it runs.
+///
+/// They are `LD_LIBRARY_PATH` on Linux and `DYLD_FALLBACK_LIBRARY_PATH` on macOS, measured in
+/// a program cargo runs: the target directory's, the toolchain's, then on macOS dyld's own
+/// defaults, then what was inherited. Accepted by name and checked by value: each entry must resolve, symlinks and `..` included,
+/// into the target directory or the toolchain, or be one of dyld's own defaults, which dyld
+/// searches anyway (`foreign_library_dirs`), so that an inherited entry never moves a
+/// library, the Vulkan loader's included, ahead of the system's. Public for the tests that run
+/// xtask's binary, which remove them: under `cargo xtask mutants` they hold the entries of the
+/// xtask that started the run, outside the copy the tests run in.
+pub const LIBRARY_PATH_VARIABLES: [&str; 2] = ["LD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"];
 
 /// What the GPU variable `name` changes: one of [`REFUSED_GPU_VARIABLES`] or a name opening with
 /// one of [`REFUSED_GPU_PREFIXES`], but the reviewed [`GPU_VARIABLE_EXCEPTIONS`]; none for any
@@ -603,13 +661,66 @@ fn refused_gpu(name: &str) -> Option<&'static str> {
         .map(|(_, what)| *what)
 }
 
-/// What the dynamic linker's variable `name` changes, among [`REFUSED_LOADER_VARIABLES`]; none
+/// What the dynamic linker's variable `name` changes: one of [`REFUSED_LOADER_VARIABLES`] or a
+/// name opening with one of [`REFUSED_LOADER_PREFIXES`], but [`LIBRARY_PATH_VARIABLES`]; none
 /// for any other name.
 fn refused_loader(name: &str) -> Option<&'static str> {
+    if LIBRARY_PATH_VARIABLES.contains(&name) {
+        return None;
+    }
     REFUSED_LOADER_VARIABLES
         .iter()
         .find(|(variable, _)| *variable == name)
+        .or_else(|| {
+            REFUSED_LOADER_PREFIXES
+                .iter()
+                .find(|(prefix, _)| name.starts_with(prefix))
+        })
         .map(|(_, what)| *what)
+}
+
+/// Where a library path may lead: the directories cargo's own entries resolve into, and the
+/// entries dyld searches anyway.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LibraryRoots {
+    /// The target directory and the toolchain's sysroot, resolved: an entry is accepted when
+    /// it resolves into one of them.
+    pub under: Vec<PathBuf>,
+    /// dyld's default fallback directories, as written (`$HOME/lib`, `/usr/local/lib`,
+    /// `/usr/lib`): accepted in `DYLD_FALLBACK_LIBRARY_PATH` as they are, resolved or not,
+    /// since dyld searches them whether or not the variable names them: accepting them widens
+    /// nothing, and what they hold is out of the preflight's reach ([`REFUSED_GPU_PREFIXES`]).
+    pub dyld_defaults: Vec<PathBuf>,
+}
+
+/// The entries of [`LIBRARY_PATH_VARIABLES`] that lead elsewhere than `roots` allow, each as
+/// `(variable, entry)`, in order: an empty entry (the current directory, to the GNU linker), one
+/// that does not resolve (`canonical`, symlinks and `..` resolved, fails), or one resolving
+/// outside every directory of `roots.under`, but one of `roots.dyld_defaults` in
+/// `DYLD_FALLBACK_LIBRARY_PATH`; `variable` reads the environment.
+pub(crate) fn foreign_library_dirs(
+    variable: &dyn Fn(&str) -> Option<OsString>,
+    roots: &LibraryRoots,
+    canonical: &dyn Fn(&Path) -> Option<PathBuf>,
+) -> Vec<(String, String)> {
+    LIBRARY_PATH_VARIABLES
+        .iter()
+        .filter_map(|name| variable(name).map(|value| (*name, value)))
+        .flat_map(|(name, value)| {
+            let dyld = name == "DYLD_FALLBACK_LIBRARY_PATH";
+            std::env::split_paths(&value)
+                .filter(|entry| {
+                    let default = dyld && roots.dyld_defaults.contains(entry);
+                    let inside = !entry.as_os_str().is_empty()
+                        && canonical(entry).is_some_and(|resolved| {
+                            roots.under.iter().any(|root| resolved.starts_with(root))
+                        });
+                    !default && !inside
+                })
+                .map(|entry| (name.to_owned(), entry.display().to_string()))
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// The variables named `NODE_*` the preflight accepts, each with the reason it may be set: a
@@ -653,7 +764,9 @@ fn refused_runtime(
 /// (`BUILD_VARIABLES`: the engine block a build names, where the checks build every engine
 /// block), a name starting with one of [`REFUSED_VARIABLE_PREFIXES`] other than
 /// `CARGO_TARGET_DIR`, a GPU variable ([`REFUSED_GPU_PREFIXES`], [`REFUSED_GPU_VARIABLES`],
-/// but the reviewed `GPU_VARIABLE_EXCEPTIONS`), or one of [`REFUSED_LOADER_VARIABLES`].
+/// but the reviewed `GPU_VARIABLE_EXCEPTIONS`), or a dynamic linker's
+/// ([`REFUSED_LOADER_PREFIXES`], [`REFUSED_LOADER_VARIABLES`], but the library paths cargo sets,
+/// `LIBRARY_PATH_VARIABLES`, checked by their value).
 #[must_use]
 pub fn refused_variable(name: &str) -> bool {
     REFUSED_VARIABLES.contains(&name)
@@ -686,6 +799,13 @@ pub struct Environment {
     /// The directories the Vulkan loader searches for a driver, when none holds one and no
     /// variable names one (`vulkan_searched`): none when a driver is declared.
     pub vulkan_searched: Option<Vec<String>>,
+    /// Why a variable naming the Vulkan driver is refused, one line each
+    /// (`vulkan_override`): it names other than one manifest, or the loader's directories
+    /// already hold a driver, which it would replace.
+    pub vulkan_overrides: Vec<String>,
+    /// The entries of the library paths that lead outside the target directory and the
+    /// toolchain, as `(variable, entry)` (`foreign_library_dirs`).
+    pub foreign_library_dirs: Vec<(String, String)>,
 }
 
 /// Whether a preflight requires a Vulkan driver on Linux.
@@ -752,14 +872,8 @@ pub(crate) fn vulkan_driver_dirs(variable: &dyn Fn(&str) -> Option<OsString>) ->
 /// loader follows as it opens each by its path, but neither a dangling link nor a
 /// directory.
 pub(crate) fn holds_a_manifest(dir: &Path) -> bool {
-    std::fs::read_dir(dir).is_ok_and(|entries| {
-        entries.flatten().any(|entry| {
-            let path = entry.path();
-            path.extension()
-                .is_some_and(|extension| extension == "json")
-                && path.is_file()
-        })
-    })
+    std::fs::read_dir(dir)
+        .is_ok_and(|entries| entries.flatten().any(|entry| is_a_manifest(&entry.path())))
 }
 
 /// The directories the Vulkan loader searches ([`vulkan_driver_dirs`]), as text, when none
@@ -775,6 +889,54 @@ pub(crate) fn vulkan_searched(
     let dirs = vulkan_driver_dirs(variable);
     (!named && !dirs.iter().any(|dir| holds(dir)))
         .then(|| dirs.iter().map(|dir| dir.display().to_string()).collect())
+}
+
+/// Why each of [`VULKAN_DRIVER_VARIABLES`] that is set is refused, in their order: it must name
+/// exactly one manifest, a `.json` file (`is_manifest`, a file on the machine), and only where
+/// the loader's directories ([`vulkan_driver_dirs`]) hold none (`holds`, [`holds_a_manifest`]
+/// on the machine), the one case it is reviewed for; otherwise it would declare several
+/// devices, or replace the system's driver by another. Empty when none is set (an empty
+/// variable being unset, as the loader reads it), or each names the machine's one driver.
+pub(crate) fn vulkan_override(
+    variable: &dyn Fn(&str) -> Option<OsString>,
+    holds: &dyn Fn(&Path) -> bool,
+    is_manifest: &dyn Fn(&Path) -> bool,
+) -> Vec<String> {
+    let system = vulkan_driver_dirs(variable)
+        .into_iter()
+        .find(|dir| holds(dir));
+    VULKAN_DRIVER_VARIABLES
+        .iter()
+        .filter_map(|name| {
+            let value = variable(name).filter(|value| !value.is_empty())?;
+            let entries: Vec<PathBuf> = std::env::split_paths(&value).collect();
+            let one = match entries.as_slice() {
+                [entry] => is_manifest(entry).then_some(entry),
+                _ => None,
+            };
+            match (one, &system) {
+                (None, _) => Some(format!(
+                    "{name} names {}, not one driver manifest (a .json file): it may declare \
+                     several devices, which the tests may then open; name the machine's one \
+                     driver's manifest, or unset it",
+                    value.display()
+                )),
+                (Some(_), Some(dir)) => Some(format!(
+                    "{name} is set while {} holds a driver, which it would replace by another: \
+                     unset it (it is for a loader whose directories hold none)",
+                    dir.display()
+                )),
+                (Some(_), None) => None,
+            }
+        })
+        .collect()
+}
+
+/// Whether `path` is a Vulkan driver manifest: a `.json` file, or a link to one.
+pub(crate) fn is_a_manifest(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == "json")
+        && path.is_file()
 }
 
 /// Every Cargo configuration file that cargo would read for a command run at `root`, other
@@ -1039,6 +1201,15 @@ pub fn preflight_gate(
             .filter(|name| refused_variable(name))
             .map(|name| refusal(name)),
     );
+    problems.extend(environment.vulkan_overrides.iter().cloned());
+    problems.extend(environment.foreign_library_dirs.iter().map(|(variable, entry)| {
+        format!(
+            "{variable} names {entry}, which leads neither into the target directory nor into \
+             the toolchain once resolved (symlinks and `..` included): every program of the \
+             checks would load its libraries, the Vulkan loader included, from there first; \
+             remove it from {variable}"
+        )
+    }));
     if os == "linux"
         && driver == GpuDriver::Required
         && let Some(searched) = &environment.vulkan_searched
