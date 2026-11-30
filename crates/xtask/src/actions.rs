@@ -53,10 +53,10 @@ use crate::{
     reviews::{
         BYPASSES_REVIEWED, Disable, LinkedModule, STRYKER_CONFIG, Scope, bypass_gate,
         bypass_sources, code_words, disables, equivalent_gate, is_test, linked_conformance_gate,
-        membership_gate, mutants_list_command, package_check_gate, package_order_gate,
-        register_names_gate, scope_gate, shared_constants_gate, stryker_config_gate,
-        stryker_scripts_gate, test_exports_gate, ts_mutation_gate, unviable_gate,
-        unviable_reviews_gate,
+        membership_gate, merged_halves, mutants_list_command, package_check_gate,
+        package_order_gate, register_names_gate, scope_gate, shared_constants_gate,
+        stryker_config_gate, stryker_scripts_gate, test_exports_gate, ts_mutation_gate,
+        unviable_gate, unviable_reviews_gate,
     },
     runner::{CommandFailure, Exit, Failed, Runner},
     rust_source::RustSource,
@@ -767,18 +767,69 @@ pub(crate) fn scope(
     package: Package,
     mutated: Mutated,
 ) -> Result<(), Failure> {
+    let report = match mutated {
+        Mutated::Yes => {
+            let [_, mutation] = package.reports();
+            Some(read_file(runner, &format!("{mutation}/mutation.json"))?)
+        }
+        Mutated::No => None,
+    };
+    scope_of(runner, package, report)
+}
+
+/// Reads what the scope gate checks of `package` besides `report`, its mutation report
+/// (`None` when no mutation testing ran), and runs it ([`scope_gate`]).
+fn scope_of(
+    runner: &mut dyn Runner,
+    package: Package,
+    report: Option<String>,
+) -> Result<(), Failure> {
     let tracked = list_tracked(runner, &ts_sources(), "the TypeScript sources")?;
-    let [coverage, mutation] = package.reports();
+    let [coverage, _] = package.reports();
     let scope = Scope {
         dir: package.dir,
         stryker: read_file(runner, &format!("{}/{STRYKER_CONFIG}", package.dir))?,
         summary: read_file(runner, &format!("{coverage}/coverage-summary.json"))?,
-        mutation: match mutated {
-            Mutated::Yes => Some(read_file(runner, &format!("{mutation}/mutation.json"))?),
-            Mutated::No => None,
-        },
+        mutation: report,
+        halves: package.mutation_halves,
     };
     scope_gate(&tracked, &[scope], &read_file(runner, BYPASSES_REVIEWED)?)
+}
+
+/// Runs the gates on the reports of `package` over `reports`, those of its halves, merged
+/// ([`Action::SplitReportsGate`]).
+fn split_reports(
+    runner: &mut dyn Runner,
+    package: Package,
+    reports: &[String],
+) -> Result<(), Failure> {
+    let report = merged_report(runner, package, reports)?;
+    reports_of(runner, package, &report)
+}
+
+/// Runs the scope gate of `package` over `reports`, those of its halves, merged
+/// ([`Action::SplitScopeGate`]).
+fn split_scope(
+    runner: &mut dyn Runner,
+    package: Package,
+    reports: &[String],
+) -> Result<(), Failure> {
+    let report = merged_report(runner, package, reports)?;
+    scope_of(runner, package, Some(report))
+}
+
+/// The mutation report of `package` merged from `reports`, those of its halves
+/// ([`merged_halves`]).
+fn merged_report(
+    runner: &mut dyn Runner,
+    package: Package,
+    reports: &[String],
+) -> Result<String, Failure> {
+    let texts = reports
+        .iter()
+        .map(|path| read_file(runner, path))
+        .collect::<Result<Vec<_>, _>>()?;
+    merged_halves(package.dir, package.mutation_halves, &texts)
 }
 
 /// The mutants disabled by a well-formed comment in the tracked TypeScript sources, which
@@ -1340,13 +1391,20 @@ pub(crate) fn math_layer(runner: &mut dyn Runner) -> Result<(), Failure> {
 /// Reads the coverage and mutation reports of `package`, then checks both: 100% coverage,
 /// and every mutant killed after a complete run.
 fn typescript_reports(runner: &mut dyn Runner, package: Package) -> Result<(), Failure> {
-    let disabled = disabled_mutants(runner)?;
-    let [coverage, mutation] = package.reports();
-    let summary = read_file(runner, &format!("{coverage}/coverage-summary.json"))?;
+    let [_, mutation] = package.reports();
     let report = read_file(runner, &format!("{mutation}/mutation.json"))?;
+    reports_of(runner, package, &report)
+}
+
+/// Reads the coverage summary of `package`, and runs the gates on it and on `report`, its
+/// mutation report ([`ts_coverage_gate`], [`ts_mutation_gate`]).
+fn reports_of(runner: &mut dyn Runner, package: Package, report: &str) -> Result<(), Failure> {
+    let disabled = disabled_mutants(runner)?;
+    let [coverage, _] = package.reports();
+    let summary = read_file(runner, &format!("{coverage}/coverage-summary.json"))?;
     all_of([
         ts_coverage_gate(package.dir, &summary).map_err(Failure::from),
-        ts_mutation_gate(package.dir, &report, &disabled, Extent::Complete),
+        ts_mutation_gate(package.dir, report, &disabled, Extent::Complete),
     ])
 }
 
@@ -1506,6 +1564,8 @@ pub(crate) fn run_action(
         }
         Action::UnviableReviewsCurrent => unviable_reviews(runner),
         Action::ShardsUnviableGate(reports) => shards_unviable(runner, reports),
+        Action::SplitReportsGate(package, reports) => split_reports(runner, *package, reports),
+        Action::SplitScopeGate(package, reports) => split_scope(runner, *package, reports),
         Action::PartsGate => parts_of_the_full_check(full_parts()),
     }
 }
