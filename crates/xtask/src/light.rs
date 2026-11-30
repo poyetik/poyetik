@@ -1,13 +1,26 @@
-//! The light check (`cargo xtask check --light`), which the pre-push hook runs: what a change
-//! reaches, proven fast enough for every push, its mutants left to CI.
+//! The light check (`cargo xtask check --light`), which the pre-push hook runs: the checks of
+//! what a change reaches, its mutants left to CI.
 //!
-//! It runs the static gates of the checks ([`gates_steps`]), the formatting and lints of each
-//! workspace, then, for the Rust crates the changes since `main` reach ([`reached_crates`]),
-//! their tests, their doc tests with each `compile_fail` code checked and their coverage, and
-//! for the TypeScript packages they reach ([`reached_packages`]) their checks, the builds they
-//! read first. It runs no mutation testing, Rust or TypeScript, no Miri, no conformance and
-//! no fused build: a pull request's full CI run proves them before `main`. So a green light
-//! check proves the changed parts' static checks, tests and coverage, and **no mutant**.
+//! It runs the static gates of the checks ([`gates_steps`]) and the formatting and lints of
+//! each workspace; then, for the Rust crates the changes since `main` reach
+//! ([`reached_crates`]), their builds for the targets the full check builds them for (the
+//! libraries' portability, the native code of each architecture), their tests, their doc
+//! tests with each `compile_fail` code checked, and their coverage; and, for the TypeScript
+//! packages they reach ([`reached_packages`]), every setup they need (the builds they read,
+//! the conformance export), their checks, and their coverage with every source measured or
+//! reviewed. It runs no mutation testing, Rust or TypeScript, no Miri, no conformance, no
+//! fused build and no GPU time benchmark: a pull request's full CI run proves them before
+//! `main`. So a green light check proves the changed parts' static checks, builds, tests and
+//! coverage, and **no mutant**.
+//!
+//! It selects crates by `--package`, so cargo unifies their features over the selection,
+//! neither over the workspace (the full check's tests) nor over each crate alone (its
+//! coverage). What a change reaches follows
+//! paths, so two changes reach less than they affect, both left to CI: a change of the
+//! workspace's lint table reaches no crate (`reach`), and Clippy builds no doc test, so the
+//! doc tests of a crate otherwise unchanged do not run under the new lints; and a change of
+//! xtask's description of a package (its checks, its setups) reaches xtask alone, so the
+//! package's changed checks do not run.
 //!
 //! Its steps are taken from the full check's ([`full_order`]), never typed apart, so that a
 //! step changed there is changed here.
@@ -23,16 +36,35 @@ use crate::{
     parts::{Part, Role, Setup},
     runner::Runner,
     steps::{
-        Action, Cmd, Dir, Failure, INCLUDE_IGNORED, Step, checked_doc_tests, full_order,
-        gates_steps, opening_gates, safe_message, tree_recorded_step, tree_unchanged_step,
+        Action, Cmd, Failure, Step, checked_doc_tests, full_order, gates_steps, opening_gates,
+        safe_message, tree_recorded_step, tree_unchanged_step, workspace_tests_step,
     },
-    workspace::{CargoWorkspace, Mode, PACKAGES, Package, RUST_CRATES, WASM_PACKAGES},
+    workspace::{
+        CargoWorkspace, Mode, PACKAGES, Package, RUST_CRATES, WASM_PACKAGES, pathspec_matches,
+        ts_sources,
+    },
 };
 
 /// The files at the root of the repository that every TypeScript package's checks read: the
 /// workspace's manifest, its lock file and its settings.
 pub(crate) const JAVASCRIPT_ROOT_FILES: [&str; 3] =
     ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"];
+
+/// The directories of the repository's shared data (the specifications and their vectors,
+/// the conformance corpus), which TypeScript tests read as Rust tests do: no package declares
+/// the files it reads there (#24 step 214), so a change under one reaches every package.
+pub(crate) const SHARED_DATA_DIRS: [&str; 2] = ["spec/", "conformance/"];
+
+/// The package whose tests read the repository beyond its own files and the shared data: the
+/// shared policy, which lints every tracked TypeScript and JavaScript source with its
+/// package's configuration, matches every reviewed message of a runtime against the tests,
+/// and reads the titles of [`POLICY_READS`]. A change of one of those reaches it, but not the
+/// packages using it, whose code did not change.
+pub(crate) const POLICY_PACKAGE: &str = "tooling/config";
+
+/// The files outside the TypeScript and JavaScript sources that [`POLICY_PACKAGE`]'s tests
+/// read: the rules its lint messages cite by title.
+pub(crate) const POLICY_READS: [&str; 1] = ["CLAUDE.md"];
 
 /// The crates the conformance export runs ([`Setup::ConformanceExport`]): each crate its
 /// steps name after `--package`, once, in order of their names, read from the full check's
@@ -101,23 +133,35 @@ pub(crate) fn reached_crates(
         .collect()
 }
 
-/// The packages of [`PACKAGES`] the changes reach, each with why, in their order: a package
-/// one of whose files changed, every package when a file of [`JAVASCRIPT_ROOT_FILES`]
-/// changed, a package built from a reached Rust crate of its name ([`WASM_PACKAGES`]), a
-/// package needing the conformance export when a crate of [`conformance_exporters`]
-/// is reached, and a
-/// package using a reached one (`uses`: the directories of the workspace packages each
-/// package's manifest depends on, which [`PACKAGES`] lists before it).
+/// The packages of [`PACKAGES`] the changes reach, each with the first reason that holds, in
+/// their order: every package when a file of [`JAVASCRIPT_ROOT_FILES`] or under
+/// [`SHARED_DATA_DIRS`] changed; a package one of whose files changed; a package built from
+/// a reached Rust crate of its name ([`WASM_PACKAGES`]); a package needing the conformance
+/// export when a crate of [`conformance_exporters`] is reached; a package using one reached
+/// by any of these reasons (`uses`: the directories of the workspace packages each
+/// package's manifest depends on, which [`PACKAGES`] lists before it); and, when none of
+/// these holds, [`POLICY_PACKAGE`] when a file its tests read changed, which reaches no
+/// package using it.
 pub(crate) fn reached_packages(
     changed: &[String],
     crates: &BTreeMap<&'static str, String>,
     uses: &BTreeMap<&'static str, Vec<&'static str>>,
 ) -> Vec<(Package, String)> {
     let exporters = conformance_exporters();
-    let shared = changed
-        .iter()
-        .find(|path| JAVASCRIPT_ROOT_FILES.contains(&path.as_str()));
+    let shared = changed.iter().find(|path| {
+        JAVASCRIPT_ROOT_FILES.contains(&path.as_str())
+            || SHARED_DATA_DIRS.iter().any(|dir| path.starts_with(dir))
+    });
     let mut reached: Vec<(Package, String)> = Vec::new();
+    // The packages reached by a change of their code or of what they build on, which reach in
+    // turn every package using them; the shared policy reached only by what it reads is not.
+    let mut changed_code: Vec<&str> = Vec::new();
+    let policy_read = changed.iter().find(|path| {
+        POLICY_READS.contains(&path.as_str())
+            || ts_sources()
+                .iter()
+                .any(|pattern| pathspec_matches(pattern, path))
+    });
     for package in PACKAGES {
         let crate_name = package
             .dir
@@ -160,14 +204,16 @@ pub(crate) fn reached_packages(
                     .into_iter()
                     .flatten()
                     .find_map(|used| {
-                        reached
-                            .iter()
-                            .any(|(known, _)| known.dir == *used)
+                        changed_code
+                            .contains(used)
                             .then(|| format!("it uses {used}, reached"))
                     })
             });
         if let Some(why) = why {
+            changed_code.push(package.dir);
             reached.push((package, why));
+        } else if let Some(path) = policy_read.filter(|_| package.dir == POLICY_PACKAGE) {
+            reached.push((package, format!("its tests read {path}, changed")));
         }
     }
     reached
@@ -277,10 +323,15 @@ pub(crate) fn light_selection(
 
 /// The steps of the light check for `crates` and `packages`, after its opening gates: the
 /// tree recorded; the static gates ([`gates_steps`], but the opening gates, which the light
-/// check ran first); the formatting and lints of each workspace; for the crates of each workspace in
-/// `crates`, their tests and their doc tests with each `compile_fail` code checked; the
-/// coverage of `crates`; the JavaScript setup and the builds `packages` read, then their
-/// checks; the tree unchanged.
+/// check ran first); the formatting and lints of each workspace; the builds of the full
+/// check's Rust part that build a crate of `crates` (the libraries for each portability
+/// target, the native code for each architecture); for the crates of each workspace in
+/// `crates`, their tests ([`workspace_tests_step`] narrowed to them), then, after the proof
+/// that rustdoc checks the error codes ([`Action::DocCodesChecked`]), their doc tests with
+/// each `compile_fail` code checked; the coverage of `crates`; the JavaScript setup and every
+/// setup `packages` need (the builds they read, the conformance export), then their checks
+/// and their coverage, every source measured or reviewed ([`Action::TypeScriptCoverageGate`]);
+/// the tree unchanged.
 #[must_use]
 pub(crate) fn light_steps(crates: &BTreeSet<&str>, packages: &[Package]) -> Vec<Step> {
     let full = full_order(Mode::Full {
@@ -293,17 +344,22 @@ pub(crate) fn light_steps(crates: &BTreeSet<&str>, packages: &[Package]) -> Vec<
             .into_iter()
             .filter(|step| !opening.contains(step)),
     );
-    // Formatting and lints: the commands of the full check's static steps that are no gate,
-    // its tests and the GPU's time apart.
+    // Formatting, lints and the builds of the reached crates: the commands of the full
+    // check's Rust part that format, lint, or build a crate of `crates`; its tests, its
+    // documentation (a gate) and the GPU's time benchmark (a measure) apart.
     steps.extend(
         full.iter()
             .filter(|(role, step)| {
                 *role == Role::Proof(Part::Rust)
-                    && matches!(&step.action, Action::Run(cmd)
-                        if matches!(cmd.args.first().map(String::as_str), Some("fmt" | "clippy")))
+                    && matches!(&step.action, Action::Run(cmd) if match cmd.args.first().map(String::as_str) {
+                        Some("fmt" | "clippy") => true,
+                        Some("build") => builds_a_crate_of(cmd, crates),
+                        _ => false,
+                    })
             })
             .map(|(_, step)| step.clone()),
     );
+    let mut codes_checked = false;
     for workspace in CargoWorkspace::ALL {
         let names: Vec<&str> = RUST_CRATES
             .iter()
@@ -317,13 +373,14 @@ pub(crate) fn light_steps(crates: &BTreeSet<&str>, packages: &[Package]) -> Vec<
         for name in &names {
             selection.extend(["--package", name]);
         }
-        let mut tests: Vec<&str> = vec!["test"];
-        tests.extend(&selection);
-        tests.extend(["--locked", "--", INCLUDE_IGNORED]);
-        steps.push(Step {
-            name: format!("Rust tests of the crates reached: {}", names.join(", ")),
-            action: Action::Run(Cmd::new("cargo", &tests, Dir::Root)),
-        });
+        steps.push(narrowed_tests(workspace, &names));
+        if !codes_checked {
+            codes_checked = true;
+            steps.push(Step {
+                name: "rustdoc checks the error code of each compile_fail doc test".to_owned(),
+                action: Action::DocCodesChecked,
+            });
+        }
         steps.push(Step {
             name: format!(
                 "Rust doc tests of the crates reached, the error code of each compile_fail checked: {}",
@@ -342,30 +399,63 @@ pub(crate) fn light_steps(crates: &BTreeSet<&str>, packages: &[Package]) -> Vec<
             .map(|(_, step)| step.clone()),
     );
     if !packages.is_empty() {
-        let built: Vec<&str> = packages
+        let needs: Vec<Setup> = packages
             .iter()
-            .flat_map(|package| package.needs)
-            .filter_map(|need| {
-                if let Setup::Build(dir) = need {
-                    Some(*dir)
-                } else {
-                    None
-                }
-            })
+            .flat_map(|package| package.needs.iter().copied())
+            .chain([Setup::JavaScript])
             .collect();
-        steps.extend(
-            full.iter()
-                .filter(|(role, step)| {
-                    *role == Role::Setup(Setup::JavaScript)
-                        || matches!(role, Role::Setup(Setup::Build(dir)) if built.contains(dir))
-                        || matches!(role, Role::Proof(Part::Package(package))
-                            if packages.contains(package) && package_check(package, step))
-                })
-                .map(|(_, step)| step.clone()),
-        );
+        // A setup step already run (the frozen install, a static gate) is not run again.
+        let setup_and_checks: Vec<Step> = full
+            .iter()
+            .filter(|(role, step)| {
+                matches!(role, Role::Setup(setup) if needs.contains(setup) && !steps.contains(step))
+                    || matches!(role, Role::Proof(Part::Package(package))
+                        if packages.contains(package) && package_check(package, step))
+            })
+            .map(|(_, step)| step.clone())
+            .collect();
+        steps.extend(setup_and_checks);
+        steps.extend(packages.iter().map(|package| Step {
+            name: format!(
+                "TypeScript coverage of {}, every source measured or reviewed",
+                package.dir
+            ),
+            action: Action::TypeScriptCoverageGate(*package),
+        }));
     }
     steps.push(tree_unchanged_step());
     steps
+}
+
+/// The full check's tests of `workspace` ([`workspace_tests_step`]), of the crates `names`
+/// only: its `--workspace` replaced by a `--package` of each.
+fn narrowed_tests(workspace: CargoWorkspace, names: &[&str]) -> Step {
+    let mut step = workspace_tests_step(workspace);
+    if let Action::Run(cmd) = &mut step.action {
+        cmd.args = cmd
+            .args
+            .iter()
+            .flat_map(|arg| {
+                if arg == "--workspace" {
+                    names
+                        .iter()
+                        .flat_map(|name| ["--package".to_owned(), (*name).to_owned()])
+                        .collect()
+                } else {
+                    vec![arg.clone()]
+                }
+            })
+            .collect();
+    }
+    step.name = format!("{}, of the crates reached: {}", step.name, names.join(", "));
+    step
+}
+
+/// Whether `cmd` names a crate of `crates` after a `--package`.
+fn builds_a_crate_of(cmd: &Cmd, crates: &BTreeSet<&str>) -> bool {
+    cmd.args
+        .windows(2)
+        .any(|pair| matches!(pair, [flag, name] if flag == "--package" && crates.contains(name.as_str())))
 }
 
 /// Whether `step` of `package`'s steps runs one of its checks' scripts, as

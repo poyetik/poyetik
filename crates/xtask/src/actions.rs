@@ -376,6 +376,16 @@ fn register_names(runner: &mut dyn Runner) -> Result<(), Failure> {
     )
 }
 
+/// Reads every source that may bypass a proof and the reviewed register, and checks them
+/// ([`bypass_gate`]).
+fn bypasses(runner: &mut dyn Runner) -> Result<(), Failure> {
+    let paths = list_tracked(runner, &bypass_sources(), "the source files")?;
+    bypass_gate(
+        &read_all(runner, paths)?,
+        &read_file(runner, BYPASSES_REVIEWED)?,
+    )
+}
+
 /// Reads the tracked sources Stryker mutates ([`stryker_sources`]) and the reviews of their
 /// equivalent mutants, then checks every disable comment is reviewed ([`equivalent_gate`]).
 fn equivalents(runner: &mut dyn Runner) -> Result<(), Failure> {
@@ -740,16 +750,33 @@ fn linked_modules(runner: &mut dyn Runner, manifests: &[(Package, String)]) -> R
     linked_conformance_gate(&read)
 }
 
-/// Reads what `package` measures and mutates, then checks that every source of it is in
-/// both, or reviewed.
-pub(crate) fn scope(runner: &mut dyn Runner, package: Package) -> Result<(), Failure> {
+/// Whether the check that reads a package's scope ([`scope`]) ran its mutation testing,
+/// and so wrote the mutation report the scope gate reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mutated {
+    /// It did: the report is read.
+    Yes,
+    /// It did not (the light check): no report is read ([`Scope::mutation`]).
+    No,
+}
+
+/// Reads what `package` measures and mutates (its mutation report only when it was
+/// `mutated`), then checks that every source of it is in both, or reviewed.
+pub(crate) fn scope(
+    runner: &mut dyn Runner,
+    package: Package,
+    mutated: Mutated,
+) -> Result<(), Failure> {
     let tracked = list_tracked(runner, &ts_sources(), "the TypeScript sources")?;
     let [coverage, mutation] = package.reports();
     let scope = Scope {
         dir: package.dir,
         stryker: read_file(runner, &format!("{}/{STRYKER_CONFIG}", package.dir))?,
         summary: read_file(runner, &format!("{coverage}/coverage-summary.json"))?,
-        mutation: read_file(runner, &format!("{mutation}/mutation.json"))?,
+        mutation: match mutated {
+            Mutated::Yes => Some(read_file(runner, &format!("{mutation}/mutation.json"))?),
+            Mutated::No => None,
+        },
     };
     scope_gate(&tracked, &[scope], &read_file(runner, BYPASSES_REVIEWED)?)
 }
@@ -1258,6 +1285,19 @@ pub(crate) fn fused_build(runner: &mut dyn Runner) -> Result<(), Failure> {
 /// output then its error output, one line each: the cause (`error[E…]`, the codes it
 /// found) is in its output, cargo's error line only says that a doc test failed.
 pub(crate) fn doc_tests(runner: &mut dyn Runner) -> Result<(), Failure> {
+    doc_codes_checked(runner)?;
+    CargoWorkspace::ALL.into_iter().try_for_each(|workspace| {
+        runner
+            .run(&doc_tests_command(workspace))
+            .map_err(|failure| Failure::from(failure.to_string()))
+    })
+}
+
+/// Runs the doc tests of [`DOC_CODES_FIXTURE`], which must fail saying that their
+/// `compile_fail` failed with other codes than those it names ([`UNCHECKED_CODE`]): the
+/// proof, before any doc test of the checks, that rustdoc checks the codes ([`doc_tests`]
+/// says how the failure is read and what it carries).
+pub(crate) fn doc_codes_checked(runner: &mut dyn Runner) -> Result<(), Failure> {
     let fixture = runner.run_for_stdout(&doc_codes_fixture_command());
     let said = |text: &str| text.contains(UNCHECKED_CODE);
     let summary = match fixture.ended {
@@ -1280,8 +1320,8 @@ pub(crate) fn doc_tests(runner: &mut dyn Runner) -> Result<(), Failure> {
              of a compile_fail doc test"
         )),
     };
-    if let Some(summary) = summary {
-        return Err(Failure {
+    summary.map_or(Ok(()), |summary| {
+        Err(Failure {
             summary,
             details: fixture
                 .stdout
@@ -1290,12 +1330,7 @@ pub(crate) fn doc_tests(runner: &mut dyn Runner) -> Result<(), Failure> {
                 .map(str::to_owned)
                 .collect(),
             usage: false,
-        });
-    }
-    CargoWorkspace::ALL.into_iter().try_for_each(|workspace| {
-        runner
-            .run(&doc_tests_command(workspace))
-            .map_err(|failure| Failure::from(failure.to_string()))
+        })
     })
 }
 
@@ -1320,6 +1355,17 @@ fn typescript_reports(runner: &mut dyn Runner, package: Package) -> Result<(), F
     all_of([
         ts_coverage_gate(package.dir, &summary).map_err(Failure::from),
         ts_mutation_gate(package.dir, &report, &disabled, Extent::Complete),
+    ])
+}
+
+/// Reads the coverage report of `package`, then checks it at 100% and every source of the
+/// package measured, or reviewed, with no mutation report ([`Mutated::No`]).
+fn typescript_coverage(runner: &mut dyn Runner, package: Package) -> Result<(), Failure> {
+    let [coverage, _] = package.reports();
+    let summary = read_file(runner, &format!("{coverage}/coverage-summary.json"))?;
+    all_of([
+        ts_coverage_gate(package.dir, &summary).map_err(Failure::from),
+        scope(runner, package, Mutated::No),
     ])
 }
 
@@ -1434,27 +1480,23 @@ pub(crate) fn run_action(
         Action::OptimizedBuild => optimized_build(runner),
         Action::ZeroTests => crate::float_zero::zero_tests(runner),
         Action::DocTests => doc_tests(runner),
+        Action::DocCodesChecked => doc_codes_checked(runner),
         Action::LoadedFilesGate => loaded_files_of_the_workspace(runner),
         Action::UnviableNamesGate => named_functions(runner),
         Action::MathLayerGate => math_layer(runner),
         Action::DependencyGate => dependencies(runner),
         Action::TypeScriptReportsGate(package) => typescript_reports(runner, *package),
+        Action::TypeScriptCoverageGate(package) => typescript_coverage(runner, *package),
         Action::TypeScriptMutationGate { package, extent } => {
             let disabled = disabled_mutants(runner)?;
             let [_, mutation] = package.reports();
             let report = read_file(runner, &format!("{mutation}/mutation.json"))?;
             ts_mutation_gate(package.dir, &report, &disabled, *extent)
         }
-        Action::TypeScriptScopeGate(package) => scope(runner, *package),
+        Action::TypeScriptScopeGate(package) => scope(runner, *package, Mutated::Yes),
         Action::StrykerConfigGate => stryker_configs(runner),
         Action::PackageCheckGate => package_checks(runner),
-        Action::BypassGate => {
-            let paths = list_tracked(runner, &bypass_sources(), "the source files")?;
-            bypass_gate(
-                &read_all(runner, paths)?,
-                &read_file(runner, BYPASSES_REVIEWED)?,
-            )
-        }
+        Action::BypassGate => bypasses(runner),
         Action::EquivalentGate => equivalents(runner),
         Action::RustMutants(cmd) => mutants_with_doc_tests(runner, out, cmd, CargoWorkspace::Root),
         Action::GpuMutants => gpu_mutants(runner, out),

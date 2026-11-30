@@ -1535,6 +1535,55 @@ fn runs_the_full_check_before_pushing_a_tag() {
     );
 }
 
+/// Asserts that `said`, a light check's output, opens with its opening gates, then says what
+/// the changes reach, then runs the tests of what they reach.
+fn light_said_in_order(said: &str) {
+    let at = |text: &str| said.find(text).unwrap_or_else(|| panic!("{text}: {said}"));
+    let order = [
+        at("Tools and platform"),
+        at("No mutant left in place in the GPU workspace"),
+        at("  the changes since "),
+        at("Rust tests, of the crates reached: audio-core, audio-battery"),
+    ];
+    assert!(order.is_sorted(), "{order:?}: {said}");
+}
+
+#[test]
+fn runs_the_light_check_of_what_the_changes_reach() {
+    let core = "crates/audio-core/src/lib.rs";
+    let mut fake = passing();
+    let _diff = fake.files.insert(
+        crate::tests::diff_since(MAIN_BASE.1.trim()),
+        crate::tests::one_line_change(core),
+    );
+    let (mut out, mut errors) = (Vec::new(), Vec::new());
+    let args = ["check".to_owned(), "--light".to_owned()];
+    assert_eq!(
+        run_cli(&args, &mut fake, &mut out, &mut errors),
+        0,
+        "{}{}",
+        String::from_utf8_lossy(&out),
+        String::from_utf8_lossy(&errors)
+    );
+    let said = String::from_utf8(out).expect("UTF-8");
+    light_said_in_order(&said);
+    assert!(
+        fake.ran.contains(
+            &"cargo test --package audio-core --package audio-battery --locked -- --include-ignored"
+                .to_owned()
+        ),
+        "the reached crates' tests: {:?}",
+        fake.ran
+    );
+    assert!(
+        fake.ran
+            .iter()
+            .all(|line| !line.starts_with("cargo mutants") && !line.contains("stryker run")),
+        "no mutation run: {:?}",
+        fake.ran
+    );
+}
+
 #[test]
 fn checks_a_push_then_runs_the_light_check_of_what_it_reaches() {
     let head = "1111111111111111111111111111111111111111";
@@ -1594,6 +1643,7 @@ fn checks_a_push_then_runs_the_light_check_of_what_it_reaches() {
         fake.ran
     );
     assert!(said.contains("✔ all "), "then every check: {said}");
+    light_said_in_order(&said);
     let mut dirty = passing();
     let third = dirty
         .files

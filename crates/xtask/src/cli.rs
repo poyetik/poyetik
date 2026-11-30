@@ -54,12 +54,14 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         tests, time and mutants), stopping at the first failure; on
                         an idle machine, for the GPU's time
   check --light         what the pre-push hook runs: the static gates, the formatting
-                        and lints of each workspace, then the tests, doc tests and
-                        coverage of the crates a change since the merge base with
-                        origin/main, else main, reaches and of every crate depending
-                        on them, and the checks of the TypeScript packages it reaches;
-                        no mutation testing, which a pull request's full CI run
-                        proves before main; stopping at the first failure
+                        and lints of each workspace, then the builds, tests, doc
+                        tests and coverage of the crates the tracked files changed
+                        since the merge base with origin/main, else main, reach, and
+                        of every crate
+                        depending on them, and the checks and coverage of the
+                        TypeScript packages they reach; no mutation testing, which a
+                        pull request's full CI run proves before main; stopping at
+                        the first failure
   list [--full]         list the checks of `check` (or `check --full`), in order; with
                         --full --parts, the parts of `check --full`
   mutants <target>      run every mutant of one target: a crate (its name), a Rust file

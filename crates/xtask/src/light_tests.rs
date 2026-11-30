@@ -137,6 +137,15 @@ fn reaches_every_crate_reach_widens_to_or_every_crate_when_it_cannot_narrow() {
 /// The directories of the packages `paths` reach, with `crates` reached and the workspace
 /// packages each package uses written out.
 fn packages(paths: &[&str], crates: &[(&'static str, &str)]) -> Vec<&'static str> {
+    whys(paths, crates)
+        .into_iter()
+        .map(|(dir, _why)| dir)
+        .collect()
+}
+
+/// The packages `paths` and `crates` reach, each with why, its directory, in their order
+/// (the uses of the packages: a fixture written out).
+fn whys(paths: &[&str], crates: &[(&'static str, &str)]) -> Vec<(&'static str, String)> {
     let changed: Vec<String> = paths.iter().map(|&path| path.to_owned()).collect();
     let uses: BTreeMap<&'static str, Vec<&'static str>> = BTreeMap::from([
         ("tooling/oracle", vec!["tooling/config"]),
@@ -161,8 +170,118 @@ fn packages(paths: &[&str], crates: &[(&'static str, &str)]) -> Vec<&'static str
     ]);
     reached_packages(&changed, &map(crates), &uses)
         .into_iter()
-        .map(|(package, _why)| package.dir)
+        .map(|(package, why)| (package.dir, why))
         .collect()
+}
+
+#[test]
+fn says_why_each_package_is_reached() {
+    assert_eq!(
+        whys(&[], &[("audio-wasm", "crates/audio-core/src/lib.rs")]),
+        vec![
+            (
+                "bindings/audio-wasm",
+                "its module's crate audio-wasm is reached by crates/audio-core/src/lib.rs"
+                    .to_owned()
+            ),
+            (
+                "apps/playground",
+                "it uses bindings/audio-wasm, reached".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(
+        whys(&[], &[("audio-cli", "crates/audio-cli/src/main.rs")]),
+        vec![(
+            "tooling/oracle",
+            "the conformance export's crate audio-cli is reached by crates/audio-cli/src/main.rs"
+                .to_owned()
+        )]
+    );
+    // A shared file comes first, whatever the order of the changes: one reason per package.
+    assert_eq!(
+        whys(&["apps/roadmap/src/a.ts", "pnpm-lock.yaml"], &[])
+            .into_iter()
+            .find(|(dir, _)| *dir == "apps/roadmap"),
+        Some(("apps/roadmap", "pnpm-lock.yaml changed".to_owned()))
+    );
+}
+
+#[test]
+fn reaches_the_shared_policy_alone_when_a_file_it_reads_changes() {
+    assert_eq!(
+        whys(&["CLAUDE.md"], &[]),
+        vec![(
+            "tooling/config",
+            "its tests read CLAUDE.md, changed".to_owned()
+        )]
+    );
+    assert_eq!(
+        whys(&["apps/roadmap/src/board.ts"], &[]),
+        vec![
+            (
+                "tooling/config",
+                "its tests read apps/roadmap/src/board.ts, changed".to_owned()
+            ),
+            (
+                "apps/roadmap",
+                "apps/roadmap/src/board.ts changed".to_owned()
+            ),
+        ],
+        "the policy, but no package using it"
+    );
+    assert_eq!(
+        whys(&["scripts/tool.mjs"], &[]),
+        vec![(
+            "tooling/config",
+            "its tests read scripts/tool.mjs, changed".to_owned()
+        )],
+        "a source outside every package"
+    );
+    // Neither a file of another kind nor another Markdown file.
+    for unread in [
+        "README.md",
+        "spec.md",
+        "apps/roadmap/board.json",
+        "CLAUDE.md.orig",
+    ] {
+        assert_eq!(
+            whys(&[unread], &[])
+                .iter()
+                .find(|(dir, _)| *dir == "tooling/config"),
+            None,
+            "{unread}"
+        );
+    }
+}
+
+#[test]
+fn reaches_every_package_when_shared_data_changes() {
+    let all: Vec<(&str, String)> = PACKAGES
+        .iter()
+        .map(|package| {
+            (
+                package.dir,
+                "spec/render-hash-vectors.json changed".to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(whys(&["spec/render-hash-vectors.json"], &[]), all);
+    assert_eq!(
+        packages(&["conformance/test-matrix.json"], &[]),
+        PACKAGES
+            .iter()
+            .map(|package| package.dir)
+            .collect::<Vec<_>>()
+    );
+    // Only below those directories, never a directory whose name starts alike.
+    for elsewhere in ["specs/a.json", "conformances/a.json", "crates/spec/a.json"] {
+        assert_eq!(
+            packages(&[elsewhere], &[]),
+            Vec::<&str>::new(),
+            "{elsewhere}"
+        );
+    }
 }
 
 #[test]
@@ -171,8 +290,12 @@ fn reaches_a_package_by_its_files_its_crate_its_export_or_a_package_it_uses() {
         packages(&["apps/roadmap/board.json"], &[]),
         vec!["apps/roadmap"]
     );
-    // A directory whose name merely starts like a package's is not in it.
-    assert_eq!(packages(&["apps/roadmapper/x.ts"], &[]), Vec::<&str>::new());
+    // A directory whose name merely starts like a package's is not in it: only the shared
+    // policy, which reads every source, is reached.
+    assert_eq!(
+        packages(&["apps/roadmapper/x.ts"], &[]),
+        vec!["tooling/config"]
+    );
     assert_eq!(
         packages(&[], &[("audio-wasm", "crates/audio-core/src/lib.rs")]),
         vec!["bindings/audio-wasm", "apps/playground"]
@@ -184,6 +307,7 @@ fn reaches_a_package_by_its_files_its_crate_its_export_or_a_package_it_uses() {
     assert_eq!(
         packages(&["bindings/visual-wasm/src/index.ts"], &[]),
         vec![
+            "tooling/config",
             "bindings/visual-wasm",
             "bindings/web-page",
             "apps/playground"
@@ -192,6 +316,7 @@ fn reaches_a_package_by_its_files_its_crate_its_export_or_a_package_it_uses() {
     assert_eq!(
         packages(&["tooling/wasm-build/src/x.ts"], &[]),
         vec![
+            "tooling/config",
             "tooling/wasm-build",
             "bindings/audio-wasm",
             "bindings/visual-wasm",
@@ -252,12 +377,39 @@ fn covered(steps: &[Step]) -> Vec<&'static str> {
 }
 
 #[test]
-fn runs_the_gates_formatting_and_lints_alone_when_nothing_is_reached() {
+fn runs_the_gates_formatting_lints_and_coverage_control_alone_when_nothing_is_reached() {
     let steps = light_steps(&BTreeSet::new(), &[]);
-    let gates: Vec<Step> = crate::gates_steps().into_iter().skip(2).collect();
+    let opening = crate::steps::opening_gates();
+    let gates: Vec<Step> = crate::gates_steps()
+        .into_iter()
+        .filter(|gate| !opening.contains(gate))
+        .collect();
     for gate in &gates {
         assert!(steps.contains(gate), "{}", gate.name);
     }
+    let rest: Vec<String> = steps
+        .iter()
+        .filter(|step| !gates.contains(step))
+        .map(|step| command(step).map_or_else(|| format!("{:?}", step.action), crate::Cmd::line))
+        .collect();
+    assert_eq!(
+        rest,
+        [
+            "TreeRecorded",
+            "cargo fmt --all --check",
+            "cargo clippy --workspace --all-targets --locked",
+            "cargo fmt --manifest-path crates/visual-gpu/Cargo.toml --all --check",
+            "cargo clippy --manifest-path crates/visual-gpu/Cargo.toml --workspace --all-targets --locked",
+            "cargo clippy --package fpenv --package audio-cli --all-targets --locked --target aarch64-apple-darwin",
+            "cargo clippy --package fpenv --package audio-cli --all-targets --locked --target x86_64-unknown-linux-gnu",
+            // The coverage's control, which needs no reached crate: the gate proven to refuse
+            // a path covered only from another crate.
+            "FreshDirs([\"target/coverage\"])",
+            "CoverageLocality",
+            "TreeUnchanged",
+        ],
+        "exactly these steps besides the gates"
+    );
     let lines = lines(&steps);
     for expected in [
         "cargo fmt --all --check",
@@ -351,6 +503,173 @@ fn runs_no_mutation_testing_no_miri_and_no_conformance() {
             step.name
         );
     }
+}
+
+/// The position in `steps` of the first step `found` accepts.
+fn position(steps: &[Step], found: impl Fn(&Step) -> bool) -> usize {
+    steps
+        .iter()
+        .position(found)
+        .unwrap_or_else(|| panic!("not found: {:?}", lines(steps)))
+}
+
+/// Whether `step` runs the command `line`.
+fn runs(step: &Step, line: &str) -> bool {
+    command(step).is_some_and(|cmd| cmd.line() == line)
+}
+
+#[test]
+fn runs_the_conformance_export_before_the_oracle_s_checks() {
+    let oracle: Vec<Package> = PACKAGES
+        .iter()
+        .copied()
+        .filter(|package| package.dir == "tooling/oracle")
+        .collect();
+    let steps = light_steps(&BTreeSet::new(), &oracle);
+    let fresh = position(&steps, |step| {
+        step.action
+            == Action::FreshDirs(vec![
+                "target/conformance".to_owned(),
+                "target/visual-conformance".to_owned(),
+            ])
+    });
+    let export = position(&steps, |step| {
+        runs(
+            step,
+            "cargo run --package audio-cli --locked --quiet -- export conformance target/conformance",
+        )
+    });
+    let images = position(&steps, |step| {
+        runs(
+            step,
+            "cargo run --release --package visual-cli --locked --quiet -- export conformance/visual target/visual-conformance",
+        )
+    });
+    let check = position(&steps, |step| {
+        runs(step, "pnpm run oracle")
+            && command(step).is_some_and(|cmd| cmd.dir == crate::Dir::Package("tooling/oracle"))
+    });
+    assert!(
+        fresh < export && fresh < images && export < check && images < check,
+        "{fresh} {export} {images} {check}"
+    );
+    assert_eq!(
+        lines(&steps)
+            .iter()
+            .filter(|line| *line == "pnpm install --frozen-lockfile")
+            .count(),
+        1,
+        "the frozen install once, as a static gate"
+    );
+}
+
+#[test]
+fn builds_the_reached_crates_for_every_target_they_are_proven_on() {
+    let builds = |reached: &[&str]| -> Vec<String> {
+        lines(&light_steps(&reached.iter().copied().collect(), &[]))
+            .into_iter()
+            .filter(|line| line.starts_with("cargo build") || line.starts_with("cargo run"))
+            .collect()
+    };
+    let libraries = "--package audio-core --package audio-boxes --package audio-patch \
+                     --package audio-hash --package audio-host --package visual-core \
+                     --package visual-boxes --package visual-hash --package visual-host \
+                     --package coordinator";
+    assert_eq!(
+        builds(&["visual-hash"]),
+        [
+            "aarch64-apple-darwin",
+            "x86_64-unknown-linux-gnu",
+            "wasm32-unknown-unknown",
+            "thumbv7em-none-eabihf",
+        ]
+        .map(|target| format!("cargo build {libraries} --locked --target {target}"))
+    );
+    assert_eq!(
+        builds(&["fpenv"]),
+        ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"].map(|target| format!(
+            "cargo build --lib --package fpenv --package audio-cli --locked --target {target}"
+        ))
+    );
+    assert_eq!(builds(&["xtask"]), Vec::<String>::new(), "no crate built");
+    assert_eq!(builds(&[]), Vec::<String>::new(), "nothing reached");
+}
+
+#[test]
+fn proves_rustdoc_checks_the_codes_once_before_the_reached_crates_doc_tests() {
+    let steps = light_steps(&BTreeSet::from(["xtask", "visual-gpu"]), &[]);
+    let controls: Vec<usize> = steps
+        .iter()
+        .enumerate()
+        .filter(|(_, step)| step.action == Action::DocCodesChecked)
+        .map(|(at, _)| at)
+        .collect();
+    let doc_tests: Vec<usize> = steps
+        .iter()
+        .enumerate()
+        .filter(|(_, step)| command(step).is_some_and(|cmd| cmd.args.contains(&"--doc".to_owned())))
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(controls.len(), 1, "{controls:?}");
+    assert_eq!(doc_tests.len(), 2, "{doc_tests:?}");
+    assert!(
+        controls
+            .iter()
+            .all(|control| doc_tests.iter().all(|doc| control < doc)),
+        "{controls:?} {doc_tests:?}"
+    );
+    let gpu_alone = light_steps(&BTreeSet::from(["visual-gpu"]), &[]);
+    let control = position(&gpu_alone, |step| step.action == Action::DocCodesChecked);
+    let doc = position(&gpu_alone, |step| {
+        command(step).is_some_and(|cmd| cmd.args.contains(&"--doc".to_owned()))
+    });
+    assert!(control < doc, "the GPU workspace's alone: {control} {doc}");
+    assert!(
+        !light_steps(&BTreeSet::new(), &[])
+            .iter()
+            .any(|step| step.action == Action::DocCodesChecked),
+        "no doc test, no control"
+    );
+}
+
+#[test]
+fn requires_the_coverage_of_each_reached_package_after_its_checks() {
+    let roadmap: Vec<Package> = PACKAGES
+        .iter()
+        .copied()
+        .filter(|package| package.dir == "apps/roadmap")
+        .collect();
+    let steps = light_steps(&BTreeSet::new(), &roadmap);
+    let gates: Vec<usize> = steps
+        .iter()
+        .enumerate()
+        .filter(|(_, step)| matches!(step.action, Action::TypeScriptCoverageGate(package) if package.dir == "apps/roadmap"))
+        .map(|(at, _)| at)
+        .collect();
+    let checks: Vec<usize> = ["typecheck", "lint", "test", "build", "test:e2e"]
+        .iter()
+        .map(|script| position(&steps, |step| runs(step, &format!("pnpm run {script}"))))
+        .collect();
+    assert_eq!(gates.len(), 1, "{gates:?}");
+    assert!(
+        gates
+            .iter()
+            .all(|gate| checks.iter().all(|check| check < gate)),
+        "after every check of the package: {gates:?} {checks:?}"
+    );
+    assert!(
+        steps.iter().all(|step| !matches!(
+            step.action,
+            Action::TypeScriptReportsGate(_) | Action::TypeScriptScopeGate(_)
+        )),
+        "no gate reading a mutation report"
+    );
+    assert!(
+        !light_steps(&BTreeSet::new(), &[])
+            .iter()
+            .any(|step| matches!(step.action, Action::TypeScriptCoverageGate(_))),
+        "no package, no coverage gate"
+    );
 }
 
 /// The `pnpm` commands of `steps`, each with the directory it runs in (`.` for the root).
