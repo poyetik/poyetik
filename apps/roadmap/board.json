@@ -59,6 +59,10 @@
         {
           "title": "Exposed parameters (format version 2, before it freezes): a table of the patch's public entries, each with a stable u32 id never reused across edits and exports (the id plugin hosts save automation and presets by), a text id, what it drives (a box's parameter or an inlet, its range possibly narrowed), its name, unit, taper (linear or logarithmic), step labels, and a value formatter given as data (unit scales such as Hz and kHz, a precision rule, and parsing of what it prints), specified in spec/ with shared vectors that every formatter and parser passes; read-only entries for meters and scopes, mapped to their latest-value slots; and a panel that binds only these ids, kept as its own versioned document beside the patch, each checked against the other (a missing id, or a control bound to an entry of an incompatible kind, refused)",
           "done": false
+        },
+        {
+          "title": "The patch reader's heap bounded by its input's length: what it reserves while reading, measured by alloc_counter::heap_reserved_during over the fuzz corpus and over generated inputs, stays within a factor of the input's bytes derived from the reader's structures, with a cheating reader that reserves what a count announces",
+          "done": false
         }
       ]
     },
