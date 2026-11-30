@@ -29,6 +29,11 @@ pub struct Location {
 }
 
 impl Location {
+    /// The place at `line` and `column`.
+    pub(crate) const fn at(line: u32, column: u32) -> Self {
+        Self { line, column }
+    }
+
     /// The line, from 1, counted at each line feed (`\n`), as naga counts them: a carriage
     /// return alone starts no line.
     #[must_use]
@@ -76,6 +81,9 @@ pub enum Stage {
     /// naga panicked while it parsed or validated the source: a bug of naga, refused with
     /// the message of its panic rather than unwound through the caller.
     Panic,
+    /// The file declares no proof tier, or declares one otherwise than as written
+    /// ([`Tier::of`](crate::Tier::of)): refused by the command line before naga reads it.
+    Tier,
 }
 
 impl Stage {
@@ -89,6 +97,7 @@ impl Stage {
             Self::Parse => "parse error",
             Self::Validation => "invalid",
             Self::Panic => "naga panicked",
+            Self::Tier => "no tier",
         }
     }
 }
@@ -162,6 +171,15 @@ impl fmt::Display for Invalid {
 }
 
 impl Error for Invalid {}
+
+/// A [`Stage::Tier`] refusal at `location`, for `message`, made safe to show.
+pub(crate) fn tier_refused(location: Option<Location>, message: &str) -> Invalid {
+    Invalid {
+        stage: Stage::Tier,
+        location,
+        message: safe_message(message),
+    }
+}
 
 /// The most bytes of a source naga addresses: its positions are 32-bit offsets. The one
 /// bound of a source's size, which [`validate`] and the command line both refuse past

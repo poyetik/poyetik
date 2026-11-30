@@ -7,6 +7,7 @@
 // 2.5 units in the last place), nor its flushing of subnormals, nor a compiler's fast math
 // can change a code. The thresholds come from the library (`SRGB8_THRESHOLDS` then
 // `ALPHA8_THRESHOLDS`, as bits), never retyped.
+// tier: exact
 
 struct Params {
     // The pixels to encode.

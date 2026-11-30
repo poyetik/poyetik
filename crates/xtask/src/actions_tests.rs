@@ -2011,7 +2011,7 @@ fn build_rules() -> Vec<Rule> {
         (
             "wgsl_gate",
             Action::WgslGate,
-            "step: every WGSL shader valid, the invalid fixtures refused: tooling/wgsl/wgsl-test/tests/fixtures/invalid.wgsl belongs to INVALID_SHADERS but is valid: make it invalid at 4:12 again, or remove it from INVALID_SHADERS",
+            "step: every WGSL shader valid, the invalid fixtures refused: tooling/wgsl/wgsl-test/tests/fixtures/invalid.wgsl belongs to INVALID_SHADERS but is valid: make it invalid at 5:12 again, or remove it from INVALID_SHADERS",
             |fake| {
                 let [_, (invalid, _)] = crate::INVALID_SHADERS;
                 drop(fake.files.remove(&format!(

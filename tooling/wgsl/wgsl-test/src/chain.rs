@@ -17,6 +17,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use super::{Data, Gpu, Kernel, RunError, Workgroups, misfit, one_for};
 use crate::compare::{Inputs, MIXED, Mismatch, Place, Tolerance, Values, comparing};
 use crate::layout::{Access, Binding, Scalar};
+use crate::tier::Tier;
 use crate::validation::UNRUN;
 
 #[cfg(test)]
@@ -102,6 +103,9 @@ pub struct Buffers<'gpu> {
     owner: u64,
     /// Each buffer and what its values are made of, by index.
     held: Vec<(wgpu::Buffer, Kind)>,
+    /// What may be said of each buffer's values, by index ([`proofs_after`]): exact for
+    /// values the test put there, none once a kernel that declares no tier wrote them.
+    proofs: Vec<Option<Tier>>,
 }
 
 /// A kernel bound to buffers of one set, ready to be a pass of [`Buffers::dispatch`].
@@ -111,6 +115,8 @@ pub struct Bound {
     owner: u64,
     /// The kernel's pipeline.
     pipeline: wgpu::ComputePipeline,
+    /// The tier the kernel's shader declares, none if it declares none.
+    tier: Option<Tier>,
     /// The bind group of each group from 0 to the last the kernel uses.
     groups: Vec<(u32, wgpu::BindGroup)>,
     /// Each binding and the place of its buffer in the set.
@@ -140,7 +146,18 @@ impl<'gpu> Buffers<'gpu> {
             gpu,
             owner: OWNERS.fetch_add(1, Ordering::Relaxed),
             held: Vec::new(),
+            proofs: Vec::new(),
         }
+    }
+
+    /// What may be said of the values of the buffer `id` names ([`proofs_after`]), none for
+    /// an id of another set.
+    pub(super) fn proof(&self, id: BufferId) -> Option<Tier> {
+        self.proofs
+            .get(id.index)
+            .filter(|_| id.owner == self.owner)
+            .copied()
+            .flatten()
     }
 
     /// The buffer `id` names and its kind.
@@ -199,6 +216,7 @@ impl<'gpu> Buffers<'gpu> {
             index: self.held.len(),
         };
         self.held.push((created?, Kind::of(data)));
+        self.proofs.push(Some(Tier::Exact));
         Ok(id)
     }
 
@@ -240,6 +258,9 @@ impl<'gpu> Buffers<'gpu> {
             }
         })?;
         *kind = Kind::of(data);
+        if let Some(proof) = self.proofs.get_mut(id.index) {
+            *proof = Some(Tier::Exact);
+        }
         Ok(())
     }
 
@@ -298,6 +319,7 @@ impl<'gpu> Buffers<'gpu> {
         Ok(Bound {
             owner: self.owner,
             pipeline: kernel.pipeline.clone(),
+            tier: kernel.tier,
             groups,
             slots: placed
                 .iter()
@@ -334,7 +356,7 @@ impl<'gpu> Buffers<'gpu> {
                         ));
                     }
                     self.gpu.dispatchable(workgroups)?;
-                    effects.push(Effect::Pass(&bound.slots));
+                    effects.push(Effect::Pass(&bound.slots, bound.tier));
                     Encoded::Pass(bound, workgroups)
                 }
                 Step::Copy { from, to } => {
@@ -364,6 +386,7 @@ impl<'gpu> Buffers<'gpu> {
             });
         }
         let kinds = kinds_after(self.held.iter().map(|(_, kind)| *kind).collect(), &effects)?;
+        let proofs = proofs_after(self.proofs.clone(), &effects)?;
         let gpu = self.gpu;
         gpu.scoped(&mut || {
             let mut encoder = gpu
@@ -391,6 +414,7 @@ impl<'gpu> Buffers<'gpu> {
         for ((_, kind), after) in self.held.iter_mut().zip(kinds) {
             *kind = after;
         }
+        self.proofs = proofs;
         Ok(())
     }
 
@@ -449,6 +473,7 @@ impl<'gpu> Buffers<'gpu> {
         let bytes = self.bytes(id).map_err(Mismatch::Unread)?;
         checked(
             &bytes,
+            self.proof(id),
             *kind,
             expected,
             tolerance,
@@ -474,8 +499,9 @@ enum Encoded<'step> {
 /// What a step does to what the buffers of its set hold, each buffer by its place in the set.
 #[derive(Debug, Clone, Copy)]
 enum Effect<'step> {
-    /// A pass, over the buffer of each binding.
-    Pass(&'step [(Binding, usize)]),
+    /// A pass, over the buffer of each binding, of a kernel of that tier (none if its shader
+    /// declares none).
+    Pass(&'step [(Binding, usize)], Option<Tier>),
     /// A copy.
     Copy {
         /// The buffer copied.
@@ -498,7 +524,7 @@ enum Effect<'step> {
 fn kinds_after(mut kinds: Vec<Kind>, effects: &[Effect<'_>]) -> Result<Vec<Kind>, RunError> {
     for effect in effects {
         match *effect {
-            Effect::Pass(slots) => {
+            Effect::Pass(slots, _) => {
                 for (binding, place) in slots {
                     let kind = kinds.get_mut(*place).ok_or_else(foreign)?;
                     binding
@@ -518,22 +544,60 @@ fn kinds_after(mut kinds: Vec<Kind>, effects: &[Effect<'_>]) -> Result<Vec<Kind>
     Ok(kinds)
 }
 
+/// What may be said of the values of buffers proven `proofs` once `effects` have run in
+/// order: a pass writes, through each binding it may write, what may be said of its kernel
+/// and of every buffer it binds, the weakest ([`Tier::of_values`]), as its results are
+/// computed from them; a copy carries its source's.
+///
+/// # Errors
+///
+/// Returns [`RunError::BadBuffer`] for a place that is none of `proofs`: never reached from
+/// [`Buffers::dispatch`], whose steps are checked against the set first, but kept so that
+/// indexing `proofs` never panics.
+fn proofs_after(
+    mut proofs: Vec<Option<Tier>>,
+    effects: &[Effect<'_>],
+) -> Result<Vec<Option<Tier>>, RunError> {
+    for effect in effects {
+        match *effect {
+            Effect::Pass(slots, tier) => {
+                let mut proof = tier;
+                for (_, place) in slots {
+                    proof = Tier::of_values(proof, *proofs.get(*place).ok_or_else(foreign)?);
+                }
+                for (binding, place) in slots {
+                    if binding.access() == Access::ReadWrite {
+                        *proofs.get_mut(*place).ok_or_else(foreign)? = proof;
+                    }
+                }
+            }
+            Effect::Copy { from, to } => {
+                let carried = *proofs.get(from).ok_or_else(foreign)?;
+                *proofs.get_mut(to).ok_or_else(foreign)? = carried;
+            }
+        }
+    }
+    Ok(proofs)
+}
+
 /// The refusal of a buffer made by another set.
 fn foreign() -> RunError {
     RunError::BadBuffer("a buffer of another set of buffers".to_owned())
 }
 
-/// Compares `bytes`, values of `kind`, with the reference `expected` within `tolerance`,
-/// read as the reference's kind where the bytes' own is not known, a difference naming
-/// `adapter`.
+/// Compares `bytes`, values of `kind` of which `proof` may be said, with the reference
+/// `expected` within `tolerance`, read as the reference's kind where the bytes' own is not
+/// known, a difference naming `adapter`.
 ///
 /// # Errors
 ///
-/// Returns [`Mismatch::Kinds`] when the reference is not of the bytes' scalar (raw bytes
+/// Returns [`Mismatch::BadTolerance`] for a tolerance other than exact on values proven
+/// [`Tier::Exact`], [`Mismatch::Kinds`] when the reference is not of the bytes' scalar (raw bytes
 /// compare with any, and are the only reference of mixed members), and otherwise what
 /// [`compare`](crate::compare()) returns.
 pub(super) fn checked(
     bytes: &[u8],
+    proof: Option<Tier>,
     kind: Kind,
     expected: Values<'_>,
     tolerance: &Tolerance,
@@ -571,5 +635,16 @@ pub(super) fn checked(
             Values::F32(&f32s)
         }
     };
+    // After the refusals of a tolerance that applies to no such values, which come first.
+    if proof == Some(Tier::Exact)
+        && !matches!(tolerance, Tolerance::Exact)
+        && tolerance.refuses(expected).is_none()
+    {
+        return Err(Mismatch::BadTolerance(format!(
+            "a tolerance for values proven {}, compared bit for bit: put by the test, or \
+             computed from such values by kernels whose shaders all declare that tier",
+            Tier::Exact.name()
+        )));
+    }
     comparing(actual, expected, tolerance, inputs, Some(adapter))
 }

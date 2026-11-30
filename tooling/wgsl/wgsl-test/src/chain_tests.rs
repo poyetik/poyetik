@@ -2,11 +2,12 @@
 //! submission, buffers rewritten and read between submissions, dispatches over two
 //! dimensions, what each buffer's values are made of, and every refusal before the GPU.
 
-use super::{BufferId, Buffers, Effect, Kind, Step, foreign, kinds_after};
+use super::{BufferId, Buffers, Effect, Kind, Step, foreign, kinds_after, proofs_after};
 use crate::compare::{Mismatch, Place, Tolerance, Values};
 use crate::layout::{Binding, Scalar};
 use crate::run::tests::{gpu, kernel, own_gpu};
 use crate::run::{Data, Kernel, Limits, RunError, Workgroups};
+use crate::tier::Tier;
 
 /// `mismatch`, as a check of the buffer `id` reports it.
 fn inside(id: BufferId, mismatch: Mismatch) -> Mismatch {
@@ -593,7 +594,7 @@ fn every_sequence_of_three_steps_leaves_the_kinds_of_a_hand_made_model() {
                     .map(|step| match step {
                         12 => Effect::Copy { from: 0, to: 1 },
                         13 => Effect::Copy { from: 1, to: 0 },
-                        pass => Effect::Pass(&slots[*pass]),
+                        pass => Effect::Pass(&slots[*pass], None),
                     })
                     .collect();
                 let held = vec![KINDS[start % 6], KINDS[start / 6]];
@@ -634,7 +635,7 @@ fn every_sequence_of_three_steps_leaves_the_kinds_of_a_hand_made_model() {
 fn refuses_a_place_that_is_none_of_the_set_s() {
     let slot = [(only_binding("read> held: array<u32>"), 1_usize)];
     for effect in [
-        Effect::Pass(&slot),
+        Effect::Pass(&slot, None),
         Effect::Copy { from: 1, to: 0 },
         Effect::Copy { from: 0, to: 1 },
     ] {
@@ -1239,4 +1240,169 @@ fn shows_a_buffer_s_place_on_one_line() {
         "buffer 3 of its set: different lengths: 0 values compared with a reference of 1",
         "the place, then why"
     );
+}
+
+/// `source` with the tier `name` declared on its first line.
+fn declaring(name: &str, source: &str) -> String {
+    format!("// tier: {name}\n{source}")
+}
+
+/// What a check of a buffer proven exact within a tolerance says.
+fn exact_only() -> Mismatch {
+    Mismatch::BadTolerance(
+        "a tolerance for values proven exact, compared bit for bit: put by the test, or \
+         computed from such values by kernels whose shaders all declare that tier"
+            .to_owned(),
+    )
+}
+
+#[test]
+fn holds_values_proven_exact_to_bit_for_bit_along_a_chain() {
+    // A pass writes what may be said of its kernel and of every buffer it binds, the weakest;
+    // a copy carries its source's; values the test put are exact. Only values proven exact
+    // refuse a tolerance.
+    let measured = kernel(&declaring("measured", SQUARE));
+    let exact_square = kernel(&declaring("exact", SQUARE));
+    let exact_shift = kernel(&declaring("exact", OFFSET));
+    assert_eq!(
+        (exact_square.tier(), measured.tier(), kernel(SQUARE).tier()),
+        (Some(Tier::Exact), Some(Tier::Measured), None),
+        "each kernel's declared tier"
+    );
+    let mut buffers = Buffers::new(gpu());
+    let input = buffers
+        .add(Data::F32(&[1.0, 2.0, 3.0, -4.0]))
+        .expect("a buffer");
+    let by = buffers.add(Data::F32(&offset(0.5))).expect("a buffer");
+    let [exact_out, shifted, loose, loose_shifted, copied, undeclared] =
+        [(); 6].map(|()| buffers.add(Data::Zeroed(16)).expect("a buffer"));
+    let bound = [
+        buffers.bind(&exact_square, &[(0, 0, input), (0, 1, exact_out)]),
+        buffers.bind(
+            &exact_shift,
+            &[(0, 0, by), (0, 1, exact_out), (0, 2, shifted)],
+        ),
+        buffers.bind(&measured, &[(0, 0, input), (0, 1, loose)]),
+        buffers.bind(
+            &exact_shift,
+            &[(0, 0, by), (0, 1, loose), (0, 2, loose_shifted)],
+        ),
+        buffers.bind(&kernel(SQUARE), &[(0, 0, input), (0, 1, undeclared)]),
+    ]
+    .map(|bound| bound.expect("bound"));
+    let mut steps: Vec<Step<'_>> = bound
+        .iter()
+        .map(|bound| Step::Pass(bound, Workgroups(1, 1, 1)))
+        .collect();
+    steps.push(Step::Copy {
+        from: shifted,
+        to: copied,
+    });
+    buffers.dispatch(&steps).expect("one submission");
+    let ulp = Tolerance::ulps(1, "a unit").expect("a tolerance");
+    let squares = [1.0, 4.0, 9.0, 16.0];
+    let plus_half = [1.5, 4.5, 9.5, 16.5];
+    for (id, expected, refused, what) in [
+        (input, [1.0, 2.0, 3.0, -4.0], true, "put by the test"),
+        (
+            exact_out,
+            squares,
+            true,
+            "an exact kernel over the test's values",
+        ),
+        (
+            shifted,
+            plus_half,
+            true,
+            "exact kernels only, along the chain",
+        ),
+        (copied, plus_half, true, "a copy of exact values"),
+        (loose, squares, false, "a measured kernel"),
+        (
+            loose_shifted,
+            plus_half,
+            false,
+            "an exact kernel over measured values",
+        ),
+        (undeclared, squares, false, "a kernel that declares no tier"),
+    ] {
+        assert_eq!(
+            buffers.check(id, Values::F32(&expected), &ulp, None),
+            if refused {
+                Err(inside(id, exact_only()))
+            } else {
+                Ok(())
+            },
+            "{what}"
+        );
+        assert_eq!(
+            buffers.check(id, Values::F32(&expected), &Tolerance::Exact, None),
+            Ok(()),
+            "{what}: bit for bit, always"
+        );
+    }
+    buffers.write(loose, Data::F32(&squares)).expect("written");
+    assert_eq!(
+        buffers.check(loose, Values::F32(&squares), &ulp, None),
+        Err(inside(loose, exact_only())),
+        "values the test wrote over measured ones are exact again"
+    );
+}
+
+#[test]
+fn carries_what_may_be_said_of_values_through_passes_and_copies() {
+    use Tier::{Exact, Measured};
+    let read = only_binding("read> held: array<u32>");
+    let write = only_binding("read_write> held: array<u32>");
+    let pass = [(read, 0_usize), (write, 1_usize)];
+    for (tier, before, after) in [
+        (
+            Some(Exact),
+            [Some(Exact), Some(Exact)],
+            [Some(Exact), Some(Exact)],
+        ),
+        (
+            Some(Exact),
+            [Some(Measured), Some(Exact)],
+            [Some(Measured), Some(Measured)],
+        ),
+        (
+            Some(Measured),
+            [Some(Exact), Some(Exact)],
+            [Some(Exact), Some(Measured)],
+        ),
+        (None, [Some(Exact), Some(Exact)], [Some(Exact), None]),
+        (Some(Exact), [None, Some(Exact)], [None, None]),
+        // What the written buffer held before counts too: the kernel may read it.
+        (
+            Some(Exact),
+            [Some(Exact), Some(Measured)],
+            [Some(Exact), Some(Measured)],
+        ),
+    ] {
+        assert_eq!(
+            proofs_after(before.to_vec(), &[Effect::Pass(&pass, tier)]),
+            Ok(after.to_vec()),
+            "{tier:?} over {before:?}"
+        );
+    }
+    assert_eq!(
+        proofs_after(
+            vec![Some(Measured), Some(Exact)],
+            &[Effect::Copy { from: 0, to: 1 }]
+        ),
+        Ok(vec![Some(Measured), Some(Measured)]),
+        "a copy carries its source's"
+    );
+    for effect in [
+        Effect::Pass(&pass, Some(Exact)),
+        Effect::Copy { from: 1, to: 0 },
+        Effect::Copy { from: 0, to: 1 },
+    ] {
+        assert_eq!(
+            proofs_after(vec![Some(Exact)], &[effect]),
+            Err(foreign()),
+            "{effect:?}: a place that is none of the set's"
+        );
+    }
 }

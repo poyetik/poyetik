@@ -26,6 +26,7 @@ use crate::layout::{self, Access, Binding, Scalar};
 use crate::mapped::Mapped;
 use crate::queue::{Poll, Queue, Unfinished, WAIT_SLICES, polled, slices};
 use crate::safe::safe_message;
+use crate::tier::Tier;
 use crate::validation::{Invalid, UNRUN, naga_checked, scanned, thread_refused};
 
 #[path = "chain.rs"]
@@ -860,6 +861,8 @@ pub struct Kernel<'gpu> {
     pipeline: wgpu::ComputePipeline,
     /// The buffers it binds, in group then binding order.
     bindings: Vec<Binding>,
+    /// The tier its shader declares, none if it declares none ([`Kernel::tier`]).
+    pub(crate) tier: Option<Tier>,
 }
 
 impl<'gpu> Kernel<'gpu> {
@@ -897,6 +900,7 @@ impl<'gpu> Kernel<'gpu> {
         spawn: Spawn,
     ) -> Result<Self, RunError> {
         scanned(source, gpu.depth, gpu.breadth).map_err(RunError::InvalidShader)?;
+        let tier = Tier::declared(source).map_err(RunError::InvalidShader)?;
         // Replaced by the kernel, as the thread's work stores it.
         let mut kernel = Err(RunError::BadKernel(UNRUN.to_owned()));
         on_deep_stack(
@@ -910,7 +914,7 @@ impl<'gpu> Kernel<'gpu> {
             depth: gpu.depth,
             why,
         })?;
-        kernel
+        kernel.map(|kernel| Self { tier, ..kernel })
     }
 
     /// [`Kernel::new`], on the caller's thread: naga's walks, wgpu's own parse of the
@@ -965,7 +969,16 @@ impl<'gpu> Kernel<'gpu> {
             gpu,
             pipeline: pipeline?,
             bindings,
+            tier: None,
         })
+    }
+
+    /// The tier its shader declares ([`Tier::of`]), none if it declares none: a kernel
+    /// written in a test needs none, a tracked shader file one (the command line's
+    /// `validate`).
+    #[must_use]
+    pub const fn tier(&self) -> Option<Tier> {
+        self.tier
     }
 
     /// The buffers the kernel binds, in group then binding order.
@@ -1112,8 +1125,12 @@ impl<'gpu> Kernel<'gpu> {
             buffers: written
                 .into_iter()
                 .zip(read)
-                .map(|((binding, _), bytes)| {
-                    (binding.group(), binding.binding(), binding.scalar(), bytes)
+                .map(|((binding, id), bytes)| Written {
+                    group: binding.group(),
+                    binding: binding.binding(),
+                    scalar: binding.scalar(),
+                    bytes,
+                    proof: buffers.proof(id),
                 })
                 .collect(),
         })
@@ -1166,19 +1183,33 @@ fn one_for<'given, T>(
 pub struct Outputs {
     /// The adapter's name and API, which every difference found in them names.
     adapter: String,
-    /// Each written buffer: its bind group, its binding, the one scalar its shader declares
-    /// it made of (none for mixed members), its bytes.
-    buffers: Vec<(u32, u32, Option<Scalar>, Vec<u8>)>,
+    /// Each written buffer.
+    buffers: Vec<Written>,
+}
+
+/// A buffer a kernel wrote, read back ([`Outputs`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Written {
+    /// Its bind group.
+    group: u32,
+    /// Its binding.
+    binding: u32,
+    /// The one scalar its shader declares it made of, none for mixed members.
+    scalar: Option<Scalar>,
+    /// Its bytes.
+    bytes: Vec<u8>,
+    /// What may be said of them: the kernel's tier, the test having put every value it read.
+    proof: Option<Tier>,
 }
 
 impl Outputs {
     /// The scalar and the bytes of the buffer of `binding` in `group`, if the kernel writes
     /// it.
-    fn found(&self, group: u32, binding: u32) -> Option<(Option<Scalar>, &[u8])> {
+    fn found(&self, group: u32, binding: u32) -> Option<(Option<Scalar>, &[u8], Option<Tier>)> {
         self.buffers
             .iter()
-            .find(|(at_group, at_binding, _, _)| (*at_group, *at_binding) == (group, binding))
-            .map(|(_, _, scalar, bytes)| (*scalar, bytes.as_slice()))
+            .find(|written| (written.group, written.binding) == (group, binding))
+            .map(|written| (written.scalar, written.bytes.as_slice(), written.proof))
     }
 
     /// The bytes of the buffer of `binding` in `group`.
@@ -1188,7 +1219,7 @@ impl Outputs {
     /// Returns [`RunError::NotWritten`] when the kernel does not write that binding.
     pub fn bytes(&self, group: u32, binding: u32) -> Result<&[u8], RunError> {
         self.found(group, binding)
-            .map(|(_, bytes)| bytes)
+            .map(|(_, bytes, _)| bytes)
             .ok_or(RunError::NotWritten { group, binding })
     }
 
@@ -1211,11 +1242,12 @@ impl Outputs {
         tolerance: &Tolerance,
         inputs: Option<Inputs<'_>>,
     ) -> Result<(), Mismatch> {
-        let (declared, bytes) = self
+        let (declared, bytes, proof) = self
             .found(group, binding)
             .ok_or(Mismatch::NotWritten { group, binding })?;
         chain::checked(
             bytes,
+            proof,
             declared.map_or(chain::Kind::Mixed, chain::Kind::Written),
             expected,
             tolerance,
@@ -1237,7 +1269,7 @@ impl Outputs {
     /// [`RunError::BadLayout`] when its shader declares something else there than values of
     /// `scalar` with no padding between them.
     fn words(&self, group: u32, binding: u32, scalar: Scalar) -> Result<&[[u8; 4]], RunError> {
-        let (declared, bytes) = self
+        let (declared, bytes, _) = self
             .found(group, binding)
             .ok_or(RunError::NotWritten { group, binding })?;
         if declared == Some(scalar) {

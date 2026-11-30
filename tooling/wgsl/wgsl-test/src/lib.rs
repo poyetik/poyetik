@@ -87,6 +87,7 @@ mod mapped;
 mod queue;
 mod run;
 mod safe;
+mod tier;
 mod validation;
 
 #[cfg(test)]
@@ -101,4 +102,5 @@ pub use run::{
     Bound, BufferId, Buffers, Data, Given, Gpu, Kernel, Limits, Outputs, RunError, Step, Workgroups,
 };
 pub(crate) use safe::safe_message;
+pub use tier::Tier;
 pub use validation::{Invalid, Location, Stage, validate, validate_within};

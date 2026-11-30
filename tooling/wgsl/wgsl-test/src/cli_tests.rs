@@ -10,19 +10,27 @@ use super::{
     readable, run,
 };
 
-/// A valid module.
-const VALID: &str = "fn f() -> u32 { return 1u; }\n";
+/// A valid module, its tier declared.
+const VALID: &str = "// tier: exact\nfn f() -> u32 { return 1u; }\n";
 
-/// A module refused at line 2, column 12 (a u32 returned for an f32).
-const INVALID: &str = "fn f() -> f32 {\n    return 1u;\n}\n";
+/// A module refused at line 3, column 12 (a u32 returned for an f32), its tier declared.
+const INVALID: &str = "// tier: measured\nfn f() -> f32 {\n    return 1u;\n}\n";
 
-/// Runs `args` over the files `valid.wgsl` and `invalid.wgsl` (and no other), and returns
-/// the outcome and what was written on stdout.
+/// A valid module that declares no tier.
+const UNDECLARED: &str = "fn f() -> u32 { return 1u; }\n";
+
+/// A valid module whose tier is misspelt, at line 2.
+const MISSPELT: &str = "// A shader.\n// Tier: exact\nfn f() -> u32 { return 1u; }\n";
+
+/// Runs `args` over the files `valid.wgsl`, `invalid.wgsl`, `undeclared.wgsl` and
+/// `misspelt.wgsl` (and no other), and returns the outcome and what was written on stdout.
 fn ran(args: &[&str]) -> (Result<(), CliError>, String) {
     let args: Vec<String> = args.iter().map(|&arg| arg.to_owned()).collect();
     let mut read = |path: &str| match path {
         "valid.wgsl" => Ok(VALID.to_owned()),
         "invalid.wgsl" => Ok(INVALID.to_owned()),
+        "undeclared.wgsl" => Ok(UNDECLARED.to_owned()),
+        "misspelt.wgsl" => Ok(MISSPELT.to_owned()),
         _ => Err(io::Error::new(io::ErrorKind::NotFound, "no such file")),
     };
     let mut out = Vec::new();
@@ -105,13 +113,34 @@ fn says_each_refused_file_on_one_line_then_counts_them() {
     assert!(
         lines
             .first()
-            .is_some_and(|line| line.starts_with("invalid.wgsl:2:12: invalid: Function [0]")),
+            .is_some_and(|line| line.starts_with("invalid.wgsl:3:12: invalid: Function [0]")),
         "the file, the position, the stage and naga's message: {out}"
     );
     assert_eq!(
         lines.get(1).copied(),
         Some("gone.wgsl: cannot read: no such file"),
         "a file that cannot be read: {out}"
+    );
+}
+
+#[test]
+fn refuses_a_file_that_declares_no_tier_or_misspells_it() {
+    // Before naga reads it: every file the command line validates declares its proof tier,
+    // so that the WGSL gate holds every tracked shader to one.
+    let (outcome, out) = ran(&["validate", "undeclared.wgsl", "misspelt.wgsl", "valid.wgsl"]);
+    assert_eq!(
+        outcome,
+        failed("2 of 3 file(s) refused, listed above"),
+        "both refused, the valid one not"
+    );
+    assert_eq!(
+        out,
+        "undeclared.wgsl: no tier: no tier declared: write one line of \"// tier: exact\", \
+         \"// tier: measured\", \"// tier: not-guaranteed\" in the comments that open the file\n\
+         misspelt.wgsl:2:1: no tier: \"// Tier: exact\" declares no tier: write one line of \
+         \"// tier: exact\", \"// tier: measured\", \"// tier: not-guaranteed\" in the comments \
+         that open the file\n",
+        "one line each, the misspelt one at its line"
     );
 }
 

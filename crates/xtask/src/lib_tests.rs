@@ -2671,7 +2671,7 @@ pub(crate) fn wgsl_files() -> [(String, &'static str); 14] {
         ),
         (
             format!("stdout {refusal}"),
-            "tooling/wgsl/wgsl-test/tests/fixtures/invalid.wgsl:4:12: invalid: Function [0] 'f' is invalid\n",
+            "tooling/wgsl/wgsl-test/tests/fixtures/invalid.wgsl:5:12: invalid: Function [0] 'f' is invalid\n",
         ),
         (endless.to_owned(), "// endless\n"),
         (format!("rejects {endless_refusal}"), ""),
@@ -2681,7 +2681,7 @@ pub(crate) fn wgsl_files() -> [(String, &'static str); 14] {
         ),
         (
             format!("stdout {endless_refusal}"),
-            "tooling/wgsl/wgsl-test/tests/fixtures/endless.wgsl:5:5: invalid: a loop with no way out (no break of its own, break if or return), which WGSL refuses as obviously infinite\n",
+            "tooling/wgsl/wgsl-test/tests/fixtures/endless.wgsl:6:5: invalid: a loop with no way out (no break of its own, break if or return), which WGSL refuses as obviously infinite\n",
         ),
     ]
 }

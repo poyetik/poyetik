@@ -275,7 +275,7 @@ mod tests {
         assert_eq!(
             lines.first().copied(),
             Some(
-                "invalid.wgsl:4:12: invalid: Function [0] 'f' is invalid: The `return` expression \
+                "invalid.wgsl:5:12: invalid: Function [0] 'f' is invalid: The `return` expression \
                  Some([0]) does not match the declared return type Some([0]): at `1u`"
             ),
             "the invalid file at the expression at fault, whole (finding A5-10 of the second \

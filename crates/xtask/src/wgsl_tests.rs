@@ -30,8 +30,8 @@ fn validates_the_tracked_shaders_with_wgsl_test_at_its_locked_versions() {
     assert_eq!(
         INVALID_SHADERS,
         [
-            ("tooling/wgsl/wgsl-test/tests/fixtures/endless.wgsl", "5:5"),
-            ("tooling/wgsl/wgsl-test/tests/fixtures/invalid.wgsl", "4:12")
+            ("tooling/wgsl/wgsl-test/tests/fixtures/endless.wgsl", "6:5"),
+            ("tooling/wgsl/wgsl-test/tests/fixtures/invalid.wgsl", "5:12")
         ],
         "the fixtures wgsl-test's tests require refused, where each is: a loop with no way \
          out, which naga lets through, and a rule broken, which it refuses"
@@ -95,7 +95,7 @@ fn requires_each_invalid_fixture_tracked_and_refused() {
     assert_eq!(
         wgsl_gate(&mut accepted),
         refused(&[format!(
-            "{invalid} belongs to INVALID_SHADERS but is valid: make it invalid at 4:12 again, \
+            "{invalid} belongs to INVALID_SHADERS but is valid: make it invalid at 5:12 again, \
              or remove it from INVALID_SHADERS"
         )]),
         "a fixture turned valid"
@@ -115,20 +115,20 @@ fn says_what_wgsl_test_wrote_of_an_invalid_fixture_refused_otherwise() {
     let mut two_lines = passing();
     drop(two_lines.files.insert(
         format!("stdout {}", refusal()),
-        format!("{invalid}:4:12: invalid: x\n{invalid}:4:12: invalid: y\n"),
+        format!("{invalid}:5:12: invalid: x\n{invalid}:5:12: invalid: y\n"),
     ));
     let answer = |line: String| {
         let mut fake = passing();
         drop(fake.files.insert(format!("stdout {}", refusal()), line));
         fake
     };
-    let parsed = answer(format!("{invalid}:4:12: parse error: x\n"));
+    let parsed = answer(format!("{invalid}:5:12: parse error: x\n"));
     let elsewhere = answer(format!("{invalid}:4:11: invalid: x\n"));
     let unread = answer(format!("{invalid}: cannot read: x\n"));
     let wrote = |what: &str| {
         format!(
-            "{invalid}: refused, but not by naga's validator at 4:12 alone, as \
-             INVALID_SHADERS lists it: wgsl-test wrote {what}; make it invalid at 4:12 again, \
+            "{invalid}: refused, but not by naga's validator at 5:12 alone, as \
+             INVALID_SHADERS lists it: wgsl-test wrote {what}; make it invalid at 5:12 again, \
              or change its place in INVALID_SHADERS"
         )
     };
@@ -146,13 +146,13 @@ fn says_what_wgsl_test_wrote_of_an_invalid_fixture_refused_otherwise() {
         (
             two_lines,
             wrote(&format!(
-                "\"{invalid}:4:12: invalid: x\\u{{a}}{invalid}:4:12: invalid: y\""
+                "\"{invalid}:5:12: invalid: x\\u{{a}}{invalid}:5:12: invalid: y\""
             )),
             "two lines for one file",
         ),
         (
             parsed,
-            wrote(&format!("\"{invalid}:4:12: parse error: x\"")),
+            wrote(&format!("\"{invalid}:5:12: parse error: x\"")),
             "refused by the parser, not the validator",
         ),
         (
@@ -166,7 +166,7 @@ fn says_what_wgsl_test_wrote_of_an_invalid_fixture_refused_otherwise() {
             "not read",
         ),
         (
-            answer(format!("{invalid}:4:12: invalid: \u{1b}[2J\n")),
+            answer(format!("{invalid}:5:12: invalid: \u{1b}[2J\n")),
             String::new(),
             "its own line, whatever naga says",
         ),
@@ -223,7 +223,7 @@ fn says_every_problem_at_once_and_why_the_shaders_cannot_be_listed() {
         refused(&[
             format!("`{validated}` exited with code 3"),
             format!(
-                "{invalid} belongs to INVALID_SHADERS but is valid: make it invalid at 4:12 again, \
+                "{invalid} belongs to INVALID_SHADERS but is valid: make it invalid at 5:12 again, \
              or remove it from INVALID_SHADERS"
             ),
         ]),

@@ -2841,6 +2841,10 @@
         {
           "title": "Backend validation layers in CI, pinned: the tests of the GPU and WGSL workspaces run a second, validated pass beside the plain one, wgpu's InstanceFlags set explicitly for that pass to the plain pass's flags with VALIDATION added (not DEBUG, which also compiles the shaders for debugging, without optimization, so that the validated pass would run other shaders than the plain one; if a layer needs it, the pass says so and what it changes), the plain pass keeping wgpu's release flags, VALIDATION_INDIRECT_CALL alone, in every build, so that no result depends on what a machine has installed; each backend's layer installed at a pinned version and named in the job's log (Vulkan's validation layers beside lavapipe on the Linux job; Direct3D 12's debug layer on the Windows job, after #53 step 2); a validation message fails the pass, naming the test that was running when the layer reported it (a layer may report it after that test's own call returns); the validated pass's cost recorded in crates/xtask/README.md",
           "done": false
+        },
+        {
+          "title": "A proof tier declared in each shader's file (exact, measured or not guaranteed) and read by every tool: wgsl-test parses it, the WGSL gate requires it of every tracked shader, an exact shader is never compared within a tolerance, and a pipeline takes the weakest tier of its stages (with #46 step 18); which tier a shader outside the library may declare is decided with #35 step 4",
+          "done": false
         }
       ]
     },

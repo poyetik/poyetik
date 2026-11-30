@@ -132,7 +132,7 @@ impl Tolerance {
 
     /// Why this tolerance cannot apply to `values`, if it cannot: a tolerance other than
     /// exact applies to `f32` values only, decided on the values' own variant.
-    fn refuses(&self, values: Values<'_>) -> Option<String> {
+    pub(crate) fn refuses(&self, values: Values<'_>) -> Option<String> {
         match (self, values) {
             (Self::Exact, _) | (Self::Ulps { .. } | Self::Absolute { .. }, Values::F32(_)) => None,
             (Self::Ulps { .. } | Self::Absolute { .. }, other) => Some(format!(

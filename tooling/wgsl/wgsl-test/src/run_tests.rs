@@ -4,11 +4,22 @@
 use core::sync::atomic::{AtomicU64, Ordering};
 use core::time::Duration;
 
-use super::{Data, Gpu, Kernel, Limits, Outputs, RunError, Workgroups, answered};
+use super::{Data, Gpu, Kernel, Limits, Outputs, RunError, Workgroups, Written, answered};
 use crate::compare::{Mismatch, Tolerance, Value, Values};
 use crate::layout::{Access, Scalar};
 use crate::queue::Unfinished;
 use crate::validation::validate;
+
+/// A buffer a kernel wrote, of which nothing is said: a kernel that declares no tier.
+fn unproven(group: u32, binding: u32, scalar: Option<Scalar>, bytes: Vec<u8>) -> Written {
+    Written {
+        group,
+        binding,
+        scalar,
+        bytes,
+        proof: None,
+    }
+}
 
 /// Adds one to each value, scaled by a uniform, one invocation per value.
 const ADD: &str = "struct Params { scale: f32, count: u32 }
@@ -1202,9 +1213,9 @@ fn reads_values_only_as_the_scalar_the_shader_declares() {
     let others = Outputs {
         adapter: "Test GPU (Vulkan)".to_owned(),
         buffers: vec![
-            (0, 0, Some(Scalar::I32), vec![0xfe, 0xff, 0xff, 0xff]),
-            (0, 1, Some(Scalar::U32), vec![0xfe, 0xff, 0xff, 0xff]),
-            (0, 2, None, vec![0; 4]),
+            unproven(0, 0, Some(Scalar::I32), vec![0xfe, 0xff, 0xff, 0xff]),
+            unproven(0, 1, Some(Scalar::U32), vec![0xfe, 0xff, 0xff, 0xff]),
+            unproven(0, 2, None, vec![0; 4]),
         ],
     };
     assert_eq!(others.i32s(0, 0), Ok(vec![-2_i32]), "i32 values");
@@ -1274,7 +1285,7 @@ fn transports_the_bits_of_every_value() {
     assert_eq!(lengths, [16, 8, 12, 1, 1 << 60_u32], "the bytes of each");
     let outputs = Outputs {
         adapter: "Test GPU (Vulkan)".to_owned(),
-        buffers: vec![(
+        buffers: vec![unproven(
             1,
             2,
             Some(Scalar::F32),
@@ -1544,10 +1555,10 @@ fn checks_each_scalar_and_bytes_against_what_the_shader_declares() {
     let outputs = Outputs {
         adapter: "Test\nGPU (Vulkan)".to_owned(),
         buffers: vec![
-            (0, 0, Some(Scalar::U32), bytes.clone()),
-            (0, 1, Some(Scalar::I32), bytes.clone()),
-            (0, 2, Some(Scalar::F32), bytes.clone()),
-            (0, 3, None, bytes.clone()),
+            unproven(0, 0, Some(Scalar::U32), bytes.clone()),
+            unproven(0, 1, Some(Scalar::I32), bytes.clone()),
+            unproven(0, 2, Some(Scalar::F32), bytes.clone()),
+            unproven(0, 3, None, bytes.clone()),
         ],
     };
     let exact = Tolerance::Exact;
@@ -1900,7 +1911,7 @@ fn refuses_a_kernel_with_no_way_out_before_the_gpu() {
 fn places_a_tolerance_that_cannot_apply_to_the_binding_checked() {
     let outputs = Outputs {
         adapter: "Test GPU (Vulkan)".to_owned(),
-        buffers: vec![(0, 1, Some(Scalar::I32), vec![1, 0, 0, 0])],
+        buffers: vec![unproven(0, 1, Some(Scalar::I32), vec![1, 0, 0, 0])],
     };
     assert_eq!(
         outputs.check(
@@ -1938,9 +1949,9 @@ fn a_check_refuses_as_compare_does_placed_once_and_never_an_unwritten_binding() 
     let outputs = Outputs {
         adapter: "Test GPU (Vulkan)".to_owned(),
         buffers: vec![
-            (0, 0, Some(Scalar::U32), bytes.clone()),
-            (0, 1, Some(Scalar::I32), bytes.clone()),
-            (0, 2, Some(Scalar::F32), bytes.clone()),
+            unproven(0, 0, Some(Scalar::U32), bytes.clone()),
+            unproven(0, 1, Some(Scalar::I32), bytes.clone()),
+            unproven(0, 2, Some(Scalar::F32), bytes.clone()),
         ],
     };
     let words = [1_u32, u32::MAX];
@@ -2052,5 +2063,63 @@ fn runs_on_warp_through_direct3d_12_on_windows() {
         gpu().adapter(),
         "Microsoft Basic Render Driver (dx12)",
         "the shared device on WARP, through Direct3D 12"
+    );
+}
+
+#[test]
+fn holds_a_kernel_s_exact_outputs_to_bit_for_bit() {
+    // A kernel whose shader declares the exact tier, run over values the test gives: its
+    // outputs are compared bit for bit, and a tolerance is refused before any comparison; a
+    // measured kernel, or one that declares nothing, takes one.
+    let uniform = params(3.0, 4);
+    let given = [
+        (0, 0, Data::Bytes(&uniform)),
+        (0, 1, Data::F32(&[0.0, 0.5, 1.0, 1.5])),
+        (0, 2, Data::Zeroed(16)),
+    ];
+    let expected = [1.0, 2.5, 4.0, 5.5];
+    let ulp = Tolerance::ulps(1, "a unit").expect("a tolerance");
+    for (declared, refused) in [
+        ("// tier: exact\n", true),
+        ("// tier: measured\n", false),
+        ("// tier: not-guaranteed\n", false),
+        ("", false),
+    ] {
+        let outputs = kernel(&format!("{declared}{ADD}"))
+            .run(&given, Workgroups(1, 1, 1))
+            .expect("a run");
+        assert_eq!(
+            outputs.check(0, 2, Values::F32(&expected), &ulp, None),
+            if refused {
+                Err(at(
+                    0,
+                    2,
+                    Mismatch::BadTolerance(
+                        "a tolerance for values proven exact, compared bit for bit: put by the \
+                         test, or computed from such values by kernels whose shaders all \
+                         declare that tier"
+                            .to_owned(),
+                    ),
+                ))
+            } else {
+                Ok(())
+            },
+            "{declared:?}"
+        );
+        assert_eq!(
+            outputs.check(0, 2, Values::F32(&expected), &Tolerance::Exact, None),
+            Ok(()),
+            "{declared:?}: bit for bit"
+        );
+    }
+}
+
+#[test]
+fn refuses_a_kernel_whose_tier_is_malformed() {
+    let refused = Kernel::new(gpu(), &format!("// tier: exactly\n{ADD}"), "main").map(|_| ());
+    assert!(
+        matches!(&refused, Err(RunError::InvalidShader(invalid)) if invalid.stage() == crate::Stage::Tier
+            && invalid.location().map(|at| (at.line(), at.column())) == Some((1, 1))),
+        "{refused:?}"
     );
 }

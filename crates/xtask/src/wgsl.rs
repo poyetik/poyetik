@@ -26,14 +26,14 @@ pub const INVALID_SHADERS: [(&str, &str); 2] = [
             crate::workspace::wgsl_workspace!(),
             "/wgsl-test/tests/fixtures/endless.wgsl"
         ),
-        "5:5",
+        "6:5",
     ),
     (
         concat!(
             crate::workspace::wgsl_workspace!(),
             "/wgsl-test/tests/fixtures/invalid.wgsl"
         ),
-        "4:12",
+        "5:12",
     ),
 ];
 

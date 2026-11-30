@@ -2,8 +2,8 @@
 //! the binary only wires to the process: the binary's own, not an interface for others, and
 //! so hidden from the library's documentation.
 //!
-//! Exit codes: 0 on success, 1 when a file is refused (not read, too large, too deep, too
-//! broad, not WGSL, not a valid module, or naga panicked on it) or the system refuses the
+//! Exit codes: 0 on success, 1 when a file is refused (not read, no proof tier declared,
+//! too large, too deep, too broad, not WGSL, not a valid module, or naga panicked on it) or the system refuses the
 //! thread naga reads it on, 2 for a usage error. Each problem is
 //! one line on stdout, in one of three forms: `<file>:<line>:<column>: <stage>: <message>`,
 //! `<file>: <stage>: <message>` where naga gives no position, and `<file>: cannot read:
@@ -13,7 +13,7 @@
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 
-use crate::{safe_message, validate};
+use crate::{Tier, safe_message, validate};
 
 #[cfg(test)]
 #[path = "cli_tests.rs"]
@@ -39,8 +39,10 @@ pub fn quieted(default: Hook) -> Hook {
 pub const USAGE: &str = "usage: wgsl-test <command>
 
 commands:
-  validate <file>...  check that each file is a valid WGSL module, as wgpu's naga parses
-                      and validates it under naga's default capabilities; each problem is
+  validate <file>...  check that each file declares its proof tier (one line of its
+                      opening comments: // tier: exact, measured or not-guaranteed)
+                      and is a valid WGSL module, as wgpu's naga parses and validates
+                      it under naga's default capabilities; each problem is
                       one line on stdout, <file>:<line>:<column>: <stage>: <message>
                       (both from 1, a line ending at each line feed, the column in
                       bytes of UTF-8; <file>: <stage>: <message> without a position,
@@ -249,7 +251,10 @@ pub fn run(
             let mut refused: usize = 0;
             for file in files {
                 let problem = match read(file) {
-                    Ok(source) => validate(&source).err().map(|invalid| invalid.of_file(file)),
+                    Ok(source) => Tier::of(&source)
+                        .and_then(|_| validate(&source))
+                        .err()
+                        .map(|invalid| invalid.of_file(file)),
                     Err(error) => Some(format!(
                         "{}: cannot read: {}",
                         safe_message(file),

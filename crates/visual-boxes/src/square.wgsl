@@ -4,6 +4,7 @@
 // reference does, then converted to a float without rounding (a coverage of at most 2^24,
 // scaled by 2^-24, a power of two): the CPU reference's bits, on any GPU that follows WGSL's
 // integer and conversion rules.
+// tier: exact
 
 struct Placement {
     // The square, in subpixel units (4096 per pixel side): [left, right) x [top, bottom).
