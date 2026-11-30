@@ -1723,7 +1723,7 @@ pub const VISUAL_CONFORMANCE: &str = "conformance/visual";
 /// 2026-11-15, not by a benchmark); the arithmetic is checked
 /// either way, since the library denies `arithmetic_side_effects` and the results are the
 /// same bits (the corpus is also checked unoptimized by the tests of `visual-cli`, its
-/// largest image apart, and in WebAssembly).
+/// largest image included, and in WebAssembly).
 fn visual_conformance_step() -> Step {
     run(
         "Visual conformance (native)",
@@ -1800,14 +1800,14 @@ fn conformance_step() -> Step {
     }
 }
 
-/// Conformance, supply chain, then the consistency of the repository: membership, READMEs,
-/// versions, history and the CI workflow.
-pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
-    let conformance = conformance_step();
-    // The independent oracle (tooling/oracle) checks these files after the JavaScript
-    // dependencies are installed; exporting the visual cases builds visual-cli, so that the
-    // build its differential test asks cargo for is already done.
-    let export = vec![
+/// The conformance export: fresh directories, then the audio and visual corpus exported for
+/// the independent oracle (`tooling/oracle`), which checks these files after the JavaScript
+/// dependencies are installed.
+fn conformance_export_steps() -> Vec<Step> {
+    // The visual cases are exported by visual-cli built optimized, as the visual conformance
+    // step builds it (one build for both); visual-cli is also built unoptimized, the build its
+    // differential test asks cargo for, so that the test finds it done.
+    vec![
         Step {
             name: "Fresh conformance export directories".to_owned(),
             action: Action::FreshDirs(vec![
@@ -1836,6 +1836,7 @@ pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
             "cargo",
             &[
                 "run",
+                "--release",
                 "--package",
                 "visual-cli",
                 "--locked",
@@ -1847,7 +1848,19 @@ pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
             ],
             Dir::Root,
         ),
-    ];
+        run(
+            "Build of visual-cli unoptimized, for the oracle's differential test",
+            "cargo",
+            &["build", "--package", "visual-cli", "--locked", "--quiet"],
+            Dir::Root,
+        ),
+    ]
+}
+
+/// Conformance, supply chain, then the consistency of the repository: membership, READMEs,
+/// versions, history and the CI workflow.
+pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
+    let conformance = conformance_step();
     let mut gates = dependency_steps();
     gates.extend([
         Step {
@@ -1898,7 +1911,10 @@ pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
         (Role::Proof(Part::Gates), conformance),
         (Role::Proof(Part::Gates), visual_conformance_step()),
     ];
-    steps.extend(tagged(Role::Setup(Setup::ConformanceExport), export));
+    steps.extend(tagged(
+        Role::Setup(Setup::ConformanceExport),
+        conformance_export_steps(),
+    ));
     steps.extend(tagged(Role::Proof(Part::Gates), gates));
     steps
 }

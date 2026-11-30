@@ -24,7 +24,7 @@ Its tests and its verdict read what the native side built and wrote: the differe
 
 ```sh
 cargo run -p audio-cli -- export conformance target/conformance
-cargo run -p visual-cli -- export conformance/visual target/visual-conformance
+cargo run --release -p visual-cli -- export conformance/visual target/visual-conformance
 ```
 
 Then, in this folder:
