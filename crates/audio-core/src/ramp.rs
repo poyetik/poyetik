@@ -12,7 +12,9 @@ use core::fmt;
 
 use crate::SampleRate;
 use crate::flush;
-use crate::math::ramp::{exact, frames as nearest_frames, linear, width as width_of};
+use crate::math::ramp::{
+    exact, exponential, frames as nearest_frames, linear, log_ratio, width as width_of,
+};
 
 /// The most frames a ramp lasts, 2^50 (93 years at 384 kHz): up to it, every frame of a
 /// linear ramp lies between its two ends (`spec/measurements.md`, "Ramps", step 2).
@@ -34,6 +36,11 @@ pub enum RampError {
     NotFinite,
     /// The width, the target less the start, is not finite.
     Width,
+    /// A floor that is not a finite binary64 of at least 2^-126.
+    Floor,
+    /// The ratio of an exponential ramp's ends, or of an end and its floor, is not finite or
+    /// is a zero, so that its logarithm is not finite.
+    Ratio,
 }
 
 impl fmt::Display for RampError {
@@ -46,32 +53,77 @@ impl fmt::Display for RampError {
             ),
             Self::NotFinite => f.write_str("an end of a ramp is not finite"),
             Self::Width => f.write_str("a ramp's width, its target less its start, is not finite"),
+            Self::Floor => f.write_str("a ramp's floor is not a finite number of at least 2^-126"),
+            Self::Ratio => f.write_str(
+                "the ratio of an exponential ramp's ends, or of an end and its floor, is not finite or is zero",
+            ),
         }
     }
 }
 
 impl core::error::Error for RampError {}
 
-/// A linear ramp from a start to a target over `1` to [`MAX_RAMP_FRAMES`] frames.
+/// How the frames between a ramp's ends are computed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Shape {
+    /// `start + width · (k / length)`; every frame before the last the start when the
+    /// width is a zero, so that no frame between two zeros of one sign takes the other sign.
+    Linear {
+        /// The target less the start, finite.
+        width: f64,
+        /// The ramp's frames as a binary64, exactly.
+        length: f64,
+    },
+    /// `base · exp(log_ratio · ((k − offset) / length))`, clamped to `[low, high]`, and
+    /// `end` itself at `k − offset = span`, so that a ramp to zero reaches its floor exactly.
+    Exponential {
+        /// The value at frame `offset`.
+        base: f64,
+        /// The value at frame `offset + span`.
+        end: f64,
+        /// The frames from `base` to `end`.
+        span: u64,
+        /// `ln(end / base)`, finite.
+        log_ratio: f64,
+        /// The frames from `base` to its end, as a binary64, exactly.
+        length: f64,
+        /// 1 for a ramp from zero, whose frame 1 is its floor; 0 otherwise.
+        offset: u64,
+        /// The lower of `base` and its end.
+        low: f64,
+        /// The higher of `base` and its end.
+        high: f64,
+    },
+}
+
+/// A ramp from a start to a target over `1` to [`MAX_RAMP_FRAMES`] frames
+/// (`spec/measurements.md`, "Ramps").
 ///
 /// Its ends are flushed as the parameter boundary flushes a value (a magnitude below 2^-126
-/// a zero of its sign), so that it begins and ends in the boundary's domain. Frame `k` of
-/// `n`, before the last, is `start + (target - start) · (k / n)`, each of the three
-/// operations rounded once to the nearest in binary64; the last frame is the target itself.
-/// When the ends are equal, as IEEE 754 compares them, every frame before the last is the
-/// start, so that no frame between two zeros of one sign takes the other sign.
+/// a zero of its sign), so that it begins and ends in the boundary's domain. Its frame 0 is
+/// its start, the value before the change, and its last frame its target itself.
+///
+/// A linear ramp's frame `k` of `n`, between, is `start + (target - start) · (k / n)`, each
+/// of the three operations rounded once to the nearest in binary64; when the ends are
+/// equal, as IEEE 754 compares them, every frame before the last is the start.
+///
+/// An exponential ramp between ends of one sign, neither zero, has frame `k`
+/// `start · exp(ln(target / start) · (k / n))`, clamped to its ends. With a floor `f`, a ramp
+/// to zero runs from its start to `f` (of the start's sign) over its frames `0 … n − 1`,
+/// `f` itself at frame `n − 1`,
+/// and one from zero mirrors it, from `f` (of the target's sign) at its frame 1 to its target
+/// at frame `n`. A ramp with a zero end and no floor, or with ends of opposite signs, is
+/// linear.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ramp {
-    /// The value before the ramp, flushed.
+    /// The value before the ramp, flushed: frame 0.
     start: f64,
-    /// The target less the start, finite.
-    width: f64,
     /// The value of the last frame, flushed.
     target: f64,
     /// The frames the ramp lasts, `1` to [`MAX_RAMP_FRAMES`].
     frames: u64,
-    /// `frames` as a binary64, exactly.
-    length: f64,
+    /// The frames between.
+    shape: Shape,
 }
 
 impl Ramp {
@@ -83,27 +135,77 @@ impl Ramp {
     /// [`MAX_RAMP_FRAMES`], [`RampError::NotFinite`] unless both ends are finite, and
     /// [`RampError::Width`] unless the target less the start is finite, in that order.
     pub fn linear(start: f64, target: f64, frames: u64) -> Result<Self, RampError> {
-        if frames == 0 {
-            return Err(RampError::NoFrames);
+        let (start, target) = ends(start, target, frames)?;
+        Self::linear_between(start, target, frames)
+    }
+
+    /// An exponential ramp from `start` to `target` over `frames` frames, through `floor`
+    /// to or from zero when it has one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RampError::NoFrames`], [`RampError::TooLong`] and [`RampError::NotFinite`]
+    /// as [`Ramp::linear`] does, then [`RampError::Floor`] for a floor that is not finite or
+    /// is below 2^-126, then [`RampError::Ratio`] when the ratio its logarithm takes is not
+    /// finite or is a zero, or [`RampError::Width`] where the ramp is linear.
+    pub fn exponential(
+        start: f64,
+        target: f64,
+        frames: u64,
+        floor: Option<f64>,
+    ) -> Result<Self, RampError> {
+        let (start, target) = ends(start, target, frames)?;
+        let floor = match floor {
+            Some(floor) if floor.is_finite() && floor >= flush::SMALLEST_NORMAL_32 => Some(floor),
+            Some(_) => return Err(RampError::Floor),
+            None => None,
+        };
+        let zero = |value: f64| value.to_bits() & MAGNITUDE == 0;
+        let one_sign = start.is_sign_negative() == target.is_sign_negative();
+        let before_last = frames.saturating_sub(1);
+        let between = |base: f64, end: f64, offset: u64, span: u64| {
+            let log_ratio = log_ratio(base, end).ok_or(RampError::Ratio)?;
+            let (low, high) = if base < end { (base, end) } else { (end, base) };
+            Ok(Self {
+                start,
+                target,
+                frames,
+                shape: Shape::Exponential {
+                    base,
+                    end,
+                    span,
+                    log_ratio,
+                    length: exact(span),
+                    offset,
+                    low,
+                    high,
+                },
+            })
+        };
+        match (zero(start), zero(target), floor) {
+            (false, false, _) if one_sign => between(start, target, 0, frames),
+            // To zero: from the start to the floor over frames 0 … n − 1, zero at frame n.
+            (false, true, Some(floor)) => between(start, floor.copysign(start), 0, before_last),
+            // From zero: zero at frame 0, the floor at frame 1, the target at frame n.
+            (true, false, Some(floor)) => between(floor.copysign(target), target, 1, before_last),
+            _ => Self::linear_between(start, target, frames),
         }
-        if frames > MAX_RAMP_FRAMES {
-            return Err(RampError::TooLong(frames));
-        }
-        if !(start.is_finite() && target.is_finite()) {
-            return Err(RampError::NotFinite);
-        }
-        let start = flush::parameter(start);
-        let target = flush::parameter(target);
+    }
+
+    /// The linear ramp between ends already checked and flushed.
+    fn linear_between(start: f64, target: f64, frames: u64) -> Result<Self, RampError> {
         let width = width_of(start, target);
         if !width.is_finite() {
             return Err(RampError::Width);
         }
         Ok(Self {
             start,
-            width,
             target,
             frames,
-            length: exact(frames),
+            shape: Shape::Linear {
+                width,
+                length: exact(frames),
+            },
         })
     }
 
@@ -112,11 +214,42 @@ impl Ramp {
     #[must_use]
     pub fn value(&self, frame: u64) -> f64 {
         if frame >= self.frames {
-            self.target
-        } else if frame == 0 || self.width.to_bits() & MAGNITUDE == 0 {
-            self.start
-        } else {
-            linear(self.start, self.width, frame, self.length)
+            return self.target;
+        }
+        if frame == 0 {
+            return self.start;
+        }
+        match self.shape {
+            Shape::Linear { width, length } => {
+                if width.to_bits() & MAGNITUDE == 0 {
+                    self.start
+                } else {
+                    linear(self.start, width, frame, length)
+                }
+            }
+            Shape::Exponential {
+                base,
+                end,
+                span,
+                log_ratio,
+                length,
+                offset,
+                low,
+                high,
+            } => {
+                let index = frame.saturating_sub(offset);
+                if index == span {
+                    return end;
+                }
+                let value = exponential(base, log_ratio, index, length);
+                if value < low {
+                    low
+                } else if value > high {
+                    high
+                } else {
+                    value
+                }
+            }
         }
     }
 
@@ -125,6 +258,22 @@ impl Ramp {
     pub const fn frames(&self) -> u64 {
         self.frames
     }
+}
+
+/// A ramp's ends, flushed, once its frames and ends are checked: [`RampError::NoFrames`]
+/// for no frame, [`RampError::TooLong`] for more than [`MAX_RAMP_FRAMES`],
+/// [`RampError::NotFinite`] unless both ends are finite, in that order.
+const fn ends(start: f64, target: f64, frames: u64) -> Result<(f64, f64), RampError> {
+    if frames == 0 {
+        return Err(RampError::NoFrames);
+    }
+    if frames > MAX_RAMP_FRAMES {
+        return Err(RampError::TooLong(frames));
+    }
+    if !(start.is_finite() && target.is_finite()) {
+        return Err(RampError::NotFinite);
+    }
+    Ok((flush::parameter(start), flush::parameter(target)))
 }
 
 /// The frames a ramp of `microseconds` lasts at `rate`.

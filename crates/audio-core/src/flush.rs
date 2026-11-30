@@ -59,6 +59,10 @@ pub(crate) const fn binary64(value: f64) -> f64 {
 /// The binary64 exponent bits of 2^-126, the smallest normal binary32 value.
 const SMALLEST_NORMAL_32_IN_64: u64 = 0x3810_0000_0000_0000;
 
+/// 2^-126, the smallest normal binary32 value, as a binary64: the least magnitude a
+/// parameter keeps ([`parameter`]), and so the least floor of an exponential ramp.
+pub(crate) const SMALLEST_NORMAL_32: f64 = f64::from_bits(SMALLEST_NORMAL_32_IN_64);
+
 /// A parameter value, `value`, or a zero of its sign when its magnitude is nonzero and
 /// below 2^-126, the smallest normal binary32 value (`spec/engine-design.md`, decisions 5
 /// and 11): what a binary32 value flushed by [`binary32`] gives once widened, and the rule

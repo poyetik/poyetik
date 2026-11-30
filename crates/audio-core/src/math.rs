@@ -1295,6 +1295,13 @@ impl Binary64 {
         Self(libm::exp(self.0))
     }
 
+    /// The natural logarithm of `self` (`libm`): an exponential ramp's ratio, once per ramp,
+    /// never per frame.
+    #[must_use]
+    pub(crate) fn ln(self) -> Self {
+        Self(libm::log(self.0))
+    }
+
     /// The cosine of `self` radians (`libm`).
     #[must_use]
     pub(crate) fn cos(self) -> Self {
@@ -1370,6 +1377,23 @@ pub(crate) mod ramp {
     /// each of the three operations rounded once.
     pub(crate) fn linear(start: f64, width: f64, index: u64, length: f64) -> f64 {
         start + width * (exact(index) / length)
+    }
+
+    /// `ln(end / base)`, the logarithm of an exponential ramp's ratio, once per ramp: `None`
+    /// when the ratio is not finite or is a zero, so that its logarithm is not finite.
+    pub(crate) fn log_ratio(base: f64, end: f64) -> Option<f64> {
+        let ratio = end / base;
+        if ratio.is_finite() && ratio.abs() > 0.0_f64 {
+            Some(super::Binary64(ratio).ln().0)
+        } else {
+            None
+        }
+    }
+
+    /// Frame `index` of an exponential ramp over `length` frames:
+    /// `base · exp(log_ratio · (index / length))`, each operation rounded once.
+    pub(crate) fn exponential(base: f64, log_ratio: f64, index: u64, length: f64) -> f64 {
+        base * super::Binary64(log_ratio * (exact(index) / length)).exp().0
     }
 
     /// The frames of `microseconds` at `hz`: `round(µs · hz / 10^6)`, a tie rounded away from

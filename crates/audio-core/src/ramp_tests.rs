@@ -408,3 +408,170 @@ fn refuses_a_duration_beyond_the_longest_ramp() {
         "the longest duration"
     );
 }
+
+/// 2^-126, the smallest normal binary32 value, exactly: the least floor.
+const NORMAL: f64 = 1.175_494_350_822_287_5e-38_f64;
+
+/// The distance in units in the last place between two finite binary64 values of one sign.
+fn ulps(value: f64, other: f64) -> u64 {
+    value.to_bits().abs_diff(other.to_bits())
+}
+
+#[test]
+fn lands_exponentially_on_its_target_at_its_last_frame_and_after() {
+    for (start, target, floor) in [
+        (1.0_f64, 2.0_f64, None),
+        (2.0_f64, 1.0_f64, None),
+        (-1.0_f64, -8.0_f64, None),
+        (0.5_f64, 0.0_f64, Some(1e-3_f64)),
+        (0.0_f64, 0.5_f64, Some(1e-3_f64)),
+        (-0.5_f64, -0.0_f64, Some(1e-3_f64)),
+    ] {
+        for frames in [1, 2, 7, 4_097] {
+            let ramp = Ramp::exponential(start, target, frames, floor).expect("a ramp");
+            assert_eq!(
+                ramp.value(0).to_bits(),
+                start.to_bits(),
+                "{start} to {target}: frame 0"
+            );
+            for frame in [frames, frames + 1, u64::MAX] {
+                assert_eq!(
+                    ramp.value(frame).to_bits(),
+                    target.to_bits(),
+                    "{start} to {target} over {frames}: frame {frame}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn stays_between_its_ends_and_never_goes_back_at_its_corners() {
+    // The corners the spec names: the shortest and longest ramps, ratios at the extremes
+    // of what a ramp accepts, both directions.
+    let ends = [
+        (1.0_f64, 2.0_f64),
+        (NORMAL, 1.0_f64),
+        (1.0_f64, NORMAL),
+        (NORMAL, f64::MAX * NORMAL),
+        // The least magnitude an end keeps: one below it is flushed to a zero.
+        (-3.0_f64, -NORMAL),
+        (1e300_f64, 1e-6_f64),
+    ];
+    for (start, target) in ends {
+        for frames in [1, 2, 3, 64, 4_097, 1 << 33_i32, MAX_RAMP_FRAMES] {
+            let ramp = Ramp::exponential(start, target, frames, None).expect("a ramp");
+            let (low, high) = if start < target {
+                (start, target)
+            } else {
+                (target, start)
+            };
+            let mut last = ramp.value(0);
+            for frame in checked_frames(frames) {
+                let value = ramp.value(frame);
+                assert!(
+                    (low..=high).contains(&value),
+                    "{start} to {target} over {frames}: frame {frame} is {value}"
+                );
+                let back = if start < target {
+                    value < last
+                } else {
+                    value > last
+                };
+                assert!(
+                    !back,
+                    "{start} to {target} over {frames}: frame {frame} goes back"
+                );
+                last = value;
+            }
+        }
+    }
+}
+
+#[test]
+fn runs_through_its_floor_to_and_from_zero() {
+    let floor = 1e-3_f64;
+    // To zero: frame n − 1 is the floor itself, frame n a zero of the target's sign.
+    let down = Ramp::exponential(0.5, 0.0, 10, Some(floor)).expect("a ramp to zero");
+    assert_eq!(down.value(9).to_bits(), floor.to_bits());
+    assert_eq!(down.value(10).to_bits(), 0.0_f64.to_bits());
+    // From zero: zero at frame 0, the floor exactly at frame 1, of the target's sign.
+    let up = Ramp::exponential(-0.0, -0.5, 10, Some(floor)).expect("a ramp from zero");
+    assert_eq!(up.value(0).to_bits(), (-0.0_f64).to_bits());
+    assert_eq!(up.value(1).to_bits(), (-floor).to_bits());
+    assert_eq!(up.value(10).to_bits(), (-0.5_f64).to_bits());
+    // One frame: no frame between.
+    let one = Ramp::exponential(0.0, 0.5, 1, Some(floor)).expect("one frame");
+    assert_eq!((one.value(0), one.value(1)), (0.0_f64, 0.5_f64));
+}
+
+#[test]
+fn ramps_linearly_where_no_exponential_is_defined() {
+    // A zero end without a floor, ends of opposite signs with or without one, and zeros at
+    // both ends: the linear ramp's bits at every frame.
+    for (start, target, floor) in [
+        (0.0_f64, 1.0_f64, None),
+        (1.0_f64, 0.0_f64, None),
+        (-1.0_f64, 1.0_f64, None),
+        (-1.0_f64, 1.0_f64, Some(1e-3_f64)),
+        (0.0_f64, -0.0_f64, Some(1e-3_f64)),
+    ] {
+        let exponential = Ramp::exponential(start, target, 7, floor).expect("a ramp");
+        let linear = Ramp::linear(start, target, 7).expect("a ramp");
+        for frame in 0..=8 {
+            assert_eq!(
+                exponential.value(frame).to_bits(),
+                linear.value(frame).to_bits(),
+                "{start} to {target}, floor {floor:?}: frame {frame}"
+            );
+        }
+    }
+}
+
+#[test]
+fn computes_each_exponential_frame_from_its_index() {
+    // 1 to 4 over 2 frames: frame 1 is exp(ln 4 / 2), 2 within an ulp (libm's exp and log
+    // within an ulp each, a reviewed premise of libm).
+    let ramp = Ramp::exponential(1.0, 4.0, 2, None).expect("a ramp");
+    assert!(ulps(ramp.value(1), 2.0) <= 2, "{}", ramp.value(1));
+    // Equal ends hold the start.
+    let held = Ramp::exponential(2.5, 2.5, 9, None).expect("a ramp");
+    assert!((0..9).all(|frame| held.value(frame).to_bits() == 2.5_f64.to_bits()));
+}
+
+#[test]
+fn refuses_a_floor_or_a_ratio_it_cannot_ramp_through() {
+    for floor in [
+        f64::NAN,
+        f64::INFINITY,
+        0.0_f64,
+        -1e-3_f64,
+        NORMAL / 2.0_f64,
+        f64::from_bits(NORMAL.to_bits() - 1),
+        f64::from_bits(1),
+    ] {
+        assert_eq!(
+            Ramp::exponential(1.0, 0.0, 4, Some(floor)),
+            Err(RampError::Floor),
+            "floor {floor}"
+        );
+    }
+    // The least floor itself is a floor: 2^-126 at frame 3 of 4, zero at frame 4.
+    let least = Ramp::exponential(1.0, 0.0, 4, Some(NORMAL)).expect("the least floor");
+    assert_eq!(
+        (least.value(3).to_bits(), least.value(4).to_bits()),
+        (NORMAL.to_bits(), 0.0_f64.to_bits())
+    );
+    assert_eq!(
+        Ramp::exponential(NORMAL, f64::MAX, 4, None),
+        Err(RampError::Ratio)
+    );
+    assert_eq!(
+        Ramp::exponential(f64::MAX, NORMAL, 4, None),
+        Err(RampError::Ratio)
+    );
+    assert_eq!(
+        Ramp::exponential(f64::MAX, 0.0, 4, Some(NORMAL)),
+        Err(RampError::Ratio)
+    );
+}
