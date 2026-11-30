@@ -802,7 +802,7 @@ pub(crate) fn opening_steps() -> Vec<(Role, Step)> {
 
 /// The state of the working tree recorded ([`Action::TreeRecorded`]), for
 /// [`tree_unchanged_step`].
-fn tree_recorded_step() -> Step {
+pub(crate) fn tree_recorded_step() -> Step {
     Step {
         name: "Working tree recorded".to_owned(),
         action: Action::TreeRecorded,
@@ -966,7 +966,11 @@ pub fn bootstrapped(crates: &[&str]) -> String {
 ///
 /// The one form of the workspace's run and of its fixture's, so that the fixture proves the
 /// codes are checked in the configuration of the step.
-fn checked_doc_tests(workspace: CargoWorkspace, selection: &[&str], others: &[&str]) -> Cmd {
+pub(crate) fn checked_doc_tests(
+    workspace: CargoWorkspace,
+    selection: &[&str],
+    others: &[&str],
+) -> Cmd {
     let crates: Vec<&str> = RUST_CRATES
         .iter()
         .filter(|krate| krate.workspace == workspace)
@@ -2364,7 +2368,7 @@ pub(crate) fn cheapest_first(steps: Vec<(Role, Step)>) -> Vec<(Role, Step)> {
 
 /// What every part closes with: the working tree as the opening recorded it
 /// ([`Action::TreeUnchanged`]).
-fn tree_unchanged_step() -> Step {
+pub(crate) fn tree_unchanged_step() -> Step {
     Step {
         name: "Working tree unchanged by the checks".to_owned(),
         action: Action::TreeUnchanged,

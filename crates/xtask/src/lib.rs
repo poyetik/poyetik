@@ -32,6 +32,7 @@ mod hints;
 mod history;
 mod ir;
 mod licenses;
+mod light;
 mod loaded_files;
 mod logical_text;
 mod math_layer;
