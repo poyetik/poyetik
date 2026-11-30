@@ -1,7 +1,7 @@
 {
   "version": 1,
   "title": "Poyetik",
-  "nextId": 56,
+  "nextId": 57,
   "cards": [
     {
       "id": 3,
@@ -2339,6 +2339,16 @@
           "done": false
         }
       ]
+    },
+    {
+      "id": 56,
+      "title": "TypeScript 7 migration",
+      "description": "Move every package to TypeScript 7, the compiler's native port, once it is released and its type checking matches the current one on the strictest settings: the shared tsconfig and its rule fixtures, ESLint's typed rules (typescript-eslint support for it), Astro, Vite, Vitest and Stryker working with it, every check green, and the typecheck's time measured before and after. Until then Dependabot proposes no TypeScript major.",
+      "column": "later",
+      "milestone": "",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "tasks": []
     }
   ]
 }

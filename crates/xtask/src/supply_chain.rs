@@ -190,6 +190,16 @@ updates:
       default-days: 7
     commit-message:
       prefix: build
+    # No major version of two tools whose majors are decisions, not updates: TypeScript's
+    # next major is a migration of its own (a roadmap card), and @types/node follows the
+    # Node version the packages require (pnpm-workspace.yaml's catalog), moved with it.
+    ignore:
+      - dependency-name: typescript
+        update-types:
+          - version-update:semver-major
+      - dependency-name: "@types/node"
+        update-types:
+          - version-update:semver-major
   - package-ecosystem: github-actions
     directory: /
     schedule:
