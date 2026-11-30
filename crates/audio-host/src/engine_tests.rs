@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use audio_boxes::REGISTRY;
 use audio_core::host::Raw;
 use audio_core::{
-    BLOCK_SIZE, Binary32, Binary64, FirstReplaced, Plan, RenderFormat, Renderer, Replaced,
+    BLOCK_SIZE, Binary32, Binary64, BoxMode, FirstReplaced, Plan, RenderFormat, Renderer, Replaced,
     SampleRate,
 };
 
@@ -210,7 +210,41 @@ fn gives_each_format_in_its_own_width() {
         };
         assert_eq!(count, 2, "{format}: one block per channel");
         assert!(!blocks.as_ptr().is_null(), "{format}: an address");
+        // The address of the first sample of the first block, taken apart from `as_ptr`.
+        let first = match blocks {
+            Blocks::Binary64(blocks) => blocks
+                .first()
+                .and_then(|block| block.first())
+                .map(|sample| core::ptr::from_ref(sample).cast::<u8>()),
+            Blocks::Binary32(blocks) => blocks
+                .first()
+                .and_then(|block| block.first())
+                .map(|sample| core::ptr::from_ref(sample).cast::<u8>()),
+        };
+        assert_eq!(
+            Some(blocks.as_ptr()),
+            first,
+            "{format}: the address of the first sample"
+        );
     }
+}
+
+/// A tripwire: the engine builds its plans live, and a plan built in another execution
+/// mode renders alike as long as every built-in box type runs live, which this holds.
+#[test]
+fn every_built_in_box_type_runs_live() {
+    let offline: Vec<&str> = REGISTRY
+        .iter()
+        .filter(|spec| !matches!(spec.mode(), BoxMode::LiveCapable))
+        .map(|spec| spec.name())
+        .collect();
+    assert_eq!(
+        offline,
+        Vec::<&str>::new(),
+        "an offline-only built-in box type: add a test that Engine::new refuses it in a \
+         patch, with CoreError::OfflineOnly's message, and name it in engine::plan's \
+         review in mutants-unviable.txt"
+    );
 }
 
 #[test]
