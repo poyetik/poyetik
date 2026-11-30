@@ -2845,6 +2845,10 @@
         {
           "title": "A proof tier declared in each shader's file (exact, measured or not guaranteed) and read by every tool: wgsl-test parses it, the WGSL gate requires it of every tracked shader, an exact shader is never compared within a tolerance, and a pipeline takes the weakest tier of its stages (with #46 step 18); which tier a shader outside the library may declare is decided with #35 step 4",
           "done": false
+        },
+        {
+          "title": "wgsl-test's exact tier closed on its last path: values read bare from an exact kernel (Outputs::f32s, Outputs::bytes, Buffers::bytes) carry its proof, or compare refuses a tolerance on them, as decided with #35 step 4's tiers, so that Outputs::check and Buffers::check are no longer the only places that enforce it; a fixture compares an exact kernel's bare values within a tolerance and is refused",
+          "done": false
         }
       ]
     },
