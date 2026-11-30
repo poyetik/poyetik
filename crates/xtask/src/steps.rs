@@ -288,6 +288,11 @@ pub enum Action {
     /// opt-level 2 of the dev profile ([`optimized_command`]) and require that level and
     /// their law ([`optimized_gate`]).
     OptimizedBuild,
+    /// Build every WebAssembly module again with the IR of its crates emitted, the same
+    /// bytes as its build, and hold the float tests of the functions it links that a
+    /// flushing host can answer otherwise to their reviews
+    /// (`float_zero::zero_tests`).
+    ZeroTests,
     /// Require every function a review of an unviable mutant names to exist
     /// ([`unviable_names_gate`](crate::test_code::unviable_names_gate)), each review added
     /// since the last version to name its test
@@ -411,6 +416,7 @@ impl Action {
             | Self::TypeScriptScopeGate(_)
             | Self::FusedBuild
             | Self::OptimizedBuild
+            | Self::ZeroTests
             | Self::DocTests
             | Self::ShardsUnviableGate(_)
             | Self::TreeRecorded
@@ -482,6 +488,7 @@ impl Action {
             | Self::CitationGate
             | Self::FusedBuild
             | Self::OptimizedBuild
+            | Self::ZeroTests
             | Self::UnviableNamesGate
             | Self::LoadedFilesGate
             | Self::MathLayerGate
@@ -2105,6 +2112,12 @@ pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
         Step {
             name: "The parts of CI run every check of the full check once".to_owned(),
             action: Action::PartsGate,
+        },
+        Step {
+            name: "Float tests of the shipped modules a flushing host can answer otherwise, \
+                   each reviewed (built with their IR emitted, the same bytes)"
+                .to_owned(),
+            action: Action::ZeroTests,
         },
     ]);
     let mut steps = vec![

@@ -321,6 +321,26 @@ fn system_runner_writes_files_and_counts_threads() {
         Err("Is a directory (os error 21)".to_owned()),
         "cannot write a directory"
     );
+    // Bytes that are no UTF-8 text, which `read` refuses, read whole, below the root.
+    std::fs::write(root.join("a/module.wasm"), [0, 0xff, b'a', 0x80]).expect("writable");
+    assert_eq!(
+        runner.read_bytes("a/module.wasm").ok(),
+        Some(vec![0, 0xff, b'a', 0x80])
+    );
+    assert_eq!(
+        runner
+            .read("a/module.wasm")
+            .map_err(|failure| failure.to_string()),
+        Err("stream did not contain valid UTF-8".to_owned()),
+        "no text"
+    );
+    assert_eq!(
+        runner
+            .read_bytes("a/no-such-file")
+            .map_err(|failure| failure.to_string()),
+        Err("No such file or directory (os error 2)".to_owned()),
+        "missing file, as bytes"
+    );
     assert_eq!(
         runner.parallelism(),
         std::thread::available_parallelism().expect("known here"),

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { artifactPath, BuildError, cargoArgs, cargoHomeOf, commitHashOf, encodedRustflags, identical, leakedPaths, privatePaths, reproducibilityProblems, sysrootOf, targetName, type WasmModule } from "../src/wasm.ts";
+import { artifactPath, BuildError, cargoArgs, cargoHomeOf, commitHashOf, EMIT_IR, encodedRustflags, identical, irFilesOf, irProblem, leakedPaths, privatePaths, reproducibilityProblems, sysrootOf, targetName, type WasmModule } from "../src/wasm.ts";
 
 /** The engine's module, as `bindings/audio-wasm` builds it. */
 const ENGINE: WasmModule = { package: "audio-wasm", label: "engine module", file: "engine.wasm" };
@@ -48,6 +48,66 @@ describe("artifactPath", () => {
 
   test("names its errors", () => {
     expect(new BuildError("x")).toMatchObject({ name: "BuildError", message: "x" });
+  });
+});
+
+describe("irFilesOf", () => {
+  const artifact = (name: string, filenames: unknown): string => JSON.stringify({ reason: "compiler-artifact", target: { name }, filenames });
+  const release = "/t/wasm32-unknown-unknown/release";
+
+  test("emits the IR of each crate and links, rustc's option", () => {
+    expect(EMIT_IR).toBe("--emit=llvm-ir,link");
+  });
+
+  test("reads the IR of each library of the target, its own crate's included, sorted, from cargo's messages as cargo writes them", () => {
+    // The messages of a build of 2026-11-30, cut down: host libraries (build scripts' and
+    // procedural macros'), a build script, a procedural macro, the target's libraries
+    // (an .rlib and an .rmeta each), and the module's crate, reported in the profile's
+    // directory.
+    const messages = [
+      artifact("build-script-build", ["/t/release/build/libm-3/build-script-build"]),
+      artifact("syn", ["/t/release/deps/libsyn-a.rlib", "/t/release/deps/libsyn-a.rmeta"]),
+      artifact("serde_derive", ["/t/release/deps/libserde_derive-e.dylib"]),
+      artifact("libm", [`${release}/deps/liblibm-e6.rlib`, `${release}/deps/liblibm-e6.rmeta`]),
+      artifact("audio_core", [`${release}/deps/libaudio_core-5c.rlib`, `${release}/deps/libaudio_core-5c.rmeta`]),
+      JSON.stringify({ reason: "build-finished", success: true }),
+      artifact("audio_wasm", [`${release}/audio_wasm.wasm`, `${release}/libaudio_wasm.rlib`]),
+      "",
+    ].join("\n");
+    expect(irFilesOf(messages, `${release}/audio_wasm.wasm`, ENGINE)).toStrictEqual([`${release}/deps/audio_core-5c.ll`, `${release}/deps/audio_wasm.ll`, `${release}/deps/libm-e6.ll`]);
+  });
+
+  test("always reads the module's own crate's IR, even when cargo reports no library of it", () => {
+    // A crate that is a cdylib only: its IR is in deps/ all the same.
+    expect(irFilesOf(artifact("visual_wasm", ["/w/visual_wasm.wasm"]), "/w/visual_wasm.wasm", OTHER)).toStrictEqual(["/w/deps/visual_wasm.ll"]);
+    expect(irFilesOf("", "/w/visual_wasm.wasm", OTHER)).toStrictEqual(["/w/deps/visual_wasm.ll"]);
+  });
+
+  test("passes over what is no library of the target: another directory, another file, no file name", () => {
+    const messages = [
+      artifact("a", ["/w/other/libx.rlib", "/w/deps/sub/liby.rlib", "/libz.rlib", 3, null]),
+      artifact("b", "/w/deps/libnot-a-list.rlib"),
+      JSON.stringify({ reason: "compiler-message", filenames: ["/w/deps/libmessage.rlib"] }),
+      artifact("c", ["/w/deps/libc.rmeta", "/w/deps/libc.rlib.d", "/w/deps/libc.so"]),
+    ].join("\n");
+    expect(irFilesOf(messages, "/w/visual_wasm.wasm", OTHER)).toStrictEqual(["/w/deps/visual_wasm.ll"]);
+  });
+
+  test.each([
+    ["/w/deps/x.rlib"],
+    ["/w/deps/lib.rlib"],
+    ["/w/deps/xlibfoo.rlib"],
+    ["/w/Libx.rlib"],
+  ])("refuses a library of the target not named lib<crate>.rlib: %s", (file) => {
+    expect(() => irFilesOf(artifact("x", [file]), "/w/visual_wasm.wasm", OTHER)).toThrow(new BuildError(`cargo reported a library not named lib<crate>.rlib: ${file}`));
+  });
+});
+
+describe("irProblem", () => {
+  test("names the module whose build with its IR emitted differs from its build", () => {
+    expect(irProblem(new Uint8Array([1, 2]), new Uint8Array([1, 2]), OTHER)).toBeUndefined();
+    expect(irProblem(new Uint8Array([1, 2]), new Uint8Array([1, 3]), OTHER)).toBe("the visual module built with its IR emitted differs from its build");
+    expect(irProblem(new Uint8Array([1]), new Uint8Array([1, 0]), ENGINE)).toBe("the engine module built with its IR emitted differs from its build");
   });
 });
 

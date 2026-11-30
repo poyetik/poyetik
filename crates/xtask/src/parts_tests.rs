@@ -289,7 +289,8 @@ fn the_parts_run_every_step_of_the_full_check_once() {
             + 8
             + 2
             + 1
-            + 2,
+            + 2
+            + 1,
         "each part's frame (four steps); every other step of the 124 (more with the visual \
          library's) once, but the eight preparations (and each build prepared for the packages \
          beyond the engine's, a step and a preparation both), the mutation run and its unviable \
@@ -300,7 +301,7 @@ fn the_parts_run_every_step_of_the_full_check_once() {
          package uses, in its part; the GPU workspace's eight steps (formatting, lints, \
          documentation, tests, supply chain, CPU reference, time benchmark, mutation testing); \
          the build-time code gate; the visual corpus's mutation report emptied and its run, in \
-         the part of the mutants not split"
+         the part of the mutants not split; the zero tests step"
     );
 }
 

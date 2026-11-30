@@ -5,7 +5,7 @@
 // differ (pnpm test:reproducible, which prints the SHA-256 of each module); across machines, only by comparing that digest by hand (a
 // committed digest is planned, #11 step 3). Pure functions, tested; cli.ts runs them.
 
-import { resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 /** A WebAssembly module of the project: what builds it, and what it is called. */
 export interface WasmModule {
@@ -107,12 +107,21 @@ export function commitHashOf(verbose: string): string {
   return commit;
 }
 
+/** A `compiler-artifact` message of cargo: the name of the target it built, and the files it reported. */
+interface CompilerArtifact {
+  /** The target's name, as cargo wrote it (`audio_wasm`). */
+  readonly name: unknown;
+  /** The files it reported, as cargo wrote them. */
+  readonly files: readonly unknown[];
+}
+
 /**
- * The path of `module`, from cargo's JSON messages (one per line): asked of cargo rather
- * than assumed, so that `CARGO_TARGET_DIR` and any layout work.
- * @throws {BuildError} when no message names it, or a line that should be one is not JSON.
+ * The `compiler-artifact` messages of cargo's JSON messages (one per line, the others
+ * passed over), in order.
+ * @throws {BuildError} when a line that should be one is not JSON.
  */
-export function artifactPath(messages: string, module: WasmModule): string {
+function compilerArtifacts(messages: string): CompilerArtifact[] {
+  const found: CompilerArtifact[] = [];
   for (const line of messages.split("\n")) {
     if (!line.startsWith("{")) {
       continue;
@@ -123,10 +132,23 @@ export function artifactPath(messages: string, module: WasmModule): string {
     } catch (error) {
       throw new BuildError(`cargo printed a line that is not JSON (${String(error)})`);
     }
-    const reason: unknown = Reflect.get(Object(message), "reason");
-    const target: unknown = Reflect.get(Object(message), "target");
     const files: unknown = Reflect.get(Object(message), "filenames");
-    if (reason === "compiler-artifact" && Reflect.get(Object(target), "name") === targetName(module) && Array.isArray(files)) {
+    if (Reflect.get(Object(message), "reason") === "compiler-artifact" && Array.isArray(files)) {
+      const reported: readonly unknown[] = files;
+      found.push({ name: Reflect.get(Object(Reflect.get(Object(message), "target")), "name"), files: reported });
+    }
+  }
+  return found;
+}
+
+/**
+ * The path of `module`, from cargo's JSON messages (one per line): asked of cargo rather
+ * than assumed, so that `CARGO_TARGET_DIR` and any layout work.
+ * @throws {BuildError} when no message names it, or a line that should be one is not JSON.
+ */
+export function artifactPath(messages: string, module: WasmModule): string {
+  for (const { name, files } of compilerArtifacts(messages)) {
+    if (name === targetName(module)) {
       const wasm = files.find((file: unknown): file is string => typeof file === "string" && file.endsWith(".wasm"));
       if (wasm !== undefined) {
         return wasm;
@@ -134,6 +156,51 @@ export function artifactPath(messages: string, module: WasmModule): string {
     }
   }
   throw new BuildError(`cargo did not report the ${module.label} (${targetName(module)} .wasm)`);
+}
+
+/**
+ * The rustc option that writes the LLVM IR each crate was optimized to, `<crate>-<hash>.ll`
+ * beside its library in `deps/`, and links as a build without it does: a build given it
+ * makes the same module, bytes for bytes, which `pnpm test:ir` proves on every module it
+ * builds ({@link irProblem}).
+ */
+export const EMIT_IR = "--emit=llvm-ir,link";
+
+/**
+ * The IR files a build of `module` given {@link EMIT_IR} wrote, from cargo's messages and
+ * the module's path `wasm` ({@link artifactPath}), sorted: the module's own crate's, and
+ * one for each library cargo reported for the module's target, built or fresh, in `deps/`
+ * of the module's directory; never a file found there, which a former build may have left.
+ * A library built for the machine (what build scripts and procedural macros use) is in
+ * another directory and has none: rustc's flags reach only the target's crates.
+ * @throws {BuildError} when a line that should be a message is not JSON, or a library of
+ * the target is not named `lib<crate>.rlib`.
+ */
+export function irFilesOf(messages: string, wasm: string, module: WasmModule): string[] {
+  const directory = dirname(wasm);
+  const deps = join(directory, "deps");
+  const found = new Set([join(deps, `${targetName(module)}.ll`)]);
+  for (const { files } of compilerArtifacts(messages)) {
+    for (const file of files) {
+      if (typeof file !== "string" || !file.endsWith(".rlib") || ![directory, deps].includes(dirname(file))) {
+        continue;
+      }
+      const crate = basename(file, ".rlib").slice("lib".length);
+      if (!basename(file).startsWith("lib") || crate === "") {
+        throw new BuildError(`cargo reported a library not named lib<crate>.rlib: ${file}`);
+      }
+      found.add(join(deps, `${crate}.ll`));
+    }
+  }
+  return [...found].sort();
+}
+
+/**
+ * Why `module` built with {@link EMIT_IR} (`withIr`) is not the module it ships (`built`):
+ * they differ. Undefined when they are the same bytes.
+ */
+export function irProblem(built: Uint8Array, withIr: Uint8Array, module: WasmModule): string | undefined {
+  return identical(built, withIr) ? undefined : `the ${module.label} built with its IR emitted differs from its build`;
 }
 
 /**

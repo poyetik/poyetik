@@ -983,6 +983,12 @@ impl Runner for Fake {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing"))
     }
 
+    /// Answers with the bytes of the file as [`Runner::read`] answers, which holds text only:
+    /// a module whose bytes are text (sizes and names under 128) stands for a binary one.
+    fn read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>> {
+        self.read(path).map(String::into_bytes)
+    }
+
     /// Records the file among its files, or fails when the test breaks `write <path>`.
     fn write(&mut self, path: &str, text: &str) -> io::Result<()> {
         let line = format!("write {path}");
@@ -1527,6 +1533,29 @@ fn corpus_answers(fake: &mut Fake) {
 fn other_build_answers(fake: &mut Fake) {
     fused_answer(fake);
     optimized_answer(fake);
+    zero_tests_answer(fake);
+}
+
+/// Gives the fake the IR builds of the zero tests step: each package's one module, which
+/// names no function and has no IR, and a register of comments only.
+fn zero_tests_answer(fake: &mut Fake) {
+    for (key, answer) in [
+        (
+            String::from("capture pnpm --silent test:ir"),
+            String::from("{\"file\":\"m.wasm\",\"wasm\":\"/t/ir/m.wasm\",\"ir\":[]}\n"),
+        ),
+        // The name section's function names: none.
+        (
+            String::from("/t/ir/m.wasm"),
+            String::from("\0asm\u{1}\0\0\0\0\u{8}\u{4}name\u{1}\u{1}\0"),
+        ),
+        (
+            String::from(crate::float_zero::ZERO_TESTS_REGISTER),
+            String::from("# No float test to review.\n"),
+        ),
+    ] {
+        assert!(fake.files.insert(key, answer).is_none(), "fresh fake");
+    }
 }
 
 /// An empty fake on a Linux host, CI's, whatever machine runs the tests: every tool of the
@@ -1990,6 +2019,8 @@ pub(crate) fn expected_checks(full: bool) -> usize {
         1,
         // The optimized build of the host-mode laws.
         1,
+        // The zero tests step.
+        1,
     ]
     .into_iter()
     .sum()
@@ -2227,6 +2258,7 @@ pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
             Action::RegisterNamesGate => "register names gate".to_owned(),
             Action::FusedBuild => "fused build".to_owned(),
             Action::OptimizedBuild => "optimized build".to_owned(),
+            Action::ZeroTests => "zero tests".to_owned(),
             Action::DocTests => "doc tests".to_owned(),
             Action::LoadedFilesGate => "loaded files gate".to_owned(),
             Action::UnviableNamesGate => "unviable names gate".to_owned(),
