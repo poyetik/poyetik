@@ -13,7 +13,7 @@ export function loaded<O extends Output>(rate: number, output?: O): O | number {
 export function stage(rate: number): number;
 /** Accepted: the overload that takes the output. */
 export function stage<O extends Output>(rate: number, output: O): O;
-/** The implementation, which no caller calls, and which the rule does not read. */
-export function stage(rate: number, output?: Output): Output | number {
+/** The implementation, which no caller calls, and which the rule does not read: its `O` is no argument's. */
+export function stage<O extends Output>(rate: number, output?: O): O | number {
   return output ?? rate;
 }
