@@ -942,6 +942,16 @@ pub struct Package {
     /// package order gate ([`package_order_gate`](crate::reviews::package_order_gate)) derives
     /// them from the manifests.
     pub needs: &'static [Setup],
+    /// The halves its mutation testing is split into in CI, each the sources it mutates,
+    /// relative to its directory, or none for a package whose mutation testing is one part.
+    ///
+    /// Each half runs in a part of its own ([`Part::PackageMutation`](crate::parts::Part::PackageMutation)), so that a package
+    /// whose mutants take longer than a Rust shard is not the run's critical path; the final
+    /// part reads both reports ([`Action::SplitReportsGate`](crate::steps::Action::SplitReportsGate)). Stryker makes the
+    /// mutants of a file from that file alone, so a partition of the files is a partition of
+    /// the mutants: the scope gate ([`scope_gate`](crate::reviews::scope_gate)) holds the halves to every
+    /// source Stryker mutates, each in exactly one. Balanced by their mutants' count.
+    pub mutation_halves: &'static [&'static [&'static str]],
 }
 
 impl Package {
@@ -973,6 +983,7 @@ pub const PACKAGES: [Package; 8] = [
         shipped: false,
         outputs: &[],
         needs: &[],
+        mutation_halves: &[],
     },
     Package {
         dir: "tooling/oracle",
@@ -981,6 +992,27 @@ pub const PACKAGES: [Package; 8] = [
         shipped: false,
         outputs: &[],
         needs: &[Setup::ConformanceExport],
+        // Counted on main's run 46301595913 (killed and timed out, 2445 in all): 1229, then
+        // 1216; the first half holds 14 of the 18 mutants that timed out.
+        mutation_halves: &[
+            &[
+                "src/limited.ts",
+                "src/measure.ts",
+                "src/quality.ts",
+                "src/hash.ts",
+                "src/bin.ts",
+            ],
+            &[
+                "src/inputs.ts",
+                "src/oracle.ts",
+                "src/visual-inputs.ts",
+                "src/wav.ts",
+                "src/cli.ts",
+                "src/signal.ts",
+                "src/files.ts",
+                "src/format.ts",
+            ],
+        ],
     },
     Package {
         dir: "tooling/wasm-build",
@@ -990,6 +1022,7 @@ pub const PACKAGES: [Package; 8] = [
         shipped: false,
         outputs: &[],
         needs: &[],
+        mutation_halves: &[],
     },
     Package {
         dir: "bindings/audio-wasm",
@@ -1007,6 +1040,7 @@ pub const PACKAGES: [Package; 8] = [
         shipped: true,
         outputs: &["dist"],
         needs: &[],
+        mutation_halves: &[],
     },
     Package {
         dir: "bindings/visual-wasm",
@@ -1022,6 +1056,7 @@ pub const PACKAGES: [Package; 8] = [
         shipped: true,
         outputs: &["dist"],
         needs: &[],
+        mutation_halves: &[],
     },
     Package {
         dir: "bindings/web-page",
@@ -1030,6 +1065,7 @@ pub const PACKAGES: [Package; 8] = [
         shipped: true,
         outputs: &["dist"],
         needs: &[Setup::Build("bindings/visual-wasm")],
+        mutation_halves: &[],
     },
     Package {
         dir: "apps/playground",
@@ -1042,6 +1078,7 @@ pub const PACKAGES: [Package; 8] = [
             Setup::Build("bindings/visual-wasm"),
             Setup::Build("bindings/web-page"),
         ],
+        mutation_halves: &[],
     },
     Package {
         dir: "apps/roadmap",
@@ -1050,6 +1087,7 @@ pub const PACKAGES: [Package; 8] = [
         shipped: true,
         outputs: &[],
         needs: &[],
+        mutation_halves: &[],
     },
 ];
 

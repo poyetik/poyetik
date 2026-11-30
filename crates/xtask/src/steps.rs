@@ -331,6 +331,15 @@ pub enum Action {
     /// current: [`Action::UnviableGate`] after a complete run, on the reports of every shard
     /// (these paths), together.
     ShardsUnviableGate(Vec<String>),
+    /// Require 100% coverage and every mutant killed in the reports of a TypeScript package
+    /// whose mutation testing ran in halves: [`Action::TypeScriptReportsGate`] on the
+    /// mutation reports of its halves (these paths, in the order of its halves), merged once
+    /// each holds exactly its half's sources ([`merged_halves`](crate::reviews::merged_halves)).
+    SplitReportsGate(Package, Vec<String>),
+    /// Require every TypeScript source of a package whose mutation testing ran in halves to
+    /// be measured and mutated, or reviewed: [`Action::TypeScriptScopeGate`] on the merged
+    /// reports of its halves (these paths), as [`Action::SplitReportsGate`] merges them.
+    SplitScopeGate(Package, Vec<String>),
     /// Record the state of the working tree ([`TreeState`](crate::coverage::TreeState)), for [`Action::TreeUnchanged`].
     TreeRecorded,
     /// Require the working tree to be as [`Action::TreeRecorded`] found it: the checks
@@ -431,6 +440,8 @@ impl Action {
             | Self::DocTests
             | Self::DocCodesChecked
             | Self::ShardsUnviableGate(_)
+            | Self::SplitReportsGate(..)
+            | Self::SplitScopeGate(..)
             | Self::TreeRecorded
             | Self::TreeUnchanged
             | Self::Preflight(_) => false,
@@ -511,6 +522,8 @@ impl Action {
             | Self::WorkflowGate
             | Self::PartsGate
             | Self::ShardsUnviableGate(_)
+            | Self::SplitReportsGate(..)
+            | Self::SplitScopeGate(..)
             | Self::TreeRecorded
             | Self::TreeUnchanged
             | Self::HistoryGate
@@ -2262,26 +2275,34 @@ pub(crate) fn typescript_steps(mode: Mode) -> Vec<(Role, Step)> {
         ));
     }
     for package in PACKAGES {
-        steps.extend(tagged(
-            Role::Proof(Part::Package(package)),
-            package_steps(package, mode),
-        ));
+        steps.extend(package_steps(package, mode));
     }
     steps
 }
 
-/// The steps of `package` in `mode`: each script of its checks, then its mutation testing and
-/// the gates over its reports.
-fn package_steps(package: Package, mode: Mode) -> Vec<Step> {
-    let mut owned: Vec<Step> = package
+/// The steps of `package` in `mode`, each with its role: each script of its checks, then its
+/// mutation testing and the gates over its reports, all its part's own; but for a package
+/// whose mutation testing is split ([`Package::mutation_halves`](crate::workspace::Package::mutation_halves)), its mutation testing
+/// runs in halves and its gates in the final part, over the halves' reports.
+fn package_steps(package: Package, mode: Mode) -> Vec<(Role, Step)> {
+    let own = Role::Proof(Part::Package(package));
+    let (mutation, gates) = if package.mutation_halves.is_empty() {
+        (own, own)
+    } else {
+        (Role::Halved(package), Role::AcrossHalves(package))
+    };
+    let mut owned: Vec<(Role, Step)> = package
         .checks
         .iter()
         .map(|script| {
-            run(
-                &format!("{}: {script}", package.step),
-                "pnpm",
-                &["run", script],
-                Dir::Package(package.dir),
+            (
+                own,
+                run(
+                    &format!("{}: {script}", package.step),
+                    "pnpm",
+                    &["run", script],
+                    Dir::Package(package.dir),
+                ),
             )
         })
         .collect();
@@ -2289,24 +2310,33 @@ fn package_steps(package: Package, mode: Mode) -> Vec<Step> {
         Mode::Changes { .. } => "what changed since the last run",
         Mode::Full { .. } => "every mutant",
     };
-    owned.push(Step {
-        name: format!("Mutation testing of {} ({what})", package.dir),
-        action: Action::Run(stryker_command(package.dir, mode)),
-    });
-    owned.push(Step {
-        name: format!(
-            "TypeScript coverage and mutation reports of {}",
-            package.dir
-        ),
-        action: Action::TypeScriptReportsGate(package),
-    });
-    owned.push(Step {
-        name: format!(
-            "Every TypeScript source of {} measured and mutated, or reviewed",
-            package.dir
-        ),
-        action: Action::TypeScriptScopeGate(package),
-    });
+    owned.push((
+        mutation,
+        Step {
+            name: format!("Mutation testing of {} ({what})", package.dir),
+            action: Action::Run(stryker_command(package.dir, mode)),
+        },
+    ));
+    owned.push((
+        gates,
+        Step {
+            name: format!(
+                "TypeScript coverage and mutation reports of {}",
+                package.dir
+            ),
+            action: Action::TypeScriptReportsGate(package),
+        },
+    ));
+    owned.push((
+        gates,
+        Step {
+            name: format!(
+                "Every TypeScript source of {} measured and mutated, or reviewed",
+                package.dir
+            ),
+            action: Action::TypeScriptScopeGate(package),
+        },
+    ));
     owned
 }
 
@@ -2331,8 +2361,10 @@ pub(crate) const fn default_rank(role: Role) -> Option<u8> {
         Role::Proof(Part::Rust) => Some(1),
         Role::Proof(Part::Coverage) => Some(2),
         Role::Proof(Part::Miri) => Some(3),
-        Role::Proof(Part::Package(_)) => Some(4),
-        Role::Proof(Part::Mutation(_) | Part::VisualMutation | Part::Final)
+        Role::Proof(Part::Package(_)) | Role::Halved(_) | Role::AcrossHalves(_) => Some(4),
+        Role::Proof(
+            Part::Mutation(_) | Part::VisualMutation | Part::PackageMutation(..) | Part::Final,
+        )
         | Role::EveryShard
         | Role::Sharded
         | Role::AcrossShards => Some(5),
@@ -2343,6 +2375,7 @@ pub(crate) const fn default_rank(role: Role) -> Option<u8> {
 pub(crate) const fn owner(role: Role) -> Option<Part> {
     match role {
         Role::Proof(part) => Some(part),
+        Role::Halved(package) | Role::AcrossHalves(package) => Some(Part::Package(package)),
         Role::Frame | Role::Setup(_) | Role::EveryShard | Role::Sharded | Role::AcrossShards => {
             None
         }

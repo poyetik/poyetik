@@ -1841,38 +1841,78 @@ fn coverage_reports(fake: &mut Fake) {
 /// The review, in the fake's register, of the one source of the fake no package measures.
 const SCOPE_REVIEWED: &str = "tooling/config/x.ts: not measured -- a source of the fake\n";
 
-/// A coverage summary like [`TS_COVERED`], measuring `src/a.ts` of the package in `dir`,
-/// with the absolute path Vitest writes.
-fn ts_covered(dir: &str) -> String {
-    TS_COVERED.replacen(
-        "{\"total\"",
-        &format!("{{\"/r/{dir}/src/a.ts\":{{}},\"total\""),
-        1,
-    )
+/// A coverage summary like [`TS_COVERED`], measuring `sources` of the package in `dir`,
+/// with the absolute paths Vitest writes.
+fn ts_covered(dir: &str, sources: &[&str]) -> String {
+    let measured = sources
+        .iter()
+        .map(|source| format!("\"/r/{dir}/{source}\":{{}},"))
+        .collect::<Vec<_>>()
+        .concat();
+    TS_COVERED.replacen("{\"total\"", &format!("{{{measured}\"total\""), 1)
 }
 
-/// Gives every package of `fake` a source, `src/a.ts`, a fully covered, fully killed report
-/// measuring it and a Stryker configuration that hides nothing and mutates it. Each exports
-/// its own constant, as no two packages export one alike (`shared_constants_gate`).
+/// The sources the fake gives `package`: `src/a.ts`, or for a package whose mutation testing
+/// is split, every source its halves name, so that they partition what Stryker mutates.
+pub(crate) fn fake_sources(package: crate::Package) -> Vec<&'static str> {
+    if package.mutation_halves.is_empty() {
+        vec!["src/a.ts"]
+    } else {
+        package.mutation_halves.concat()
+    }
+}
+
+/// The sources the fake gives its packages beyond one each ([`fake_sources`]): those of a
+/// package whose mutation testing is split, which the gates reading every TypeScript source
+/// read too.
+pub(crate) fn extra_fake_sources() -> usize {
+    PACKAGES
+        .iter()
+        .map(|package| fake_sources(*package).len().saturating_sub(1))
+        .sum()
+}
+
+/// Gives every package of `fake` its sources ([`fake_sources`]), a fully covered, fully
+/// killed report measuring them and a Stryker configuration that hides nothing and mutates
+/// them. Each exports its own constants, as no two packages export one alike
+/// (`shared_constants_gate`).
 fn typescript_reports(fake: &mut Fake) {
     for package in PACKAGES {
-        let source = fake.files.insert(
-            format!("{}/src/a.ts", package.dir),
-            format!("export const A = \"{}\";\n", package.dir),
-        );
-        assert!(source.is_none(), "fresh fake");
+        let sources = fake_sources(package);
+        for (index, source) in sources.iter().enumerate() {
+            let held = fake.files.insert(
+                format!("{}/{source}", package.dir),
+                format!(
+                    "export const A{} = \"{}\";\n",
+                    if index == 0 {
+                        String::new()
+                    } else {
+                        index.to_string()
+                    },
+                    package.dir
+                ),
+            );
+            assert!(held.is_none(), "fresh fake");
+        }
         let summary = fake.files.insert(
             format!("{}/coverage/coverage-summary.json", package.dir),
-            ts_covered(package.dir),
+            ts_covered(package.dir, &sources),
         );
         let mutations = if package.dir == "tooling/config" {
-            TS_KILLED_OR_DISABLED
+            TS_KILLED_OR_DISABLED.to_owned()
+        } else if sources == ["src/a.ts"] {
+            TS_KILLED.to_owned()
         } else {
-            TS_KILLED
+            let killed = r#"{"mutants":[{"status":"Killed","mutatorName":"A","location":{"start":{"line":1}}}]}"#;
+            let files: Vec<String> = sources
+                .iter()
+                .map(|source| format!("\"{source}\":{killed}"))
+                .collect();
+            format!("{{\"files\":{{{}}}}}", files.join(","))
         };
         let mutation = fake.files.insert(
             format!("{}/reports/mutation/mutation.json", package.dir),
-            mutations.to_owned(),
+            mutations,
         );
         let config = fake.files.insert(
             format!("{}/stryker.config.json", package.dir),
@@ -1958,9 +1998,14 @@ pub(crate) fn readmes() -> Vec<(String, String)> {
     .collect();
     readmes.extend(PACKAGES.iter().map(|package| {
         let name = package.dir.rsplit('/').next().unwrap_or(package.dir);
+        let rows = fake_sources(*package)
+            .iter()
+            .map(|source| format!("| `{source}` | A module |\n"))
+            .collect::<Vec<_>>()
+            .concat();
         (
             format!("{}/README.md", package.dir),
-            format!("# {name}\n\n| `src/a.ts` | Its one module |\n"),
+            format!("# {name}\n\n{rows}"),
         )
     }));
     readmes
@@ -2207,6 +2252,16 @@ pub(crate) const README_LICENSE: &str = "\n## License\n\n`LicenseRef-PolyForm-Pe
 
 pub(crate) const LOG: &str = "# Changelog\n\nIntro.\n\n## [Unreleased]\n\n### Added\n\n- x\n\n## [0.2.0] - 2026-11-07\n\n## [0.1.10] - 2026-10-01\n\n## [0.1.2] - 2026-09-30\n";
 
+/// The line of a TypeScript gate named `gate` run over `reports`, those of the halves of
+/// `package`'s mutation testing.
+fn over_halves(gate: &str, package: crate::Package, reports: &[String]) -> String {
+    format!(
+        "typescript {gate} gate of {} over {}",
+        package.dir,
+        reports.join(" ")
+    )
+}
+
 pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
     steps
         .iter()
@@ -2251,6 +2306,8 @@ pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
             Action::TypeScriptScopeGate(package) => {
                 format!("typescript scope gate of {}", package.dir)
             }
+            Action::SplitReportsGate(package, reports) => over_halves("reports", *package, reports),
+            Action::SplitScopeGate(package, reports) => over_halves("scope", *package, reports),
             Action::TypeScriptMutationGate { package, extent } => {
                 format!("typescript mutation gate of {} ({extent:?})", package.dir)
             }
@@ -2592,7 +2649,7 @@ pub(crate) const FAKE_WORDS: &str = "forbid node -> box -- the glossary\n";
 
 /// The parts of the full check, by name, in order: the matrix of the CI workflow, then the
 /// final part.
-pub(crate) const PART_NAMES: [&str; 26] = [
+pub(crate) const PART_NAMES: [&str; 28] = [
     "rust",
     "coverage",
     "mutation-0",
@@ -2612,6 +2669,8 @@ pub(crate) const PART_NAMES: [&str; 26] = [
     "gates",
     "tooling-config",
     "tooling-oracle",
+    "tooling-oracle-mutation-0",
+    "tooling-oracle-mutation-1",
     "tooling-wasm-build",
     "bindings-audio-wasm",
     "bindings-visual-wasm",

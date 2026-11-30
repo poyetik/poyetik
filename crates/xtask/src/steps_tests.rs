@@ -962,10 +962,18 @@ fn numbers_its_progress(text: &str) {
     );
 }
 
+/// The reads of the sources the fake gives a split package beyond one
+/// ([`crate::tests::extra_fake_sources`]): twelve each, by each package's reports gate, which
+/// reads every source for its disable comments, and by the gates of every TypeScript file
+/// (counted on a run, 2026-11-30).
+fn split_source_reads() -> usize {
+    crate::tests::extra_fake_sources().saturating_mul(12)
+}
+
 #[test]
 fn runs_every_step_and_reports_success() {
     let mut fake = passing();
-    let constants = shared_constants_reads(&fake);
+    let sources = shared_constants_reads(&fake).saturating_add(split_source_reads());
     let mut out = Vec::new();
     assert_eq!(
         run_steps(&check_steps(CHANGES_MODE), &mut fake, &mut out),
@@ -1017,8 +1025,9 @@ fn runs_every_step_and_reports_success() {
         + text_gate_operations()
         + visual_reads()
         + added_package_operations()
-        // Each package's TypeScript sources, read by the shared constants gate.
-        + constants
+        // Each package's TypeScript sources, read by the shared constants gate, and those a
+        // split package holds beyond one, read by the gates of every source.
+        + sources
         // The dependency information of the loaded-files gate's optimized build.
         + 1
         // The zero tests step: the module each package's IR build prints, then its register,
@@ -1443,6 +1452,8 @@ const fn carries_its_problems_alone(action: &Action) -> bool {
         | Action::TypeScriptReportsGate(_)
         | Action::TypeScriptCoverageGate(_)
         | Action::TypeScriptScopeGate(_)
+        | Action::SplitReportsGate(..)
+        | Action::SplitScopeGate(..)
         | Action::UnsafeGate
         | Action::LibraryLintsGate
         | Action::UnviableGate(_)

@@ -1093,10 +1093,13 @@ pub struct Scope {
     /// The text of its mutation report (Stryker `json`), complete: its `files` are the
     /// sources Stryker read, relative to the package. `None` when the check runs no
     /// mutation testing (the light check): the occurrences only the report shows
-    /// (`mutated, no mutant reported`) are then not read, nor their reviews, which only the report can
-    /// find current (the full check reads them all); every other occurrence and review is
+    /// (`mutated, no mutant reported`) are then not read, nor their reviews, which only the
+    /// report can find current (the full check reads them all); every other occurrence and review is
     /// checked as with one.
     pub mutation: Option<String>,
+    /// The halves its mutation testing is split into in CI
+    /// ([`Package::mutation_halves`](crate::workspace::Package::mutation_halves)), none for a package tested whole.
+    pub halves: &'static [&'static [&'static str]],
 }
 
 /// Whether `rel`, a path relative to its package, is test code: under `test/`, or a test or
@@ -1310,6 +1313,7 @@ pub fn scope_gate(tracked: &[String], scopes: &[Scope], reviewed: &str) -> Resul
                 (None, false) => keys.push(format!("{prefix}{rel}: not measured")),
             }
         }
+        problems.extend(split_problems(dir, scope.halves, &sources, &globs));
         problems.extend(
             globs
                 .iter()
@@ -1342,6 +1346,123 @@ pub fn scope_gate(tracked: &[String], scopes: &[Scope], reviewed: &str) -> Resul
         ),
         problems,
     )
+}
+
+/// The problems of the halves of a package's mutation testing (`halves`, none for a package
+/// tested whole).
+///
+/// Against the sources Stryker mutates in it (`sources`, relative to `dir`, that one of
+/// `globs` matches): each in exactly one half, and every source a half names one of them.
+/// Stryker makes the mutants of a file from that file alone, so the halves then hold every
+/// mutant once.
+fn split_problems(dir: &str, halves: &[&[&str]], sources: &[&str], globs: &[&str]) -> Vec<String> {
+    let mutated: BTreeSet<&str> = sources
+        .iter()
+        .copied()
+        .filter(|rel| {
+            let segments: Vec<&str> = rel.split('/').collect();
+            globs
+                .iter()
+                .any(|glob| glob_matches(&glob.split('/').collect::<Vec<_>>(), &segments))
+        })
+        .collect();
+    let mut problems = Vec::new();
+    let mut named: BTreeMap<&str, usize> = BTreeMap::new();
+    for (half, files) in halves.iter().enumerate() {
+        for file in *files {
+            if let Some(earlier) = named.insert(file, half) {
+                problems.push(format!(
+                    "{dir}/{file} is in two halves of its mutation testing, {earlier} and {half}"
+                ));
+            }
+            if !mutated.contains(file) {
+                problems.push(format!(
+                    "{dir}: half {half} of its mutation testing names {file}, which Stryker does \
+                     not mutate there"
+                ));
+            }
+        }
+    }
+    if !halves.is_empty() {
+        problems.extend(
+            mutated
+                .iter()
+                .filter(|rel| !named.contains_key(*rel))
+                .map(|rel| {
+                    format!(
+                        "{dir}/{rel} is mutated but in no half of its mutation testing \
+                         (`mutation_halves` in xtask's PACKAGES)"
+                    )
+                }),
+        );
+    }
+    problems
+}
+
+/// The mutation report of a package whose mutation testing ran in halves, merged.
+///
+/// `reports`, the report of each of its `halves` in order, become one: the first's fields
+/// with the `files` of all, so that the gates read it as the report of a whole run.
+///
+/// Each report may hold only its half's sources, each once among all: a source with no
+/// statement has no mutant, and Stryker leaves it out, which the scope gate judges on the
+/// merged report ([`scope_gate`]).
+///
+/// # Errors
+///
+/// Returns a report for each half missing or extra, a report that is not a JSON object with
+/// `files`, a source a report holds outside its half, and a source two reports hold.
+pub fn merged_halves(dir: &str, halves: &[&[&str]], reports: &[String]) -> Result<String, Failure> {
+    let mut problems = Vec::new();
+    if reports.len() != halves.len() {
+        problems.push(format!(
+            "{dir}: {} mutation reports for {} halves",
+            reports.len(),
+            halves.len()
+        ));
+    }
+    let mut merged: Option<serde_json::Map<String, serde_json::Value>> = None;
+    let mut files = serde_json::Map::new();
+    for (half, (own, report)) in halves.iter().zip(reports).enumerate() {
+        let parsed = serde_json::from_str::<serde_json::Value>(report).ok();
+        let Some(mut object) = parsed
+            .as_ref()
+            .and_then(serde_json::Value::as_object)
+            .cloned()
+        else {
+            problems.push(format!(
+                "{dir}: the mutation report of half {half} is not a JSON object"
+            ));
+            continue;
+        };
+        let Some(serde_json::Value::Object(held)) = object.remove("files") else {
+            problems.push(format!(
+                "{dir}: the mutation report of half {half} lists no `files`"
+            ));
+            continue;
+        };
+        for (file, entry) in held {
+            if !own.contains(&file.as_str()) {
+                problems.push(format!(
+                    "{dir}: the mutation report of half {half} holds {file}, a source of no half \
+                     or of another"
+                ));
+            }
+            if files.insert(file.clone(), entry).is_some() {
+                problems.push(format!(
+                    "{dir}: {file} is in the mutation reports of two halves"
+                ));
+            }
+        }
+        let _first = merged.get_or_insert(object);
+    }
+    verdict(
+        "the mutation reports of the halves cannot be merged",
+        problems,
+    )?;
+    let mut whole = merged.unwrap_or_default();
+    let _replaced = whole.insert("files".to_owned(), serde_json::Value::Object(files));
+    Ok(serde_json::Value::Object(whole).to_string())
 }
 
 /// The disable comments of `sources` (path and text of each TypeScript file), and a problem
