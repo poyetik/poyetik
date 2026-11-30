@@ -10,7 +10,7 @@
       "column": "next",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-07",
-      "updatedAt": "2026-11-29",
+      "updatedAt": "2026-11-30",
       "tasks": [
         {
           "title": "Version 1: boxes, parameters and cables (spec/patch-format.md, read by audio-patch)",
@@ -46,6 +46,10 @@
         },
         {
           "title": "The document's layers (spec/patch-format.md, \"The document's layers\"): semantics, views and metadata; the render identity, the SHA-256 of the semantics in canonical form, specified with its vectors and read by two independent readers; positions as integers of at most 2^24 in magnitude in a view's unit; endpoints as param and display boxes, a control of the interface view bound to one by its identifier; held by tests that an edit of a view or of the metadata keeps the render identity, that an edit changing the semantics changes it, and that one patch laid out under two locales and two fonts gives the same document bits",
+          "done": false
+        },
+        {
+          "title": "The saved document in canonical text: each layer written in a fixed order (semantics, then views, then metadata), its boxes, cables and entries sorted by identifier, one per line, so that a change of one cable is a one-line diff; a law that writing a document read gives back its bytes, and a test merging two branches' edits through git's text merge",
           "done": false
         }
       ]
