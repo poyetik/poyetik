@@ -2251,6 +2251,9 @@ pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
             Action::TypeScriptReportsGate(package) => {
                 format!("typescript reports gate of {}", package.dir)
             }
+            Action::TypeScriptCoverageGate(package) => {
+                format!("typescript coverage gate of {}", package.dir)
+            }
             Action::StrykerConfigGate => "stryker config gate".to_owned(),
             Action::PackageCheckGate => "package check gate".to_owned(),
             Action::TypeScriptScopeGate(package) => {
@@ -2286,6 +2289,7 @@ pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
             Action::OptimizedBuild => "optimized build".to_owned(),
             Action::ZeroTests => "zero tests".to_owned(),
             Action::DocTests => "doc tests".to_owned(),
+            Action::DocCodesChecked => "doc codes checked".to_owned(),
             Action::LoadedFilesGate => "loaded files gate".to_owned(),
             Action::UnviableNamesGate => "unviable names gate".to_owned(),
             Action::MathLayerGate => "math layer gate".to_owned(),

@@ -1,9 +1,10 @@
 //! Project automation for Poyetik.
 //!
 //! `cargo xtask check` runs every quality check of the repository, in order, and stops
-//! at the first failure, mutation testing only the changes ([`Mode::Changes`]); the
-//! pre-push hook runs it. `cargo xtask check --full` runs every mutant ([`Mode::Full`]);
-//! CI runs it. A green default check proves less than a green full check: see
+//! at the first failure, mutation testing only the changes ([`Mode::Changes`]).
+//! `cargo xtask check --light`, which the pre-push hook runs, checks what the changes reach
+//! and runs no mutation testing. `cargo xtask check --full` runs every mutant
+//! ([`Mode::Full`]); CI runs it. A green default check proves less than a green full check: see
 //! [`Mode`]. The measured choices behind the check's speed are recorded, dated, in the
 //! crate's `README.md`.
 

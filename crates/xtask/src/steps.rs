@@ -180,6 +180,12 @@ pub enum Action {
     FreshDirs(Vec<String>),
     /// Require 100% coverage and every mutant killed in the reports of a TypeScript package.
     TypeScriptReportsGate(Package),
+    /// Require 100% coverage in the coverage report of a TypeScript package, and every
+    /// source of it measured, or reviewed ([`scope_gate`](crate::reviews::scope_gate)
+    /// without a mutation report): the light check's form of
+    /// [`Action::TypeScriptReportsGate`] and [`Action::TypeScriptScopeGate`], for a check
+    /// that runs no mutation testing.
+    TypeScriptCoverageGate(Package),
     /// Require every Stryker configuration to hide no mutant.
     StrykerConfigGate,
     /// Require the `check` script of every package to run exactly the scripts its checks
@@ -280,6 +286,10 @@ pub enum Action {
     /// ([`doc_tests_command`]), after proving on [`DOC_CODES_FIXTURE`] that the code is
     /// checked: its doc test, failing with another code than the one it names, must fail.
     DocTests,
+    /// Prove on [`DOC_CODES_FIXTURE`] that rustdoc checks the error code of a `compile_fail`
+    /// doc test, as [`Action::DocTests`] does first: the light check's control, before the
+    /// doc tests of the crates it reaches.
+    DocCodesChecked,
     /// Build and test the engine core and the boxes with the math layer's fused multiply-add
     /// option ([`fused_command`]), and require the option to have been in force
     /// ([`fused_gate`]).
@@ -413,11 +423,13 @@ impl Action {
             | Self::TypeScriptMutationGate { .. }
             | Self::FreshDirs(_)
             | Self::TypeScriptReportsGate(_)
+            | Self::TypeScriptCoverageGate(_)
             | Self::TypeScriptScopeGate(_)
             | Self::FusedBuild
             | Self::OptimizedBuild
             | Self::ZeroTests
             | Self::DocTests
+            | Self::DocCodesChecked
             | Self::ShardsUnviableGate(_)
             | Self::TreeRecorded
             | Self::TreeUnchanged
@@ -445,6 +457,7 @@ impl Action {
             | Self::RustMutantsOfChanges { .. }
             | Self::RustMutantsOfChangedLines { .. } => true,
             Self::CoverageLocality
+            | Self::DocCodesChecked
             | Self::RustMutants(_)
             | Self::CorpusMutants(_)
             | Self::Conformance
@@ -457,6 +470,7 @@ impl Action {
             | Self::VersionGate
             | Self::FreshDirs(_)
             | Self::TypeScriptReportsGate(_)
+            | Self::TypeScriptCoverageGate(_)
             | Self::StrykerConfigGate
             | Self::PackageCheckGate
             | Self::TypeScriptScopeGate(_)
@@ -878,7 +892,7 @@ fn workspace_static_steps(workspace: CargoWorkspace) -> Vec<Step> {
 }
 
 /// The tests of every crate of `workspace`, the ignored ones included.
-fn workspace_tests_step(workspace: CargoWorkspace) -> Step {
+pub(crate) fn workspace_tests_step(workspace: CargoWorkspace) -> Step {
     cargo_step(
         "Rust tests",
         workspace,

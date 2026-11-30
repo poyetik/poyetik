@@ -475,6 +475,42 @@ fn fails_when_the_scope_gate_cannot_read_its_inputs() {
 }
 
 #[test]
+fn checks_a_package_s_coverage_without_its_mutation_report() {
+    // The light check runs no mutation testing: its gate of a package's coverage passes with no
+    // mutation report on disk, where the full check's gates of the same package fail.
+    let mut unmutated = passing();
+    let removed = unmutated
+        .files
+        .remove("apps/roadmap/reports/mutation/mutation.json");
+    assert!(removed.is_some(), "the fake holds the report");
+    let coverage = [Step {
+        name: "Coverage".to_owned(),
+        action: Action::TypeScriptCoverageGate(PACKAGES[7]),
+    }];
+    assert_eq!(
+        run_steps(&coverage, &mut unmutated, &mut Vec::new()),
+        Ok(()),
+        "no report read"
+    );
+    for (name, action) in [
+        ("Scope", Action::TypeScriptScopeGate(PACKAGES[7])),
+        ("Reports", Action::TypeScriptReportsGate(PACKAGES[7])),
+    ] {
+        let step = [Step {
+            name: name.to_owned(),
+            action,
+        }];
+        assert_eq!(
+            run_steps(&step, &mut unmutated, &mut Vec::new()),
+            failed(format!(
+                "{name}: cannot read apps/roadmap/reports/mutation/mutation.json: missing"
+            )),
+            "{name} reads it"
+        );
+    }
+}
+
+#[test]
 fn knows_a_deletion_by_its_all_zero_object_name() {
     for (object, deletion) in [
         ("0".repeat(40), true),
@@ -2172,10 +2208,46 @@ fn changelog_and_machine_rules() -> Vec<Rule> {
     ]
 }
 
+/// The rules of the light check's own actions: its coverage gate of a package, which reads
+/// no mutation report, and its proof that rustdoc checks the codes.
+fn light_rules() -> Vec<Rule> {
+    vec![
+        (
+            "ts_coverage_gate",
+            Action::TypeScriptCoverageGate(PACKAGES[0]),
+            "step: tooling/config: coverage is not 100%: lines 3/4",
+            |fake| {
+                swap(
+                    fake,
+                    "tooling/config/coverage/coverage-summary.json",
+                    "\"covered\":4",
+                    "\"covered\":3",
+                );
+            },
+        ),
+        (
+            "scope_gate",
+            Action::TypeScriptCoverageGate(PACKAGES[0]),
+            "step: TypeScript sources outside coverage or mutation testing must be reviewed in proof-bypasses.txt: tooling/config/src/b.ts is mutated but not measured: the coverage `include` misses it",
+            |fake| put(fake, "tooling/config/src/b.ts", ""),
+        ),
+        (
+            "doc_tests",
+            Action::DocCodesChecked,
+            "step: the doc tests of crates/xtask/tests/fixtures/doc-codes passed: rustdoc did not check the error code of a compile_fail doc test",
+            |fake| {
+                let fixture = crate::doc_codes_fixture_command().line();
+                fake.files.retain(|path, _| !path.ends_with(&fixture));
+            },
+        ),
+    ]
+}
+
 /// Every rule of the gates of the check.
 fn rules() -> Vec<Rule> {
     [
         rust_rules(),
+        light_rules(),
         dependency_rules(),
         build_rules(),
         package_rules(),
@@ -2378,6 +2450,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::TypeScriptMutationGate { .. } => &["ts_mutation_gate"],
         Action::TypeScriptReportsGate(_) => &["ts_coverage_gate", "ts_mutation_gate"],
         Action::TypeScriptScopeGate(_) => &["scope_gate"],
+        Action::TypeScriptCoverageGate(_) => &["ts_coverage_gate", "scope_gate"],
         Action::UnsafeGate => &["unsafe_gate"],
         Action::LibraryLintsGate => &["library_lints_gate", "no_std_portability_gate"],
         Action::UnviableGate(_) | Action::ShardsUnviableGate(_) => &["unviable_gate"],
@@ -2401,7 +2474,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::FusedBuild => &["fused_gate"],
         Action::OptimizedBuild => &["optimized_gate"],
         Action::ZeroTests => &["zero_tests_gate"],
-        Action::DocTests => &["doc_tests"],
+        Action::DocTests | Action::DocCodesChecked => &["doc_tests"],
         Action::TreeUnchanged => &["tree_gate"],
         Action::MutantLeftGate => &["mutant_left_gate"],
         Action::Preflight(_) => &["preflight_gate"],
@@ -2699,8 +2772,11 @@ fn stops_each_gate_at_whichever_read_fails() {
     // Exact, so that a gate whose calls are no longer all broken, or a new call, shows here
     // (the unviable gate's read of the GPU workspace's report added four, 2026-11-29; the
     // supply-chain step's read of the lock file and capture of the commit's date four more;
-    // the loaded-files gate's optimized build three more; the zero tests step four more).
-    assert_eq!(calls, 1572, "every way each gate's calls fail");
+    // the loaded-files gate's optimized build three more; the zero tests step four more; the
+    // light check's seven, 2026-11-30: its coverage gate's five reads, its summary, the
+    // sources, the Stryker configuration, the summary again and the reviews, each failing one
+    // way, and its doc codes control's one command, failing two ways).
+    assert_eq!(calls, 1579, "every way each gate's calls fail");
 }
 
 #[test]

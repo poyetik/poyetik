@@ -1196,7 +1196,7 @@ fn requires_every_source_mutated_in_the_mutation_report() {
         dir: "p",
         stryker: serde_json::json!({ "mutate": ["src/**/*.ts"] }).to_string(),
         summary,
-        mutation: r#"{"files":{"src/a.ts":{"mutants":[]}}}"#.to_owned(),
+        mutation: Some(r#"{"files":{"src/a.ts":{"mutants":[]}}}"#.to_owned()),
     };
     let context = "TypeScript sources outside coverage or mutation testing must be reviewed in \
                    proof-bypasses.txt";
@@ -1253,7 +1253,7 @@ fn requires_every_source_mutated_in_the_mutation_report() {
         ("{}", "the mutation report lists no `files`"),
     ] {
         let unreadable = crate::Scope {
-            mutation: mutation.to_owned(),
+            mutation: Some(mutation.to_owned()),
             ..only_a.clone()
         };
         assert_eq!(
@@ -1264,6 +1264,70 @@ fn requires_every_source_mutated_in_the_mutation_report() {
             "{mutation}"
         );
     }
+}
+
+#[test]
+fn reads_no_mutation_report_when_the_check_ran_no_mutation_testing() {
+    let tracked: Vec<String> = ["p/src/a.ts", "p/src/b.ts", "p/src/c.ts"]
+        .map(str::to_owned)
+        .to_vec();
+    let statements = serde_json::json!({ "statements": { "total": 2_u64 } });
+    let unmutated = crate::Scope {
+        dir: "p",
+        stryker: serde_json::json!({ "mutate": ["src/a.ts", "src/b.ts"] }).to_string(),
+        summary: serde_json::json!({
+            "/r/p/src/a.ts": statements,
+            "/r/p/src/c.ts": statements,
+            "total": statements,
+        })
+        .to_string(),
+        mutation: None,
+    };
+    let context = "TypeScript sources outside coverage or mutation testing must be reviewed in \
+                   proof-bypasses.txt";
+    assert_eq!(
+        crate::scope_gate(&tracked, core::slice::from_ref(&unmutated), ""),
+        failed(format!(
+            "{context}: 2 problems, listed above\n\
+             p/src/b.ts is mutated but not measured: the coverage `include` misses it\n\
+             not reviewed: p/src/c.ts: measured, not mutated"
+        )),
+        "what the coverage and the configuration show is still refused, a.ts being absent \
+         from no report read"
+    );
+    let reviewed = "p/src/c.ts: measured, not mutated -- r\n\
+                    p/src/a.ts: mutated, no mutant reported -- r\n\
+                    p/src/z.ts: not measured -- r\n";
+    let measured = crate::Scope {
+        stryker: serde_json::json!({ "mutate": ["src/a.ts"] }).to_string(),
+        ..unmutated
+    };
+    assert_eq!(
+        crate::scope_gate(&tracked, core::slice::from_ref(&measured), reviewed),
+        failed(format!(
+            "{context}: 2 problems, listed above\n\
+             not reviewed: p/src/b.ts: not measured\n\
+             stale review: p/src/z.ts: not measured"
+        )),
+        "a review only the report could find current is left out, every other one checked"
+    );
+    assert_eq!(
+        crate::scope_gate(
+            &tracked,
+            &[crate::Scope {
+                mutation: Some(r#"{"files":{"src/a.ts":{}}}"#.to_owned()),
+                ..measured
+            }],
+            reviewed,
+        ),
+        failed(format!(
+            "{context}: 3 problems, listed above\n\
+             not reviewed: p/src/b.ts: not measured\n\
+             stale review: p/src/a.ts: mutated, no mutant reported\n\
+             stale review: p/src/z.ts: not measured"
+        )),
+        "the same reviews with a report: stale"
+    );
 }
 
 #[test]
@@ -1363,7 +1427,7 @@ fn requires_every_typescript_source_measured_and_mutated_or_reviewed() {
         dir: "q",
         stryker: "{".to_owned(),
         summary: String::new(),
-        mutation: String::new(),
+        mutation: Some(String::new()),
     };
     assert_eq!(
         crate::scope_gate(&tracked, &[unreadable], "").map_err(|failure| failure.summary),
@@ -1399,7 +1463,7 @@ fn scope(dir: &'static str, mutate: &[&str], measured: &[&str]) -> crate::Scope 
         dir,
         stryker: serde_json::json!({ "mutate": mutate }).to_string(),
         summary: serde_json::Value::Object(files).to_string(),
-        mutation: serde_json::json!({ "files": reported }).to_string(),
+        mutation: Some(serde_json::json!({ "files": reported }).to_string()),
     }
 }
 
