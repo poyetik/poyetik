@@ -1236,7 +1236,7 @@
         },
         {
           "title": "Reword the reviews of mutants-unviable.txt older than 0.7.0 whose reason names no test (73 on 2026-11-20), each naming the test that kills its mutant's viable variant; then the reasons gate (unviable_reasons_gate) reads every review, not only those added since the last version",
-          "done": false
+          "done": true
         },
         {
           "title": "A gate on deferrals in versioned prose: a sentence saying work is not done yet (not yet, later, until, decided when) cites the roadmap step that ends it, #N step M of a step not done; first find a form precise enough to refuse no honest sentence (on 2026-11-20, 14 of the 17 sentences holding 'not yet' cited no step, most of them no deferral: 'not yet trusted', 'not yet heard')",

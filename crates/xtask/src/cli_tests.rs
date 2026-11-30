@@ -1726,7 +1726,7 @@ fn prints_the_details_of_a_failure_on_stdout_and_one_line_on_stderr() {
             "▶ [{checks}/{checks}] Working tree unchanged by the checks\n  done in 1.5 s\n\
              ✘ 1 of {checks} checks failed in {took}\n\
              not reviewed: crates/a/src/c.rs: replace g -> U with x\n\
-             stale review: crates/a/src/b.rs: replace f -> T with Default::default()\n\
+             stale review: crates/visual-core/src/image.rs: replace f -> T with Default::default()\n\
              Rust unviable mutants reviewed: unviable mutants must be reviewed in \
              {UNVIABLE_REVIEWED}: 2 problems, listed above\n"
         )),

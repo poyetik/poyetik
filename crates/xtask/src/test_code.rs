@@ -235,27 +235,20 @@ fn function_names(text: &str, parts: usize) -> Vec<String> {
         .collect()
 }
 
-/// Checks that the reason of every review of an unviable mutant added since the last
-/// version names a test.
+/// Checks that the reason of every review of an unviable mutant names a test.
 ///
 /// A review's reason ([`UNVIABLE_REVIEWED`], after the line's ` -- `) names the test that
 /// kills its mutant's viable variant, so that a reason cannot rest on an argument no test
 /// holds: at least one of its words written like a function's name of three parts or more
 /// is a test of `sources` (`defined_tests`: a `#[test]` function, or a generic body a test
 /// instantiates; never a helper of test code), [`unviable_names_gate`] holding every such
-/// word to an existing function. Only the reviews `released` (the file at the merge base with
-/// `main`, the last version's) does not hold, line for line, are read: those older,
-/// reasoned before the rule, are reworded at #24 step 166.
+/// word to an existing function.
 ///
 /// # Errors
 ///
-/// Returns every such review whose reason names no test, with its line.
-pub fn unviable_reasons_gate(
-    reviews: &str,
-    released: &str,
-    sources: &[RustSource],
-) -> Result<(), Failure> {
-    review_reasons_gate(UNVIABLE_REVIEWED, reviews, released, sources)
+/// Returns every review whose reason names no test, with its line.
+pub fn unviable_reasons_gate(reviews: &str, sources: &[RustSource]) -> Result<(), Failure> {
+    review_reasons_gate(UNVIABLE_REVIEWED, reviews, sources)
 }
 
 /// [`unviable_reasons_gate`] on `reviews`, the text of `file`, any file of reviewed mutants
@@ -263,21 +256,17 @@ pub fn unviable_reasons_gate(
 ///
 /// # Errors
 ///
-/// Returns every review not in `released` whose reason names no test, with its line.
+/// Returns every review whose reason names no test, with its line.
 pub fn review_reasons_gate(
     file: &str,
     reviews: &str,
-    released: &str,
     sources: &[RustSource],
 ) -> Result<(), Failure> {
     let tests = defined_tests(sources);
-    let released: BTreeSet<&str> = released.lines().collect();
     let problems = reviews
         .lines()
         .zip(1_usize..)
-        .filter(|(line, _)| {
-            !line.starts_with('#') && !line.trim().is_empty() && !released.contains(line)
-        })
+        .filter(|(line, _)| !line.starts_with('#') && !line.trim().is_empty())
         .filter(|(line, _)| {
             let reason = line.split_once(" -- ").map_or("", |(_, reason)| reason);
             !function_names(reason, 3)
@@ -286,8 +275,8 @@ pub fn review_reasons_gate(
         })
         .map(|(_, at)| {
             format!(
-                "{file}:{at}: its reason names no test: a review added since the \
-                 last version names the test that kills its mutant's viable variant"
+                "{file}:{at}: its reason names no test: a review names the test that kills \
+                 its mutant's viable variant"
             )
         })
         .collect();

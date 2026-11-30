@@ -304,8 +304,8 @@ pub enum Action {
     /// (`float_zero::zero_tests`).
     ZeroTests,
     /// Require every function a review of an unviable mutant names to exist
-    /// ([`unviable_names_gate`](crate::test_code::unviable_names_gate)), each review added
-    /// since the last version to name its test
+    /// ([`unviable_names_gate`](crate::test_code::unviable_names_gate)), each review to name
+    /// its test
     /// ([`unviable_reasons_gate`](crate::test_code::unviable_reasons_gate)), every test a
     /// specification names to exist ([`spec_names_gate`](crate::test_code::spec_names_gate)),
     /// and the index of the specifications to name the test of each reader of a file only a
@@ -1859,7 +1859,7 @@ pub(crate) fn proof_steps(mode: Mode) -> Vec<(Role, Step)> {
             action: Action::UntestedTargetsGate,
         },
         Step {
-            name: "Every function a review or a specification names exists, each new review naming its test; each reader of a file only a tool writes is named in the index".to_owned(),
+            name: "Every function a review or a specification names exists, each review naming its test; each reader of a file only a tool writes is named in the index".to_owned(),
             action: Action::UnviableNamesGate,
         },
     ];
