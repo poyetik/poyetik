@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `cargo xtask check --light` (#24 step 213): the static gates, the formatting and lints of each workspace, then the tests, doc tests and coverage of the Rust crates the changes since the merge base with `main` reach and of every crate depending on them (`light_selection`, as the default check's mutation testing widens: a manifest, the lock file, shared test code, declared test data), and the checks of the TypeScript packages they reach (a file of the package, a shared JavaScript file of the root, the crate of its module, the conformance export, or a package it uses), the builds they read first; each crate and package said with the path that reaches it. It runs no mutation testing, Rust or TypeScript, no Miri and no conformance, which a pull request's full CI run proves before `main`: a green light check proves no mutant.
+
+### Changed
+
+- `cargo xtask pre-push` runs `cargo xtask check --light` instead of the default check, and still the full check when a tag is pushed: a push no longer waits on mutation testing, which the pull request's CI run proves before `main`.
+
 ## [0.25.0] - 2026-12-06
 
 ### Added
