@@ -881,8 +881,9 @@ fn frame_on(host: fpenv::host::Word, phase: Binary64) -> (fpenv::host::Word, u32
 }
 
 /// The modes of this architecture's processors that flush subnormal results, each with its
-/// name, the bits of it a processor may lack, and whether it gives a zero (tininess decided
-/// before rounding) with and without those bits.
+/// name, the bits of it a processor may lack, and whether it decides tininess before
+/// rounding (a zero in either half of the range) or after (a zero in the lower half only),
+/// with and without those bits.
 #[cfg(target_arch = "x86_64")]
 const FLUSH_MODES: [(&str, fpenv::host::Word, fpenv::host::Word, bool, bool); 1] = [(
     "FTZ and DAZ: tiny only after rounding",
@@ -893,8 +894,9 @@ const FLUSH_MODES: [(&str, fpenv::host::Word, fpenv::host::Word, bool, bool); 1]
 )];
 
 /// The modes of this architecture's processors that flush subnormal results, each with its
-/// name, the bits of it a processor may lack, and whether it gives a zero (tininess decided
-/// before rounding) with and without those bits. FIZ (bit 0) and AH (bit 1, `FEAT_AFP`),
+/// name, the bits of it a processor may lack, and whether it decides tininess before
+/// rounding (a zero in either half of the range) or after (a zero in the lower half only),
+/// with and without those bits. FIZ (bit 0) and AH (bit 1, `FEAT_AFP`),
 /// which an Apple M2 reads back as zero: FIZ flushes subnormal inputs, none here; AH makes FZ
 /// decide tininess after rounding.
 #[cfg(target_arch = "aarch64")]
@@ -1005,9 +1007,9 @@ fn rounds_no_binary64_output_below_the_smallest_normal_from_a_normal_phase() {
     };
     let sample: Binary64 = osc.frame();
     assert!(sample.raw() >= f64::MIN_POSITIVE, "{:e}", sample.raw());
-    // Near π and 2π, the other zeros of the sine: the binary64 angle nearest them stands
-    // about 2^-52 · π away (π and 2π being irrational), so the box's output is near 2^-52,
-    // far above the smallest normal. Its frames at one half, its neighbors, and the largest
+    // Near π and 2π, the other zeros of the sine: the binary64 angles these phases give
+    // stand between 2^-53 and 2^-49 from them (π and 2π being irrational), and so does the
+    // box's output, far above the smallest normal. Its frames at one half, its neighbors, and the largest
     // phase below one, each above 2^-60 in magnitude.
     for phase_bits in [
         0x3fdf_ffff_ffff_ffff_u64,
@@ -1015,16 +1017,16 @@ fn rounds_no_binary64_output_below_the_smallest_normal_from_a_normal_phase() {
         0x3fe0_0000_0000_0001,
         0x3fef_ffff_ffff_ffff,
     ] {
-        let mut osc = super::Osc {
+        let mut near = super::Osc {
             phase: param(f64::from_bits(phase_bits)),
             increment: Binary64::ZERO,
             rate: param(48_000.0),
         };
-        let sample: Binary64 = osc.frame();
+        let output: Binary64 = near.frame();
         assert!(
-            sample.raw().abs() > f64::from_bits(0x3c30_0000_0000_0000),
+            output.raw().abs() > f64::from_bits(0x3c30_0000_0000_0000),
             "{phase_bits:#x}: {:e} above 2^-60",
-            sample.raw()
+            output.raw()
         );
     }
 }
@@ -1055,9 +1057,16 @@ fn reaches_no_negative_output_below_the_smallest_normal() {
                 "{angle:e}: its sine above 2^-26"
             );
             // And the box's own frame at the phase whose angle rounds to it, the phase kept
-            // below one (an angle above 2π is reached from no phase; the largest below one
-            // gives the nearest binary32 to 2π), is above 2^-26 in magnitude.
-            let phase = (f64::from(angle) / TAU).min(f64::from_bits(0x3fef_ffff_ffff_ffff));
+            // below one: no phase reaches an angle above 2π, so the nearest binary32 to 2π and
+            // the one above it both give the largest phase below one, whose angle rounds to
+            // that nearest one. Each frame is above 2^-26 in magnitude.
+            let below_one = f64::from_bits(0x3fef_ffff_ffff_ffff);
+            let reached = f64::from(angle) / TAU;
+            let phase = if reached < below_one {
+                reached
+            } else {
+                below_one
+            };
             let mut osc = super::Osc {
                 phase: param(phase),
                 increment: Binary64::ZERO,
@@ -1066,7 +1075,7 @@ fn reaches_no_negative_output_below_the_smallest_normal() {
             let sample: Binary32 = osc.frame();
             assert!(
                 f64::from(sample.raw().abs()) > f64::from_bits(0x3e50_0000_0000_0000),
-                "{angle:e}: the box's output {:e} above 2^-26",
+                "{angle:e} (phase {phase:e}): the box's output {:e} above 2^-26",
                 sample.raw()
             );
         }

@@ -1353,6 +1353,10 @@
         {
           "title": "A gate over the optimized LLVM IR of the shipped crates (both libraries and their WebAssembly modules, at the opt-level each ships with) refusing every float comparison with zero and every float class test outside a reviewed list, each entry with its reason, proven to refuse a planted comparison: what #24 step 180's opaque bits hold for the range rule, held for every zero test a host's flush mode could answer otherwise; split from step 180, where it did not stay simple (IR of every shipped crate at its opt-level, an allowlist, a fixture crate)",
           "done": false
+        },
+        {
+          "title": "audio-patch's reading of a format-1 parameter, rounded from the document's number to binary32 just before the parameter flush point, held to a test under each host's flush mode with a number in each half of [2^-126 − 2^-150, 2^-126) and of each sign, as #24 step 194 holds the limiter's product, its crate added to HOST_MODE_PACKAGES; or the place removed by #3 step 7's binary64 parameters, spec/engine-design.md decision 11 and spec/limitations.md updated either way",
+          "done": false
         }
       ]
     },

@@ -12,7 +12,7 @@
 //! types, whose operators are the math layer's, and the compiler refuses any lifting. It
 //! builds for every target; its unit tests build on `x86_64` and aarch64 hosts only, since
 //! the oscillator's are measured under each host's flush mode through `fpenv`, which
-//! supports those two (#24 step 159 runs them on wasm32 and a 32-bit target).
+//! supports those two (#24 step 159 is to run them on wasm32 and a 32-bit target).
 
 #![no_std]
 #![forbid(unsafe_code)]
