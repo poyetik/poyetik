@@ -2,8 +2,8 @@
 
 import { RENDER_FORMATS, type RenderFormat } from "../src/format.ts";
 import { renderHash, STRICT } from "../src/hash.ts";
-import { ImageHasher, LINEAR_RGBA_F32 } from "../src/image-hash.ts";
-import { expectedRow, placement } from "../src/square.ts";
+import { ImageHasher, LINEAR_RGBA_F32, PIXEL_BYTES } from "../src/image-hash.ts";
+import { placement, writeExpectedRow, type Placement } from "../src/square.ts";
 import type { Pieces } from "../src/visual-oracle.ts";
 import type { VisualCase } from "../src/visual-inputs.ts";
 import { parseWav } from "../src/wav.ts";
@@ -146,6 +146,13 @@ export function blessedReferences(hashes: Readonly<Record<string, string>>): str
     .sort(([one], [other]) => Buffer.compare(Buffer.from(one), Buffer.from(other)))
     .map(([name, hash]) => `  ${JSON.stringify(name)}: ${JSON.stringify(hash)}`);
   return `{\n${lines.join(",\n")}\n}\n`;
+}
+
+/** Row `row` of an image `width` pixels wide, the square at `where`, in a buffer of its own. */
+export function expectedRow(where: Placement, width: number, row: number): Uint8Array {
+  const bytes = new Uint8Array(width * PIXEL_BYTES);
+  writeExpectedRow(bytes, where, row);
+  return bytes;
 }
 
 /**
