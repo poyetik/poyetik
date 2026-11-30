@@ -1093,7 +1093,7 @@ pub const OPTIMIZED_CONFIG: &str = "profile.dev.opt-level=2";
 /// The crates whose tests force a host's floating-point mode (`fpenv::host::as_host`).
 ///
 /// Every law that runs code as on a host flushing subnormal numbers, run optimized too by
-/// [`optimized_command`]. Every crate that calls it is listed ([`host_mode_crates_gate`]).
+/// [`optimized_command`]. Every crate that names it is listed ([`host_mode_crates_gate`]).
 pub const HOST_MODE_PACKAGES: [&str; 5] = [
     "audio-boxes",
     "audio-cli",
@@ -1813,7 +1813,7 @@ pub(crate) fn proof_steps(mode: Mode) -> Vec<(Role, Step)> {
             action: Action::CargoConfigGate,
         },
         Step {
-            name: "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an error whole".to_owned(),
+            name: "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an error whole; a crate forcing a host mode runs its laws optimized".to_owned(),
             action: Action::TestCodeGate,
         },
         Step {
