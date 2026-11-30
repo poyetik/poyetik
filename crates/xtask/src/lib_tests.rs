@@ -2415,8 +2415,8 @@ pub(crate) const MAIN_BASE: (&str, &str) = (
     "fed4560000000000000000000000000000000000\n",
 );
 
-/// The commits the history gate is pinned to, written out: `SCOPES_SINCE`,
-/// `CHANGELOG_SINCE`, `BREAKING_SINCE`, then the one commit of `CI_MARKER_EXEMPT`.
+/// The commits the history gate is pinned to, written out, each beside the name of the
+/// constant that holds it.
 pub(crate) const PINS: [(&str, &str); 5] = [
     ("SCOPES_SINCE", "8ff0722ec0273e176d23865891563e8bbe8a1c41"),
     (
