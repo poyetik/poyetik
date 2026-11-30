@@ -69,7 +69,7 @@
       "column": "next",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-09",
-      "updatedAt": "2026-11-26",
+      "updatedAt": "2026-11-30",
       "tasks": [
         {
           "title": "An API specification in spec/, completed at each step of #12 that adds a piece (host settings, events, the return path, state, hot swap, the box contract)",
@@ -84,7 +84,7 @@
           "done": false
         },
         {
-          "title": "A DSP toolkit crate (engine-dsp): proven building blocks (oscillators, filters stable under modulation, smoothers, delay lines, interpolation, oversampling, envelopes, the deterministic FFT) and the math layer; the boxes are built with it",
+          "title": "A DSP toolkit crate (engine-dsp): proven building blocks (oscillators, filters stable under modulation, smoothers, delay lines, interpolation, oversampling, envelopes, the deterministic FFT) and the math layer; the boxes are built with it; the math layer's tangent (the pinned libm's, as its sine is), through which the TPT filters' prewarp g = tan(π·fc/fs) is computed, its argument reduced and its domain near fs/2 bounded and tested",
           "done": false
         },
         {
@@ -1473,12 +1473,12 @@
           "block": 7
         },
         {
-          "title": "Subpatches with their own block size and resampling, a block of 1 frame included; feedback cycles through an explicit delay, single-sample feedback included; delay-free loops resolved per sample (linear exactly, non-linear until a deterministic convergence test holds, at most a cap that is reported when reached), after an in-depth study of the solvers that keeps every option open; a built-in box type's instantaneous response declared as a module's is, with a delay that lets a loop through the box declared per path from an inlet to an outlet, in the box contract too; Plan::build refusing a patch past each size limit of the format with its code, so that a build's time is bounded, tested at the limit and one past it",
+          "title": "Subpatches with their own block size and resampling, a block of 1 frame included; feedback cycles through an explicit delay, single-sample feedback included; delay-free loops resolved per sample (linear exactly, non-linear until a deterministic convergence test holds, at most a cap that is reported when reached), after an in-depth study of the solvers that keeps every option open; a built-in box type's instantaneous response declared as a module's is, with a delay that lets a loop through the box declared per path from an inlet to an outlet, in the box contract too; Plan::build refusing a patch past each size limit of the format with its code, so that a build's time is bounded, tested at the limit and one past it; a plan's build and its render bounded in stack, the build's large buffers allocated on the heap at construction, its depth independent of the patch's size (no recursion over boxes or subpatches), tested on a thread of the smallest stack a supported host gives, named with its source",
           "done": false,
           "block": 7
         },
         {
-          "title": "Latency declared by boxes and compensated automatically, events aligned with the compensated audio",
+          "title": "Latency declared by boxes and compensated automatically, events aligned with the compensated audio; the plan's total latency, its output stage's lookahead included, reported to its host, so that a plugin announces it at activation, and a change of it by a live edit or a setting reported when it takes effect, so that the plugin tells its host again",
           "done": false,
           "block": 7
         },
