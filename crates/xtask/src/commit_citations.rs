@@ -350,10 +350,11 @@ fn signed_by_dependabot(message: &str) -> bool {
 /// Checks how the messages of `log` (the output of [`citations_log_command`]) cite.
 ///
 /// A short id of a deep review's finding (`finding_id`: `B04-1`, its letter the review's
-/// axis or cluster, never the review) comes after its review is named in full, `of the
-/// <ordinal> deep review of <block>`, or in the list of ids that names it (`findings D3-5
-/// and D12-3 of the third deep review of #12 block 3`): the review named once keys every
-/// later short id of the message. A bare decision id, `D15`, comes right after `decision`
+/// axis or cluster, never the review) comes after a review is named in full, `of the
+/// <ordinal> deep review of <block>`, or in the list of ids that names one (`findings D3-5
+/// and D12-3 of the third deep review of #12 block 3`): a review named once lets every later
+/// short id of the message pass, whatever review it belongs to, until #24 step 201 keys each
+/// to its own. A bare decision id, `D15`, comes right after `decision`
 /// or `decisions`, through a list (`decisions D10 and D12`), since alone it reads as a
 /// finding. A word that reads as a commit's hash (`hash_words`) names a commit of `main`
 /// (`main`, the output of [`pins_command`](crate::pins_command)): a commit of a branch is
@@ -504,11 +505,13 @@ fn unreleased_body(changelog: &str) -> &str {
 /// parent's `[Unreleased]` entries, and `[Unreleased]` left empty; a version commit that also
 /// edits an older section is refused by the first rule.
 ///
-/// It reads the commits after the merge base with `main` only, not a pin: every commit of
-/// `main` was read so as a commit of a branch before it reached `main`, which takes a pull
-/// request by a fast-forward after its CI ran this gate, and a commit pushed to `main`
-/// directly through the pre-push hook, which runs it over exactly the commits pushed; so the
-/// check costs what the branch holds, not what the history does. What it does not prove by
+/// It reads the commits after the merge base with `main` only, not a pin: a commit reaches
+/// `main` through a pull request, by a fast-forward after its CI ran this gate, or by a push
+/// to `main` through the pre-push hook, which runs it over exactly the commits pushed; so the
+/// check costs what the branch holds, not what the history does. A commit pushed to `main`
+/// with `--no-verify` (the second exception to the hooks) is read by no run of this gate:
+/// the full run on `main` that follows it starts from that commit as its merge base, until
+/// #24 step 202 reads every commit since a pin. What it does not prove by
 /// itself is the history of `main` before the gate: measured on 2026-11-29, no commit of its
 /// last 876 changes a released section, and `released_sections_gate` holds the tip's
 /// sections to the merge base's. A merge base that cannot be found fails the step before this
