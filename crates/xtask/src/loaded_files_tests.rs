@@ -16,6 +16,22 @@ fn reads_the_files_a_dep_info_file_lists() {
         "each file once, a space unescaped, the targets and comments apart"
     );
     assert_eq!(
+        crate::loaded_files::dep_info_variables(text),
+        vec!["CARGO_MANIFEST_DIR".to_owned()],
+        "the variables read, the files and the other comments apart"
+    );
+    assert_eq!(
+        crate::loaded_files::dep_info_variables(
+            "x-1: a.rs\n\na.rs:\n\n# env-dep:CARGO_PKG_VERSION=0.1.0\n# env-dep:UNSET\n# env-dep:EQ=a=b\n#env-dep:SPACELESS\n# checksum:x\n"
+        ),
+        vec![
+            "CARGO_PKG_VERSION".to_owned(),
+            "UNSET".to_owned(),
+            "EQ".to_owned()
+        ],
+        "a variable set or not, its name up to its first `=`, the comment's one form"
+    );
+    assert_eq!(
         crate::loaded_files::dep_info_files("x-1: a.rs\n\na.rs:\nb.rs\n"),
         Err("a line not as rustc writes dep-info: b.rs".to_owned()),
         "a line of no known form"
@@ -206,6 +222,7 @@ fn refuses_a_file_rustc_loads_where_no_gate_looks() {
         configuration: None,
         of_tests,
         files: files.iter().map(|file| (*file).to_owned()).collect(),
+        variables: Vec::new(),
     };
     let tracked: Vec<String> = [
         "crates/audio-core/src/lib.rs",
@@ -289,6 +306,7 @@ fn accepts_a_validated_shader_of_src_as_code_and_no_other() {
         configuration: None,
         of_tests,
         files: files.iter().map(|file| (*file).to_owned()).collect(),
+        variables: Vec::new(),
     };
     let tracked: Vec<String> = [
         "crates/visual-core/src/lib.rs",
@@ -357,6 +375,7 @@ fn refuses_a_file_rustc_loads_outside_its_crate_or_git() {
         configuration: None,
         of_tests,
         files: files.iter().map(|file| (*file).to_owned()).collect(),
+        variables: Vec::new(),
     };
     let gate = |builds: &[crate::Loaded]| {
         crate::loaded_files_gate(builds, &[]).map_err(|failure| failure.summary)
@@ -509,6 +528,7 @@ fn reads_the_files_real_rustc_loads_for_each_build() {
         configuration,
         of_tests,
         files: files.iter().map(|file| (*file).clone()).collect(),
+        variables: Vec::new(),
     };
     let on_host = read(&[check, test]);
     assert_eq!(
@@ -962,5 +982,42 @@ fn refuses_a_pair_holding_more_than_its_constant() {
             Err("crates/visual-core/src/display.wgsl is a shader a build may read (`VALIDATED_SHADERS` in xtask's loaded_files.rs) that the test `validates_the_library_s_shaders` of crates/visual-gpu/tests/shaders.rs does not validate: add the pair (\"crates/visual-core/src/display.wgsl\", <crate>::<CONSTANT>) there".to_owned()),
             "{pair}: no pair"
         );
+    }
+}
+
+#[test]
+fn refuses_a_read_of_the_version_rustc_records() {
+    let core = crate::RUST_CRATES[0];
+    let build = |of_tests: bool, variables: &[&str]| crate::Loaded {
+        krate: core,
+        target: "audio_core".to_owned(),
+        configuration: Some("fused"),
+        of_tests,
+        files: Vec::new(),
+        variables: variables.iter().map(|name| (*name).to_owned()).collect(),
+    };
+    let tracked = ["crates/audio-core/src/lib.rs".to_owned()];
+    assert_eq!(
+        crate::loaded_files_gate(
+            &[build(
+                false,
+                &["CARGO_MANIFEST_DIR", "CARGO_PKG_NAME", "CARGO_PKG_VERSIONS"]
+            )],
+            &tracked
+        ),
+        Ok(()),
+        "other variables"
+    );
+    for name in crate::test_code::VERSION_VARIABLES {
+        for (of_tests, what) in [(false, "the build"), (true, "the test build")] {
+            assert_eq!(
+                crate::loaded_files_gate(&[build(of_tests, &["CARGO_PKG_NAME", name])], &tracked),
+                failed(format!(
+                    "{what} of `audio_core` (audio-core, fused) reads `{name}`, the version, \
+                     which a version commit changes without widening the mutation testing"
+                )),
+                "{name}, {what}"
+            );
+        }
     }
 }

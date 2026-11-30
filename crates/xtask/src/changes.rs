@@ -488,6 +488,93 @@ pub(crate) fn lock_changes(
     lock_widened(&before, &lock)
 }
 
+/// The tables of a manifest whose `version` is a version of the workspaces' own crates
+/// ([`versions_alone`]): a workspace's shared package fields, and a package's.
+pub(crate) const VERSION_TABLES: [&str; 2] = ["[workspace.package]", "[package]"];
+
+/// Whether `now` differs from `before`, two versions of the Cargo file named `name` (a
+/// manifest, [`CARGO_TOML`], or a lock file, [`LOCK_FILE`]), in the versions of the
+/// workspaces' own crates alone: what a version commit changes.
+///
+/// A manifest: every line that differs is a line `version = "…"` of a table of
+/// [`VERSION_TABLES`], the lines otherwise the same, one for one. A lock file: both are read
+/// entry by entry ([`lock_entries`]), and their entries are the same once an entry with no
+/// source (a crate of the workspace) is keyed on its name alone; a dependency names such a
+/// crate by its name alone unless two entries share it, and then the entries differ.
+/// Anything else, an equal text or one either reader refuses included, is not.
+pub(crate) fn versions_alone(name: &str, before: &str, now: &str) -> bool {
+    if before == now {
+        return false;
+    }
+    if name == CARGO_TOML {
+        let (old, new): (Vec<&str>, Vec<&str>) =
+            (before.split('\n').collect(), now.split('\n').collect());
+        let mut table = "";
+        return old.len() == new.len()
+            && old.iter().zip(&new).all(|(was, is)| {
+                if was.starts_with('[') {
+                    table = was;
+                }
+                was == is
+                    || (VERSION_TABLES.contains(&table)
+                        && lock_value(was, "version").is_some()
+                        && lock_value(is, "version").is_some())
+            });
+    }
+    // Each entry of a lock, an entry with no source keyed on its name alone; `None` when the
+    // lock cannot be read, or two such entries share a name.
+    let unversioned = |lock: &str| {
+        let mut keyed = BTreeMap::new();
+        for ((package, version, source), entry) in lock_entries(lock).ok()? {
+            let version = if source.is_empty() {
+                String::new()
+            } else {
+                version
+            };
+            if keyed.insert((package, version, source), entry).is_some() {
+                return None;
+            }
+        }
+        Some(keyed)
+    };
+    name == LOCK_FILE && unversioned(before).is_some_and(|old| unversioned(now) == Some(old))
+}
+
+/// Whether `path` is a Cargo file of a workspace, its manifest or its lock file, or the
+/// manifest of a crate of [`RUST_CRATES`], whose change since `since` is in the versions of
+/// the workspaces' own crates alone ([`versions_alone`]).
+///
+/// So a version commit widens no mutation testing ([`reach`]): the version is read by no
+/// code a test runs, held by the gates on what rustc records a build read
+/// ([`loaded_files_gate`](crate::loaded_files::loaded_files_gate)) and on what the
+/// sources read ([`test_data_gate`](crate::test_code::test_data_gate)), and, for a
+/// third-party procedural macro, which expands with the environment of the crate it expands
+/// in and leaves no record, by review ([`BUILD_TIME_REVIEWED`](crate::BUILD_TIME_REVIEWED)).
+/// The bytes of a build still change (the version enters the hash of each crate's
+/// symbols): every step comparing built artefacts runs whole, and the crates the file belongs to stay in scope for its
+/// lines ([`in_scope`]). A file that cannot be read here or at `since` is not.
+pub(crate) fn version_change(runner: &mut dyn Runner, since: &str, path: &str) -> bool {
+    let name = match in_crate(path) {
+        None if path == CARGO_TOML || path == LOCK_FILE => path,
+        Some((_, CARGO_TOML)) => CARGO_TOML,
+        Some((krate, LOCK_FILE)) if krate.dir == krate.workspace.dir() => LOCK_FILE,
+        _ => return false,
+    };
+    file_changes(runner, since, path).is_ok_and(|(before, now)| versions_alone(name, &before, &now))
+}
+
+/// The paths of `changed` that may widen the mutation testing ([`reach`]), then those left
+/// out: the Cargo files changed since `since` in versions alone ([`version_change`]).
+pub(crate) fn widening_paths<'path>(
+    runner: &mut dyn Runner,
+    since: &str,
+    changed: impl IntoIterator<Item = &'path str>,
+) -> (Vec<&'path str>, Vec<&'path str>) {
+    changed
+        .into_iter()
+        .partition(|path| !version_change(runner, since, path))
+}
+
 /// Whether `value`, what follows `=` on the line of an entry, holds one whole value on that
 /// line, before an optional comment: its basic strings (`"…"`) closed, every inline table
 /// and array it opens closed in order. A backslash (an escape) or an apostrophe outside a
@@ -1088,9 +1175,11 @@ pub(crate) fn proven_crates(
         .chain(&untracked)
         .map(String::as_str)
         .collect();
-    let voiding = match changed.iter().find(|path| mutation_rule(path)) {
-        Some(path) => format!("{path} changed since, the mutation rules"),
-        None => match reach(runner, &record.commit, changed.iter().copied(), builds) {
+    let voiding = if let Some(path) = changed.iter().find(|path| mutation_rule(path)) {
+        format!("{path} changed since, the mutation rules")
+    } else {
+        let widening = widening_paths(runner, &record.commit, changed.iter().copied()).0;
+        match reach(runner, &record.commit, widening, builds) {
             Reach::Everything { path, unnarrowed } => format!(
                 "{path} changed since{}, what every test depends on",
                 unnarrowed_text(unnarrowed.as_deref())
@@ -1106,7 +1195,7 @@ pub(crate) fn proven_crates(
                     })
                     .collect());
             }
-        },
+        }
     };
     say(
         out,
@@ -1368,8 +1457,18 @@ pub(crate) fn rust_mutants_of_changes(
         );
     }
     say(out, &format!("  the changes since {measured}"))?;
+    let (widening, versions) = widening_paths(runner, &base, changed.iter().map(String::as_str));
+    for path in versions {
+        say(
+            out,
+            &format!(
+                "  {path} changed in the versions of the workspaces' own crates alone: it \
+                 widens to no crate"
+            ),
+        )?;
+    }
     // What every crate builds, read once, for the run and the record alike.
-    let builds = if proof.is_some() || needs_closures(changed.iter().map(String::as_str)) {
+    let builds = if proof.is_some() || needs_closures(widening.iter().copied()) {
         crate_builds(&crates_metadata(runner)?)?
     } else {
         Builds::default()
@@ -1378,7 +1477,7 @@ pub(crate) fn rust_mutants_of_changes(
         Some(record) => proven_crates(runner, out, record, &builds)?,
         None => Vec::new(),
     };
-    let reach = reach(runner, &base, changed.iter().map(String::as_str), &builds);
+    let reach = reach(runner, &base, widening, &builds);
     let scoped = in_scope(&changed, &reach);
     // Each proven crate the check would otherwise have tested is named.
     let skipped: Vec<&RustCrate> = scoped

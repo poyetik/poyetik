@@ -1522,6 +1522,7 @@ fn loaded_files_refusals() -> Vec<String> {
                 configuration: None,
                 of_tests: false,
                 files: vec!["spec/x.json".to_owned()],
+                variables: Vec::new(),
             }],
             &[],
         )

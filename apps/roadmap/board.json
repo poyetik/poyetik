@@ -1444,7 +1444,7 @@
         },
         {
           "title": "The default check widens its Rust mutation testing to no crate for a version commit's Cargo files: a change of Cargo.lock or of a manifest in the versions of the workspaces' own crates alone, since no code a test runs reads the version, held by the loaded-files gate on what rustc records each build read, by the test-data gate on the sources, and by each procedural macro's review in build-time-code.txt",
-          "done": false
+          "done": true
         }
       ]
     },
