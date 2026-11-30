@@ -1065,26 +1065,51 @@ fn holds_the_features_crates_rely_on_real_cargo_metadata_lists() {
         crate::features_gate(&metadata),
         features_failed(&[
             "audio-patch: its dependency on serde_json does not request `float_roundtrip`, \
-             which it relies on: add `features = [\"float_roundtrip\"]` to it in its Cargo.toml"
+             which it relies on: add `features = [\"float_roundtrip\"]` to it in its Cargo.toml",
+            "audio-host: no development dependency on serde_json, whose `float_roundtrip` it \
+             relies on (RELIED_FEATURES)"
         ]),
-        "audio-cli requests it; audio-patch requests another feature only"
+        "audio-cli requests it; audio-patch requests another feature only; audio-host has no \
+         serde_json"
     );
 }
 
 #[test]
 fn refuses_each_way_a_crate_leaves_a_feature_it_relies_on_to_others() {
-    let gate = |cli: &str, patch: &str| {
+    let tested = r#"{"name":"serde_json","kind":"dev","features":["float_roundtrip"]}"#;
+    let gate_with = |cli: &str, patch: &str, host: &str| {
         crate::features_gate(&format!(
-            r#"{{"packages":[{cli}{{"name":"audio-patch","dependencies":[{patch}]}}]}}"#
+            r#"{{"packages":[{cli}{{"name":"audio-patch","dependencies":[{patch}]}},{{"name":"audio-host","dependencies":[{host}]}}]}}"#
         ))
     };
+    let gate = |cli: &str, patch: &str| gate_with(cli, patch, tested);
     let requested = r#"{"name":"serde_json","kind":null,"features":["alloc","float_roundtrip"]}"#;
     let cli = format!(r#"{{"name":"audio-cli","dependencies":[{requested}]}},"#);
     assert_eq!(
         gate(&cli, requested),
         Ok(()),
-        "both request it, beside another"
+        "each requests it, beside another, audio-host's tests through their own"
     );
+    for (host, problem, what) in [
+        (
+            requested,
+            "no development dependency on serde_json, whose `float_roundtrip` it relies on \
+             (RELIED_FEATURES)",
+            "a tests' feature requested by the code's dependency only",
+        ),
+        (
+            r#"{"name":"serde_json","kind":"dev","features":["alloc"]}"#,
+            "its dependency on serde_json does not request `float_roundtrip`, which it relies \
+             on: add `features = [\"float_roundtrip\"]` to it in its Cargo.toml",
+            "its tests' dependency requesting another feature",
+        ),
+    ] {
+        assert_eq!(
+            gate_with(&cli, requested, host),
+            features_failed(&[&format!("audio-host: {problem}")]),
+            "{what}"
+        );
+    }
     let relies = "whose `float_roundtrip` it relies on (RELIED_FEATURES)";
     for (patch, what) in [
         (
