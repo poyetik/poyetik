@@ -110,23 +110,20 @@ fn refuses_reviews_of_mutants_that_no_longer_exist() {
 fn the_default_check_refuses_stale_reviews_of_unviable_mutants() {
     let steps = check_steps(CHANGES_MODE);
     let mut fake = passing();
-    let reviews = "crates/a/src/b.rs: replace f -> T with Default::default() -- T has no \
-                   Default\ncrates/a/src/c.rs: replace h with () -- gone\n";
-    // Both reviews the last version held too, so that no other gate reads them as new.
-    for path in [
-        UNVIABLE_REVIEWED.to_owned(),
-        format!(
-            "capture git show {}:{UNVIABLE_REVIEWED}",
-            crate::tests::MAIN_BASE.1.trim()
-        ),
-    ] {
-        let _stale = fake.files.insert(path, reviews.to_owned());
-    }
+    // Both reviews name their test, so that no other gate refuses them.
+    let reviews = "crates/visual-core/src/image.rs: replace f -> T with Default::default() -- T \
+                   has no Default; killed by traces_a_point_of_its_image\n\
+                   crates/visual-core/src/gone.rs: replace h with () -- gone; killed by \
+                   traces_a_point_of_its_image\n";
+    let _stale = fake
+        .files
+        .insert(UNVIABLE_REVIEWED.to_owned(), reviews.to_owned());
     assert_eq!(
         run_steps(&steps, &mut fake, &mut Vec::new()),
         failed(
             "Rust unviable mutant reviews all current: every review of mutants-unviable.txt \
-             must name a mutant that exists: stale review: crates/a/src/c.rs: replace h with ()"
+             must name a mutant that exists: stale review: crates/visual-core/src/gone.rs: \
+             replace h with ()"
         ),
         "a review of a mutant cargo-mutants no longer lists"
     );
@@ -146,17 +143,13 @@ fn the_default_check_refuses_stale_reviews_of_unviable_mutants() {
     // The GPU workspace's mutants are listed apart, each path from its root: their reviews,
     // which name them from the repository's, are current.
     let mut gpu = passing();
-    let gpu_reviews = "crates/a/src/b.rs: replace f -> T with Default::default() -- T has no \
-                       Default\ncrates/visual-gpu/src/lib.rs: replace h with () -- reviewed\n";
-    for path in [
-        UNVIABLE_REVIEWED.to_owned(),
-        format!(
-            "capture git show {}:{UNVIABLE_REVIEWED}",
-            crate::tests::MAIN_BASE.1.trim()
-        ),
-    ] {
-        let _reviewed = gpu.files.insert(path, gpu_reviews.to_owned());
-    }
+    let gpu_reviews = "crates/visual-core/src/image.rs: replace f -> T with Default::default() -- \
+                       T has no Default; killed by traces_a_point_of_its_image\n\
+                       crates/visual-gpu/src/lib.rs: replace h with () -- reviewed; killed by \
+                       validates_the_library_s_shaders\n";
+    let _reviewed = gpu
+        .files
+        .insert(UNVIABLE_REVIEWED.to_owned(), gpu_reviews.to_owned());
     assert_eq!(
         run_steps(&steps, &mut gpu, &mut Vec::new()),
         Ok(()),

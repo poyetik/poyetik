@@ -1266,7 +1266,7 @@ fn accepts_a_compile_fail_doc_test_naming_its_code_and_every_text_that_is_none()
 }
 
 #[test]
-fn requires_each_review_added_since_the_last_version_to_name_a_test() {
+fn requires_each_review_to_name_a_test() {
     use crate::tests::parsed;
     let sources = parsed(&[
         (
@@ -1298,8 +1298,6 @@ fn requires_each_review_added_since_the_last_version_to_name_a_test() {
             "pub fn production_three_parts() {}\n".to_owned(),
         ),
     ]);
-    let released =
-        "crates/a/src/lib.rs: replace f -> T with Default::default() -- T has no Default\n";
     for killer in [
         "kills_the_viable_variant",
         "generic_body_by_turbofish",
@@ -1307,8 +1305,7 @@ fn requires_each_review_added_since_the_last_version_to_name_a_test() {
     ] {
         assert_eq!(
             crate::unviable_reasons_gate(
-                &format!("{released}crates/a/src/lib.rs: replace k -> T -- killed by {killer}\n"),
-                released,
+                &format!("crates/a/src/lib.rs: replace k -> T -- killed by {killer}\n"),
                 &sources
             ),
             Ok(()),
@@ -1320,49 +1317,44 @@ fn requires_each_review_added_since_the_last_version_to_name_a_test() {
     for helper in ["straight_by_a_helper", "helper_s_own_generic"] {
         assert_eq!(
             crate::unviable_reasons_gate(
-                &format!("{released}crates/a/src/lib.rs: replace k -> T -- killed by {helper}\n"),
-                released,
+                &format!("crates/a/src/lib.rs: replace k -> T -- killed by {helper}\n"),
                 &sources
             ),
             failed(format!(
-                "{UNVIABLE_REVIEWED}:2: its reason names no test: a review added since the \
-                 last version names the test that kills its mutant's viable variant"
+                "{UNVIABLE_REVIEWED}:1: its reason names no test: a review names the test that \
+                 kills its mutant's viable variant"
             )),
             "{helper}: a function of test code that is no test, nor instantiated by one"
         );
     }
-    let added = "crates/a/src/lib.rs: replace g -> T with Default::default() -- T has no Default; \
+    let named = "crates/a/src/lib.rs: replace g -> T with Default::default() -- T has no Default; \
                  the viable variant is killed by kills_the_viable_variant\n";
     assert_eq!(
-        crate::unviable_reasons_gate(
-            &format!("# A comment.\n\n{released}{added}"),
-            released,
-            &sources
-        ),
+        crate::unviable_reasons_gate(&format!("# A comment.\n\n{named}"), &sources),
         Ok(()),
-        "a review the last version held is not read; a new one names its test"
+        "comments and blank lines are not reviews; a review names its test"
     );
     // The review that revealed it (second deep review of visual block 2, B5-1): a reason with a
     // type's argument and no test, which no gate tied to anything.
     let bare = "crates/a/src/lib.rs: replace h -> T with Default::default() -- T has no Default: \
                 every case of production_three_parts is caught\n";
+    // #24 step 166: every review is read, none exempted as one the last version held.
     assert_eq!(
-        crate::unviable_reasons_gate(&format!("{released}{bare}"), released, &sources),
+        crate::unviable_reasons_gate(&format!("{named}{bare}"), &sources),
         failed(format!(
-            "{UNVIABLE_REVIEWED}:2: its reason names no test: a review added since the last \
-             version names the test that kills its mutant's viable variant"
+            "{UNVIABLE_REVIEWED}:2: its reason names no test: a review names the test that \
+             kills its mutant's viable variant"
         )),
         "a function of production code is no test"
     );
     assert_eq!(
         crate::unviable_reasons_gate(
-            &format!("{released}crates/a/src/lib.rs: replace kills_the_viable_variant with ()\n"),
-            released,
+            "crates/a/src/lib.rs: replace kills_the_viable_variant with ()\n",
             &sources
         ),
         failed(format!(
-            "{UNVIABLE_REVIEWED}:2: its reason names no test: a review added since the last \
-             version names the test that kills its mutant's viable variant"
+            "{UNVIABLE_REVIEWED}:1: its reason names no test: a review names the test that \
+             kills its mutant's viable variant"
         )),
         "no reason at all, a test named in the mutant only"
     );

@@ -1427,25 +1427,17 @@ fn test_data_readers(fake: &mut Fake) {
 
 /// The unviable mutants of a passing run, their reviews, and the list of every mutant.
 fn unviable_answers(fake: &mut Fake) {
-    let report = "crates/a/src/b.rs:3:5: replace f -> T with Default::default()\n";
-    let reviewed =
-        "crates/a/src/b.rs: replace f -> T with Default::default() -- T has no Default\n";
+    let report = "crates/visual-core/src/image.rs:3:5: replace f -> T with Default::default()\n";
+    let reviewed = "crates/visual-core/src/image.rs: replace f -> T with Default::default() -- \
+                    T has no Default; killed by traces_a_point_of_its_image\n";
     for (path, text) in [
         (UNVIABLE_REPORT.to_owned(), report.to_owned()),
         // The GPU workspace's run, which found no unviable mutant.
         (super::GPU_UNVIABLE_REPORT.to_owned(), String::new()),
         (UNVIABLE_REVIEWED.to_owned(), reviewed.to_owned()),
-        // The same reviews at the merge base with main: none added since the last version.
-        (
-            format!(
-                "capture git show {}:{UNVIABLE_REVIEWED}",
-                MAIN_BASE.1.trim()
-            ),
-            reviewed.to_owned(),
-        ),
         (
             format!("capture {}", super::mutants_list_command().line()),
-            format!("{report}crates/a/src/b.rs:9:1: replace g with ()\n"),
+            format!("{report}crates/visual-core/src/image.rs:9:1: replace g with ()\n"),
         ),
         (
             format!("capture {}", super::gpu_mutants_list_command().line()),
