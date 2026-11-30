@@ -124,6 +124,9 @@ impl Create<1> for Osc {
         440.0,
         0.0,
         20_000.0,
+        // Exponential, a sweep even in pitch, without a floor (a ramp to or from 0 Hz is
+        // linear), over 20 ms, a convention for click-free automation, not a measurement.
+        audio_core::ParamKind::exponential(20_000, None),
     )];
 
     /// An oscillator from its frequency parameter.

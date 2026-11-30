@@ -18,7 +18,7 @@ pub const BUFFER_ALIGNMENT: u32 = 64;
 
 /// The version of the box contract this engine implements (`spec/box-contract.md`, section
 /// 1), the one a module gives in its header.
-pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(0, 0);
+pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(0, 1);
 
 /// The versions this engine declares, as [`ContractVersion::check`] takes them: the last
 /// minor version it knows of each major it supports, [`CONTRACT_VERSION`] alone before 1.0.

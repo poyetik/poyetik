@@ -71,18 +71,18 @@ fn implements_the_version_its_specification_states_and_declares_it_alone() {
     const SPEC: &str = include_str!("../../../spec/box-contract.md");
     assert_eq!(
         (CONTRACT_VERSION.major(), CONTRACT_VERSION.minor()),
-        (0, 0),
-        "0.0"
+        (0, 1),
+        "0.1"
     );
     assert!(
         SPEC.contains(
-            "**This version of the contract is 0.0**, the one version the engine declares"
+            "**This version of the contract is 0.1**, the one version the engine declares"
         ),
         "the specification states the version implemented"
     );
     assert_eq!(
         SUPPORTED_VERSIONS,
-        &[ContractVersion::new(0, 0)],
+        &[ContractVersion::new(0, 1)],
         "it alone"
     );
     assert_eq!(
@@ -771,15 +771,19 @@ fn finds_the_version_and_the_description_of_a_header() {
 /// which this engine accepts, and an empty description, refused as one whose algorithm version
 /// ends inside it, the cause `spec/box-contract.md`, section 5, names for such a module.
 #[test]
-fn refuses_a_zeroed_header_by_its_empty_description() {
+fn refuses_a_zeroed_header_by_its_version() {
     let memory = [0_u8; 8];
     let header = Header::read(0, Window::whole(&memory)).expect("inside its memory");
     assert_eq!(header.version(), ContractVersion::new(0, 0), "version 0.0");
     assert_eq!(
         header.version().check(SUPPORTED_VERSIONS),
-        Ok(()),
-        "accepted before 1.0"
+        Err(VersionError::Unfrozen {
+            version: ContractVersion::new(0, 0),
+            known: 1,
+        }),
+        "another minor version of major 0"
     );
+    // Its description, were it read, would be refused by its first field too.
     assert_eq!(header.description_bytes(), &b""[..], "an empty description");
     let refused = Description::read(header.description_bytes())
         .err()

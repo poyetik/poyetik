@@ -13,6 +13,7 @@ use core::num::NonZeroU32;
 use core::ops::Deref;
 
 use crate::host::Raw as _;
+use crate::math::ramp::finite_ratio;
 use crate::math::{Constructor, Shown};
 use crate::output::silent_blocks;
 use crate::{BLOCK_SIZE, Binary32, Binary64, Block, Sample, SampleRate, flush};
@@ -89,7 +90,82 @@ pub struct ParamSpec {
     pub(crate) minimum: f64,
     /// Highest accepted value.
     pub(crate) maximum: f64,
+    /// How it takes a message change.
+    pub(crate) kind: ParamKind,
 }
+
+/// How a parameter takes a message change (`spec/engine-design.md`, decision 5).
+///
+/// A continuous parameter ramps along its curve, a stepped or a trigger one changes at its
+/// frame ("Smoothing"). Checked with its parameter's range ([`ParamSpec::of_kind`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ParamKind {
+    /// Ramps on a message change, along `curve`, over `ramp` microseconds, a whole number
+    /// of frames ([`crate::ramp_frames`]); a ramp of 0 changes at its frame.
+    Continuous {
+        /// The shape of its ramps.
+        curve: Curve,
+        /// The duration of its ramps, in microseconds, at most
+        /// [`crate::MAX_RAMP_MICROSECONDS`].
+        ramp: u64,
+    },
+    /// Changes at its frame, never ramps.
+    Stepped,
+    /// Changes at its frame, never ramps: an event, such as a gate or a reset.
+    Trigger,
+}
+
+impl ParamKind {
+    /// Continuous, linear, over `ramp` microseconds.
+    #[must_use]
+    pub const fn linear(ramp: u64) -> Self {
+        Self::Continuous {
+            curve: Curve::Linear,
+            ramp,
+        }
+    }
+
+    /// Continuous, exponential, over `ramp` microseconds, through `floor` to or from zero
+    /// when it has one.
+    #[must_use]
+    pub const fn exponential(ramp: u64, floor: Option<f64>) -> Self {
+        Self::Continuous {
+            curve: Curve::Exponential { floor },
+            ramp,
+        }
+    }
+}
+
+/// The shape of a continuous parameter's ramps ([`crate::Ramp`]). Two curves are equal when
+/// their floors have the same bits, so that a curve equals itself whatever its floor.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub enum Curve {
+    /// Even steps in the parameter's own unit ([`crate::Ramp::linear`]).
+    Linear,
+    /// A constant ratio per frame, so that a sweep is even in pitch or in decibels
+    /// ([`crate::Ramp::exponential`]): for frequency-like and gain-like parameters.
+    Exponential {
+        /// The magnitude a ramp to or from zero runs through, at least 2^-126 and at most
+        /// the range's largest magnitude; without one, a ramp with a zero end is linear.
+        floor: Option<f64>,
+    },
+}
+
+impl PartialEq for Curve {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Linear, Self::Linear) => true,
+            (Self::Exponential { floor }, Self::Exponential { floor: other }) => {
+                floor.map(f64::to_bits) == other.map(f64::to_bits)
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Curve {}
 
 impl ParamSpec {
     /// The parameter `name`, described by `description`, of default value
@@ -125,6 +201,40 @@ impl ParamSpec {
         Self::validated(name, description, default_value, minimum, maximum)
     }
 
+    /// The parameter `name`, as [`ParamSpec::new`] builds it, of kind `kind`.
+    ///
+    /// # Errors
+    ///
+    /// As [`ParamSpec::new`], then, for its kind: [`RangeRule::Ramp`] for a ramp longer
+    /// than [`crate::MAX_RAMP_MICROSECONDS`], then, for an exponential curve,
+    /// [`RangeRule::Floor`] for a floor that is not finite, below 2^-126 or above the
+    /// range's largest magnitude, and [`RangeRule::Ratio`] when the ratio of the range's
+    /// largest magnitude to its least non-zero one, or to the floor, is not finite.
+    pub const fn of_kind(
+        name: &'static str,
+        description: &'static str,
+        default_value: f64,
+        minimum: f64,
+        maximum: f64,
+        kind: ParamKind,
+    ) -> Result<Self, ParamSpecError> {
+        let rule = match range_rule(default_value, minimum, maximum) {
+            Ok(()) => kind_rule(kind, minimum, maximum),
+            refused => refused,
+        };
+        match rule {
+            Ok(()) => Ok(Self {
+                name,
+                description,
+                default_value,
+                minimum,
+                maximum,
+                kind,
+            }),
+            Err(rule) => Err(ParamSpecError { name, rule }),
+        }
+    }
+
     /// [`ParamSpec::new`]'s body, a function of its own so that mutation testing reaches it:
     /// cargo-mutants never mutates a function named `new`.
     ///
@@ -138,16 +248,14 @@ impl ParamSpec {
         minimum: f64,
         maximum: f64,
     ) -> Result<Self, ParamSpecError> {
-        match range_rule(default_value, minimum, maximum) {
-            Ok(()) => Ok(Self {
-                name,
-                description,
-                default_value,
-                minimum,
-                maximum,
-            }),
-            Err(rule) => Err(ParamSpecError { name, rule }),
-        }
+        Self::of_kind(
+            name,
+            description,
+            default_value,
+            minimum,
+            maximum,
+            ParamKind::linear(0),
+        )
     }
 
     /// Its name, used in patches.
@@ -160,6 +268,12 @@ impl ParamSpec {
     #[must_use]
     pub const fn description(&self) -> &'static str {
         self.description
+    }
+
+    /// How it takes a message change.
+    #[must_use]
+    pub const fn kind(&self) -> ParamKind {
+        self.kind
     }
 
     /// Whether `value`, flushed as a plan flushes it (below 2^-126 in magnitude, a zero of
@@ -254,6 +368,14 @@ pub enum RangeRule {
     Width,
     /// The default, flushed, is not within the range: outside it, or not a number.
     Default,
+    /// A continuous parameter's ramp is longer than [`crate::MAX_RAMP_MICROSECONDS`].
+    Ramp,
+    /// An exponential curve's floor is not finite, is below 2^-126 or is above the range's
+    /// largest magnitude.
+    Floor,
+    /// The ratio of an exponential curve's largest magnitude in range to its least non-zero
+    /// one, or to its floor, is not finite: a ramp would take a logarithm that is not.
+    Ratio,
 }
 
 impl RangeRule {
@@ -272,6 +394,13 @@ impl RangeRule {
             Self::Reversed => "its minimum is above its maximum",
             Self::Width => "its width, its maximum less its minimum, is not finite in binary64",
             Self::Default => "its default, flushed, is not within its range",
+            Self::Ramp => "its ramp is longer than the longest, MAX_RAMP_MICROSECONDS",
+            Self::Floor => {
+                "its floor is not finite, is below 2^-126 or is above its largest magnitude"
+            }
+            Self::Ratio => {
+                "the ratio of its largest magnitude to its least, or to its floor, is not finite"
+            }
         }
     }
 }
@@ -315,6 +444,53 @@ pub(crate) const fn range_rule(
         Ok(())
     } else {
         Err(RangeRule::Default)
+    }
+}
+
+/// The rule of a parameter's kind, given a range the range rule accepts: a continuous
+/// parameter's ramp at most [`crate::MAX_RAMP_MICROSECONDS`]; an exponential curve's floor
+/// finite, at least 2^-126 and at most the range's largest magnitude `L`; and `L` over the
+/// least non-zero magnitude in range (2^-126 when the range reaches zero, a flushed value
+/// being zero below it), and over the floor, finite, so that no ramp between two values in
+/// range, or between one and the floor, is refused ([`crate::RampError::Ratio`]): every
+/// ratio of two such magnitudes is at most one of those, and its reciprocal, at least
+/// 2^-1024 when it is finite, is never zero. Every value compared is zero or at least
+/// 2^-126 in magnitude, which no floating-point mode of a host changes.
+pub(crate) const fn kind_rule(
+    kind: ParamKind,
+    minimum: f64,
+    maximum: f64,
+) -> Result<(), RangeRule> {
+    let ParamKind::Continuous { curve, ramp } = kind else {
+        return Ok(());
+    };
+    if ramp > crate::ramp::MAX_RAMP_MICROSECONDS {
+        return Err(RangeRule::Ramp);
+    }
+    let Curve::Exponential { floor } = curve else {
+        return Ok(());
+    };
+    let (low, high) = (minimum.abs(), maximum.abs());
+    let largest = if low > high { low } else { high };
+    let least = if minimum <= 0.0_f64 && 0.0_f64 <= maximum {
+        flush::SMALLEST_NORMAL_32
+    } else if low < high {
+        low
+    } else {
+        high
+    };
+    if let Some(floor) = floor {
+        if !(floor.is_finite() && flush::SMALLEST_NORMAL_32 <= floor && floor <= largest) {
+            return Err(RangeRule::Floor);
+        }
+        if !finite_ratio(largest, floor) {
+            return Err(RangeRule::Ratio);
+        }
+    }
+    if finite_ratio(largest, least) {
+        Ok(())
+    } else {
+        Err(RangeRule::Ratio)
     }
 }
 
@@ -368,6 +544,32 @@ const fn reachable(bound: f64) -> bool {
 /// ```
 /// static FREQUENCY: audio_core::ParamSpec =
 ///     audio_core::param!("frequency", "in hertz", 440.0, 0.0, 20_000.0);
+/// ```
+///
+/// Five arguments give a continuous, linear parameter without a ramp
+/// ([`ParamSpec::new`]); a sixth gives its kind ([`ParamSpec::of_kind`]), which is checked
+/// too:
+///
+/// ```
+/// use audio_core::ParamKind;
+///
+/// static CUTOFF: audio_core::ParamSpec = audio_core::param!(
+///     "cutoff",
+///     "in hertz",
+///     1_000.0,
+///     20.0,
+///     20_000.0,
+///     ParamKind::exponential(20_000, None),
+/// );
+/// ```
+///
+/// A floor above the range's largest magnitude does not compile:
+///
+/// ```compile_fail,E0080
+/// use audio_core::ParamKind;
+///
+/// static HIGH: audio_core::ParamSpec =
+///     audio_core::param!("gain", "", 0.5, 0.0, 1.0, ParamKind::exponential(0, Some(2.0)));
 /// ```
 ///
 /// A default above the maximum, below the minimum, not a number, or below 2^-126 in
@@ -425,6 +627,28 @@ macro_rules! param {
     ($name:expr, $description:expr, $default_value:expr, $minimum:expr, $maximum:expr $(,)?) => {
         const {
             match $crate::ParamSpec::new($name, $description, $default_value, $minimum, $maximum) {
+                ::core::result::Result::Ok(spec) => spec,
+                ::core::result::Result::Err(refused) => ::core::panic!("{}", refused.reason()),
+            }
+        }
+    };
+    (
+        $name:expr,
+        $description:expr,
+        $default_value:expr,
+        $minimum:expr,
+        $maximum:expr,
+        $kind:expr $(,)?
+    ) => {
+        const {
+            match $crate::ParamSpec::of_kind(
+                $name,
+                $description,
+                $default_value,
+                $minimum,
+                $maximum,
+                $kind,
+            ) {
                 ::core::result::Result::Ok(spec) => spec,
                 ::core::result::Result::Err(refused) => ::core::panic!("{}", refused.reason()),
             }

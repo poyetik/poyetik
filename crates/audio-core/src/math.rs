@@ -1357,6 +1357,13 @@ impl Binary64 {
     reason = "IEEE 754 binary64 arithmetic on finite ends, and a duration's product in u128, below 2^96, far from overflow"
 )]
 pub(crate) mod ramp {
+    /// Whether `large / small`, rounded to nearest, is finite: the ratio of two magnitudes
+    /// an exponential ramp may take the logarithm of, `small` at least 2^-126 (or `large` a
+    /// zero), so that no floating-point mode of a host changes the answer.
+    pub(crate) const fn finite_ratio(large: f64, small: f64) -> bool {
+        (large / small).is_finite()
+    }
+
     /// Microseconds in a second, the unit of a ramp's duration.
     const MICROSECONDS: u128 = 1_000_000;
 

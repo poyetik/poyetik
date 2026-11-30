@@ -71,14 +71,15 @@ pub use math::{
 };
 pub use mode::{BoxMode, ExecutionMode};
 pub use object::{
-    AlgorithmVersion, Bound, BoxInstance, Capability, Create, Dispatch, Driven, DrivenValues,
-    Driving, ENGINE_BLOCKS, Factory, Object, ObjectSpec, ParamError, ParamSpec, ParamSpecError,
-    ParamValues, Params, PortSpec, RENDER_RULES_VERSION, RangeRule, Spec, Typed, Values,
+    AlgorithmVersion, Bound, BoxInstance, Capability, Create, Curve, Dispatch, Driven,
+    DrivenValues, Driving, ENGINE_BLOCKS, Factory, Object, ObjectSpec, ParamError, ParamKind,
+    ParamSpec, ParamSpecError, ParamValues, Params, PortSpec, RENDER_RULES_VERSION, RangeRule,
+    Spec, Typed, Values,
 };
 pub use output::{AsComputed, FirstReplaced, LimiterMode, OutputStage, Replaced, StageError};
 pub use patch::{Connection, Node, NodeId, Patch};
 pub use plan::Plan;
-pub use ramp::{MAX_RAMP_FRAMES, Ramp, RampError, ramp_frames};
+pub use ramp::{MAX_RAMP_FRAMES, MAX_RAMP_MICROSECONDS, Ramp, RampError, ramp_frames};
 pub use rate::SampleRate;
 pub use render::{Endless, Lasting, Length, Renderer};
 pub use settings::{

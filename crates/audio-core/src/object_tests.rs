@@ -12,9 +12,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{
-    AlgorithmVersion, BoxInstance, Capability, Create, Dispatch, Driven, DrivenValues, Driving,
-    Object, ObjectSpec, ParamError, ParamSpec, ParamSpecError, ParamValues, PortSpec, Spec, Typed,
-    Values,
+    AlgorithmVersion, BoxInstance, Capability, Create, Curve, Dispatch, Driven, DrivenValues,
+    Driving, Object, ObjectSpec, ParamError, ParamKind, ParamSpec, ParamSpecError, ParamValues,
+    PortSpec, Spec, Typed, Values,
 };
 use crate::host::{ParamBounds, Raw as _};
 use crate::{Binary32, Binary64, Block, Sample, SampleRate};
@@ -920,6 +920,18 @@ fn says_why_a_parameter_is_refused() {
             RangeRule::Default,
             "its default, flushed, is not within its range",
         ),
+        (
+            RangeRule::Ramp,
+            "its ramp is longer than the longest, MAX_RAMP_MICROSECONDS",
+        ),
+        (
+            RangeRule::Floor,
+            "its floor is not finite, is below 2^-126 or is above its largest magnitude",
+        ),
+        (
+            RangeRule::Ratio,
+            "the ratio of its largest magnitude to its least, or to its floor, is not finite",
+        ),
     ] {
         let refused = ParamSpecError { name: "gain", rule };
         assert_eq!(
@@ -1737,4 +1749,230 @@ fn are_errors_of_their_own() {
         ],
         "said as they display"
     );
+}
+
+/// 2^898, the least magnitude whose ratio to 2^-126 is not finite in binary64 (2^1024),
+/// written from its bits so that no computation of the code under test gives it.
+const OVER: f64 = f64::from_bits(0x7810_0000_0000_0000);
+
+/// The rule a spec of range `[minimum, maximum]` (its default its minimum) and kind `kind`
+/// breaks, if any.
+fn kind_verdict(minimum: f64, maximum: f64, kind: ParamKind) -> Option<RangeRule> {
+    ParamSpec::of_kind("p", "x", minimum, minimum, maximum, kind)
+        .err()
+        .map(ParamSpecError::rule)
+}
+
+#[test]
+fn takes_a_ramp_no_rate_refuses_only() {
+    let longest = crate::MAX_RAMP_MICROSECONDS;
+    // The constant is the longest ramp that lasts at most MAX_RAMP_FRAMES frames at the
+    // highest rate: derived here from the conversion itself, one microsecond each side.
+    let rate = SampleRate::new(SampleRate::MAX).expect("the highest rate");
+    assert_eq!(
+        crate::ramp_frames(longest, rate),
+        Ok(crate::MAX_RAMP_FRAMES)
+    );
+    let next = longest.checked_add(1).expect("below u64::MAX");
+    assert_eq!(
+        crate::ramp_frames(next, rate),
+        Err(crate::RampError::TooLong(crate::MAX_RAMP_FRAMES + 1))
+    );
+    let curves: [fn(u64) -> ParamKind; 2] =
+        [ParamKind::linear, |ramp| ParamKind::exponential(ramp, None)];
+    for curve in curves {
+        assert_eq!(kind_verdict(0.0, 1.0, curve(0)), None, "no ramp");
+        assert_eq!(kind_verdict(0.0, 1.0, curve(longest)), None, "the longest");
+        assert_eq!(kind_verdict(0.0, 1.0, curve(next)), Some(RangeRule::Ramp));
+        assert_eq!(
+            kind_verdict(0.0, 1.0, curve(u64::MAX)),
+            Some(RangeRule::Ramp)
+        );
+    }
+    // A range the range rule refuses is refused for its range first.
+    assert_eq!(
+        kind_verdict(1.0, 0.0, ParamKind::linear(u64::MAX)),
+        Some(RangeRule::Reversed)
+    );
+}
+
+#[test]
+fn takes_a_floor_from_2_to_the_minus_126_to_the_largest_magnitude_only() {
+    let exponential = |floor| ParamKind::exponential(0, Some(floor));
+    for (floor, expected) in [
+        (SMALLEST, None),
+        (
+            f64::from_bits(SMALLEST.to_bits() - 1),
+            Some(RangeRule::Floor),
+        ),
+        (0.0_f64, Some(RangeRule::Floor)),
+        (-0.0_f64, Some(RangeRule::Floor)),
+        (-0.5_f64, Some(RangeRule::Floor)),
+        (2.0_f64, None),
+        (
+            f64::from_bits(2.0_f64.to_bits() + 1),
+            Some(RangeRule::Floor),
+        ),
+        (f64::NAN, Some(RangeRule::Floor)),
+        (f64::INFINITY, Some(RangeRule::Floor)),
+    ] {
+        // The largest magnitude is the minimum's here: -2.
+        assert_eq!(
+            kind_verdict(-2.0, 1.0, exponential(floor)),
+            expected,
+            "floor {floor:?}"
+        );
+    }
+    // A floor of a range without zero is still held to it.
+    assert_eq!(
+        kind_verdict(1.0, 4.0, exponential(5.0_f64)),
+        Some(RangeRule::Floor)
+    );
+    // Stepped, trigger and linear parameters have no floor to refuse, nor a ratio.
+    for kind in [ParamKind::Stepped, ParamKind::Trigger, ParamKind::linear(0)] {
+        assert_eq!(kind_verdict(0.0, f64::MAX, kind), None, "{kind:?}");
+    }
+}
+
+#[test]
+fn takes_an_exponential_range_whose_ratios_are_finite_only() {
+    let below = f64::from_bits(OVER.to_bits() - 1);
+    let none = ParamKind::exponential(0, None);
+    for (minimum, maximum, expected) in [
+        // Reaching zero: the least magnitude is 2^-126, so 2^898 is the first refused.
+        (0.0_f64, below, None),
+        (0.0_f64, OVER, Some(RangeRule::Ratio)),
+        (-OVER, 0.0_f64, Some(RangeRule::Ratio)),
+        (-1.0_f64, below, None),
+        (-below, 1.0_f64, None),
+        // Without zero, the bound nearer zero is the least.
+        (1.0_f64, f64::MAX, None),
+        (SMALLEST, below, None),
+        (SMALLEST, OVER, Some(RangeRule::Ratio)),
+        (-OVER, -SMALLEST, Some(RangeRule::Ratio)),
+        (-f64::MAX, -1.0_f64, None),
+        (0.0_f64, 0.0_f64, None),
+    ] {
+        assert_eq!(
+            kind_verdict(minimum, maximum, none),
+            expected,
+            "[{minimum:?}, {maximum:?}]"
+        );
+    }
+    // The ratio to the floor: a range from 1 to the largest binary64 holds no zero, but
+    // its floor is held too.
+    assert_eq!(
+        kind_verdict(0.0, f64::MAX, ParamKind::exponential(0, Some(1.0_f64))),
+        Some(RangeRule::Ratio),
+        "reaching zero, 2^-126 is the least"
+    );
+    assert_eq!(
+        kind_verdict(1.0, f64::MAX, ParamKind::exponential(0, Some(1.0_f64))),
+        None
+    );
+    assert_eq!(
+        kind_verdict(1.0, f64::MAX, ParamKind::exponential(0, Some(SMALLEST))),
+        Some(RangeRule::Ratio),
+        "a floor of 2^-126 under the largest binary64"
+    );
+}
+
+/// The values of `[minimum, maximum]` a ramp may start or end at: its bounds, zeros, the
+/// least magnitudes and units, those within it.
+fn values_in(minimum: f64, maximum: f64) -> Vec<f64> {
+    [minimum, maximum, 0.0, -0.0, SMALLEST, -SMALLEST, 1.0, -1.0]
+        .into_iter()
+        .filter(|value| minimum <= *value && *value <= maximum)
+        .collect()
+}
+
+#[test]
+fn takes_no_exponential_spec_a_ramp_in_its_range_would_refuse() {
+    // The rule's promise: a spec it accepts gives no ratio a ramp refuses, between two
+    // values of its range or a value and its floor, in either direction.
+    let edges = [
+        0.0_f64,
+        -0.0_f64,
+        SMALLEST,
+        -SMALLEST,
+        1.0_f64,
+        -1.0_f64,
+        OVER,
+        -OVER,
+        f64::MAX,
+        -f64::MAX,
+    ];
+    let floors = [
+        None,
+        Some(SMALLEST),
+        Some(1.0_f64),
+        Some(OVER),
+        Some(f64::MAX),
+    ];
+    let mut accepted = 0_u32;
+    for minimum in edges {
+        for maximum in edges {
+            for floor in floors {
+                let kind = ParamKind::exponential(0, floor);
+                if kind_verdict(minimum, maximum, kind).is_some() {
+                    continue;
+                }
+                accepted += 1;
+                for start in values_in(minimum, maximum) {
+                    for target in values_in(minimum, maximum) {
+                        assert!(
+                            crate::Ramp::exponential(start, target, 3, floor).is_ok(),
+                            "[{minimum:?}, {maximum:?}], floor {floor:?}: {start:?} to \
+                             {target:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // The control: how many of the grid's specs the rule accepts, as an independent model
+    // of it (in binary64, written apart in another language, which the tree does not keep)
+    // counted them: fixed by review.
+    assert_eq!(accepted, 87, "the specs the law tried");
+}
+
+#[test]
+fn builds_a_continuous_linear_parameter_without_a_ramp_by_default() {
+    assert_eq!(PARAM.kind(), ParamKind::linear(0));
+    let spec = crate::param!("p", "x", 1.0, 0.0, 2.0, ParamKind::Trigger);
+    assert_eq!(spec.kind(), ParamKind::Trigger);
+    assert_eq!(
+        ParamSpec::of_kind("p", "x", 1.0, 0.0, 2.0, ParamKind::Stepped)
+            .map(|stepped| stepped.kind()),
+        Ok(ParamKind::Stepped)
+    );
+    assert_eq!(
+        ParamKind::exponential(5, Some(0.5_f64)),
+        ParamKind::Continuous {
+            curve: Curve::Exponential {
+                floor: Some(0.5_f64)
+            },
+            ramp: 5
+        }
+    );
+    assert_eq!(
+        ParamKind::linear(7),
+        ParamKind::Continuous {
+            curve: Curve::Linear,
+            ramp: 7
+        }
+    );
+}
+
+#[test]
+fn compares_curves_by_the_bits_of_their_floors() {
+    let exponential = |floor| Curve::Exponential { floor };
+    assert_eq!(Curve::Linear, Curve::Linear);
+    assert_eq!(exponential(None), exponential(None));
+    assert_eq!(exponential(Some(f64::NAN)), exponential(Some(f64::NAN)));
+    assert_ne!(exponential(Some(0.0_f64)), exponential(Some(-0.0_f64)));
+    assert_ne!(exponential(Some(0.5_f64)), exponential(None));
+    assert_ne!(exponential(None), exponential(Some(0.5_f64)));
+    assert_ne!(Curve::Linear, exponential(None));
+    assert_ne!(exponential(None), Curve::Linear);
 }

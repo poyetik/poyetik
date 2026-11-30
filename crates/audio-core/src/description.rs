@@ -12,8 +12,8 @@ use core::fmt;
 
 use crate::abi::address;
 use crate::math::Shown;
-use crate::object::range_rule;
-use crate::{AlgorithmVersion, BoxMode, Capability};
+use crate::object::{kind_rule, range_rule};
+use crate::{AlgorithmVersion, BoxMode, Capability, Curve, MAX_RAMP_MICROSECONDS, ParamKind};
 use crate::{Bound, RangeRule};
 
 /// The longest description a module may give, in bytes: the size a patch document may have
@@ -255,7 +255,8 @@ impl<'bytes> DescribedPort<'bytes> {
 }
 
 /// A parameter of a described box type, its values in binary64 (decision 10), its range one
-/// its default is in.
+/// its default is in, and its kind, which the rule of a parameter's kind accepts with that
+/// range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DescribedParam<'bytes> {
     /// Its name.
@@ -264,6 +265,8 @@ pub struct DescribedParam<'bytes> {
     description: &'bytes str,
     /// The binary64 bits of its default, its minimum and its maximum.
     bits: [u64; 3],
+    /// How it takes a message change.
+    kind: ParamKind,
 }
 
 impl<'bytes> DescribedParam<'bytes> {
@@ -297,6 +300,12 @@ impl<'bytes> DescribedParam<'bytes> {
     #[must_use]
     pub const fn maximum_bits(&self) -> u64 {
         self.bits[2]
+    }
+
+    /// How it takes a message change.
+    #[must_use]
+    pub const fn kind(&self) -> ParamKind {
+        self.kind
     }
 }
 
@@ -599,10 +608,61 @@ impl<'bytes> Reader<'bytes> {
             u64::from_le_bytes(self.take()?),
         ];
         admissible(bits).map_err(|fault| self.refusal(fault))?;
+        self.field = at(Part::Kind);
+        let [code] = self.take()?;
+        let kind = match code {
+            0 => {
+                self.field = at(Part::Curve);
+                let [curve] = self.take()?;
+                let curve = match curve {
+                    0 => Curve::Linear,
+                    1 => {
+                        let floor = u64::from_le_bytes(self.take()?);
+                        Curve::Exponential {
+                            floor: (floor != 0).then_some(f64::from_bits(floor)),
+                        }
+                    }
+                    other => return Err(self.refusal(Fault::Code(other))),
+                };
+                self.field = at(Part::Ramp);
+                let ramp = u64::from_le_bytes(self.take()?);
+                ParamKind::Continuous { curve, ramp }
+            }
+            1 => ParamKind::Stepped,
+            2 => ParamKind::Trigger,
+            other => return Err(self.refusal(Fault::Code(other))),
+        };
+        let [_, minimum, maximum] = bits;
+        let (floor, ramp) = match kind {
+            ParamKind::Continuous {
+                curve: Curve::Exponential { floor: Some(floor) },
+                ramp,
+            } => (floor.to_bits(), ramp),
+            ParamKind::Continuous {
+                curve: Curve::Exponential { floor: None } | Curve::Linear,
+                ramp,
+            } => (0, ramp),
+            ParamKind::Stepped | ParamKind::Trigger => (0, 0),
+        };
+        if let Err(rule) = kind_rule(kind, f64::from_bits(minimum), f64::from_bits(maximum)) {
+            self.field = at(if matches!(rule, RangeRule::Ramp) {
+                Part::Ramp
+            } else {
+                Part::Curve
+            });
+            return Err(self.refusal(Fault::Kind {
+                rule,
+                floor,
+                ramp,
+                minimum,
+                maximum,
+            }));
+        }
         Ok(DescribedParam {
             name,
             description,
             bits,
+            kind,
         })
     }
 }
@@ -711,10 +771,14 @@ pub enum Part {
     Name,
     /// Its description text.
     DescriptionText,
-    /// A port's kind.
+    /// A port's kind, or a parameter's.
     Kind,
     /// A parameter's default, minimum and maximum.
     Values,
+    /// A continuous parameter's curve, an exponential one's floor with it.
+    Curve,
+    /// A continuous parameter's ramp.
+    Ramp,
 }
 
 impl fmt::Display for Part {
@@ -724,6 +788,8 @@ impl fmt::Display for Part {
             Self::DescriptionText => "description text",
             Self::Kind => "kind",
             Self::Values => "values",
+            Self::Curve => "curve",
+            Self::Ramp => "ramp",
         })
     }
 }
@@ -779,6 +845,22 @@ pub enum Fault {
         rule: RangeRule,
         /// The bits of the default, as given.
         value: u64,
+        /// The bits of the minimum.
+        minimum: u64,
+        /// The bits of the maximum.
+        maximum: u64,
+    },
+    /// A parameter's kind that breaks the rule of a parameter's kind with its range (the
+    /// one rule of a built-in box type's [`crate::ParamSpec::of_kind`] too): a ramp too
+    /// long, a floor refused or a ratio that is not finite.
+    Kind {
+        /// The rule the kind breaks: [`RangeRule::Ramp`], [`RangeRule::Floor`] or
+        /// [`RangeRule::Ratio`].
+        rule: RangeRule,
+        /// The bits of the floor, as given, 0 for none.
+        floor: u64,
+        /// The ramp, in microseconds.
+        ramp: u64,
         /// The bits of the minimum.
         minimum: u64,
         /// The bits of the maximum.
@@ -849,9 +931,58 @@ impl fmt::Display for Fault {
                         "the default {}, flushed, is not within [{minimum}, {maximum}]",
                         number(value)
                     ),
+                    rule @ (RangeRule::Ramp | RangeRule::Floor | RangeRule::Ratio) => {
+                        f.write_str(rule.reason())
+                    }
                 }
             }
+            Self::Kind {
+                rule,
+                floor,
+                ramp,
+                minimum,
+                maximum,
+            } => kind_fault(f, rule, floor, ramp, [minimum, maximum]),
         }
+    }
+}
+
+/// Writes [`Fault::Kind`]: the rule `rule` broken by a kind of floor bits `floor` (0 for
+/// none) and of a ramp of `ramp` microseconds, with a range of bounds of bits `range`.
+fn kind_fault(
+    out: &mut fmt::Formatter<'_>,
+    rule: RangeRule,
+    floor: u64,
+    ramp: u64,
+    [minimum, maximum]: [u64; 2],
+) -> fmt::Result {
+    let number = Shown;
+    let (minimum, maximum, floor_shown) = (number(minimum), number(maximum), number(floor));
+    match rule {
+        RangeRule::Ramp => write!(
+            out,
+            "the ramp of {ramp} microseconds is longer than the longest, {MAX_RAMP_MICROSECONDS}"
+        ),
+        RangeRule::Floor => write!(
+            out,
+            "the floor {floor_shown} is not finite, is below 2^-126 or is above the largest \
+             magnitude of [{minimum}, {maximum}]"
+        ),
+        RangeRule::Ratio if floor == 0 => write!(
+            out,
+            "the ratio of the largest magnitude of [{minimum}, {maximum}] to its least \
+             non-zero one is not finite"
+        ),
+        RangeRule::Ratio => write!(
+            out,
+            "the ratio of the largest magnitude of [{minimum}, {maximum}] to its least \
+             non-zero one, or to the floor {floor_shown}, is not finite"
+        ),
+        rule @ (RangeRule::NotFinite(_)
+        | RangeRule::Unreachable(_)
+        | RangeRule::Reversed
+        | RangeRule::Width
+        | RangeRule::Default) => out.write_str(rule.reason()),
     }
 }
 

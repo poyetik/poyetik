@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+use alloc::borrow::ToOwned as _;
 use alloc::format;
 use alloc::string::ToString;
 use alloc::vec;
@@ -12,12 +13,44 @@ use super::{
     PortKind, RESERVED_PORT_KINDS, Response, shown_text, shows_nothing, white_space,
 };
 use crate::tests::{list, port, text};
-use crate::{Bound, BoxMode, Capability, ParamSpec, ParamSpecError, RangeRule};
+use crate::{
+    Bound, BoxMode, Capability, MAX_RAMP_MICROSECONDS, ParamKind, ParamSpec, ParamSpecError,
+    RangeRule,
+};
 
-/// A parameter: its name, its description, then its three values' bits.
+/// A parameter: its name, its description, its three values' bits, then a continuous,
+/// linear kind of a 20 ms ramp ([`linear`]).
 fn param(name: &str, description: &str, values: [f64; 3]) -> Vec<u8> {
+    param_of(name, description, values, &linear(20_000))
+}
+
+/// A parameter: its name, its description, its three values' bits, then the bytes of its
+/// kind, `kind`.
+fn param_of(name: &str, description: &str, values: [f64; 3], kind: &[u8]) -> Vec<u8> {
     let bits = values.map(|value| value.to_bits().to_le_bytes()).concat();
-    [text(name.as_bytes()), text(description.as_bytes()), bits].concat()
+    [
+        text(name.as_bytes()),
+        text(description.as_bytes()),
+        bits,
+        kind.to_vec(),
+    ]
+    .concat()
+}
+
+/// The bytes of a continuous, linear kind of a ramp of `ramp` microseconds.
+fn linear(ramp: u64) -> Vec<u8> {
+    [vec![0, 0], ramp.to_le_bytes().to_vec()].concat()
+}
+
+/// The bytes of a continuous, exponential kind of a ramp of `ramp` microseconds and a floor
+/// of bits `floor` (0 for none).
+fn exponential(floor: u64, ramp: u64) -> Vec<u8> {
+    [
+        vec![0, 1],
+        floor.to_le_bytes().to_vec(),
+        ramp.to_le_bytes().to_vec(),
+    ]
+    .concat()
 }
 
 /// The fields of a description, each replaceable: what a test changes.
@@ -107,6 +140,7 @@ fn reads_every_field() {
                     param.minimum_bits(),
                     param.maximum_bits(),
                 ],
+                param.kind(),
             )
         })
         .collect();
@@ -119,7 +153,8 @@ fn reads_every_field() {
                 0x3fe0_0000_0000_0000,
                 0xbff0_0000_0000_0000,
                 0x4000_0000_0000_0000
-            ]
+            ],
+            ParamKind::linear(20_000)
         )],
         "parameters"
     );
@@ -188,6 +223,9 @@ fn pieces() -> Vec<(Vec<u8>, Field)> {
                 .concat(),
             param_at(0, Part::Values),
         ),
+        (vec![0], param_at(0, Part::Kind)),
+        (vec![0], param_at(0, Part::Curve)),
+        (20_000_u64.to_le_bytes().to_vec(), param_at(0, Part::Ramp)),
         (count(1), Field::Capabilities),
         (vec![0], Field::Capability { index: 0 }),
     ]
@@ -283,6 +321,22 @@ fn refuses_each_code_it_does_not_know() {
             refusal(2, &[code]),
             Some(refused(Field::Response, Fault::Code(code))),
             "response"
+        );
+    }
+    for code in [3, 255] {
+        let params = list(&[param_of("p", "x", [0.0_f64, 0.0_f64, 1.0_f64], &[code])]);
+        assert_eq!(
+            refusal(7, &params),
+            Some(refused(param_at(0, Part::Kind), Fault::Code(code))),
+            "parameter kind"
+        );
+    }
+    for code in [2, 255] {
+        let params = list(&[param_of("p", "x", [0.0_f64, 0.0_f64, 1.0_f64], &[0, code])]);
+        assert_eq!(
+            refusal(7, &params),
+            Some(refused(param_at(0, Part::Curve), Fault::Code(code))),
+            "curve"
         );
     }
     for code in [1, 255] {
@@ -952,6 +1006,9 @@ fn accepts_exactly_what_a_built_in_box_type_may_declare() {
                     Some(RangeRule::Default) => 3,
                     Some(RangeRule::Reversed) => 4,
                     Some(RangeRule::Unreachable(_)) => 5,
+                    Some(rule @ (RangeRule::Ramp | RangeRule::Floor | RangeRule::Ratio)) => {
+                        panic!("{rule:?}: a rule of a kind, which a range alone never breaks")
+                    }
                 };
                 let counted = &mut verdicts[kind];
                 *counted = counted.saturating_add(1);
@@ -1247,4 +1304,235 @@ fn writes_each_hidden_character_as_its_escape() {
         shown_text("low-pass, 12 dB"),
         alloc::borrow::Cow::Borrowed("low-pass, 12 dB")
     ));
+}
+
+#[test]
+fn reads_each_kind_of_parameter_and_its_fields() {
+    let floor = 0.25_f64.to_bits();
+    for (bytes, kind) in [
+        (vec![1], ParamKind::Stepped),
+        (vec![2], ParamKind::Trigger),
+        (linear(0), ParamKind::linear(0)),
+        (
+            linear(u64::from(u32::MAX) + 7),
+            ParamKind::linear(u64::from(u32::MAX) + 7),
+        ),
+        (exponential(0, 3), ParamKind::exponential(3, None)),
+        (
+            exponential(floor, 5),
+            ParamKind::exponential(5, Some(0.25_f64)),
+        ),
+    ] {
+        let described = with(
+            7,
+            &list(&[param_of("p", "x", [0.5_f64, -1.0_f64, 2.0_f64], &bytes)]),
+        );
+        let read = Description::read(&described).expect("a valid kind");
+        let kinds: Vec<_> = read.params().iter().map(DescribedParam::kind).collect();
+        assert_eq!(kinds, [kind], "{bytes:?}");
+    }
+}
+
+#[test]
+fn refuses_every_truncation_of_an_exponential_kind_naming_its_part() {
+    let kind = exponential(0.25_f64.to_bits(), 9);
+    for (cut, part) in [
+        (0, Part::Kind),
+        (1, Part::Curve),
+        (2, Part::Curve),
+        (9, Part::Curve),
+        (10, Part::Ramp),
+        (17, Part::Ramp),
+    ] {
+        let params = [
+            1_u32.to_le_bytes().to_vec(),
+            param_of("p", "x", [0.5_f64, -1.0_f64, 2.0_f64], &kind[..cut]),
+        ]
+        .concat();
+        let bytes = [fields()[..7].concat(), params].concat();
+        assert_eq!(
+            Description::read(&bytes).err(),
+            Some(refused(param_at(0, part), Fault::Truncated)),
+            "cut at {cut}"
+        );
+    }
+}
+
+/// The fault of a kind of floor `floor` (0 for none) and ramp `ramp` breaking `rule` with
+/// the range `[minimum, maximum]`.
+const fn kind_fault(rule: RangeRule, floor: u64, ramp: u64, [minimum, maximum]: [f64; 2]) -> Fault {
+    Fault::Kind {
+        rule,
+        floor,
+        ramp,
+        minimum: minimum.to_bits(),
+        maximum: maximum.to_bits(),
+    }
+}
+
+#[test]
+fn accepts_exactly_the_kinds_a_built_in_box_type_may_declare() {
+    let smallest = f64::from(f32::MIN_POSITIVE);
+    let over = f64::from_bits(0x7810_0000_0000_0000);
+    let bounds = [
+        0.0_f64,
+        -0.0_f64,
+        smallest,
+        -smallest,
+        1.0_f64,
+        -1.0_f64,
+        over.next_down(),
+        over,
+        f64::MAX,
+        f64::MIN,
+    ];
+    let floors = [
+        None,
+        Some(f64::NAN),
+        Some(f64::INFINITY),
+        // +0 is no floor in the bytes ("none"), so it is not given here; -0 is, below.
+        Some(-smallest),
+        Some(smallest.next_down()),
+        Some(smallest),
+        Some(1.0_f64),
+        Some(over),
+        Some(f64::MAX),
+    ];
+    let mut verdicts = [0_u32; 3];
+    for minimum in bounds {
+        for maximum in bounds {
+            // Only ranges the range rule accepts: the kind rule is tried on them alone.
+            let Ok(_) = ParamSpec::new("p", "x", minimum, minimum, maximum) else {
+                continue;
+            };
+            for floor in floors {
+                let kind = ParamKind::exponential(MAX_RAMP_MICROSECONDS, floor);
+                let expected = ParamSpec::of_kind("p", "x", minimum, minimum, maximum, kind)
+                    .err()
+                    .map(ParamSpecError::rule);
+                let floor_bits = floor.map_or(0, f64::to_bits);
+                let bytes = param_of(
+                    "p",
+                    "x",
+                    [minimum, minimum, maximum],
+                    &exponential(floor_bits, MAX_RAMP_MICROSECONDS),
+                );
+                assert_eq!(
+                    refusal(7, &list(&[bytes])),
+                    expected.map(|rule| refused(
+                        param_at(0, Part::Curve),
+                        kind_fault(rule, floor_bits, MAX_RAMP_MICROSECONDS, [minimum, maximum])
+                    )),
+                    "[{minimum:?}, {maximum:?}], floor {floor:?}"
+                );
+                let verdict = match expected {
+                    None => 0,
+                    Some(RangeRule::Floor) => 1,
+                    Some(_) => 2,
+                };
+                let counted = &mut verdicts[verdict];
+                *counted = counted.saturating_add(1);
+            }
+        }
+    }
+    // The control: how many of the 55 accepted ranges by 9 floors each verdict takes, as
+    // an independent model of the rule (in binary64, written apart in another language,
+    // which the tree does not keep) counted them: fixed by review.
+    assert_eq!(verdicts, [105, 301, 89], "accepted, floor, ratio");
+    // A ramp one microsecond too long, named by its part.
+    let one_more = MAX_RAMP_MICROSECONDS + 1;
+    assert_eq!(
+        refusal(
+            7,
+            &list(&[param_of(
+                "p",
+                "x",
+                [0.0_f64, 0.0_f64, 1.0_f64],
+                &linear(one_more)
+            )])
+        ),
+        Some(refused(
+            param_at(0, Part::Ramp),
+            kind_fault(RangeRule::Ramp, 0, one_more, [0.0_f64, 1.0_f64])
+        ))
+    );
+    // A floor of -0 is a floor, below 2^-126, not "none".
+    assert_eq!(
+        refusal(
+            7,
+            &list(&[param_of(
+                "p",
+                "x",
+                [0.0_f64, 0.0_f64, 1.0_f64],
+                &exponential((-0.0_f64).to_bits(), 0)
+            )])
+        ),
+        Some(refused(
+            param_at(0, Part::Curve),
+            kind_fault(
+                RangeRule::Floor,
+                (-0.0_f64).to_bits(),
+                0,
+                [0.0_f64, 1.0_f64]
+            )
+        ))
+    );
+}
+
+#[test]
+fn says_the_kind_of_a_parameter_it_refuses() {
+    let max = MAX_RAMP_MICROSECONDS;
+    for (fault, said) in [
+        (
+            kind_fault(RangeRule::Ramp, 0, max + 1, [0.0_f64, 1.0_f64]),
+            format!(
+                "the ramp of {} microseconds is longer than the longest, {max}",
+                max + 1
+            ),
+        ),
+        (
+            kind_fault(RangeRule::Floor, 2.0_f64.to_bits(), 0, [0.0_f64, 1.0_f64]),
+            "the floor 2.0 is not finite, is below 2^-126 or is above the largest magnitude \
+             of [0.0, 1.0]"
+                .to_owned(),
+        ),
+        (
+            kind_fault(RangeRule::Ratio, 0, 0, [0.0_f64, f64::MAX]),
+            format!(
+                "the ratio of the largest magnitude of [0.0, {:?}] to its least non-zero one \
+                 is not finite",
+                f64::MAX
+            ),
+        ),
+        (
+            kind_fault(RangeRule::Ratio, 1.0_f64.to_bits(), 0, [0.0_f64, f64::MAX]),
+            format!(
+                "the ratio of the largest magnitude of [0.0, {:?}] to its least non-zero one, \
+                 or to the floor 1.0, is not finite",
+                f64::MAX
+            ),
+        ),
+        // A rule of the range in a kind's fault, and one of the kind in a range's, say
+        // their rule's reason: no reader writes them, every variant shows.
+        (
+            kind_fault(RangeRule::Reversed, 0, 0, [1.0_f64, 0.0_f64]),
+            "its minimum is above its maximum".to_owned(),
+        ),
+        (
+            range(RangeRule::Ratio, [0.0_f64, 0.0_f64, 1.0_f64]),
+            "the ratio of its largest magnitude to its least, or to its floor, is not finite"
+                .to_owned(),
+        ),
+    ] {
+        assert_eq!(
+            refused(param_at(0, Part::Curve), fault).to_string(),
+            format!("parameter 0, its curve: {said}"),
+            "{fault:?}"
+        );
+    }
+    assert_eq!(
+        param_at(2, Part::Ramp).to_string(),
+        "parameter 2, its ramp",
+        "the ramp's part"
+    );
 }

@@ -75,6 +75,8 @@ mod tests {
                 for value in [0.0_f64, 0.0_f64, 1.0_f64] {
                     item.extend(value.to_bits().to_le_bytes());
                 }
+                // Stepped, the kind of fewest bytes.
+                item.push(1);
             } else {
                 item.push(0);
             }
@@ -185,8 +187,9 @@ mod tests {
     const PORT_BYTES: usize = 4 + 1 + 4 + 1 + 1;
 
     /// The fewest bytes a parameter takes: its two texts as a port's, then its default, its
-    /// minimum and its maximum in binary64.
-    const PARAM_BYTES: usize = 4 + 1 + 4 + 1 + 3 * 8;
+    /// minimum and its maximum in binary64, then its 8-bit kind, stepped or trigger, which
+    /// has no field.
+    const PARAM_BYTES: usize = 4 + 1 + 4 + 1 + 3 * 8 + 1;
 
     /// The keys a leaf or a branch of the standard library's B-tree holds at most, its
     /// `CAPACITY`: `2 * B - 1`, `B` being 6. Held to the library's layout by
@@ -373,6 +376,8 @@ mod tests {
             for value in [0.0_f64, 0.0_f64, 1.0_f64] {
                 item.extend(value.to_bits().to_le_bytes());
             }
+            // Stepped, the kind of fewest bytes.
+            item.push(1);
             item
         };
         let mut lists = vec![];
@@ -607,7 +612,12 @@ mod tests {
 
             impl Create<$count> for $name {
                 const BOX_MODE: BoxMode = BoxMode::LiveCapable;
-                const PARAMS: &'static [ParamSpec; $count] = &[LEVEL; $count];
+                // A static the constant borrows: 256 specs are more bytes than a stack
+                // array may hold, and a static is never on the stack.
+                const PARAMS: &'static [ParamSpec; $count] = {
+                    static ALL: [ParamSpec; $count] = [LEVEL; $count];
+                    &ALL
+                };
 
                 fn create<S: Sample, const N: usize>(
                     _rate: SampleRate,
@@ -822,6 +832,7 @@ mod tests {
         for value in [0.0_f64, 0.0_f64, 1.0_f64] {
             fewest.extend(value.to_bits().to_le_bytes());
         }
+        fewest.push(2);
         fewest.extend(0_u32.to_le_bytes());
         assert_eq!(
             (

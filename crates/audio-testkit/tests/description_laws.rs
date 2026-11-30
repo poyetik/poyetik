@@ -19,7 +19,9 @@ mod tests {
         BufferRun, Description, Fault, Field, Header, HeaderError, Inputs, Outputs, PortKind,
         Response, RunError, Runs, RunsError, Window,
     };
-    use audio_core::{Binary32, Binary64, BoxMode, Capability, RangeRule, Sample};
+    use audio_core::{
+        Binary32, Binary64, BoxMode, Capability, Curve, ParamKind, RangeRule, Sample,
+    };
     use audio_testkit::heap_operations_during;
     use audio_testkit::runner::{fork, runner};
     use proptest::collection::vec;
@@ -91,6 +93,30 @@ mod tests {
         .prop_map(|bits| bits.map(u64::to_le_bytes).concat())
     }
 
+    /// A parameter's kind and its fields: each kind, mostly valid, or any code.
+    fn kind() -> impl Strategy<Value = Vec<u8>> {
+        let ramp = prop_oneof![
+            39 => 0_u64..1_000_000,
+            1 => any::<u64>(),
+        ]
+        .prop_map(|ramp| ramp.to_le_bytes().to_vec());
+        let floor = prop_oneof![
+            8 => Just(0_u64),
+            31 => (1e-30_f64..1e-3_f64).prop_map(f64::to_bits),
+            1 => value_bits(),
+        ];
+        prop_oneof![
+            12 => ramp.clone().prop_map(|ramp| [vec![0, 0], ramp].concat()),
+            12 => (floor, ramp).prop_map(|(floor, ramp)| {
+                [vec![0, 1], floor.to_le_bytes().to_vec(), ramp].concat()
+            }),
+            7 => prop_oneof![Just(vec![1]), Just(vec![2])],
+            // A curve or a kind of a code this version does not define.
+            1 => (2_u8..=255).prop_map(|curve| vec![0, curve]),
+            1 => (3_u8..=255).prop_map(|kind| vec![kind]),
+        ]
+    }
+
     /// A list of ports.
     fn ports() -> impl Strategy<Value = Vec<u8>> {
         vec((any_text(), any_text(), code(1)), 0..4).prop_map(|ports| {
@@ -105,11 +131,11 @@ mod tests {
 
     /// A description built field by field, each mostly valid.
     fn built() -> impl Strategy<Value = Vec<u8>> {
-        let params = vec((any_text(), any_text(), values()), 0..4).prop_map(|params| {
+        let params = vec((any_text(), any_text(), values(), kind()), 0..4).prop_map(|params| {
             list(
                 &params
                     .into_iter()
-                    .map(|param| <[Vec<u8>; 3]>::from(param).concat())
+                    .map(|param| <[Vec<u8>; 4]>::from(param).concat())
                     .collect::<Vec<_>>(),
             )
         });
@@ -198,6 +224,7 @@ mod tests {
                     text(param.name()),
                     text(param.description()),
                     bits.map(u64::to_le_bytes).concat(),
+                    kind_bytes(param.kind()),
                 ]
                 .concat()
             })
@@ -292,7 +319,19 @@ mod tests {
                 rule: RangeRule::Default,
                 ..
             } => "default",
-            Fault::Range { .. } | _ => "another",
+            Fault::Kind {
+                rule: RangeRule::Ramp,
+                ..
+            } => "ramp",
+            Fault::Kind {
+                rule: RangeRule::Floor,
+                ..
+            } => "floor",
+            Fault::Kind {
+                rule: RangeRule::Ratio,
+                ..
+            } => "ratio",
+            Fault::Range { .. } | Fault::Kind { .. } | _ => "another",
         }
     }
 
@@ -378,8 +417,11 @@ mod tests {
                 "character",
                 "code",
                 "default",
+                "floor",
                 "not UTF-8",
                 "not finite",
+                "ramp",
+                "ratio",
                 "repeated",
                 "reserved",
                 "reversed",
@@ -633,5 +675,26 @@ mod tests {
             Ok(()),
             "binary32"
         );
+    }
+
+    /// The bytes of `kind`, as the format writes them.
+    fn kind_bytes(kind: ParamKind) -> Vec<u8> {
+        match kind {
+            ParamKind::Continuous { curve, ramp } => {
+                let curve = match curve {
+                    Curve::Linear => vec![0],
+                    Curve::Exponential { floor } => [
+                        vec![1],
+                        floor.map_or(0, f64::to_bits).to_le_bytes().to_vec(),
+                    ]
+                    .concat(),
+                    other => panic!("{other:?}: a curve this law does not write"),
+                };
+                [vec![0], curve, ramp.to_le_bytes().to_vec()].concat()
+            }
+            ParamKind::Stepped => vec![1],
+            ParamKind::Trigger => vec![2],
+            other => panic!("{other:?}: a kind this law does not write"),
+        }
     }
 }

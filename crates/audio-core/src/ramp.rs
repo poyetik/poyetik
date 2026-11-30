@@ -20,6 +20,12 @@ use crate::math::ramp::{
 /// linear ramp lies between its two ends (`spec/measurements.md`, "Ramps", step 2).
 pub const MAX_RAMP_FRAMES: u64 = 1 << 50;
 
+/// The longest ramp a parameter declares, in microseconds.
+///
+/// The longest that lasts at most [`MAX_RAMP_FRAMES`] at the highest sample rate,
+/// [`SampleRate::MAX`], so that [`ramp_frames`] never refuses a declared ramp at any rate.
+pub const MAX_RAMP_MICROSECONDS: u64 = 2_932_031_007_402_667;
+
 /// The bits of a binary64 value but its sign: all zero for a zero of either sign, so that
 /// equal ends, whose width is a zero, are told apart from the bits alone.
 const MAGNITUDE: u64 = 0x7fff_ffff_ffff_ffff;
