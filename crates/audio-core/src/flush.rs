@@ -4,8 +4,10 @@
 //! engine flushes at defined points itself (every box output and every recursive state,
 //! each frame; every parameter when a plan is built; every sample read from a module's
 //! memory; every sample delivered to a host),
-//! so that every target computes the same bits, no host mode changes a delivered one,
-//! and recursive tails never slow down on subnormal arithmetic.
+//! so that every target computes the same bits, a host mode changes no bit an operation
+//! rounding exactly gives (but a result rounded into [2^-126 − 2^-150, 2^-126) just
+//! before a flush point: decision 11, **Browsers**), and recursive tails never slow down on
+//! subnormal arithmetic.
 
 #![cfg_attr(not(test), forbid(clippy::arithmetic_side_effects))]
 
@@ -76,8 +78,9 @@ pub(crate) const fn parameter(value: f64) -> f64 {
 /// The bits of `value`, hidden from the optimizer as the bits of a float.
 ///
 /// An optimizing build may turn an integer test of a float's bits into a float comparison
-/// it holds equal under IEEE arithmetic: at opt-level 2, LLVM turned the zero test of
-/// [`kept_as_parameter`] into `fcmp oeq …, 0.0`, which a host flushing subnormal numbers
+/// it holds equal under IEEE arithmetic: at opt-level 2, LLVM turned the zero test of the
+/// range rule's reachable bound, as written before [`kept_as_parameter`] took its bits
+/// through this function, into `fcmp oeq …, 0.0`, which a host flushing subnormal numbers
 /// answers true for -2^-1074 (#24 step 180, measured on aarch64 on 2026-11-27). Bits read
 /// through [`core::hint::black_box`] are an integer the optimizer cannot trace back to a
 /// float, so every test of them stays an integer test whatever the host's mode. It costs a

@@ -349,25 +349,31 @@ fn to_binary32(value: f64) -> u32 {
 }
 
 #[test]
-fn flushes_before_rounding_to_binary32_on_aarch64_only() {
-    // ±(2^-126 - 2^-152), which IEEE rounds to nearest up to ±2^-126, the smallest normal
-    // binary32 (0x0080_0000, its sign apart). Under flush-to-zero, x86_64 decides tininess
-    // after rounding and keeps it; aarch64 (AH clear) decides it before rounding and gives a
-    // zero of its sign: the one value range, a magnitude in [2^-126 - 2^-150, 2^-126), where
+fn flushes_at_the_rounding_to_binary32_as_each_mode_decides_tininess() {
+    // A magnitude in [2^-126 - 2^-150, 2^-126), which IEEE rounds to nearest up to ±2^-126,
+    // the smallest normal binary32 (0x0080_0000, its sign apart): the one value range where
     // a host's flush changes a sample at delivery, after which the engine's own flush cannot
-    // undo it.
-    // With AH set (`FEAT_AFP`), aarch64 decides tininess after rounding, as x86_64 does: a
-    // row observed only where a processor has AH, which an Apple M2 reads back as zero.
-    // Each sign: the bits of the binary64 value, and the sign bit of the binary32 given.
-    for (bits, sign) in [
-        (0x380f_ffff_f800_0000_u64, 0_u32),
-        (0xb80f_ffff_f800_0000, 0x8000_0000),
+    // undo it. aarch64 (AH clear) decides tininess before rounding and gives a zero of its
+    // sign over the whole range. x86_64's flush-to-zero, and aarch64's with AH set
+    // (`FEAT_AFP`, a row observed only where a processor has AH, which an Apple M2 reads
+    // back as zero), decide it after rounding to 24 bits as if the exponent had no lower
+    // limit: in the upper half, [2^-126 - 2^-151, 2^-126), the value rounds up to 2^-126
+    // and is kept (2^-126 - 2^-152); in the lower half, [2^-126 - 2^-150, 2^-126 - 2^-151),
+    // it rounds down to 2^-126 - 2^-150, still tiny, and is flushed (2^-126 - 3 · 2^-152).
+    // Each value: the bits of the binary64 value, the sign bit of the binary32 given, and
+    // whether it lies in the upper half.
+    for (bits, sign, upper) in [
+        (0x380f_ffff_f800_0000_u64, 0_u32, true),
+        (0xb80f_ffff_f800_0000, 0x8000_0000, true),
+        (0x380f_ffff_e800_0000, 0, false),
+        (0xb80f_ffff_e800_0000, 0x8000_0000, false),
     ] {
         let below = f64::from_bits(bits);
         let (_, ieee) = forced(DEFAULT, || to_binary32(below));
         assert_eq!(ieee, sign | 0x0080_0000, "rounded up to ±2^-126 by IEEE");
-        // Each word, the bits of it a processor may lack, the binary32 given, and that given
-        // without them, both without their sign.
+        // Each word, the bits of it a processor may lack, the binary32 given in the upper
+        // half, and that given without them, both without their sign; in the lower half,
+        // every word gives a zero.
         #[cfg(target_arch = "x86_64")]
         let words: [(&str, Word, Word, u32, u32); 1] = [(
             "flush-to-zero: kept, tiny only after rounding",
@@ -387,7 +393,8 @@ fn flushes_before_rounding_to_binary32_on_aarch64_only() {
                 0,
             ),
         ];
-        for (name, word, optional, expected, without) in words {
+        for (name, word, optional, kept, kept_without) in words {
+            let (expected, without) = if upper { (kept, kept_without) } else { (0, 0) };
             let (set, given) = forced(DEFAULT | word, || to_binary32(below));
             assert_eq!(
                 set & FLUSH_TO_ZERO,
@@ -395,14 +402,18 @@ fn flushes_before_rounding_to_binary32_on_aarch64_only() {
                 "{name}: flush-to-zero set"
             );
             if set & word == word {
-                assert_eq!(given, sign | expected, "{name}");
+                assert_eq!(given, sign | expected, "{name}, {below:e}");
             } else {
                 assert_eq!(
                     word & !set,
                     optional,
                     "{name}: only its optional bits lacking"
                 );
-                assert_eq!(given, sign | without, "{name}, without its optional bits");
+                assert_eq!(
+                    given,
+                    sign | without,
+                    "{name}, {below:e}, without its optional bits"
+                );
             }
         }
     }

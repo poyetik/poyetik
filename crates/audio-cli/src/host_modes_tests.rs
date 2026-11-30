@@ -120,10 +120,10 @@ fn renders_every_conformance_case_to_its_reference_under_a_flushing_host_guarded
     // without the default mode: the subnormal case whose binary64 samples round to binary32
     // subnormals too. That the default mode clears the flush fields is shown where it can
     // be seen, by fpenv's `keeps_subnormals_inside_the_default_mode_under_a_flushing_host`.
-    // On aarch64, a flush can change a sample at the rounding to binary32, before delivery
-    // flushes (fpenv's `flushes_before_rounding_to_binary32_on_aarch64_only`): no case of
-    // the corpus has a sample in that range, so this holds of this corpus, not of every
-    // render.
+    // A flush can change a sample at the rounding to binary32, before delivery flushes, in
+    // [2^-126 - 2^-150, 2^-126) on aarch64 and in its lower half on x86_64 too (fpenv's
+    // `flushes_at_the_rounding_to_binary32_as_each_mode_decides_tininess`): no case of the
+    // corpus has a sample in that range, so this holds of this corpus, not of every render.
     for (name, case, patch, references) in corpus() {
         for format in RenderFormat::ALL {
             let (set, (unguarded, guarded)) = forced(FLUSHING, || {

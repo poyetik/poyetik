@@ -852,10 +852,21 @@ fn on_host<R>(host: fpenv::host::Word, body: impl FnOnce() -> R) -> (fpenv::host
     fpenv::host::as_host(host, body)
 }
 
-/// A phase whose angle `2π · phase`, in binary64, lies in the middle of [2^-126 − 2^-150,
-/// 2^-126): rounded to binary32, the smallest normal in IEEE arithmetic and a zero under a
-/// flush that decides tininess before rounding (`spec/limitations.md`).
-const PHASE_BELOW_NORMAL: u64 = 0x37e4_5f30_639a_304c;
+/// Two phases whose angle `2π · phase`, in binary64, lies just below 2^-126, one in each
+/// half of [2^-126 − 2^-150, 2^-126) (`spec/limitations.md`), with the exact distance of
+/// that angle below 2^-126, in units of 2^-152, each angle in the middle of its half:
+/// - 2^-126 − 3 · 2^-152, in the lower half [2^-126 − 2^-150, 2^-126 − 2^-151): rounded to
+///   binary32, the smallest normal in IEEE arithmetic and a zero under every flush, since it
+///   stays below 2^-126 when rounded to 24 bits;
+/// - 2^-126 − 2^-152, in the upper half [2^-126 − 2^-151, 2^-126): the smallest normal in
+///   IEEE arithmetic and under a flush that decides tininess after rounding, a zero under
+///   one that decides it before.
+///
+/// Each with whether a flush deciding tininess after rounding gives a zero.
+const PHASES_BELOW_NORMAL: [(u64, u32, bool); 2] = [
+    (0x37e4_5f30_5e82_6431, 3, true),
+    (0x37e4_5f30_68b1_fc67, 1, false),
+];
 
 /// The bits of a binary32 frame of an oscillator at `phase`, under the mode `host`, with the
 /// mode read back: the box's own arithmetic, the sine of the angle rounded to binary32 and
@@ -916,49 +927,57 @@ const FLUSH_MODES: [(&str, fpenv::host::Word, fpenv::host::Word, bool, bool); 3]
 /// stands closer than about 2^-24 (`reaches_no_negative_output_below_the_smallest_normal`).
 #[test]
 fn gives_an_output_rounded_below_the_smallest_normal_as_each_host_flushes() {
-    let phase = f64::from_bits(PHASE_BELOW_NORMAL);
-    // The angle, in the test's own binary64 product (IEEE, the default mode), lies in the
-    // range with room on each side far above its rounding.
-    let angle = TAU * phase;
-    let (low, high) = (
-        f64::from_bits(0x3810_0000_0000_0000) - f64::from_bits(0x3690_0000_0000_0000),
-        f64::from_bits(0x3810_0000_0000_0000),
-    );
-    // 2^-152, a quarter of the range's width.
-    let margin = f64::from_bits(0x3670_0000_0000_0000);
-    assert!(
-        low + margin < angle && angle < high - margin,
-        "{angle:e} inside [{low:e}, {high:e})"
-    );
     let smallest_normal = 0x0080_0000_u32;
-    let (default, ieee) = frame_on(fpenv::host::DEFAULT, param(phase));
-    assert_eq!(
-        default & fpenv::host::FLUSHING,
-        0,
-        "no flush in the default mode"
+    // 2^-126 and 2^-152, in binary64.
+    let (normal, unit) = (
+        f64::from_bits(0x3810_0000_0000_0000),
+        f64::from_bits(0x3670_0000_0000_0000),
     );
-    assert_eq!(
-        ieee, smallest_normal,
-        "rounded up to the smallest normal by IEEE"
-    );
-    for (name, word, optional, zeroed, without) in FLUSH_MODES {
-        let (set, given) = frame_on(fpenv::host::DEFAULT | word, param(phase));
-        assert_eq!(
-            set & fpenv::host::FLUSH_TO_ZERO,
-            fpenv::host::FLUSH_TO_ZERO,
-            "{name}: flush-to-zero set"
+    for (bits, below, zeroed_after) in PHASES_BELOW_NORMAL {
+        let phase = f64::from_bits(bits);
+        // The angle, in the test's own binary64 product (IEEE, the default mode), stands
+        // `below` units of 2^-152 under 2^-126 to within a hundredth of a unit, the middle
+        // of its half, a half-unit from each of its ends; 2^-126 − angle is exact, the two
+        // within a factor of two of each other.
+        let distance = (normal - TAU * phase) / unit;
+        assert!(
+            (distance - f64::from(below)).abs() < 0.01_f64,
+            "{phase:e}: {distance} units below 2^-126, not {below}"
         );
-        let zeroed = if set & word == word {
-            zeroed
-        } else {
+        let (default, ieee) = frame_on(fpenv::host::DEFAULT, param(phase));
+        assert_eq!(
+            default & fpenv::host::FLUSHING,
+            0,
+            "no flush in the default mode"
+        );
+        assert_eq!(
+            ieee, smallest_normal,
+            "{phase:e}: rounded up to the smallest normal by IEEE"
+        );
+        for (name, word, optional, before, without) in FLUSH_MODES {
+            let (set, given) = frame_on(fpenv::host::DEFAULT | word, param(phase));
             assert_eq!(
-                word & !set,
-                optional,
-                "{name}: only its optional bits lacking"
+                set & fpenv::host::FLUSH_TO_ZERO,
+                fpenv::host::FLUSH_TO_ZERO,
+                "{name}: flush-to-zero set"
             );
-            without
-        };
-        assert_eq!(given, if zeroed { 0 } else { smallest_normal }, "{name}");
+            let tiny_before = if set & word == word {
+                before
+            } else {
+                assert_eq!(
+                    word & !set,
+                    optional,
+                    "{name}: only its optional bits lacking"
+                );
+                without
+            };
+            let zeroed = tiny_before || zeroed_after;
+            assert_eq!(
+                given,
+                if zeroed { 0 } else { smallest_normal },
+                "{phase:e}, {name}"
+            );
+        }
     }
 }
 
@@ -986,6 +1005,28 @@ fn rounds_no_binary64_output_below_the_smallest_normal_from_a_normal_phase() {
     };
     let sample: Binary64 = osc.frame();
     assert!(sample.raw() >= f64::MIN_POSITIVE, "{:e}", sample.raw());
+    // Near π and 2π, the other zeros of the sine: the binary64 angle nearest them stands
+    // about 2^-52 · π away (π and 2π being irrational), so the box's output is near 2^-52,
+    // far above the smallest normal. Its frames at one half, its neighbors, and the largest
+    // phase below one, each above 2^-60 in magnitude.
+    for phase_bits in [
+        0x3fdf_ffff_ffff_ffff_u64,
+        0x3fe0_0000_0000_0000,
+        0x3fe0_0000_0000_0001,
+        0x3fef_ffff_ffff_ffff,
+    ] {
+        let mut osc = super::Osc {
+            phase: param(f64::from_bits(phase_bits)),
+            increment: Binary64::ZERO,
+            rate: param(48_000.0),
+        };
+        let sample: Binary64 = osc.frame();
+        assert!(
+            sample.raw().abs() > f64::from_bits(0x3c30_0000_0000_0000),
+            "{phase_bits:#x}: {:e} above 2^-60",
+            sample.raw()
+        );
+    }
 }
 
 #[test]
@@ -1012,6 +1053,21 @@ fn reaches_no_negative_output_below_the_smallest_normal() {
             assert!(
                 distance * 2.0_f64 / core::f64::consts::PI > f64::from_bits(0x3e50_0000_0000_0000),
                 "{angle:e}: its sine above 2^-26"
+            );
+            // And the box's own frame at the phase whose angle rounds to it, the phase kept
+            // below one (an angle above 2π is reached from no phase; the largest below one
+            // gives the nearest binary32 to 2π), is above 2^-26 in magnitude.
+            let phase = (f64::from(angle) / TAU).min(f64::from_bits(0x3fef_ffff_ffff_ffff));
+            let mut osc = super::Osc {
+                phase: param(phase),
+                increment: Binary64::ZERO,
+                rate: param(48_000.0),
+            };
+            let sample: Binary32 = osc.frame();
+            assert!(
+                f64::from(sample.raw().abs()) > f64::from_bits(0x3e50_0000_0000_0000),
+                "{angle:e}: the box's output {:e} above 2^-26",
+                sample.raw()
             );
         }
     }

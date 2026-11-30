@@ -1347,7 +1347,7 @@
           "done": false
         },
         {
-          "title": "The flush points' rounding under aarch64's flush-to-zero held to a test, as fpenv's flushes_before_rounding_to_binary32_on_aarch64_only holds the rounding to binary32: the limiter's product of a sample and its gain (math::with_gain) and a box output flushed after its own arithmetic, each given a result whose exact magnitude lies just below the smallest normal of its format (from 2^-126 − 2^-150 in binary32, from 2^-1022 − 2^-1075 in binary64, of each sign), asserted the smallest normal in the default mode and a zero of its sign under FZ with AH clear, on aarch64 by cargo xtask check --native, so that spec/limitations.md's entry is a measured fact on each architecture",
+          "title": "The flush points' rounding under each host's flush-to-zero held to a test, as fpenv's flushes_at_the_rounding_to_binary32_as_each_mode_decides_tininess holds the rounding to binary32: the limiter's product of a sample and its gain (math::with_gain), in both formats and of each sign, and the oscillator's binary32 output, its binary64 output and negative side shown unreachable, each given results whose exact magnitude lies in each half of the range just below the smallest normal of its format ([2^-126 − 2^-150, 2^-126) in binary32, [2^-1022 − 2^-1075, 2^-1022) in binary64), asserted the smallest normal in the default mode, a zero of its sign under a flush deciding tininess before rounding, and a zero in the lower half only under one deciding it after, on x86_64 in CI and aarch64 by cargo xtask check --native, so that spec/limitations.md's entry is a measured fact on each architecture",
           "done": true
         },
         {
