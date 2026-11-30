@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-11-30
+
 ### Changed
 
 - The oracle's model of the limiter (`tooling/oracle/test/limiter-model.ts`) reads each frame of its input once and computes the Hann window's factors once, instead of at every tap and every frame: the same expressions, so the same bits, every assertion and input of its tests unchanged. The renders of the mastering case at 96 kHz take about a third of their time, and the oracle's mutation runs, in which the input is instrumented, save more.
