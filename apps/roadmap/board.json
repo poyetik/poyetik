@@ -25,7 +25,7 @@
           "done": false
         },
         {
-          "title": "Coverage-guided fuzzing of patch reading (cargo-fuzz, a versioned corpus seeded from the conformance cases), then native-versus-WebAssembly differential runs of the same inputs",
+          "title": "Coverage-guided fuzzing of patch reading (cargo-fuzz, a versioned corpus seeded from the conformance cases), then native-versus-WebAssembly differential runs of the same inputs; the targets' harness functions library code under coverage and mutation testing, the fuzz binaries only wiring them; the corpus versioned under `conformance/fuzz/`, minimized, every file replayed by a deterministic test of every check (a list derived from the directory), each asserting that the reader accepts or refuses with its code, never panics, its allocations counted (alloc-counter) and at most a bound linear in its input's size, derived and stated, a document it accepts, where a writer exists, written back and read again to the same value, and agrees with every other reader of the same format (the twin readers' differential); a campaign's executions and coverage stated in its commit; cargo-fuzz pinned in xtask's tools and run on xtask's pinned nightly, libfuzzer-sys's build script reviewed in `build-time-code.txt`",
           "done": false
         },
         {
@@ -1309,6 +1309,10 @@
         {
           "title": "Panics at an exported plugin's host entry points counted: every function of the plugin binary reachable from what its host calls (its entry, its state's save and load, activation and processing) that calls a panic or abort path, read from the binary's symbols, measured once on the first exported plugin, then held by a gate with an allowlist that may only shrink, since a panic there aborts the host with the user's project open",
           "done": false
+        },
+        {
+          "title": "Fuzz targets for the engine's command layer (bytes through the C interface: accepted or refused with its code, a refusal keeping the engine's state, compared by its values), for the safe-message rule (one bounded line without a control character, whatever the input), and for the visual case reader, each replaying a versioned corpus in every check, after #3 step 4's tooling",
+          "done": false
         }
       ]
     },
@@ -1483,7 +1487,7 @@
           "block": 7
         },
         {
-          "title": "Serializable box state (presets, project save): a render saved and restored continues with the same bits; a saved state of another version or size refused with its code",
+          "title": "Serializable box state (presets, project save): a render saved and restored continues with the same bits; a saved state of another version or size refused with its code; a fuzz target for the state reader landing with it, its corpus at the declared maximum size and one past it, every version",
           "done": false,
           "block": 8
         },
@@ -1498,7 +1502,7 @@
           "block": 8
         },
         {
-          "title": "Resources: content-addressed by SHA-256, immutable, decoded and resampled off the audio thread with the same code on every target, swapped at a frame, read through handles whether in memory or streamed, underruns logged; a resource whose bytes do not match its hash refused with its code, as a missing one reads",
+          "title": "Resources: content-addressed by SHA-256, immutable, decoded and resampled off the audio thread with the same code on every target, swapped at a frame, read through handles whether in memory or streamed, underruns logged; a resource whose bytes do not match its hash refused with its code, as a missing one reads; a fuzz target for every resource decoder (each sample format) landing with it, calling the decoder directly within its size cap, and a test that the engine decodes only bytes whose hash matches, a mismatch refused with its code before any decoding",
           "done": false,
           "block": 8
         },
