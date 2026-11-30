@@ -1387,6 +1387,7 @@ pub(crate) fn run_action(
         Action::CpuReferenceGate => cpu_reference(runner),
         Action::FusedBuild => fused_build(runner),
         Action::OptimizedBuild => optimized_build(runner),
+        Action::ZeroTests => crate::float_zero::zero_tests(runner),
         Action::DocTests => doc_tests(runner),
         Action::LoadedFilesGate => loaded_files_of_the_workspace(runner),
         Action::UnviableNamesGate => named_functions(runner),

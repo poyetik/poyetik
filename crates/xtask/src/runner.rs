@@ -165,6 +165,14 @@ pub trait Runner {
     /// Returns an error when the file cannot be read.
     fn read(&mut self, path: &str) -> io::Result<String>;
 
+    /// Reads a file below the repository root as bytes, whatever they hold (a
+    /// WebAssembly module).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file cannot be read.
+    fn read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>>;
+
     /// Empties a directory below the repository root, creating it if needed.
     ///
     /// # Errors
@@ -641,6 +649,10 @@ impl Runner for SystemRunner {
 
     fn read(&mut self, path: &str) -> io::Result<String> {
         std::fs::read_to_string(self.root.join(path))
+    }
+
+    fn read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>> {
+        std::fs::read(self.root.join(path))
     }
 
     fn fresh_dir(&mut self, path: &str) -> io::Result<()> {

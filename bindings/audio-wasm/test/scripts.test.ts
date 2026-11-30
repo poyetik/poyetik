@@ -1,4 +1,4 @@
-// The command-line contract of this package's two build commands, on their real entry
+// The command-line contract of this package's build commands, on their real entry
 // points run as processes: one `error:` line on stderr, exit 1 for a failure, 2 for a
 // usage error. Only the paths that stop before cargo runs are taken, so that no build
 // starts.
@@ -15,9 +15,11 @@ function run(script: string, args: readonly string[], env: Readonly<Record<strin
   return { status, stdout, stderr };
 }
 
-test("refuses an argument to either command with a usage error and exit code 2", () => {
+test("refuses an argument to any command with a usage error and exit code 2", () => {
   expect(run("build-wasm.ts", ["--help"], {})).toStrictEqual({ status: 2, stdout: "", stderr: 'error: build:wasm takes no argument but help, not "--help" (see: pnpm build:wasm help)\n' });
   expect(run("reproducible.ts", ["now"], {})).toStrictEqual({ status: 2, stdout: "", stderr: 'error: test:reproducible takes no argument but help, not "now" (see: pnpm test:reproducible help)\n' });
+  expect(run("ir.ts", ["later"], {})).toStrictEqual({ status: 2, stdout: "", stderr: 'error: test:ir takes no argument but help, not "later" (see: pnpm test:ir help)\n' });
+  expect(run("ir.ts", ["help"], {})).toMatchObject({ status: 0, stderr: "" });
   expect(run("build-wasm.ts", ["help"], {})).toMatchObject({ status: 0, stderr: "" });
 });
 
@@ -28,6 +30,11 @@ test("explains a failure in one line and exit code 1, never a stack trace", () =
     stderr: "error: cannot create a temporary directory in /nonexistent-directory-of-the-test: ENOENT\n",
   });
   expect(run("build-wasm.ts", [], { PATH: "" })).toStrictEqual({
+    status: 1,
+    stdout: "",
+    stderr: "error: rustc --print sysroot could not be run: Error: spawnSync rustc ENOENT\n",
+  });
+  expect(run("ir.ts", [], { PATH: "" })).toStrictEqual({
     status: 1,
     stdout: "",
     stderr: "error: rustc --print sysroot could not be run: Error: spawnSync rustc ENOENT\n",

@@ -517,6 +517,9 @@ impl Runner for Unreadable {
     fn read(&mut self, _path: &str) -> io::Result<String> {
         Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"))
     }
+    fn read_bytes(&mut self, _path: &str) -> io::Result<Vec<u8>> {
+        Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"))
+    }
     fn fresh_dir(&mut self, path: &str) -> io::Result<()> {
         self.0.fresh_dir(path)
     }
@@ -2297,6 +2300,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::CorpusMutants(_) => &["corpus_gate", "corpus_sources_gate"],
         Action::FusedBuild => &["fused_gate"],
         Action::OptimizedBuild => &["optimized_gate"],
+        Action::ZeroTests => &["zero_tests_gate"],
         Action::DocTests => &["doc_tests"],
         Action::TreeUnchanged => &["tree_gate"],
         Action::MutantLeftGate => &["mutant_left_gate"],
@@ -2322,7 +2326,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
 /// review only (finding MG-3 of the seventh deep review of visual block 2, #34). But the
 /// parts gate's, which shows its function alone: its step reads constants, which no
 /// test edits, so that the arm of `run_action` running it is review only.
-const HELD_ELSEWHERE: [(&str, &[&str]); 31] = [
+const HELD_ELSEWHERE: [(&str, &[&str]); 32] = [
     (
         "names_a_failed_step_once_as_the_user_reads_it",
         &["test_code_gate"],
@@ -2447,6 +2451,10 @@ const HELD_ELSEWHERE: [(&str, &[&str]); 31] = [
         &["tree_gate"],
     ),
     ("refuses_a_gpu_source_left_mutated", &["mutant_left_gate"]),
+    (
+        "refuses_an_unreviewed_float_test_through_its_step",
+        &["zero_tests_gate"],
+    ),
 ];
 
 /// The functions of xtask's code named as gates that no step of the check runs: builders and
@@ -2591,8 +2599,8 @@ fn stops_each_gate_at_whichever_read_fails() {
     // Exact, so that a gate whose calls are no longer all broken, or a new call, shows here
     // (the unviable gate's read of the GPU workspace's report added four, 2026-11-29; the
     // supply-chain step's read of the lock file and capture of the commit's date four more;
-    // the loaded-files gate's optimized build three more).
-    assert_eq!(calls, 1417, "every way each gate's calls fail");
+    // the loaded-files gate's optimized build three more; the zero tests step four more).
+    assert_eq!(calls, 1421, "every way each gate's calls fail");
 }
 
 #[test]

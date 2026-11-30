@@ -60,6 +60,7 @@ const DEFAULT_PIPELINE: &[&str] = &[
     "history gate",
     "workflow gate",
     "parts gate",
+    "zero tests",
     "Root: pnpm audit --audit-level=low",
     "license gate",
     "stryker config gate",
@@ -253,6 +254,8 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Commit messages, and a changelog entry for each change of behavior",
     "CI runs exactly the workflow xtask defines",
     "The parts of CI run every check of the full check once",
+    "Float tests of the shipped modules a flushing host can answer otherwise, each reviewed \
+     (built with their IR emitted, the same bytes)",
     "JavaScript vulnerabilities",
     "JavaScript licenses",
     "Stryker configurations hide no mutant",
@@ -978,9 +981,10 @@ fn runs_every_step_and_reports_success() {
     // of its inputs. The mutation step and the proof record each capture the index for the
     // bytes git shows, and the proof record the untracked code, test data and settings. Each
     // of the three readings of the tree's state (before the checks, after them, and the proof
-    // record's) captures the tracked files with their tags.
+    // record's) captures the tracked files with their tags. The zero tests step captures the
+    // IR build of each package that builds a module.
     // The conformance export empties the visual corpus's export directory too.
-    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 77, 4);
+    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 80, 4);
     // Three of the commands are the doc tests' with their error codes checked: the
     // fixture's, then each workspace's; one per package another uses is its build, prepared
     // for them; one is the visual corpus's export; one is the loaded-files gate's optimized
@@ -1009,6 +1013,12 @@ fn runs_every_step_and_reports_success() {
         // Each package's TypeScript sources, read by the shared constants gate.
         + constants
         // The dependency information of the loaded-files gate's optimized build.
+        + 1
+        // The zero tests step: the module each package's IR build prints, then its register,
+        // which one gate reading every tracked text file reads too, the count of the fake's
+        // files above following the others (counted on a run, 2026-11-30).
+        + 3
+        + 1
         + 1
         // Each file the math layer gate names, held by the fake as the gate requires it,
         // read by ten gates of Rust sources besides the conflict marker gate's read above.
@@ -1448,6 +1458,7 @@ const fn carries_its_problems_alone(action: &Action) -> bool {
         | Action::FreshDirs(_)
         | Action::FusedBuild
         | Action::OptimizedBuild
+        | Action::ZeroTests
         | Action::DocTests
         | Action::TreeRecorded
         | Action::TreeUnchanged

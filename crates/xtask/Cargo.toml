@@ -21,6 +21,7 @@ test = false
 
 [dependencies]
 proc-macro2 = { version = "1.0.107", default-features = false, features = ["span-locations"] }
+rustc-demangle = "0.1.28"
 serde_json = "1"
 
 [lints]

@@ -45,6 +45,7 @@ visual-testkit: proptest (normal) -- property tests of the visual box laws and o
 visual-testkit: serde_json (dev) -- reads the shared test matrices, conformance/visual/test-matrix.json and, for where a hint runs, conformance/test-matrix.json
 xtask: proc-macro2 (normal) -- the Rust tokenizer of the gates that read Rust code (comments nested as rustc nests them, doc comments as prose, every literal whole), its own lexer only: its build script reads only `rustc --version`, no compile probe, no procedural macro; already in the lock through serde_derive
 xtask: serde_json (normal) -- reads the coverage, mutation and license reports, the Cargo metadata and the package manifests
+xtask: rustc-demangle (normal) -- names the functions of the zero tests gate (#24 step 195) by their demangled paths, the crate hashes stripped, so that the register's keys survive a version bump: the Rust project's own demangler (rust-lang/rustc-demangle, the one std's backtraces use), no dependency of its own and no build script; xtask only, never shipped
 
 apps/playground: react (dependencies) -- the user interface
 apps/playground: react-dom (dependencies) -- renders the interface in the browser
