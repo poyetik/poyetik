@@ -51,6 +51,10 @@
         {
           "title": "The saved document in canonical text: each layer written in a fixed order (semantics, then views, then metadata), its boxes, cables and entries sorted by identifier, one per line, so that a change of one cable is a one-line diff; a law that writing a document read gives back its bytes, and a test merging two branches' edits through git's text merge",
           "done": false
+        },
+        {
+          "title": "The patch's size limits (boxes, cables, subpatch depth) declared in the format, each tested at the limit and one past it",
+          "done": false
         }
       ]
     },
@@ -144,7 +148,7 @@
       "column": "next",
       "milestone": "M2 Editor",
       "createdAt": "2026-11-09",
-      "updatedAt": "2026-11-29",
+      "updatedAt": "2026-11-30",
       "tasks": [
         {
           "title": "Patch model and command layer: every edit a command (add, remove, move, connect, disconnect, set parameter), an operation naming the objects it touches by their identifiers, its inverse computed when it is applied, undo and redo kept per author; each tested for success, rejection and undo/redo round trip, with property tests over random command sequences and a property test that commands on disjoint objects commute",
@@ -155,7 +159,7 @@
           "done": false
         },
         {
-          "title": "Canvas: boxes and cables drawn, selected, moved and connected with mouse, touch and keyboard; zoom and pan; the name of a box type, a port or a parameter isolated from the text around it wherever it is shown, since it may be written from right to left (spec/box-contract.md, section 4)",
+          "title": "Canvas: boxes and cables drawn, selected, moved and connected with mouse, touch and keyboard; zoom and pan; the name of a box type, a port or a parameter isolated from the text around it wherever it is shown, since it may be written from right to left (spec/box-contract.md, section 4); a box in fault drawn in its own static style (an outline pattern and a badge, never color alone), its reason in its accessible name, as an overlay never baked into a cached tile",
           "done": false
         },
         {
@@ -556,7 +560,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-11-29",
+      "updatedAt": "2026-11-30",
       "tasks": [
         {
           "title": "Patch reading: the format version is checked after the whole document parses, so a version-2 patch is reported as an unknown field; read format first. audio-cli and the oracle skip non-.json entries of cases/ and patches/ silently; refuse them",
@@ -1289,6 +1293,10 @@
         {
           "title": "Every rule by which cargo-mutants skips code audited against the tree (an impl Default block, a function by its signature or attributes, an empty body, any other its source holds): for each rule, how much code of the tree it skips, whether that code is proven another way, and else a gate like the delegating constructor gate or a restructuring; the report lists each rule with its count, and CLAUDE.md's mutation rules name what the audit closes",
           "done": false
+        },
+        {
+          "title": "Panics in the engine counted: every function of the release WebAssembly module reachable from its exports that calls a panic or abort path (core::panicking::*, rust_begin_unwind and the abort shim, read from its name section), measured once, then held by a gate with an allowlist that may only shrink",
+          "done": false
         }
       ]
     },
@@ -1330,7 +1338,7 @@
       "column": "doing",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-07",
-      "updatedAt": "2026-11-27",
+      "updatedAt": "2026-11-30",
       "tasks": [
         {
           "title": "Engine design decisions, recorded before any code that depends on them: messages, event scheduling, feedback, polyphony, multichannel, rates, parallelism, hot swap, latency, state; including the Nyquist policy of oscillators, an exact integer phase accumulator, the output stage (headroom, non-finite samples), the input domain of boxes, and compiling, instantiating, parsing and building plans off the audio thread, or bounding and measuring what must stay there (the construction of the engine processor), hot swap included",
@@ -1408,7 +1416,7 @@
           "block": 5
         },
         {
-          "title": "Control boundary: events stamped by the host (immediate or scheduled), times from other bases converted to the nearest frame by exact integer arithmetic; quotas and horizons enforced on the sending side, identical live and offline; a return path that never waits (timestamped streams, latest-value slots, engine reports, gaps reported exactly); a live event log replaying bit for bit; the output stage's live commands (the limiter's settings and its protected mode) among the commands that change bits, stamped and replayed like the others",
+          "title": "Control boundary: events stamped by the host (immediate or scheduled), times from other bases converted to the nearest frame by exact integer arithmetic; quotas and horizons enforced on the sending side, identical live and offline; a return path that never waits (timestamped streams, latest-value slots, engine reports, gaps reported exactly); a live event log replaying bit for bit; the output stage's live commands (the limiter's settings and its protected mode) among the commands that change bits, stamped and replayed like the others; a message queue full at the control boundary: the message refused, counted, reported and logged",
           "done": false,
           "block": 5
         },
@@ -1453,7 +1461,7 @@
           "block": 7
         },
         {
-          "title": "Subpatches with their own block size and resampling, a block of 1 frame included; feedback cycles through an explicit delay, single-sample feedback included; delay-free loops resolved per sample (linear exactly, non-linear until a deterministic convergence test holds, at most a cap that is reported when reached), after an in-depth study of the solvers that keeps every option open; a built-in box type's instantaneous response declared as a module's is, with a delay that lets a loop through the box declared per path from an inlet to an outlet, in the box contract too",
+          "title": "Subpatches with their own block size and resampling, a block of 1 frame included; feedback cycles through an explicit delay, single-sample feedback included; delay-free loops resolved per sample (linear exactly, non-linear until a deterministic convergence test holds, at most a cap that is reported when reached), after an in-depth study of the solvers that keeps every option open; a built-in box type's instantaneous response declared as a module's is, with a delay that lets a loop through the box declared per path from an inlet to an outlet, in the box contract too; Plan::build refusing a patch past each size limit of the format with its code, so that a build's time is bounded, tested at the limit and one past it",
           "done": false,
           "block": 7
         },
@@ -1463,7 +1471,7 @@
           "block": 7
         },
         {
-          "title": "Serializable box state (presets, project save): a render saved and restored continues with the same bits",
+          "title": "Serializable box state (presets, project save): a render saved and restored continues with the same bits; a saved state of another version or size refused with its code",
           "done": false,
           "block": 8
         },
@@ -1478,7 +1486,7 @@
           "block": 8
         },
         {
-          "title": "Resources: content-addressed by SHA-256, immutable, decoded and resampled off the audio thread with the same code on every target, swapped at a frame, read through handles whether in memory or streamed, underruns logged",
+          "title": "Resources: content-addressed by SHA-256, immutable, decoded and resampled off the audio thread with the same code on every target, swapped at a frame, read through handles whether in memory or streamed, underruns logged; a resource whose bytes do not match its hash refused with its code, as a missing one reads",
           "done": false,
           "block": 8
         },
@@ -1523,7 +1531,7 @@
           "block": 5
         },
         {
-          "title": "Box contract, its host: built-in boxes and third-party externals through the ABI, explicit state, compile-friendly processing, routing resolved when the plan is built; every built-in box giving the same bits and the same cost directly and through the ABI, the cost measured by the instruction-count benchmarks of step 3 through the interface, by an exact comparison with the direct counts or a per-call allowance derived and written for the ABI (the NaN canonicalization and the flush of subnormal numbers of decision 25 are work per sample), never by the counts' tolerance alone (spec/engine-design.md decision 33), the plan still calling every built-in box directly and only a box type loaded at run time through one indirect call per box per block, never per sample; a loaded box type's spec is 'static today (`ParamValues` holds a `&'static ObjectSpec`), so unloading one needs its own ownership decision; the heap a module's description makes its reader use, measured at its limits and stated as a factor of its size, and the memory a description makes a box hold (its parameters, bounded by its bytes alone, its values and driven blocks, the buffers of its ports up to PORTS_MAX each way), measured and stated as factors in spec/box-contract.md, section 4, the plan's buffers allocated so that a failure is refused naming the box, after the module's runs are checked; a module loaded and run through the life cycle of the contract (spec/box-contract.md, section 5), each refusal of its load and of its calls reported with its reason: a module the contract refuses, a parameter region ending beyond its memory, a prepare that refuses, a call's frames outside 1 to its span, a memory grown or a trap outside prepare; a module's memory read through a window and its offset where a host cannot hold it whole (a 32-bit host, a browser), the readers taking that window, tested above 2^31; the runtime's stack depth and memory growth limit fixed and stated in the contract, with the WebAssembly proposals it accepts and a NaN computed inside a module as a known limitation; the driven-body law holding at every frame for a box type known only by its spec (a reference of one frame where today's is of 16); a box type built at run time from a module's description, with a spec and a factory of its own (`ObjectSpec` and `Factory` are built-in and 'static today); a module's parameter bounds that a version-1 patch, whose values are binary32, cannot give exactly, stated in spec/box-contract.md, section 4, until #3 step 7 (never refused); a module whose box type name is a built-in's or another loaded module's, refused or resolved by a rule stated in section 5; `BufferRun::new` and `Runs::new` taking their offsets by name, so that two cannot be swapped; coverage-guided fuzzing of the module readers (the header, the description, the runs, with a versioned corpus); the texts of a description handed to what shows or reads them with the runs of default-ignorable code points a description text may hold removed or made visible (spec/limitations.md)",
+          "title": "Box contract, its host: built-in boxes and third-party externals through the ABI, explicit state, compile-friendly processing, routing resolved when the plan is built; every built-in box giving the same bits and the same cost directly and through the ABI, the cost measured by the instruction-count benchmarks of step 3 through the interface, by an exact comparison with the direct counts or a per-call allowance derived and written for the ABI (the NaN canonicalization and the flush of subnormal numbers of decision 25 are work per sample), never by the counts' tolerance alone (spec/engine-design.md decision 33), the plan still calling every built-in box directly and only a box type loaded at run time through one indirect call per box per block, never per sample; a loaded box type's spec is 'static today (`ParamValues` holds a `&'static ObjectSpec`), so unloading one needs its own ownership decision; the heap a module's description makes its reader use, measured at its limits and stated as a factor of its size, and the memory a description makes a box hold (its parameters, bounded by its bytes alone, its values and driven blocks, the buffers of its ports up to PORTS_MAX each way), measured and stated as factors in spec/box-contract.md, section 4, the plan's buffers allocated so that a failure is refused naming the box, after the module's runs are checked; a module loaded and run through the life cycle of the contract (spec/box-contract.md, section 5), each refusal of its load and of its calls reported with its reason: a module the contract refuses, a parameter region ending beyond its memory, a prepare that refuses, a call's frames outside 1 to its span, a memory grown or a trap outside prepare; a module's memory read through a window and its offset where a host cannot hold it whole (a 32-bit host, a browser), the readers taking that window, tested above 2^31; the runtime's stack depth and memory growth limit fixed and stated in the contract, with the WebAssembly proposals it accepts and a NaN computed inside a module as a known limitation; the driven-body law holding at every frame for a box type known only by its spec (a reference of one frame where today's is of 16); a box type built at run time from a module's description, with a spec and a factory of its own (`ObjectSpec` and `Factory` are built-in and 'static today); a module's parameter bounds that a version-1 patch, whose values are binary32, cannot give exactly, stated in spec/box-contract.md, section 4, until #3 step 7 (never refused); a module whose box type name is a built-in's or another loaded module's, refused or resolved by a rule stated in section 5; `BufferRun::new` and `Runs::new` taking their offsets by name, so that two cannot be swapped; coverage-guided fuzzing of the module readers (the header, the description, the runs, with a versioned corpus); the texts of a description handed to what shows or reads them with the runs of default-ignorable code points a description text may hold removed or made visible (spec/limitations.md); a third-party module given fuel at load (a count decremented at each loop back-edge and function entry, its budget per call derived from the box's declared cost; built-in boxes exempt), its exhaustion treated as a trap; a live deadline per call as a safety net, a missed deadline treated as a trap and logged as an event so that its replay gives the same bits, and no deadline in offline and build modes (decision 20), so that a render's bits never depend on the machine's speed; a trapping box's output for that call discarded, then a linear ramp from the last good sample of each output channel to zero over 1 ms (the rate divided by 1000, rounded up), continued across calls, then silence, held by a law at every rate of the matrix (spec/box-contract.md, section 5)",
           "done": false,
           "block": 4
         },
@@ -1536,6 +1544,10 @@
           "title": "Spectral cables, after latency compensation (step 27): a port kind carrying spectral frames (the bins of one window every hop, bin k the DFT of the windowed samples from the window's oldest sample, its window size, hop and window shape part of the kind, the box contract's reserved code 2), a cable between spectral ports of another size, hop, window or rate refused when the plan is built, naming both; the adapter boxes spectrum of a signal (a window and the FFT of step 25, no latency, a frame stamped at its last input sample) and signal of a spectrum (the inverse FFT and a weighted overlap-add, its synthesis window and normalization fixed here, a window and hop that do not reconstruct refused, its latency W − 1 − z frames, z the zeros leading its synthesis window); the boxes that mean the same on bins (gain, sum, delay in hops) with a spectral form, one kind per port, taking the size, hop and window of the cable they read; spectral boxes run once per hop on the grid of absolute frames, the schedule shared with the subpatch blocks of step 26; the transform's cost spread over a hop's blocks or not, chosen by measurement, a spread adding a declared delay independent of the engine block; a spectral round trip exact to a derived bound; an impulse at every phase of the hop coming out exactly the declared latency later, and the null test of step 27 against the dry path",
           "done": false,
           "block": 7
+        },
+        {
+          "title": "A fault stays local: a law every registered box runs, rendering a patch with a box poisoned at a chosen frame (a trap, a non-finite state) and without it, every branch not downstream of it bit-identical, with a positive control showing the law sees a changed branch; a box's recursive state checked at the end of each call, reset to zero there when non-finite, so that the next call starts from zero, the call's first frame reported, the non-finite samples of that call itself replaced and reported by the output stage (decision 12); after step 40",
+          "done": false
         }
       ]
     },
@@ -1628,14 +1640,14 @@
       "column": "later",
       "milestone": "M3 Visuals",
       "createdAt": "2026-11-09",
-      "updatedAt": "2026-11-23",
+      "updatedAt": "2026-11-30",
       "tasks": [
         {
           "title": "Target matrix for the live show (node-based real-time visuals, lighting previsualization, media servers, LED pixel mapping and lasers, multi-machine shows): for each, the core concepts it needs; a target needing a new core concept is settled before any code",
           "done": true
         },
         {
-          "title": "Engine design decisions, recorded before any code that depends on them: time and rates (the image rate carried by the render context; an image a point in time or an interval, motion blur), push and pull computation, resources and GPU memory (and what the engine shows when it cannot prepare an image for want of memory: the last image, as the visual library keeps it since #34, or none, a parameter of the host; whether a GPU renderer keeps its buffers and bind groups across images, where the GPU benchmark's renderer creates them for every image, how an image's values reach the GPU without an intermediate copy (one staging write per band, where the renderer copies them into a vector first), the GPU renderer's name and interface beyond the square (`GpuSquare` today, which also encodes images for display; per-function error types, so that each signature names exactly the errors it returns, where one `GpuError` serves opening, rendering and encoding), and whether a GPU host holds the CPU images it falls back to), data types (textures, buffers, geometry including vector paths, channels, pixel aspect), color pipeline, outputs, execution modes, random access, hot swap, latency, state, algorithm versions and a spent record (the visual counterpart of spec/engine-design.md decision 29), a registry of the visual boxes, interface stability; and interaction: the input event model (the image a gesture applies to), a scene queryable on the CPU for picking, the visual box contract mapping output coordinates back to input coordinates, gesture-to-image latency, the state of interactive elements, 3D camera navigation and manipulators",
+          "title": "Engine design decisions, recorded before any code that depends on them: time and rates (the image rate carried by the render context; an image a point in time or an interval, motion blur), push and pull computation, resources and GPU memory (and what the engine shows when it cannot prepare an image for want of memory: the last image, as the visual library keeps it since #34, or none, a parameter of the host; whether a GPU renderer keeps its buffers and bind groups across images, where the GPU benchmark's renderer creates them for every image, how an image's values reach the GPU without an intermediate copy (one staging write per band, where the renderer copies them into a vector first), the GPU renderer's name and interface beyond the square (`GpuSquare` today, which also encodes images for display; per-function error types, so that each signature names exactly the errors it returns, where one `GpuError` serves opening, rendering and encoding), and whether a GPU host holds the CPU images it falls back to), data types (textures, buffers, geometry including vector paths, channels, pixel aspect), color pipeline, outputs, execution modes, random access, hot swap, latency, state, algorithm versions and a spent record (the visual counterpart of spec/engine-design.md decision 29), a registry of the visual boxes, interface stability; and interaction: the input event model (the image a gesture applies to), a scene queryable on the CPU for picking, the visual box contract mapping output coordinates back to input coordinates, gesture-to-image latency, the state of interactive elements, 3D camera navigation and manipulators; what the engine does on a lost device, a refused shader or an input gone: the image it shows (the last image, none, or the CPU reference's, the same bits for an exact-tier box, within its measured bound otherwise), each event logged with its image index and the box's tier, so that an offline render given that log reproduces the images shown; an input gone read as transparent black, or as its last image, a host parameter, both logged",
           "done": false
         },
         {
@@ -1683,7 +1695,7 @@
           "done": false
         },
         {
-          "title": "Third-party visual boxes in the editor: shaders validated by WebGPU, recovery from a lost GPU device without taking the editor down, GPU cost measured by timestamp queries, a determinism tier per shader (exact, measured, not guaranteed) with the CPU interpreter as reference, invariance to resolution and image rate and random access in the compatibility report",
+          "title": "Third-party visual boxes in the editor: shaders validated by WebGPU, recovery from a lost GPU device without taking the editor down, GPU cost measured by timestamp queries, a determinism tier per shader (exact, measured, not guaranteed) with the CPU interpreter as reference, invariance to resolution and image rate and random access in the compatibility report; the device recreated after a loss and the swap back to it logged as an event, the images in between from the fallback the host chose",
           "done": false
         },
         {
