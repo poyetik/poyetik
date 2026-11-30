@@ -111,8 +111,9 @@ pub use math_layer::{
     MATH_LAYER_SOURCES, REDUCTION_NAMES, VISUAL_BOX_ROOT, math_layer_gate, named_sources_gate,
 };
 pub use parts::{
-    MUTATION_SHARDS, Part, SHARD_REPORTS, Setup, Shard, UNVIABLE_ARTIFACT, full_parts,
-    gpu_unviable_report, part_steps, parts_gate, preparation_steps, shard_unviable_report,
+    MUTATION_SHARDS, Part, SHARD_REPORTS, STRYKER_ARTIFACT, Setup, Shard, UNVIABLE_ARTIFACT,
+    full_parts, gpu_unviable_report, half_report, half_reports, part_steps, parts_gate,
+    preparation_steps, shard_unviable_report,
 };
 pub use preflight::{
     CARGO_CONFIG_FILE, Environment, GPU_MANIFEST, GpuDriver, Install, LIBRARY_PATH_VARIABLES,
@@ -136,10 +137,10 @@ pub use retired::{RETIRED_EXEMPT, RETIRED_PATTERNS, RETIRED_TESTS, retired_patte
 pub use reviews::{
     BYPASSES_REVIEWED, CONFORMANCE_RUNNERS, Disable, LinkedModule, POLICY_FIXTURES, SCOPE_REVIEWS,
     STRYKER_CONFIG, STRYKER_KEYS, STRYKER_SCRIPT, Scope, bypass_gate, bypass_sources, check_script,
-    code_words, equivalent_gate, linked_conformance_gate, membership_gate, mutants_list_command,
-    package_check_gate, package_order_gate, register_names_gate, scope_gate, shared_constants_gate,
-    stryker_config_gate, stryker_scripts_gate, test_exports_gate, ts_mutation_gate, unviable_gate,
-    unviable_reviews_gate,
+    code_words, equivalent_gate, linked_conformance_gate, membership_gate, merged_halves,
+    mutants_list_command, package_check_gate, package_order_gate, register_names_gate, scope_gate,
+    shared_constants_gate, stryker_config_gate, stryker_scripts_gate, test_exports_gate,
+    ts_mutation_gate, unviable_gate, unviable_reviews_gate,
 };
 pub use runner::{
     CommandFailure, Exit, Failed, GIT_KEYS_NO_GATE_READS, GIT_OUTPUT_FAMILIES, HERMETIC_GIT,

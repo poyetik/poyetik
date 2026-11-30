@@ -2351,6 +2351,9 @@ fn each_gate_refuses_through_the_step_that_runs_it() {
     }
 }
 
+/// The gates of a step on a package's coverage and mutation reports, whole or over its halves.
+const REPORTS_GATES: [&str; 2] = ["ts_coverage_gate", "ts_mutation_gate"];
+
 /// The gates of the test code step, which reads every Rust source once for the three.
 const TEST_CODE_GATES: [&str; 3] = [
     "test_code_gate",
@@ -2434,8 +2437,8 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::CpuReferenceGate => &["cpu_reference_gate"],
         Action::BuildTimeGate => &["build_time_gate", "shared_versions_gate"],
         Action::TypeScriptMutationGate { .. } => &["ts_mutation_gate"],
-        Action::TypeScriptReportsGate(_) => &["ts_coverage_gate", "ts_mutation_gate"],
-        Action::TypeScriptScopeGate(_) => &["scope_gate"],
+        Action::TypeScriptReportsGate(_) | Action::SplitReportsGate(..) => &REPORTS_GATES,
+        Action::TypeScriptScopeGate(_) | Action::SplitScopeGate(..) => &["scope_gate"],
         Action::TypeScriptCoverageGate(_) => &["ts_coverage_gate", "scope_gate"],
         Action::UnsafeGate => &["unsafe_gate"],
         Action::LibraryLintsGate => &["library_lints_gate", "no_std_portability_gate"],
@@ -2763,8 +2766,14 @@ fn stops_each_gate_at_whichever_read_fails() {
     // sources, the Stryker configuration, the summary again and the reviews, each failing one
     // way, and its doc codes control's one command, failing two ways; the names gate's reads
     // of the merge base and of the reviews there, gone with #24 step 166, took four,
-    // 2026-11-30).
-    assert_eq!(calls, 1575, "every way each gate's calls fail");
+    // 2026-11-30). Each source the fake gives a split package beyond its one adds twelve:
+    // eleven, and the history gate's read of every tracked text file (counted on a run,
+    // 2026-12-04).
+    assert_eq!(
+        calls,
+        1575 + 12 * crate::tests::extra_fake_sources(),
+        "every way each gate's calls fail"
+    );
 }
 
 #[test]
@@ -2875,8 +2884,44 @@ fn stops_each_check_at_whichever_call_fails() {
             })
             .flatten()
             .collect();
+        // It reads the reports the halves of a split package leave: each half's sources of
+        // the package's passing report.
+        let halves: Vec<(String, &[&str], crate::Package)> = all
+            .iter()
+            .filter_map(|step| {
+                if let Action::SplitReportsGate(package, read) = &step.action {
+                    Some((*package, read.clone()))
+                } else {
+                    None
+                }
+            })
+            .flat_map(|(package, read)| {
+                read.into_iter()
+                    .zip(package.mutation_halves.iter().copied())
+                    .map(move |(report, files)| (report, files, package))
+            })
+            .collect();
         let fake = || {
             let mut fake = passing();
+            for (report, files, package) in &halves {
+                let whole = fake
+                    .files
+                    .get(&format!("{}/reports/mutation/mutation.json", package.dir))
+                    .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+                    .unwrap_or_default();
+                let own: serde_json::Map<String, serde_json::Value> = whole
+                    .get("files")
+                    .and_then(serde_json::Value::as_object)
+                    .into_iter()
+                    .flatten()
+                    .filter(|(file, _)| files.contains(&file.as_str()))
+                    .map(|(file, entry)| (file.clone(), entry.clone()))
+                    .collect();
+                let _new = fake.files.insert(
+                    report.clone(),
+                    serde_json::json!({ "files": own }).to_string(),
+                );
+            }
             let unviable = fake.files.get(UNVIABLE_REPORT).cloned().unwrap_or_default();
             for (index, report) in reports.iter().enumerate() {
                 let text = if index == 0 {
@@ -2946,4 +2991,106 @@ fn stops_each_gate_at_whichever_file_it_lists_cannot_be_read() {
         ),
         "an unlexed source"
     );
+}
+
+/// A passing fake holding the reports of the halves of the oracle's mutation testing, each
+/// its half's sources of the oracle's passing report, then edited by `edit` (the reports, in
+/// the order of the halves).
+fn with_halves(edit: &dyn Fn(&mut [serde_json::Value])) -> Fake {
+    let oracle = PACKAGES[1];
+    let mut fake = passing();
+    let whole: serde_json::Value = fake
+        .files
+        .get("tooling/oracle/reports/mutation/mutation.json")
+        .and_then(|text| serde_json::from_str(text).ok())
+        .expect("the oracle's report");
+    let mut halves: Vec<serde_json::Value> = oracle
+        .mutation_halves
+        .iter()
+        .map(|files| {
+            let own: serde_json::Map<String, serde_json::Value> = whole
+                .get("files")
+                .and_then(serde_json::Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter(|(file, _)| files.contains(&file.as_str()))
+                .map(|(file, entry)| (file.clone(), entry.clone()))
+                .collect();
+            serde_json::json!({ "files": own })
+        })
+        .collect();
+    edit(&mut halves);
+    for (path, report) in crate::half_reports(oracle).into_iter().zip(halves) {
+        let _new = fake.files.insert(path, report.to_string());
+    }
+    fake
+}
+
+#[test]
+fn runs_the_gates_of_a_split_package_over_its_halves_reports() {
+    let oracle = PACKAGES[1];
+    let gates = [
+        Action::SplitReportsGate(oracle, crate::half_reports(oracle)),
+        Action::SplitScopeGate(oracle, crate::half_reports(oracle)),
+    ];
+    let run = |fake: &mut Fake, action: &Action| {
+        let step = Step {
+            name: "step".to_owned(),
+            action: action.clone(),
+        };
+        run_steps(&[step], fake, &mut Vec::new())
+    };
+    for gate in &gates {
+        assert_eq!(
+            run(&mut with_halves(&|_| {}), gate),
+            Ok(()),
+            "{gate:?}: passing"
+        );
+    }
+    // A mutant of the second half survived: the reports gate reads it in the merged report.
+    let survived = |halves: &mut [serde_json::Value]| {
+        let mutant = halves
+            .get_mut(1)
+            .and_then(|report| report.pointer_mut("/files/src~1inputs.ts/mutants/0/status"))
+            .expect("a mutant of the second half");
+        *mutant = serde_json::json!("Survived");
+    };
+    let [reports, scope] = &gates;
+    assert_eq!(
+        run(&mut with_halves(&survived), reports),
+        failed(
+            "step: tooling/oracle: mutants not killed: tooling/oracle/src/inputs.ts:1 A Survived"
+        ),
+        "a surviving mutant of a half"
+    );
+    // A source of the first half in the second's report: the merge refuses it, for both.
+    let misplaced = |halves: &mut [serde_json::Value]| {
+        let entry = halves
+            .first()
+            .and_then(|report| report.pointer("/files/src~1limited.ts"))
+            .cloned()
+            .expect("a source of the first half");
+        let files = halves
+            .get_mut(1)
+            .and_then(|report| report.pointer_mut("/files"))
+            .and_then(serde_json::Value::as_object_mut)
+            .expect("the second half's files");
+        let _held = files.insert("src/limited.ts".to_owned(), entry);
+    };
+    for gate in [reports, scope] {
+        assert_eq!(
+            run(&mut with_halves(&misplaced), gate),
+            found(
+                "step: the mutation reports of the halves cannot be merged",
+                &[
+                    "tooling/oracle: the mutation report of half 1 holds src/limited.ts, a \
+                     source of no half or of another"
+                        .to_owned(),
+                    "tooling/oracle: src/limited.ts is in the mutation reports of two halves"
+                        .to_owned(),
+                ]
+            ),
+            "{gate:?}: a source in the other half's report"
+        );
+    }
 }
