@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-06
+
 ### Added
 
 - `cargo xtask check --light` (#24 step 213): the static gates, the formatting and lints of each workspace, then, for the Rust crates the changes since the merge base with `main` reach and every crate depending on them (`light_selection`, as the default check's mutation testing widens: a manifest, the lock file, shared test code, declared test data), their builds for each target the full check builds them for (the libraries' portability, the native code of each architecture), their tests, their doc tests after the proof that rustdoc checks each `compile_fail` code (`DocCodesChecked`) and their coverage; and, for the TypeScript packages they reach (a file of the package, a shared JavaScript file of the root, a file under `spec/` or `conformance/` until each package declares what it reads (#24 step 214), for the shared policy alone a TypeScript or JavaScript source or `CLAUDE.md`, which its tests read, the crate of its module, the conformance export, or a package it uses), every setup they need (the builds they read, the conformance export), their checks and their coverage with every source measured or reviewed (`TypeScriptCoverageGate`, the scope gate without a mutation report); each crate and package said with the path that reaches it. It runs no mutation testing, Rust or TypeScript, no Miri, no conformance, no fused build and no GPU time benchmark, which a pull request's full CI run proves before `main`: a green light check proves no mutant.
