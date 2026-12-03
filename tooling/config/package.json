@@ -2,7 +2,7 @@
   "name": "@poyetik/config",
   "private": true,
   "license": "MIT OR Apache-2.0",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "type": "module",
   "description": "The strict TypeScript settings (tsconfig.base.json) and ESLint configuration (eslint.ts) every TypeScript package uses. Its tests prove the policy: each fixture in test/policy/ breaks one lint rule and test/compiler/ one compiler setting, and each must be rejected by exactly that rule",
   "scripts": {
