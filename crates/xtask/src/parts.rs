@@ -570,7 +570,7 @@ pub(crate) fn shard_problems(
 /// So no step of the full check is lost or proven twice, and no part runs a step the full
 /// check does not (cargo-mutants itself splits the mutants exactly among the shards; Stryker
 /// makes the mutants of a file from that file alone, and the scope gate holds the halves to a
-/// partition of the sources it mutates).
+/// partition of every file it mutates, a test-named one too).
 ///
 /// # Errors
 ///
