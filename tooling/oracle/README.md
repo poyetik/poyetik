@@ -25,7 +25,10 @@ Its tests and its verdict read what the native side built and wrote: the differe
 ```sh
 cargo run -p audio-cli -- export conformance target/conformance
 cargo run --release -p visual-cli -- export conformance/visual target/visual-conformance
+cargo build -p visual-cli
 ```
+
+The last line builds `visual-cli` unoptimized, the build the differential test asks cargo for, so that the tests find it done instead of building it themselves.
 
 Then, in this folder:
 
