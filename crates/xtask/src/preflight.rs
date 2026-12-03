@@ -631,8 +631,9 @@ pub const REFUSED_LOADER_VARIABLES: [(&str, &str); 1] = [(
 /// The library paths cargo sets for every program it runs.
 ///
 /// They are `LD_LIBRARY_PATH` on Linux and `DYLD_FALLBACK_LIBRARY_PATH` on macOS, measured in
-/// a program cargo runs: the target directory's, the toolchain's, then on macOS the fallback
-/// entries cargo appends (`$HOME/lib`, `/usr/local/lib`, `/usr/lib`), then what was inherited.
+/// a program cargo 1.99.1 runs: the target directory's, the toolchain's, then what was
+/// inherited, or, on macOS where nothing (or an empty value) was, the fallback entries cargo
+/// appends (`$HOME/lib` while `HOME` is set and not empty, `/usr/local/lib`, `/usr/lib`).
 /// Accepted by name and checked by value: each entry must be absolute and resolve, symlinks and
 /// `..` included, into the target directory or the toolchain, or, in
 /// `DYLD_FALLBACK_LIBRARY_PATH`, be one of cargo's fallback entries (`foreign_library_dirs`),
@@ -691,18 +692,21 @@ pub struct LibraryRoots {
     /// The fallback entries cargo appends to `DYLD_FALLBACK_LIBRARY_PATH`, as written
     /// (`$HOME/lib`, `/usr/local/lib`, `/usr/lib`): accepted there as they are, resolved or
     /// not, a reviewed exception, since cargo sets them for xtask itself. A fallback entry is
-    /// searched only for a library not found where it was installed. `/usr/local/lib` and
-    /// `/usr/lib` are dyld's own default for binaries built before fall 2023 (`man dyld`), whose
-    /// content is out of the preflight's reach ([`REFUSED_GPU_PREFIXES`]); `$HOME/lib` is
-    /// cargo's alone and does widen that search, `HOME` read from the environment. With `HOME`
-    /// unset, cargo still appends the home directory of the user's account, which is then
-    /// refused: set `HOME`.
+    /// searched only for a library not found where it was installed, and each of the three
+    /// widens that search: dyld's own default, which a variable set by cargo replaces, holds
+    /// `/usr/local/lib` and `/usr/lib` only for binaries built before fall 2023 (`man dyld`),
+    /// and `/usr/local/lib` is where an SDK may install its libraries, the Vulkan loader among
+    /// them; their content is out of the preflight's reach ([`REFUSED_GPU_PREFIXES`]). `HOME`
+    /// is read from the environment, and only an absolute one counts: unset or empty, cargo
+    /// appends no `$HOME/lib` either (measured), and relative, it would be an entry each
+    /// program resolves in its own working directory.
     pub cargo_fallbacks: Vec<PathBuf>,
 }
 
 /// The entries of [`LIBRARY_PATH_VARIABLES`] that lead elsewhere than `roots` allow, each as
 /// `(variable, entry)`, in order: one that is not absolute (an empty one, the current directory
-/// to the GNU linker, among them: relative to each program's own directory, not xtask's), one
+/// to the GNU linker, among them: relative to each program's working directory, not xtask's,
+/// a fallback entry included), one
 /// that does not resolve (`canonical`, symlinks and `..` resolved, fails), or one resolving
 /// outside every directory of `roots.under`, but one of `roots.cargo_fallbacks` in
 /// `DYLD_FALLBACK_LIBRARY_PATH`; `variable` reads the environment.
@@ -718,7 +722,8 @@ pub(crate) fn foreign_library_dirs(
             let dyld = name == "DYLD_FALLBACK_LIBRARY_PATH";
             std::env::split_paths(&value)
                 .filter(|entry| {
-                    let default = dyld && roots.cargo_fallbacks.contains(entry);
+                    let default =
+                        dyld && entry.is_absolute() && roots.cargo_fallbacks.contains(entry);
                     let inside = entry.is_absolute()
                         && canonical(entry).is_some_and(|resolved| {
                             roots.under.iter().any(|root| resolved.starts_with(root))

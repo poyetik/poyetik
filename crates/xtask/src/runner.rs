@@ -565,7 +565,9 @@ impl SystemRunner {
     /// else `target` at `root`) and the sysroot of the toolchain the checks run (as `rustc`
     /// names it at the root), each resolved, none that cannot be (an entry into it is then
     /// refused, and the tools' check names why `rustc` did not answer); and the fallback
-    /// entries cargo appends on macOS, `$HOME/lib` among them; `variable` reads the environment.
+    /// entries cargo appends on macOS, `$HOME/lib` among them while `HOME` is absolute (cargo
+    /// appends none for an unset or empty one, and a relative one would lead elsewhere for
+    /// each program); `variable` reads the environment.
     fn library_roots(
         &mut self,
         root: &Path,
@@ -585,7 +587,9 @@ impl SystemRunner {
                 .filter_map(|dir| std::fs::canonicalize(dir).ok())
                 .collect(),
             cargo_fallbacks: variable("HOME")
-                .map(|home| PathBuf::from(home).join("lib"))
+                .map(PathBuf::from)
+                .filter(|home| home.is_absolute())
+                .map(|home| home.join("lib"))
                 .into_iter()
                 .chain(["/usr/local/lib", "/usr/lib"].map(PathBuf::from))
                 .collect(),
