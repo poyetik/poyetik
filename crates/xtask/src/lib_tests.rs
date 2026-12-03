@@ -603,7 +603,7 @@ pub(crate) const CHANGES_MODE: Mode = Mode::Changes { jobs: FAKE_JOBS };
 
 /// What the fake's git answers about its tree and its changes, and its compiler and linker
 /// driver about themselves.
-const GIT_ANSWERS: [(&str, &str); 19] = [
+const GIT_ANSWERS: [(&str, &str); 20] = [
     STAGED,
     UNTRACKED_CODE,
     TREE_STATUS,
@@ -623,7 +623,26 @@ const GIT_ANSWERS: [(&str, &str); 19] = [
     NEW_RUST_FILES,
     COMMON_DIR,
     HEAD_TREE,
+    COMMIT_DATE,
 ];
+
+/// How the fake reads the date of the commit checked out, and what it answers.
+pub(crate) const COMMIT_DATE: (&str, &str) = ("git log -1 --format=%cs HEAD", "2026-12-01\n");
+
+/// The fake's pnpm lock file: no package, since its workspace excludes none from the release
+/// age.
+pub(crate) const LOCK: &str = "lockfileVersion: '9.0'\n";
+
+/// The supply-chain files of the fake, as xtask requires them, and its pnpm lock file
+/// ([`LOCK`]).
+fn supply_chain_files() -> [(String, &'static str); 4] {
+    [
+        (super::DEPENDABOT.to_owned(), super::DEPENDABOT_CONFIG),
+        (super::PNPM_WORKSPACE.to_owned(), PNPM_TYPED),
+        (super::PNPM_LOCK.to_owned(), LOCK),
+        (super::DENY_TOML.to_owned(), super::DENY_CONFIG),
+    ]
+}
 
 /// How the fake reads the status that must be empty for a push or a proof record, and what
 /// it answers: nothing uncommitted.
@@ -1568,9 +1587,6 @@ pub(crate) fn passing() -> Fake {
             super::RETIRED_PATTERNS.to_owned(),
             "retire `fake retired pattern` -- the fake list\n",
         ),
-        (super::DEPENDABOT.to_owned(), super::DEPENDABOT_CONFIG),
-        (super::PNPM_WORKSPACE.to_owned(), PNPM_TYPED),
-        (super::DENY_TOML.to_owned(), super::DENY_CONFIG),
         (
             super::DEPENDENCIES_REVIEWED.to_owned(),
             "x: serde_json (normal) -- reads JSON\n",
@@ -1584,6 +1600,7 @@ pub(crate) fn passing() -> Fake {
         ),
     ]
     .into_iter()
+    .chain(supply_chain_files())
     .chain(build_answers())
     .chain(gpu_workspace_files())
     .chain(LICENSE_TEXTS.map(|(path, text)| (path.to_owned(), text)))

@@ -108,22 +108,42 @@ fn reads_the_pnpm_workspace_by_its_top_level_keys() {
     let not_accepted = |line: usize, text: &str| {
         format!(
             "pnpm-workspace.yaml:{line}: `{text}`, not a top-level key xtask accepts (packages, \
-             minimumReleaseAge, overrides, catalog, nodeLinker, auditConfig): a setting of pnpm \
-             is a change of xtask"
+             minimumReleaseAge, overrides, catalog, nodeLinker, auditConfig, \
+             minimumReleaseAgeExclude): a setting of pnpm is a change of xtask"
         )
     };
     assert_eq!(
         pnpm(&format!(
-            "{PNPM}minimumReleaseAgeExclude:\n  - \"x\"\n\"auditConfig\": {{}}\n"
+            "{PNPM}onlyBuiltDependencies:\n  - \"x\"\n\"auditConfig\": {{}}\n"
         )),
         found(
             "the supply-chain configuration",
             &[
-                not_accepted(12, "minimumReleaseAgeExclude:"),
+                not_accepted(12, "onlyBuiltDependencies:"),
                 not_accepted(14, "\"auditConfig\": {}"),
             ]
         ),
         "a key xtask has not reviewed, quoted or not"
+    );
+    assert_eq!(
+        pnpm(&format!(
+            "{PNPM}minimumReleaseAgeExclude: [x]\nminimumReleaseAgeExclude:\n"
+        )),
+        found(
+            "the supply-chain configuration",
+            &[
+                "pnpm-workspace.yaml:12: `minimumReleaseAgeExclude: [x]`, where xtask accepts \
+                 `minimumReleaseAgeExclude:` alone, its packages on the lines under it"
+                    .to_owned(),
+                "pnpm-workspace.yaml:13: `minimumReleaseAgeExclude` a second time".to_owned(),
+            ]
+        ),
+        "the exclusions in a flow sequence, and twice"
+    );
+    assert_eq!(
+        pnpm(&format!("{PNPM}minimumReleaseAgeExclude:\n  - x\n")),
+        Ok(()),
+        "the exclusions' key, whose lines the release-age gate reads"
     );
     assert_eq!(
         pnpm(&format!("{PNPM}- \"tooling/*\"\n")),
@@ -707,4 +727,309 @@ fn requires_the_cpu_reference_to_have_no_dependency_nor_feature_to_unify() {
             "{what}, even when both trees agree"
         );
     }
+}
+
+/// A pnpm workspace excluding `cross-spawn` from the release age with its reason (`reason`,
+/// the comment lines before the key), the register of exclusions `listed` and the overrides
+/// `overrides`, xtask's other keys as [`PNPM`] has them.
+fn excluding(reason: &str, listed: &str, overrides: &str) -> String {
+    format!(
+        "packages:\n  - \"apps/*\"\nminimumReleaseAge: 10080\nnodeLinker: isolated\n\
+         \noverrides:\n{overrides}\ncatalog:\n  \"vitest\": \"^5.1.0\"\n\n{reason}\
+         minimumReleaseAgeExclude:\n{listed}"
+    )
+}
+
+/// The reason of [`excluding`]'s exclusion, as xtask accepts it: its date, then its reason,
+/// continued on a hanging indent, citing the roadmap step that removes it.
+const UNTIL: &str = "# cross-spawn until 2026-12-06: GHSA-ghv9-86vm-4v8m, fixed only in\n\
+                     #   releases younger than a week, removed by #22 step 9.\n";
+
+/// The register of [`excluding`]'s exclusion, as xtask accepts it.
+const LISTED: &str = "  - cross-spawn\n";
+
+/// The overrides of [`excluding`], pinning the excluded package to one version.
+const PINNED: &str = "  \"qs\": \"^6.16.1\"\n  \"cross-spawn\": \"7.1.2\"\n";
+
+/// A pnpm lock file resolving `cross-spawn` to `package` under `packages` and to `snapshot`
+/// under `snapshots`, beside a scoped package.
+fn locked(package: &str, snapshot: &str) -> String {
+    format!(
+        "lockfileVersion: '9.0'\n\npackages:\n\n  cross-spawn@{package}:\n    resolution: \
+         {{integrity: sha512-x}}\n\n  '@scope/cross-spawn@1.0.0':\n    resolution: \
+         {{integrity: sha512-y}}\n\nsnapshots:\n\n  cross-spawn@{snapshot}:\n    \
+         dependencies:\n      which: 2.0.2\n\n  eslint@10.14.0(jiti@2.6.1):\n    \
+         dependencies:\n      cross-spawn: {snapshot}\n"
+    )
+}
+
+/// The date of the commit checked out in these tests.
+const COMMITTED: &str = "2026-12-01";
+
+#[test]
+fn accepts_a_release_age_exclusion_with_its_reason_pinned_and_locked() {
+    let lock = locked("7.1.2", "7.1.2");
+    assert_eq!(
+        crate::release_age_exclusions_gate(&excluding(UNTIL, LISTED, PINNED), &lock, COMMITTED),
+        Ok(()),
+        "an exclusion in its one form"
+    );
+    assert_eq!(
+        crate::release_age_exclusions_gate(&excluding(UNTIL, LISTED, PINNED), &lock, "2026-12-06"),
+        Ok(()),
+        "an exclusion on the last day of its date"
+    );
+    assert_eq!(
+        crate::release_age_exclusions_gate(PNPM, "", "not a date"),
+        Ok(()),
+        "no exclusion: nothing read, the lock file and the date included"
+    );
+    assert_eq!(
+        crate::release_age_exclusions_gate(
+            &excluding(
+                &format!("{UNTIL}# @scope/b-c until 2026-12-06: #22 step 9.\n"),
+                "  - cross-spawn\n\n  - @scope/b-c\n",
+                &format!("{PINNED}  \"@scope/b-c\": \"1.0.0\"\n")
+            ),
+            &format!("{lock}\n  '@scope/b-c@1.0.0(x@1.0.0)':\n    dependencies: {{}}\n"),
+            COMMITTED
+        ),
+        Ok(()),
+        "two packages, one scoped, a blank line between them, a quoted snapshot with its peers"
+    );
+    assert_eq!(
+        crate::release_age_exclusions_gate(
+            &format!(
+                "{}# The comment of the key after the register.\ncatalog2: {{}}\n",
+                excluding(UNTIL, LISTED, PINNED)
+            ),
+            &lock,
+            COMMITTED
+        ),
+        Ok(()),
+        "a comment at column 0 after the register, the next key's, not one of its lines"
+    );
+}
+
+#[test]
+fn refuses_an_expired_release_age_exclusion() {
+    let lock = locked("7.1.2", "7.1.2");
+    assert_eq!(
+        crate::release_age_exclusions_gate(&excluding(UNTIL, LISTED, PINNED), &lock, "2026-12-07"),
+        failed(
+            "the release-age exclusions: pnpm-workspace.yaml:13: `cross-spawn` excluded until \
+             2026-12-06, before 2026-12-07, the date of the commit checked out: the exception \
+             has expired"
+        ),
+        "a commit made the day after the date"
+    );
+    for committed in [
+        "2026-12-1",
+        "2026-13-01",
+        "2026-12-32",
+        "2026-00-01",
+        "",
+        "x026-12-01",
+    ] {
+        assert_eq!(
+            crate::release_age_exclusions_gate(&excluding(UNTIL, LISTED, PINNED), &lock, committed),
+            failed(format!(
+                "the release-age exclusions: the date of the commit checked out, `{committed}`, \
+                 where xtask reads `YYYY-MM-DD`"
+            )),
+            "a commit date not as git's %cs writes it"
+        );
+    }
+}
+
+#[test]
+fn refuses_a_release_age_exclusion_without_its_reason() {
+    let lock = locked("7.1.2", "7.1.2");
+    let refused = |workspace: &str| crate::release_age_exclusions_gate(workspace, &lock, COMMITTED);
+    assert_eq!(
+        refused(&excluding("", LISTED, PINNED)),
+        failed(
+            "the release-age exclusions: pnpm-workspace.yaml:14: `cross-spawn` excluded from \
+             the release age without its reason: write `# cross-spawn until YYYY-MM-DD: \
+             <reason>, removed by #N step M` at column 0"
+        ),
+        "no reason"
+    );
+    assert_eq!(
+        refused(&excluding(
+            "# cross-spawn until 2026-12-06: fixed in a young release.\n",
+            LISTED,
+            PINNED
+        )),
+        failed(
+            "the release-age exclusions: pnpm-workspace.yaml:13: the reason of `cross-spawn`'s \
+             exclusion cites no roadmap step (`#N step M`) that removes it"
+        ),
+        "a reason citing no step"
+    );
+    for (line, kind) in [
+        (
+            "# cross-spawn until 6 December: #22 step 9.",
+            "a date in words",
+        ),
+        (
+            "# cross-spawn until 2026-12-06 #22 step 9.",
+            "no colon after the date",
+        ),
+        ("# cross-spawn until 2026-12-06: ", "an empty reason"),
+        (
+            "# cross-spawn until 2026-12-6: #22 step 9.",
+            "a day of one digit",
+        ),
+    ] {
+        assert_eq!(
+            refused(&excluding(&format!("{line}\n"), LISTED, PINNED)),
+            failed(format!(
+                "the release-age exclusions: pnpm-workspace.yaml:13: `{line}`, where xtask reads \
+                 the reason of an exclusion as `# <package> until YYYY-MM-DD: <reason>`, \
+                 continued on lines opening with `#  `"
+            )),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn refuses_each_kind_of_line_under_the_release_age_exclusions() {
+    let lock = locked("7.1.2", "7.1.2");
+    let refused = |workspace: &str| crate::release_age_exclusions_gate(workspace, &lock, COMMITTED);
+    let not_accepted = |at: usize, line: &str| {
+        format!(
+            "pnpm-workspace.yaml:{at}: `{line}`, not a line xtask accepts under \
+             `minimumReleaseAgeExclude` (one `  - <package>` per package, its version pinned by \
+             its override): a setting of pnpm is a change of xtask"
+        )
+    };
+    for line in [
+        "  - cross-spawn@7.1.2",
+        "  - \"cross-spawn\"",
+        "    - cross-spawn",
+        "  -cross-spawn",
+        "  # a comment",
+        "  - Cross-Spawn",
+        "  - cross-spawn # pinned",
+        "   ",
+    ] {
+        assert_eq!(
+            refused(&excluding(UNTIL, &format!("{LISTED}{line}\n"), PINNED)),
+            failed(format!(
+                "the release-age exclusions: {}",
+                not_accepted(17, line)
+            )),
+            "{line}"
+        );
+    }
+    assert_eq!(
+        refused(&excluding(UNTIL, &format!("{LISTED}{LISTED}"), PINNED)),
+        failed(
+            "the release-age exclusions: pnpm-workspace.yaml:17: `cross-spawn` excluded a \
+             second time"
+        ),
+        "a package twice"
+    );
+    assert_eq!(
+        refused(&excluding(UNTIL, "\n", PINNED)),
+        failed(
+            "the release-age exclusions: pnpm-workspace.yaml: `minimumReleaseAgeExclude` \
+             excludes no package: remove the key, absent while the register of exclusions is \
+             empty"
+        ),
+        "an empty register"
+    );
+}
+
+#[test]
+fn refuses_a_release_age_exclusion_not_pinned_to_one_version() {
+    let lock = locked("7.1.2", "7.1.2");
+    let unpinned = |at: usize| {
+        failed(format!(
+            "the release-age exclusions: pnpm-workspace.yaml:{at}: `cross-spawn` excluded from \
+             the release age without an override pinning it to one version: write \
+             `\"cross-spawn\": \"<x.y.z>\"` under `overrides`"
+        ))
+    };
+    for (overrides, kind) in [
+        ("  \"qs\": \"^6.16.1\"\n", "no override"),
+        ("  \"cross-spawn\": \"^7.1.2\"\n", "a range"),
+        ("  \"cross-spawn\": \"7.1\"\n", "two numbers"),
+        ("  \"cross-spawn\": \"7..2\"\n", "an empty number"),
+        ("  \"cross-spawn\": \"7.1.2-rc.1\"\n", "a prerelease"),
+        ("  \"cross-spawn\": \"7.1.x\"\n", "a wildcard"),
+        ("  \"cross-spawn@<7.1.0\": \"7.1.2\"\n", "a selector"),
+        ("  cross-spawn: 7.1.2\n", "unquoted"),
+        (
+            "  \"cross-spawn\": \"7.1.2\" # pinned\n",
+            "a comment after it",
+        ),
+    ] {
+        assert_eq!(
+            crate::release_age_exclusions_gate(
+                &excluding(UNTIL, LISTED, overrides),
+                &lock,
+                COMMITTED
+            ),
+            unpinned(15),
+            "{kind}"
+        );
+    }
+    assert_eq!(
+        crate::release_age_exclusions_gate(
+            &excluding(UNTIL, LISTED, "  \"qs\": \"^6.16.1\"\n")
+                .replace("catalog:\n", "catalog:\n  \"cross-spawn\": \"7.1.2\"\n"),
+            &lock,
+            COMMITTED
+        ),
+        unpinned(16),
+        "a pin under another key"
+    );
+}
+
+#[test]
+fn refuses_a_lock_file_resolving_an_excluded_package_to_another_version() {
+    let workspace = excluding(UNTIL, LISTED, PINNED);
+    assert_eq!(
+        crate::release_age_exclusions_gate(&workspace, &locked("7.0.6", "7.1.2"), COMMITTED),
+        failed(
+            "the release-age exclusions: pnpm-lock.yaml resolves `cross-spawn` to 7.0.6, where \
+             its override pins 7.1.2"
+        ),
+        "another version among the packages"
+    );
+    assert_eq!(
+        crate::release_age_exclusions_gate(&workspace, &locked("7.1.2", "8.0.0"), COMMITTED),
+        failed(
+            "the release-age exclusions: pnpm-lock.yaml resolves `cross-spawn` to 8.0.0, where \
+             its override pins 7.1.2"
+        ),
+        "another version among the snapshots"
+    );
+    assert_eq!(
+        crate::release_age_exclusions_gate(
+            &workspace,
+            &locked("7.1.2", "7.1.2").replace("cross-spawn@", "cross-spawn-x@"),
+            COMMITTED
+        ),
+        failed(
+            "the release-age exclusions: pnpm-lock.yaml resolves no `cross-spawn`, which \
+             pnpm-workspace.yaml excludes from the release age at 7.1.2"
+        ),
+        "the package not in the lock file, another of a longer name there"
+    );
+    assert_eq!(
+        crate::release_age_exclusions_gate(
+            &workspace,
+            &format!(
+                "importers:\n\n  cross-spawn@6.0.0:\n    x: y\n{}",
+                locked("7.1.2", "7.1.2")
+            ),
+            COMMITTED
+        ),
+        Ok(()),
+        "a key of the package's form under another top-level key, not a resolution"
+    );
 }

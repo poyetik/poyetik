@@ -62,8 +62,8 @@ use crate::{
         gpu_mutants_list_command, listed_above, verdict,
     },
     supply_chain::{
-        PNPM_SETTINGS_FILES, PNPM_WORKSPACE, ROOT_PACKAGE_JSON, SUPPLY_CHAIN_FILES,
-        cpu_reference_command, cpu_reference_gate, supply_chain_gate,
+        PNPM_LOCK, PNPM_SETTINGS_FILES, PNPM_WORKSPACE, ROOT_PACKAGE_JSON, SUPPLY_CHAIN_FILES,
+        cpu_reference_command, cpu_reference_gate, release_age_exclusions_gate, supply_chain_gate,
     },
     test_code::{
         ESCAPED_ELSEWHERE, SPEC_INDEX, compile_fail_codes_gate, reader_tests_gate,
@@ -1262,18 +1262,29 @@ fn typescript_reports(runner: &mut dyn Runner, package: Package) -> Result<(), F
     ])
 }
 
-/// Reads what the supply-chain gate checks, and runs it ([`supply_chain_gate`]).
+/// Reads what the supply-chain gates check, and runs them ([`supply_chain_gate`], then
+/// [`release_age_exclusions_gate`] on the pnpm lock file and the date of the commit checked
+/// out).
 pub(crate) fn supply_chain(runner: &mut dyn Runner) -> Result<(), Failure> {
     let [deny, dependabot, pnpm, package, gpu_deny] =
         SUPPLY_CHAIN_FILES.map(|path| read_file(runner, path));
-    supply_chain_gate(
-        &[deny?, dependabot?, pnpm?, package?, gpu_deny?],
-        &list_tracked(
-            runner,
-            &PNPM_SETTINGS_FILES,
-            "the npm configuration and pnpm hooks files",
-        )?,
-    )
+    let texts = [deny?, dependabot?, pnpm?, package?, gpu_deny?];
+    let settings = list_tracked(
+        runner,
+        &PNPM_SETTINGS_FILES,
+        "the npm configuration and pnpm hooks files",
+    )?;
+    let lock = read_file(runner, PNPM_LOCK)?;
+    let committed = git_output(
+        runner,
+        &["log", "-1", "--format=%cs", "HEAD"],
+        "read the date of the commit checked out",
+    )?;
+    let [_, _, workspace, _, _] = &texts;
+    all_of([
+        supply_chain_gate(&texts, &settings),
+        release_age_exclusions_gate(workspace, &lock, committed.trim_end()),
+    ])
 }
 
 /// Reads the Cargo configuration, the manifests the GPU workspace shares settings with and

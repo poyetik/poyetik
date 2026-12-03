@@ -2262,7 +2262,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
             "shared_constants_gate",
             "linked_conformance_gate",
         ],
-        Action::SupplyChainGate => &["supply_chain_gate"],
+        Action::SupplyChainGate => &["supply_chain_gate", "release_age_exclusions_gate"],
         Action::CpuReferenceGate => &["cpu_reference_gate"],
         Action::BuildTimeGate => &["build_time_gate", "shared_versions_gate"],
         Action::TypeScriptMutationGate { .. } => &["ts_mutation_gate"],
@@ -2367,7 +2367,7 @@ const HELD_ELSEWHERE: [(&str, &[&str]); 29] = [
     ),
     (
         "fails_when_a_supply_chain_file_cannot_be_read",
-        &["supply_chain_gate"],
+        &["supply_chain_gate", "release_age_exclusions_gate"],
     ),
     (
         "fails_on_a_missing_or_failing_typescript_report",
@@ -2573,8 +2573,9 @@ fn stops_each_gate_at_whichever_read_fails() {
     }
     assert_eq!(unnamed, Vec::<String>::new(), "each failure named");
     // Exact, so that a gate whose calls are no longer all broken, or a new call, shows here
-    // (the unviable gate's read of the GPU workspace's report added four, 2026-11-29).
-    assert_eq!(calls, 1410, "every way each gate's calls fail");
+    // (the unviable gate's read of the GPU workspace's report added four, 2026-11-29; the
+    // supply-chain step's read of the lock file and capture of the commit's date four more).
+    assert_eq!(calls, 1414, "every way each gate's calls fail");
 }
 
 #[test]

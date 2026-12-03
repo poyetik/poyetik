@@ -902,7 +902,10 @@ fn counted_reads() -> usize {
         + 93
         + 5
         // The corpus's exemptions, read by the names gate as the unviable reviews are.
-        + 1)
+        + 1
+        // The pnpm lock file, read by the release-age exclusions gate (which also captures the
+        // commit's date, the seventy-seventh capture) and, as YAML, by the citation gate.
+        + 2)
     .checked_sub(ignored_reads())
     .expect("fewer reads ignored than counted")
 }
@@ -944,7 +947,7 @@ fn runs_every_step_and_reports_success() {
     // bytes git shows, and the proof record the untracked code, test data and settings. Each
     // of the three readings of the tree's state (before the checks, after them, and the proof
     // record's) captures the tracked files with their tags.
-    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 16, 37, 76, 4);
+    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 16, 37, 77, 4);
     // Three of the commands are the doc tests' with their error codes checked: the
     // fixture's, then each workspace's; one per package another uses is its build, prepared
     // for them.
@@ -2089,6 +2092,51 @@ fn fails_when_a_supply_chain_file_cannot_be_read() {
             "names the file"
         );
     }
+    for (path, what) in [
+        (
+            crate::PNPM_LOCK.to_owned(),
+            "cannot read pnpm-lock.yaml: missing".to_owned(),
+        ),
+        (
+            format!("capture {}", crate::tests::COMMIT_DATE.0),
+            "cannot read the date of the commit checked out: `git log -1 --format=%cs HEAD` \
+             exited with code 1: failed"
+                .to_owned(),
+        ),
+    ] {
+        let mut fake = passing();
+        let _removed = fake.files.remove(&path);
+        assert_eq!(
+            run_steps(&steps, &mut fake, &mut Vec::new()),
+            failed(format!(
+                "Supply-chain configuration as xtask defines it: {what}"
+            )),
+            "the lock file and the commit's date, read for the release-age exclusions"
+        );
+    }
+    let mut excluding = passing();
+    let workspace = format!(
+        "{}# cross-spawn until 2026-11-30: #22 step 9.\nminimumReleaseAgeExclude:\n  - \
+         cross-spawn\n",
+        crate::tests::PNPM_TYPED
+            .replace("overrides:\n", "overrides:\n  \"cross-spawn\": \"7.1.2\"\n")
+    );
+    let _workspace = excluding
+        .files
+        .insert(crate::PNPM_WORKSPACE.to_owned(), workspace);
+    let _lock = excluding.files.insert(
+        crate::PNPM_LOCK.to_owned(),
+        "packages:\n\n  cross-spawn@7.1.2:\n    x: y\n".to_owned(),
+    );
+    assert_eq!(
+        run_steps(&steps, &mut excluding, &mut Vec::new()),
+        failed(
+            "Supply-chain configuration as xtask defines it: the release-age exclusions: \
+             pnpm-workspace.yaml:14: `cross-spawn` excluded until 2026-11-30, before \
+             2026-12-01, the date of the commit checked out: the exception has expired"
+        ),
+        "an exclusion past its date, refused through the step"
+    );
     let mut fake = passing();
     let _npmrc = fake.files.insert("apps/x/.npmrc".to_owned(), String::new());
     assert_eq!(

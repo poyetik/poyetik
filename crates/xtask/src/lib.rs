@@ -150,9 +150,9 @@ pub use steps::{
 pub use supply_chain::{
     AUDIT_CONFIG, CPU_REFERENCE, DENY_CONFIG, DENY_TOML, DEPENDABOT, DEPENDABOT_CONFIG,
     GPU_DENY_EXCEPTIONS, GPU_DENY_HEADER, GPU_DENY_TOML, MINIMUM_RELEASE_AGE, NODE_LINKER,
-    PNPM_SETTINGS_FILES, PNPM_WORKSPACE, PNPM_WORKSPACE_KEYS, ROOT_PACKAGE_JSON,
-    SUPPLY_CHAIN_FILES, cpu_reference_command, cpu_reference_gate, gpu_deny_config,
-    supply_chain_gate,
+    PNPM_LOCK, PNPM_SETTINGS_FILES, PNPM_WORKSPACE, PNPM_WORKSPACE_KEYS, RELEASE_AGE_EXCLUSIONS,
+    ROOT_PACKAGE_JSON, SUPPLY_CHAIN_FILES, cpu_reference_command, cpu_reference_gate,
+    gpu_deny_config, release_age_exclusions_gate, supply_chain_gate,
 };
 pub use test_code::{
     DOC_TESTED_KINDS, ESCAPED_ELSEWHERE, FOREIGN_WRITERS, NOT_TEST_ATTRIBUTES, SAFE_VECTORS,
