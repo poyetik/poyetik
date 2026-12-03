@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-06
+
 ### Added
 
 - The history gate holds each commit after the merge base with `main` to the changelog's released sections (`released_history_gate`, #24 step 199): none edits a section its parent released, so that a rebase that drops an entry into one fails at the commit it rewrites; the one section a commit may add is a version commit's, its parent's `[Unreleased]` moved whole under one new heading, first.
