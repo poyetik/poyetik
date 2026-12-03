@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-06
+
 ### Added
 
 - `cargo xtask check` runs the tests of every crate whose laws force a host's floating-point mode (`HOST_MODE_PACKAGES`) at opt-level 2 too, in a target directory of their own, and so does the tests part of `cargo xtask check --native`: an optimizing build may turn a test of a float's bits into a float comparison that a host flushing subnormal numbers answers otherwise, which no debug build shows (`optimized_gate` requires every test built at that level and the host-mode law run; `host_mode_crates_gate`, a gate of the test code step, whose name states the rule, refuses a crate whose code names `as_host` unlisted).
