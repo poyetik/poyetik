@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-06
+
 ### Changed
 
 - `breaking_spellings_gate` also refuses an entry of `[Unreleased]` that marks itself breaking inside a sentence, in a phrasing of `BREAKING_PHRASES` or a denial of `DENIALS` before one of `NOT_COMPATIBLE`, its code spans and quotations apart (straight or typographic quotes), outside the one form the gates read, and an entry holding an odd count of straight quotes, which would pair wrongly; the phrasings were chosen from a reading of every entry of the changelog, and none of its other uses of the word matches them (#24 step 168).
