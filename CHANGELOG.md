@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-06
+
 ### Added
 
 - `cargo xtask check` reviews every float test of the shipped WebAssembly modules that a host flushing subnormal numbers could answer otherwise (`zero_tests_gate`, #24 step 195): `pnpm test:ir` in each package that builds them (`bindings/audio-wasm`, `bindings/visual-wasm`, `bindings/web-page`) builds each module again with the LLVM IR of its crates emitted, refuses one whose bytes differ from its build, and the gate reads every comparison with a zero, a subnormal constant or the smallest normal, and every class test asking about a zero or a subnormal, in the functions the module links, each reviewed with its count and reason in `float-zero-tests.txt`.
