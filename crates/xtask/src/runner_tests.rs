@@ -169,6 +169,16 @@ fn leads_the_library_paths_into_the_target_directory_and_the_toolchain_it_resolv
             cargo_fallbacks: vec![PathBuf::from("/usr/local/lib"), PathBuf::from("/usr/lib")],
         }
     );
+    // A home that gives no `$HOME/lib`: empty (cargo appends none either) or relative (each
+    // program would resolve it in its own working directory).
+    for given in ["", ".", "home/someone"] {
+        let homed = |name: &str| (name == "HOME").then(|| OsString::from(given));
+        assert_eq!(
+            runner.library_roots(&dir.path(), &homed).cargo_fallbacks,
+            vec![PathBuf::from("/usr/local/lib"), PathBuf::from("/usr/lib")],
+            "{given:?}"
+        );
+    }
     let empty = |name: &str| (name == "CARGO_TARGET_DIR").then(OsString::new);
     assert_eq!(
         runner.library_roots(&dir.path(), &empty).under,

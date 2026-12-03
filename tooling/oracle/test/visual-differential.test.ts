@@ -19,9 +19,9 @@
 // earlier build, and never the path cargo named, which another build into the same target
 // directory (`CARGO_TARGET_DIR` shared by two checkouts) would overwrite while the tests run. So
 // the reader compared is the one the sources hold; the one window left is between the build's
-// end and the copy, a few milliseconds. The check builds visual-cli unoptimized just before this
-// package's checks (the export itself runs an optimized build), so that build is already done and
-// costs a fraction of a second.
+// end and the copy, a few milliseconds. The check builds visual-cli unoptimized in its setup,
+// before the gates and this package's checks (the export itself runs an optimized build), so that
+// build is already done and costs a fraction of a second.
 // `visual-cli read <file>` prints the values it holds, or refuses.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -87,7 +87,7 @@ function renderedDiagnostic(line: string): string | undefined {
 /**
  * The longest a build of visual-cli may take before the tests give up, in milliseconds: a hang
  * guard only, for a cold build of the crate and its dependencies, which can take minutes on one
- * core; a build already done, as the check's step before this package leaves it, took 0.05 to
+ * core; a build already done, as the check's setup leaves it, took 0.05 to
  * 0.08 s here.
  */
 const BUILD_TIMEOUT_MS = 300_000;
