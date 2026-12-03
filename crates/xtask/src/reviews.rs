@@ -1246,7 +1246,10 @@ fn measured_sources<'source>(
 /// Returns every source mutated but not measured, every file measured that is not a source
 /// of the package, every `mutate` glob that is not understood or matches no source, every
 /// unreadable configuration, summary or mutation report, every mutation report without
-/// `files`, and every unreviewed occurrence or stale review.
+/// `files`, every unreviewed occurrence or stale review, and for a package tested in halves
+/// (`split_problems`) every file Stryker mutates there that is in no half or in two, and
+/// every file a half names that Stryker does not mutate there or that `--mutate` cannot
+/// read as one file.
 pub fn scope_gate(tracked: &[String], scopes: &[Scope], reviewed: &str) -> Result<(), Failure> {
     let mut problems = Vec::new();
     let mut keys = Vec::new();
@@ -1354,7 +1357,8 @@ pub fn scope_gate(tracked: &[String], scopes: &[Scope], reviewed: &str) -> Resul
 /// Against the files Stryker mutates in it (those of `tracked` below `dir` that one of
 /// `globs` matches, a test-named one too, since Stryker reads its globs alone): each in
 /// exactly one half, and every file a half names one of them, named as one file Stryker's
-/// `--mutate` reads (no comma, which separates its files, and no glob character). Stryker
+/// `--mutate` reads (no comma, which separates its files, no colon, which starts a range of
+/// lines to mutate, no backslash, which escapes a glob character, and no glob character). Stryker
 /// makes the mutants of a file from that file alone, so the halves then hold every mutant
 /// once.
 fn split_problems(
@@ -1383,10 +1387,10 @@ fn split_problems(
                     "{dir}/{file} is in two halves of its mutation testing, {earlier} and {half}"
                 ));
             }
-            if file.contains(',') || file.contains('*') || file.contains(GLOB_UNSUPPORTED) {
+            if file.contains([',', ':', '\\', '*']) || file.contains(GLOB_UNSUPPORTED) {
                 problems.push(format!(
                     "{dir}: half {half} of its mutation testing names {file}, which Stryker's \
-                     `--mutate` cannot read as one file (a comma or a glob character)"
+                     `--mutate` cannot read as one file (a comma, a colon, a backslash or a glob character)"
                 ));
             }
             if !mutated.contains(file) {
