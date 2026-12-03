@@ -525,7 +525,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-11-20",
+      "updatedAt": "2026-12-03",
       "tasks": [
         {
           "title": "Run the full workflow once and record its duration, the number of mutants tested and whether the caches were reused",
@@ -557,6 +557,10 @@
         },
         {
           "title": "After the first run, settle the Linux browser and GPU facts: Chromium draws through WebGPU on the runner (its adapter logged, SwiftShader or lavapipe), a per-OS table of each browser's drawing path tested by the end-to-end tests, and the binary tests' stderr under lavapipe (quieted through the test's environment if the driver prints a notice)",
+          "done": false
+        },
+        {
+          "title": "On 2026-12-06, once cross-spawn 7.1.2 is a week old, remove its exclusion from the release age (pnpm-workspace.yaml's minimumReleaseAgeExclude, the key with it); keep its override pinned to 7.1.2, or drop it if every dependent resolves a fixed cross-spawn on its own; then prove pnpm audit passes",
           "done": false
         }
       ]

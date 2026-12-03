@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `pnpm-workspace.yaml` may exclude a package from the release age only as a traced exception of the maintainer (`release_age_exclusions_gate`, in the supply-chain step, beside `supply_chain_gate`): a register `minimumReleaseAgeExclude` of one `  - <package>` line per package, each with its reason `# <package> until YYYY-MM-DD: <reason>` citing the roadmap step that removes it and dated no earlier than the commit checked out, an override pinning it to one exact version (pnpm 10.18.3 reads an exclusion by the package's name only), and every resolution of it in `pnpm-lock.yaml` at that version.
 
+### Security
+
+- `minimatch` 11.0.9 in place of 11.0.5 under `@stryker-mutator/core` (GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 and GHSA-hqmv-qgp3-jx75, fixed in 11.0.8): its override now covers every release before 11.0.8; development tools only.
+- `cross-spawn` 7.1.2 in place of 7.0.6 for every dependent (GHSA-ghv9-86vm-4v8m: command injection on Windows through batch files, fixed in 7.1.0), pinned by an override and installed before it is a week old through the first exclusion of that register, until 2026-12-06 (#22 step 9); development tools only, no shipped package holds it.
+
 ## [0.18.1] - 2026-11-30
 
 ### Changed

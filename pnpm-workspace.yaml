@@ -15,11 +15,25 @@ minimumReleaseAge: 10080
 # setting cannot give the checks another (the preflight refuses those settings too).
 nodeLinker: isolated
 
+# The register of the packages installed although younger than minimumReleaseAge, each a
+# traced exception decided by the maintainer: its reason on a comment line
+# `# <package> until YYYY-MM-DD: <reason>`, continued on lines opening with `#  `, citing the
+# roadmap step that removes it, and its override pinning it to one version, since pnpm
+# reads an entry by the package's name only (checked by xtask's release_age_exclusions_gate,
+# with the lock file's resolutions). The key goes when the register is empty.
+# cross-spawn until 2026-12-06: GHSA-ghv9-86vm-4v8m (command injection on Windows through
+#   batch files) is fixed only in releases younger than a week, removed by #22 step 9.
+minimumReleaseAgeExclude:
+  - cross-spawn
+
 # Versions forced for transitive development dependencies with known vulnerabilities,
 # until their parents depend on fixed versions (checked by `pnpm audit` in the check).
 overrides:
   "qs": "^6.16.1"
-  "minimatch@>=7.0.0 <11.0.1": "^11.0.1"
+  "minimatch@>=7.0.0 <11.0.8": "^11.0.8"
+  # GHSA-ghv9-86vm-4v8m: cross-spawn before 7.1.0; pinned to one version while it is
+  # excluded from the release age below (until 2026-12-06, #22 step 9).
+  "cross-spawn": "7.1.2"
 
 # The register of the advisories `pnpm audit` ignores, each a traced exception decided by the
 # maintainer: an advisory with no fixed release, reached only by development tools. Each id
