@@ -1421,6 +1421,10 @@
         {
           "title": "History's changes_behavior reads the breaking footers from the citations gate's one list (BREAKING_FOOTERS, shared), so that a BREAKING-CHANGE: footer counts as a change of behavior as BREAKING CHANGE: does, with a fixture of each",
           "done": false
+        },
+        {
+          "title": "A light check for the pre-push hook: cargo xtask check --light runs the static gates, formatting and lints of each workspace, then, for the crates a change reaches and every crate depending on them, their tests, doc tests, the loaded-files gate over their builds and their coverage, and the reached TypeScript packages' checks without Stryker; no mutation testing, which a pull request's full CI run proves before main. The pre-push hook runs it, and the full check when a tag is pushed.",
+          "done": false
         }
       ]
     },
