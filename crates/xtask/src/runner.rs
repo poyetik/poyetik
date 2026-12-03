@@ -564,8 +564,8 @@ impl SystemRunner {
     /// Where the library paths cargo sets may lead: the target directory (`CARGO_TARGET_DIR`,
     /// else `target` at `root`) and the sysroot of the toolchain the checks run (as `rustc`
     /// names it at the root), each resolved, none that cannot be (an entry into it is then
-    /// refused, and the tools' check names why `rustc` did not answer); and dyld's defaults,
-    /// `$HOME/lib` among them; `variable` reads the environment.
+    /// refused, and the tools' check names why `rustc` did not answer); and the fallback
+    /// entries cargo appends on macOS, `$HOME/lib` among them; `variable` reads the environment.
     fn library_roots(
         &mut self,
         root: &Path,
@@ -584,7 +584,7 @@ impl SystemRunner {
                 .flatten()
                 .filter_map(|dir| std::fs::canonicalize(dir).ok())
                 .collect(),
-            dyld_defaults: variable("HOME")
+            cargo_fallbacks: variable("HOME")
                 .map(|home| PathBuf::from(home).join("lib"))
                 .into_iter()
                 .chain(["/usr/local/lib", "/usr/lib"].map(PathBuf::from))
