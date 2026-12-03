@@ -1787,7 +1787,7 @@ fn accepts_exactly_the_reviewed_exceptions() {
 fn roots() -> crate::LibraryRoots {
     crate::LibraryRoots {
         under: vec!["/repo/target".into(), "/toolchain".into()],
-        dyld_defaults: vec![
+        cargo_fallbacks: vec![
             "/home/someone/lib".into(),
             "/usr/local/lib".into(),
             "/usr/lib".into(),
@@ -1804,6 +1804,9 @@ fn resolved(path: &Path) -> Option<std::path::PathBuf> {
         // A link from elsewhere into the toolchain.
         "/opt/linked-toolchain/lib" => "/toolchain/lib",
         "/missing" => return None,
+        // An empty entry and a relative one, which would resolve into the target from the
+        // root: refused for not being absolute, whatever they resolve to.
+        "" | "target/debug" => "/repo/target/debug",
         other => other,
     };
     Some(resolved.into())
@@ -1832,11 +1835,12 @@ fn checks_each_library_path_entry_where_it_resolves() {
             "{name}"
         );
         // Inherited entries: elsewhere, `..` out of the target, a link out of it, a name that
-        // only starts like the target, one that does not resolve, and an empty one.
+        // only starts like the target, one that does not resolve, an empty one and a relative
+        // one, both of which the fixtures resolve into the target.
         assert_eq!(
             foreign(
                 name,
-                "/repo/target/debug:/opt/sdk/lib:/repo/target/../../opt/sdk/lib:/repo/target/debug/sdk:/repo/target-other/lib:/missing::/toolchain"
+                "/repo/target/debug:/opt/sdk/lib:/repo/target/../../opt/sdk/lib:/repo/target/debug/sdk:/repo/target-other/lib:/missing::target/debug:/toolchain"
             ),
             entries(
                 name,
@@ -1847,13 +1851,14 @@ fn checks_each_library_path_entry_where_it_resolves() {
                     "/repo/target-other/lib",
                     "/missing",
                     "",
+                    "target/debug",
                 ]
             ),
             "{name}"
         );
     }
-    // dyld's defaults, as written, in dyld's variable only, resolved or not; in the GNU
-    // linker's, which searches none of them first, refused.
+    // cargo's fallback entries, as written, in dyld's fallback variable only, resolved or not;
+    // in the GNU linker's, where cargo appends none, refused.
     let defaults = "/home/someone/lib:/usr/local/lib:/usr/lib";
     assert_eq!(foreign("DYLD_FALLBACK_LIBRARY_PATH", defaults), Vec::new());
     assert_eq!(
@@ -1898,7 +1903,7 @@ fn resolves_library_path_entries_on_the_file_system() {
     let target = std::fs::canonicalize(dir.join("repo/target")).expect("resolved");
     let roots = crate::LibraryRoots {
         under: vec![target],
-        dyld_defaults: Vec::new(),
+        cargo_fallbacks: Vec::new(),
     };
     let listed = [
         dir.join("repo/target/debug"),
@@ -2015,7 +2020,13 @@ fn names_each_refused_driver_variable_and_library_path_entry() {
         .collect();
     let environment = crate::Environment {
         vulkan_overrides: vec!["VK_DRIVER_FILES is set while ...".to_owned()],
-        foreign_library_dirs: vec![("LD_LIBRARY_PATH".to_owned(), "/opt/sdk/lib".to_owned())],
+        foreign_library_dirs: vec![
+            ("LD_LIBRARY_PATH".to_owned(), "/opt/sdk/lib".to_owned()),
+            (
+                "DYLD_FALLBACK_LIBRARY_PATH".to_owned(),
+                "/opt/sdk/lib".to_owned(),
+            ),
+        ],
         ..CLEAN
     };
     assert_eq!(
@@ -2031,10 +2042,16 @@ fn names_each_refused_driver_variable_and_library_path_entry() {
             "the checks cannot run here",
             &[
                 "VK_DRIVER_FILES is set while ...".to_owned(),
-                "LD_LIBRARY_PATH names /opt/sdk/lib, which leads neither into the target \
-                 directory nor into the toolchain once resolved (symlinks and `..` included): \
-                 every program of the checks would load its libraries, the Vulkan loader \
-                 included, from there first; remove it from LD_LIBRARY_PATH"
+                "LD_LIBRARY_PATH names /opt/sdk/lib, which is not an absolute path leading \
+                 into the target directory or the toolchain once resolved (symlinks and `..` \
+                 included): every program of the checks would load its libraries, the Vulkan \
+                 loader included, from there first; remove it from LD_LIBRARY_PATH"
+                    .to_owned(),
+                "DYLD_FALLBACK_LIBRARY_PATH names /opt/sdk/lib, which is not an absolute path \
+                 leading into the target directory or the toolchain once resolved (symlinks \
+                 and `..` included): every program of the checks would load from there any \
+                 library, the Vulkan loader included, not found where it was installed; remove \
+                 it from DYLD_FALLBACK_LIBRARY_PATH"
                     .to_owned(),
             ]
         )

@@ -631,11 +631,13 @@ pub const REFUSED_LOADER_VARIABLES: [(&str, &str); 1] = [(
 /// The library paths cargo sets for every program it runs.
 ///
 /// They are `LD_LIBRARY_PATH` on Linux and `DYLD_FALLBACK_LIBRARY_PATH` on macOS, measured in
-/// a program cargo runs: the target directory's, the toolchain's, then on macOS dyld's own
-/// defaults, then what was inherited. Accepted by name and checked by value: each entry must resolve, symlinks and `..` included,
-/// into the target directory or the toolchain, or be one of dyld's own defaults, which dyld
-/// searches anyway (`foreign_library_dirs`), so that an inherited entry never moves a
-/// library, the Vulkan loader's included, ahead of the system's. Public for the tests that run
+/// a program cargo runs: the target directory's, the toolchain's, then on macOS the fallback
+/// entries cargo appends (`$HOME/lib`, `/usr/local/lib`, `/usr/lib`), then what was inherited.
+/// Accepted by name and checked by value: each entry must be absolute and resolve, symlinks and
+/// `..` included, into the target directory or the toolchain, or, in
+/// `DYLD_FALLBACK_LIBRARY_PATH`, be one of cargo's fallback entries (`foreign_library_dirs`),
+/// so that an inherited entry never moves a library, the Vulkan loader's included, ahead of
+/// the system's. Public for the tests that run
 /// xtask's binary, which remove them: under `cargo xtask mutants` they hold the entries of the
 /// xtask that started the run, outside the copy the tests run in.
 pub const LIBRARY_PATH_VARIABLES: [&str; 2] = ["LD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"];
@@ -680,23 +682,29 @@ fn refused_loader(name: &str) -> Option<&'static str> {
 }
 
 /// Where a library path may lead: the directories cargo's own entries resolve into, and the
-/// entries dyld searches anyway.
+/// fallback entries cargo appends on macOS.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LibraryRoots {
     /// The target directory and the toolchain's sysroot, resolved: an entry is accepted when
     /// it resolves into one of them.
     pub under: Vec<PathBuf>,
-    /// dyld's default fallback directories, as written (`$HOME/lib`, `/usr/local/lib`,
-    /// `/usr/lib`): accepted in `DYLD_FALLBACK_LIBRARY_PATH` as they are, resolved or not,
-    /// since dyld searches them whether or not the variable names them: accepting them widens
-    /// nothing, and what they hold is out of the preflight's reach ([`REFUSED_GPU_PREFIXES`]).
-    pub dyld_defaults: Vec<PathBuf>,
+    /// The fallback entries cargo appends to `DYLD_FALLBACK_LIBRARY_PATH`, as written
+    /// (`$HOME/lib`, `/usr/local/lib`, `/usr/lib`): accepted there as they are, resolved or
+    /// not, a reviewed exception, since cargo sets them for xtask itself. A fallback entry is
+    /// searched only for a library not found where it was installed. `/usr/local/lib` and
+    /// `/usr/lib` are dyld's own default for binaries built before fall 2023 (`man dyld`), whose
+    /// content is out of the preflight's reach ([`REFUSED_GPU_PREFIXES`]); `$HOME/lib` is
+    /// cargo's alone and does widen that search, `HOME` read from the environment. With `HOME`
+    /// unset, cargo still appends the home directory of the user's account, which is then
+    /// refused: set `HOME`.
+    pub cargo_fallbacks: Vec<PathBuf>,
 }
 
 /// The entries of [`LIBRARY_PATH_VARIABLES`] that lead elsewhere than `roots` allow, each as
-/// `(variable, entry)`, in order: an empty entry (the current directory, to the GNU linker), one
+/// `(variable, entry)`, in order: one that is not absolute (an empty one, the current directory
+/// to the GNU linker, among them: relative to each program's own directory, not xtask's), one
 /// that does not resolve (`canonical`, symlinks and `..` resolved, fails), or one resolving
-/// outside every directory of `roots.under`, but one of `roots.dyld_defaults` in
+/// outside every directory of `roots.under`, but one of `roots.cargo_fallbacks` in
 /// `DYLD_FALLBACK_LIBRARY_PATH`; `variable` reads the environment.
 pub(crate) fn foreign_library_dirs(
     variable: &dyn Fn(&str) -> Option<OsString>,
@@ -710,8 +718,8 @@ pub(crate) fn foreign_library_dirs(
             let dyld = name == "DYLD_FALLBACK_LIBRARY_PATH";
             std::env::split_paths(&value)
                 .filter(|entry| {
-                    let default = dyld && roots.dyld_defaults.contains(entry);
-                    let inside = !entry.as_os_str().is_empty()
+                    let default = dyld && roots.cargo_fallbacks.contains(entry);
+                    let inside = entry.is_absolute()
                         && canonical(entry).is_some_and(|resolved| {
                             roots.under.iter().any(|root| resolved.starts_with(root))
                         });
@@ -1203,11 +1211,16 @@ pub fn preflight_gate(
     );
     problems.extend(environment.vulkan_overrides.iter().cloned());
     problems.extend(environment.foreign_library_dirs.iter().map(|(variable, entry)| {
+        let loads = if variable == "LD_LIBRARY_PATH" {
+            "would load its libraries, the Vulkan loader included, from there first"
+        } else {
+            "would load from there any library, the Vulkan loader included, not found where it \
+             was installed"
+        };
         format!(
-            "{variable} names {entry}, which leads neither into the target directory nor into \
-             the toolchain once resolved (symlinks and `..` included): every program of the \
-             checks would load its libraries, the Vulkan loader included, from there first; \
-             remove it from {variable}"
+            "{variable} names {entry}, which is not an absolute path leading into the target \
+             directory or the toolchain once resolved (symlinks and `..` included): every \
+             program of the checks {loads}; remove it from {variable}"
         )
     }));
     if os == "linux"

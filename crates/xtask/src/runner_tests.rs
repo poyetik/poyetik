@@ -134,7 +134,7 @@ fn leads_the_library_paths_into_the_target_directory_and_the_toolchain_it_resolv
         env: &PROGRAMS_BELOW,
     };
     let resolved = |below: &str| std::fs::canonicalize(dir.join(below)).expect("resolved");
-    let dyld = |home: &str| {
+    let fallbacks = |home: &str| {
         vec![
             PathBuf::from(home).join("lib"),
             PathBuf::from("/usr/local/lib"),
@@ -154,7 +154,7 @@ fn leads_the_library_paths_into_the_target_directory_and_the_toolchain_it_resolv
         runner.library_roots(&dir.path(), &home),
         crate::LibraryRoots {
             under: vec![resolved("target"), resolved("toolchain")],
-            dyld_defaults: dyld("/home/someone"),
+            cargo_fallbacks: fallbacks("/home/someone"),
         }
     );
     // `CARGO_TARGET_DIR` in place of the repository's (empty, it is unset); a rustc that does
@@ -166,7 +166,7 @@ fn leads_the_library_paths_into_the_target_directory_and_the_toolchain_it_resolv
         runner.library_roots(&dir.path(), &moved),
         crate::LibraryRoots {
             under: vec![resolved("shared-target")],
-            dyld_defaults: vec![PathBuf::from("/usr/local/lib"), PathBuf::from("/usr/lib")],
+            cargo_fallbacks: vec![PathBuf::from("/usr/local/lib"), PathBuf::from("/usr/lib")],
         }
     );
     let empty = |name: &str| (name == "CARGO_TARGET_DIR").then(OsString::new);
