@@ -1448,7 +1448,7 @@
         },
         {
           "title": "CI runs the oracle's mutation testing in two halves, each a part of its own, and the gates on its reports in the final part over both halves' reports merged, so that the oracle's job no longer sets a run's length on a slow runner; the scope gate holds the halves to every file Stryker mutates, each in exactly one and named as one file --mutate reads, and the merge refuses a report holding a file of another half or one twice",
-          "done": false
+          "done": true
         }
       ]
     },

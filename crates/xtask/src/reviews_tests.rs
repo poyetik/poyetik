@@ -2469,7 +2469,7 @@ fn holds_the_halves_of_a_split_mutation_testing_to_the_sources_it_mutates() {
         crate::scope_gate(&more, &[scope], "").map_err(|failure| failure.details),
         Err(vec![
             "p: half 1 of its mutation testing names src/e,f.ts, which Stryker's `--mutate` \
-             cannot read as one file (a comma or a glob character)"
+             cannot read as one file (a comma, a colon, a backslash or a glob character)"
                 .to_owned(),
             "p/src/d.spec.ts is mutated but in no half of its mutation testing \
              (`mutation_halves` in xtask's PACKAGES)"
@@ -2557,7 +2557,7 @@ fn refuses_a_half_naming_a_pattern_rather_than_a_file() {
         [
             format!(
                 "p: half 1 of its mutation testing names {file}, which Stryker's `--mutate` \
-                 cannot read as one file (a comma or a glob character)"
+                 cannot read as one file (a comma, a colon, a backslash or a glob character)"
             ),
             format!(
                 "p: half 1 of its mutation testing names {file}, which Stryker does not mutate \
@@ -2574,5 +2574,17 @@ fn refuses_a_half_naming_a_pattern_rather_than_a_file() {
         ),
         [named("src/*.ts"), named("src/b[1].ts")].concat(),
         "a star, a class of characters"
+    );
+    // Stryker reads `file.ts:<line>-<line>` as a range of the file to mutate, and a backslash
+    // as the escape of the glob character after it.
+    assert_eq!(
+        super::split_problems(
+            "p",
+            &[&["src/a.ts"], &["src/b.ts:1-9", "src\\c.ts"]],
+            &tracked,
+            &["src/**/*.ts"]
+        ),
+        [named("src/b.ts:1-9"), named("src\\c.ts")].concat(),
+        "a range of lines, an escape"
     );
 }
