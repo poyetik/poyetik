@@ -563,6 +563,10 @@ pub(crate) fn shard_problems(
 /// over the halves, reading the report of every part that runs a half of its package
 /// ([`half_report`]), in the order of the halves. Part names are unique.
 ///
+/// It does not prove when a part runs: that the final part runs after every other one, the
+/// gates over the halves after the halves among them, is the workflow's (its final job needs
+/// every other); a gate run before its reports exist fails, reading none.
+///
 /// So no step of the full check is lost or proven twice, and no part runs a step the full
 /// check does not (cargo-mutants itself splits the mutants exactly among the shards; Stryker
 /// makes the mutants of a file from that file alone, and the scope gate holds the halves to a

@@ -2445,19 +2445,51 @@ fn holds_the_halves_of_a_split_mutation_testing_to_the_sources_it_mutates() {
         )),
         "a half naming a file Stryker does not mutate"
     );
+    // A test-named file below `src/`, which Stryker's glob mutates though no test reads it
+    // as a source, and a file whose name holds a comma, which `--mutate` would split.
+    let more: Vec<String> = tracked
+        .iter()
+        .cloned()
+        .chain(["p/src/d.spec.ts".to_owned(), "p/src/e,f.ts".to_owned()])
+        .collect();
+    let scope = crate::Scope {
+        halves: &[&["src/a.ts", "src/c.ts"], &["src/b.ts", "src/e,f.ts"]],
+        ..scope(
+            "p",
+            &["src/**/*.ts"],
+            &[
+                "/r/p/src/a.ts",
+                "/r/p/src/b.ts",
+                "/r/p/src/c.ts",
+                "/r/p/src/e,f.ts",
+            ],
+        )
+    };
+    assert_eq!(
+        crate::scope_gate(&more, &[scope], "").map_err(|failure| failure.details),
+        Err(vec![
+            "p: half 1 of its mutation testing names src/e,f.ts, which Stryker's `--mutate` \
+             cannot read as one file (a comma or a glob character)"
+                .to_owned(),
+            "p/src/d.spec.ts is mutated but in no half of its mutation testing \
+             (`mutation_halves` in xtask's PACKAGES)"
+                .to_owned(),
+        ]),
+        "a test-named source in no half, a name `--mutate` would split"
+    );
 }
 
 #[test]
 fn merges_the_mutation_reports_of_the_halves_each_holding_its_own_sources() {
     let halves: &[&[&str]] = &[&["src/a.ts", "src/b.ts"], &["src/c.ts"]];
-    let report = |files: serde_json::Value| {
-        serde_json::json!({ "schemaVersion": "1", "files": files }).to_string()
+    let report = |version: &str, files: serde_json::Value| {
+        serde_json::json!({ "schemaVersion": version, "files": files }).to_string()
     };
     let of_a = serde_json::json!({ "mutants": [{ "id": "1" }] });
     let of_c = serde_json::json!({ "mutants": [] });
     // A source with no statement has no mutant, and Stryker leaves it out: `src/b.ts`.
-    let first = report(serde_json::json!({ "src/a.ts": of_a }));
-    let second = report(serde_json::json!({ "src/c.ts": of_c }));
+    let first = report("1", serde_json::json!({ "src/a.ts": of_a }));
+    let second = report("2", serde_json::json!({ "src/c.ts": of_c }));
     let merged = crate::merged_halves("p", halves, &[first.clone(), second.clone()])
         .map(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
     assert_eq!(
@@ -2495,7 +2527,7 @@ fn merges_the_mutation_reports_of_the_halves_each_holding_its_own_sources() {
         "reports that are no object"
     );
     assert_eq!(
-        refused(&[report(serde_json::json!([])), second.clone()]),
+        refused(&[report("1", serde_json::json!([])), second.clone()]),
         Err(vec![format!(
             "{context}: p: the mutation report of half 0 lists no `files`"
         )]),
@@ -2503,7 +2535,10 @@ fn merges_the_mutation_reports_of_the_halves_each_holding_its_own_sources() {
     );
     assert_eq!(
         refused(&[
-            report(serde_json::json!({ "src/a.ts": of_a, "src/c.ts": of_c })),
+            report(
+                "1",
+                serde_json::json!({ "src/a.ts": of_a, "src/c.ts": of_c })
+            ),
             second
         ]),
         Err(vec![
@@ -2512,5 +2547,32 @@ fn merges_the_mutation_reports_of_the_halves_each_holding_its_own_sources() {
             "p: src/c.ts is in the mutation reports of two halves".to_owned(),
         ]),
         "a source of the other half, then in both"
+    );
+}
+
+#[test]
+fn refuses_a_half_naming_a_pattern_rather_than_a_file() {
+    let tracked = ["p/src/a.ts".to_owned()];
+    let named = |file: &str| {
+        [
+            format!(
+                "p: half 1 of its mutation testing names {file}, which Stryker's `--mutate` \
+                 cannot read as one file (a comma or a glob character)"
+            ),
+            format!(
+                "p: half 1 of its mutation testing names {file}, which Stryker does not mutate \
+                 there"
+            ),
+        ]
+    };
+    assert_eq!(
+        super::split_problems(
+            "p",
+            &[&["src/a.ts"], &["src/*.ts", "src/b[1].ts"]],
+            &tracked,
+            &["src/**/*.ts"]
+        ),
+        [named("src/*.ts"), named("src/b[1].ts")].concat(),
+        "a star, a class of characters"
     );
 }

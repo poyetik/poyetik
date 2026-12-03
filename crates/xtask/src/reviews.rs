@@ -1313,7 +1313,7 @@ pub fn scope_gate(tracked: &[String], scopes: &[Scope], reviewed: &str) -> Resul
                 (None, false) => keys.push(format!("{prefix}{rel}: not measured")),
             }
         }
-        problems.extend(split_problems(dir, scope.halves, &sources, &globs));
+        problems.extend(split_problems(dir, scope.halves, tracked, &globs));
         problems.extend(
             globs
                 .iter()
@@ -1351,14 +1351,22 @@ pub fn scope_gate(tracked: &[String], scopes: &[Scope], reviewed: &str) -> Resul
 /// The problems of the halves of a package's mutation testing (`halves`, none for a package
 /// tested whole).
 ///
-/// Against the sources Stryker mutates in it (`sources`, relative to `dir`, that one of
-/// `globs` matches): each in exactly one half, and every source a half names one of them.
-/// Stryker makes the mutants of a file from that file alone, so the halves then hold every
-/// mutant once.
-fn split_problems(dir: &str, halves: &[&[&str]], sources: &[&str], globs: &[&str]) -> Vec<String> {
-    let mutated: BTreeSet<&str> = sources
+/// Against the files Stryker mutates in it (those of `tracked` below `dir` that one of
+/// `globs` matches, a test-named one too, since Stryker reads its globs alone): each in
+/// exactly one half, and every file a half names one of them, named as one file Stryker's
+/// `--mutate` reads (no comma, which separates its files, and no glob character). Stryker
+/// makes the mutants of a file from that file alone, so the halves then hold every mutant
+/// once.
+fn split_problems(
+    dir: &str,
+    halves: &[&[&str]],
+    tracked: &[String],
+    globs: &[&str],
+) -> Vec<String> {
+    let prefix = format!("{dir}/");
+    let mutated: BTreeSet<&str> = tracked
         .iter()
-        .copied()
+        .filter_map(|path| path.strip_prefix(&prefix))
         .filter(|rel| {
             let segments: Vec<&str> = rel.split('/').collect();
             globs
@@ -1373,6 +1381,12 @@ fn split_problems(dir: &str, halves: &[&[&str]], sources: &[&str], globs: &[&str
             if let Some(earlier) = named.insert(file, half) {
                 problems.push(format!(
                     "{dir}/{file} is in two halves of its mutation testing, {earlier} and {half}"
+                ));
+            }
+            if file.contains(',') || file.contains('*') || file.contains(GLOB_UNSUPPORTED) {
+                problems.push(format!(
+                    "{dir}: half {half} of its mutation testing names {file}, which Stryker's \
+                     `--mutate` cannot read as one file (a comma or a glob character)"
                 ));
             }
             if !mutated.contains(file) {
