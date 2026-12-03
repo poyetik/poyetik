@@ -572,7 +572,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-11-30",
+      "updatedAt": "2026-12-03",
       "tasks": [
         {
           "title": "Patch reading: the format version is checked after the whole document parses, so a version-2 patch is reported as an unknown field; read format first. audio-cli and the oracle skip non-.json entries of cases/ and patches/ silently; refuse them",
@@ -1356,6 +1356,14 @@
         },
         {
           "title": "audio-patch's reading of a format-1 parameter, rounded from the document's number to binary32 just before the parameter flush point, held to a test under each host's flush mode with a number in each half of [2^-126 − 2^-150, 2^-126) and of each sign, as #24 step 194 holds the limiter's product, its crate added to HOST_MODE_PACKAGES; or the place removed by #3 step 7's binary64 parameters, spec/engine-design.md decision 11 and spec/limitations.md updated either way",
+          "done": false
+        },
+        {
+          "title": "Ship the WebAssembly modules with the release profile's fat LTO, measured first: build each module as a cdylib alone (the rlib kept for the native tests), so that the profile's lto = \"fat\" reaches it; measure the engine benchmarks of both builds in a measure window, each built in its own target directory, and require conformance bit-identical before and after; switch only if no benchmark regresses beyond noise (a regression goes to the maintainer), then read the zero tests gate's IR from the one post-LTO module",
+          "done": false
+        },
+        {
+          "title": "Prove the review of the limiter detector's `magnitude` in `float-zero-tests.txt` (`replace_then_limit`, olt zero): a true-peak filter sum can be subnormal under IEEE arithmetic and zero on a host that flushes subnormal numbers, so the peak's bits differ, and the review says every such peak gives a share of exactly -1 and a need of zero. Add an `audio-core` law that feeds the limiter samples whose tap sums fall in the subnormal range, at every ceiling of its range's edges and every rate, under fpenv's flushing mode and in IEEE arithmetic, and asserts every gain and every value of the state equal frame by frame (as `differs_on_no_host_through_a_release_tail` does), with a positive control showing a tap sum is subnormal under IEEE in the run; then cite the law in the review's reason.",
           "done": false
         }
       ]
