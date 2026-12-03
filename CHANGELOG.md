@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-03
+
 ### Added
 
 - `pnpm-workspace.yaml` may exclude a package from the release age only as a traced exception of the maintainer (`release_age_exclusions_gate`, in the supply-chain step, beside `supply_chain_gate`): a register `minimumReleaseAgeExclude` of one `  - <package>` line per package, each with its reason `# <package> until YYYY-MM-DD: <reason>` citing the roadmap step that removes it and dated no earlier than the commit checked out, an override pinning it to one exact version (pnpm 10.18.3 reads an exclusion by the package's name only), and every resolution of it in `pnpm-lock.yaml` at that version.
