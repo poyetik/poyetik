@@ -637,8 +637,10 @@ fn bless(
 
 /// The bytes `export` gathers before it appends them, in whole rows: 1 MiB, so that a case
 /// costs one append per MiB written, not one per row (at the limits, 2²⁸ pixels in rows of one
-/// pixel, 1.6 × 10⁸ rows), gathering at most this and one row (256 KiB at the widest) at a
-/// time, never a case whole (the buffer's capacity is the vector's own growth, not bounded by this).
+/// pixel, 1.6 × 10⁸ rows). The buffer holds less than this and one row (256 KiB at the
+/// widest), so, as `Vec` grows today, its capacity stays under twice that, about 2.5 MiB,
+/// never a case whole; the export's memory is the one image it renders into (2²⁵ pixels at
+/// most, 512 MiB), not this buffer.
 const APPEND_BYTES: usize = 1 << 20;
 
 /// Writes the images of every case of `<dir>/cases` to `<out>/<case>.rgba32f`, each image made

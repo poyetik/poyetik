@@ -1872,6 +1872,19 @@ fn checks_each_library_path_entry_where_it_resolves() {
         foreign("DYLD_FALLBACK_LIBRARY_PATH", "/usr/local/lib/../../opt"),
         entries("DYLD_FALLBACK_LIBRARY_PATH", &["/usr/local/lib/../../opt"])
     );
+    // A relative fallback entry, which a relative `HOME` would give, is not one: each program
+    // would resolve it in its own working directory.
+    let relative = crate::LibraryRoots {
+        cargo_fallbacks: vec!["lib".into(), "./lib".into(), "/usr/lib".into()],
+        ..roots()
+    };
+    let variable = |name: &str| {
+        (name == "DYLD_FALLBACK_LIBRARY_PATH").then(|| OsString::from("lib:./lib:/usr/lib"))
+    };
+    assert_eq!(
+        super::foreign_library_dirs(&variable, &relative, &resolved),
+        entries("DYLD_FALLBACK_LIBRARY_PATH", &["lib", "./lib"])
+    );
     // Unset, nothing; both set, each read in its order.
     assert_eq!(foreign("OTHER", "/opt"), Vec::new());
     let both = |asked: &str| Some(OsString::from(format!("/opt/{asked}")));
