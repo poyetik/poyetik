@@ -145,6 +145,8 @@ test("reads a callable exported by a list or as the default, by its local name",
       function unlisted<O>(output?: O): O | undefined { return output; }
       export { load, read as reader, kept, Stage };
       export { unlisted as remote } from "./elsewhere.ts";
+      function declared<O>(output?: O): O | undefined { return output; }
+      declare module "./elsewhere.ts" { export { declared }; }
       export default open;
     `),
   ).toStrictEqual(["load: O", "read: O", "open: O", "kept: O", "Stage.take: T"]);
@@ -160,6 +162,8 @@ test("reads a default exported expression and an initializer wrapped in parenthe
   ).toStrictEqual(["default: T", "wrapped: T", "checked: T"]);
   expect(found("export default (function <T>(text?: T): string { return String(text); });")).toStrictEqual(["default: T"]);
   expect(found("const rate = 1;\nexport default rate;\nexport default 2;")).toStrictEqual([]);
+  // A default exported string names no callable, even one of the same text.
+  expect(found('function kept<T>(text?: T): string { return String(text); }\nexport default "kept";')).toStrictEqual([]);
 });
 
 test("reads a file of JSX as the compiler does, by its name", () => {
