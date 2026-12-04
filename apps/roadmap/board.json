@@ -1437,6 +1437,10 @@
         {
           "title": "The scope gate's test holds two scopes at once, one with a mutation report and one without, so that a gate leaving out the unreported reviews of every scope when one lacks its report fails",
           "done": false
+        },
+        {
+          "title": "Line tables only as the development profile's debug information, in both Cargo workspaces (debug = \"line-tables-only\", which the test profile inherits; the GPU manifest gate holds the root's [profile.dev] table): a cold build of the workspace's tests measured about a fifth faster and smaller, backtraces keeping their files and lines; shown not to change what the checks prove: the coverage reports of audio-core identical before and after and those of xtask alike with either setting, the compiler's command lines differing only in their debug-information options, and mutant builds still without debug information (MUTANT_BUILD_CONFIG); the measurement and the argument recorded in crates/xtask/README.md",
+          "done": false
         }
       ]
     },
