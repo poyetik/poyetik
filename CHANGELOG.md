@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-06
+
 ### Changed
 
 - CI runs the oracle's mutation testing in two halves, each a part of its own (`tooling-oracle-mutation-0` and `-1`, `Package::mutation_halves`), and the gates on its reports in the final part over both halves' reports merged, so that the oracle's job, which took 42 to 117 min from one run to another (its runner counting as much as the shards'), no longer sets a run's length on a slow runner, a gain to be judged within each run against its shards; the local checks are unchanged. The scope gate holds the halves to every file Stryker mutates in the package, a test-named one too, each in exactly one, named as one file `--mutate` reads, and the merge refuses a report holding a source of another half or twice (#24 step 219; `crates/xtask/README.md`, "Measured choices of the check's speed").

@@ -2,7 +2,7 @@
   "name": "@poyetik/playground",
   "private": true,
   "license": "LicenseRef-PolyForm-Perimeter-1.0.1-Exports",
-  "version": "0.28.0",
+  "version": "0.29.0",
   "type": "module",
   "description": "The engine playing a 440 Hz sine, with an on/off button, a live oscilloscope and a square sweeping on the audio clock, drawn on the GPU where the browser has one (Vite + React); grows into the editor",
   "scripts": {
