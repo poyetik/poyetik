@@ -109,6 +109,11 @@ string_slice = "deny"
 get_unwrap = "deny"
 unseparated_literal_suffix = "deny"
 
+[profile.dev]
+# Line tables only, the test profile inheriting it: backtraces keep their files and lines, and a cold
+# test build is about a fifth faster and smaller (measured in crates/xtask/README.md, "Debug information").
+debug = "line-tables-only"
+
 [profile.release]
 # Fat LTO reaches the native binaries only: the shipped WebAssembly modules are crates of
 # both kinds, `cdylib` and `rlib`, which cargo builds without LTO, each crate optimized

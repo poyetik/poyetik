@@ -1827,7 +1827,7 @@ fn build_rules() -> Vec<Rule> {
         (
             "gpu_manifest_gate",
             Action::CargoConfigGate,
-            "crates/visual-gpu/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [package], [dependencies], [dev-dependencies], [lints], in that order\ncrates/visual-gpu/Cargo.toml: its [lints] table is not exactly `workspace = true`\nstep: the GPU workspace shares the root's package fields and lints: 2 problems, listed above",
+            "crates/visual-gpu/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], [package], [dependencies], [dev-dependencies], [lints], in that order\ncrates/visual-gpu/Cargo.toml: its [lints] table is not exactly `workspace = true`\nstep: the GPU workspace shares the root's package fields and lints: 2 problems, listed above",
             |fake| add(fake, crate::GPU_MANIFEST, "[features]\n"),
         ),
     ]

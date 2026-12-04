@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The development profile of both Cargo workspaces, which their test builds inherit, keeps line tables only as its debug information (`debug = "line-tables-only"`): backtraces keep their files and lines, and a cold build of the workspace's tests is about a fifth faster and smaller; the GPU workspace holds the same `[profile.dev]` table as the root (`gpu_manifest_gate`), and mutant builds still drop debug information (`MUTANT_BUILD_CONFIG`).
+
 ## [0.27.0] - 2026-12-06
 
 ### Changed

@@ -1461,6 +1461,9 @@ pub const MUTANT_TEST_RUNNER: &str = "--cargo-arg=--config=target.'cfg(target_os
 /// The one profile setting of cargo-mutants' builds that differs from the other builds of
 /// the checks: no debug information in the test profile.
 ///
+/// The other builds keep the line tables the development profile gives it (`debug =
+/// "line-tables-only"` in both workspaces' manifests, which the test profile inherits).
+///
 /// Every build `cargo test` makes uses that profile; without debug information, Cargo's
 /// default also strips it. The other difference of those builds is the lint cap of
 /// `MUTANTS_ARGS` (`--cap-lints`, which caps `forbid` too: a mutant replaces a body by a
