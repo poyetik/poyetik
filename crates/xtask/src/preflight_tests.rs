@@ -993,10 +993,37 @@ fn requires_the_exact_cargo_configuration() {
 }
 
 /// A root manifest holding the tables the GPU workspace's shares.
-const ROOT_MANIFEST: &str = "[workspace]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n[workspace.dependencies]\nx = 1\n\n[workspace.lints.rust]\nwarnings = \"deny\"\n\n[workspace.lints.rustdoc]\nbare_urls = \"deny\"\n\n[workspace.lints.clippy]\nall = \"deny\"\n\n[profile.release]\nlto = true\n";
+const ROOT_MANIFEST: &str = "[workspace]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n[workspace.dependencies]\nx = 1\n\n[workspace.lints.rust]\nwarnings = \"deny\"\n\n[workspace.lints.rustdoc]\nbare_urls = \"deny\"\n\n[workspace.lints.clippy]\nall = \"deny\"\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[profile.release]\nlto = true\n";
 
 /// A GPU workspace's manifest the gate accepts against [`ROOT_MANIFEST`].
-const GPU_MANIFEST_TEXT: &str = "# Why.\n[workspace]\nresolver = \"3\"\nmembers = [\".\"]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n[workspace.lints.rust]\nwarnings = \"deny\"\n\n[workspace.lints.rustdoc]\nbare_urls = \"deny\"\n\n[workspace.lints.clippy]\nall = \"deny\"\n\n[package]\nname = \"g\"\n\n[dependencies]\nwgpu = \"1\"\n\n[dev-dependencies]\n\n[lints]\nworkspace = true\n";
+const GPU_MANIFEST_TEXT: &str = "# Why.\n[workspace]\nresolver = \"3\"\nmembers = [\".\"]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n[workspace.lints.rust]\nwarnings = \"deny\"\n\n[workspace.lints.rustdoc]\nbare_urls = \"deny\"\n\n[workspace.lints.clippy]\nall = \"deny\"\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[package]\nname = \"g\"\n\n[dependencies]\nwgpu = \"1\"\n\n[dev-dependencies]\n\n[lints]\nworkspace = true\n";
+
+#[test]
+fn requires_the_gpu_workspace_to_share_the_roots_development_profile() {
+    let lints = "crates/visual-gpu/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly";
+    for (edited, what) in [
+        (
+            GPU_MANIFEST_TEXT.replace("line-tables-only", "full"),
+            "another debug information in the development profile",
+        ),
+        (
+            GPU_MANIFEST_TEXT.replace(
+                "debug = \"line-tables-only\"\n",
+                "debug = \"line-tables-only\"\nopt-level = 1\n",
+            ),
+            "a setting added to the development profile",
+        ),
+    ] {
+        assert_eq!(
+            crate::gpu_manifest_gate(ROOT_MANIFEST, &edited),
+            crate::steps::verdict(
+                "the GPU workspace shares the root's package fields and lints",
+                vec![lints.to_owned()],
+            ),
+            "{what}"
+        );
+    }
+}
 
 #[test]
 fn requires_the_gpu_workspace_to_share_the_roots_settings() {
@@ -1025,8 +1052,8 @@ fn requires_the_gpu_workspace_to_share_the_roots_settings() {
     let lints = "crates/visual-gpu/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly";
     let sections = "crates/visual-gpu/Cargo.toml holds other sections than [workspace], \
                     [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], \
-                    [workspace.lints.clippy], [package], [dependencies], [dev-dependencies], \
-                    [lints], in that order";
+                    [workspace.lints.clippy], [profile.dev], [package], [dependencies], \
+                    [dev-dependencies], [lints], in that order";
     let workspace = "crates/visual-gpu/Cargo.toml: its [workspace] table is not exactly \
                      `resolver = \"3\"` and `members = [\".\"]`";
     let own_lints =
@@ -1040,11 +1067,11 @@ fn requires_the_gpu_workspace_to_share_the_roots_settings() {
         (gpu.replace("deny", "warn"), vec![lints], "another lint"),
         (
             gpu.replace(
-                "all = \"deny\"\n\n[package]",
-                "all = \"deny\"\n\nfloat_cmp = \"allow\"\n[package]",
+                "all = \"deny\"\n\n[profile.dev]",
+                "all = \"deny\"\n\nfloat_cmp = \"allow\"\n[profile.dev]",
             ),
             vec![lints],
-            "a lint after the root's table, before the package",
+            "a lint after the root's table, before the profile",
         ),
         (
             format!("{gpu}\n[profile.test]\nopt-level = 3\n"),
@@ -1085,7 +1112,7 @@ fn requires_the_gpu_workspace_to_share_the_roots_settings() {
         );
     }
     assert_eq!(
-        crate::gpu_manifest_gate(&root.replace("[profile.release]", "[profile.dev]"), gpu),
+        crate::gpu_manifest_gate(&root.replace("[profile.release]", "[profile.bench]"), gpu),
         refused(&["Cargo.toml has no [workspace.lints.rust] table followed by [profile.release]"]),
         "a root without the table's end"
     );

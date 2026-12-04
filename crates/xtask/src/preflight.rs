@@ -39,9 +39,11 @@ pub fn cargo_config_gate(config: &str) -> Result<(), Failure> {
     }
 }
 
-/// The tables of the root manifest the GPU workspace's manifest holds exactly: each from
-/// its header to the header that follows it in the root's (the package fields its crates
-/// inherit, then every lint).
+/// The tables of the root manifest the GPU workspace's manifest holds exactly.
+///
+/// Each runs from its header to the header that follows it in the root's: the package
+/// fields its crates inherit, then every lint and the development profile, which its tests
+/// build with.
 pub const SHARED_MANIFEST_TABLES: [(&str, &str); 2] = [
     ("[workspace.package]", "[workspace.dependencies]"),
     ("[workspace.lints.rust]", "[profile.release]"),
@@ -49,12 +51,13 @@ pub const SHARED_MANIFEST_TABLES: [(&str, &str); 2] = [
 
 /// The sections of the GPU workspace's manifest, exactly, in this order: its workspace, the
 /// root's tables ([`SHARED_MANIFEST_TABLES`]), then its one crate.
-pub(crate) const GPU_MANIFEST_SECTIONS: [&str; 9] = [
+pub(crate) const GPU_MANIFEST_SECTIONS: [&str; 10] = [
     "[workspace]",
     "[workspace.package]",
     "[workspace.lints.rust]",
     "[workspace.lints.rustdoc]",
     "[workspace.lints.clippy]",
+    "[profile.dev]",
     "[package]",
     "[dependencies]",
     "[dev-dependencies]",
@@ -87,7 +90,8 @@ fn table<'text>(manifest: &'text str, start: &str, end: Option<&str>) -> Option<
 /// `patch.crates-io.<crate>`); from `[workspace.package]` to
 /// `[workspace.lints.rust]`, and from there to `[package]`, exactly the root's
 /// [`SHARED_MANIFEST_TABLES`] (`root`), so that its crate shares the root's version,
-/// edition, license and lints, with no lint added after them; and its `[workspace]` and
+/// edition, license, lints and development profile (the debug information its tests are
+/// built with), with nothing added after them; and its `[workspace]` and
 /// `[lints]` tables exactly its one crate and the workspace's lints. Its crate's fields
 /// and dependencies are its own.
 ///
