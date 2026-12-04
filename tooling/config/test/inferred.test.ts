@@ -81,6 +81,7 @@ test("refuses a type parameter no required argument carries, in every exported c
     found(`
       export function optional<T>(rate: number, value?: T): T | number { return value ?? rate; }
       export function defaulted<T>(value: T | number = 0): T | number { return value; }
+      export function defaultedAlone<T>(values: T[] = []): T[] { return values; }
       export function rest<T>(...values: T[]): T[] { return values; }
       export function returned<T>(text: string): T[] { return [text].flatMap(() => []); }
       export function self<T>(this: T, text: string): string { return text; }
@@ -99,6 +100,7 @@ test("refuses a type parameter no required argument carries, in every exported c
   ).toStrictEqual([
     "optional: T",
     "defaulted: T",
+    "defaultedAlone: T",
     "rest: T",
     "returned: T",
     "self: T",
