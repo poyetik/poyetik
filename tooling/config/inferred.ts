@@ -131,7 +131,9 @@ function declared(statement: ts.Statement, statements: readonly ts.Statement[], 
     const name = statement.name?.text ?? "default";
     return !wanted(name) || implementation(statement, statements) ? [] : [{ name, signature: statement }];
   } else if (ts.isClassDeclaration(statement)) {
-    return wanted(statement.name?.text ?? "default") ? methods(statement) : [];
+    // A class without a name is a default export, the one form that declares one, so it is
+    // always read.
+    return statement.name === undefined || wanted(statement.name.text) ? methods(statement) : [];
   } else if (ts.isVariableStatement(statement)) {
     return statement.declarationList.declarations.flatMap((variable) => {
       const name = variable.name.getText();
@@ -159,15 +161,27 @@ function valued(name: string, value: ts.Expression | undefined): Callable[] {
  * module) or as its default (`export default load`).
  */
 function listed(source: ts.SourceFile): ReadonlySet<string> {
-  return new Set(
-    source.statements.flatMap((statement) =>
-      ts.isExportDeclaration(statement) && statement.moduleSpecifier === undefined && statement.exportClause !== undefined && ts.isNamedExports(statement.exportClause)
-        ? statement.exportClause.elements.map((element) => (element.propertyName ?? element.name).text)
-        : ts.isExportAssignment(statement) && ts.isIdentifier(statement.expression)
-          ? [statement.expression.text]
-          : [],
-    ),
-  );
+  const lists = source.statements.filter((statement) => ts.isExportDeclaration(statement) && statement.moduleSpecifier === undefined).flatMap(specified);
+  const defaults = source.statements
+    .filter(ts.isExportAssignment)
+    .map((assignment) => assignment.expression)
+    .filter(ts.isIdentifier)
+    .map((identifier) => identifier.text);
+  return new Set([...lists, ...defaults]);
+}
+
+/** The local name of each export specifier within `node` (`read` of `read as reader`). */
+function specified(node: ts.Node): string[] {
+  return ts.isExportSpecifier(node) ? [(node.propertyName ?? node.name).text] : children(node).flatMap(specified);
+}
+
+/** The children of `node`, in order. */
+function children(node: ts.Node): ts.Node[] {
+  const found: ts.Node[] = [];
+  node.forEachChild((child) => {
+    found.push(child);
+  });
+  return found;
 }
 
 /** Every type parameter of an exported callable of `source` no required argument carries, with its callable. */
