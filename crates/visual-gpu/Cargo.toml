@@ -102,6 +102,11 @@ string_slice = "deny"
 get_unwrap = "deny"
 unseparated_literal_suffix = "deny"
 
+[profile.dev]
+# Line tables only, the test profile inheriting it: backtraces keep their files and lines, and a cold
+# test build is about a fifth faster and smaller (measured in crates/xtask/README.md, "Debug information").
+debug = "line-tables-only"
+
 [package]
 name = "visual-gpu"
 description = "The visual library on the GPU through wgpu (Metal, Vulkan, DirectX 12), a Cargo workspace of its own: the square by its WGSL shader, bit for bit the CPU reference's image, any image's display encoding byte for byte the CPU's, in bands past the GPU's buffers, no unsafe, and a time benchmark"
