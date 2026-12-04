@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-06
+
 ### Changed
 
 - The default `cargo xtask check` widens its Rust mutation testing to no crate for a change of `Cargo.lock` or of a manifest (a workspace's `Cargo.toml` or a crate's) in the versions of the workspaces' own crates alone, as a version commit makes, and says so for each such file; any other change of either file widens as before, and a mutation proof record stays usable across such a change (`version_change`, #24 step 218). It holds because no code a test runs reads the version: `cargo xtask check` refuses every read of the variables Cargo sets for it (`VERSION_VARIABLES`), in the compiler's record of each build it makes (the loaded-files gate) and in the Rust sources (the test-data gate), and the review of each procedural macro in `build-time-code.txt` states that it reads none of them in the crate it expands in, or that it expands in no crate of either workspace (`MACRO_VERSION_CLAUSES`). The bytes of a build still change with the version, and every step comparing built artefacts runs as before.
