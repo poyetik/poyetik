@@ -115,17 +115,19 @@ fn runs_each_part_of_the_full_check_as_its_own_job() {
         "Miri alone"
     );
     assert_eq!(
-        lines("tooling-oracle").get(3..6).map(<[String]>::to_vec),
+        lines("tooling-oracle").get(3..8).map(<[String]>::to_vec),
         Some(
             [
-                "fresh target/conformance",
+                "fresh target/conformance target/visual-conformance",
                 "Root: cargo run --package audio-cli --locked --quiet -- export conformance target/conformance",
+                "Root: cargo run --release --package visual-cli --locked --quiet -- export conformance/visual target/visual-conformance",
+                "Root: cargo build --package visual-cli --locked --quiet",
                 "Root: pnpm install --frozen-lockfile",
             ]
             .map(str::to_owned)
             .to_vec()
         ),
-        "the oracle on the exported conformance files"
+        "the oracle on the exported conformance files and images"
     );
     assert_eq!(
         lines("tooling-config").len(),
@@ -148,8 +150,10 @@ fn runs_each_part_of_the_full_check_as_its_own_job() {
             "No mutant left in place in the GPU workspace",
             "Working tree recorded",
             "Fresh Rust mutation report",
-            "Fresh conformance export directory",
+            "Fresh conformance export directories",
             "Conformance export (native WAV files)",
+            "Visual conformance export (the images of every visual case)",
+            "Build of visual-cli unoptimized, for the oracle's differential test",
             "JavaScript dependencies",
             "Fresh TypeScript report directories",
             "Fresh TypeScript build outputs",
@@ -269,11 +273,13 @@ fn the_parts_run_every_step_of_the_full_check_once() {
     assert_eq!(
         steps_run,
         (23 + added_packages()) * 4
-            + (123 + visual_steps() + added_package_steps() - 4 - 7 - 2)
+            + (124 + visual_steps() + added_package_steps() - 4 - 8 - 2)
+            // The unoptimized build of visual-cli for the oracle's differential test.
+            + 1
             + 12 * 2
             + 1
             + 1
-            + 2
+            + 3
             + (6 + added_packages()) * 3
             + crate::PACKAGES
                 .iter()
@@ -284,18 +290,17 @@ fn the_parts_run_every_step_of_the_full_check_once() {
             + 2
             + 1
             + 2,
-        "each part's frame (four steps); every other step of the 122 (more with the visual \
-         library's) once, but the seven \
-         preparations (and each build prepared for the packages beyond the engine's, a step \
-         and a preparation both), the mutation run and its unviable gate; in each of the twelve \
-         shards, the report emptied and the shard's run; the report emptied in the part of the \
-         mutants not split; the gate over the shards; the \
-         conformance export (two steps) for the oracle; the JavaScript preparation (three \
-         steps) for the gates and each package; each build a package uses, in its part; the \
-         GPU workspace's eight steps (formatting, lints, documentation, tests, supply chain, \
-         CPU reference, time benchmark, mutation testing); the build-time code gate; the \
-         visual corpus's mutation report emptied and its run, in the part of the mutants not \
-         split"
+        "each part's frame (four steps); every other step of the 124 (more with the visual \
+         library's) once, but the eight preparations (and each build prepared for the packages \
+         beyond the engine's, a step and a preparation both), the mutation run and its unviable \
+         gate; in each of the twelve shards, the report emptied and the shard's run; the report \
+         emptied in the part of the mutants not split; the gate over the shards; the conformance \
+         export (three steps: the fresh directories, the sounds, the images) for the oracle; the \
+         JavaScript preparation (three steps) for the gates and each package; each build a \
+         package uses, in its part; the GPU workspace's eight steps (formatting, lints, \
+         documentation, tests, supply chain, CPU reference, time benchmark, mutation testing); \
+         the build-time code gate; the visual corpus's mutation report emptied and its run, in \
+         the part of the mutants not split"
     );
 }
 

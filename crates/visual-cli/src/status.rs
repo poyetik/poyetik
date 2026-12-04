@@ -1,5 +1,5 @@
-//! The status that starts every line `check` and `bless` print: one word, padded to one
-//! column, so that the names after it line up; the words `audio-cli` prints.
+//! The status that starts every line `check`, `bless` and `export` print: one word, padded
+//! to one column, so that the names after it line up; the words `audio-cli` prints.
 
 /// What a printed line reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

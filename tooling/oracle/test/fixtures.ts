@@ -2,6 +2,10 @@
 
 import { RENDER_FORMATS, type RenderFormat } from "../src/format.ts";
 import { renderHash, STRICT } from "../src/hash.ts";
+import { ImageHasher, LINEAR_RGBA_F32, PIXEL_BYTES } from "../src/image-hash.ts";
+import { placement, writeExpectedRow, type Placement } from "../src/square.ts";
+import type { Pieces } from "../src/visual-oracle.ts";
+import type { VisualCase } from "../src/visual-inputs.ts";
 import { parseWav } from "../src/wav.ts";
 
 /** Fields of a 32- or 64-bit float WAV file, all overridable to build invalid files. */
@@ -129,5 +133,73 @@ export function once<T>(make: () => T): () => T {
   return () => {
     made ??= { value: make() };
     return made.value;
+  };
+}
+
+/**
+ * The text `visual-cli bless` writes for `hashes`, as the visual references hold them: one name
+ * and its hash a line, two spaces in, in the order of the names' UTF-8 bytes, a final newline.
+ * Written here from bless's own form (visual-cli's `references_text`), for the tests' corpora.
+ */
+export function blessedReferences(hashes: Readonly<Record<string, string>>): string {
+  const lines = Object.entries(hashes)
+    .sort(([one], [other]) => Buffer.compare(Buffer.from(one), Buffer.from(other)))
+    .map(([name, hash]) => `  ${JSON.stringify(name)}: ${JSON.stringify(hash)}`);
+  return `{\n${lines.join(",\n")}\n}\n`;
+}
+
+/** Row `row` of an image `width` pixels wide, the square at `where`, in a buffer of its own. */
+export function expectedRow(where: Placement, width: number, row: number): Uint8Array {
+  const bytes = new Uint8Array(width * PIXEL_BYTES);
+  writeExpectedRow(bytes, where, row);
+  return bytes;
+}
+
+/**
+ * The images of `declared` as the square's definition gives them.
+ * @yields {Uint8Array} Each row, image after image, top row first.
+ */
+function* squareRows(declared: VisualCase): Generator<Uint8Array> {
+  for (let image = 0; image < declared.images; image += 1) {
+    const where = placement(declared, declared.first + BigInt(image));
+    for (let row = 0; row < declared.height; row += 1) {
+      yield expectedRow(where, declared.width, row);
+    }
+  }
+}
+
+/** The bytes `visual-cli export` writes for `declared` when it renders the square exactly. */
+export function exportedImages(declared: VisualCase): Uint8Array {
+  return Uint8Array.from([...squareRows(declared)].flatMap((row) => [...row]));
+}
+
+/**
+ * The image hash of the images of `declared`: of `bytes` when given, else of the square's own
+ * rows, hashed one row at a time so that a large case is never held whole.
+ */
+export function imageHashOf(declared: VisualCase, bytes?: Uint8Array): string {
+  const hasher = new ImageHasher({ rate: declared.rate, width: declared.width, height: declared.height, encoding: LINEAR_RGBA_F32 });
+  for (const piece of bytes === undefined ? squareRows(declared) : [bytes]) {
+    hasher.update(piece);
+  }
+  return hasher.digest(BigInt(declared.images));
+}
+
+/**
+ * `bytes` read in order, as a file of that size; `size` and `extra` say it shrank or grew while
+ * read, and `asked` records the length of every read asked for.
+ */
+export function memoryPieces(bytes: Uint8Array, size = bytes.length, extra = new Uint8Array(0), asked: number[] = []): Pieces {
+  const all = Uint8Array.from([...bytes, ...extra]);
+  let at = 0;
+  return {
+    size,
+    read: (into) => {
+      asked.push(into.length);
+      const piece = all.subarray(at, at + into.length);
+      into.set(piece);
+      at += piece.length;
+      return piece.length;
+    },
   };
 }

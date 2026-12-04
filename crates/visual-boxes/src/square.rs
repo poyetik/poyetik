@@ -117,6 +117,18 @@ impl Square {
         self.rate
     }
 
+    /// The side, in 65 536ths of the image height, as given: at most [`Square::FULL_SIDE`].
+    #[must_use]
+    pub const fn side(&self) -> u32 {
+        self.side
+    }
+
+    /// The duration of one sweep, as given.
+    #[must_use]
+    pub const fn cycle(&self) -> Seconds {
+        self.cycle
+    }
+
     /// Where the square is in image `index` of `size`, exactly as it renders and traces it.
     #[must_use]
     pub fn placement(&self, index: ImageIndex, size: ImageSize) -> Placement {

@@ -766,6 +766,10 @@ impl Coverage {
 /// before each export so that no file from an earlier run is judged.
 pub const CONFORMANCE_EXPORT: &str = "target/conformance";
 
+/// Where `visual-cli export` writes the images of every visual conformance case, for the
+/// oracle, emptied before each export so that no file from an earlier run is judged.
+pub const VISUAL_EXPORT: &str = "target/visual-conformance";
+
 /// Where cargo-mutants writes the report of its run, emptied before each run so that the
 /// gates read only what this run found.
 pub const MUTANTS_OUT: &str = "mutants.out";
@@ -828,7 +832,8 @@ pub const STRYKER_INCREMENTAL: &str = "reports/stryker-incremental.json";
 /// as they are now. It does not prove what only [`Mode::Full`] sees: a Rust mutant outside
 /// the changed lines that a change elsewhere (in the tests, in a callee) lets survive, and
 /// a TypeScript result Stryker reuses although something it does not track changed (a test
-/// helper, a fixture, a dependency, the WebAssembly module). So a green default check does
+/// helper, a fixture, a dependency, the WebAssembly module, the visual-cli the oracle's
+/// differential test runs). So a green default check does
 /// not imply a green full check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {

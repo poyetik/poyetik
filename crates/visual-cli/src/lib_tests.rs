@@ -1,6 +1,6 @@
 //! Tests of the commands, with an in-memory file system, and of the real one.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -32,6 +32,16 @@ struct Memory {
     read_only: bool,
     /// A path whose writes fail.
     unwritable: Option<PathBuf>,
+    /// A path whose appends fail, its writes taken.
+    unappendable: Option<PathBuf>,
+    /// The directories created, besides those that hold a file.
+    dirs: BTreeSet<PathBuf>,
+    /// Whether every directory's creation fails.
+    no_dirs: bool,
+    /// The length of every append, in order.
+    appends: Vec<usize>,
+    /// The length of every append refused, in order.
+    refused_appends: Vec<usize>,
 }
 
 impl Memory {
@@ -46,6 +56,17 @@ impl Memory {
             );
         }
         memory
+    }
+
+    /// Whether `dir` is a directory the memory holds, as a real file system would: the current
+    /// one (the empty path), one created, or one above a file or a directory it holds.
+    fn holds_dir(&self, dir: &Path) -> bool {
+        dir.as_os_str().is_empty()
+            || self.dirs.iter().any(|held| held.starts_with(dir))
+            || self
+                .files
+                .keys()
+                .any(|file| file.parent().is_some_and(|parent| parent.starts_with(dir)))
     }
 
     /// The text of the file at `path`.
@@ -74,11 +95,37 @@ impl Files for Memory {
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
     }
 
+    /// Refuses a file whose directory the memory does not hold, as a real file system does.
     fn write(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         if self.read_only || self.unwritable.as_deref() == Some(path) {
             return Err(io::Error::other("read-only"));
         }
+        if !self.holds_dir(path.parent().unwrap_or_else(|| Path::new(""))) {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "no such directory"));
+        }
         drop(self.files.insert(path.to_path_buf(), bytes.to_vec()));
+        Ok(())
+    }
+
+    /// Appends to a file the memory holds, refused as a write is, and for a file missing.
+    fn append(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        if self.read_only || self.unappendable.as_deref() == Some(path) {
+            self.refused_appends.push(bytes.len());
+            return Err(io::Error::other("read-only"));
+        }
+        self.files
+            .get_mut(path)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such file"))?
+            .extend_from_slice(bytes);
+        self.appends.push(bytes.len());
+        Ok(())
+    }
+
+    fn create_dir_all(&mut self, dir: &Path) -> io::Result<()> {
+        if self.no_dirs {
+            return Err(io::Error::other("read-only"));
+        }
+        let _: bool = self.dirs.insert(dir.to_path_buf());
         Ok(())
     }
 
@@ -236,6 +283,8 @@ fn refuses_arguments_that_form_no_command() {
         (&["paint"][..], "unknown command \"paint\""),
         (&["render"][..], "render expects <case.json>"),
         (&["render", "a", "b"][..], "render expects <case.json>"),
+        (&["read"][..], "read expects <case.json>"),
+        (&["read", "a", "b"][..], "read expects <case.json>"),
         (&["check"][..], "check expects <dir>"),
         (&["check", "a", "b"][..], "check expects <dir>"),
         (&["bless"][..], "bless expects <dir>"),
@@ -283,6 +332,65 @@ fn renders_one_case_to_its_hash() {
     assert_eq!(
         run(
             &args(&["render", "a.json"]),
+            &mut memory,
+            &mut Pipe(io::ErrorKind::StorageFull)
+        ),
+        Err(CliError::Failed(
+            "cannot write to stdout: no storage space".to_owned()
+        )),
+        "a stdout that cannot be written"
+    );
+}
+
+#[test]
+fn reads_one_case_to_its_values_on_one_line() {
+    let mut memory = Memory::with(&[
+        ("a.json", SMALL),
+        (
+            "far.json",
+            r#"{"rate": [1000, 1], "width": 16384, "height": 1, "first": 18446744073709551615,
+          "images": 1, "square": {"side": 65536, "cycle": [4294967295, 4294967294]}}"#,
+        ),
+    ]);
+    assert_eq!(
+        run_words(&mut memory, &["read", "a.json"]),
+        (
+            Ok(()),
+            "{\"rate\":[24000,1001],\"width\":17,\"height\":9,\"first\":3,\"images\":5,\"square\":{\"side\":40000,\"cycle\":[1001,1000]}}\n"
+                .to_owned()
+        ),
+        "every value, in the order of a case file"
+    );
+    assert_eq!(
+        run_words(&mut memory, &["read", "far.json"]),
+        (
+            Ok(()),
+            "{\"rate\":[1000,1],\"width\":16384,\"height\":1,\"first\":18446744073709551615,\"images\":1,\"square\":{\"side\":65536,\"cycle\":[4294967295,4294967294]}}\n"
+                .to_owned()
+        ),
+        "every value at its largest, the first index exact"
+    );
+    assert_eq!(
+        run_words(&mut memory, &["read", "missing.json"]).0,
+        Err(CliError::Failed(
+            "cannot read missing.json: no such file".to_owned()
+        )),
+        "a missing file"
+    );
+    let mut invalid = Memory::with(&[("bad.json", r#"{"rate": [0, 1]}"#)]);
+    assert_eq!(
+        run_words(&mut invalid, &["read", "bad.json"]),
+        (
+            Err(CliError::Failed(
+                "bad.json: missing field `width` at line 1 column 16".to_owned()
+            )),
+            String::new()
+        ),
+        "an invalid case, named, nothing printed"
+    );
+    assert_eq!(
+        run(
+            &args(&["read", "a.json"]),
             &mut memory,
             &mut Pipe(io::ErrorKind::StorageFull)
         ),
@@ -1131,6 +1239,22 @@ fn disk_reads_writes_and_lists() {
     let mut disk = Disk;
     assert!(disk.write(&file, b"hello").is_ok(), "write");
     assert_eq!(disk.read(&file, 5).ok(), Some("hello".to_owned()), "read");
+    assert!(disk.append(&file, b", world").is_ok(), "append");
+    assert_eq!(
+        disk.read(&file, 12).ok(),
+        Some("hello, world".to_owned()),
+        "appended after what was written"
+    );
+    assert!(
+        disk.write(&file, b"hello").is_ok(),
+        "write again, replacing it"
+    );
+    assert_eq!(
+        disk.append(&dir.join("missing"), b"x")
+            .map_err(|error| error.kind()),
+        Err(io::ErrorKind::NotFound),
+        "append to a missing file"
+    );
     assert_eq!(
         disk.read(&file, 4)
             .map_err(|error| (error.kind(), error.to_string())),
@@ -1146,7 +1270,7 @@ fn disk_reads_writes_and_lists() {
         Err(io::ErrorKind::InvalidData),
         "not UTF-8"
     );
-    assert_eq!(disk.list(&dir).ok(), Some(vec![file]), "list");
+    assert_eq!(disk.list(&dir).ok(), Some(vec![file.clone()]), "list");
     assert_eq!(
         disk.list(&dir.join("missing"))
             .map_err(|error| error.kind()),
@@ -1170,6 +1294,25 @@ fn disk_reads_writes_and_lists() {
             .map_err(|error| error.kind()),
         Err(io::ErrorKind::NotFound),
         "unwritable: its directory is missing"
+    );
+    let deep = dir.join("made").join("deeper");
+    assert!(
+        disk.create_dir_all(&deep).is_ok(),
+        "created with its parent"
+    );
+    assert!(
+        disk.write(&deep.join("x"), b"").is_ok(),
+        "then written into"
+    );
+    assert!(
+        disk.create_dir_all(&deep).is_ok(),
+        "created again: no error"
+    );
+    assert_eq!(
+        disk.create_dir_all(&file.join("below"))
+            .map_err(|error| error.kind()),
+        Err(io::ErrorKind::NotADirectory),
+        "below a file"
     );
 }
 
@@ -1696,4 +1839,255 @@ fn stops_at_whichever_line_stdout_refuses() {
             );
         }
     }
+}
+
+/// The hash of the images of `bytes`, read as `export` writes them for the case `text`: each
+/// value a little-endian 32-bit float, row by row from the top, image after image.
+fn hash_of_export(text: &str, bytes: &[u8]) -> String {
+    let case = parse_case(text).expect("a valid case");
+    let size = case.size();
+    let mut image = Image::try_new(size).expect("room for it");
+    let mut hasher = visual_hash::ImageHasher::new(case.square().rate(), size, image.encoding());
+    let per_image = image.values().len().checked_mul(4).expect("a small image");
+    let images = usize::try_from(case.range().count()).expect("a small count");
+    assert_eq!(
+        Some(bytes.len()),
+        per_image.checked_mul(images),
+        "every value of every image, four bytes each"
+    );
+    for written in bytes.chunks_exact(per_image) {
+        let (floats, _) = written.as_chunks::<4>();
+        let mut values = floats.iter().map(|value| f32::from_le_bytes(*value));
+        for row in image.rows_mut() {
+            for value in row {
+                *value = values.next().expect("a value per place");
+            }
+        }
+        hasher.add(&image).expect("an image of the case's size");
+    }
+    hasher.finish().to_string()
+}
+
+#[test]
+fn exports_every_case_row_by_row_as_its_hash_reads_it() {
+    // Read back and hashed, each file gives its case's hash: the images, their order, their
+    // rows and their values as rendered.
+    let mut memory = corpus(&blessed());
+    assert_eq!(
+        run_words(&mut memory, &["export", "d", "o"]),
+        (
+            Ok(()),
+            "wrote    other: 2 image(s) of 4x3 to o/other.rgba32f\nwrote    small: 5 image(s) of \
+             17x9 to o/small.rgba32f\n"
+                .to_owned()
+        )
+    );
+    for (name, text) in [("other", OTHER), ("small", SMALL)] {
+        let written = memory
+            .files
+            .get(&PathBuf::from(format!("o/{name}.rgba32f")))
+            .expect("exported");
+        assert_eq!(hash_of_export(text, written), hash(text), "{name}");
+    }
+    assert!(
+        memory.dirs.contains(Path::new("o")),
+        "its directory created"
+    );
+}
+
+#[test]
+fn appends_a_case_in_pieces_of_whole_rows_of_at_least_a_mib_then_what_is_left() {
+    // Rows of 16 384 pixels are 256 KiB: four make the first piece of 1 MiB.
+    let case = |height: u32| {
+        format!(
+            r#"{{"rate": [60, 1], "width": 16384, "height": {height}, "first": 0, "images": 1, "square": {{"side": 32768, "cycle": [1, 1]}}}}"#
+        )
+    };
+    for (height, appends) in [
+        (1, vec![262_144]),
+        (4, vec![1_048_576]),
+        (5, vec![1_048_576, 262_144]),
+        (9, vec![1_048_576, 1_048_576, 262_144]),
+    ] {
+        let text = case(height);
+        let mut memory = Memory::with(&[("d/cases/wide.json", text.as_str())]);
+        let (result, _) = run_words(&mut memory, &["export", "d", "o"]);
+        assert_eq!(result, Ok(()), "{height} rows");
+        assert_eq!(memory.appends, appends, "{height} rows");
+        let written = memory
+            .files
+            .get(Path::new("o/wide.rgba32f"))
+            .expect("exported");
+        assert_eq!(hash_of_export(&text, written), hash(&text), "{height} rows");
+    }
+}
+
+#[test]
+fn stops_a_case_at_its_first_piece_refused() {
+    // Nine rows of 256 KiB make two full pieces then a last one: the first refused stops the
+    // export there, its error named, with no other append tried and the file left empty.
+    let text = r#"{"rate": [60, 1], "width": 16384, "height": 9, "first": 0, "images": 1, "square": {"side": 32768, "cycle": [1, 1]}}"#;
+    let mut memory = Memory::with(&[("d/cases/wide.json", text)]);
+    memory.unappendable = Some(PathBuf::from("o/wide.rgba32f"));
+    assert_eq!(
+        run_words(&mut memory, &["export", "d", "o"]),
+        (
+            Err(CliError::Failed(
+                "cannot write o/wide.rgba32f: read-only".to_owned()
+            )),
+            String::new()
+        ),
+        "the first piece refused"
+    );
+    assert_eq!(
+        memory.refused_appends,
+        vec![1_048_576],
+        "the first full piece refused, no other append tried"
+    );
+    assert_eq!(
+        memory.files.get(Path::new("o/wide.rgba32f")),
+        Some(&Vec::new()),
+        "the file left empty"
+    );
+}
+
+#[test]
+fn validates_every_case_before_writing_any_and_creates_its_directory() {
+    let invalid = parse_case("{}").expect_err("no case").to_string();
+    let mut memory = Memory::with(&[("d/cases/a.json", SMALL), ("d/cases/b.json", "{}")]);
+    assert_eq!(
+        run_words(&mut memory, &["export", "d", "o"]),
+        (
+            Err(CliError::Failed(format!("d/cases/b.json: {invalid}"))),
+            String::new()
+        ),
+        "the second case refused"
+    );
+    assert!(
+        memory.dirs.is_empty() && !memory.files.contains_key(Path::new("o/a.rgba32f")),
+        "nothing created or written before it"
+    );
+    let mut refusing = corpus(&blessed());
+    refusing.no_dirs = true;
+    assert_eq!(
+        run_words(&mut refusing, &["export", "d", "o/deeper"]),
+        (
+            Err(CliError::Failed(
+                "cannot create o/deeper: read-only".to_owned()
+            )),
+            String::new()
+        ),
+        "a directory it cannot create"
+    );
+    // The fake refuses, as a disk does, a file whose directory nothing created.
+    let mut fresh = Memory::default();
+    assert_eq!(
+        fresh
+            .write(Path::new("o/x"), b"")
+            .map_err(|error| error.kind()),
+        Err(io::ErrorKind::NotFound),
+        "no directory o"
+    );
+    assert!(fresh.create_dir_all(Path::new("o")).is_ok(), "o created");
+    assert!(
+        fresh.write(Path::new("o/x"), b"").is_ok(),
+        "written once o exists"
+    );
+    assert!(
+        fresh.write(Path::new("top.txt"), b"").is_ok(),
+        "the current directory"
+    );
+}
+
+#[test]
+fn names_what_it_cannot_export_and_writes_nothing_after() {
+    let failed = |message: &str| Err(CliError::Failed(message.to_owned()));
+    let invalid = parse_case("{}").expect_err("no case").to_string();
+    let mut bad = Memory::with(&[("d/cases/bad.json", "{}")]);
+    assert_eq!(
+        run_words(&mut bad, &["export", "d", "o"]),
+        (
+            failed(&format!("d/cases/bad.json: {invalid}")),
+            String::new()
+        ),
+        "a case that is not valid"
+    );
+    assert_eq!(
+        run_words(&mut Memory::default(), &["export", "d", "o"]),
+        (
+            failed("cannot list d/cases: no such directory"),
+            String::new()
+        ),
+        "no case directory"
+    );
+    let mut unreadable = corpus(&blessed());
+    unreadable.unreadable = Some((
+        PathBuf::from("d/cases/other.json"),
+        io::ErrorKind::PermissionDenied,
+    ));
+    assert_eq!(
+        run_words(&mut unreadable, &["export", "d", "o"]),
+        (
+            failed("cannot read d/cases/other.json: unreadable"),
+            String::new()
+        ),
+        "a case that cannot be read"
+    );
+    for refused in ["unwritable", "unappendable"] {
+        let mut memory = corpus(&blessed());
+        let target = Some(PathBuf::from("o/other.rgba32f"));
+        if refused == "unwritable" {
+            memory.unwritable = target;
+        } else {
+            memory.unappendable = target;
+        }
+        assert_eq!(
+            run_words(&mut memory, &["export", "d", "o"]),
+            (
+                failed("cannot write o/other.rgba32f: read-only"),
+                String::new()
+            ),
+            "{refused}"
+        );
+        assert!(
+            !memory.files.contains_key(Path::new("o/small.rgba32f")),
+            "{refused}: no case written after"
+        );
+    }
+    let refusing = Seams {
+        image: no_image_memory,
+        encode: display_text,
+    };
+    let mut out = Vec::new();
+    assert_eq!(
+        crate::cli::run_with(
+            &args(&["export", "d", "o"]),
+            &mut corpus(&blessed()),
+            &mut out,
+            refusing
+        ),
+        failed(
+            "d/cases/other.json: width and height: image 4x3 does not fit in this machine's \
+             memory: 192 bytes are needed"
+        ),
+        "an image the machine cannot hold"
+    );
+    assert_eq!(
+        run(
+            &args(&["export", "d"]),
+            &mut corpus(&blessed()),
+            &mut Vec::new()
+        ),
+        Err(CliError::Usage("export expects <dir> <out>".to_owned())),
+        "a usage error"
+    );
+    assert_eq!(
+        run(
+            &args(&["export", "d", "o"]),
+            &mut corpus(&blessed()),
+            &mut Lines(1)
+        ),
+        failed("cannot write to stdout: no storage space"),
+        "a stdout that refuses the second line"
+    );
 }

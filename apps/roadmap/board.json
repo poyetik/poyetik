@@ -1877,7 +1877,7 @@
       "column": "doing",
       "milestone": "M3 Visuals",
       "createdAt": "2026-11-09",
-      "updatedAt": "2026-11-27",
+      "updatedAt": "2026-11-29",
       "tasks": [
         {
           "title": "Visual box contract in the standalone visual library (no dependency on the audio library), with the optional mapping from output points back to what produced them, and a square box with exact edge coverage (antialiasing)",
@@ -1911,15 +1911,15 @@
         },
         {
           "title": "Independent oracle: rereads the images, recomputes the hashes and checks the motion; reads the visual cases exactly as the visual command-line renderer does, proven by a differential test over random texts",
-          "done": false
+          "done": true
         },
         {
           "title": "The oracle's visual export wired into cargo xtask check (the GPU, the playground, the visual conformance, coverage and Miri already are)",
-          "done": false
+          "done": true
         },
         {
-          "title": "The preflight refuses every variable that changes which GPU driver the tests run on: the Vulkan loader's driver filters and layers, and the software renderer's own, besides the driver lists it already refuses",
-          "done": false
+          "title": "The preflight refuses every variable of the GPU families it names (the Vulkan loader's, Mesa's and its Vulkan drivers' own prefixes, AMD's, NVIDIA's, Metal's) and of both dynamic linkers, but reviewed exceptions held to a typed list: the loader's log, a driver manifest named only where the system holds none, and the library paths cargo sets, each entry accepted only when it resolves into the target directory or the toolchain; the switches of installed layers, the directories the loader searches and dyld's default library directories are out of its reach",
+          "done": true
         },
         {
           "title": "Deep review: every finding analyzed and applied, then a fresh review",

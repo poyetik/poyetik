@@ -105,12 +105,13 @@ pub use parts::{
     gpu_unviable_report, part_steps, parts_gate, preparation_steps, shard_unviable_report,
 };
 pub use preflight::{
-    CARGO_CONFIG_FILE, Environment, GPU_MANIFEST, GpuDriver, Install, NODE_FLOOR, Need,
-    PACKAGE_MANAGER_HASH_DIGITS, PINNED_TOOLS, REFUSED_RUNTIME_PREFIXES, REFUSED_RUNTIME_VARIABLES,
-    REFUSED_VARIABLE_PREFIXES, REFUSED_VARIABLES, RUST_TOOLCHAIN_FILE, SHARED_MANIFEST_TABLES,
-    TOOLS, Tool, cargo_config_candidates, cargo_config_gate, gpu_manifest_gate,
-    node_config_candidates, node_release, package_manager_release, preflight_gate,
-    refused_variable, toolchain_channel,
+    CARGO_CONFIG_FILE, Environment, GPU_MANIFEST, GpuDriver, Install, LIBRARY_PATH_VARIABLES,
+    LibraryRoots, NODE_FLOOR, Need, PACKAGE_MANAGER_HASH_DIGITS, PINNED_TOOLS,
+    REFUSED_GPU_PREFIXES, REFUSED_GPU_VARIABLES, REFUSED_LOADER_PREFIXES, REFUSED_LOADER_VARIABLES,
+    REFUSED_RUNTIME_PREFIXES, REFUSED_RUNTIME_VARIABLES, REFUSED_VARIABLE_PREFIXES,
+    REFUSED_VARIABLES, RUST_TOOLCHAIN_FILE, SHARED_MANIFEST_TABLES, TOOLS, Tool,
+    cargo_config_candidates, cargo_config_gate, gpu_manifest_gate, node_config_candidates,
+    node_release, package_manager_release, preflight_gate, refused_variable, toolchain_channel,
 };
 pub use proof_record::{
     LINKER_DRIVER, MEASURED_BASE, PROOF_RECORD_FORMAT, PROOF_RECORD_RULES, PROOF_RECORD_TAG,
@@ -188,8 +189,8 @@ pub use workspace::{
     MUTATION_BASES, Measured, Mode, NATIVE_PACKAGES, NATIVE_TARGETS, NIGHTLY_TOOLCHAIN,
     NO_STD_NOT_PORTABLE, OnFailure, PACKAGES, PORTABILITY_PACKAGES, PORTABILITY_TARGETS, Package,
     RUST_CRATES, Reading, RustCrate, SOURCE_KINDS, STRYKER_INCREMENTAL, SourceKind, SourceRole,
-    UNVIABLE_REPORT, UNVIABLE_REVIEWED, UNVIABLE_UPLOAD, WASM_PACKAGES, WASM_TARGET, build_outputs,
-    code_sources, crates_in, library_lints_gate, mutation_jobs, needed_builds,
+    UNVIABLE_REPORT, UNVIABLE_REVIEWED, UNVIABLE_UPLOAD, VISUAL_EXPORT, WASM_PACKAGES, WASM_TARGET,
+    build_outputs, code_sources, crates_in, library_lints_gate, mutation_jobs, needed_builds,
     no_std_portability_gate, package_jsons, reading_of, source_kinds, source_kinds_gate,
     stryker_sources, ts_sources, typescript_reports,
 };

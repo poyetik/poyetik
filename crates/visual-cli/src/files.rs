@@ -1,6 +1,6 @@
 //! File access, injected so that the command logic is tested without touching the disk.
 
-use std::io::{self, Read};
+use std::io::{self, Read, Write as _};
 use std::path::{Path, PathBuf};
 
 /// What the commands need from the file system.
@@ -20,6 +20,14 @@ use std::path::{Path, PathBuf};
 ///     }
 ///
 ///     fn write(&mut self, _: &Path, _: &[u8]) -> io::Result<()> {
+///         Err(io::ErrorKind::ReadOnlyFilesystem.into())
+///     }
+///
+///     fn append(&mut self, _: &Path, _: &[u8]) -> io::Result<()> {
+///         Err(io::ErrorKind::ReadOnlyFilesystem.into())
+///     }
+///
+///     fn create_dir_all(&mut self, _: &Path) -> io::Result<()> {
 ///         Err(io::ErrorKind::ReadOnlyFilesystem.into())
 ///     }
 ///
@@ -51,6 +59,22 @@ pub trait Files {
     ///
     /// Returns an error when the file cannot be written.
     fn write(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()>;
+
+    /// Appends to a file that exists, so that a large one is written piece by piece, never held
+    /// whole.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file does not exist or cannot be written.
+    fn append(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()>;
+
+    /// Creates the directory `dir` and every directory above it that is missing; one that
+    /// already exists is no error.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when one of them cannot be created.
+    fn create_dir_all(&mut self, dir: &Path) -> io::Result<()>;
 
     /// Lists the entries of a directory, in no particular order.
     ///
@@ -96,6 +120,17 @@ impl Files for Disk {
 
     fn write(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         std::fs::write(path, bytes)
+    }
+
+    fn append(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(path)?
+            .write_all(bytes)
+    }
+
+    fn create_dir_all(&mut self, dir: &Path) -> io::Result<()> {
+        std::fs::create_dir_all(dir)
     }
 
     fn list(&mut self, dir: &Path) -> io::Result<Vec<PathBuf>> {

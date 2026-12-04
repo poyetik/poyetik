@@ -1,10 +1,12 @@
 import { EventEmitter } from "node:events";
+import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { firstUnsafe } from "@poyetik/config/one-line";
 import { describe, expect, test } from "vitest";
-import { USAGE, guardStreams, main, readJson, type Io } from "../src/cli.ts";
+import { MAX_VISUAL_REFERENCES_BYTES, USAGE, guardStreams, main, readExactText, readJson, shellWord, type Io } from "../src/cli.ts";
 import { RENDER_FORMATS } from "../src/format.ts";
-import { makeWav, once, renders, sineSamples, type Renders } from "./fixtures.ts";
+import { MAX_VISUAL_CASE_BYTES, parseVisualCase } from "../src/visual-inputs.ts";
+import { blessedReferences, exportedImages, imageHashOf, makeWav, once, renders, sineSamples, type Renders } from "./fixtures.ts";
 
 /** The words of the error `call` throws, read from the runtime. */
 function wordsThrown(call: () => unknown): string {
@@ -14,6 +16,16 @@ function wordsThrown(call: () => unknown): string {
     return String(error);
   }
   return "nothing thrown";
+}
+
+/** The message `parseVisualCase` refuses `text` with, as the visual verdict quotes it. */
+function parseError(text: string, name: string): string {
+  try {
+    parseVisualCase(text, name);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  return "accepted";
 }
 
 /** Valid mono WAV files of every render format: 32 frames of a 1 kHz sine at 8 kHz, matching `CHANNEL`, and their hashes. */
@@ -47,6 +59,20 @@ function memory(files: Record<string, string | Uint8Array>): Io & { lines: strin
         throw new Error(`cannot read ${path}: larger than ${String(limit)} bytes`);
       }
       return bytes;
+    },
+    withFile: (path, use) => {
+      const file = get(path);
+      const bytes = typeof file === "string" ? new TextEncoder().encode(file) : file;
+      let at = 0;
+      return use({
+        size: bytes.length,
+        read: (into) => {
+          const piece = bytes.subarray(at, at + into.length);
+          into.set(piece);
+          at += piece.length;
+          return piece.length;
+        },
+      });
     },
     list: (dir) =>
       Object.keys(files)
@@ -154,7 +180,7 @@ describe("main", () => {
   });
 
   test("explains its arguments on stdout when asked", () => {
-    expect(USAGE).toBe("usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts help\n(in tooling/oracle)");
+    expect(USAGE).toBe("usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts visual <visual conformance dir> <dir of exported images>\n       node src/bin.ts help\n(in tooling/oracle)");
     const io = memory({});
     expect(main(["help"], io)).toBe(0);
     expect(io.lines).toStrictEqual([USAGE]);
@@ -175,8 +201,122 @@ describe("main", () => {
   ])("rejects %o with one error line and the reason", (args, count) => {
     const io = memory({});
     expect(main(args, io)).toBe(2);
-    expect(io.errors).toStrictEqual([`error: expected <conformance dir> <dir of exported WAV files>, got ${String(count)} argument(s) (see: pnpm --filter @poyetik/oracle exec node src/bin.ts help)`]);
+    expect(io.errors).toStrictEqual([`error: expected <conformance dir> <dir of exported WAV files>, or visual <visual conformance dir> <dir of exported images>, got ${String(count)} argument(s) (see: pnpm --filter @poyetik/oracle exec node src/bin.ts help)`]);
     expect(io.lines).toStrictEqual([]);
+  });
+});
+
+/** The text of a visual case: 2 × 1 pixels, 2 images from image 3, at 60 per second, a square of half the height. */
+const SQUARE_CASE = JSON.stringify({ rate: [60, 1], width: 2, height: 1, first: 3, images: 2, square: { side: 32_768, cycle: [1, 1] } });
+
+/** The images `visual-cli export` writes for `SQUARE_CASE`, exactly, and their hash. */
+const squareImages = once(() => {
+  const declared = parseVisualCase(SQUARE_CASE, "square");
+  const bytes = exportedImages(declared);
+  return { bytes, hash: imageHashOf(declared, bytes) };
+});
+
+/** A visual conformance directory, `vis`, with the one case `square`, and its exported images in `out`. */
+function visualCorpus(reference: string): Record<string, string | Uint8Array> {
+  return {
+    "vis/cases/square.json": SQUARE_CASE,
+    "vis/cases/README.md": "not a case",
+    "vis/references.json": blessedReferences({ square: reference }),
+    "out/square.rgba32f": squareImages().bytes,
+    "out/notes.txt": "not exported images",
+  };
+}
+
+describe("main, visual", () => {
+  test("passes exported images that are the definition's, with their hash", () => {
+    const io = memory(visualCorpus(squareImages().hash));
+    expect(main(["visual", "vis", "out"], io)).toBe(0);
+    expect(io.lines).toStrictEqual([`ok       square ${squareImages().hash}`]);
+    expect(io.errors).toStrictEqual([]);
+  });
+
+  test("fails, with the number of problems, on a hash that is not the reference", () => {
+    const io = memory(visualCorpus("0".repeat(64)));
+    expect(main(["visual", "vis", "out"], io)).toBe(1);
+    expect(io.lines).toStrictEqual([
+      `FAIL     square.rgba32f: image hash ${squareImages().hash}, not the reference ${"0".repeat(64)}: a defect of the renderer or of the oracle: fix it, never bless the reference to hide it`,
+    ]);
+    expect(io.errors).toStrictEqual(["error: visual oracle failed on vis against out: 1 problem(s)"]);
+  });
+
+  test("reads each file with the limit of its kind, as visual-cli does", () => {
+    const io = memory(visualCorpus(squareImages().hash));
+    expect(main(["visual", "vis", "out"], io)).toBe(0);
+    expect(io.limits).toStrictEqual(
+      new Map([
+        ["vis/cases/square.json", MAX_VISUAL_CASE_BYTES],
+        ["vis/references.json", MAX_VISUAL_REFERENCES_BYTES],
+      ]),
+    );
+    expect(MAX_VISUAL_REFERENCES_BYTES).toBe(1024 * 1024);
+  });
+
+  test("names an input it cannot read, or a case name visual-cli refuses", () => {
+    const missing = memory({ "vis/cases/square.json": SQUARE_CASE });
+    expect(main(["visual", "vis", "out"], missing)).toBe(1);
+    expect(missing.errors).toStrictEqual(["error: ENOENT: vis/references.json"]);
+    const named = memory({ ...visualCorpus(squareImages().hash), "vis/cases/Square.json": SQUARE_CASE });
+    expect(main(["visual", "vis", "out"], named)).toBe(1);
+    expect(named.errors).toStrictEqual(["error: vis/cases/Square.json: not a case name (lowercase ASCII letters, digits, dots and hyphens, starting with a letter or a digit)"]);
+  });
+
+  test.each([[["visual"]], [["visual", "out"]], [["visual", "help"]], [["visual", "vis", "out", "more"]]])("refuses %j: a leading visual is always the keyword", (args) => {
+    const io = memory(visualCorpus(squareImages().hash));
+    expect(main(args, io)).toBe(2);
+    expect(io.errors).toStrictEqual([
+      `error: visual expects <visual conformance dir> <dir of exported images>, got ${String(args.length - 1)} argument(s) (see: pnpm --filter @poyetik/oracle exec node src/bin.ts help)`,
+    ]);
+    expect(io.lines).toStrictEqual([]);
+  });
+
+  test("still reads an audio corpus in a directory named visual, as ./visual", () => {
+    const io = memory({});
+    expect(main(["./visual", "out"], io)).toBe(1);
+    expect(io.errors).toStrictEqual(["error: ENOENT: visual/references.json"]);
+    const four = memory({});
+    expect(main(["a", "b", "c", "d"], four)).toBe(2);
+    expect(four.errors).toStrictEqual([
+      "error: expected <conformance dir> <dir of exported WAV files>, or visual <visual conformance dir> <dir of exported images>, got 4 argument(s) (see: pnpm --filter @poyetik/oracle exec node src/bin.ts help)",
+    ]);
+  });
+
+  test("refuses references that are not UTF-8, naming the file", () => {
+    const io = memory({ ...visualCorpus(squareImages().hash), "vis/references.json": Uint8Array.from([0xff]) });
+    expect(main(["visual", "vis", "out"], io)).toBe(1);
+    expect(io.errors).toStrictEqual([`error: vis/references.json: ${wordsThrown(() => new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from([0xff])))}`]);
+  });
+
+  test("names, in its remedies, the commands for the directories it judges", () => {
+    const io = memory({
+      ...visualCorpus(squareImages().hash),
+      "vis/cases/fresh.json": SQUARE_CASE,
+      "vis/cases/bad.json": "{}",
+      "vis/cases/late.json": SQUARE_CASE,
+      "vis/references.json": blessedReferences({ bad: "0".repeat(64), gone: "0".repeat(64), late: squareImages().hash, square: squareImages().hash }),
+      "out/bad.rgba32f": squareImages().bytes,
+    });
+    expect(main(["visual", "vis", "out"], io)).toBe(1);
+    expect(io.lines).toStrictEqual([
+      `FAIL     bad: ${parseError("{}", "bad")} (see: cargo run -p visual-cli -- read ${resolve("vis/cases/bad.json")})`,
+      `FAIL     fresh: missing reference hash, exported images: a new case: review its images, then write its reference (see: cargo run -p visual-cli -- bless ${resolve("vis")})`,
+      `FAIL     gone: missing case file, exported images: restore the case file, or remove what names it (see: git checkout HEAD -- ${resolve("vis/cases/gone.json")})`,
+      `FAIL     late: missing exported images: export them (see: cargo run -p visual-cli -- export ${resolve("vis")} ${resolve("out")})`,
+      `ok       square ${squareImages().hash}`,
+    ]);
+  });
+
+  test("stops on one error line, printing no verdict, when an exported file cannot be read", () => {
+    const files = memory({ ...visualCorpus(squareImages().hash), "vis/cases/b.json": SQUARE_CASE, "vis/references.json": blessedReferences({ b: squareImages().hash, square: squareImages().hash }) });
+    // `b`'s exported file is listed, then cannot be opened.
+    const io = { ...files, list: (dir: string): string[] => (dir === "out" ? ["b.rgba32f", "square.rgba32f"] : ["b.json", "square.json"]) };
+    expect(main(["visual", "vis", "out"], io)).toBe(1);
+    expect(io.lines).toStrictEqual([]);
+    expect(io.errors).toStrictEqual(["error: ENOENT: out/b.rgba32f"]);
   });
 });
 
@@ -232,6 +372,19 @@ describe("untrusted text in its output", () => {
 describe("readJson", () => {
   test("parses a JSON file", () => {
     expect(readJson(memory({ "a.json": '{"x":[1]}' }), "a.json", 9)).toStrictEqual({ x: [1] });
+  });
+
+  test("reads a text exactly, its byte order mark kept, and names the file with the decoder's error as the cause", () => {
+    expect(readExactText(memory({ "a.json": Uint8Array.from([0xef, 0xbb, 0xbf, 0x7b]) }), "a.json", 9)).toBe("\uFEFF{");
+    let thrown: unknown;
+    try {
+      readExactText(memory({ "b.json": Uint8Array.from([0xff]) }), "b.json", 9);
+    } catch (error) {
+      thrown = error;
+    }
+    const failure = thrown instanceof Error ? thrown : undefined;
+    expect(failure?.message).toBe(`b.json: ${wordsThrown(() => new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from([0xff])))}`);
+    expect(failure?.cause).toBeInstanceOf(TypeError);
   });
 
   test("names the file and keeps the parser's error as the cause", () => {
@@ -320,4 +473,12 @@ describe("guardStreams", () => {
     expect(target.written).toStrictEqual([]);
     expect(target.failures).toStrictEqual([]);
   });
+});
+
+test("writes a path a hint names as one shell word, absolute, quoted when it must be", () => {
+  expect(shellWord("/a/b-c_d.e")).toBe("/a/b-c_d.e");
+  expect(shellWord("/a b")).toBe("'/a b'");
+  expect(shellWord("/it's")).toBe("'/it'\\''s'");
+  expect(shellWord("rel")).toBe(resolve("rel"));
+  expect(shellWord("/a$b")).toBe("'/a$b'");
 });

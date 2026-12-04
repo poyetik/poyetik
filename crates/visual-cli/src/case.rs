@@ -7,7 +7,9 @@ use core::marker::PhantomData;
 use serde::Deserialize;
 use serde::de::{Deserializer, Error as _, MapAccess, Visitor, value::MapAccessDeserializer};
 use visual_boxes::{BoxError, Square};
-use visual_core::{Image, ImageIndex, ImageRange, ImageRate, ImageSize, Seconds, VisualError};
+use visual_core::{
+    Image, ImageIndex, ImageRange, ImageRate, ImageSize, Seconds, VisualBox as _, VisualError,
+};
 use visual_hash::{ImageHash, hash_sequence};
 
 /// The largest case file read, in bytes.
@@ -125,7 +127,9 @@ pub enum CaseError {
     Range(VisualError),
     /// The image rate.
     Rate(VisualError),
-    /// The width and height.
+    /// The width and height: refused as a size, or valid but an image this machine's memory
+    /// cannot hold (the visual library's convention: a size is refused for both reasons, the
+    /// message saying which).
     Size(VisualError),
     /// The cycle of the square.
     Cycle(VisualError),
@@ -228,6 +232,33 @@ impl PreparedCase {
         let mut image = make(self.size)?;
         let rate = square.rate();
         Ok(hash_sequence(&mut square, rate, self.range, &mut image))
+    }
+
+    /// Renders the case with the exact CPU reference renderer, its image allocated by `make`
+    /// ([`Image::try_new`]), and hands each row of each image to `row` in order: four 32-bit
+    /// floats a pixel, the rows of an image from the top, image after image, so that a case
+    /// is written without being held whole.
+    ///
+    /// # Errors
+    ///
+    /// Returns what `make` refuses; inside, the first error `row` returns, after which nothing
+    /// more is rendered.
+    pub(crate) fn rows_with(
+        &self,
+        make: MakeImage,
+        row: &mut dyn FnMut(&[f32]) -> std::io::Result<()>,
+    ) -> Result<std::io::Result<()>, VisualError> {
+        let mut square = self.square;
+        let mut image = make(self.size)?;
+        for index in self.range.indices() {
+            square.render(index, &mut image);
+            for values in image.rows() {
+                if let Err(error) = row(values) {
+                    return Ok(Err(error));
+                }
+            }
+        }
+        Ok(Ok(()))
     }
 }
 

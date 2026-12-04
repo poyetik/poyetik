@@ -1,9 +1,13 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, test } from "vitest";
 import { readBounded } from "../src/files.ts";
 import { InputError } from "../src/inputs.ts";
 import { FULL_SIDE, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGES, MAX_RENDERED_PIXELS, MAX_IMAGES_PER_SECOND, MAX_VISUAL_CASE_BYTES, parseVisualCase } from "../src/visual-inputs.ts";
 import { splitMix } from "./split-mix.ts";
+import { upTo } from "./repository.ts";
 
 /** A valid case, the base of every malformed one below. */
 const BASE = `{"rate": [24000, 1001], "width": 17, "height": 9, "first": 3, "images": 5, "square": {"side": 40000, "cycle": [1001, 1000]}}`;
@@ -15,21 +19,12 @@ function replaced(from: string, to: string): string {
 }
 
 /**
- * The visual conformance directory, found by walking up from `from`: the tests also run
- * from a copy of the package, deeper in the repository.
- * @throws {Error} When no directory up to the root holds it.
+ * The visual conformance directory of the checkout holding `from`: the tests also run from a
+ * copy of the package, deeper in the repository.
+ * @throws {Error} When no checkout holds `from`, or its checkout holds no such directory.
  */
 function visualConformance(from: URL = new URL(import.meta.url)): string {
-  for (let directory = new URL("./", from); ; directory = new URL("../", directory)) {
-    const candidate = new URL("conformance/visual/", directory);
-    if (existsSync(candidate)) {
-      return candidate.pathname;
-    }
-    // The root, where going up changes nothing: `/` here, `/C:/` on Windows.
-    if (new URL("../", directory).href === directory.href) {
-      throw new Error("conformance/visual not found");
-    }
-  }
+  return upTo("conformance/visual/", from).pathname;
 }
 
 /** The text of the file at `path`, read as `visual-cli` reads it: at most a case's bytes, UTF-8 only. */
@@ -275,6 +270,23 @@ test("reads any text to a case within its limits or refuses it as an input error
 
 test("stops looking for the conformance directory at the root, a Windows drive's included", () => {
   for (const root of ["file:///", "file:///C:/", "file:///C:/Users/nobody/"]) {
-    expect(() => visualConformance(new URL(root)), root).toThrow(new Error("conformance/visual not found"));
+    expect(() => visualConformance(new URL(root)), root).toThrow(new Error(`conformance/visual/ not found: no checkout (pnpm-workspace.yaml) holds ${new URL(root).pathname}`));
+  }
+});
+
+test("reads the conformance directory in the nearest checkout only, never in one around it", () => {
+  const outer = mkdtempSync(join(tmpdir(), "oracle-checkouts-"));
+  try {
+    const inner = join(outer, "worktrees", "inner");
+    mkdirSync(join(outer, "conformance", "visual"), { recursive: true });
+    mkdirSync(join(inner, "tooling"), { recursive: true });
+    writeFileSync(join(outer, "pnpm-workspace.yaml"), "");
+    writeFileSync(join(inner, "pnpm-workspace.yaml"), "");
+    const from = pathToFileURL(join(outer, "tooling", "oracle.ts"));
+    expect(visualConformance(from)).toBe(`${pathToFileURL(join(outer, "conformance", "visual")).pathname}/`);
+    const inside = pathToFileURL(join(inner, "tooling", "oracle.ts"));
+    expect(() => visualConformance(inside)).toThrow(new Error(`conformance/visual/ not found in the checkout at ${pathToFileURL(inner).pathname}/`));
+  } finally {
+    rmSync(outer, { recursive: true, force: true });
   }
 });

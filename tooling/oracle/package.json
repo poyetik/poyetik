@@ -8,12 +8,12 @@
     "./inputs": "./src/inputs.ts",
     "./visual-inputs": "./src/visual-inputs.ts"
   },
-  "description": "The independent conformance oracle, sharing no code with the engine: rereads each case's WAV file the native engine wrote, recomputes its hash and checks the signal against its mathematical definition; it also reads the visual cases as visual-cli does, refusing the shared invalid corpus",
+  "description": "The independent conformance oracle, sharing no code with the engine: rereads the WAV files and images the native renderers wrote, recomputes their hashes and checks each against its mathematical definition; it reads the visual cases as visual-cli does, refusing the shared invalid corpus",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run --coverage",
-    "oracle": "node src/bin.ts ../../conformance ../../target/conformance",
+    "oracle": "node src/bin.ts ../../conformance ../../target/conformance && node src/bin.ts visual ../../conformance/visual ../../target/visual-conformance",
     "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm oracle"
   },
   "engines": {

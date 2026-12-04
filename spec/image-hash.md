@@ -2,7 +2,7 @@
 
 The **image hash** identifies a sequence of images bit for bit: two sequences have the same hash only if they have the same image rate, the same size, the same color encoding, the same number of images and the same bits in every value. It is how the visual library proves conformance across targets, as the render hash ([`render-hash.md`](render-hash.md)) does for sound.
 
-`visual-hash` (`ImageHasher`, and `hash_sequence`, which renders a sequence and hashes it) follows this document, tested against the known-answer vectors of [`image-hash-vectors.json`](image-hash-vectors.json). The WebAssembly package runs the same code, and is held to the same hashes by the visual conformance corpus; an independent implementation, the oracle's, comes with its visual export (#34 step 7) and will be tested against the same vectors.
+`visual-hash` (`ImageHasher`, and `hash_sequence`, which renders a sequence and hashes it) follows this document, tested against the known-answer vectors of [`image-hash-vectors.json`](image-hash-vectors.json). The WebAssembly package runs the same code, and is held to the same hashes by the visual conformance corpus; an independent implementation, the oracle's (`tooling/oracle/src/image-hash.ts`), written again from this document, is tested against the same vectors and recomputes the hash of the images `visual-cli export` writes.
 
 ## Input
 
@@ -33,6 +33,10 @@ The number of images comes last, so that a sequence can be hashed as it is rende
 Values are hashed by their bits, never by their value: `0` and `-0` differ, every NaN payload is kept, a subnormal is hashed as it is. No value is clipped, rounded, sanitized or reordered before hashing.
 
 The hash is written as 64 lowercase hexadecimal digits, the first byte of the digest first.
+
+## Exported images
+
+`visual-cli export` writes the images of every visual case to one file, `<case>.rgba32f`, for the independent oracle to reread. The file holds the bit pattern of every value of every image, each as an unsigned 32-bit integer, little-endian, image after image, in the order of "Input" above: exactly the bytes hashed from offset 32, and nothing else, no header and no number of images. Its size is width × height × 16 bytes per image, and its image hash is the SHA-256 of the 32 bytes of the header, the file's bytes, then the number of images. The rate, the size, the encoding (`1`, the only one so far) and the number of images are the case's, never read from the file. The file is not part of the hash's version: a change to it changes its writer (`visual-cli`'s `export`) and its reader (the oracle's `src/visual-oracle.ts`) together, in one commit that says why.
 
 ## Versioning
 

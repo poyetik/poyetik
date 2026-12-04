@@ -1,10 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { renders } from "./fixtures.ts";
+import { parseVisualCase } from "../src/visual-inputs.ts";
+import { blessedReferences, exportedImages, imageHashOf, renders } from "./fixtures.ts";
+import { upTo } from "./repository.ts";
 
 // Runs the real entry point (disk, process) on a corpus in a temporary directory.
 /** The temporary directory of the current test, created before and removed after each one. */
@@ -63,13 +65,7 @@ function writeCorpus(): void {
 
 /** The shared rejection corpus of case files, found by walking up: the tests also run from a copy of the package, deeper in the repository. */
 function invalidCases(): string {
-  for (let directory = new URL("./", import.meta.url); directory.pathname !== "/"; directory = new URL("../", directory)) {
-    const candidate = new URL("conformance/invalid/cases/", directory);
-    if (existsSync(candidate)) {
-      return candidate.pathname;
-    }
-  }
-  throw new Error("conformance/invalid/cases not found");
+  return upTo("conformance/invalid/cases/").pathname;
 }
 
 test("judges a corpus on disk", async () => {
@@ -95,9 +91,97 @@ test("refuses every case of the shared rejection corpus, read from disk as audio
     const { stdout, stderr } = await runBin([join(dir, "conf"), join(dir, "wav")]);
     expect(process.exitCode, name).toBe(1);
     expect(stdout, name).not.toMatch(/^ok /m);
-    expect(`${stdout}${stderr}`, name).toMatch(new RegExp(`^(FAIL {5}tone: invalid conformance input: tone|error: cannot read ${file}: larger than 65536 bytes$)`, "m"));
+    expect(
+      lines(`${stdout}${stderr}`).some((line) => line.startsWith("FAIL     tone: invalid conformance input: tone") || line === `error: cannot read ${file}: larger than 65536 bytes`),
+      `${name}: ${stdout}${stderr}`,
+    ).toBe(true);
     vi.restoreAllMocks();
   }
+});
+
+/** The lines of `text`, without their newlines. */
+function lines(text: string): string[] {
+  return text.split("\n");
+}
+
+/** The shared rejection corpus of visual case files, found by walking up as {@link invalidCases} is. */
+function invalidVisualCases(): string {
+  return join(invalidCases(), "..", "..", "visual", "invalid", "cases");
+}
+
+/**
+ * Writes a visual corpus of one valid case, `square` (3 × 2 pixels, one image), in the test's
+ * directory: its case file and reference in `vis`, its exact images in `out`; returns those
+ * images and their hash.
+ */
+function writeVisualCorpus(): { readonly bytes: Uint8Array; readonly hash: string } {
+  const text = JSON.stringify({ rate: [25, 1], width: 3, height: 2, first: 0, images: 1, square: { side: 32_768, cycle: [2, 1] } });
+  const declared = parseVisualCase(text, "square");
+  const bytes = exportedImages(declared);
+  const hash = imageHashOf(declared, bytes);
+  mkdirSync(join(dir, "vis", "cases"), { recursive: true });
+  mkdirSync(join(dir, "out"), { recursive: true });
+  writeFileSync(join(dir, "vis", "cases", "square.json"), text);
+  writeFileSync(join(dir, "vis", "references.json"), blessedReferences({ square: hash }));
+  writeFileSync(join(dir, "out", "square.rgba32f"), bytes);
+  return { bytes, hash };
+}
+
+test("refuses every case of the shared visual rejection corpus, read from disk as visual-cli reads it", async () => {
+  const names = readdirSync(invalidVisualCases()).filter((name) => name.endsWith(".json"));
+  expect(names.length).toBeGreaterThanOrEqual(30);
+  for (const name of names) {
+    // The corpus of one valid case, whose case file is replaced by the invalid one: the
+    // case file alone is at fault.
+    rmSync(join(dir, "vis"), { recursive: true, force: true });
+    rmSync(join(dir, "out"), { recursive: true, force: true });
+    writeVisualCorpus();
+    const file = join(dir, "vis", "cases", "square.json");
+    copyFileSync(join(invalidVisualCases(), name), file);
+    vi.resetModules();
+    const { stdout, stderr } = await runBin(["visual", join(dir, "vis"), join(dir, "out")]);
+    expect(process.exitCode, name).toBe(1);
+    expect(stdout, name).not.toMatch(/^ok /m);
+    expect(
+      lines(`${stdout}${stderr}`).some(
+        (line) => /^FAIL {5}square: invalid conformance input: square\b/u.test(line) || line === `error: cannot read ${file}: larger than 65536 bytes` || line.startsWith(`error: ${file}: `),
+      ),
+      `${name}: ${stdout}${stderr}`,
+    ).toBe(true);
+    vi.restoreAllMocks();
+  }
+});
+
+test("judges a visual corpus on disk, its images read from the exported file, and fails one wrong bit", async () => {
+  const { bytes, hash } = writeVisualCorpus();
+  expect(await runBin(["visual", join(dir, "vis"), join(dir, "out")])).toStrictEqual({ stdout: `ok       square ${hash}\n`, stderr: "" });
+  expect(process.exitCode).toBe(0);
+  // Pixel 0 of row 0 is half covered, 0.5 (0x3f000000); its last byte, flipped in its lowest
+  // bit, gives 0x3e000000.
+  expect(new DataView(bytes.buffer).getUint32(0, true)).toBe(0x3f00_0000);
+  bytes[3] = (bytes[3] ?? 0) ^ 0x01;
+  writeFileSync(join(dir, "out", "square.rgba32f"), bytes);
+  vi.resetModules();
+  const failed = await runBin(["visual", join(dir, "vis"), join(dir, "out")]);
+  expect(failed.stdout).toBe("FAIL     square.rgba32f: image 0, row 0, column 0, red: 0x3e000000, not 0x3f000000: a defect of the renderer or of the oracle: fix it, never bless the reference to hide it\n");
+  expect(failed.stderr).toBe(`error: visual oracle failed on ${join(dir, "vis")} against ${join(dir, "out")}: 1 problem(s)\n`);
+  expect(process.exitCode).toBe(1);
+});
+
+test("fails a visual run whose images cannot be listed, naming the directory", async () => {
+  writeVisualCorpus();
+  rmSync(join(dir, "out"), { recursive: true });
+  expect(await runBin(["visual", join(dir, "vis"), join(dir, "out")])).toStrictEqual({ stdout: "", stderr: `error: cannot list ${join(dir, "out")}: ENOENT\n` });
+  expect(process.exitCode).toBe(1);
+});
+
+test("fails a visual run whose exported file is not a regular file, naming it", async () => {
+  writeVisualCorpus();
+  const file = join(dir, "out", "square.rgba32f");
+  rmSync(file);
+  mkdirSync(file);
+  expect(await runBin(["visual", join(dir, "vis"), join(dir, "out")])).toStrictEqual({ stdout: "", stderr: `error: cannot read ${file}: not a regular file\n` });
+  expect(process.exitCode).toBe(1);
 });
 
 test("fails with its message on stderr", async () => {
@@ -123,7 +207,7 @@ test("refuses a case file that is not UTF-8, with one error line naming it", asy
 test("rejects a usage error with one error line and exit code 2", async () => {
   const { stdout, stderr } = await runBin(["conf"]);
   expect(stdout).toBe("");
-  expect(stderr).toBe("error: expected <conformance dir> <dir of exported WAV files>, got 1 argument(s) (see: pnpm --filter @poyetik/oracle exec node src/bin.ts help)\n");
+  expect(stderr).toBe("error: expected <conformance dir> <dir of exported WAV files>, or visual <visual conformance dir> <dir of exported images>, got 1 argument(s) (see: pnpm --filter @poyetik/oracle exec node src/bin.ts help)\n");
   expect(process.exitCode).toBe(2);
 });
 
@@ -133,12 +217,12 @@ test.each(["../", "./"])("names, in a usage error, a command that runs as writte
   expect(hint).toBeDefined();
   const [program = "", ...args] = (hint ?? "").split(" ");
   const ran = spawnSync(program, args, { cwd: fileURLToPath(new URL(directory, import.meta.url)), encoding: "utf8" });
-  expect([ran.status, ran.stdout, ran.stderr]).toStrictEqual([0, "usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts help\n(in tooling/oracle)\n", ""]);
+  expect([ran.status, ran.stdout, ran.stderr]).toStrictEqual([0, "usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts visual <visual conformance dir> <dir of exported images>\n       node src/bin.ts help\n(in tooling/oracle)\n", ""]);
 });
 
 test("prints its usage on stdout when asked", async () => {
   const { stdout, stderr } = await runBin(["help"]);
-  expect(stdout).toBe("usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts help\n(in tooling/oracle)\n");
+  expect(stdout).toBe("usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts visual <visual conformance dir> <dir of exported images>\n       node src/bin.ts help\n(in tooling/oracle)\n");
   expect(stderr).toBe("");
   expect(process.exitCode).toBe(0);
 });

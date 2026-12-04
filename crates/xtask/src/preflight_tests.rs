@@ -18,6 +18,8 @@ const CLEAN: crate::Environment = crate::Environment {
     cargo_configs: Vec::new(),
     node_configs: Vec::new(),
     vulkan_searched: None,
+    vulkan_overrides: Vec::new(),
+    foreign_library_dirs: Vec::new(),
 };
 
 /// A root manifest naming the pnpm release the fake's `pnpm` answers ([`tool_answer`]).
@@ -191,8 +193,8 @@ fn requires_a_vulkan_driver_on_linux_only() {
         preflight_gate(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &missing, REQUIRED),
         failed(
             "the checks cannot run here: no Vulkan driver declared to the loader (searched \
-             /etc/vulkan/icd.d, /usr/share/vulkan/icd.d; VK_DRIVER_FILES, VK_ICD_FILENAMES \
-             and VK_ADD_DRIVER_FILES unset); to install: install a Vulkan driver, which the \
+             /etc/vulkan/icd.d, /usr/share/vulkan/icd.d; VK_DRIVER_FILES and VK_ICD_FILENAMES \
+             unset); to install: install a Vulkan driver, which the \
              GPU workspace's tests render on (on Ubuntu, mesa-vulkan-drivers: lavapipe renders \
              on the CPU), or name its manifest with VK_DRIVER_FILES if your loader searches \
              other system directories than these"
@@ -215,6 +217,17 @@ fn requires_a_vulkan_driver_on_linux_only() {
         ),
         Ok(()),
         "not required where nothing renders on the GPU (the final part of CI)"
+    );
+}
+
+#[test]
+fn a_driver_added_beside_the_systems_declares_none() {
+    // `VK_ADD_DRIVER_FILES` is refused, and it does not hide that the system declares no driver.
+    let variable =
+        |name: &str| (name == "VK_ADD_DRIVER_FILES").then(|| OsString::from("/opt/icd.json"));
+    assert!(
+        crate::preflight::vulkan_searched(&variable, &|_| false).is_some(),
+        "the directories are still reported as searched"
     );
 }
 
@@ -304,7 +317,7 @@ fn looks_for_vulkan_drivers_where_the_loader_does() {
         Some(dirs(&home)),
         "a manifest where the loader does not look is none"
     );
-    for variable in ["VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES"] {
+    for variable in ["VK_DRIVER_FILES", "VK_ICD_FILENAMES"] {
         assert_eq!(
             searched(
                 &[variable, "HOME"].map(|name| (name, "/opt/icd.json")),
@@ -629,6 +642,8 @@ fn refuses_what_changes_cargo_from_outside_the_repository() {
         cargo_configs: vec!["/home/x/.cargo/config.toml".to_owned()],
         node_configs: Vec::new(),
         vulkan_searched: None,
+        vulkan_overrides: Vec::new(),
+        foreign_library_dirs: Vec::new(),
     };
     let mut problems: Vec<String> = refused
         .iter()
@@ -1182,6 +1197,307 @@ fn refuses_keys_before_the_gpu_manifests_first_table() {
 }
 
 #[test]
+fn refuses_every_name_of_the_gpu_families() {
+    // #34 step 9, after its deep review: every variable of the GPU drivers' families, named here
+    // and never read from the tables, so that a row misspelled or dropped fails; and a member
+    // no release has yet, so that the refusal is held to the family, not to a list.
+    for name in [
+        "VK_LOADER_DRIVERS_SELECT",
+        "VK_LOADER_DEVICE_SELECT",
+        "VK_LOADER_DISABLE_SELECT",
+        "VK_LOADER_DEVICE_ID_FILTER",
+        "VK_INSTANCE_LAYERS",
+        "VK_LAYER_PATH",
+        "VK_ADD_LAYER_PATH",
+        "VK_ADD_DRIVER_FILES",
+        "VK_LAYER_PATHS",
+        "VK_FUTURE_SWITCH",
+        "MESA_VK_DEVICE_SELECT",
+        "MESA_VK_VERSION_OVERRIDE",
+        "MESA_FUTURE_SWITCH",
+        "LP_NUM_THREADS",
+        "LP_NATIVE_VECTOR_WIDTH",
+        "LP_FUTURE_SWITCH",
+        "GALLIVM_PERF",
+        "GALLIVM_FUTURE_SWITCH",
+        "GALLIUM_OVERRIDE_CPU_CAPS",
+        "GALLIUM_FUTURE_SWITCH",
+        "LVP_POISON_MEMORY",
+        "LVP_FUTURE_SWITCH",
+        "NIR_SKIP",
+        "NIR_FUTURE_SWITCH",
+        "DRI_PRIME",
+        "DRI_FUTURE_SWITCH",
+        "DRIRC_CONFIGDIR",
+        "DRIRC_FUTURE_SWITCH",
+        "MTL_SHADER_VALIDATION",
+        "MTL_DEBUG_LAYER",
+        "MTL_FUTURE_SWITCH",
+        "METAL_DEVICE_WRAPPER_TYPE",
+        "METAL_FUTURE_SWITCH",
+        "NODEVICE_SELECT",
+        "RADV_PERFTEST",
+        "RADV_DEBUG",
+        "RADV_FUTURE_SWITCH",
+        "ACO_DEBUG",
+        "ACO_FUTURE_SWITCH",
+        "ANV_QUEUE_OVERRIDE",
+        "ANV_FUTURE_SWITCH",
+        "INTEL_DEBUG",
+        "INTEL_FUTURE_SWITCH",
+        "TU_DEBUG",
+        "TU_FUTURE_SWITCH",
+        "VN_DEBUG",
+        "VN_FUTURE_SWITCH",
+        "NVK_DEBUG",
+        "NVK_FUTURE_SWITCH",
+        "PVR_DEBUG",
+        "PVR_FUTURE_SWITCH",
+        "V3DV_DEBUG",
+        "V3DV_FUTURE_SWITCH",
+        "PANVK_DEBUG",
+        "PANVK_FUTURE_SWITCH",
+        "ZINK_DEBUG",
+        "ZINK_FUTURE_SWITCH",
+        "AMD_VULKAN_ICD",
+        "AMD_DEBUG",
+        "AMD_FUTURE_SWITCH",
+        "__NV_PRIME_RENDER_OFFLOAD",
+        "__NV_FUTURE_SWITCH",
+        "__VK_LAYER_NV_optimus",
+        "__VK_FUTURE_SWITCH",
+        "__GL_SYNC_TO_VBLANK",
+        "__GL_FUTURE_SWITCH",
+        "__GLX_VENDOR_LIBRARY_NAME",
+        "__GLX_FUTURE_SWITCH",
+        "LD_PRELOAD",
+        "LD_AUDIT",
+        "LD_BIND_NOW",
+        "LD_FUTURE_SWITCH",
+        "DYLD_INSERT_LIBRARIES",
+        "DYLD_LIBRARY_PATH",
+        "DYLD_FRAMEWORK_PATH",
+        "DYLD_FALLBACK_FRAMEWORK_PATH",
+        "DYLD_IMAGE_SUFFIX",
+        "DYLD_VERSIONED_LIBRARY_PATH",
+        "DYLD_VERSIONED_FRAMEWORK_PATH",
+        "DYLD_FUTURE_SWITCH",
+        "GLIBC_TUNABLES",
+    ] {
+        assert!(crate::refused_variable(name), "{name}");
+    }
+}
+
+#[test]
+fn accepts_the_reviewed_gpu_exceptions_and_what_cargo_sets() {
+    // The two names of the machine's one driver and the loader's log, reviewed; their near
+    // names stay refused, so that an exception is one name, never a prefix.
+    for name in ["VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_LOADER_DEBUG"] {
+        assert!(!crate::refused_variable(name), "{name}");
+    }
+    for name in [
+        "VK_DRIVER_FILESX",
+        "VK_ICD_FILENAMESX",
+        "VK_LOADER_DEBUGX",
+        "VK_LOADER_DEBU",
+    ] {
+        assert!(crate::refused_variable(name), "{name}");
+    }
+    // The library path cargo sets for every program it runs (measured in a program cargo
+    // runs), accepted by name, its value checked (`foreign_library_dirs`): refusing it would
+    // refuse every machine. Its near names stay refused.
+    for name in ["LD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"] {
+        assert!(!crate::refused_variable(name), "{name}");
+    }
+    for name in [
+        "LD_LIBRARY_PATHX",
+        "LD_LIBRARY_PAT",
+        "DYLD_FALLBACK_LIBRARY_PATHX",
+    ] {
+        assert!(crate::refused_variable(name), "{name}");
+    }
+    // Names that only look alike.
+    for name in [
+        "XVK_INSTANCE_LAYERS",
+        "VKX",
+        "VK",
+        "lp_num_threads",
+        "LP",
+        "ALP_X",
+        "GALLIVM",
+        "METALS",
+        "XLD_PRELOAD",
+        "LD",
+        "DYLD",
+        "ld_preload",
+        "GLIBC_TUNABLESX",
+        "radv_perftest",
+        "RADV",
+        "AMD",
+        "_NV_X",
+        "__GLXX",
+    ] {
+        assert!(!crate::refused_variable(name), "{name}");
+    }
+}
+
+#[test]
+fn every_refusal_description_is_named_and_distinct() {
+    // Each row of every table of refusals and exceptions says what its own variable changes:
+    // no empty text, and no text two rows share (a reader could not tell them apart).
+    let tables: [(&str, Vec<&str>); 7] = [
+        (
+            "gpu prefixes",
+            crate::REFUSED_GPU_PREFIXES
+                .iter()
+                .map(|(_, what)| *what)
+                .collect(),
+        ),
+        (
+            "gpu variables",
+            crate::REFUSED_GPU_VARIABLES
+                .iter()
+                .map(|(_, what)| *what)
+                .collect(),
+        ),
+        (
+            "gpu exceptions",
+            super::GPU_VARIABLE_EXCEPTIONS
+                .iter()
+                .map(|(_, why)| *why)
+                .collect(),
+        ),
+        (
+            "loader prefixes",
+            crate::REFUSED_LOADER_PREFIXES
+                .iter()
+                .map(|(_, what)| *what)
+                .collect(),
+        ),
+        (
+            "loader variables",
+            crate::REFUSED_LOADER_VARIABLES
+                .iter()
+                .map(|(_, what)| *what)
+                .collect(),
+        ),
+        (
+            "runtime variables",
+            crate::REFUSED_RUNTIME_VARIABLES
+                .iter()
+                .map(|(_, _, what)| *what)
+                .collect(),
+        ),
+        (
+            "runtime prefixes",
+            crate::REFUSED_RUNTIME_PREFIXES
+                .iter()
+                .map(|(_, _, what)| *what)
+                .collect(),
+        ),
+    ];
+    for (table, texts) in tables {
+        let mut seen = alloc::collections::BTreeSet::new();
+        for text in texts {
+            assert!(!text.trim().is_empty(), "{table}: an empty text");
+            assert!(seen.insert(text), "{table}: {text:?} twice");
+        }
+    }
+}
+
+#[test]
+fn says_what_each_gpu_and_loader_variable_changes() {
+    let answers: Vec<Result<String, CommandFailure>> = crate::TOOLS
+        .iter()
+        .map(|tool| Ok(tool_answer(tool.program, tool.args.first().copied())))
+        .collect();
+    let environment = crate::Environment {
+        os: "linux",
+        variables: vec![
+            "VK_ADD_DRIVER_FILES".to_owned(),
+            "MESA_VK_VERSION_OVERRIDE".to_owned(),
+            "LP_NATIVE_VECTOR_WIDTH".to_owned(),
+            "NODEVICE_SELECT".to_owned(),
+            "LD_PRELOAD".to_owned(),
+            "VK_DRIVER_FILES".to_owned(),
+        ],
+        cargo_configs: Vec::new(),
+        node_configs: Vec::new(),
+        vulkan_searched: None,
+        vulkan_overrides: Vec::new(),
+        foreign_library_dirs: Vec::new(),
+    };
+    assert_eq!(
+        preflight_gate(
+            &answers,
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &environment,
+            REQUIRED
+        ),
+        found(
+            "the checks cannot run here",
+            &[
+                "VK_ADD_DRIVER_FILES is set, which changes the GPU driver the GPU workspace's \
+                 tests run on or how it runs (the Vulkan loader's drivers, devices and layers): \
+                 unset it"
+                    .to_owned(),
+                "MESA_VK_VERSION_OVERRIDE is set, which changes the GPU driver the GPU \
+                 workspace's tests run on or how it runs (Mesa's drivers and their settings): \
+                 unset it"
+                    .to_owned(),
+                "LP_NATIVE_VECTOR_WIDTH is set, which changes the GPU driver the GPU workspace's \
+                 tests run on or how it runs (the settings of llvmpipe, Mesa's software \
+                 renderer): unset it"
+                    .to_owned(),
+                "NODEVICE_SELECT is set, which changes the GPU driver the GPU workspace's tests \
+                 run on or how it runs (whether Mesa's device selection layer runs): unset it"
+                    .to_owned(),
+                "LD_PRELOAD is set, which changes the code every program of the checks loads (the \
+                 preloads, library paths and settings of the GNU dynamic linker): unset it"
+                    .to_owned(),
+            ]
+        ),
+        "each refused, with what it changes; the driver's manifest variable read, not refused"
+    );
+    // Every row renders its own reason, in the sentence of its kind.
+    for (prefix, what) in crate::REFUSED_GPU_PREFIXES {
+        let name = format!("{prefix}ANY");
+        assert_eq!(
+            super::refusal(&name),
+            format!(
+                "{name} is set, which changes the GPU driver the GPU workspace's tests run on or \
+                 how it runs ({what}): unset it"
+            )
+        );
+    }
+    for (name, what) in crate::REFUSED_GPU_VARIABLES {
+        assert!(
+            super::refusal(name).ends_with(&format!("or how it runs ({what}): unset it")),
+            "{name}"
+        );
+    }
+    for (prefix, what) in crate::REFUSED_LOADER_PREFIXES {
+        let name = format!("{prefix}ANY");
+        assert_eq!(
+            super::refusal(&name),
+            format!(
+                "{name} is set, which changes the code every program of the checks loads ({what}): unset it"
+            )
+        );
+    }
+    for (name, what) in crate::REFUSED_LOADER_VARIABLES {
+        assert_eq!(
+            super::refusal(name),
+            format!(
+                "{name} is set, which changes the code every program of the checks loads ({what}): unset it"
+            )
+        );
+    }
+}
+
+#[test]
 fn refuses_what_changes_how_a_runtime_runs_the_checks() {
     // Node.js's options reach every TypeScript check and the processes its tests spawn: a
     // preload or an inspector would change a run from outside the repository. Findings
@@ -1231,6 +1547,8 @@ fn refuses_what_changes_how_a_runtime_runs_the_checks() {
         cargo_configs: Vec::new(),
         node_configs: vec!["/home/x/.npmrc".to_owned()],
         vulkan_searched: None,
+        vulkan_overrides: Vec::new(),
+        foreign_library_dirs: Vec::new(),
     };
     assert_eq!(
         preflight_gate(
@@ -1257,7 +1575,8 @@ fn refuses_what_changes_how_a_runtime_runs_the_checks() {
                  reviewed in NODE_VARIABLE_EXCEPTIONS): unset it"
                     .to_owned(),
                 "PREFIX is set, which changes how npm runs the TypeScript checks and the \
-                 processes their tests start (where its global configuration file is): unset it"
+                 processes their tests start (the prefix below which its global configuration \
+                 file is): unset it"
                     .to_owned(),
                 "npm_config_registry is set, which changes how npm runs the TypeScript checks \
                  and the processes their tests start (a setting of every npm and pnpm command, \
@@ -1443,4 +1762,311 @@ fn runs_pnpm_only_at_the_release_package_manager_names() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn accepts_exactly_the_reviewed_exceptions() {
+    // Each list of exceptions, typed here: one added without a review here fails, so that no
+    // variable of a refused family passes unnoticed.
+    assert_eq!(
+        super::GPU_VARIABLE_EXCEPTIONS.map(|(name, _)| name),
+        ["VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_LOADER_DEBUG"]
+    );
+    assert_eq!(
+        super::LIBRARY_PATH_VARIABLES,
+        ["LD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"]
+    );
+    assert_eq!(
+        super::NODE_VARIABLE_EXCEPTIONS.map(|(name, _)| name),
+        [""; 0]
+    );
+}
+
+/// The library roots of the fixtures: a repository's target and a toolchain, and dyld's
+/// defaults for a home.
+fn roots() -> crate::LibraryRoots {
+    crate::LibraryRoots {
+        under: vec!["/repo/target".into(), "/toolchain".into()],
+        cargo_fallbacks: vec![
+            "/home/someone/lib".into(),
+            "/usr/local/lib".into(),
+            "/usr/lib".into(),
+        ],
+    }
+}
+
+/// A file system of fixtures, as `canonicalize` resolves it: `..` and the links below.
+fn resolved(path: &Path) -> Option<std::path::PathBuf> {
+    let text = path.to_str()?;
+    let resolved = match text {
+        // `..` out of the target, and a link in it to elsewhere.
+        "/repo/target/../../opt/sdk/lib" | "/repo/target/debug/sdk" => "/opt/sdk/lib",
+        // A link from elsewhere into the toolchain.
+        "/opt/linked-toolchain/lib" => "/toolchain/lib",
+        "/missing" => return None,
+        // An empty entry and a relative one, which would resolve into the target from the
+        // root: refused for not being absolute, whatever they resolve to.
+        "" | "target/debug" => "/repo/target/debug",
+        other => other,
+    };
+    Some(resolved.into())
+}
+
+#[test]
+fn checks_each_library_path_entry_where_it_resolves() {
+    let foreign = |name: &str, value: &str| {
+        let variable = |asked: &str| (asked == name).then(|| OsString::from(value));
+        super::foreign_library_dirs(&variable, &roots(), &resolved)
+    };
+    let entries = |name: &str, listed: &[&str]| -> Vec<(String, String)> {
+        listed
+            .iter()
+            .map(|entry| (name.to_owned(), (*entry).to_owned()))
+            .collect()
+    };
+    for name in ["LD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"] {
+        // cargo's own: the target's directories and the toolchain's, resolved inside them.
+        assert_eq!(
+            foreign(
+                name,
+                "/repo/target/debug:/repo/target/debug/deps:/toolchain/lib/rustlib/x/lib:/toolchain/lib:/opt/linked-toolchain/lib"
+            ),
+            Vec::new(),
+            "{name}"
+        );
+        // Inherited entries: elsewhere, `..` out of the target, a link out of it, a name that
+        // only starts like the target, one that does not resolve, an empty one and a relative
+        // one, both of which the fixtures resolve into the target.
+        assert_eq!(
+            foreign(
+                name,
+                "/repo/target/debug:/opt/sdk/lib:/repo/target/../../opt/sdk/lib:/repo/target/debug/sdk:/repo/target-other/lib:/missing::target/debug:/toolchain"
+            ),
+            entries(
+                name,
+                &[
+                    "/opt/sdk/lib",
+                    "/repo/target/../../opt/sdk/lib",
+                    "/repo/target/debug/sdk",
+                    "/repo/target-other/lib",
+                    "/missing",
+                    "",
+                    "target/debug",
+                ]
+            ),
+            "{name}"
+        );
+    }
+    // cargo's fallback entries, as written, in dyld's fallback variable only, resolved or not;
+    // in the GNU linker's, where cargo appends none, refused.
+    let defaults = "/home/someone/lib:/usr/local/lib:/usr/lib";
+    assert_eq!(foreign("DYLD_FALLBACK_LIBRARY_PATH", defaults), Vec::new());
+    assert_eq!(
+        foreign("LD_LIBRARY_PATH", defaults),
+        entries(
+            "LD_LIBRARY_PATH",
+            &["/home/someone/lib", "/usr/local/lib", "/usr/lib"]
+        )
+    );
+    assert_eq!(
+        foreign("DYLD_FALLBACK_LIBRARY_PATH", "/usr/local/lib/../../opt"),
+        entries("DYLD_FALLBACK_LIBRARY_PATH", &["/usr/local/lib/../../opt"])
+    );
+    // A relative fallback entry, which a relative `HOME` would give, is not one: each program
+    // would resolve it in its own working directory.
+    let relative = crate::LibraryRoots {
+        cargo_fallbacks: vec!["lib".into(), "./lib".into(), "/usr/lib".into()],
+        ..roots()
+    };
+    let variable = |name: &str| {
+        (name == "DYLD_FALLBACK_LIBRARY_PATH").then(|| OsString::from("lib:./lib:/usr/lib"))
+    };
+    assert_eq!(
+        super::foreign_library_dirs(&variable, &relative, &resolved),
+        entries("DYLD_FALLBACK_LIBRARY_PATH", &["lib", "./lib"])
+    );
+    // Unset, nothing; both set, each read in its order.
+    assert_eq!(foreign("OTHER", "/opt"), Vec::new());
+    let both = |asked: &str| Some(OsString::from(format!("/opt/{asked}")));
+    assert_eq!(
+        super::foreign_library_dirs(&both, &roots(), &resolved),
+        vec![
+            (
+                "LD_LIBRARY_PATH".to_owned(),
+                "/opt/LD_LIBRARY_PATH".to_owned()
+            ),
+            (
+                "DYLD_FALLBACK_LIBRARY_PATH".to_owned(),
+                "/opt/DYLD_FALLBACK_LIBRARY_PATH".to_owned()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn resolves_library_path_entries_on_the_file_system() {
+    // The manager's fixture on a real file system: `..` out of the target and a link out of
+    // it, both refused once resolved, the target's own directory accepted.
+    use std::os::unix::fs::symlink;
+    let dir = scratch("library-paths");
+    for directory in ["repo/target/debug", "opt/sdk/lib"] {
+        std::fs::create_dir_all(dir.join(directory)).expect("a directory");
+    }
+    symlink(dir.join("opt/sdk/lib"), dir.join("repo/target/debug/sdk")).expect("a link");
+    let target = std::fs::canonicalize(dir.join("repo/target")).expect("resolved");
+    let roots = crate::LibraryRoots {
+        under: vec![target],
+        cargo_fallbacks: Vec::new(),
+    };
+    let listed = [
+        dir.join("repo/target/debug"),
+        dir.join("repo/target/../../opt/sdk/lib"),
+        dir.join("repo/target/debug/sdk"),
+    ];
+    let value = std::env::join_paths(&listed).expect("joined");
+    let variable = |name: &str| (name == "LD_LIBRARY_PATH").then(|| value.clone());
+    assert_eq!(
+        super::foreign_library_dirs(&variable, &roots, &|path| {
+            std::fs::canonicalize(path).ok()
+        }),
+        listed[1..]
+            .iter()
+            .map(|entry| ("LD_LIBRARY_PATH".to_owned(), entry.display().to_string()))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn accepts_a_named_vulkan_driver_only_as_the_machines_one() {
+    let manifest = |path: &Path| {
+        path.extension()
+            .is_some_and(|extension| extension == "json")
+    };
+    let none = |_: &Path| false;
+    let system = |dir: &Path| dir == Path::new("/usr/share/vulkan/icd.d");
+    let set = |pairs: &'static [(&'static str, &'static str)]| {
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(asked, _)| *asked == name)
+                .map(|(_, value)| OsString::from(value))
+        }
+    };
+    // Unset or empty, nothing to check; one manifest where the loader's directories hold none,
+    // the case it is for.
+    assert_eq!(
+        super::vulkan_override(&set(&[]), &system, &manifest),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        super::vulkan_override(&set(&[("VK_DRIVER_FILES", "")]), &system, &manifest),
+        Vec::<String>::new()
+    );
+    for name in ["VK_DRIVER_FILES", "VK_ICD_FILENAMES"] {
+        let one: &'static [(&'static str, &'static str)] = if name == "VK_DRIVER_FILES" {
+            &[("VK_DRIVER_FILES", "/opt/lvp.json")]
+        } else {
+            &[("VK_ICD_FILENAMES", "/opt/lvp.json")]
+        };
+        assert_eq!(
+            super::vulkan_override(&set(one), &none, &manifest),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            super::vulkan_override(&set(one), &system, &manifest),
+            vec![format!(
+                "{name} is set while /usr/share/vulkan/icd.d holds a driver, which it would \
+                 replace by another: unset it (it is for a loader whose directories hold none)"
+            )],
+            "{name}"
+        );
+    }
+    // Two manifests, an empty entry, a directory: never one driver.
+    for value in ["/opt/a.json:/opt/b.json", "/opt/a.json:", "/opt/icd.d"] {
+        let pairs: &'static [(&'static str, &'static str)] = match value {
+            "/opt/a.json:/opt/b.json" => &[("VK_DRIVER_FILES", "/opt/a.json:/opt/b.json")],
+            "/opt/a.json:" => &[("VK_DRIVER_FILES", "/opt/a.json:")],
+            _ => &[("VK_DRIVER_FILES", "/opt/icd.d")],
+        };
+        assert_eq!(
+            super::vulkan_override(&set(pairs), &none, &manifest),
+            vec![format!(
+                "VK_DRIVER_FILES names {value}, not one driver manifest (a .json file): it may \
+                 declare several devices, which the tests may then open; name the machine's one \
+                 driver's manifest, or unset it"
+            )],
+            "{value}"
+        );
+    }
+    // Both set, each checked, in the loader's order.
+    assert_eq!(
+        super::vulkan_override(
+            &set(&[
+                ("VK_DRIVER_FILES", "/opt/a.json"),
+                ("VK_ICD_FILENAMES", "/opt/a.json:/opt/b.json")
+            ]),
+            &system,
+            &manifest
+        )
+        .len(),
+        2
+    );
+}
+
+#[test]
+fn knows_a_vulkan_manifest_by_its_file() {
+    let dir = scratch("vulkan-manifest");
+    std::fs::create_dir_all(dir.join("icd.json")).expect("a directory named like one");
+    std::fs::write(dir.join("lvp.json"), "{}").expect("a manifest");
+    std::fs::write(dir.join("lvp.txt"), "{}").expect("another file");
+    assert!(super::is_a_manifest(&dir.join("lvp.json")));
+    assert!(!super::is_a_manifest(&dir.join("lvp.txt")));
+    assert!(!super::is_a_manifest(&dir.join("icd.json")));
+    assert!(!super::is_a_manifest(&dir.join("missing.json")));
+}
+
+#[test]
+fn names_each_refused_driver_variable_and_library_path_entry() {
+    let answers: Vec<Result<String, CommandFailure>> = crate::TOOLS
+        .iter()
+        .map(|tool| Ok(tool_answer(tool.program, tool.args.first().copied())))
+        .collect();
+    let environment = crate::Environment {
+        vulkan_overrides: vec!["VK_DRIVER_FILES is set while ...".to_owned()],
+        foreign_library_dirs: vec![
+            ("LD_LIBRARY_PATH".to_owned(), "/opt/sdk/lib".to_owned()),
+            (
+                "DYLD_FALLBACK_LIBRARY_PATH".to_owned(),
+                "/opt/sdk/lib".to_owned(),
+            ),
+        ],
+        ..CLEAN
+    };
+    assert_eq!(
+        preflight_gate(
+            &answers,
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &environment,
+            REQUIRED
+        ),
+        found(
+            "the checks cannot run here",
+            &[
+                "VK_DRIVER_FILES is set while ...".to_owned(),
+                "LD_LIBRARY_PATH names /opt/sdk/lib, which is not an absolute path leading \
+                 into the target directory or the toolchain once resolved (symlinks and `..` \
+                 included): every program of the checks would load its libraries, the Vulkan \
+                 loader included, from there first; remove it from LD_LIBRARY_PATH"
+                    .to_owned(),
+                "DYLD_FALLBACK_LIBRARY_PATH names /opt/sdk/lib, which is not an absolute path \
+                 leading into the target directory or the toolchain once resolved (symlinks \
+                 and `..` included): every program of the checks would load from there any \
+                 library, the Vulkan loader included, not found where it was installed; remove \
+                 it from DYLD_FALLBACK_LIBRARY_PATH"
+                    .to_owned(),
+            ]
+        )
+    );
 }

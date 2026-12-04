@@ -1,11 +1,17 @@
 /** The `oracle` command, with its file access injected. */
 
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { oneLine } from "@poyetik/config/one-line";
-import { judge } from "./oracle.ts";
+import { judge, type Verdict } from "./oracle.ts";
+import { IMAGES_EXTENSION, judgeVisual, type Pieces } from "./visual-oracle.ts";
+import { MAX_VISUAL_CASE_BYTES } from "./visual-inputs.ts";
 
 /** Usage of the command, printed on stdout by `node src/bin.ts help`, run in tooling/oracle. */
-export const USAGE = "usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts help\n(in tooling/oracle)";
+export const USAGE =
+  "usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts visual <visual conformance dir> <dir of exported images>\n       node src/bin.ts help\n(in tooling/oracle)";
+
+/** Largest visual `references.json`, in bytes: 1 MiB, as `visual-cli` reads it (`MAX_REFERENCES_BYTES`). */
+export const MAX_VISUAL_REFERENCES_BYTES = 1024 * 1024;
 
 /** Largest case file, in bytes: 64 KiB, as `audio-cli` reads it (`MAX_CASE_BYTES`). */
 export const MAX_CASE_BYTES = 64 * 1024;
@@ -30,6 +36,12 @@ export interface Io {
    * than one byte past it; throws when it cannot be read or is larger (the message names it).
    */
   readonly readBytes: (path: string, limit: number) => Uint8Array;
+  /**
+   * Runs `use` on the regular file at `path`, open from its start and closed after `use`;
+   * throws when it cannot be opened, is not a regular file or cannot be read (the message
+   * names it).
+   */
+  readonly withFile: <T>(path: string, use: (file: Pieces) => T) => T;
   /** The names of the entries of the directory `dir`, in any order; throws when it cannot be listed. */
   readonly list: (dir: string) => readonly string[];
   /** Prints one line on stdout: a verdict or the usage. */
@@ -84,6 +96,21 @@ function readText(io: Io, path: string, limit: number): string {
 }
 
 /**
+ * Reads the text file at `path`, of at most `limit` bytes, as strict UTF-8, a leading byte order
+ * mark kept, for a reader that holds a file to its exact text.
+ * @throws {Error} Naming `path` when the file cannot be read, is larger than `limit` or is not
+ * UTF-8, with the decoder's error as its cause.
+ */
+export function readExactText(io: Io, path: string, limit: number): string {
+  const bytes = io.readBytes(path, limit);
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch (error) {
+    throw new Error(`${path}: ${String(error)}`, { cause: error });
+  }
+}
+
+/**
  * Reads and parses the JSON file at `path`, of at most `limit` bytes, as strict UTF-8 (see
  * {@link readText}).
  * @throws {Error} Naming `path` when the file cannot be read, is larger than `limit`, or is
@@ -96,6 +123,16 @@ export function readJson(io: Io, path: string, limit: number): unknown {
   } catch (error) {
     throw new Error(`${path}: ${String(error)}`, { cause: error });
   }
+}
+
+/**
+ * `path` from the root of the file system, as one word of a shell: as it is when it holds only
+ * letters, digits and `_./-`, else between single quotes, each quote of it escaped; so that a
+ * hint naming it runs from any directory, as visual-cli's hints do.
+ */
+export function shellWord(path: string): string {
+  const absolute = resolve(path);
+  return /^[A-Za-z0-9_./-]+$/u.test(absolute) ? absolute : `'${absolute.replaceAll("'", "'\\''")}'`;
 }
 
 /** Whether there are exactly two arguments. */
@@ -116,23 +153,61 @@ export function main(args: readonly string[], io: Io): number {
     io.out(USAGE);
     return 0;
   }
+  const [mode, ...rest] = args;
+  if (mode === "visual") {
+    if (!isPair(rest)) {
+      io.err(
+        `error: visual expects <visual conformance dir> <dir of exported images>, got ${String(rest.length)} argument(s) (see: pnpm --filter @poyetik/oracle exec node src/bin.ts help)`,
+      );
+      return 2;
+    }
+    const [visual, images] = rest;
+    return report(io, `visual oracle failed on ${visual} against ${images}`, () =>
+      judgeVisual({
+        cases: caseFiles(io, join(visual, "cases"), (path) => readText(io, path, MAX_VISUAL_CASE_BYTES)),
+        references: readExactText(io, join(visual, "references.json"), MAX_VISUAL_REFERENCES_BYTES),
+        exported: new Set(io.list(images).filter((file) => file.endsWith(IMAGES_EXTENSION)).map((file) => file.slice(0, -IMAGES_EXTENSION.length))),
+        withImages: (name, check) => io.withFile(join(images, `${name}${IMAGES_EXTENSION}`), check),
+        commands: {
+          export: `cargo run -p visual-cli -- export ${shellWord(visual)} ${shellWord(images)}`,
+          bless: `cargo run -p visual-cli -- bless ${shellWord(visual)}`,
+          read: (path) => `cargo run -p visual-cli -- read ${shellWord(path)}`,
+          restore: (path) => `git checkout HEAD -- ${shellWord(path)}`,
+        },
+        casesDir: join(visual, "cases"),
+      }),
+    );
+  }
   if (!isPair(args)) {
-    io.err(`error: expected <conformance dir> <dir of exported WAV files>, got ${String(args.length)} argument(s) (see: pnpm --filter @poyetik/oracle exec node src/bin.ts help)`);
+    io.err(
+      `error: expected <conformance dir> <dir of exported WAV files>, or visual <visual conformance dir> <dir of exported images>, got ${String(args.length)} argument(s) (see: pnpm --filter @poyetik/oracle exec node src/bin.ts help)`,
+    );
     return 2;
   }
   const [conformance, wavs] = args;
-  try {
-    const verdict = judge({
+  return report(io, `oracle failed on ${conformance} against ${wavs}`, () =>
+    judge({
       cases: caseFiles(io, join(conformance, "cases"), (path) => readText(io, path, MAX_CASE_BYTES)),
       references: readJson(io, join(conformance, "references.json"), MAX_REFERENCES_BYTES),
       expectations: readJson(io, join(conformance, "expectations.json"), MAX_EXPECTATIONS_BYTES),
       wavs: byName(io, wavs, ".wav", (path) => io.readBytes(path, MAX_WAV_BYTES)),
-    });
+    }),
+  );
+}
+
+/**
+ * Prints the verdict `judgement` gives, one safe line per case or problem; returns 0 when it
+ * found no problem, else 1 after one `error:` line saying `failed` and how many problems,
+ * and 1 after one `error:` line when an input cannot be read.
+ */
+function report(io: Io, failed: string, judgement: () => Verdict): number {
+  try {
+    const verdict = judgement();
     for (const line of verdict.lines) {
       io.out(oneLine(line));
     }
     if (verdict.failures > 0) {
-      io.err(`error: ${oneLine(`oracle failed on ${conformance} against ${wavs}: ${String(verdict.failures)} problem(s)`)}`);
+      io.err(`error: ${oneLine(`${failed}: ${String(verdict.failures)} problem(s)`)}`);
       return 1;
     }
     return 0;
