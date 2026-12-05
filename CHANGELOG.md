@@ -7,15 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.19.1] - 2026-12-05
-
-### Changed
-
-- `release_age_exclusions_gate` admits a package into the release-age register only as a release that fixes a published advisory, a security fix never held back a week: its reason `# <package> fixes GHSA-xxxx-xxxx-xxxx: <reason>` names the advisory, with no date and no roadmap step, and the package stays excluded as long as its override pins it to one version (the pin and the lock file's resolutions checked as before). The check reads no commit date. `cross-spawn`'s exclusion is written in that form (#22 step 9).
-
-### Security
-
-- `minimatch` 11.0.10 in place of 11.0.9 under `@stryker-mutator/core` (GHSA-3924-r96c-gp9w: a prototype key bypasses the weighting of its shared matcher cache, fixed in 11.0.10), pinned by an override and installed before it is a week old as a security fix of the release-age register; development tools only.
 ### Added
 
 - `visual_core::Image::rows`, an image's rows from the top, to read, as `visual_core::Image::rows_mut` gives them to write.
@@ -29,6 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking:** `visual_cli::Files` has two methods every implementation provides: `append`, appending to a file that exists, so that the export writes a large case piece by piece, and `create_dir_all`, creating a directory with every directory above it that is missing, so that the export creates `<out>`.
 - The GPU's wgpu instance (`visual-gpu`) is made with every choice explicit, so that it depends neither on the machine nor on the build: a release build's flags in every build, where a debug build's defaults wrote debug SPIR-V and loaded the validation layer when one was installed, so that the tests run the modules a release ships; and on DirectX 12 the FXC shader compiler, part of Windows, where wgpu's default searched the DLL search path for DXC's library.
+
+## [0.19.1] - 2026-12-05
+
+### Changed
+
+- `release_age_exclusions_gate` admits a package into the release-age register only as a release that fixes a published advisory, a security fix never held back a week: its reason `# <package> fixes GHSA-xxxx-xxxx-xxxx: <reason>` names the advisory, with no date and no roadmap step, and the package stays excluded as long as its override pins it to one version (the pin and the lock file's resolutions checked as before). The check reads no commit date. `cross-spawn`'s exclusion is written in that form (#22 step 9).
+
+### Security
+
+- `minimatch` 11.0.10 in place of 11.0.9 under `@stryker-mutator/core` (GHSA-3924-r96c-gp9w: a prototype key bypasses the weighting of its shared matcher cache, fixed in 11.0.10), pinned by an override and installed before it is a week old as a security fix of the release-age register; development tools only.
 
 ## [0.19.0] - 2026-12-03
 
