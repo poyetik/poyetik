@@ -1,0 +1,310 @@
+//! A box's parameters as its plan drives them: the changes the plan is given, each at its
+//! frame, ramped by its parameter's kind (decision 5 of `spec/engine-design.md`,
+//! "Smoothing"), written frame by frame into the plan's driven scratch.
+//!
+//! Every frame of a ramp is computed from its index ([`Ramp::value`]), never from the frame
+//! before, so that a ramp's frames are the same however its blocks fall.
+
+#![cfg_attr(not(test), forbid(clippy::arithmetic_side_effects))]
+
+use alloc::vec::Vec;
+
+use crate::host::Raw as _;
+use crate::{
+    Binary64, Block, Curve, MAX_RAMP_MICROSECONDS, NodeId, ParamKind, ParamSpec, ParamValues, Ramp,
+    SampleRate, ramp_frames,
+};
+
+/// A parameter of a box of a plan ([`crate::Plan::param`]): what a [`Change`] sets.
+///
+/// Only a plan makes one, for one of its boxes, by the box's id and the parameter's name,
+/// outside the audio thread, so that applying a change looks nothing up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParamRef {
+    /// The box.
+    pub(crate) node: NodeId,
+    /// Its place in the plan's execution order.
+    pub(crate) instance: usize,
+    /// The parameter's place among the box type's parameters.
+    pub(crate) param: usize,
+}
+
+/// A value given to a parameter at an absolute frame (decisions 4 and 5 of
+/// `spec/engine-design.md`): a message, which a plan applies at its frame
+/// ([`crate::Plan::process_changes`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Change {
+    /// The absolute frame it acts at, counted from the start of the render.
+    pub(crate) frame: u64,
+    /// The parameter it sets.
+    pub(crate) param: ParamRef,
+    /// The value.
+    pub(crate) value: f64,
+    /// The duration of its ramp, in microseconds, or none for its parameter's.
+    pub(crate) ramp: Option<u64>,
+}
+
+impl Change {
+    /// `value` for the parameter `param` at the absolute frame `frame`, counted from the
+    /// start of the render, ramping over `ramp` microseconds, or (`None`) its parameter's
+    /// own ramp; only a continuous parameter ramps, a ramp beyond
+    /// [`MAX_RAMP_MICROSECONDS`] being that one. The value is taken at the parameter's
+    /// boundary (decision 5, "Input domain"): one that is not finite keeps the value the
+    /// parameter had, a finite one outside the range is clamped to it, and one below
+    /// 2^-126 in magnitude is a zero of its sign.
+    #[must_use]
+    pub const fn at(frame: u64, param: ParamRef, value: f64, ramp: Option<u64>) -> Self {
+        Self {
+            frame,
+            param,
+            value,
+            ramp,
+        }
+    }
+
+    /// The absolute frame it acts at: what a caller's pending queue sorts by.
+    #[must_use]
+    pub const fn frame(&self) -> u64 {
+        self.frame
+    }
+}
+
+/// One parameter of a box, between two frames.
+#[derive(Debug, Clone, Copy)]
+struct Param {
+    /// The value of the last frame written: the value at the frame before the next one.
+    last: Binary64,
+    /// The value it holds once its ramp, if any, ends.
+    target: Binary64,
+    /// The ramp it runs, if any, and the absolute frame of its first frame.
+    ramp: Option<(Ramp, u64)>,
+}
+
+impl Param {
+    /// The value at the absolute frame `frame`, of the parameter `spec`: its ramp's frame
+    /// there, until the ramp's last frame, which ends it, or its target.
+    fn at(&mut self, frame: u64, spec: &ParamSpec) -> Binary64 {
+        match self.ramp {
+            Some((ramp, from)) => {
+                let index = frame.saturating_sub(from).saturating_add(1);
+                if index >= ramp.frames() {
+                    self.ramp = None;
+                    self.target
+                } else {
+                    spec.clamped(ramp.value(index))
+                }
+            }
+            None => self.target,
+        }
+    }
+
+    /// Writes `frames`, the first at the absolute frame `first`, and returns the value of
+    /// the last one, or `last` when there is none.
+    fn write(
+        &mut self,
+        frames: &mut [Binary64],
+        first: u64,
+        spec: &ParamSpec,
+        last: Binary64,
+    ) -> Binary64 {
+        let mut written = last;
+        for (sample, frame) in frames.iter_mut().zip(first..) {
+            written = self.at(frame, spec);
+            *sample = written;
+        }
+        written
+    }
+
+    /// Takes `value` at the absolute frame `frame`, the parameter `spec` being `before` at
+    /// the frame before: a continuous parameter ramps over `ramp` microseconds, or its own
+    /// ramp, along its curve; a ramp of one frame or less, a stepped and a trigger
+    /// parameter take the value at that frame. A value that is not finite is not taken.
+    fn take(
+        &mut self,
+        value: f64,
+        ramp: Option<u64>,
+        frame: u64,
+        before: Binary64,
+        spec: &ParamSpec,
+        rate: SampleRate,
+    ) {
+        if !value.is_finite() {
+            return;
+        }
+        let target = spec.clamped(value);
+        self.target = target;
+        self.ramp = match spec.kind() {
+            ParamKind::Continuous { curve, ramp: own } => {
+                // At most the longest ramp, which no rate refuses: `ramp_frames` and the ramp
+                // itself (whose ends are in range, the range held by the kind rule) are
+                // never refused, so that every one ramps.
+                ramp_frames(ramp.unwrap_or(own).min(MAX_RAMP_MICROSECONDS), rate)
+                    .ok()
+                    .filter(|&frames| frames >= 2)
+                    .and_then(|frames| {
+                        match curve {
+                            Curve::Linear => Ramp::linear(before.raw(), target.raw(), frames),
+                            Curve::Exponential { floor } => {
+                                Ramp::exponential(before.raw(), target.raw(), frames, floor)
+                            }
+                        }
+                        .ok()
+                    })
+                    .map(|ramp| (ramp, frame))
+            }
+            ParamKind::Stepped | ParamKind::Trigger => None,
+        };
+    }
+}
+
+/// The parameters of one box of a plan, as the plan drives them.
+#[derive(Debug)]
+pub(crate) struct Drive {
+    /// Each parameter, in order.
+    params: Vec<Param>,
+    /// The value of each parameter at the last frame written: what the box is given
+    /// ([`crate::BoxInstance::receive`]) before a block whose values hold.
+    values: ParamValues,
+    /// Whether a change for the box is among the block's.
+    touched: bool,
+    /// Whether a ramp runs into the next block.
+    live: bool,
+    /// Whether the box holds `values`: false once they are filled, until it is given them.
+    told: bool,
+}
+
+impl Drive {
+    /// The parameters of a box created with `values`, which it holds.
+    pub(crate) fn of(values: ParamValues) -> Self {
+        let params = values
+            .values()
+            .iter()
+            .map(|&value| Param {
+                last: value,
+                target: value,
+                ramp: None,
+            })
+            .collect();
+        Self {
+            params,
+            values,
+            touched: false,
+            live: false,
+            told: true,
+        }
+    }
+
+    /// The values the box was created with or has been given last, with its box type.
+    pub(crate) const fn values(&self) -> &ParamValues {
+        &self.values
+    }
+
+    /// Marks the box as changed in the block, when it has a parameter `param`.
+    pub(crate) const fn touch(&mut self, param: usize) {
+        if param < self.params.len() {
+            self.touched = true;
+        }
+    }
+
+    /// Whether every value holds through the block: no change for the box among the
+    /// block's, and no ramp running.
+    pub(crate) const fn holds(&self) -> bool {
+        !self.touched && !self.live
+    }
+
+    /// The values to give the box before a block whose values hold, once after each driven
+    /// block, else none: the box holds them already.
+    pub(crate) const fn untold(&mut self) -> Option<&ParamValues> {
+        if self.told {
+            None
+        } else {
+            self.told = true;
+            Some(&self.values)
+        }
+    }
+
+    /// Writes into `blocks`, one per parameter, the values of the block whose first
+    /// absolute frame is `start`, applying `changes` that set a parameter of the box `node`
+    /// at the place `instance` of the plan, each at its frame (one stamped before `start` at
+    /// the block's first, one stamped before a change given earlier in `changes` at that
+    /// change's frame), in the order given: several at one frame, the last given wins its
+    /// value, each starting from the value at the frame before. Returns whether every value
+    /// holds through the block, every block constant, so that the box may be given them
+    /// ([`Drive::untold`]) and render the block by its steady body, equal to its driven
+    /// body by the driven laws.
+    pub(crate) fn fill<const N: usize>(
+        &mut self,
+        blocks: &mut [Block<Binary64, N>],
+        changes: &[Change],
+        (node, instance): (NodeId, usize),
+        start: u64,
+        rate: SampleRate,
+    ) -> bool {
+        let specs = self.values.spec().params();
+        let mut holds = true;
+        let mut live = false;
+        for (place, ((block, param), spec)) in blocks
+            .iter_mut()
+            .zip(&mut self.params)
+            .zip(specs)
+            .enumerate()
+        {
+            let mine = ParamRef {
+                node,
+                instance,
+                param: place,
+            };
+            let mut written = 0_usize;
+            let mut last = param.last;
+            for change in changes.iter().filter(|change| change.param == mine) {
+                let at = offset(change.frame, start, N).max(written);
+                last = param.write(
+                    block.get_mut(written..at).unwrap_or_default(),
+                    frame_at(start, written),
+                    spec,
+                    last,
+                );
+                written = at;
+                param.take(
+                    change.value,
+                    change.ramp,
+                    frame_at(start, at),
+                    last,
+                    spec,
+                    rate,
+                );
+            }
+            last = param.write(
+                block.get_mut(written..).unwrap_or_default(),
+                frame_at(start, written),
+                spec,
+                last,
+            );
+            param.last = last;
+            live |= param.ramp.is_some();
+            holds &= block
+                .iter()
+                .all(|value| value.raw().to_bits() == last.raw().to_bits());
+        }
+        for (value, param) in self.values.values_mut().iter_mut().zip(&self.params) {
+            *value = param.last;
+        }
+        self.touched = false;
+        self.live = live;
+        // The box holds other values than these: given them before its next steady block,
+        // this one's when every value holds through it, else the next one's.
+        self.told = false;
+        holds
+    }
+}
+
+/// The place in a block of `N` frames whose first absolute frame is `start` of the absolute
+/// frame `frame`: 0 for one before the block, at most `N`.
+fn offset(frame: u64, start: u64, frames: usize) -> usize {
+    usize::try_from(frame.saturating_sub(start)).map_or(frames, |place| place.min(frames))
+}
+
+/// The absolute frame at the place `place` of a block whose first frame is `start`.
+fn frame_at(start: u64, place: usize) -> u64 {
+    u64::try_from(place).map_or(u64::MAX, |place| start.saturating_add(place))
+}

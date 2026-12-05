@@ -2,8 +2,8 @@
 //! the deterministic execution plan and its execution modes, the output stage with its
 //! true-peak limiter, the settings a host states, the types of the box contract across a
 //! module boundary (`spec/box-contract.md`), in its `host` module, a store of the box
-//! types a host loads at run time ([`Store`]), and the ramps of a parameter's message
-//! changes ([`Ramp`]).
+//! types a host loads at run time ([`Store`]), and the changes of a box's parameters a plan
+//! applies, each at its frame, ramped along its parameter's kind ([`Change`], [`Ramp`]).
 //!
 //! The engine computes in binary64 by default and in binary32 as a host setting
 //! ([`Precision`]): the plan and every box are generic over the [`Sample`] type, the
@@ -17,7 +17,8 @@
 //! target).
 //!
 //! Natively, every public function that does float work, building, processing, rendering,
-//! limiting or setting the limiter (among them `Plan::build`, `Plan::process`, `Renderer`,
+//! limiting or setting the limiter (among them `Plan::build`, `Plan::process`,
+//! `Plan::process_changes`, `Renderer`,
 //! `OutputStage::apply`, `OutputStage::apply_narrowing`, `OutputStage::limited`,
 //! `OutputStage::set_limiter`, `OutputStage::set_protected`, `TruePeakLimiter::new`,
 //! `TruePeakLimiter::set` and `Detector::coefficients`),
@@ -40,6 +41,7 @@ extern crate alloc;
 mod abi;
 mod block;
 mod description;
+mod drive;
 mod error;
 mod flush;
 mod limiter;
@@ -63,6 +65,7 @@ mod store;
 mod subnormals;
 
 pub use block::{BLOCK_SIZE, Block, MAX_ENGINE_BLOCK, NAMED_ENGINE_BLOCK};
+pub use drive::{Change, ParamRef};
 pub use error::CoreError;
 pub use limiter::{Detector, LimiterError, LimiterSettings, Setting, TruePeakLimiter};
 pub use math::{

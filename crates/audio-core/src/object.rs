@@ -299,6 +299,23 @@ impl ParamSpec {
     pub(crate) fn checked(&self, value: Binary64) -> Option<Binary64> {
         within(value.raw(), self.minimum, self.maximum)
     }
+
+    /// `value`, finite, clamped to the range, then flushed as a plan flushes a value: a
+    /// value given while the engine runs, at the parameter's boundary (decision 5 of
+    /// `spec/engine-design.md`, "Input domain"), and each frame of a ramp between two values
+    /// of the range, which a rounding may carry an ulp past its end. A clamped value is a
+    /// bound, which [`ParamSpec::new`] keeps of a magnitude a flush keeps, or a value
+    /// between them.
+    pub(crate) const fn clamped(&self, value: f64) -> Binary64 {
+        let held = if value < self.minimum {
+            self.minimum
+        } else if value > self.maximum {
+            self.maximum
+        } else {
+            value
+        };
+        Binary64::new(flush::parameter(held))
+    }
 }
 
 /// `value` flushed as a plan flushes it (below 2^-126 in magnitude, a zero of its sign), if
@@ -1000,6 +1017,17 @@ impl ParamValues {
         &self.spec
     }
 
+    /// The values, in order.
+    pub(crate) fn values(&self) -> &[Binary64] {
+        &self.values
+    }
+
+    /// The values, to be changed in place by a plan, each to a value of its parameter's
+    /// range, flushed ([`ParamSpec::clamped`]), so that they keep their promise.
+    pub(crate) fn values_mut(&mut self) -> &mut [Binary64] {
+        &mut self.values
+    }
+
     /// The values, borrowed, as a box is created with them and given them afterwards
     /// ([`Params::array`]).
     #[must_use]
@@ -1099,6 +1127,40 @@ impl<const N: usize> DrivenValues<N> {
     #[must_use]
     pub const fn spec(&self) -> &Spec {
         &self.spec
+    }
+
+    /// A plan's driven scratch: `blocks` silent blocks, as many as the largest parameter
+    /// count of its box types, `spec` one of them. Reserved when the plan is built, so that
+    /// driving a box never allocates; one per plan, its instances running one after another
+    /// on one thread (one per worker when processing goes parallel, #12 step 33).
+    pub(crate) fn scratch(spec: &Spec, blocks: usize) -> Self {
+        Self {
+            spec: Arc::clone(spec),
+            blocks: silent_blocks::<Binary64, N>(blocks),
+        }
+    }
+
+    /// The scratch's first blocks, one per parameter of the box type `spec`, which it then
+    /// drives: the plan writes in each block values of its parameter's range, flushed
+    /// ([`ParamSpec::clamped`]), so that they keep their promise. None beyond the scratch's
+    /// blocks, which the plan sizes for its largest box type. The spec is cloned only when
+    /// it changes: an atomic count, never an allocation, and never the last reference, which
+    /// the box's own values hold.
+    pub(crate) fn lend(&mut self, spec: &Spec) -> &mut [Block<Binary64, N>] {
+        if !Arc::ptr_eq(&self.spec, spec) {
+            self.spec = Arc::clone(spec);
+        }
+        let blocks = &mut self.blocks;
+        let count = spec.params.len().min(blocks.len());
+        blocks.get_mut(..count).unwrap_or_default()
+    }
+
+    /// The blocks that drive the box type's parameters: one per parameter, the scratch's
+    /// first ones when a plan lends it ([`DrivenValues::lend`]).
+    fn driving(&self) -> &[Block<Binary64, N>] {
+        self.blocks
+            .get(..self.spec.params.len())
+            .unwrap_or_default()
     }
 }
 
@@ -1975,7 +2037,8 @@ pub trait Driven<S: Sample, const N: usize, const K: usize>: Object<S, N> {
     ///
     /// After a driven block whose last values stay, it is called before the next
     /// [`Object::process`], so a box need not remember the values it was driven by: by the
-    /// driven laws (`audio_testkit::check_driven_laws`), and by a plan from #12 step 41.
+    /// driven laws (`audio_testkit::check_driven_laws`), and by a plan
+    /// ([`crate::Plan::process_changes`]).
     fn set(&mut self, params: Values<K>);
 
     /// Processes one block as [`Object::process`] does, frame `f` of it with the values
@@ -1984,8 +2047,8 @@ pub trait Driven<S: Sample, const N: usize, const K: usize>: Object<S, N> {
     ///
     /// Each value is within its parameter's range, finite, none below 2^-126 in magnitude
     /// but zero: an instance takes them as [`Driving`], which only audio-core builds, from a
-    /// [`DrivenValues`] that checks them ([`BoxInstance::run_driven`]; a plan calls it from
-    /// #12 step 41).
+    /// [`DrivenValues`] that checks them ([`BoxInstance::run_driven`]; a plan calls it for a
+    /// block where a value changes, [`crate::Plan::process_changes`]).
     fn process_driven(
         &mut self,
         inputs: &[Block<S, N>],
@@ -2130,7 +2193,7 @@ impl<S: Sample, const N: usize, I: Driven<S, N, K>, const K: usize> BoxInstance<
         outputs: &mut [Block<S, N>],
         values: &DrivenValues<N>,
     ) -> bool {
-        match <&[Block<Binary64, N>; K]>::try_from(values.blocks.as_slice()) {
+        match <&[Block<Binary64, N>; K]>::try_from(values.driving()) {
             Ok(blocks) if self.takes(&values.spec) => {
                 Driven::<S, N, K>::process_driven(
                     &mut self.instance,

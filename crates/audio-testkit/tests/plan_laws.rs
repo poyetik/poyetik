@@ -30,10 +30,10 @@ mod tests {
     use audio_core::host::{ParamBounds, Raw};
     use audio_core::{
         AlgorithmVersion, AsComputed, BLOCK_SIZE, Binary32, Binary64, Block, BoxInstance,
-        Capability, Connection, CoreError, Create, Detector, Dispatch, Driven, DrivenValues,
-        Driving, ENGINE_BLOCKS, LimiterMode, LimiterSettings, Node, NodeId, Object, ObjectSpec,
-        OutputStage, ParamSpec, ParamValues, Patch, Plan, PortSpec, Precision, Renderer, Replaced,
-        Sample, SampleRate, Spec, TruePeakLimiter, Typed, Values,
+        Capability, Change, Connection, CoreError, Create, Detector, Dispatch, Driven,
+        DrivenValues, Driving, ENGINE_BLOCKS, LimiterMode, LimiterSettings, Node, NodeId, Object,
+        ObjectSpec, OutputStage, ParamSpec, ParamValues, Patch, Plan, PortSpec, Precision,
+        Renderer, Replaced, Sample, SampleRate, Spec, TruePeakLimiter, Typed, Values,
     };
     use audio_testkit::matrix::{ENGINE_BLOCK_SIZES, HOST_BUFFER_SIZES, PRECISIONS, sample_rates};
     use audio_testkit::runner::{fork, runner};
@@ -1699,18 +1699,19 @@ mod tests {
     /// A box's outlet costs the plan less than two blocks: its bus slot, which the cables
     /// read, is where the box writes, so a second block per outlet (a copy the box would
     /// write first) fails here. Checked by adding one cable-free box of one outlet and no
-    /// inlet to plans of 1 and 64 such boxes, in both precisions, on the engine's
-    /// `BuiltIn`: what the box adds beside its slot (its instance and state) is far below
-    /// a block.
+    /// inlet and no parameter (`rate~`) to plans of 1 and 64 such boxes, in both
+    /// precisions, on the engine's `BuiltIn`: what the box adds beside its slot (its
+    /// instance) is far below a block. A box's parameters cost the plan their drive state,
+    /// bounded apart (`reserves_a_bounded_drive_state_per_parameter`).
     #[test]
     fn writes_each_outlet_into_its_bus_slot() {
         /// The bytes a plan of the engine (`BuiltIn`) computing in `S` keeps on the heap once
-        /// built from `count` unconnected constants.
+        /// built from `count` unconnected `rate~` boxes.
         fn kept<S: Sample>(count: u32) -> Result<usize, String> {
             let nodes: Vec<Node> = (1..=count)
                 .map(|id| Node {
                     id: NodeId(id),
-                    kind: String::from("const~"),
+                    kind: String::from("rate~"),
                     params: BTreeMap::new(),
                 })
                 .collect();
@@ -2072,5 +2073,275 @@ mod tests {
         assert!(cables >= 512 * 3, "{cables} cables in all");
         assert!(three >= 40, "{three} inlets with three cables or more");
         assert_eq!(kinds.len(), REGISTRY.len(), "every kind of box: {kinds:?}");
+    }
+
+    /// A box of `K` parameters, each continuous and ramping, outputting silence on its one
+    /// outlet and keeping nothing: what a plan keeps for it beyond the same box of fewer
+    /// parameters is their drive state alone.
+    #[derive(Debug)]
+    struct Wide;
+    /// [`Wide`]'s driven body for `$k` parameters: its steady one, the values unread.
+    macro_rules! wide_driven {
+        ($k:literal) => {
+            impl<S: Sample, const N: usize> Driven<S, N, $k> for Wide {
+                fn set(&mut self, _: Values<$k>) {}
+
+                fn process_driven(
+                    &mut self,
+                    inputs: &[Block<S, N>],
+                    outputs: &mut [Block<S, N>],
+                    _: Driving<'_, N, $k>,
+                ) {
+                    self.process(inputs, outputs);
+                }
+            }
+        };
+    }
+    wide_driven!(1);
+    wide_driven!(4);
+    impl<S: Sample, const N: usize> Object<S, N> for Wide {
+        fn process(&mut self, _inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
+            for output in outputs {
+                output.fill(S::ZERO);
+            }
+        }
+    }
+    /// The parameter `$name` of [`Wide`]: continuous, exponential with a floor, 1 ms ramps.
+    macro_rules! wide {
+        ($name:literal) => {
+            audio_core::param!(
+                $name,
+                "level",
+                0.5_f64,
+                0.0_f64,
+                1.0_f64,
+                audio_core::ParamKind::exponential(1_000, Some(1.0e-3_f64))
+            )
+        };
+    }
+    /// The names of [`Wide`]'s parameters.
+    const WIDE_NAMES: [&str; 4] = ["a", "b", "c", "d"];
+    /// Creates a [`Wide`] of one parameter.
+    struct WideOne;
+    impl Create<1> for WideOne {
+        const BOX_MODE: audio_core::BoxMode = audio_core::BoxMode::LiveCapable;
+        const PARAMS: &'static [ParamSpec; 1] = &[wide!("a")];
+
+        fn create<S: Sample, const N: usize>(
+            _rate: SampleRate,
+            _: Values<1>,
+        ) -> impl Driven<S, N, 1> + 'static {
+            Wide
+        }
+    }
+    /// Creates a [`Wide`] of four parameters.
+    struct WideFour;
+    impl Create<4> for WideFour {
+        const BOX_MODE: audio_core::BoxMode = audio_core::BoxMode::LiveCapable;
+        const PARAMS: &'static [ParamSpec; 4] = &[wide!("a"), wide!("b"), wide!("c"), wide!("d")];
+
+        fn create<S: Sample, const N: usize>(
+            _rate: SampleRate,
+            _: Values<4>,
+        ) -> impl Driven<S, N, 4> + 'static {
+            Wide
+        }
+    }
+    static WIDE: LazyLock<Vec<Spec>> = LazyLock::new(|| {
+        Vec::from([
+            Spec::new(ObjectSpec::new::<WideOne, 1>(
+                "wide1~",
+                "one parameter",
+                &[],
+                &[PORT],
+                &[],
+                AlgorithmVersion::FIRST,
+            )),
+            Spec::new(ObjectSpec::new::<WideFour, 4>(
+                "wide4~",
+                "four parameters",
+                &[],
+                &[PORT],
+                &[],
+                AlgorithmVersion::FIRST,
+            )),
+        ])
+    });
+
+    /// The bytes a plan keeps for its boxes' parameters are bounded per parameter, all
+    /// reserved when it is built: a box of four parameters adds to a plan at most
+    /// `DRIVE_STATE` bytes per parameter more than the same box of one (a ramp's state and
+    /// the parameter's value, 128 bytes per parameter in either precision, the manager's
+    /// bound of 2026-11-30), counted on plans of 1 and 16 such boxes, so that the scratch
+    /// the plan shares between them is in both; and driving every parameter of those boxes
+    /// through ramps, retargets and steps then uses no heap.
+    #[test]
+    fn reserves_a_bounded_drive_state_per_parameter() {
+        /// At most this many bytes kept per parameter of a box.
+        const DRIVE_STATE: usize = 128;
+        /// The plan of `count` boxes of type `kind`, computing in `S` on the engine's
+        /// `BuiltIn`, and the bytes it keeps on the heap once built.
+        fn kept<S: Sample>(kind: &str, count: u32) -> Result<(Plan<S, BuiltIn<S>>, usize), String> {
+            let nodes: Vec<Node> = (1..=count)
+                .map(|id| Node {
+                    id: NodeId(id),
+                    kind: String::from(kind),
+                    params: BTreeMap::new(),
+                })
+                .collect();
+            let rate = SampleRate::new(48_000).map_err(|error| error.to_string())?;
+            let patch = Patch::new(nodes, Vec::new()).map_err(|error| error.to_string())?;
+            let registry: &[Spec] = LazyLock::force(&WIDE);
+            let (plan, bytes) = heap_bytes_during(|| {
+                Plan::<S, BuiltIn<S>>::build(
+                    &patch,
+                    registry,
+                    rate,
+                    audio_core::ExecutionMode::Offline,
+                )
+            })?;
+            plan.map(|plan| (plan, bytes))
+                .map_err(|error| error.to_string())
+        }
+        /// The bytes one more box of `kind` adds to a plan of `count` of them.
+        fn added<S: Sample>(kind: &str, count: u32) -> Result<usize, String> {
+            Ok(kept::<S>(kind, count + 1)?
+                .1
+                .saturating_sub(kept::<S>(kind, count)?.1))
+        }
+        fn bounded<S: Sample>(count: u32) -> Result<(), String> {
+            let (four, one) = (added::<S>("wide4~", count)?, added::<S>("wide1~", count)?);
+            let per_parameter = four.saturating_sub(one).div_ceil(3);
+            if per_parameter > DRIVE_STATE {
+                return Err(format!(
+                    "{per_parameter} bytes per parameter beside {count} boxes, beyond \
+                     {DRIVE_STATE}"
+                ));
+            }
+            // Driving all four parameters of every box: no heap.
+            let (mut plan, _) = kept::<S>("wide4~", count)?;
+            let mut changes = Vec::new();
+            for id in 1..=count {
+                for name in WIDE_NAMES {
+                    let param = plan
+                        .param(NodeId(id), name)
+                        .ok_or("a parameter of wide4~")?;
+                    let frame = u64::from(id);
+                    changes.push(Change::at(frame, param, 0.0, None));
+                    changes.push(Change::at(frame + 40, param, 0.9, Some(500)));
+                    changes.push(Change::at(frame + 64, param, 0.2, Some(0)));
+                }
+            }
+            changes.sort_by_key(Change::frame);
+            let mut out = vec![[S::ZERO; BLOCK_SIZE]; plan.channels()];
+            let mut pending: &[Change] = &changes;
+            for _ in 0_u32..8_u32 {
+                let (taken, operations) =
+                    heap_operations_during(|| plan.process_changes(&mut out, pending))?;
+                if operations > 0 {
+                    return Err(format!(
+                        "{operations} heap operations driving {count} boxes"
+                    ));
+                }
+                pending = pending
+                    .get(taken..)
+                    .ok_or("taken from the pending changes")?;
+            }
+            Ok(())
+        }
+        for count in [1, 16] {
+            assert_eq!(
+                bounded::<Binary64>(count),
+                Ok(()),
+                "binary64, {count} boxes"
+            );
+            assert_eq!(
+                bounded::<Binary32>(count),
+                Ok(()),
+                "binary32, {count} boxes"
+            );
+        }
+    }
+
+    /// Applies changes to `osc~`'s frequency through a fresh plan holding its instances as
+    /// `I`, block by block from the first: steps, ramps (its 20 ms exponential one, and the
+    /// messages' own), a retarget, a late change and a change on a block's first frame that
+    /// takes the steady body, with no heap operation.
+    fn changes_without_the_heap<S: Sample, I: Dispatch<S>>() -> Result<(), String> {
+        let node = |id: u32, kind: &str| Node {
+            id: NodeId(id),
+            kind: String::from(kind),
+            params: BTreeMap::new(),
+        };
+        let patch = Patch::new(
+            vec![node(1, "osc~"), node(2, "dac~")],
+            vec![Connection {
+                from: NodeId(1),
+                outlet: 0,
+                to: NodeId(2),
+                inlet: 0,
+            }],
+        )
+        .map_err(|error| error.to_string())?;
+        let rate = SampleRate::new(48_000).map_err(|error| error.to_string())?;
+        let mut plan = Plan::<S, I>::build(
+            &patch,
+            &audio_boxes::registry(),
+            rate,
+            audio_core::ExecutionMode::Offline,
+        )
+        .map_err(|error| error.to_string())?;
+        let frequency = plan
+            .param(NodeId(1), "frequency")
+            .ok_or("osc~ has a frequency")?;
+        let at = |frame, value, ramp| Change::at(frame, frequency, value, ramp);
+        let changes = [
+            at(10, 880.0_f64, None),
+            at(100, 0.0_f64, Some(500)),
+            at(130, 220.0_f64, Some(0)),
+            at(500, 1_000.0_f64, None),
+            at(400, 30.0_f64, Some(1_000)),
+            at(2_048, 440.0_f64, Some(0)),
+        ];
+        let mut out = vec![[S::ZERO; BLOCK_SIZE]; plan.channels()];
+        let mut pending: &[Change] = &changes;
+        for _ in 0_i32..48_i32 {
+            let (taken, count) =
+                heap_operations_during(|| plan.process_changes(&mut out, pending))?;
+            if count > 0 {
+                return Err(format!("{count} heap operations at frame {}", plan.frame()));
+            }
+            pending = pending
+                .get(taken..)
+                .ok_or("taken from the pending changes")?;
+        }
+        if !pending.is_empty() || plan.late() != 1 {
+            return Err(format!(
+                "{} changes left, {} late, after 48 blocks",
+                pending.len(),
+                plan.late()
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn applies_changes_without_the_heap() {
+        for (name, outcome) in [
+            (
+                "BuiltIn, binary64",
+                changes_without_the_heap::<Binary64, BuiltIn<Binary64>>(),
+            ),
+            (
+                "BuiltIn, binary32",
+                changes_without_the_heap::<Binary32, BuiltIn<Binary32>>(),
+            ),
+            (
+                "Virtual, binary64",
+                changes_without_the_heap::<Binary64, Virtual<Binary64>>(),
+            ),
+        ] {
+            assert_eq!(outcome, Ok(()), "{name}");
+        }
     }
 }

@@ -16,10 +16,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::iter;
 
+use crate::drive::{Change, Drive, ParamRef};
 use crate::math::{Lanes, add_two, sum_blocks};
 use crate::{
-    BLOCK_SIZE, Binary64, Block, Capability, Connection, CoreError, Dispatch, ExecutionMode, Node,
-    NodeId, ObjectSpec, ParamValues, Patch, Sample, SampleRate, Spec,
+    BLOCK_SIZE, Binary64, Block, Capability, Connection, CoreError, Dispatch, DrivenValues,
+    ExecutionMode, Node, NodeId, ObjectSpec, ParamValues, Patch, Sample, SampleRate, Spec,
 };
 
 /// One box instance in execution order, held as `I` ([`Dispatch`]), with its own input
@@ -45,6 +46,8 @@ struct Running<S: Sample, I, const N: usize> {
     first_slot: usize,
     /// Number of outlets of the box.
     outlets: usize,
+    /// Its parameters, as the plan drives them.
+    drive: Drive,
 }
 
 /// The sources of a block, in their summing order: the first, then the others. A block with
@@ -189,6 +192,16 @@ pub struct Plan<S: Sample, I, const N: usize = BLOCK_SIZE> {
     /// that summing never allocates, and reached only by such a sum, so that a plan without
     /// one never touches them while processing.
     lanes: Lanes<S, N>,
+    /// The rate it runs at, which converts a ramp's microseconds to frames.
+    rate: SampleRate,
+    /// The absolute frame of the next block's first frame.
+    frame: u64,
+    /// The changes applied after their frame, at the first frame still to be processed.
+    late: u64,
+    /// The driven scratch, as many blocks as the largest parameter count of its boxes
+    /// ([`DrivenValues::lend`]), none when no box has a parameter: one for the whole plan,
+    /// its instances running one after another on one thread.
+    scratch: Option<DrivenValues<N>>,
 }
 
 /// A box resolved against the registry.
@@ -419,13 +432,15 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             }
             let created = I::create(rate, &resolved.params);
             created_or_unbuilt(created.is_some(), id, spec, N)?;
-            // Created, as just checked: the push always runs. A loop over the option rather
+            // Created, as just checked: the push always runs. The option extended with rather
             // than a `match` or a `let ... else`, so that this generic function holds no
             // branch on it, which each instance type would have to take both ways to be
             // covered per instantiation (#24 step 87): the refusal is the branch of
             // `created_or_unbuilt`, which is not generic, proven once for every instance type.
-            for object in Option::into_iter(created) {
-                instances.push(Running {
+            // Its mapping runs once, so that it takes the box's values, never a copy.
+            let outlets = resolved.params.spec().outlets().len();
+            instances.extend(created.map(|object| {
+                Running {
                     node: id,
                     object,
                     inputs: vec![S::ZERO; inlets.saturating_mul(N)],
@@ -437,9 +452,10 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
                         })
                         .collect(),
                     first_slot: resolved.first_slot,
-                    outlets: resolved.params.spec().outlets().len(),
-                });
-            }
+                    outlets,
+                    drive: Drive::of(resolved.params),
+                }
+            }));
         }
         // By box id (like buses, decision 6): the order a channel sums the output boxes in,
         // whatever the cables that set the execution order.
@@ -471,12 +487,22 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
                     })
             })
             .collect();
+        let scratch = instances
+            .iter()
+            .map(|instance| instance.drive.values().spec())
+            .max_by_key(|spec| spec.params().len())
+            .filter(|spec| !spec.params().is_empty())
+            .map(|spec| DrivenValues::scratch(spec, spec.params().len()));
         Ok(Self {
             instances,
             bus: vec![S::ZERO; bus_len.saturating_mul(N)],
             channel_feeds: channels.into_iter().map(Feed::new).collect(),
             channel_sums,
             lanes: Lanes::new(),
+            rate,
+            frame: 0,
+            late: 0,
+            scratch,
         })
     }
 
@@ -517,6 +543,45 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
         }
     }
 
+    /// The parameter `name` of the box `node`, to be set by a [`Change`]: none when the plan
+    /// has no such box, or its box type no such parameter. Made outside the audio thread, so
+    /// that applying a change looks nothing up.
+    #[must_use]
+    pub fn param(&self, node: NodeId, name: &str) -> Option<ParamRef> {
+        self.instances
+            .iter()
+            .enumerate()
+            .find(|(_, instance)| instance.node == node)
+            .and_then(|(instance, running)| {
+                running
+                    .drive
+                    .values()
+                    .spec()
+                    .params()
+                    .iter()
+                    .position(|param| param.name() == name)
+                    .map(|param| ParamRef {
+                        node,
+                        instance,
+                        param,
+                    })
+            })
+    }
+
+    /// The absolute frame of the next block's first frame: the frames rendered since the
+    /// plan was built.
+    #[must_use]
+    pub const fn frame(&self) -> u64 {
+        self.frame
+    }
+
+    /// How many changes were applied after their frame, each at the first frame still to be
+    /// processed (decision 4 of `spec/engine-design.md`, "Late events").
+    #[must_use]
+    pub const fn late(&self) -> u64 {
+        self.late
+    }
+
     /// The boxes in execution order.
     pub fn execution_order(&self) -> impl Iterator<Item = NodeId> + '_ {
         self.instances.iter().map(|instance| instance.node)
@@ -534,8 +599,53 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     /// output stage (non-finite samples replaced, the limiter) comes after the plan:
     /// [`crate::OutputStage`], which the renderer and the engine run on what it wrote
     /// (`spec/engine-design.md`, decision 12).
+    ///
+    /// The ramps under way go on, as [`Plan::process_changes`] given no change.
     pub fn process(&mut self, out: &mut [Block<S, N>]) {
-        for instance in &mut self.instances {
+        self.render(out, &[]);
+    }
+
+    /// Runs every box once, as [`Plan::process`] does, applying the leading changes of
+    /// `changes` stamped before the block's end, each at its frame, and returns how many it
+    /// took: the caller keeps the rest for a later block (its pending queue, sorted by frame,
+    /// decision 23 of `spec/engine-design.md`). A change stamped before the block's first
+    /// frame is applied at it and counted late ([`Plan::late`]); one before a change given
+    /// earlier, at that change's frame; several of one parameter at one frame, in the order
+    /// given, the last winning. A change of a parameter no box of the plan has at its place
+    /// ([`Plan::param`] of another plan) is taken and changes nothing.
+    ///
+    /// A box whose values hold through the block renders it by its steady body
+    /// ([`crate::Object::process`]), given its last values first after a driven block; a box
+    /// with a change in the block or a ramp running renders it by its driven body
+    /// ([`crate::BoxInstance::run_driven`]), or, when every value it is driven by then holds
+    /// through the block (a change at its first frame without a ramp), is given them and
+    /// renders it by its steady body, which the driven laws make equal. Does not use the
+    /// heap.
+    pub fn process_changes(&mut self, out: &mut [Block<S, N>], changes: &[Change]) -> usize {
+        let end = frame_after(self.frame, N);
+        let taken = changes
+            .iter()
+            .take_while(|change| change.frame < end)
+            .count();
+        let changes = changes.get(..taken).unwrap_or_default();
+        self.render(out, changes);
+        taken
+    }
+
+    /// Renders the next block applying `changes`, every one stamped before its end.
+    fn render(&mut self, out: &mut [Block<S, N>], changes: &[Change]) {
+        let start = self.frame;
+        for change in changes {
+            if change.frame < start {
+                self.late = self.late.saturating_add(1);
+            }
+            for instance in Option::into_iter(self.instances.get_mut(change.param.instance)) {
+                if instance.node == change.param.node {
+                    instance.drive.touch(change.param.param);
+                }
+            }
+        }
+        for (index, instance) in self.instances.iter_mut().enumerate() {
             let bus: &[Block<S, N>] = self.bus.as_chunks::<N>().0;
             let inputs = instance.inputs.as_chunks_mut::<N>().0;
             for (inlet, feed) in &instance.feeds {
@@ -557,11 +667,34 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
                     .get_mut(instance.first_slot..)
                     .and_then(|rest| rest.get_mut(..instance.outlets)),
             ) {
-                instance
-                    .object
-                    .process(instance.inputs.as_chunks::<N>().0, slots);
+                let given = instance.inputs.as_chunks::<N>().0;
+                let drive = &mut instance.drive;
+                // A box with a change or a ramp has a parameter: the plan holds a scratch.
+                let driven = match self.scratch.as_mut() {
+                    Some(scratch) if !drive.holds() => {
+                        let blocks = scratch.lend(drive.values().spec());
+                        let node = (instance.node, index);
+                        if drive.fill(blocks, changes, node, start, self.rate) {
+                            None
+                        } else {
+                            Some(scratch)
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(scratch) = driven {
+                    // Values of the box's own type, as many as its parameters: taken.
+                    let _taken: bool = instance.object.run_driven(given, slots, scratch);
+                } else {
+                    for values in Option::into_iter(drive.untold()) {
+                        // Values of the box's own type: taken.
+                        let _taken: bool = instance.object.receive(values);
+                    }
+                    instance.object.process(given, slots);
+                }
             }
         }
+        self.frame = frame_after(start, N);
         let mut feeds = self.channel_feeds.iter();
         for channel in out.iter_mut() {
             match feeds.next() {
@@ -578,6 +711,11 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             }
         }
     }
+}
+
+/// The absolute frame `frames` frames after `frame`, the last one at most.
+fn frame_after(frame: u64, frames: usize) -> u64 {
+    u64::try_from(frames).map_or(u64::MAX, |frames| frame.saturating_add(frames))
 }
 
 /// Refuses a box its plan's instance type did not create (`created` false) in blocks of
@@ -607,3 +745,7 @@ fn created_or_unbuilt(
 #[cfg(test)]
 #[path = "plan_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "plan_change_tests.rs"]
+mod change_tests;
