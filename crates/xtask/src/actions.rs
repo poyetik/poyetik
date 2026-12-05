@@ -1263,8 +1263,7 @@ fn typescript_reports(runner: &mut dyn Runner, package: Package) -> Result<(), F
 }
 
 /// Reads what the supply-chain gates check, and runs them ([`supply_chain_gate`], then
-/// [`release_age_exclusions_gate`] on the pnpm lock file and the date of the commit checked
-/// out).
+/// [`release_age_exclusions_gate`] on the pnpm lock file).
 pub(crate) fn supply_chain(runner: &mut dyn Runner) -> Result<(), Failure> {
     let [deny, dependabot, pnpm, package, gpu_deny] =
         SUPPLY_CHAIN_FILES.map(|path| read_file(runner, path));
@@ -1275,15 +1274,10 @@ pub(crate) fn supply_chain(runner: &mut dyn Runner) -> Result<(), Failure> {
         "the npm configuration and pnpm hooks files",
     )?;
     let lock = read_file(runner, PNPM_LOCK)?;
-    let committed = git_output(
-        runner,
-        &["log", "-1", "--format=%cs", "HEAD"],
-        "read the date of the commit checked out",
-    )?;
     let [_, _, workspace, _, _] = &texts;
     all_of([
         supply_chain_gate(&texts, &settings),
-        release_age_exclusions_gate(workspace, &lock, committed.trim_end()),
+        release_age_exclusions_gate(workspace, &lock),
     ])
 }
 

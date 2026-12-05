@@ -249,10 +249,12 @@ pub const AUDIT_CONFIG: &str = "auditConfig";
 ///
 /// Accepted only as `minimumReleaseAgeExclude:` alone on its line, then one `  - <package>`
 /// line per package, as npm names it, each once ([`release_age_exclusions_gate`]); absent when
-/// the register is empty. Each package has:
-/// - its reason on a comment line `# <package> until YYYY-MM-DD: <reason>` at column 0,
-///   continued on the comment lines right under it that open with `#  `, citing the roadmap
-///   step that removes it (`#N step M`), its date not before that of the commit checked out;
+/// the register is empty. A package is excluded only to install a release that fixes a
+/// published advisory (decided by the maintainer on 2026-12-05: a security fix is never held
+/// back a week), and stays excluded as long as its override pins it. Each package has:
+/// - its reason on a comment line `# <package> fixes GHSA-xxxx-xxxx-xxxx: <reason>` at
+///   column 0, naming the advisory the release fixes, continued on the comment lines right
+///   under it that open with `#  `;
 /// - an override `"<package>": "<x.y.z>"` under `overrides`, pinning it to one version, since
 ///   pnpm 10.18.3 reads an entry only by the package's name (measured 2026-12-01: an entry
 ///   `cross-spawn@7.1.2` still refused that version for its age), so that no other version
@@ -272,8 +274,8 @@ pub const PNPM_LOCK: &str = "pnpm-lock.yaml";
 /// The opening of a line of the list of [`RELEASE_AGE_EXCLUSIONS`], before the package.
 const EXCLUDED_PACKAGE: &str = "  - ";
 
-/// The words between a package and its date in the reason of its exclusion.
-const EXCLUDED_UNTIL: &str = " until ";
+/// The words between a package and the advisory in the reason of its exclusion.
+const EXCLUDED_FIXES: &str = " fixes ";
 
 /// The line under [`AUDIT_CONFIG`] that opens its list of advisories.
 const IGNORED_ADVISORIES: &str = "  ignoreGhsas:";
@@ -707,22 +709,6 @@ pub fn supply_chain_gate(texts: &[String; 5], settings_files: &[String]) -> Resu
     verdict("the supply-chain configuration", problems)
 }
 
-/// Whether `text` is a date as `YYYY-MM-DD` writes it: four digits, then a month from `01` to
-/// `12` and a day from `01` to `31`, joined by dashes, so that two such dates compare as
-/// their texts do.
-fn written_date(text: &str) -> bool {
-    let number = |part: &str, width: usize, bounds: core::ops::RangeInclusive<u32>| {
-        part.len() == width
-            && part.chars().all(|digit| digit.is_ascii_digit())
-            && part
-                .parse::<u32>()
-                .is_ok_and(|value| bounds.contains(&value))
-    };
-    let parts: Vec<&str> = text.split('-').collect();
-    matches!(parts.as_slice(), [year, month, day]
-        if number(year, 4, 0..=9999) && number(month, 2, 1..=12) && number(day, 2, 1..=31))
-}
-
 /// Whether `text` is one exact version, `<major>.<minor>.<patch>` in digits: no range, no
 /// tag, no selector.
 fn exact_version(text: &str) -> bool {
@@ -769,58 +755,33 @@ fn locked_versions<'text>(lock: &'text str, package: &str) -> Vec<&'text str> {
 }
 
 /// The problems of the reason of `package`'s exclusion from the release age, listed at line
-/// `at` of `lines` (those of [`PNPM_WORKSPACE`]): missing, not in its form, citing no roadmap
-/// step, or dated before `committed` when that is a date.
-fn exclusion_reason_problems(
-    lines: &[&str],
-    package: &str,
-    at: usize,
-    committed: &str,
-) -> Vec<String> {
-    let opening = format!("{COMMENT_OPENING}{package}{EXCLUDED_UNTIL}");
+/// `at` of `lines` (those of [`PNPM_WORKSPACE`]): missing, or not in its form (no advisory
+/// id, or no reason after it).
+fn exclusion_reason_problems(lines: &[&str], package: &str, at: usize) -> Vec<String> {
+    let opening = format!("{COMMENT_OPENING}{package}{EXCLUDED_FIXES}");
     let Some((reason_at, line)) = (1_usize..)
         .zip(lines)
         .find(|(_, line)| line.starts_with(&opening))
     else {
         return vec![format!(
             "{PNPM_WORKSPACE}:{at}: `{package}` excluded from the release age without its \
-             reason: write `{opening}YYYY-MM-DD: <reason>, removed by #N step M` at column 0"
+             reason: write `{opening}GHSA-xxxx-xxxx-xxxx: <reason>` at column 0, naming the \
+             advisory the release fixes"
         )];
     };
-    let Some((date, first)) = line
+    if line
         .strip_prefix(&opening)
         .and_then(|rest| rest.split_once(": "))
-        .filter(|(date, reason)| written_date(date) && !reason.trim().is_empty())
-    else {
-        return vec![format!(
-            "{PNPM_WORKSPACE}:{reason_at}: `{line}`, where xtask reads the reason of an \
-             exclusion as `{COMMENT_OPENING}<package>{EXCLUDED_UNTIL}YYYY-MM-DD: <reason>`, \
-             continued on lines opening with `{REASON_CONTINUED}`"
-        )];
-    };
-    let continued = lines
-        .iter()
-        .skip(reason_at)
-        .map_while(|next| next.strip_prefix(REASON_CONTINUED))
-        .map(str::trim);
-    let text: Vec<&str> = core::iter::once(first.trim()).chain(continued).collect();
-    let mut problems = Vec::new();
-    if crate::citations::line_citations(&text.join(" "), false)
-        .0
-        .is_empty()
+        .is_some_and(|(advisory, reason)| advisory_id(advisory) && !reason.trim().is_empty())
     {
-        problems.push(format!(
-            "{PNPM_WORKSPACE}:{reason_at}: the reason of `{package}`'s exclusion cites no \
-             roadmap step (`#N step M`) that removes it"
-        ));
+        Vec::new()
+    } else {
+        vec![format!(
+            "{PNPM_WORKSPACE}:{reason_at}: `{line}`, where xtask reads the reason of an \
+             exclusion as `{COMMENT_OPENING}<package>{EXCLUDED_FIXES}GHSA-xxxx-xxxx-xxxx: \
+             <reason>`, continued on lines opening with `{REASON_CONTINUED}`"
+        )]
     }
-    if written_date(committed) && date < committed {
-        problems.push(format!(
-            "{PNPM_WORKSPACE}:{reason_at}: `{package}` excluded until {date}, before \
-             {committed}, the date of the commit checked out: the exception has expired"
-        ));
-    }
-    problems
 }
 
 /// The problems of the pin of `package`, excluded from the release age at line `at`:
@@ -868,24 +829,19 @@ fn exclusion_pin_problems(
 
 /// Checks the release-age exclusions of [`PNPM_WORKSPACE`] against [`PNPM_LOCK`].
 ///
-/// `workspace` and `lock` are their texts, and `committed` is the date of the commit checked
-/// out (`YYYY-MM-DD`). Each package of [`RELEASE_AGE_EXCLUSIONS`] is listed once, as
-/// `  - <package>`; it has its reason, citing the roadmap step that removes it, dated no
-/// earlier than `committed`; its override pins one version; and the lock file resolves it to
-/// that version alone. Nothing is checked when the key is absent ([`supply_chain_gate`]
+/// `workspace` and `lock` are their texts. Each package of [`RELEASE_AGE_EXCLUSIONS`] is
+/// listed once, as `  - <package>`; it has its reason, naming the advisory the release
+/// fixes; its override pins one version; and the lock file resolves it to that version
+/// alone. Nothing is checked when the key is absent ([`supply_chain_gate`]
 /// refuses it in any other form than alone on its line).
 ///
 /// # Errors
 ///
 /// Returns every problem: a line of the register not in its form, a package twice, an empty
-/// register, a package without its reason, a reason not in its form or without its step, a
-/// date passed, a package without an override pinning one version, a lock file resolving it
-/// to another version or not at all, or a `committed` that is not a date.
-pub fn release_age_exclusions_gate(
-    workspace: &str,
-    lock: &str,
-    committed: &str,
-) -> Result<(), Failure> {
+/// register, a package without its reason, a reason not in its form or without its advisory,
+/// a package without an override pinning one version, or a lock file resolving it to another
+/// version or not at all.
+pub fn release_age_exclusions_gate(workspace: &str, lock: &str) -> Result<(), Failure> {
     if !workspace
         .lines()
         .any(|line| line == format!("{RELEASE_AGE_EXCLUSIONS}:"))
@@ -893,11 +849,6 @@ pub fn release_age_exclusions_gate(
         return Ok(());
     }
     let mut problems = Vec::new();
-    if !written_date(committed) {
-        problems.push(format!(
-            "the date of the commit checked out, `{committed}`, where xtask reads `YYYY-MM-DD`"
-        ));
-    }
     let mut excluded: Vec<(usize, &str)> = Vec::new();
     for (at, line) in lines_under(workspace, RELEASE_AGE_EXCLUSIONS) {
         // A comment at column 0 is the file's (a reason, or the next key's), not the list's.
@@ -928,7 +879,7 @@ pub fn release_age_exclusions_gate(
     let lines: Vec<&str> = workspace.lines().collect();
     let overrides = lines_under(workspace, "overrides");
     for (at, package) in excluded {
-        problems.extend(exclusion_reason_problems(&lines, package, at, committed));
+        problems.extend(exclusion_reason_problems(&lines, package, at));
         problems.extend(exclusion_pin_problems(&overrides, lock, package, at));
     }
     verdict("the release-age exclusions", problems)

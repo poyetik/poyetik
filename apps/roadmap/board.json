@@ -525,7 +525,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-03",
+      "updatedAt": "2026-12-05",
       "tasks": [
         {
           "title": "Run the full workflow once and record its duration, the number of mutants tested and whether the caches were reused",
@@ -560,8 +560,8 @@
           "done": false
         },
         {
-          "title": "On 2026-12-06, once cross-spawn 7.1.2 is a week old, remove its exclusion from the release age (pnpm-workspace.yaml's minimumReleaseAgeExclude, the key with it); keep its override pinned to 7.1.2, or drop it if every dependent resolves a fixed cross-spawn on its own; then prove pnpm audit passes",
-          "done": false
+          "title": "Write cross-spawn 7.1.2's exclusion from the release age as a security fix, naming the advisory it fixes (GHSA-ghv9-86vm-4v8m), with no date: it stays as long as its override pins it",
+          "done": true
         }
       ]
     },

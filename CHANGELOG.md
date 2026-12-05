@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `release_age_exclusions_gate` admits a package into the release-age register only as a release that fixes a published advisory, a security fix never held back a week: its reason `# <package> fixes GHSA-xxxx-xxxx-xxxx: <reason>` names the advisory, with no date and no roadmap step, and the package stays excluded as long as its override pins it to one version (the pin and the lock file's resolutions checked as before). The check reads no commit date. `cross-spawn`'s exclusion is written in that form (#22 step 9).
+
 ## [0.19.0] - 2026-12-03
 
 ### Added

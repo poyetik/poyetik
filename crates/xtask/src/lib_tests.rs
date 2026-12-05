@@ -603,7 +603,7 @@ pub(crate) const CHANGES_MODE: Mode = Mode::Changes { jobs: FAKE_JOBS };
 
 /// What the fake's git answers about its tree and its changes, and its compiler and linker
 /// driver about themselves.
-const GIT_ANSWERS: [(&str, &str); 20] = [
+const GIT_ANSWERS: [(&str, &str); 19] = [
     STAGED,
     UNTRACKED_CODE,
     TREE_STATUS,
@@ -623,11 +623,7 @@ const GIT_ANSWERS: [(&str, &str); 20] = [
     NEW_RUST_FILES,
     COMMON_DIR,
     HEAD_TREE,
-    COMMIT_DATE,
 ];
-
-/// How the fake reads the date of the commit checked out, and what it answers.
-pub(crate) const COMMIT_DATE: (&str, &str) = ("git log -1 --format=%cs HEAD", "2026-12-01\n");
 
 /// The fake's pnpm lock file: no package, since its workspace excludes none from the release
 /// age.
