@@ -25,14 +25,19 @@ nodeLinker: isolated
 # the key goes when the register is empty.
 # cross-spawn fixes GHSA-ghv9-86vm-4v8m: command injection on Windows through batch files,
 #   fixed only in releases younger than a week when it was installed.
+# minimatch fixes GHSA-3924-r96c-gp9w: a prototype key bypasses the weighting of its shared
+#   matcher cache, fixed only in releases younger than a week when it was installed.
 minimumReleaseAgeExclude:
   - cross-spawn
+  - minimatch
 
 # Versions forced for transitive development dependencies with known vulnerabilities,
 # until their parents depend on fixed versions (checked by `pnpm audit` in the check).
 overrides:
   "qs": "^6.16.1"
-  "minimatch@>=7.0.0 <11.0.8": "^11.0.8"
+  # GHSA-3924-r96c-gp9w: minimatch before 11.0.10; pinned to one version while it is
+  # excluded from the release age above.
+  "minimatch": "11.0.10"
   # GHSA-ghv9-86vm-4v8m: cross-spawn before 7.1.0; pinned to one version while it is
   # excluded from the release age above.
   "cross-spawn": "7.1.2"
