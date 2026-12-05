@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The default `cargo xtask check` narrows a change of the root `Cargo.lock` to the crates whose build reaches a changed entry, as `lock_widened` documents, where it mutated every Rust mutant: it looked for an entry of every crate of `RUST_CRATES` in the root's lock file, `visual-gpu` included, which has a lock file of its own in its workspace, so the search always failed. It now reads only the crates of the root's workspace; a change of the GPU workspace's lock file still mutates that workspace whole.
+
 ## [0.19.1] - 2026-12-05
 
 ### Changed

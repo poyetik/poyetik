@@ -399,18 +399,22 @@ pub(crate) fn lock_dependency<'entries>(
         .ok_or_else(unresolved)
 }
 
-/// The crates of [`RUST_CRATES`] whose build reaches an entry of `lock` (a lock file) that
-/// differs from `before` (the same file at an earlier commit), themselves included: an
+/// The crates of the root's workspace (those of [`RUST_CRATES`] in
+/// [`CargoWorkspace::Root`]) whose build reaches an entry of `lock` (the root's lock file)
+/// that differs from `before` (the same file at an earlier commit), themselves included: an
 /// entry added, removed or changed (its version, source, checksum or dependencies), found by
 /// following the dependencies `lock` records.
 ///
 /// A crate that reaches no changed entry builds with the same packages as before: an entry
-/// that reached a removed one changed its dependencies, so it is reached first.
+/// that reached a removed one changed its dependencies, so it is reached first. A crate of
+/// another workspace has no entry here: its own lock file is a file of its crate, whose
+/// change mutates that workspace whole ([`rust_mutants_of_changes`]), and the versions it
+/// shares with this one are held equal (`shared_versions_gate`).
 ///
 /// # Errors
 ///
 /// Returns why the crates cannot be found: either file is not as Cargo writes it, a crate
-/// of the workspace has not exactly one entry, or a dependency names no one entry.
+/// of the root's workspace has not exactly one entry, or a dependency names no one entry.
 pub(crate) fn lock_widened(before: &str, lock: &str) -> Result<BTreeSet<&'static str>, String> {
     let old = lock_entries(before).map_err(|reason| format!("its earlier version: {reason}"))?;
     let new = lock_entries(lock)?;
@@ -420,7 +424,10 @@ pub(crate) fn lock_widened(before: &str, lock: &str) -> Result<BTreeSet<&'static
         .filter(|key| old.get(*key) != new.get(*key))
         .collect();
     let mut widened = BTreeSet::new();
-    for krate in RUST_CRATES {
+    for krate in RUST_CRATES
+        .iter()
+        .filter(|krate| krate.workspace == CargoWorkspace::Root)
+    {
         let mut pending: Vec<(&LockKey, &LockEntry)> = new
             .iter()
             .filter(|((name, _, source), _)| name == krate.name && source.is_empty())
