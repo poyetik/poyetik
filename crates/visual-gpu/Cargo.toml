@@ -6,6 +6,8 @@
 [workspace]
 resolver = "3"
 members = ["."]
+# The patched wgpu-hal is a dependency, not a member: its own tests and backends stay out.
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.32.1"
@@ -130,3 +132,10 @@ visual-testkit = { path = "../visual-testkit" }
 
 [lints]
 workspace = true
+
+# wgpu-hal 30.0.2 counts a Metal command buffer that ended in error as completed, so work the
+# GPU cut short reads back as a success. The vendored copy carries one patch, aligned with
+# upstream gfx-rs/wgpu PR #10875: such a command buffer loses the device. Dropped when a wgpu
+# release carries the fix.
+[patch.crates-io]
+wgpu-hal = { path = "vendor/wgpu-hal" }
