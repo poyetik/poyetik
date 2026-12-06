@@ -517,7 +517,7 @@ fn feeds_the_inlets_in_turn_and_hashes_the_outlets_in_order() {
         .map(|block| block.map(Binary64::from_raw))
         .collect();
     let mut straight = Route { first: 0 };
-    let Ok(rendered) = run_blocks::<Binary64, Infallible>(
+    let Ok(rendered) = run_blocks::<Binary64, Infallible, BLOCK_SIZE>(
         &route::<0>(),
         &input,
         BLOCKS,
@@ -560,7 +560,7 @@ fn sets_every_output_on_entry_to_every_block() {
         })
         .collect();
     let mut calls = 0_usize;
-    let rendered = run_blocks::<Binary64, Infallible>(
+    let rendered = run_blocks::<Binary64, Infallible, BLOCK_SIZE>(
         &route::<0>(),
         &input,
         3,
@@ -604,7 +604,7 @@ fn ends_a_run_at_the_first_error() {
     // One closure, so one instantiation of the run: failing at its second block, then never.
     for failing in [Some(2_usize), None] {
         let mut calls = 0_usize;
-        let rendered = run_blocks::<Binary32, usize>(
+        let rendered = run_blocks::<Binary32, usize, BLOCK_SIZE>(
             &echo(Quirk::None),
             &[],
             BLOCKS,
@@ -803,10 +803,16 @@ fn pins_the_inputs_of_the_battery() {
     for count in [BLOCKS, BLOCK_SIZE] {
         hasher.update(u64::try_from(count).expect("small").to_le_bytes());
     }
-    for value in crate::special_input::<Binary64>(1)[0].iter().take(8) {
+    for value in crate::special_input::<Binary64, BLOCK_SIZE>(1)[0]
+        .iter()
+        .take(8)
+    {
         hasher.update(value.bits().to_le_bytes());
     }
-    for value in crate::special_input::<Binary32>(1)[0].iter().take(8) {
+    for value in crate::special_input::<Binary32, BLOCK_SIZE>(1)[0]
+        .iter()
+        .take(8)
+    {
         hasher.update(value.bits().to_le_bytes());
     }
     for spec in [echo(Quirk::None), route::<0>()] {

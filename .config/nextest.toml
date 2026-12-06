@@ -33,7 +33,11 @@
 # to 1.8, git read whatever the user's configuration 1.8 to 2.0, and three of the proof
 # record's real-git tests 2.2 to 7.8. And the test of a box's values under every host mode
 # (2026-11-27, the run of `cargo xtask mutants --changed`, the machine otherwise idle):
-# 1.4 s in that baseline, in.
+# 1.4 s in that baseline, in. And the driven laws at every engine block of the matrix
+# (2026-12-06, nextest with one job, each test alone, the machine at a load of about 13):
+# audio-boxes' values that move in, 26.3 s, its values held in, 13.0 s, and every case through
+# the factory in, 9.8 s; audio-testkit's laws accepting a box whose bodies agree at any engine
+# block in, 18.3 s, and refusing one wrong at another engine block only in, 6.5 s.
 
 [[profile.default.overrides]]
 filter = 'binary_id(=audio-boxes) & test(=osc::tests::measures_within_its_derived_thresholds_at_every_rate)'
@@ -41,6 +45,18 @@ priority = -1
 
 [[profile.default.overrides]]
 filter = 'binary_id(=audio-boxes) & test(=osc::tests::stays_exact_at_every_rate_and_frequency)'
+priority = -1
+
+[[profile.default.overrides]]
+filter = 'binary_id(=audio-boxes) & test(=tests::every_box_gives_the_same_bits_by_either_body_at_every_engine_block)'
+priority = -1
+
+[[profile.default.overrides]]
+filter = 'binary_id(=audio-boxes) & test(=tests::every_box_gives_the_same_bits_through_its_factory_at_every_engine_block)'
+priority = -1
+
+[[profile.default.overrides]]
+filter = 'binary_id(=audio-boxes) & test(=tests::every_box_holds_its_values_by_either_body_at_every_engine_block)'
 priority = -1
 
 [[profile.default.overrides]]
@@ -221,6 +237,14 @@ priority = -1
 
 [[profile.default.overrides]]
 filter = 'binary_id(=audio-host) & test(=instance::tests::protects_what_it_is_told_to_and_accepts_a_lookahead_at_its_maximum)'
+priority = -1
+
+[[profile.default.overrides]]
+filter = 'binary_id(=audio-testkit) & test(=driven::tests::accepts_a_box_whose_bodies_agree_at_any_engine_block)'
+priority = -1
+
+[[profile.default.overrides]]
+filter = 'binary_id(=audio-testkit) & test(=driven::tests::refuses_a_box_wrong_at_another_engine_block_only)'
 priority = -1
 
 [[profile.default.overrides]]

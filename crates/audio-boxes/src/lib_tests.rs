@@ -14,7 +14,8 @@ use audio_core::{
     AlgorithmVersion, Binary32, Binary64, Block, BoxInstance, Dispatch, DrivenValues, Object,
     ObjectSpec, ParamValues, PortSpec, Sample, Spec,
 };
-use audio_testkit::matrix::{SPECIAL_INPUTS_BINARY64, sample_rates};
+use audio_testkit::DrivenCases;
+use audio_testkit::matrix::{ENGINE_BLOCK_SIZES, SPECIAL_INPUTS_BINARY64, sample_rates};
 
 use super::{BuiltIn, Kind, registry};
 
@@ -59,6 +60,110 @@ fn every_box_gives_the_same_bits_by_either_body() {
             spec.name()
         );
     }
+}
+
+/// The driven laws of every box of the registry for `cases`, in engine blocks of `N` frames,
+/// every frame checked, each box created by [`BuiltIn`]. Returns `N`.
+fn driven_at<const N: usize>(cases: DrivenCases) -> usize {
+    for spec in registry() {
+        assert_eq!(
+            audio_testkit::check_driven_laws_at::<
+                BuiltIn<Binary64, N>,
+                BuiltIn<Binary64, 1>,
+                BuiltIn<Binary32, N>,
+                BuiltIn<Binary32, 1>,
+                N,
+                1,
+            >(&spec, cases),
+            Ok(()),
+            "{}: blocks of {N}, {cases:?}",
+            spec.name()
+        );
+    }
+    N
+}
+
+/// The driven laws of every box of the registry for `cases`, in engine blocks of `N` frames,
+/// each box created through its factory, checked every 16 frames, its smallest engine block.
+/// Returns `N`.
+fn factory_at<const N: usize>(cases: DrivenCases) -> usize {
+    for spec in registry() {
+        assert_eq!(
+            audio_testkit::check_driven_laws_at::<
+                Box<dyn BoxInstance<Binary64, N>>,
+                Box<dyn BoxInstance<Binary64, 16>>,
+                Box<dyn BoxInstance<Binary32, N>>,
+                Box<dyn BoxInstance<Binary32, 16>>,
+                N,
+                16,
+            >(&spec, cases),
+            Ok(()),
+            "{}: blocks of {N} through its factory, {cases:?}",
+            spec.name()
+        );
+    }
+    N
+}
+
+/// The driven laws for `cases` at every engine block of the matrix but the largest, whose
+/// runs are too long to render (as the plan's engine-block law leaves it out).
+fn driven_at_every_engine_block(cases: DrivenCases) {
+    let checked = [
+        driven_at::<1>(cases),
+        driven_at::<16>(cases),
+        driven_at::<32>(cases),
+        driven_at::<64>(cases),
+        driven_at::<128>(cases),
+        driven_at::<256>(cases),
+        driven_at::<441>(cases),
+        driven_at::<512>(cases),
+        driven_at::<1024>(cases),
+    ];
+    let (largest, below) = ENGINE_BLOCK_SIZES.split_last().expect("a matrix of sizes");
+    assert_eq!(
+        checked, below,
+        "every engine block of the matrix but the largest"
+    );
+    assert_eq!(
+        *largest,
+        audio_core::MAX_ENGINE_BLOCK,
+        "the largest left out"
+    );
+}
+
+/// The values that move, at every engine block: in the slow group of `.config/nextest.toml`,
+/// like the two below, so that a mutant a faster test catches stops before them; a mutant
+/// none of those catches runs them all.
+#[test]
+fn every_box_gives_the_same_bits_by_either_body_at_every_engine_block() {
+    driven_at_every_engine_block(DrivenCases::Moving);
+}
+
+/// The values held, at every engine block: in the slow group of `.config/nextest.toml`.
+#[test]
+fn every_box_holds_its_values_by_either_body_at_every_engine_block() {
+    driven_at_every_engine_block(DrivenCases::Held);
+}
+
+/// Every case through the factory, at every size a build offers: in the slow group of
+/// `.config/nextest.toml`.
+#[test]
+fn every_box_gives_the_same_bits_through_its_factory_at_every_engine_block() {
+    let cases = DrivenCases::Every;
+    let through = [
+        factory_at::<16>(cases),
+        factory_at::<32>(cases),
+        factory_at::<64>(cases),
+        factory_at::<128>(cases),
+        factory_at::<256>(cases),
+        factory_at::<512>(cases),
+        factory_at::<1024>(cases),
+    ];
+    assert_eq!(
+        through,
+        audio_core::ENGINE_BLOCKS,
+        "through the factory at every size a build offers"
+    );
 }
 
 #[test]

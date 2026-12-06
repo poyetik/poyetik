@@ -291,7 +291,9 @@ pub(crate) enum Unlawful {
 /// first that is subnormal, with its index and why: the one check of the samples the output
 /// laws make, those of every box ([`check_laws`]) and those of a driven box
 /// (`crate::check_driven_laws`).
-pub(crate) fn unlawful<S: LawSample>(rendered: &[Block<S>]) -> Option<(usize, S, Unlawful)> {
+pub(crate) fn unlawful<S: LawSample, const N: usize>(
+    rendered: &[Block<S, N>],
+) -> Option<(usize, S, Unlawful)> {
     let samples = || rendered.iter().flatten().copied().enumerate();
     samples()
         .find(|&(_, sample)| !sample.finite())
@@ -412,7 +414,7 @@ fn check_long_run<S: LawSample>(spec: &Spec, rate: SampleRate) -> Result<(), Str
 
 /// Checks every law at one sample rate, computing in `S`.
 fn check_rate<S: LawSample>(spec: &Spec, rate: SampleRate, blocks: usize) -> Result<(), String> {
-    check_input(spec, rate, &special_input::<S>(blocks))
+    check_input(spec, rate, &special_input::<S, BLOCK_SIZE>(blocks))
         .map_err(|problem| format!("special inputs: {problem}"))?;
     check_long_run::<S>(spec, rate)?;
     crate::runner::runner(CASES)

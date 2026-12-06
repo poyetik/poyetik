@@ -12,7 +12,7 @@ use audio_core::{
     Values,
 };
 
-use super::{check_driven_laws, drawn};
+use super::{DrivenCases, check_driven_laws, check_driven_laws_at, drawn};
 use crate::tests::{IN, OUT};
 
 /// Both bodies agree.
@@ -83,6 +83,12 @@ const REFUSES_LATER: u8 = 31;
 /// The steady body restarts the phase in a block it was not given values before, nor created
 /// before.
 const STALE: u8 = 32;
+/// The driven body takes the first values of a block for all of it, in blocks of more than 64
+/// frames only.
+const LARGE_FIRST_FRAME: u8 = 33;
+/// An instance created with values takes the default gain, whatever it is given, in blocks of
+/// more than 64 frames only.
+const LARGE_CREATED: u8 = 34;
 
 /// Outputs a ramp of `hertz` cycles per second, with a quarter of its input, times a gain;
 /// `CHEAT` says how it goes wrong.
@@ -218,6 +224,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8> Driven<S, N, 2> for Probe<CHEAT
             for (frame, (out, value)) in output.iter_mut().zip(input).enumerate() {
                 let at = match CHEAT {
                     FIRST_FRAME => 0,
+                    LARGE_FIRST_FRAME if N > 64 => 0,
                     LATE => frame.saturating_sub(1),
                     EVERY_16 => frame.saturating_sub(frame % 16),
                     _ if constant => 0,
@@ -343,8 +350,12 @@ impl<S: Sample, const N: usize, const CHEAT: u8> Dispatch<S, N> for Held<CHEAT> 
             return None;
         }
         let params = values.params().array()?;
+        let mut probe = Probe::of(rate, params);
+        if CHEAT == LARGE_CREATED && N > 64 {
+            probe.gain = 0.5_f64;
+        }
         Some(Self {
-            probe: Typed::new(values.spec(), Probe::of(rate, params)),
+            probe: Typed::new(values.spec(), probe),
             given: 0,
         })
     }
@@ -441,6 +452,15 @@ fn laws<const CHEAT: u8>() -> Result<(), String> {
         Probe<CHEAT>,
         2,
     >(&[OUT]))
+}
+
+/// What the laws say of the probe that goes wrong as `CHEAT` says, in engine blocks of `N`
+/// frames, every frame checked, for `cases`.
+fn laws_at<const CHEAT: u8, const N: usize>(cases: DrivenCases) -> Result<(), String> {
+    check_driven_laws_at::<Held<CHEAT>, Held<CHEAT>, Held<CHEAT>, Held<CHEAT>, N, 1>(
+        &spec::<Probe<CHEAT>, 2>(&[OUT]),
+        cases,
+    )
 }
 
 /// What they say of it every 16 frames.
@@ -952,7 +972,7 @@ fn names_each_motion_and_place() {
         (Motion::Ends, ENDS),
         (Motion::Random, "every parameter drawn"),
         (
-            Motion::Step(7),
+            Motion::Step(7, 56),
             "one change per block, from frame 56 in the first",
         ),
         (Motion::Zeros, "every parameter from one zero to the other"),
@@ -967,7 +987,11 @@ fn names_each_motion_and_place() {
         (64, "block 0, outlet 1, frame 0"),
         (323, "block 2, outlet 1, frame 3"),
     ] {
-        assert_eq!(Place::of(index, 2).to_string(), words, "sample {index}");
+        assert_eq!(
+            Place::of::<64>(index, 2).to_string(),
+            words,
+            "sample {index}"
+        );
     }
 }
 
@@ -983,8 +1007,8 @@ fn names_the_values_at_a_place() {
         outlet: 0,
         frame,
     };
-    let fine = Run::new::<1>(spec, motion(), [super::Body::Driven; BLOCKS]);
-    let coarse = Run::new::<16>(spec, motion(), [super::Body::Driven; BLOCKS]);
+    let fine = Run::<64>::new::<1>(spec, motion(), [super::Body::Driven; BLOCKS]);
+    let coarse = Run::<64>::new::<16>(spec, motion(), [super::Body::Driven; BLOCKS]);
     let (up, down) = ([1_000.0_f64, 0.0_f64], [0.0_f64, 1.0_f64]);
     for (frame, at_each, at_every_16) in [
         (0, up, up),
@@ -1004,7 +1028,11 @@ fn names_the_values_at_a_place() {
 }
 
 /// The bits of the values of `run`'s frames `frames` of its block `block`, a frame a pair.
-fn moved(run: &super::Run, block: usize, frames: core::ops::Range<usize>) -> Vec<[u64; 2]> {
+fn moved<const N: usize>(
+    run: &super::Run<N>,
+    block: usize,
+    frames: core::ops::Range<usize>,
+) -> Vec<[u64; 2]> {
     run.blocks[block].parts[frames]
         .iter()
         .map(|values| {
@@ -1020,7 +1048,7 @@ fn moves_each_parameter_as_its_motion_says() {
     let spec = &spec::<Probe<RIGHT>, 2>(&[OUT]);
     let defaults = ParamValues::defaults(spec);
     let run = |motion: Motion| {
-        Run::new::<1>(
+        Run::<64>::new::<1>(
             spec,
             (motion, defaults.clone()),
             [super::Body::Driven; BLOCKS],
@@ -1033,7 +1061,7 @@ fn moves_each_parameter_as_its_motion_says() {
         [[top, zero], [zero, one], [top, zero]],
         "from the maximum, a parameter apart from the next, at each frame"
     );
-    let step = run(Motion::Step(0));
+    let step = run(Motion::Step(0, 0));
     assert_eq!(
         (
             moved(&step, 0, 0..2),
@@ -1069,7 +1097,7 @@ fn moves_each_parameter_as_its_motion_says() {
         drawn,
         "one parameter drawn at each frame, from the first number of the run's draws"
     );
-    let held = Run::new::<1>(
+    let held = Run::<64>::new::<1>(
         spec,
         (Motion::Held(3), audio_battery::param_sets(spec)[3].clone()),
         [super::Body::Driven; BLOCKS],
@@ -1081,30 +1109,69 @@ fn moves_each_parameter_as_its_motion_says() {
     );
 }
 
-/// The steps reach every frame of a block as the one where the values change, each once.
-#[test]
-fn steps_at_each_frame_of_a_block_once() {
-    use super::{Motion, Run, STEPS};
+/// The frames where the values of the runs that change once per block change, in blocks of
+/// `N` frames, run after run, block after block, after asserting that `runs` runs do so.
+fn step_frames<const N: usize>(runs: usize) -> Vec<usize> {
+    use super::{Motion, Run, step_frame, steps};
+    assert_eq!(steps::<N>(), runs, "runs that change once per block of {N}");
     let spec = &spec::<Probe<RIGHT>, 2>(&[OUT]);
-    assert_eq!(STEPS, 8, "8 runs of 8 blocks");
     let mut frames = Vec::new();
-    for first in 0..8 {
-        let motion = (Motion::Step(first), ParamValues::defaults(spec));
-        let run = Run::new::<1>(spec, motion, [super::Body::Driven; BLOCKS]);
-        for block in 0..8 {
-            let values = moved(&run, block, 0..64);
-            let changes: Vec<usize> = (1..64)
-                .filter(|&frame| values[frame] != values[frame - 1])
+    for first in 0..runs {
+        let motion = (
+            Motion::Step(first, step_frame::<N>(first, 0)),
+            ParamValues::defaults(spec),
+        );
+        let run = Run::<N>::new::<1>(spec, motion, [super::Body::Driven; BLOCKS]);
+        for block in 0..BLOCKS {
+            let values = moved(&run, block, 0..N);
+            let changes: Vec<usize> = (1..N)
+                .filter(|&frame| values[frame] != values[frame.saturating_sub(1)])
                 .collect();
             // None inside the block: at its first frame.
             frames.push(match changes.as_slice() {
                 [] => 0,
                 [at] => *at,
-                more => panic!("several changes in one block: {more:?}"),
+                more => panic!("several changes in one block of {N}: {more:?}"),
             });
         }
     }
-    assert_eq!(frames, (0..64).collect::<Vec<_>>(), "each frame once");
+    frames
+}
+
+/// The steps reach every frame of a block of up to 64 frames as the one where the values
+/// change, each once, and at its first frame in each block of a run when a block has fewer
+/// frames than a run has blocks.
+#[test]
+fn steps_at_each_frame_of_a_block_once() {
+    assert_eq!(step_frames::<64>(8), (0..64).collect::<Vec<_>>(), "64");
+    assert_eq!(step_frames::<32>(4), (0..32).collect::<Vec<_>>(), "32");
+    assert_eq!(step_frames::<16>(2), (0..16).collect::<Vec<_>>(), "16");
+    assert_eq!(step_frames::<1>(1), [0; 8], "1");
+}
+
+/// In a block of more than 64 frames, the steps change at 64 of its frames, each once, its
+/// first and its last among them, spread evenly: the gaps between them are the block's last
+/// frame over 63, rounded down or up.
+#[test]
+fn steps_at_frames_spread_over_a_larger_block() {
+    fn spread(frames: &[usize], last: usize, gaps: [usize; 2], size: usize) {
+        assert_eq!(frames.len(), 64, "64 changes in blocks of {size}");
+        assert_eq!(
+            (frames.first(), frames.last()),
+            (Some(&0), Some(&last)),
+            "the first and the last frame of a block of {size}"
+        );
+        let wrong: Vec<usize> = frames
+            .windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .filter(|gap| !gaps.contains(gap))
+            .collect();
+        assert_eq!(wrong, [0_usize; 0], "gaps of {gaps:?} in blocks of {size}");
+    }
+    // 127 / 63, 440 / 63 and 1023 / 63 are 2.02, 6.98 and 16.2.
+    spread(&step_frames::<128>(8), 127, [2, 3], 128);
+    spread(&step_frames::<441>(8), 440, [6, 7], 441);
+    spread(&step_frames::<1024>(8), 1023, [16, 17], 1024);
 }
 
 /// A block given no values follows a steady block, as a plan may render it: never the first
@@ -1279,4 +1346,68 @@ fn draws_the_53_high_bits_of_each_number_over_the_range() {
             assert_eq!(below, state, "one number a draw");
         }
     }
+}
+
+/// The laws render the runs as the engine does at any engine block: a box whose bodies agree
+/// passes at blocks of 1 frame, of 441 (no power of two) and of 128, by either set of cases.
+#[test]
+fn accepts_a_box_whose_bodies_agree_at_any_engine_block() {
+    for cases in [DrivenCases::Moving, DrivenCases::Held] {
+        assert_eq!(laws_at::<RIGHT, 1>(cases), Ok(()), "1 frame, {cases:?}");
+        assert_eq!(
+            laws_at::<RIGHT, 441>(cases),
+            Ok(()),
+            "441 frames, {cases:?}"
+        );
+        assert_eq!(
+            laws_at::<RIGHT, 128>(cases),
+            Ok(()),
+            "128 frames, {cases:?}"
+        );
+    }
+}
+
+/// A box wrong only in blocks of more than 64 frames passes the laws at the default engine
+/// block and is refused at 128 frames, each by the cases that see it: a driven body reading
+/// the first frame of its block by the values that move, an instance created otherwise by the
+/// values held; each set of cases passes the other's cheat.
+#[test]
+fn refuses_a_box_wrong_at_another_engine_block_only() {
+    assert_eq!(laws::<LARGE_FIRST_FRAME>(), Ok(()), "64 frames");
+    assert_eq!(laws::<LARGE_CREATED>(), Ok(()), "64 frames");
+    assert_eq!(
+        laws_at::<LARGE_FIRST_FRAME, 128>(DrivenCases::Held),
+        Ok(()),
+        "values held"
+    );
+    assert_eq!(
+        laws_at::<LARGE_CREATED, 128>(DrivenCases::Moving),
+        Ok(()),
+        "values that move"
+    );
+    // As the first frame only is refused at 64 frames, at the same sample.
+    assert_eq!(
+        laws_at::<LARGE_FIRST_FRAME, 128>(DrivenCases::Moving),
+        refused(
+            ENDS,
+            &other(
+                "0.0 (0x0) for 0.125 (0x3fc0000000000000)",
+                SECOND,
+                "[0.0, 1.0]"
+            )
+        ),
+        "the first frame of a block of 128"
+    );
+    // As an instance created with the default gain is refused at 64 frames, at the same sample.
+    assert_eq!(
+        laws_at::<LARGE_CREATED, 128>(DrivenCases::Held),
+        Err(
+            "binary64, at 8000 Hz: special inputs, parameter set 0 held: an instance created \
+             with its values gives other bits than one created with the defaults, then given \
+             them, 0.125 (0x3fc0000000000000) for 0.0 (0x0), at block 0, outlet 0, frame 6, \
+             with parameters [0.0, 0.0]"
+                .to_owned()
+        ),
+        "created otherwise in blocks of 128"
+    );
 }

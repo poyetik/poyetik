@@ -95,7 +95,7 @@ fn battery<S: BatterySample, I: Dispatch<S>>(
     hasher: &mut Sha256,
 ) -> Option<()> {
     let inputs = [
-        special_input::<S>(blocks),
+        special_input::<S, BLOCK_SIZE>(blocks),
         random
             .iter()
             .map(|block| block.map(|value| S::from_binary64(Binary64::from_raw(value))))
@@ -105,11 +105,16 @@ fn battery<S: BatterySample, I: Dispatch<S>>(
         for params in param_sets(spec) {
             for input in &inputs {
                 let mut object = I::create(rate, &params)?;
-                let Ok(rendered) =
-                    run_blocks::<S, Infallible>(spec, input, BLOCKS, S::ZERO, |given, outputs| {
+                let Ok(rendered) = run_blocks::<S, Infallible, BLOCK_SIZE>(
+                    spec,
+                    input,
+                    BLOCKS,
+                    S::ZERO,
+                    |given, outputs| {
                         object.process(given, outputs);
                         Ok(())
-                    });
+                    },
+                );
                 for block in rendered {
                     for sample in block {
                         hasher.update(sample.bits().to_le_bytes());
@@ -121,8 +126,8 @@ fn battery<S: BatterySample, I: Dispatch<S>>(
     Some(())
 }
 
-/// The outputs of `blocks` blocks of a box of the box type `spec`, outlet by outlet at each
-/// block, each block processed by `process`.
+/// The outputs of `blocks` blocks of `N` frames of a box of the box type `spec`, outlet by
+/// outlet at each block, each block processed by `process`.
 ///
 /// `process` is given the block's inputs and outputs: its inlets fed the successive blocks
 /// of `input` in turn (silence past its end; whole blocks by type, so no part of a block
@@ -137,20 +142,21 @@ fn battery<S: BatterySample, I: Dispatch<S>>(
 /// # Errors
 ///
 /// Returns the first error of `process`, which ends the run.
-pub fn run_blocks<S: BatterySample, E>(
+pub fn run_blocks<S: BatterySample, E, const N: usize>(
     spec: &ObjectSpec,
-    input: &[Block<S>],
+    input: &[Block<S, N>],
     blocks: usize,
     entry: S,
-    mut process: impl FnMut(&[Block<S>], &mut [Block<S>]) -> Result<(), E>,
-) -> Result<Vec<Block<S>>, E> {
+    mut process: impl FnMut(&[Block<S, N>], &mut [Block<S, N>]) -> Result<(), E>,
+) -> Result<Vec<Block<S, N>>, E> {
+    let silence = [S::ZERO; N];
     let mut chunks = input.iter();
-    let mut inputs = vec![S::SILENCE; spec.inlets().len()];
-    let mut outputs = vec![S::SILENCE; spec.outlets().len()];
+    let mut inputs = vec![silence; spec.inlets().len()];
+    let mut outputs = vec![silence; spec.outlets().len()];
     let mut rendered = Vec::with_capacity(blocks.saturating_mul(spec.outlets().len()));
     for _ in 0..blocks {
         for block in &mut inputs {
-            *block = *chunks.next().unwrap_or(&S::SILENCE);
+            *block = *chunks.next().unwrap_or(&silence);
         }
         for output in &mut outputs {
             output.fill(entry);

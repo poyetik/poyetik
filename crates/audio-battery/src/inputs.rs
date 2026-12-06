@@ -75,13 +75,14 @@ pub fn param_sets(spec: &Spec) -> [ParamValues; 6] {
 }
 
 /// The special inputs of the matrix in the precision `S`, repeated to fill `blocks` blocks
-/// (every inlet for every block of a run), the cycle running on from one block to the next.
+/// of `N` frames (every inlet for every block of a run), the cycle running on from one block
+/// to the next.
 #[must_use]
-pub fn special_input<S: BatterySample>(blocks: usize) -> Vec<Block<S>> {
+pub fn special_input<S: BatterySample, const N: usize>(blocks: usize) -> Vec<Block<S, N>> {
     let mut cycle = S::special_inputs().into_iter().cycle();
     (0..blocks)
         .map(|_| {
-            let mut block = S::SILENCE;
+            let mut block = [S::ZERO; N];
             for (sample, value) in block.iter_mut().zip(&mut cycle) {
                 *sample = value;
             }

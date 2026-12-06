@@ -37,7 +37,8 @@
 //!
 //! A box with parameters has two bodies, which [`check_driven_laws`] holds together: the same
 //! values give the same bits whichever renders a block, at the frames, the values and the rates
-//! the laws try, its doc listing what they do not see.
+//! the laws try, its doc listing what they do not see, and [`check_driven_laws_at`] at every
+//! engine block.
 
 #![forbid(unsafe_code)]
 #![doc(test(attr(forbid(unsafe_code))))]
@@ -53,7 +54,7 @@ pub use alloc_counter::{
     CountingAllocator, NotCounting, heap_bytes_during, heap_operations_during, heap_reserved_during,
 };
 pub use audio_battery::matrix;
-pub use driven::check_driven_laws;
+pub use driven::{DrivenCases, check_driven_laws, check_driven_laws_at};
 pub use laws::{check_description, check_laws, check_registry};
 
 use audio_core::host::Raw;
