@@ -159,7 +159,7 @@ Sub-decisions:
 
 **Consequences.** Engine: an event type, per-box event spans, a preallocated queue per plan. Patch format: message cables (distinguished from signal cables by the ports they join); the cables of one outlet are kept in a meaningful order, which the canonical serialization preserves (#3 steps 6 and 8). Editor: when an outlet has more than one message cable, their order is visible; a new cable goes last by default and can be reordered (a "right to left" reorder command may exist); moving a box never changes the order. Hash: unchanged; a conformance case may carry an event list. Tests: ordering laws (same frame, fan-out, depth first) over random graphs; the fan-out order law: permuting the cables of an outlet permutes the delivery, and nothing else does (moving boxes, renumbering box ids, reordering boxes in the document); a render with events identical across host buffers, engine blocks and thread counts; every event landing on its exact frame, at and around engine block and host buffer boundaries; late and overflowing events reported; the event quantum: with `N = 1` renders equal the sample-accurate ones, with `N > 1` renders identical across engine blocks and host buffers, every event acting exactly at `N · ⌈t / N⌉`, at the grid frame when stamped on it.
 
-**Step.** #12 steps 15 and 41. **Order:** 6.
+**Step.** #12 steps 15 and 41; a subpatch's event quantum: #12 step 26. **Order:** 6.
 
 ## 5. Rates: every parameter takes messages or signals
 

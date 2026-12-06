@@ -7,7 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::CoreError;
+use crate::{CoreError, EventQuantum};
 
 /// Stable identifier of a box in a patch. Also breaks ties when ordering execution.
 ///
@@ -80,6 +80,8 @@ pub struct Patch {
     /// Cables, in their canonical order (source, outlet, destination, inlet): the order
     /// in which the cables into an inlet are summed.
     connections: BTreeSet<Connection>,
+    /// The grid its changes act on, one frame unless given ([`Patch::quantized`]).
+    quantum: EventQuantum,
 }
 
 impl Patch {
@@ -129,7 +131,23 @@ impl Patch {
         Ok(Self {
             nodes: by_id,
             connections: cables,
+            quantum: EventQuantum::FRAME,
         })
+    }
+
+    /// This patch with its changes acting on the grid of `quantum` (decision 4 of
+    /// `spec/engine-design.md`, "Event quantum"), which a plan built from it applies
+    /// ([`crate::Plan::process_changes`]); its place in the patch format is #3 step 8.
+    #[must_use]
+    pub fn quantized(self, quantum: EventQuantum) -> Self {
+        Self { quantum, ..self }
+    }
+
+    /// The grid its changes act on: [`EventQuantum::FRAME`] unless given
+    /// ([`Patch::quantized`]).
+    #[must_use]
+    pub const fn quantum(&self) -> EventQuantum {
+        self.quantum
     }
 
     /// The boxes, by increasing id.

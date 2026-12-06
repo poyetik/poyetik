@@ -65,7 +65,7 @@ mod store;
 mod subnormals;
 
 pub use block::{BLOCK_SIZE, Block, MAX_ENGINE_BLOCK, NAMED_ENGINE_BLOCK};
-pub use drive::{Change, ParamRef};
+pub use drive::{Change, EventQuantum, ParamRef};
 pub use error::CoreError;
 pub use limiter::{Detector, LimiterError, LimiterSettings, Setting, TruePeakLimiter};
 pub use math::{

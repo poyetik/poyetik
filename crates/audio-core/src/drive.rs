@@ -8,6 +8,7 @@
 #![cfg_attr(not(test), forbid(clippy::arithmetic_side_effects))]
 
 use alloc::vec::Vec;
+use core::num::NonZeroU64;
 
 use crate::host::Raw as _;
 use crate::{
@@ -27,6 +28,57 @@ pub struct ParamRef {
     pub(crate) instance: usize,
     /// The parameter's place among the box type's parameters.
     pub(crate) param: usize,
+}
+
+/// The grid on which a patch applies its changes (decision 4 of `spec/engine-design.md`,
+/// "Event quantum"): `N` frames, 1 by default, every change at its exact frame.
+///
+/// With `N > 1`, a change stamped at frame `t` acts at the first multiple of `N` at or after
+/// it, `N · ⌈t / N⌉` ([`EventQuantum::acting`]), the multiples counted from frame 0 of the
+/// render, never from an engine block's or a host buffer's boundary, so that a render
+/// stays the same whatever its blocks and buffers. Its effect is delayed, not late: a change
+/// is late only when that grid frame was processed before it was given
+/// ([`crate::Plan::late`]). A patch holds one ([`crate::Patch::quantized`]); each subpatch's
+/// own comes with subpatches (#12 step 26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct EventQuantum(NonZeroU64);
+
+impl EventQuantum {
+    /// One frame, the default: every change at its exact frame, sample-accurate.
+    pub const FRAME: Self = Self(NonZeroU64::MIN);
+
+    /// A grid of `frames` frames; none for 0, which is no grid.
+    #[must_use]
+    pub const fn of(frames: u64) -> Option<Self> {
+        match NonZeroU64::new(frames) {
+            Some(frames) => Some(Self(frames)),
+            None => None,
+        }
+    }
+
+    /// Its frames, at least 1.
+    #[must_use]
+    pub const fn frames(self) -> u64 {
+        self.0.get()
+    }
+
+    /// The frame a change stamped at `frame` acts at: the first multiple of the quantum at
+    /// or after it, `frame` itself when on the grid, in exact integer arithmetic; the last
+    /// frame, `u64::MAX`, when that multiple is beyond it, a frame no render reaches.
+    #[must_use]
+    pub fn acting(self, frame: u64) -> u64 {
+        match frame % self.0 {
+            0 => frame,
+            past => frame.saturating_add(self.0.get().abs_diff(past)),
+        }
+    }
+}
+
+impl Default for EventQuantum {
+    /// [`EventQuantum::FRAME`].
+    fn default() -> Self {
+        Self::FRAME
+    }
 }
 
 /// A value given to a parameter at an absolute frame (decisions 4 and 5 of
@@ -225,8 +277,9 @@ impl Drive {
 
     /// Writes into `blocks`, one per parameter, the values of the block whose first
     /// absolute frame is `start`, applying `changes` that set a parameter of the box `node`
-    /// at the place `instance` of the plan, each at its frame (one stamped before `start` at
-    /// the block's first, one stamped before a change given earlier in `changes` at that
+    /// at the place `instance` of the plan, each at the frame it acts at on the grid of
+    /// `quantum` ([`EventQuantum::acting`]; one acting before `start` at
+    /// the block's first, one acting before a change given earlier in `changes` at that
     /// change's frame), in the order given: several at one frame, the last given wins its
     /// value, each starting from the value at the frame before. Returns whether every value
     /// holds through the block, every block constant, so that the box may be given them
@@ -237,7 +290,7 @@ impl Drive {
         blocks: &mut [Block<Binary64, N>],
         changes: &[Change],
         (node, instance): (NodeId, usize),
-        start: u64,
+        (start, quantum): (u64, EventQuantum),
         rate: SampleRate,
     ) -> bool {
         let specs = self.values.spec().params();
@@ -257,7 +310,7 @@ impl Drive {
             let mut written = 0_usize;
             let mut last = param.last;
             for change in changes.iter().filter(|change| change.param == mine) {
-                let at = offset(change.frame, start, N).max(written);
+                let at = offset(quantum.acting(change.frame), start, N).max(written);
                 last = param.write(
                     block.get_mut(written..at).unwrap_or_default(),
                     frame_at(start, written),

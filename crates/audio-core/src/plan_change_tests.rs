@@ -14,8 +14,9 @@ use alloc::vec::Vec;
 use crate::host::Raw as _;
 use crate::{
     AlgorithmVersion, Binary64, Block, BoxInstance, Capability, Change, Connection, Create,
-    Dispatch, Driven, DrivenValues, Driving, Node, NodeId, Object, ObjectSpec, ParamKind, ParamRef,
-    ParamSpec, ParamValues, Patch, Plan, PortSpec, Sample, SampleRate, Spec, Typed, Values,
+    Dispatch, Driven, DrivenValues, Driving, EventQuantum, Node, NodeId, Object, ObjectSpec,
+    ParamKind, ParamRef, ParamSpec, ParamValues, Patch, Plan, PortSpec, Sample, SampleRate, Spec,
+    Typed, Values,
 };
 
 const PORT: PortSpec = PortSpec {
@@ -426,13 +427,23 @@ fn wire(from: u32, outlet: usize, to: u32, inlet: usize) -> Connection {
     }
 }
 
-/// A plan of the probe `kind` (box 1) into the output (box 2), in blocks of `N` frames.
-fn probe<const N: usize>(kind: &str) -> Plan<Binary64, Made<N>, N> {
-    let patch = Patch::new(
+/// The patch of the probe `kind` (box 1) into the output (box 2).
+fn probe_patch(kind: &str) -> Patch {
+    Patch::new(
         vec![node(1, kind), node(2, "out~")],
         vec![wire(1, 0, 2, 0), wire(1, 1, 2, 1)],
     )
-    .expect("valid patch");
+    .expect("valid patch")
+}
+
+/// A plan of the probe `kind` (box 1) into the output (box 2), in blocks of `N` frames.
+fn probe<const N: usize>(kind: &str) -> Plan<Binary64, Made<N>, N> {
+    quantized::<N>(kind, EventQuantum::FRAME)
+}
+
+/// [`probe`], its patch's changes acting on the grid of `quantum`.
+fn quantized<const N: usize>(kind: &str, quantum: EventQuantum) -> Plan<Binary64, Made<N>, N> {
+    let patch = probe_patch(kind).quantized(quantum);
     Plan::build(&patch, &registry(), rate(), crate::ExecutionMode::Offline).expect("a plan")
 }
 
@@ -954,4 +965,231 @@ fn leaves_a_box_untouched_by_a_parameter_its_type_lacks() {
     assert_eq!(taken, vec![1, 0], "taken");
     assert_eq!(channels[0], vec![1.0_f64; 128], "unchanged");
     assert_eq!(channels[1], vec![0.0_f64; 128], "never given its values");
+}
+
+/// A grid of `frames` frames, which these tests give above 0.
+fn grid(frames: u64) -> EventQuantum {
+    EventQuantum::of(frames).expect("a grid above 0 frames")
+}
+
+#[test]
+fn acts_on_the_first_frame_of_its_grid_at_or_after_its_stamp() {
+    assert_eq!(EventQuantum::of(0), None, "no grid of 0 frames");
+    assert_eq!(EventQuantum::of(1), Some(EventQuantum::FRAME), "one frame");
+    assert_eq!(EventQuantum::default(), EventQuantum::FRAME, "the default");
+    assert_eq!(EventQuantum::FRAME.frames(), 1, "one frame");
+    assert_eq!(grid(100).frames(), 100, "its frames");
+    let cases: [(u64, [(u64, u64); 6]); 4] = [
+        (
+            1,
+            [
+                (0, 0),
+                (1, 1),
+                (63, 63),
+                (64, 64),
+                (65, 65),
+                (u64::MAX, u64::MAX),
+            ],
+        ),
+        (
+            7,
+            [
+                (0, 0),
+                (1, 7),
+                (6, 7),
+                (7, 7),
+                (8, 14),
+                (u64::MAX - 1, u64::MAX - 1),
+            ],
+        ),
+        (
+            64,
+            [(0, 0), (1, 64), (63, 64), (64, 64), (65, 128), (191, 192)],
+        ),
+        (
+            u64::MAX,
+            [
+                (0, 0),
+                (1, u64::MAX),
+                (2, u64::MAX),
+                (u64::MAX - 1, u64::MAX),
+                (u64::MAX, u64::MAX),
+                (100, u64::MAX),
+            ],
+        ),
+    ];
+    for (frames, stamps) in cases {
+        for (stamp, acting) in stamps {
+            assert_eq!(
+                grid(frames).acting(stamp),
+                acting,
+                "{stamp} on a grid of {frames}"
+            );
+        }
+    }
+    // 2^64 - 2 is a multiple of 7 (2^63 - 1 is, as 2^3 is 1 past one). 2^64 - 1 is 5 past
+    // a multiple of 10: its next multiple is beyond the last frame.
+    assert_eq!(
+        grid(10).acting(u64::MAX - 3),
+        u64::MAX,
+        "the last frame at most"
+    );
+    assert_eq!(
+        grid(10).acting(u64::MAX - 5),
+        u64::MAX - 5,
+        "on the grid, the largest"
+    );
+}
+
+#[test]
+fn holds_its_quantum_in_its_patch_one_frame_unless_given() {
+    let patch = probe_patch("step~");
+    assert_eq!(patch.quantum(), EventQuantum::FRAME, "one frame by default");
+    let quantized = patch.clone().quantized(grid(100));
+    assert_eq!(quantized.quantum(), grid(100), "the grid given");
+    assert!(quantized.nodes().eq(patch.nodes()), "the same boxes");
+    assert!(
+        quantized.connections().eq(patch.connections()),
+        "the same cables"
+    );
+    assert_ne!(quantized, patch, "another patch");
+    assert_eq!(
+        quantized.quantized(EventQuantum::FRAME),
+        patch,
+        "back to one frame"
+    );
+}
+
+/// Changes of box 1's `value` at frames on both sides of the blocks of 7, 64 and 192
+/// frames, each of its own value, in order: what [`quantizes_every_change_to_its_grid_at_every_engine_block`]
+/// stamps on each grid.
+const STAMPS: [(u64, f64); 8] = [
+    (0, 3.0),
+    (5, -2.0),
+    (63, 6.0),
+    (64, 0.5),
+    (65, 8.0),
+    (99, -1.5),
+    (127, 2.5),
+    (150, 0.25),
+];
+
+/// The frames the changes of [`STAMPS`] act at on each grid, worked by hand: the first
+/// multiple of the grid at or after each stamp.
+const ACTING: [(u64, [u64; 8]); 4] = [
+    (1, [0, 5, 63, 64, 65, 99, 127, 150]),
+    (7, [0, 7, 63, 70, 70, 105, 133, 154]),
+    (64, [0, 64, 64, 64, 128, 128, 128, 192]),
+    (100, [0, 100, 100, 100, 100, 100, 200, 200]),
+];
+
+/// What a probe of `kind` on the grid of `quantum` outputs over 256 frames in blocks of
+/// `N`, given the changes `stamps` of its `value`.
+fn on_grid<const N: usize>(kind: &str, quantum: EventQuantum, stamps: &[(u64, f64)]) -> Vec<u64> {
+    let mut plan = quantized::<N>(kind, quantum);
+    let value = value_of(&plan);
+    let changes: Vec<Change> = stamps
+        .iter()
+        .map(|&(frame, given)| at(frame, value, given))
+        .collect();
+    let (channels, _) = rendered(&mut plan, &changes, 256_usize.div_ceil(N));
+    bits(channels[0].get(..256).expect("256 frames"))
+}
+
+/// [`STAMPS`] moved to the frames of `acting`, as a plan of one frame's grid must render
+/// them for a grid's plan to be right.
+fn restamped(acting: [u64; 8]) -> Vec<(u64, f64)> {
+    acting
+        .iter()
+        .zip(STAMPS)
+        .map(|(&frame, (_, given))| (frame, given))
+        .collect()
+}
+
+#[test]
+fn quantizes_every_change_to_its_grid_at_every_engine_block() {
+    // Every kind, ramps included, on every grid, in blocks of 1, 7, 64 and 192 frames: the
+    // same bits as a plan of one frame's grid given each change at its grid frame, worked by
+    // hand, which the grid of one frame leaves where it is.
+    for kind in KINDS {
+        for (frames, acting) in ACTING {
+            let expected = on_grid::<1>(kind, EventQuantum::FRAME, &restamped(acting));
+            let quantum = grid(frames);
+            assert_eq!(
+                on_grid::<1>(kind, quantum, &STAMPS),
+                expected,
+                "{kind} on {frames}: blocks of 1"
+            );
+            assert_eq!(
+                on_grid::<7>(kind, quantum, &STAMPS),
+                expected,
+                "{kind} on {frames}: blocks of 7"
+            );
+            assert_eq!(
+                on_grid::<64>(kind, quantum, &STAMPS),
+                expected,
+                "{kind} on {frames}: blocks of 64"
+            );
+            assert_eq!(
+                on_grid::<192>(kind, quantum, &STAMPS),
+                expected,
+                "{kind} on {frames}: blocks of 192"
+            );
+        }
+    }
+}
+
+#[test]
+fn refuses_a_plan_quantizing_to_its_engine_block() {
+    // The cheat: a plan acting at the first frame of an engine block at or after each
+    // stamp, which gives a grid's bits only where the grid is the block. Its renders differ
+    // from the grid's at the grids of 7 and 100 frames, so the law above refuses it.
+    let by_block: [(usize, [u64; 8]); 2] = [
+        (7, [0, 7, 63, 70, 70, 105, 133, 154]),
+        (64, [0, 64, 64, 64, 128, 128, 128, 192]),
+    ];
+    for kind in KINDS {
+        for (block, cheat) in by_block {
+            let cheating = on_grid::<1>(kind, EventQuantum::FRAME, &restamped(cheat));
+            for (frames, acting) in ACTING {
+                let right = on_grid::<1>(kind, EventQuantum::FRAME, &restamped(acting));
+                let same = u64::try_from(block).is_ok_and(|block| block == frames);
+                assert_eq!(
+                    cheating == right,
+                    same,
+                    "{kind} on {frames}, blocks of {block}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn delays_a_change_to_its_grid_frame_and_counts_it_late_only_past_it() {
+    let mut plan = quantized::<64>("step~", grid(100));
+    let value = value_of(&plan);
+    let (_, _) = rendered(&mut plan, &[], 1);
+    // Given for the block at 64, stamped before it but acting at 100, within it: delayed,
+    // not late; one acting at 200 waits for its block.
+    let (delayed, delayed_taken) = rendered(
+        &mut plan,
+        &[at(10, value, 2.0), at(50, value, 4.0), at(120, value, 6.0)],
+        1,
+    );
+    assert_eq!(delayed_taken, vec![2], "the two acting at 100");
+    assert_eq!(plan.late(), 0, "none late");
+    let mut at_100 = vec![1.0_f64; 36];
+    at_100.extend([4.0_f64; 28]);
+    assert_eq!(delayed[0], at_100, "the last of frame 100 from it on");
+    let (waiting, waiting_taken) = rendered(&mut plan, &[at(120, value, 6.0)], 2);
+    assert_eq!(waiting_taken, vec![0, 1], "at 200, in the block at 192");
+    let mut at_200 = vec![4.0_f64; 72];
+    at_200.extend([6.0_f64; 56]);
+    assert_eq!(waiting[0], at_200, "from 200 on");
+    assert_eq!(plan.late(), 0, "none late");
+    // Given at 256, stamped at 150, acting at 200, already processed: late, at 256.
+    let (late, late_taken) = rendered(&mut plan, &[at(150, value, 9.0)], 1);
+    assert_eq!(late_taken, vec![1], "taken");
+    assert_eq!(plan.late(), 1, "late");
+    assert_eq!(late[0], vec![9.0_f64; 64], "at the block's first frame");
 }

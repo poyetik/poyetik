@@ -16,7 +16,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::iter;
 
-use crate::drive::{Change, Drive, ParamRef};
+use crate::drive::{Change, Drive, EventQuantum, ParamRef};
 use crate::math::{Lanes, add_two, sum_blocks};
 use crate::{
     BLOCK_SIZE, Binary64, Block, Capability, Connection, CoreError, Dispatch, DrivenValues,
@@ -196,7 +196,10 @@ pub struct Plan<S: Sample, I, const N: usize = BLOCK_SIZE> {
     rate: SampleRate,
     /// The absolute frame of the next block's first frame.
     frame: u64,
-    /// The changes applied after their frame, at the first frame still to be processed.
+    /// The grid its changes act on, its patch's ([`Patch::quantum`]).
+    quantum: EventQuantum,
+    /// The changes applied after the frame they act at, at the first frame still to be
+    /// processed.
     late: u64,
     /// The driven scratch, as many blocks as the largest parameter count of its boxes
     /// ([`DrivenValues::lend`]), none when no box has a parameter: one for the whole plan,
@@ -501,6 +504,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             lanes: Lanes::new(),
             rate,
             frame: 0,
+            quantum: patch.quantum(),
             late: 0,
             scratch,
         })
@@ -575,8 +579,10 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
         self.frame
     }
 
-    /// How many changes were applied after their frame, each at the first frame still to be
-    /// processed (decision 4 of `spec/engine-design.md`, "Late events").
+    /// How many changes were applied after the frame they act at on its patch's grid
+    /// ([`EventQuantum::acting`]), each at the first frame still to be processed (decision 4
+    /// of `spec/engine-design.md`, "Late events"): a change stamped before a block but acting
+    /// within it or later is delayed, not late.
     #[must_use]
     pub const fn late(&self) -> u64 {
         self.late
@@ -606,11 +612,12 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     }
 
     /// Runs every box once, as [`Plan::process`] does, applying the leading changes of
-    /// `changes` stamped before the block's end, each at its frame, and returns how many it
-    /// took: the caller keeps the rest for a later block (its pending queue, sorted by frame,
-    /// decision 23 of `spec/engine-design.md`). A change stamped before the block's first
-    /// frame is applied at it and counted late ([`Plan::late`]); one before a change given
-    /// earlier, at that change's frame; several of one parameter at one frame, in the order
+    /// `changes` acting before the block's end, each at the frame it acts at on its patch's
+    /// grid ([`Patch::quantum`], [`EventQuantum::acting`]: its own frame, by default), and
+    /// returns how many it took: the caller keeps the rest for a later block (its pending
+    /// queue, sorted by frame, decision 23 of `spec/engine-design.md`). A change acting before
+    /// the block's first frame is applied at it and counted late ([`Plan::late`]); one
+    /// acting before a change given earlier, at that change's frame; several of one parameter at one frame, in the order
     /// given, the last winning. A change of a parameter no box of the plan has at its place
     /// ([`Plan::param`] of another plan) is taken and changes nothing.
     ///
@@ -625,18 +632,18 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
         let end = frame_after(self.frame, N);
         let taken = changes
             .iter()
-            .take_while(|change| change.frame < end)
+            .take_while(|change| self.quantum.acting(change.frame) < end)
             .count();
         let changes = changes.get(..taken).unwrap_or_default();
         self.render(out, changes);
         taken
     }
 
-    /// Renders the next block applying `changes`, every one stamped before its end.
+    /// Renders the next block applying `changes`, every one acting before its end.
     fn render(&mut self, out: &mut [Block<S, N>], changes: &[Change]) {
         let start = self.frame;
         for change in changes {
-            if change.frame < start {
+            if self.quantum.acting(change.frame) < start {
                 self.late = self.late.saturating_add(1);
             }
             for instance in Option::into_iter(self.instances.get_mut(change.param.instance)) {
@@ -674,7 +681,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
                     Some(scratch) if !drive.holds() => {
                         let blocks = scratch.lend(drive.values().spec());
                         let node = (instance.node, index);
-                        if drive.fill(blocks, changes, node, start, self.rate) {
+                        if drive.fill(blocks, changes, node, (start, self.quantum), self.rate) {
                             None
                         } else {
                             Some(scratch)
