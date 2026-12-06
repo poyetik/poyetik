@@ -304,6 +304,13 @@ function said(message: string): string {
  * @returns The drawing, or why there is none.
  * @throws {Error} What the page module throws when asked for a shader or the thresholds.
  */
+export function gpuSquare<H extends Handles>(gpu: Gpu<H>, canvas: () => CanvasGpu<H> | null, source: GpuSource, size: { readonly width: number; readonly height: number }, onEnded: (ending: Ending) => void, alive?: () => boolean): Promise<GpuSetup>;
+/**
+ * The square on a GPU the page may lack, its handles typed only as {@link Handles}: see the
+ * overload above, whose `H` a GPU given carries.
+ */
+export function gpuSquare(gpu: Gpu<Handles> | undefined, canvas: () => CanvasGpu<Handles> | null, source: GpuSource, size: { readonly width: number; readonly height: number }, onEnded: (ending: Ending) => void, alive?: () => boolean): Promise<GpuSetup>;
+/** The square on the GPU: see the overloads above. */
 export async function gpuSquare<H extends Handles>(gpu: Gpu<H> | undefined, canvas: () => CanvasGpu<H> | null, source: GpuSource, size: { readonly width: number; readonly height: number }, onEnded: (ending: Ending) => void, alive: () => boolean = () => true): Promise<GpuSetup> {
   const rowBytes = size.width * BYTES.displayPixel;
   /** No drawing, for `reason` of `kind`. */
