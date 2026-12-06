@@ -3,7 +3,7 @@
 //! stays within the factor of the description's bytes the specification states, derived from
 //! the reader's structures, at the largest description and for one byte more; and what a
 //! description makes a box hold, as its counts, the engine block and the precision give it,
-//! each term measured.
+//! each term measured, and the blocks driving its parameters refilled without the heap.
 
 #![forbid(unsafe_code)]
 
@@ -30,7 +30,8 @@ mod tests {
         ObjectSpec, ParamSpec, ParamValues, Patch, Plan, PortSpec, Sample, SampleRate, Spec,
         Values,
     };
-    use audio_testkit::{heap_bytes_during, heap_reserved_during};
+    use audio_testkit::matrix::ENGINE_BLOCK_SIZES;
+    use audio_testkit::{heap_bytes_during, heap_operations_during, heap_reserved_during};
 
     /// A description up to its inlets: version 1, live-capable, no instantaneous response, a
     /// name and a description of one byte.
@@ -807,9 +808,55 @@ mod tests {
             "{count} at {LARGEST}"
         );
         assert_eq!(
+            [refilled::<SMALLEST>(spec), refilled::<LARGEST>(spec)],
+            [SMALLEST, LARGEST],
+            "{count} refilled at both ends"
+        );
+        assert_eq!(
             on_host(count, 0, LARGEST, 0) - on_host(count, 0, SMALLEST, 0),
             count * (LARGEST - SMALLEST) * size_of::<Binary64>(),
             "the term of the blocks"
+        );
+    }
+
+    /// Checks that the blocks driving `spec`'s parameters at the engine block `N`, once made,
+    /// are refilled without a heap operation, then returns `N`. That a refill writes every
+    /// value as a fresh one is audio-core's
+    /// `refills_a_used_instance_as_a_fresh_one_is_made`.
+    fn refilled<const N: usize>(spec: &Spec) -> usize {
+        let mut driven = DrivenValues::<N>::within(spec, |_, _, _| 0.0_f64);
+        let ((), operations) = heap_operations_during(|| {
+            driven.refill(|_, _, frame| {
+                if frame == N.saturating_sub(1) {
+                    1.0_f64
+                } else {
+                    0.5_f64
+                }
+            });
+        })
+        .expect("counting");
+        assert_eq!(operations, 0, "refilled at {N} without the heap");
+        N
+    }
+
+    #[test]
+    fn refills_the_driven_values_without_the_heap_at_every_engine_block() {
+        let spec = still::<OneParam, 1>(0, 0);
+        assert_eq!(
+            [
+                refilled::<1>(&spec),
+                refilled::<16>(&spec),
+                refilled::<32>(&spec),
+                refilled::<64>(&spec),
+                refilled::<128>(&spec),
+                refilled::<256>(&spec),
+                refilled::<441>(&spec),
+                refilled::<512>(&spec),
+                refilled::<1024>(&spec),
+                refilled::<1_048_576>(&spec),
+            ],
+            ENGINE_BLOCK_SIZES,
+            "every engine block of the matrix, the largest included"
         );
     }
 

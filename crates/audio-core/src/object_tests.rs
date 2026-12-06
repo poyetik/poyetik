@@ -1223,6 +1223,72 @@ fn drives_with_each_value_picked_its_range_accepts_else_the_default() {
     );
 }
 
+/// A used instance, refilled, against a fresh one: each value of the first fill differs from
+/// the second's, so that a refill leaving any frame or parameter as it was shows.
+#[test]
+fn refills_a_used_instance_as_a_fresh_one_is_made() {
+    // `a` accepts -1 to 2 (default 0.5), `b` 0 to 20,000 (default 440).
+    let second = |index: usize, frame: usize| match (index, frame) {
+        (0, 0) => -0.0_f64,
+        (0, 1) => 2.0_f64.next_up(),
+        (0, 2) => -1e-300_f64,
+        (0, _) => 0.1_f64,
+        (_, 0) => f64::NAN,
+        (_, 1) => SMALLEST,
+        (_, 2) => -SMALLEST,
+        (_, _) => 20_000.0_f64,
+    };
+    let bits = |driven: &DrivenValues<4>| -> Vec<[u64; 4]> {
+        driven
+            .blocks
+            .iter()
+            .map(|block| block.map(|value| value.raw().to_bits()))
+            .collect()
+    };
+    let mut used = DrivenValues::<4>::within(
+        &TWO,
+        |index, _, _| {
+            if index == 0 { 1.5_f64 } else { 7.0_f64 }
+        },
+    );
+    assert_eq!(
+        bits(&used),
+        [[1.5_f64.to_bits(); 4], [7.0_f64.to_bits(); 4]],
+        "the first fill, apart from every value of the second"
+    );
+    let mut refilled = Vec::new();
+    used.refill(|index, param, frame| {
+        refilled.push((index, param.name(), frame));
+        second(index, frame)
+    });
+    let mut made = Vec::new();
+    let fresh = DrivenValues::<4>::within(&TWO, |index, param, frame| {
+        made.push((index, param.name(), frame));
+        second(index, frame)
+    });
+    assert_eq!(refilled, made, "the same calls, in the same order");
+    assert_eq!(
+        bits(&used),
+        [
+            [
+                0x8000_0000_0000_0000,
+                0.5_f64.to_bits(),
+                0x8000_0000_0000_0000,
+                0x3fb9_9999_9999_999a,
+            ],
+            [
+                440.0_f64.to_bits(),
+                SMALLEST.to_bits(),
+                440.0_f64.to_bits(),
+                20_000.0_f64.to_bits(),
+            ],
+        ],
+        "every value written as within writes it"
+    );
+    assert_eq!(bits(&used), bits(&fresh), "as a fresh one, bit for bit");
+    assert!(Spec::ptr_eq(used.spec(), &TWO), "of its box type still");
+}
+
 #[test]
 fn keeps_the_box_type_its_values_were_checked_against() {
     let given = ParamValues::of(&TWO, &wide([0.25_f64, 1000.0_f64])).expect("within range");

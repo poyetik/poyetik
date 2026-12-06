@@ -1053,7 +1053,8 @@ impl ParamValues {
 /// ```
 ///
 /// Built off the audio thread: [`DrivenValues::of`] takes the blocks it is given, allocating
-/// nothing more, and an instance is given it by reference.
+/// nothing more, and an instance is given it by reference; [`DrivenValues::refill`] writes
+/// the next values in the same blocks, without the heap.
 #[derive(Debug, Clone)]
 pub struct DrivenValues<const N: usize = BLOCK_SIZE> {
     /// The box type the values were checked against.
@@ -1108,18 +1109,25 @@ impl<const N: usize> DrivenValues<N> {
     /// caller trying values of every range (the box laws) drives a box with values of its
     /// box type whatever it picks, with no error to handle; a rule of those callers, not the
     /// engine's, as [`ParamValues::within`] says. Made on the heap, at any engine block: an
-    /// array of the largest would not fit a thread's stack.
+    /// array of the largest would not fit a thread's stack; [`DrivenValues::refill`] then
+    /// writes the next block's values in the same blocks.
     #[must_use]
-    pub fn within(spec: &Spec, mut pick: impl FnMut(usize, &ParamSpec, usize) -> f64) -> Self {
-        let mut blocks = silent_blocks::<Binary64, N>(spec.params.len());
-        for (index, (block, param)) in blocks.iter_mut().zip(spec.params()).enumerate() {
+    pub fn within(spec: &Spec, pick: impl FnMut(usize, &ParamSpec, usize) -> f64) -> Self {
+        let mut values = Self::scratch(spec, spec.params.len());
+        values.refill(pick);
+        values
+    }
+
+    /// Writes in its blocks the values of its box type that `pick` picks, as
+    /// [`DrivenValues::within`] makes them, the same calls in the same order giving the same
+    /// bits, without the heap: so that whoever drives an instance block after block outside a
+    /// plan (a host, a module, a test) makes its blocks once, at any engine block, then
+    /// refills them.
+    pub fn refill(&mut self, mut pick: impl FnMut(usize, &ParamSpec, usize) -> f64) {
+        for (index, (block, param)) in self.blocks.iter_mut().zip(self.spec.params()).enumerate() {
             for (frame, value) in block.iter_mut().enumerate() {
                 *value = param.kept(pick(index, param, frame));
             }
-        }
-        Self {
-            spec: Arc::clone(spec),
-            blocks,
         }
     }
 
