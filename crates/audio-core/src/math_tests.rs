@@ -1949,7 +1949,9 @@ fn flushes_as_each_host(
         .collect();
     let (default, ieee) = results(fpenv::host::DEFAULT);
     assert_eq!(
-        default & fpenv::host::FLUSHING,
+        // Only the bits that flush: the default word of x86_64 holds the exception masks,
+        // which `FLUSHING` sets too.
+        default & fpenv::host::FLUSHING & !fpenv::host::DEFAULT,
         0,
         "{format}: no flush in the default mode"
     );
