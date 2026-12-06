@@ -1,7 +1,7 @@
 # Quality: runs `cargo xtask check --full`: every check, every mutant, split into the parts of
 # `cargo xtask list --full --parts`, one job each, in parallel; the parts gate of xtask proves
 # that together they run every step of the full check once. The pre-push hook runs
-# `cargo xtask check`, which mutation tests only the changes; only this run proves the rest.
+# `cargo xtask check --light`, which runs no mutation testing, but for a tag; this run proves the mutants.
 # On demand, because the full check is long and commits are frequent: on a push only when the
 # last commit's message holds [ci] alone on a line (xtask refuses it anywhere else), on every
 # pull request, and by hand (Run workflow). A push whose marker names parts ([ci gates
@@ -175,6 +175,22 @@ jobs:
           path: mutants.out/unviable*.txt
           if-no-files-found: ignore
 
+      # The oracle's mutation testing runs in two halves, each a part of its own: each
+      # half's report, and the package part's coverage summary, which the final part reads
+      # whole.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: contains(fromJSON('["tooling-oracle-mutation-0","tooling-oracle-mutation-1"]'), matrix.part)
+        with:
+          name: stryker-${{ matrix.part }}
+          path: tooling/oracle/reports/mutation/mutation.json
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.part == 'tooling-oracle'
+        with:
+          name: coverage-tooling-oracle
+          path: tooling/oracle/coverage/coverage-summary.json
+          if-no-files-found: ignore
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -236,6 +252,15 @@ jobs:
         with:
           pattern: unviable-*
           path: mutants.out/shards
+      # The halves' mutation reports, and the coverage summary their gates read.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: stryker-*
+          path: mutants.out/shards
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-tooling-oracle
+          path: tooling/oracle/coverage
 
       - name: cargo xtask check --full --part final
         run: cargo xtask check --full --part final

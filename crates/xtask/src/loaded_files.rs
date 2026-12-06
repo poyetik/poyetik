@@ -8,8 +8,8 @@ use crate::{
     release::CARGO_TOML,
     runner::{Ran, Runner},
     rust_source::{RustSource, Token, TokenKind, close_of, quoted},
-    steps::{Cmd, Dir, Failure, add_untracked, fused_args, remedied, step_verdict},
-    test_code::under_root,
+    steps::{Cmd, Dir, Failure, add_untracked, fused_args, optimized_args, remedied, step_verdict},
+    test_code::{VERSION_VARIABLES, under_root},
     workflow::{NODE_VERSION_FILE, WORKFLOW, workflow_gate},
     workspace::{
         CargoWorkspace, NATIVE_PACKAGES, NATIVE_TARGETS, PORTABILITY_PACKAGES, PORTABILITY_TARGETS,
@@ -195,7 +195,11 @@ pub struct LoadedCommand {
 /// On the host: every library and binary of the workspace without its tests (`cargo
 /// check`), then what the Rust tests step builds (`cargo test --no-run`, its builds
 /// reused), of which only the builds of tests are read. Then the fused test build's own
-/// builds ([`fused_command`](crate::steps::fused_command) with `--no-run`, which the fused step reuses), the crates of
+/// builds ([`fused_command`](crate::steps::fused_command) with `--no-run`, which the fused
+/// step reuses) and the optimized test build's
+/// ([`optimized_command`](crate::steps::optimized_command), likewise; only its builds of
+/// tests read, as the Rust tests step's, its libraries and binaries compiled from the same
+/// files as the first build's, since an optimization level sets no `cfg`), the crates of
 /// both libraries for each of [`PORTABILITY_TARGETS`] ([`PORTABILITY_PACKAGES`], with [`WASM_PACKAGES`] for
 /// [`WASM_TARGET`]) and the native crates, their tests included, for each of
 /// [`NATIVE_TARGETS`] ([`NATIVE_PACKAGES`]), each checked (`cargo check`: type-checked, no
@@ -226,6 +230,11 @@ pub fn loaded_files_commands() -> Vec<LoadedCommand> {
             &[fused_args(), vec!["--no-run", JSON]].concat(),
             false,
             Some("fused"),
+        ),
+        cargo(
+            &[optimized_args(), vec!["--no-run", JSON]].concat(),
+            true,
+            Some("optimized"),
         ),
     ];
     // Every other workspace's builds, as the root's: the GPU renderer's.
@@ -306,6 +315,9 @@ pub struct Loaded {
     /// Every file rustc read, relative to the workspace root when below it, with no `.` or
     /// `..` left, in its order.
     pub(crate) files: Vec<String>,
+    /// Every variable of the environment rustc records the build read (`env!`,
+    /// `option_env!`, a macro expanding to either), by its name, in its order.
+    pub(crate) variables: Vec<String>,
 }
 
 /// The files of each build cargo made running `commands` ([`loaded_files_commands`]):
@@ -358,6 +370,7 @@ pub(crate) fn loaded_files(
                 configuration: command.configuration,
                 of_tests,
                 files,
+                variables: dep_info_variables(&text),
             });
         }
     }
@@ -457,6 +470,19 @@ pub(crate) fn dep_info_files(text: &str) -> Result<Vec<String>, String> {
         files.push(file.replace("\\ ", " "));
     }
     Ok(files)
+}
+
+/// The variables of the environment a dep-info file of rustc records the build read: one
+/// comment `# env-dep:<name>` each, followed by `=<value>` when the variable was set.
+pub(crate) fn dep_info_variables(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("# env-dep:"))
+        .map(|read| {
+            read.split_once('=')
+                .map_or(read, |(name, _)| name)
+                .to_owned()
+        })
+        .collect()
 }
 
 /// `file`, as a build of `workspace` names it, from the repository's root `root`
@@ -571,7 +597,9 @@ pub(crate) fn loaded_files_of_the_workspace(runner: &mut dyn Runner) -> Result<(
 /// `VALIDATED_SHADERS`), every Rust file read that git does not track, every file named as
 /// test code a build of the code reads, every other file such a build reads outside its crate's `src/`,
 /// and every Rust file only tests read that is not named as test code, each with the build
-/// that read it.
+/// that read it; and every read of a variable of
+/// `VERSION_VARIABLES` rustc records, so that a version commit changes nothing the code
+/// reads (`version_change`), a third-party macro's read included.
 pub fn loaded_files_gate(loaded: &[Loaded], tracked: &[String]) -> Result<(), Failure> {
     let code: BTreeSet<&str> = loaded
         .iter()
@@ -594,6 +622,14 @@ pub fn loaded_files_gate(loaded: &[Loaded], tracked: &[String]) -> Result<(), Fa
                 .map(|configuration| format!(", {configuration}"))
                 .unwrap_or_default()
         );
+        for name in &build.variables {
+            if VERSION_VARIABLES.contains(&name.as_str()) {
+                problems.push(format!(
+                    "{what} reads `{name}`, the version, which a version commit changes \
+                     without widening the mutation testing"
+                ));
+            }
+        }
         for file in &build.files {
             let rust = rust_file(file);
             let test_data = build.of_tests

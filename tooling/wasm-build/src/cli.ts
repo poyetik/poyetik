@@ -1,12 +1,13 @@
-// The two build commands of a package's WebAssembly modules, with everything they touch
-// injected: building the modules into its dist/ (pnpm build:wasm) and checking that each is
-// reproducible (pnpm test:reproducible). The entry points of each package (its
-// scripts/build-wasm.ts and scripts/reproducible.ts) only wire them to the real process,
-// files and cargo, with the package's modules.
+// The three build commands of a package's WebAssembly modules, with everything they touch
+// injected: building the modules into its dist/ (pnpm build:wasm), checking that each is
+// reproducible (pnpm test:reproducible), and building each with the IR of its crates
+// emitted for the zero tests gate of cargo xtask check (pnpm test:ir). The entry points of
+// each package (its scripts/build-wasm.ts, scripts/reproducible.ts and scripts/ir.ts) only
+// wire them to the real process, files and cargo, with the package's modules.
 import { createHash } from "node:crypto";
 import { oneLine } from "@poyetik/config/one-line";
 import { join, resolve } from "node:path";
-import { artifactPath, BuildError, cargoArgs, cargoHomeOf, commandFailure, commitHashOf, encodedRustflags, filesOf, privatePaths, reproducibilityProblems, sysrootOf, type Toolchain, type WasmModule } from "./wasm.ts";
+import { artifactPath, BuildError, cargoArgs, cargoHomeOf, commandFailure, commitHashOf, EMIT_IR, encodedRustflags, filesOf, irFilesOf, irProblem, privatePaths, reproducibilityProblems, sysrootOf, type Toolchain, type WasmModule } from "./wasm.ts";
 
 /** What the commands need from the outside world. */
 export interface Io {
@@ -63,23 +64,31 @@ function toolchainOf(io: Io): Toolchain {
 
 /**
  * Builds `module` reproducibly with `toolchain` in the target directory `targetDir`, given
+ * its own variables whatever the environment holds, and rustc `extra` after the flags of
+ * every build; returns cargo's messages.
+ * @throws {BuildError} when cargo fails.
+ */
+function cargoBuild(io: Io, module: WasmModule, toolchain: Toolchain, targetDir: string, extra: readonly string[]): string {
+  const env = {
+    ...io.env,
+    ...module.env,
+    CARGO_ENCODED_RUSTFLAGS: [encodedRustflags(cargoHomeOf(io.env, io.home, io.repository), io.repository, toolchain), ...extra].join("\u001f"),
+    CARGO_TARGET_DIR: targetDir,
+  };
+  try {
+    return io.run("cargo", cargoArgs(module), { cwd: io.repository, env });
+  } catch (error) {
+    throw new BuildError(commandFailure(`cargo build of the ${module.label}`, error));
+  }
+}
+
+/**
+ * Builds `module` reproducibly with `toolchain` in the target directory `targetDir`, given
  * its own variables whatever the environment holds, and returns its path.
  * @throws {BuildError} when cargo fails, or does not report the module.
  */
 function build(io: Io, module: WasmModule, toolchain: Toolchain, targetDir: string): string {
-  const env = {
-    ...io.env,
-    ...module.env,
-    CARGO_ENCODED_RUSTFLAGS: encodedRustflags(cargoHomeOf(io.env, io.home, io.repository), io.repository, toolchain),
-    CARGO_TARGET_DIR: targetDir,
-  };
-  let messages: string;
-  try {
-    messages = io.run("cargo", cargoArgs(module), { cwd: io.repository, env });
-  } catch (error) {
-    throw new BuildError(commandFailure(`cargo build of the ${module.label}`, error));
-  }
-  return artifactPath(messages, module);
+  return artifactPath(cargoBuild(io, module, toolchain, targetDir, []), module);
 }
 
 /** Why the file operation that threw `error` failed: its error code (`ENOSPC`), else its message. */
@@ -149,7 +158,12 @@ export type Modules = readonly [WasmModule, ...WasmModule[]];
  * rebuild them all, every time.
  */
 function targetDirOf(io: Io, module: WasmModule): string {
-  return join(resolve(io.repository, io.env["CARGO_TARGET_DIR"] ?? "target"), "wasm-build", module.file);
+  return join(cargoTargetOf(io), "wasm-build", module.file);
+}
+
+/** The directory cargo would use: `CARGO_TARGET_DIR`, relative to the repository, or the repository's `target`. */
+function cargoTargetOf(io: Io): string {
+  return resolve(io.repository, io.env["CARGO_TARGET_DIR"] ?? "target");
 }
 
 /**
@@ -245,6 +259,50 @@ export function reproducibleMain(io: Io, args: readonly string[], modules: Modul
     }),
   );
   return Math.max(outcome, ...removed);
+}
+
+/**
+ * `pnpm test:ir`: builds each of `modules` in turn as `pnpm build:wasm` does, in its target
+ * directory ({@link targetDirOf}), then again with the LLVM IR of its crates emitted
+ * ({@link EMIT_IR}), in a target directory of its own, `ir/<file>` of the one cargo would
+ * use, kept for the gate that reads it; checks that both builds are the same bytes, and
+ * prints, for each module that is, one JSON line: its file, the path of its build with the
+ * IR and the paths of that IR ({@link irFilesOf}), which `cargo xtask check`'s zero tests
+ * gate reads; for each that is not, why. When any is not, one `error:` line counting them.
+ * Returns the exit code.
+ */
+export function irMain(io: Io, args: readonly string[], modules: Modules): number {
+  const answered = usage(
+    io,
+    "test:ir",
+    args,
+    `usage: pnpm test:ir [help]\n  build the ${modules.map((module) => module.label).join(", the ")} again with the IR of their crates emitted, check that each is the same bytes as its build, and print where its IR is`,
+  );
+  if (answered !== undefined) {
+    return answered;
+  }
+  return reported(io, () => {
+    const toolchain = toolchainOf(io);
+    const read = (path: string): Uint8Array => onFiles(`read ${path}`, () => io.read(path));
+    let failing = 0;
+    for (const module of modules) {
+      const built = read(build(io, module, toolchain, targetDirOf(io, module)));
+      const messages = cargoBuild(io, module, toolchain, join(cargoTargetOf(io), "ir", module.file), [EMIT_IR]);
+      const wasm = artifactPath(messages, module);
+      const problem = irProblem(built, read(wasm), module);
+      if (problem === undefined) {
+        io.out(JSON.stringify({ file: module.file, wasm, ir: irFilesOf(messages, wasm, module) }));
+      } else {
+        failing += 1;
+        io.out(problem);
+      }
+    }
+    if (failing > 0) {
+      io.err(`error: ${String(failing)} of ${String(modules.length)} module(s) differ when built with their IR emitted`);
+      return 1;
+    }
+    return 0;
+  });
 }
 
 /**

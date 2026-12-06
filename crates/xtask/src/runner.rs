@@ -13,8 +13,8 @@ use std::time::Instant;
 use crate::{
     changes::nul_separated,
     preflight::{
-        Environment, cargo_config_candidates, holds_a_manifest, node_config_candidates,
-        vulkan_searched,
+        Environment, LibraryRoots, cargo_config_candidates, foreign_library_dirs, holds_a_manifest,
+        is_a_manifest, node_config_candidates, vulkan_override, vulkan_searched,
     },
     steps::{Cmd, Dir},
 };
@@ -164,6 +164,14 @@ pub trait Runner {
     ///
     /// Returns an error when the file cannot be read.
     fn read(&mut self, path: &str) -> io::Result<String>;
+
+    /// Reads a file below the repository root as bytes, whatever they hold (a
+    /// WebAssembly module).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file cannot be read.
+    fn read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>>;
 
     /// Empties a directory below the repository root, creating it if needed.
     ///
@@ -561,6 +569,41 @@ fn existing(path: &Path) -> Option<String> {
 }
 
 impl SystemRunner {
+    /// Where the library paths cargo sets may lead: the target directory (`CARGO_TARGET_DIR`,
+    /// else `target` at `root`) and the sysroot of the toolchain the checks run (as `rustc`
+    /// names it at the root), each resolved, none that cannot be (an entry into it is then
+    /// refused, and the tools' check names why `rustc` did not answer); and the fallback
+    /// entries cargo appends on macOS, `$HOME/lib` among them while `HOME` is absolute (cargo
+    /// appends none for an unset or empty one, and a relative one would lead elsewhere for
+    /// each program); `variable` reads the environment.
+    fn library_roots(
+        &mut self,
+        root: &Path,
+        variable: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    ) -> LibraryRoots {
+        let target = variable("CARGO_TARGET_DIR")
+            .filter(|dir| !dir.is_empty())
+            .map_or_else(|| root.join("target"), PathBuf::from);
+        let sysroot = self
+            .capture(&Cmd::new("rustc", &["--print", "sysroot"], Dir::Root))
+            .ok()
+            .map(|named| PathBuf::from(named.trim()));
+        LibraryRoots {
+            under: [Some(target), sysroot]
+                .into_iter()
+                .flatten()
+                .filter_map(|dir| std::fs::canonicalize(dir).ok())
+                .collect(),
+            cargo_fallbacks: variable("HOME")
+                .map(PathBuf::from)
+                .filter(|home| home.is_absolute())
+                .map(|home| home.join("lib"))
+                .into_iter()
+                .chain(["/usr/local/lib", "/usr/lib"].map(PathBuf::from))
+                .collect(),
+        }
+    }
+
     /// The program of the Node.js that runs for the checks, as it names itself
     /// (`process.execPath`, never a shim's path), or none when it cannot be asked, which the
     /// tools' check refuses.
@@ -606,6 +649,10 @@ impl Runner for SystemRunner {
 
     fn read(&mut self, path: &str) -> io::Result<String> {
         std::fs::read_to_string(self.root.join(path))
+    }
+
+    fn read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>> {
+        std::fs::read(self.root.join(path))
     }
 
     fn fresh_dir(&mut self, path: &str) -> io::Result<()> {
@@ -740,6 +787,16 @@ impl Runner for SystemRunner {
             .filter_map(|path| existing(&path))
             .collect(),
             vulkan_searched: vulkan_searched(&|name| std::env::var_os(name), &holds_a_manifest),
+            vulkan_overrides: vulkan_override(
+                &|name| std::env::var_os(name),
+                &holds_a_manifest,
+                &is_a_manifest,
+            ),
+            foreign_library_dirs: foreign_library_dirs(
+                &|name| std::env::var_os(name),
+                &self.library_roots(&root, &|name| std::env::var_os(name)),
+                &|path| std::fs::canonicalize(path).ok(),
+            ),
         }
     }
 }

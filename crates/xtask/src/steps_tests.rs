@@ -4,10 +4,10 @@ use core::num::NonZeroUsize;
 use std::path::Path;
 
 use crate::tests::{
-    CHANGES_MODE, FAKE_JOBS, HISTORY_LINES, LICENSE_LINES, METADATA, PACKAGE, PINS_LISTED,
-    added_builds, added_package_steps, cite, command_lines, elapsed, failed, fixture_metadata,
-    one_mutant, passing, run_cli, scratch, targets_metadata, test_code_gate, test_data_gate,
-    untested_targets_gate, unviable_names_gate, visual_binaries, visual_crates, visual_steps,
+    CHANGES_MODE, FAKE_JOBS, HISTORY_LINES, LICENSE_LINES, METADATA, PACKAGE, PINS_LISTED, cite,
+    command_lines, elapsed, expected_checks, failed, fixture_metadata, one_mutant, passing,
+    run_cli, scratch, targets_metadata, test_code_gate, test_data_gate, untested_targets_gate,
+    unviable_names_gate, visual_binaries, visual_crates,
 };
 use crate::{
     Action, CARGO_TOML, CHANGELOG, Cmd, Coverage, Dir, EQUIVALENT_REVIEWED, Failure, MUTANTS_OUT,
@@ -60,6 +60,7 @@ const DEFAULT_PIPELINE: &[&str] = &[
     "history gate",
     "workflow gate",
     "parts gate",
+    "zero tests",
     "Root: pnpm audit --audit-level=low",
     "license gate",
     "stryker config gate",
@@ -77,6 +78,7 @@ const DEFAULT_PIPELINE: &[&str] = &[
     "doc tests",
     "loaded files gate",
     "fused build",
+    "optimized build",
     "Root: cargo build --package audio-core --package audio-boxes --package audio-patch --package audio-hash --package audio-host --package visual-core --package visual-boxes --package visual-hash --package visual-host --package coordinator --locked --target aarch64-apple-darwin",
     "Root: cargo build --package audio-core --package audio-boxes --package audio-patch --package audio-hash --package audio-host --package visual-core --package visual-boxes --package visual-hash --package visual-host --package coordinator --locked --target x86_64-unknown-linux-gnu",
     "Root: cargo build --package audio-core --package audio-boxes --package audio-patch --package audio-hash --package audio-host --package visual-core --package visual-boxes --package visual-hash --package visual-host --package coordinator --locked --target wasm32-unknown-unknown",
@@ -123,8 +125,10 @@ const DEFAULT_PIPELINE: &[&str] = &[
     "Package(\"tooling/config\"): pnpm exec stryker run stryker.config.json --incremental --incrementalFile reports/stryker-incremental.json",
     "typescript reports gate of tooling/config",
     "typescript scope gate of tooling/config",
-    "fresh target/conformance",
+    "fresh target/conformance target/visual-conformance",
     "Root: cargo run --package audio-cli --locked --quiet -- export conformance target/conformance",
+    "Root: cargo run --release --package visual-cli --locked --quiet -- export conformance/visual target/visual-conformance",
+    "Root: cargo build --package visual-cli --locked --quiet",
     "Package(\"tooling/oracle\"): pnpm run typecheck",
     "Package(\"tooling/oracle\"): pnpm run lint",
     "Package(\"tooling/oracle\"): pnpm run test",
@@ -217,11 +221,11 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Unsafe code confined to the audited files",
     "Every root of both libraries denies its lints; every `no_std` crate built for every portability target or listed",
     "Cargo configuration: no build flag, a locked alias, the GPU workspace sharing the root's settings",
-    "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an error whole",
+    "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an error whole; a crate forcing a host mode runs its laws optimized",
     "The tests of each crate read only its declared test data; each Rust command-line tool's tests read the shared vectors",
     "Tests turned off only where no test can hide, doc tests kept, each compile_fail \
              naming its error code",
-    "Every function a review or a specification names exists, each new review naming its test; each reader of a file only a tool writes is named in the index",
+    "Every function a review or a specification names exists, each review naming its test; each reader of a file only a tool writes is named in the index",
     "Conformance (native)",
     "Visual conformance (native)",
     "Rust supply chain",
@@ -250,6 +254,8 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Commit messages, and a changelog entry for each change of behavior",
     "CI runs exactly the workflow xtask defines",
     "The parts of CI run every check of the full check once",
+    "Float tests of the shipped modules a flushing host can answer otherwise, each reviewed \
+     (built with their IR emitted, the same bytes)",
     "JavaScript vulnerabilities",
     "JavaScript licenses",
     "Stryker configurations hide no mutant",
@@ -267,6 +273,7 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Rust doc tests, the error code of each compile_fail checked",
     "Files rustc loads: tracked, in their crate, those of tests alone named as test code",
     "Boxes unchanged under the math layer's fused multiply-add option (a test build)",
+    "Host-mode laws unchanged on an optimized build (opt-level 2)",
     "Library portability (aarch64-apple-darwin)",
     "Library portability (x86_64-unknown-linux-gnu)",
     "Library portability (wasm32-unknown-unknown)",
@@ -310,8 +317,10 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Mutation testing of tooling/config (what changed since the last run)",
     "TypeScript coverage and mutation reports of tooling/config",
     "Every TypeScript source of tooling/config measured and mutated, or reviewed",
-    "Fresh conformance export directory",
+    "Fresh conformance export directories",
     "Conformance export (native WAV files)",
+    "Visual conformance export (the images of every visual case)",
+    "Build of visual-cli unoptimized, for the oracle's differential test",
     "Conformance oracle (independent, TypeScript): typecheck",
     "Conformance oracle (independent, TypeScript): lint",
     "Conformance oracle (independent, TypeScript): test",
@@ -730,6 +739,13 @@ fn retired_gate_operations() -> usize {
     conflict_gate_reads().checked_add(3).expect("a small count")
 }
 
+/// The operations of the commit hashes gate in a run of [`passing`], in the history step: its
+/// listing of the tracked files, and the reads the conflict marker gate makes of the
+/// attributes file and of every tracked text file ([`conflict_gate_reads`]).
+fn commit_hashes_operations() -> usize {
+    conflict_gate_reads().checked_add(1).expect("a small count")
+}
+
 /// The operations of the list counts gate in a run of [`passing`]: its listing of the files
 /// a sentence can be written in ([`crate::citation_sources`]), and the read of every file
 /// it gives, as the fake lists them (the new Rust files apart); and the source kinds gate's
@@ -756,14 +772,16 @@ fn list_counts_and_kinds_operations() -> usize {
 }
 
 /// The operations of the retired patterns, runnable hints, list counts, source kinds,
-/// hermetic git and delegating constructor gates in a run of [`passing`]: the last two list and
-/// read the code files as the hints gate does, the READMEs apart.
+/// hermetic git, delegating constructor and commit hashes gates in a run of [`passing`]: the
+/// hermetic git and delegating constructor gates list and read the code files as the hints gate
+/// does, the READMEs apart.
 fn text_gate_operations() -> usize {
     let code_files = hint_gate_operations()
         .checked_sub(readme_reads().saturating_add(1))
         .expect("more reads than READMEs");
     [
         retired_gate_operations(),
+        commit_hashes_operations(),
         hint_gate_operations(),
         code_files,
         code_files,
@@ -919,39 +937,77 @@ fn tied_reads() -> usize {
     [5, PACKAGES.len(), crate::RUST_CRATES.len()].iter().sum()
 }
 
+/// Asserts that a passing run of the default check numbered its progress over every step.
+fn numbers_its_progress(text: &str) {
+    let checks = expected_checks(false);
+    assert!(
+        text.starts_with(&format!("▶ [1/{checks}] Tools and platform\n")),
+        "numbered progress: {text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "▶ [{}/{checks}] Roadmap checks: test:e2e\n  done in 1.5 s\n",
+            // The last package: then its Stryker run and its two gates, the Rust mutation
+            // testing's five steps, the visual corpus's two and the tree checked unchanged.
+            checks.saturating_sub(11)
+        )),
+        "the roadmap's step announced: {text}"
+    );
+    assert!(
+        text.ends_with(&format!(
+            "  done in 1.5 s\n✔ all {checks} checks passed in {}\n",
+            elapsed(checks)
+        )),
+        "summary: {text}"
+    );
+}
+
+/// The reads of the sources the fake gives a split package beyond one
+/// ([`crate::tests::extra_fake_sources`]): twelve each, by each package's reports gate, which
+/// reads every source for its disable comments, and by the gates of every TypeScript file
+/// (counted on a run, 2026-11-30).
+fn split_source_reads() -> usize {
+    crate::tests::extra_fake_sources().saturating_mul(12)
+}
+
 #[test]
 fn runs_every_step_and_reports_success() {
     let mut fake = passing();
-    let constants = shared_constants_reads(&fake);
+    let sources = shared_constants_reads(&fake).saturating_add(split_source_reads());
     let mut out = Vec::new();
     assert_eq!(
         run_steps(&check_steps(CHANGES_MODE), &mut fake, &mut out),
         Ok(()),
         "all green"
     );
-    // The fifty-sixth capture is the breaking rule's listing of the history, the
-    // fifty-seventh the GPU workspace's list of mutants, beside the root's, the fifty-eighth
-    // the proof record's version of the mutants' test runner, the last two the trees of the
-    // CPU reference in each workspace, then each workspace's resolved metadata for the
-    // build-time code gate. The refusal of a mutant left in place captures its search. The
-    // validated shaders gate lists the sources of the crates holding a shader, the README
-    // gate the specifications, and so does the gate of the names reviews and specifications
-    // cite, which also captures the merge base with main and the reviews there, and lists the
-    // TypeScript files, whose tests the index of the specifications names; the linked
-    // conformance gate lists the packages' crates and TypeScript files, and the shared
-    // constants gate the TypeScript files, and so does the module table gate. The visual
-    // corpus's mutation step empties its report, then captures the sources of the rendering
-    // code's crates, the merge base, the files changed since and the untracked files, in two
-    // listings (those no ignore names, and the code, test data and settings), which reach none
-    // of its inputs. The mutation step and the proof record each capture the index for the
-    // bytes git shows, and the proof record the untracked code, test data and settings. Each
-    // of the three readings of the tree's state (before the checks, after them, and the proof
-    // record's) captures the tracked files with their tags.
-    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 16, 37, 76, 4);
+    let ran = fake.ran.len();
+    // The fifty-sixth to fifty-eighth captures are the breaking, citation and released sections
+    // rules' listings of the history, the fifty-ninth the GPU workspace's list of mutants, beside
+    // the root's, the sixtieth the proof record's version of the mutants' test runner, the last two
+    // the trees of the CPU reference in each workspace, then each workspace's resolved metadata for
+    // the build-time code gate. The refusal of a mutant left in place captures its search. The
+    // validated shaders gate lists the sources of the crates holding a shader, the README gate the
+    // specifications, and so does the gate of the names reviews and specifications cite, which also
+    // lists the TypeScript files, whose tests the index of the specifications names; the linked conformance gate lists the
+    // packages' crates and TypeScript files, and the shared constants gate the TypeScript files,
+    // and so does the module table gate. The visual corpus's mutation step empties its report, then
+    // captures the sources of the rendering code's crates, the merge base, the files changed since
+    // and the untracked files, in two listings (those no ignore names, and the code, test data and
+    // settings), which reach none of its inputs. The mutation step and the proof record each
+    // capture the index for the bytes git shows, and the proof record the untracked code, test data
+    // and settings. Each of the three readings of the tree's state (before the checks, after them,
+    // and the proof record's) captures the tracked files with their tags.
+    // The zero tests step captures the IR build of each package that builds a module.
+    // The conformance export empties the visual corpus's export directory too.
+    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 80, 4);
     // Three of the commands are the doc tests' with their error codes checked: the
     // fixture's, then each workspace's; one per package another uses is its build, prepared
-    // for them.
-    let commands = 82 + 2 * (visual_crates() + visual_binaries()) + crate::needed_builds().len();
+    // for them; one is the visual corpus's export; one is the loaded-files gate's optimized
+    // build.
+    // One more command than the 84: the unoptimized build of visual-cli for the oracle's
+    // differential test.
+    let commands =
+        84 + 1 + 2 * (visual_crates() + visual_binaries()) + crate::needed_builds().len();
     let read = counted_reads()
         + tied_reads()
         // It reads the two license statements, README.md and CLAUDE.md, and CLAUDE.md, a
@@ -969,8 +1025,17 @@ fn runs_every_step_and_reports_success() {
         + text_gate_operations()
         + visual_reads()
         + added_package_operations()
-        // Each package's TypeScript sources, read by the shared constants gate.
-        + constants
+        // Each package's TypeScript sources, read by the shared constants gate, and those a
+        // split package holds beyond one, read by the gates of every source.
+        + sources
+        // The dependency information of the loaded-files gate's optimized build.
+        + 1
+        // The zero tests step: the module each package's IR build prints, then its register,
+        // which one gate reading every tracked text file reads too, the count of the fake's
+        // files above following the others (counted on a run, 2026-11-30).
+        + 3
+        + 1
+        + 1
         // Each file the math layer gate names, held by the fake as the gate requires it,
         // read by ten gates of Rust sources besides the conflict marker gate's read above.
         + 10 * crate::MATH_LAYER_NAMED.len()
@@ -1027,7 +1092,7 @@ fn runs_every_step_and_reports_success() {
             })
             .count();
     assert_eq!(
-        fake.ran.len(),
+        ran,
         tools + commands + emptied + listed + captured + written + read,
         "every operation of a default run, by kind: the tools the preflight asks, the \
          commands run, the directories emptied, what git lists, what is captured, the files \
@@ -1050,38 +1115,7 @@ fn runs_every_step_and_reports_success() {
             .contains(&"read target/coverage/xtask-main.json".to_owned()),
         "coverage reports read"
     );
-    let text = String::from_utf8(out).expect("utf-8 output");
-    // The GPU workspace's formatting, lints, documentation, tests, supply chain, CPU
-    // reference and time benchmark: seven; the coverage of the coordinating layer and of
-    // the page module: two; the builds prepared beyond the engine's.
-    // And the build-time code gate.
-    // And the refusal of a mutant left in place.
-    // And the retired patterns and runnable hints gates.
-    // And the visual corpus's mutation testing: its report emptied, then its run.
-    // And the source kinds, list counts, hermetic git, delegating constructor and register names
-    // gates.
-    let checks =
-        117 + visual_steps() + added_package_steps() + 7 + 2 + added_builds() + 1 + 1 + 2 + 2 + 5;
-    assert!(
-        text.starts_with(&format!("▶ [1/{checks}] Tools and platform\n")),
-        "numbered progress: {text}"
-    );
-    assert!(
-        text.contains(&format!(
-            "▶ [{}/{checks}] Roadmap checks: test:e2e\n  done in 1.5 s\n",
-            // The last package: then its Stryker run and its two gates, the Rust mutation
-            // testing's five steps, the visual corpus's two and the tree checked unchanged.
-            checks - 11
-        )),
-        "the roadmap's step announced: {text}"
-    );
-    assert!(
-        text.ends_with(&format!(
-            "  done in 1.5 s\n✔ all {checks} checks passed in {}\n",
-            elapsed(checks)
-        )),
-        "summary: {text}"
-    );
+    numbers_its_progress(&String::from_utf8(out).expect("utf-8 output"));
 }
 
 #[test]
@@ -1143,7 +1177,7 @@ fn reports_a_directory_that_cannot_be_emptied() {
     fake.broken = Some("fresh target/conformance".to_owned());
     assert_eq!(
         run_steps(&check_steps(CHANGES_MODE), &mut fake, &mut Vec::new()),
-        failed("Fresh conformance export directory: cannot empty target/conformance: busy"),
+        failed("Fresh conformance export directories: cannot empty target/conformance: busy"),
         "named and explained"
     );
 }
@@ -1170,7 +1204,7 @@ fn fails_when_unviable_files_are_missing_or_unreviewed() {
     assert_eq!(
         run_steps(&check_steps(CHANGES_MODE), &mut no_reviews, &mut Vec::new()),
         failed(format!(
-            "Every function a review or a specification names exists, each new review naming its test; each reader of a file only a tool writes is named in the index: cannot read \
+            "Every function a review or a specification names exists, each review naming its test; each reader of a file only a tool writes is named in the index: cannot read \
              {UNVIABLE_REVIEWED}: missing"
         )),
         "missing reviews"
@@ -1182,7 +1216,7 @@ fn fails_when_unviable_files_are_missing_or_unreviewed() {
     assert_eq!(
         run_steps(&check_steps(CHANGES_MODE), &mut unreviewed, &mut Vec::new())
             .map_err(|failure| failure.summary),
-        Err("Rust unviable mutants reviewed: unviable mutants must be reviewed in mutants-unviable.txt: not reviewed: crates/a/src/b.rs: replace f -> T with Default::default()".to_owned()),
+        Err("Rust unviable mutants reviewed: unviable mutants must be reviewed in mutants-unviable.txt: not reviewed: crates/visual-core/src/image.rs: replace f -> T with Default::default()".to_owned()),
         "unreviewed mutant"
     );
 }
@@ -1416,7 +1450,10 @@ const fn carries_its_problems_alone(action: &Action) -> bool {
         | Action::BuildTimeGate
         | Action::TypeScriptMutationGate { .. }
         | Action::TypeScriptReportsGate(_)
+        | Action::TypeScriptCoverageGate(_)
         | Action::TypeScriptScopeGate(_)
+        | Action::SplitReportsGate(..)
+        | Action::SplitScopeGate(..)
         | Action::UnsafeGate
         | Action::LibraryLintsGate
         | Action::UnviableGate(_)
@@ -1439,7 +1476,10 @@ const fn carries_its_problems_alone(action: &Action) -> bool {
         | Action::MutationProofRecorded
         | Action::FreshDirs(_)
         | Action::FusedBuild
+        | Action::OptimizedBuild
+        | Action::ZeroTests
         | Action::DocTests
+        | Action::DocCodesChecked
         | Action::TreeRecorded
         | Action::TreeUnchanged
         | Action::MutantLeftGate
@@ -1493,6 +1533,7 @@ fn loaded_files_refusals() -> Vec<String> {
                 configuration: None,
                 of_tests: false,
                 files: vec!["spec/x.json".to_owned()],
+                variables: Vec::new(),
             }],
             &[],
         )
@@ -1710,7 +1751,8 @@ fn checks_the_pins_in_the_history_of_main() {
         format!("capture {}", PINS_LISTED.0),
         "fed4560000000000000000000000000000000000\n\
              a6614dfa18a3b69634f7f581f711d3f509bb5115\n\
-             431b8a141a99759fb5c2a5adefd4fc551c43276c\n"
+             431b8a141a99759fb5c2a5adefd4fc551c43276c\n\
+             ee04972235e158a000f4eec8a317cd5323a38944\n"
             .to_owned(),
     );
     assert!(listed.is_some(), "the passing fake lists the pins");
@@ -1925,6 +1967,8 @@ fn reads_every_configuration_the_check_builds() {
                 built_configuration(cmd)
             } else if step.action == Action::FusedBuild {
                 built_configuration(&crate::fused_command())
+            } else if step.action == Action::OptimizedBuild {
+                built_configuration(&crate::optimized_command())
             } else {
                 None
             }
@@ -1977,6 +2021,28 @@ fn reads_every_configuration_the_check_builds() {
         ]
         .concat(),
         "the fused build's own units, not run"
+    );
+    let optimized = &crate::loaded_files_commands()[3];
+    assert_eq!(
+        (
+            optimized
+                .cmd
+                .args
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            optimized.tests_only
+        ),
+        (
+            [
+                crate::steps::optimized_args(),
+                vec!["--no-run", "--message-format=json-render-diagnostics"]
+            ]
+            .concat(),
+            true
+        ),
+        "the optimized build's own units, not run, its builds of tests alone read: an \
+         optimization level sets no cfg, so its libraries and binaries are the first build's"
     );
 }
 
@@ -2202,6 +2268,238 @@ fn requires_the_fused_build_to_have_run_with_its_option() {
         run_steps(&steps, &mut silent, &mut Vec::new()).map_err(|refused| refused.summary),
         Err("Boxes unchanged under the math layer's fused multiply-add option (a test build): the fused test build ran without its option: `test math::tests::is_built_with_the_fused_multiply_add_option ... ok` is missing from its output".to_owned()),
         "a build without the option fails"
+    );
+}
+
+/// A message of cargo recording a test of `package` built at `level`.
+fn built_test(package: &str, level: &str) -> String {
+    format!(
+        "{{\"reason\":\"compiler-artifact\",\"manifest_path\":\"/r/crates/{package}/Cargo.toml\",\"profile\":{{\"opt_level\":\"{level}\",\"test\":true}}}}"
+    )
+}
+
+#[test]
+fn requires_the_optimized_build_at_its_level_with_its_law() {
+    let every = [
+        "audio-boxes",
+        "audio-cli",
+        "audio-core",
+        "fpenv",
+        "visual-cli",
+    ];
+    let built = |level: &str, packages: &[&str]| -> String {
+        packages
+            .iter()
+            .map(|package| built_test(package, level) + "\n")
+            .collect()
+    };
+    let proof = "test object::tests::answers_alike_under_every_host_mode ... ok";
+    // A library built for the tests' dependencies, not a test, at another level: not read.
+    let dependency = "{\"reason\":\"compiler-artifact\",\"manifest_path\":\"/r/crates/audio-hash/Cargo.toml\",\"profile\":{\"opt_level\":\"0\",\"test\":false}}";
+    assert_eq!(
+        crate::optimized_gate(&format!(
+            "{dependency}\n{}{{\"reason\":\"build-finished\"}}\nrunning 1 test\n{proof}\n",
+            built("2", &every)
+        )),
+        Ok(()),
+        "every test at opt-level 2, and the law"
+    );
+    for (output, message) in [
+        (
+            format!("{}{proof}\n", built("2", &every[1..])),
+            "the optimized test build built no test of audio-boxes".to_owned(),
+        ),
+        (
+            format!("{proof}\n"),
+            "the optimized test build built no test of audio-boxes, audio-cli, audio-core, fpenv, \
+             visual-cli"
+                .to_owned(),
+        ),
+        (
+            format!(
+                "{}{}\n{proof}\n",
+                built("2", &every),
+                built_test("audio-core", "0")
+            ),
+            "the optimized test build built a test of audio-core at opt-level \"0\", not 2"
+                .to_owned(),
+        ),
+        (
+            format!("{}{proof}\n", built("3", &every)),
+            "the optimized test build built a test of audio-boxes at opt-level \"3\", not 2"
+                .to_owned(),
+        ),
+        (
+            format!("{{not json\n{proof}\n"),
+            "the optimized test build gave a message of cargo that is no JSON: key must be a \
+             string at line 1 column 2"
+                .to_owned(),
+        ),
+        (
+            built("2", &every),
+            format!(
+                "the optimized test build ran without its law: `{proof}` is missing from its \
+                 output"
+            ),
+        ),
+        (
+            format!(
+                "{}{}\n",
+                built("2", &every),
+                proof.replace("... ok", "... FAILED")
+            ),
+            format!(
+                "the optimized test build ran without its law: `{proof}` is missing from its \
+                 output"
+            ),
+        ),
+    ] {
+        assert_eq!(
+            crate::optimized_gate(&output),
+            failed(message),
+            "{output:?}"
+        );
+    }
+    assert_eq!(
+        crate::optimized_command().line(),
+        "cargo test --locked --package audio-boxes --package audio-cli --package audio-core --package fpenv \
+         --package visual-cli --target-dir target/optimized --config profile.dev.opt-level=2 \
+         --message-format=json-render-diagnostics -- --include-ignored",
+        "the command, written out"
+    );
+}
+
+#[test]
+fn refuses_a_failed_or_unoptimized_build_through_its_step() {
+    let built: String = [
+        "audio-boxes",
+        "audio-cli",
+        "audio-core",
+        "fpenv",
+        "visual-cli",
+    ]
+    .map(|package| built_test(package, "0") + "\n")
+    .concat();
+    let proof = "test object::tests::answers_alike_under_every_host_mode ... ok";
+    let steps: Vec<Step> = check_steps(CHANGES_MODE)
+        .into_iter()
+        .filter(|step| step.action == Action::OptimizedBuild)
+        .collect();
+    assert_eq!(steps.len(), 1, "one optimized build");
+    let mut broken = passing();
+    let _removed = broken
+        .files
+        .remove(&format!("capture {}", crate::optimized_command().line()));
+    assert_eq!(
+        run_steps(&steps, &mut broken, &mut Vec::new()),
+        failed(format!(
+            "Host-mode laws unchanged on an optimized build (opt-level 2): the optimized test build failed: `{}` exited with code 1: failed",
+            crate::optimized_command().line()
+        )),
+        "a build that failed"
+    );
+    let mut debug = passing();
+    let _replaced = debug.files.insert(
+        format!("capture {}", crate::optimized_command().line()),
+        format!("{built}{proof}\n"),
+    );
+    assert_eq!(
+        run_steps(&steps, &mut debug, &mut Vec::new()).map_err(|refused| refused.summary),
+        Err("Host-mode laws unchanged on an optimized build (opt-level 2): the optimized test build built a test of audio-boxes at opt-level \"0\", not 2".to_owned()),
+        "a build without the option fails"
+    );
+}
+
+#[test]
+fn refuses_a_crate_forcing_a_host_mode_unlisted() {
+    let source = |path: &str, text: &str| crate::RustSource::parse(path, text).expect("lexes");
+    let calling = "fn run() {\n    fpenv::host::as_host(WORD, || ());\n}\n";
+    assert_eq!(
+        crate::host_mode_crates_gate(&[
+            source("crates/audio-core/src/limiter_tests.rs", calling),
+            source("crates/fpenv/src/host.rs", "pub fn as_host() {}\n"),
+            // Never named in code: a doc, a comment, a string.
+            source(
+                "crates/audio-host/src/a.rs",
+                "//! Calls `as_host(…)`.\n// as_host(x)\nconst A: &str = \"as_host(x)\";\n",
+            ),
+            // In no crate of the list of crates.
+            source("tools/x.rs", calling),
+        ]),
+        Ok(()),
+        "only the listed crates call it"
+    );
+    for (sources, unlisted) in [
+        (
+            vec![source("crates/audio-host/src/lib_tests.rs", calling)],
+            "audio-host",
+        ),
+        (
+            vec![
+                source("crates/visual-core/src/a.rs", calling),
+                source("crates/audio-host/src/b.rs", calling),
+            ],
+            "audio-host, visual-core",
+        ),
+        // Written as a raw identifier.
+        (
+            vec![source(
+                "crates/audio-host/tests/c.rs",
+                "fn c() { r#as_host(); }\n",
+            )],
+            "audio-host",
+        ),
+        // With its type arguments, imported under an alias, passed as a value.
+        (
+            vec![source(
+                "crates/audio-host/src/lib_tests.rs",
+                "fn run() {\n    fpenv::host::as_host::<()>(WORD, || ());\n}\n",
+            )],
+            "audio-host",
+        ),
+        (
+            vec![source(
+                "crates/visual-core/src/a_tests.rs",
+                "use fpenv::host::as_host as forced;\nfn run() { forced(WORD, || ()); }\n",
+            )],
+            "visual-core",
+        ),
+        (
+            vec![source(
+                "crates/audio-testkit/src/b.rs",
+                "fn run() { [WORD].map(|w| (w, fpenv::host::as_host)); }\n",
+            )],
+            "audio-testkit",
+        ),
+    ] {
+        assert_eq!(
+            crate::host_mode_crates_gate(&sources),
+            failed(format!(
+                "every crate whose code forces a host mode (names `as_host`) must be in \
+                 HOST_MODE_PACKAGES, so that its laws run optimized too: {unlisted} is not"
+            )),
+            "{unlisted}"
+        );
+    }
+    let steps: Vec<Step> = check_steps(CHANGES_MODE)
+        .into_iter()
+        .filter(|step| step.action == Action::TestCodeGate)
+        .collect();
+    let mut unlisted = passing();
+    let _added = unlisted.files.insert(
+        "crates/audio-host/src/forced.rs".to_owned(),
+        calling.to_owned(),
+    );
+    assert_eq!(
+        run_steps(&steps, &mut unlisted, &mut Vec::new()).map_err(|refused| refused.summary),
+        Err(
+            "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an \
+             error whole; a crate forcing a host mode runs its laws optimized: every crate whose \
+             code forces a host mode (names `as_host`) must be in HOST_MODE_PACKAGES, so that \
+             its laws run optimized too: audio-host is not"
+                .to_owned()
+        ),
+        "refused through the test code step"
     );
 }
 
@@ -2844,11 +3142,11 @@ fn runs_the_static_gates_of_the_full_check_alone() {
             "Unsafe code confined to the audited files",
             "Every root of both libraries denies its lints; every `no_std` crate built for every portability target or listed",
             "Cargo configuration: no build flag, a locked alias, the GPU workspace sharing the root's settings",
-            "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an error whole",
+            "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an error whole; a crate forcing a host mode runs its laws optimized",
             "The tests of each crate read only its declared test data; each Rust command-line tool's tests read the shared vectors",
             "Tests turned off only where no test can hide, doc tests kept, each compile_fail \
              naming its error code",
-            "Every function a review or a specification names exists, each new review naming its test; each reader of a file only a tool writes is named in the index",
+            "Every function a review or a specification names exists, each review naming its test; each reader of a file only a tool writes is named in the index",
             "Rust supply chain",
             "Rust supply chain (GPU workspace)",
             "Every direct dependency reviewed",
@@ -3275,7 +3573,10 @@ fn runs_in_each_native_part_what_ci_cannot_prove() {
             crate::NativePart::Tests,
             "Rust tests",
             root,
-            vec!["Root: cargo test --workspace --locked -- --include-ignored".to_owned()],
+            vec![
+                "Root: cargo test --workspace --locked -- --include-ignored".to_owned(),
+                "optimized build".to_owned(),
+            ],
         ),
         (
             crate::NativePart::Audio,

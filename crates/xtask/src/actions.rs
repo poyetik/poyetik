@@ -10,6 +10,11 @@ use crate::{
     changes::{licenses, main_base, rust_mutants_of_changed_lines, rust_mutants_of_changes},
     citations::{citation_gate, citation_sources},
     cli::{bless, conformance},
+    commit_citations::{
+        CITATIONS_SINCE, breaking_marks_gate, changelog_at_command, changelog_commits_command,
+        citations_gate, citations_log_command, commit_hashes_gate, listed_commits, marked_commits,
+        released_history_gate,
+    },
     commits::SCOPES_SINCE,
     conflicts::{GIT_ATTRIBUTES, binary_suffixes, conflict_marker_gate},
     corpus::{CORPUS_EXEMPT, corpus_mutants},
@@ -19,9 +24,9 @@ use crate::{
         ts_coverage_gate,
     },
     dependencies::{
-        BUILD_TIME_REVIEWED, DEPENDENCIES_REVIEWED, build_time_gate, dependency_gate, library_gate,
-        merged_metadata, metadata_command, pin_gate, resolved_metadata_command, shared_tests_gate,
-        shared_versions_gate,
+        BUILD_TIME_REVIEWED, DEPENDENCIES_REVIEWED, build_time_gate, dependency_gate,
+        features_gate, library_gate, merged_metadata, metadata_command, pin_gate,
+        resolved_metadata_command, shared_tests_gate, shared_versions_gate,
     },
     exact_errors::exact_errors_gate,
     float::float_methods,
@@ -48,10 +53,10 @@ use crate::{
     reviews::{
         BYPASSES_REVIEWED, Disable, LinkedModule, STRYKER_CONFIG, Scope, bypass_gate,
         bypass_sources, code_words, disables, equivalent_gate, is_test, linked_conformance_gate,
-        membership_gate, mutants_list_command, package_check_gate, package_order_gate,
-        register_names_gate, scope_gate, shared_constants_gate, stryker_config_gate,
-        stryker_scripts_gate, test_exports_gate, ts_mutation_gate, unviable_gate,
-        unviable_reviews_gate,
+        membership_gate, merged_halves, mutants_list_command, package_check_gate,
+        package_order_gate, register_names_gate, scope_gate, shared_constants_gate,
+        stryker_config_gate, stryker_scripts_gate, test_exports_gate, ts_mutation_gate,
+        unviable_gate, unviable_reviews_gate,
     },
     runner::{CommandFailure, Exit, Failed, Runner},
     rust_source::RustSource,
@@ -59,7 +64,8 @@ use crate::{
         Action, Cmd, DOC_CODES_FIXTURE, DOC_TEST_PASS, Dir, Failure, MUTANTS_MISSED_EXIT, Step,
         UNCHECKED_CODE, all_of, check_steps, doc_codes_fixture_command, doc_test_pass_command,
         doc_tests_command, fused_command, fused_gate, gpu_mutants_command,
-        gpu_mutants_list_command, listed_above, verdict,
+        gpu_mutants_list_command, host_mode_crates_gate, listed_above, optimized_command,
+        optimized_gate, verdict,
     },
     supply_chain::{
         PNPM_LOCK, PNPM_SETTINGS_FILES, PNPM_WORKSPACE, ROOT_PACKAGE_JSON, SUPPLY_CHAIN_FILES,
@@ -147,7 +153,11 @@ pub(crate) fn is_deletion(object: &str) -> bool {
 }
 
 /// Reads the history of `main` and checks the gate's pins in it ([`pins_gate`]), then
-/// reads the history of `HEAD` and checks it.
+/// reads the history of `HEAD` and checks it, how its messages cite ([`citations_gate`]),
+/// that each commit marked `!` says what it breaks ([`breaking_marks_gate`], reading the
+/// changelog of each and of its parent), that no commit after the merge base with `main`
+/// edits a released section of the changelog ([`released_history_gate`]), and that no
+/// tracked file names one of its commits by its hash ([`commit_hashes_gate`]).
 pub(crate) fn history(runner: &mut dyn Runner) -> Result<(), Failure> {
     let (base, against) = main_base(runner, "the commits the history gate is pinned to")?;
     let ancestors = runner.capture(&pins_command(&base)).map_err(|failure| {
@@ -163,9 +173,41 @@ pub(crate) fn history(runner: &mut dyn Runner) -> Result<(), Failure> {
     let breaking = runner
         .capture(&breaking_log_command(BREAKING_SINCE))
         .map_err(|failure| Failure::from(format!("cannot read the history: {failure}")))?;
+    let cited = runner
+        .capture(&citations_log_command(CITATIONS_SINCE))
+        .map_err(|failure| Failure::from(format!("cannot read the history: {failure}")))?;
+    let mut marked = Vec::new();
+    for hash in marked_commits(&cited) {
+        let [before, after] = [format!("{hash}^"), hash.to_owned()].map(|revision| {
+            runner
+                .capture(&changelog_at_command(&revision))
+                .map_err(|failure| Failure::from(format!("cannot read the history: {failure}")))
+        });
+        marked.push((hash, before?, after?));
+    }
+    let edited = runner
+        .capture(&changelog_commits_command(&base))
+        .map_err(|failure| Failure::from(format!("cannot read the history: {failure}")))?;
+    let mut changed = Vec::new();
+    for hash in edited.lines() {
+        let [before, after] = [format!("{hash}^"), hash.to_owned()].map(|revision| {
+            runner
+                .capture(&changelog_at_command(&revision))
+                .map_err(|failure| Failure::from(format!("cannot read the history: {failure}")))
+        });
+        changed.push((hash, before?, after?));
+    }
+    let messages = messages?;
+    let paths = tracked_text_files(runner)?;
+    let sources = read_tracked_texts(runner, paths)?;
+    let pins: Vec<&str> = history_pins().into_iter().map(|(_, hash)| hash).collect();
     all_of([
-        history_gate(&messages?, &files?, &scoped?),
+        history_gate(&messages, &files?, &scoped?),
         breaking_bang_gate(&breaking),
+        commit_hashes_gate(&sources, &listed_commits(&messages), &pins),
+        citations_gate(&cited, &ancestors),
+        breaking_marks_gate(&marked),
+        released_history_gate(&changed),
     ])
 }
 
@@ -268,10 +310,15 @@ fn retired_patterns(runner: &mut dyn Runner) -> Result<(), Failure> {
 }
 
 /// Reads the tracked Rust files, then checks where their test code stands
-/// ([`test_code_gate`]) and that it asserts errors whole ([`exact_errors_gate`]).
+/// ([`test_code_gate`]), that it asserts errors whole ([`exact_errors_gate`]), and that each
+/// crate whose tests force a host mode runs them optimized too ([`host_mode_crates_gate`]).
 fn test_code(runner: &mut dyn Runner) -> Result<(), Failure> {
     let sources = rust_sources(runner)?;
-    all_of([test_code_gate(&sources), exact_errors_gate(&sources)])
+    all_of([
+        test_code_gate(&sources),
+        exact_errors_gate(&sources),
+        host_mode_crates_gate(&sources),
+    ])
 }
 
 /// Reads the tracked Rust files, then checks the test data their tests read
@@ -326,6 +373,16 @@ fn register_names(runner: &mut dyn Runner) -> Result<(), Failure> {
         ],
         &tracked,
         &words,
+    )
+}
+
+/// Reads every source that may bypass a proof and the reviewed register, and checks them
+/// ([`bypass_gate`]).
+fn bypasses(runner: &mut dyn Runner) -> Result<(), Failure> {
+    let paths = list_tracked(runner, &bypass_sources(), "the source files")?;
+    bypass_gate(
+        &read_all(runner, paths)?,
+        &read_file(runner, BYPASSES_REVIEWED)?,
     )
 }
 
@@ -693,18 +750,86 @@ fn linked_modules(runner: &mut dyn Runner, manifests: &[(Package, String)]) -> R
     linked_conformance_gate(&read)
 }
 
-/// Reads what `package` measures and mutates, then checks that every source of it is in
-/// both, or reviewed.
-pub(crate) fn scope(runner: &mut dyn Runner, package: Package) -> Result<(), Failure> {
+/// Whether the check that reads a package's scope ([`scope`]) ran its mutation testing,
+/// and so wrote the mutation report the scope gate reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mutated {
+    /// It did: the report is read.
+    Yes,
+    /// It did not (the light check): no report is read ([`Scope::mutation`]).
+    No,
+}
+
+/// Reads what `package` measures and mutates (its mutation report only when it was
+/// `mutated`), then checks that every source of it is in both, or reviewed.
+pub(crate) fn scope(
+    runner: &mut dyn Runner,
+    package: Package,
+    mutated: Mutated,
+) -> Result<(), Failure> {
+    let report = match mutated {
+        Mutated::Yes => {
+            let [_, mutation] = package.reports();
+            Some(read_file(runner, &format!("{mutation}/mutation.json"))?)
+        }
+        Mutated::No => None,
+    };
+    scope_of(runner, package, report)
+}
+
+/// Reads what the scope gate checks of `package` besides `report`, its mutation report
+/// (`None` when no mutation testing ran), and runs it ([`scope_gate`]).
+fn scope_of(
+    runner: &mut dyn Runner,
+    package: Package,
+    report: Option<String>,
+) -> Result<(), Failure> {
     let tracked = list_tracked(runner, &ts_sources(), "the TypeScript sources")?;
-    let [coverage, mutation] = package.reports();
+    let [coverage, _] = package.reports();
     let scope = Scope {
         dir: package.dir,
         stryker: read_file(runner, &format!("{}/{STRYKER_CONFIG}", package.dir))?,
         summary: read_file(runner, &format!("{coverage}/coverage-summary.json"))?,
-        mutation: read_file(runner, &format!("{mutation}/mutation.json"))?,
+        mutation: report,
+        halves: package.mutation_halves,
     };
     scope_gate(&tracked, &[scope], &read_file(runner, BYPASSES_REVIEWED)?)
+}
+
+/// Runs the gates on the reports of `package` over `reports`, those of its halves, merged
+/// ([`Action::SplitReportsGate`]).
+fn split_reports(
+    runner: &mut dyn Runner,
+    package: Package,
+    reports: &[String],
+) -> Result<(), Failure> {
+    let report = merged_report(runner, package, reports)?;
+    reports_of(runner, package, &report)
+}
+
+/// Runs the scope gate of `package` over `reports`, those of its halves, merged
+/// ([`Action::SplitScopeGate`]).
+fn split_scope(
+    runner: &mut dyn Runner,
+    package: Package,
+    reports: &[String],
+) -> Result<(), Failure> {
+    let report = merged_report(runner, package, reports)?;
+    scope_of(runner, package, Some(report))
+}
+
+/// The mutation report of `package` merged from `reports`, those of its halves
+/// ([`merged_halves`]).
+fn merged_report(
+    runner: &mut dyn Runner,
+    package: Package,
+    reports: &[String],
+) -> Result<String, Failure> {
+    let texts = reports
+        .iter()
+        .map(|path| read_file(runner, path))
+        .collect::<Result<Vec<_>, _>>()?;
+    merged_halves(package.dir, package.mutation_halves, &texts)
 }
 
 /// The mutants disabled by a well-formed comment in the tracked TypeScript sources, which
@@ -958,11 +1083,10 @@ fn mutant_left(runner: &mut dyn Runner) -> Result<(), Failure> {
     mutant_left_gate(&found)
 }
 
-/// Reads the tracked Rust files, the reviews of unviable mutants (now and at the merge base
-/// with `main`, the last version's), the corpus's exemptions ([`CORPUS_EXEMPT`]) and the
+/// Reads the tracked Rust files, the reviews of unviable mutants, the corpus's exemptions ([`CORPUS_EXEMPT`]) and the
 /// specifications, then checks that every function they name exists
 /// ([`unviable_names_gate`], [`review_names_gate`], [`spec_names_gate`]), that each
-/// review added since the last version, and each exemption, names its test
+/// review and each exemption names its test
 /// ([`unviable_reasons_gate`], [`review_reasons_gate`]), and, the TypeScript tests read too,
 /// that the index of the specifications names each reader's test ([`reader_tests_gate`]).
 ///
@@ -973,12 +1097,6 @@ fn mutant_left(runner: &mut dyn Runner) -> Result<(), Failure> {
 fn named_functions(runner: &mut dyn Runner) -> Result<(), Failure> {
     let sources = rust_sources(runner)?;
     let reviews = read_file(runner, UNVIABLE_REVIEWED)?;
-    let (base, _) = main_base(runner, "the unviable reviews of the last version")?;
-    let released = git_output(
-        runner,
-        &["show", &format!("{base}:{UNVIABLE_REVIEWED}")],
-        &format!("read {UNVIABLE_REVIEWED} at the merge base {base}"),
-    )?;
     let specs = list_tracked(runner, &["spec/*.md"], "the specifications")?;
     let specs = read_all(runner, specs)?;
     // An index that is gone names no reader, so that the gate refuses every one.
@@ -989,14 +1107,13 @@ fn named_functions(runner: &mut dyn Runner) -> Result<(), Failure> {
     let mut scripts = list_tracked(runner, &ts_sources(), "the TypeScript sources")?;
     scripts.retain(|path| is_test(path));
     let scripts = read_all(runner, scripts)?;
-    // The corpus's exemptions are in the form of the unviable reviews, and every one of
-    // them came with the rule that a reason names its test: none is read as released.
+    // The corpus's exemptions are in the form of the unviable reviews.
     let exempt = read_file(runner, CORPUS_EXEMPT)?;
     all_of([
         unviable_names_gate(&reviews, &sources),
-        unviable_reasons_gate(&reviews, &released, &sources),
+        unviable_reasons_gate(&reviews, &sources),
         review_names_gate(CORPUS_EXEMPT, &exempt, &sources),
-        review_reasons_gate(CORPUS_EXEMPT, &exempt, "", &sources),
+        review_reasons_gate(CORPUS_EXEMPT, &exempt, &sources),
         spec_names_gate(&specs, &sources),
         reader_tests_gate(index, &sources, &scripts),
     ])
@@ -1136,10 +1253,14 @@ pub(crate) fn build_time(runner: &mut dyn Runner) -> Result<(), Failure> {
     ])
 }
 
-/// Reads what the pin gate checks, and runs it ([`pin_gate`]).
+/// Reads what the pin gate checks, and runs it ([`pin_gate`]) and the gate of the features
+/// crates rely on ([`features_gate`]).
 pub(crate) fn pins(runner: &mut dyn Runner) -> Result<(), Failure> {
     let metadata = crates_metadata(runner)?;
-    pin_gate(&metadata, &read_file(runner, DEPENDENCIES_REVIEWED)?)
+    all_of([
+        pin_gate(&metadata, &read_file(runner, DEPENDENCIES_REVIEWED)?),
+        features_gate(&metadata),
+    ])
 }
 
 /// Reads what the part license gate checks, and runs it ([`part_license_gate`]).
@@ -1177,6 +1298,16 @@ fn list_counts(runner: &mut dyn Runner) -> Result<(), Failure> {
     list_counts_gate(&read_all(runner, paths)?)
 }
 
+/// Runs the optimized test build of the host-mode laws ([`optimized_command`]) and checks
+/// the level and the law ([`optimized_gate`]); the crates it builds are held to the code that
+/// forces a host mode by the test code step ([`host_mode_crates_gate`]).
+pub(crate) fn optimized_build(runner: &mut dyn Runner) -> Result<(), Failure> {
+    let output = runner
+        .capture(&optimized_command())
+        .map_err(|failure| Failure::from(format!("the optimized test build failed: {failure}")))?;
+    optimized_gate(&output)
+}
+
 /// Runs the fused test build ([`fused_command`]) and checks its option was in force.
 pub(crate) fn fused_build(runner: &mut dyn Runner) -> Result<(), Failure> {
     let output = runner
@@ -1197,6 +1328,19 @@ pub(crate) fn fused_build(runner: &mut dyn Runner) -> Result<(), Failure> {
 /// output then its error output, one line each: the cause (`error[E…]`, the codes it
 /// found) is in its output, cargo's error line only says that a doc test failed.
 pub(crate) fn doc_tests(runner: &mut dyn Runner) -> Result<(), Failure> {
+    doc_codes_checked(runner)?;
+    CargoWorkspace::ALL.into_iter().try_for_each(|workspace| {
+        runner
+            .run(&doc_tests_command(workspace))
+            .map_err(|failure| Failure::from(failure.to_string()))
+    })
+}
+
+/// Runs the doc tests of [`DOC_CODES_FIXTURE`], which must fail saying that their
+/// `compile_fail` failed with other codes than those it names ([`UNCHECKED_CODE`]): the
+/// proof, before any doc test of the checks, that rustdoc checks the codes ([`doc_tests`]
+/// says how the failure is read and what it carries).
+pub(crate) fn doc_codes_checked(runner: &mut dyn Runner) -> Result<(), Failure> {
     let fixture = runner.run_for_stdout(&doc_codes_fixture_command());
     let said = |text: &str| text.contains(UNCHECKED_CODE);
     let summary = match fixture.ended {
@@ -1219,8 +1363,8 @@ pub(crate) fn doc_tests(runner: &mut dyn Runner) -> Result<(), Failure> {
              of a compile_fail doc test"
         )),
     };
-    if let Some(summary) = summary {
-        return Err(Failure {
+    summary.map_or(Ok(()), |summary| {
+        Err(Failure {
             summary,
             details: fixture
                 .stdout
@@ -1229,12 +1373,7 @@ pub(crate) fn doc_tests(runner: &mut dyn Runner) -> Result<(), Failure> {
                 .map(str::to_owned)
                 .collect(),
             usage: false,
-        });
-    }
-    CargoWorkspace::ALL.into_iter().try_for_each(|workspace| {
-        runner
-            .run(&doc_tests_command(workspace))
-            .map_err(|failure| Failure::from(failure.to_string()))
+        })
     })
 }
 
@@ -1252,13 +1391,31 @@ pub(crate) fn math_layer(runner: &mut dyn Runner) -> Result<(), Failure> {
 /// Reads the coverage and mutation reports of `package`, then checks both: 100% coverage,
 /// and every mutant killed after a complete run.
 fn typescript_reports(runner: &mut dyn Runner, package: Package) -> Result<(), Failure> {
-    let disabled = disabled_mutants(runner)?;
-    let [coverage, mutation] = package.reports();
-    let summary = read_file(runner, &format!("{coverage}/coverage-summary.json"))?;
+    let [_, mutation] = package.reports();
     let report = read_file(runner, &format!("{mutation}/mutation.json"))?;
+    reports_of(runner, package, &report)
+}
+
+/// Reads the coverage summary of `package`, and runs the gates on it and on `report`, its
+/// mutation report ([`ts_coverage_gate`], [`ts_mutation_gate`]).
+fn reports_of(runner: &mut dyn Runner, package: Package, report: &str) -> Result<(), Failure> {
+    let disabled = disabled_mutants(runner)?;
+    let [coverage, _] = package.reports();
+    let summary = read_file(runner, &format!("{coverage}/coverage-summary.json"))?;
     all_of([
         ts_coverage_gate(package.dir, &summary).map_err(Failure::from),
-        ts_mutation_gate(package.dir, &report, &disabled, Extent::Complete),
+        ts_mutation_gate(package.dir, report, &disabled, Extent::Complete),
+    ])
+}
+
+/// Reads the coverage report of `package`, then checks it at 100% and every source of the
+/// package measured, or reviewed, with no mutation report ([`Mutated::No`]).
+fn typescript_coverage(runner: &mut dyn Runner, package: Package) -> Result<(), Failure> {
+    let [coverage, _] = package.reports();
+    let summary = read_file(runner, &format!("{coverage}/coverage-summary.json"))?;
+    all_of([
+        ts_coverage_gate(package.dir, &summary).map_err(Failure::from),
+        scope(runner, package, Mutated::No),
     ])
 }
 
@@ -1370,28 +1527,26 @@ pub(crate) fn run_action(
         Action::SupplyChainGate => supply_chain(runner),
         Action::CpuReferenceGate => cpu_reference(runner),
         Action::FusedBuild => fused_build(runner),
+        Action::OptimizedBuild => optimized_build(runner),
+        Action::ZeroTests => crate::float_zero::zero_tests(runner),
         Action::DocTests => doc_tests(runner),
+        Action::DocCodesChecked => doc_codes_checked(runner),
         Action::LoadedFilesGate => loaded_files_of_the_workspace(runner),
         Action::UnviableNamesGate => named_functions(runner),
         Action::MathLayerGate => math_layer(runner),
         Action::DependencyGate => dependencies(runner),
         Action::TypeScriptReportsGate(package) => typescript_reports(runner, *package),
+        Action::TypeScriptCoverageGate(package) => typescript_coverage(runner, *package),
         Action::TypeScriptMutationGate { package, extent } => {
             let disabled = disabled_mutants(runner)?;
             let [_, mutation] = package.reports();
             let report = read_file(runner, &format!("{mutation}/mutation.json"))?;
             ts_mutation_gate(package.dir, &report, &disabled, *extent)
         }
-        Action::TypeScriptScopeGate(package) => scope(runner, *package),
+        Action::TypeScriptScopeGate(package) => scope(runner, *package, Mutated::Yes),
         Action::StrykerConfigGate => stryker_configs(runner),
         Action::PackageCheckGate => package_checks(runner),
-        Action::BypassGate => {
-            let paths = list_tracked(runner, &bypass_sources(), "the source files")?;
-            bypass_gate(
-                &read_all(runner, paths)?,
-                &read_file(runner, BYPASSES_REVIEWED)?,
-            )
-        }
+        Action::BypassGate => bypasses(runner),
         Action::EquivalentGate => equivalents(runner),
         Action::RustMutants(cmd) => mutants_with_doc_tests(runner, out, cmd, CargoWorkspace::Root),
         Action::GpuMutants => gpu_mutants(runner, out),
@@ -1409,6 +1564,8 @@ pub(crate) fn run_action(
         }
         Action::UnviableReviewsCurrent => unviable_reviews(runner),
         Action::ShardsUnviableGate(reports) => shards_unviable(runner, reports),
+        Action::SplitReportsGate(package, reports) => split_reports(runner, *package, reports),
+        Action::SplitScopeGate(package, reports) => split_scope(runner, *package, reports),
         Action::PartsGate => parts_of_the_full_check(full_parts()),
     }
 }

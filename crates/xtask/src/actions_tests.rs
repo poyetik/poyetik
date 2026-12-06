@@ -475,6 +475,42 @@ fn fails_when_the_scope_gate_cannot_read_its_inputs() {
 }
 
 #[test]
+fn checks_a_package_s_coverage_without_its_mutation_report() {
+    // The light check runs no mutation testing: its gate of a package's coverage passes with no
+    // mutation report on disk, where the full check's gates of the same package fail.
+    let mut unmutated = passing();
+    let removed = unmutated
+        .files
+        .remove("apps/roadmap/reports/mutation/mutation.json");
+    assert!(removed.is_some(), "the fake holds the report");
+    let coverage = [Step {
+        name: "Coverage".to_owned(),
+        action: Action::TypeScriptCoverageGate(PACKAGES[7]),
+    }];
+    assert_eq!(
+        run_steps(&coverage, &mut unmutated, &mut Vec::new()),
+        Ok(()),
+        "no report read"
+    );
+    for (name, action) in [
+        ("Scope", Action::TypeScriptScopeGate(PACKAGES[7])),
+        ("Reports", Action::TypeScriptReportsGate(PACKAGES[7])),
+    ] {
+        let step = [Step {
+            name: name.to_owned(),
+            action,
+        }];
+        assert_eq!(
+            run_steps(&step, &mut unmutated, &mut Vec::new()),
+            failed(format!(
+                "{name}: cannot read apps/roadmap/reports/mutation/mutation.json: missing"
+            )),
+            "{name} reads it"
+        );
+    }
+}
+
+#[test]
 fn knows_a_deletion_by_its_all_zero_object_name() {
     for (object, deletion) in [
         ("0".repeat(40), true),
@@ -515,6 +551,9 @@ impl Runner for Unreadable {
         self.0.run(cmd)
     }
     fn read(&mut self, _path: &str) -> io::Result<String> {
+        Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"))
+    }
+    fn read_bytes(&mut self, _path: &str) -> io::Result<Vec<u8>> {
         Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"))
     }
     fn fresh_dir(&mut self, path: &str) -> io::Result<()> {
@@ -1224,23 +1263,11 @@ fn holds_the_tracked_specifications_to_their_index() {
 }
 
 #[test]
-fn reads_the_reviews_of_the_last_version_and_the_specifications() {
+fn reads_the_reviews_and_the_specifications() {
     let step = [Step {
         name: "names".to_owned(),
         action: Action::UnviableNamesGate,
     }];
-    let at_base = format!(
-        "capture git show {}:{}",
-        crate::tests::MAIN_BASE.1.trim(),
-        crate::UNVIABLE_REVIEWED
-    );
-    let mut unread = passing();
-    let _gone = unread.files.remove(&at_base);
-    assert_eq!(
-        run_steps(&step, &mut unread, &mut Vec::new()).map_err(|failure| failure.summary),
-        Err("names: cannot read mutants-unviable.txt at the merge base fed4560000000000000000000000000000000000: `git show fed4560000000000000000000000000000000000:mutants-unviable.txt` exited with code 1: failed".to_owned()),
-        "the reviews of the last version cannot be read"
-    );
     let mut cited = passing();
     let _spec = cited.files.insert(
         "spec/benchmarks.md".to_owned(),
@@ -1257,9 +1284,7 @@ fn reads_the_reviews_of_the_last_version_and_the_specifications() {
     );
     let _added = cited.files.insert(
         crate::UNVIABLE_REVIEWED.to_owned(),
-        "crates/a/src/b.rs: replace f -> T with Default::default() -- T has no Default\n\
-         crates/a/src/b.rs: replace g with () -- a reason naming no test\n"
-            .to_owned(),
+        "crates/a/src/b.rs: replace g with () -- a reason naming no test\n".to_owned(),
     );
     assert_eq!(
         run_steps(&step, &mut cited, &mut Vec::new()).map_err(|failure| format!(
@@ -1267,8 +1292,8 @@ fn reads_the_reviews_of_the_last_version_and_the_specifications() {
             failure.summary,
             failure.details.join("\n")
         )),
-        Err("names: 2 gates failed, listed above\nmutants-unviable.txt:2: its reason names no test: a review added since the last version names the test that kills its mutant's viable variant\nspec/benchmarks.md:1: names `rebuilds_a_new_path_by_sixteen_turns`, which no Rust source defines as a function: a specification names a test as it is now, or says what it measured without the name".to_owned()),
-        "both refusals, the review added since the last version and the specification"
+        Err("names: 2 gates failed, listed above\nmutants-unviable.txt:1: its reason names no test: a review names the test that kills its mutant's viable variant\nspec/benchmarks.md:1: names `rebuilds_a_new_path_by_sixteen_turns`, which no Rust source defines as a function: a specification names a test as it is now, or says what it measured without the name".to_owned()),
+        "both refusals, the review, however old, and the specification"
     );
     // The TypeScript tests, and the index among the specifications: the test of a reader no
     // row names, then named by one; test code alone is read.
@@ -1307,13 +1332,13 @@ fn reads_the_reviews_of_the_last_version_and_the_specifications() {
              mutants-corpus-exempt.txt:2: names `renamed_since_it_was_reviewed`, which no Rust \
              source defines as a function: a review names the test that kills its viable variant \
              as it is now\n\
-             mutants-corpus-exempt.txt:2: its reason names no test: a review added since the \
-             last version names the test that kills its mutant's viable variant",
+             mutants-corpus-exempt.txt:2: its reason names no test: a review names the test that kills its \
+             mutant's viable variant",
         ),
         (
             "no test named",
-            "names: mutants-corpus-exempt.txt:2: its reason names no test: a review added since \
-             the last version names the test that kills its mutant's viable variant\n",
+            "names: mutants-corpus-exempt.txt:2: its reason names no test: a review names the \
+             test that kills its mutant's viable variant\n",
         ),
     ] {
         let mut stale = passing();
@@ -1517,13 +1542,13 @@ fn test_code_rules() -> Vec<Rule> {
         (
             "unviable_names_gate",
             Action::UnviableNamesGate,
-            "mutants-unviable.txt:1: names `a_test_now_gone`, which no Rust source defines as a function: a review names the test that kills its viable variant as it is now\nmutants-unviable.txt:1: its reason names no test: a review added since the last version names the test that kills its mutant's viable variant\nstep: 2 gates failed, listed above",
+            "mutants-unviable.txt:1: names `a_test_now_gone`, which no Rust source defines as a function: a review names the test that kills its viable variant as it is now\nmutants-unviable.txt:1: its reason names no test: a review names the test that kills its mutant's viable variant\nstep: 2 gates failed, listed above",
             |fake| {
                 swap(
                     fake,
                     crate::UNVIABLE_REVIEWED,
-                    "T has no Default",
-                    "T has no Default; killed by a_test_now_gone",
+                    "killed by traces_a_point_of_its_image",
+                    "killed by a_test_now_gone",
                 );
             },
         ),
@@ -1684,6 +1709,21 @@ fn dependency_rules() -> Vec<Rule> {
             },
         ),
         (
+            "features_gate",
+            Action::PinGate,
+            "step: each crate requests the features it relies on in its own manifest: audio-cli: \
+             its dependency on serde_json does not request `float_roundtrip`, which it relies \
+             on: add `features = [\"float_roundtrip\"]` to it in its Cargo.toml",
+            |fake| {
+                swap(
+                    fake,
+                    &metadata(),
+                    r#""name":"audio-cli","manifest_path":"/r/crates/audio-cli/Cargo.toml","dependencies":[{"name":"serde_json","kind":null,"req":"=1.0.0","features":["float_roundtrip"]}]"#,
+                    r#""name":"audio-cli","manifest_path":"/r/crates/audio-cli/Cargo.toml","dependencies":[{"name":"serde_json","kind":null,"req":"=1.0.0","features":[]}]"#,
+                );
+            },
+        ),
+        (
             "library_gate",
             Action::LibraryGate,
             "step: audio-patch: not in the cargo metadata, so its dependencies cannot be checked",
@@ -1787,7 +1827,7 @@ fn build_rules() -> Vec<Rule> {
         (
             "gpu_manifest_gate",
             Action::CargoConfigGate,
-            "crates/visual-gpu/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [package], [dependencies], [dev-dependencies], [lints], in that order\ncrates/visual-gpu/Cargo.toml: its [lints] table is not exactly `workspace = true`\nstep: the GPU workspace shares the root's package fields and lints: 2 problems, listed above",
+            "crates/visual-gpu/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], [package], [dependencies], [dev-dependencies], [lints], in that order\ncrates/visual-gpu/Cargo.toml: its [lints] table is not exactly `workspace = true`\nstep: the GPU workspace shares the root's package fields and lints: 2 problems, listed above",
             |fake| add(fake, crate::GPU_MANIFEST, "[features]\n"),
         ),
     ]
@@ -2154,10 +2194,46 @@ fn changelog_and_machine_rules() -> Vec<Rule> {
     ]
 }
 
+/// The rules of the light check's own actions: its coverage gate of a package, which reads
+/// no mutation report, and its proof that rustdoc checks the codes.
+fn light_rules() -> Vec<Rule> {
+    vec![
+        (
+            "ts_coverage_gate",
+            Action::TypeScriptCoverageGate(PACKAGES[0]),
+            "step: tooling/config: coverage is not 100%: lines 3/4",
+            |fake| {
+                swap(
+                    fake,
+                    "tooling/config/coverage/coverage-summary.json",
+                    "\"covered\":4",
+                    "\"covered\":3",
+                );
+            },
+        ),
+        (
+            "scope_gate",
+            Action::TypeScriptCoverageGate(PACKAGES[0]),
+            "step: TypeScript sources outside coverage or mutation testing must be reviewed in proof-bypasses.txt: tooling/config/src/b.ts is mutated but not measured: the coverage `include` misses it",
+            |fake| put(fake, "tooling/config/src/b.ts", ""),
+        ),
+        (
+            "doc_tests",
+            Action::DocCodesChecked,
+            "step: the doc tests of crates/xtask/tests/fixtures/doc-codes passed: rustdoc did not check the error code of a compile_fail doc test",
+            |fake| {
+                let fixture = crate::doc_codes_fixture_command().line();
+                fake.files.retain(|path, _| !path.ends_with(&fixture));
+            },
+        ),
+    ]
+}
+
 /// Every rule of the gates of the check.
 fn rules() -> Vec<Rule> {
     [
         rust_rules(),
+        light_rules(),
         dependency_rules(),
         build_rules(),
         package_rules(),
@@ -2167,8 +2243,81 @@ fn rules() -> Vec<Rule> {
         constructor_rules(),
         hint_rules(),
         changelog_and_machine_rules(),
+        history_rules(),
     ]
     .concat()
+}
+
+/// The rules of the gates over what the history and the tree cite (#24 step 147).
+fn history_rules() -> Vec<Rule> {
+    vec![
+        (
+            "released_history_gate",
+            Action::HistoryGate,
+            "step: the history edits a released section of the changelog: commit 1b2b3b4: it edits the released section [0.1.0] its parent holds: a released section is never edited, an entry goes under [Unreleased] (a rebase may have moved one there)",
+            |fake| {
+                put(
+                    fake,
+                    &format!("capture {}", crate::tests::RELEASED_LISTED.0),
+                    "1b2b3b4b5b\n",
+                );
+                for (revision, entry) in [("1b2b3b4b5b^", "- A."), ("1b2b3b4b5b", "- A.\n- B.")] {
+                    put(
+                        fake,
+                        &format!("capture {}", crate::changelog_at_command(revision).line()),
+                        &format!(
+                            "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-11-01\n\n### Added\n\n{entry}\n"
+                        ),
+                    );
+                }
+            },
+        ),
+        (
+            "breaking_marks_gate",
+            Action::HistoryGate,
+            "step: the history breaks the breaking rule: commit 1b2b3b4: its header carries `!`, but it adds or rewrites no breaking entry of CHANGELOG.md's [Unreleased] and has no `BREAKING CHANGE:` footer that says what breaks: add the entry that says it (`- **Breaking:** …`), or drop the `!`",
+            |fake| {
+                put(
+                    fake,
+                    &format!("capture {}", crate::tests::CITATIONS_LISTED.0),
+                    "\u{1e}1b2b3b4b5b\u{1f}feat!: break\n",
+                );
+                for revision in ["1b2b3b4b5b^", "1b2b3b4b5b"] {
+                    put(
+                        fake,
+                        &format!("capture {}", crate::changelog_at_command(revision).line()),
+                        "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- **Breaking:** `a`.\n",
+                    );
+                }
+            },
+        ),
+        (
+            "citations_gate",
+            Action::HistoryGate,
+            "step: the history breaks the citation rules: commit 1b2b3b4: it cites `D15` bare, which reads as a finding of a review it does not name: write a decision as `decision D15`",
+            |fake| {
+                put(
+                    fake,
+                    &format!("capture {}", crate::tests::CITATIONS_LISTED.0),
+                    "\u{1e}1b2b3b4b5b\u{1f}docs: follow D15\n",
+                );
+            },
+        ),
+        (
+            "commit_hashes_gate",
+            Action::HistoryGate,
+            "step: a tracked file names a commit by its hash: a.md:1: `1b2b3b4` names a commit by its hash, which a rebase rewrites: name it by its date and its content",
+            |fake| {
+                swap(
+                    fake,
+                    &format!("capture {}", crate::tests::HISTORY_LINES[0]),
+                    "bbbbbbbbbb",
+                    "1b2b3b4b5b",
+                );
+                put(fake, "a.md", "Since 1b2b3b4.\n");
+            },
+        ),
+    ]
 }
 
 #[test]
@@ -2202,6 +2351,28 @@ fn each_gate_refuses_through_the_step_that_runs_it() {
     }
 }
 
+/// The gates of a step on a package's coverage and mutation reports, whole or over its halves.
+const REPORTS_GATES: [&str; 2] = ["ts_coverage_gate", "ts_mutation_gate"];
+
+/// The gates of the test code step, which reads every Rust source once for the three.
+const TEST_CODE_GATES: [&str; 3] = [
+    "test_code_gate",
+    "exact_errors_gate",
+    "host_mode_crates_gate",
+];
+
+/// The gates of the history step, which reads the history once for all of them; a list of
+/// its own, so that [`gates_of`] keeps within Clippy's length of a function.
+const HISTORY_GATES: &[&str] = &[
+    "pins_gate",
+    "history_gate",
+    "breaking_bang_gate",
+    "commit_hashes_gate",
+    "citations_gate",
+    "breaking_marks_gate",
+    "released_history_gate",
+];
+
 /// The gates a step doing `action` runs: every action is classed here, with no wildcard, so
 /// that a new one does not compile before it is, and
 /// [`holds_every_gate_of_the_check_to_a_refusal`] then asks for the refusal of each.
@@ -2210,7 +2381,7 @@ fn each_gate_refuses_through_the_step_that_runs_it() {
 /// only), or one of the two functions that judge a step of no such gate.
 const fn gates_of(action: &Action) -> &'static [&'static str] {
     match action {
-        Action::TestCodeGate => &["test_code_gate", "exact_errors_gate"],
+        Action::TestCodeGate => &TEST_CODE_GATES,
         Action::TestDataGate => &["test_data_gate", "safe_vectors_gate"],
         Action::UntestedTargetsGate => &["untested_targets_gate", "compile_fail_codes_gate"],
         Action::UnviableNamesGate => &[
@@ -2221,7 +2392,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
             "spec_names_gate",
             "reader_tests_gate",
         ],
-        Action::PinGate => &["pin_gate"],
+        Action::PinGate => &["pin_gate", "features_gate"],
         Action::LibraryGate => &["library_gate", "shared_tests_gate"],
         Action::PartLicenseGate => &["part_license_gate"],
         Action::CitationGate => &["citation_gate"],
@@ -2243,7 +2414,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::DependencyGate => &["dependency_gate"],
         Action::EquivalentGate => &["equivalent_gate"],
         Action::FloatMethodGate => &["float_gate"],
-        Action::HistoryGate => &["pins_gate", "history_gate", "breaking_bang_gate"],
+        Action::HistoryGate => HISTORY_GATES,
         Action::LicenseGate => &["license_gate", "shipped_exceptions_gate"],
         Action::MathLayerGate => &["named_sources_gate", "math_layer_gate"],
         Action::MembershipGate => &["membership_gate"],
@@ -2266,8 +2437,9 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::CpuReferenceGate => &["cpu_reference_gate"],
         Action::BuildTimeGate => &["build_time_gate", "shared_versions_gate"],
         Action::TypeScriptMutationGate { .. } => &["ts_mutation_gate"],
-        Action::TypeScriptReportsGate(_) => &["ts_coverage_gate", "ts_mutation_gate"],
-        Action::TypeScriptScopeGate(_) => &["scope_gate"],
+        Action::TypeScriptReportsGate(_) | Action::SplitReportsGate(..) => &REPORTS_GATES,
+        Action::TypeScriptScopeGate(_) | Action::SplitScopeGate(..) => &["scope_gate"],
+        Action::TypeScriptCoverageGate(_) => &["ts_coverage_gate", "scope_gate"],
         Action::UnsafeGate => &["unsafe_gate"],
         Action::LibraryLintsGate => &["library_lints_gate", "no_std_portability_gate"],
         Action::UnviableGate(_) | Action::ShardsUnviableGate(_) => &["unviable_gate"],
@@ -2289,7 +2461,9 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::CoverageLocality => &["coverage_locality"],
         Action::CorpusMutants(_) => &["corpus_gate", "corpus_sources_gate"],
         Action::FusedBuild => &["fused_gate"],
-        Action::DocTests => &["doc_tests"],
+        Action::OptimizedBuild => &["optimized_gate"],
+        Action::ZeroTests => &["zero_tests_gate"],
+        Action::DocTests | Action::DocCodesChecked => &["doc_tests"],
         Action::TreeUnchanged => &["tree_gate"],
         Action::MutantLeftGate => &["mutant_left_gate"],
         Action::Preflight(_) => &["preflight_gate"],
@@ -2314,13 +2488,13 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
 /// review only (finding MG-3 of the seventh deep review of visual block 2, #34). But the
 /// parts gate's, which shows its function alone: its step reads constants, which no
 /// test edits, so that the arm of `run_action` running it is review only.
-const HELD_ELSEWHERE: [(&str, &[&str]); 29] = [
+const HELD_ELSEWHERE: [(&str, &[&str]); 32] = [
     (
         "names_a_failed_step_once_as_the_user_reads_it",
         &["test_code_gate"],
     ),
     (
-        "reads_the_reviews_of_the_last_version_and_the_specifications",
+        "reads_the_reviews_and_the_specifications",
         &[
             "unviable_reasons_gate",
             "review_names_gate",
@@ -2427,10 +2601,22 @@ const HELD_ELSEWHERE: [(&str, &[&str]); 29] = [
         &["fused_gate"],
     ),
     (
+        "requires_the_optimized_build_at_its_level_with_its_law",
+        &["optimized_gate"],
+    ),
+    (
+        "refuses_a_crate_forcing_a_host_mode_unlisted",
+        &["host_mode_crates_gate"],
+    ),
+    (
         "refuses_checks_that_change_the_working_tree",
         &["tree_gate"],
     ),
     ("refuses_a_gpu_source_left_mutated", &["mutant_left_gate"]),
+    (
+        "refuses_an_unreviewed_float_test_through_its_step",
+        &["zero_tests_gate"],
+    ),
 ];
 
 /// The functions of xtask's code named as gates that no step of the check runs: builders and
@@ -2574,8 +2760,20 @@ fn stops_each_gate_at_whichever_read_fails() {
     assert_eq!(unnamed, Vec::<String>::new(), "each failure named");
     // Exact, so that a gate whose calls are no longer all broken, or a new call, shows here
     // (the unviable gate's read of the GPU workspace's report added four, 2026-11-29; the
-    // supply-chain step's read of the lock file and capture of the commit's date four more).
-    assert_eq!(calls, 1414, "every way each gate's calls fail");
+    // supply-chain step's read of the lock file and capture of the commit's date four more;
+    // the loaded-files gate's optimized build three more; the zero tests step four more; the
+    // light check's seven, 2026-11-30: its coverage gate's five reads, its summary, the
+    // sources, the Stryker configuration, the summary again and the reviews, each failing one
+    // way, and its doc codes control's one command, failing two ways; the names gate's reads
+    // of the merge base and of the reviews there, gone with #24 step 166, took four,
+    // 2026-11-30). Each source the fake gives a split package beyond its one adds twelve:
+    // eleven, and the history gate's read of every tracked text file (counted on a run,
+    // 2026-12-04).
+    assert_eq!(
+        calls,
+        1575 + 12 * crate::tests::extra_fake_sources(),
+        "every way each gate's calls fail"
+    );
 }
 
 #[test]
@@ -2686,8 +2884,44 @@ fn stops_each_check_at_whichever_call_fails() {
             })
             .flatten()
             .collect();
+        // It reads the reports the halves of a split package leave: each half's sources of
+        // the package's passing report.
+        let halves: Vec<(String, &[&str], crate::Package)> = all
+            .iter()
+            .filter_map(|step| {
+                if let Action::SplitReportsGate(package, read) = &step.action {
+                    Some((*package, read.clone()))
+                } else {
+                    None
+                }
+            })
+            .flat_map(|(package, read)| {
+                read.into_iter()
+                    .zip(package.mutation_halves.iter().copied())
+                    .map(move |(report, files)| (report, files, package))
+            })
+            .collect();
         let fake = || {
             let mut fake = passing();
+            for (report, files, package) in &halves {
+                let whole = fake
+                    .files
+                    .get(&format!("{}/reports/mutation/mutation.json", package.dir))
+                    .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+                    .unwrap_or_default();
+                let own: serde_json::Map<String, serde_json::Value> = whole
+                    .get("files")
+                    .and_then(serde_json::Value::as_object)
+                    .into_iter()
+                    .flatten()
+                    .filter(|(file, _)| files.contains(&file.as_str()))
+                    .map(|(file, entry)| (file.clone(), entry.clone()))
+                    .collect();
+                let _new = fake.files.insert(
+                    report.clone(),
+                    serde_json::json!({ "files": own }).to_string(),
+                );
+            }
             let unviable = fake.files.get(UNVIABLE_REPORT).cloned().unwrap_or_default();
             for (index, report) in reports.iter().enumerate() {
                 let text = if index == 0 {
@@ -2757,4 +2991,106 @@ fn stops_each_gate_at_whichever_file_it_lists_cannot_be_read() {
         ),
         "an unlexed source"
     );
+}
+
+/// A passing fake holding the reports of the halves of the oracle's mutation testing, each
+/// its half's sources of the oracle's passing report, then edited by `edit` (the reports, in
+/// the order of the halves).
+fn with_halves(edit: &dyn Fn(&mut [serde_json::Value])) -> Fake {
+    let oracle = PACKAGES[1];
+    let mut fake = passing();
+    let whole: serde_json::Value = fake
+        .files
+        .get("tooling/oracle/reports/mutation/mutation.json")
+        .and_then(|text| serde_json::from_str(text).ok())
+        .expect("the oracle's report");
+    let mut halves: Vec<serde_json::Value> = oracle
+        .mutation_halves
+        .iter()
+        .map(|files| {
+            let own: serde_json::Map<String, serde_json::Value> = whole
+                .get("files")
+                .and_then(serde_json::Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter(|(file, _)| files.contains(&file.as_str()))
+                .map(|(file, entry)| (file.clone(), entry.clone()))
+                .collect();
+            serde_json::json!({ "files": own })
+        })
+        .collect();
+    edit(&mut halves);
+    for (path, report) in crate::half_reports(oracle).into_iter().zip(halves) {
+        let _new = fake.files.insert(path, report.to_string());
+    }
+    fake
+}
+
+#[test]
+fn runs_the_gates_of_a_split_package_over_its_halves_reports() {
+    let oracle = PACKAGES[1];
+    let gates = [
+        Action::SplitReportsGate(oracle, crate::half_reports(oracle)),
+        Action::SplitScopeGate(oracle, crate::half_reports(oracle)),
+    ];
+    let run = |fake: &mut Fake, action: &Action| {
+        let step = Step {
+            name: "step".to_owned(),
+            action: action.clone(),
+        };
+        run_steps(&[step], fake, &mut Vec::new())
+    };
+    for gate in &gates {
+        assert_eq!(
+            run(&mut with_halves(&|_| {}), gate),
+            Ok(()),
+            "{gate:?}: passing"
+        );
+    }
+    // A mutant of the second half survived: the reports gate reads it in the merged report.
+    let survived = |halves: &mut [serde_json::Value]| {
+        let mutant = halves
+            .get_mut(1)
+            .and_then(|report| report.pointer_mut("/files/src~1inputs.ts/mutants/0/status"))
+            .expect("a mutant of the second half");
+        *mutant = serde_json::json!("Survived");
+    };
+    let [reports, scope] = &gates;
+    assert_eq!(
+        run(&mut with_halves(&survived), reports),
+        failed(
+            "step: tooling/oracle: mutants not killed: tooling/oracle/src/inputs.ts:1 A Survived"
+        ),
+        "a surviving mutant of a half"
+    );
+    // A source of the first half in the second's report: the merge refuses it, for both.
+    let misplaced = |halves: &mut [serde_json::Value]| {
+        let entry = halves
+            .first()
+            .and_then(|report| report.pointer("/files/src~1limited.ts"))
+            .cloned()
+            .expect("a source of the first half");
+        let files = halves
+            .get_mut(1)
+            .and_then(|report| report.pointer_mut("/files"))
+            .and_then(serde_json::Value::as_object_mut)
+            .expect("the second half's files");
+        let _held = files.insert("src/limited.ts".to_owned(), entry);
+    };
+    for gate in [reports, scope] {
+        assert_eq!(
+            run(&mut with_halves(&misplaced), gate),
+            found(
+                "step: the mutation reports of the halves cannot be merged",
+                &[
+                    "tooling/oracle: the mutation report of half 1 holds src/limited.ts, a \
+                     source of no half or of another"
+                        .to_owned(),
+                    "tooling/oracle: src/limited.ts is in the mutation reports of two halves"
+                        .to_owned(),
+                ]
+            ),
+            "{gate:?}: a source in the other half's report"
+        );
+    }
 }

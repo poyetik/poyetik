@@ -11,6 +11,7 @@ use crate::{
     changes::{native_parts, rust_test_code, spent_base},
     commits::{ci_outputs, ci_parts, commit_msg_gate},
     corpus::corpus_steps,
+    light::{light_selection, light_steps},
     parts::{Part, full_parts, part_steps},
     reviews::{STRYKER_CONFIG, is_test},
     runner::{CommandFailure, Exit, Failed, Runner},
@@ -26,7 +27,7 @@ use crate::{
 
 /// Usage of the `xtask` command, in the order of its first line.
 pub const USAGE: &str = "\
-usage: cargo xtask <check [--full [--part <part>]|--gates|--native]|list [--full [--parts]]|mutants <target>|bless [<option>...]|bless-benchmarks|commit-msg <file>|pre-push [pair...]|ci-parts <event> <message> <parts>|help>
+usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list [--full [--parts]]|mutants <target>|bless [<option>...]|bless-benchmarks|commit-msg <file>|pre-push [pair...]|ci-parts <event> <message> <parts>|help>
   check [--full]        run every quality check, stopping at the first failure;
                         mutation testing covers the changes. Rust: the changes since
                         the merge base with the upstream, origin/main or main; the
@@ -52,6 +53,15 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native]|list [--full
                         conformance; the visual conformance; the GPU workspace's
                         tests, time and mutants), stopping at the first failure; on
                         an idle machine, for the GPU's time
+  check --light         what the pre-push hook runs: the static gates, the formatting
+                        and lints of each workspace, then the builds, tests, doc
+                        tests and coverage of the crates the tracked files changed
+                        since the merge base with origin/main, else main, reach, and
+                        of every crate
+                        depending on them, and the checks and coverage of the
+                        TypeScript packages they reach; no mutation testing, which a
+                        pull request's full CI run proves before main; stopping at
+                        the first failure
   list [--full]         list the checks of `check` (or `check --full`), in order; with
                         --full --parts, the parts of `check --full`
   mutants <target>      run every mutant of one target: a crate (its name), a Rust file
@@ -78,7 +88,8 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native]|list [--full
                         (see: cargo run --manifest-path \"$(git rev-parse --show-toplevel)/crates/visual-gpu/Cargo.toml\" -- help)
   commit-msg <file>     check a commit message (used by the commit-msg hook)
   pre-push [pair...]    check that the tree is clean and the pushed commits are checked
-                        out, then run `check`, or `check --full` if a tag is pushed;
+                        out, then run `check --light`, or `check --full` if a tag is
+                        pushed;
                         each pair is a pushed commit and the remote ref it updates
                         (used by the pre-push hook)
   ci-parts <arg>...     given <event> <message> <parts>, print the parts a run of the
@@ -684,6 +695,11 @@ pub(crate) enum Task {
     /// ([`native_parts`]), read once the preflight passed, since reading them runs cargo;
     /// none reached, it says so ([`NOTHING_NATIVE`]) and runs nothing more.
     CheckNative,
+    /// What the pre-push hook runs: the opening gates, then the steps of the light check
+    /// ([`light_steps`]) for the crates and packages the changes since `main` reach
+    /// ([`light_selection`]), read once the preflight passed, since reading them runs cargo;
+    /// stopping at the first failure. It runs no mutation testing.
+    CheckLight,
     /// The list of the checks: those of `check --full` if `true`.
     List(bool),
     /// One part of the full check.
@@ -706,6 +722,25 @@ pub(crate) enum Task {
     CiParts(String, String, String),
     /// The usage.
     Help,
+}
+
+/// The light check: the opening gates, then what the changes reach ([`light_selection`]),
+/// then its steps for them ([`light_steps`]), stopping at the first failure.
+///
+/// # Errors
+///
+/// Returns the first failure, or why the changes cannot be read.
+fn light(runner: &mut dyn Runner, out: &mut dyn Write) -> Result<(), Failure> {
+    run_steps(&opening_gates(), runner, out)
+        .and_then(|()| light_selection(runner, out))
+        .and_then(|(crates, packages)| {
+            run_steps_then(
+                &light_steps(&crates, &packages),
+                runner,
+                out,
+                OnFailure::Stop,
+            )
+        })
 }
 
 /// Reads the arguments (the program name excluded): every one must be UTF-8 text, then
@@ -748,6 +783,7 @@ fn command(args: &[String], runner: &mut dyn Runner) -> Result<Task, Failure> {
         [command, flag] if command == "check" && flag == "--full" => Ok(Task::Check(true)),
         [command, flag] if command == "check" && flag == "--gates" => Ok(Task::CheckGates),
         [command, flag] if command == "check" && flag == "--native" => Ok(Task::CheckNative),
+        [command, flag] if command == "check" && flag == "--light" => Ok(Task::CheckLight),
         [command] if command == "list" => Ok(Task::List(false)),
         [command, flag] if command == "list" && flag == "--full" => Ok(Task::List(true)),
         [command, full, flag] if command == "list" && full == "--full" && flag == "--parts" => {
@@ -809,7 +845,7 @@ fn command(args: &[String], runner: &mut dyn Runner) -> Result<Task, Failure> {
             Err(format!("`{command}` takes no argument"))
         }
         [command, ..] if command == "check" => Err(
-            "`check` takes no argument but `--full`, then `--part <part>`, `--gates` or `--native`"
+            "`check` takes no argument but `--full`, then `--part <part>`, `--gates`, `--native` or `--light`"
                 .to_owned(),
         ),
         [command, ..] if command == "list" => {
@@ -878,6 +914,7 @@ pub fn cli(
                     run_steps(&native_steps(&parts), runner, out)
                 }
             }),
+        Task::CheckLight => light(runner, out),
         Task::CheckPart(part) => {
             run_steps_then(&part_steps(part, jobs), runner, out, OnFailure::RunTheRest)
         }
@@ -898,9 +935,16 @@ pub fn cli(
             let release = pushed
                 .iter()
                 .any(|(_, remote)| remote.starts_with("refs/tags/"));
-            let mode = mode(release);
-            pre_push(runner, &commits)
-                .and_then(|()| run_steps_then(&check_steps(mode), runner, out, mode.on_failure()))
+            // A tag is a release, which requires the full check; any other push runs the light
+            // check, whose mutants a pull request's full CI run proves before main.
+            pre_push(runner, &commits).and_then(|()| {
+                if release {
+                    let mode = mode(true);
+                    run_steps_then(&check_steps(mode), runner, out, mode.on_failure())
+                } else {
+                    light(runner, out)
+                }
+            })
         }
         Task::Mutants(target) => {
             let steps = mutants_steps(&target, jobs);

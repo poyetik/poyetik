@@ -322,9 +322,10 @@ const fn units(bound: f64) -> u64 {
 }
 
 /// Whether a value can be `bound` once flushed: a zero, or at least 2^-126 in magnitude,
-/// told by its bits, which [`flush::parameter`] leaves as they are.
+/// which [`flush::parameter`] leaves as they are, told from bits the optimizer cannot turn
+/// into a float comparison ([`flush::kept_as_parameter`]).
 const fn reachable(bound: f64) -> bool {
-    flush::parameter(bound).to_bits() == bound.to_bits()
+    flush::kept_as_parameter(bound)
 }
 
 /// A [`ParamSpec`] checked when the program is compiled.

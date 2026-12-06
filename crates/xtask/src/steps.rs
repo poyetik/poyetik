@@ -4,6 +4,7 @@ use core::num::NonZeroUsize;
 use std::path::Path;
 use std::path::PathBuf;
 
+use crate::rust_source::RustSource;
 use crate::{
     cli::Revision,
     corpus::corpus_steps,
@@ -15,7 +16,8 @@ use crate::{
         CHANGES_DIFF, CONFORMANCE_EXPORT, COVERAGE_DIR, CargoWorkspace, Coverage, Extent,
         MUTANTS_OUT, Measured, Mode, NATIVE_PACKAGES, NATIVE_TARGETS, NIGHTLY_TOOLCHAIN, PACKAGES,
         PORTABILITY_PACKAGES, PORTABILITY_TARGETS, Package, RUST_CRATES, RustCrate,
-        STRYKER_INCREMENTAL, build_outputs, needed_builds, package_args, typescript_reports,
+        STRYKER_INCREMENTAL, VISUAL_EXPORT, build_outputs, needed_builds, package_args,
+        typescript_reports,
     },
 };
 
@@ -178,6 +180,12 @@ pub enum Action {
     FreshDirs(Vec<String>),
     /// Require 100% coverage and every mutant killed in the reports of a TypeScript package.
     TypeScriptReportsGate(Package),
+    /// Require 100% coverage in the coverage report of a TypeScript package, and every
+    /// source of it measured, or reviewed ([`scope_gate`](crate::reviews::scope_gate)
+    /// without a mutation report): the light check's form of
+    /// [`Action::TypeScriptReportsGate`] and [`Action::TypeScriptScopeGate`], for a check
+    /// that runs no mutation testing.
+    TypeScriptCoverageGate(Package),
     /// Require every Stryker configuration to hide no mutant.
     StrykerConfigGate,
     /// Require the `check` script of every package to run exactly the scripts its checks
@@ -239,8 +247,10 @@ pub enum Action {
     /// ([`nextest_configs_gate`](crate::test_order::nextest_configs_gate)).
     CargoConfigGate,
     /// Require Rust test code to live only in `tests/` and declared `*_tests.rs` files
-    /// ([`test_code_gate`](crate::test_code::test_code_gate)), and to assert an error whole
-    /// ([`exact_errors_gate`](crate::exact_errors::exact_errors_gate)).
+    /// ([`test_code_gate`](crate::test_code::test_code_gate)), to assert an error whole
+    /// ([`exact_errors_gate`](crate::exact_errors::exact_errors_gate)), and every crate whose
+    /// code forces a host mode to be one of [`HOST_MODE_PACKAGES`]
+    /// ([`host_mode_crates_gate`]).
     TestCodeGate,
     /// Require the tests of each crate to read only its declared test data
     /// ([`test_data_gate`](crate::test_code::test_data_gate)), and the shared vectors of
@@ -276,13 +286,26 @@ pub enum Action {
     /// ([`doc_tests_command`]), after proving on [`DOC_CODES_FIXTURE`] that the code is
     /// checked: its doc test, failing with another code than the one it names, must fail.
     DocTests,
+    /// Prove on [`DOC_CODES_FIXTURE`] that rustdoc checks the error code of a `compile_fail`
+    /// doc test, as [`Action::DocTests`] does first: the light check's control, before the
+    /// doc tests of the crates it reaches.
+    DocCodesChecked,
     /// Build and test the engine core and the boxes with the math layer's fused multiply-add
     /// option ([`fused_command`]), and require the option to have been in force
     /// ([`fused_gate`]).
     FusedBuild,
+    /// Build and test the crates whose code forces a host mode ([`HOST_MODE_PACKAGES`]) at
+    /// opt-level 2 of the dev profile ([`optimized_command`]) and require that level and
+    /// their law ([`optimized_gate`]).
+    OptimizedBuild,
+    /// Build every WebAssembly module again with the IR of its crates emitted, the same
+    /// bytes as its build, and hold the float tests of the functions it links that a
+    /// flushing host can answer otherwise to their reviews
+    /// (`float_zero::zero_tests`).
+    ZeroTests,
     /// Require every function a review of an unviable mutant names to exist
-    /// ([`unviable_names_gate`](crate::test_code::unviable_names_gate)), each review added
-    /// since the last version to name its test
+    /// ([`unviable_names_gate`](crate::test_code::unviable_names_gate)), each review to name
+    /// its test
     /// ([`unviable_reasons_gate`](crate::test_code::unviable_reasons_gate)), every test a
     /// specification names to exist ([`spec_names_gate`](crate::test_code::spec_names_gate)),
     /// and the index of the specifications to name the test of each reader of a file only a
@@ -308,6 +331,15 @@ pub enum Action {
     /// current: [`Action::UnviableGate`] after a complete run, on the reports of every shard
     /// (these paths), together.
     ShardsUnviableGate(Vec<String>),
+    /// Require 100% coverage and every mutant killed in the reports of a TypeScript package
+    /// whose mutation testing ran in halves: [`Action::TypeScriptReportsGate`] on the
+    /// mutation reports of its halves (these paths, in the order of its halves), merged once
+    /// each holds exactly its half's sources ([`merged_halves`](crate::reviews::merged_halves)).
+    SplitReportsGate(Package, Vec<String>),
+    /// Require every TypeScript source of a package whose mutation testing ran in halves to
+    /// be measured and mutated, or reviewed: [`Action::TypeScriptScopeGate`] on the merged
+    /// reports of its halves (these paths), as [`Action::SplitReportsGate`] merges them.
+    SplitScopeGate(Package, Vec<String>),
     /// Record the state of the working tree ([`TreeState`](crate::coverage::TreeState)), for [`Action::TreeUnchanged`].
     TreeRecorded,
     /// Require the working tree to be as [`Action::TreeRecorded`] found it: the checks
@@ -400,10 +432,16 @@ impl Action {
             | Self::TypeScriptMutationGate { .. }
             | Self::FreshDirs(_)
             | Self::TypeScriptReportsGate(_)
+            | Self::TypeScriptCoverageGate(_)
             | Self::TypeScriptScopeGate(_)
             | Self::FusedBuild
+            | Self::OptimizedBuild
+            | Self::ZeroTests
             | Self::DocTests
+            | Self::DocCodesChecked
             | Self::ShardsUnviableGate(_)
+            | Self::SplitReportsGate(..)
+            | Self::SplitScopeGate(..)
             | Self::TreeRecorded
             | Self::TreeUnchanged
             | Self::Preflight(_) => false,
@@ -430,6 +468,7 @@ impl Action {
             | Self::RustMutantsOfChanges { .. }
             | Self::RustMutantsOfChangedLines { .. } => true,
             Self::CoverageLocality
+            | Self::DocCodesChecked
             | Self::RustMutants(_)
             | Self::CorpusMutants(_)
             | Self::Conformance
@@ -442,6 +481,7 @@ impl Action {
             | Self::VersionGate
             | Self::FreshDirs(_)
             | Self::TypeScriptReportsGate(_)
+            | Self::TypeScriptCoverageGate(_)
             | Self::StrykerConfigGate
             | Self::PackageCheckGate
             | Self::TypeScriptScopeGate(_)
@@ -472,6 +512,8 @@ impl Action {
             | Self::PartLicenseGate
             | Self::CitationGate
             | Self::FusedBuild
+            | Self::OptimizedBuild
+            | Self::ZeroTests
             | Self::UnviableNamesGate
             | Self::LoadedFilesGate
             | Self::MathLayerGate
@@ -480,6 +522,8 @@ impl Action {
             | Self::WorkflowGate
             | Self::PartsGate
             | Self::ShardsUnviableGate(_)
+            | Self::SplitReportsGate(..)
+            | Self::SplitScopeGate(..)
             | Self::TreeRecorded
             | Self::TreeUnchanged
             | Self::HistoryGate
@@ -785,7 +829,7 @@ pub(crate) fn opening_steps() -> Vec<(Role, Step)> {
 
 /// The state of the working tree recorded ([`Action::TreeRecorded`]), for
 /// [`tree_unchanged_step`].
-fn tree_recorded_step() -> Step {
+pub(crate) fn tree_recorded_step() -> Step {
     Step {
         name: "Working tree recorded".to_owned(),
         action: Action::TreeRecorded,
@@ -861,7 +905,7 @@ fn workspace_static_steps(workspace: CargoWorkspace) -> Vec<Step> {
 }
 
 /// The tests of every crate of `workspace`, the ignored ones included.
-fn workspace_tests_step(workspace: CargoWorkspace) -> Step {
+pub(crate) fn workspace_tests_step(workspace: CargoWorkspace) -> Step {
     cargo_step(
         "Rust tests",
         workspace,
@@ -904,6 +948,7 @@ pub(crate) fn static_steps() -> Vec<Step> {
                 .to_owned(),
             action: Action::FusedBuild,
         },
+        optimized_step(),
     ]);
     steps
 }
@@ -948,7 +993,11 @@ pub fn bootstrapped(crates: &[&str]) -> String {
 ///
 /// The one form of the workspace's run and of its fixture's, so that the fixture proves the
 /// codes are checked in the configuration of the step.
-fn checked_doc_tests(workspace: CargoWorkspace, selection: &[&str], others: &[&str]) -> Cmd {
+pub(crate) fn checked_doc_tests(
+    workspace: CargoWorkspace,
+    selection: &[&str],
+    others: &[&str],
+) -> Cmd {
     let crates: Vec<&str> = RUST_CRATES
         .iter()
         .filter(|krate| krate.workspace == workspace)
@@ -1052,6 +1101,196 @@ pub fn fused_gate(output: &str) -> Result<(), Failure> {
         Err(Failure::from(format!(
             "the fused test build ran without its option: `{FUSED_PROOF}` is missing from its \
              output"
+        )))
+    }
+}
+
+/// The step of the optimized test build of the host-mode laws ([`Action::OptimizedBuild`]),
+/// a step of the Rust part and of `cargo xtask check --native`'s tests.
+pub(crate) fn optimized_step() -> Step {
+    Step {
+        name: "Host-mode laws unchanged on an optimized build (opt-level 2)".to_owned(),
+        action: Action::OptimizedBuild,
+    }
+}
+
+/// The target directory of the optimized test build of the host-mode laws.
+///
+/// Apart from the main one, so that neither build replaces the other's artifacts.
+pub const OPTIMIZED_TARGET: &str = "target/optimized";
+
+/// The configuration of the optimized test build of the host-mode laws.
+///
+/// The dev profile, which the test profile inherits, at opt-level 2, its debug assertions
+/// and overflow checks kept and with no link-time optimization: not the release profile's
+/// code (opt-level 3, fat LTO, one codegen unit), which #24 step 195 reads. Given on the
+/// command line of this step only (`.cargo/config.toml` holds no build flag, and the preflight refuses Cargo's
+/// profile variables), so that no other build sees it.
+pub const OPTIMIZED_CONFIG: &str = "profile.dev.opt-level=2";
+
+/// The crates whose tests force a host's floating-point mode (`fpenv::host::as_host`).
+///
+/// Every law that runs code as on a host flushing subnormal numbers, run optimized too by
+/// [`optimized_command`]. Every crate that names it is listed ([`host_mode_crates_gate`]).
+pub const HOST_MODE_PACKAGES: [&str; 5] = [
+    "audio-boxes",
+    "audio-cli",
+    "audio-core",
+    "fpenv",
+    "visual-cli",
+];
+
+/// The line of the host-mode law an optimizing build broke before #24 step 180, whose
+/// pass the optimized build's output must show ([`optimized_gate`]).
+pub const OPTIMIZED_PROOF: &str = "test object::tests::answers_alike_under_every_host_mode ... ok";
+
+/// The optimized test build of the host-mode laws.
+///
+/// Every test of [`HOST_MODE_PACKAGES`], built at opt-level 2 of the dev profile
+/// ([`OPTIMIZED_CONFIG`]),
+/// cargo's records of what it built given as JSON so that [`optimized_gate`] sees the level
+/// each test was built at.
+///
+/// An optimizing build may turn a test of a float's bits into a float comparison that a
+/// host flushing subnormal numbers answers otherwise (`spec/engine-design.md`, decision 11;
+/// #24 step 180), which no debug build shows.
+#[must_use]
+pub fn optimized_command() -> Cmd {
+    Cmd::new(
+        "cargo",
+        &[
+            optimized_args(),
+            vec![
+                "--message-format=json-render-diagnostics",
+                "--",
+                INCLUDE_IGNORED,
+            ],
+        ]
+        .concat(),
+        Dir::Root,
+    )
+}
+
+/// The arguments of the optimized test build ([`optimized_command`]) that choose what it
+/// builds, which the loaded-files gate builds too
+/// ([`loaded_files_commands`](crate::loaded_files::loaded_files_commands)).
+pub(crate) fn optimized_args() -> Vec<&'static str> {
+    let mut args = vec!["test", "--locked"];
+    args.extend(package_args(&HOST_MODE_PACKAGES));
+    args.extend([
+        "--target-dir",
+        OPTIMIZED_TARGET,
+        "--config",
+        OPTIMIZED_CONFIG,
+    ]);
+    args
+}
+
+/// Checks the output of [`optimized_command`].
+///
+/// At least one test of each of [`HOST_MODE_PACKAGES`] built, as cargo records it (a
+/// `compiler-artifact` message of a test target, its profile's `opt_level`), every test cargo
+/// built at opt-level 2, and the law an optimizing build broke passed ([`OPTIMIZED_PROOF`]):
+/// the proof that the option was in force and that the laws ran under it. Which test targets
+/// a package has is cargo's to choose (`cargo test -p` builds every one), not read here.
+///
+/// # Errors
+///
+/// Returns a failure naming a package with no test built, a test built at another level,
+/// a message of cargo that is no JSON object, or the proof line missing.
+pub fn optimized_gate(output: &str) -> Result<(), Failure> {
+    let mut built: Vec<String> = Vec::new();
+    for line in output.lines().filter(|line| line.starts_with('{')) {
+        let message: serde_json::Value = serde_json::from_str(line).map_err(|error| {
+            Failure::from(format!(
+                "the optimized test build gave a message of cargo that is no JSON: {error}"
+            ))
+        })?;
+        let field = |value: &serde_json::Value, key: &str| value.get(key).cloned();
+        let profile = field(&message, "profile").unwrap_or_default();
+        if field(&message, "reason")
+            .as_ref()
+            .and_then(serde_json::Value::as_str)
+            != Some("compiler-artifact")
+            || field(&profile, "test")
+                .as_ref()
+                .and_then(serde_json::Value::as_bool)
+                != Some(true)
+        {
+            continue;
+        }
+        let path = field(&message, "manifest_path").unwrap_or_default();
+        let manifest = path.as_str().unwrap_or_default();
+        let package = manifest
+            .strip_suffix("/Cargo.toml")
+            .and_then(|dir| dir.rsplit('/').next())
+            .unwrap_or(manifest);
+        let level = field(&profile, "opt_level").unwrap_or_default();
+        if level.as_str() != Some("2") {
+            return Err(Failure::from(format!(
+                "the optimized test build built a test of {} at opt-level {}, not 2",
+                safe_message(package),
+                safe_message(&level.to_string())
+            )));
+        }
+        built.push(package.to_owned());
+    }
+    let missing: Vec<&str> = HOST_MODE_PACKAGES
+        .into_iter()
+        .filter(|package| !built.iter().any(|name| name == package))
+        .collect();
+    if !missing.is_empty() {
+        return Err(Failure::from(format!(
+            "the optimized test build built no test of {}",
+            missing.join(", ")
+        )));
+    }
+    if output.lines().any(|line| line == OPTIMIZED_PROOF) {
+        Ok(())
+    } else {
+        Err(Failure::from(format!(
+            "the optimized test build ran without its law: `{OPTIMIZED_PROOF}` is missing from \
+             its output"
+        )))
+    }
+}
+
+/// Requires every crate whose Rust code names `as_host` to be one of [`HOST_MODE_PACKAGES`].
+///
+/// Any token `as_host` counts, read as tokens: a call, a call with its type arguments
+/// (`as_host::<T>(…)`), an import (which an alias may then call under another name), a
+/// function passed as a value; a comment, a doc or a string never counts. So that a law
+/// forcing a host mode added to another crate runs optimized too. A crate that forces a mode
+/// only through a helper another crate defines is out of its scope, which no crate does: the
+/// helper's crate is listed, the caller's is not seen. A source of no crate of
+/// [`RUST_CRATES`] (the GPU workspace's) is out of its scope too: the optimized build runs
+/// the root workspace's tests only. A listed crate that no longer names it is not refused: it
+/// only costs the optimized build the time of its tests, and loses no proof.
+///
+/// # Errors
+///
+/// Returns a failure naming the crates that name it unlisted.
+pub fn host_mode_crates_gate(sources: &[RustSource]) -> Result<(), Failure> {
+    let mut unlisted: Vec<&str> = sources
+        .iter()
+        .filter(|source| source.tokens.iter().any(|token| token.is_ident("as_host")))
+        .filter_map(|source| {
+            RUST_CRATES
+                .iter()
+                .find(|krate| krate.holds(&source.path).is_some())
+                .map(|krate| krate.name)
+        })
+        .filter(|name| !HOST_MODE_PACKAGES.contains(name))
+        .collect();
+    unlisted.sort_unstable();
+    unlisted.dedup();
+    if unlisted.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::from(format!(
+            "every crate whose code forces a host mode (names `as_host`) must be in \
+             HOST_MODE_PACKAGES, so that its laws run optimized too: {} is not",
+            unlisted.join(", ")
         )))
     }
 }
@@ -1226,6 +1465,9 @@ pub const MUTANT_TEST_RUNNER: &str = "--cargo-arg=--config=target.'cfg(target_os
 
 /// The one profile setting of cargo-mutants' builds that differs from the other builds of
 /// the checks: no debug information in the test profile.
+///
+/// The other builds keep the line tables the development profile gives it (`debug =
+/// "line-tables-only"` in both workspaces' manifests, which the test profile inherits).
 ///
 /// Every build `cargo test` makes uses that profile; without debug information, Cargo's
 /// default also strips it. The other difference of those builds is the lint cap of
@@ -1612,7 +1854,7 @@ pub(crate) fn proof_steps(mode: Mode) -> Vec<(Role, Step)> {
             action: Action::CargoConfigGate,
         },
         Step {
-            name: "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an error whole".to_owned(),
+            name: "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an error whole; a crate forcing a host mode runs its laws optimized".to_owned(),
             action: Action::TestCodeGate,
         },
         Step {
@@ -1625,7 +1867,7 @@ pub(crate) fn proof_steps(mode: Mode) -> Vec<(Role, Step)> {
             action: Action::UntestedTargetsGate,
         },
         Step {
-            name: "Every function a review or a specification names exists, each new review naming its test; each reader of a file only a tool writes is named in the index".to_owned(),
+            name: "Every function a review or a specification names exists, each review naming its test; each reader of a file only a tool writes is named in the index".to_owned(),
             action: Action::UnviableNamesGate,
         },
     ];
@@ -1722,7 +1964,7 @@ pub const VISUAL_CONFORMANCE: &str = "conformance/visual";
 /// 2026-11-15, not by a benchmark); the arithmetic is checked
 /// either way, since the library denies `arithmetic_side_effects` and the results are the
 /// same bits (the corpus is also checked unoptimized by the tests of `visual-cli`, its
-/// largest image apart, and in WebAssembly).
+/// largest image included, and in WebAssembly).
 fn visual_conformance_step() -> Step {
     run(
         "Visual conformance (native)",
@@ -1799,16 +2041,20 @@ fn conformance_step() -> Step {
     }
 }
 
-/// Conformance, supply chain, then the consistency of the repository: membership, READMEs,
-/// versions, history and the CI workflow.
-pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
-    let conformance = conformance_step();
-    // The independent oracle (tooling/oracle) checks these files after the JavaScript
-    // dependencies are installed.
-    let export = vec![
+/// The conformance export: fresh directories, then the audio and visual corpus exported for
+/// the independent oracle (`tooling/oracle`), which checks these files after the JavaScript
+/// dependencies are installed.
+fn conformance_export_steps() -> Vec<Step> {
+    // The visual cases are exported by visual-cli built optimized, as the visual conformance
+    // step builds it (one build for both); visual-cli is also built unoptimized, the build its
+    // differential test asks cargo for, so that the test finds it done.
+    vec![
         Step {
-            name: "Fresh conformance export directory".to_owned(),
-            action: Action::FreshDirs(vec![CONFORMANCE_EXPORT.to_owned()]),
+            name: "Fresh conformance export directories".to_owned(),
+            action: Action::FreshDirs(vec![
+                CONFORMANCE_EXPORT.to_owned(),
+                VISUAL_EXPORT.to_owned(),
+            ]),
         },
         run(
             "Conformance export (native WAV files)",
@@ -1826,7 +2072,36 @@ pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
             ],
             Dir::Root,
         ),
-    ];
+        run(
+            "Visual conformance export (the images of every visual case)",
+            "cargo",
+            &[
+                "run",
+                "--release",
+                "--package",
+                "visual-cli",
+                "--locked",
+                "--quiet",
+                "--",
+                "export",
+                "conformance/visual",
+                VISUAL_EXPORT,
+            ],
+            Dir::Root,
+        ),
+        run(
+            "Build of visual-cli unoptimized, for the oracle's differential test",
+            "cargo",
+            &["build", "--package", "visual-cli", "--locked", "--quiet"],
+            Dir::Root,
+        ),
+    ]
+}
+
+/// Conformance, supply chain, then the consistency of the repository: membership, READMEs,
+/// versions, history and the CI workflow.
+pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
+    let conformance = conformance_step();
     let mut gates = dependency_steps();
     gates.extend([
         Step {
@@ -1872,12 +2147,21 @@ pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
             name: "The parts of CI run every check of the full check once".to_owned(),
             action: Action::PartsGate,
         },
+        Step {
+            name: "Float tests of the shipped modules a flushing host can answer otherwise, \
+                   each reviewed (built with their IR emitted, the same bytes)"
+                .to_owned(),
+            action: Action::ZeroTests,
+        },
     ]);
     let mut steps = vec![
         (Role::Proof(Part::Gates), conformance),
         (Role::Proof(Part::Gates), visual_conformance_step()),
     ];
-    steps.extend(tagged(Role::Setup(Setup::ConformanceExport), export));
+    steps.extend(tagged(
+        Role::Setup(Setup::ConformanceExport),
+        conformance_export_steps(),
+    ));
     steps.extend(tagged(Role::Proof(Part::Gates), gates));
     steps
 }
@@ -1983,26 +2267,34 @@ pub(crate) fn typescript_steps(mode: Mode) -> Vec<(Role, Step)> {
         ));
     }
     for package in PACKAGES {
-        steps.extend(tagged(
-            Role::Proof(Part::Package(package)),
-            package_steps(package, mode),
-        ));
+        steps.extend(package_steps(package, mode));
     }
     steps
 }
 
-/// The steps of `package` in `mode`: each script of its checks, then its mutation testing and
-/// the gates over its reports.
-fn package_steps(package: Package, mode: Mode) -> Vec<Step> {
-    let mut owned: Vec<Step> = package
+/// The steps of `package` in `mode`, each with its role: each script of its checks, then its
+/// mutation testing and the gates over its reports, all its part's own; but for a package
+/// whose mutation testing is split ([`Package::mutation_halves`](crate::workspace::Package::mutation_halves)), its mutation testing
+/// runs in halves and its gates in the final part, over the halves' reports.
+fn package_steps(package: Package, mode: Mode) -> Vec<(Role, Step)> {
+    let own = Role::Proof(Part::Package(package));
+    let (mutation, gates) = if package.mutation_halves.is_empty() {
+        (own, own)
+    } else {
+        (Role::Halved(package), Role::AcrossHalves(package))
+    };
+    let mut owned: Vec<(Role, Step)> = package
         .checks
         .iter()
         .map(|script| {
-            run(
-                &format!("{}: {script}", package.step),
-                "pnpm",
-                &["run", script],
-                Dir::Package(package.dir),
+            (
+                own,
+                run(
+                    &format!("{}: {script}", package.step),
+                    "pnpm",
+                    &["run", script],
+                    Dir::Package(package.dir),
+                ),
             )
         })
         .collect();
@@ -2010,24 +2302,33 @@ fn package_steps(package: Package, mode: Mode) -> Vec<Step> {
         Mode::Changes { .. } => "what changed since the last run",
         Mode::Full { .. } => "every mutant",
     };
-    owned.push(Step {
-        name: format!("Mutation testing of {} ({what})", package.dir),
-        action: Action::Run(stryker_command(package.dir, mode)),
-    });
-    owned.push(Step {
-        name: format!(
-            "TypeScript coverage and mutation reports of {}",
-            package.dir
-        ),
-        action: Action::TypeScriptReportsGate(package),
-    });
-    owned.push(Step {
-        name: format!(
-            "Every TypeScript source of {} measured and mutated, or reviewed",
-            package.dir
-        ),
-        action: Action::TypeScriptScopeGate(package),
-    });
+    owned.push((
+        mutation,
+        Step {
+            name: format!("Mutation testing of {} ({what})", package.dir),
+            action: Action::Run(stryker_command(package.dir, mode)),
+        },
+    ));
+    owned.push((
+        gates,
+        Step {
+            name: format!(
+                "TypeScript coverage and mutation reports of {}",
+                package.dir
+            ),
+            action: Action::TypeScriptReportsGate(package),
+        },
+    ));
+    owned.push((
+        gates,
+        Step {
+            name: format!(
+                "Every TypeScript source of {} measured and mutated, or reviewed",
+                package.dir
+            ),
+            action: Action::TypeScriptScopeGate(package),
+        },
+    ));
     owned
 }
 
@@ -2052,8 +2353,10 @@ pub(crate) const fn default_rank(role: Role) -> Option<u8> {
         Role::Proof(Part::Rust) => Some(1),
         Role::Proof(Part::Coverage) => Some(2),
         Role::Proof(Part::Miri) => Some(3),
-        Role::Proof(Part::Package(_)) => Some(4),
-        Role::Proof(Part::Mutation(_) | Part::VisualMutation | Part::Final)
+        Role::Proof(Part::Package(_)) | Role::Halved(_) | Role::AcrossHalves(_) => Some(4),
+        Role::Proof(
+            Part::Mutation(_) | Part::VisualMutation | Part::PackageMutation(..) | Part::Final,
+        )
         | Role::EveryShard
         | Role::Sharded
         | Role::AcrossShards => Some(5),
@@ -2064,6 +2367,7 @@ pub(crate) const fn default_rank(role: Role) -> Option<u8> {
 pub(crate) const fn owner(role: Role) -> Option<Part> {
     match role {
         Role::Proof(part) => Some(part),
+        Role::Halved(package) | Role::AcrossHalves(package) => Some(Part::Package(package)),
         Role::Frame | Role::Setup(_) | Role::EveryShard | Role::Sharded | Role::AcrossShards => {
             None
         }
@@ -2114,7 +2418,7 @@ pub(crate) fn cheapest_first(steps: Vec<(Role, Step)>) -> Vec<(Role, Step)> {
 
 /// What every part closes with: the working tree as the opening recorded it
 /// ([`Action::TreeUnchanged`]).
-fn tree_unchanged_step() -> Step {
+pub(crate) fn tree_unchanged_step() -> Step {
     Step {
         name: "Working tree unchanged by the checks".to_owned(),
         action: Action::TreeUnchanged,
@@ -2221,7 +2525,7 @@ impl NativePart {
     #[must_use]
     pub fn steps(self) -> Vec<Step> {
         match self {
-            Self::Tests => vec![workspace_tests_step(CargoWorkspace::Root)],
+            Self::Tests => vec![workspace_tests_step(CargoWorkspace::Root), optimized_step()],
             Self::Audio => vec![conformance_step()],
             Self::Visual => vec![visual_conformance_step()],
             // The time before the mutants, which load the machine; the mutants as a partial

@@ -110,23 +110,20 @@ fn refuses_reviews_of_mutants_that_no_longer_exist() {
 fn the_default_check_refuses_stale_reviews_of_unviable_mutants() {
     let steps = check_steps(CHANGES_MODE);
     let mut fake = passing();
-    let reviews = "crates/a/src/b.rs: replace f -> T with Default::default() -- T has no \
-                   Default\ncrates/a/src/c.rs: replace h with () -- gone\n";
-    // Both reviews the last version held too, so that no other gate reads them as new.
-    for path in [
-        UNVIABLE_REVIEWED.to_owned(),
-        format!(
-            "capture git show {}:{UNVIABLE_REVIEWED}",
-            crate::tests::MAIN_BASE.1.trim()
-        ),
-    ] {
-        let _stale = fake.files.insert(path, reviews.to_owned());
-    }
+    // Both reviews name their test, so that no other gate refuses them.
+    let reviews = "crates/visual-core/src/image.rs: replace f -> T with Default::default() -- T \
+                   has no Default; killed by traces_a_point_of_its_image\n\
+                   crates/visual-core/src/gone.rs: replace h with () -- gone; killed by \
+                   traces_a_point_of_its_image\n";
+    let _stale = fake
+        .files
+        .insert(UNVIABLE_REVIEWED.to_owned(), reviews.to_owned());
     assert_eq!(
         run_steps(&steps, &mut fake, &mut Vec::new()),
         failed(
             "Rust unviable mutant reviews all current: every review of mutants-unviable.txt \
-             must name a mutant that exists: stale review: crates/a/src/c.rs: replace h with ()"
+             must name a mutant that exists: stale review: crates/visual-core/src/gone.rs: \
+             replace h with ()"
         ),
         "a review of a mutant cargo-mutants no longer lists"
     );
@@ -146,17 +143,13 @@ fn the_default_check_refuses_stale_reviews_of_unviable_mutants() {
     // The GPU workspace's mutants are listed apart, each path from its root: their reviews,
     // which name them from the repository's, are current.
     let mut gpu = passing();
-    let gpu_reviews = "crates/a/src/b.rs: replace f -> T with Default::default() -- T has no \
-                       Default\ncrates/visual-gpu/src/lib.rs: replace h with () -- reviewed\n";
-    for path in [
-        UNVIABLE_REVIEWED.to_owned(),
-        format!(
-            "capture git show {}:{UNVIABLE_REVIEWED}",
-            crate::tests::MAIN_BASE.1.trim()
-        ),
-    ] {
-        let _reviewed = gpu.files.insert(path, gpu_reviews.to_owned());
-    }
+    let gpu_reviews = "crates/visual-core/src/image.rs: replace f -> T with Default::default() -- \
+                       T has no Default; killed by traces_a_point_of_its_image\n\
+                       crates/visual-gpu/src/lib.rs: replace h with () -- reviewed; killed by \
+                       validates_the_library_s_shaders\n";
+    let _reviewed = gpu
+        .files
+        .insert(UNVIABLE_REVIEWED.to_owned(), gpu_reviews.to_owned());
     assert_eq!(
         run_steps(&steps, &mut gpu, &mut Vec::new()),
         Ok(()),
@@ -1196,7 +1189,8 @@ fn requires_every_source_mutated_in_the_mutation_report() {
         dir: "p",
         stryker: serde_json::json!({ "mutate": ["src/**/*.ts"] }).to_string(),
         summary,
-        mutation: r#"{"files":{"src/a.ts":{"mutants":[]}}}"#.to_owned(),
+        mutation: Some(r#"{"files":{"src/a.ts":{"mutants":[]}}}"#.to_owned()),
+        halves: &[],
     };
     let context = "TypeScript sources outside coverage or mutation testing must be reviewed in \
                    proof-bypasses.txt";
@@ -1253,7 +1247,7 @@ fn requires_every_source_mutated_in_the_mutation_report() {
         ("{}", "the mutation report lists no `files`"),
     ] {
         let unreadable = crate::Scope {
-            mutation: mutation.to_owned(),
+            mutation: Some(mutation.to_owned()),
             ..only_a.clone()
         };
         assert_eq!(
@@ -1264,6 +1258,71 @@ fn requires_every_source_mutated_in_the_mutation_report() {
             "{mutation}"
         );
     }
+}
+
+#[test]
+fn reads_no_mutation_report_when_the_check_ran_no_mutation_testing() {
+    let tracked: Vec<String> = ["p/src/a.ts", "p/src/b.ts", "p/src/c.ts"]
+        .map(str::to_owned)
+        .to_vec();
+    let statements = serde_json::json!({ "statements": { "total": 2_u64 } });
+    let unmutated = crate::Scope {
+        dir: "p",
+        stryker: serde_json::json!({ "mutate": ["src/a.ts", "src/b.ts"] }).to_string(),
+        summary: serde_json::json!({
+            "/r/p/src/a.ts": statements,
+            "/r/p/src/c.ts": statements,
+            "total": statements,
+        })
+        .to_string(),
+        mutation: None,
+        halves: &[],
+    };
+    let context = "TypeScript sources outside coverage or mutation testing must be reviewed in \
+                   proof-bypasses.txt";
+    assert_eq!(
+        crate::scope_gate(&tracked, core::slice::from_ref(&unmutated), ""),
+        failed(format!(
+            "{context}: 2 problems, listed above\n\
+             p/src/b.ts is mutated but not measured: the coverage `include` misses it\n\
+             not reviewed: p/src/c.ts: measured, not mutated"
+        )),
+        "what the coverage and the configuration show is still refused, a.ts being absent \
+         from no report read"
+    );
+    let reviewed = "p/src/c.ts: measured, not mutated -- r\n\
+                    p/src/a.ts: mutated, no mutant reported -- r\n\
+                    p/src/z.ts: not measured -- r\n";
+    let measured = crate::Scope {
+        stryker: serde_json::json!({ "mutate": ["src/a.ts"] }).to_string(),
+        ..unmutated
+    };
+    assert_eq!(
+        crate::scope_gate(&tracked, core::slice::from_ref(&measured), reviewed),
+        failed(format!(
+            "{context}: 2 problems, listed above\n\
+             not reviewed: p/src/b.ts: not measured\n\
+             stale review: p/src/z.ts: not measured"
+        )),
+        "a review only the report could find current is left out, every other one checked"
+    );
+    assert_eq!(
+        crate::scope_gate(
+            &tracked,
+            &[crate::Scope {
+                mutation: Some(r#"{"files":{"src/a.ts":{}}}"#.to_owned()),
+                ..measured
+            }],
+            reviewed,
+        ),
+        failed(format!(
+            "{context}: 3 problems, listed above\n\
+             not reviewed: p/src/b.ts: not measured\n\
+             stale review: p/src/a.ts: mutated, no mutant reported\n\
+             stale review: p/src/z.ts: not measured"
+        )),
+        "the same reviews with a report: stale"
+    );
 }
 
 #[test]
@@ -1363,7 +1422,8 @@ fn requires_every_typescript_source_measured_and_mutated_or_reviewed() {
         dir: "q",
         stryker: "{".to_owned(),
         summary: String::new(),
-        mutation: String::new(),
+        mutation: Some(String::new()),
+        halves: &[],
     };
     assert_eq!(
         crate::scope_gate(&tracked, &[unreadable], "").map_err(|failure| failure.summary),
@@ -1399,7 +1459,8 @@ fn scope(dir: &'static str, mutate: &[&str], measured: &[&str]) -> crate::Scope 
         dir,
         stryker: serde_json::json!({ "mutate": mutate }).to_string(),
         summary: serde_json::Value::Object(files).to_string(),
-        mutation: serde_json::json!({ "files": reported }).to_string(),
+        mutation: Some(serde_json::json!({ "files": reported }).to_string()),
+        halves: &[],
     }
 }
 
@@ -2339,4 +2400,191 @@ fn reads_an_exported_constant_only_as_written_on_one_line() {
     ] {
         assert_eq!(exported_constant(line), None, "{line}");
     }
+}
+
+#[test]
+fn holds_the_halves_of_a_split_mutation_testing_to_the_sources_it_mutates() {
+    let tracked: Vec<String> = ["p/src/a.ts", "p/src/b.ts", "p/src/c.ts", "p/test/a.test.ts"]
+        .map(str::to_owned)
+        .to_vec();
+    let measured = ["/r/p/src/a.ts", "/r/p/src/b.ts", "/r/p/src/c.ts"];
+    let split = |halves: &'static [&'static [&'static str]]| {
+        let scope = crate::Scope {
+            halves,
+            ..scope("p", &["src/**/*.ts"], &measured)
+        };
+        crate::scope_gate(&tracked, &[scope], "").map_err(|failure| failure.summary)
+    };
+    let context = "TypeScript sources outside coverage or mutation testing must be reviewed in \
+                   proof-bypasses.txt";
+    assert_eq!(
+        split(&[&["src/a.ts", "src/c.ts"], &["src/b.ts"]]),
+        Ok(()),
+        "a partition of the sources"
+    );
+    assert_eq!(
+        split(&[&["src/a.ts"], &["src/b.ts"]]),
+        Err(format!(
+            "{context}: p/src/c.ts is mutated but in no half of its mutation testing \
+             (`mutation_halves` in xtask's PACKAGES)"
+        )),
+        "a source in no half"
+    );
+    assert_eq!(
+        split(&[&["src/a.ts", "src/b.ts"], &["src/b.ts", "src/c.ts"]]),
+        Err(format!(
+            "{context}: p/src/b.ts is in two halves of its mutation testing, 0 and 1"
+        )),
+        "a source in two halves"
+    );
+    assert_eq!(
+        split(&[&["src/a.ts", "src/b.ts"], &["src/c.ts", "test/a.test.ts"]]),
+        Err(format!(
+            "{context}: p: half 1 of its mutation testing names test/a.test.ts, which Stryker \
+             does not mutate there"
+        )),
+        "a half naming a file Stryker does not mutate"
+    );
+    // A test-named file below `src/`, which Stryker's glob mutates though no test reads it
+    // as a source, and a file whose name holds a comma, which `--mutate` would split.
+    let more: Vec<String> = tracked
+        .iter()
+        .cloned()
+        .chain(["p/src/d.spec.ts".to_owned(), "p/src/e,f.ts".to_owned()])
+        .collect();
+    let scope = crate::Scope {
+        halves: &[&["src/a.ts", "src/c.ts"], &["src/b.ts", "src/e,f.ts"]],
+        ..scope(
+            "p",
+            &["src/**/*.ts"],
+            &[
+                "/r/p/src/a.ts",
+                "/r/p/src/b.ts",
+                "/r/p/src/c.ts",
+                "/r/p/src/e,f.ts",
+            ],
+        )
+    };
+    assert_eq!(
+        crate::scope_gate(&more, &[scope], "").map_err(|failure| failure.details),
+        Err(vec![
+            "p: half 1 of its mutation testing names src/e,f.ts, which Stryker's `--mutate` \
+             cannot read as one file (a comma, a colon, a backslash or a glob character)"
+                .to_owned(),
+            "p/src/d.spec.ts is mutated but in no half of its mutation testing \
+             (`mutation_halves` in xtask's PACKAGES)"
+                .to_owned(),
+        ]),
+        "a test-named source in no half, a name `--mutate` would split"
+    );
+}
+
+#[test]
+fn merges_the_mutation_reports_of_the_halves_each_holding_its_own_sources() {
+    let halves: &[&[&str]] = &[&["src/a.ts", "src/b.ts"], &["src/c.ts"]];
+    let report = |version: &str, files: serde_json::Value| {
+        serde_json::json!({ "schemaVersion": version, "files": files }).to_string()
+    };
+    let of_a = serde_json::json!({ "mutants": [{ "id": "1" }] });
+    let of_c = serde_json::json!({ "mutants": [] });
+    // A source with no statement has no mutant, and Stryker leaves it out: `src/b.ts`.
+    let first = report("1", serde_json::json!({ "src/a.ts": of_a }));
+    let second = report("2", serde_json::json!({ "src/c.ts": of_c }));
+    let merged = crate::merged_halves("p", halves, &[first.clone(), second.clone()])
+        .map(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    assert_eq!(
+        merged,
+        Ok(Some(serde_json::json!({
+            "schemaVersion": "1",
+            "files": { "src/a.ts": of_a, "src/c.ts": of_c },
+        }))),
+        "the first's fields, the files of both"
+    );
+    // Each problem, the context before a lone one.
+    let refused = |reports: &[String]| {
+        crate::merged_halves("p", halves, reports).map_err(|failure| {
+            if failure.details.is_empty() {
+                vec![failure.summary]
+            } else {
+                failure.details
+            }
+        })
+    };
+    let context = "the mutation reports of the halves cannot be merged";
+    assert_eq!(
+        refused(core::slice::from_ref(&first)),
+        Err(vec![format!(
+            "{context}: p: 1 mutation reports for 2 halves"
+        )]),
+        "a report missing"
+    );
+    assert_eq!(
+        refused(&["[]".to_owned(), "{".to_owned()]),
+        Err(vec![
+            "p: the mutation report of half 0 is not a JSON object".to_owned(),
+            "p: the mutation report of half 1 is not a JSON object".to_owned(),
+        ]),
+        "reports that are no object"
+    );
+    assert_eq!(
+        refused(&[report("1", serde_json::json!([])), second.clone()]),
+        Err(vec![format!(
+            "{context}: p: the mutation report of half 0 lists no `files`"
+        )]),
+        "a report without its files"
+    );
+    assert_eq!(
+        refused(&[
+            report(
+                "1",
+                serde_json::json!({ "src/a.ts": of_a, "src/c.ts": of_c })
+            ),
+            second
+        ]),
+        Err(vec![
+            "p: the mutation report of half 0 holds src/c.ts, a source of no half or of another"
+                .to_owned(),
+            "p: src/c.ts is in the mutation reports of two halves".to_owned(),
+        ]),
+        "a source of the other half, then in both"
+    );
+}
+
+#[test]
+fn refuses_a_half_naming_a_pattern_rather_than_a_file() {
+    let tracked = ["p/src/a.ts".to_owned()];
+    let named = |file: &str| {
+        [
+            format!(
+                "p: half 1 of its mutation testing names {file}, which Stryker's `--mutate` \
+                 cannot read as one file (a comma, a colon, a backslash or a glob character)"
+            ),
+            format!(
+                "p: half 1 of its mutation testing names {file}, which Stryker does not mutate \
+                 there"
+            ),
+        ]
+    };
+    assert_eq!(
+        super::split_problems(
+            "p",
+            &[&["src/a.ts"], &["src/*.ts", "src/b[1].ts"]],
+            &tracked,
+            &["src/**/*.ts"]
+        ),
+        [named("src/*.ts"), named("src/b[1].ts")].concat(),
+        "a star, a class of characters"
+    );
+    // Stryker reads `file.ts:<line>-<line>` as a range of the file to mutate, and a backslash
+    // as the escape of the glob character after it.
+    assert_eq!(
+        super::split_problems(
+            "p",
+            &[&["src/a.ts"], &["src/b.ts:1-9", "src\\c.ts"]],
+            &tracked,
+            &["src/**/*.ts"]
+        ),
+        [named("src/b.ts:1-9"), named("src\\c.ts")].concat(),
+        "a range of lines, an escape"
+    );
 }

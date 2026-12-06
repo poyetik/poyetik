@@ -4,8 +4,10 @@
 //! engine flushes at defined points itself (every box output and every recursive state,
 //! each frame; every parameter when a plan is built; every sample read from a module's
 //! memory; every sample delivered to a host),
-//! so that every target computes the same bits, no host mode changes a delivered one,
-//! and recursive tails never slow down on subnormal arithmetic.
+//! so that every target computes the same bits, a host mode changes no bit an operation
+//! rounding exactly gives (but a result rounded into [2^-126 − 2^-150, 2^-126) just
+//! before a flush point: decision 11, **Browsers**), and recursive tails never slow down on
+//! subnormal arithmetic.
 
 #![cfg_attr(not(test), forbid(clippy::arithmetic_side_effects))]
 
@@ -71,6 +73,31 @@ pub(crate) const fn parameter(value: f64) -> f64 {
     } else {
         value
     }
+}
+
+/// The bits of `value`, hidden from the optimizer as the bits of a float.
+///
+/// An optimizing build may turn an integer test of a float's bits into a float comparison
+/// it holds equal under IEEE arithmetic: at opt-level 2, LLVM turned the zero test of the
+/// range rule's reachable bound, as written before [`kept_as_parameter`] took its bits
+/// through this function, into `fcmp oeq …, 0.0`, which a host flushing subnormal numbers
+/// answers true for -2^-1074 (#24 step 180, measured on aarch64 on 2026-11-27). Bits read
+/// through [`core::hint::black_box`] are an integer the optimizer cannot trace back to a
+/// float, so every test of them stays an integer test whatever the host's mode. It costs a
+/// store and a load, paid only where a range or a setting is checked, never per sample.
+#[must_use]
+#[inline]
+pub(crate) const fn opaque_bits(value: f64) -> u64 {
+    core::hint::black_box(value.to_bits())
+}
+
+/// Whether [`parameter`] keeps `value` as it is: a zero, or at least 2^-126 in magnitude
+/// (infinities and NaN included), decided from its [`opaque_bits`].
+#[must_use]
+#[inline]
+pub(crate) const fn kept_as_parameter(value: f64) -> bool {
+    let bits = opaque_bits(value);
+    bits & !SIGN_64 == 0 || bits & EXPONENT_64 >= SMALLEST_NORMAL_32_IN_64
 }
 
 /// The bits of the canonical binary32 NaN: positive, quiet, without a payload.

@@ -228,7 +228,8 @@ fn parses_numbers_with_correct_rounding() {
     // (spec/patch-format.md). Reading it as binary64 first, then rounding again, gives
     // another value for the first two below, one ulp off: they sit just above a binary32
     // midpoint, closer than binary64 can tell. These checks fail without serde_json's
-    // `float_roundtrip` feature, which nothing else pins.
+    // `float_roundtrip` feature, which xtask's `features_gate` requires audio-patch's own
+    // manifest to request, since another crate unifying it in would pass them.
     let values = [
         // 1 + 2^-24 + 10^-29: just above the midpoint between 1 and the next binary32.
         ("1.00000005960464477539062500001", 0x3F80_0001_u32),
@@ -377,7 +378,7 @@ fn rejects_missing_and_mistyped_fields() {
 }
 
 #[test]
-fn describes_errors() {
+fn describes_each_error_and_its_cause() {
     assert_eq!(
         PatchError::Invalid(String::from("bad")).to_string(),
         "invalid patch: bad",

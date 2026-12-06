@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, test } from "vitest";
-import { buildMain, guardStdout, ignoreClosedReader, type Io, reproducibleMain, runEntryPoint } from "../src/cli.ts";
+import { buildMain, guardStdout, ignoreClosedReader, type Io, irMain, reproducibleMain, runEntryPoint } from "../src/cli.ts";
 import { cargoArgs, targetName, type WasmModule } from "../src/wasm.ts";
 
 /**
@@ -480,6 +480,134 @@ describe("the modules of one package", () => {
       expect(read).toHaveLength(4);
       expect(log.slice(-2)).toStrictEqual(["remove /tmp/audio-wasm-a-1", "remove /tmp/audio-wasm-b-2"]);
     }
+  });
+});
+
+describe("test:ir", () => {
+  /** Two modules of one crate, as the engine's are. */
+  const SIZES: readonly [WasmModule, WasmModule] = [
+    { package: "audio-wasm", label: "engine module of 16-frame engine blocks", file: "engine-16.wasm", env: { POYETIK_ENGINE_BLOCK: "16" } },
+    { package: "audio-wasm", label: "engine module of 64-frame engine blocks", file: "engine-64.wasm", copies: ["engine.wasm"], env: { POYETIK_ENGINE_BLOCK: "64" } },
+  ];
+
+  /** What cargo reports for a build in `targetDir`: a library of the target, and the module. */
+  function messages(targetDir: string | undefined): string {
+    const release = `${String(targetDir)}/wasm32-unknown-unknown/release`;
+    return [
+      JSON.stringify({ reason: "compiler-artifact", target: { name: "libm" }, filenames: [`${release}/deps/liblibm-e6.rlib`] }),
+      reported(`${release}/audio_wasm.wasm`, SIZES[0]),
+    ].join("\n");
+  }
+
+  /** The module at `targetDir`'s release directory. */
+  const wasm = (targetDir: string): string => `${targetDir}/wasm32-unknown-unknown/release/audio_wasm.wasm`;
+
+  /** Each module's bytes in each directory: built and with its IR, the same unless `differing` says otherwise. */
+  function world(base: string, differing: Readonly<Record<string, Uint8Array>> = {}, environment: Readonly<Record<string, string>> = {}): ReturnType<typeof fakeIo> {
+    const bytes = new Uint8Array([0, 97, 115, 109]);
+    const files: Record<string, Uint8Array> = {};
+    for (const module of SIZES) {
+      files[wasm(`${base}/wasm-build/${module.file}`)] = bytes;
+      files[wasm(`${base}/ir/${module.file}`)] = differing[module.file] ?? bytes.slice();
+    }
+    return fakeIo(messages, files, environment);
+  }
+
+  /** The line `test:ir` prints for `module` built with its IR below `base`. */
+  function line(base: string, module: WasmModule): string {
+    const release = `${base}/ir/${module.file}/wasm32-unknown-unknown/release`;
+    return JSON.stringify({ file: module.file, wasm: `${release}/audio_wasm.wasm`, ir: [`${release}/deps/audio_wasm.ll`, `${release}/deps/libm-e6.ll`] });
+  }
+
+  test("builds each module, then again with its IR emitted in a directory of its own, and prints where its IR is", () => {
+    const { io, log, out, err, runs } = world("/src/repo/target");
+    expect(irMain(io, [], SIZES)).toBe(0);
+    const environment = { PATH: "/bin" };
+    const withIr = `${flags("/home/u/.cargo")}\u001f--emit=llvm-ir,link`;
+    expect(runs).toStrictEqual([
+      { command: "rustc", args: ["--print", "sysroot"], cwd: "/src/repo", env: environment },
+      { command: "rustc", args: ["-vV"], cwd: "/src/repo", env: environment },
+      { command: "cargo", args: cargoArgs(SIZES[0]), cwd: "/src/repo", env: { PATH: "/bin", POYETIK_ENGINE_BLOCK: "16", CARGO_ENCODED_RUSTFLAGS: flags("/home/u/.cargo"), CARGO_TARGET_DIR: "/src/repo/target/wasm-build/engine-16.wasm" } },
+      { command: "cargo", args: cargoArgs(SIZES[0]), cwd: "/src/repo", env: { PATH: "/bin", POYETIK_ENGINE_BLOCK: "16", CARGO_ENCODED_RUSTFLAGS: withIr, CARGO_TARGET_DIR: "/src/repo/target/ir/engine-16.wasm" } },
+      { command: "cargo", args: cargoArgs(SIZES[1]), cwd: "/src/repo", env: { PATH: "/bin", POYETIK_ENGINE_BLOCK: "64", CARGO_ENCODED_RUSTFLAGS: flags("/home/u/.cargo"), CARGO_TARGET_DIR: "/src/repo/target/wasm-build/engine-64.wasm" } },
+      { command: "cargo", args: cargoArgs(SIZES[1]), cwd: "/src/repo", env: { PATH: "/bin", POYETIK_ENGINE_BLOCK: "64", CARGO_ENCODED_RUSTFLAGS: withIr, CARGO_TARGET_DIR: "/src/repo/target/ir/engine-64.wasm" } },
+    ]);
+    expect(log).toStrictEqual(
+      SIZES.flatMap((module) => [`read ${wasm(`/src/repo/target/wasm-build/${module.file}`)}`, `read ${wasm(`/src/repo/target/ir/${module.file}`)}`]),
+    );
+    expect([out, err]).toStrictEqual([SIZES.map((module) => line("/src/repo/target", module)), []]);
+  });
+
+  test("builds below the directory cargo would use", () => {
+    for (const [environment, base] of [
+      [{ CARGO_TARGET_DIR: "/cache/cargo" }, "/cache/cargo"],
+      [{ CARGO_TARGET_DIR: "build/out" }, "/src/repo/build/out"],
+    ] as const) {
+      const { io, out, runs } = world(base, {}, environment);
+      expect(irMain(io, [], SIZES)).toBe(0);
+      expect(runs.filter((run) => run.command === "cargo").map((run) => run.env["CARGO_TARGET_DIR"])).toStrictEqual([
+        `${base}/wasm-build/engine-16.wasm`,
+        `${base}/ir/engine-16.wasm`,
+        `${base}/wasm-build/engine-64.wasm`,
+        `${base}/ir/engine-64.wasm`,
+      ]);
+      expect(out).toStrictEqual(SIZES.map((module) => line(base, module)));
+    }
+  });
+
+  test("checks every module, reports each that differs, then fails with one error line counting them", () => {
+    for (const [differing, verdicts, counted] of [
+      [{ "engine-16.wasm": new Uint8Array([0, 97, 115, 108]) }, ["the engine module of 16-frame engine blocks built with its IR emitted differs from its build", line("/src/repo/target", SIZES[1])], "1 of 2"],
+      [
+        { "engine-16.wasm": new Uint8Array([0]), "engine-64.wasm": new Uint8Array([0, 97, 115, 109, 0]) },
+        ["the engine module of 16-frame engine blocks built with its IR emitted differs from its build", "the engine module of 64-frame engine blocks built with its IR emitted differs from its build"],
+        "2 of 2",
+      ],
+    ] as const) {
+      const { io, out, err } = world("/src/repo/target", differing);
+      expect(irMain(io, [], SIZES)).toBe(1);
+      expect([out, err]).toStrictEqual([verdicts, [`error: ${counted} module(s) differ when built with their IR emitted`]]);
+    }
+  });
+
+  test("refuses any argument but help with a usage error, prints its usage for help, and builds nothing", () => {
+    const refused = world("/src/repo/target");
+    expect(irMain(refused.io, ["now"], SIZES)).toBe(2);
+    expect([refused.out, refused.err, refused.runs]).toStrictEqual([[], ['error: test:ir takes no argument but help, not "now" (see: pnpm test:ir help)'], []]);
+    const helped = world("/src/repo/target");
+    expect(irMain(helped.io, ["help"], SIZES)).toBe(0);
+    expect([helped.out, helped.err, helped.runs]).toStrictEqual([
+      [
+        "usage: pnpm test:ir [help]\n  build the engine module of 16-frame engine blocks, the engine module of 64-frame engine blocks again with the IR of their crates emitted, check that each is the same bytes as its build, and print where its IR is",
+      ],
+      [],
+      [],
+    ]);
+  });
+
+  test("explains in one line a module it cannot read, a failed build, and a build that does not report the module", () => {
+    const unread = fakeIo(messages, {});
+    expect(irMain(unread.io, [], SIZES)).toBe(1);
+    expect([unread.out, unread.err]).toStrictEqual([[], [`error: cannot read ${wasm("/src/repo/target/wasm-build/engine-16.wasm")}: Error: no file ${wasm("/src/repo/target/wasm-build/engine-16.wasm")}`]]);
+    let builds = 0;
+    const failing = world("/src/repo/target");
+    const second: Io = {
+      ...failing.io,
+      run: (command, args, options) => {
+        if (command === "cargo") {
+          builds += 1;
+          if (builds === 2) {
+            throw failed(101, null);
+          }
+        }
+        return failing.io.run(command, args, options);
+      },
+    };
+    expect(irMain(second, [], SIZES)).toBe(1);
+    expect([failing.out, failing.err]).toStrictEqual([[], ["error: cargo build of the engine module of 16-frame engine blocks failed (exit 101)"]]);
+    const silent = fakeIo((targetDir) => (String(targetDir).includes("/ir/") ? "" : messages(targetDir)), { [wasm("/src/repo/target/wasm-build/engine-16.wasm")]: new Uint8Array([1]) });
+    expect(irMain(silent.io, [], SIZES)).toBe(1);
+    expect(silent.err).toStrictEqual(["error: cargo did not report the engine module of 16-frame engine blocks (audio_wasm .wasm)"]);
   });
 });
 

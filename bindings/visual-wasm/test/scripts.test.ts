@@ -12,9 +12,11 @@ import { visualConformance } from "../ts/testing/conformance.ts";
 /** This package's scripts. */
 const { run, runClosed } = scriptsOf(new URL("../", import.meta.url));
 
-test("refuses an argument to either command with a usage error and exit code 2", () => {
+test("refuses an argument to any command with a usage error and exit code 2", () => {
   expect(run("build-wasm.ts", ["--help"], {})).toStrictEqual({ status: 2, stdout: "", stderr: 'error: build:wasm takes no argument but help, not "--help" (see: pnpm build:wasm help)\n' });
   expect(run("reproducible.ts", ["now"], {})).toStrictEqual({ status: 2, stdout: "", stderr: 'error: test:reproducible takes no argument but help, not "now" (see: pnpm test:reproducible help)\n' });
+  expect(run("ir.ts", ["later"], {})).toStrictEqual({ status: 2, stdout: "", stderr: 'error: test:ir takes no argument but help, not "later" (see: pnpm test:ir help)\n' });
+  expect(run("ir.ts", ["help"], {})).toMatchObject({ status: 0, stderr: "" });
   expect(run("build-wasm.ts", ["help"], {})).toMatchObject({ status: 0, stderr: "" });
   expect(run("benchmarks.ts", ["now"], {})).toStrictEqual({ status: 2, stdout: "", stderr: 'error: unknown command "now" (see: pnpm --filter @poyetik/visual-wasm exec node scripts/benchmarks.ts help)\n' });
   expect(run("benchmarks.ts", ["help"], {})).toMatchObject({ status: 0, stderr: "" });
@@ -46,10 +48,15 @@ test("explains a failure in one line and exit code 1, never a stack trace", () =
     stdout: "",
     stderr: "error: rustc --print sysroot could not be run: Error: spawnSync rustc ENOENT\n",
   });
+  expect(run("ir.ts", [], { PATH: "" })).toStrictEqual({
+    status: 1,
+    stdout: "",
+    stderr: "error: rustc --print sysroot could not be run: Error: spawnSync rustc ENOENT\n",
+  });
 });
 
 test("takes a closed stdout as no error: the exit code stays the command's", async () => {
-  for (const script of ["build-wasm.ts", "reproducible.ts", "benchmarks.ts"]) {
+  for (const script of ["build-wasm.ts", "reproducible.ts", "ir.ts", "benchmarks.ts"]) {
     expect(await runClosed(script, ["help"]), script).toStrictEqual({ status: 0, stderr: "" });
   }
 });

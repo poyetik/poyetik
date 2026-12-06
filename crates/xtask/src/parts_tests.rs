@@ -103,8 +103,11 @@ fn runs_each_part_of_the_full_check_as_its_own_job() {
         lines("final"),
         frame(&[
             "unviable gate over mutants.out/shards/unviable-mutation-0/unviable.txt mutants.out/shards/unviable-mutation-1/unviable.txt mutants.out/shards/unviable-mutation-2/unviable.txt mutants.out/shards/unviable-mutation-3/unviable.txt mutants.out/shards/unviable-mutation-4/unviable.txt mutants.out/shards/unviable-mutation-5/unviable.txt mutants.out/shards/unviable-mutation-6/unviable.txt mutants.out/shards/unviable-mutation-7/unviable.txt mutants.out/shards/unviable-mutation-8/unviable.txt mutants.out/shards/unviable-mutation-9/unviable.txt mutants.out/shards/unviable-mutation-10/unviable.txt mutants.out/shards/unviable-mutation-11/unviable.txt mutants.out/shards/unviable-mutation-visual/unviable-gpu.txt",
+            "typescript reports gate of tooling/oracle over mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json",
+            "typescript scope gate of tooling/oracle over mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json",
         ]),
-        "the unviable mutants of every shard, then the GPU workspace's"
+        "the unviable mutants of every shard, then the GPU workspace's, then the oracle's \
+         reports over its halves"
     );
     assert_eq!(
         lines("miri"),
@@ -115,17 +118,19 @@ fn runs_each_part_of_the_full_check_as_its_own_job() {
         "Miri alone"
     );
     assert_eq!(
-        lines("tooling-oracle").get(3..6).map(<[String]>::to_vec),
+        lines("tooling-oracle").get(3..8).map(<[String]>::to_vec),
         Some(
             [
-                "fresh target/conformance",
+                "fresh target/conformance target/visual-conformance",
                 "Root: cargo run --package audio-cli --locked --quiet -- export conformance target/conformance",
+                "Root: cargo run --release --package visual-cli --locked --quiet -- export conformance/visual target/visual-conformance",
+                "Root: cargo build --package visual-cli --locked --quiet",
                 "Root: pnpm install --frozen-lockfile",
             ]
             .map(str::to_owned)
             .to_vec()
         ),
-        "the oracle on the exported conformance files"
+        "the oracle on the exported conformance files and images"
     );
     assert_eq!(
         lines("tooling-config").len(),
@@ -148,8 +153,10 @@ fn runs_each_part_of_the_full_check_as_its_own_job() {
             "No mutant left in place in the GPU workspace",
             "Working tree recorded",
             "Fresh Rust mutation report",
-            "Fresh conformance export directory",
+            "Fresh conformance export directories",
             "Conformance export (native WAV files)",
+            "Visual conformance export (the images of every visual case)",
+            "Build of visual-cli unoptimized, for the oracle's differential test",
             "JavaScript dependencies",
             "Fresh TypeScript report directories",
             "Fresh TypeScript build outputs",
@@ -269,11 +276,13 @@ fn the_parts_run_every_step_of_the_full_check_once() {
     assert_eq!(
         steps_run,
         (23 + added_packages()) * 4
-            + (123 + visual_steps() + added_package_steps() - 4 - 7 - 2)
+            + (125 + visual_steps() + added_package_steps() - 4 - 8 - 2)
+            // The unoptimized build of visual-cli for the oracle's differential test.
+            + 1
             + 12 * 2
             + 1
             + 1
-            + 2
+            + 3
             + (6 + added_packages()) * 3
             + crate::PACKAGES
                 .iter()
@@ -283,19 +292,24 @@ fn the_parts_run_every_step_of_the_full_check_once() {
             + 8
             + 2
             + 1
-            + 2,
-        "each part's frame (four steps); every other step of the 122 (more with the visual \
-         library's) once, but the seven \
-         preparations (and each build prepared for the packages beyond the engine's, a step \
-         and a preparation both), the mutation run and its unviable gate; in each of the twelve \
-         shards, the report emptied and the shard's run; the report emptied in the part of the \
-         mutants not split; the gate over the shards; the \
-         conformance export (two steps) for the oracle; the JavaScript preparation (three \
-         steps) for the gates and each package; each build a package uses, in its part; the \
-         GPU workspace's eight steps (formatting, lints, documentation, tests, supply chain, \
-         CPU reference, time benchmark, mutation testing); the build-time code gate; the \
-         visual corpus's mutation report emptied and its run, in the part of the mutants not \
-         split"
+            + 2
+            + ORACLE.mutation_halves.len() * (4 + 3 + 4)
+            + 1
+            + 1,
+        "each part's frame (four steps); every other step of the 124 (more with the visual \
+         library's) once, but the eight preparations (and each build prepared for the packages \
+         beyond the engine's, a step and a preparation both), the mutation run and its unviable \
+         gate; in each of the twelve shards, the report emptied and the shard's run; the report \
+         emptied in the part of the mutants not split; the gate over the shards; the conformance \
+         export (three steps: the fresh directories, the sounds, the images) for the oracle; the \
+         JavaScript preparation (three steps) for the gates and each package; each build a \
+         package uses, in its part; the GPU workspace's eight steps (formatting, lints, \
+         documentation, tests, supply chain, CPU reference, time benchmark, mutation testing); \
+         the build-time code gate; the visual corpus's mutation report emptied and its run, in \
+         the part of the mutants not split; the zero tests step; and in each half of the \
+         oracle's mutation testing, its frame, the JavaScript preparation, the conformance export \
+         and visual-cli's unoptimized build, then its half, one step more than the whole it splits (its two gates move to the \
+         final part)"
     );
 }
 
@@ -856,4 +870,320 @@ fn reads_a_shard_only_from_its_three_arguments() {
     ] {
         assert_eq!(unsharded(&cmd(args)), None, "{args:?}: no shard");
     }
+}
+
+/// Parts of the full check, each named, with its steps, as the parts gate reads them.
+type Parts = Vec<(String, Vec<Step>)>;
+
+/// The oracle, the one package whose mutation testing is split in halves.
+const ORACLE: crate::Package = crate::PACKAGES[1];
+
+/// The name of the oracle's Stryker step in the full check.
+const ORACLE_MUTANTS: &str = "Mutation testing of tooling/oracle (every mutant)";
+
+#[test]
+fn runs_the_oracle_s_mutation_testing_in_halves_and_its_gates_over_them_last() {
+    assert_eq!(ORACLE.dir, "tooling/oracle", "the oracle");
+    let names = |part: &str| -> Vec<String> {
+        part_named(part).into_iter().map(|step| step.name).collect()
+    };
+    let gates = [
+        "TypeScript coverage and mutation reports of tooling/oracle",
+        "Every TypeScript source of tooling/oracle measured and mutated, or reviewed",
+    ];
+    let own = names("tooling-oracle");
+    assert!(
+        !own.iter()
+            .any(|name| name == ORACLE_MUTANTS || gates.contains(&name.as_str())),
+        "the package's part runs its checks only: {own:?}"
+    );
+    for (half, files) in ORACLE.mutation_halves.iter().enumerate() {
+        let part = format!("tooling-oracle-mutation-{half}");
+        assert_eq!(
+            crate::Part::PackageMutation(ORACLE, half).name(),
+            part,
+            "named after its package"
+        );
+        assert_eq!(
+            crate::Part::PackageMutation(ORACLE, half).needs(),
+            crate::Part::Package(ORACLE).needs(),
+            "{part}: prepared as its package's part"
+        );
+        let lines = command_lines(&part_named(&part));
+        let stryker = format!(
+            "Package(\"tooling/oracle\"): pnpm exec stryker run stryker.config.json \
+             --incremental --incrementalFile reports/stryker-incremental.json --force --mutate {}",
+            files.join(",")
+        );
+        assert!(lines.contains(&stryker), "{part}: {lines:?}");
+        assert!(
+            names(&part).contains(&format!("{ORACLE_MUTANTS} (half {half}/2)")),
+            "{part}: its half named"
+        );
+    }
+    let reports = crate::half_reports(ORACLE);
+    assert_eq!(
+        reports,
+        [
+            "mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json",
+            "mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json",
+        ],
+        "where the final job downloads each half's report"
+    );
+    let last = command_lines(&part_named("final"));
+    for gate in ["reports", "scope"] {
+        let line = format!(
+            "typescript {gate} gate of tooling/oracle over {}",
+            reports.join(" ")
+        );
+        assert!(last.contains(&line), "final: {line} in {last:?}");
+    }
+    assert!(
+        names("final")
+            .iter()
+            .filter(|name| name.ends_with(" (every half)"))
+            .eq(gates.map(|gate| format!("{gate} (every half)")).iter()),
+        "the two gates, named after the full check's"
+    );
+}
+
+#[test]
+fn refuses_halves_that_do_not_split_the_package_s_mutants_exactly() {
+    let full = full_check();
+    let preparation = crate::preparation_steps();
+    let with = |edit: &dyn Fn(&mut Parts)| {
+        let mut parts = every_part();
+        edit(&mut parts);
+        crate::parts_gate(&full, &parts, &preparation)
+    };
+    let half = |parts: &mut Parts, index: usize| -> Step {
+        let (_, steps) = parts
+            .iter_mut()
+            .find(|(name, _)| *name == format!("tooling-oracle-mutation-{index}"))
+            .expect("the half's part");
+        let at = steps
+            .iter()
+            .position(|step| step.name.starts_with(ORACLE_MUTANTS))
+            .expect("its Stryker step");
+        steps.remove(at)
+    };
+    assert_eq!(with(&|_| {}), Ok(()), "the real parts");
+    assert_eq!(
+        with(&|parts| {
+            let _second = half(parts, 1);
+        }),
+        parts_refused(&[
+            &format!("half 1/2 of `{ORACLE_MUTANTS}` runs in no part"),
+            "a gate of tooling/oracle over its halves reads \
+             mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json \
+             mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json, not the reports \
+             of the parts that run them: \
+             mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json",
+            "a gate of tooling/oracle over its halves reads \
+             mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json \
+             mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json, not the reports \
+             of the parts that run them: \
+             mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json",
+        ]),
+        "a half never run, whose report the gates still read"
+    );
+    assert_eq!(
+        with(&|parts| {
+            let first = half(parts, 0);
+            parts.push(("again".to_owned(), vec![first.clone()]));
+            parts.push(("first".to_owned(), vec![first]));
+        }),
+        parts_refused(&[
+            &format!("half 0/2 of `{ORACLE_MUTANTS}` runs in 2 parts: again, first"),
+            "a gate of tooling/oracle over its halves reads \
+             mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json \
+             mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json, not the reports \
+             of the parts that run them: mutants.out/shards/stryker-again/mutation.json \
+             mutants.out/shards/stryker-first/mutation.json \
+             mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json",
+            "a gate of tooling/oracle over its halves reads \
+             mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json \
+             mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json, not the reports \
+             of the parts that run them: mutants.out/shards/stryker-again/mutation.json \
+             mutants.out/shards/stryker-first/mutation.json \
+             mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json",
+        ]),
+        "a half run in two parts, whose reports the gates do not read"
+    );
+    assert_eq!(
+        with(&|parts| {
+            let whole = full
+                .iter()
+                .find(|step| step.name == ORACLE_MUTANTS)
+                .cloned()
+                .expect("the whole step");
+            parts.push(("whole".to_owned(), vec![whole]));
+        }),
+        parts_refused(&[&format!(
+            "`{ORACLE_MUTANTS}` runs both whole (whole) and in halves"
+        )]),
+        "a half run beside the whole"
+    );
+}
+
+#[test]
+fn reads_a_half_only_from_its_package_and_its_sources() {
+    let Some(Step {
+        action: Action::Run(cmd),
+        ..
+    }) = super::halved(
+        full_check()
+            .iter()
+            .find(|step| step.name == ORACLE_MUTANTS)
+            .expect("the whole step"),
+        ORACLE,
+        1,
+    )
+    else {
+        panic!("a half of the oracle's mutation testing");
+    };
+    let whole = Cmd {
+        args: cmd
+            .args
+            .get(..cmd.args.len() - 2)
+            .expect("the whole command's")
+            .to_vec(),
+        ..cmd.clone()
+    };
+    assert_eq!(
+        super::unhalved(&cmd),
+        Some((whole.clone(), ORACLE, 1)),
+        "the half it runs"
+    );
+    let with = |args: &[&str], dir: Dir| {
+        super::unhalved(&Cmd {
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            dir,
+            ..whole.clone()
+        })
+    };
+    let oracle = Dir::Package("tooling/oracle");
+    assert_eq!(with(&[], oracle), None, "no arguments");
+    assert_eq!(
+        with(&["run", "--mutate", "src/a.ts"], oracle),
+        None,
+        "sources of no half"
+    );
+    assert_eq!(
+        with(&["run", "--force", "src/bin.ts"], oracle),
+        None,
+        "no `--mutate`"
+    );
+    let first = ORACLE.mutation_halves.first().expect("a half").join(",");
+    assert_eq!(
+        with(&["run", "--mutate", &first], Dir::Package("tooling/config")),
+        None,
+        "a package with no halves"
+    );
+    assert_eq!(
+        with(&["run", "--mutate", &first], Dir::Root),
+        None,
+        "no package"
+    );
+    let gate = Step {
+        name: "g".to_owned(),
+        action: Action::PartsGate,
+    };
+    assert_eq!(
+        super::halved(&gate, ORACLE, 0),
+        None,
+        "a step running no command"
+    );
+    assert_eq!(
+        super::halved(
+            &Step {
+                name: "s".to_owned(),
+                action: Action::Run(whole)
+            },
+            ORACLE,
+            2
+        ),
+        None,
+        "a half the package does not have"
+    );
+    assert_eq!(
+        super::over_halves(&Action::PartsGate, ORACLE),
+        None,
+        "no gate of its reports"
+    );
+}
+
+#[test]
+fn gives_each_half_part_only_its_own_package_s_half() {
+    // A second package split in halves: its half part runs none of the oracle's halves.
+    let other = crate::Package {
+        dir: "tooling/other",
+        mutation_halves: &[&["src/x.ts"], &["src/y.ts"]],
+        ..ORACLE
+    };
+    let names: Vec<String> = crate::part_steps(crate::Part::PackageMutation(other, 0), FAKE_JOBS)
+        .into_iter()
+        .map(|step| step.name)
+        .collect();
+    assert!(
+        !names
+            .iter()
+            .any(|name| name.starts_with("Mutation testing")),
+        "no other package's half: {names:?}"
+    );
+}
+
+#[test]
+fn refuses_a_half_or_a_gate_over_halves_named_otherwise_than_the_full_check_s_step() {
+    let full = full_check();
+    let preparation = crate::preparation_steps();
+    let renamed = |part: &str, from: &str| {
+        let mut parts = every_part();
+        let (_, steps) = parts
+            .iter_mut()
+            .find(|(name, _)| name == part)
+            .expect("the part");
+        let step = steps
+            .iter_mut()
+            .find(|step| step.name.starts_with(from))
+            .expect("the step");
+        step.name = format!("Renamed {}", step.name);
+        let name = step.name.clone();
+        (crate::parts_gate(&full, &parts, &preparation), name)
+    };
+    let (half, _) = renamed("tooling-oracle-mutation-0", ORACLE_MUTANTS);
+    assert_eq!(
+        half,
+        parts_refused(&[
+            &format!(
+                "tooling-oracle-mutation-0: `Renamed {ORACLE_MUTANTS} (half 0/2)` is no step of \
+                 the full check"
+            ),
+            &format!("half 0/2 of `{ORACLE_MUTANTS}` runs in no part"),
+            "a gate of tooling/oracle over its halves reads \
+             mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json \
+             mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json, not the reports \
+             of the parts that run them: \
+             mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json",
+            "a gate of tooling/oracle over its halves reads \
+             mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json \
+             mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json, not the reports \
+             of the parts that run them: \
+             mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json",
+        ]),
+        "a half named after no step, whose report the gates still read"
+    );
+    let (gate, _) = renamed(
+        "final",
+        "TypeScript coverage and mutation reports of tooling/oracle",
+    );
+    assert_eq!(
+        gate,
+        parts_refused(&[
+            "final: `Renamed TypeScript coverage and mutation reports of tooling/oracle (every \
+             half)` is no step of the full check",
+            "`TypeScript coverage and mutation reports of tooling/oracle` runs in no part",
+        ]),
+        "a gate over halves named after no step, its gate of the full check then run nowhere"
+    );
 }

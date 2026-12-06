@@ -1,25 +1,27 @@
 // The limits the oracle shares with the engine, tied to their source: the Rust constants
 // and the corpus README, read as text. A change on either side fails here until the other
 // follows.
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { MAX_CASE_BYTES, MAX_EXPECTATIONS_BYTES, MAX_REFERENCES_BYTES, MAX_WAV_BYTES } from "../src/cli.ts";
+import { MAX_CASE_BYTES, MAX_EXPECTATIONS_BYTES, MAX_REFERENCES_BYTES, MAX_VISUAL_REFERENCES_BYTES, MAX_WAV_BYTES } from "../src/cli.ts";
+import { FULL_SIDE, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGES, MAX_IMAGES_PER_SECOND, MAX_RENDERED_PIXELS, MAX_VISUAL_CASE_BYTES } from "../src/visual-inputs.ts";
 import { MAX_RATE, MIN_RATE } from "../src/inputs.ts";
+import { upTo } from "./repository.ts";
 
 /** A file of the repository, found by walking up: the tests also run from a copy of the package, deeper in the repository. */
 function repositoryText(path: string): string {
-  for (let directory = new URL("./", import.meta.url); directory.pathname !== "/"; directory = new URL("../", directory)) {
-    const candidate = new URL(path, directory);
-    if (existsSync(candidate)) {
-      return readFileSync(candidate, "utf8");
-    }
-  }
-  throw new Error(`${path} not found`);
+  return readFileSync(upTo(path), "utf8");
 }
 
-/** The value of the Rust constant `name` in `source`, written as a number with `_` separators or a product of such numbers. */
+/**
+ * The value of the Rust constant `name` in `source`, written as a number with `_` separators,
+ * a product of such numbers, or a power of two (`1 << 25`).
+ */
 function rustConstant(source: string, name: string): number {
-  const match = new RegExp(`^ *pub const ${name}: (?:u32|usize) = ([0-9_]+(?: \\* [0-9_]+)*);$`, "m").exec(source);
+  const match = new RegExp(`^ *pub const ${name}: (?:u32|u64|usize) = (?:([0-9_]+(?: \\* [0-9_]+)*)|1 << ([0-9]+));$`, "m").exec(source);
+  if (match?.[2] !== undefined) {
+    return 2 ** Number(match[2]);
+  }
   if (match?.[1] === undefined) {
     throw new Error(`no constant ${name}`);
   }
@@ -48,4 +50,24 @@ test("accepts the engine's range of sample rates", () => {
 test("reads the constants it compares", () => {
   expect(rustConstant("    pub const X: usize = 1_000 * 3 * 2;", "X")).toBe(6000);
   expect(() => rustConstant("pub const X: usize = 2 + 2;", "X")).toThrow(new Error("no constant X"));
+});
+
+test("reads the visual corpus with visual-cli's limits and the visual library's", () => {
+  const cli = repositoryText("crates/visual-cli/src/cli.rs");
+  const visualCase = repositoryText("crates/visual-cli/src/case.rs");
+  expect(MAX_VISUAL_REFERENCES_BYTES).toBe(rustConstant(cli, "MAX_REFERENCES_BYTES"));
+  expect(MAX_VISUAL_CASE_BYTES).toBe(rustConstant(visualCase, "MAX_CASE_BYTES"));
+  expect(MAX_IMAGES).toBe(rustConstant(visualCase, "MAX_IMAGES"));
+  expect(MAX_RENDERED_PIXELS).toBe(rustConstant(visualCase, "MAX_RENDERED_PIXELS"));
+  expect(MAX_IMAGES_PER_SECOND).toBe(rustConstant(repositoryText("crates/visual-core/src/rate.rs"), "MAX_PER_SECOND"));
+  expect(MAX_IMAGE_SIDE).toBe(rustConstant(repositoryText("crates/visual-core/src/image.rs"), "MAX_SIDE"));
+  expect(MAX_IMAGE_PIXELS).toBe(rustConstant(repositoryText("crates/visual-core/src/image.rs"), "MAX_PIXELS"));
+  expect(FULL_SIDE).toBe(rustConstant(repositoryText("crates/visual-boxes/src/square.rs"), "FULL_SIDE"));
+});
+
+test("reads a Rust constant written as a product or a power of two, and refuses one it cannot find", () => {
+  expect(rustConstant("pub const A: usize = 64 * 1024;", "A")).toBe(65_536);
+  expect(rustConstant("    pub const B: u64 = 1 << 28;", "B")).toBe(268_435_456);
+  expect(rustConstant("pub const C: u32 = 10_000;", "C")).toBe(10_000);
+  expect(() => rustConstant("pub const D: i32 = 1;", "D")).toThrow(new Error("no constant D"));
 });

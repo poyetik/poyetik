@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import {
   at,
@@ -32,6 +32,7 @@ import {
 import { RENDER_FORMATS } from "../src/format.ts";
 import { sineErrorBound } from "../src/signal.ts";
 import { splitMix } from "./split-mix.ts";
+import { upTo } from "./repository.ts";
 
 /**
  * The known-answer vectors of the specification, found by walking up from this file: the
@@ -39,13 +40,7 @@ import { splitMix } from "./split-mix.ts";
  * repository.
  */
 function vectorsFile(): URL {
-  for (let directory = new URL("./", import.meta.url); directory.pathname !== "/"; directory = new URL("../", directory)) {
-    const candidate = new URL("spec/measurement-vectors.json", directory);
-    if (existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  throw new Error("spec/measurement-vectors.json not found");
+  return upTo("spec/measurement-vectors.json");
 }
 
 /** The vectors, as parsed JSON. */

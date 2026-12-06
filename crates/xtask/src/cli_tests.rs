@@ -6,9 +6,8 @@ use std::io;
 
 use crate::tests::{
     Broken, CHANGES_MODE, Fake, GIT_DIR, HERMETIC, MAIN_BASE, MERGE_BASE, PART_NAMES, PUSH_STATUS,
-    REVISION, added_builds, added_package_steps, command_lines, elapsed, failed, fake_revision,
-    hermetic_git, hermetic_git_refusal, one_mutant, passing, revision_answers, run_cli, scratch,
-    system, visual_steps,
+    REVISION, command_lines, elapsed, expected_checks, failed, fake_revision, hermetic_git,
+    hermetic_git_refusal, one_mutant, passing, revision_answers, run_cli, scratch, system,
 };
 use crate::{
     Action, BestEffort, Failure, PACKAGES, Step, SystemRunner, UNVIABLE_REPORT, UNVIABLE_REVIEWED,
@@ -1281,10 +1280,11 @@ fn every_command_that_starts_tools_runs_the_preflight_first() {
     // A law over the closed set of commands: the match below names every `Task`, so a
     // command added does not compile here until it is classed, and the count of the
     // commands met holds every class to a command line of its own.
-    let commands: [&[&str]; 17] = [
+    let commands: [&[&str]; 18] = [
         &["check"],
         &["check", "--gates"],
         &["check", "--native"],
+        &["check", "--light"],
         &["check", "--full"],
         &["check", "--full", "--part", "gates"],
         &["mutants", "audio-core"],
@@ -1314,6 +1314,7 @@ fn every_command_that_starts_tools_runs_the_preflight_first() {
             super::Task::Check(_)
             | super::Task::CheckGates
             | super::Task::CheckNative
+            | super::Task::CheckLight
             | super::Task::CheckPart(_)
             | super::Task::Mutants(_)
             | super::Task::Bless(_)
@@ -1379,7 +1380,7 @@ fn every_command_that_starts_tools_runs_the_preflight_first() {
             drifted.ran
         );
     }
-    assert_eq!(met.len(), 13, "every command met");
+    assert_eq!(met.len(), 14, "every command met");
 }
 
 #[test]
@@ -1534,14 +1535,68 @@ fn runs_the_full_check_before_pushing_a_tag() {
     );
 }
 
+/// Asserts that `said`, a light check's output, opens with its opening gates, then says what
+/// the changes reach, then runs the tests of what they reach.
+fn light_said_in_order(said: &str) {
+    let at = |text: &str| said.find(text).unwrap_or_else(|| panic!("{text}: {said}"));
+    let order = [
+        at("Tools and platform"),
+        at("No mutant left in place in the GPU workspace"),
+        at("  the changes since "),
+        at("Rust tests, of the crates reached: audio-core, audio-battery"),
+    ];
+    assert!(order.is_sorted(), "{order:?}: {said}");
+}
+
 #[test]
-fn checks_a_push_then_runs_every_check() {
-    let head = "1111111111111111111111111111111111111111";
+fn runs_the_light_check_of_what_the_changes_reach() {
+    let core = "crates/audio-core/src/lib.rs";
     let mut fake = passing();
-    let first = fake
+    let _diff = fake.files.insert(
+        crate::tests::diff_since(MAIN_BASE.1.trim()),
+        crate::tests::one_line_change(core),
+    );
+    let (mut out, mut errors) = (Vec::new(), Vec::new());
+    let args = ["check".to_owned(), "--light".to_owned()];
+    assert_eq!(
+        run_cli(&args, &mut fake, &mut out, &mut errors),
+        0,
+        "{}{}",
+        String::from_utf8_lossy(&out),
+        String::from_utf8_lossy(&errors)
+    );
+    let said = String::from_utf8(out).expect("UTF-8");
+    light_said_in_order(&said);
+    assert!(
+        fake.ran.contains(
+            &"cargo test --package audio-core --package audio-battery --locked -- --include-ignored"
+                .to_owned()
+        ),
+        "the reached crates' tests: {:?}",
+        fake.ran
+    );
+    assert!(
+        fake.ran
+            .iter()
+            .all(|line| !line.starts_with("cargo mutants") && !line.contains("stryker run")),
+        "no mutation run: {:?}",
+        fake.ran
+    );
+}
+
+#[test]
+fn checks_a_push_then_runs_the_light_check_of_what_it_reaches() {
+    let head = "1111111111111111111111111111111111111111";
+    let core = "crates/audio-core/src/lib.rs";
+    // The fake's own crates, which every gate reads, changed in the audio library's core.
+    let mut fake = passing();
+    let _diff = fake.files.insert(
+        crate::tests::diff_since(MAIN_BASE.1.trim()),
+        crate::tests::one_line_change(core),
+    );
+    let _head = fake
         .files
         .insert("capture git rev-parse HEAD".to_owned(), format!("{head}\n"));
-    assert!(first.is_none(), "fresh fake");
     assert_eq!(
         fake.files.get(&format!("capture {}", PUSH_STATUS.0)),
         Some(&String::new()),
@@ -1552,44 +1607,43 @@ fn checks_a_push_then_runs_every_check() {
         format!("{head}\n"),
     );
     assert!(peeled.is_none(), "fresh fake");
-    let mut out = Vec::new();
+    let (mut out, mut errors) = (Vec::new(), Vec::new());
     let args = [
         "pre-push".to_owned(),
         head.to_owned(),
         "refs/heads/work".to_owned(),
     ];
     assert_eq!(
-        run_cli(&args, &mut fake, &mut out, &mut Vec::new()),
+        run_cli(&args, &mut fake, &mut out, &mut errors),
         0,
-        "clean push"
+        "clean push: {}{}",
+        String::from_utf8_lossy(&out),
+        String::from_utf8_lossy(&errors)
     );
-    // The GPU workspace's formatting, lints, documentation, tests, supply chain, CPU
-    // reference and time benchmark: seven.
-    // And the coverage of the coordinating layer and of the page module: two; and the
-    // builds prepared beyond the engine's.
-    // And the build-time code gate.
-    // And the refusal of a mutant left in place.
-    // And the retired patterns and runnable hints gates.
-    // And the visual corpus's mutation testing: its report emptied, then its run.
-    // And the source kinds, list counts, hermetic git, delegating constructor and register names
-    // gates.
-    let checks =
-        117 + visual_steps() + added_package_steps() + 7 + 2 + added_builds() + 1 + 1 + 2 + 2 + 5;
+    let said = String::from_utf8(out).expect("UTF-8");
+    for reached in ["audio-battery", "audio-core"] {
+        assert!(
+            said.contains(&format!("  {core} changed: {reached} reached\n")),
+            "{reached}: {said}"
+        );
+    }
     assert!(
-        String::from_utf8(out).expect("UTF-8").ends_with(&format!(
-            "✔ all {checks} checks passed in {}\n",
-            elapsed(checks)
-        )),
-        "then every check"
+        fake.ran.contains(
+            &"cargo test --package audio-core --package audio-battery --locked -- --include-ignored"
+                .to_owned()
+        ),
+        "the reached crates' tests: {:?}",
+        fake.ran
     );
     assert!(
-        fake.ran.contains(&format!("capture {}", MERGE_BASE.0))
-            && fake.ran.contains(
-                &"cargo mutants --no-config --output=. --cap-lints=true --gitignore=true --cargo-arg=--locked --cargo-arg=--config=profile.test.debug=false --cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \"--as=4294967296\"] --test-tool=nextest --cargo-test-arg=--max-fail=1:immediate --cargo-test-arg=--no-tests=warn --workspace --in-diff target/xtask/changes.diff --jobs 3 --timeout-multiplier 15 --minimum-test-timeout 60 -- -- --include-ignored"
-                    .to_owned()
-            ),
-        "the default check: the hook mutates the changes"
+        fake.ran
+            .iter()
+            .all(|line| !line.starts_with("cargo mutants") && !line.contains("stryker run")),
+        "no mutation run (the unviable reviews' gate only lists the mutants): {:?}",
+        fake.ran
     );
+    assert!(said.contains("✔ all "), "then every check: {said}");
+    light_said_in_order(&said);
     let mut dirty = passing();
     let third = dirty
         .files
@@ -1660,18 +1714,7 @@ fn prints_the_details_of_a_failure_on_stdout_and_one_line_on_stderr() {
         ),
         "every mutant, in half the threads of the machine"
     );
-    // The GPU workspace's formatting, lints, documentation, tests, supply chain, CPU
-    // reference, time benchmark and, in the full check, mutation testing: eight steps.
-    // And the coverage of the coordinating layer and of the page module: two; and the
-    // builds prepared beyond the engine's.
-    // And the build-time code gate.
-    // And the refusal of a mutant left in place.
-    // And the retired patterns and runnable hints gates.
-    // And the visual corpus's mutation testing: its report emptied, then its run.
-    // And the source kinds, list counts, hermetic git, delegating constructor and register names
-    // gates.
-    let checks =
-        115 + visual_steps() + added_package_steps() + 8 + 2 + added_builds() + 1 + 1 + 2 + 2 + 5;
+    let checks = expected_checks(true);
     let took = elapsed(checks);
     assert_eq!(
         String::from_utf8(err).expect("UTF-8"),
@@ -1683,7 +1726,7 @@ fn prints_the_details_of_a_failure_on_stdout_and_one_line_on_stderr() {
             "▶ [{checks}/{checks}] Working tree unchanged by the checks\n  done in 1.5 s\n\
              ✘ 1 of {checks} checks failed in {took}\n\
              not reviewed: crates/a/src/c.rs: replace g -> U with x\n\
-             stale review: crates/a/src/b.rs: replace f -> T with Default::default()\n\
+             stale review: crates/visual-core/src/image.rs: replace f -> T with Default::default()\n\
              Rust unviable mutants reviewed: unviable mutants must be reviewed in \
              {UNVIABLE_REVIEWED}: 2 problems, listed above\n"
         )),
@@ -1781,8 +1824,7 @@ fn names_in_the_usage_the_bases_xtask_reads_against() {
 }
 
 /// The usage error of `check` with other arguments than it takes.
-const CHECK_USAGE: &str =
-    "`check` takes no argument but `--full`, then `--part <part>`, `--gates` or `--native`";
+const CHECK_USAGE: &str = "`check` takes no argument but `--full`, then `--part <part>`, `--gates`, `--native` or `--light`";
 
 /// The usage error of `list` with other arguments than it takes.
 const LIST_USAGE: &str = "`list` takes no argument but `--full`, then `--parts`";
@@ -2341,9 +2383,9 @@ fn prints_the_problems_of_merged_gates_before_the_lines_that_say_they_are_listed
 #[test]
 fn reads_every_form_of_check_its_synopsis_allows_and_no_other() {
     // The synopsis of `check` in the usage's first line, and the forms it allows, each with
-    // the task it reads: `--part` only after `--full`, `--gates` and `--native` only instead
-    // of it.
-    let synopsis = "check [--full [--part <part>]|--gates|--native]";
+    // the task it reads: `--part` only after `--full`, `--gates`, `--native` and `--light`
+    // only instead of it.
+    let synopsis = "check [--full [--part <part>]|--gates|--native|--light]";
     assert!(
         USAGE
             .lines()
@@ -2364,6 +2406,7 @@ fn reads_every_form_of_check_its_synopsis_allows_and_no_other() {
         ),
         (&["check", "--gates"], super::Task::CheckGates),
         (&["check", "--native"], super::Task::CheckNative),
+        (&["check", "--light"], super::Task::CheckLight),
     ] {
         let args: Vec<OsString> = form.iter().map(OsString::from).collect();
         assert_eq!(
@@ -2379,14 +2422,16 @@ fn reads_every_form_of_check_its_synopsis_allows_and_no_other() {
         &["check", "--native", "--full"],
         &["check", "--gates", "--native"],
         &["check", "--native", "x"],
+        &["check", "--light", "--full"],
+        &["check", "--light", "x"],
     ] {
         let args: Vec<OsString> = form.iter().map(OsString::from).collect();
         assert_eq!(
             super::task(&args, &mut passing())
                 .map_err(|failure| format!("{} {}", failure.usage, failure.summary)),
             Err(
-                "true `check` takes no argument but `--full`, then `--part <part>`, `--gates` or \
-                 `--native`"
+                "true `check` takes no argument but `--full`, then `--part <part>`, `--gates`, \
+                 `--native` or `--light`"
                     .to_owned()
             ),
             "{form:?}, a form it does not allow"

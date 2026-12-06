@@ -572,7 +572,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-11-30",
+      "updatedAt": "2026-12-04",
       "tasks": [
         {
           "title": "Patch reading: the format version is checked after the whole document parses, so a version-2 patch is reported as an unknown field; read format first. audio-cli and the oracle skip non-.json entries of cases/ and patches/ silently; refuse them",
@@ -975,8 +975,8 @@
           "done": false
         },
         {
-          "title": "Pin gate: audio-cli holds CrateRole::CaseReader like visual-cli, so that a new dependency of its case reader must be reviewed bit-defining and pinned, and so must every crate a case reader reaches through normal dependencies (fpenv today); and the features a case reader relies on (serde_json's float_roundtrip in audio-cli and visual-cli) are held by a gate on the manifests",
-          "done": false
+          "title": "Pin gate: audio-cli holds CrateRole::CaseReader like visual-cli, so that a new dependency of its case reader must be reviewed bit-defining and pinned, and so must every crate a case reader reaches through normal or build dependencies; and the features a crate relies on (serde_json's float_roundtrip in audio-cli, a case's decimals, in audio-patch, a parameter's value, and in audio-host's tests, the cases they read) are held by a gate on the manifests",
+          "done": true
         },
         {
           "title": "Test data: a crate's declared test-data directory can exclude another crate's root below it (conformance/visual/ under audio-cli's conformance/), the gate checking the exclusion is another crate's root and that no literal read falls under it, so that a visual case changed no longer mutates it",
@@ -1159,8 +1159,8 @@
           "done": false
         },
         {
-          "title": "History gate on breaking marks and citations: from a new pin of the history gate, a commit with ! adds or rewrites a Breaking entry or carries a BREAKING CHANGE: footer, and a commit body cites no hash outside the history, and cites a deep review's finding in the qualified form the first time it cites that review, its later ids of that review then short (keyed on the review's letter), never a bare decision id nor a short id of a review it has not qualified; and no tracked file names a commit by its hash (a hexadecimal token of seven characters or more that resolves to a commit), since a rebase rewrites it: a measurement or a change is named by its date and content",
-          "done": false
+          "title": "History gate on breaking marks and citations: from a new pin of the history gate, a commit with ! adds or rewrites a Breaking entry or carries a BREAKING CHANGE: footer that says what breaks, and a commit body cites no hash outside the history, and cites a deep review's finding in the qualified form before its short ids, a short id coming after a deep review named in full (the review it names, keyed per review, is step 196), never a bare decision id; and no tracked file names a commit by its hash (a hexadecimal token of seven characters or more that resolves to a commit), since a rebase rewrites it: a measurement or a change is named by its date and content",
+          "done": true
         },
         {
           "title": "A switchable output stage that starts limiting (a host's limiter bypass, limiting from its first frame): a LimiterMode of its own beside Protected (never switched to raw, StageError::Locked) and Switchable (raw first), when a host needs it (the mastering application, #39)",
@@ -1172,7 +1172,7 @@
         },
         {
           "title": "A lint refusing a type parameter of an exported TypeScript function that is not inferred from a required argument (today review and a type fixture per function), with its policy fixture",
-          "done": false
+          "done": true
         },
         {
           "title": "Time pnpm build:wasm cold and warm, and its disk use, with one target directory per module against one shared directory, and record both in tooling/wasm-build/README.md",
@@ -1207,7 +1207,7 @@
           "done": false
         },
         {
-          "title": "Run audio-core's unit tests on wasm32 (a WASI runner) and on a 32-bit target in CI: settle the pointer-wide literals of its tests and its fpenv dev-dependency (gated to the architectures fpenv supports, with the host differential), and state the targets its tests prove",
+          "title": "Run audio-core's and audio-boxes' unit tests on wasm32 (a WASI runner) and on a 32-bit target in CI: settle the pointer-wide literals of their tests and their fpenv dev-dependency (gated to the architectures fpenv supports, with the host-mode tests), and state the targets their tests prove",
           "done": false
         },
         {
@@ -1236,7 +1236,7 @@
         },
         {
           "title": "Reword the reviews of mutants-unviable.txt older than 0.7.0 whose reason names no test (73 on 2026-11-20), each naming the test that kills its mutant's viable variant; then the reasons gate (unviable_reasons_gate) reads every review, not only those added since the last version",
-          "done": false
+          "done": true
         },
         {
           "title": "A gate on deferrals in versioned prose: a sentence saying work is not done yet (not yet, later, until, decided when) cites the roadmap step that ends it, #N step M of a step not done; first find a form precise enough to refuse no honest sentence (on 2026-11-20, 14 of the 17 sentences holding 'not yet' cited no step, most of them no deferral: 'not yet trusted', 'not yet heard')",
@@ -1244,7 +1244,7 @@
         },
         {
           "title": "Changelog breaking spellings mid-sentence: an entry of [Unreleased] that says it breaks inside a sentence (a breaking change, breaks callers) is read by no gate of breaking changes; measure which phrasings the changelog's prose uses about breaking changes, then refuse those that mark the entry itself, with fixtures it refuses and accepts",
-          "done": false
+          "done": true
         },
         {
           "title": "Tool-written files read by every checking reader only as their tool writes them: the engine benchmarks' baseline (spec/benchmark-baseline.json, whose parseBaseline accepts any JSON layout), the live limiter's references (a test editing conformance/live-references.json's layout), the independent oracle's reader of the audio references (conformance/references.json, whose parseReferences accepts any JSON layout and a repeated key), the visual benchmark baseline refusing a file holding no count ({}); the register of those files, spec/README.md's table of files only a tool writes, held by a gate (every tool-written file and every checking reader of it, in every language, named there with its round-trip and emptied-file tests); reader_tests_gate already holds the tests whose name says \"only as … writes it\" and the titles the table names; a byte order mark refused by every checking reader (a lint on a fatal TextDecoder without ignoreBOM, proven to refuse; the engine benchmarks' and the roadmap's readers)",
@@ -1291,7 +1291,7 @@
           "done": false
         },
         {
-          "title": "Host-mode independence proven on optimized builds: at opt-level 2 and in release builds, the compiler turns the zero test of the range rule's reachable bound, a test of bits, into a float comparison with zero, which a host flushing subnormal numbers answers otherwise (measured 2026-11-27 on an Apple silicon Mac: object::tests::answers_alike_under_every_host_mode fails optimized, a range bounded by -2^-1074 accepted under flush-to-zero), and Setting::checked compares a limiter setting, unflushed, with ranges ending at zero in every build (a ceiling of 2^-1074 or an adaptivity of -2^-1074 accepted only under flush-to-zero): write zero tests the optimizer cannot rewrite, take a subnormal limiter setting as zero as a parameter is taken (spec/engine-design.md, decision 11), tested at ±2^-1074 under every host mode, check whether a phase sum of the true-peak filter can underflow to a subnormal, run every law that forces a host mode on an optimized build too, in CI and in cargo xtask check --native, and, if it stays simple, a gate over the optimized LLVM IR of the shipped crates refusing every float comparison with zero and every class test not in a reviewed list, each entry with its reason, proven to refuse a planted comparison; before #12 step 40, whose loaded box types run the range rule at run time",
+          "title": "Host-mode independence proven on optimized builds: at opt-level 2 and in release builds, the compiler turns the zero test of the range rule's reachable bound, a test of bits, into a float comparison with zero, which a host flushing subnormal numbers answers otherwise (measured 2026-11-27 on an Apple silicon Mac: object::tests::answers_alike_under_every_host_mode fails optimized, a range bounded by -2^-1074 accepted under flush-to-zero), and Setting::checked compares a limiter setting, unflushed, with ranges ending at zero in every build (a ceiling of 2^-1074 or an adaptivity of -2^-1074 accepted only under flush-to-zero): write zero tests the optimizer cannot rewrite, take a subnormal limiter setting as zero as a parameter is taken (spec/engine-design.md, decision 11), tested at ±2^-1074 under every host mode, check whether a phase sum of the true-peak filter can underflow to a subnormal, run every law that forces a host mode on an optimized build too, in CI and in cargo xtask check --native (a gate over the optimized LLVM IR is #24 step 195); before #12 step 40, whose loaded box types run the range rule at run time",
           "done": false
         },
         {
@@ -1344,7 +1344,111 @@
         },
         {
           "title": "audio-host's own unit tests prove what two unviable reviews of its engine rest on: Blocks::as_ptr is the address of the first block in each render format (a safe pointer comparison), so that a wrong address that is not null fails a test of the mutated crate; and engine::plan's review, whose viable variants include a plan built in another execution mode, which renders alike while no box of the built-in registry is offline-only, names a tripwire test asserting that none is, whose message says to add the test that the engine refuses such a box in a live plan; then both reviews in mutants-unviable.txt name these tests",
+          "done": true
+        },
+        {
+          "title": "The flush points' rounding under each host's flush-to-zero held to a test, as fpenv's flushes_at_the_rounding_to_binary32_as_each_mode_decides_tininess holds the rounding to binary32: the limiter's product of a sample and its gain (math::with_gain), in both formats and of each sign, and the oscillator's binary32 output, its binary64 output and negative side shown unreachable, each given results whose exact magnitude lies in each half of the range just below the smallest normal of its format ([2^-126 − 2^-150, 2^-126) in binary32, [2^-1022 − 2^-1075, 2^-1022) in binary64), asserted the smallest normal in the default mode, a zero of its sign under a flush deciding tininess before rounding, and a zero in the lower half only under one deciding it after, on x86_64 in CI and aarch64 by cargo xtask check --native, so that spec/limitations.md's entry is a measured fact on each architecture",
+          "done": true
+        },
+        {
+          "title": "A gate over the optimized LLVM IR of the shipped crates (both libraries and their WebAssembly modules, at the opt-level each ships with) refusing every float comparison with zero and every float class test outside a reviewed list, each entry with its reason, proven to refuse a planted comparison: what #24 step 180's opaque bits hold for the range rule, held for every zero test a host's flush mode could answer otherwise; split from step 180, where it did not stay simple (IR of every shipped crate at its opt-level, an allowlist, a fixture crate)",
           "done": false
+        },
+        {
+          "title": "audio-patch's reading of a format-1 parameter, rounded from the document's number to binary32 just before the parameter flush point, held to a test under each host's flush mode with a number in each half of [2^-126 − 2^-150, 2^-126) and of each sign, as #24 step 194 holds the limiter's product, its crate added to HOST_MODE_PACKAGES; or the place removed by #3 step 7's binary64 parameters, spec/engine-design.md decision 11 and spec/limitations.md updated either way",
+          "done": false
+        },
+        {
+          "title": "Ship the WebAssembly modules with the release profile's fat LTO, measured first: build each module as a cdylib alone (the rlib kept for the native tests), so that the profile's lto = \"fat\" reaches it; measure the engine benchmarks of both builds in a measure window, each built in its own target directory, and require conformance bit-identical before and after; switch only if no benchmark regresses beyond noise (a regression goes to the maintainer), then read the zero tests gate's IR from the one post-LTO module",
+          "done": false
+        },
+        {
+          "title": "Prove the review of the limiter detector's `magnitude` in `float-zero-tests.txt` (`replace_then_limit`, olt zero): a true-peak filter sum can be subnormal under IEEE arithmetic and zero on a host that flushes subnormal numbers, so the peak's bits differ, and the review says every such peak gives a share of exactly -1 and a need of zero. Add an `audio-core` law that feeds the limiter samples whose tap sums fall in the subnormal range, at every ceiling of its range's edges and every rate, under fpenv's flushing mode and in IEEE arithmetic, and asserts every gain and every value of the state equal frame by frame (as `differs_on_no_host_through_a_release_tail` does), with a positive control showing a tap sum is subnormal under IEEE in the run; then cite the law in the review's reason.",
+          "done": false
+        },
+        {
+          "title": "The history gate holds every commit to the released sections of CHANGELOG.md: no commit changes a released section (the text under a ## [X.Y.Z] - date heading) its parent holds, read through git cat-file blob for the commit and its parent, so that a rebase that drops an entry into a released section fails at that commit, not only at the tip, which released_sections_gate reads against main; the exception the version commit alone, recognized by the shape the version gate checks (its new heading, the [Unreleased] entries moved under it unchanged), so that a version commit that also edits an older section is refused; each refusal with its fixture, through the step that runs it and against real git",
+          "done": true
+        },
+        {
+          "title": "commit_hashes_gate reads only the prose of SOURCE_KINDS, never a data file: conformance/visual/display.json holds about 16,000 words of eight hexadecimal digits (float bit patterns), each of which comes to name a commit with a probability of about 1/16^8 per new commit (an eight-digit word is one of 16^8 values), so about 16,000 x 1/16^8, 3.7e-6, per new commit, a false refusal, never a missed one; the scope gate's list of kinds the source, a data file's hash-like word accepted with its fixture",
+          "done": false
+        },
+        {
+          "title": "Short ids keyed per review in citations_gate: a short id of a deep review's finding passes only after its own review is named in full, keyed on the review it names, never after another review's; one review named in a message lets every later short id pass until then",
+          "done": false
+        },
+        {
+          "title": "released_history_gate from a pin of the history gate: read every commit since a pinned commit of main, not only those after the merge base, so that a commit pushed to main with --no-verify (the second exception to the hooks) that edits a released section is read by the full run on main that follows it",
+          "done": false
+        },
+        {
+          "title": "released_history_gate tells a missing [Unreleased] heading from an empty [Unreleased]: a commit whose changelog lacks the heading is refused, with a fixture of a version commit that drops it",
+          "done": false
+        },
+        {
+          "title": "citations_gate ends a list of ids, and the look back before a bare decision id, at the end of a sentence (a period, a semicolon, a colon), so that a bare id after another sentence's decision id is refused, with a fixture for each mark",
+          "done": false
+        },
+        {
+          "title": "The history gates refuse a log record without its field separator, naming it, instead of reading it as empty or dropping it (citations_gate, marked_commits, listed_commits), with a fixture",
+          "done": false
+        },
+        {
+          "title": "citations_gate reads a hash a message cites against the history of origin/main, not of the merge base, so that a commit that reached main after the branch forked is a commit of main; a word of hexadecimal digits that names no commit (a float's bits) is exempted by its context or stated as the limit",
+          "done": false
+        },
+        {
+          "title": "breaking_spellings_gate's further phrasings: breaking changes without an article, breaks followed by every, all or each before callers or users, an incompatible API change, not compatible with a version; each refused by a fixture of its own, beside the changelog's breaks no caller, still accepted",
+          "done": false
+        },
+        {
+          "title": "poyetik/inferred-type-parameters reads a class's own type parameters against its constructor's required arguments (new Box<Protected>(48_000) names a type its value does not have), the public properties of an exported class that hold a function, and a class an exported constant holds, each with a fixture refused and its remedy accepted",
+          "done": false
+        },
+        {
+          "title": "poyetik/inferred-type-parameters stops at a nested signature or a mapped type that declares the same name as the parameter it looks for, states as its limit, or refuses, a parameter carried only where a caller's value does not fix it (a callback's argument, (value: T) => boolean) or by a part that may be empty (an array, a tuple's rest, an index signature: pick<O>([]) names a type no value has), and refuses one carried only by a part a named type makes optional (Partial<{ output: O }>, an alias of an optional property), with fixtures",
+          "done": false
+        },
+        {
+          "title": "poyetik/inferred-type-parameters accepts, or states as refused in its doc, a parameter carried by the first element of a rest tuple (...args: [T, ...unknown[]]) and one fixed only by the constraint of another parameter (U extends T, given a U), with fixtures",
+          "done": false
+        },
+        {
+          "title": "features_gate reads a relied dependency only where every build has it: an entry for one target only, or an optional one, requests nothing for the crate's other builds; require an entry with no target that is not optional, or check every entry of the name, with a fixture of each",
+          "done": false
+        },
+        {
+          "title": "History's changes_behavior reads the breaking footers from the citations gate's one list (BREAKING_FOOTERS, shared), so that a BREAKING-CHANGE: footer counts as a change of behavior as BREAKING CHANGE: does, with a fixture of each",
+          "done": false
+        },
+        {
+          "title": "A light check for the pre-push hook: cargo xtask check --light runs the static gates, formatting and lints of each workspace, then, for the crates a change reaches and every crate depending on them, their builds for each target the full check builds them for, their tests, doc tests and coverage, and, for the TypeScript packages it reaches, their setups, checks and coverage without Stryker; no mutation testing, which a pull request's full CI run proves before main. The pre-push hook runs it, and the full check when a tag is pushed.",
+          "done": false
+        },
+        {
+          "title": "Each TypeScript package declares the files outside it that its tests read (under spec/ and conformance/), held true by a gate as a Rust crate's test data are, so that the light check reaches only the packages reading a changed file instead of every package",
+          "done": false
+        },
+        {
+          "title": "A push to main outside a pull request is followed by its full run on main, enforced: CI starts the full run itself on such a push, or the next full check refuses while a pushed commit of main has no green full run",
+          "done": false
+        },
+        {
+          "title": "The scope gate's test holds two scopes at once, one with a mutation report and one without, so that a gate leaving out the unreported reviews of every scope when one lacks its report fails",
+          "done": false
+        },
+        {
+          "title": "Line tables only as the development profile's debug information, in both Cargo workspaces (debug = \"line-tables-only\", which the test profile inherits; the GPU manifest gate holds the root's [profile.dev] table): a cold build of the workspace's tests measured about a fifth faster and smaller, backtraces keeping their files and lines; shown not to change what the checks prove: the coverage reports of audio-core identical before and after and those of xtask alike with either setting, the compiler's command lines differing only in their debug-information options, and mutant builds still without debug information (MUTANT_BUILD_CONFIG); the measurement and the argument recorded in crates/xtask/README.md",
+          "done": false
+        },
+        {
+          "title": "The default check widens its Rust mutation testing to no crate for a version commit's Cargo files: a change of Cargo.lock or of a manifest in the versions of the workspaces' own crates alone, since no code a test runs reads the version, held by the loaded-files gate on what rustc records each build read, by the test-data gate on the sources, and by each procedural macro's review in build-time-code.txt",
+          "done": true
+        },
+        {
+          "title": "CI runs the oracle's mutation testing in two halves, each a part of its own, and the gates on its reports in the final part over both halves' reports merged, so that the oracle's job no longer sets a run's length on a slow runner; the scope gate holds the halves to every file Stryker mutates, each in exactly one and named as one file --mutate reads, and the merge refuses a report holding a file of another half or one twice",
+          "done": true
         }
       ]
     },
@@ -1877,7 +1981,7 @@
       "column": "doing",
       "milestone": "M3 Visuals",
       "createdAt": "2026-11-09",
-      "updatedAt": "2026-11-27",
+      "updatedAt": "2026-11-29",
       "tasks": [
         {
           "title": "Visual box contract in the standalone visual library (no dependency on the audio library), with the optional mapping from output points back to what produced them, and a square box with exact edge coverage (antialiasing)",
@@ -1911,15 +2015,15 @@
         },
         {
           "title": "Independent oracle: rereads the images, recomputes the hashes and checks the motion; reads the visual cases exactly as the visual command-line renderer does, proven by a differential test over random texts",
-          "done": false
+          "done": true
         },
         {
           "title": "The oracle's visual export wired into cargo xtask check (the GPU, the playground, the visual conformance, coverage and Miri already are)",
-          "done": false
+          "done": true
         },
         {
-          "title": "The preflight refuses every variable that changes which GPU driver the tests run on: the Vulkan loader's driver filters and layers, and the software renderer's own, besides the driver lists it already refuses",
-          "done": false
+          "title": "The preflight refuses every variable of the GPU families it names (the Vulkan loader's, Mesa's and its Vulkan drivers' own prefixes, AMD's, NVIDIA's, Metal's) and of both dynamic linkers, but reviewed exceptions held to a typed list: the loader's log, a driver manifest named only where the system holds none, and the library paths cargo sets, each entry accepted only when it resolves into the target directory or the toolchain; the switches of installed layers, the directories the loader searches and dyld's default library directories are out of its reach",
+          "done": true
         },
         {
           "title": "Deep review: every finding analyzed and applied, then a fresh review",

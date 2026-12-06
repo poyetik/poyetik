@@ -43,7 +43,9 @@ pub enum Setup {
     /// use its build outputs: the engine's (`bindings/audio-wasm`), the visual library's and
     /// the page module's.
     Build(&'static str),
-    /// The conformance cases exported as WAV files ([`CONFORMANCE_EXPORT`](crate::workspace::CONFORMANCE_EXPORT)), for the oracle.
+    /// The conformance cases exported as WAV files ([`CONFORMANCE_EXPORT`](crate::workspace::CONFORMANCE_EXPORT)) and the
+    /// visual cases as images ([`VISUAL_EXPORT`](crate::workspace::VISUAL_EXPORT)), for the
+    /// oracle.
     ConformanceExport,
 }
 
@@ -68,10 +70,16 @@ pub enum Part {
     Miri,
     /// Conformance, supply chain and the gates on the repository.
     Gates,
-    /// The checks, mutation testing and gates of one TypeScript package.
+    /// The checks, mutation testing and gates of one TypeScript package; for a package
+    /// whose mutation testing is split ([`Package::mutation_halves`]), its checks only.
     Package(Package),
+    /// One half of a package's mutation testing ([`Package::mutation_halves`], by its
+    /// index): Stryker on that half's sources, whose report the final part reads. Made only
+    /// by [`full_parts`], so that its index is always one of the package's halves.
+    PackageMutation(Package, usize),
     /// What needs every other part: the unviable mutants of every shard, reviewed and
-    /// every review current. Run last, by a job that needs every other one.
+    /// every review current, and the reports of the packages whose mutation testing is
+    /// split, read whole. Run last, by a job that needs every other one.
     Final,
 }
 
@@ -88,6 +96,9 @@ impl Part {
             Self::Miri => "miri".to_owned(),
             Self::Gates => "gates".to_owned(),
             Self::Package(package) => package.dir.replace('/', "-"),
+            Self::PackageMutation(package, half) => {
+                format!("{}-mutation-{half}", Self::Package(package).name())
+            }
             Self::Final => "final".to_owned(),
         }
     }
@@ -97,7 +108,9 @@ impl Part {
     pub fn needs(self) -> Vec<Setup> {
         match self {
             Self::Gates => vec![Setup::JavaScript],
-            Self::Package(package) => [&[Setup::JavaScript], package.needs].concat(),
+            Self::Package(package) | Self::PackageMutation(package, _) => {
+                [&[Setup::JavaScript], package.needs].concat()
+            }
             Self::Rust
             | Self::Coverage
             | Self::Mutation(_)
@@ -115,7 +128,12 @@ pub fn full_parts() -> Vec<Part> {
     parts.extend(Shard::all().map(Part::Mutation));
     parts.push(Part::VisualMutation);
     parts.extend([Part::Miri, Part::Gates]);
-    parts.extend(PACKAGES.map(Part::Package));
+    for package in PACKAGES {
+        parts.push(Part::Package(package));
+        parts.extend(
+            (0..package.mutation_halves.len()).map(|half| Part::PackageMutation(package, half)),
+        );
+    }
     parts.push(Part::Final);
     parts
 }
@@ -159,6 +177,27 @@ fn final_reports() -> Vec<String> {
 /// Where the final part finds the reports of the shards, one directory per artifact.
 pub const SHARD_REPORTS: &str = "mutants.out/shards";
 
+/// The prefix of the name of the artifact of each half's mutation report.
+pub const STRYKER_ARTIFACT: &str = "stryker-";
+
+/// Where the final part reads the mutation report of the half `part` (named as by
+/// [`Part::name`]).
+///
+/// The CI job of each half uploads its package's `mutation.json` as the artifact
+/// `stryker-<part>`, which the final job downloads below [`SHARD_REPORTS`].
+#[must_use]
+pub fn half_report(part: &str) -> String {
+    format!("{SHARD_REPORTS}/{STRYKER_ARTIFACT}{part}/mutation.json")
+}
+
+/// The reports of the halves of `package`, in order ([`half_report`]).
+#[must_use]
+pub fn half_reports(package: Package) -> Vec<String> {
+    (0..package.mutation_halves.len())
+        .map(|half| half_report(&Part::PackageMutation(package, half).name()))
+        .collect()
+}
+
 /// The prefix of the name of the artifact of each shard's unviable mutants.
 pub const UNVIABLE_ARTIFACT: &str = "unviable-";
 
@@ -178,6 +217,11 @@ pub(crate) enum Role {
     Sharded,
     /// The final part, on what every shard found: the unviable-mutant gate.
     AcrossShards,
+    /// Split among the halves of the package's mutation testing: its Stryker step, each half
+    /// on its own sources.
+    Halved(Package),
+    /// The final part, on what every half of the package found: the gates on its reports.
+    AcrossHalves(Package),
 }
 
 /// The steps of `part` of the full check, in the order of the full check, with `jobs`
@@ -204,10 +248,91 @@ pub fn part_steps(part: Part, jobs: NonZeroUsize) -> Vec<Step> {
                 name: format!("{} (every shard)", step.name),
                 action: Action::ShardsUnviableGate(final_reports()),
             }),
-            (Role::EveryShard | Role::Sharded | Role::AcrossShards, _) => None,
+            (Role::Halved(owner), Part::PackageMutation(package, half)) if owner == package => {
+                halved(&step, package, half)
+            }
+            (Role::AcrossHalves(package), Part::Final) => {
+                over_halves(&step.action, package).map(|action| Step {
+                    name: format!("{} (every half)", step.name),
+                    action,
+                })
+            }
+            (
+                Role::EveryShard
+                | Role::Sharded
+                | Role::AcrossShards
+                | Role::Halved(_)
+                | Role::AcrossHalves(_),
+                _,
+            ) => None,
         })
         .collect();
     preflighted(steps)
+}
+
+/// The gate `whole`, of the reports of `package`, run over the reports of its halves
+/// ([`half_reports`]): its reports gate or its scope gate, none for any other action.
+fn over_halves(whole: &Action, package: Package) -> Option<Action> {
+    if matches!(whole, Action::TypeScriptReportsGate(_)) {
+        return Some(Action::SplitReportsGate(package, half_reports(package)));
+    }
+    matches!(whole, Action::TypeScriptScopeGate(_))
+        .then(|| Action::SplitScopeGate(package, half_reports(package)))
+}
+
+/// The step of the half `half` of `package`'s mutation testing, from `whole`, its Stryker
+/// step in the full check: the same command, with `--mutate` and that half's sources
+/// (Stryker's comma-separated list, which replaces the configuration's `mutate`), named
+/// after it with ` (half <k>/<n>)`; none for a half the package does not have, or a step
+/// that runs no command.
+fn halved(whole: &Step, package: Package, half: usize) -> Option<Step> {
+    let files = package.mutation_halves.get(half)?;
+    let Action::Run(cmd) = &whole.action else {
+        return None;
+    };
+    let mut args = cmd.args.clone();
+    args.extend(["--mutate".to_owned(), files.join(",")]);
+    Some(Step {
+        name: format!(
+            "{} (half {half}/{})",
+            whole.name,
+            package.mutation_halves.len()
+        ),
+        action: Action::Run(Cmd {
+            args,
+            ..cmd.clone()
+        }),
+    })
+}
+
+/// The half of a package's mutation testing that `cmd` runs: the command without its final
+/// `--mutate <sources>`, the package whose directory it runs in, and the index of the half
+/// whose sources those are, exactly; or `None` if `cmd` runs no half of a package of
+/// [`PACKAGES`].
+pub(crate) fn unhalved(cmd: &Cmd) -> Option<(Cmd, Package, usize)> {
+    let [.., flag, sources] = cmd.args.as_slice() else {
+        return None;
+    };
+    if flag != "--mutate" {
+        return None;
+    }
+    let package = PACKAGES
+        .into_iter()
+        .find(|package| cmd.dir == crate::steps::Dir::Package(package.dir))?;
+    let half = package
+        .mutation_halves
+        .iter()
+        .position(|files| files.join(",") == *sources)?;
+    let mut args = cmd.args.clone();
+    args.truncate(args.len().saturating_sub(2));
+    Some((
+        Cmd {
+            args,
+            ..cmd.clone()
+        },
+        package,
+        half,
+    ))
 }
 
 /// The arguments that make a cargo-mutants command run one shard: `--shard <k>/<n>`, written
@@ -251,6 +376,15 @@ pub(crate) struct Origins {
     shard_parts: Vec<String>,
     /// The reports read by each unviable-mutant gate over the shards.
     across: Vec<Vec<String>>,
+    /// For each step of the full check run in halves (a package's mutation testing): each
+    /// half (its index and the count of halves), and its part.
+    halves: BTreeMap<usize, Vec<(usize, usize, String)>>,
+    /// For each package whose mutation testing runs in halves (by its directory): each half
+    /// run, and its part.
+    half_runs: BTreeMap<&'static str, Vec<(usize, String)>>,
+    /// Each gate run over the halves of a package: the step of the full check it stands
+    /// for, the package, and the reports it reads.
+    split: Vec<(usize, Package, Vec<String>)>,
 }
 
 /// Whether `step`, a step of a part, is `whole`, a step of the full check: the same step,
@@ -303,6 +437,42 @@ pub(crate) fn origin(
             .push((shard, count, part.to_owned()));
         return Some(index);
     }
+    if let Action::Run(cmd) = &step.action
+        && let Some((whole, package, half)) = unhalved(cmd)
+        && let count = package.mutation_halves.len()
+        && let Some(index) = full.iter().position(|of| {
+            of.action == Action::Run(whole.clone())
+                && step.name == format!("{} (half {half}/{count})", of.name)
+        })
+    {
+        origins
+            .halves
+            .entry(index)
+            .or_default()
+            .push((half, count, part.to_owned()));
+        origins
+            .half_runs
+            .entry(package.dir)
+            .or_default()
+            .push((half, part.to_owned()));
+        return Some(index);
+    }
+    if let Action::SplitReportsGate(package, reports) | Action::SplitScopeGate(package, reports) =
+        &step.action
+        && let Some(index) = full.iter().position(|of| {
+            step.name == format!("{} (every half)", of.name)
+                && match (&of.action, &step.action) {
+                    (Action::TypeScriptReportsGate(whole), Action::SplitReportsGate(..))
+                    | (Action::TypeScriptScopeGate(whole), Action::SplitScopeGate(..)) => {
+                        whole == package
+                    }
+                    _ => false,
+                }
+        })
+    {
+        origins.split.push((index, *package, reports.clone()));
+        return Some(index);
+    }
     if let Action::ShardsUnviableGate(reports) = &step.action
         && let Some(index) = full.iter().position(|of| {
             of.action == Action::UnviableGate(Extent::Complete)
@@ -319,28 +489,34 @@ pub(crate) fn origin(
     None
 }
 
-/// The problems of a step of the full check run in shards: `sharded` (each shard's index,
-/// the count of shards, and its part), never whole, and every shard of the same count once.
+/// The problems of a step of the full check run in pieces, each a `noun` (`nouns` for
+/// several): a cargo-mutants shard, or a half of a package's mutation testing.
+///
+/// `sharded` holds each piece's index, the count of pieces, and its part: the step never
+/// runs whole, and every piece of the same count runs once.
 pub(crate) fn shard_problems(
     name: &str,
     whole: &[String],
     sharded: &[(usize, usize, String)],
+    [noun, nouns]: [&str; 2],
 ) -> Vec<String> {
     let mut problems = Vec::new();
     if !whole.is_empty() {
         problems.push(format!(
-            "`{name}` runs both whole ({}) and in shards",
+            "`{name}` runs both whole ({}) and in {nouns}",
             whole.join(", ")
         ));
     }
     let counts: BTreeSet<usize> = sharded.iter().map(|(_, count, _)| *count).collect();
     let [count] = counts.into_iter().collect::<Vec<_>>()[..] else {
-        problems.push(format!("`{name}` is split into shards of different counts"));
+        problems.push(format!(
+            "`{name}` is split into {nouns} of different counts"
+        ));
         return problems;
     };
     for (shard, _, part) in sharded.iter().filter(|(shard, _, _)| *shard >= count) {
         problems.push(format!(
-            "{part}: shard {shard}/{count} of `{name}` is no shard"
+            "{part}: {noun} {shard}/{count} of `{name}` is no {noun}"
         ));
     }
     for index in 0..count {
@@ -350,10 +526,12 @@ pub(crate) fn shard_problems(
             .map(|(_, _, part)| part.as_str())
             .collect();
         match parts.len() {
-            0 => problems.push(format!("shard {index}/{count} of `{name}` runs in no part")),
+            0 => problems.push(format!(
+                "{noun} {index}/{count} of `{name}` runs in no part"
+            )),
             1 => {}
             _ => problems.push(format!(
-                "shard {index}/{count} of `{name}` runs in {} parts: {}",
+                "{noun} {index}/{count} of `{name}` runs in {} parts: {}",
                 parts.len(),
                 parts.join(", ")
             )),
@@ -370,20 +548,34 @@ pub(crate) fn shard_problems(
 /// `full` (its command with `--shard <k>/<n> --sharding=round-robin` added, named after it
 /// with ` (shard <k>/<n>)`); or the unviable-mutant gate over the shards
 /// ([`Action::ShardsUnviableGate`], named after the complete [`Action::UnviableGate`] of
-/// `full` with ` (every shard)`), which stands for that gate. Every step of `full` runs in
+/// `full` with ` (every shard)`), which stands for that gate; or one half of a package's
+/// Stryker step of `full` (its command with `--mutate` and that half's sources added, named
+/// after it with ` (half <k>/<n>)`); or a gate on the reports of such a package
+/// over its halves ([`Action::SplitReportsGate`], [`Action::SplitScopeGate`], named after
+/// the package's [`Action::TypeScriptReportsGate`] or [`Action::TypeScriptScopeGate`] of
+/// `full` with ` (every half)`), which stands for that gate. Every step of `full` runs in
 /// exactly one part, except: the `preparation` steps, which run in one part at least; a step
 /// run in shards, which runs whole in no part, every shard `k` from 0 to `n - 1` in exactly
 /// one part, a part running one shard at most; and the unviable-mutant gate, run over the
 /// shards in exactly one part, reading the report of every part that runs a shard
 /// ([`shard_unviable_report`]), in order, then the GPU workspace's of the part that runs its
-/// mutants ([`gpu_unviable_report`]). Part names are unique.
+/// mutants ([`gpu_unviable_report`]); a step run in halves, as one run in shards; and a gate
+/// over the halves, reading the report of every part that runs a half of its package
+/// ([`half_report`]), in the order of the halves. Part names are unique.
+///
+/// It does not prove when a part runs: that the final part runs after every other one, the
+/// gates over the halves after the halves among them, is the workflow's (its final job needs
+/// every other); a gate run before its reports exist fails, reading none.
 ///
 /// So no step of the full check is lost or proven twice, and no part runs a step the full
-/// check does not (cargo-mutants itself splits the mutants exactly among the shards).
+/// check does not (cargo-mutants itself splits the mutants exactly among the shards; Stryker
+/// makes the mutants of a file from that file alone, and the scope gate holds the halves to a
+/// partition of every file it mutates, a test-named one too).
 ///
 /// # Errors
 ///
-/// Returns every step run in no part or in several, every shard missing or repeated, every
+/// Returns every step run in no part or in several, every shard or half missing or repeated,
+/// every gate over halves reading other reports, every
 /// step of a part that stands for none of `full` or runs out of its order, and every
 /// repeated part name.
 pub fn parts_gate(
@@ -431,7 +623,11 @@ pub fn parts_gate(
     for (index, (step, whole)) in full.iter().zip(&origins.whole).enumerate() {
         let name = &step.name;
         if let Some(sharded) = origins.shards.get(&index) {
-            problems.extend(shard_problems(name, whole, sharded));
+            problems.extend(shard_problems(name, whole, sharded, ["shard", "shards"]));
+            continue;
+        }
+        if let Some(halved) = origins.halves.get(&index) {
+            problems.extend(shard_problems(name, whole, halved, ["half", "halves"]));
             continue;
         }
         let across = if step.action == Action::UnviableGate(Extent::Complete) {
@@ -439,7 +635,12 @@ pub fn parts_gate(
         } else {
             0
         };
-        let runs = whole.len().saturating_add(across);
+        let split = origins
+            .split
+            .iter()
+            .filter(|(of, _, _)| *of == index)
+            .count();
+        let runs = whole.len().saturating_add(across).saturating_add(split);
         if runs == 0 {
             problems.push(format!("`{name}` runs in no part"));
         } else if runs > 1 && !preparation.contains(name) {
@@ -460,6 +661,24 @@ pub fn parts_gate(
                 )
             }),
     );
+    for (_, package, read) in &origins.split {
+        let mut ran = origins
+            .half_runs
+            .get(package.dir)
+            .cloned()
+            .unwrap_or_default();
+        ran.sort();
+        let expected: Vec<String> = ran.iter().map(|(_, part)| half_report(part)).collect();
+        if *read != expected {
+            problems.push(format!(
+                "a gate of {} over its halves reads {}, not the reports of the parts that run \
+                 them: {}",
+                package.dir,
+                read.join(" "),
+                expected.join(" ")
+            ));
+        }
+    }
     verdict(
         "the parts of the full check do not run each of its steps once",
         problems,

@@ -4,6 +4,7 @@
 use std::ffi::OsString;
 use std::io;
 use std::path::Path;
+use std::path::PathBuf;
 
 use crate::tests::{fixture, hermetic_git, hermetic_git_command, scratch, system};
 use crate::{Cmd, CommandFailure, Dir, Exit, Failed, Ran, Runner, SystemRunner};
@@ -118,6 +119,76 @@ fn finds_npm_s_global_configuration_by_the_node_that_runs() {
             "{said}"
         );
     }
+}
+
+#[test]
+fn leads_the_library_paths_into_the_target_directory_and_the_toolchain_it_resolves() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = scratch("library-roots");
+    for directory in ["programs", "target", "shared-target", "toolchain/lib"] {
+        std::fs::create_dir_all(dir.join(directory)).expect("a directory");
+    }
+    let shim = dir.join("programs/rustc");
+    let mut runner = SystemRunner {
+        root: dir.path(),
+        env: &PROGRAMS_BELOW,
+    };
+    let resolved = |below: &str| std::fs::canonicalize(dir.join(below)).expect("resolved");
+    let fallbacks = |home: &str| {
+        vec![
+            PathBuf::from(home).join("lib"),
+            PathBuf::from("/usr/local/lib"),
+            PathBuf::from("/usr/lib"),
+        ]
+    };
+    // The toolchain rustc names, through `..`, resolved; the repository's target.
+    let named = format!("{}/toolchain/lib/..", dir.display());
+    std::fs::write(
+        &shim,
+        format!("#!/bin/sh\n[ \"$*\" = '--print sysroot' ] && echo '{named}'\n"),
+    )
+    .expect("a shim of rustc");
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("a program");
+    let home = |name: &str| (name == "HOME").then(|| "/home/someone".into());
+    assert_eq!(
+        runner.library_roots(&dir.path(), &home),
+        crate::LibraryRoots {
+            under: vec![resolved("target"), resolved("toolchain")],
+            cargo_fallbacks: fallbacks("/home/someone"),
+        }
+    );
+    // `CARGO_TARGET_DIR` in place of the repository's (empty, it is unset); a rustc that does
+    // not answer, and a target that does not exist, lead nowhere; no home, no `$HOME/lib`.
+    std::fs::write(&shim, "#!/bin/sh\nexit 1\n").expect("a failing rustc");
+    let shared = dir.join("shared-target").display().to_string();
+    let moved = |name: &str| (name == "CARGO_TARGET_DIR").then(|| shared.clone().into());
+    assert_eq!(
+        runner.library_roots(&dir.path(), &moved),
+        crate::LibraryRoots {
+            under: vec![resolved("shared-target")],
+            cargo_fallbacks: vec![PathBuf::from("/usr/local/lib"), PathBuf::from("/usr/lib")],
+        }
+    );
+    // A home that gives no `$HOME/lib`: empty (cargo appends none either) or relative (each
+    // program would resolve it in its own working directory).
+    for given in ["", ".", "home/someone"] {
+        let homed = |name: &str| (name == "HOME").then(|| OsString::from(given));
+        assert_eq!(
+            runner.library_roots(&dir.path(), &homed).cargo_fallbacks,
+            vec![PathBuf::from("/usr/local/lib"), PathBuf::from("/usr/lib")],
+            "{given:?}"
+        );
+    }
+    let empty = |name: &str| (name == "CARGO_TARGET_DIR").then(OsString::new);
+    assert_eq!(
+        runner.library_roots(&dir.path(), &empty).under,
+        vec![resolved("target")]
+    );
+    let missing = |name: &str| (name == "CARGO_TARGET_DIR").then(|| "/no/such/target".into());
+    assert_eq!(
+        runner.library_roots(&dir.path(), &missing).under,
+        Vec::<PathBuf>::new()
+    );
 }
 
 #[test]
@@ -249,6 +320,26 @@ fn system_runner_writes_files_and_counts_threads() {
             .map_err(|failure| failure.to_string()),
         Err("Is a directory (os error 21)".to_owned()),
         "cannot write a directory"
+    );
+    // Bytes that are no UTF-8 text, which `read` refuses, read whole, below the root.
+    std::fs::write(root.join("a/module.wasm"), [0, 0xff, b'a', 0x80]).expect("writable");
+    assert_eq!(
+        runner.read_bytes("a/module.wasm").ok(),
+        Some(vec![0, 0xff, b'a', 0x80])
+    );
+    assert_eq!(
+        runner
+            .read("a/module.wasm")
+            .map_err(|failure| failure.to_string()),
+        Err("stream did not contain valid UTF-8".to_owned()),
+        "no text"
+    );
+    assert_eq!(
+        runner
+            .read_bytes("a/no-such-file")
+            .map_err(|failure| failure.to_string()),
+        Err("No such file or directory (os error 2)".to_owned()),
+        "missing file, as bytes"
     );
     assert_eq!(
         runner.parallelism(),

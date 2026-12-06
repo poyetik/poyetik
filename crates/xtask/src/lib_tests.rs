@@ -565,7 +565,7 @@ pub(crate) const TREE_HEAD: (&str, &str) = (
 /// of the visual library and its tool, which depend on its own, and the crates of shared
 /// test code, the test kit depending on the counting allocator; each has only the test
 /// target reading its test data ([`test_data_reader_sources`]).
-pub(crate) const METADATA: &str = r#"{"workspace_root":"/r","packages":[{"license":"MIT OR Apache-2.0","name":"x","manifest_path":"/r/crates/x/Cargo.toml","dependencies":[{"name":"audio-core","kind":null,"path":"/r/crates/audio-core"},{"name":"serde_json","kind":null}],"targets":[{"kind":["lib"],"src_path":"/r/crates/x/src/lib.rs","test":true,"doctest":true}]},{"license":"MIT OR Apache-2.0","name":"audio-core","manifest_path":"/r/crates/audio-core/Cargo.toml","targets":[{"kind":["test"],"src_path":"/r/crates/audio-core/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"audio-boxes","manifest_path":"/r/crates/audio-boxes/Cargo.toml","dependencies":[{"name":"audio-testkit","kind":"dev","path":"/r/crates/audio-testkit"}],"targets":[{"kind":["test"],"src_path":"/r/crates/audio-boxes/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"audio-patch","manifest_path":"/r/crates/audio-patch/Cargo.toml","targets":[{"kind":["test"],"src_path":"/r/crates/audio-patch/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"audio-hash","manifest_path":"/r/crates/audio-hash/Cargo.toml","targets":[{"kind":["test"],"src_path":"/r/crates/audio-hash/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"audio-host","manifest_path":"/r/crates/audio-host/Cargo.toml","targets":[{"kind":["test"],"src_path":"/r/crates/audio-host/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"fpenv","manifest_path":"/r/crates/fpenv/Cargo.toml","targets":[{"kind":["test"],"src_path":"/r/crates/fpenv/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"audio-wasm","manifest_path":"/r/bindings/audio-wasm/Cargo.toml","targets":[{"kind":["test"],"src_path":"/r/bindings/audio-wasm/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"audio-testkit","manifest_path":"/r/crates/audio-testkit/Cargo.toml","dependencies":[{"name":"alloc-counter","kind":null,"path":"/r/crates/alloc-counter"}],"targets":[{"kind":["test"],"src_path":"/r/crates/audio-testkit/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"alloc-counter","manifest_path":"/r/crates/alloc-counter/Cargo.toml","targets":[]},{"license":"MIT OR Apache-2.0","name":"audio-battery","manifest_path":"/r/crates/audio-battery/Cargo.toml","dependencies":[{"name":"audio-core","kind":null,"path":"/r/crates/audio-core"}],"targets":[{"kind":["test"],"src_path":"/r/crates/audio-battery/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"visual-core","manifest_path":"/r/crates/visual-core/Cargo.toml","dependencies":[{"name":"alloc-counter","kind":"dev","path":"/r/crates/alloc-counter"}],"targets":[{"kind":["test"],"src_path":"/r/crates/visual-core/tests/image.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"visual-boxes","manifest_path":"/r/crates/visual-boxes/Cargo.toml","dependencies":[{"name":"visual-core","kind":null,"path":"/r/crates/visual-core"},{"name":"visual-testkit","kind":"dev","path":"/r/crates/visual-testkit"}],"targets":[]},{"license":"MIT OR Apache-2.0","name":"visual-hash","manifest_path":"/r/crates/visual-hash/Cargo.toml","targets":[{"kind":["test"],"src_path":"/r/crates/visual-hash/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"visual-host","manifest_path":"/r/crates/visual-host/Cargo.toml","dependencies":[{"name":"visual-core","kind":null,"path":"/r/crates/visual-core"}],"targets":[]},{"license":"MIT OR Apache-2.0","name":"visual-testkit","manifest_path":"/r/crates/visual-testkit/Cargo.toml","dependencies":[{"name":"visual-core","kind":null,"path":"/r/crates/visual-core"},{"name":"alloc-counter","kind":null,"path":"/r/crates/alloc-counter"}],"targets":[{"kind":["test"],"src_path":"/r/crates/visual-testkit/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"visual-wasm","manifest_path":"/r/bindings/visual-wasm/Cargo.toml","dependencies":[{"name":"visual-core","kind":null,"path":"/r/crates/visual-core"},{"name":"visual-testkit","kind":"dev","path":"/r/crates/visual-testkit"}],"targets":[]},{"license":"MIT OR Apache-2.0","name":"visual-cli","manifest_path":"/r/crates/visual-cli/Cargo.toml","dependencies":[{"name":"visual-hash","kind":null,"path":"/r/crates/visual-hash"}],"targets":[{"kind":["test"],"src_path":"/r/crates/visual-cli/tests/data.rs","test":true,"doctest":false}]}]}"#;
+pub(crate) const METADATA: &str = r#"{"workspace_root":"/r","packages":[{"license":"MIT OR Apache-2.0","name":"x","manifest_path":"/r/crates/x/Cargo.toml","dependencies":[{"name":"audio-core","kind":null,"path":"/r/crates/audio-core"},{"name":"serde_json","kind":null}],"targets":[{"kind":["lib"],"src_path":"/r/crates/x/src/lib.rs","test":true,"doctest":true}]},{"license":"MIT OR Apache-2.0","name":"audio-core","manifest_path":"/r/crates/audio-core/Cargo.toml","targets":[{"kind":["test"],"src_path":"/r/crates/audio-core/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"audio-boxes","manifest_path":"/r/crates/audio-boxes/Cargo.toml","dependencies":[{"name":"audio-testkit","kind":"dev","path":"/r/crates/audio-testkit"}],"targets":[{"kind":["test"],"src_path":"/r/crates/audio-boxes/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"audio-cli","manifest_path":"/r/crates/audio-cli/Cargo.toml","dependencies":[{"name":"serde_json","kind":null,"req":"=1.0.0","features":["float_roundtrip"]}],"targets":[{"kind":["test"],"src_path":"/r/crates/audio-cli/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"audio-patch","manifest_path":"/r/crates/audio-patch/Cargo.toml","dependencies":[{"name":"serde_json","kind":null,"req":"=1.0.0","features":["float_roundtrip"]}],"targets":[{"kind":["test"],"src_path":"/r/crates/audio-patch/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"audio-hash","manifest_path":"/r/crates/audio-hash/Cargo.toml","targets":[{"kind":["test"],"src_path":"/r/crates/audio-hash/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"audio-host","manifest_path":"/r/crates/audio-host/Cargo.toml","dependencies":[{"name":"serde_json","kind":"dev","req":"=1.0.0","features":["float_roundtrip"]}],"targets":[{"kind":["test"],"src_path":"/r/crates/audio-host/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"fpenv","manifest_path":"/r/crates/fpenv/Cargo.toml","targets":[{"kind":["test"],"src_path":"/r/crates/fpenv/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"audio-wasm","manifest_path":"/r/bindings/audio-wasm/Cargo.toml","targets":[{"kind":["test"],"src_path":"/r/bindings/audio-wasm/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"audio-testkit","manifest_path":"/r/crates/audio-testkit/Cargo.toml","dependencies":[{"name":"alloc-counter","kind":null,"path":"/r/crates/alloc-counter"}],"targets":[{"kind":["test"],"src_path":"/r/crates/audio-testkit/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"alloc-counter","manifest_path":"/r/crates/alloc-counter/Cargo.toml","targets":[]},{"license":"MIT OR Apache-2.0","name":"audio-battery","manifest_path":"/r/crates/audio-battery/Cargo.toml","dependencies":[{"name":"audio-core","kind":null,"path":"/r/crates/audio-core"}],"targets":[{"kind":["test"],"src_path":"/r/crates/audio-battery/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"visual-core","manifest_path":"/r/crates/visual-core/Cargo.toml","dependencies":[{"name":"alloc-counter","kind":"dev","path":"/r/crates/alloc-counter"}],"targets":[{"kind":["test"],"src_path":"/r/crates/visual-core/tests/image.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"visual-boxes","manifest_path":"/r/crates/visual-boxes/Cargo.toml","dependencies":[{"name":"visual-core","kind":null,"path":"/r/crates/visual-core"},{"name":"visual-testkit","kind":"dev","path":"/r/crates/visual-testkit"}],"targets":[]},{"license":"MIT OR Apache-2.0","name":"visual-hash","manifest_path":"/r/crates/visual-hash/Cargo.toml","targets":[{"kind":["test"],"src_path":"/r/crates/visual-hash/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"visual-host","manifest_path":"/r/crates/visual-host/Cargo.toml","dependencies":[{"name":"visual-core","kind":null,"path":"/r/crates/visual-core"}],"targets":[]},{"license":"MIT OR Apache-2.0","name":"visual-testkit","manifest_path":"/r/crates/visual-testkit/Cargo.toml","dependencies":[{"name":"visual-core","kind":null,"path":"/r/crates/visual-core"},{"name":"alloc-counter","kind":null,"path":"/r/crates/alloc-counter"}],"targets":[{"kind":["test"],"src_path":"/r/crates/visual-testkit/tests/data.rs","test":true,"doctest":false}]},{"license":"MIT OR Apache-2.0","name":"visual-wasm","manifest_path":"/r/bindings/visual-wasm/Cargo.toml","dependencies":[{"name":"visual-core","kind":null,"path":"/r/crates/visual-core"},{"name":"visual-testkit","kind":"dev","path":"/r/crates/visual-testkit"}],"targets":[]},{"license":"MIT OR Apache-2.0","name":"visual-cli","manifest_path":"/r/crates/visual-cli/Cargo.toml","dependencies":[{"name":"visual-hash","kind":null,"path":"/r/crates/visual-hash"}],"targets":[{"kind":["test"],"src_path":"/r/crates/visual-cli/tests/data.rs","test":true,"doctest":false}]}]}"#;
 
 /// The two license listings, written out: the production dependencies of what ships
 /// (the engine package, the playground, the roadmap and the visual library's package), then
@@ -588,6 +588,21 @@ pub(crate) const HISTORY_LINES: [&str; 3] = [
 pub(crate) const BREAKING_LISTED: (&str, &str) = (
     "git log --format=%x1e%H%x1f%s --patch --unified=0 --no-color --no-ext-diff --text \
      --no-textconv 8ff0722ec0273e176d23865891563e8bbe8a1c41..HEAD -- CHANGELOG.md",
+    "",
+);
+
+/// How the fake lists the messages of the commits after the citation rules' boundary, and
+/// what it answers: none.
+pub(crate) const CITATIONS_LISTED: (&str, &str) = (
+    "git log --format=%x1e%H%x1f%B ee04972235e158a000f4eec8a317cd5323a38944..HEAD",
+    "",
+);
+
+/// How the fake lists the commits after the merge base that change the changelog, and what
+/// it answers: none.
+pub(crate) const RELEASED_LISTED: (&str, &str) = (
+    "git log --format=%H --no-merges fed4560000000000000000000000000000000000..HEAD -- \
+     CHANGELOG.md",
     "",
 );
 
@@ -789,14 +804,14 @@ pub(crate) fn dep_info(output: &str, files: &[&str]) -> String {
 }
 
 /// Gives the fake the builds of [`super::loaded_files_commands`]: of each, one of the
-/// assembly file's crate (with its tests for the second, the host's test build, without
-/// for the others), each reading the assembly file only, and a message of no build and one
+/// assembly file's crate (with its tests for the second, the host's test build, and for
+/// the optimized test build, without for the others), each reading the assembly file only, and a message of no build and one
 /// of a registry package between them.
 fn loaded_answers(fake: &mut Fake) {
     let word = super::ASSEMBLY_FILES[0];
     let registry = r#"{"reason":"compiler-artifact","package_id":"registry+https://github.com/rust-lang/crates.io-index#serde@1.0.0","profile":{"test":false}}"#;
     for (number, command) in (1_usize..).zip(super::loaded_files_commands()) {
-        let tested = number == 2;
+        let tested = number == 2 || command.configuration == Some("optimized");
         let stem = format!("/t/debug/deps/fpenv-{number}");
         let output = if tested {
             stem.clone()
@@ -981,6 +996,12 @@ impl Runner for Fake {
             .get(path)
             .cloned()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing"))
+    }
+
+    /// Answers with the bytes of the file as [`Runner::read`] answers, which holds text only:
+    /// a module whose bytes are text (sizes and names under 128) stands for a binary one.
+    fn read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>> {
+        self.read(path).map(String::into_bytes)
     }
 
     /// Records the file among its files, or fails when the test breaks `write <path>`.
@@ -1406,25 +1427,17 @@ fn test_data_readers(fake: &mut Fake) {
 
 /// The unviable mutants of a passing run, their reviews, and the list of every mutant.
 fn unviable_answers(fake: &mut Fake) {
-    let report = "crates/a/src/b.rs:3:5: replace f -> T with Default::default()\n";
-    let reviewed =
-        "crates/a/src/b.rs: replace f -> T with Default::default() -- T has no Default\n";
+    let report = "crates/visual-core/src/image.rs:3:5: replace f -> T with Default::default()\n";
+    let reviewed = "crates/visual-core/src/image.rs: replace f -> T with Default::default() -- \
+                    T has no Default; killed by traces_a_point_of_its_image\n";
     for (path, text) in [
         (UNVIABLE_REPORT.to_owned(), report.to_owned()),
         // The GPU workspace's run, which found no unviable mutant.
         (super::GPU_UNVIABLE_REPORT.to_owned(), String::new()),
         (UNVIABLE_REVIEWED.to_owned(), reviewed.to_owned()),
-        // The same reviews at the merge base with main: none added since the last version.
-        (
-            format!(
-                "capture git show {}:{UNVIABLE_REVIEWED}",
-                MAIN_BASE.1.trim()
-            ),
-            reviewed.to_owned(),
-        ),
         (
             format!("capture {}", super::mutants_list_command().line()),
-            format!("{report}crates/a/src/b.rs:9:1: replace g with ()\n"),
+            format!("{report}crates/visual-core/src/image.rs:9:1: replace g with ()\n"),
         ),
         (
             format!("capture {}", super::gpu_mutants_list_command().line()),
@@ -1435,14 +1448,21 @@ fn unviable_answers(fake: &mut Fake) {
     }
 }
 
-/// The fake's answers to the history listings: [`HISTORY_LINES`], then [`BREAKING_LISTED`].
+/// The fake's answers to the history listings: [`HISTORY_LINES`], then [`BREAKING_LISTED`],
+/// [`CITATIONS_LISTED`] and [`RELEASED_LISTED`].
 fn history_answers(fake: &mut Fake) {
-    for (line, text) in HISTORY_LINES.into_iter().chain([BREAKING_LISTED.0]).zip([
-        HISTORY,
-        HISTORY_FILES,
-        HISTORY_SCOPED,
-        BREAKING_LISTED.1,
-    ]) {
+    for (line, text) in HISTORY_LINES
+        .into_iter()
+        .chain([BREAKING_LISTED.0, CITATIONS_LISTED.0, RELEASED_LISTED.0])
+        .zip([
+            HISTORY,
+            HISTORY_FILES,
+            HISTORY_SCOPED,
+            BREAKING_LISTED.1,
+            CITATIONS_LISTED.1,
+            RELEASED_LISTED.1,
+        ])
+    {
         let logged = fake
             .files
             .insert(format!("capture {line}"), text.to_owned());
@@ -1477,6 +1497,25 @@ fn fused_answer(fake: &mut Fake) {
     assert!(fused.is_none(), "fresh fake");
 }
 
+/// The optimized test build's answer in a passing run: every test of the crates whose code
+/// forces a host mode built at opt-level 2, and the law that proves it ran.
+fn optimized_answer(fake: &mut Fake) {
+    let built = super::HOST_MODE_PACKAGES
+        .iter()
+        .map(|package| {
+            format!(
+                "{{\"reason\":\"compiler-artifact\",\"manifest_path\":\"/r/crates/{package}/Cargo.toml\",\"profile\":{{\"opt_level\":\"2\",\"test\":true}}}}\n"
+            )
+        })
+        .collect::<Vec<_>>()
+        .concat();
+    let optimized = fake.files.insert(
+        format!("capture {}", super::optimized_command().line()),
+        format!("{built}running 1 test\n{}\n", super::OPTIMIZED_PROOF),
+    );
+    assert!(optimized.is_none(), "fresh fake");
+}
+
 /// What the visual corpus's mutation step reads in a passing fake: no untracked file (so
 /// that the default check's step sees only the scripted diff, which reaches no input of
 /// it), one mutant missed, its review, and the test of the mutated crate it names.
@@ -1503,6 +1542,36 @@ fn corpus_answers(fake: &mut Fake) {
     }
 }
 
+/// The answers of the test builds of other configurations: the fused build's and the
+/// optimized build's.
+fn other_build_answers(fake: &mut Fake) {
+    fused_answer(fake);
+    optimized_answer(fake);
+    zero_tests_answer(fake);
+}
+
+/// Gives the fake the IR builds of the zero tests step: each package's one module, which
+/// names no function and has no IR, and a register of comments only.
+fn zero_tests_answer(fake: &mut Fake) {
+    for (key, answer) in [
+        (
+            String::from("capture pnpm --silent test:ir"),
+            String::from("{\"file\":\"m.wasm\",\"wasm\":\"/t/ir/m.wasm\",\"ir\":[]}\n"),
+        ),
+        // The name section's function names: none.
+        (
+            String::from("/t/ir/m.wasm"),
+            String::from("\0asm\u{1}\0\0\0\0\u{8}\u{4}name\u{1}\u{1}\0"),
+        ),
+        (
+            String::from(crate::float_zero::ZERO_TESTS_REGISTER),
+            String::from("# No float test to review.\n"),
+        ),
+    ] {
+        assert!(fake.files.insert(key, answer).is_none(), "fresh fake");
+    }
+}
+
 /// An empty fake on a Linux host, CI's, whatever machine runs the tests: every tool of the
 /// preflight is then needed.
 fn on_linux() -> Fake {
@@ -1511,10 +1580,17 @@ fn on_linux() -> Fake {
     fake
 }
 
+/// The fake's dependency register: the dependencies [`METADATA`] lists, the case reader's, the
+/// patch reader's and the host's tests' bit-defining.
+const REVIEWED: &str = "x: serde_json (normal) -- reads JSON\n\
+                        audio-cli: serde_json (normal) -- bit-defining: reads the cases\n\
+                        audio-patch: serde_json (normal) -- bit-defining: reads the patches\n\
+                        audio-host: serde_json (dev) -- bit-defining: reads the cases\n";
+
 pub(crate) fn passing() -> Fake {
     let mut fake = on_linux();
     doc_codes_answers(&mut fake);
-    fused_answer(&mut fake);
+    other_build_answers(&mut fake);
     loaded_answers(&mut fake);
     coverage_reports(&mut fake);
     unviable_answers(&mut fake);
@@ -1583,10 +1659,7 @@ pub(crate) fn passing() -> Fake {
             super::RETIRED_PATTERNS.to_owned(),
             "retire `fake retired pattern` -- the fake list\n",
         ),
-        (
-            super::DEPENDENCIES_REVIEWED.to_owned(),
-            "x: serde_json (normal) -- reads JSON\n",
-        ),
+        (super::DEPENDENCIES_REVIEWED.to_owned(), REVIEWED),
         (
             format!(
                 "capture {}",
@@ -1768,38 +1841,78 @@ fn coverage_reports(fake: &mut Fake) {
 /// The review, in the fake's register, of the one source of the fake no package measures.
 const SCOPE_REVIEWED: &str = "tooling/config/x.ts: not measured -- a source of the fake\n";
 
-/// A coverage summary like [`TS_COVERED`], measuring `src/a.ts` of the package in `dir`,
-/// with the absolute path Vitest writes.
-fn ts_covered(dir: &str) -> String {
-    TS_COVERED.replacen(
-        "{\"total\"",
-        &format!("{{\"/r/{dir}/src/a.ts\":{{}},\"total\""),
-        1,
-    )
+/// A coverage summary like [`TS_COVERED`], measuring `sources` of the package in `dir`,
+/// with the absolute paths Vitest writes.
+fn ts_covered(dir: &str, sources: &[&str]) -> String {
+    let measured = sources
+        .iter()
+        .map(|source| format!("\"/r/{dir}/{source}\":{{}},"))
+        .collect::<Vec<_>>()
+        .concat();
+    TS_COVERED.replacen("{\"total\"", &format!("{{{measured}\"total\""), 1)
 }
 
-/// Gives every package of `fake` a source, `src/a.ts`, a fully covered, fully killed report
-/// measuring it and a Stryker configuration that hides nothing and mutates it. Each exports
-/// its own constant, as no two packages export one alike (`shared_constants_gate`).
+/// The sources the fake gives `package`: `src/a.ts`, or for a package whose mutation testing
+/// is split, every source its halves name, so that they partition what Stryker mutates.
+pub(crate) fn fake_sources(package: crate::Package) -> Vec<&'static str> {
+    if package.mutation_halves.is_empty() {
+        vec!["src/a.ts"]
+    } else {
+        package.mutation_halves.concat()
+    }
+}
+
+/// The sources the fake gives its packages beyond one each ([`fake_sources`]): those of a
+/// package whose mutation testing is split, which the gates reading every TypeScript source
+/// read too.
+pub(crate) fn extra_fake_sources() -> usize {
+    PACKAGES
+        .iter()
+        .map(|package| fake_sources(*package).len().saturating_sub(1))
+        .sum()
+}
+
+/// Gives every package of `fake` its sources ([`fake_sources`]), a fully covered, fully
+/// killed report measuring them and a Stryker configuration that hides nothing and mutates
+/// them. Each exports its own constants, as no two packages export one alike
+/// (`shared_constants_gate`).
 fn typescript_reports(fake: &mut Fake) {
     for package in PACKAGES {
-        let source = fake.files.insert(
-            format!("{}/src/a.ts", package.dir),
-            format!("export const A = \"{}\";\n", package.dir),
-        );
-        assert!(source.is_none(), "fresh fake");
+        let sources = fake_sources(package);
+        for (index, source) in sources.iter().enumerate() {
+            let held = fake.files.insert(
+                format!("{}/{source}", package.dir),
+                format!(
+                    "export const A{} = \"{}\";\n",
+                    if index == 0 {
+                        String::new()
+                    } else {
+                        index.to_string()
+                    },
+                    package.dir
+                ),
+            );
+            assert!(held.is_none(), "fresh fake");
+        }
         let summary = fake.files.insert(
             format!("{}/coverage/coverage-summary.json", package.dir),
-            ts_covered(package.dir),
+            ts_covered(package.dir, &sources),
         );
         let mutations = if package.dir == "tooling/config" {
-            TS_KILLED_OR_DISABLED
+            TS_KILLED_OR_DISABLED.to_owned()
+        } else if sources == ["src/a.ts"] {
+            TS_KILLED.to_owned()
         } else {
-            TS_KILLED
+            let killed = r#"{"mutants":[{"status":"Killed","mutatorName":"A","location":{"start":{"line":1}}}]}"#;
+            let files: Vec<String> = sources
+                .iter()
+                .map(|source| format!("\"{source}\":{killed}"))
+                .collect();
+            format!("{{\"files\":{{{}}}}}", files.join(","))
         };
         let mutation = fake.files.insert(
             format!("{}/reports/mutation/mutation.json", package.dir),
-            mutations.to_owned(),
+            mutations,
         );
         let config = fake.files.insert(
             format!("{}/stryker.config.json", package.dir),
@@ -1885,9 +1998,14 @@ pub(crate) fn readmes() -> Vec<(String, String)> {
     .collect();
     readmes.extend(PACKAGES.iter().map(|package| {
         let name = package.dir.rsplit('/').next().unwrap_or(package.dir);
+        let rows = fake_sources(*package)
+            .iter()
+            .map(|source| format!("| `{source}` | A module |\n"))
+            .collect::<Vec<_>>()
+            .concat();
         (
             format!("{}/README.md", package.dir),
-            format!("# {name}\n\n| `src/a.ts` | Its one module |\n"),
+            format!("# {name}\n\n{rows}"),
         )
     }));
     readmes
@@ -1929,6 +2047,48 @@ pub(crate) fn visual_steps() -> usize {
         .saturating_add(1)
 }
 
+/// The steps a check runs, counted once here for every test that expects them, each addend
+/// named (never derived from `check_steps`, which they check): `full` for `--full`, else the
+/// default check.
+pub(crate) fn expected_checks(full: bool) -> usize {
+    // The steps the other addends do not name (the visual corpus's export for the oracle
+    // among them), two fewer in the full check.
+    let engine: usize = if full { 116 } else { 118 };
+    // The GPU workspace's formatting, lints, documentation, tests, supply chain, CPU reference
+    // and time benchmark, and in the full check its mutation testing.
+    let gpu: usize = if full { 8 } else { 7 };
+    [
+        engine,
+        visual_steps(),
+        added_package_steps(),
+        gpu,
+        // The coverage of the coordinating layer and of the page module.
+        2,
+        // The builds prepared beyond the engine's.
+        added_builds(),
+        // The build-time code gate.
+        1,
+        // The refusal of a mutant left in place.
+        1,
+        // The retired patterns and runnable hints gates.
+        2,
+        // The visual corpus's mutation testing: its report emptied, then its run.
+        2,
+        // The source kinds, list counts, hermetic git, delegating constructor and register names
+        // gates.
+        5,
+        // The unoptimized build of visual-cli for the oracle's differential test (the corpus
+        // itself is exported by the optimized build).
+        1,
+        // The optimized build of the host-mode laws.
+        1,
+        // The zero tests step.
+        1,
+    ]
+    .into_iter()
+    .sum()
+}
+
 /// The TypeScript packages beyond the five these expectations were written for: the shared
 /// build of the WebAssembly modules (`tooling/wasm-build`) and the visual library in the
 /// browser (`bindings/visual-wasm`).
@@ -1965,10 +2125,10 @@ pub(crate) fn packages_beyond_the_five() -> impl Iterator<Item = &'static crate:
     })
 }
 
-pub(crate) const CARGO: &str = "[workspace]\nmembers = []\n\n[workspace.package]\nedition = \"2024\"\nversion = \"0.2.0\"\n\n[workspace.dependencies]\n\n[workspace.lints.rust]\nunsafe_code = \"deny\"\n\n[workspace.lints.rustdoc]\n\n[workspace.lints.clippy]\n\n[profile.release]\n\n[other]\nversion = \"9.9.9\"\n";
+pub(crate) const CARGO: &str = "[workspace]\nmembers = []\n\n[workspace.package]\nedition = \"2024\"\nversion = \"0.2.0\"\n\n[workspace.dependencies]\n\n[workspace.lints.rust]\nunsafe_code = \"deny\"\n\n[workspace.lints.rustdoc]\n\n[workspace.lints.clippy]\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[profile.release]\n\n[other]\nversion = \"9.9.9\"\n";
 
 /// The manifest of the GPU workspace: the tables it shares with [`CARGO`], then its crate.
-pub(crate) const GPU_CARGO: &str = "[workspace]\nresolver = \"3\"\nmembers = [\".\"]\n\n[workspace.package]\nedition = \"2024\"\nversion = \"0.2.0\"\n\n[workspace.lints.rust]\nunsafe_code = \"deny\"\n\n[workspace.lints.rustdoc]\n\n[workspace.lints.clippy]\n\n[package]\ndescription = \"The part\"\nversion.workspace = true\nrepository.workspace = true\n\n[dependencies]\n\n[dev-dependencies]\n\n[lints]\nworkspace = true\n";
+pub(crate) const GPU_CARGO: &str = "[workspace]\nresolver = \"3\"\nmembers = [\".\"]\n\n[workspace.package]\nedition = \"2024\"\nversion = \"0.2.0\"\n\n[workspace.lints.rust]\nunsafe_code = \"deny\"\n\n[workspace.lints.rustdoc]\n\n[workspace.lints.clippy]\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[package]\ndescription = \"The part\"\nversion.workspace = true\nrepository.workspace = true\n\n[dependencies]\n\n[dev-dependencies]\n\n[lints]\nworkspace = true\n";
 
 /// What the gates on the workspaces' builds read in a passing run: the CPU reference's tree
 /// at the root (the GPU workspace's is among [`gpu_workspace_files`]), each workspace's
@@ -2092,6 +2252,16 @@ pub(crate) const README_LICENSE: &str = "\n## License\n\n`LicenseRef-PolyForm-Pe
 
 pub(crate) const LOG: &str = "# Changelog\n\nIntro.\n\n## [Unreleased]\n\n### Added\n\n- x\n\n## [0.2.0] - 2026-11-07\n\n## [0.1.10] - 2026-10-01\n\n## [0.1.2] - 2026-09-30\n";
 
+/// The line of a TypeScript gate named `gate` run over `reports`, those of the halves of
+/// `package`'s mutation testing.
+fn over_halves(gate: &str, package: crate::Package, reports: &[String]) -> String {
+    format!(
+        "typescript {gate} gate of {} over {}",
+        package.dir,
+        reports.join(" ")
+    )
+}
+
 pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
     steps
         .iter()
@@ -2128,11 +2298,16 @@ pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
             Action::TypeScriptReportsGate(package) => {
                 format!("typescript reports gate of {}", package.dir)
             }
+            Action::TypeScriptCoverageGate(package) => {
+                format!("typescript coverage gate of {}", package.dir)
+            }
             Action::StrykerConfigGate => "stryker config gate".to_owned(),
             Action::PackageCheckGate => "package check gate".to_owned(),
             Action::TypeScriptScopeGate(package) => {
                 format!("typescript scope gate of {}", package.dir)
             }
+            Action::SplitReportsGate(package, reports) => over_halves("reports", *package, reports),
+            Action::SplitScopeGate(package, reports) => over_halves("scope", *package, reports),
             Action::TypeScriptMutationGate { package, extent } => {
                 format!("typescript mutation gate of {} ({extent:?})", package.dir)
             }
@@ -2160,7 +2335,10 @@ pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
             Action::DelegatingNewGate => "delegating new gate".to_owned(),
             Action::RegisterNamesGate => "register names gate".to_owned(),
             Action::FusedBuild => "fused build".to_owned(),
+            Action::OptimizedBuild => "optimized build".to_owned(),
+            Action::ZeroTests => "zero tests".to_owned(),
             Action::DocTests => "doc tests".to_owned(),
+            Action::DocCodesChecked => "doc codes checked".to_owned(),
             Action::LoadedFilesGate => "loaded files gate".to_owned(),
             Action::UnviableNamesGate => "unviable names gate".to_owned(),
             Action::MathLayerGate => "math layer gate".to_owned(),
@@ -2294,15 +2472,19 @@ pub(crate) const MAIN_BASE: (&str, &str) = (
     "fed4560000000000000000000000000000000000\n",
 );
 
-/// The commits the history gate is pinned to, written out: `SCOPES_SINCE`,
-/// `CHANGELOG_SINCE`, `BREAKING_SINCE`, then the one commit of `CI_MARKER_EXEMPT`.
-pub(crate) const PINS: [(&str, &str); 4] = [
+/// The commits the history gate is pinned to, written out, each beside the name of the
+/// constant that holds it.
+pub(crate) const PINS: [(&str, &str); 5] = [
     ("SCOPES_SINCE", "8ff0722ec0273e176d23865891563e8bbe8a1c41"),
     (
         "CHANGELOG_SINCE",
         "a6614dfa18a3b69634f7f581f711d3f509bb5115",
     ),
     ("BREAKING_SINCE", "8ff0722ec0273e176d23865891563e8bbe8a1c41"),
+    (
+        "CITATIONS_SINCE",
+        "ee04972235e158a000f4eec8a317cd5323a38944",
+    ),
     (
         "CI_MARKER_EXEMPT",
         "431b8a141a99759fb5c2a5adefd4fc551c43276c",
@@ -2316,7 +2498,8 @@ pub(crate) const PINS_LISTED: (&str, &str) = (
     "fed4560000000000000000000000000000000000\n\
      8ff0722ec0273e176d23865891563e8bbe8a1c41\n\
      431b8a141a99759fb5c2a5adefd4fc551c43276c\n\
-     a6614dfa18a3b69634f7f581f711d3f509bb5115\n",
+     a6614dfa18a3b69634f7f581f711d3f509bb5115\n\
+     ee04972235e158a000f4eec8a317cd5323a38944\n",
 );
 
 /// How the fake lists the record of the conformance references at the base of the
@@ -2466,7 +2649,7 @@ pub(crate) const FAKE_WORDS: &str = "forbid node -> box -- the glossary\n";
 
 /// The parts of the full check, by name, in order: the matrix of the CI workflow, then the
 /// final part.
-pub(crate) const PART_NAMES: [&str; 26] = [
+pub(crate) const PART_NAMES: [&str; 28] = [
     "rust",
     "coverage",
     "mutation-0",
@@ -2486,6 +2669,8 @@ pub(crate) const PART_NAMES: [&str; 26] = [
     "gates",
     "tooling-config",
     "tooling-oracle",
+    "tooling-oracle-mutation-0",
+    "tooling-oracle-mutation-1",
     "tooling-wasm-build",
     "bindings-audio-wasm",
     "bindings-visual-wasm",

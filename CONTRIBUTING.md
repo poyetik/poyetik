@@ -9,7 +9,7 @@ Contributions are accepted under the [Contributor License Agreement](CLA.md). It
 ## How a change is accepted
 
 - One logical change per commit, in [Conventional Commits](https://www.conventionalcommits.org), in English; every notable change adds an entry to [`CHANGELOG.md`](CHANGELOG.md).
-- `cargo xtask check` passes: run `pnpm install` once at the root, which enables the git hooks that run it before every push.
+- `cargo xtask check` passes: run `pnpm install` once at the root, which enables the git hooks; the pre-push hook runs its light form, `cargo xtask check --light`, before every push.
 - Every behavior has its tests, and no test is weakened to make a change pass.
 
 ## Licenses

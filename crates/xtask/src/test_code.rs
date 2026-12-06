@@ -235,27 +235,20 @@ fn function_names(text: &str, parts: usize) -> Vec<String> {
         .collect()
 }
 
-/// Checks that the reason of every review of an unviable mutant added since the last
-/// version names a test.
+/// Checks that the reason of every review of an unviable mutant names a test.
 ///
 /// A review's reason ([`UNVIABLE_REVIEWED`], after the line's ` -- `) names the test that
 /// kills its mutant's viable variant, so that a reason cannot rest on an argument no test
 /// holds: at least one of its words written like a function's name of three parts or more
 /// is a test of `sources` (`defined_tests`: a `#[test]` function, or a generic body a test
 /// instantiates; never a helper of test code), [`unviable_names_gate`] holding every such
-/// word to an existing function. Only the reviews `released` (the file at the merge base with
-/// `main`, the last version's) does not hold, line for line, are read: those older,
-/// reasoned before the rule, are reworded at #24 step 166.
+/// word to an existing function.
 ///
 /// # Errors
 ///
-/// Returns every such review whose reason names no test, with its line.
-pub fn unviable_reasons_gate(
-    reviews: &str,
-    released: &str,
-    sources: &[RustSource],
-) -> Result<(), Failure> {
-    review_reasons_gate(UNVIABLE_REVIEWED, reviews, released, sources)
+/// Returns every review whose reason names no test, with its line.
+pub fn unviable_reasons_gate(reviews: &str, sources: &[RustSource]) -> Result<(), Failure> {
+    review_reasons_gate(UNVIABLE_REVIEWED, reviews, sources)
 }
 
 /// [`unviable_reasons_gate`] on `reviews`, the text of `file`, any file of reviewed mutants
@@ -263,21 +256,17 @@ pub fn unviable_reasons_gate(
 ///
 /// # Errors
 ///
-/// Returns every review not in `released` whose reason names no test, with its line.
+/// Returns every review whose reason names no test, with its line.
 pub fn review_reasons_gate(
     file: &str,
     reviews: &str,
-    released: &str,
     sources: &[RustSource],
 ) -> Result<(), Failure> {
     let tests = defined_tests(sources);
-    let released: BTreeSet<&str> = released.lines().collect();
     let problems = reviews
         .lines()
         .zip(1_usize..)
-        .filter(|(line, _)| {
-            !line.starts_with('#') && !line.trim().is_empty() && !released.contains(line)
-        })
+        .filter(|(line, _)| !line.starts_with('#') && !line.trim().is_empty())
         .filter(|(line, _)| {
             let reason = line.split_once(" -- ").map_or("", |(_, reason)| reason);
             !function_names(reason, 3)
@@ -286,8 +275,8 @@ pub fn review_reasons_gate(
         })
         .map(|(_, at)| {
             format!(
-                "{file}:{at}: its reason names no test: a review added since the \
-                 last version names the test that kills its mutant's viable variant"
+                "{file}:{at}: its reason names no test: a review names the test that kills \
+                 its mutant's viable variant"
             )
         })
         .collect();
@@ -834,6 +823,26 @@ pub(crate) const TEST_DATA_WORDS: [&str; 6] = [
 /// Cargo sets for the crate itself, by their prefix.
 pub(crate) const CRATE_VARIABLES: [&str; 2] = ["CARGO_BIN_EXE_", "CARGO_PKG_"];
 
+/// The variables that hold the version of a crate of the workspaces, which Cargo sets for
+/// its build and its tests: no code may read them ([`test_data_read`],
+/// [`loaded_files_gate`](crate::loaded_files::loaded_files_gate)), so that a change of the
+/// version alone changes nothing a test runs ([`version_change`](crate::changes::version_change)).
+pub(crate) const VERSION_VARIABLES: [&str; 5] = [
+    "CARGO_PKG_VERSION",
+    "CARGO_PKG_VERSION_MAJOR",
+    "CARGO_PKG_VERSION_MINOR",
+    "CARGO_PKG_VERSION_PATCH",
+    "CARGO_PKG_VERSION_PRE",
+];
+
+/// Why a read of the variable `name`, one of [`VERSION_VARIABLES`], is refused, by `form`.
+pub(crate) fn version_read(form: &str, name: &str) -> Read<'static> {
+    Read::Refused(format!(
+        "{form} of `{name}`, the version, which a version commit changes without widening the \
+         mutation testing"
+    ))
+}
+
 /// The variables a crate may read with `option_env!`, each naming no file of the repository:
 /// the engine block a build names (`audio_core::NAMED_ENGINE_BLOCK`, a decimal number its
 /// reader refuses unless it is one of the engine blocks offered).
@@ -883,6 +892,7 @@ pub(crate) fn test_data_read(tokens: &[Token], at: usize) -> Read<'_> {
         "env" if !called => Read::Other,
         "env" => match literal_argument(after(2)) {
             Some("CARGO_MANIFEST_DIR") => manifest_join(after(5)),
+            Some(name) if VERSION_VARIABLES.contains(&name) => version_read("`env!`", name),
             Some(name)
                 if CRATE_VARIABLES
                     .iter()
@@ -896,6 +906,7 @@ pub(crate) fn test_data_read(tokens: &[Token], at: usize) -> Read<'_> {
         },
         "option_env" => match literal_argument(after(2)).filter(|_| called) {
             Some(name) if BUILD_VARIABLES.contains(&name) => Read::Other,
+            Some(name) if VERSION_VARIABLES.contains(&name) => version_read("`option_env!`", name),
             _ => Read::Refused(
                 "`option_env!`, which may name a directory of the repository".to_owned(),
             ),
@@ -942,16 +953,16 @@ pub(crate) fn variable_read<'text>(word: &str, tokens: &'text [Token]) -> Read<'
         [open, first, ..] if open.opens('(') => first.text.as_str(),
         _ => return Read::Other,
     };
-    if argument
+    let named = argument
         .strip_prefix('"')
-        .is_some_and(|name| name.starts_with("CARGO_MANIFEST_"))
-    {
-        Read::Refused(format!(
+        .and_then(|rest| rest.strip_suffix('"'));
+    match named {
+        Some(name) if VERSION_VARIABLES.contains(&name) => version_read(&format!("`{word}`"), name),
+        Some(name) if name.starts_with("CARGO_MANIFEST_") => Read::Refused(format!(
             "`{word}` of a variable naming the crate's manifest, a directory read at run time \
              the gate cannot follow"
-        ))
-    } else {
-        Read::Other
+        )),
+        _ => Read::Other,
     }
 }
 
@@ -975,8 +986,12 @@ pub(crate) fn variable_read<'text>(word: &str, tokens: &'text [Token]) -> Read<'
 /// `option_env!`, `env!` of any variable but `CARGO_MANIFEST_DIR` and those Cargo sets for
 /// a crate (`CARGO_BIN_EXE_<name>`, `CARGO_PKG_<field>`), and `var` or `var_os` of a plain
 /// string literal naming a variable of the crate's manifest (`CARGO_MANIFEST_DIR`,
-/// `CARGO_MANIFEST_PATH`); a turbofish, a raw string or an escape naming it is outside the
-/// gate's scope, written only on purpose. **Review only**: any path computed at run time,
+/// `CARGO_MANIFEST_PATH`). In every file of a crate, test code or not, `env!`,
+/// `option_env!`, `var` and `var_os` of a plain string literal naming a variable of
+/// `VERSION_VARIABLES` are refused, so that a version commit changes nothing a test reads;
+/// a third-party macro's read is held by rustc's record instead
+/// ([`loaded_files_gate`](crate::loaded_files::loaded_files_gate)). A turbofish, a raw
+/// string or an escape naming it is outside the gate's scope, written only on purpose. **Review only**: any path computed at run time,
 /// which no text gate tells from any other value: a relative path given to a file API
 /// (cargo runs the tests in the crate's directory), the current directory, the executable's
 /// path,

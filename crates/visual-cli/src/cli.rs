@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-use crate::case::{MakeImage, hash_case_with};
+use crate::case::{MakeImage, PreparedCase, hash_case_with, parse_case};
 use crate::display::{DISPLAY_FILE, display_corpus, display_text, first_difference};
 use crate::safe::remedied;
 use crate::status::Status;
@@ -17,10 +17,15 @@ use visual_core::{Image, VisualError};
 pub const USAGE: &str = "\
 usage: visual-cli <command>
   render <case.json>  render a visual case, print its image hash
+  read <case.json>    read a visual case, print its values as one line of JSON (rate, width,
+                      height, first, images, square), as the commands hold them
   check <dir>         compare every case of <dir>/cases with <dir>/references.json, and the
                       display corpus's native encoding with <dir>/display.json
   bless <dir>         rewrite <dir>/references.json from the current renders, and
                       <dir>/display.json from the native encoding
+  export <dir> <out>  write the images of every case of <dir>/cases to <out>/<case>.rgba32f,
+                      each value a little-endian 32-bit float, row by row from the top,
+                      image after image; every case is checked first, and <out> created
   help                print this help";
 
 /// What follows the reason of a usage error: where the usage is.
@@ -103,6 +108,42 @@ fn hash_of(files: &mut dyn Files, path: &Path, image: MakeImage) -> Result<Strin
     hash_case_with(&text, image)
         .map(|hash| hash.to_string())
         .map_err(|error| CliError::Failed(format!("{}: {error}", path.display())))
+}
+
+/// The case of the file at `path`, read and checked.
+///
+/// # Errors
+///
+/// Returns [`CliError::Failed`] naming `path`, when it cannot be read or is not a valid case.
+fn case_at(files: &mut dyn Files, path: &Path) -> Result<PreparedCase, CliError> {
+    let text = read(files, path, MAX_CASE_BYTES)?;
+    parse_case(&text).map_err(|error| CliError::Failed(format!("{}: {error}", path.display())))
+}
+
+/// Reads the case file at `path` and returns its values as the commands hold them, once
+/// checked: one line of JSON, its fields in the order of a case file (`rate`, `width`,
+/// `height`, `first`, `images`, `square` with `side` and `cycle`), every number written
+/// whole. What another reader of the corpus compares its own reading with, text by text.
+///
+/// # Errors
+///
+/// Returns [`CliError::Failed`] naming `path`, when it cannot be read or is not a valid case.
+fn read_case(files: &mut dyn Files, path: &Path) -> Result<String, CliError> {
+    let case = case_at(files, path)?;
+    let square = case.square();
+    let (rate, cycle) = (square.rate(), square.cycle());
+    Ok(format!(
+        r#"{{"rate":[{},{}],"width":{},"height":{},"first":{},"images":{},"square":{{"side":{},"cycle":[{},{}]}}}}"#,
+        rate.numerator(),
+        rate.denominator(),
+        case.size().width(),
+        case.size().height(),
+        case.range().first().0,
+        case.range().count(),
+        square.side(),
+        cycle.numerator(),
+        cycle.denominator(),
+    ))
 }
 
 /// Renders the case `name` at `path`: its hash, or the status line of why it cannot be
@@ -594,6 +635,85 @@ fn bless(
     )
 }
 
+/// The bytes `export` gathers before it appends them, in whole rows: 1 MiB, so that a case
+/// costs one append per MiB written, not one per row (at the limits, 2²⁸ pixels in rows of one
+/// pixel, 1.6 × 10⁸ rows). The buffer holds less than this and one row (256 KiB at the
+/// widest), so, as `Vec` grows today, its capacity stays under twice that, about 2.5 MiB,
+/// never a case whole; the export's memory is the one image it renders into (2²⁵ pixels at
+/// most, 512 MiB), not this buffer.
+const APPEND_BYTES: usize = 1 << 20;
+
+/// Writes the images of every case of `<dir>/cases` to `<out>/<case>.rgba32f`, each image made
+/// by `image` ([`Seams`]): each value a little-endian 32-bit float, row by row from the top,
+/// image after image (`spec/image-hash.md`, "Exported images"), the file started empty, then
+/// appended to in pieces of whole rows, each the first to reach [`APPEND_BYTES`] and the last
+/// what is left, so that no case is held whole and the appends are bounded by the bytes
+/// written, not by the rows; then says what it wrote, case by case: its size, not its hash, which the
+/// export never computes (it never holds a case whole; the oracle rehashes the file).
+///
+/// Every case is read and checked first, as `audio-cli export` does, so that an unreadable or
+/// invalid case stops the export before any file is written, naming it; then `<out>` is
+/// created, with every directory above it that is missing. `<out>` is meant empty: a file of an
+/// earlier export it holds stays, and one the export writes replaces its namesake. A failure
+/// while writing (no memory for a case's image, a disk error) stops the export at that case and
+/// leaves its file empty or partial, which the oracle refuses by its size.
+fn export(
+    files: &mut dyn Files,
+    (dir, to): (&Path, &Path),
+    out: &mut dyn Write,
+    image: MakeImage,
+) -> Result<(), CliError> {
+    let mut cases = Vec::new();
+    for (name, path) in case_files(files, dir)? {
+        let case = case_at(files, &path)?;
+        cases.push((name, path, case));
+    }
+    files
+        .create_dir_all(to)
+        .map_err(|error| CliError::Failed(format!("cannot create {}: {error}", to.display())))?;
+    for (name, path, case) in cases {
+        let target = to.join(format!("{name}.rgba32f"));
+        let cannot_write = |error: std::io::Error| {
+            CliError::Failed(format!("cannot write {}: {error}", target.display()))
+        };
+        files.write(&target, &[]).map_err(cannot_write)?;
+        let mut bytes = Vec::new();
+        case.rows_with(image, &mut |row| {
+            bytes.extend(row.iter().flat_map(|value| value.to_le_bytes()));
+            if bytes.len() < APPEND_BYTES {
+                return Ok(());
+            }
+            let appended = files.append(&target, &bytes);
+            bytes.clear();
+            appended
+        })
+        .map_err(|error| {
+            CliError::Failed(format!(
+                "{}: {}",
+                path.display(),
+                crate::case::CaseError::Size(error)
+            ))
+        })?
+        .map_err(cannot_write)?;
+        if !bytes.is_empty() {
+            files.append(&target, &bytes).map_err(cannot_write)?;
+        }
+        let size = case.size();
+        say(
+            out,
+            &format!(
+                "{} {name}: {} image(s) of {}x{} to {}",
+                Status::Wrote,
+                case.range().count(),
+                size.width(),
+                size.height(),
+                target.display()
+            ),
+        )?;
+    }
+    Ok(())
+}
+
 /// Runs the command `args` (without the program name) on `files`, writing its output on
 /// `out`, which is stdout.
 ///
@@ -658,12 +778,18 @@ pub(crate) fn run_with(
             let hash = hash_of(files, Path::new(case), seams.image)?;
             say(out, &hash)
         }
+        ("read", [case]) => {
+            let values = read_case(files, Path::new(case))?;
+            say(out, &values)
+        }
         ("check", [dir]) => check(files, Path::new(dir), out, seams),
         ("bless", [dir]) => bless(files, Path::new(dir), out, seams),
+        ("export", [dir, to]) => export(files, (Path::new(dir), Path::new(to)), out, seams.image),
         ("help", []) => writeln!(out, "{USAGE}")
             .map_err(|error| CliError::Failed(format!("cannot write to stdout: {error}"))),
-        ("render", _) => Err(expects("<case.json>")),
+        ("render" | "read", _) => Err(expects("<case.json>")),
         ("check" | "bless", _) => Err(expects("<dir>")),
+        ("export", _) => Err(expects("<dir> <out>")),
         ("help", _) => Err(expects("no argument")),
         _ => Err(CliError::Usage(format!("unknown command \"{command}\""))),
     }

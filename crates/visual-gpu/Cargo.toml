@@ -8,7 +8,7 @@ resolver = "3"
 members = ["."]
 
 [workspace.package]
-version = "0.19.2"
+version = "0.29.1"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -101,6 +101,11 @@ rc_buffer = "deny"
 string_slice = "deny"
 get_unwrap = "deny"
 unseparated_literal_suffix = "deny"
+
+[profile.dev]
+# Line tables only, the test profile inheriting it: backtraces keep their files and lines, and a cold
+# test build is about a fifth faster and smaller (measured in crates/xtask/README.md, "Debug information").
+debug = "line-tables-only"
 
 [package]
 name = "visual-gpu"

@@ -4,6 +4,7 @@ use alloc::collections::BTreeMap;
 
 use crate::{
     actions::is_deletion,
+    commit_citations::CITATIONS_SINCE,
     commits::{CI_MARKER_EXEMPT, SCOPES_SINCE, ci_marker, conventional},
     proof_record::{TreeView, unclean},
     release::CHANGELOG,
@@ -13,9 +14,10 @@ use crate::{
 /// The last commit the history gate does not hold to the changelog rule: every change of
 /// behavior after it must update `CHANGELOG.md` in the same commit.
 ///
-/// The rule itself is older (9a32301), but it was enforced only when the gate came, after
-/// this commit: this commit and 81509cf, before it, added their entries in later commits,
-/// and the history is not rewritten to move them.
+/// The rule itself is older (the commit that enforced the docs, versioning, changelog and
+/// commit format, 2026-11-07), but it was enforced only when the gate came, after this
+/// commit: this commit and one before it added their entries in later commits, and the
+/// history is not rewritten to move them.
 pub const CHANGELOG_SINCE: &str = "a6614dfa18a3b69634f7f581f711d3f509bb5115";
 
 /// The last commit the history gate does not hold to the breaking rule: every commit after
@@ -30,8 +32,8 @@ pub const BREAKING_SINCE: &str = "8ff0722ec0273e176d23865891563e8bbe8a1c41";
 pub const BREAKING_ENTRY: &str = "- **Breaking";
 
 /// The commits the history gate is pinned to, each with the constant naming it:
-/// [`SCOPES_SINCE`], [`CHANGELOG_SINCE`], [`BREAKING_SINCE`], then each of
-/// [`CI_MARKER_EXEMPT`].
+/// [`SCOPES_SINCE`], [`CHANGELOG_SINCE`], [`BREAKING_SINCE`], [`CITATIONS_SINCE`], then
+/// each of [`CI_MARKER_EXEMPT`].
 ///
 /// Each must be a commit of `main` ([`pins_gate`]): a branch's commits may be rewritten
 /// before its merge (a fix folded in, its version commit made again on top), so a pin to a
@@ -43,6 +45,7 @@ pub fn history_pins() -> Vec<(&'static str, &'static str)> {
         ("SCOPES_SINCE", SCOPES_SINCE),
         ("CHANGELOG_SINCE", CHANGELOG_SINCE),
         ("BREAKING_SINCE", BREAKING_SINCE),
+        ("CITATIONS_SINCE", CITATIONS_SINCE),
     ]
     .into_iter()
     .chain(CI_MARKER_EXEMPT.map(|hash| ("CI_MARKER_EXEMPT", hash)))

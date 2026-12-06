@@ -2,7 +2,7 @@
   "name": "@poyetik/audio-wasm",
   "private": true,
   "license": "MIT OR Apache-2.0",
-  "version": "0.19.2",
+  "version": "0.29.1",
   "type": "module",
   "description": "The engine in browsers (AudioWorklet) and in Node",
   "exports": {
@@ -25,6 +25,7 @@
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run --coverage",
     "test:reproducible": "node scripts/reproducible.ts",
+    "test:ir": "node scripts/ir.ts",
     "test:allocation": "vitest run --config vitest.allocation.config.ts",
     "bench": "tsc -p e2e/site/tsconfig.build.json && node e2e/serve.ts",
     "test:e2e": "playwright test",

@@ -223,16 +223,24 @@ impl Setting {
         }
     }
 
-    /// `value`, if it is a number within its range ([`Setting::range`]): how every setting
-    /// is checked, and how a host checks a maximum lookahead before it stores it.
+    /// `value`, if it is a number within its range ([`Setting::range`]) once taken as a
+    /// parameter is (below 2^-126 in magnitude, a zero of its sign, decided from its bits:
+    /// `spec/engine-design.md`, decision 11): how every setting is checked, and how a host
+    /// checks a maximum lookahead before it stores it.
+    ///
+    /// Taken so, the value compared is a zero or at least 2^-126 in magnitude, which no host
+    /// mode flushes, so a host that flushes subnormal numbers gets the same answer: compared
+    /// unflushed, a ceiling of 2^-1074 dBTP was refused in the default mode and accepted under
+    /// flush-to-zero.
     ///
     /// # Errors
     ///
     /// Returns [`LimiterError::OutOfRange`] for a value outside its range or not a number.
     pub fn checked(self, value: Binary64) -> Result<Binary64, LimiterError> {
         let (low, high) = self.range();
-        if value >= low && value <= high {
-            Ok(value)
+        let taken = value.as_parameter();
+        if taken >= low && taken <= high {
+            Ok(taken)
         } else {
             Err(LimiterError::OutOfRange(self, value))
         }

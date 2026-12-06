@@ -1,9 +1,10 @@
 //! Project automation for Poyetik.
 //!
 //! `cargo xtask check` runs every quality check of the repository, in order, and stops
-//! at the first failure, mutation testing only the changes ([`Mode::Changes`]); the
-//! pre-push hook runs it. `cargo xtask check --full` runs every mutant ([`Mode::Full`]);
-//! CI runs it. A green default check proves less than a green full check: see
+//! at the first failure, mutation testing only the changes ([`Mode::Changes`]).
+//! `cargo xtask check --light`, which the pre-push hook runs, checks what the changes reach
+//! and runs no mutation testing. `cargo xtask check --full` runs every mutant
+//! ([`Mode::Full`]); CI runs it. A green default check proves less than a green full check: see
 //! [`Mode`]. The measured choices behind the check's speed are recorded, dated, in the
 //! crate's `README.md`.
 
@@ -16,6 +17,7 @@ mod actions;
 mod changes;
 mod citations;
 mod cli;
+mod commit_citations;
 mod commits;
 mod conflicts;
 mod constructors;
@@ -25,10 +27,13 @@ mod coverage;
 mod dependencies;
 mod exact_errors;
 mod float;
+mod float_zero;
 mod hermetic;
 mod hints;
 mod history;
+mod ir;
 mod licenses;
+mod light;
 mod loaded_files;
 mod logical_text;
 mod math_layer;
@@ -58,6 +63,11 @@ pub use cli::{
     bless_benchmarks_steps, bless_command, bless_step, cli, conformance_command, file_at,
     mutants_steps, mutation_target,
 };
+pub use commit_citations::{
+    CITATIONS_SINCE, DEPENDABOT_SIGN_OFF, breaking_marks_gate, changelog_at_command,
+    changelog_commits_command, citations_gate, citations_log_command, commit_hashes_gate,
+    marked_commits, released_history_gate,
+};
 pub use commits::{
     CI_MARKER, CI_MARKER_EXEMPT, CI_PARTS_MARKER, COMMIT_HEADER_MAX, COMMIT_SCOPE_EXTRAS,
     COMMIT_TYPES, SCOPES_SINCE, ci_marker, ci_outputs, ci_parts, ci_parts_marker, commit_msg_gate,
@@ -74,8 +84,8 @@ pub use counts::list_counts_gate;
 pub use coverage::{TreeState, coverage_gate, tree_gate, ts_coverage_gate};
 pub use dependencies::{
     BIT_DEFINING, BUILD_TIME_REVIEWED, CARGO_CONFIG, DEPENDENCIES_REVIEWED, NPM_FIELDS,
-    build_time_gate, dependency_gate, library_gate, merged_metadata, metadata_command, pin_gate,
-    resolved_metadata_command, shared_tests_gate, shared_versions_gate,
+    build_time_gate, dependency_gate, features_gate, library_gate, merged_metadata,
+    metadata_command, pin_gate, resolved_metadata_command, shared_tests_gate, shared_versions_gate,
 };
 pub use exact_errors::{INEXACT_ERRORS, exact_errors_gate};
 pub use float::{
@@ -101,16 +111,18 @@ pub use math_layer::{
     MATH_LAYER_SOURCES, REDUCTION_NAMES, VISUAL_BOX_ROOT, math_layer_gate, named_sources_gate,
 };
 pub use parts::{
-    MUTATION_SHARDS, Part, SHARD_REPORTS, Setup, Shard, UNVIABLE_ARTIFACT, full_parts,
-    gpu_unviable_report, part_steps, parts_gate, preparation_steps, shard_unviable_report,
+    MUTATION_SHARDS, Part, SHARD_REPORTS, STRYKER_ARTIFACT, Setup, Shard, UNVIABLE_ARTIFACT,
+    full_parts, gpu_unviable_report, half_report, half_reports, part_steps, parts_gate,
+    preparation_steps, shard_unviable_report,
 };
 pub use preflight::{
-    CARGO_CONFIG_FILE, Environment, GPU_MANIFEST, GpuDriver, Install, NODE_FLOOR, Need,
-    PACKAGE_MANAGER_HASH_DIGITS, PINNED_TOOLS, REFUSED_RUNTIME_PREFIXES, REFUSED_RUNTIME_VARIABLES,
-    REFUSED_VARIABLE_PREFIXES, REFUSED_VARIABLES, RUST_TOOLCHAIN_FILE, SHARED_MANIFEST_TABLES,
-    TOOLS, Tool, cargo_config_candidates, cargo_config_gate, gpu_manifest_gate,
-    node_config_candidates, node_release, package_manager_release, preflight_gate,
-    refused_variable, toolchain_channel,
+    CARGO_CONFIG_FILE, Environment, GPU_MANIFEST, GpuDriver, Install, LIBRARY_PATH_VARIABLES,
+    LibraryRoots, NODE_FLOOR, Need, PACKAGE_MANAGER_HASH_DIGITS, PINNED_TOOLS,
+    REFUSED_GPU_PREFIXES, REFUSED_GPU_VARIABLES, REFUSED_LOADER_PREFIXES, REFUSED_LOADER_VARIABLES,
+    REFUSED_RUNTIME_PREFIXES, REFUSED_RUNTIME_VARIABLES, REFUSED_VARIABLE_PREFIXES,
+    REFUSED_VARIABLES, RUST_TOOLCHAIN_FILE, SHARED_MANIFEST_TABLES, TOOLS, Tool,
+    cargo_config_candidates, cargo_config_gate, gpu_manifest_gate, node_config_candidates,
+    node_release, package_manager_release, preflight_gate, refused_variable, toolchain_channel,
 };
 pub use proof_record::{
     LINKER_DRIVER, MEASURED_BASE, PROOF_RECORD_FORMAT, PROOF_RECORD_RULES, PROOF_RECORD_TAG,
@@ -125,10 +137,10 @@ pub use retired::{RETIRED_EXEMPT, RETIRED_PATTERNS, RETIRED_TESTS, retired_patte
 pub use reviews::{
     BYPASSES_REVIEWED, CONFORMANCE_RUNNERS, Disable, LinkedModule, POLICY_FIXTURES, SCOPE_REVIEWS,
     STRYKER_CONFIG, STRYKER_KEYS, STRYKER_SCRIPT, Scope, bypass_gate, bypass_sources, check_script,
-    code_words, equivalent_gate, linked_conformance_gate, membership_gate, mutants_list_command,
-    package_check_gate, package_order_gate, register_names_gate, scope_gate, shared_constants_gate,
-    stryker_config_gate, stryker_scripts_gate, test_exports_gate, ts_mutation_gate, unviable_gate,
-    unviable_reviews_gate,
+    code_words, equivalent_gate, linked_conformance_gate, membership_gate, merged_halves,
+    mutants_list_command, package_check_gate, package_order_gate, register_names_gate, scope_gate,
+    shared_constants_gate, stryker_config_gate, stryker_scripts_gate, test_exports_gate,
+    ts_mutation_gate, unviable_gate, unviable_reviews_gate,
 };
 pub use runner::{
     CommandFailure, Exit, Failed, GIT_KEYS_NO_GATE_READS, GIT_OUTPUT_FAMILIES, HERMETIC_GIT,
@@ -138,14 +150,15 @@ pub use runner::{
 pub use rust_source::RustSource;
 pub use steps::{
     Action, BOOTSTRAP_VARIABLE, Cmd, DOC_CODES_FIXTURE, DOC_TESTS_TARGET, Dir, FUSED_CONFIG,
-    FUSED_PROOF, FUSED_TARGET, Failure, INCLUDE_IGNORED, MAX_MESSAGE_CHARS, MUTANT_BUILD_CONFIG,
-    MUTANT_FAIL_FAST, MUTANT_MEMORY_LIMIT, MUTANT_NO_TESTS, MUTANT_TEST_RUNNER, MUTANT_TEST_TOOL,
-    MUTANT_TIMEOUT_FLOOR, MUTANT_TIMEOUT_MARGIN, NativePart, RUNNING_SUBCOMMANDS, Step,
-    UNCHECKED_CODE, VISUAL_CONFORMANCE, bootstrapped, changes_list_command,
-    changes_mutants_command, check_steps, doc_codes_fixture_command, doc_tests_command,
-    fused_command, fused_gate, gates_steps, gpu_mutants_command, gpu_mutants_list_command,
-    miri_command, mutant_timeout_args, native_steps, preflighted, runs_gpu_command, safe_message,
-    stryker_command, unsafe_crates, workspace_mutants_command,
+    FUSED_PROOF, FUSED_TARGET, Failure, HOST_MODE_PACKAGES, INCLUDE_IGNORED, MAX_MESSAGE_CHARS,
+    MUTANT_BUILD_CONFIG, MUTANT_FAIL_FAST, MUTANT_MEMORY_LIMIT, MUTANT_NO_TESTS,
+    MUTANT_TEST_RUNNER, MUTANT_TEST_TOOL, MUTANT_TIMEOUT_FLOOR, MUTANT_TIMEOUT_MARGIN, NativePart,
+    OPTIMIZED_CONFIG, OPTIMIZED_PROOF, OPTIMIZED_TARGET, RUNNING_SUBCOMMANDS, Step, UNCHECKED_CODE,
+    VISUAL_CONFORMANCE, bootstrapped, changes_list_command, changes_mutants_command, check_steps,
+    doc_codes_fixture_command, doc_tests_command, fused_command, fused_gate, gates_steps,
+    gpu_mutants_command, gpu_mutants_list_command, host_mode_crates_gate, miri_command,
+    mutant_timeout_args, native_steps, optimized_command, optimized_gate, preflighted,
+    runs_gpu_command, safe_message, stryker_command, unsafe_crates, workspace_mutants_command,
 };
 pub use supply_chain::{
     AUDIT_CONFIG, CPU_REFERENCE, DENY_CONFIG, DENY_TOML, DEPENDABOT, DEPENDABOT_CONFIG,
@@ -188,8 +201,8 @@ pub use workspace::{
     MUTATION_BASES, Measured, Mode, NATIVE_PACKAGES, NATIVE_TARGETS, NIGHTLY_TOOLCHAIN,
     NO_STD_NOT_PORTABLE, OnFailure, PACKAGES, PORTABILITY_PACKAGES, PORTABILITY_TARGETS, Package,
     RUST_CRATES, Reading, RustCrate, SOURCE_KINDS, STRYKER_INCREMENTAL, SourceKind, SourceRole,
-    UNVIABLE_REPORT, UNVIABLE_REVIEWED, UNVIABLE_UPLOAD, WASM_PACKAGES, WASM_TARGET, build_outputs,
-    code_sources, crates_in, library_lints_gate, mutation_jobs, needed_builds,
+    UNVIABLE_REPORT, UNVIABLE_REVIEWED, UNVIABLE_UPLOAD, VISUAL_EXPORT, WASM_PACKAGES, WASM_TARGET,
+    build_outputs, code_sources, crates_in, library_lints_gate, mutation_jobs, needed_builds,
     no_std_portability_gate, package_jsons, reading_of, source_kinds, source_kinds_gate,
     stryker_sources, ts_sources, typescript_reports,
 };

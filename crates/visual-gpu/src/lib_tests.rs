@@ -269,6 +269,31 @@ fn renders_from_several_threads_on_one_gpu() {
 }
 
 #[test]
+fn makes_its_instance_with_every_choice_explicit() {
+    for backends in [
+        wgpu::Backends::DX12,
+        wgpu::Backends::all(),
+        wgpu::Backends::VULKAN,
+    ] {
+        let descriptor = super::described(backends);
+        assert_eq!(descriptor.backends, backends, "the backends asked");
+        assert_eq!(
+            descriptor.flags,
+            wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL,
+            "a release build's flags, in every build"
+        );
+        assert!(
+            matches!(
+                descriptor.backend_options.dx12.shader_compiler,
+                wgpu::Dx12Compiler::Fxc
+            ),
+            "FXC, never `Auto`"
+        );
+        assert!(descriptor.display.is_none(), "no display");
+    }
+}
+
+#[test]
 fn names_its_gpu() {
     let gpu = gpu();
     assert!(
@@ -278,10 +303,7 @@ fn names_its_gpu() {
     );
     // The first adapter, asked for apart, as `open` asks for it: its name and its driver
     // are the ones the GPU gives.
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::all(),
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
+    let instance = wgpu::Instance::new(super::described(wgpu::Backends::all()));
     let mut info = None;
     block_on(pin!(async {
         info = instance

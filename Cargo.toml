@@ -5,7 +5,7 @@ members = ["crates/*", "bindings/audio-wasm", "bindings/visual-wasm", "bindings/
 exclude = ["crates/visual-gpu"]
 
 [workspace.package]
-version = "0.19.2"
+version = "0.29.1"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -109,7 +109,16 @@ string_slice = "deny"
 get_unwrap = "deny"
 unseparated_literal_suffix = "deny"
 
+[profile.dev]
+# Line tables only, the test profile inheriting it: backtraces keep their files and lines, and a cold
+# test build is about a fifth faster and smaller (measured in crates/xtask/README.md, "Debug information").
+debug = "line-tables-only"
+
 [profile.release]
+# Fat LTO reaches the native binaries only: the shipped WebAssembly modules are crates of
+# both kinds, `cdylib` and `rlib`, which cargo builds without LTO, each crate optimized
+# alone (checked on 2026-11-30, #24 step 195, whose zero tests gate reads that IR), until
+# #24 step 197 builds each module as a `cdylib` alone, measured first.
 lto = "fat"
 codegen-units = 1
 panic = "abort"

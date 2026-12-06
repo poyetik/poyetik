@@ -1,6 +1,9 @@
 //! Tests of the flush of subnormal samples to zero.
 
-use super::{binary32 as flush, binary64, canonical_bits_32, canonical_bits_64, parameter};
+use super::{
+    binary32 as flush, binary64, canonical_bits_32, canonical_bits_64, kept_as_parameter,
+    opaque_bits, parameter,
+};
 
 /// The smallest normal binary32 value, 2^-126, written as a literal (not read from
 /// the constants of the code under test).
@@ -124,6 +127,33 @@ fn keeps_every_other_binary64_class_bit_for_bit() {
         SMALLEST_NORMAL_64.to_bits(),
         "the smallest normal"
     );
+}
+
+#[test]
+fn tells_which_values_a_parameter_keeps_from_their_bits() {
+    let below = f64::from_bits(SMALLEST_NORMAL.to_bits() - 1);
+    for (value, kept) in [
+        (0.0_f64, true),
+        (-0.0_f64, true),
+        (SMALLEST_NORMAL, true),
+        (-SMALLEST_NORMAL, true),
+        (below, false),
+        (-below, false),
+        (f64::MIN_POSITIVE, false),
+        (f64::from_bits(1), false),
+        (-f64::from_bits(1), false),
+        (1.0_f64, true),
+        (f64::MAX, true),
+        (f64::NEG_INFINITY, true),
+        (f64::from_bits(0x7ff8_0000_0000_0001), true),
+    ] {
+        assert_eq!(kept_as_parameter(value), kept, "{value:e}");
+        assert_eq!(
+            opaque_bits(value),
+            value.to_bits(),
+            "{value:e}: the bits unchanged"
+        );
+    }
 }
 
 #[test]

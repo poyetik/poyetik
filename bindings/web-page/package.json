@@ -2,7 +2,7 @@
   "name": "@poyetik/web-page",
   "private": true,
   "license": "MIT OR Apache-2.0",
-  "version": "0.19.2",
+  "version": "0.29.1",
   "type": "module",
   "exports": {
     "./page": {
@@ -19,6 +19,7 @@
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run --coverage",
     "test:reproducible": "node scripts/reproducible.ts",
+    "test:ir": "node scripts/ir.ts",
     "check": "pnpm build && pnpm typecheck && pnpm lint && pnpm test && pnpm test:reproducible"
   },
   "engines": {

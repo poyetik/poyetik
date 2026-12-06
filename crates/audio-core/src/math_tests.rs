@@ -993,7 +993,7 @@ fn estimates_a_phase_overflowing_both_ways_as_infinite_in_each_precision() {
 }
 
 #[test]
-fn crossfades_reductions() {
+fn crossfades_reductions_down_to_the_least_kept() {
     let (quarter, half) = (super::Binary64(0.25_f64), super::Binary64(0.5_f64));
     // Below the least value kept, `2^-100`, a crossfaded reduction is zero; at it, kept.
     let least = libm::exp2(-100.0_f64);
@@ -1626,5 +1626,355 @@ fn counts_the_frames_of_a_release_to_zero() {
             (0, 0),
             "{release} ms at {hz} Hz: zero within {frames} frames"
         );
+    }
+}
+
+/// `body` run as on a host of the mode `host`, the one call of `as_host` in this file: the
+/// forced mode is test support, which Clippy refuses anywhere else (`clippy.toml`), so this
+/// expectation also proves the lint fires. Gives the mode read back, as `as_host` does.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the rounding just before a flush point is measured under each host's flush mode on purpose, through this helper only"
+)]
+fn on_host<R>(host: fpenv::host::Word, body: impl FnOnce() -> R) -> (fpenv::host::Word, R) {
+    fpenv::host::as_host(host, body)
+}
+
+/// The half of the range [2^-126 − 2^-150, 2^-126) (binary64: [2^-1022 − 2^-1075, 2^-1022))
+/// an exact result lies in, which decides what a flush that tells tininess after rounding
+/// gives: x86's FTZ, and aarch64's FZ with AH set, round the exact value to the format's
+/// precision as if the exponent had no lower limit, then flush it if it is still below the
+/// smallest normal.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Half {
+    /// [2^-126 − 2^-150, 2^-126 − 2^-151): rounded to the precision, it stays below 2^-126
+    /// (its lower end exactly so), so every flush gives a zero of its sign.
+    Lower,
+    /// [2^-126 − 2^-151, 2^-126): rounded to the precision, it reaches 2^-126 (its lower end
+    /// a tie, rounded to even, up), so only a flush that tells tininess before rounding
+    /// gives a zero.
+    Upper,
+}
+
+/// A reduced sample whose exact value lies just below the smallest normal of its format,
+/// each sign: the bits of the sample and of the gain, the half of the range it lies in,
+/// then the bits of the smallest normal of that sign. The products and their halves are
+/// checked apart from the code under test, in [`reduces_into_the_rounding_range_exactly`].
+struct BelowNormal {
+    /// The sample's bits, widened to 64.
+    sample: u64,
+    /// The gain's bits, widened to 64.
+    gain: u64,
+    /// The half of the range the exact product lies in.
+    half: Half,
+    /// The smallest normal of the product's sign: what IEEE arithmetic gives.
+    normal: u64,
+    /// A zero of the product's sign: what a flush gives, in either half before rounding,
+    /// in the lower half after.
+    zero: u64,
+}
+
+/// The binary32 cases, each sign: 2^-126 · (1 − 2^-24), the range's lower end, exact in 24
+/// bits; (2^-126 + 1449 · 2^-149) · (1 − 2898 · 2^-24), inside the lower half; and
+/// (2^-126 + 2^-149) · (1 − 2^-23) = 2^-126 · (1 − 2^-46), inside the upper half.
+const BELOW_NORMAL_32: [BelowNormal; 6] = [
+    BelowNormal {
+        sample: 0x0080_0000,
+        gain: 0x3f7f_ffff,
+        half: Half::Lower,
+        normal: 0x0080_0000,
+        zero: 0,
+    },
+    BelowNormal {
+        sample: 0x0080_05a9,
+        gain: 0x3f7f_f4ae,
+        half: Half::Lower,
+        normal: 0x0080_0000,
+        zero: 0,
+    },
+    BelowNormal {
+        sample: 0x0080_0001,
+        gain: 0x3f7f_fffe,
+        half: Half::Upper,
+        normal: 0x0080_0000,
+        zero: 0,
+    },
+    BelowNormal {
+        sample: 0x8080_0000,
+        gain: 0x3f7f_ffff,
+        half: Half::Lower,
+        normal: 0x8080_0000,
+        zero: 0x8000_0000,
+    },
+    BelowNormal {
+        sample: 0x8080_05a9,
+        gain: 0x3f7f_f4ae,
+        half: Half::Lower,
+        normal: 0x8080_0000,
+        zero: 0x8000_0000,
+    },
+    BelowNormal {
+        sample: 0x8080_0001,
+        gain: 0x3f7f_fffe,
+        half: Half::Upper,
+        normal: 0x8080_0000,
+        zero: 0x8000_0000,
+    },
+];
+
+/// The binary64 cases, each sign: 2^-1022 · (1 − 2^-53), the range's lower end, exact in 53
+/// bits; (2^-1022 + (2^25 + 1) · 2^-1074) · (1 − (2^26 + 2) · 2^-53), inside the lower
+/// half; and (2^-1022 + 2^-1074) · (1 − 2^-52) = 2^-1022 · (1 − 2^-104), inside the upper
+/// half.
+const BELOW_NORMAL_64: [BelowNormal; 6] = [
+    BelowNormal {
+        sample: 0x0010_0000_0000_0000,
+        gain: 0x3fef_ffff_ffff_ffff,
+        half: Half::Lower,
+        normal: 0x0010_0000_0000_0000,
+        zero: 0,
+    },
+    BelowNormal {
+        sample: 0x0010_0000_0200_0001,
+        gain: 0x3fef_ffff_fbff_fffe,
+        half: Half::Lower,
+        normal: 0x0010_0000_0000_0000,
+        zero: 0,
+    },
+    BelowNormal {
+        sample: 0x0010_0000_0000_0001,
+        gain: 0x3fef_ffff_ffff_fffe,
+        half: Half::Upper,
+        normal: 0x0010_0000_0000_0000,
+        zero: 0,
+    },
+    BelowNormal {
+        sample: 0x8010_0000_0000_0000,
+        gain: 0x3fef_ffff_ffff_ffff,
+        half: Half::Lower,
+        normal: 0x8010_0000_0000_0000,
+        zero: 0x8000_0000_0000_0000,
+    },
+    BelowNormal {
+        sample: 0x8010_0000_0200_0001,
+        gain: 0x3fef_ffff_fbff_fffe,
+        half: Half::Lower,
+        normal: 0x8010_0000_0000_0000,
+        zero: 0x8000_0000_0000_0000,
+    },
+    BelowNormal {
+        sample: 0x8010_0000_0000_0001,
+        gain: 0x3fef_ffff_ffff_fffe,
+        half: Half::Upper,
+        normal: 0x8010_0000_0000_0000,
+        zero: 0x8000_0000_0000_0000,
+    },
+];
+
+#[test]
+fn reduces_into_the_rounding_range_exactly() {
+    // Each case's significands and the power of two its product is scaled by: a sample
+    // whose exponent field is 1 (binary32 2^-126 = 2^23 · 2^-149, binary64 2^-1022 =
+    // 2^52 · 2^-1074) times a gain just below one (binary32 (2^24 − k) · 2^-24, binary64
+    // (2^53 − k) · 2^-53). The range [2^-126 − 2^-150, 2^-126) is [2^47 − 2^23, 2^47) in
+    // units of 2^-173, and [2^-1022 − 2^-1075, 2^-1022) is [2^105 − 2^52, 2^105) in units
+    // of 2^-1127. Its halves meet at 2^47 − 2^22 (2^105 − 2^51): the integers of 24 (53)
+    // bits nearest below 2^47 (2^105) are 2^47 − 2^23 (2^105 − 2^52), apart by 2^23
+    // (2^52), so a product below their midpoint rounds down to the first, still below the
+    // smallest normal, and one at or above it rounds up (the midpoint a tie, to the even
+    // 2^47).
+    let (low_32, high_32) = ((1_u128 << 47_u32) - (1 << 23_u32), 1_u128 << 47_u32);
+    let (low_64, high_64) = ((1_u128 << 105_u32) - (1 << 52_u32), 1_u128 << 105_u32);
+    let (middle_32, middle_64) = (
+        (1_u128 << 47_u32) - (1 << 22_u32),
+        (1_u128 << 105_u32) - (1 << 51_u32),
+    );
+    for (cases, sample_bits, gain_bits, low, middle, high, mantissa) in [
+        (
+            &BELOW_NORMAL_32,
+            23_u32,
+            24_u32,
+            low_32,
+            middle_32,
+            high_32,
+            0x7f_ffff_u64,
+        ),
+        (
+            &BELOW_NORMAL_64,
+            52,
+            53,
+            low_64,
+            middle_64,
+            high_64,
+            0xf_ffff_ffff_ffff,
+        ),
+    ] {
+        for case in cases {
+            // The sample's significand, its hidden bit set (exponent field 1), and the
+            // gain's, read as an integer of `gain_bits` bits (its exponent field −1).
+            let sample = u128::from(case.sample & mantissa) + (1 << sample_bits);
+            let gain = u128::from(case.gain & mantissa) + (1 << (gain_bits - 1));
+            let product = sample * gain;
+            assert!(
+                low <= product && product < high,
+                "{:#x} · {:#x}: {product:#x} not in [{low:#x}, {high:#x})",
+                case.sample,
+                case.gain
+            );
+            assert_eq!(
+                if product < middle {
+                    Half::Lower
+                } else {
+                    Half::Upper
+                },
+                case.half,
+                "{:#x} · {:#x}: {product:#x} against {middle:#x}",
+                case.sample,
+                case.gain
+            );
+        }
+        let lower = cases.iter().filter(|case| case.half == Half::Lower).count();
+        assert_eq!(
+            lower, 4,
+            "a tie and a value inside the lower half, of each sign"
+        );
+        // A tie and a value strictly inside, of each sign.
+        let ties = cases
+            .iter()
+            .filter(|case| {
+                u128::from(case.sample & mantissa) + (1 << sample_bits) == 1 << sample_bits
+            })
+            .count();
+        assert_eq!(ties, 2, "the lower end of each sign, the others inside");
+    }
+}
+
+/// The bits of `with_gain` given each case of `cases` under the mode `host`, with the mode
+/// read back.
+fn reduced_on<S: Raw>(
+    host: fpenv::host::Word,
+    cases: &[BelowNormal],
+    sample: fn(u64) -> S,
+) -> (fpenv::host::Word, Vec<u64>) {
+    on_host(host, || {
+        cases
+            .iter()
+            .map(|case| super::with_gain(sample(case.sample), sample(case.gain)).bits())
+            .collect()
+    })
+}
+
+/// A binary32 sample from its bits widened to 64.
+fn narrow_bits(bits: u64) -> Binary32 {
+    narrow(f32::from_bits(u32::try_from(bits).expect("binary32 bits")))
+}
+
+/// A binary64 sample from its bits.
+fn wide_bits(bits: u64) -> Binary64 {
+    wide(f64::from_bits(bits))
+}
+
+/// The modes of this architecture's processors that flush subnormal results, each with its
+/// name, the bits of it a processor may lack, and whether it decides tininess before
+/// rounding (a zero in either half of the range) or after (a zero in the lower half only),
+/// with and without those bits.
+#[cfg(target_arch = "x86_64")]
+const FLUSH_MODES: [(&str, fpenv::host::Word, fpenv::host::Word, bool, bool); 1] = [(
+    "FTZ and DAZ: tiny only after rounding",
+    fpenv::host::FLUSHING,
+    0,
+    false,
+    false,
+)];
+
+/// The modes of this architecture's processors that flush subnormal results, each with its
+/// name, the bits of it a processor may lack, and whether it decides tininess before
+/// rounding (a zero in either half of the range) or after (a zero in the lower half only),
+/// with and without those bits. AH (bit 1 of FPCR, `FEAT_AFP`) makes FZ decide after rounding; an
+/// Apple M2 reads it back as zero.
+#[cfg(target_arch = "aarch64")]
+const FLUSH_MODES: [(&str, fpenv::host::Word, fpenv::host::Word, bool, bool); 3] = [
+    (
+        "FZ, AH clear: tiny before rounding",
+        fpenv::host::FLUSH_TO_ZERO,
+        0,
+        true,
+        true,
+    ),
+    // FIZ (bit 0), which an Apple M2 reads back as zero, flushes subnormal inputs only:
+    // the cases' inputs are normal, so its lack changes nothing.
+    (
+        "FZ, FZ16 and FIZ: tiny before rounding",
+        fpenv::host::FLUSHING,
+        0x1,
+        true,
+        true,
+    ),
+    (
+        "FZ with AH: tiny only after rounding",
+        fpenv::host::FLUSH_TO_ZERO | 0x2,
+        0x2,
+        false,
+        true,
+    ),
+];
+
+#[test]
+fn reduces_a_sample_below_the_smallest_normal_as_each_host_flushes() {
+    flushes_as_each_host("binary32", &BELOW_NORMAL_32, |host| {
+        reduced_on(host, &BELOW_NORMAL_32, narrow_bits)
+    });
+    flushes_as_each_host("binary64", &BELOW_NORMAL_64, |host| {
+        reduced_on(host, &BELOW_NORMAL_64, wide_bits)
+    });
+}
+
+/// Asserts that `results` gives the smallest normal of each case of `cases` in the default
+/// mode; a zero of its sign under a flush mode that decides tininess before rounding; and,
+/// under one that decides it after, a zero in the lower half and the smallest normal in the
+/// upper; each mode read back in force first.
+fn flushes_as_each_host(
+    format: &str,
+    cases: &[BelowNormal],
+    results: impl Fn(fpenv::host::Word) -> (fpenv::host::Word, Vec<u64>),
+) {
+    let normals: Vec<u64> = cases.iter().map(|case| case.normal).collect();
+    let zeros: Vec<u64> = cases.iter().map(|case| case.zero).collect();
+    let after: Vec<u64> = cases
+        .iter()
+        .map(|case| match case.half {
+            Half::Lower => case.zero,
+            Half::Upper => case.normal,
+        })
+        .collect();
+    let (default, ieee) = results(fpenv::host::DEFAULT);
+    assert_eq!(
+        default & fpenv::host::FLUSHING,
+        0,
+        "{format}: no flush in the default mode"
+    );
+    assert_eq!(
+        ieee, normals,
+        "{format}: rounded up to the smallest normal by IEEE"
+    );
+    for (name, word, optional, before, without) in FLUSH_MODES {
+        let (set, given) = results(fpenv::host::DEFAULT | word);
+        assert_eq!(
+            set & fpenv::host::FLUSH_TO_ZERO,
+            fpenv::host::FLUSH_TO_ZERO,
+            "{format}, {name}: flush-to-zero set"
+        );
+        let zeroed = if set & word == word {
+            before
+        } else {
+            assert_eq!(
+                word & !set,
+                optional,
+                "{format}, {name}: only its optional bits lacking"
+            );
+            without
+        };
+        let expected = if zeroed { &zeros } else { &after };
+        assert_eq!(&given, expected, "{format}, {name}");
     }
 }

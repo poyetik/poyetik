@@ -7,6 +7,99 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-06
+
+## [0.29.0] - 2026-12-06
+
+### Changed
+
+- CI runs the oracle's mutation testing in two halves, each a part of its own (`tooling-oracle-mutation-0` and `-1`, `Package::mutation_halves`), and the gates on its reports in the final part over both halves' reports merged, so that the oracle's job, which took 42 to 117 min from one run to another (its runner counting as much as the shards'), no longer sets a run's length on a slow runner, a gain to be judged within each run against its shards; the local checks are unchanged. The scope gate holds the halves to every file Stryker mutates in the package, a test-named one too, each in exactly one, named as one file `--mutate` reads, and the merge refuses a report holding a source of another half or twice (#24 step 219; `crates/xtask/README.md`, "Measured choices of the check's speed").
+
+## [0.28.0] - 2026-12-06
+
+### Changed
+
+- The default `cargo xtask check` widens its Rust mutation testing to no crate for a change of `Cargo.lock` or of a manifest (a workspace's `Cargo.toml` or a crate's) in the versions of the workspaces' own crates alone, as a version commit makes, and says so for each such file; any other change of either file widens as before, and a mutation proof record stays usable across such a change (`version_change`, #24 step 218). It holds because no code a test runs reads the version: `cargo xtask check` refuses every read of the variables Cargo sets for it (`VERSION_VARIABLES`), in the compiler's record of each build it makes (the loaded-files gate) and in the Rust sources (the test-data gate), and the review of each procedural macro in `build-time-code.txt` states that it reads none of them in the crate it expands in, or that it expands in no crate of either workspace (`MACRO_VERSION_CLAUSES`). The bytes of a build still change with the version, and every step comparing built artefacts runs as before.
+
+## [0.27.1] - 2026-12-06
+
+### Changed
+
+- The development profile of both Cargo workspaces, which their test builds inherit, keeps line tables only as its debug information (`debug = "line-tables-only"`): backtraces keep their files and lines, and a cold build of the workspace's tests is about a fifth faster and smaller; the GPU workspace holds the same `[profile.dev]` table as the root (`gpu_manifest_gate`), and mutant builds still drop debug information (`MUTANT_BUILD_CONFIG`).
+
+## [0.27.0] - 2026-12-06
+
+### Changed
+
+- **Breaking (`xtask`):** `unviable_reasons_gate` and `review_reasons_gate` take no released reviews: every review of `mutants-unviable.txt` names the test that kills its mutant's viable variant, those older than the rule included, so the unviable names gate reads every review and no longer reads the reviews at the merge base with `main` (#24 step 166). The reviews that named no test are reworded, each naming its test, and two tests of `audio-patch` and `audio-core` named in two words, which the gate does not read as names, are renamed.
+
+## [0.26.0] - 2026-12-06
+
+### Added
+
+- `cargo xtask check --light` (#24 step 213): the static gates, the formatting and lints of each workspace, then, for the Rust crates the changes since the merge base with `main` reach and every crate depending on them (`light_selection`, as the default check's mutation testing widens: a manifest, the lock file, shared test code, declared test data), their builds for each target the full check builds them for (the libraries' portability, the native code of each architecture), their tests, their doc tests after the proof that rustdoc checks each `compile_fail` code (`DocCodesChecked`) and their coverage; and, for the TypeScript packages they reach (a file of the package, a shared JavaScript file of the root, a file under `spec/` or `conformance/` until each package declares what it reads (#24 step 214), for the shared policy alone a TypeScript or JavaScript source or `CLAUDE.md`, which its tests read, the crate of its module, the conformance export, or a package it uses), every setup they need (the builds they read, the conformance export), their checks and their coverage with every source measured or reviewed (`TypeScriptCoverageGate`, the scope gate without a mutation report); each crate and package said with the path that reaches it. It runs no mutation testing, Rust or TypeScript, no Miri, no conformance, no fused build and no GPU time benchmark, which a pull request's full CI run proves before `main`: a green light check proves no mutant.
+
+### Changed
+
+- **Breaking (`xtask`):** `Scope::mutation` is an `Option<String>`, `None` for a check that runs no mutation testing: the scope gate (`scope_gate`) then leaves out the occurrences only a mutation report shows, and their reviews, and checks every other one as before.
+- `cargo xtask pre-push` runs `cargo xtask check --light` instead of the default check, and still the full check when a tag is pushed: a push no longer waits on mutation testing, which the pull request's CI run proves before `main`.
+
+## [0.25.0] - 2026-12-06
+
+### Added
+
+- The pin gate holds `audio-cli` as a conformance case reader (`CrateRole::CaseReader`), as `visual-cli` is, and every crate of the project a case reader reaches through normal or build dependencies: each of their third-party dependencies must be reviewed bit-defining and pinned; and `features_gate` requires each crate of `RELIED_FEATURES` to request the feature it relies on in its own manifest, through the dependency of the kind it relies on it through (`audio-cli`'s and `audio-patch`'s code, and `audio-host`'s tests, on `serde_json`'s `float_roundtrip`) (#24 step 101).
+
+## [0.24.0] - 2026-12-06
+
+### Added
+
+- The shared lint policy refuses a type parameter of an exported function, or of a public method of an exported class, that no required argument carries (`poyetik/inferred-type-parameters`, `@poyetik/config`'s `inferred.ts`): an optional, defaulted or rest argument, a union beside another type (`O | undefined`), a part written optional (a property, a method, a tuple's element, a mapped type's values) or `NoInfer`, or none, let a caller name a type its value does not have; overloads, each naming the parameter only where a required argument carries it, are the remedy, and an overload's implementation is not read (#24 step 150). It reads a function exported by its declaration, a list or as the default, in `.ts` and `.tsx` files alike; a class's own type parameters, its properties holding a function and a class a constant holds are not read yet (#24 step 208), nor a part a named type makes optional (`Partial<…>`, #24 step 209).
+
+## [0.23.0] - 2026-12-06
+
+### Changed
+
+- `breaking_spellings_gate` also refuses an entry of `[Unreleased]` that marks itself breaking inside a sentence, in a phrasing of `BREAKING_PHRASES` or a denial of `DENIALS` before one of `NOT_COMPATIBLE`, its code spans and quotations apart (straight or typographic quotes), outside the one form the gates read, and an entry holding an odd count of straight quotes, which would pair wrongly; the phrasings were chosen from a reading of every entry of the changelog, and none of its other uses of the word matches them (#24 step 168).
+
+## [0.22.0] - 2026-12-06
+
+### Added
+
+- The history gate holds each commit after the merge base with `main` to the changelog's released sections (`released_history_gate`, #24 step 199): none edits a section its parent released, so that a rebase that drops an entry into one fails at the commit it rewrites; the one section a commit may add is a version commit's, its parent's `[Unreleased]` moved whole under one new heading, first.
+- The history gate holds each commit after `CITATIONS_SINCE` whose header carries `!` to its changelog (`breaking_marks_gate`, #24 step 147): unless a `BREAKING CHANGE:` footer says what breaks, the commit adds or rewrites a breaking entry of `[Unreleased]`, read whole across its lines against its parent's.
+- The history gate reads how each commit after its new pin, `CITATIONS_SINCE`, cites (`citations_gate`, #24 step 147): a short id of a deep review's finding (`B04-1`) comes after a deep review is named in full (`of the fourth deep review of block 2`) or in the list of ids that names one, a bare decision id is written `decision D15`, and a hash cites a commit of `main`; each refusal says what to write instead. A message Dependabot signs (`DEPENDABOT_SIGN_OFF`) cites another project's commits and is not read.
+- The history gate refuses a tracked file that names a commit by its hash (`commit_hashes_gate`, #24 step 147): a word of seven to forty lowercase hexadecimal digits, a digit and a letter among them, that names a commit of the history, since a rebase rewrites it; a measurement or a change is named by its date and its content. A content's digest (after `SHA-256`, or of sixty-four digits) and the gate's pins are kept.
+
+## [0.21.0] - 2026-12-06
+
+### Added
+
+- `cargo xtask check` reviews every float test of the shipped WebAssembly modules that a host flushing subnormal numbers could answer otherwise (`zero_tests_gate`, #24 step 195): `pnpm test:ir` in each package that builds them (`bindings/audio-wasm`, `bindings/visual-wasm`, `bindings/web-page`) builds each module again with the LLVM IR of its crates emitted, refuses one whose bytes differ from its build, and the gate reads every comparison with a zero, a subnormal constant or the smallest normal, and every class test asking about a zero or a subnormal, in the functions the module links, each reviewed with its count and reason in `float-zero-tests.txt`.
+
+## [0.20.0] - 2026-12-06
+
+### Added
+
+- `cargo xtask check` runs the tests of every crate whose laws force a host's floating-point mode (`HOST_MODE_PACKAGES`) at opt-level 2 too, in a target directory of their own, and so does the tests part of `cargo xtask check --native`: an optimizing build may turn a test of a float's bits into a float comparison that a host flushing subnormal numbers answers otherwise, which no debug build shows (`optimized_gate` requires every test built at that level and the host-mode law run; `host_mode_crates_gate`, a gate of the test code step, whose name states the rule, refuses a crate whose code names `as_host` unlisted).
+- `visual_core::Image::rows`, an image's rows from the top, to read, as `visual_core::Image::rows_mut` gives them to write.
+- `visual-cli export <dir> <out>` writes the images of every case of `<dir>/cases` to `<out>/<case>.rgba32f`, each value a little-endian 32-bit float, row by row from the top, image after image, for the independent oracle to reread: a file started empty and appended to in pieces of whole rows of at least 1 MiB, the last what is left, so that no case is held whole and a case of many short rows costs one append per MiB, not one per row; every case is read and checked before any file is written, `<out>` is created with every directory above it that is missing, and a failure while writing leaves that case's file empty or partial, which the oracle refuses by its size.
+- `visual-cli read <case.json>` prints the values of a visual case as the commands hold them, once checked, as one line of JSON (or refuses it, naming the field), so that another reader of the corpus can be compared with it text by text; `visual_boxes::Square::side` and `Square::cycle` give the side and the cycle a square is made with.
+- The oracle judges the visual corpus (`node src/bin.ts visual <visual conformance dir> <dir of exported images>`, in `tooling/oracle`): for every case, the images `visual-cli export` wrote must be the exact size the case declares, hold in every value the bits of the square's definition, computed again in exact integers from `spec/visual-design.md`, and hash to the case's reference by its own image hash (`image-hash/1`, written again from `spec/image-hash.md` and tested against its vectors); a file is read row by row, never whole, each row compared in one native call with one expected row rewritten in full, never a row allocated per row, and the first wrong value is named by image, row, column and channel; each problem line says its remedy (the export again for a missing or truncated file, a review then a bless for a new case's reference, the case file restored, visual-cli's own reading of an invalid case, and for a wrong value or hash a fix, never a bless); a leading `visual` is always the mode's keyword, any other count after it a usage error (an audio corpus in a directory of that name is given as `./visual`). It reads the visual references only as visual-cli bless writes them (names in the order of their UTF-8 bytes, one a line, two spaces in, a final newline): another layout or order, a name written twice, a byte order mark, a name that is not well-formed Unicode or references naming no case are refused. An exported file is closed whatever fails once it is open, its status read included, and a FIFO is refused without waiting for a writer.
+- `cargo xtask check` exports the visual corpus (`target/visual-conformance`, by visual-cli built optimized, as its visual conformance step builds it) before the oracle's checks, and the oracle judges it beside the audio corpus (`pnpm oracle` in `tooling/oracle`); the oracle's tests hold it to read every visual case as visual-cli does, by a differential test over 2000 texts drawn from fixed seeds (valid cases, each field at and past its own bounds, numbers no field accepts, fields missing, unknown or written twice, random edits) and 510 built from a valid case (the bounds that span fields, an image's pixels and a case's rendered pixels, each at and one step past it; a number in every form JSON allows, in every numeric field), each read by both, the same accepted with the same values and the others refused; the visual-cli it runs is the one cargo builds from the current source inside the test and names, copied at once into the test's own directory, never a binary found at a fixed path or through a variable, nor the path cargo named, which another build into a shared target directory would overwrite while the tests run; the oracle's tests read every file of the repository from the root of the one checkout that holds them, never from a checkout around it.
+- `cargo xtask check` refuses, before any step, every variable of the GPU families it names (`REFUSED_GPU_PREFIXES` and `REFUSED_GPU_VARIABLES`: the Vulkan loader's; Mesa's, its software renderer's and compiler's, and those of its Vulkan drivers' own prefixes, RADV, ACO, ANV and Intel's, Turnip, Venus, NVK, PowerVR, V3DV, PanVK and Zink; AMD's; NVIDIA's and GLVND's; Metal's) and of both dynamic linkers, the GNU one's and macOS's, and glibc's tunables (`REFUSED_LOADER_PREFIXES` and `REFUSED_LOADER_VARIABLES`), naming what each changes, but a reviewed list of exceptions, held to exactly these by a test: the loader's log; the variables naming the machine's one Vulkan driver, accepted only as one manifest file where the loader's directories hold none, so that they never replace the system's driver nor add a second; and the library paths cargo sets for the programs it runs, each entry accepted only when it is absolute and resolves, symlinks and `..` included, into the target directory or the toolchain, or, in `DYLD_FALLBACK_LIBRARY_PATH`, is one of the fallback entries cargo appends (`$HOME/lib` while `HOME` is absolute, `/usr/local/lib`, `/usr/lib`, searched only for a library not found where it was installed: a reviewed exception, each of them widening that search, since dyld has no default fallback for programs built since fall 2023), so that an inherited entry never loads another Vulkan loader or library first. A driver added beside the system's is refused, and no longer counts as declaring one. Out of its reach, and named so: a driver whose variables share none of these prefixes, the switches of the layers installed on a machine, the directories the loader searches, which `HOME` and the XDG variables choose, and the libraries in those fallback directories (`/usr/local/lib`, where an SDK may install a Vulkan loader, among them); a cleared environment for the GPU commands, planned on the roadmap, will reach them.
+
+### Changed
+
+- Where a host flushing subnormal numbers can change a bit is stated whole (`spec/engine-design.md`, decision 11, and `spec/limitations.md`): not only the rounding of a binary64 sample to binary32, but every result rounded just before a flush point (the limiter's reduced samples, `with_gain`, a box's outputs, and a format-1 parameter rounded to binary32 as a patch is read), whose exact magnitude lies in [2^-126 − 2^-150, 2^-126) in binary32 or [2^-1022 − 2^-1075, 2^-1022) in binary64: the smallest normal in IEEE arithmetic, a zero of its sign over the whole range under aarch64's flush-to-zero, and over its lower half, [2^-126 − 2^-150, 2^-126 − 2^-151) (binary64 [2^-1022 − 2^-1075, 2^-1022 − 2^-1076)), under x86_64's, which Firefox's audio thread uses there. fpenv's test of the rounding to binary32 holds a value of each half (`flushes_at_the_rounding_to_binary32_as_each_mode_decides_tininess`), and each place is measured on each architecture (`reduces_a_sample_below_the_smallest_normal_as_each_host_flushes`, `gives_an_output_rounded_below_the_smallest_normal_as_each_host_flushes`), so `audio-boxes`'s unit tests, which force a host's mode through `fpenv`, build on x86_64 and aarch64 only, as `audio-core`'s do.
+- **Breaking:** `visual_cli::Files` has two methods every implementation provides: `append`, appending to a file that exists, so that the export writes a large case piece by piece, and `create_dir_all`, creating a directory with every directory above it that is missing, so that the export creates `<out>`.
+- The GPU's wgpu instance (`visual-gpu`) is made with every choice explicit, so that it depends neither on the machine nor on the build: a release build's flags in every build, where a debug build's defaults wrote debug SPIR-V and loaded the validation layer when one was installed, so that the tests run the modules a release ships; and on DirectX 12 the FXC shader compiler, part of Windows, where wgpu's default searched the DLL search path for DXC's library.
+
+### Fixed
+
+- A limiter setting is checked as a parameter is taken (`spec/engine-design.md`, decisions 11 and 12): `Setting::checked`, and so every setting of `LimiterSettings` and the maximum lookahead, takes a value in (−2^-126, 2^-126) as a zero of its sign before comparing it with its range, so that it is accepted (the ceiling at 0 dBTP, the adaptivity at 0) or refused (the lookahead, the maximum lookahead, the release) alike on every host, where a host flushing subnormal numbers answered otherwise for 2^-1074 than one keeping them; one past a range's end of zero is now ±2^-126.
+- A range's bound (`ParamSpec`) is told reachable from bits an optimizing build cannot turn into a float comparison, which LLVM did at opt-level 2, answering otherwise under flush-to-zero.
+
 ## [0.19.2] - 2026-12-05
 
 ### Fixed

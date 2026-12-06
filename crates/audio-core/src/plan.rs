@@ -210,7 +210,8 @@ struct Resolved<'patch> {
 /// `spec/engine-design.md`): flushed once, before its range is checked, and given to the box
 /// so in [`crate::Params`], so that a box is never given one. A parameter of format 1 is its binary32
 /// value, exact in binary64, flushed after the document's number is rounded to binary32: a
-/// number in [2^-126 - 2^-150, 2^-126) is 2^-126 there, where binary64 parameters will hold
+/// number in [2^-126 - 2^-150, 2^-126) is 2^-126 there in IEEE arithmetic (a host's flush
+/// may give a zero of its sign instead, decision 11, #24 step 196), where binary64 parameters will hold
 /// it as a zero, which the migration from format 1 answers (#3 step 7).
 fn resolve<'patch>(
     node: &'patch Node,
