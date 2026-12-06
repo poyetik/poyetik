@@ -9,8 +9,8 @@ use alloc::boxed::Box;
 use audio_core::host::{Delivered, ParamBounds, Raw};
 
 use audio_core::{
-    BLOCK_SIZE, Binary32, Binary64, Block, BoxInstance, Dispatch, Object, ParamValues,
-    RenderFormat, Sample, SampleRate, Spec,
+    BLOCK_SIZE, Binary32, Binary64, Block, BoxInstance, Dispatch, DrivenValues, Object,
+    ParamValues, RenderFormat, Sample, SampleRate, Spec,
 };
 
 /// The nearest binary32 to `value`, as the engine gives a binary64 render to a host that
@@ -72,8 +72,8 @@ fn output_term(format: RenderFormat) -> f64 {
 ///     rate, checked by `stays_below_four_cycles_per_sample`;
 ///
 ///   each from phase 0 at one frequency: a frequency changed while it runs keeps the
-///   phase (`tune`), whose additions then round in a regime of their own, bounded with
-///   #12 step 41;
+///   phase (`tune`), whose additions then round in a regime of their own, bounded by
+///   [`driven_bound`];
 /// - evaluating the sine: 2^-48 (the angle `2π · phase` in binary64, within 2^-50.3,
 ///   and `libm::sin`'s error, within an ulp).
 fn bound(format: RenderFormat, frames: u32) -> f64 {
@@ -389,6 +389,209 @@ fn stays_exact_at_every_rate_and_frequency() {
                 );
             }
         }
+    }
+}
+
+/// The bound of [`bound`] for a frequency changed at any frame, its phase kept (`tune`),
+/// the one regime [`bound`] leaves out: per frame, the increment is `frequency / rate`
+/// rounded once, by at most 2^-52 (half an ulp below 4 cycles per sample,
+/// `stays_below_four_cycles_per_sample`), its whole cycles removed exactly; and its
+/// addition to the phase, both within `[0, 1)`, rounds by at most 2^-53 (half an ulp of
+/// `[1, 2)`), since increments of several frequencies share no multiple of an ulp with the
+/// phase; the wrap (`- 1.0`) stays exact. So `3 · 2^-53` cycle per frame, where one
+/// frequency costs 2^-52; computing and giving the sine and evaluating it, as in [`bound`].
+fn driven_bound(format: RenderFormat, frames: u32) -> f64 {
+    output_term(format) + TAU * f64::from(frames) * 3.0_f64 * libm::exp2(-53.0) + libm::exp2(-48.0)
+}
+
+/// The power of two below 1 Hz that every frequency [`exact_driven`] sums is a multiple of.
+const DRIVEN_SCALE: u32 = 34;
+
+/// `frequency`, a binary32 value of the parameter's range that is a multiple of
+/// `2^-DRIVEN_SCALE` Hz, as a count of those units: below 2^15 · 2^34, as the range is
+/// below 2^15 Hz.
+fn driven_units(frequency: f32) -> u128 {
+    if frequency.to_bits() == 0_u32 {
+        return 0_u128;
+    }
+    let (odd, power) = dyadic(frequency);
+    let up = i32::try_from(DRIVEN_SCALE)
+        .ok()
+        .and_then(|scale| power.checked_add(scale))
+        .and_then(|up| u32::try_from(up).ok())
+        .expect("a multiple of 2^-34 Hz");
+    odd.checked_shl(up).expect("a shift below 128")
+}
+
+/// The exact sines of an oscillator at `rate` Hz driven by `frequencies`, one per frame,
+/// from phase 0: the sample of frame `n` is the sine of `Σ f_k / rate` cycles over the
+/// frames `k < n`, each frequency moving the phase from the frame after its own
+/// (`Osc::frame`). The sum is exact, in `u128` units of `2^-DRIVEN_SCALE` Hz reduced modulo
+/// `rate · 2^DRIVEN_SCALE`, which is below 2^53 at every rate of the matrix
+/// (`exact_f64` refuses it otherwise), so the phase is one correctly rounded quotient below
+/// 1, the error of [`exact`], within [`REFERENCE_ERROR`], whatever the frame.
+fn exact_driven(frequencies: &[f32], rate: u32) -> Vec<f64> {
+    let modulus = u128::from(rate)
+        .checked_mul(1_u128.checked_shl(DRIVEN_SCALE).expect("a shift below 128"))
+        .expect("below 2^128");
+    let whole = exact_f64(modulus);
+    let mut turns = 0_u128;
+    frequencies
+        .iter()
+        .map(|&frequency| {
+            let sample = libm::sin(TAU * (exact_f64(turns) / whole));
+            turns = turns
+                .checked_add(driven_units(frequency))
+                .and_then(|sum| sum.checked_rem(modulus))
+                .expect("below 2^128, a modulus above zero");
+            sample
+        })
+        .collect()
+}
+
+/// Binary32 frequencies of the parameter's range, each a multiple of `2^-DRIVEN_SCALE` Hz,
+/// starting above 0 so that a body one frame early differs from frame 0: 0, 2^-10 Hz,
+/// whole and fractional ones, one of a full mantissa (3.3333333 Hz), and the
+/// ends of the regimes of [`bound`] at 8 kHz (16,000.0087890625 Hz rounds its increment by
+/// 0.992 · 2^-52 there, among the worst; 19,984 and 20,000 Hz, from 2 cycles per sample).
+const DRIVEN_FREQUENCIES: [f32; 9] = [
+    440.25,
+    0.0,
+    0.000_976_562_5,
+    1.0,
+    3.333_333_3,
+    FRACTIONAL,
+    9_999.999,
+    19_984.0,
+    20_000.0,
+];
+
+/// `frames` frequencies, one per frame: [`DRIVEN_FREQUENCIES`] in turn, each held for 1, 2,
+/// 3, 1 then 5 frames in turn (lengths prime to their count), so that the frequency changes
+/// at most frames, between every two of them in both directions, and holds at others.
+fn driving_frequencies(frames: usize) -> Vec<f32> {
+    DRIVEN_FREQUENCIES
+        .iter()
+        .cycle()
+        .zip([1_usize, 2, 3, 1, 5].iter().cycle())
+        .flat_map(|(&frequency, &held)| core::iter::repeat_n(frequency, held))
+        .take(frames)
+        .collect()
+}
+
+/// Renders `osc~` computing in `S` at `rate`, driven by `frequencies`, one per frame, by
+/// the body and the type that ship: a [`crate::BuiltIn`] given its blocks through
+/// [`DrivenValues`], refilled for each block, the last block cut to the frames asked.
+fn render_driven_in<S: Raw>(frequencies: &[f32], rate: SampleRate) -> Vec<S::Float> {
+    let spec = Spec::new(OSC);
+    let mut osc = <crate::BuiltIn<S> as Dispatch<S>>::create(rate, &ParamValues::defaults(&spec))
+        .expect("a test build creates every box type");
+    let mut values = DrivenValues::within(&spec, |_, _, _| 0.0_f64);
+    let mut samples = Vec::new();
+    for block in frequencies.chunks(BLOCK_SIZE) {
+        values.refill(|_, _, frame| {
+            block
+                .get(frame)
+                .map_or(0.0_f64, |&frequency| f64::from(frequency))
+        });
+        let mut out: [Block<S>; 1] = [S::SILENCE];
+        assert!(osc.run_driven(&[], &mut out, &values), "osc~'s own values");
+        samples.extend(out[0].iter().take(block.len()).map(|sample| sample.raw()));
+    }
+    samples
+}
+
+/// [`render_driven_in`] in `format`, each sample widened to binary64 (exactly).
+fn render_driven_at(format: RenderFormat, frequencies: &[f32], rate: SampleRate) -> Vec<f64> {
+    match format {
+        RenderFormat::Binary64 => render_driven_in::<Binary64>(frequencies, rate),
+        RenderFormat::Binary64AsBinary32 => render_driven_in::<Binary64>(frequencies, rate)
+            .into_iter()
+            .map(|sample| f64::from(to_binary32(sample)))
+            .collect(),
+        RenderFormat::Binary32 => render_driven_in::<Binary32>(frequencies, rate)
+            .into_iter()
+            .map(f64::from)
+            .collect(),
+    }
+}
+
+/// The first frame of `samples` farther than [`driven_bound`] from `expected` in `format`,
+/// leaving room for the reference's own error, if any.
+fn first_beyond(samples: &[f64], expected: &[f64], format: RenderFormat) -> Option<usize> {
+    assert_eq!(samples.len(), expected.len(), "as many frames");
+    let frames = u32::try_from(samples.len()).expect("a short render");
+    samples.iter().zip(expected).position(|(&sample, &exact)| {
+        (sample - exact).abs() + REFERENCE_ERROR > driven_bound(format, frames)
+    })
+}
+
+/// Checks `osc~` in every format at `rate`, driven by `frequencies`, against
+/// [`exact_driven`] within [`driven_bound`].
+fn assert_exact_driven(frequencies: &[f32], rate: SampleRate) {
+    let expected = exact_driven(frequencies, rate.hz());
+    for format in RenderFormat::ALL {
+        let samples = render_driven_at(format, frequencies, rate);
+        assert_eq!(
+            first_beyond(&samples, &expected, format),
+            None,
+            "{format}: driven at {} Hz",
+            rate.hz()
+        );
+    }
+}
+
+#[test]
+fn stays_exact_under_a_frequency_changed_at_any_frame_at_every_rate() {
+    let frequencies = driving_frequencies(4_096);
+    for rate in audio_testkit::matrix::sample_rates() {
+        assert_exact_driven(&frequencies, rate);
+    }
+}
+
+#[test]
+fn stays_exact_under_a_frequency_changed_at_any_frame_over_ten_seconds() {
+    // 10 s at 8 kHz, where the largest frequencies run at 2 to 2.5 cycles per sample.
+    let rate = SampleRate::new(8_000).expect("valid rate");
+    assert_exact_driven(&driving_frequencies(80_000), rate);
+}
+
+#[test]
+fn refuses_a_driven_body_off_by_a_frame_or_holding_its_first_frequency() {
+    // The cheats the driven reference catches: a body moving its phase by a frame's
+    // frequency before that frame's sample, one frame early, and a body holding the first
+    // frequency of each block, both refused from the first frame they differ at.
+    let rate = SampleRate::new(48_000).expect("valid rate");
+    let frequencies = driving_frequencies(BLOCK_SIZE.saturating_mul(2));
+    let expected = exact_driven(&frequencies, rate.hz());
+    let early: Vec<f64> = exact_driven(&[frequencies.as_slice(), &[0.0]].concat(), rate.hz())
+        .into_iter()
+        .skip(1)
+        .collect();
+    let held: Vec<f32> = frequencies
+        .chunks(BLOCK_SIZE)
+        .flat_map(|block| {
+            let first = block.first().copied().expect("a block of frames");
+            core::iter::repeat_n(first, block.len())
+        })
+        .collect();
+    let holding = exact_driven(&held, rate.hz());
+    for format in RenderFormat::ALL {
+        assert_eq!(
+            first_beyond(&early, &expected, format),
+            Some(0),
+            "{format}: early"
+        );
+        assert_eq!(
+            first_beyond(&holding, &expected, format),
+            Some(2),
+            "{format}: holding"
+        );
+        assert_eq!(
+            first_beyond(&expected, &expected, format),
+            None,
+            "{format}: itself"
+        );
     }
 }
 
