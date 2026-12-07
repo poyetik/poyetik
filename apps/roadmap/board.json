@@ -648,7 +648,7 @@
         },
         {
           "title": "Oracle sine budget: the a times 2^-48 evaluation budget has no derivation and is 93% used, and no test starts at a non-zero phase; write the budget and its preconditions, and test a phase near 2 pi",
-          "done": false
+          "done": true
         },
         {
           "title": "Roadmap board file: it is written in place (write a temporary file, then rename); parseBoard trims texts so validate passes a board the next command rewrites (refuse untrimmed text, compare with the serialization); keys are compared joined (compare as sets); step numbers and positions are unbounded and 007 is accepted; year 0000 and createdAt after updatedAt pass; the page imports board.json through the JSON plugin (parse it with JSON.parse)",

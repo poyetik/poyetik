@@ -102,6 +102,16 @@ export function sineError(samples: readonly number[], rate: number, sine: Sine):
  *   |a| · 2^-48 (3.55e-15) by at least 7 % (`signal.test.ts` sums them). A start phase up
  *   to 4π, or any term doubled, would break it.
  *
+ * Its preconditions, each held where the input is read: a start phase in [0, 2π) (`phase`
+ * in `inputs.ts`), a frequency in [0, 4 × rate) and a duration up to
+ * {@link MAX_EXACT_FRAMES} (`parseExpectations`), and an amplitude exact in binary32 for a
+ * binary32 render (above); and a box that starts at phase 0, as every sine box does
+ * (`Osc` in `crates/audio-boxes/src/osc.rs`): the box's terms count no start phase of its
+ * own, so a box that takes one adds that phase's rounding, for the first such box to
+ * derive and add. `signal.test.ts` holds the reference's terms at the largest argument
+ * of an integer frequency, a start phase and a reduced phase both just below 2π, against
+ * the sine computed in double-double and pinned to values computed apart.
+ *
  * Given as binary32, a box computing its phase in binary32 exceeds it (measured over one
  * second at 48 kHz). So does a gain error of 5e-7, over cases up to about 3e8 frames (1.7
  * hours at 48 kHz): the accumulation term grows with the case, and the bound reaches 5e-7

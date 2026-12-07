@@ -181,11 +181,20 @@ test("accepts a correct oscillator of a subnormal amplitude", () => {
   expect(sineError(samples, 8000, sine)).toBeLessThanOrEqual(sineErrorBound(amplitude, 8000, GIVEN));
 });
 
+/** 2π less its binary64 rounding, `2 * Math.PI`: the low part of 2π in double-double. */
+const TWO_PI_LOW = 2.4492935982947064e-16;
+
+/**
+ * The reference's own terms of `sineErrorBound`'s evaluation term, for |a| = 1, written as
+ * derived there: 2π rounded (times a phase fraction below 1), the product by the reduced
+ * phase, the division, the start phase added, `Math.sin` and the gain.
+ */
+const REFERENCE_TERMS = TWO_PI_LOW + 2 ** -53 * 2 * Math.PI + 2 ** -51 + 2 ** -50 + 2 ** -53 + 2 ** -53;
+
 test("the evaluation term holds every term of its derivation, per format, with its margin", () => {
   // The terms of `sineErrorBound`'s evaluation term for |a| = 1, written as derived there.
-  const twoPiRounded = 2.4492935982947064e-16;
-  const reference = twoPiRounded + 2 ** -53 * 2 * Math.PI + 2 ** -51 + 2 ** -50 + 2 ** -53 + 2 ** -53;
-  const box = twoPiRounded + 2 ** -51;
+  const reference = REFERENCE_TERMS;
+  const box = TWO_PI_LOW + 2 ** -51;
   const totals = { binary64: reference + box + 2 ** -54, "binary64-as-binary32": reference + box + 2 ** -53, binary32: reference + box };
   for (const total of Object.values(totals)) {
     expect(total).toBeLessThanOrEqual(0.93 * 2 ** -48);
@@ -198,3 +207,93 @@ test("the evaluation term holds every term of its derivation, per format, with i
   expect(sineErrorBound(1, 0, "binary64") - 2 ** -54).toBe(2 ** -48);
 });
 
+/** The largest binary64 value below `value`, for a positive finite `value`. */
+function below(value: number): number {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, value);
+  view.setBigUint64(0, view.getBigUint64(0) - 1n);
+  return view.getFloat64(0);
+}
+
+/** `left + right` as an unevaluated pair: the rounded sum and its exact error (Knuth's TwoSum). */
+function twoSum(left: number, right: number): [number, number] {
+  const sum = left + right;
+  const part = sum - left;
+  return [sum, left - (sum - part) + (right - part)];
+}
+
+/** `left × right` as an unevaluated pair, exactly (Dekker's product, Veltkamp's split: no fused multiply-add). */
+function twoProduct(left: number, right: number): [number, number] {
+  const split = (value: number): [number, number] => {
+    const scaled = 134_217_729 * value;
+    const high = scaled - (scaled - value);
+    return [high, value - high];
+  };
+  const product = left * right;
+  const [leftHigh, leftLow] = split(left);
+  const [rightHigh, rightLow] = split(right);
+  return [product, leftHigh * rightHigh - product + leftHigh * rightLow + leftLow * rightHigh + leftLow * rightLow];
+}
+
+/**
+ * sin(2π · (rate − 1) / rate + phase) within about half an ulp of the result (its last
+ * addition rounds), for a rate from 6434 Hz up (so that y, the argument less 4π, is within
+ * 2^-10 of 0) and a `phase` just below 2π: y = phase − 2π (rate + 1) / rate in double-double
+ * (2π as `2 * Math.PI` plus {@link TWO_PI_LOW}, the quotient corrected by its exact
+ * remainder), then sin y = y − y³/6 + y⁵/120, whose next term, |y|⁷/5040, is below 2e-25.
+ */
+function sineNearFourPi(rate: number, phase: number): number {
+  const [high, highError] = twoProduct(2 * Math.PI, rate + 1);
+  const scaled = high + (highError + TWO_PI_LOW * (rate + 1));
+  const quotient = scaled / rate;
+  const [back, backError] = twoProduct(quotient, rate);
+  const correction = (scaled - back - backError + (highError + TWO_PI_LOW * (rate + 1) - (scaled - high))) / rate;
+  const [y, yError] = twoSum(phase, -quotient);
+  const low = yError - correction;
+  return y + (low - y ** 3 / 6 + y ** 5 / 120);
+}
+
+/**
+ * sin(2π · (rate − 1) / rate + phase) at the phase just below 2π, by rate, as the nearest
+ * binary64 values: computed apart, in 80-digit decimal arithmetic from 80 digits of π (the
+ * script is in the body of the commit that adds them).
+ */
+const EXACT_NEAR_FOUR_PI: ReadonlyMap<number, number> = new Map([
+  [8000, -0.0007853980826530718],
+  [44_100, -0.0001424758568247643],
+  [48_000, -0.000130899693526886],
+  [384_000, -1.6362461737849826e-5],
+]);
+
+test.each([8000, 44_100, 48_000, 384_000])(
+  "evaluates the reference within its derived terms at the largest argument they allow, just below 4π, at %d Hz",
+  (rate) => {
+    // The largest start phase `parseExpectations` accepts, below 2π, on the reduced phase
+    // (rate − 1) / rate of a cycle: the sum, just below 4π, is the largest argument of an
+    // integer frequency, where the division and the start phase round the most (a binary32
+    // frequency can reduce a little higher, in the same binade, with the same terms). A
+    // phase just below 2π is the angle of one just above 0: this test holds the rounding,
+    // while the tests at π and π/2 above show that the phase is used.
+    const phase = below(2 * Math.PI);
+    const sine = { frequency: 1, amplitude: 1, phase };
+    const argument = (2 * Math.PI * (rate - 1)) / rate + phase;
+    expect(argument).toBeLessThan(4 * Math.PI);
+    expect(argument).toBeGreaterThan(4 * Math.PI - 2 ** -10);
+    const exact = sineNearFourPi(rate, phase);
+    expect(Math.abs(ideal(sine, rate, rate - 1) - exact)).toBeLessThanOrEqual(REFERENCE_TERMS);
+    // The cheat it refuses: a reference whose argument is rounded to binary32 errs by
+    // 2^-23.6 to 2^-21.1 at these rates, far beyond the terms.
+    const rounded = Math.sin(Math.fround(argument));
+    expect(Math.abs(rounded - exact)).toBeGreaterThan(REFERENCE_TERMS);
+  },
+);
+
+test.each([...EXACT_NEAR_FOUR_PI])("computes the exact sine near 4π at %d Hz, as computed apart", (rate, value) => {
+  // Within 2^-60 of the value computed apart, far below the terms (2.5e-15) the test above
+  // holds the reference to: a helper in plain binary64, its y erring by 2π's rounding
+  // (2.45e-16), the product's (2^-53 · 2π, 6.98e-16, once divided by the rate) and the
+  // division's (half an ulp below 8, 2^-51), would err by up to 1.39e-15 and fail here.
+  expect(Math.abs(sineNearFourPi(rate, below(2 * Math.PI)) - value)).toBeLessThan(2 ** -60);
+  const plain = Math.sin(below(2 * Math.PI) - (2 * Math.PI * (rate + 1)) / rate);
+  expect(Math.abs(plain - value)).toBeGreaterThan(2 ** -60);
+});
