@@ -1186,4 +1186,38 @@ fn refuses_a_half_or_a_gate_over_halves_named_otherwise_than_the_full_check_s_st
         ]),
         "a gate over halves named after no step, its gate of the full check then run nowhere"
     );
+    // Each gate over the halves named after the other: a name of a step of the full check,
+    // whose gate is not of its kind.
+    let mut parts = every_part();
+    let (_, steps) = parts
+        .iter_mut()
+        .find(|(name, _)| name == "final")
+        .expect("the part");
+    let halves: Vec<String> = steps
+        .iter()
+        .map(|step| step.name.clone())
+        .filter(|name| name.ends_with(" (every half)"))
+        .collect();
+    assert_eq!(halves.len(), 2, "the two gates over the halves: {halves:?}");
+    for step in steps.iter_mut() {
+        if let Some(other) = halves
+            .iter()
+            .find(|name| halves.contains(&step.name) && **name != step.name)
+        {
+            step.name.clone_from(other);
+        }
+    }
+    assert_eq!(
+        crate::parts_gate(&full, &parts, &preparation),
+        parts_refused(&[
+            "final: `Every TypeScript source of tooling/oracle measured and mutated, or \
+             reviewed (every half)` is no step of the full check",
+            "final: `TypeScript coverage and mutation reports of tooling/oracle (every half)` \
+             is no step of the full check",
+            "`TypeScript coverage and mutation reports of tooling/oracle` runs in no part",
+            "`Every TypeScript source of tooling/oracle measured and mutated, or reviewed` runs \
+             in no part",
+        ]),
+        "gates over the halves named after each other's step"
+    );
 }
