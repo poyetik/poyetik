@@ -33,6 +33,9 @@ describe("parseWav", () => {
     // A 3-byte "LIST" chunk, padded to 4, after the data.
     const trailer = [...new TextEncoder().encode("LIST"), 3, 0, 0, 0, 1, 2, 3, 0];
     expect(parseWav(makeWav({ ...VALID, fmtSize: 16, trailer })).frames).toBe(2);
+    // The same chunk, followed by another: the pad byte, and only it, lies between them.
+    const followed = [...trailer, ...new TextEncoder().encode("JUNK"), 1, 0, 0, 0, 9, 0];
+    expect(parseWav(makeWav({ ...VALID, fmtSize: 16, trailer: followed })).frames).toBe(2);
   });
 
   test("needs its chunks after a valid 12-byte RIFF header", () => {
@@ -49,6 +52,15 @@ describe("parseWav", () => {
     ["chunk past the end", makeWav({ ...VALID, trailer: [0x4c, 0x49, 0x53, 0x54, 9, 0, 0, 0] }), 'chunk "LIST" extends past the end of the file'],
     // The 3-byte "LIST" chunk above, without the pad byte that aligns the next chunk.
     ["last chunk unpadded", makeWav({ ...VALID, fmtSize: 16, trailer: [0x4c, 0x49, 0x53, 0x54, 3, 0, 0, 0, 1, 2, 3] }), 'chunk "LIST" lacks its pad byte'],
+    // The same chunk, followed by a "JUNK" chunk that starts where its pad byte should be: the
+    // reader sees a byte that is not zero, and says only that.
+    [
+      "middle chunk unpadded",
+      makeWav({ ...VALID, fmtSize: 16, trailer: [0x4c, 0x49, 0x53, 0x54, 3, 0, 0, 0, 1, 2, 3, 0x4a, 0x55, 0x4e, 0x4b, 0, 0, 0, 0] }),
+      'chunk "LIST" is followed by 0x4a where its pad byte, a zero, should be',
+    ],
+    // The same chunk, last, with a pad byte that is there but not zero.
+    ["last chunk with a pad byte not zero", makeWav({ ...VALID, fmtSize: 16, trailer: [0x4c, 0x49, 0x53, 0x54, 3, 0, 0, 0, 1, 2, 3, 1] }), 'chunk "LIST" is followed by 0x01 where its pad byte, a zero, should be'],
     ["duplicate chunk", makeWav({ ...VALID, trailer: [0x64, 0x61, 0x74, 0x61, 0, 0, 0, 0] }), 'duplicate chunk "data"'],
     ["short fmt chunk", makeWav({ ...VALID, fmtSize: 14 }), "fmt chunk too short"],
     ["integer samples", makeWav({ ...VALID, format: 1 }), "not 32- or 64-bit float samples (format 1, 32 bits)"],

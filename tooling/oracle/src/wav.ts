@@ -97,12 +97,21 @@ function readChunks(view: DataView, start: number, chunks: Map<string, DataView>
       throw new WavError(`duplicate chunk "${id}"`);
     }
     chunks.set(id, new DataView(view.buffer, view.byteOffset + offset + 8, size));
-    // Chunks are aligned on even offsets: an odd-sized chunk is followed by a pad byte,
-    // the last one too.
-    offset += 8 + size + (size % 2);
-    if (offset > view.byteLength) {
-      throw new WavError(`chunk "${id}" lacks its pad byte`);
+    // Chunks are aligned on even offsets: an odd-sized chunk is followed by a pad byte, a
+    // zero, the last one too. A chunk written without it puts the next chunk's first byte
+    // (a letter of its id, never zero) where the pad byte should be; the reader cannot tell
+    // that from a pad byte written wrong, so it names the byte it found.
+    const end = offset + 8 + size;
+    if (size % 2 === 1) {
+      if (end === view.byteLength) {
+        throw new WavError(`chunk "${id}" lacks its pad byte`);
+      }
+      const pad = view.getUint8(end);
+      if (pad !== 0) {
+        throw new WavError(`chunk "${id}" is followed by 0x${pad.toString(16).padStart(2, "0")} where its pad byte, a zero, should be`);
+      }
     }
+    offset = end + (size % 2);
   }
 }
 

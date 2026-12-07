@@ -820,7 +820,7 @@
         },
         {
           "title": "Oracle: refuse a missing pad byte after any odd-sized WAV chunk, not only the last",
-          "done": false
+          "done": true
         },
         {
           "title": "xtask bypass gate: a comment inside an attribute (#[/* x */ignore]) is not caught; tokenize instead of matching text",

@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `parse_patch` refuses a document of another format version as `PatchError::UnsupportedFormat`, whatever else it holds: a document that does not read is read again for its `format` alone, so that a version-2 patch is refused for its version, never for a field this version does not know; a document that reads is read once (#24 step 1).
 - `audio-cli`, `visual-cli` and the oracle refuse a file of a folder of cases or patches that is not a `.json` file (`json_files`, `case_files`, `caseFiles`), naming it, where they skipped it in silence, so that a case saved as `sine.JSON` or `sine.json.txt` is refused, not left out of the corpus unseen; they pass over only the files operating systems write into a folder they show, the names of `SYSTEM_FILES` and those opening with `._` (#24 step 1).
 - `audio-cli`'s and `visual-cli`'s `Disk::read` refuse a path that is neither a regular file nor a directory (a FIFO, a device, a socket) before opening it, where the open of a FIFO waited for a writer and a device was read as a file, `/dev/null` as an empty one (#24 steps 52 and 104).
+- The oracle's `parseWav` refuses an odd-sized chunk whose pad byte is missing or not zero wherever the chunk stands, naming the byte it found in the pad byte's place, where it refused one only at the end of the file and read the next chunk one byte late otherwise (#24 step 62).
 
 ## [0.31.0] - 2026-12-08
 
