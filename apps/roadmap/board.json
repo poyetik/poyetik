@@ -984,7 +984,7 @@
         },
         {
           "title": "The visual module's wrapper reads image values in the module's byte order (little-endian) on any host, or refuses a big-endian host, like the engine's (step 12)",
-          "done": false
+          "done": true
         },
         {
           "title": "visual-cli refuses a case path that is not a regular file (a FIFO, a device) instead of blocking on it, like audio-cli (step 52)",

@@ -1,5 +1,5 @@
 import { assert, describe, expect, test } from "vitest";
-import { ABI_VERSION, MAX_COUNT, MAX_INDEX, SHADERS, type SquareSetup, THRESHOLDS, u32, VisualModuleError, VisualSetupError, VisualTrap } from "../ts/driver.ts";
+import { ABI_VERSION, byteOrderOf, hostByteOrder, MAX_COUNT, MAX_INDEX, SHADERS, type SquareSetup, THRESHOLDS, u32, VisualHostError, VisualModuleError, VisualSetupError, VisualTrap } from "../ts/driver.ts";
 import { VisualModule } from "../ts/visual.ts";
 import { TestDriver } from "./test-driver.ts";
 
@@ -338,6 +338,24 @@ describe("VisualDriver", () => {
           SQUARE,
         ),
     ).toThrow(new VisualTrap());
+  });
+
+  test("refuses a big-endian host before any call, and drives on a little-endian one", () => {
+    // The module's memory is little-endian, and the driver reads it through views in the
+    // host's byte order: a big-endian host would read every value reversed.
+    const { exports, calls } = fake();
+    expect(() => new TestDriver(exports, SQUARE, "big-endian")).toThrow(
+      new VisualHostError("a big-endian host: the module's memory is little-endian, and this driver reads it through views in the host's byte order"),
+    );
+    expect(calls).toStrictEqual([]);
+    expect(new VisualHostError("x")).toMatchObject({ name: "VisualHostError", message: "visual module host: x" });
+    expect(new TestDriver(fake().exports, SQUARE, "little-endian").placement(0n)).toStrictEqual(new TestDriver(fake().exports, SQUARE).placement(0n));
+  });
+
+  test("tells a host's byte order from how it lays out the number 1", () => {
+    expect([byteOrderOf(Uint8Array.of(1, 0)), byteOrderOf(Uint8Array.of(0, 1))]).toStrictEqual(["little-endian", "big-endian"]);
+    // Every host the tests run on is little-endian (x86_64, aarch64 as macOS and Linux run it).
+    expect(hostByteOrder()).toBe("little-endian");
   });
 
   test("refuses a module that is not the visual module it drives", () => {

@@ -43,6 +43,43 @@ export class VisualModuleError extends Error {
   }
 }
 
+/** How a host lays out the bytes of a number in memory. */
+export type ByteOrder = "little-endian" | "big-endian";
+
+/**
+ * The byte order that lays out the 16-bit number 1 as `bytes`: little-endian when its low
+ * byte comes first.
+ * @param bytes The two bytes of the 16-bit number 1, as a host lays them out.
+ * @returns Their byte order.
+ */
+export function byteOrderOf(bytes: Uint8Array): ByteOrder {
+  return bytes[0] === 1 ? "little-endian" : "big-endian";
+}
+
+/**
+ * The byte order of the host this code runs on, read from how it lays out the number 1.
+ * @returns Its byte order.
+ */
+export function hostByteOrder(): ByteOrder {
+  return byteOrderOf(new Uint8Array(Uint16Array.of(1).buffer));
+}
+
+/**
+ * Thrown when the host cannot drive the module: a big-endian host, whose views of the
+ * module's little-endian memory (the `Float32Array` of {@link VisualDriver.render}, the
+ * `Uint32Array` of its placement and thresholds) would read every value reversed.
+ */
+export class VisualHostError extends Error {
+  /**
+   * Says why the host cannot drive the module.
+   * @param detail Why.
+   */
+  constructor(detail: string) {
+    super(`visual module host: ${detail}`);
+    this.name = "VisualHostError";
+  }
+}
+
 /** The square to set up: images of a size at a rate, and the square's side and cycle. */
 export interface SquareSetup {
   /** Width of the images, in pixels. */
@@ -221,6 +258,9 @@ export class VisualDriver {
    * its arity, and the interface version this code drives), with `square` set up.
    * @param exports The exports of an instance of the module.
    * @param square The square to set up.
+   * @param order The byte order of the host, {@link hostByteOrder}'s when not given: given
+   * apart so that a test can drive the refusal of a big-endian host on a little-endian one.
+   * @throws {VisualHostError} On a big-endian host, before any call into the module.
    * @throws {VisualModuleError} Naming what is missing or which version it has, when the
    * instance already has its driver (protected, so that only a module that creates the
    * instance it drives builds one), when a value of `square` is not an unsigned 32-bit
@@ -229,7 +269,10 @@ export class VisualDriver {
    * @throws {VisualTrap} When a call into the module fails: a trap, or the host's own
    * failure (a stack overflow).
    */
-  protected constructor(exports: Exports, square: SquareSetup) {
+  protected constructor(exports: Exports, square: SquareSetup, order: ByteOrder = hostByteOrder()) {
+    if (order !== "little-endian") {
+      throw new VisualHostError("a big-endian host: the module's memory is little-endian, and this driver reads it through views in the host's byte order");
+    }
     const memory: unknown = exports["memory"];
     if (!(memory instanceof WebAssembly.Memory)) {
       throw new VisualModuleError("no memory");

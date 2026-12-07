@@ -164,7 +164,7 @@ describe("what a page names of the visual interface", () => {
   test("comes from the page's own entry point: the square, its shaders and errors", async () => {
     const page = await import("../ts/page.ts");
     const driver = await import("@poyetik/visual-wasm/driver");
-    expect([page.MAX_INDEX, page.SHADERS, page.THRESHOLDS, page.VisualModuleError, page.VisualSetupError, page.VisualTrap]).toStrictEqual([driver.MAX_INDEX, driver.SHADERS, driver.THRESHOLDS, driver.VisualModuleError, driver.VisualSetupError, driver.VisualTrap]);
+    expect([page.MAX_INDEX, page.SHADERS, page.THRESHOLDS, page.VisualHostError, page.VisualModuleError, page.VisualSetupError, page.VisualTrap]).toStrictEqual([driver.MAX_INDEX, driver.SHADERS, driver.THRESHOLDS, driver.VisualHostError, driver.VisualModuleError, driver.VisualSetupError, driver.VisualTrap]);
     const placed: Placement = [0, 1, 2, 3];
     const kind: ShaderKind = "display";
     expect([placed.length, kind]).toStrictEqual([4, "display"]);

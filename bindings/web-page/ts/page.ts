@@ -12,7 +12,7 @@ import { type ImageAt, imageOf, MAX_FRAME, PageModuleError, REFUSED, pageInterfa
 export { MAX_FRAME, PAGE_ABI_VERSION, PageModuleError } from "./interface.ts";
 // What a page needs to name of the visual interface it drives: the square, its placement,
 // its shaders and errors, from this one entry point.
-export { ABI_VERSION, MAX_COUNT, MAX_INDEX, type Placement, SHADERS, type ShaderKind, type SquareSetup, THRESHOLDS, VisualModuleError, VisualSetupError, VisualTrap } from "@poyetik/visual-wasm/driver";
+export { ABI_VERSION, MAX_COUNT, MAX_INDEX, type Placement, SHADERS, type ShaderKind, type SquareSetup, THRESHOLDS, VisualHostError, VisualModuleError, VisualSetupError, VisualTrap } from "@poyetik/visual-wasm/driver";
 
 /** One instance of the page module, which it created and alone drives, with a square set up (see `VisualDriver`). */
 export class PageModule extends VisualDriver {
@@ -36,6 +36,7 @@ export class PageModule extends VisualDriver {
    * @param square The square to set up.
    * @returns The module, checked, with its square.
    * @throws {PageModuleError} When it needs imports, or its page interface is not this one.
+   * @throws {VisualHostError} On a big-endian host, before any call into the module.
    * @throws {VisualModuleError} When its visual interface is not the one it drives, a value of `square` is not an unsigned 32-bit integer, or the module answers outside its contract.
    * @throws {VisualSetupError} With the module's explanation, when it refuses the square.
    * @throws {VisualTrap} When a call into the module fails, the page interface's version read

@@ -6,7 +6,7 @@
  */
 import { VisualDriver, VisualModuleError, type SquareSetup } from "./driver.ts";
 
-export { ABI_VERSION, MAX_COUNT, MAX_INDEX, type Placement, SHADERS, type ShaderKind, type SquareSetup, THRESHOLDS, VisualModuleError, VisualSetupError, VisualTrap } from "./driver.ts";
+export { ABI_VERSION, MAX_COUNT, MAX_INDEX, type Placement, SHADERS, type ShaderKind, type SquareSetup, THRESHOLDS, VisualHostError, VisualModuleError, VisualSetupError, VisualTrap } from "./driver.ts";
 
 /** One instance of the visual module, which it created and alone drives, with a square set up (see {@link VisualDriver}). */
 export class VisualModule extends VisualDriver {
@@ -27,6 +27,7 @@ export class VisualModule extends VisualDriver {
    * @throws {VisualModuleError} When it is not the visual module this code drives: a module
    * that needs imports, or another module; or when a value of `square` is not an unsigned
    * 32-bit integer, or the module answers outside its contract.
+   * @throws {VisualHostError} On a big-endian host, before any call into the module.
    * @throws {VisualSetupError} With the module's explanation, when it refuses the square.
    * @throws {VisualTrap} When a call into the module fails: a trap, or the host's own
    * failure (a stack overflow).
@@ -42,6 +43,7 @@ export class VisualModule extends VisualDriver {
    * @returns The module, checked, with its square.
    * @throws {VisualModuleError} When the bytes are not a WebAssembly module, or as
    * {@link VisualModule.create} does.
+   * @throws {VisualHostError} On a big-endian host, before any call into the module.
    * @throws {VisualSetupError} With the module's explanation, when it refuses the square.
    * @throws {VisualTrap} When a call into the module fails.
    */
