@@ -138,6 +138,21 @@ describe("judge", () => {
     expect(verdict.failures).toBe(15);
   });
 
+  test.each([4000, 384_001])("judges a WAV file at %d Hz, a rate the engine does not run at, without hashing it", (rate) => {
+    // The render hash refuses a rate outside the engine's: the render is judged on its
+    // shape alone, and the other renders of the case still are.
+    const wavs = wavsOf("sine");
+    wavs.set("sine.binary64-as-binary32", makeWav({ rate, channels: 2, samples: Array.from({ length: 2 * FRAMES }, () => 0) }));
+    const verdict = judge(corpus({ wavs }));
+    expect(verdict.lines).toStrictEqual([
+      expect.stringMatching(/^ok {7}sine binary64 /),
+      `FAIL     sine binary64-as-binary32: sample rate (case): the WAV file has ${String(rate)}, expected 8000`,
+      `FAIL     sine binary64-as-binary32: sample rate (expectations): the WAV file has ${String(rate)}, expected 8000`,
+      expect.stringMatching(/^ok {7}sine binary32 /),
+    ]);
+    expect(verdict.failures).toBe(2);
+  });
+
   test("refuses a WAV file of another sample width than its format's, without hashing it", () => {
     const wavs = wavsOf("sine");
     wavs.set("sine.binary64", given32());

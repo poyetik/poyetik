@@ -117,12 +117,30 @@ function read(vector: unknown): Vector {
 const vectors = once((): readonly Vector[] => list(SPEC, "vectors").map(read));
 
 test("reads every known-answer vector of the specification, in every render format, and every kind of refusal", () => {
-  expect(Object.keys(typeof SPEC === "object" && SPEC !== null ? SPEC : {}).sort()).toStrictEqual(["refused_modes", "refused_shapes", "scheme", "vectors"]);
+  expect(Object.keys(typeof SPEC === "object" && SPEC !== null ? SPEC : {}).sort()).toStrictEqual(["refused_modes", "refused_rates", "refused_shapes", "scheme", "vectors"]);
   expect(text(SPEC, "scheme")).toBe("render-hash/2");
-  expect(vectors().length).toBeGreaterThanOrEqual(8);
+  expect(vectors().length).toBeGreaterThanOrEqual(9);
+  // The engine's bounds, `audio_core::SampleRate::MIN` and `MAX`: a vector at each, and a refused rate one past each.
+  expect(vectors().map((vector) => vector.wav.rate)).toEqual(expect.arrayContaining([8000, 384_000]));
+  expect(list(SPEC, "refused_rates").map((raw) => integer(raw, "rate"))).toStrictEqual([7999, 384_001]);
   expect(new Set(vectors().map((vector) => vector.format))).toStrictEqual(new Set(RENDER_FORMATS));
   expect(list(SPEC, "refused_modes").length).toBeGreaterThanOrEqual(4);
   expect(list(SPEC, "refused_shapes").length).toBeGreaterThanOrEqual(2);
+});
+
+test.each(list(SPEC, "refused_rates").map((raw) => ({ name: text(raw, "name"), raw })))("refuses the rate of $name, outside the engine's, and nothing else of it", ({ raw }) => {
+  const refused = { ...input(raw), reason: text(raw, "reason") };
+  expect(() => renderHash(refused.wav, refused.format, refused.mode)).toThrow(new RangeError(refused.reason));
+  // The rate is its only fault: the same render at 48 kHz is hashed.
+  expect(renderHash({ ...refused.wav, rate: 48_000 }, refused.format, refused.mode)).toMatch(/^[0-9a-f]{64}$/u);
+});
+
+test.each([8000.5, Number.NaN])("refuses the sample rate %d, which is not a whole number of hertz", (rate) => {
+  const [vector] = vectors();
+  if (vector === undefined) {
+    throw new Error("no vector");
+  }
+  expect(() => renderHash({ ...vector.wav, rate }, vector.format, vector.mode)).toThrow(new RangeError(`invalid sample rate: ${String(rate)} Hz (supported: 8000 to 384000 Hz)`));
 });
 
 test.each(list(SPEC, "refused_shapes").map((raw) => ({ name: text(raw, "name"), raw })))("refuses the shape $name, which is not whole frames", ({ raw }) => {

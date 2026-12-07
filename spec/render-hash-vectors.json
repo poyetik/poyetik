@@ -102,7 +102,7 @@
     },
     {
       "name": "every-option",
-      "description": "Every option of the arithmetic mode on (fused multiply-add, reassociable operations, platform math functions), one binary64 sample of 1, mono at 8 000 Hz.",
+      "description": "Every option of the arithmetic mode on (fused multiply-add, reassociable operations, platform math functions), one binary64 sample of 1, mono at 8 000 Hz, the lowest sample rate the engine supports.",
       "format": "binary64",
       "arithmetic_mode": "0000000000000007",
       "rate": 8000,
@@ -123,6 +123,19 @@
       "samples": [],
       "bytes": "72656e6465722d686173682f322020000000000000000080bb000000000000000000000000000000000000",
       "sha256": "4cf4fe6dd7048fb7aa9e7bb77fd0fcab7b90a82aa7847e7820ac26271422511c"
+    },
+    {
+      "name": "highest-rate",
+      "description": "The highest sample rate the engine supports, 384 000 Hz: one binary32 sample of 0.5, mono, the strict mode.",
+      "format": "binary32",
+      "arithmetic_mode": "0000000000000000",
+      "rate": 384000,
+      "channels": 1,
+      "samples": [
+        "3f000000"
+      ],
+      "bytes": "72656e6465722d686173682f322020000000000000000000dc0500010000000000000001000000000000000000003f",
+      "sha256": "d0b1b7f056b9f99e7adb9a3b678a0c260d2c1c948db3a47d426ab3f7403f1b4e"
     }
   ],
   "refused_modes": [
@@ -177,6 +190,32 @@
         "3ff0000000000000"
       ],
       "reason": "1 samples are not whole frames of 0 channels"
+    }
+  ],
+  "refused_rates": [
+    {
+      "name": "below-lowest-rate",
+      "description": "7 999 Hz, one hertz below the lowest sample rate the engine supports: no render exists at it.",
+      "format": "binary32",
+      "arithmetic_mode": "0000000000000000",
+      "rate": 7999,
+      "channels": 1,
+      "samples": [
+        "3f000000"
+      ],
+      "reason": "invalid sample rate: 7999 Hz (supported: 8000 to 384000 Hz)"
+    },
+    {
+      "name": "above-highest-rate",
+      "description": "384 001 Hz, one hertz above the highest sample rate the engine supports: no render exists at it.",
+      "format": "binary64",
+      "arithmetic_mode": "0000000000000000",
+      "rate": 384001,
+      "channels": 1,
+      "samples": [
+        "3ff0000000000000"
+      ],
+      "reason": "invalid sample rate: 384001 Hz (supported: 8000 to 384000 Hz)"
     }
   ]
 }

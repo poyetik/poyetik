@@ -139,6 +139,9 @@ const REFUSED: readonly { readonly name: string; readonly mode: bigint; readonly
 /** Every shape the specification says is not a render, with the reason a reader gives. */
 const SHAPES: readonly (Input & { readonly reason: string })[] = list(SPEC, "refused_shapes").map((entry) => ({ ...input(entry), reason: text(entry, "reason") }));
 
+/** Every rate the specification says no render has, one past each bound of the engine's, with the reason a reader gives. */
+const RATES: readonly (Input & { readonly reason: string })[] = list(SPEC, "refused_rates").map((entry) => ({ ...input(entry), reason: text(entry, "reason") }));
+
 /**
  * {@link renderHash} called with any samples and any render format, as plain JavaScript or
  * data read at run time calls it: its types accept only samples of the format's width.
@@ -147,12 +150,21 @@ const anyPair: { hash(rate: number, channels: number, samples: Samples, format: 
 
 describe("renderHash", () => {
   test("reads every known-answer vector of the specification, and every kind of refusal", () => {
-    expect(Object.keys(typeof SPEC === "object" && SPEC !== null ? SPEC : {}).sort()).toStrictEqual(["refused_modes", "refused_shapes", "scheme", "vectors"]);
+    expect(Object.keys(typeof SPEC === "object" && SPEC !== null ? SPEC : {}).sort()).toStrictEqual(["refused_modes", "refused_rates", "refused_shapes", "scheme", "vectors"]);
     expect(text(SPEC, "scheme")).toBe("render-hash/2");
-    expect(VECTORS.length).toBeGreaterThanOrEqual(8);
+    expect(VECTORS.length).toBeGreaterThanOrEqual(9);
+    // The engine's bounds, `audio_core::SampleRate::MIN` and `MAX`: a vector at each, and a refused rate one past each.
+    expect(VECTORS.map((vector) => vector.rate)).toEqual(expect.arrayContaining([8000, 384_000]));
+    expect(RATES.map((refused) => refused.rate)).toStrictEqual([7999, 384_001]);
     expect(new Set(VECTORS.map((vector) => vector.format))).toStrictEqual(new Set(RENDER_FORMATS));
     expect(REFUSED.length).toBeGreaterThanOrEqual(4);
     expect(SHAPES.length).toBeGreaterThanOrEqual(2);
+  });
+
+  test.each(RATES)("refuses the rate of $name, outside the engine's, and nothing else of it", async (refused) => {
+    await expect(anyPair.hash(refused.rate, refused.channels, refused.samples, refused.format, refused.mode)).rejects.toThrow(new RangeError(refused.reason));
+    // The rate is its only fault: the same render at 48 kHz is hashed.
+    expect(await anyPair.hash(48_000, refused.channels, refused.samples, refused.format, refused.mode)).toMatch(/^[0-9a-f]{64}$/u);
   });
 
   test.each(SHAPES)("refuses the shape $name, which is not whole frames", async (shape) => {
@@ -227,8 +239,8 @@ describe("renderHash", () => {
     expect(await renderHash(48_000, 2, wide.subarray(1, 5), "binary64", 0n)).toBe(await renderHash(48_000, 2, new Float64Array([0, 0.5, -0.5, 1]), "binary64", 0n));
   });
 
-  test.each([44_100.5, -1, 2 ** 32, Number.NaN])("refuses the sample rate %d, which is not a 32-bit unsigned integer", async (rate) => {
-    await expect(renderHash(rate, 1, new Float32Array(), "binary32", 0n)).rejects.toThrow(new RangeError(`the sample rate must be a whole number from 0 to 4294967295, not ${String(rate)}`));
+  test.each([44_100.5, 8000.5, 383_999.5, Number.NaN, 0, -1, 2 ** 32, Number.POSITIVE_INFINITY])("refuses the sample rate %d, which is not one the engine supports", async (rate) => {
+    await expect(renderHash(rate, 1, new Float32Array(), "binary32", 0n)).rejects.toThrow(new RangeError(`invalid sample rate: ${String(rate)} Hz (supported: 8000 to 384000 Hz)`));
   });
 
   test.each([1.5, -1, Number.NaN, 2 ** 53])("refuses the channel count %d", async (channels) => {
@@ -249,14 +261,14 @@ describe("renderHash", () => {
 
   test("accepts the edges of each domain", async () => {
     // Independent values (Python hashlib).
-    expect(await renderHash(0, 0, new Float64Array(), "binary64", 0n)).toBe("6447e2f7a6ae9ef2eff5242dc39b9f760b005aca865abd0dfccdabaa00072dc5");
-    expect(await renderHash(0xff_ff_ff_ff, 2 ** 53 - 1, new Float32Array(), "binary32", 2n ** 3n - 1n)).toBe("ee57da60938c3aded8540a4fa8aed5839e765e6b2ba4029b13929dcd641f4f7b");
+    expect(await renderHash(8000, 0, new Float64Array(), "binary64", 0n)).toBe("b814377abd8d129f61c2bc649f28eb910a4d72d50576fcf3301d2a7bfd7f6afb");
+    expect(await renderHash(384_000, 2 ** 53 - 1, new Float32Array(), "binary32", 2n ** 3n - 1n)).toBe("b7fe9b7b4b7414392bc71fd0b171e7249e6b6462fc4349a0555d1f6a4f4ed82a");
     expect(await renderHash(48_000, 2, new Float32Array(4), "binary64-as-binary32", 0n)).toBe("4fcbb6a883cfb323f730917e171b7490b147b772d184ced277258bfaeea76d07");
     expect(await renderHash(48_000, 2, new Float64Array(4), "binary64", 0n)).toBe("73710d443a2641f3299af7a7782a6b16c2ff1e7482ceb638517662df14cbfbc6");
   });
 
   test("is 64 lowercase hex digits", async () => {
-    expect(await renderHash(1, 1, new Float32Array([1e-45]), "binary32", 0n)).toMatch(/^[0-9a-f]{64}$/);
+    expect(await renderHash(8000, 1, new Float32Array([1e-45]), "binary32", 0n)).toMatch(/^[0-9a-f]{64}$/);
   });
 });
 

@@ -67,6 +67,12 @@ export function interleave(channels: readonly Float32Array[]): Float32Array {
   return new Float32Array(interleaved(channels, Float32Array.BYTES_PER_ELEMENT));
 }
 
+/** The lowest sample rate the engine supports, in hertz (`audio_core::SampleRate::MIN`): the render hash refuses any rate below it. */
+const MIN_RATE = 8000;
+
+/** The highest sample rate the engine supports, in hertz (`audio_core::SampleRate::MAX`): the render hash refuses any rate above it. */
+const MAX_RATE = 384_000;
+
 /**
  * Interleaves binary64 channels into one array, frame after frame, bit for bit.
  * @throws {RangeError} when the channels differ in length.
@@ -84,8 +90,9 @@ export function interleave64(channels: readonly Float64Array[]): Float64Array {
  * Samples are read as bits, never as numbers, so that no value (not even a NaN) changes.
  * The mode has no default: it is a fact the hash records, stated by every caller (the
  * module's renders are {@link STRICT}). Rejects with a `RangeError`, rather than hashing
- * something else than what was asked, when `rate` is not a 32-bit unsigned integer (any
- * such rate: the scheme does not restrict it to the rates the engine runs at), when
+ * something else than what was asked, when `rate` is not a whole number of hertz from
+ * 8000 to 384000, the rates the engine supports (`audio_core::SampleRate::MIN` and `MAX`; no
+ * render exists at another), when
  * `channels` is not a whole number from 0 to 2^53 - 1, when `samples` are not whole
  * frames of `channels` channels (no sample at all without a channel), when `format` is
  * not a render format (from plain JavaScript), when their type is not the one of `format`
@@ -96,8 +103,8 @@ export function interleave64(channels: readonly Float64Array[]): Float64Array {
 export function renderHash(rate: number, channels: number, samples: Float64Array, format: "binary64", mode: bigint): Promise<string>;
 export function renderHash(rate: number, channels: number, samples: Float32Array, format: Binary32Format, mode: bigint): Promise<string>;
 export async function renderHash(rate: number, channels: number, samples: Samples, format: RenderFormat, mode: bigint): Promise<string> {
-  if (!Number.isInteger(rate) || rate < 0 || rate > 0xff_ff_ff_ff) {
-    throw new RangeError(`the sample rate must be a whole number from 0 to 4294967295, not ${String(rate)}`);
+  if (!Number.isInteger(rate) || rate < MIN_RATE || rate > MAX_RATE) {
+    throw new RangeError(`invalid sample rate: ${String(rate)} Hz (supported: ${String(MIN_RATE)} to ${String(MAX_RATE)} Hz)`);
   }
   if (!Number.isSafeInteger(channels) || channels < 0) {
     throw new RangeError(`the channel count must be a whole number from 0 to 2^53 - 1, not ${String(channels)}`);

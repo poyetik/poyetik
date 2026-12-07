@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The render hash's vectors (`spec/render-hash-vectors.json`) gain one at 384 000 Hz, the highest sample rate the engine supports, beside the one at 8 000 Hz, and a list of rates every implementation refuses, one hertz past each bound with the reason it gives, which every suite reads (#24 step 4).
+
+### Changed
+
+- **Breaking (`@poyetik/audio-wasm`):** `renderHash` refuses a sample rate outside the engine's, 8 000 to 384 000 Hz (`SampleRate::MIN` and `SampleRate::MAX` of `audio-core`, the source of both bounds), with the reason `audio-core` gives, `invalid sample rate: <r> Hz (supported: 8000 to 384000 Hz)`, where it accepted any 32-bit rate; the oracle's `renderHash` refuses it alike, its judge reporting a WAV file at another rate than its case's without hashing it, and Rust's `render_hash` takes a `SampleRate`: a hash names a render, and no render exists at another rate (`spec/render-hash.md`, #24 step 4).
+
 ## [0.30.2] - 2026-12-08
 
 ### Changed

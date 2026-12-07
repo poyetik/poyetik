@@ -122,6 +122,11 @@ function judgeRender(declared: Case, expectation: Expectation, joined: Joined, r
     // Neither its hash nor its signal can be read in this format.
     return { problems };
   }
+  if (wav.rate !== declared.rate) {
+    // Its hash cannot be the reference's, which hashes the case's rate, and the render hash
+    // refuses a rate the engine does not run at; its signal is not the case's either.
+    return { problems };
+  }
   const hash = renderHash(wav, render.format, STRICT);
   if (hash !== render.reference) {
     problems.push(`hash: the WAV file hashes to ${hash}, the reference is ${render.reference}`);

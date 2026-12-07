@@ -5,7 +5,7 @@ extern crate alloc;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
-use audio_core::{ArithmeticMode, MODE, RenderFormat, SampleRate};
+use audio_core::{ArithmeticMode, CoreError, MODE, RenderFormat, SampleRate};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -75,7 +75,13 @@ fn spec() -> Value {
     keys.sort_unstable();
     assert_eq!(
         keys,
-        ["refused_modes", "refused_shapes", "scheme", "vectors"],
+        [
+            "refused_modes",
+            "refused_rates",
+            "refused_shapes",
+            "scheme",
+            "vectors"
+        ],
         "every key of the vectors file is read"
     );
     json
@@ -147,7 +153,7 @@ fn reproduces_the_known_answer_vectors_of_the_specification() {
     let json = spec();
     assert_eq!(text(&json, "scheme").as_bytes(), TAG, "same scheme");
     let vectors = json["vectors"].as_array().expect("a list of vectors");
-    assert!(vectors.len() >= 8, "every vector is read");
+    assert!(vectors.len() >= 9, "every vector is read");
     let mut formats = Vec::new();
     for vector in vectors {
         let name = text(vector, "name");
@@ -166,6 +172,13 @@ fn reproduces_the_known_answer_vectors_of_the_specification() {
     }
     for format in RenderFormat::ALL {
         assert!(formats.contains(&format.name()), "a vector of {format}");
+    }
+    let rates: Vec<u64> = vectors
+        .iter()
+        .map(|vector| number(vector, "rate"))
+        .collect();
+    for bound in [SampleRate::MIN, SampleRate::MAX] {
+        assert!(rates.contains(&u64::from(bound)), "a vector at {bound} Hz");
     }
 }
 
@@ -191,6 +204,45 @@ fn refuses_every_shape_of_the_specification_that_is_not_whole_frames() {
             "{name}: what it was given"
         );
     }
+}
+
+#[test]
+fn refuses_every_rate_of_the_specification_outside_the_engines() {
+    // `render_hash` takes a `SampleRate`: a rate outside the engine's is refused where
+    // that type is made, with the reason every implementation gives.
+    let json = spec();
+    let refused = json["refused_rates"].as_array().expect("a list of rates");
+    assert!(refused.len() >= 2, "every refused rate is read");
+    for vector in refused {
+        let name = text(vector, "name");
+        let hz = u32::try_from(number(vector, "rate")).expect("u32");
+        let error = SampleRate::new(hz).expect_err(name);
+        assert_eq!(error, CoreError::InvalidSampleRate(hz), "{name}: the error");
+        assert_eq!(
+            error.to_string(),
+            text(vector, "reason"),
+            "{name}: its reason"
+        );
+        // The rate is its only fault: the same render at 48 kHz is hashed.
+        let mut at_48_khz = vector.clone();
+        at_48_khz["rate"] = Value::from(48_000_u32);
+        assert!(
+            hash_of(&at_48_khz).is_ok(),
+            "{name}: whole frames of a known mode"
+        );
+    }
+    let rates: Vec<u64> = refused
+        .iter()
+        .map(|vector| number(vector, "rate"))
+        .collect();
+    assert_eq!(
+        rates,
+        [
+            u64::from(SampleRate::MIN) - 1,
+            u64::from(SampleRate::MAX) + 1
+        ],
+        "one rate past each bound"
+    );
 }
 
 #[test]

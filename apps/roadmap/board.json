@@ -588,7 +588,7 @@
         },
         {
           "title": "Render hash: the three implementations accept different sample rates (whole frames are now refused alike); align the rate domains, with a refused vector per bound",
-          "done": false
+          "done": true
         },
         {
           "title": "Public types before the SDKs: port indices and case frames are pointer-wide (use u16 and u32), REGISTRY's type holds the box count (use a slice), and test-only items are pub (make them pub(crate)); and the other public types still pointer-wide in the host-facing reports and stage (FirstReplaced's channel, CoreError::StageChannels's plan, the latency() of OutputStage, TruePeakLimiter, Renderer, Engine and Instance, and the channels() of all of them but TruePeakLimiter (u16 already), Plan::channels, OutputStage::new's channel count (a channel type bounded by MAX_CHANNELS, shared with TruePeakLimiter::new and Plan::channels, so that no constructor of the stage accepts more than 512 or panics on allocation; tested at 512 and 513), Detector's phases, taps and delay, the C interface's engine_latency), held by a gate refusing a pointer-wide type in a public signature of the libraries, with its fixture",

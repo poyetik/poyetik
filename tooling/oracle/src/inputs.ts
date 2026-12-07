@@ -21,11 +21,12 @@ export class InputError extends Error {
 
 /**
  * Lowest sample rate the engine supports, in hertz (`audio_core::SampleRate::MIN`): a
- * case or an expectation below it is refused, as `audio-cli` refuses the case.
+ * case or an expectation below it is refused, as `audio-cli` refuses the case, and the
+ * render hash refuses a WAV file below it (`renderHash` in `hash.ts`).
  */
 export const MIN_RATE = 8000;
 
-/** Highest sample rate the engine supports, in hertz (`audio_core::SampleRate::MAX`). */
+/** Highest sample rate the engine supports, in hertz (`audio_core::SampleRate::MAX`): refused above it alike. */
 export const MAX_RATE = 384_000;
 
 /** The modes of a case's output stage (`spec/engine-design.md`, decision 12). */
