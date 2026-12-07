@@ -250,14 +250,13 @@ fn constant(operand: &str, kind: FloatType) -> Result<Option<Tested>, String> {
         return Ok(None);
     }
     let value = if let Some(hex) = operand.strip_prefix("f0x") {
-        let bits = hex
-            .chars()
-            .try_fold(0_u64, |bits, digit| {
-                digit
-                    .to_digit(16)
-                    .map(|value| (bits << 4_u32) | u64::from(value))
+        // Hexadecimal digits only, as many as the type's: the standard parser alone would
+        // also read a leading `+`.
+        let bits = Some(hex)
+            .filter(|digits| {
+                digits.len() == kind.digits && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
             })
-            .filter(|_| hex.len() == kind.digits)
+            .and_then(|digits| u64::from_str_radix(digits, 16).ok())
             .ok_or_else(|| format!("a hexadecimal constant the gate does not read: {operand}"))?;
         // A float's constant is its own bits (the low four bytes), widened exactly.
         if kind.digits == 8 {

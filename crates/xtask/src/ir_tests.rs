@@ -304,6 +304,11 @@ fn refuses_every_operand_it_does_not_read() {
             "  %c = fcmp olt float %x, f0x0080000G",
             "a hexadecimal constant the gate does not read: f0x0080000G",
         ),
+        (
+            // A sign the standard parser reads, as many characters as a float's digits.
+            "  %c = fcmp olt float %x, f0x+0800000",
+            "a hexadecimal constant the gate does not read: f0x+0800000",
+        ),
     ] {
         refused(body, why);
     }
