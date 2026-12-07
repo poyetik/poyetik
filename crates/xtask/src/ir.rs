@@ -316,13 +316,22 @@ pub(crate) fn linked_functions(module: &[u8]) -> Result<Vec<String>, String> {
             .ok_or("not a WebAssembly module of version 1")?,
     };
     let mut names = None;
-    while !reader.bytes.is_empty() {
+    // Each section and subsection takes at least one byte, so a module holds no more of
+    // them than its bytes: a bound that never ends a correct read early, and ends one that
+    // reads nothing, as a reader taking no byte would.
+    for _ in 0..module.len() {
+        if reader.bytes.is_empty() {
+            break;
+        }
         let id = reader.byte()?;
         let mut section = Reader {
             bytes: reader.take()?,
         };
         if id == 0 && section.take()? == b"name" {
-            while !section.bytes.is_empty() {
+            for _ in 0..module.len() {
+                if section.bytes.is_empty() {
+                    break;
+                }
                 let sub = section.byte()?;
                 let mut content = Reader {
                     bytes: section.take()?,
