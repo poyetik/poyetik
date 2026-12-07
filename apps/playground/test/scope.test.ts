@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { HISTORY_SECONDS } from "../src/settings.ts";
 import { WINDOW_SECONDS } from "../src/Oscilloscope.tsx";
-import { crossingSpan, frequency, MAX_FREQUENCY_RATIO, MIN_PERIODS, peak, risingCrossings, scopeScene } from "../src/scope.ts";
+import { crossingSpan, frequency, MAX_FREQUENCY_RATIO, MIN_PERIODS, MIN_SPAN_SECONDS, peak, risingCrossings, scopeScene } from "../src/scope.ts";
 import { SAMPLE_RATES } from "./matrix.ts";
 
 /**
@@ -105,9 +105,19 @@ describe("frequency", () => {
     const at = (hertz: number): number | undefined => frequency(sine(hertz, 48_000, 4096, 0.3), 48_000);
     expect(at(2399)).toBeDefined();
     expect(at(2401)).toBeUndefined();
-    // Exactly a twentieth (a square of period 20 samples at 48 kHz) is still measured.
-    const edge = Float32Array.from({ length: 101 }, (_empty, index) => (index % 20 < 10 ? -1 : 1));
+    // Exactly a twentieth (a square of period 20 samples at 48 kHz, ten periods: 200
+    // samples, past the shortest span of 192) is still measured.
+    const edge = Float32Array.from({ length: 221 }, (_empty, index) => (index % 20 < 10 ? -1 : 1));
     expect(frequency(edge, 48_000)).toBe(2400);
+  });
+
+  test("measures over exactly the shortest span", () => {
+    // Three periods of 20 samples at 15 kHz, a twentieth of the rate: crossings at 9.5,
+    // 29.5, 49.5 and 69.5, 60 samples apart, exactly 4 ms.
+    expect(15_000 * MIN_SPAN_SECONDS).toBe(60);
+    const shortest = Float32Array.from({ length: 71 }, (_empty, index) => (index % 20 < 10 ? -1 : 1));
+    expect(crossingSpan(shortest)).toStrictEqual({ periods: 3, span: 60 });
+    expect(frequency(shortest, 15_000)).toBe(750);
   });
 
   /** 64 phases spread over a whole period, in radians: a domain claim holds at every phase, not a few. */
@@ -122,13 +132,11 @@ describe("frequency", () => {
 
   test("is within 0.05 Hz everywhere in its domain, at every rate of the matrix", () => {
     // The readout rounds to a tenth of a hertz: from an estimate within 0.05 Hz, it shows
-    // a value within 0.1 Hz of the truth (the rounding adds at most 0.05 Hz). The
-    // estimator itself is far more precise. Linear interpolation misplaces a zero crossing
-    // of a sine by at most sqrt(3)/108 h^3 rad (h = 2 pi f / rate, at most pi/10 at a
-    // twentieth of the rate), only the first and last crossings count, and the span is at
-    // least three periods: at most about 1.9e-3 Hz, at every rate. Measured: 1.93e-3 Hz at
-    // worst, over 45 frequencies from the floor to a twentieth of the rate, 256 phases and
-    // every rate of the matrix.
+    // a value within 0.1 Hz of the truth (the rounding adds at most 0.05 Hz). Over a whole
+    // history the estimator is far more precise: its span is the history less at most a
+    // period, and the bound of MIN_SPAN_SECONDS's derivation falls with the span.
+    // Measured: 1.93e-3 Hz at worst, over 45 frequencies from the floor to a twentieth of
+    // the rate, 256 phases and every rate of the matrix. The shortest span is tested below.
     for (const rate of SAMPLE_RATES) {
       const count = Math.round(HISTORY_SECONDS * rate);
       for (const hertz of [floor(rate) * 1.001, 100, 440, 1000, rate * MAX_FREQUENCY_RATIO * 0.99].filter((candidate) => candidate <= rate * MAX_FREQUENCY_RATIO)) {
@@ -140,6 +148,94 @@ describe("frequency", () => {
       }
     }
   }, MATRIX_TIMEOUT);
+
+  /**
+   * The bound of MIN_SPAN_SECONDS's derivation on the error of `frequency`, in hertz, for a
+   * sine at `ratio` of the rate whose first and last rising crossings are `seconds` apart:
+   * `√3 h² r / (54 T)`, with `h = 2π r`. Written here from the derivation, not read from
+   * the code.
+   */
+  const bound = (ratio: number, seconds: number): number => {
+    const radians = 2 * Math.PI * ratio;
+    return (Math.sqrt(3) * radians * radians * ratio) / (54 * seconds);
+  };
+
+  /**
+   * A sine of `periods` periods at `rate` whose first and last rising crossings fall where
+   * linear interpolation misplaces them most, in opposite directions: the first at a
+   * fraction `1/2 - 1/√12` of a sample past sample 1, the last at `1/2 + 1/√12` past an
+   * integer `whole` samples later, so `periods` periods last `whole + 1/√3` samples. Ends
+   * one sample after the last crossing, so it holds no other rising crossing.
+   */
+  const worstSine = (whole: number, periods: number): { readonly samples: Float32Array; readonly period: number } => {
+    const period = (whole + 1 / Math.sqrt(3)) / periods;
+    const first = 1 + 1 / 2 - 1 / Math.sqrt(12);
+    const count = Math.ceil(first + periods * period) + 1;
+    const samples = new Float32Array(count);
+    for (let index = 0; index < count; index += 1) {
+      samples[index] = Math.sin((2 * Math.PI * (index - first)) / period);
+    }
+    return { samples, period };
+  };
+
+  test("states the figures of its derivation as the constants give them", () => {
+    expect(MIN_SPAN_SECONDS * 1000).toBe(4);
+    expect(bound(MAX_FREQUENCY_RATIO, 1).toExponential(2)).toBe("1.58e-4");
+    expect(((bound(MAX_FREQUENCY_RATIO, 1) / 0.05) * 1000).toFixed(2)).toBe("3.17");
+    expect(bound(MAX_FREQUENCY_RATIO, MIN_SPAN_SECONDS).toFixed(3)).toBe("0.040");
+    const threePeriods = MIN_PERIODS / (MAX_FREQUENCY_RATIO * 48_000);
+    expect((threePeriods * 1000).toFixed(2)).toBe("1.25");
+    expect(bound(MAX_FREQUENCY_RATIO, threePeriods).toFixed(3)).toBe("0.127");
+  });
+
+  test("is within 0.05 Hz at its shortest span where interpolation errs most, and the bound holds there to 1%, at every rate of the matrix", () => {
+    for (const rate of SAMPLE_RATES) {
+      // The fewest whole samples past the shortest span, at least MIN_PERIODS periods of
+      // at least 20 samples (a twentieth of the rate at most), with as many periods as
+      // fit in it at 20 samples each: the highest ratio at the shortest span.
+      const whole = Math.max(Math.ceil(rate * MIN_SPAN_SECONDS - 1 / Math.sqrt(3)), MIN_PERIODS * 20);
+      const periods = Math.max(MIN_PERIODS, Math.floor((whole + 1 / Math.sqrt(3)) / 20));
+      const { samples, period } = worstSine(whole, periods);
+      expect(period).toBeGreaterThanOrEqual(20);
+      expect(risingCrossings(samples)).toHaveLength(periods + 1);
+      const truth = rate / period;
+      const measured = frequency(samples, rate);
+      expect(measured, `${String(rate)} Hz`).toBeDefined();
+      const error = (measured ?? 0) - truth;
+      expect(error).toBeLessThan(0.05);
+      // The worst case reached: the error is the bound, which the next order exceeds by
+      // 0.41% to 0.49% at these spans and ratios (measured over the matrix), under 1%.
+      const predicted = bound(1 / period, (periods * period) / rate);
+      expect(error).toBeGreaterThanOrEqual(predicted);
+      expect(error).toBeLessThan(predicted * 1.01);
+    }
+  });
+
+  test("measures nothing over a span shorter than 4 ms, at every rate of the matrix", () => {
+    // At the rates where MIN_PERIODS periods at a twentieth of the rate (60 samples) last
+    // 4 ms or more, the periods bind first and the span never does: the others are tested.
+    const spanBinds = SAMPLE_RATES.filter((rate) => rate * MIN_SPAN_SECONDS > MIN_PERIODS * 20);
+    expect(spanBinds.length).toBeGreaterThan(0);
+    for (const rate of spanBinds) {
+      // One sample short of the shortest span, as many periods as fit at 20 samples each.
+      const whole = Math.ceil(rate * MIN_SPAN_SECONDS - 1 / Math.sqrt(3)) - 1;
+      const periods = Math.floor((whole + 1 / Math.sqrt(3)) / 20);
+      expect(periods).toBeGreaterThanOrEqual(MIN_PERIODS);
+      const { samples } = worstSine(whole, periods);
+      expect(risingCrossings(samples)).toHaveLength(periods + 1);
+      expect(frequency(samples, rate), `${String(rate)} Hz`).toBeUndefined();
+    }
+  });
+
+  test("measures nothing over three periods at a twentieth of 48 kHz, where the error reaches 0.12 Hz", () => {
+    // Three periods of 20.19 samples: 1.26 ms, under the shortest span.
+    const { samples, period } = worstSine(60, MIN_PERIODS);
+    const { periods, span } = crossingSpan(samples);
+    expect(periods).toBe(MIN_PERIODS);
+    // Without the shortest span, the estimate would be off by more than the readout allows.
+    expect((periods * 48_000) / span - 48_000 / period).toBeGreaterThan(0.12);
+    expect(frequency(samples, 48_000)).toBeUndefined();
+  });
 
   test("measures from about 47.1 Hz, the floor of the history (47.13 Hz at 8 kHz), and never at three periods per history (35.29 Hz) or fewer", () => {
     expect(SAMPLE_RATES.map((rate) => floor(rate).toFixed(2))).toContain("47.13");

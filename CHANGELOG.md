@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The playground's frequency readout measures only over a span of at least 4 ms between its first and last rising crossings (`MIN_SPAN_SECONDS`, derived in its doc): three periods at a twentieth of the sample rate span 1.25 ms, where `frequency` could be off by up to 0.127 Hz, more than the 0.05 Hz its tenth of a hertz allows; the worst case of the interpolation is tested at every rate of the test matrix.
+
 ## [0.30.1] - 2026-12-08
 
 ### Changed

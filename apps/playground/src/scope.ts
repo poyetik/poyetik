@@ -77,15 +77,35 @@ export const MIN_PERIODS = 3;
 export const MAX_FREQUENCY_RATIO = 1 / 20;
 
 /**
+ * Shortest span measured, between the first and the last rising crossings, in seconds:
+ * 4 ms. Linear interpolation misplaces the zero crossing of a sine that falls a fraction
+ * `p` of a sample after a sample by `h² p (1 - p) (1 - 2p) / 6` samples to third order
+ * (`h = 2π f / rate`, in radians per sample; the sine's curvature is zero at its crossing,
+ * so the error is of third order in `h`; the next order adds less than 1% up to
+ * {@link MAX_FREQUENCY_RATIO}, tested), at most `√3 h² / 108` samples, at
+ * `p = 1/2 ∓ 1/√12`. Only the first and the last crossings count, and their errors can
+ * take opposite signs: the span of `T` seconds is off by at most `√3 h² / 54` samples,
+ * and the frequency `f = r · rate` by at most `√3 h² r / (54 T)` Hz, whatever the rate,
+ * largest at the highest ratio measured, {@link MAX_FREQUENCY_RATIO}: `1.58e-4 / T` Hz.
+ * So 0.05 Hz, the error the readout allows (`readout.ts`), needs `T` of at least 3.17 ms;
+ * 4 ms gives at most 0.040 Hz. Three periods alone are not enough: at a twentieth of
+ * 48 kHz they span 1.25 ms, and can be off by 0.127 Hz. The derivation and the worst case
+ * are tested (`scope.test.ts`).
+ */
+export const MIN_SPAN_SECONDS = 1 / 250;
+
+/**
  * The frequency of a periodic signal, in hertz, from its rising zero crossings (linearly
- * interpolated). Measured only within its domain: at least {@link MIN_PERIODS} periods,
- * and at most {@link MAX_FREQUENCY_RATIO} of the rate, where it is within 0.05 Hz of the
- * truth for a sine at every rate of the test matrix (tested). Above that ratio the linear
- * interpolation of the crossings is biased (1.3 Hz off at 19 kHz and 48 kHz): undefined.
+ * interpolated). Measured only within its domain: at least {@link MIN_PERIODS} periods
+ * spanning at least {@link MIN_SPAN_SECONDS}, and at most {@link MAX_FREQUENCY_RATIO} of
+ * the rate, where it is within 0.05 Hz of the truth for a sine at every rate (derived at
+ * {@link MIN_SPAN_SECONDS}, tested over the rates of the test matrix). Above that ratio
+ * the error grows as the cube of the ratio (1.3 Hz off at 19 kHz and 48 kHz):
+ * undefined.
  */
 export function frequency(samples: Float32Array, rate: number): number | undefined {
   const { periods, span } = crossingSpan(samples);
-  if (periods < MIN_PERIODS) {
+  if (periods < MIN_PERIODS || span < rate * MIN_SPAN_SECONDS) {
     return undefined;
   }
   // Crossings strictly increase: with two or more, the span is positive.
