@@ -893,11 +893,19 @@ fn workspace_static_steps(workspace: CargoWorkspace) -> Vec<Step> {
 
 /// The tests of every crate of `workspace`, the ignored ones included.
 pub(crate) fn workspace_tests_step(workspace: CargoWorkspace) -> Step {
+    tests_step(workspace, &["--workspace"])
+}
+
+/// The tests of the crates of `workspace` that `selection` selects (`--workspace`, or a
+/// `--package` of each), the ignored ones included: the one command of
+/// [`workspace_tests_step`] and of the light check's tests narrowed to the crates a push
+/// reaches.
+pub(crate) fn tests_step(workspace: CargoWorkspace, selection: &[&str]) -> Step {
     cargo_step(
         "Rust tests",
         workspace,
         "test",
-        &["--workspace", "--locked", "--", INCLUDE_IGNORED],
+        &[selection, &["--locked", "--", INCLUDE_IGNORED]].concat(),
     )
 }
 

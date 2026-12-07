@@ -37,7 +37,7 @@ use crate::{
     runner::Runner,
     steps::{
         Action, Cmd, Failure, Step, checked_doc_tests, full_order, gates_steps, opening_gates,
-        safe_message, tree_recorded_step, tree_unchanged_step, workspace_tests_step,
+        safe_message, tests_step, tree_recorded_step, tree_unchanged_step,
     },
     workspace::{
         CargoWorkspace, Mode, PACKAGES, Package, RUST_CRATES, WASM_PACKAGES, pathspec_matches,
@@ -326,7 +326,7 @@ pub(crate) fn light_selection(
 /// check ran first); the formatting and lints of each workspace; the builds of the full
 /// check's Rust part that build a crate of `crates` (the libraries for each portability
 /// target, the native code for each architecture); for the crates of each workspace in
-/// `crates`, their tests ([`workspace_tests_step`] narrowed to them), then, after the proof
+/// `crates`, their tests ([`tests_step`] narrowed to them), then, after the proof
 /// that rustdoc checks the error codes ([`Action::DocCodesChecked`]), their doc tests with
 /// each `compile_fail` code checked; the coverage of `crates`; the JavaScript setup and every
 /// setup `packages` need (the builds they read, the conformance export), then their checks
@@ -427,26 +427,11 @@ pub(crate) fn light_steps(crates: &BTreeSet<&str>, packages: &[Package]) -> Vec<
     steps
 }
 
-/// The full check's tests of `workspace` ([`workspace_tests_step`]), of the crates `names`
-/// only: its `--workspace` replaced by a `--package` of each.
+/// The full check's tests of `workspace` ([`tests_step`]), of the crates `names` only: its
+/// `--workspace` replaced by a `--package` of each.
 fn narrowed_tests(workspace: CargoWorkspace, names: &[&str]) -> Step {
-    let mut step = workspace_tests_step(workspace);
-    if let Action::Run(cmd) = &mut step.action {
-        cmd.args = cmd
-            .args
-            .iter()
-            .flat_map(|arg| {
-                if arg == "--workspace" {
-                    names
-                        .iter()
-                        .flat_map(|name| ["--package".to_owned(), (*name).to_owned()])
-                        .collect()
-                } else {
-                    vec![arg.clone()]
-                }
-            })
-            .collect();
-    }
+    let selection: Vec<&str> = names.iter().flat_map(|name| ["--package", name]).collect();
+    let mut step = tests_step(workspace, &selection);
     step.name = format!("{}, of the crates reached: {}", step.name, names.join(", "));
     step
 }
