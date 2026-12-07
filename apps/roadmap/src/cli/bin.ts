@@ -1,7 +1,8 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { BoardError } from "../lib/board.ts";
 import { exitAfterStreamFailure, failure, guardStreams, localDate, run } from "./cli.ts";
+import { replaceFile } from "./files.ts";
 
 /** The board file named by the environment, when `ROADMAP_FILE` is set (tests, other boards). */
 const configured = process.env["ROADMAP_FILE"];
@@ -34,7 +35,8 @@ if (configured === "") {
     read: () => onFile("read", () => new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(file))),
     write: (text) => {
       onFile("write", () => {
-        writeFileSync(file, text);
+        // Beside the board, so that the rename stays on its file system; named by this process.
+        replaceFile(file, `${file}.${String(process.pid)}.tmp`, text);
       });
     },
     out: (line) => {

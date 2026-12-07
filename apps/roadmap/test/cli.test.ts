@@ -282,7 +282,7 @@ describe("move", () => {
     expect(cli.err).toEqual([`error: invalid position: ${position} (see: pnpm roadmap help)`]);
   });
 
-  it.each(["0", "007", "01", "-1", "1a", "a1", "", "1.5", " 1"])("rejects a position that is not a whole number from 1 without leading zeros: %j", (position) => {
+  it.each(["0", "007", "01", "-1", "1a", "a1", "", "1.5", " 1", "9007199254740992", "100000000000000000000"])("rejects a position that is not a whole number from 1 without leading zeros: %j", (position) => {
     const cli = seeded();
     expect(run(["move", "1", "done", `--position=${position}`], cli.io)).toBe(2);
     expect(cli.err).toEqual([`error: invalid position: ${position} (see: pnpm roadmap help)`]);

@@ -652,7 +652,7 @@
         },
         {
           "title": "Roadmap board file: it is written in place (write a temporary file, then rename); parseBoard trims texts so validate passes a board the next command rewrites (refuse untrimmed text, compare with the serialization); keys are compared joined (compare as sets); step numbers and positions are unbounded and 007 is accepted; year 0000 and createdAt after updatedAt pass; the page imports board.json through the JSON plugin (parse it with JSON.parse)",
-          "done": false
+          "done": true
         },
         {
           "title": "Roadmap CLI: positions count from 0 and steps from 1 (make both 1-based); HELP is typed apart from its tables and the move usage omits --position (build it from the tables); editCard re-implements updateCard; emptyBoard is a test-only export",

@@ -145,6 +145,9 @@ function requireString(value: unknown, field: string): string {
   return requireSafe(value, field);
 }
 
+/** The first day of year 0001 at midnight UTC, in milliseconds: no day of the calendar is before it. */
+const FIRST_DAY = Date.parse("0001-01-01T00:00:00Z");
+
 /**
  * Whether `value` is a day of the calendar written YYYY-MM-DD: its midnight UTC must
  * write itself back as exactly `value`, which refuses other forms ("2026-1-1"), truncated
@@ -154,9 +157,10 @@ function requireString(value: unknown, field: string): string {
  * whose text is a valid day) is refused.
  */
 function isCalendarDay(value: unknown): value is string {
-  // An impossible month is not a time at all (NaN); an impossible day rolls over.
+  // An impossible month is not a time at all (NaN); an impossible day rolls over; the
+  // calendar has no year 0000, the year before 0001 being 1 BC.
   const time = Date.parse(`${String(value)}T00:00:00Z`);
-  return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === value;
+  return !Number.isNaN(time) && time >= FIRST_DAY && new Date(time).toISOString().slice(0, 10) === value;
 }
 
 /** Returns `value` unchanged if it is a valid YYYY-MM-DD calendar day; throws a `BoardError` naming `field` otherwise. */
@@ -182,8 +186,10 @@ function requireColumn(value: unknown): ColumnId {
 function requireExactKeys(value: object, keys: readonly string[], what: string, optional?: string): void {
   const actual = Object.keys(value).sort();
   const expected = [...keys].sort();
-  const required = actual.filter((key) => key !== optional);
-  if (required.join(",") !== expected.join(",")) {
+  // Compared as sets, never joined: a key holding the separator could read as two.
+  const missing = expected.filter((key) => !Object.hasOwn(value, key));
+  const unknown = actual.filter((key) => key !== optional && !expected.includes(key));
+  if (missing.length > 0 || unknown.length > 0) {
     const also = optional === undefined ? "" : ` (and optionally ${optional})`;
     throw new BoardError(`${what}: expected fields ${expected.join(", ")}${also}, got ${actual.join(", ")}`);
   }
@@ -210,6 +216,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/**
+ * Returns `text`, a text of the file read by `read` (`requireText` or `requireString`), as the
+ * file holds it, `raw`; throws a `BoardError` naming `field` when the file's text starts or
+ * ends with a blank, which every command trims: the file holds only what a command writes,
+ * so that `validate` never passes a board the next command would rewrite.
+ */
+function stored(read: (value: unknown, field: string) => string, raw: unknown, field: string): string {
+  const text = read(raw, field);
+  if (text !== raw) {
+    throw new BoardError(`${field} must not start or end with a blank character`);
+  }
+  return text;
+}
+
 /** Validates one stored step; `where` locates it in error messages. */
 function parseStep(raw: unknown, where: string): Step {
   if (!isRecord(raw)) {
@@ -219,7 +239,7 @@ function parseStep(raw: unknown, where: string): Step {
   if (typeof raw["done"] !== "boolean") {
     throw new BoardError(`${where} done must be a boolean`);
   }
-  const step = { title: requireText(raw["title"], `${where} title`), done: raw["done"] };
+  const step = { title: stored(requireText, raw["title"], `${where} title`), done: raw["done"] };
   return "block" in raw ? { ...step, block: requireBlock(raw["block"], `${where} block`) } : step;
 }
 
@@ -248,14 +268,20 @@ function parseCard(raw: unknown, index: number): Card {
     throw new BoardError(`card ${entry}: invalid id`);
   }
   const where = `card ${formatId(id)} (${entry})`;
+  const createdAt = requireDate(raw["createdAt"], `${where} createdAt`);
+  const updatedAt = requireDate(raw["updatedAt"], `${where} updatedAt`);
+  // Days written YYYY-MM-DD compare as text in the order of time.
+  if (updatedAt < createdAt) {
+    throw new BoardError(`${where} updatedAt (${updatedAt}) must not be before its createdAt (${createdAt})`);
+  }
   return {
     id,
-    title: requireText(raw["title"], `${where} title`),
-    description: requireString(raw["description"], `${where} description`),
+    title: stored(requireText, raw["title"], `${where} title`),
+    description: stored(requireString, raw["description"], `${where} description`),
     column: requireColumn(raw["column"]),
-    milestone: requireString(raw["milestone"], `${where} milestone`),
-    createdAt: requireDate(raw["createdAt"], `${where} createdAt`),
-    updatedAt: requireDate(raw["updatedAt"], `${where} updatedAt`),
+    milestone: stored(requireString, raw["milestone"], `${where} milestone`),
+    createdAt,
+    updatedAt,
     steps: parseSteps(raw["tasks"], where),
   };
 }
@@ -288,7 +314,7 @@ export function parseBoard(raw: unknown): Board {
       throw new BoardError(`${formatId(card.id)} must be lower than nextId (${String(nextId)})`);
     }
   }
-  return { version: 1, title: requireText(raw["title"], "title"), nextId, cards: parsed };
+  return { version: 1, title: stored(requireText, raw["title"], "title"), nextId, cards: parsed };
 }
 
 /** Stable serialization (fixed key order, trailing newline) for clean git diffs; a card's steps are written under the file's key `tasks`. */
@@ -448,7 +474,8 @@ export function withStatus(card: Pick<Card, "column" | "steps">): StepWithStatus
 
 /** Parses a 1-based step number typed by a user. */
 export function parseStepNumber(text: string): number {
-  if (!STEP_NUMBER_RE.test(text)) {
+  // Digits without a leading zero, then within the safe integers: "9007199254740993" reads as another number.
+  if (!STEP_NUMBER_RE.test(text) || !Number.isSafeInteger(Number(text))) {
     throw new ArgumentError(`invalid step number: ${text}`);
   }
   return Number(text);

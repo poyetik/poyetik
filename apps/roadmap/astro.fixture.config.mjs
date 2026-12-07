@@ -10,7 +10,8 @@ export default {
   outDir: "./dist-fixture",
   vite: {
     resolve: {
-      alias: [{ find: /^\.\.\/\.\.\/board\.json$/, replacement: fileURLToPath(new URL("./e2e/fixture-board.json", import.meta.url)) }],
+      // The page reads the board's text (`?raw`): the fixture's text in its place.
+      alias: [{ find: /^\.\.\/\.\.\/board\.json\?raw$/, replacement: `${fileURLToPath(new URL("./e2e/fixture-board.json", import.meta.url))}?raw` }],
     },
   },
 };

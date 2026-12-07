@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import type * as Fs from "node:fs";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -93,6 +93,8 @@ describe("bin", () => {
       expect(process.exitCode).toBe(0);
       const saved = parseBoard(JSON.parse(readFileSync(file, "utf8")));
       expect(saved.cards[0]?.createdAt).toBe("2031-07-09");
+      // Replaced at once, through a temporary file beside it, which the rename took away.
+      expect(readdirSync(dir)).toStrictEqual(["board.json"]);
     },
   );
 

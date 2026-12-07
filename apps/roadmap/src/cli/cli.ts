@@ -297,7 +297,8 @@ function toPosition(value: string | undefined): number | undefined {
   if (value === undefined) {
     return undefined;
   }
-  if (!/^[1-9]\d*$/.test(value)) {
+  // Within the safe integers too: "9007199254740993" reads as another number.
+  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) {
     throw new UsageError(`invalid position: ${value}`);
   }
   return Number(value);

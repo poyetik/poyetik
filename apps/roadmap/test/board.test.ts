@@ -153,8 +153,8 @@ describe("card ids", () => {
 });
 
 describe("parseBoard", () => {
-  it("accepts a valid board and trims text", () => {
-    const parsed = parseBoard(rawCard({ title: "  T  ", description: " d ", milestone: " m " }));
+  it("accepts a valid board", () => {
+    const parsed = parseBoard(rawCard({ title: "T", description: "d", milestone: "m" }));
     expect(parsed).toEqual({
       version: 1,
       title: "Project",
@@ -163,12 +163,24 @@ describe("parseBoard", () => {
     });
   });
 
-  it("accepts a board with no cards", () => {
-    expect(parseBoard(raw({ cards: [], nextId: 1 }))).toEqual({ version: 1, title: "Project", nextId: 1, cards: [] });
+  it.each(["  T", "T  ", " T "])("refuses every text of the file that starts or ends with a blank, which a command never writes: %j", (text) => {
+    expectBoardError(() => parseBoard(raw({ title: text })), "title must not start or end with a blank character");
+    expectBoardError(() => parseBoard(rawCard({ title: text })), "card #1 (entry 1) title must not start or end with a blank character");
+    expectBoardError(() => parseBoard(rawCard({ description: text })), "card #1 (entry 1) description must not start or end with a blank character");
+    expectBoardError(() => parseBoard(rawCard({ milestone: text })), "card #1 (entry 1) milestone must not start or end with a blank character");
+    expectBoardError(
+      () => parseBoard(rawCard({ tasks: [{ title: "A", done: true }, { title: text, done: false }] })),
+      "card #1 (entry 1) step 2 title must not start or end with a blank character",
+    );
   });
 
-  it("trims the board title", () => {
-    expect(parseBoard(raw({ title: " P " })).title).toBe("P");
+  it("keeps a blank inside a text, and an empty description or milestone", () => {
+    const parsed = parseBoard(rawCard({ title: "T  U", description: "", milestone: "" }));
+    expect(parsed.cards[0]).toMatchObject({ title: "T  U", description: "", milestone: "" });
+  });
+
+  it("accepts a board with no cards", () => {
+    expect(parseBoard(raw({ cards: [], nextId: 1 }))).toEqual({ version: 1, title: "Project", nextId: 1, cards: [] });
   });
 
   it.each([null, [], "x", 3])("rejects a board that is not an object: %j", (value) => {
@@ -183,6 +195,20 @@ describe("parseBoard", () => {
     expectBoardError(
       () => parseBoard({ ...raw(), extra: true }),
       "board: expected fields cards, nextId, title, version, got cards, extra, nextId, title, version",
+    );
+  });
+
+  it("compares the fields as sets, so that a field holding the separator never reads as two", () => {
+    // Joined with commas, "cards,nextId" and "title,version" read as the four fields expected.
+    expectBoardError(
+      () => parseBoard({ "cards,nextId": [], "title,version": 1 }),
+      "board: expected fields cards, nextId, title, version, got cards,nextId, title,version",
+    );
+    const { tasks, title, ...rest } = stored(card(1, "next"));
+    expect([tasks, title]).toStrictEqual([[], "Card 1"]);
+    expectBoardError(
+      () => parseBoard(raw({ cards: [{ ...rest, "tasks,title": [] }] })),
+      "card entry 1: expected fields column, createdAt, description, id, milestone, tasks, title, updatedAt, got column, createdAt, description, id, milestone, tasks,title, updatedAt",
     );
   });
 
@@ -301,6 +327,26 @@ describe("parseBoard", () => {
       expectBoardError(() => parseBoard(rawCard({ updatedAt: impossible })), "card #1 (entry 1) updatedAt must be a YYYY-MM-DD date");
     }
     expect(parseBoard(rawCard({ updatedAt: "2028-02-29" })).cards[0]?.updatedAt).toBe("2028-02-29");
+  });
+
+  it("refuses the year 0000, which the calendar does not have, and accepts the day after it", () => {
+    expectBoardError(() => parseBoard(rawCard({ createdAt: "0000-12-31" })), "card #1 (entry 1) createdAt must be a YYYY-MM-DD date");
+    expectBoardError(() => parseBoard(rawCard({ createdAt: "0000-01-01" })), "card #1 (entry 1) createdAt must be a YYYY-MM-DD date");
+    expect(parseBoard(rawCard({ createdAt: "0001-01-01" })).cards[0]?.createdAt).toBe("0001-01-01");
+  });
+
+  it("refuses a card updated before it was created, and accepts one updated the same day", () => {
+    expectBoardError(
+      () => parseBoard(rawCard({ createdAt: "2026-11-08", updatedAt: "2026-11-07" })),
+      "card #1 (entry 1) updatedAt (2026-11-07) must not be before its createdAt (2026-11-08)",
+    );
+    // Compared across a year and a month: as text, in the order of time.
+    expectBoardError(
+      () => parseBoard(rawCard({ createdAt: "2027-01-01", updatedAt: "2026-12-31" })),
+      "card #1 (entry 1) updatedAt (2026-12-31) must not be before its createdAt (2027-01-01)",
+    );
+    expect(parseBoard(rawCard({ createdAt: "2026-11-08", updatedAt: "2026-11-08" })).cards[0]?.updatedAt).toBe("2026-11-08");
+    expect(parseBoard(rawCard({ createdAt: "2026-11-08", updatedAt: "2026-11-09" })).cards[0]?.updatedAt).toBe("2026-11-09");
   });
 
   it.each(["0001-01-01", "2024-02-29", "2000-02-29", "2026-01-31", "2026-04-30", "2026-12-31", "9999-12-31"])(
@@ -559,8 +605,8 @@ describe("removeCard", () => {
 });
 
 describe("steps in parseBoard", () => {
-  it("accepts steps and trims their titles", () => {
-    expect(parseBoard(rawCard({ tasks: [{ title: " A ", done: true }, { title: "B", done: false }] })).cards[0]?.steps).toEqual([
+  it("accepts steps", () => {
+    expect(parseBoard(rawCard({ tasks: [{ title: "A", done: true }, { title: "B", done: false }] })).cards[0]?.steps).toEqual([
       { title: "A", done: true },
       { title: "B", done: false },
     ]);
@@ -711,9 +757,11 @@ describe("parseStepNumber", () => {
   it("parses positive integers", () => {
     expect(parseStepNumber("1")).toBe(1);
     expect(parseStepNumber("12")).toBe(12);
+    // The largest safe integer, and no further.
+    expect(parseStepNumber("9007199254740991")).toBe(9_007_199_254_740_991);
   });
 
-  it.each(["", "0", "01", "-1", "1a", "a1", "#1", " 1", "1.5"])("rejects an invalid step number: %j", (text) => {
+  it.each(["", "0", "01", "007", "-1", "1a", "a1", "#1", " 1", "1.5", "9007199254740992", "9007199254740993", "100000000000000000000"])("rejects an invalid step number: %j", (text) => {
     expectArgumentError(() => parseStepNumber(text), `invalid step number: ${text}`);
   });
 });
