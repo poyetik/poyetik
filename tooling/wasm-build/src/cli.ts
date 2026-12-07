@@ -123,31 +123,38 @@ function reported(io: Io, action: () => number): number {
 }
 
 /**
- * Reads the arguments of `command`, which takes none but `help`: `undefined` when there
- * are none, else its exit code, after printing `usage` on stdout for `help`, or one usage
- * error naming the argument refused (the first, or the one after `help`), made safe on one
- * line and pointing to the help.
+ * Reads the arguments of `command`, which takes none but `help` or one of `alone`:
+ * `undefined` when there are none or one of `alone` only, else its exit code, after printing
+ * `usage` on stdout for `help`, or one usage error naming the argument refused (the first,
+ * or the one after it), made safe on one line and pointing to the help.
  */
-function usage(io: Io, command: string, args: readonly string[], text: string): number | undefined {
+function usage(io: Io, command: string, args: readonly string[], text: string, alone: readonly string[] = []): number | undefined {
   const [first, second] = args;
   if (first === undefined) {
     return undefined;
   }
+  const takes = alone.length === 0 ? "no argument but help" : `no argument but help or one of ${alone.join(", ")}`;
   const refuse = (refused: string): number => {
-    io.err(`error: ${oneLine(`${command} takes no argument but help, not "${refused}"`)} (see: pnpm ${command} help)`);
+    io.err(`error: ${oneLine(`${command} takes ${takes}, not "${refused}"`)} (see: pnpm ${command} help)`);
     return 2;
   };
-  if (first !== "help") {
+  if (first !== "help" && !alone.includes(first)) {
     return refuse(first);
   }
   if (second !== undefined) {
     return refuse(second);
   }
+  if (first !== "help") {
+    return undefined;
+  }
   io.out(text);
   return 0;
 }
 
-/** A package's modules: at least one. */
+/**
+ * A package's modules: at least one, its default module first (the one `pnpm build:wasm
+ * --default` builds, as a check of one module does).
+ */
 export type Modules = readonly [WasmModule, ...WasmModule[]];
 
 /**
@@ -167,13 +174,21 @@ function cargoTargetOf(io: Io): string {
 }
 
 /**
- * `pnpm build:wasm`: builds each of `modules` in turn, each in a target directory of its
- * own ({@link targetDirOf}), and copies each into `dist`, to its file and its copies, as it
- * is built; returns the exit code.
+ * `pnpm build:wasm [<file> | --default]`: builds each of `modules` in turn, or only the one
+ * whose file is `<file>`, or only the default one (the first), each in a target directory of
+ * its own ({@link targetDirOf}), and copies each into `dist`, to its file and its copies, as
+ * it is built; returns the exit code.
  */
 export function buildMain(io: Io, args: readonly string[], dist: string, modules: Modules): number {
+  const files = modules.map((module) => module.file);
   const lines = modules.map((module) => `\n  build the ${module.label} reproducibly into ${filesOf(module).map((file) => join(dist, file)).join(" and ")}`);
-  const answered = usage(io, "build:wasm", args, `usage: pnpm build:wasm [help]${lines.join("")}`);
+  const answered = usage(
+    io,
+    "build:wasm",
+    args,
+    `usage: pnpm build:wasm [help | <file> | --default]${lines.join("")}\n  given a module's file (${files.join(", ")}), build that module alone\n  given --default, build the default module alone (${modules[0].file})`,
+    [...files, "--default"],
+  );
   if (answered !== undefined) {
     return answered;
   }
@@ -182,7 +197,8 @@ export function buildMain(io: Io, args: readonly string[], dist: string, modules
     onFiles(`create ${dist}`, () => {
       io.makeDirectory(dist);
     });
-    for (const module of modules) {
+    const chosen = args[0] === "--default" ? [modules[0]] : modules.filter((module) => module.file === args[0]);
+    for (const module of chosen.length === 0 ? modules : chosen) {
       const artifact = build(io, module, toolchain, targetDirOf(io, module));
       for (const file of filesOf(module)) {
         const target = join(dist, file);

@@ -13,7 +13,7 @@ import { visualConformance } from "../ts/testing/conformance.ts";
 const { run, runClosed } = scriptsOf(new URL("../", import.meta.url));
 
 test("refuses an argument to any command with a usage error and exit code 2", () => {
-  expect(run("build-wasm.ts", ["--help"], {})).toStrictEqual({ status: 2, stdout: "", stderr: 'error: build:wasm takes no argument but help, not "--help" (see: pnpm build:wasm help)\n' });
+  expect(run("build-wasm.ts", ["--help"], {})).toStrictEqual({ status: 2, stdout: "", stderr: 'error: build:wasm takes no argument but help or one of visual.wasm, --default, not "--help" (see: pnpm build:wasm help)\n' });
   expect(run("reproducible.ts", ["now"], {})).toStrictEqual({ status: 2, stdout: "", stderr: 'error: test:reproducible takes no argument but help, not "now" (see: pnpm test:reproducible help)\n' });
   expect(run("ir.ts", ["later"], {})).toStrictEqual({ status: 2, stdout: "", stderr: 'error: test:ir takes no argument but help, not "later" (see: pnpm test:ir help)\n' });
   expect(run("ir.ts", ["help"], {})).toMatchObject({ status: 0, stderr: "" });

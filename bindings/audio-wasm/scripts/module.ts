@@ -20,8 +20,9 @@ function engineModule(block: EngineBlock): WasmModule {
   };
 }
 
-/** The smallest engine block, and the others. */
-const [SMALLEST, ...LARGER] = ENGINE_BLOCKS;
-
-/** The engine modules, one per engine block of `ENGINE_BLOCKS` (`ts/blocks.ts`), smallest first. */
-export const ENGINE_MODULES: Modules = [engineModule(SMALLEST), ...LARGER.map(engineModule)];
+/**
+ * The engine modules, one per engine block of `ENGINE_BLOCKS` (`ts/blocks.ts`): the default
+ * size's first, the package's default module (`pnpm build:wasm --default`), then the others,
+ * smallest first.
+ */
+export const ENGINE_MODULES: Modules = [engineModule(DEFAULT_ENGINE_BLOCK), ...ENGINE_BLOCKS.filter((block) => block !== DEFAULT_ENGINE_BLOCK).map(engineModule)];
