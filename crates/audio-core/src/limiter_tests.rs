@@ -2299,6 +2299,132 @@ fn detects_alike_on_both_hosts_where_its_sums_meet_the_subnormal_numbers() {
 }
 
 #[test]
+fn limits_alike_on_both_hosts_where_its_tap_sums_are_subnormal() {
+    // The detector's peak in binary64 (`math::true_peak`, the magnitude of a sample or of a
+    // filter sum) is computed by each host from the same window: a sum subnormal under IEEE
+    // is zero, or another value, on a host that flushes subnormal numbers ([`flushing`]), so
+    // the two peaks differ; but every such peak lies below 2^-60 of the lowest ceiling, where
+    // `reduction_needed` gives a share of exactly -1 and a need of zero on every host
+    // (`float-zero-tests.txt`, `replace_then_limit`, olt zero; `spec/engine-design.md`,
+    // decision 11). So every gain and every value of the control state is the same on both
+    // hosts, frame by frame, at rest, through a burst and through its release tail, where
+    // the zero needs of those peaks enter a state that is still reducing. At every rate of
+    // the test matrix, both ends of the ceiling's range (the first and the last of
+    // [`CEILINGS`]) and every detector; each frame's peak computed by the detector's own sum
+    // over the last `taps` samples, as the limiter takes it, then its gain, each under its
+    // host's mode. Its controls, per run: a tap sum subnormal under IEEE, summed apart in
+    // the order of the taps, the two hosts' peaks different, and both while the limiter
+    // reduces; and on each frame with a subnormal sum, both peaks below 2^-60 of the
+    // ceiling, asserted. Its cheat: `reduction_needed` giving a need of the margin to any
+    // peak above zero, at a ceiling of 0 dBTP only, passes
+    // `detects_alike_on_both_hosts_where_its_sums_meet_the_subnormal_numbers`, at -1 dBTP,
+    // and fails this law on the gain of its first frame (seen on 2026-12-08).
+    let tiny = libm::exp2(-1019.0_f64);
+    for rate in rates() {
+        // The lookahead, its maximum too, so that the rings each frame compares are no
+        // longer than it needs.
+        let lookahead = frames_of_duration(1.5_f64, rate);
+        let [lowest, _, highest] = CEILINGS;
+        for (ceiling, amplitude) in [lowest, highest] {
+            for detector in super::Detector::ALL {
+                let context = format!("{} Hz, {ceiling} dBTP, {detector:?}", rate.hz());
+                // The signal: a rest at 2^-1019 times the noise, a burst at 4 times it, each
+                // one lookahead long, then a tail at 2^-1019 times it again, the detector's
+                // window and two lookaheads long, within the 10 ms release: the window clear
+                // of the burst, while the limiter is still reducing.
+                let taps = detector.taps();
+                let mut noise = Noise::new();
+                let signal: Vec<f64> = (0..4 * lookahead + taps)
+                    .map(|frame| {
+                        let scale = if (lookahead..2 * lookahead).contains(&frame) {
+                            4.0_f64
+                        } else {
+                            tiny
+                        };
+                        scale * noise.next()
+                    })
+                    .collect();
+                let built = || {
+                    TruePeakLimiter::<Binary64>::new(
+                        rate,
+                        1,
+                        value(1.5_f64),
+                        detector,
+                        settings(ceiling, 1.5_f64, 10.0_f64, 0.5_f64),
+                        LimiterMode::Protected,
+                    )
+                    .expect("a limiter")
+                };
+                let (mut flushed, mut ieee) = (built(), built());
+                // The state's rings, which every frame compares, sized by the maximum, and
+                // the window by the taps: asserted against values counted apart first.
+                assert_eq!(
+                    (flushed.maximum, ieee.maximum, ieee.taps),
+                    (lookahead, lookahead, detector.taps()),
+                    "{context}: the maximum and the taps, counted apart"
+                );
+                let mut window = vec![Binary64::ZERO; taps];
+                let (mut subnormal, mut differing, mut reducing) = (0_usize, 0_usize, 0_usize);
+                for (frame, sample) in signal.iter().enumerate() {
+                    window.rotate_left(1);
+                    if let Some(newest) = window.last_mut() {
+                        *newest = value(*sample);
+                    }
+                    let Flushed((flushed_peak, flushed_gain)) = flushing(|| {
+                        let peak = crate::math::true_peak(&window, &flushed.filter, taps);
+                        (peak, flushed.gain(peak))
+                    });
+                    assert!(
+                        crate::SubnormalArithmetic::observe().is_ieee(),
+                        "{context}: the other host in IEEE arithmetic"
+                    );
+                    let ieee_peak = crate::math::true_peak(&window, &ieee.filter, taps);
+                    let ieee_gain = ieee.gain(ieee_peak);
+                    let sums_subnormal = ieee.filter.chunks_exact(taps).any(|phase| {
+                        let sum = phase
+                            .iter()
+                            .zip(&window)
+                            .fold(0.0_f64, |sum, (tap, given)| sum + tap.raw() * given.raw());
+                        sum != 0.0_f64 && sum.abs() < f64::MIN_POSITIVE
+                    });
+                    if sums_subnormal {
+                        let below = libm::exp2(-60.0_f64) * amplitude;
+                        assert!(
+                            ieee_peak.raw() < below && flushed_peak.raw() < below,
+                            "{context}, frame {frame}: peaks {ieee_peak:?} and {flushed_peak:?}, \
+                             not below 2^-60 of the ceiling"
+                        );
+                    }
+                    let peaks_differ = flushed_peak.raw().to_bits() != ieee_peak.raw().to_bits();
+                    subnormal += usize::from(sums_subnormal);
+                    differing += usize::from(peaks_differ);
+                    reducing += usize::from(sums_subnormal && peaks_differ && ieee_gain.is_some());
+                    assert_eq!(
+                        flushed_gain.map(|gain| gain.raw().to_bits()),
+                        ieee_gain.map(|gain| gain.raw().to_bits()),
+                        "{context}, frame {frame}: the gain"
+                    );
+                    assert!(
+                        control_state(&flushed) == control_state(&ieee),
+                        "{context}, frame {frame}: the control state"
+                    );
+                }
+                assert!(
+                    subnormal > 0 && differing > 0 && reducing > 0,
+                    "{context}: the regime reached, {subnormal} frames with a subnormal sum, \
+                     {differing} with peaks that differ, {reducing} both while reducing"
+                );
+                assert_eq!(
+                    format!("{flushed:?}"),
+                    format!("{ieee:?}"),
+                    "{context}: every field at the end"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn differs_on_no_host_through_a_release_tail() {
     // A host that flushes subnormal numbers to zero, seen flushing ([`flushing`]), computes
     // every gain and every value of the limiter's state as one in IEEE arithmetic, frame by
