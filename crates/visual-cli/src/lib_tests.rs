@@ -1362,12 +1362,23 @@ fn disk_reads_writes_and_lists() {
 
 #[cfg(unix)]
 #[test]
-fn disk_reads_at_most_one_byte_past_the_limit() {
-    // An endless file: reading it whole would never end.
-    let error = Disk
-        .read(Path::new("/dev/zero"), 1_000)
-        .expect_err("too large");
-    assert_eq!(error.to_string(), "larger than 1000 bytes", "refused");
+fn disk_reads_only_a_regular_file() {
+    // A device: an endless one, whose whole read would never end, and an empty one, which
+    // a read would take for an empty file; and a socket, which no read opens. A FIFO, which
+    // an open blocks on until a writer comes, is refused by the same test of the file's type
+    // before it is opened.
+    let dir = scratch("special");
+    let socket = dir.join("socket");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("a socket");
+    for path in [Path::new("/dev/zero"), Path::new("/dev/null"), &socket] {
+        assert_eq!(
+            Disk.read(path, 1_000)
+                .map_err(|error| (error.kind(), error.to_string())),
+            Err((io::ErrorKind::InvalidInput, "not a regular file".to_owned())),
+            "{}",
+            path.display()
+        );
+    }
 }
 
 /// Every file of the shared invalid corpus and why `visual-cli` refuses it, so that no file

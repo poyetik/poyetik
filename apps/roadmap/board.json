@@ -988,7 +988,7 @@
         },
         {
           "title": "visual-cli refuses a case path that is not a regular file (a FIFO, a device) instead of blocking on it, like audio-cli (step 52)",
-          "done": false
+          "done": true
         },
         {
           "title": "Invalid case corpus: audio-cli's test only checks a case error or a file too large, and the oracle's only that it throws, so a file can be refused for the wrong reason; pin each file's refusal with a name to expected message table per language, its names equal to the directory's",

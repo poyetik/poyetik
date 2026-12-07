@@ -543,11 +543,11 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn refuses_an_endless_case_file_instead_of_reading_it_whole() {
+    fn refuses_a_device_as_a_case_file_instead_of_reading_it() {
         assert_error(
             &visual_cli(&[OsStr::new("render"), OsStr::new("/dev/zero")]),
             1,
-            "error: cannot read /dev/zero: larger than 65536 bytes",
+            "error: cannot read /dev/zero: not a regular file",
         );
     }
 
