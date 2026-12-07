@@ -182,6 +182,8 @@ test.each([
   expect(label()).toBe(said);
   expect(screen.getByRole("button", { name: said })).toBe(button());
   expect(button().getAttribute("aria-disabled")).toBe(disabled);
+  // Only a browser that cannot play shows the not-allowed cursor: stopping waits.
+  expect(button().getAttribute("data-unsupported")).toBe(state.kind === "unsupported" ? "" : null);
   expect(button().dataset["action"]).toBe(said.toLowerCase());
   expect(screen.queryByRole("alert")?.textContent ?? null).toBe(alert);
   // The second click of a double-click does nothing: it would undo the first (a tone
@@ -470,7 +472,7 @@ test("shows what the player plays", () => {
   act(() => {
     vi.advanceTimersToNextFrame();
   });
-  expect(screen.getByTestId("peak").textContent).toBe("0.50");
+  expect(screen.getByTestId("peak").textContent).toBe("-6.0 dBFS");
   expect(screen.getByTestId("rate").textContent).toBe("8000 Hz");
 });
 

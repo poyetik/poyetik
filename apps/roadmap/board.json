@@ -744,7 +744,7 @@
         },
         {
           "title": "Playground styles: the unsupported button shows a wait cursor and a hover accent (use not-allowed, no hover on aria-disabled), hover sticks on touch screens (@media (hover: hover)), the peak has no unit (dBFS) and the frequency dash is unexplained",
-          "done": false
+          "done": true
         },
         {
           "title": "Playground single sources: 440 Hz and the theme colors are typed twice, the played patch is a retyped copy of a corpus file compared after parsing (import its bytes), states are compared by identity and by kind, a local window shadows the global, a history of size 0 gives NaN indices, and a throwing scope frame stops silently with no error boundary",

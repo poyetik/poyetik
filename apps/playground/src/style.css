@@ -80,9 +80,12 @@ button > .sizer {
   visibility: hidden;
 }
 
-/* A pointer over the button is answered. */
-button:hover {
-  border-color: var(--accent);
+/* A pointer over a button that can act is answered; only where a pointer hovers, so that
+   a touch screen, which reports the last tap as a hover, never leaves it lit. */
+@media (hover: hover) {
+  button:not([aria-disabled="true"]):hover {
+    border-color: var(--accent);
+  }
 }
 
 /* While playing, the button stops the sound: it stands out. */
@@ -95,6 +98,11 @@ button[data-action="stop"] {
 button[aria-disabled="true"] {
   cursor: wait;
   opacity: 0.6;
+}
+
+/* In a browser that cannot play, nothing is to wait for: the button never acts. */
+button[aria-disabled="true"][data-unsupported] {
+  cursor: not-allowed;
 }
 
 /* The focus ring of every control: the button and the summaries of the disclosures. */
@@ -143,6 +151,11 @@ dt {
 
 dd {
   margin: 0;
+}
+
+/* A note about the readout, under it: quieter than the values it explains. */
+.note {
+  color: var(--muted);
 }
 
 [role="alert"] {

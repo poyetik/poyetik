@@ -26,6 +26,9 @@ export const WINDOW_SECONDS = 0.01;
 /** The id of the measurements, which describe the canvas to assistive technologies. */
 const READOUT = "scope-readout";
 
+/** What a dash in the readout means: shown under it, so that "—" is never left to guess. */
+export const DASH_MEANS = `${NONE} means nothing to measure: no sound yet, or, for the frequency, no steady tone the oscilloscope can measure.`;
+
 /** Calls `repaint` before every repaint until the returned function is called. */
 export function animationFrames(repaint: () => void): () => void {
   let id = 0;
@@ -125,6 +128,7 @@ export function Oscilloscope({ active, signal, context = context2d, schedule = a
         <dt>Sample rate</dt>
         <dd data-testid="rate">{rate}</dd>
       </dl>
+      <p className="note">{DASH_MEANS}</p>
     </section>
   );
 }

@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The sample peak the playground's oscilloscope shows is in dBFS to a tenth of a decibel (`formatPeak`), `-∞ dBFS` for silence (`SILENT_PEAK`), and a note under the readout says what its dash means (`DASH_MEANS`).
+
 ### Fixed
 
+- A pointer lights the playground's button only while it can act (never while `aria-disabled`) and only where a pointer hovers (`@media (hover: hover)`), so that a touch screen's last tap never leaves it lit; in a browser that cannot play, the button shows the not-allowed cursor, not the wait cursor.
 - The playground's frequency readout measures only over a span of at least 4 ms between its first and last rising crossings (`MIN_SPAN_SECONDS`, derived in its doc): three periods at a twentieth of the sample rate span 1.25 ms, where `frequency` could be off by up to 0.127 Hz, more than the 0.05 Hz its tenth of a hertz allows; the worst case of the interpolation is tested at every rate of the test matrix.
 
 ## [0.30.1] - 2026-12-08

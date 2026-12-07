@@ -9,6 +9,7 @@ import { encodeOnGpu } from "./display-encoding.ts";
 import { BUFFER, BYTES, DISPLAY_BINDINGS, ERROR_FILTERS, WORKGROUPS, displayGroups, displayParams } from "../src/gpu-square.ts";
 import { keepGpuCanvases } from "./gpu-canvas.ts";
 import { BUTTON_LABELS, FAILURE_DETAILS as SOUND_DETAILS, REFUSED } from "../src/App.tsx";
+import { DASH_MEANS } from "../src/Oscilloscope.tsx";
 import { explain } from "../src/player.ts";
 import { MAX_FREQUENCY_RATIO } from "../src/scope.ts";
 import { COARSE_CLOCK_FROM, RENDER_QUANTUM, frameAt } from "../src/audio-clock.ts";
@@ -153,11 +154,29 @@ const CEILING = 10 ** (-1 / 20);
  */
 const LOWEST_PEAK = 0.98;
 
-/** Waits until the page shows the sample peak of the limited sine: within the ceiling and the lowest peak allowed, to two decimals. */
+/** Waits until the page shows the sample peak of the limited sine: within the ceiling and the lowest peak allowed, in dBFS to a tenth. */
 async function expectLimitedPeak(page: Page): Promise<void> {
-  const shown = async (): Promise<number> => Number(await page.getByTestId("peak").textContent());
-  await expect.poll(shown).toBeLessThanOrEqual(Number(CEILING.toFixed(2)));
-  await expect.poll(shown).toBeGreaterThanOrEqual(Number((LOWEST_PEAK * CEILING).toFixed(2)));
+  const decibels = (amplitude: number): number => 20 * Math.log10(amplitude);
+  // Not a number until the peak shows in its form, so that the poll waits for it (a dash
+  // first, while the first samples come).
+  const shown = async (): Promise<number> => {
+    const text = (await page.getByTestId("peak").textContent()) ?? "";
+    return /^-?\d+\.\d dBFS$/u.test(text) ? Number(text.slice(0, -" dBFS".length)) : Number.NaN;
+  };
+  await expect.poll(shown).toBeLessThanOrEqual(Number(decibels(CEILING).toFixed(1)));
+  await expect.poll(shown).toBeGreaterThanOrEqual(Number(decibels(LOWEST_PEAK * CEILING).toFixed(1)));
+}
+
+/** The color `value` (a CSS color or variable) computes to on `page`, as getComputedStyle writes colors. */
+async function computedColor(page: Page, value: string): Promise<string> {
+  return page.evaluate((color) => {
+    const probe = document.createElement("i");
+    probe.style.color = color;
+    document.body.append(probe);
+    const computed = getComputedStyle(probe).color;
+    probe.remove();
+    return computed;
+  }, value);
 }
 
 /** Whether `browserName` flushes subnormals on its audio thread on the machine running the tests, as measured. */
@@ -168,6 +187,7 @@ test("plays the 440 Hz sine of the engine and shows it live, saying when the bro
   await expect(page).toHaveTitle("Playground · Poyetik");
   await expect(page.getByRole("status")).toHaveText("Stopped");
   await expect(page.getByTestId("frequency")).toHaveText("—");
+  await expect(page.getByText(DASH_MEANS)).toBeVisible();
 
   await page.getByRole("button", { name: "Start" }).click();
   await expect(page.getByRole("status")).toHaveText("Playing");
@@ -600,7 +620,29 @@ test("explains, accessibly, that a browser without AudioWorklet cannot play", as
   const button = page.getByRole("button", { name: "Start" });
   await expect(button).toHaveAttribute("aria-disabled", "true");
   await expect(button).toHaveAttribute("aria-describedby", "player-alert");
+  // Nothing to wait for and nothing to answer: the pointer says it never acts, and a hover
+  // leaves the button as it was.
+  await expect(button).toHaveCSS("cursor", "not-allowed");
+  await expect(button).toHaveCSS("border-color", await computedColor(page, "var(--border)"));
+  await button.hover();
+  await expect(button).toHaveCSS("border-color", await computedColor(page, "var(--border)"));
   expect((await new AxeBuilder({ page }).analyze()).violations).toStrictEqual([]);
+});
+
+test("lights a button that can act under a hovering pointer, never on a touch screen", async ({ page, isMobile }) => {
+  await page.goto("./?muted");
+  // The emulation took effect: a phone has no hovering pointer, a desktop has one.
+  expect(await page.evaluate(() => matchMedia("(hover: hover)").matches)).toBe(!isMobile);
+  const button = page.getByRole("button", { name: "Start" });
+  await expect(button).not.toHaveAttribute("aria-disabled", "true");
+  await expect(button).toHaveCSS("cursor", "pointer");
+  const border = await computedColor(page, "var(--border)");
+  const accent = await computedColor(page, "var(--accent)");
+  // The control: the two colors differ, so the hover's effect shows.
+  expect(accent).not.toBe(border);
+  await expect(button).toHaveCSS("border-color", border);
+  await button.hover();
+  await expect(button).toHaveCSS("border-color", isMobile ? border : accent);
 });
 
 test("says, accessibly, when the browser keeps the audio paused after Resume", async ({ page }) => {

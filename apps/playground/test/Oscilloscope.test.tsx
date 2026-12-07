@@ -3,7 +3,7 @@ import type { JSX } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ScopeCanvas } from "../src/draw.ts";
 import type { Signal } from "../src/player.ts";
-import { HEIGHT, Oscilloscope, WIDTH, WINDOW_SECONDS, animationFrames } from "../src/Oscilloscope.tsx";
+import { DASH_MEANS, HEIGHT, Oscilloscope, WIDTH, WINDOW_SECONDS, animationFrames } from "../src/Oscilloscope.tsx";
 import { manual } from "./schedule.ts";
 
 /** A canvas counting the points drawn. */
@@ -35,6 +35,14 @@ afterEach(() => {
 });
 
 describe("Oscilloscope", () => {
+  test("says what a dash means, under the readout", () => {
+    expect(DASH_MEANS).toBe("— means nothing to measure: no sound yet, or, for the frequency, no steady tone the oscilloscope can measure.");
+    const { schedule } = manual();
+    render(<Oscilloscope active signal={() => undefined} context={() => null} schedule={schedule} />);
+    const note = screen.getByText(DASH_MEANS);
+    expect([note.tagName, note.previousElementSibling?.tagName]).toStrictEqual(["P", "DL"]);
+  });
+
   test("shows dashes before the first frame", () => {
     const { schedule } = manual();
     render(<Oscilloscope active signal={() => SQUARE} context={() => counter().canvas} schedule={schedule} />);
@@ -55,7 +63,7 @@ describe("Oscilloscope", () => {
     // The grid (3 lines), then 10 ms at 4 kHz = 40 samples: 39 segments.
     expect(drawn.points()).toBe(3 + 39);
     expect(screen.getByTestId("frequency").textContent).toBe("100.0 Hz");
-    expect(screen.getByTestId("peak").textContent).toBe("1.00");
+    expect(screen.getByTestId("peak").textContent).toBe("0.0 dBFS");
     expect(screen.getByTestId("rate").textContent).toBe("4000 Hz");
     tick();
     expect(drawn.clears).toHaveLength(2);
@@ -107,7 +115,7 @@ describe("Oscilloscope", () => {
     const { schedule, tick } = manual();
     render(<Oscilloscope active signal={() => SQUARE} context={() => null} schedule={schedule} />);
     tick();
-    expect(screen.getByTestId("peak").textContent).toBe("1.00");
+    expect(screen.getByTestId("peak").textContent).toBe("0.0 dBFS");
   });
 
   test("stops its frames when unmounted", () => {

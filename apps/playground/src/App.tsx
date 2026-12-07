@@ -149,6 +149,7 @@ export function App({ player, images }: { readonly player: Player; readonly imag
         <button
           type="button"
           aria-disabled={run === undefined}
+          data-unsupported={state.kind === "unsupported" ? "" : undefined}
           aria-describedby={explanation === null ? undefined : ALERT}
           data-action={label.toLowerCase()}
           onClick={(event) => {
