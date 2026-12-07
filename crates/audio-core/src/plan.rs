@@ -46,8 +46,12 @@ struct Running<S: Sample, I, const N: usize> {
     first_slot: usize,
     /// Number of outlets of the box.
     outlets: usize,
-    /// Its parameters, as the plan drives them.
-    drive: Drive,
+    /// Its parameters, as the plan drives them; none for a box without parameters, which
+    /// renders every block by its steady body, decided when the plan is built: such a box
+    /// pays no check per block, and a box with parameters pays the check of the option
+    /// (`spec/benchmarks.md`, "A box's parameters driven each block, and a box without
+    /// parameters undriven").
+    drive: Option<Drive>,
 }
 
 /// The sources of a block, in their summing order: the first, then the others. A block with
@@ -492,9 +496,9 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             .collect();
         let scratch = instances
             .iter()
-            .map(|instance| instance.drive.values().spec())
+            .filter_map(|instance| instance.drive.as_ref())
+            .map(|drive| drive.values().spec())
             .max_by_key(|spec| spec.params().len())
-            .filter(|spec| !spec.params().is_empty())
             .map(|spec| DrivenValues::scratch(spec, spec.params().len()));
         Ok(Self {
             instances,
@@ -559,6 +563,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             .and_then(|(instance, running)| {
                 running
                     .drive
+                    .as_ref()?
                     .values()
                     .spec()
                     .params()
@@ -651,7 +656,9 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             }
             for instance in Option::into_iter(self.instances.get_mut(change.param.instance)) {
                 if instance.node == change.param.node {
-                    instance.drive.touch(change.param.param);
+                    for drive in Option::into_iter(instance.drive.as_mut()) {
+                        drive.touch(change.param.param);
+                    }
                 }
             }
         }
@@ -678,7 +685,11 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
                     .and_then(|rest| rest.get_mut(..instance.outlets)),
             ) {
                 let given = instance.inputs.as_chunks::<N>().0;
-                let drive = &mut instance.drive;
+                let Some(drive) = instance.drive.as_mut() else {
+                    // A box without parameters: its steady body, unchecked.
+                    instance.object.process(given, slots);
+                    continue;
+                };
                 // A box with a change or a ramp has a parameter: the plan holds a scratch.
                 let driven = match self.scratch.as_mut() {
                     Some(scratch) if !drive.holds() => {

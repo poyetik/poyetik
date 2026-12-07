@@ -226,8 +226,12 @@ pub(crate) struct Drive {
 }
 
 impl Drive {
-    /// The parameters of a box created with `values`, which it holds.
-    pub(crate) fn of(values: ParamValues) -> Self {
+    /// The parameters of a box created with `values`, which it holds; none for a box
+    /// without parameters, which nothing drives.
+    pub(crate) fn of(values: ParamValues) -> Option<Self> {
+        if values.values().is_empty() {
+            return None;
+        }
         let params = values
             .values()
             .iter()
@@ -237,13 +241,13 @@ impl Drive {
                 ramp: None,
             })
             .collect();
-        Self {
+        Some(Self {
             params,
             values,
             touched: false,
             live: false,
             told: true,
-        }
+        })
     }
 
     /// The values the box was created with or has been given last, with its box type.
