@@ -780,7 +780,7 @@
         },
         {
           "title": "audio-cli and the visual command-line tool: open inputs with a bound and refuse anything but a regular file, so a FIFO cannot block a read",
-          "done": false
+          "done": true
         },
         {
           "title": "audio-wasm: a capture on a context that never runs, or on a source that never produces input, still waits forever: race it against the context's state and the engine's failure",

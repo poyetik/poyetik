@@ -10,7 +10,9 @@ pub trait Files {
     ///
     /// # Errors
     ///
-    /// Returns an error when the file cannot be read, is larger than `limit` bytes
+    /// Returns an error when the file cannot be read, is not a regular file (a FIFO, a
+    /// device, a socket: [`io::ErrorKind::InvalidInput`], found before it is opened, since
+    /// an open of a FIFO blocks), is larger than `limit` bytes
     /// ([`io::ErrorKind::FileTooLarge`]) or is not UTF-8.
     fn read(&mut self, path: &Path, limit: usize) -> io::Result<String>;
 
@@ -44,6 +46,15 @@ impl Files for Disk {
     fn read(&mut self, path: &Path, limit: usize) -> io::Result<String> {
         let mut bytes = Vec::new();
         let past_limit = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
+        // Its type before it is opened, since an open of a FIFO blocks until a writer comes;
+        // a directory opens, and its read refuses it as one.
+        let kind = std::fs::metadata(path)?.file_type();
+        if !kind.is_file() && !kind.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "not a regular file",
+            ));
+        }
         let _: usize = std::fs::File::open(path)?
             .take(past_limit)
             .read_to_end(&mut bytes)?;

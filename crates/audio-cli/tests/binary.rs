@@ -584,7 +584,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn refuses_an_endless_case_file_instead_of_reading_it_whole() {
+    fn refuses_a_device_as_a_case_file_instead_of_reading_it() {
         let patch = Path::new(&conformance()).join("patches/sine-440.json");
         let output = audio_cli(&[
             std::ffi::OsStr::new("render"),
@@ -594,7 +594,7 @@ mod tests {
         assert_error(
             &output,
             1,
-            "error: cannot read /dev/zero: larger than 65536 bytes",
+            "error: cannot read /dev/zero: not a regular file",
         );
     }
 
