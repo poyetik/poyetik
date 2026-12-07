@@ -4,73 +4,73 @@
       "box": "osc~",
       "precision": "binary64",
       "setting": "440 Hz at 48 kHz",
-      "instructions": 760245
+      "instructions": 758837
     },
     {
       "box": "osc~",
       "precision": "binary32",
       "setting": "440 Hz at 48 kHz",
-      "instructions": 504010
+      "instructions": 506570
     },
     {
       "box": "osc~",
       "precision": "binary64",
       "setting": "1000 Hz at 8 kHz",
-      "instructions": 805696
+      "instructions": 804288
     },
     {
       "box": "osc~",
       "precision": "binary32",
       "setting": "1000 Hz at 8 kHz",
-      "instructions": 494912
+      "instructions": 497472
     },
     {
       "box": "osc~",
       "precision": "binary64",
       "setting": "19999 Hz at 384 kHz",
-      "instructions": 759931
+      "instructions": 758523
     },
     {
       "box": "osc~",
       "precision": "binary32",
       "setting": "19999 Hz at 384 kHz",
-      "instructions": 504074
+      "instructions": 506634
     },
     {
       "box": "osc~",
       "precision": "binary64",
       "setting": "0 Hz at 44.1 kHz",
-      "instructions": 348480
+      "instructions": 347072
     },
     {
       "box": "osc~",
       "precision": "binary32",
       "setting": "0 Hz at 44.1 kHz",
-      "instructions": 397632
+      "instructions": 400192
     },
     {
       "box": "dac~",
       "precision": "binary64",
       "setting": "two inlets fed at 48 kHz",
-      "instructions": 321856
+      "instructions": 323264
     },
     {
       "box": "dac~",
       "precision": "binary32",
       "setting": "two inlets fed at 48 kHz",
-      "instructions": 73088
+      "instructions": 73920
     },
     {
       "box": "dac~",
       "precision": "binary64",
       "setting": "unconnected at 48 kHz",
-      "instructions": 312448
+      "instructions": 308800
     },
     {
       "box": "dac~",
       "precision": "binary32",
       "setting": "unconnected at 48 kHz",
-      "instructions": 67776
+      "instructions": 63552
     }
   ],
   "mixes": [
@@ -87,83 +87,83 @@
     {
       "precision": "binary64",
       "setting": "3 cables into one inlet at 48 kHz",
-      "instructions": 145728
+      "instructions": 146496
     },
     {
       "precision": "binary32",
       "setting": "3 cables into one inlet at 48 kHz",
-      "instructions": 229824
+      "instructions": 230592
     },
     {
       "precision": "binary64",
       "setting": "16 cables into one inlet at 48 kHz",
-      "instructions": 996544
+      "instructions": 998976
     },
     {
       "precision": "binary32",
       "setting": "16 cables into one inlet at 48 kHz",
-      "instructions": 1054016
+      "instructions": 1056448
     },
     {
       "precision": "binary64",
       "setting": "17 cables into one inlet at 48 kHz",
-      "instructions": 1058368
+      "instructions": 1060800
     },
     {
       "precision": "binary32",
       "setting": "17 cables into one inlet at 48 kHz",
-      "instructions": 1115840
+      "instructions": 1118272
     },
     {
       "precision": "binary64",
       "setting": "two output boxes fed by one oscillator at 48 kHz",
-      "instructions": 135424
+      "instructions": 137408
     },
     {
       "precision": "binary32",
       "setting": "two output boxes fed by one oscillator at 48 kHz",
-      "instructions": 309760
+      "instructions": 311744
     }
   ],
   "patches": [
     {
       "precision": "binary64",
       "setting": "an empty patch at 48 kHz",
-      "instructions": 7296
+      "instructions": 10176
     },
     {
       "precision": "binary32",
       "setting": "an empty patch at 48 kHz",
-      "instructions": 6400
+      "instructions": 9664
     },
     {
       "precision": "binary64",
       "setting": "16 output boxes each fed by 3 oscillators at 48 kHz",
-      "instructions": 41151201
+      "instructions": 41344801
     },
     {
       "precision": "binary32",
       "setting": "16 output boxes each fed by 3 oscillators at 48 kHz",
-      "instructions": 28659454
+      "instructions": 29043326
     }
   ],
   "plans": [
     {
       "oscillators": 256,
-      "instructions": 3867035
+      "instructions": 3854908
     },
     {
       "oscillators": 1024,
-      "instructions": 16638724
+      "instructions": 16579726
     },
     {
       "oscillators": 4096,
-      "instructions": 71825917
+      "instructions": 71606602
     },
     {
       "oscillators": 16384,
-      "instructions": 305047479
+      "instructions": 304049551
     }
   ],
-  "module_bytes": 393981
+  "module_bytes": 413325
 }

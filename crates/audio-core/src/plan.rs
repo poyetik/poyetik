@@ -107,13 +107,13 @@ impl<K: Copy> Feed<K> {
     /// costs single and two-term feeds more than the skip, and saves sums of three or more
     /// instructions against it, for a larger module.
     ///
-    /// The lanes reach the sum directly. The compiler then computes their addresses once
-    /// per block, before the loop over the boxes: a cost per plan, which every plan with a
-    /// box pays each block, a sum or not. An optimization barrier on them would make every
-    /// sum of three or more pay a little each block instead: from two summing points on, the
-    /// plan without the barrier does less work per block, saving more the more it sums, and
-    /// its cost falls on the lightest patches, where the deadline is far (both sides dated
-    /// in `spec/benchmarks.md`, "The lanes' barrier").
+    /// The lanes reach the sum directly, and the compiler chooses where their addresses are
+    /// computed: once per block, before the loop over the boxes (a cost per plan, which every
+    /// plan with a box pays each block), or in each sum of three or more (a cost per summing
+    /// point). Its choice follows the shape of the whole loop, not of this function: both are
+    /// measured on whole patches in `spec/benchmarks.md`, "The lanes' barrier" and "The
+    /// lanes' addresses computed where they are summed", and a change of it shows in the
+    /// benchmarks.
     fn write<'source, S: Sample + 'source, const N: usize>(
         &self,
         out: &mut Block<S, N>,
