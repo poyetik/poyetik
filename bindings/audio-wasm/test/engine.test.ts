@@ -1053,6 +1053,33 @@ describe("the output stage", () => {
     }
   });
 
+  test("renders on through a block partly output when a live refusal grows the memory", () => {
+    // A refusal makes its explanation in the module, which may grow its memory and so
+    // detach every view of the block partly output: the next frames are read through views
+    // renewed over the same block. Here the block of 4 frames lies at address 0, before the
+    // patch the module holds from address 1, so that its samples are those bytes; a refusal
+    // grows the memory by one page and writes 0.5 at address 0, which the next block shows.
+    const held = new Uint8Array(16);
+    held.set(SINE_PATCH.subarray(0, 15), 1);
+    const block = new Float32Array(held.buffer);
+    for (const [name, refuse] of [
+      ["engine_limiter", (engine: WasmEngine<Float32Array>) => { engine.setLimiter(DEFAULT_LIMITER); }],
+      ["engine_protect", (engine: WasmEngine<Float32Array>) => { engine.setProtected(true); }],
+    ] as const) {
+      const functions = engineFunctions().map((func) =>
+        func.name === name ? { ...func, body: "grow" as const } : func.name === "engine_process" ? { ...func, body: { i32: 0 } } : func.name === "engine_block_size" ? { ...func, body: { i32: 4 } } : func,
+      );
+      const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary32");
+      const out = new Float32Array(4);
+      engine.render([out.subarray(0, 1)]);
+      expect(thrownBy(() => { refuse(engine); }), name).toStrictEqual(new OutputError(new Uint8Array(1)));
+      engine.render([out.subarray(1)]);
+      expect(out, name).toStrictEqual(block);
+      engine.render([out]);
+      expect(out, `${name}: the next block, at address 0 again`).toStrictEqual(new Float32Array([0.5, ...block.subarray(1)]));
+    }
+  });
+
   test("dies on a live answer of engine_limiter neither 1 nor 0", () => {
     const functions = engineFunctions().map((func) => (func.name === "engine_limiter" ? { ...func, body: { i32: 2 } } : func));
     const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary32");

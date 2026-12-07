@@ -679,7 +679,9 @@ export class WasmEngine<A extends Samples> {
   /**
    * Calls one exported function of a live module, through `exported`: a module that
    * failed is never called again, and a trap or a {@link ModuleError} of `exported` (an
-   * answer outside the interface) kills it.
+   * answer outside the interface) kills it. A call that grew the memory (a refusal makes
+   * its explanation in the module) detached the views of the block partly output: they are
+   * renewed over the same block ({@link WasmEngine.#renew}).
    * @throws {EngineTrap} when the module traps, or failed before.
    * @throws {ModuleError} what `exported` throws when the module breaks the interface.
    */
@@ -692,7 +694,33 @@ export class WasmEngine<A extends Samples> {
     } catch (error) {
       this.#dead = true;
       throw error instanceof WebAssembly.RuntimeError ? new EngineTrap({ cause: error }) : error;
+    } finally {
+      this.#renew();
     }
+  }
+
+  /**
+   * Renews the views of the current block when the module memory grew: growing detaches
+   * the memory's previous buffer, and the block, unmoved, is read through new views. Reads
+   * one property and allocates nothing when the memory did not grow.
+   */
+  #renew(): void {
+    const buffer = this.#exports.memory.buffer;
+    if (this.#memory.buffer !== buffer) {
+      this.#memory = this.#layout.view(buffer);
+      // Before the first block (`#base` -1) the views are made but never read: the first
+      // block's address differs, so `#next` makes them again.
+      this.#cover(this.#base);
+    }
+  }
+
+  /** Makes the views of the block at sample index `base` of {@link WasmEngine.#memory}, one per patch channel, and records it as the current block. */
+  #cover(base: number): void {
+    for (let channel = 0; channel !== this.channels; channel += 1) {
+      const start = base + channel * this.#blockSize;
+      this.#views[channel] = this.#memory.subarray(start, start + this.#blockSize);
+    }
+    this.#base = base;
   }
 
   /**
@@ -718,11 +746,7 @@ export class WasmEngine<A extends Samples> {
       if (this.#memory.buffer !== buffer) {
         this.#memory = this.#layout.view(buffer);
       }
-      for (let channel = 0; channel !== this.channels; channel += 1) {
-        const start = base + channel * this.#blockSize;
-        this.#views[channel] = this.#memory.subarray(start, start + this.#blockSize);
-      }
-      this.#base = base;
+      this.#cover(base);
     }
     this.#position = 0;
     this.#blocks += 1;

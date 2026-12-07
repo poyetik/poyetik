@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The box contract is 0.1 (`audio_core::host::CONTRACT_VERSION`, `spec/box-contract.md`): a parameter's description gives its kind after its values, then the fields of its kind (a continuous one's curve, an exponential curve's floor and its ramp), read by `audio_core::host::Description` (`DescribedParam::kind`) and held to its range by the rule of a built-in box type, a refusal naming its part (`Part::Kind`, `Part::Curve`, `Part::Ramp`) and the floor and the ramp it refuses (`Fault::Kind`); a module of version 0.0, a zeroed header among them, is refused by its version. `osc~`'s frequency is exponential, without a floor, with a ramp of 20 ms.
 - **Breaking (`audio-battery`):** `audio_battery::run_blocks` and `audio_battery::special_input` take the engine block as a const parameter `N`, their blocks `Block<S, N>`, so that the driven laws render at every engine block; a caller naming their type parameters names `N` too (`run_blocks::<S, E, BLOCK_SIZE>`, `special_input::<S, BLOCK_SIZE>`), one inferring them is unchanged. No box's bits change, nor the battery's version.
 
+### Fixed
+
+- `WasmEngine` renders on after a call that grows the module memory while a block is partly output: a refusal of `setLimiter` or `setProtected` makes its explanation in the module, which could grow its memory and detach the views of the block, so that the next `render` threw a `TypeError`; the views are now renewed over the same block after every call into the module.
+
 ## [0.29.2] - 2026-12-07
 
 ### Security
