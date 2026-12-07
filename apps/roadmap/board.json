@@ -816,7 +816,7 @@
         },
         {
           "title": "Playground: the interleaving test that mocks the loader is trivially true; make it vary the mocked load latency",
-          "done": false
+          "done": true
         },
         {
           "title": "Oracle: refuse a missing pad byte after any odd-sized WAV chunk, not only the last",

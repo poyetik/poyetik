@@ -1,7 +1,8 @@
 // The player under random interleavings of what the user, the browser and the audio
-// thread may do. The engine loads when a "loaded" event says so, never when the real
-// compiler happens to finish: a seed always explores the same interleaving, however
-// loaded the machine (its own file, since the mock replaces the loader for the whole file).
+// thread may do. The engine loads when a "loaded" event says so, and its answer comes a
+// chosen number of turns of the event loop later, never when the real compiler happens to
+// finish: a seed always explores the same interleaving, however loaded the machine (its
+// own file, since the mock replaces the loader for the whole file).
 import type * as Web from "@poyetik/audio-wasm/web";
 import type { LoadedPatch } from "@poyetik/audio-wasm/web";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
@@ -37,17 +38,23 @@ beforeAll(async () => {
   patch = await web.loadPatch(WASM.buffer.slice(WASM.byteOffset, WASM.byteOffset + WASM.byteLength), SINE_440, 48_000);
 });
 
-/** Answers the oldest pending load with the real patch, or fails it with `error`. */
-function settleLoad(error?: Error): void {
+/**
+ * Answers the oldest pending load with the real patch, or fails it with `error`, `latency`
+ * turns of the event loop later: the time a load takes after it is decided.
+ */
+function settleLoad(latency: number, error?: Error): void {
   const load = loads.shift();
-  if (load === undefined || patch === undefined) {
+  const answer = patch;
+  if (load === undefined || answer === undefined) {
     return;
   }
-  if (error === undefined) {
-    load.resolve(patch);
-  } else {
-    load.reject(error);
-  }
+  void turns(latency).then(() => {
+    if (error === undefined) {
+      load.resolve(answer);
+    } else {
+      load.reject(error);
+    }
+  });
 }
 
 /**
@@ -78,9 +85,6 @@ const EVENTS = [
 /** Every kind of state the player may be in. */
 const KINDS: readonly string[] = ["stopped", "starting", "playing", "suspended", "stopping", "failed"];
 
-/** The real compiler, which a test slows down: the run must not depend on it. */
-const compile = WebAssembly.compile;
-
 /** Lets `turns` turns of the event loop pass. */
 async function turns(count: number): Promise<void> {
   for (let turn = 0; turn < count; turn += 1) {
@@ -100,13 +104,9 @@ function drawn(seed: number): readonly Event[] {
 /**
  * Plays `events`, then lets the world drain, checking the promises of the player after
  * each; returns what was seen: the state and the log of the fake world after each event.
- * Every WebAssembly compilation takes `slower` more turns of the event loop.
+ * Every load answers `latency` turns of the event loop after the event that settles it.
  */
-async function explore(events: readonly Event[], slower: number): Promise<string[]> {
-  vi.spyOn(WebAssembly, "compile").mockImplementation(async (bytes) => {
-    await turns(slower);
-    return compile(bytes);
-  });
+async function explore(events: readonly Event[], latency: number): Promise<string[]> {
   // The polls of the audio clock come due only when an event says so.
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   resetFakes();
@@ -213,10 +213,10 @@ async function explore(events: readonly Event[], slower: number): Promise<string
         lastContext()?.advance(0.01);
         break;
       case "loaded":
-        settleLoad();
+        settleLoad(latency);
         break;
       case "load fails":
-        settleLoad(new Error("cannot compile"));
+        settleLoad(latency, new Error("cannot compile"));
         break;
       case "no clock":
         clock(Number.NaN);
@@ -245,8 +245,9 @@ async function explore(events: readonly Event[], slower: number): Promise<string
   clock(DRAINING);
   for (let round = 0; round < DRAINING; round += 1) {
     while (loads.length > 0) {
-      settleLoad();
+      settleLoad(latency);
     }
+    await turns(latency);
     lastContext()?.advance(1);
     await vi.advanceTimersByTimeAsync(CLOCK_POLL_MS);
     await flush();
@@ -259,6 +260,9 @@ async function explore(events: readonly Event[], slower: number): Promise<string
 
 /** Rounds of draining: a start then needs at most a few (fetch, worklet, load, ready, fade), with room to spare. */
 const DRAINING = 10;
+
+/** Turns of the event loop a slow load takes to answer: more than every flush a sequence of 20 events holds. */
+const SLOW_LOAD = 30;
 
 /** The seeds explored. */
 const SEEDS = Array.from({ length: 100 }, (_unused, seed) => seed);
@@ -275,9 +279,26 @@ describe("EnginePlayer under any interleaving", () => {
     await explore(drawn(seed), 0);
   }, 60_000);
 
-  test.each(SEEDS)("explores the same interleaving with seed %i however long the engine takes to compile", async (seed) => {
-    const fast = await explore(drawn(seed), 0);
-    expect(await explore(drawn(seed), 30)).toStrictEqual(fast);
+  test.each(SEEDS)("keeps its promises with seed %i when every load answers 30 turns after its event", async (seed) => {
+    await explore(drawn(seed), SLOW_LOAD);
+  }, 60_000);
+
+  test.each(SEEDS)("explores the same interleaving with seed %i on every run, at any load latency, never waiting for the real compiler", async (seed) => {
+    const compile = vi.spyOn(WebAssembly, "compile");
+    for (const latency of [0, SLOW_LOAD]) {
+      const first = await explore(drawn(seed), latency);
+      expect(await explore(drawn(seed), latency)).toStrictEqual(first);
+    }
+    expect(compile).not.toHaveBeenCalled();
+  }, 60_000);
+
+  // The latency takes effect: a load decided, then one turn of the event loop, plays at
+  // once, and still starts when it answers 30 turns later.
+  test("plays one turn after a load answered at once, and still starts while a slow load answers", async () => {
+    const playing: readonly Event[] = ["start", "flush", "flush", "flush", "loaded", "flush"];
+    const fast = await explore(playing, 0);
+    const slow = await explore(playing, SLOW_LOAD);
+    expect([fast[5]?.startsWith('{"kind":"playing"}'), slow[5]?.startsWith('{"kind":"starting"}')]).toStrictEqual([true, true]);
   }, 60_000);
 
   // A path the seeds rarely reach, kept as the regression the refused resume's law catches:
