@@ -1579,6 +1579,17 @@ fn turns_no_phasor_part_below_two_to_the_minus_55_up_to_the_longest_window() {
     for length in 1..=1_920 {
         for steps in 1..=length {
             let (cos, sin) = super::limiter::turned(steps, length);
+            // The bits of `libm`'s cosine and sine of the angle computed in plain binary64,
+            // which audio-testkit's
+            // `turns_every_phasor_part_within_an_ulp_up_to_the_longest_window` holds within an
+            // ulp of the exact ones.
+            let angle = core::f64::consts::TAU * f64::from(u32::try_from(steps).expect("small"))
+                / f64::from(u32::try_from(length + 1).expect("small"));
+            assert_eq!(
+                (cos.0.to_bits(), sin.0.to_bits()),
+                (libm::cos(angle).to_bits(), libm::sin(angle).to_bits()),
+                "{steps} steps of {length} frames"
+            );
             if steps == 1 {
                 assert!(
                     cos.0 != 0.0_f64 && sin.0 != 0.0_f64,

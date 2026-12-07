@@ -1120,7 +1120,7 @@
         },
         {
           "title": "The limiter's phasor premise proven: libm's cos and sin within an ulp at every turn 2πk/(L+1) for every L up to 1,920, against a double-double reference, exhaustively, so that the premise the limiter's proof rests on is checked at every update of libm",
-          "done": false
+          "done": true
         },
         {
           "title": "Lists of all variants declared with their enum: Detector::ALL, OutputMode::ALL and the lists of Precision, RenderFormat, ArithmeticOption and ExecutionMode written by one macro_rules! with the enum, so that a variant cannot be left out of its list; a fixture variant shows the list follows",

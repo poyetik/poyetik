@@ -314,4 +314,345 @@ mod tests {
             );
         }
     }
+
+    /// A double-double number: the unevaluated sum of `high` and `low`, `low` within half an
+    /// ulp of `high`, about 106 significant bits.
+    #[derive(Clone, Copy, Debug)]
+    struct Double {
+        /// The leading part.
+        high: f64,
+        /// The rest.
+        low: f64,
+    }
+
+    /// A value given as a leading part and a rest, both binary64, computed apart.
+    type Pair = (f64, f64);
+
+    /// The double-double 1.
+    const ONE: Double = Double {
+        high: 1.0_f64,
+        low: 0.0_f64,
+    };
+
+    /// π/2 as three binary64 numbers, from 80 digits of π: their exact sum is within
+    /// `5.6e-50` of π/2 (computed apart).
+    const HALF_PI: [f64; 3] = [
+        core::f64::consts::FRAC_PI_2,
+        6.123_233_995_736_766e-17_f64,
+        -1.497_384_904_859_169_8e-33_f64,
+    ];
+
+    /// The terms of each series after its first: the next one, of degree 30 or 31 on a
+    /// reduced angle of at most π/4 and a little more, is below `2^-110` of the result
+    /// (`computes_the_reference_cosine_and_sine_within_two_to_the_minus_100`).
+    const TERMS: u32 = 14;
+
+    /// `left + right` exactly, as their rounded sum and its error (Knuth's two-sum).
+    fn two_sum(left: f64, right: f64) -> Double {
+        let high = left + right;
+        let back = high - left;
+        Double {
+            high,
+            low: (left - (high - back)) + (right - back),
+        }
+    }
+
+    /// `left × right` exactly, as their rounded product and its error (Dekker's product with
+    /// Veltkamp's split at `2^27 + 1`), for products far from overflow and the subnormals.
+    fn two_product(left: f64, right: f64) -> Double {
+        let split = |value: f64| {
+            let scaled = 134_217_729.0_f64 * value;
+            let high = scaled - (scaled - value);
+            (high, value - high)
+        };
+        let high = left * right;
+        let (left_high, left_low) = split(left);
+        let (right_high, right_low) = split(right);
+        Double {
+            high,
+            low: ((left_high * right_high - high) + left_high * right_low + left_low * right_high)
+                + left_low * right_low,
+        }
+    }
+
+    impl Double {
+        /// `self + other`.
+        fn plus(self, other: Self) -> Self {
+            let sum = two_sum(self.high, other.high);
+            two_sum(sum.high, sum.low + self.low + other.low)
+        }
+
+        /// `self × other`.
+        fn times(self, other: Self) -> Self {
+            let product = two_product(self.high, other.high);
+            two_sum(
+                product.high,
+                product.low + self.high * other.low + self.low * other.high,
+            )
+        }
+
+        /// `-self / divisor`, the quotient corrected by its exact remainder.
+        fn over_negated(self, divisor: f64) -> Self {
+            let quotient = self.high / divisor;
+            let back = two_product(quotient, divisor);
+            let rest = (self.high - back.high - back.low + self.low) / divisor;
+            two_sum(-quotient, -rest)
+        }
+
+        /// `-self`.
+        const fn negated(self) -> Self {
+            Self {
+                high: -self.high,
+                low: -self.low,
+            }
+        }
+    }
+
+    /// `Σ (-1)^n x^(2n + odd) / (2n + odd)!` over the first [`TERMS`] terms after the first:
+    /// the sine of `reduced` when `odd`, its cosine otherwise.
+    fn series(reduced: Double, odd: bool) -> Double {
+        let square = reduced.times(reduced);
+        let first = if odd { reduced } else { ONE };
+        let start = if odd { 1.0_f64 } else { 0.0_f64 };
+        (0..TERMS)
+            .fold((first, first, start), |(sum, term, order), _| {
+                let next = term
+                    .times(square)
+                    .over_negated((order + 1.0_f64) * (order + 2.0_f64));
+                (sum.plus(next), next, order + 2.0_f64)
+            })
+            .0
+    }
+
+    /// The cosine and sine of the binary64 `angle`, in [0, 2π + π/4), in double-double: the
+    /// angle less its nearest multiple `q` of π/2, `q` times [`HALF_PI`]'s three parts taken
+    /// away exactly but the last, then each series, turned by `q` quarters.
+    fn reference(angle: f64) -> (Double, Double) {
+        let quarter = (0_u8..=4)
+            .find(|quarter| angle < (f64::from(*quarter) + 0.5_f64) * HALF_PI[0])
+            .expect("an angle below 2π + π/4");
+        let count = f64::from(quarter);
+        let leading = two_product(count, HALF_PI[0]);
+        let reduced = two_sum(angle, -leading.high)
+            .plus(Double {
+                high: -leading.low,
+                low: 0.0_f64,
+            })
+            .plus(two_product(count, HALF_PI[1]).negated())
+            .plus(Double {
+                high: -count * HALF_PI[2],
+                low: 0.0_f64,
+            });
+        let (cosine, sine) = (series(reduced, false), series(reduced, true));
+        match quarter % 4 {
+            0 => (cosine, sine),
+            1 => (sine.negated(), cosine),
+            2 => (cosine.negated(), sine.negated()),
+            _ => (sine, cosine.negated()),
+        }
+    }
+
+    /// The spacing of the binary64 numbers at the exact value `high + low`, normal and nonzero:
+    /// an ulp of its binade, half the ulp of `high` when `high` is a power of two and `low`
+    /// takes the value below it.
+    fn ulp(value: Double) -> f64 {
+        let bits = value.high.abs().to_bits();
+        let unit = f64::from_bits(
+            (bits & 0x7ff0_0000_0000_0000)
+                .checked_sub(0x0340_0000_0000_0000)
+                .expect("a normal value above 2^-970"),
+        );
+        let below = bits.trailing_zeros() >= 52
+            && value.low.abs() > 0.0_f64
+            && (value.high < 0.0_f64) != (value.low < 0.0_f64);
+        if below { unit / 2.0_f64 } else { unit }
+    }
+
+    /// How far `computed` is from the exact `value`, in its ulps.
+    fn ulps(computed: f64, value: Double) -> f64 {
+        ((computed - value.high) - value.low).abs() / ulp(value)
+    }
+
+    #[test]
+    fn computes_the_reference_cosine_and_sine_within_two_to_the_minus_100() {
+        // The next term of each series, at the largest reduced angle (π/4 and the margin of a
+        // quarter chosen below its half), is below `2^-110` of the least result there, at
+        // least `cos(π/4) > 0.7`, or relative to the sine's leading term for a small angle.
+        let largest = core::f64::consts::FRAC_PI_4 + 1e-12_f64;
+        let factorial = (1_u32..=30).fold(1.0_f64, |product, factor| product * f64::from(factor));
+        assert!(
+            libm::pow(largest, 30.0_f64) / factorial < libm::exp2(-110.0_f64) * 0.7_f64,
+            "the series' remainder"
+        );
+        // The angle `2π steps / (length + 1)` as `turned` computes it, and its cosine and sine
+        // computed apart in 80-digit decimal arithmetic, as a leading part and a rest: the
+        // ends of the longest window, and each quarter, half and three quarters of a turn,
+        // where a part is nearest zero.
+        let pinned: [(u32, u32, Pair, Pair); 8] = [
+            (
+                1_u32,
+                1_920_u32,
+                (0.999_994_650_975_043_5_f64, 2.172_166_467_353_308_5e-18_f64),
+                (
+                    0.003_270_782_979_804_226_8_f64,
+                    -1.610_716_315_959_323_3e-19_f64,
+                ),
+            ),
+            (
+                1_920,
+                1_920,
+                (0.999_994_650_975_043_5, 1.923_021_258_360_331_4e-19),
+                (-0.003_270_782_979_804_831_7, -1.690_402_231_899_223_1e-19),
+            ),
+            (
+                1,
+                3,
+                (6.123_233_995_736_766e-17, -1.497_384_904_859_169_8e-33),
+                (1.0, -1.874_699_728_327_322e-33),
+            ),
+            (
+                2,
+                3,
+                (-1.0, 7.498_798_913_309_288e-33),
+                (1.224_646_799_147_353_2e-16, -2.994_769_809_718_34e-33),
+            ),
+            (
+                3,
+                3,
+                (-1.836_970_198_721_029_7e-16, -7.833_796_929_500_799e-33),
+                (-1.0, 1.687_229_755_494_589_8e-32),
+            ),
+            (
+                480,
+                1_919,
+                (2.832_769_448_823_99e-16, -1.382_333_654_893_748_3e-32),
+                (1.0, -4.012_291_375_095_285e-32),
+            ),
+            (
+                960,
+                1_919,
+                (-1.0, 1.604_916_550_038_114e-31),
+                (5.665_538_897_647_98e-16, -2.764_667_309_787_499e-32),
+            ),
+            (
+                165,
+                219,
+                (-1.071_875_439_572_228_2e-15, -5.713_760_350_581_383e-32),
+                (-1.0, 5.744_584_789_790_787e-31),
+            ),
+        ];
+        let mut missed = 0_usize;
+        for (steps, length, cosine, sine) in pinned {
+            let angle = core::f64::consts::TAU * f64::from(steps) / f64::from(length + 1);
+            let (computed_cosine, computed_sine) = reference(angle);
+            for (computed, (high, low)) in [(computed_cosine, cosine), (computed_sine, sine)] {
+                let error = ((computed.high - high) + (computed.low - low)).abs();
+                assert!(
+                    error <= libm::exp2(-100.0_f64) * high.abs(),
+                    "{steps} steps of {length}: {computed:?} against {high:e} + {low:e}"
+                );
+            }
+            // The cheat it refuses: a reference in plain binary64, `libm`'s own value, misses
+            // the pinned value by more than the bound wherever the exact value is not within
+            // 2^-100 of a binary64 number: every part here but the six of magnitude 1 less a
+            // tiny rest (computed apart).
+            missed += [(libm::cos(angle), cosine), (libm::sin(angle), sine)]
+                .into_iter()
+                .filter(|(plain, (high, low))| {
+                    ((plain - high) - low).abs() > libm::exp2(-100.0_f64) * high.abs()
+                })
+                .count();
+        }
+        assert_eq!(missed, 10, "the parts a plain reference misses");
+    }
+
+    #[test]
+    fn computes_an_ulp_in_the_binade_of_the_exact_value() {
+        // The cheat the sweep below refuses: a cosine or sine two ulps off measures two, half
+        // an ulp off a half, in the binade below 1 as well.
+        let exact = |high: f64, low: f64| Double { high, low };
+        assert_eq!(
+            ulps(1.0_f64 + libm::exp2(-51.0_f64), exact(1.0_f64, 0.0_f64)).to_bits(),
+            2.0_f64.to_bits()
+        );
+        assert_eq!(
+            ulps(1.0_f64 - libm::exp2(-53.0_f64), exact(1.0_f64, 0.0_f64)).to_bits(),
+            0.5_f64.to_bits()
+        );
+        assert_eq!(
+            ulps(
+                1.0_f64 - libm::exp2(-52.0_f64),
+                exact(1.0_f64, -libm::exp2(-80.0_f64))
+            )
+            .to_bits(),
+            (2.0_f64 - libm::exp2(-27.0_f64)).to_bits()
+        );
+        let at = |high: f64, low: f64| ulp(Double { high, low });
+        assert_eq!(
+            at(1.0_f64, 0.0_f64).to_bits(),
+            libm::exp2(-52.0_f64).to_bits()
+        );
+        assert_eq!(
+            at(1.0_f64, 1e-20_f64).to_bits(),
+            libm::exp2(-52.0_f64).to_bits()
+        );
+        assert_eq!(
+            at(1.0_f64, -1e-20_f64).to_bits(),
+            libm::exp2(-53.0_f64).to_bits()
+        );
+        assert_eq!(
+            at(-1.0_f64, 1e-20_f64).to_bits(),
+            libm::exp2(-53.0_f64).to_bits()
+        );
+        assert_eq!(
+            at(-1.0_f64, -1e-20_f64).to_bits(),
+            libm::exp2(-52.0_f64).to_bits()
+        );
+        assert_eq!(
+            at(1.5_f64, -1e-20_f64).to_bits(),
+            libm::exp2(-52.0_f64).to_bits()
+        );
+        assert_eq!(
+            at(6.123_233_995_736_766e-17_f64, 0.0_f64).to_bits(),
+            libm::exp2(-106.0_f64).to_bits()
+        );
+        assert_eq!(
+            at(0.75_f64, 0.0_f64).to_bits(),
+            libm::exp2(-53.0_f64).to_bits()
+        );
+        // Far below 2^-510, where the product of the two parts would underflow to zero.
+        assert_eq!(
+            at(libm::exp2(-600.0_f64), -libm::exp2(-700.0_f64)).to_bits(),
+            libm::exp2(-653.0_f64).to_bits()
+        );
+    }
+
+    #[test]
+    fn turns_every_phasor_part_within_an_ulp_up_to_the_longest_window() {
+        // The premise of the limiter's Hann mean (`spec/measurements.md`, "The true-peak
+        // limiter", step 4): `libm`'s cosine and sine within an ulp of the exact cosine and
+        // sine of every angle `2π steps / (length + 1)` a window of up to 1,920 frames turns,
+        // computed as `turned` computes it (audio-core's
+        // `turns_no_phasor_part_below_two_to_the_minus_55_up_to_the_longest_window` holds
+        // `turned` to these bits), held against the double-double reference with a slack of
+        // `2^-40` ulp, far above the reference's own error (at most `2^-47` ulp, above).
+        let (parts, worst) = (1_u32..=1_920)
+            .flat_map(|length| (1..=length).map(move |steps| (steps, length)))
+            .fold((0_u32, 0.0_f64), |(parts, worst), (steps, length)| {
+                let angle = core::f64::consts::TAU * f64::from(steps) / f64::from(length + 1);
+                let (cosine, sine) = reference(angle);
+                let errors = [ulps(libm::cos(angle), cosine), ulps(libm::sin(angle), sine)];
+                for error in errors {
+                    assert!(
+                        error <= 1.0_f64 - libm::exp2(-40.0_f64),
+                        "{steps} steps of {length}: {error} ulp"
+                    );
+                }
+                (parts + 2, larger(worst, larger(errors[0], errors[1])))
+            });
+        // Every part of every window's phasor, 1,920 × 1,921 of them, and a worst error that
+        // is an error.
+        assert_eq!(parts, 3_688_320);
+        assert!(worst > 0.0_f64 && worst < 1.0_f64, "{worst}");
+    }
 }
