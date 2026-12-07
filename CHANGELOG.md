@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `cargo xtask check` refuses a tracked file a run writes into the tree, a coverage profile (`OUTPUT_SUFFIXES`), whatever kind of `SOURCE_KINDS` its path would match (`source_kinds_gate`): four such files, left by a coverage run inside a crate's source, had been committed with a vendored copy of it.
+
 ### Fixed
 
 - On Metal, a command buffer that ends with an error now loses the device instead of reading back as completed: `wgpu-hal` 30.0.2 is patched in `crates/visual-gpu/vendor/wgpu-hal` (`[patch.crates-io]`), aligned with upstream gfx-rs/wgpu PR #10875, and dropped when a wgpu release carries that fix. Every command buffer of a submission is watched, a failed one marks the fence lost, the fence's value and waits then return a lost device, and a lost fence keeps its command buffers until their status is read. The decision is unit-tested over every command buffer status, with no GPU. A long compute pass cut short by the GPU ends one of its earlier command buffers in error, which this sees (measured on a long compute pass, where the device is now lost on the first cut instead of reading back partial data). Two differences from #10875 remain: an error in an earlier command buffer of a submission reaches the fence only through that buffer's own completion handler, so a waiter could in principle wake before the loss is set if Metal ran the last buffer's handler first (buffers of one queue complete in order, and the order of their handlers is not documented); and the present command buffer is not watched, so a failed present stays silent.

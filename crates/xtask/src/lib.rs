@@ -199,12 +199,13 @@ pub use workspace::{
     CrateRole, EQUIVALENT_REVIEWED, Extent, FIXTURES, GPU_MUTANTS_OUT, GPU_MUTANTS_REPORT,
     GPU_UNVIABLE_REPORT, GPU_WORKSPACE, LIBRARIES, LIBRARY_LINTS, Library, MAIN_BASES, MUTANTS_OUT,
     MUTATION_BASES, Measured, Mode, NATIVE_PACKAGES, NATIVE_TARGETS, NIGHTLY_TOOLCHAIN,
-    NO_STD_NOT_PORTABLE, OnFailure, PACKAGES, PORTABILITY_PACKAGES, PORTABILITY_TARGETS, Package,
-    RUST_CRATES, Reading, RustCrate, SOURCE_KINDS, STRYKER_INCREMENTAL, SourceKind, SourceRole,
-    UNVIABLE_REPORT, UNVIABLE_REVIEWED, UNVIABLE_UPLOAD, VISUAL_EXPORT, WASM_PACKAGES, WASM_TARGET,
-    build_outputs, code_sources, crates_in, library_lints_gate, mutation_jobs, needed_builds,
-    no_std_portability_gate, package_jsons, reading_of, source_kinds, source_kinds_gate,
-    stryker_sources, ts_sources, typescript_reports,
+    NO_STD_NOT_PORTABLE, OUTPUT_SUFFIXES, OnFailure, PACKAGES, PORTABILITY_PACKAGES,
+    PORTABILITY_TARGETS, Package, RUST_CRATES, Reading, RustCrate, SOURCE_KINDS,
+    STRYKER_INCREMENTAL, SourceKind, SourceRole, UNVIABLE_REPORT, UNVIABLE_REVIEWED,
+    UNVIABLE_UPLOAD, VISUAL_EXPORT, WASM_PACKAGES, WASM_TARGET, build_outputs, code_sources,
+    crates_in, library_lints_gate, mutation_jobs, needed_builds, no_std_portability_gate,
+    package_jsons, reading_of, source_kinds, source_kinds_gate, stryker_sources, ts_sources,
+    typescript_reports,
 };
 
 #[cfg(test)]

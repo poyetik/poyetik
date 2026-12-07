@@ -513,6 +513,44 @@ fn reads_no_std_in_its_one_form_and_at_a_crate_s_root_only() {
 }
 
 #[test]
+fn refuses_a_file_a_run_writes_whatever_kind_its_path_matches() {
+    // A coverage run inside a crate's source left four `.profraw` files there, and they were
+    // vendored with it. A pattern covering a vendored crate's every file would have taken
+    // them for sources: what a run writes is refused first, whatever pattern covers it.
+    let written = |path: &str| {
+        format!(
+            "{path}: a file a run writes (a coverage profile), never a source: delete it, then \
+             stage its removal (see: git add -- {path})"
+        )
+    };
+    let paths = vec![
+        "crates/visual-gpu/vendor/wgpu-hal/default_1_0_2.profraw".to_owned(),
+        "merged.profdata".to_owned(),
+        "README.md".to_owned(),
+    ];
+    assert_eq!(
+        crate::source_kinds_gate(&paths),
+        Err(crate::Failure {
+            summary: "2 problems, listed above".to_owned(),
+            details: vec![
+                written("crates/visual-gpu/vendor/wgpu-hal/default_1_0_2.profraw"),
+                written("merged.profdata"),
+            ],
+            usage: false,
+        }),
+        "each output refused, the source beside them kept"
+    );
+    for suffix in crate::OUTPUT_SUFFIXES {
+        let path = format!(".githooks/run{suffix}");
+        assert_eq!(
+            crate::source_kinds_gate(core::slice::from_ref(&path)),
+            Err(crate::Failure::from(written(&path))),
+            "an output is refused even under a pattern covering every file of a directory"
+        );
+    }
+}
+
+#[test]
 fn knows_the_kind_of_every_tracked_text_file() {
     // Finding F12-1 of the fourth deep review of visual block 2 (#34): the gates of code
     // each listed their own extensions, and two `.astro` files and every `.cts`, `.cjs` and

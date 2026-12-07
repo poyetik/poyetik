@@ -84,6 +84,8 @@ const MUTATED: SourceRole = SourceRole::Script { mutated: true };
 ///
 /// [`source_kinds_gate`] refuses a tracked text file of no kind, so that a new kind of file
 /// is classified before a gate misses it.
+///
+/// [`OUTPUT_SUFFIXES`] are no kind, whatever pattern covers them.
 pub const SOURCE_KINDS: [(&str, Reading, SourceRole); 29] = [
     ("*.rs", Reading::Rust, SourceRole::Rust),
     ("*.ts", Reading::Script, MUTATED),
@@ -250,22 +252,39 @@ pub(crate) fn pathspec_matches(pattern: &str, path: &str) -> bool {
         })
 }
 
-/// Checks that every tracked text file of `paths` is of a known kind ([`SOURCE_KINDS`]):
-/// code, or another kind with why no gate of code reads it.
+/// The suffixes of the files a run writes into its tree (coverage profiles): never sources.
+///
+/// No kind of [`SOURCE_KINDS`] covers them, not even a pattern that covers every file of a
+/// directory, such as a vendored crate's.
+pub const OUTPUT_SUFFIXES: [&str; 2] = [".profraw", ".profdata"];
+
+/// Checks that every tracked text file of `paths` is of a known kind, and none a run's output.
+///
+/// A known kind is one of [`SOURCE_KINDS`]: code, or another kind with why no gate of code
+/// reads it. A run's output ([`OUTPUT_SUFFIXES`]) is refused whatever kind its path would
+/// match.
 ///
 /// # Errors
 ///
-/// Returns every file of neither kind.
+/// Returns every file of neither kind, and every file a run wrote.
 pub fn source_kinds_gate(paths: &[String]) -> Result<(), Failure> {
     let problems = paths
         .iter()
-        .filter(|path| !source_kinds().any(|kind| pathspec_matches(kind.pattern, path)))
-        .map(|path| {
-            format!(
-                "{path}: a tracked text file of no known kind: add its pattern to SOURCE_KINDS, \
-                 with what of it is prose and whether it is code, or why no gate of code reads \
-                 it (crates/xtask/src/workspace.rs)"
-            )
+        .filter_map(|path| {
+            if OUTPUT_SUFFIXES.iter().any(|suffix| path.ends_with(suffix)) {
+                Some(format!(
+                    "{path}: a file a run writes (a coverage profile), never a source: delete it, \
+                     then stage its removal (see: git add -- {path})"
+                ))
+            } else if source_kinds().any(|kind| pathspec_matches(kind.pattern, path)) {
+                None
+            } else {
+                Some(format!(
+                    "{path}: a tracked text file of no known kind: add its pattern to \
+                     SOURCE_KINDS, with what of it is prose and whether it is code, or why no \
+                     gate of code reads it (crates/xtask/src/workspace.rs)"
+                ))
+            }
         })
         .collect();
     step_verdict(problems)
