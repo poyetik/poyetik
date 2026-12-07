@@ -572,7 +572,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-04",
+      "updatedAt": "2026-12-07",
       "tasks": [
         {
           "title": "Patch reading: the format version is checked after the whole document parses, so a version-2 patch is reported as an unknown field; read format first. audio-cli and the oracle skip non-.json entries of cases/ and patches/ silently; refuse them",
@@ -1449,6 +1449,10 @@
         {
           "title": "CI runs the oracle's mutation testing in two halves, each a part of its own, and the gates on its reports in the final part over both halves' reports merged, so that the oracle's job no longer sets a run's length on a slow runner; the scope gate holds the halves to every file Stryker mutates, each in exactly one and named as one file --mutate reads, and the merge refuses a report holding a file of another half or one twice",
           "done": true
+        },
+        {
+          "title": "Run the full check's final-job gates that need no mutation run at commit time: the halves check of a package whose mutation testing runs in halves (every source Stryker mutates in exactly one half, from the tracked files and mutation_halves alone) as a gate of cargo xtask check --gates, and the unviable reviews of every new or changed Rust function in the default check; today only CI's final job runs them, which let a pull request pass every other part and fail there twice (a visual oracle source in no half, unviable mutants of a new step never reviewed)",
+          "done": false
         }
       ]
     },
