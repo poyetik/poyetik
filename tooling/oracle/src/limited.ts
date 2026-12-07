@@ -35,7 +35,7 @@ export const BS1770: readonly (readonly [number, number, number, number])[] = [
   [-0.00830078125, -0.0189208984375, -0.0291748046875, 0.001708984375],
 ];
 
-/** The default ceiling, in dBTP (decision 12): every protected case uses the default settings. */
+/** The default ceiling, in dBTP (decision 12, `audio_core::LimiterSettings::DEFAULT`, tied by `engine.test.ts`): every protected case uses the default settings. */
 export const CEILING_DBTP = -1;
 
 /** A peak detector of the limiter. */
@@ -212,13 +212,13 @@ export function range(read: { readonly low: number; readonly high: number }, amp
   return { lowest: Math.min(magnitude, ceiling() / read.high), highest: Math.min(magnitude, ceiling() / read.low) };
 }
 
-/** The release of the default settings, in milliseconds (decision 12, `audio_core::LimiterSettings::DEFAULT`): every protected case uses it. */
+/** The release of the default settings, in milliseconds (decision 12, `audio_core::LimiterSettings::DEFAULT`, tied by `engine.test.ts`): every protected case uses it. */
 export const RELEASE_MS = 100;
 
-/** The adaptivity of the release of the default settings, from 0 to 1. */
+/** The adaptivity of the release of the default settings, from 0 to 1 (`audio_core::LimiterSettings::DEFAULT`, tied by `engine.test.ts`). */
 export const ADAPTIVITY = 0.5;
 
-/** How much faster the fast release stage is than the release, at an adaptivity of 1 (`audio_core`'s `FAST_RELEASE_DIVISOR`). */
+/** How much faster the fast release stage is than the release, at an adaptivity of 1 (`audio_core`'s `FAST_RELEASE_DIVISOR`, tied by `engine.test.ts`). */
 export const FAST_RELEASE_DIVISOR = 10;
 
 /** The margin per frame of the maximum lookahead, 64 units of 2^-53: `2^-47` (`spec/measurements.md`, "The true-peak limiter"). */

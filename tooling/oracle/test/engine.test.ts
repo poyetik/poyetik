@@ -6,6 +6,7 @@ import { expect, test } from "vitest";
 import { MAX_CASE_BYTES, MAX_EXPECTATIONS_BYTES, MAX_REFERENCES_BYTES, MAX_VISUAL_REFERENCES_BYTES, MAX_WAV_BYTES } from "../src/cli.ts";
 import { FULL_SIDE, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGES, MAX_IMAGES_PER_SECOND, MAX_RENDERED_PIXELS, MAX_VISUAL_CASE_BYTES } from "../src/visual-inputs.ts";
 import { MAX_RATE, MIN_RATE } from "../src/inputs.ts";
+import { ADAPTIVITY, CEILING_DBTP, FAST_RELEASE_DIVISOR, RELEASE_MS } from "../src/limited.ts";
 import { upTo } from "./repository.ts";
 
 /** A file of the repository, found by walking up: the tests also run from a copy of the package, deeper in the repository. */
@@ -27,6 +28,82 @@ function rustConstant(source: string, name: string): number {
   }
   return match[1].split(" * ").reduce((product, factor) => product * Number(factor.replaceAll("_", "")), 1);
 }
+
+/** A decimal number as Rust writes a `Binary64` literal: an optional sign, digits, an optional fraction. */
+const DECIMAL = "(-?[0-9]+(?:\\.[0-9]+)?)";
+
+/**
+ * The value of the constant `name` of `source`, written `const <name>: Binary64 = Binary64::new(<number>);`,
+ * private or public, and declared once: a second constant of that name, which another module could hold,
+ * is refused rather than one of them read.
+ */
+function binary64Constant(source: string, name: string): number {
+  const matches = [...source.matchAll(new RegExp(`^ *(?:pub )?const ${name}: Binary64 = Binary64::new\\(${DECIMAL}\\);$`, "gm"))];
+  if (matches.length > 1) {
+    throw new Error(`constant ${name} declared more than once`);
+  }
+  const value = matches[0]?.[1];
+  if (value === undefined) {
+    throw new Error(`no constant ${name}`);
+  }
+  return Number(value);
+}
+
+/**
+ * The value of the field `field` of the associated constant `name` of `source`, written
+ * `pub const <name>: Self = Self {`, one `<field>: Binary64::new(<number>),` per line, then
+ * `};`: read within that block only, so that a field of another constant is never taken, and declared
+ * once: a second block of that name, which another type could hold, is refused rather than one read.
+ */
+function binary64Field(source: string, name: string, field: string): number {
+  const opening = `pub const ${name}: Self = Self {\n`;
+  const start = source.indexOf(opening);
+  const end = source.indexOf("};", start);
+  if (start === -1 || end === -1) {
+    throw new Error(`no constant ${name}`);
+  }
+  if (source.includes(opening, start + opening.length)) {
+    throw new Error(`constant ${name} declared more than once`);
+  }
+  const match = new RegExp(`^ *${field}: Binary64::new\\(${DECIMAL}\\),$`, "m").exec(source.slice(start + opening.length, end));
+  if (match?.[1] === undefined) {
+    throw new Error(`no field ${field} of ${name}`);
+  }
+  return Number(match[1]);
+}
+
+test("judges a protected case at the limiter's default ceiling and release, and its fast release stage", () => {
+  // Every protected case uses the default settings (decision 12): the oracle's plan of a
+  // limited sine reads the ceiling, the release, its adaptivity and the fast stage's divisor
+  // from these, so a change of either side fails here until the other follows.
+  const limiter = repositoryText("crates/audio-core/src/limiter.rs");
+  expect(CEILING_DBTP).toBe(binary64Field(limiter, "DEFAULT", "ceiling"));
+  expect(RELEASE_MS).toBe(binary64Field(limiter, "DEFAULT", "release"));
+  expect(ADAPTIVITY).toBe(binary64Field(limiter, "DEFAULT", "adaptivity"));
+  expect(FAST_RELEASE_DIVISOR).toBe(binary64Constant(limiter, "FAST_RELEASE_DIVISOR"));
+  expect([CEILING_DBTP, RELEASE_MS, ADAPTIVITY, FAST_RELEASE_DIVISOR]).toStrictEqual([-1, 100, 0.5, 10]);
+});
+
+test("reads a Binary64 constant or a field of a constant block, and refuses every other form", () => {
+  const block = "impl X {\n    pub const DEFAULT: Self = Self {\n        low: Binary64::new(-1.0),\n        high: Binary64::new(2.5),\n    };\n    pub const OTHER: Self = Self {\n        wide: Binary64::new(7.0),\n    };\n}";
+  expect([binary64Field(block, "DEFAULT", "low"), binary64Field(block, "DEFAULT", "high"), binary64Field(block, "OTHER", "wide")]).toStrictEqual([-1, 2.5, 7]);
+  expect(() => binary64Field(block, "DEFAULT", "wide")).toThrow(new Error("no field wide of DEFAULT"));
+  expect(() => binary64Field(block, "MISSING", "low")).toThrow(new Error("no constant MISSING"));
+  expect(() => binary64Field(`${block}\nimpl Y {\n    pub const DEFAULT: Self = Self {\n        low: Binary64::new(3.0),\n    };\n}`, "DEFAULT", "low")).toThrow(
+    new Error("constant DEFAULT declared more than once"),
+  );
+  expect(() => binary64Field("pub const DEFAULT: Self = Self {\n    low: Binary64::new(-1.0),\n", "DEFAULT", "low")).toThrow(new Error("no constant DEFAULT"));
+  expect(() => binary64Field("pub const DEFAULT: Self = Self {\n    low: Binary64::new(1.0 / 2.0),\n};", "DEFAULT", "low")).toThrow(new Error("no field low of DEFAULT"));
+  expect(() => binary64Field("pub const DEFAULT: Self = Self {\n    low: Binary64::new(1.0)\n};", "DEFAULT", "low")).toThrow(new Error("no field low of DEFAULT"));
+  expect(binary64Constant("const D: Binary64 = Binary64::new(10.0);", "D")).toBe(10);
+  expect(binary64Constant("    pub const D: Binary64 = Binary64::new(-0.25);", "D")).toBe(-0.25);
+  expect(() => binary64Constant("const D: Binary64 = Binary64::new(10.0 * 2.0);", "D")).toThrow(new Error("no constant D"));
+  expect(() => binary64Constant("const D: f64 = 10.0;", "D")).toThrow(new Error("no constant D"));
+  expect(() => binary64Constant("const DD: Binary64 = Binary64::new(1.0);", "D")).toThrow(new Error("no constant D"));
+  expect(() => binary64Constant("const D: Binary64 = Binary64::new(10.0);\nmod inner {\n    const D: Binary64 = Binary64::new(2.0);\n}", "D")).toThrow(
+    new Error("constant D declared more than once"),
+  );
+});
 
 test("reads case and references files with audio-cli's limits", () => {
   const cli = repositoryText("crates/audio-cli/src/cli.rs");

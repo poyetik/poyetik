@@ -1080,7 +1080,7 @@
         },
         {
           "title": "Tie the oracle's release defaults (RELEASE_MS, ADAPTIVITY, FAST_RELEASE_DIVISOR) and the ceiling to limiter.rs, with a shared vector or a gate",
-          "done": false
+          "done": true
         },
         {
           "title": "Bound the slow stage's return after an onset that needs more than the steady sine, so that the oracle accepts such limited expectations (it refuses them today, e.g. 1 kHz from its peak at amplitude 0.89 or 0.8906)",
