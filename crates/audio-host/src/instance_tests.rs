@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use audio_core::host::Raw;
 use audio_core::{BLOCK_SIZE, RenderFormat};
 
-use super::Instance;
+use super::{Instance, NO_HANDLE};
 use crate::Blocks;
 use crate::ENGINE_BLOCK;
 
@@ -847,4 +847,281 @@ fn tells_whether_the_loaded_engines_lookahead_is_pending() {
     );
     assert!(live(&mut instance, DEFAULT), "set back");
     assert!(!instance.lookahead_pending(), "dropped");
+}
+
+/// Writes `name` into the input buffer of `instance` and resolves it for the box `node`.
+fn param(instance: &mut Instance, node: u32, name: &[u8]) -> u32 {
+    instance.input(name.len()).copy_from_slice(name);
+    instance.param(node)
+}
+
+/// Three oscillators, the first two on one channel.
+const OSCILLATORS: &[u8] = br#"{"format":1,"nodes":[{"id":1,"box":"osc~"},{"id":2,"box":"osc~"},{"id":3,"box":"osc~"},{"id":4,"box":"dac~"}],
+    "connections":[{"from":[1,0],"to":[4,0]},{"from":[2,0],"to":[4,0]}]}"#;
+
+#[test]
+fn resolves_a_parameter_named_by_the_input_buffer_once_per_load() {
+    let mut empty = Instance::new();
+    assert_eq!(param(&mut empty, 1, b"frequency"), NO_HANDLE, "no engine");
+    assert_eq!(empty.message(), "no engine is loaded");
+    let mut instance = loaded();
+    assert_eq!(param(&mut instance, 1, b"frequency"), 0);
+    assert_eq!(instance.message(), "", "a success leaves no message");
+    assert_eq!(
+        param(&mut instance, 1, b"frequency"),
+        0,
+        "the same parameter, the same handle"
+    );
+    assert_eq!(param(&mut instance, 1, b"frequenc"), NO_HANDLE);
+    assert_eq!(
+        instance.message(),
+        r#"box 1 of the loaded patch has no parameter "frequenc""#
+    );
+    assert_eq!(param(&mut instance, 7, b"frequency"), NO_HANDLE);
+    assert_eq!(
+        instance.message(),
+        r#"box 7 of the loaded patch has no parameter "frequency""#
+    );
+    assert_eq!(
+        param(&mut instance, 2, b"frequency"),
+        NO_HANDLE,
+        "dac~ has none"
+    );
+    assert_eq!(
+        instance.message(),
+        r#"box 2 of the loaded patch has no parameter "frequency""#
+    );
+    assert_eq!(param(&mut instance, 1, b"fr\xffquency"), NO_HANDLE);
+    assert_eq!(
+        instance.message(),
+        "parameter name is not UTF-8: invalid utf-8 sequence of 1 bytes from index 2"
+    );
+    assert_eq!(
+        param(&mut instance, 1, b"\x1b[2Jfrequency"),
+        NO_HANDLE,
+        "an escaped name"
+    );
+    assert_eq!(
+        instance.message(),
+        r#"box 1 of the loaded patch has no parameter "\u{1b}[2Jfrequency""#
+    );
+}
+
+#[test]
+fn voids_every_handle_at_each_load_and_never_gives_one_twice() {
+    let mut instance = Instance::new();
+    instance
+        .input(OSCILLATORS.len())
+        .copy_from_slice(OSCILLATORS);
+    assert!(instance.load(48_000, 0), "{}", instance.message());
+    assert_eq!(param(&mut instance, 2, b"frequency"), 0);
+    assert_eq!(param(&mut instance, 1, b"frequency"), 1);
+    assert!(instance.change(1, 0, 300.0, 0, 0), "{}", instance.message());
+    instance
+        .input(OSCILLATORS.len())
+        .copy_from_slice(OSCILLATORS);
+    assert!(instance.load(48_000, 0), "{}", instance.message());
+    for void in [0, 1] {
+        assert!(
+            !instance.change(void, 0, 300.0, 0, 0),
+            "handle {void} of the last load"
+        );
+        assert_eq!(
+            instance.message(),
+            alloc::format!("unknown parameter handle {void}: not given for the loaded patch")
+        );
+    }
+    assert_eq!(
+        param(&mut instance, 1, b"frequency"),
+        2,
+        "after the last load's"
+    );
+    assert!(
+        !instance.change(3, 0, 300.0, 0, 0),
+        "a handle not given yet"
+    );
+    assert_eq!(
+        instance.message(),
+        "unknown parameter handle 3: not given for the loaded patch"
+    );
+    instance.input(3).copy_from_slice(b"{}x");
+    assert!(!instance.load(48_000, 0), "a failed load");
+    instance
+        .input(OSCILLATORS.len())
+        .copy_from_slice(OSCILLATORS);
+    assert!(instance.load(48_000, 0), "{}", instance.message());
+    assert_eq!(
+        param(&mut instance, 3, b"frequency"),
+        3,
+        "after every handle given"
+    );
+}
+
+#[test]
+fn refuses_a_parameter_once_every_handle_is_given() {
+    let mut instance = Instance::new();
+    instance
+        .input(OSCILLATORS.len())
+        .copy_from_slice(OSCILLATORS);
+    assert!(instance.load(48_000, 0), "{}", instance.message());
+    instance.first = NO_HANDLE - 2;
+    assert_eq!(param(&mut instance, 1, b"frequency"), NO_HANDLE - 2);
+    assert_eq!(
+        param(&mut instance, 2, b"frequency"),
+        NO_HANDLE - 1,
+        "the last handle"
+    );
+    assert_eq!(
+        param(&mut instance, 1, b"frequency"),
+        NO_HANDLE - 2,
+        "given already"
+    );
+    assert_eq!(param(&mut instance, 3, b"frequency"), NO_HANDLE);
+    assert_eq!(
+        instance.message(),
+        "this instance gave its 4294967295 parameter handles: load the patch into a new instance"
+    );
+    assert!(
+        instance.change(NO_HANDLE - 1, 0, 300.0, 0, 0),
+        "{}",
+        instance.message()
+    );
+    assert!(
+        !instance.change(NO_HANDLE, 0, 300.0, 0, 0),
+        "the refusal's handle"
+    );
+    assert_eq!(
+        instance.message(),
+        "unknown parameter handle 4294967295: not given for the loaded patch"
+    );
+    instance
+        .input(OSCILLATORS.len())
+        .copy_from_slice(OSCILLATORS);
+    assert!(instance.load(48_000, 0), "{}", instance.message());
+    assert_eq!(
+        param(&mut instance, 1, b"frequency"),
+        NO_HANDLE,
+        "none left after a load"
+    );
+    assert!(
+        !instance.change(NO_HANDLE - 2, 0, 300.0, 0, 0),
+        "void after the load"
+    );
+}
+
+/// The first channel of `blocks` blocks of `MONO` in binary64 given as binary32 at 48 kHz,
+/// with `changes` stamped first through an engine directly.
+fn stamped_directly(changes: &[(u64, f64, Option<u64>)], blocks: usize) -> Vec<u64> {
+    let mut engine = crate::Engine::<ENGINE_BLOCK>::new(
+        MONO,
+        48_000,
+        RenderFormat::Binary64AsBinary32,
+        crate::Output::Raw,
+    )
+    .expect("valid patch");
+    let frequency = engine
+        .param(audio_core::NodeId(1), "frequency")
+        .expect("osc~'s frequency");
+    for &(frame, value, ramp) in changes {
+        assert_eq!(engine.change(frequency, frame, value, ramp), Ok(()));
+    }
+    (0..blocks).flat_map(|_| first(engine.process())).collect()
+}
+
+#[test]
+fn stamps_a_change_as_the_engine_takes_it_with_its_ramp_or_its_parameters() {
+    let mut empty = Instance::new();
+    assert!(!empty.change(0, 10, 220.0, 1, 1_500), "no engine");
+    assert_eq!(empty.message(), "no engine is loaded");
+    let mut instance = loaded();
+    let frequency = param(&mut instance, 1, b"frequency");
+    assert!(
+        !instance.change(frequency, 10, 220.0, 2, 1_500),
+        "ramp flag 2"
+    );
+    assert_eq!(
+        instance.message(),
+        "unknown ramp flag 2 (0 the parameter's own ramp, 1 the ramp given)"
+    );
+    assert!(
+        !instance.change(frequency, 10, 220.0, u32::MAX, 1_500),
+        "the largest flag"
+    );
+    assert!(
+        instance.change(frequency, 70, 990.0, 0, 1_500),
+        "{}",
+        instance.message()
+    );
+    assert_eq!(instance.message(), "", "a success leaves no message");
+    assert!(
+        instance.change(frequency, 10, 220.0, 1, 1_500),
+        "{}",
+        instance.message()
+    );
+    let blocks = 192 / ENGINE_BLOCK + 1;
+    let rendered: Vec<u64> = (0..blocks)
+        .flat_map(|_| first(instance.process()))
+        .collect();
+    assert_eq!(
+        rendered,
+        stamped_directly(
+            &[(70, 990.0_f64, None), (10, 220.0_f64, Some(1_500))],
+            blocks
+        ),
+        "the own ramp for flag 0, its ramp unread, the ramp given for flag 1"
+    );
+    assert_ne!(
+        rendered,
+        stamped_directly(
+            &[(70, 990.0_f64, Some(1_500)), (10, 220.0_f64, Some(1_500))],
+            blocks
+        ),
+        "flag 0 reads no ramp"
+    );
+    assert_ne!(
+        rendered,
+        stamped_directly(&[(70, 990.0_f64, None), (10, 220.0_f64, None)], blocks),
+        "flag 1 reads its ramp"
+    );
+}
+
+#[test]
+fn refuses_a_change_beyond_the_engines_queue() {
+    let mut instance = loaded();
+    let frequency = param(&mut instance, 1, b"frequency");
+    for _ in 0..crate::MAX_PENDING_CHANGES {
+        assert!(
+            instance.change(frequency, u64::MAX, 300.0, 0, 0),
+            "{}",
+            instance.message()
+        );
+    }
+    assert!(
+        !instance.change(frequency, 0, 300.0, 0, 0),
+        "beyond the queue"
+    );
+    assert_eq!(
+        instance.message(),
+        "the engine holds 1024 pending changes already: the change is refused"
+    );
+}
+
+#[test]
+fn stamps_without_a_heap_operation() {
+    let mut instance = loaded();
+    let frequency = param(&mut instance, 1, b"frequency");
+    assert!(
+        !instance.change(frequency, 0, 300.0, 3, 0),
+        "a refusal first, which leaves a message"
+    );
+    let operations = audio_testkit::heap_operations_during(|| {
+        let stamped = [
+            instance.change(frequency, 5, 300.0, 1, 2_000),
+            instance.change(frequency, 0, 600.0, 0, 0),
+        ];
+        let _: Blocks<'_, ENGINE_BLOCK> = instance.process();
+        stamped
+    });
+    assert_eq!(operations, Ok(([true, true], 0)));
+    assert_eq!(instance.message(), "", "cleared");
 }

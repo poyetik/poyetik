@@ -1,7 +1,8 @@
 //! The Poyetik engine as a host drives it: one patch loaded from its bytes, rendered one
-//! block at a time in its render format, through its output stage ([`Engine`]), and the
-//! state behind a C interface ([`Instance`]): the input buffer its caller writes a patch
-//! into, the codes of formats, modes and detectors, and the last error message.
+//! block at a time in its render format, through its output stage, its parameters changed at
+//! stamped frames ([`Engine`]), and the state behind a C interface ([`Instance`]): the input
+//! buffer its caller writes a patch or a parameter's name into, the codes of formats, modes
+//! and detectors, the parameter handles of the loaded patch, and the last error message.
 //!
 //! Safe and target-neutral. The WebAssembly module (`audio-wasm`) is a thin C interface
 //! over [`Instance`]: its `unsafe` code stays in that crate, whose tests Miri runs, while
@@ -29,8 +30,10 @@ extern crate alloc;
 mod engine;
 mod instance;
 
-pub use engine::{Blocks, Engine, LimiterStage, Output, OutputMode};
-pub use instance::Instance;
+pub use engine::{
+    Blocks, ChangeError, Engine, LimiterStage, MAX_PENDING_CHANGES, Output, OutputMode, ParamHandle,
+};
+pub use instance::{Instance, NO_HANDLE};
 
 /// The engine block of the build (`spec/engine-design.md`, decision 2), in frames.
 ///

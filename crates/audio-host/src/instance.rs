@@ -8,9 +8,12 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use audio_core::host::Raw;
-use audio_core::{Binary64, Detector, LimiterSettings, RenderFormat, Replaced};
+use audio_core::{Binary64, Detector, LimiterSettings, NodeId, RenderFormat, Replaced};
 
-use crate::{Blocks, ENGINE_BLOCK, Engine, LimiterStage, Output, OutputMode};
+use crate::{Blocks, ENGINE_BLOCK, Engine, LimiterStage, Output, OutputMode, ParamHandle};
+
+/// The handle [`Instance::param`] gives for a refusal: never a parameter's.
+pub const NO_HANDLE: u32 = u32::MAX;
 
 /// The item of `all` a code of the C interface names: its index, none past the list.
 fn code_in<T: Copy>(code: u32, all: &[T]) -> Option<T> {
@@ -96,6 +99,12 @@ pub struct Instance {
     /// What the loaded engine's stage replaced, as the four words of the C interface
     /// ([`Instance::replaced_report`]), written when asked.
     report: [u32; 4],
+    /// The parameters resolved for the loaded engine ([`Instance::param`]), the handle of
+    /// each being `first` plus its place.
+    handles: Vec<ParamHandle>,
+    /// The handle of the loaded engine's first parameter: every handle given before its load
+    /// is below it, so that no handle is ever given twice by one instance.
+    first: u32,
 }
 
 impl Default for Instance {
@@ -120,6 +129,8 @@ impl Instance {
             message: String::new(),
             next: Output::Raw,
             report: [0; 4],
+            handles: Vec::new(),
+            first: 0,
         }
     }
 
@@ -146,6 +157,9 @@ impl Instance {
                 alloc::format!("unknown render format {format} (0 {first}, 1 {second}, 2 {third})")
             })
             .and_then(|known| Engine::new(&self.input, rate, known, self.next));
+        // Every handle given so far is void: the next load's start after them.
+        self.first = self.issued();
+        self.handles.clear();
         match loaded {
             Ok(engine) => {
                 self.engine = Some(engine);
@@ -158,6 +172,91 @@ impl Instance {
                 false
             }
         }
+    }
+
+    /// The handle the next parameter resolved would get: how many this instance gave, at
+    /// most [`NO_HANDLE`] once every other one is given.
+    fn issued(&self) -> u32 {
+        u32::try_from(self.handles.len())
+            .ok()
+            .and_then(|given| self.first.checked_add(given))
+            .unwrap_or(NO_HANDLE)
+    }
+
+    /// Resolves the parameter of the loaded engine named by the input buffer (UTF-8) of the
+    /// box `node` ([`Engine::param`]), for [`Instance::change`]: the handle of that
+    /// parameter, the same for the same parameter until the next load, which voids every
+    /// handle given before it; no instance gives a handle twice.
+    ///
+    /// Returns [`NO_HANDLE`] on failure, and [`Instance::message`] explains why: no engine
+    /// loaded, a name that is not UTF-8, no such box or no such parameter of its box type,
+    /// and every handle of the instance given (`NO_HANDLE` less one of them: load into a new
+    /// instance).
+    pub fn param(&mut self, node: u32) -> u32 {
+        let resolved = match &self.engine {
+            None => Err(NO_ENGINE.to_owned()),
+            Some(engine) => core::str::from_utf8(&self.input)
+                .map_err(|error| alloc::format!("parameter name is not UTF-8: {error}"))
+                .and_then(|name| {
+                    engine.param(NodeId(node), name).ok_or_else(|| {
+                        alloc::format!("box {node} of the loaded patch has no parameter {name:?}")
+                    })
+                }),
+        };
+        let handle = resolved.and_then(|param| {
+            match self.handles.iter().position(|&given| given == param) {
+                Some(place) => Ok(self.handle_at(place)),
+                None => match self.issued() {
+                    NO_HANDLE => Err(alloc::format!(
+                        "this instance gave its {NO_HANDLE} parameter handles: load the patch into a new instance"
+                    )),
+                    next => {
+                        self.handles.push(param);
+                        Ok(next)
+                    }
+                },
+            }
+        });
+        let given = handle.as_ref().map_or(NO_HANDLE, |&handle| handle);
+        let _: bool = self.outcome(handle.map(|_| ()));
+        given
+    }
+
+    /// The handle of the parameter at `place` among the loaded engine's resolved ones.
+    fn handle_at(&self, place: usize) -> u32 {
+        u32::try_from(place)
+            .ok()
+            .and_then(|place| self.first.checked_add(place))
+            .unwrap_or(NO_HANDLE)
+    }
+
+    /// Stamps `value` for the parameter of handle `handle` ([`Instance::param`]) at the
+    /// absolute frame `frame` of the loaded engine's render ([`Engine::change`]), ramping
+    /// over `ramp` microseconds when `ramped` is 1, or over its parameter's own ramp when it
+    /// is 0, `ramp` then unread.
+    ///
+    /// Returns whether it was queued; on failure nothing is queued and
+    /// [`Instance::message`] explains why: no engine loaded, a handle the loaded engine did
+    /// not give (given before its load, or never), a code other than 0 or 1 for `ramped`, and
+    /// a full queue ([`crate::ChangeError::Full`]). Does not use the heap when it succeeds.
+    pub fn change(&mut self, handle: u32, frame: u64, value: f64, ramped: u32, ramp: u64) -> bool {
+        let param = handle
+            .checked_sub(self.first)
+            .and_then(|place| usize::try_from(place).ok())
+            .and_then(|place| self.handles.get(place).copied());
+        let queued = match (&mut self.engine, param, ramped) {
+            (None, _, _) => Err(NO_ENGINE.to_owned()),
+            (Some(_), None, _) => Err(alloc::format!(
+                "unknown parameter handle {handle}: not given for the loaded patch"
+            )),
+            (Some(engine), Some(param), 0 | 1) => engine
+                .change(param, frame, value, (ramped == 1).then_some(ramp))
+                .map_err(|error| error.to_string()),
+            (Some(_), Some(_), _) => Err(alloc::format!(
+                "unknown ramp flag {ramped} (0 the parameter's own ramp, 1 the ramp given)"
+            )),
+        };
+        self.outcome(queued)
     }
 
     /// Records the outcome of a call: its message on failure, cleared on success.

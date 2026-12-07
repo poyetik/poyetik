@@ -6,6 +6,7 @@ extern crate std;
 
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
+use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -16,7 +17,7 @@ use audio_core::{
     SampleRate,
 };
 
-use super::{Blocks, Engine, LimiterStage, Output};
+use super::{Blocks, ChangeError, Engine, LimiterStage, MAX_PENDING_CHANGES, Output, ParamHandle};
 use crate::ENGINE_BLOCK;
 
 /// A 440 Hz sine on both channels.
@@ -1631,4 +1632,250 @@ fn refuses_every_live_vector_of_the_shared_invalid_corpus() {
         Some("a change at block 8388608, past the end of its 8388608 blocks".to_owned()),
         "one past its last block"
     );
+}
+
+/// A stamp of a schedule: the block before which it is stamped, its frame, its value and
+/// its ramp, for the frequency of `SINE`'s oscillator.
+type Stamp = (usize, u64, f64, Option<u64>);
+
+/// Stamped out of frame order, two pairs at one frame, a ramp across the boundary of the
+/// first block of 64 frames, a ramp of no frame, and, before block 3 (frame 192), one late change.
+const STAMPS: [Stamp; 7] = [
+    (0, 300, 880.0, None),
+    (0, 10, 220.0, Some(1_500)),
+    (0, 300, 660.0, Some(0)),
+    (0, 10, 1_000.0, None),
+    (0, 60, 330.0, Some(700)),
+    (3, 250, 990.0, Some(2_000)),
+    (3, 100, 550.0, None),
+];
+
+/// The stamps of `STAMPS` each block of 64 frames applies, by index, in the order the plan
+/// is given them: by frame, in the order stamped within a frame, the late one first.
+const ACTING: [&[usize]; 5] = [&[1, 3, 4], &[], &[], &[6, 5], &[0, 2]];
+
+/// How many changes are pending after each block of `ACTING`.
+const PENDING_AFTER: [usize; 5] = [2, 2, 2, 2, 0];
+
+/// The bits of `ACTING`'s blocks of `SINE` at `rate`, rendered by its live plan computing in
+/// `S` and given each change of a block in that order, each sample given as `D` and
+/// widened to 64 bits by `bits`.
+fn acting_render<S: audio_core::Sample, D: audio_core::host::Delivered<S>>(
+    rate: SampleRate,
+    bits: fn(D) -> u64,
+) -> Vec<u64> {
+    let patch = audio_patch::parse_patch(SINE).expect("a patch");
+    let mut plan = audio_boxes::EnginePlan::<S, 64>::build(
+        &patch,
+        &registry(),
+        rate,
+        audio_core::ExecutionMode::Live,
+    )
+    .expect("a plan");
+    let frequency = plan
+        .param(audio_core::NodeId(1), "frequency")
+        .expect("osc~'s frequency");
+    let mut out = vec![[S::ZERO; 64]; plan.channels()];
+    let mut rendered = Vec::new();
+    for acting in ACTING {
+        let changes: Vec<audio_core::Change> = acting
+            .iter()
+            .map(|&index| {
+                let (_, frame, value, ramp) = STAMPS[index];
+                audio_core::Change::at(frame, frequency, value, ramp)
+            })
+            .collect();
+        assert_eq!(
+            plan.process_changes(&mut out, &changes),
+            changes.len(),
+            "the plan takes every change of its block"
+        );
+        for frame in 0..64 {
+            rendered.extend(out.iter().map(|channel| bits(D::deliver(channel[frame]))));
+        }
+    }
+    rendered
+}
+
+#[test]
+fn resolves_a_parameter_by_its_box_and_its_name() {
+    let patch = audio_patch::parse_patch(SINE).expect("a patch");
+    let plan = audio_boxes::EnginePlan::<Binary64, ENGINE_BLOCK>::build(
+        &patch,
+        &registry(),
+        SampleRate::new(44_100).expect("a rate"),
+        audio_core::ExecutionMode::Live,
+    )
+    .expect("a plan");
+    for format in RenderFormat::ALL {
+        let engine = Engine::<ENGINE_BLOCK>::new(SINE.as_bytes(), 44_100, format, Output::Raw)
+            .expect("valid patch");
+        let frequency = plan.param(audio_core::NodeId(1), "frequency");
+        assert!(frequency.is_some(), "{format}: osc~ has a frequency");
+        assert_eq!(
+            engine.param(audio_core::NodeId(1), "frequency"),
+            frequency.map(ParamHandle),
+            "{format}"
+        );
+        assert_eq!(
+            engine.param(audio_core::NodeId(3), "frequency"),
+            None,
+            "{format}: no box 3"
+        );
+        assert_eq!(
+            engine.param(audio_core::NodeId(1), "frequenc"),
+            None,
+            "{format}: no such name"
+        );
+        assert_eq!(
+            engine.param(audio_core::NodeId(2), "frequency"),
+            None,
+            "{format}: dac~'s"
+        );
+    }
+}
+
+/// Renders `ACTING`'s blocks of `SINE` through an engine of `format` at `rate`, stamping each
+/// change of `STAMPS` before its block, and checks how many are pending after each.
+fn stamped_render(format: RenderFormat, rate: SampleRate) -> Vec<u64> {
+    let mut engine =
+        Engine::<64>::new(SINE.as_bytes(), rate.hz(), format, Output::Raw).expect("valid patch");
+    let frequency = engine
+        .param(audio_core::NodeId(1), "frequency")
+        .expect("osc~'s frequency");
+    let mut rendered = Vec::new();
+    for (block, after) in PENDING_AFTER.into_iter().enumerate() {
+        for &(before, frame, value, ramp) in &STAMPS {
+            if before == block {
+                assert_eq!(engine.change(frequency, frame, value, ramp), Ok(()));
+            }
+        }
+        rendered.extend(interleaved(engine.process()));
+        assert_eq!(
+            engine.pending(),
+            after,
+            "{format} at {} Hz: after block {block}",
+            rate.hz()
+        );
+    }
+    rendered
+}
+
+#[test]
+fn applies_its_stamps_by_frame_in_the_order_stamped_within_a_frame_in_every_format_at_every_rate() {
+    for rate in audio_testkit::matrix::sample_rates() {
+        let still = |format| {
+            let mut engine = Engine::<64>::new(SINE.as_bytes(), rate.hz(), format, Output::Raw)
+                .expect("valid patch");
+            (0..ACTING.len())
+                .flat_map(|_| interleaved(engine.process()))
+                .collect::<Vec<u64>>()
+        };
+        for (format, expected) in [
+            (
+                RenderFormat::Binary64,
+                acting_render::<Binary64, f64>(rate, f64::to_bits),
+            ),
+            (
+                RenderFormat::Binary64AsBinary32,
+                acting_render::<Binary64, f32>(rate, |sample| u64::from(sample.to_bits())),
+            ),
+            (
+                RenderFormat::Binary32,
+                acting_render::<Binary32, f32>(rate, |sample| u64::from(sample.to_bits())),
+            ),
+        ] {
+            let rendered = stamped_render(format, rate);
+            assert_eq!(rendered, expected, "{format} at {} Hz", rate.hz());
+            assert_ne!(
+                rendered,
+                still(format),
+                "{format} at {} Hz: the changes act",
+                rate.hz()
+            );
+        }
+    }
+}
+
+#[test]
+fn refuses_a_change_beyond_its_queue_and_keeps_the_queue_it_had() {
+    let full = || {
+        let mut engine =
+            Engine::<64>::new(SINE.as_bytes(), 48_000, RenderFormat::Binary64, Output::Raw)
+                .expect("valid patch");
+        let frequency = engine
+            .param(audio_core::NodeId(1), "frequency")
+            .expect("osc~'s frequency");
+        for (stamp, value) in (0_u64..).zip(
+            [200.0_f64, 300.0_f64, 400.0_f64, 500.0_f64]
+                .into_iter()
+                .cycle(),
+        ) {
+            if engine.pending() == MAX_PENDING_CHANGES {
+                break;
+            }
+            assert_eq!(
+                engine.change(frequency, stamp % 256, value, Some(100)),
+                Ok(())
+            );
+        }
+        (engine, frequency)
+    };
+    let (mut refused, frequency) = full();
+    let (mut kept, _) = full();
+    assert_eq!(
+        refused.change(frequency, 0, 7_000.0, None),
+        Err(ChangeError::Full),
+        "a change beyond the queue"
+    );
+    assert_eq!(
+        ChangeError::Full.to_string(),
+        "the engine holds 1024 pending changes already: the change is refused"
+    );
+    assert_eq!(
+        super::FULL,
+        alloc::format!(
+            "the engine holds {MAX_PENDING_CHANGES} pending changes already: the change is refused"
+        ),
+        "the message states the queue's capacity"
+    );
+    assert_eq!(refused.pending(), MAX_PENDING_CHANGES);
+    for block in 0_u8..5_u8 {
+        assert_eq!(
+            interleaved(refused.process()),
+            interleaved(kept.process()),
+            "block {block}: the refused change is not queued"
+        );
+    }
+    assert_eq!(refused.pending(), 0, "every change acted within 256 frames");
+}
+
+#[test]
+fn stamps_and_applies_a_full_queue_without_a_heap_operation() {
+    for format in RenderFormat::ALL {
+        let mut engine =
+            Engine::<64>::new(SINE.as_bytes(), 96_000, format, Output::Raw).expect("valid patch");
+        let frequency = engine
+            .param(audio_core::NodeId(1), "frequency")
+            .expect("osc~'s frequency");
+        let operations = audio_testkit::heap_operations_during(|| {
+            // Stamped from the last frame down, so that each goes to the queue's front.
+            for stamp in (0..1_024_u64).rev() {
+                assert_eq!(engine.change(frequency, stamp, 300.0, Some(50)), Ok(()));
+            }
+            assert_eq!(
+                engine.change(frequency, 0, 300.0, None),
+                Err(ChangeError::Full)
+            );
+            for _ in 0_u8..16_u8 {
+                let _: Blocks<'_, 64> = engine.process();
+            }
+        });
+        assert_eq!(operations, Ok(((), 0)), "{format}");
+        assert_eq!(
+            engine.pending(),
+            0,
+            "{format}: every change acted within 1,024 frames"
+        );
+    }
 }

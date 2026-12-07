@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 
 use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::fmt;
 
 use audio_boxes::EnginePlan;
 use audio_core::host::Delivered;
@@ -10,9 +12,45 @@ use audio_core::host::Delivered;
 use crate::ENGINE_BLOCK;
 
 use audio_core::{
-    Binary32, Binary64, Block, Detector, LimiterError, LimiterMode, LimiterSettings, OutputStage,
-    Plan, RenderFormat, Replaced, Sample, SampleRate, Spec, TruePeakLimiter,
+    Binary32, Binary64, Block, Change, Detector, LimiterError, LimiterMode, LimiterSettings,
+    NodeId, OutputStage, ParamRef, Plan, RenderFormat, Replaced, Sample, SampleRate, Spec,
+    TruePeakLimiter,
 };
+
+/// How many changes an engine holds pending at most ([`Engine::change`]): its queue is
+/// reserved when the engine is built, so that stamping and processing never use the heap.
+pub const MAX_PENDING_CHANGES: usize = 1024;
+
+/// A parameter of a box of an engine's patch ([`Engine::param`]): what [`Engine::change`]
+/// stamps a value for.
+///
+/// Resolved once, outside the audio thread, by the box's id and the parameter's name, so
+/// that a stamp looks nothing up. A handle of another engine's plan sets the parameter at
+/// its place in this one only if this one has that box there, else changes nothing
+/// (`audio_core::Plan::process_changes`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParamHandle(ParamRef);
+
+/// Why an engine refused a change ([`Engine::change`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ChangeError {
+    /// Its queue holds [`MAX_PENDING_CHANGES`] changes already: nothing was queued.
+    Full,
+}
+
+/// Why a full queue refuses a change, written whole, so that its message is one piece, made
+/// by one allocation where a C interface copies it; it states [`MAX_PENDING_CHANGES`]
+/// (held by a test).
+const FULL: &str = "the engine holds 1024 pending changes already: the change is refused";
+
+impl fmt::Display for ChangeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Full => f.write_str(FULL),
+        }
+    }
+}
 
 /// The plan of a patch and its output stage, which holds its output blocks, in one render
 /// format.
@@ -215,6 +253,9 @@ impl<const N: usize> Blocks<'_, N> {
 pub struct Engine<const N: usize = ENGINE_BLOCK> {
     /// The plan, its buffers and its stage, which holds the output channels.
     rendering: Rendering<N>,
+    /// The changes stamped and not yet processed, sorted by frame, in the order given
+    /// within a frame; reserved for [`MAX_PENDING_CHANGES`] when the engine is built.
+    pending: Vec<Change>,
 }
 
 /// Builds the plan of `patch` with the box types of `registry` at `rate`, computing in `S`.
@@ -305,7 +346,62 @@ impl<const N: usize> Engine<N> {
                 Rendering::Binary32 { plan, stage }
             }
         };
-        Ok(Self { rendering })
+        Ok(Self {
+            rendering,
+            pending: Vec::with_capacity(MAX_PENDING_CHANGES),
+        })
+    }
+
+    /// The parameter `name` of the box `node` of its patch, for [`Engine::change`]: none when
+    /// the patch has no such box, or its box type no such parameter
+    /// (`audio_core::Plan::param`). Looks it up: made outside the audio thread.
+    #[must_use]
+    pub fn param(&self, node: NodeId, name: &str) -> Option<ParamHandle> {
+        match &self.rendering {
+            Rendering::Binary64 { plan, .. } | Rendering::Binary64AsBinary32 { plan, .. } => {
+                plan.param(node, name)
+            }
+            Rendering::Binary32 { plan, .. } => plan.param(node, name),
+        }
+        .map(ParamHandle)
+    }
+
+    /// Stamps `value` for the parameter `param` at the absolute frame `frame`, counted from
+    /// the render's frame 0 at its rate, ramping over `ramp` microseconds, or (`None`) its
+    /// parameter's own ramp, as `audio_core::Change::at` takes them (the value at the
+    /// parameter's boundary, the ramp capped and converted to frames at the render's rate).
+    ///
+    /// Queued until the block it acts in: sorted by frame, after the changes stamped earlier
+    /// at the same frame, which it follows (decision 4 of `spec/engine-design.md`). One whose
+    /// frame was processed already is applied at the next block's first frame and counted
+    /// late by the plan (`audio_core::Plan::late`). Does not use the heap.
+    ///
+    /// # Errors
+    ///
+    /// [`ChangeError::Full`] when [`MAX_PENDING_CHANGES`] changes are pending: nothing is
+    /// queued.
+    pub fn change(
+        &mut self,
+        param: ParamHandle,
+        frame: u64,
+        value: f64,
+        ramp: Option<u64>,
+    ) -> Result<(), ChangeError> {
+        if self.pending.len() >= MAX_PENDING_CHANGES {
+            return Err(ChangeError::Full);
+        }
+        let place = self
+            .pending
+            .partition_point(|change| change.frame() <= frame);
+        self.pending
+            .insert(place, Change::at(frame, param.0, value, ramp));
+        Ok(())
+    }
+
+    /// How many changes are pending: stamped and not yet processed.
+    #[must_use]
+    pub const fn pending(&self) -> usize {
+        self.pending.len()
     }
 
     /// The latency of its output stage, in frames: 0 for a raw stage.
@@ -400,28 +496,38 @@ impl<const N: usize> Engine<N> {
     /// binary32 block is handed over in place, only its channels that are sums flushed
     /// ([`Plan::flush_sums`]), where flushing could change a bit.
     ///
+    /// Applies the pending changes acting before the block's end ([`Engine::change`],
+    /// `audio_core::Plan::process_changes`), and drops them from its queue.
+    ///
     /// Does not use the heap (no allocation or release).
     pub fn process(&mut self) -> Blocks<'_, N> {
         // The stage takes its blocks as one slice before the plan runs, as computed and as
         // given: their addresses and lengths read once per block, not again after each call
         // (`spec/benchmarks.md`, "The buffers taken as slices once per block").
-        match &mut self.rendering {
+        let pending = &mut self.pending;
+        let mut taken = 0;
+        let blocks = match &mut self.rendering {
             Rendering::Binary64 { plan, stage } => {
-                let out = stage.apply(|out| plan.process(out));
+                let out = stage.apply(|out| taken = plan.process_changes(out, pending));
                 plan.flush_sums(out);
                 Blocks::Binary64(out)
             }
             Rendering::Binary64AsBinary32 { plan, stage } => {
                 // As given: a finite binary64 sample beyond the largest binary32 one is
                 // infinite once rounded, and replaced too.
-                Blocks::Binary32(stage.apply_narrowing(|out| plan.process(out)))
+                Blocks::Binary32(
+                    stage.apply_narrowing(|out| taken = plan.process_changes(out, pending)),
+                )
             }
             Rendering::Binary32 { plan, stage } => {
-                let out = stage.apply(|out| plan.process(out));
+                let out = stage.apply(|out| taken = plan.process_changes(out, pending));
                 plan.flush_sums(out);
                 Blocks::Binary32(out)
             }
-        }
+        };
+        // The changes it took lead the queue: `taken` is at most its length.
+        drop(pending.drain(..taken));
+        blocks
     }
 }
 
