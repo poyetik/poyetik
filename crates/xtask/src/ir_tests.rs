@@ -204,6 +204,11 @@ fn refuses_every_instruction_it_does_not_read() {
             "a class test with no mask the gate reads",
         ),
         (
+            // A sign the standard parser reads, which LLVM never writes.
+            "  %b = call i1 @llvm.is.fpclass.f32(float %x, i32 +16)",
+            "a class test with no mask the gate reads",
+        ),
+        (
             "  %b = call i1 @llvm.is.fpclass.f32(float %x, i64 16)",
             "a class test with no mask the gate reads",
         ),
