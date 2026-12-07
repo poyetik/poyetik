@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { DEFAULT_LIMITER, type LimiterSettings, type Output, PROTECTED_OUTPUT, RAW_OUTPUT, WasmEngine, givenAsBinary32 } from "../ts/engine.ts";
-import { ENGINE_PROCESSOR, MARKER_PERIOD, SOURCE_STOPPED, TAP_PROCESSOR } from "../ts/protocol.ts";
+import { ENGINE_PROCESSOR, FAILED_MARKER, MARKER_PERIOD, SOURCE_STOPPED, TAP_PROCESSOR } from "../ts/protocol.ts";
 import { Counted, created } from "./counted.ts";
 import { engineFunctions, handMadeBytes, type HandMadeFunction, LIVE_VECTOR, PRECISION_NAMES, READY, SAMPLE_RATES, SILENT_PATCH, SINE_PATCH, UNKNOWN_BOX, wasmBytes } from "./fixtures.ts";
 import { loadProcessors, processorClass, type Processor, type ProcessorClass } from "./worklet.ts";
@@ -444,6 +444,78 @@ describe("engine processor commands to a module that breaks the interface", () =
     node.port.onmessage?.({ data: { type: "mute" } });
     node.port.onmessage?.({ data: { type: "protect", protect: true } });
     expect(node.port.posted).toHaveLength(2);
+  });
+});
+
+describe("engine processor failure mark", () => {
+  /** Three channels of 4 frames, each filled with 9: what a mark changes shows. */
+  const filled = (): Float32Array[][] => [[new Float32Array(4).fill(9), new Float32Array(4).fill(9), new Float32Array(4).fill(9)]];
+
+  /** A processor that failed one way, with or without a marker, the type of the message it posted, and the outputs of the quantum it failed in, if it failed while rendering. */
+  const FAILURES: Readonly<Record<"at its load" | "while rendering" | "on a live setting", (marker: boolean) => { readonly node: Processor; readonly type: string; readonly failedIn?: Float32Array[][] }>> = {
+    "at its load": (marker) => ({ node: new (processor(ENGINE_PROCESSOR))({ processorOptions: { wasm: wasmBytes(), patch: UNKNOWN_BOX, marker, precision: "binary64", output: RAW_OUTPUT } }), type: "rejected" }),
+    "while rendering": (marker) => {
+      const node = new (processor(ENGINE_PROCESSOR))({ processorOptions: { wasm: wasmBytes(), patch: SINE_PATCH, marker, precision: "binary64", output: RAW_OUTPUT } });
+      // Outputs of different lengths make the engine refuse to render.
+      const failedIn = [[new Float32Array(2), new Float32Array(3).fill(9)]];
+      expect(node.process([], failedIn)).toBe(false);
+      return { node, type: "failed", failedIn };
+    },
+    "on a live setting": (marker) => {
+      const functions = engineFunctions().map((func) => (func.name === "engine_limiter" ? { ...func, body: { i32: 2 } } : func));
+      const node = new (processor(ENGINE_PROCESSOR))({ processorOptions: { wasm: handMadeBytes({ memory: true, functions }).buffer, patch: SINE_PATCH, marker, precision: "binary64", output: RAW_OUTPUT } });
+      node.port.onmessage?.({ data: { type: "limiter", settings: { ceiling: -6, lookahead: 1, release: 50, adaptivity: 0 } } });
+      return { node, type: "failed" };
+    },
+  };
+
+  test.each(Object.entries(FAILURES))("marks a failure %s over its next quantum's marker channel, once, after posting why", (_how, fail) => {
+    const { node, type, failedIn } = fail(true);
+    const failure = node.port.posted.at(-1);
+    expect(Reflect.get(Object(failure), "type")).toBe(type);
+    if (failedIn === undefined) {
+      // Failed outside a quantum: the next one marks it, its other channels left as they were.
+      const outputs = filled();
+      expect(node.process([], outputs)).toBe(false);
+      expect(outputs[0]).toStrictEqual([new Float32Array(4).fill(9), new Float32Array(4).fill(9), new Float32Array(4).fill(FAILED_MARKER)]);
+    } else {
+      // Failed in a quantum: that one marks it, on its last channel.
+      expect(failedIn[0]?.[1]).toStrictEqual(new Float32Array(3).fill(FAILED_MARKER));
+    }
+    // Marked once, and nothing more posted.
+    const later = filled();
+    expect(node.process([], later)).toBe(false);
+    expect(later).toStrictEqual(filled());
+    expect(node.port.posted.at(-1)).toBe(failure);
+  });
+
+  test.each(Object.entries(FAILURES))("marks nothing for a failure %s without a marker", (_how, fail) => {
+    const { node, failedIn } = fail(false);
+    if (failedIn !== undefined) {
+      expect(failedIn[0]?.[1]).toStrictEqual(new Float32Array(3).fill(9));
+    }
+    const outputs = filled();
+    expect(node.process([], outputs)).toBe(false);
+    expect(outputs).toStrictEqual(filled());
+  });
+
+  test.each(Object.entries(FAILURES))("marks a failure %s over no channel when the next quantum has no output, and stops", (_how, fail) => {
+    const { node } = fail(true);
+    expect(node.process([], [])).toBe(false);
+    // Nothing more to mark: a later quantum is left as it was.
+    const later = filled();
+    expect(node.process([], later)).toBe(false);
+    expect(later).toStrictEqual(filled());
+  });
+
+  test("marks nothing while it renders, and is no count", () => {
+    expect(FAILED_MARKER).toBe(-1);
+    // Every count of the marker is from 1: the mark is none of them.
+    expect(FAILED_MARKER).toBeLessThan(1);
+    const node = new (processor(ENGINE_PROCESSOR))({ processorOptions: { wasm: wasmBytes(), patch: SINE_PATCH, marker: true, precision: "binary64", output: RAW_OUTPUT } });
+    const outputs = [[new Float32Array(4), new Float32Array(4), new Float32Array(4)]];
+    expect(node.process([], outputs)).toBe(true);
+    expect(outputs[0]?.[2]).toStrictEqual(new Float32Array([1, 2, 3, 4]));
   });
 });
 

@@ -17,7 +17,9 @@ export interface EngineOptions {
   /**
    * Whether to add one channel after the patch channels, counting the frames the
    * processor renders: 1, 2, 3… (after {@link MARKER_PERIOD}, 1 again). It shows the frame
-   * where rendering really started, and that no frame was lost after it.
+   * where rendering really started, and that no frame was lost after it; and
+   * {@link FAILED_MARKER} over the first quantum after the processor failed, at its load or
+   * while rendering, once it posted why.
    */
   readonly marker: boolean;
   /** The precision the engine computes in; its render is given to Web Audio as binary32. */
@@ -31,6 +33,15 @@ export interface EngineOptions {
  * count a 32-bit float holds exactly, as every count before it.
  */
 export const MARKER_PERIOD = 2 ** 24;
+
+/**
+ * What the marker channel holds over the first quantum after the processor failed (at its
+ * load, or while rendering), never a count: the processor posts why it failed before it
+ * writes it, so that a reader of the channel that finds it knows a failure message was
+ * sent, and can wait for it, even when it comes after the render ended. A processor that
+ * fails before it renders any quantum marks nothing: the channel then shows no start.
+ */
+export const FAILED_MARKER = -1;
 
 /** Thrown when processor options do not have the expected shape. */
 export class OptionsError extends Error {

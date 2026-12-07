@@ -808,7 +808,7 @@
         },
         {
           "title": "audio-wasm: renderOffline reports a late rejected or failed message as started too late or engine stopped: keep the real cause, with a test of that order",
-          "done": false
+          "done": true
         },
         {
           "title": "audio-wasm: prove in a real browser that a stopped engine gives the tap an empty input (the source-stopped signal is tested with fakes only)",

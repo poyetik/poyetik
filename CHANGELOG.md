@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `freePort`, which every Playwright configuration chooses its server's port with, refuses a variable that is not a whole number from 1 to 65535 written in plain decimal digits (`portIn`), where it took `Number` of any text (an empty variable gave port 0, a word `NaN`), and takes the listener it finds a free port with as an argument (`systemPort`, Node's TCP servers, by default), so that its tests no longer depend on the host's network; the shared lint's `RUNTIME_MESSAGES` no longer lets a test match a part of Node's `EADDRNOTAVAIL` text, which no test reads now.
+- `renderOffline` reports the engine processor's own failure (a rejected patch, a failure while rendering or on a live setting) when the processor's message arrives after the render ended, where it reported a late start or a stop: the processor marks a failure it posted over its next quantum's marker channel (`FAILED_MARKER`), and `renderOffline` awaits the message the mark announces, for at most `FAILURE_MESSAGE_MS`, then says the engine failed and its message did not come. `captureEngine` says the engine failed, never that it stopped or started too late, when the marker holds the mark.
 
 ## [0.30.0] - 2026-12-07
 

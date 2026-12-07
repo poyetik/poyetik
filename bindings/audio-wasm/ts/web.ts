@@ -36,7 +36,7 @@ export {
 } from "./engine.ts";
 export { ENGINE_BLOCKS, type EngineBlock } from "./blocks.ts";
 export { REPLACED_REPORT_SECONDS } from "./protocol.ts";
-import { CommandError, ENGINE_PROCESSOR, MARKER_PERIOD, TAP_PROCESSOR, parseEngineMessage, parseOutput, parseTapMessage, type EngineCommand, type EngineOptions, type TapMessage } from "./protocol.ts";
+import { CommandError, ENGINE_PROCESSOR, FAILED_MARKER, MARKER_PERIOD, TAP_PROCESSOR, parseEngineMessage, parseOutput, parseTapMessage, type EngineCommand, type EngineOptions, type TapMessage } from "./protocol.ts";
 
 /**
  * The default render quantum of Web Audio 1.0, in frames: what an audio worklet is called
@@ -661,8 +661,9 @@ function markedFrames(what: string, frames: number): RangeError | undefined {
  * the `marker` channel that follows them (see `EngineOptions.marker`), checked to count
  * every frame returned: never shifted, never cut short.
  * @throws {Error} when the engine did not start within {@link START_MARGIN}, when the
- * capture started after the engine, when the marker breaks (the engine stopped), or when
- * `marker` holds no marker.
+ * capture started after the engine, when the marker breaks (the engine stopped), when it
+ * holds the failure mark ({@link FAILED_MARKER}: the engine failed, its node telling why),
+ * or when `marker` holds no marker.
  */
 function fromStart(channels: readonly Float32Array[], marker: Float32Array, frames: number, where: string): Float32Array[] {
   // Read in place: never copied into a JavaScript array, whatever its length.
@@ -670,6 +671,9 @@ function fromStart(channels: readonly Float32Array[], marker: Float32Array, fram
   const first = marker[start];
   if (first === undefined) {
     throw new Error(`the engine started too late in the ${where}: not within the ${String(START_MARGIN)} frames of margin`);
+  }
+  if (first === FAILED_MARKER) {
+    throw new Error(`the engine failed before rendering in the ${where}, marked at frame ${String(start)}: its node tells why`);
   }
   if (!Number.isInteger(first) || first < 1) {
     throw new Error(`the ${where} has no marker after the patch channels: ${String(first)} at frame ${String(start)}`);
@@ -681,6 +685,9 @@ function fromStart(channels: readonly Float32Array[], marker: Float32Array, fram
     throw new Error(`the engine started too late in the ${where}: at frame ${String(start)}, beyond the ${String(START_MARGIN)} frames of margin`);
   }
   for (let frame = 0; frame < frames; frame += 1) {
+    if (marker[start + frame] === FAILED_MARKER) {
+      throw new Error(`the engine failed at frame ${String(frame)} of the ${where}: its node tells why`);
+    }
     if (marker[start + frame] !== frame + 1) {
       throw new Error(`the engine output of the ${where} breaks at frame ${String(frame)}: the engine stopped`);
     }
@@ -689,14 +696,30 @@ function fromStart(channels: readonly Float32Array[], marker: Float32Array, fram
 }
 
 /**
+ * How long {@link renderOffline} waits, once the render has ended, for the failure message
+ * its marker channel announces, in milliseconds: 1 s. An argument, not a measurement: the
+ * message was posted before the mark, in the same quantum, so when the render ends it is
+ * already queued for the main thread, and comes after the tasks queued before it, a few
+ * event-loop turns, far under a second however busy the page; the bound only keeps a
+ * message the browser lost (a node collected, a port closed) from holding the render
+ * forever. A bound too short would cost only the cause: the render still fails, with
+ * `the engine failed in the offline render, and its message did not come within 1 s` in
+ * place of the engine's own words, and never returns samples.
+ */
+export const FAILURE_MESSAGE_MS = 1000;
+
+/**
  * Renders `frames` frames of `loaded` offline, one array per channel: exactly the first
  * frames the engine renders, wherever the browser started the processor (located by the
  * marker channel), never a silent beginning or a silent end. It returns the samples only:
  * what the output stage replaced (each non-finite sample rendered as zero) is not
  * reported.
  * @throws {RangeError} when `frames` is not a whole number from 0 to {@link MAX_MARKED_FRAMES}.
- * @throws {Error} when the engine processor fails, starts too late in the render, or
- * stops before its end.
+ * @throws {Error} when the engine processor fails (its own cause, even when its message
+ * comes after the render ended, the marker channel saying it failed; `the engine failed in
+ * the offline render, and its message did not come within 1 s` when that message does not
+ * come within {@link FAILURE_MESSAGE_MS}), starts too late in the render, or stops before
+ * its end.
  */
 export async function renderOffline(loaded: LoadedPatch, frames: number, processors: string | URL): Promise<Float32Array[]> {
   const invalid = markedFrames("a render", frames);
@@ -705,23 +728,42 @@ export async function renderOffline(loaded: LoadedPatch, frames: number, process
   }
   const context = new OfflineAudioContext(loaded.channels + 1, frames + START_MARGIN, loaded.rate);
   await addProcessors(context, processors);
+  // The failure the engine node tells (once at most), kept as soon as it is told; and, once
+  // the render has ended, the wait for one the marker channel says was sent.
   let failure: Error | undefined;
+  let waiting: ((error: Error) => void) | undefined;
   // A marked node whatever the mode of its stage: nothing is set live while it renders, so
   // nothing can be refused.
   const engine = MarkedEngineNode.create(context, loaded, {
     onFailure: (error) => {
       failure = error;
+      waiting?.(error);
     },
   });
   engine.node.connect(context.destination);
   // Not `engine.ready`: a processor the browser never constructs during the render never
   // answers; the marker channel then shows that the engine started too late.
   const buffer = await context.startRendering();
+  const marker = buffer.getChannelData(loaded.channels);
+  // A failure is posted before it is marked, but its message may come after the render
+  // ends: the mark says it will come, so its cause is awaited rather than read from the
+  // marker as a late start or a stop (read in place, never copied), for a bounded time.
+  if (failure === undefined && marker.includes(FAILED_MARKER)) {
+    failure = await new Promise<Error>((resolve) => {
+      const bound = setTimeout(() => {
+        resolve(new Error(`the engine failed in the offline render, and its message did not come within ${String(FAILURE_MESSAGE_MS / 1000)} s`));
+      }, FAILURE_MESSAGE_MS);
+      waiting = (error) => {
+        clearTimeout(bound);
+        resolve(error);
+      };
+    });
+  }
   if (failure !== undefined) {
     throw failure;
   }
   const channels = Array.from({ length: loaded.channels }, (_empty, channel) => buffer.getChannelData(channel));
-  return fromStart(channels, buffer.getChannelData(loaded.channels), frames, "offline render");
+  return fromStart(channels, marker, frames, "offline render");
 }
 
 /**

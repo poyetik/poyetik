@@ -9,6 +9,7 @@
 import { OutputError, PatchError, WasmEngine, givenAsBinary32 } from "../engine.ts";
 import {
   ENGINE_PROCESSOR,
+  FAILED_MARKER,
   MARKER_PERIOD,
   REPLACED_REPORT_SECONDS,
   SOURCE_STOPPED,
@@ -59,7 +60,8 @@ function failure(error: unknown): EngineMessage {
  * Runs the engine: one output, one channel per patch channel. Tells the main thread once
  * whether the patch is loaded, or why it is not; what the output stage replaced, when it
  * replaced more, at most once per {@link REPLACED_REPORT_SECONDS}; after a failure (at load
- * or later) it outputs silence and stops.
+ * or later) it outputs silence, marks the failure once on its marker channel when it has
+ * one ({@link FAILED_MARKER}, after posting why), and stops.
  */
 class EngineProcessor extends AudioWorkletProcessor {
   /**
@@ -69,6 +71,12 @@ class EngineProcessor extends AudioWorkletProcessor {
   #running: { readonly engine: WasmEngine<Float32Array>; readonly marker: boolean } | undefined;
   /** Frames rendered so far, modulo {@link MARKER_PERIOD}: what the marker channel counts. */
   #rendered = 0;
+  /**
+   * Whether the next quantum marks the failure already posted ({@link FAILED_MARKER}): set
+   * when the processor fails, true if its options ask for a marker, and cleared once it is
+   * marked; undefined until it fails, read only once it has.
+   */
+  #failureToMark: boolean | undefined;
   /** Replaced samples already told to the main thread. */
   #told = 0;
   /** Frames rendered since the last `replaced` message, up to {@link EngineProcessor.#interval}. */
@@ -89,8 +97,11 @@ class EngineProcessor extends AudioWorkletProcessor {
    */
   constructor(options: { readonly processorOptions?: unknown }) {
     super();
+    // Unknown until the options are read: options that cannot be read mark nothing.
+    let marked = false;
     try {
       const { wasm, patch, marker, precision, output } = parseEngineOptions(options.processorOptions);
+      marked = marker;
       const engine = WasmEngine.create(new WebAssembly.Module(wasm), patch, sampleRate, givenAsBinary32(precision), output);
       // Observed when it was created, here on the audio thread, in the browser's mode.
       const ready: EngineMessage = { type: "ready", subnormals: engine.subnormals };
@@ -102,6 +113,7 @@ class EngineProcessor extends AudioWorkletProcessor {
       this.port.postMessage(ready);
     } catch (error) {
       this.port.postMessage(failure(error));
+      this.#failureToMark = marked;
     }
   }
 
@@ -139,6 +151,7 @@ class EngineProcessor extends AudioWorkletProcessor {
         this.port.postMessage(refused);
         return;
       }
+      this.#failureToMark = running.marker;
       this.#running = undefined;
       this.port.postMessage(failure(error));
     }
@@ -193,11 +206,12 @@ class EngineProcessor extends AudioWorkletProcessor {
    * is allocated (see `WasmEngine`).
    */
   process(_inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
+    const output = outputs[0] ?? NO_OUTPUT;
     if (this.#running === undefined) {
+      this.#markFailure(output);
       return false;
     }
     try {
-      const output = outputs[0] ?? NO_OUTPUT;
       this.#running.engine.render(output);
       this.#follow(this.#running.engine);
       if (this.#running.marker) {
@@ -206,9 +220,24 @@ class EngineProcessor extends AudioWorkletProcessor {
       this.#report(this.#running.engine, output[0]?.length ?? 0);
       return true;
     } catch (error) {
+      this.#failureToMark = this.#running.marker;
       this.#running = undefined;
+      // Posted before it is marked: a reader that finds the mark knows the message was sent.
       this.port.postMessage(failure(error));
+      this.#markFailure(output);
       return false;
+    }
+  }
+
+  /**
+   * Fills the marker channel of `output` (its last channel, the one after the patch
+   * channels) with {@link FAILED_MARKER}, once, when a failure is to be marked. Nothing is
+   * allocated.
+   */
+  #markFailure(output: readonly Float32Array[]): void {
+    if (this.#failureToMark === true) {
+      this.#failureToMark = false;
+      output.at(-1)?.fill(FAILED_MARKER);
     }
   }
 

@@ -2,8 +2,8 @@ import { getEventListeners } from "node:events";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { DEFAULT_LIMITER, EngineTrap, ModuleError, OutputError, PROTECTED_OUTPUT, PatchError, RAW_OUTPUT, type Detector, type RawOutput } from "../ts/engine.ts";
-import { CommandError, ENGINE_PROCESSOR, MessageError, SOURCE_STOPPED, TAP_PROCESSOR } from "../ts/protocol.ts";
-import { addProcessors, capture, captureEngine, ContextClosed, createEngineNode, LoadedPatch, loadPatch, MarkedEngineNode, MAX_MARKED_FRAMES, START_MARGIN, renderOffline, tap } from "../ts/web.ts";
+import { CommandError, ENGINE_PROCESSOR, FAILED_MARKER, MessageError, SOURCE_STOPPED, TAP_PROCESSOR } from "../ts/protocol.ts";
+import { addProcessors, capture, captureEngine, ContextClosed, createEngineNode, LoadedPatch, loadPatch, MarkedEngineNode, MAX_MARKED_FRAMES, START_MARGIN, FAILURE_MESSAGE_MS, renderOffline, tap } from "../ts/web.ts";
 import { engineFunctions, handMadeBytes, READY, SILENT_PATCH, SINE_PATCH, UNKNOWN_BOX, wasmBytes, wasmBytesOf } from "./fixtures.ts";
 
 /** The sample rate of the fake audio contexts, in hertz. */
@@ -861,10 +861,22 @@ describe("captureEngine", () => {
     await expect(captured).rejects.toThrow(new Error("the live capture started 128 frames after the engine"));
   });
 
-  test.each([0.5, -1, Number.NaN])("fails on a marker channel holding %d, which is no marker", async (value) => {
+  test.each([0.5, -2, Number.NaN])("fails on a marker channel holding %d, which is no marker", async (value) => {
     const { captured, deliver } = await capturing(1);
     deliver(block(Array<number>(START_MARGIN + 1).fill(5), Array<number>(START_MARGIN + 1).fill(5), [0, value]));
     await expect(captured).rejects.toThrow(new Error(`the live capture has no marker after the patch channels: ${String(value)} at frame 1`));
+  });
+
+  test("says the engine failed before rendering when the marker starts with the failure mark", async () => {
+    const { captured, deliver } = await capturing(1);
+    deliver(block(Array<number>(START_MARGIN + 1).fill(5), Array<number>(START_MARGIN + 1).fill(5), [0, FAILED_MARKER]));
+    await expect(captured).rejects.toThrow(new Error("the engine failed before rendering in the live capture, marked at frame 1: its node tells why"));
+  });
+
+  test("says the engine failed, not that it stopped, when the marker breaks on the failure mark", async () => {
+    const { captured, deliver } = await capturing(4);
+    deliver(block(Array<number>(START_MARGIN + 4).fill(5), Array<number>(START_MARGIN + 4).fill(5), [0, 1, 2, FAILED_MARKER]));
+    await expect(captured).rejects.toThrow(new Error("the engine failed at frame 2 of the live capture: its node tells why"));
   });
 
   test("fails when the engine stops before the end of the capture", async () => {
@@ -912,11 +924,13 @@ describe("renderOffline", () => {
    * Stubs an offline context whose processor posts `message` once rendering starts, and
    * renders patch channels holding their frame index plus 1000 × the channel, with the
    * marker channel (the last one) counting 1, 2, … from frame `start` on (or never), up
-   * to frame `stop` (excluded) when given, then silent.
+   * to frame `stop` (excluded) when given, then silent; and holding the failure mark over
+   * the 128 frames from `failedAt`, when given. A message `afterRender` is delivered in a
+   * task after the render resolved, as a browser may deliver a message posted during it.
    */
   function offline(
     message: unknown,
-    options: { readonly later?: unknown; readonly start?: number | "never"; readonly stop?: number } = {},
+    options: { readonly later?: unknown; readonly start?: number | "never"; readonly stop?: number; readonly failedAt?: number; readonly afterRender?: unknown } = {},
   ): { contexts: { channels: number; frames: number; rate: number }[]; modules: (string | URL)[]; destination: object } {
     stubNodes();
     const contexts: { channels: number; frames: number; rate: number }[] = [];
@@ -970,11 +984,21 @@ describe("renderOffline", () => {
           }
           const frames = this.#frames;
           const marker = this.#channels - 1;
+          const { failedAt, afterRender } = options;
+          if (afterRender !== undefined) {
+            setImmediate(() => {
+              port?.deliver(afterRender);
+            });
+          }
+          /** The marker's value at `frame`: the failure mark, a count, or 0. */
+          const marked = (frame: number): number => {
+            if (failedAt !== undefined && frame >= failedAt && frame < failedAt + 128) {
+              return FAILED_MARKER;
+            }
+            return start !== "never" && frame >= start && frame < (options.stop ?? frames) ? frame - start + 1 : 0;
+          };
           return Promise.resolve({
-            getChannelData: (channel: number) =>
-              Float32Array.from({ length: frames }, (_empty, frame) =>
-                channel === marker ? (start !== "never" && frame >= start && frame < (options.stop ?? frames) ? frame - start + 1 : 0) : frame + 1000 * channel,
-              ),
+            getChannelData: (channel: number) => Float32Array.from({ length: frames }, (_empty, frame) => (channel === marker ? marked(frame) : frame + 1000 * channel)),
           });
         }
       },
@@ -1057,5 +1081,64 @@ describe("renderOffline", () => {
   test("fails when the processor fails while rendering", async () => {
     offline(READY, { later: { type: "failed", message: "trap" } });
     await expect(renderOffline(await loaded(2), 2, "processors.js")).rejects.toThrow(new Error("the engine failed: trap"));
+  });
+
+  test("keeps the cause of a rejection told after the render ended, never a late start", async () => {
+    // The processor rejected the patch at its load, marked it over its first quantum, and
+    // its message came after the render: without the mark, the marker shows no start.
+    offline(undefined, { start: "never", failedAt: 0, afterRender: { type: "rejected", detail: new TextEncoder().encode("bad patch") } });
+    await expect(renderOffline(await loaded(2), 1, "processors.js")).rejects.toThrow(new Error("bad patch"));
+    // The control: the same render with no failure told says the engine started too late.
+    offline(undefined, { start: "never" });
+    await expect(renderOffline(await loaded(2), 1, "processors.js")).rejects.toThrow(
+      new Error("the engine started too late in the offline render: not within the 16384 frames of margin"),
+    );
+  });
+
+  test("keeps the cause of a failure while rendering told after the render ended, never a stop", async () => {
+    // The engine rendered 128 frames, failed in the next quantum, marked it, and its message
+    // came after the render.
+    offline(READY, { start: 0, stop: 128, failedAt: 128, afterRender: { type: "failed", message: "trap" } });
+    await expect(renderOffline(await loaded(2), 200, "processors.js")).rejects.toThrow(new Error("the engine failed: trap"));
+  });
+
+  test("says the engine failed when the message its mark announces never comes, after a bounded wait", async () => {
+    expect(FAILURE_MESSAGE_MS).toBe(1000);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      // The processor marked a failure, but its message is lost: none comes, during the
+      // render or after it.
+      offline(READY, { start: 0, stop: 128, failedAt: 128 });
+      let ended = false;
+      const render = renderOffline(await loaded(2), 200, "processors.js").finally(() => {
+        ended = true;
+      });
+      // The render ended: only the wait is left, still pending one millisecond short of its bound.
+      await vi.advanceTimersByTimeAsync(999);
+      expect(ended).toBe(false);
+      expect(vi.getTimerCount()).toBe(1);
+      const failure = expect(render).rejects.toThrow(new Error("the engine failed in the offline render, and its message did not come within 1 s"));
+      await vi.advanceTimersByTimeAsync(1);
+      await failure;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("stops waiting as soon as the message its mark announces comes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      offline(READY, { start: 0, stop: 128, failedAt: 128, afterRender: { type: "failed", message: "trap" } });
+      await expect(renderOffline(await loaded(2), 200, "processors.js")).rejects.toThrow(new Error("the engine failed: trap"));
+      // Its bound is cleared: nothing is left to fire.
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("keeps the cause of a failure told during the render, which it does not wait for again", async () => {
+    offline(READY, { start: 0, stop: 128, failedAt: 128, later: { type: "failed", message: "trap" } });
+    await expect(renderOffline(await loaded(2), 200, "processors.js")).rejects.toThrow(new Error("the engine failed: trap"));
   });
 });
