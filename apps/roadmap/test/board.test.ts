@@ -18,7 +18,6 @@ import {
   BoardError,
   COLUMNS,
   editCard,
-  emptyBoard,
   formatId,
   setTitle,
   isColumnId,
@@ -151,16 +150,6 @@ describe("card ids", () => {
       expectArgumentError(() => parseId(text), `invalid id: ${text}`);
     },
   );
-});
-
-describe("emptyBoard", () => {
-  it("creates an empty board with a trimmed title", () => {
-    expect(emptyBoard("  poyetik  ")).toEqual({ version: 1, title: "poyetik", nextId: 1, cards: [] });
-  });
-
-  it("rejects an empty title", () => {
-    expectBoardError(() => emptyBoard("   "), "title must be a non-empty string");
-  });
 });
 
 describe("parseBoard", () => {
@@ -417,7 +406,7 @@ describe("serializeBoard", () => {
 
 describe("addCard", () => {
   it("adds a card with default values", () => {
-    const result = addCard(emptyBoard("P"), { title: "  Engine  " }, DAY);
+    const result = addCard(board([]), { title: "  Engine  " }, DAY);
     expect(result.card).toEqual({
       id: 1,
       title: "Engine",
@@ -428,7 +417,7 @@ describe("addCard", () => {
       updatedAt: DAY,
       steps: [],
     });
-    expect(result.board).toEqual({ version: 1, title: "P", nextId: 2, cards: [result.card] });
+    expect(result.board).toEqual({ version: 1, title: "Project", nextId: 2, cards: [result.card] });
   });
 
   it("appends with every field", () => {
@@ -440,13 +429,13 @@ describe("addCard", () => {
   });
 
   it("does not mutate the original board", () => {
-    const start = emptyBoard("P");
+    const start = board([]);
     addCard(start, { title: "T" }, DAY);
-    expect(start).toEqual(emptyBoard("P"));
+    expect(start).toEqual(board([]));
   });
 
   it("takes the last safe id, then refuses to add a card whose id could not be told apart", () => {
-    const last = { ...emptyBoard("P"), nextId: Number.MAX_SAFE_INTEGER - 1 };
+    const last = { ...board([]), nextId: Number.MAX_SAFE_INTEGER - 1 };
     const result = addCard(last, { title: "T" }, DAY);
     expect(result.card.id).toBe(Number.MAX_SAFE_INTEGER - 1);
     expect(result.board.nextId).toBe(Number.MAX_SAFE_INTEGER);
@@ -455,8 +444,8 @@ describe("addCard", () => {
   });
 
   it("validates title and date", () => {
-    expectBoardError(() => addCard(emptyBoard("P"), { title: " " }, DAY), "title must be a non-empty string");
-    expectBoardError(() => addCard(emptyBoard("P"), { title: "T" }, "tomorrow"), "today's date must be a YYYY-MM-DD date");
+    expectBoardError(() => addCard(board([]), { title: " " }, DAY), "title must be a non-empty string");
+    expectBoardError(() => addCard(board([]), { title: "T" }, "tomorrow"), "today's date must be a YYYY-MM-DD date");
   });
 });
 
@@ -471,19 +460,20 @@ describe("moveCard", () => {
   });
 
   it("inserts at a given position in the column", () => {
-    expect(ids(moveCard(start, 3, "next", 0, LATER))).toEqual(["3:next", "1:next", "2:next", "4:next"]);
-    expect(ids(moveCard(start, 3, "next", 1, LATER))).toEqual(["1:next", "3:next", "2:next", "4:next"]);
-    expect(ids(moveCard(start, 3, "next", 2, LATER))).toEqual(["1:next", "2:next", "3:next", "4:next"]);
-    expect(ids(moveCard(start, 3, "next", 3, LATER))).toEqual(["1:next", "2:next", "4:next", "3:next"]);
+    // Positions count from 1, as `list` prints the cards: 1 is the top, one past the last is the end.
+    expect(ids(moveCard(start, 3, "next", 1, LATER))).toEqual(["3:next", "1:next", "2:next", "4:next"]);
+    expect(ids(moveCard(start, 3, "next", 2, LATER))).toEqual(["1:next", "3:next", "2:next", "4:next"]);
+    expect(ids(moveCard(start, 3, "next", 3, LATER))).toEqual(["1:next", "2:next", "3:next", "4:next"]);
+    expect(ids(moveCard(start, 3, "next", 4, LATER))).toEqual(["1:next", "2:next", "4:next", "3:next"]);
   });
 
   it("reorders within the same column", () => {
-    expect(ids(moveCard(start, 4, "next", 0, LATER))).toEqual(["4:next", "1:next", "2:next", "3:done"]);
-    expect(ids(moveCard(start, 1, "next", 2, LATER))).toEqual(["2:next", "3:done", "4:next", "1:next"]);
+    expect(ids(moveCard(start, 4, "next", 1, LATER))).toEqual(["4:next", "1:next", "2:next", "3:done"]);
+    expect(ids(moveCard(start, 1, "next", 3, LATER))).toEqual(["2:next", "3:done", "4:next", "1:next"]);
   });
 
   it("moves into an empty column", () => {
-    expect(ids(moveCard(start, 2, "later", 0, LATER))).toEqual(["1:next", "3:done", "4:next", "2:later"]);
+    expect(ids(moveCard(start, 2, "later", 1, LATER))).toEqual(["1:next", "3:done", "4:next", "2:later"]);
   });
 
   it("does not mutate the original board", () => {
@@ -493,9 +483,12 @@ describe("moveCard", () => {
   });
 
   it("rejects an out-of-range or non-integer position", () => {
-    expectBoardError(() => moveCard(start, 3, "next", 4, LATER), "invalid position: 4 (0 to 3)");
-    expectBoardError(() => moveCard(start, 3, "next", -1, LATER), "invalid position: -1 (0 to 3)");
-    expectBoardError(() => moveCard(start, 3, "next", 0.5, LATER), "invalid position: 0.5 (0 to 3)");
+    expectBoardError(() => moveCard(start, 3, "next", 5, LATER), "invalid position: 5 (1 to 4)");
+    expectBoardError(() => moveCard(start, 3, "next", 0, LATER), "invalid position: 0 (1 to 4)");
+    expectBoardError(() => moveCard(start, 3, "next", -1, LATER), "invalid position: -1 (1 to 4)");
+    expectBoardError(() => moveCard(start, 3, "next", 1.5, LATER), "invalid position: 1.5 (1 to 4)");
+    // Into an empty column, only the top.
+    expectBoardError(() => moveCard(start, 2, "later", 2, LATER), "invalid position: 2 (1 to 1)");
   });
 
   it("rejects an unknown card and an invalid date", () => {
@@ -839,7 +832,7 @@ describe("review blocks", () => {
     expect(blocks(completeStep(blocked, 1, 1, LATER))).toEqual([2, 1, 2]);
     expect(blocks(reopenStep(blocked, 1, 2, LATER))).toEqual([2, 1, 2]);
     expect(blocks(addStep(blocked, 1, "D", LATER))).toEqual([2, 1, 2, undefined]);
-    expect(blocks(moveCard(blocked, 1, "next", 1, LATER))).toEqual([2, 1, 2]);
+    expect(blocks(moveCard(blocked, 1, "next", 2, LATER))).toEqual([2, 1, 2]);
     expect(blocks(editCard(blocked, 1, { title: "New", description: "d", milestone: "M" }, LATER))).toEqual([2, 1, 2]);
     expect(blocks(setStepBlock(blocked, 1, 3, 3, LATER))).toEqual([2, 1, 3]);
     // A removed step takes its block with it; the later steps keep theirs, and the derived numbers follow.
@@ -993,8 +986,8 @@ describe("parseBlock", () => {
 describe("closure law", () => {
   /** Boards at the edges of the domain: empty, the last safe id, every column, steps all done and none done. */
   const edges: Board[] = [
-    emptyBoard("P"),
-    { ...emptyBoard("P"), nextId: Number.MAX_SAFE_INTEGER - 1 },
+    board([]),
+    { ...board([]), nextId: Number.MAX_SAFE_INTEGER - 1 },
     {
       version: 1,
       title: "P",
@@ -1014,7 +1007,7 @@ describe("closure law", () => {
     const all: Board[] = [addCard(start, { title: "New", column: "doing" }, LATER).board, setTitle(start, "Poyetik")];
     for (const existing of start.cards) {
       for (const column of COLUMNS) {
-        all.push(moveCard(start, existing.id, column.id, 0, LATER));
+        all.push(moveCard(start, existing.id, column.id, 1, LATER));
       }
       all.push(editCard(start, existing.id, { title: "T", description: "", milestone: "" }, LATER));
       all.push(removeCard(start, existing.id));

@@ -113,11 +113,6 @@ export function parseId(text: string): number {
   return id;
 }
 
-/** Creates an empty board with the given title. */
-export function emptyBoard(title: string): Board {
-  return { version: 1, title: requireText(title, "title"), nextId: 1, cards: [] };
-}
-
 // ---------- Validation ----------
 
 /**
@@ -369,36 +364,38 @@ export function addCard(board: Board, input: AddInput, today: string): { board: 
   return { board: { ...board, nextId: board.nextId + 1, cards: [...board.cards, card] }, card };
 }
 
-/** Moves a card to a column, at a given position among that column's cards (end by default). */
+/**
+ * Moves a card to a column, at a 1-based position among that column's other cards, as `list` prints them (1 = top;
+ * the end by default); throws a `BoardError` giving the valid range otherwise.
+ */
 export function moveCard(board: Board, id: number, column: ColumnId, position: number | undefined, today: string): Board {
   const date = requireDate(today, "today's date");
   const card: Card = { ...findCard(board, id), column, updatedAt: date };
   const others = board.cards.filter((other) => other.id !== id);
   const inTarget = others.filter((other) => other.column === column);
-  const pos = position ?? inTarget.length;
-  if (!Number.isInteger(pos) || pos < 0 || pos > inTarget.length) {
-    throw new BoardError(`invalid position: ${String(pos)} (0 to ${String(inTarget.length)})`);
+  const last = inTarget.length + 1;
+  const pos = position ?? last;
+  if (!Number.isInteger(pos) || pos < 1 || pos > last) {
+    throw new BoardError(`invalid position: ${String(pos)} (1 to ${String(last)})`);
   }
-  const anchor = inTarget[pos];
+  const anchor = inTarget[pos - 1];
   const insertAt = anchor === undefined ? others.length : others.indexOf(anchor);
   return { ...board, cards: [...others.slice(0, insertAt), card, ...others.slice(insertAt)] };
 }
 
-/** Changes the given fields of a card and updates its date. */
+/** Changes the given fields of a card and updates its date; throws a `BoardError` when no field is given. */
 export function editCard(board: Board, id: number, patch: EditInput, today: string): Board {
-  const date = requireDate(today, "today's date");
-  const current = findCard(board, id);
-  if (patch.title === undefined && patch.description === undefined && patch.milestone === undefined) {
-    throw new BoardError("nothing to edit");
-  }
-  const card: Card = {
-    ...current,
-    title: patch.title === undefined ? current.title : requireText(patch.title, "title"),
-    description: patch.description === undefined ? current.description : requireString(patch.description, "description"),
-    milestone: patch.milestone === undefined ? current.milestone : requireString(patch.milestone, "milestone"),
-    updatedAt: date,
-  };
-  return { ...board, cards: board.cards.map((existing) => (existing.id === id ? card : existing)) };
+  return updateCard(board, id, today, (current) => {
+    if (patch.title === undefined && patch.description === undefined && patch.milestone === undefined) {
+      throw new BoardError("nothing to edit");
+    }
+    return {
+      ...current,
+      title: patch.title === undefined ? current.title : requireText(patch.title, "title"),
+      description: patch.description === undefined ? current.description : requireString(patch.description, "description"),
+      milestone: patch.milestone === undefined ? current.milestone : requireString(patch.milestone, "milestone"),
+    };
+  });
 }
 
 /** Sets the board's title, shown as the page heading; throws a `BoardError` if it is blank. */

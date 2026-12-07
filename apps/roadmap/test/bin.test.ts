@@ -5,8 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addCard, emptyBoard, parseBoard, serializeBoard } from "../src/lib/board.ts";
+import { addCard, parseBoard, serializeBoard, type Board } from "../src/lib/board.ts";
 import { TIME_ZONES, offsetOf } from "./matrix.ts";
+
+/** An empty board titled "Project", as a board file holds one. */
+const EMPTY: Board = { version: 1, title: "Project", nextId: 1, cards: [] };
 
 /** The output streams the entry point guards, which have no `error` listener outside it. */
 const STREAMS = [process.stdout, process.stderr];
@@ -77,7 +80,7 @@ describe("bin", () => {
     "reads and writes the ROADMAP_FILE file with today's local date in %s at %i:%i",
     async (timeZone, hours, minutes) => {
       const file = join(dir, "board.json");
-      writeFileSync(file, serializeBoard(emptyBoard("Project")));
+      writeFileSync(file, serializeBoard(EMPTY));
       process.env["ROADMAP_FILE"] = file;
       process.env.TZ = timeZone;
       // A fixed clock, a date unlike any default, near midnight where a UTC date would be another day.
@@ -128,7 +131,7 @@ describe("bin", () => {
 
   it("names the board file it cannot write", async () => {
     const file = join(dir, "board.json");
-    writeFileSync(file, serializeBoard(emptyBoard("Project")));
+    writeFileSync(file, serializeBoard(EMPTY));
     process.env["ROADMAP_FILE"] = file;
     // A write the system refuses, whatever the user: a file's permissions do not stop root,
     // so the failure is the system's own error for a path through a file (ENOTDIR), given
@@ -151,7 +154,7 @@ describe("bin", () => {
 
   it("refuses a board that is not valid UTF-8 instead of replacing the bytes", async () => {
     const file = join(dir, "board.json");
-    const text = Buffer.from(serializeBoard(emptyBoard("Project")));
+    const text = Buffer.from(serializeBoard(EMPTY));
     // One byte of the title replaced by 0xFF, which no UTF-8 text contains.
     text[text.indexOf("Project")] = 0xff;
     writeFileSync(file, text);
@@ -209,7 +212,7 @@ describe("bin", () => {
   it("exits with 0 and says nothing when the real process's reader is gone", async () => {
     // A listing far larger than a pipe's buffer (64 KiB): whenever the read end closes, before or
     // after the first write, a later write meets the closed pipe, with no dependence on timing.
-    let board = emptyBoard("Project");
+    let board = EMPTY;
     for (let i = 0; i < 3000; i += 1) {
       board = addCard(board, { title: `A card title long enough to fill the pipe quickly ${String(i)}` }, "2026-11-07").board;
     }

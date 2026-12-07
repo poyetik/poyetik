@@ -1,8 +1,11 @@
 import { firstUnsafe } from "@poyetik/config/one-line";
 import { afterEach, describe, expect, it } from "vitest";
-import { emptyBoard, parseBoard, serializeBoard, type Board } from "../src/lib/board.ts";
+import { parseBoard, serializeBoard, type Board } from "../src/lib/board.ts";
 import { TIME_ZONES, offsetOf } from "./matrix.ts";
 import { HELP, exitAfterStreamFailure, failure, guardStreams, localDate, run, type ErrorSource, type Io, UsageError } from "../src/cli/cli.ts";
+
+/** An empty board titled "Project", as a board file holds one. */
+const EMPTY: Board = { version: 1, title: "Project", nextId: 1, cards: [] };
 
 /** The words of the error `call` throws, read from the runtime. */
 function thrown(call: () => unknown): string {
@@ -32,7 +35,7 @@ interface Fake {
 }
 
 /** Builds a fake `Io` whose board file holds `initial` (an empty board by default) and whose clock always says `DAY`. */
-function fake(initial: string = serializeBoard(emptyBoard("Project"))): Fake {
+function fake(initial: string = serializeBoard(EMPTY)): Fake {
   const state: Fake = {
     out: [],
     err: [],
@@ -108,6 +111,30 @@ describe("help", () => {
 
   it("starts with its usage line, worded as every tool of the repository words it", () => {
     expect(HELP.split("\n")[0]).toBe("usage: roadmap <command> [options]");
+  });
+
+  it("prints its usage, one line per command and step action, as written, set apart by blank lines", () => {
+    expect(HELP.split("\n").slice(0, 18)).toStrictEqual([
+      "usage: roadmap <command> [options]",
+      "",
+      "  list [--column <col>]                       List cards (ids: 12 or #12)",
+      "  show <id>                                   Show a card",
+      "  add <title> [--desc <t>] [--column <col>] [--milestone <m>] Add a card",
+      "  move <id> <col> [--position <n>]            Move a card (position within the column, 1 = top; default: the end)",
+      "  edit <id> [--title <t>] [--desc <t>] [--milestone <m>] Change a card's fields",
+      "  rm <id>                                     Remove a card",
+      "  title <text>                                Set the board title (the page heading)",
+      "  validate                                    Check board.json",
+      "  help                                        Show this help",
+      "  step add <id> <title>                       Add a step at the end",
+      "  step done <id> [n]                          Mark step n done (default: the step in progress)",
+      "  step undo <id> <n>                          Mark step n not done",
+      "  step edit <id> <n> <title>                  Rename step n",
+      "  step rm <id> <n>                            Remove step n",
+      "  step block <id> <n> <block|none>            Put step n in a review block (a number from 1), or in none",
+      "",
+    ]);
+    expect(HELP).toContain("Positions and steps count from 1, in the order `show` and `list` print them.");
   });
 
   it("lists every command and column", () => {
@@ -220,7 +247,8 @@ describe("show", () => {
 describe("move", () => {
   it("moves a card to a position", () => {
     const cli = seeded();
-    expect(run(["move", "2", "doing", "--position", "0"], cli.io)).toBe(0);
+    // Position 1 is the top: the first card `list --column doing` prints.
+    expect(run(["move", "2", "doing", "--position", "1"], cli.io)).toBe(0);
     expect(cli.out).toEqual(["moved: #2 → doing"]);
     expect(boardOf(cli).cards.map((card) => `${String(card.id)}:${card.column}`)).toEqual(["2:doing", "1:doing"]);
     expect(cli.writes).toBe(1);
@@ -236,7 +264,7 @@ describe("move", () => {
     for (const args of [["move"], ["move", "1"], ["move", "1", "done", "x"]]) {
       const cli = seeded();
       expect(run(args, cli.io)).toBe(2);
-      expect(cli.err).toEqual(["error: expected: move <id> <column> (see: pnpm roadmap help)"]);
+      expect(cli.err).toEqual(["error: expected: move <id> <col> [--position <n>] (see: pnpm roadmap help)"]);
       expect(cli.writes).toBe(0);
     }
   });
@@ -247,7 +275,14 @@ describe("move", () => {
     expect(cli.err).toEqual(["error: unknown column: x (expected: later, next, doing, done) (see: pnpm roadmap help)"]);
   });
 
-  it.each(["-1", "1a", "a1", "", "1.5", " 1"])("rejects a non-numeric position: %j", (position) => {
+  it.each(["1 ", "12 "])("rejects a position followed by a blank, which Number reads as the number: %j", (position) => {
+    expect(Number(position)).toBe(Number.parseInt(position, 10));
+    const cli = seeded();
+    expect(run(["move", "1", "done", `--position=${position}`], cli.io)).toBe(2);
+    expect(cli.err).toEqual([`error: invalid position: ${position} (see: pnpm roadmap help)`]);
+  });
+
+  it.each(["0", "007", "01", "-1", "1a", "a1", "", "1.5", " 1"])("rejects a position that is not a whole number from 1 without leading zeros: %j", (position) => {
     const cli = seeded();
     expect(run(["move", "1", "done", `--position=${position}`], cli.io)).toBe(2);
     expect(cli.err).toEqual([`error: invalid position: ${position} (see: pnpm roadmap help)`]);
@@ -256,7 +291,7 @@ describe("move", () => {
   it("accepts multi-digit positions, then bounds them", () => {
     const cli = seeded();
     expect(run(["move", "1", "done", "--position", "10"], cli.io)).toBe(1);
-    expect(cli.err).toEqual(["error: invalid position: 10 (0 to 0)"]);
+    expect(cli.err).toEqual(["error: invalid position: 10 (1 to 1)"]);
   });
 });
 
@@ -548,7 +583,7 @@ describe("general errors", () => {
     [["help", "--column", "x"], "--column", "help"],
     [["list", "--title", "x"], "--title", "list"],
     [["show", "1", "--desc", "x"], "--desc", "show"],
-    [["add", "T", "--position", "0"], "--position", "add"],
+    [["add", "T", "--position", "1"], "--position", "add"],
     [["move", "1", "done", "--column", "next"], "--column", "move"],
     [["edit", "1", "--column", "done"], "--column", "edit"],
     [["rm", "1", "--title", "x"], "--title", "rm"],
@@ -567,7 +602,7 @@ describe("general errors", () => {
     const cli = seeded();
     expect(run(["list", "--column", "doing"], cli.io)).toBe(0);
     expect(run(["add", "T", "--desc", "d", "--column", "next", "--milestone", "M"], cli.io)).toBe(0);
-    expect(run(["move", "3", "done", "--position", "0"], cli.io)).toBe(0);
+    expect(run(["move", "3", "done", "--position", "1"], cli.io)).toBe(0);
     expect(run(["edit", "3", "--title", "U", "--desc", "e", "--milestone", "N"], cli.io)).toBe(0);
     expect(cli.err).toEqual([]);
   });
@@ -632,7 +667,7 @@ describe("untrusted text in errors", () => {
   });
 
   it("escapes what a board file holds, field or JSON excerpt, in one line", () => {
-    const board: unknown = JSON.parse(serializeBoard(emptyBoard("Project")));
+    const board: unknown = JSON.parse(serializeBoard(EMPTY));
     const column = fake(JSON.stringify({ ...Object(board), cards: [{ id: 1, title: "T", description: "", column: "\u001b[2J", milestone: "", createdAt: DAY, updatedAt: DAY, tasks: [] }], nextId: 2 }));
     expect(run(["list"], column.io)).toBe(1);
     expect(column.err).toEqual(["error: invalid board.json: unknown column: \\u{1b}[2J (expected: later, next, doing, done)"]);

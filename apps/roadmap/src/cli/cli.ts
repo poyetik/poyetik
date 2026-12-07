@@ -63,29 +63,50 @@ export class UsageError extends Error {
   }
 }
 
-/** Help text printed by `roadmap help`. */
-export const HELP = `usage: roadmap <command> [options]
+/** Usage line of each command but `step`, then what it does; its keys are also the list of commands (see `COMMAND_OPTIONS`). */
+const COMMAND_USAGE = {
+  list: ["list [--column <col>]", "List cards (ids: 12 or #12)"],
+  show: ["show <id>", "Show a card"],
+  add: ["add <title> [--desc <t>] [--column <col>] [--milestone <m>]", "Add a card"],
+  move: ["move <id> <col> [--position <n>]", "Move a card (position within the column, 1 = top; default: the end)"],
+  edit: ["edit <id> [--title <t>] [--desc <t>] [--milestone <m>]", "Change a card's fields"],
+  rm: ["rm <id>", "Remove a card"],
+  title: ["title <text>", "Set the board title (the page heading)"],
+  validate: ["validate", "Check board.json"],
+  help: ["help", "Show this help"],
+} as const satisfies Record<Exclude<Command, "step">, readonly [string, string]>;
 
-  list [--column <col>]                       List cards (ids: 12 or #12)
-  show <id>                                   Show a card
-  add <title> [--desc <t>] [--column <col>] [--milestone <m>]
-  move <id> <col> [--position <n>]            Move (position within the column, 0 = top)
-  edit <id> [--title <t>] [--desc <t>] [--milestone <m>]
-  rm <id>                                     Remove a card
-  title <text>                                Set the board title (the page heading)
-  step add <id> <title>                       Add a step at the end
-  step done <id> [n]                          Mark step n done (default: the step in progress)
-  step undo <id> <n>                          Mark step n not done
-  step edit <id> <n> <title>                  Rename step n
-  step rm <id> <n>                            Remove step n
-  step block <id> <n> <block|none>            Put step n in a review block (a number from 1), or in none
-  validate                                    Check board.json
-  help                                        Show this help
+/** Usage line of each `step` action, then what it does; its keys are also the list of valid actions. */
+const STEP_USAGE = {
+  add: ["step add <id> <title>", "Add a step at the end"],
+  done: ["step done <id> [n]", "Mark step n done (default: the step in progress)"],
+  undo: ["step undo <id> <n>", "Mark step n not done"],
+  edit: ["step edit <id> <n> <title>", "Rename step n"],
+  rm: ["step rm <id> <n>", "Remove step n"],
+  block: ["step block <id> <n> <block|none>", "Put step n in a review block (a number from 1), or in none"],
+} as const satisfies Record<string, readonly [string, string]>;
 
-A value starting with "-" goes after --: roadmap step add 3 -- -title
-Columns: ${COLUMNS.map((column) => `${column.id} (${column.title})`).join(", ")}
-Steps: in a card of the doing column, the first step not done of the lowest open block, else the first not done in no block, is in progress.
-Blocks: a block ends with ${BLOCK_END}; it is done when all its steps are.`;
+/** Width of the usage column of the help: what comes after it, past one space, says what the line does. */
+const USAGE_WIDTH = 43;
+
+/** One line of the help: `usage`, padded to {@link USAGE_WIDTH}, then what it does, past at least one space. */
+function helpLine([usage, does]: readonly [string, string]): string {
+  return `  ${usage.padEnd(USAGE_WIDTH)} ${does}`;
+}
+
+/** Help text printed by `roadmap help`, built from the usage tables, so that a command and its usage are written once. */
+export const HELP = [
+  "usage: roadmap <command> [options]",
+  "",
+  ...Object.values(COMMAND_USAGE).map(helpLine),
+  ...Object.values(STEP_USAGE).map(helpLine),
+  "",
+  'A value starting with "-" goes after --: roadmap step add 3 -- -title',
+  `Columns: ${COLUMNS.map((column) => `${column.id} (${column.title})`).join(", ")}`,
+  "Positions and steps count from 1, in the order `show` and `list` print them.",
+  "Steps: in a card of the doing column, the first step not done of the lowest open block, else the first not done in no block, is in progress.",
+  `Blocks: a block ends with ${BLOCK_END}; it is done when all its steps are.`,
+].join("\n");
 
 /** The options `parseArgs` reads; each command accepts only some of them (see `COMMAND_OPTIONS`). */
 const OPTIONS = {
@@ -186,16 +207,6 @@ function gapLines(card: Card): string[] {
   );
 }
 
-/** Usage line of each `step` action; its keys are also the list of valid actions. */
-const STEP_USAGE = {
-  add: "step add <id> <title>",
-  done: "step done <id> [n]",
-  undo: "step undo <id> <n>",
-  edit: "step edit <id> <n> <title>",
-  rm: "step rm <id> <n>",
-  block: "step block <id> <n> <block|none>",
-} as const;
-
 /** A valid `step` action name. */
 type StepAction = keyof typeof STEP_USAGE;
 
@@ -212,7 +223,7 @@ function runStep(args: readonly string[], io: Io): void {
       `unknown step action: ${action === "" ? "(none)" : action} (expected: ${Object.keys(STEP_USAGE).join(", ")})`,
     );
   }
-  const usage = new UsageError(`expected: ${STEP_USAGE[action]}`);
+  const usage = new UsageError(`expected: ${STEP_USAGE[action][0]}`);
   const board = load(io);
   const today = io.today();
   let next: Board;
@@ -281,12 +292,12 @@ function toColumn(value: string): ColumnId {
   return value;
 }
 
-/** Parses the `--position` option: a non-negative integer (0 = top of the column), or undefined when absent. The upper bound is checked by `moveCard`. */
+/** Parses the `--position` option: a whole number from 1 (1 = top of the column), written without leading zeros, or undefined when absent. The upper bound is checked by `moveCard`. */
 function toPosition(value: string | undefined): number | undefined {
   if (value === undefined) {
     return undefined;
   }
-  if (!/^\d+$/.test(value)) {
+  if (!/^[1-9]\d*$/.test(value)) {
     throw new UsageError(`invalid position: ${value}`);
   }
   return Number(value);
@@ -396,7 +407,7 @@ function execute(args: readonly string[], io: Io): void {
     }
     case "move": {
       if (!isTwo(positionals)) {
-        throw new UsageError("expected: move <id> <column>");
+        throw new UsageError(`expected: ${COMMAND_USAGE.move[0]}`);
       }
       const [idText, column] = positionals;
       const id = parseId(idText);
