@@ -630,10 +630,13 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     /// heap.
     pub fn process_changes(&mut self, out: &mut [Block<S, N>], changes: &[Change]) -> usize {
         let end = frame_after(self.frame, N);
+        // The first change acting at the end or later, rather than counting the leading ones
+        // (`take_while`): the same index, in fewer instructions per block, for a slightly
+        // larger module (`spec/benchmarks.md`, "The changes of a block found by their first after it").
         let taken = changes
             .iter()
-            .take_while(|change| self.quantum.acting(change.frame) < end)
-            .count();
+            .position(|change| self.quantum.acting(change.frame) >= end)
+            .unwrap_or(changes.len());
         let changes = changes.get(..taken).unwrap_or_default();
         self.render(out, changes);
         taken
