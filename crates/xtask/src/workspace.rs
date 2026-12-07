@@ -993,7 +993,10 @@ pub const PACKAGES: [Package; 8] = [
         outputs: &[],
         needs: &[Setup::ConformanceExport],
         // Counted on main's run 46301595913 (killed and timed out, 2445 in all): 1229, then
-        // 1216; the first half holds 14 of the 18 mutants that timed out.
+        // 1216; the first half holds 14 of the 18 mutants that timed out. The visual oracle's
+        // sources, which that run did not hold, are split by their length until a run counts
+        // them: `square.ts` and `image-hash.ts` in the first half, `visual-oracle.ts` in the
+        // second.
         mutation_halves: &[
             &[
                 "src/limited.ts",
@@ -1001,10 +1004,13 @@ pub const PACKAGES: [Package; 8] = [
                 "src/quality.ts",
                 "src/hash.ts",
                 "src/bin.ts",
+                "src/square.ts",
+                "src/image-hash.ts",
             ],
             &[
                 "src/inputs.ts",
                 "src/oracle.ts",
+                "src/visual-oracle.ts",
                 "src/visual-inputs.ts",
                 "src/wav.ts",
                 "src/cli.ts",
