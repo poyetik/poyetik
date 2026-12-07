@@ -97,7 +97,6 @@ const PARTIAL_MESSAGE =
  */
 export const RUNTIME_MESSAGES: readonly (readonly [string, string])[] = [
   ["ENOENT", "Node's words of a file that is missing, with its path"],
-  ["EADDRNOTAVAIL", "Node's words of an address this machine has not"],
   ["Command failed", "Node's words of a command that fails, with the command whole"],
   ["^not JSON: SyntaxError", "V8's words of a text that is no JSON, after the prefix"],
   ["^not JSON \\(", "V8's words of a text that is no JSON, after the prefix"],

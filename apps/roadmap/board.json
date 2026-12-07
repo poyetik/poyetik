@@ -660,7 +660,7 @@
         },
         {
           "title": "Test ports: freePort accepts any value of its variable and its tests depend on the host network; accept only an integer in 1-65535 and inject the listener",
-          "done": false
+          "done": true
         },
         {
           "title": "Skipped tests: the focus/skip selector misses deep chains, it[\"skip\"], the {skip: true} option, .fails and test.fail; widen it with fixtures, and read the Vitest and Playwright reports against an allowlist of statuses so a skipped or expected-failure test fails the check",
