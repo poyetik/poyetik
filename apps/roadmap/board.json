@@ -1016,7 +1016,7 @@
         },
         {
           "title": "audio-wasm's C interface: say for each address it returns what invalidates it (the next call that may grow the memory or rewrite its buffer), as the visual library's interface says it",
-          "done": false
+          "done": true
         },
         {
           "title": "True-peak limiter below its window: its true-peak bound is derived when a period of a sine fits the window the limiter holds its needs over, while half a period is enough (its need is computed from the estimate's magnitude): the playground's 440 Hz sine measured up to 0.94% below the ceiling at 16 kHz is the precise detector reading high (its largest gain G, 1.0106 there), already within [c/G, c/R]; relax the precondition to half a period, state each detector's largest G in decision 12, derive the playground's allowance from c/G (about 0.9894 c) and compare the peak it reads before rounding, and bound or measure the regime still outside, a sine whose half period is longer than the window (below about 290 to 330 Hz at 1.5 ms)",

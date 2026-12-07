@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The C interface of `audio-wasm` (`ffi.rs`) says, for each address it returns, what invalidates it: the next `engine_input` for the input buffer, the next call that records an outcome for the message, the next `engine_process` or `engine_load` for the block, nothing for `engine_replaced`'s words; and that a view of the memory, unlike an address, does not survive a call that may grow it.
+
 ### Fixed
 
 - `freePort`, which every Playwright configuration chooses its server's port with, refuses a variable that is not a whole number from 1 to 65535 written in plain decimal digits (`portIn`), where it took `Number` of any text (an empty variable gave port 0, a word `NaN`), and takes the listener it finds a free port with as an argument (`systemPort`, Node's TCP servers, by default), so that its tests no longer depend on the host's network; the shared lint's `RUNTIME_MESSAGES` no longer lets a test match a part of Node's `EADDRNOTAVAIL` text, which no test reads now.

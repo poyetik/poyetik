@@ -147,8 +147,9 @@ export function succeeded(name: string, result: number): boolean {
  * breaks the interface.
  */
 export function explanation(exports: Exports): Uint8Array {
-  // The length first, the address last: every address is valid only until the next call
-  // (the protocol, `ffi.rs`), so none comes between it and the read.
+  // The length first, the address last: the address is valid only until the next call
+  // that records an outcome, and a view of the memory only until the next call that may
+  // grow it (the protocol, `ffi.rs`), so none comes between it and the read.
   const length = exports.messageLen();
   const pointer = exports.messagePtr();
   const buffer = exports.memory.buffer;

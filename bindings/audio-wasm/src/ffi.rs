@@ -22,8 +22,23 @@
 //! the output stage replaced since the load: how many non-finite samples, and the first of them
 //! (`spec/engine-design.md`, decision 12).
 //!
-//! Every pointer is valid only until the next call: the caller copies what it needs
-//! and never keeps a view of the memory across calls, which may grow it.
+//! What invalidates each address returned (each function's doc says it too):
+//!
+//! - [`engine_input`]'s, the input buffer: the next [`engine_input`], which may move it;
+//!   [`engine_load`] reads the buffer and leaves it in place.
+//! - [`engine_message_ptr`]'s, with [`engine_message_len`]: the next call that records an
+//!   outcome, [`engine_load`], [`engine_output`], [`engine_limiter`] or [`engine_protect`],
+//!   which empties the message or writes a new one, which may move it.
+//! - [`engine_process`]'s, the block rendered: the next [`engine_process`], which writes
+//!   the next block there, and the next [`engine_load`], which frees the loaded engine and
+//!   its blocks, whether it loads another or fails.
+//! - [`engine_replaced`]'s: never, for the instance's life (the words are a field of the
+//!   module's one instance, which never moves); the next [`engine_replaced`] rewrites them.
+//!
+//! An address stays valid when the memory grows, but a view of the memory does not: a
+//! call that may allocate (a load, a refusal's message, the input buffer) may grow it, which
+//! detaches every view made before. So the caller copies what it needs and never keeps a
+//! view of the memory across calls.
 //!
 //! Before anything else, the caller checks [`engine_abi_version`]: a module with another
 //! version is a different interface. Every function returns an unsigned 32-bit value
@@ -108,6 +123,9 @@ pub const extern "C" fn engine_max_patch_bytes() -> usize {
 
 /// Makes the input buffer `len` bytes long and returns its address, for the caller to
 /// write a patch into.
+///
+/// The address is valid until the next `engine_input`, which may move the buffer;
+/// [`engine_load`] reads the buffer and leaves it in place.
 #[unsafe(no_mangle)]
 pub extern "C" fn engine_input(len: usize) -> *mut u8 {
     instance().input(len).as_mut_ptr()
@@ -196,6 +214,10 @@ pub extern "C" fn engine_lookahead_pending() -> u32 {
 }
 
 /// Address of the UTF-8 message explaining the last failed call.
+///
+/// Valid, with [`engine_message_len`], until the next call that records an outcome:
+/// [`engine_load`], [`engine_output`], [`engine_limiter`] or [`engine_protect`], which
+/// empties the message or writes a new one, which may move it.
 #[unsafe(no_mangle)]
 pub extern "C" fn engine_message_ptr() -> *const u8 {
     instance().message().as_ptr()
@@ -221,6 +243,10 @@ pub const extern "C" fn engine_block_size() -> usize {
 }
 
 /// Renders the next block and returns the address of its planar samples, in bytes.
+///
+/// Valid until the next `engine_process`, which writes the next block there, and the next
+/// [`engine_load`], which frees the loaded engine and its blocks, whether it loads another
+/// or fails. With no engine loaded there is no sample to read ([`engine_channels`] is 0).
 #[unsafe(no_mangle)]
 pub extern "C" fn engine_process() -> *const u8 {
     instance().process().as_ptr()
@@ -242,6 +268,10 @@ pub extern "C" fn engine_subnormals() -> u32 {
 /// The words: how many non-finite samples (saturating at `u32::MAX`), the low then the high
 /// 32 bits of the frame of the first, and its channel; four zeros when none was, or none is
 /// loaded.
+///
+/// The address is the same at every call, valid for the instance's life: the words are a
+/// field of the module's one instance, which never moves. Only the next `engine_replaced`
+/// rewrites them, with what was replaced by then.
 #[unsafe(no_mangle)]
 pub extern "C" fn engine_replaced() -> *const u32 {
     instance().replaced_report()
