@@ -18,7 +18,7 @@ audio-core = { path = "../audio-core" }
 # is a direct dependency, so that the code it generates for the patch reader is pinned too.
 serde = { version = "=1.0.229", default-features = false, features = ["alloc"] }
 serde_derive = "=1.0.229"
-serde_json = { version = "=1.0.154", default-features = false, features = ["alloc", "float_roundtrip"] }
+serde_json = { version = "=1.0.157", default-features = false, features = ["alloc", "float_roundtrip"] }
 
 [lints]
 workspace = true

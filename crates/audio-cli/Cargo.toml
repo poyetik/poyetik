@@ -31,7 +31,7 @@ audio-patch = { path = "../audio-patch" }
 serde = { version = "=1.0.229", features = ["derive"] }
 # Correctly rounded (`float_roundtrip`), as the oracle and the browsers read a case's
 # decimals: asked for here, not left to another crate of the build.
-serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 
 [lints]
 workspace = true

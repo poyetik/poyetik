@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `serde_json` moves from 1.0.154 to 1.0.157, which fixes RUSTSEC-2026-0649 (a `RawValue` deserialized from a `Map` skipped JSON validation) and RUSTSEC-2026-0650 (a crafted `RawValue` token let a `Value` parse bypass the nesting limit and overflow the stack). Neither reaches the project's builds: both rest on the `RawValue` token, which `serde_json` reads only under its `raw_value` feature, and no crate of either workspace enables it. The update is taken so that the supply-chain gate passes; the float parser is unchanged, and so are the conformance hashes and the fingerprints.
+
 ## [0.29.1] - 2026-12-06
 
 ## [0.29.0] - 2026-12-06
