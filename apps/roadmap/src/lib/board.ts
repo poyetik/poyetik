@@ -317,6 +317,43 @@ export function parseBoard(raw: unknown): Board {
   return { version: 1, title: stored(requireText, raw["title"], "title"), nextId, cards: parsed };
 }
 
+/**
+ * The text of the board file is not what the roadmap CLI writes: empty, or valid but written
+ * otherwise (a number written 1.0 or 1e0, a key repeated, which `JSON.parse` accepts, another
+ * layout or order). A command never writes such a file, so restoring it is the remedy.
+ */
+export class UnwrittenBoardError extends BoardError {
+  /** Names the class in stack traces and messages. */
+  override readonly name: string = "UnwrittenBoardError";
+}
+
+/**
+ * Parses the text of a board file, accepting it only exactly as `serializeBoard` writes it,
+ * so that the CLI and the page read one board, the one the next command would write back.
+ * @throws {SyntaxError} when the text is not JSON (`JSON.parse`'s own error).
+ * @throws {UnwrittenBoardError} when the text is empty, or a valid board written otherwise
+ *   than `serializeBoard` writes it, naming the first line that differs.
+ * @throws {BoardError} when the JSON is not a valid board (`parseBoard`).
+ */
+export function parseBoardText(text: string): Board {
+  if (text === "") {
+    throw new UnwrittenBoardError("the file is empty");
+  }
+  const board = parseBoard(JSON.parse(text));
+  const written = serializeBoard(board);
+  if (text !== written) {
+    // Two texts that differ differ at a line, a line past the shorter one's end included
+    // (`undefined`), so the search ends there.
+    const [lines, expected] = [text.split("\n"), written.split("\n")];
+    let index = 0;
+    while (lines[index] === expected[index]) {
+      index += 1;
+    }
+    throw new UnwrittenBoardError(`not as the roadmap CLI writes it, from line ${String(index + 1)}`);
+  }
+  return board;
+}
+
 /** Stable serialization (fixed key order, trailing newline) for clean git diffs; a card's steps are written under the file's key `tasks`. */
 export function serializeBoard(board: Board): string {
   const ordered = {

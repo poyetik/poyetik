@@ -1,14 +1,15 @@
 ---
-// The file's text, parsed as the CLI parses it, never through a JSON plugin, which may read
-// what JSON.parse refuses.
+// The file's text, read as the CLI reads it, never through a JSON plugin, which reads what
+// JSON.parse reads and more.
 import boardText from "../../board.json?raw";
 import Board from "../components/Board.astro";
-import { parseBoard } from "../lib/board.ts";
+import { parseBoardText } from "../lib/board.ts";
 import { toView } from "../lib/view.ts";
 import { pagePolicy } from "../lib/csp.ts";
 
-// Validated at build time: an invalid board.json fails the build.
-const view = toView(parseBoard(JSON.parse(boardText)));
+// Validated at build time, only as the CLI writes it: a board.json that no command wrote fails
+// the build, as it fails every command.
+const view = toView(parseBoardText(boardText));
 // No policy on the dev server only, which injects inline styles and scripts (see pagePolicy).
 const policy = pagePolicy(import.meta.env.MODE);
 ---
@@ -87,7 +88,8 @@ const policy = pagePolicy(import.meta.env.MODE);
          browser (their defaults differ): checked for style, width and contrast by the end-to-end tests. */
       .column summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
       .steps-toggle .current { color: var(--muted); font-weight: normal; }
-      .steps { list-style: decimal; padding-left: 1.2rem; margin: 0.4rem 0 0; display: grid; gap: 0.3rem; font-size: 0.85rem; }
+      /* Room for a marker of three digits ("100. "), in the width of the list's own digits. */
+      .steps { list-style: decimal; padding-left: 4ch; margin: 0.4rem 0 0; display: grid; gap: 0.3rem; font-size: 0.85rem; }
       .step { color: var(--muted); }
       .step[data-status="done"] .step-title { text-decoration: line-through; }
       .step[data-status="doing"] { color: var(--fg); font-weight: 600; }

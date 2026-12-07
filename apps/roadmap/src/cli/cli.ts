@@ -1,5 +1,6 @@
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { oneLine } from "@poyetik/config/one-line";
+import { firstUnsafe, oneLine } from "@poyetik/config/one-line";
 import {
   ArgumentError,
   addCard,
@@ -18,7 +19,7 @@ import {
   formatId,
   isColumnId,
   moveCard,
-  parseBoard,
+  parseBoardText,
   parseId,
   parseStepNumber,
   removeCard,
@@ -27,6 +28,7 @@ import {
   reopenStep,
   serializeBoard,
   setTitle,
+  UnwrittenBoardError,
   withStatus,
   findCard,
   type Board,
@@ -328,21 +330,52 @@ function onlyArg(positionals: readonly string[], name: string): string {
   return value;
 }
 
-/** Reads and validates the board file; malformed JSON or an invalid board is a `BoardError` naming the file (exit code 1). */
+/**
+ * The board file holds what no command writes: its error says so, and `run` adds the hint that
+ * restores the file from git, after bounding the reason.
+ */
+class RestoreError extends BoardError {
+  /** The board file to restore, as named in messages. */
+  readonly file: string;
+
+  /** `message` says what is wrong; `file` is the board file to restore, as named in messages. */
+  constructor(message: string, file: string) {
+    super(message);
+    this.file = file;
+  }
+}
+
+/**
+ * Reads and validates the board file, accepting it only exactly as the CLI writes it
+ * (`parseBoardText`): malformed JSON, an invalid board or a file no command wrote is a
+ * `BoardError` naming the file (exit code 1), the last one a `RestoreError`.
+ */
 function load(io: Io): Board {
   const text = io.read();
-  let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    return parseBoardText(text);
   } catch (error: unknown) {
-    throw new BoardError(`unreadable ${io.file}: ${String(error)}`);
-  }
-  try {
-    return parseBoard(raw);
-  } catch (error: unknown) {
-    // `parseBoard` throws only `BoardError`s; the file is named here, so the model stays free of any file context.
+    // The file is named here, so the model stays free of any file context.
+    if (error instanceof SyntaxError) {
+      throw new BoardError(`unreadable ${io.file}: ${String(error)}`);
+    }
+    if (error instanceof UnwrittenBoardError) {
+      throw new RestoreError(`invalid ${io.file}: ${error.message}`, io.file);
+    }
+    // `parseBoard` throws only `BoardError`s past the JSON parser.
     throw new BoardError(`invalid ${io.file}: ${failure(error)}`);
   }
+}
+
+/**
+ * The command that restores `file` from the last commit, run from any directory: its absolute
+ * path between double quotes, the four characters a shell reads there (`\`, `"`, `$` and a
+ * backquote) each after a backslash. None for a path holding a
+ * character `oneLine` would escape (`firstUnsafe`), which a terminal would not show as written.
+ */
+function restoreHint(file: string): string {
+  const path = resolve(file);
+  return firstUnsafe(path) === undefined ? ` (see: git checkout HEAD -- "${path.replaceAll(/["$\\`]/gu, (character) => `\\${character}`)}")` : "";
 }
 
 /** Writes the board back in its stable serialization, so each change is a minimal git diff. */
@@ -473,7 +506,8 @@ export function run(args: readonly string[], io: Io): number {
       return 2;
     }
     if (error instanceof BoardError) {
-      io.err(`error: ${oneLine(error.message)}`);
+      // The reason alone is bounded, then the remedy is added whole.
+      io.err(`error: ${oneLine(error.message)}${error instanceof RestoreError ? restoreHint(error.file) : ""}`);
       return 1;
     }
     throw error;

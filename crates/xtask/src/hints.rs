@@ -125,11 +125,12 @@ const GIT_OTHERS: [&str; 6] = [
 /// `spec/README.md`'s table, each without its directory (a package's name, `@…/…`, is no
 /// directory; a test holds them equal): a hint that blesses names one of them, never a
 /// tool's own `bless`.
-const BLESS_COMMANDS: [&str; 4] = [
+const BLESS_COMMANDS: [&str; 5] = [
     "cargo xtask bless",
     "cargo xtask bless-benchmarks",
     "cargo run -p visual-cli -- bless",
     "pnpm --filter @poyetik/oracle settling-vectors",
+    "pnpm roadmap",
 ];
 
 /// What follows `form` in `command`, if it starts with those words.

@@ -23,6 +23,8 @@ import {
   isColumnId,
   moveCard,
   parseBoard,
+  parseBoardText,
+  UnwrittenBoardError,
   parseId,
   removeCard,
   removeStep,
@@ -365,6 +367,91 @@ describe("parseBoard", () => {
   it("rejects an id greater than or equal to nextId", () => {
     expectBoardError(() => parseBoard(raw({ nextId: 2, cards: [stored(card(2, "next"))] })), "#2 must be lower than nextId (2)");
     expectBoardError(() => parseBoard(raw({ nextId: 2, cards: [stored(card(5, "next"))] })), "#5 must be lower than nextId (2)");
+  });
+});
+
+describe("parseBoardText", () => {
+  /** The text of a board of one card with one step, as the CLI writes it: written here as a literal. */
+  const WRITTEN = `{
+  "version": 1,
+  "title": "Project",
+  "nextId": 2,
+  "cards": [
+    {
+      "id": 1,
+      "title": "Card 1",
+      "description": "",
+      "column": "next",
+      "milestone": "",
+      "createdAt": "${DAY}",
+      "updatedAt": "${DAY}",
+      "tasks": [
+        {
+          "title": "A",
+          "done": false
+        }
+      ]
+    }
+  ]
+}
+`;
+
+  /** Asserts that `text` is refused as no command writes it, with `message`. */
+  function expectUnwritten(text: string, message: string): void {
+    expect(() => parseBoardText(text)).toThrow(new UnwrittenBoardError(message));
+  }
+
+  it("reads the board only as the roadmap CLI writes it", () => {
+    expect(parseBoardText(WRITTEN)).toStrictEqual(board([card(1, "next", { steps: [{ title: "A", done: false }] })]));
+    expect(serializeBoard(parseBoardText(WRITTEN))).toBe(WRITTEN);
+  });
+
+  it.each([
+    // Numbers JSON.parse reads as the ones written: 1.0, 1e0, 2E0.
+    ["a number written 1.0", WRITTEN.replace('"version": 1', '"version": 1.0'), 2],
+    ["a number written 1e0", WRITTEN.replace('"id": 1', '"id": 1e0'), 7],
+    ["a number written 2E0", WRITTEN.replace('"nextId": 2', '"nextId": 2E0'), 4],
+    // A repeated key, which JSON.parse reads as its last value.
+    ["a repeated key", WRITTEN.replace('"title": "Project",', '"title": "Other",\n  "title": "Project",'), 3],
+    ["another order of keys", WRITTEN.replace('"version": 1,\n  "title": "Project",', '"title": "Project",\n  "version": 1,'), 2],
+    ["another indentation", WRITTEN.replaceAll("  ", "\t"), 2],
+    ["one line", `${JSON.stringify(JSON.parse(WRITTEN))}\n`, 1],
+    ["a missing last newline", WRITTEN.slice(0, -1), 23],
+    ["a blank line after", `${WRITTEN}\n`, 24],
+    ["Windows line ends", WRITTEN.replaceAll("\n", "\r\n"), 1],
+    ["an escaped character the CLI writes as is", WRITTEN.replace('"title": "A"', '"title": "\\u0041"'), 16],
+  ])("refuses %s, naming the first line that differs", (_kind, text, line) => {
+    // The control: the text is a valid board, the one WRITTEN holds.
+    expect(parseBoard(JSON.parse(text))).toStrictEqual(parseBoard(JSON.parse(WRITTEN)));
+    expectUnwritten(text, `not as the roadmap CLI writes it, from line ${String(line)}`);
+  });
+
+  it("refuses an emptied file as empty, never as a board holding nothing", () => {
+    expectUnwritten("", "the file is empty");
+  });
+
+  it("passes JSON.parse's error through for a text that is not JSON", () => {
+    for (const text of ["{", "\n"]) {
+      // JSON.parse's own message, which V8 words: read from it, never retyped.
+      let message = "";
+      try {
+        JSON.parse(text);
+      } catch (error: unknown) {
+        message = error instanceof SyntaxError ? error.message : "";
+      }
+      expect(message).not.toBe("");
+      expect(() => parseBoardText(text)).toThrow(new SyntaxError(message));
+    }
+  });
+
+  it("refuses an invalid board as parseBoard does, before comparing the text", () => {
+    expectBoardError(() => parseBoardText(WRITTEN.replace('"version": 1', '"version": 2')), "unsupported version: 2");
+  });
+
+  it("is a named BoardError", () => {
+    const error = new UnwrittenBoardError("x");
+    expect(error).toBeInstanceOf(BoardError);
+    expect(error.name).toBe("UnwrittenBoardError");
   });
 });
 

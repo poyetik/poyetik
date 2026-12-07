@@ -137,3 +137,72 @@ test("groups a card's steps by review block, each list named by its heading, and
   await expect(card.getByRole("region")).toHaveCount(0);
   expect((await new AxeBuilder({ page }).analyze()).violations).toStrictEqual([]);
 });
+
+/** The states a card's steps render in, listed by hand from Board.astro, each with the fixture card that holds it. */
+const STEP_STATES: Readonly<Record<"one-list" | "in-blocks", number>> = { "one-list": 11, "in-blocks": 10 };
+
+/** Opens the card `id` and its steps, on the fixture page. */
+async function openSteps(page: Page, id: number): Promise<void> {
+  const card = page.locator(`[data-id="${String(id)}"]`);
+  await card.locator("details.card-toggle > summary").click();
+  await card.locator("details.steps-toggle > summary").click();
+  await expect(card.locator("details.steps-toggle")).toHaveAttribute("open", "");
+}
+
+for (const [state, id] of Object.entries(STEP_STATES)) {
+  test(`audits a card's steps shown ${state === "one-list" ? "as one list, in no block" : "in review blocks"}`, async ({ page }) => {
+    await openFixture(page);
+    await openSteps(page, id);
+    const card = page.locator(`[data-id="${String(id)}"]`);
+    // Written as literals, the facts of the fixture's cards #11 and #10.
+    await expect(card.locator(".block")).toHaveCount(state === "one-list" ? 0 : 3);
+    await expect(card.locator(".steps .step")).toHaveCount(state === "one-list" ? 101 : 4);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toStrictEqual([]);
+  });
+}
+
+/**
+ * The step items of the card `cardId` whose marker reaches past the card's left border, each
+ * as "<number>: <marker's left> < <border's inner edge>". Each marker is measured as the
+ * browser draws it: its text ("100. ") in the item's font, set right against the item's start.
+ * Run in the page.
+ */
+function overflowingMarkers(elements: Element[], cardId: string): string[] {
+  const box = document.querySelector(`[data-id="${cardId}"]`);
+  if (box === null) {
+    return ["no card"];
+  }
+  const inner = box.getBoundingClientRect().left + Number.parseFloat(getComputedStyle(box).borderLeftWidth);
+  return elements.flatMap((element) => {
+    const number = element.getAttribute("value") ?? "";
+    const probe = document.createElement("span");
+    probe.style.font = getComputedStyle(element).font;
+    probe.style.whiteSpace = "pre";
+    probe.style.position = "absolute";
+    probe.textContent = `${number}. `;
+    document.body.append(probe);
+    const width = probe.getBoundingClientRect().width;
+    probe.remove();
+    const left = element.getBoundingClientRect().left - width;
+    return left < inner ? [`${number}: ${String(left)} < ${String(inner)}`] : [];
+  });
+}
+
+test("shows a step number of three digits clear of its card's border", async ({ page }) => {
+  await openFixture(page);
+  const id = String(STEP_STATES["one-list"]);
+  await openSteps(page, STEP_STATES["one-list"]);
+  const items = page.locator(`[data-id="${id}"] .steps .step`);
+  // Written as literals: the fixture's card #11 holds 101 steps, the last two numbered in three digits.
+  expect(await items.nth(99).getAttribute("value")).toBe("100");
+  expect(await items.nth(100).getAttribute("value")).toBe("101");
+  expect(await items.evaluateAll(overflowingMarkers, id)).toStrictEqual([]);
+  // The positive control: the list's room taken away, the measure sees the long markers reach past the border.
+  await page.locator(`[data-id="${id}"] ol.steps`).evaluate((list) => {
+    if (list instanceof HTMLElement) {
+      list.style.setProperty("padding-left", "0");
+    }
+  });
+  const reaching = await items.evaluateAll(overflowingMarkers, id);
+  expect(reaching.map((line) => line.split(":")[0]).slice(-2)).toStrictEqual(["100", "101"]);
+});

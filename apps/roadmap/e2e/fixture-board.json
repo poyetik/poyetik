@@ -1,7 +1,7 @@
 {
   "version": 1,
   "title": "Fixture",
-  "nextId": 11,
+  "nextId": 12,
   "cards": [
     {
       "id": 1,
@@ -136,6 +136,421 @@
         },
         {
           "title": "A step in no block yet",
+          "done": false
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "A long card, its steps in no block",
+      "description": "",
+      "column": "next",
+      "milestone": "",
+      "createdAt": "2026-01-01",
+      "updatedAt": "2026-01-01",
+      "tasks": [
+        {
+          "title": "Step 1 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 2 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 3 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 4 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 5 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 6 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 7 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 8 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 9 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 10 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 11 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 12 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 13 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 14 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 15 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 16 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 17 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 18 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 19 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 20 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 21 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 22 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 23 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 24 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 25 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 26 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 27 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 28 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 29 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 30 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 31 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 32 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 33 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 34 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 35 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 36 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 37 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 38 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 39 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 40 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 41 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 42 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 43 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 44 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 45 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 46 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 47 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 48 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 49 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 50 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 51 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 52 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 53 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 54 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 55 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 56 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 57 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 58 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 59 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 60 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 61 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 62 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 63 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 64 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 65 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 66 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 67 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 68 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 69 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 70 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 71 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 72 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 73 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 74 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 75 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 76 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 77 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 78 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 79 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 80 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 81 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 82 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 83 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 84 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 85 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 86 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 87 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 88 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 89 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 90 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 91 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 92 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 93 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 94 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 95 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 96 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 97 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 98 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 99 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 100 of a long card",
+          "done": true
+        },
+        {
+          "title": "Step 101 of a long card",
           "done": false
         }
       ]

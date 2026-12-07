@@ -1,4 +1,5 @@
 import { firstUnsafe } from "@poyetik/config/one-line";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseBoard, serializeBoard, type Board } from "../src/lib/board.ts";
 import { TIME_ZONES, offsetOf } from "./matrix.ts";
@@ -381,7 +382,8 @@ describe("validate", () => {
   });
 
   it("includes the JSON error in the message", () => {
-    const cli = fake("");
+    // Blank, so that the parser reaches its end: an empty file is refused as empty instead.
+    const cli = fake(" ");
     expect(run(["validate"], cli.io)).toBe(1);
     expect(cli.err).toEqual(["error: unreadable board.json: SyntaxError: Unexpected end of JSON input"]);
   });
@@ -535,6 +537,42 @@ describe("validate", () => {
     const cli = fake('{"version": 2}');
     expect(run(["validate"], cli.io)).toBe(1);
     expect(cli.err).toEqual(["error: invalid board.json: board: expected fields cards, nextId, title, version, got version"]);
+  });
+
+  it("refuses a board no command wrote, changing nothing, with the command that restores it", () => {
+    // A valid board, written 1.0 where the CLI writes 1.
+    const text = serializeBoard(EMPTY).replace('"version": 1', '"version": 1.0');
+    for (const args of [["validate"], ["add", "Engine"], ["title", "Other"]]) {
+      const cli = fake(text);
+      expect(run(args, cli.io)).toBe(1);
+      expect(cli.err).toEqual([`error: invalid board.json: not as the roadmap CLI writes it, from line 2 (see: git checkout HEAD -- "${resolve("board.json")}")`]);
+      expect([cli.file, cli.writes]).toStrictEqual([text, 0]);
+    }
+  });
+
+  it("refuses an emptied board file as empty, with the command that restores it", () => {
+    const cli = fake("");
+    expect(run(["list"], cli.io)).toBe(1);
+    expect(cli.err).toEqual([`error: invalid board.json: the file is empty (see: git checkout HEAD -- "${resolve("board.json")}")`]);
+    expect(cli.out).toEqual([]);
+  });
+
+  it.each([
+    ["/work/it's here/board.json", "/work/it's here/board.json"],
+    ['/work/a "b"/board.json', '/work/a \\"b\\"/board.json'],
+    ["/work/$HOME/board.json", "/work/\\$HOME/board.json"],
+    ["/work/`id`/board.json", "/work/\\`id\\`/board.json"],
+    ["/work/a\\b/board.json", "/work/a\\\\b/board.json"],
+  ])("quotes the file to restore for a shell, between double quotes: %j", (file, quoted) => {
+    const cli = fake("");
+    expect(run(["validate"], { ...cli.io, file })).toBe(1);
+    expect(cli.err).toEqual([`error: invalid ${file}: the file is empty (see: git checkout HEAD -- "${quoted}")`]);
+  });
+
+  it("gives no restore for a path a terminal would not show as written, which it escapes", () => {
+    const cli = fake("");
+    expect(run(["validate"], { ...cli.io, file: "/work/a\u001bb.json" })).toBe(1);
+    expect(cli.err).toEqual(["error: invalid /work/a\\u{1b}b.json: the file is empty"]);
   });
 });
 
