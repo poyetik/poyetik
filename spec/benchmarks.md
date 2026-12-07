@@ -72,6 +72,10 @@ So the tolerance is positive and below 100 (the reader refuses any other): a cou
 
 Through `cargo xtask bless-benchmarks` (the process rule above), which builds the module, counts every benchmark and rewrites `benchmark-baseline.json` (refusing to when the n log n law fails). The commit that changes the baseline says why the counts changed, and names the commit that moved each count, or says in a dated entry that it is not located yet (a count moved by commits before the bless is located by building each, as "Where loading and the module rose between the engine-block bless and the slices bless" did). Lowering a count by a bless is always allowed; raising one needs the reason in that commit, with what the extra cost buys.
 
+### Explaining a count
+
+`node scripts/benchmarks.ts profile <benchmark>` (in `bindings/audio-wasm`) splits one benchmark's count by function: it instruments the module once per function, that function alone counted (`@poyetik/wasm-build`'s `instrument`, given the function's index), runs the benchmark's own run on each, and prints each function's own instructions, its callees' apart, the largest first, named as the module's name section names it; for a box or a mixing benchmark, each function's share of the patch holding it minus its share of the patch without it. It refuses a profile whose functions do not sum to the count of the whole module (`profile`'s check), so that a split is the count, never an estimate of it. A count that moved is located by building each commit since the baseline (as "Where loading and the module rose between the engine-block bless and the slices bless" did), then explained function by function on the commit that moved it and the one before, which tells the price of what the commit adds from a cost nothing buys.
+
 ### The cost of each precision
 
 `benchmark-baseline.json` gives every box in both precisions; what its counts show, binary32 against binary64 given as binary32 (the counts themselves are in the baseline, the one source):

@@ -480,6 +480,8 @@ interface Section {
 /** The magic number and version 1 that every module starts with. */
 const PREAMBLE = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00] as const;
 
+/** The custom section id. */
+const CUSTOM = 0;
 /** The import section id. */
 const IMPORT = 2;
 /** The global section id. */
@@ -544,17 +546,23 @@ function exportsWithCounter(found: Section, counter: number): number[] {
 }
 
 /**
- * The code section with every function body instrumented.
- * @throws {InstrumentError} as {@link instrumentBody}, or when the section is malformed.
+ * The code section with every function body instrumented, or only the body of function
+ * `only` when it is given, every other kept as it is.
+ * @throws {InstrumentError} as {@link instrumentBody}, when the section is malformed, or
+ * when `only` is not the index of one of its functions.
  */
-function instrumentedCode(found: Section, counter: number): number[] {
+function instrumentedCode(found: Section, counter: number, only: number | undefined): number[] {
   const reader = new Reader(found.contents, found.origin);
   const count = reader.u32();
+  if (only !== undefined && !(Number.isSafeInteger(only) && only >= 0 && only < count)) {
+    throw new InstrumentError(`no function ${String(only)} to count alone: the module defines ${String(count)}`);
+  }
   const out = unsignedLeb(count);
   for (let index = 0; index !== count; index += 1) {
     const size = reader.u32();
     const origin = reader.offset;
-    const body = instrumentBody(new Reader(reader.bytes(size), origin), counter);
+    const code = reader.bytes(size);
+    const body = only === undefined || index === only ? instrumentBody(new Reader(code, origin), counter) : [...code];
     append(out, unsignedLeb(body.length));
     append(out, body);
   }
@@ -583,13 +591,18 @@ const ADDED_GLOBALS: readonly (readonly number[])[] = [
  * ceil(length / 8), on top of the instruction itself. Everything else of the module is kept
  * as it is (custom sections included), so it computes exactly the same results; the
  * counter and a scratch global follow its own globals.
+ *
+ * Given `only`, the index of one of its functions (the module imports none, so its
+ * functions are those of its code section, in order), only that function's instructions are
+ * counted, the others kept as they are: the count of one function, whose sum over every
+ * function is the count of the whole module (`profile`).
  * @throws {InstrumentError} when the module is not a version 1 module, imports anything
  * (the counter's index would have to follow the imported globals: only self-contained
  * modules are counted), exports nothing or already exports a {@link COUNTER}, has no
- * code, or holds an instruction the instrumenter does not understand or a bulk table
- * instruction.
+ * code, or holds, in a function it counts, an instruction the instrumenter does not
+ * understand or a bulk table instruction, or when `only` is given and is not the index of one of its functions.
  */
-export function instrument(module: Uint8Array): Uint8Array<ArrayBuffer> {
+export function instrument(module: Uint8Array, only?: number): Uint8Array<ArrayBuffer> {
   const found = sections(module);
   const imports = found.find((candidate) => candidate.id === IMPORT);
   if (imports !== undefined && vector(imports).count !== 0) {
@@ -615,10 +628,75 @@ export function instrument(module: Uint8Array): Uint8Array<ArrayBuffer> {
       const { rest } = vector(current);
       append(out, section(GLOBAL, [...unsignedLeb(counter + ADDED_GLOBALS.length), ...rest, ...ADDED_GLOBALS.flat()]));
     } else if (current.id === CODE) {
-      append(out, section(CODE, instrumentedCode(current, counter)));
+      append(out, section(CODE, instrumentedCode(current, counter, only)));
     } else {
       append(out, section(current.id, [...current.contents]));
     }
   }
   return Uint8Array.from(out);
+}
+
+/** The subsection of the name section that names the functions. */
+const FUNCTION_NAMES = 1;
+
+/**
+ * The number of functions `module` defines: the entries of its code section, none without one.
+ * @throws {InstrumentError} when it is not a version 1 module, or is truncated.
+ */
+export function definedFunctions(module: Uint8Array): number {
+  const code = sections(module).find((candidate) => candidate.id === CODE);
+  return code === undefined ? 0 : vector(code).count;
+}
+
+/**
+ * Reads a name: its length, then as many bytes of UTF-8 text.
+ * @throws {InstrumentError} when it is truncated or not UTF-8.
+ */
+function readName(reader: Reader): string {
+  const at = reader.offset;
+  const bytes = reader.bytes(reader.u32());
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new InstrumentError(`the name at byte ${String(at)} is not UTF-8`);
+  }
+}
+
+/**
+ * The names the name section of `module` gives its functions, by function index (the
+ * compiler's symbols, mangled as it writes them): none when it has no name section or names
+ * no function. Its other subsections are skipped, as the name section's specification lets
+ * a reader do.
+ * @throws {InstrumentError} when it is not a version 1 module, or a name section is
+ * malformed: truncated, a name not UTF-8, or bytes after its function names.
+ */
+export function functionNames(module: Uint8Array): ReadonlyMap<number, string> {
+  const names = new Map<number, string>();
+  for (const found of sections(module)) {
+    if (found.id !== CUSTOM) {
+      continue;
+    }
+    const reader = new Reader(found.contents, found.origin);
+    if (readName(reader) !== "name") {
+      continue;
+    }
+    while (!reader.done) {
+      const id = reader.byte();
+      const size = reader.u32();
+      const origin = reader.offset;
+      const subsection = new Reader(reader.bytes(size), origin);
+      if (id !== FUNCTION_NAMES) {
+        continue;
+      }
+      const count = subsection.u32();
+      for (let entry = 0; entry !== count; entry += 1) {
+        const index = subsection.u32();
+        names.set(index, readName(subsection));
+      }
+      if (!subsection.done) {
+        throw new InstrumentError(`bytes after the function names at byte ${String(subsection.offset)}`);
+      }
+    }
+  }
+  return names;
 }

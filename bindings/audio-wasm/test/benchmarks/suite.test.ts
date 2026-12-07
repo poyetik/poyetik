@@ -27,6 +27,7 @@ import {
   planPatch,
   patchBytes,
   regressions,
+  runsOf,
   signedPercent,
   summingPatch,
   type Counts,
@@ -350,6 +351,48 @@ function countsOf(box: number, plan: number, mix = 100, moduleBytes = 300_000, p
     moduleBytes,
   };
 }
+
+describe("runsOf", () => {
+  /** One benchmark of each kind, and two plans, as the command's tests measure them. */
+  const boxes = BOX_BENCHMARKS.slice(4, 5);
+  const mixes = MIX_BENCHMARKS.slice(0, 1);
+  const patches = PATCH_BENCHMARKS.slice(0, 1);
+  const sizes = [3, 5];
+  test("runs, for each benchmark by its name in the reports, what measure counts for it, precision by precision", () => {
+    const counts = measure(counted(), boxes, mixes, patches, sizes);
+    const expected = [
+      ...counts.boxes.map((entry): [string, number] => [boxName(entry), entry.instructions]),
+      ...counts.mixes.map((entry): [string, number] => [`mixing ${entry.setting} in ${entry.precision}`, entry.instructions]),
+      ...counts.patches.map((entry): [string, number] => [patchName(entry), entry.instructions]),
+      ...counts.plans.map((entry): [string, number] => [planName(entry.oscillators), entry.instructions]),
+    ];
+    expect(expected.map(([name]) => name)).toStrictEqual([
+      "dac~ two inlets fed at 48 kHz in binary64",
+      "dac~ two inlets fed at 48 kHz in binary32",
+      "mixing 2 cables into one inlet at 48 kHz in binary64",
+      "mixing 2 cables into one inlet at 48 kHz in binary32",
+      "playing an empty patch at 48 kHz in binary64",
+      "playing an empty patch at 48 kHz in binary32",
+      "loading a plan of 3 oscillators",
+      "loading a plan of 5 oscillators",
+    ]);
+    // Each precision's count differs from the other's, so that a run in the wrong precision shows.
+    expect(new Set(expected.slice(0, 6).map(([, value]) => value)).size).toBe(6);
+    for (const [name, value] of expected) {
+      const runs = runsOf(name, boxes, mixes, patches, sizes);
+      const { module } = counted();
+      expect(runs, name).toBeDefined();
+      const got = (runs?.counted(module) ?? 0n) - (runs?.subtracted?.(module) ?? 0n);
+      expect(got, name).toBe(BigInt(value));
+      expect(runs?.subtracted === undefined, name).toBe(!/^(dac~|mixing)/.test(name));
+    }
+  });
+  test("runs nothing for a name no benchmark has: the module's size, another setting, a name without its precision", () => {
+    for (const name of ["engine module", "dac~ two inlets fed at 48 kHz", "osc~ 440 Hz at 48 kHz in binary64", "playing an empty patch at 44.1 kHz in binary64", "loading a plan of 4 oscillators", ""]) {
+      expect(runsOf(name, boxes, mixes, patches, sizes), name).toBeUndefined();
+    }
+  });
+});
 
 describe("regressions", () => {
   test("accept counts within the tolerance, its edges included", () => {

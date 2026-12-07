@@ -366,6 +366,44 @@ export function measure(engine: CountedEngine, boxes: readonly BoxBenchmark[], m
   };
 }
 
+/** A run of a benchmark on a counted module: the instructions it executes in a fresh instance. */
+export type Run = (module: WebAssembly.Module) => bigint;
+
+/**
+ * What a benchmark runs: the run it counts, and, for a box or a mixing benchmark, the run of
+ * the patch without what it measures, which its count subtracts (none for a whole patch or a
+ * plan, counted alone).
+ */
+export interface Runs {
+  /** The run it counts. */
+  readonly counted: Run;
+  /** The run it subtracts, if any. */
+  readonly subtracted: Run | undefined;
+}
+
+/**
+ * The runs of the benchmark of `boxes`, `mixes`, `patches` or plans of `sizes` whose name in
+ * the reports is `name` (a precision included: `osc~ 440 Hz at 48 kHz in binary32`), the same
+ * runs {@link measure} counts; undefined when none has that name, the engine module's size
+ * included, which no run counts.
+ */
+export function runsOf(name: string, boxes: readonly BoxBenchmark[], mixes: readonly MixBenchmark[], patches: readonly PatchBenchmark[], sizes: readonly number[]): Runs | undefined {
+  for (const precision of PRECISIONS) {
+    const box = boxes.find((benchmark) => boxName({ box: benchmark.box, precision, setting: benchmark.setting }) === name);
+    const mix = mixes.find((benchmark) => mixName({ precision, setting: benchmark.setting }) === name);
+    const differenced = box ?? mix;
+    if (differenced !== undefined) {
+      return { counted: (module) => blocksOf(module, differenced.patch, differenced.rate, precision), subtracted: (module) => blocksOf(module, differenced.without, differenced.rate, precision) };
+    }
+    const patch = patches.find((benchmark) => patchName({ precision, setting: benchmark.setting }) === name);
+    if (patch !== undefined) {
+      return { counted: (module) => blocksOf(module, patch.patch, patch.rate, precision), subtracted: undefined };
+    }
+  }
+  const size = sizes.find((oscillators) => planName(oscillators) === name);
+  return size === undefined ? undefined : { counted: (module) => new CountedInstance(module).load(patchBytes(planPatch(size)), PLAN_RATE, givenAsBinary32(PLAN_PRECISION)), subtracted: undefined };
+}
+
 /** The name of a box benchmark in the reports: `osc~ 440 Hz at 48 kHz in binary32`. */
 export function boxName(entry: { readonly box: string; readonly precision: Precision; readonly setting: string }): string {
   return `${entry.box} ${entry.setting} in ${entry.precision}`;

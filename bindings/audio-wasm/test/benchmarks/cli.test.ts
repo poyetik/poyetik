@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
-import { BASELINE_FILE, benchMain, BUILD_SCRIPT, MODULE_FILE, SUITE, THRESHOLDS_FILE, USAGE, type BenchIo, type Suite } from "../../benchmarks/cli.ts";
+import { BASELINE_FILE, benchMain, BUILD_SCRIPT, MODULE_FILE, SUITE, THRESHOLDS_FILE, USAGE, type BenchIo, type Profiler, type Suite } from "../../benchmarks/cli.ts";
+import type { Profile } from "@poyetik/wasm-build/profile";
 import { BOX_BENCHMARKS, MIX_BENCHMARKS, PATCH_BENCHMARKS, PLAN_SIZES } from "../../benchmarks/suite.ts";
 import { rethrow, wasmBytes } from "../fixtures.ts";
 import { assemble } from "@poyetik/wasm-build/testing/assemble";
@@ -208,7 +209,7 @@ describe("benchMain", () => {
     const help = new Fake();
     expect(benchMain(help, ["help"])).toBe(0);
     expect([help.printed, help.errors]).toStrictEqual([[USAGE], []]);
-    expect(USAGE.split("\n")[0]).toBe("usage: node scripts/benchmarks.ts <check|bless|help> (in bindings/audio-wasm)");
+    expect(USAGE.split("\n")[0]).toBe("usage: node scripts/benchmarks.ts <check|bless|profile <benchmark>|help> (in bindings/audio-wasm)");
     for (const [args, reason] of [
       [[], "no command given"],
       [["nope"], 'unknown command "nope"'],
@@ -259,5 +260,134 @@ describe("benchMain", () => {
     expect(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).toMatch(/"build:wasm": "[a-z]+ scripts\/build-wasm\.ts"/);
     expect(readFileSync(new URL("../../scripts/build-wasm.ts", import.meta.url), "utf8")).toContain('buildMain(PROCESS_IO, process.argv.slice(2), fileURLToPath(new URL("../dist/", import.meta.url)), ENGINE_MODULES)');
     expect(MODULE_FILE).toBe("bindings/audio-wasm/dist/engine.wasm");
+  });
+});
+
+describe("profile", () => {
+  /** The help command, as a usage error names it. */
+  const HELP = "(see: pnpm --filter @poyetik/audio-wasm exec node scripts/benchmarks.ts help)";
+  /** A profiler that gives `profiles` in turn, recording the modules it is given, and calling no work. */
+  function giving(...profiles: readonly Profile[]): { readonly profiler: Profiler; readonly modules: Uint8Array[] } {
+    const modules: Uint8Array[] = [];
+    let next = 0;
+    return {
+      modules,
+      profiler: (module) => {
+        modules.push(module);
+        const found = profiles[next];
+        next += 1;
+        if (found === undefined) {
+          throw new Error("profiled once too often");
+        }
+        return found;
+      },
+    };
+  }
+  test("splits a box's count by function: each function's share of the patch holding it minus its share of the patch without it, the largest first whatever its sign, ties by index, the equal shares left out", () => {
+    const fake = new Fake();
+    const { profiler, modules } = giving(
+      {
+        total: 100n,
+        functions: [
+          { index: 7, name: "_RNvCs_process", instructions: 60n },
+          { index: 2, name: "render", instructions: 30n },
+          { index: 3, name: undefined, instructions: 6n },
+          { index: 9, name: "same", instructions: 4n },
+        ],
+      },
+      {
+        total: 70n,
+        functions: [
+          { index: 2, name: "render", instructions: 40n },
+          { index: 9, name: "same", instructions: 4n },
+          { index: 1, name: "gone", instructions: 26n },
+        ],
+      },
+    );
+    expect(benchMain(fake, ["profile", "dac~ two inlets fed at 48 kHz in binary32"], SUITE, profiler)).toBe(0);
+    expect([fake.printed, fake.errors]).toStrictEqual([
+      [
+        "dac~ two inlets fed at 48 kHz in binary32: 30 instructions (100 - 70), by function, each its own instructions, its callees' apart:",
+        "60 (60 - 0) function 7 _RNvCs_process",
+        "-26 (0 - 26) function 1 gone",
+        "-10 (30 - 40) function 2 render",
+        "6 (6 - 0) function 3 (unnamed)",
+      ],
+      [],
+    ]);
+    expect(modules).toStrictEqual([new Uint8Array(wasmBytes()), new Uint8Array(wasmBytes())]);
+  });
+  test("splits a whole patch's or a plan's count by function, one profile each, ties by index", () => {
+    for (const name of ["playing an empty patch at 48 kHz in binary64", "loading a plan of 5 oscillators"]) {
+      const fake = new Fake();
+      const { profiler, modules } = giving({
+        total: 12n,
+        functions: [
+          { index: 4, name: "b", instructions: 5n },
+          { index: 1, name: "a", instructions: 5n },
+          { index: 0, name: "c", instructions: 2n },
+        ],
+      });
+      expect(benchMain(fake, ["profile", name], SMALL, profiler), name).toBe(0);
+      expect(fake.printed, name).toStrictEqual([`${name}: 12 instructions, by function, each its own instructions, its callees' apart:`, "5 function 1 a", "5 function 4 b", "2 function 0 c"]);
+      expect(modules, name).toHaveLength(1);
+    }
+  });
+  // One instrumentation and compilation of the engine module per function (485 on 2026-12-07, about 13 s on the
+  // maintainer's Mac, crates/xtask/README.md): the harness's limit of 5 s would end it, not its own failure.
+  test("profiles the built module with the instructions of the benchmark's own run, its functions summing to its count", { timeout: 300_000 }, () => {
+    const fake = new Fake();
+    const name = "playing an empty patch at 48 kHz in binary32";
+    expect(benchMain(fake, ["profile", name], SMALL)).toBe(0);
+    const checked = new Fake();
+    expect(benchMain(checked, ["bless"], { ...SMALL, boxes: [], mixes: [], sizes: [] })).toBe(0);
+    const count = checked.printed.find((line) => line.startsWith(`${name}: `))?.replace(/^.*: (\d+) instructions$/, "$1");
+    expect(fake.printed[0]).toBe(`${name}: ${count ?? "none"} instructions, by function, each its own instructions, its callees' apart:`);
+    const shares = fake.printed.slice(1).map((line) => /^(\d+) function (\d+) (\S+)$/.exec(line));
+    expect(shares.filter((share) => share === null)).toStrictEqual([]);
+    expect(String(shares.reduce((sum, share) => sum + BigInt(share?.[1] ?? "0"), 0n))).toBe(count);
+    expect(fake.printed.some((line) => line.endsWith(" engine_process"))).toBe(true);
+  });
+  test("escapes what it prints of a function's name", () => {
+    const fake = new Fake();
+    const { profiler } = giving({ total: 1n, functions: [{ index: 0, name: "a\u001b[2Jb", instructions: 1n }] });
+    expect(benchMain(fake, ["profile", "loading a plan of 3 oscillators"], SMALL, profiler)).toBe(0);
+    expect(fake.printed[1]).toBe("1 function 0 a\\u{1b}[2Jb");
+  });
+  test("refuses, exit 2, a name no benchmark has, escaped, or no name, or two, naming the help", () => {
+    const fake = new Fake();
+    const { profiler, modules } = giving();
+    expect(benchMain(fake, ["profile", "engine module"], SMALL, profiler)).toBe(2);
+    expect(benchMain(fake, ["profile", "x\u001b"], SMALL, profiler)).toBe(2);
+    expect(benchMain(fake, ["profile"], SMALL, profiler)).toBe(2);
+    expect(benchMain(fake, ["profile", "loading a plan of 3 oscillators", "x"], SMALL, profiler)).toBe(2);
+    expect([fake.printed, fake.errors, modules]).toStrictEqual([
+      [],
+      [
+        `error: no benchmark is named "engine module": name one as check prints it ${HELP}`,
+        `error: no benchmark is named "x\\u{1b}": name one as check prints it ${HELP}`,
+        `error: \`profile\` takes one benchmark's name ${HELP}`,
+        `error: \`profile\` takes one benchmark's name ${HELP}`,
+      ],
+      [],
+    ]);
+  });
+  test("fails, exit 1, naming the module and the benchmark, when the profile fails, or the module when it cannot be read", () => {
+    const fake = new Fake();
+    expect(
+      benchMain(fake, ["profile", "loading a plan of 3 oscillators"], SMALL, () => {
+        throw new Error("the counts differ");
+      }),
+    ).toBe(1);
+    fake.files.delete(`/repo/${MODULE_FILE}`);
+    const { profiler } = giving();
+    expect(benchMain(fake, ["profile", "loading a plan of 3 oscillators"], SMALL, profiler)).toBe(1);
+    expect([fake.printed, fake.errors]).toStrictEqual([
+      [],
+      [
+        `error: ${MODULE_FILE}, profiling loading a plan of 3 oscillators: the counts differ`,
+        `error: cannot read ${MODULE_FILE} (build it (see: pnpm --filter @poyetik/audio-wasm ${BUILD_SCRIPT})): ENOENT: /repo/${MODULE_FILE}`,
+      ],
+    ]);
   });
 });

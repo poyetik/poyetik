@@ -1,8 +1,11 @@
 // The benchmark command (scripts/benchmarks.ts): `check` compares the instruction counts of the
 // built engine module with the baseline and the n log n law, `bless` rewrites the baseline
-// (run only through `cargo xtask bless-benchmarks`, in a commit that says why). Everything
+// (run only through `cargo xtask bless-benchmarks`, in a commit that says why), and `profile`
+// splits one benchmark's count by function, so that a count that moved is explained the day
+// it moves (spec/benchmarks.md, "Explaining a count"). Everything
 // it touches is injected, so that it is tested; the entry point wires the real process.
 import { oneLine } from "@poyetik/config/one-line";
+import { profile, type FunctionCount, type Profile } from "@poyetik/wasm-build/profile";
 import { countedEngine } from "./counter.ts";
 import {
   BOX_BENCHMARKS,
@@ -20,11 +23,16 @@ import {
   planName,
   PLAN_SIZES,
   regressions,
+  runsOf,
   type BoxBenchmark,
   type Counts,
   type MixBenchmark,
   type PatchBenchmark,
+  type Run,
 } from "./suite.ts";
+
+/** How a module is profiled: `@poyetik/wasm-build`'s {@link profile}, which the tests replace to check what the command makes of a profile. */
+export type Profiler = (module: Uint8Array, count: (instrumented: Uint8Array<ArrayBuffer>) => bigint) => Profile;
 
 /** What the command needs from the outside world. */
 export interface BenchIo {
@@ -68,12 +76,16 @@ export const MODULE_FILE = "bindings/audio-wasm/dist/engine.wasm";
 export const BUILD_SCRIPT = "build:wasm";
 
 /** The usage, printed by `help` only. */
-export const USAGE = `usage: node scripts/benchmarks.ts <check|bless|help> (in bindings/audio-wasm)
+export const USAGE = `usage: node scripts/benchmarks.ts <check|bless|profile <benchmark>|help> (in bindings/audio-wasm)
   check   count the instructions of every benchmark on ${MODULE_FILE}, and its size: fails on a count
           beyond the tolerance of ${THRESHOLDS_FILE} from ${BASELINE_FILE},
           either way, on a benchmark missing from either, or on plans growing faster than n log n
   bless   rewrite ${BASELINE_FILE} from the counts: run only by cargo xtask bless-benchmarks,
           after its preflight; run that instead
+  profile count <benchmark>, named as check prints it ("playing an empty patch at 48 kHz in binary64"),
+          on ${MODULE_FILE} once per function, that function alone counted, and print each
+          function's own share, the largest first; for a box or a mix, each function's share of the
+          patch holding it minus its share of the patch without it
   help    show this help`;
 
 /**
@@ -108,14 +120,18 @@ function parsed<T>(io: BenchIo, file: string, parse: (text: string) => T): T {
   }
 }
 
-/** Measures `suite` on the built engine module. */
-function measured(io: BenchIo, suite: Suite): Counts {
-  let wasm: Uint8Array;
+/** The built engine module's bytes. */
+function builtModule(io: BenchIo): Uint8Array {
   try {
-    wasm = io.read(`${io.repository}/${MODULE_FILE}`);
+    return io.read(`${io.repository}/${MODULE_FILE}`);
   } catch (error) {
     failed(`cannot read ${MODULE_FILE} (build it (see: pnpm --filter @poyetik/audio-wasm ${BUILD_SCRIPT}))`, error);
   }
+}
+
+/** Measures `suite` on the built engine module. */
+function measured(io: BenchIo, suite: Suite): Counts {
+  const wasm = builtModule(io);
   try {
     return measure(countedEngine(wasm), suite.boxes, suite.mixes, suite.patches, suite.sizes);
   } catch (error) {
@@ -178,13 +194,100 @@ function bless(io: BenchIo, suite: Suite): number {
   return 0;
 }
 
+/** One function's share of a profiled count: what it counts, minus what it subtracts. */
+interface Share {
+  /** The function. */
+  readonly index: number;
+  /** Its name, if the module names it. */
+  readonly name: string | undefined;
+  /** Its instructions in the run counted. */
+  readonly counted: bigint;
+  /** Its instructions in the run subtracted, undefined when the benchmark subtracts none. */
+  readonly subtracted: bigint | undefined;
+}
+
+/** The share of each function that ran in `counted` or `subtracted`. */
+function shares(counted: Profile, subtracted: Profile | undefined): Share[] {
+  if (subtracted === undefined) {
+    return counted.functions.map((entry) => ({ index: entry.index, name: entry.name, counted: entry.instructions, subtracted: undefined }));
+  }
+  const byIndex = (found: Profile): Map<number, FunctionCount> => new Map(found.functions.map((entry) => [entry.index, entry]));
+  const [more, less] = [byIndex(counted), byIndex(subtracted)];
+  // Every function that ran in either, each once, named by the entry of either.
+  return [...new Map([...less, ...more]).values()].map((entry) => ({
+    index: entry.index,
+    name: entry.name,
+    counted: more.get(entry.index)?.instructions ?? 0n,
+    subtracted: less.get(entry.index)?.instructions ?? 0n,
+  }));
+}
+
+/** The difference of a share, its whole count when nothing is subtracted. */
+function net(share: Share): bigint {
+  return share.counted - (share.subtracted ?? 0n);
+}
+
+/** The square of a share's difference: larger as the difference is larger, whatever its sign. */
+function squared(share: Share): bigint {
+  const value = net(share);
+  return value * value;
+}
+
+/** The order of the shares printed: the largest difference first, whatever its sign, ties by function index. */
+function byShare(first: Share, second: Share): number {
+  const larger = Number(squared(second) - squared(first));
+  return larger === 0 ? first.index - second.index : larger;
+}
+
+/** `profile`: the count of the benchmark `name`, split by function. */
+function profiled(io: BenchIo, suite: Suite, name: string, profiler: Profiler): number {
+  const runs = runsOf(name, suite.boxes, suite.mixes, suite.patches, suite.sizes);
+  if (runs === undefined) {
+    io.err(`error: ${oneLine(`no benchmark is named "${name}"`)}: name one as check prints it (see: pnpm --filter @poyetik/audio-wasm exec node scripts/benchmarks.ts help)`);
+    return 2;
+  }
+  const wasm = builtModule(io);
+  const of = (run: Run): Profile => {
+    try {
+      return profiler(wasm, (instrumented) => run(new WebAssembly.Module(instrumented)));
+    } catch (error) {
+      failed(`${MODULE_FILE}, profiling ${name}`, error);
+    }
+  };
+  const counted = of(runs.counted);
+  const subtracted = runs.subtracted === undefined ? undefined : of(runs.subtracted);
+  const found = shares(counted, subtracted)
+    .filter((share) => net(share) !== 0n)
+    .sort(byShare);
+  const total = counted.total - (subtracted?.total ?? 0n);
+  io.out(oneLine(`${name}: ${String(total)} instructions${subtracted === undefined ? "" : ` (${String(counted.total)} - ${String(subtracted.total)})`}, by function, each its own instructions, its callees' apart:`));
+  for (const share of found) {
+    const parts = share.subtracted === undefined ? "" : ` (${String(share.counted)} - ${String(share.subtracted)})`;
+    io.out(oneLine(`${String(net(share))}${parts} function ${String(share.index)} ${share.name ?? "(unnamed)"}`));
+  }
+  return 0;
+}
+
 /**
  * The command: runs `args` (the program name excluded) and returns the exit code, as every
  * command-line tool of the repository does: 0 on success, 1 when the work failed (one
  * `error:` line on stderr, the problems on stdout), 2 for a usage error.
  */
-export function benchMain(io: BenchIo, args: readonly string[], suite: Suite = SUITE): number {
+export function benchMain(io: BenchIo, args: readonly string[], suite: Suite = SUITE, profiler: Profiler = profile): number {
   const [command, ...rest] = args;
+  if (command === "profile") {
+    const [name, ...more] = rest;
+    if (name === undefined || more.length > 0) {
+      io.err("error: `profile` takes one benchmark's name (see: pnpm --filter @poyetik/audio-wasm exec node scripts/benchmarks.ts help)");
+      return 2;
+    }
+    try {
+      return profiled(io, suite, name, profiler);
+    } catch (error) {
+      io.err(`error: ${oneLine(words(error))}`);
+      return 1;
+    }
+  }
   if (command !== "check" && command !== "bless" && command !== "help") {
     io.err(`error: ${command === undefined ? "no command given" : oneLine(`unknown command "${command}"`)} (see: pnpm --filter @poyetik/audio-wasm exec node scripts/benchmarks.ts help)`);
     return 2;

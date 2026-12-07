@@ -9,6 +9,7 @@
     "./io": "./src/io.ts",
     "./wasm": "./src/wasm.ts",
     "./instrument": "./src/instrument.ts",
+    "./profile": "./src/profile.ts",
     "./testing/assemble": "./src/testing/assemble.ts",
     "./testing/scripts": "./src/testing/scripts.ts",
     "./bench": "./src/bench.ts"
