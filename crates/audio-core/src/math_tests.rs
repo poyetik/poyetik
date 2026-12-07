@@ -920,10 +920,11 @@ fn estimates_the_true_peak_of_any_history_as_the_largest_phase() {
 #[test]
 fn needs_no_reduction_up_to_the_ceiling_and_the_exact_share_and_margin_above() {
     let ceiling = super::Binary64(0.75_f64);
-    let margin = super::Binary64(0.000_976_562_5_f64);
+    let margin = super::Kept(super::Binary64(0.000_976_562_5_f64));
     for peak in [-0.0_f64, 0.0_f64, 0.5_f64, 0.75_f64] {
         assert_eq!(
             super::reduction_needed(super::Binary64(peak), ceiling, margin)
+                .0
                 .0
                 .to_bits(),
             0.0_f64.to_bits(),
@@ -932,17 +933,69 @@ fn needs_no_reduction_up_to_the_ceiling_and_the_exact_share_and_margin_above() {
     }
     assert_eq!(
         super::reduction_needed(super::Binary64(1.5_f64), ceiling, margin),
-        super::Binary64(0.500_976_562_5_f64),
+        super::Kept(super::Binary64(0.500_976_562_5_f64)),
         "half taken away, and the margin"
     );
     assert_eq!(
         super::reduction_needed(
             super::Binary32(3.0_f32),
             super::Binary32(0.75_f32),
-            super::Binary32(0.25_f32)
+            super::Kept(super::Binary32(0.25_f32))
         ),
-        super::Binary32(1.0_f32),
+        super::Kept(super::Binary32(1.0_f32)),
         "in binary32"
+    );
+}
+
+#[test]
+fn keeps_every_need_above_zero_at_least_the_least_share() {
+    // The least need above zero is the share of the peak just above the ceiling, the next
+    // number up, with no margin: at least 2^-54 in binary64 and 2^-25 in binary32, far
+    // above 2^-100, so `reduction_needed` keeps it without `kept`'s comparison. At every
+    // ceiling of the limiter's range, -20 to 0 dBTP by hundredths of a decibel, in each
+    // precision; its control, the least share met, within a factor of 4 of the bound, so
+    // that the sweep reaches the regime the bound is for.
+    let (least64, least32) = (libm::exp2(-54.0_f64), libm::exp2f(-25.0_f32));
+    let (mut met64, mut met32) = (f64::INFINITY, f32::INFINITY);
+    for hundredths in -2_000_i16..=0 {
+        let ceiling = libm::pow(10.0_f64, f64::from(hundredths) / 2_000.0_f64);
+        let need = super::reduction_needed(
+            super::Binary64(f64::from_bits(ceiling.to_bits() + 1)),
+            super::Binary64(ceiling),
+            super::Kept::ZERO,
+        );
+        assert!(need.0.0 >= least64, "{hundredths}: {:e}", need.0.0);
+        assert_eq!(super::kept(need.0), need, "{hundredths}: kept as it is");
+        if need.0.0 < met64 {
+            met64 = need.0.0;
+        }
+        let ceiling32 = libm::powf(10.0_f32, f32::from(hundredths) / 2_000.0_f32);
+        let need32 = super::reduction_needed(
+            super::Binary32(f32::from_bits(ceiling32.to_bits() + 1)),
+            super::Binary32(ceiling32),
+            super::Kept::ZERO,
+        );
+        assert!(
+            need32.0.0 >= least32,
+            "{hundredths} in binary32: {:e}",
+            need32.0.0
+        );
+        assert_eq!(
+            super::kept(need32.0),
+            need32,
+            "{hundredths} in binary32: kept as it is"
+        );
+        if need32.0.0 < met32 {
+            met32 = need32.0.0;
+        }
+    }
+    assert!(
+        met64 < 4.0_f64 * least64,
+        "least met in binary64: {met64:e}"
+    );
+    assert!(
+        met32 < 4.0_f32 * least32,
+        "least met in binary32: {met32:e}"
     );
 }
 
@@ -955,18 +1008,18 @@ fn needs_everything_and_the_margin_taken_away_from_a_peak_beyond_the_format() {
         super::reduction_needed(
             super::Binary64(f64::INFINITY),
             super::Binary64(0.75_f64),
-            super::Binary64(0.25_f64)
+            super::Kept(super::Binary64(0.25_f64))
         ),
-        super::Binary64(1.25_f64),
+        super::Kept(super::Binary64(1.25_f64)),
         "in binary64"
     );
     assert_eq!(
         super::reduction_needed(
             super::Binary32(f32::INFINITY),
             super::Binary32(0.75_f32),
-            super::Binary32(0.25_f32)
+            super::Kept(super::Binary32(0.25_f32))
         ),
-        super::Binary32(1.25_f32),
+        super::Kept(super::Binary32(1.25_f32)),
         "in binary32"
     );
 }
@@ -996,22 +1049,73 @@ fn estimates_a_phase_overflowing_both_ways_as_infinite_in_each_precision() {
 }
 
 #[test]
+fn keeps_a_share_of_its_way_per_frame_at_every_rate() {
+    // The mode crossfade's keep per frame, `exp(-1 / frames)` of 20 ms, is a share: zero or
+    // at least `2^-100`, at most 1, at every rate the engine accepts, so that a share decayed
+    // by it stays at most what it was (`Share::decayed`); each rate computed, not sampled.
+    let least = libm::exp2(-100.0_f64);
+    let (mut rates, mut outside) = (0_u32, Vec::new());
+    for hz in SampleRate::MIN..=SampleRate::MAX {
+        let keep = super::limiter::fade_keep(SampleRate::new(hz).expect("a rate"))
+            .value()
+            .raw();
+        if !(keep.to_bits() == 0 || (least..=1.0_f64).contains(&keep)) {
+            outside.push((hz, keep));
+        }
+        rates += 1;
+    }
+    assert_eq!(outside, Vec::<(u32, f64)>::new(), "keeps outside a share");
+    assert_eq!(rates, 384_000 - 8_000 + 1, "every rate, counted apart");
+}
+
+#[test]
+fn complements_a_share_within_its_bounds() {
+    // `1 - s` of a share is a share: 1 for 0 and for the least share, `2^-100` (`1 - 2^-100`
+    // rounds to 1), 0 for 1, and `2^-53` for the largest share below 1, the least non-zero
+    // complement, far above `2^-100`.
+    let least = libm::exp2(-100.0_f64);
+    for (share, complement) in [
+        (0.0_f64, 1.0_f64),
+        (least, 1.0_f64),
+        (0.25_f64, 0.75_f64),
+        (0.5_f64, 0.5_f64),
+        (1.0_f64 - libm::exp2(-53.0_f64), libm::exp2(-53.0_f64)),
+        (1.0_f64, 0.0_f64),
+    ] {
+        assert_eq!(
+            super::Share(super::Binary64(share))
+                .complement()
+                .value()
+                .raw()
+                .to_bits(),
+            complement.to_bits(),
+            "{share:e}"
+        );
+    }
+}
+
+#[test]
 fn crossfades_reductions_down_to_the_least_kept() {
     let (quarter, half) = (super::Binary64(0.25_f64), super::Binary64(0.5_f64));
     // Below the least value kept, `2^-100`, a crossfaded reduction is zero; at it, kept.
     let least = libm::exp2(-100.0_f64);
     assert_eq!(
-        super::crossfaded(half, quarter),
-        super::Binary64(0.125_f64),
+        super::crossfaded(half, super::Share(quarter)),
+        super::Kept(super::Binary64(0.125_f64)),
         "a crossfaded reduction"
     );
     assert_eq!(
-        super::crossfaded(super::Binary64(least), half).0.to_bits(),
+        super::crossfaded(super::Binary64(least), super::Share(half))
+            .0
+            .0
+            .to_bits(),
         0.0_f64.to_bits(),
         "below the least value kept, zero"
     );
     assert_eq!(
-        super::crossfaded(super::Binary64(2.0_f64 * least), half).0,
+        super::crossfaded(super::Binary64(2.0_f64 * least), super::Share(half))
+            .0
+            .0,
         least,
         "at the least value kept, kept"
     );
@@ -1020,55 +1124,71 @@ fn crossfades_reductions_down_to_the_least_kept() {
 #[test]
 fn decays_approaches_shares_and_complements_reductions() {
     assert_eq!(
-        super::decayed(super::Binary64(0.5_f64), super::Binary64(0.5_f64)),
-        super::Binary64(0.25_f64),
+        super::decayed(
+            super::Kept(super::Binary64(0.5_f64)),
+            super::Binary64(0.5_f64)
+        ),
+        super::Kept(super::Binary64(0.25_f64)),
         "kept"
     );
     assert_eq!(
-        super::decayed(super::Binary64(f64::MIN_POSITIVE), super::Binary64(0.5_f64))
-            .0
-            .to_bits(),
+        super::decayed(
+            super::Kept(super::Binary64(f64::MIN_POSITIVE)),
+            super::Binary64(0.5_f64)
+        )
+        .0
+        .0
+        .to_bits(),
         0,
         "flushed to zero, never stalling"
     );
     assert_eq!(
-        super::decayed(super::Binary32(f32::MIN_POSITIVE), super::Binary32(0.5_f32))
-            .0
-            .to_bits(),
+        super::decayed(
+            super::Kept(super::Binary32(f32::MIN_POSITIVE)),
+            super::Binary32(0.5_f32)
+        )
+        .0
+        .0
+        .to_bits(),
         0,
         "in binary32 too"
     );
     assert_eq!(
         super::approached(
-            super::Binary64(0.25_f64),
-            super::Binary64(0.75_f64),
+            super::Kept(super::Binary64(0.25_f64)),
+            super::Kept(super::Binary64(0.75_f64)),
             super::Binary64(0.5_f64)
         ),
-        super::Binary64(0.5_f64),
+        super::Kept(super::Binary64(0.5_f64)),
         "halfway"
     );
     assert_eq!(
         super::approached(
-            super::Binary64(0.75_f64),
-            super::Binary64(0.25_f64),
+            super::Kept(super::Binary64(0.75_f64)),
+            super::Kept(super::Binary64(0.25_f64)),
             super::Binary64(0.25_f64)
         ),
-        super::Binary64(0.625_f64),
+        super::Kept(super::Binary64(0.625_f64)),
         "downward too"
     );
     assert_eq!(
-        super::complement(super::Binary64(0.25_f64)),
-        super::Binary64(0.75_f64),
+        super::Share(super::Binary64(0.25_f64)).complement(),
+        super::Share(super::Binary64(0.75_f64)),
         "one minus"
     );
     assert_eq!(
-        super::larger_reduction(super::Binary64(0.25_f64), super::Binary64(0.5_f64)),
-        super::Binary64(0.5_f64),
+        super::Share(super::Binary64(0.5_f64)).decayed(super::Share(super::Binary64(0.25_f64))),
+        super::Share(super::Binary64(0.125_f64)),
+        "a share decayed"
+    );
+    assert_eq!(
+        super::Kept(super::Binary64(0.25_f64)).larger(super::Kept(super::Binary64(0.5_f64))),
+        super::Kept(super::Binary64(0.5_f64)),
         "the larger, second"
     );
     assert_eq!(
-        super::larger_reduction(super::Binary64(0.5_f64), super::Binary64(0.25_f64)),
-        super::Binary64(0.5_f64),
+        super::Kept(super::Binary64(0.5_f64)).larger(super::Kept(super::Binary64(0.25_f64))),
+        super::Kept(super::Binary64(0.5_f64)),
         "the larger, first"
     );
     assert_eq!(
@@ -1285,7 +1405,7 @@ fn derives_the_limiter_margin_from_the_window() {
         (1_920, 1.364_242_052_659_392_4e-11_f64),
     ] {
         assert_eq!(
-            margin(frames).0.to_bits(),
+            margin(frames).value().0.to_bits(),
             expected.to_bits(),
             "{frames} frames"
         );
@@ -1294,7 +1414,7 @@ fn derives_the_limiter_margin_from_the_window() {
         // (5 ms at 384 kHz, 1,920).
         let rounding = (43.0_f64 * f64::from(u32::try_from(frames).expect("small")) + 3.0_f64)
             * libm::exp2(-53.0_f64);
-        assert!(margin(frames).0 > rounding, "{frames} frames");
+        assert!(margin(frames).value().0 > rounding, "{frames} frames");
     }
 }
 
@@ -1523,13 +1643,19 @@ fn keeps_no_value_below_the_least_and_says_where_it_lies() {
     let least = libm::exp2(-100.0_f64);
     assert_eq!(super::LEAST_KEPT.0.to_bits(), least.to_bits(), "2^-100");
     assert_eq!(
-        super::limiter::margin(1).0 * libm::exp2(-53.0_f64),
+        super::limiter::margin(1).value().0 * libm::exp2(-53.0_f64),
         least,
         "2^-53 times the least margin"
     );
     // Its domain, the values of the control path, zero or above (`decayed`, `approached` and
-    // the crossfade's product of values zero or above): a zero of either sign is +0.
+    // the crossfade's product of values zero or above): a zero of either sign is +0; and
+    // outside it, a negative value is +0 too, an infinity kept, and a NaN of either sign
+    // kept as it is, bit for bit, as its doc says (no value of the control path is one).
     for (value, kept) in [
+        (f64::NAN, f64::NAN),
+        (-f64::NAN, -f64::NAN),
+        (-1.0_f64, 0.0_f64),
+        (f64::INFINITY, f64::INFINITY),
         (-0.0_f64, 0.0_f64),
         (0.0_f64, 0.0_f64),
         (least * (1.0_f64 - libm::exp2(-53.0_f64)), 0.0_f64),
@@ -1537,28 +1663,33 @@ fn keeps_no_value_below_the_least_and_says_where_it_lies() {
         (0.5_f64, 0.5_f64),
     ] {
         assert_eq!(
-            super::kept(super::Binary64(value)).0.to_bits(),
+            super::kept(super::Binary64(value)).0.0.to_bits(),
             kept.to_bits(),
             "{value:e}"
         );
     }
     let least32 = libm::exp2f(-100.0_f32);
     for (value, kept) in [
+        (f32::NAN, f32::NAN),
         (least32 * (1.0_f32 - libm::exp2f(-24.0_f32)), 0.0_f32),
         (least32, least32),
     ] {
         assert_eq!(
-            super::kept(super::Binary32(value)).0.to_bits(),
+            super::kept(super::Binary32(value)).0.0.to_bits(),
             kept.to_bits(),
             "{value:e} in binary32"
         );
     }
     // A decay and an approach end at zero below it, from the least value kept: halved, or
     // moved down by half toward zero.
-    let (least, half) = (super::Binary64(least), super::Binary64(0.5_f64));
-    assert_eq!(super::decayed(least, half).0.to_bits(), 0, "decayed");
+    let (least, half) = (
+        super::Kept(super::Binary64(least)),
+        super::Binary64(0.5_f64),
+    );
+    assert_eq!(super::decayed(least, half).0.0.to_bits(), 0, "decayed");
     assert_eq!(
-        super::approached(least, super::Binary64(0.0_f64), half)
+        super::approached(least, super::Kept::ZERO, half)
+            .0
             .0
             .to_bits(),
         0,
@@ -1636,20 +1767,20 @@ fn counts_the_frames_of_a_release_to_zero() {
         let kept = keep(super::Binary64(release), rate);
         let share = step(kept);
         let frames = rest_frames(share) - 2 * maximum;
-        let largest = super::Binary64(1.0_f64 + libm::exp2(-30.0_f64));
+        let largest = super::Kept(super::Binary64(1.0_f64 + libm::exp2(-30.0_f64)));
         let (mut slow, mut fast) = (largest, largest);
         for frame in 1..=frames {
-            slow = super::approached(slow, super::Binary64(0.0_f64), share);
+            slow = super::approached(slow, super::Kept::ZERO, share);
             fast = super::decayed(fast, kept);
             if frame == frames * 9 / 10 {
                 assert!(
-                    slow.0 > 0.0_f64 && fast.0 > 0.0_f64,
+                    slow.0.0 > 0.0_f64 && fast.0.0 > 0.0_f64,
                     "{release} ms at {hz} Hz: not zero at {frame}"
                 );
             }
         }
         assert_eq!(
-            (slow.0.to_bits(), fast.0.to_bits()),
+            (slow.0.0.to_bits(), fast.0.0.to_bits()),
             (0, 0),
             "{release} ms at {hz} Hz: zero within {frames} frames"
         );

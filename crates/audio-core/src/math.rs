@@ -981,11 +981,19 @@ pub(crate) fn true_peak<S: Sample>(window: &[S], filter: &[S], taps: usize) -> S
 /// all of it, exactly `1 + margin`, for an infinite peak (an estimate that overflowed,
 /// [`true_peak`]), whose share the formula would make NaN. The margin covers the rounding
 /// of the limiter's control path (`spec/measurements.md`, "The true-peak limiter").
+///
+/// A need above zero is kept without [`kept`]'s comparison: its share is at least `2^-54` in
+/// binary64 and `2^-25` in binary32, far above [`LEAST_KEPT`], and the margin, kept, is zero
+/// or above, so their rounded sum is at least the share. A peak at most twice the ceiling
+/// leaves an exact difference (Sterbenz) of at least one unit in the last place of the
+/// ceiling, `2^-52` (`2^-23`) of it or more, over a divisor at most twice the ceiling; a
+/// larger peak, a share above `1/2`; an infinite one, 1. Held at the least share of each
+/// precision, every ceiling of the range (`keeps_every_need_above_zero_at_least_the_least_share`).
 #[expect(
     clippy::arithmetic_side_effects,
     reason = "IEEE 754 difference, quotient and sum of a peak, the positive ceiling and the margin, the divisor at least the ceiling"
 )]
-pub(crate) fn reduction_needed<S: Sample>(peak: S, ceiling: S, margin: S) -> S {
+pub(crate) fn reduction_needed<S: Sample>(peak: S, ceiling: S, margin: Kept<S>) -> Kept<S> {
     let share = (peak - ceiling) / larger(peak, ceiling);
     let share = if share.is_finite() {
         share
@@ -993,9 +1001,9 @@ pub(crate) fn reduction_needed<S: Sample>(peak: S, ceiling: S, margin: S) -> S {
         S::from_binary64(Binary64::ONE)
     };
     if share > S::ZERO {
-        share + margin
+        Kept(share + margin.0)
     } else {
-        S::ZERO
+        Kept::ZERO
     }
 }
 
@@ -1008,15 +1016,44 @@ pub(crate) fn reduction_needed<S: Sample>(peak: S, ceiling: S, margin: S) -> S {
 /// step 7).
 pub(crate) const LEAST_KEPT: Binary64 = Binary64(7.888_609_052_210_118e-31);
 
+/// A value of the limiter's control path it stores, zero (`+0`) or at least [`LEAST_KEPT`]:
+/// a release stage, a need, a released reduction, the reduction a frame applies. Its field
+/// is private to this module, so that only its constructors make one: [`kept`], which sets
+/// a value below `T` to zero, [`Kept::ZERO`] and [`Kept::larger`], the larger of two, so that
+/// a value of the control path that may be subnormal does not compile where one is stored
+/// (`spec/engine-design.md`, decision 11; `spec/measurements.md`, "The true-peak limiter",
+/// step 7). The Hann sums, derived from kept values and proven zero or normal, are not one.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub(crate) struct Kept<S>(S);
+
+impl<S: Sample> Kept<S> {
+    /// Zero.
+    pub(crate) const ZERO: Self = Self(S::ZERO);
+
+    /// Its value.
+    pub(crate) const fn value(self) -> S {
+        self.0
+    }
+
+    /// The larger of the two: one of them, zero or at least `T` as each is.
+    pub(crate) fn larger(self, other: Self) -> Self {
+        Self(larger(self.0, other.0))
+    }
+}
+
 /// `value`, a value of the limiter's control path, or zero, `+0`, below [`LEAST_KEPT`]: so
 /// that the control path never reaches the subnormal numbers, which a host flushing them
-/// would compute otherwise (decision 11), and a release ends at exactly zero.
-pub(crate) fn kept<S: Sample>(value: S) -> S {
-    if value < S::from_binary64(LEAST_KEPT) {
+/// would compute otherwise (decision 11), and a release ends at exactly zero. A NaN, which
+/// no value of the control path is (its samples are finite, the output stage replacing a
+/// non-finite one before the limiter), is kept as it is: sending it to zero too, by the
+/// comparison reversed, cost about 56 instructions a frame (`spec/benchmarks.md`, "The
+/// limiter's kept values typed").
+pub(crate) fn kept<S: Sample>(value: S) -> Kept<S> {
+    Kept(if value < S::from_binary64(LEAST_KEPT) {
         S::ZERO
     } else {
         value
-    }
+    })
 }
 
 /// The reduction `reduction` kept for one more frame: `reduction × keep` (`keep` below 1),
@@ -1025,8 +1062,8 @@ pub(crate) fn kept<S: Sample>(value: S) -> S {
     clippy::arithmetic_side_effects,
     reason = "IEEE 754 product of the sample type, between zero and one"
 )]
-pub(crate) fn decayed<S: Sample>(reduction: S, keep: S) -> S {
-    kept(reduction * keep)
+pub(crate) fn decayed<S: Sample>(reduction: Kept<S>, keep: S) -> Kept<S> {
+    kept(reduction.0 * keep)
 }
 
 /// `reduction` moved toward `target` by the share `step` of their difference (a one-pole
@@ -1035,23 +1072,66 @@ pub(crate) fn decayed<S: Sample>(reduction: S, keep: S) -> S {
     clippy::arithmetic_side_effects,
     reason = "IEEE 754 difference, product and sum of samples between zero and one"
 )]
-pub(crate) fn approached<S: Sample>(reduction: S, target: S, step: S) -> S {
-    kept((target - reduction).mul_then_add(step, reduction))
-}
-
-/// The larger of two reductions.
-pub(crate) fn larger_reduction<S: Sample>(first: S, second: S) -> S {
-    larger(first, second)
+pub(crate) fn approached<S: Sample>(reduction: Kept<S>, target: Kept<S>, step: S) -> Kept<S> {
+    kept((target.0 - reduction.0).mul_then_add(step, reduction.0))
 }
 
 /// `value × by`, zero below [`LEAST_KEPT`]: the reduction the crossfade between raw and
 /// protected applies, so that it is zero or at least `T` on every host (decision 11).
+/// Inlined, as [`Share::decayed`] is and for the same reason.
+#[inline]
 #[expect(
     clippy::arithmetic_side_effects,
     reason = "IEEE 754 product of finite reductions"
 )]
-pub(crate) fn crossfaded<S: Sample>(value: S, by: S) -> S {
-    kept(value * by)
+pub(crate) fn crossfaded(value: Binary64, by: Share) -> Kept<Binary64> {
+    kept(value * by.value())
+}
+
+/// A share of the limiter's crossfade between raw and protected, the share applied, what is
+/// left of its way, or what it keeps of that way per frame: zero (`+0`), or from
+/// [`LEAST_KEPT`] to 1. Its field is private to this module, so that only its constructors
+/// make one, each keeping both bounds: [`Share::ZERO`] and [`Share::ONE`]; [`Share::complement`],
+/// `1 - s`, zero for 1 and at least `2^-53` for any other (an `s` below 1 is at most
+/// `1 - 2^-53`, and the difference of two numbers within a factor of two of each other is
+/// exact, Sterbenz, the rest at least a half); [`Share::decayed`], a product of two shares,
+/// at most the larger and kept ([`kept`]); and the crossfade's keep per frame
+/// ([`limiter::fade_keep`]), proven within them at every rate the engine runs at.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Share(Binary64);
+
+impl Share {
+    /// None of the way: raw, or nothing left.
+    pub(crate) const ZERO: Self = Self(Binary64::ZERO);
+
+    /// All of it: protected.
+    pub(crate) const ONE: Self = Self(Binary64::ONE);
+
+    /// Its value. Inlined, as [`Share::decayed`] is and for the same reason.
+    #[inline]
+    pub(crate) const fn value(self) -> Binary64 {
+        self.0
+    }
+
+    /// `1 - self`: zero or at least `2^-53`, at most 1. Inlined, as [`Share::decayed`] is and
+    /// for the same reason.
+    #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "IEEE 754 difference of shares between zero and one"
+    )]
+    pub(crate) fn complement(self) -> Self {
+        Self(Binary64::ONE - self.0)
+    }
+
+    /// `self × keep`, zero below [`LEAST_KEPT`]: at most `self`, since `keep` is at most 1.
+    /// Inlined: non-generic, it is otherwise called out of line from the crate that
+    /// instantiates the stage, on every frame, which cost a frame at rest about 6
+    /// instructions (`spec/benchmarks.md`, "The limiter's kept values typed").
+    #[inline]
+    pub(crate) fn decayed(self, keep: Self) -> Self {
+        Self(decayed(Kept(self.0), keep.0).0)
+    }
 }
 
 /// The sliding sums of a Hann window over the last frames of a reduction: the plain sum,
@@ -1146,15 +1226,6 @@ pub(crate) fn with_gain<S: Sample>(sample: S, gain: S) -> S {
     (sample * gain).flush()
 }
 
-/// `1 - value`, for a share between zero and one.
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "IEEE 754 difference of finite samples between zero and one"
-)]
-pub(crate) fn complement<S: Sample>(value: S) -> S {
-    S::from_binary64(Binary64::ONE) - value
-}
-
 /// The limiter's coefficients, computed in binary64 when it is built or a setting changes,
 /// never per sample.
 #[expect(
@@ -1164,8 +1235,20 @@ pub(crate) fn complement<S: Sample>(value: S) -> S {
 pub(crate) mod limiter {
     use alloc::vec::Vec;
 
-    use super::Binary64;
+    use super::{Binary64, Share};
     use crate::SampleRate;
+
+    /// The time constant of the limiter's mode crossfade, in milliseconds: long enough not
+    /// to click, short enough to follow a switch at once.
+    pub(crate) const MODE_FADE: Binary64 = Binary64::new(20.0);
+
+    /// The share of its way the mode crossfade keeps per frame at `rate`, `keep(MODE_FADE,
+    /// rate)`: a [`Share`], within `[2^-100, 1]` at every rate the engine runs at, from
+    /// `SampleRate::MIN` to `SampleRate::MAX`, each computed by
+    /// `keeps_a_share_of_its_way_per_frame_at_every_rate`.
+    pub(crate) fn fade_keep(rate: SampleRate) -> Share {
+        Share(keep(MODE_FADE, rate))
+    }
 
     /// Frames in `milliseconds` at `rate`, rounded to the nearest, at least one.
     pub(crate) fn frames(milliseconds: Binary64, rate: SampleRate) -> usize {
@@ -1234,9 +1317,10 @@ pub(crate) mod limiter {
     /// The margin the limiter adds to every need above the ceiling, for a window of at most
     /// `frames` frames: `64 × frames × 2^-53`, exactly (a count times a power of two). It
     /// exceeds every rounding of the control path between a need and the gain it yields,
-    /// `(43 frames + 3) × 2^-53` (`spec/measurements.md`, "The true-peak limiter").
-    pub(crate) fn margin(frames: usize) -> Binary64 {
-        Binary64::from_count(frames) * MARGIN_PER_FRAME
+    /// `(43 frames + 3) × 2^-53` (`spec/measurements.md`, "The true-peak limiter"). Kept,
+    /// once per stage, so that [`super::reduction_needed`] adds a margin zero or above.
+    pub(crate) fn margin(frames: usize) -> super::Kept<Binary64> {
+        super::kept(Binary64::from_count(frames) * MARGIN_PER_FRAME)
     }
 
     /// Terms of the series of [`bessel_i0`]: enough for every argument up to 10, the terms

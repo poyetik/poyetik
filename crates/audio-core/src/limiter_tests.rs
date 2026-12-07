@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use super::{LimiterError, LimiterSettings, Setting, TruePeakLimiter};
 use crate::LimiterMode;
 use crate::host::Raw;
+use crate::math::{Kept, Share};
 use crate::tests::{exact_steady, larger, margin_of};
 use crate::{BLOCK_SIZE, Binary32, Binary64, Block, Sample, SampleRate};
 
@@ -1607,12 +1608,12 @@ fn holds_the_largest_need_of_its_window_whatever_the_lookahead() {
                 for (step, &value_now) in needs.iter().enumerate() {
                     limiter.path.enqueue(
                         u64::try_from(step).expect("small"),
-                        Binary64::new(value_now),
+                        crate::math::kept(Binary64::new(value_now)),
                     );
                     let window = &needs[step.saturating_sub(span - 1)..=step];
                     let expected = window.iter().copied().fold(0.0_f64, larger);
                     assert_eq!(
-                        limiter.path.held().raw(),
+                        limiter.path.held().value().raw(),
                         expected,
                         "{} Hz, {lookahead} of {maximum} ms, shape {shape}, step {step}",
                         rate.hz()
@@ -1715,16 +1716,16 @@ fn holds_the_ceiling_with_lookaheads_set_while_it_limits_in_each_precision() {
 
 /// One part of a limiter's state, as [`each_stored`] gives it.
 enum Stored<'a> {
-    /// A value it stores through `math::kept`: zero or at least `2^-100`
+    /// A value it stores as a `math::Kept` or a `math::Share`: zero or at least `2^-100`
     /// (`math::LEAST_KEPT`). The release stages, the share applied and what is left of the
     /// way.
     Kept(Binary64),
     /// A ring of such values and the index it writes next: the needs, and the path's
     /// released reductions.
-    KeptRing(&'a [Binary64], usize),
+    KeptRing(&'a [Kept<Binary64>], usize),
     /// The path's hold: the step each need entered on, and the need, the newest need when it
     /// was written.
-    Hold(&'a [(u64, Binary64)]),
+    Hold(&'a [(u64, Kept<Binary64>)]),
     /// A value derived from kept ones and proven zero or normal (the path's Hann sums, in
     /// force and accumulated: `spec/measurements.md`, "The true-peak limiter", step 7), or one
     /// fixed when it is built, set or a window put in force (the path's turn and scale, the
@@ -1784,7 +1785,7 @@ fn each_stored<'a, S: Sample>(limiter: &'a TruePeakLimiter<S>, visit: &mut impl 
         keep_mode,
     } = limiter;
     for value in [*applied, *remaining] {
-        visit(Stored::Kept(value));
+        visit(Stored::Kept(value.value()));
     }
     visit(Stored::KeptRing(needed, *needed_at));
     for value in [
@@ -1794,10 +1795,10 @@ fn each_stored<'a, S: Sample>(limiter: &'a TruePeakLimiter<S>, visit: &mut impl 
         settings.release(),
         settings.adaptivity(),
         *ceiling,
-        *margin,
+        margin.value(),
         *keep_fast,
         *slow_attack,
-        *keep_mode,
+        keep_mode.value(),
     ] {
         visit(Stored::Derived(value));
     }
@@ -1841,8 +1842,8 @@ fn each_stored<'a, S: Sample>(limiter: &'a TruePeakLimiter<S>, visit: &mut impl 
         turn,
         scale,
     } = path;
-    visit(Stored::Kept(*fast));
-    visit(Stored::Kept(*slow));
+    visit(Stored::Kept(fast.value()));
+    visit(Stored::Kept(slow.value()));
     visit(Stored::KeptRing(released_ring, *released_at));
     visit(Stored::Hold(queue));
     for crate::math::HannSums {
@@ -1934,7 +1935,7 @@ fn applies_a_reduction_zero_or_kept_through_a_crossfade_in_a_release_tail() {
             LimiterMode::Switchable,
         )
         .expect("a limiter");
-        let tail = Binary64::new(libm::exp2(-98.0_f64));
+        let tail = crate::math::kept(Binary64::new(libm::exp2(-98.0_f64)));
         (limiter.path.fast, limiter.path.slow) = (tail, tail);
         for (protected, milliseconds) in [(true, 20.0_f64), (false, 40.0_f64)] {
             limiter.set_protected(protected);
@@ -1942,12 +1943,12 @@ fn applies_a_reduction_zero_or_kept_through_a_crossfade_in_a_release_tail() {
             for frame in 0..frames_of_duration(milliseconds, rate) {
                 let reduction = limiter.reduction(value(0.5_f64));
                 assert!(
-                    zero_or_kept(reduction),
+                    zero_or_kept(reduction.value()),
                     "{context}, toward protected {protected}, frame {frame}: {reduction:?}"
                 );
-                let product = limiter.path.smoothed().raw() * limiter.applied.raw();
+                let product = limiter.path.smoothed().raw() * limiter.applied.value().raw();
                 subnormal |= product > 0.0_f64 && product < libm::exp2(-100.0_f64);
-                applied |= reduction > Binary64::ZERO;
+                applied |= reduction > Kept::ZERO;
             }
             assert!(
                 subnormal && applied,
@@ -1977,12 +1978,12 @@ fn releases_its_slow_stage_to_exactly_zero_by_values_zero_or_kept() {
             LimiterMode::Protected,
         )
         .expect("a limiter");
-        let tail = Binary64::new(libm::exp2(-90.0_f64));
+        let tail = crate::math::kept(Binary64::new(libm::exp2(-90.0_f64)));
         (limiter.path.fast, limiter.path.slow) = (tail, tail);
         for frame in 0..frames_of_duration(100.0_f64, rate) {
-            let before = limiter.path.slow;
+            let before = limiter.path.slow.value();
             let _: f64 = gain_of(&mut limiter, 0.5_f64);
-            let after = limiter.path.slow;
+            let after = limiter.path.slow.value();
             assert!(
                 zero_or_kept(after) && zero_or_normal(Binary64::new(before.raw() - after.raw())),
                 "{context}, frame {frame}: {before:?} to {after:?}"
@@ -1990,7 +1991,7 @@ fn releases_its_slow_stage_to_exactly_zero_by_values_zero_or_kept() {
         }
         assert_eq!(
             (limiter.path.fast, limiter.path.slow),
-            (Binary64::ZERO, Binary64::ZERO),
+            (Kept::ZERO, Kept::ZERO),
             "{context}: released to zero"
         );
     }
@@ -2059,11 +2060,11 @@ fn control_state<S: Sample>(limiter: &TruePeakLimiter<S>) -> Vec<u64> {
     each_stored(limiter, &mut |part| match part {
         Stored::Kept(value) | Stored::Derived(value) => bits.push(value.raw().to_bits()),
         Stored::KeptRing(ring, _) => {
-            bits.extend(ring.iter().map(|value| value.raw().to_bits()));
+            bits.extend(ring.iter().map(|value| value.value().raw().to_bits()));
         }
         Stored::Hold(hold) => bits.extend(
             hold.iter()
-                .flat_map(|(entered, need)| [*entered, need.raw().to_bits()]),
+                .flat_map(|(entered, need)| [*entered, need.value().raw().to_bits()]),
         ),
         Stored::Phasor(phasor) => bits.extend(
             phasor
@@ -2110,8 +2111,8 @@ fn near_the_least_kept<S: Sample>(limiter: &TruePeakLimiter<S>) -> bool {
     let mut found = false;
     each_stored(limiter, &mut |part| match part {
         Stored::Kept(value) => found |= near(&value),
-        Stored::KeptRing(ring, _) => found |= ring.iter().any(near),
-        Stored::Hold(hold) => found |= hold.iter().any(|(_, need)| near(need)),
+        Stored::KeptRing(ring, _) => found |= ring.iter().any(|value| near(&value.value())),
+        Stored::Hold(hold) => found |= hold.iter().any(|(_, need)| near(&need.value())),
         Stored::Derived(_) | Stored::Phasor(_) | Stored::Count(_) => {}
     });
     found
@@ -2505,9 +2506,33 @@ fn written_values<S: Sample>(limiter: &TruePeakLimiter<S>, mut check: impl FnMut
                     .unwrap_or_else(|| ring.len().saturating_sub(1)),
             )
             .copied()
-            .expect("a ring"),
+            .expect("a ring")
+            .value(),
         ),
         Stored::Hold(_) | Stored::Phasor(_) | Stored::Count(_) => {}
+    });
+}
+
+/// Gives `check` each value of `limiter`'s state a frame writes that its type keeps zero or
+/// at least `2^-100` (`math::Kept`, `math::Share`; [`Stored::Kept`]): the release stages, the
+/// share applied and what is left of the way, and the newest need and released reduction of
+/// the rings it writes; so that a law checks on live data what their constructors prove. Not
+/// the hold's needs, each a need already given as the newest when written, nor the
+/// crossfade's keep, fixed when it is built and proven a share at every rate
+/// (`keeps_a_share_of_its_way_per_frame_at_every_rate`).
+fn kept_values<S: Sample>(limiter: &TruePeakLimiter<S>, mut check: impl FnMut(Binary64)) {
+    each_stored(limiter, &mut |part| match part {
+        Stored::Kept(value) => check(value),
+        Stored::KeptRing(ring, at) => check(
+            ring.get(
+                at.checked_sub(1)
+                    .unwrap_or_else(|| ring.len().saturating_sub(1)),
+            )
+            .copied()
+            .expect("a ring")
+            .value(),
+        ),
+        Stored::Hold(_) | Stored::Derived(_) | Stored::Phasor(_) | Stored::Count(_) => {}
     });
 }
 
@@ -2584,13 +2609,19 @@ fn no_subnormal_value_through_a_release_to_zero<S: Sample>(most: f64) {
                     "{context}, frame {frame}: {value:?}, below the least computed"
                 );
             });
+            kept_values(&limiter, |value| {
+                assert!(
+                    zero_or_kept(value),
+                    "{context}, frame {frame}: {value:?}, neither zero nor kept"
+                );
+            });
         }
         // The positive control: the release ran to zero, its stages and its sums with it,
         // and the lookahead set last is in force.
         let path = &limiter.path;
         assert_eq!(
             (path.fast, path.slow, path.sums),
-            (Binary64::ZERO, Binary64::ZERO, crate::math::HannSums::ZERO),
+            (Kept::ZERO, Kept::ZERO, crate::math::HannSums::ZERO),
             "{context}: released to zero"
         );
         assert_eq!(
@@ -2598,19 +2629,6 @@ fn no_subnormal_value_through_a_release_to_zero<S: Sample>(most: f64) {
             frames_of_duration(most, rate),
             "{context}: taken at its rest"
         );
-        // A tail met deeper than any release reaches, its stages set at `2^-1012`, whose
-        // weights and turns would give subnormal sums: zero from its first frame on.
-        let deep = Binary64::new(libm::exp2(-1_012.0_f64));
-        (limiter.path.fast, limiter.path.slow) = (deep, deep);
-        for frame in 0..2 * release {
-            let _: f64 = gain_in(&mut limiter, 0.25_f64);
-            written_values(&limiter, |value| {
-                assert!(
-                    zero_or_above_the_least_computed(value),
-                    "{context}, deep tail, frame {frame}: {value:?}, below the least computed"
-                );
-            });
-        }
     }
 }
 
@@ -2626,8 +2644,9 @@ fn computes_no_subnormal_value_through_a_release_to_zero() {
     // rate, at maxima of 0.5 ms (no lookahead change possible there: crossfades only), 0.625
     // ms (the smallest with a longer lookahead at every rate, one frame more than 0.5 ms at
     // 8 kHz), 1
-    // and 5 ms, in both precisions; and so is every value of a tail met at `2^-1012`
-    // (`spec/measurements.md`, "The true-peak limiter", step 7).
+    // and 5 ms, in both precisions; and every value it stores as a `math::Kept` or a
+    // `math::Share` ([`kept_values`]) is zero or at least `2^-100`, what their constructors
+    // prove (`spec/measurements.md`, "The true-peak limiter", step 7).
     for most in [0.5_f64, 0.625_f64, 1.0_f64, 5.0_f64] {
         no_subnormal_value_through_a_release_to_zero::<Binary64>(most);
         no_subnormal_value_through_a_release_to_zero::<Binary32>(most);
@@ -2661,11 +2680,7 @@ fn arrives_at_each_crossfade_within_audio_hosts_heap_frames_in<S: Sample>() {
         let (arrived, before) = ((76 * hz).div_ceil(100), 74 * hz / 100);
         for protected in [true, false] {
             limiter.set_protected(protected);
-            let target = if protected {
-                Binary64::ONE
-            } else {
-                Binary64::ZERO
-            };
+            let target = if protected { Share::ONE } else { Share::ZERO };
             for frame in 1..=arrived {
                 let _: f64 = gain_in(&mut limiter, 0.5_f64);
                 if frame == before {
@@ -2674,7 +2689,7 @@ fn arrives_at_each_crossfade_within_audio_hosts_heap_frames_in<S: Sample>() {
             }
             assert_eq!(limiter.applied, target, "{context}: arrived, {protected}");
             if !protected {
-                assert_eq!(limiter.remaining, Binary64::ZERO, "{context}: nothing left");
+                assert_eq!(limiter.remaining, Share::ZERO, "{context}: nothing left");
             }
         }
     }
@@ -2903,8 +2918,8 @@ fn changes_its_settings_live_in_each_precision() {
 fn crossfades_gradually_then_arrives_exactly<S: Sample>() {
     let rate = SampleRate::new(48_000).expect("a rate");
     // The share applied is the control path's, binary64 in each precision.
-    let one = value(1.0_f64);
-    let zero = value(0.0_f64);
+    let one = Share::ONE;
+    let zero = Share::ZERO;
     let mut draws = Noise::new();
     let mut limiter = TruePeakLimiter::<S>::new(
         rate,
@@ -2923,7 +2938,7 @@ fn crossfades_gradually_then_arrives_exactly<S: Sample>() {
             &signal::<S>(1, 1, |_, _| drawn(&mut draws, 4.0_f64)),
         );
         assert!(
-            limiter.applied > zero && limiter.applied < one,
+            limiter.applied.value() > zero.value() && limiter.applied.value() < one.value(),
             "{protect}: gradual, {:?} after a block",
             limiter.applied
         );
@@ -3279,7 +3294,7 @@ fn keeps_its_time_constants_in_milliseconds_at_every_rate<S: Sample>() {
                     "slow below a half, {what}"
                 );
                 close(
-                    limiter.keep_mode.raw(),
+                    limiter.keep_mode.value().raw(),
                     kept(20.0_f64, hz),
                     &format!("mode, {what}"),
                 );
@@ -3379,7 +3394,9 @@ fn stalled_gap<S: Sample + Raw>(from: f64, to: f64, attack: Binary64, most: f64)
     let mut slow = of::<S>(from);
     let mut steps = 0.0_f64;
     loop {
-        let next = crate::math::approached(slow, target, step);
+        let next =
+            crate::math::approached(crate::math::kept(slow), crate::math::kept(target), step)
+                .value();
         if next == slow {
             return (slow.to_binary64().raw() - target.to_binary64().raw()).abs();
         }
@@ -3453,8 +3470,8 @@ fn releases_the_slow_stage_of_a_binary32_limiter_in_binary64() {
     .expect("a limiter");
     // The stage's type, whatever the limiter's: a slow stage that followed `S` does not
     // compile here.
-    let stage: Binary64 = limiter.path.slow;
-    assert_eq!(stage, Binary64::ZERO, "no reduction yet");
+    let stage: Kept<Binary64> = limiter.path.slow;
+    assert_eq!(stage, Kept::ZERO, "no reduction yet");
     let reference = -libm::expm1(-1.0_f64 / 80.0_f64);
     let attack = limiter.slow_attack.raw();
     assert!(
@@ -3470,7 +3487,10 @@ fn releases_the_slow_stage_of_a_binary32_limiter_in_binary64() {
         for _ in 0..frames {
             let _: Option<Binary32> = limiter.gain(of::<Binary32>(peak));
         }
-        let (slow, held) = (limiter.path.slow.raw(), limiter.path.held().raw());
+        let (slow, held) = (
+            limiter.path.slow.value().raw(),
+            limiter.path.held().value().raw(),
+        );
         let bound = libm::exp2(-52.0_f64) / reference;
         assert!(
             (slow - held).abs() <= bound,
@@ -3631,7 +3651,7 @@ impl Rest {
 
 /// The need of the frame `limiter` computed last.
 fn newest_need<S: Sample>(limiter: &TruePeakLimiter<S>) -> Binary64 {
-    limiter.needed[super::behind(limiter.needed_at, 1, limiter.needed.len())]
+    limiter.needed[super::behind(limiter.needed_at, 1, limiter.needed.len())].value()
 }
 
 /// The frames, at most, from the last need above zero to the rest of a limiter of
@@ -3704,7 +3724,7 @@ fn held_needs(path: &super::Path) -> Vec<(u64, u64)> {
     (0..path.queued)
         .map(|offset| {
             let (entered, need) = path.queue[(path.front + offset) % path.queue.len()];
-            (entered, need.raw().to_bits())
+            (entered, need.value().raw().to_bits())
         })
         .collect()
 }
@@ -3717,8 +3737,14 @@ fn held_needs(path: &super::Path) -> Vec<(u64, u64)> {
 fn path_as(path: &super::Path, always: &super::Path, all: bool, context: &str) {
     assert_eq!(path.lookahead, always.lookahead, "{context}: the window");
     assert_eq!(
-        (path.fast.raw().to_bits(), path.slow.raw().to_bits()),
-        (always.fast.raw().to_bits(), always.slow.raw().to_bits()),
+        (
+            path.fast.value().raw().to_bits(),
+            path.slow.value().raw().to_bits()
+        ),
+        (
+            always.fast.value().raw().to_bits(),
+            always.slow.value().raw().to_bits()
+        ),
         "{context}: the release stages"
     );
     assert_eq!(
@@ -3729,8 +3755,8 @@ fn path_as(path: &super::Path, always: &super::Path, all: bool, context: &str) {
     let reads = if all { path.lookahead } else { 1 };
     for back in path.lookahead.saturating_sub(reads)..path.lookahead {
         assert_eq!(
-            path.released_before(back).raw().to_bits(),
-            always.released_before(back).raw().to_bits(),
+            path.released_before(back).value().raw().to_bits(),
+            always.released_before(back).value().raw().to_bits(),
             "{context}: the reduction released {back} frames before"
         );
     }
@@ -3738,8 +3764,8 @@ fn path_as(path: &super::Path, always: &super::Path, all: bool, context: &str) {
         assert_eq!(held_needs(path), held_needs(always), "{context}: the hold");
     } else {
         assert_eq!(
-            (path.queued, path.held().raw().to_bits()),
-            (always.queued, always.held().raw().to_bits()),
+            (path.queued, path.held().value().raw().to_bits()),
+            (always.queued, always.held().value().raw().to_bits()),
             "{context}: the hold"
         );
     }
@@ -4130,9 +4156,9 @@ fn renders_from_each_rest_as_limiters_always_at_its_lookaheads() {
 /// Whether every value of `path` a frame reads is zero: its hold's front, its release
 /// stages, its count of non-zero reductions and its sums.
 fn path_at_rest(path: &super::Path) -> bool {
-    path.held() == Binary64::ZERO
-        && path.fast == Binary64::ZERO
-        && path.slow == Binary64::ZERO
+    path.held() == Kept::ZERO
+        && path.fast == Kept::ZERO
+        && path.slow == Kept::ZERO
         && path.nonzero == 0
         && sums_bits(path) == [0; 6]
 }

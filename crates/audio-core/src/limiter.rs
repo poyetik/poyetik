@@ -90,11 +90,12 @@ use core::fmt;
 
 use crate::host::Raw;
 use crate::math::limiter::{
-    amplitude, fast_release, frames, interpolator, keep, margin, rest_frames, scale, step, turned,
+    amplitude, fade_keep, fast_release, frames, interpolator, keep, margin, rest_frames, scale,
+    step, turned,
 };
 use crate::math::{
-    HannSums, TRUE_PEAK_FILTER, approached, complement, crossfaded, decayed, gain, larger,
-    larger_reduction, reduction_needed, true_peak, with_gain,
+    HannSums, Kept, Share, TRUE_PEAK_FILTER, approached, crossfaded, decayed, gain, larger,
+    reduction_needed, true_peak, with_gain,
 };
 use crate::{Binary32, Binary64, Block, LimiterMode, MAX_CHANNELS, Sample, SampleRate};
 
@@ -422,10 +423,6 @@ impl LimiterSettings {
 /// 1: a tenth of it, so that a single transient leaves no audible hole.
 const FAST_RELEASE_DIVISOR: Binary64 = Binary64::new(10.0);
 
-/// The time constant of the mode crossfade, in milliseconds: long enough not to click,
-/// short enough to follow a switch at once.
-const MODE_FADE: Binary64 = Binary64::new(20.0);
-
 /// The next index of a ring of `length`, after `index`.
 const fn next(index: usize, length: usize) -> usize {
     let after = index.saturating_add(1);
@@ -526,7 +523,7 @@ pub struct TruePeakLimiter<S: Sample> {
     position: usize,
     /// The reduction each of the last `maximum` frames needs, a ring: the path's window
     /// ends `maximum - lookahead` frames behind the newest.
-    needed: Vec<Binary64>,
+    needed: Vec<Kept<Binary64>>,
     /// The frame of `needed` written next.
     needed_at: usize,
     /// The frame of `needed` whose need enters the path's window on the next frame, its
@@ -539,7 +536,7 @@ pub struct TruePeakLimiter<S: Sample> {
     ceiling: Binary64,
     /// The margin added to every need above the ceiling (`margin`), from the maximum
     /// lookahead.
-    margin: Binary64,
+    margin: Kept<Binary64>,
     /// The share of the fast stage's reduction kept per frame.
     keep_fast: Binary64,
     /// The share of the gap to the held need the slow stage closes per frame.
@@ -567,7 +564,7 @@ pub struct TruePeakLimiter<S: Sample> {
     ran_with: (Binary64, Binary64, u64, u64, u64),
     /// The share of the limiter's reduction applied: 1 protected, 0 raw, between them while
     /// crossfading.
-    applied: Binary64,
+    applied: Share,
     /// Its mode, fixed when it is built: a protected one is never switched to raw.
     mode: LimiterMode,
     /// Whether it is protecting (the target of `applied`).
@@ -578,9 +575,9 @@ pub struct TruePeakLimiter<S: Sample> {
     /// What is left of the way from `applied` to its target: it decays to exactly zero,
     /// where recomputing it from `applied` near 1 would stall on the spacing of numbers
     /// there.
-    remaining: Binary64,
+    remaining: Share,
     /// The share of the gap to its target `applied` keeps per frame.
-    keep_mode: Binary64,
+    keep_mode: Share,
 }
 
 impl<S: Sample> TruePeakLimiter<S> {
@@ -638,11 +635,7 @@ impl<S: Sample> TruePeakLimiter<S> {
             .map(|tap| S::from_binary64(*tap))
             .collect();
         let protected = mode == LimiterMode::Protected;
-        let applied = if protected {
-            Binary64::ONE
-        } else {
-            Binary64::ZERO
-        };
+        let applied = if protected { Share::ONE } else { Share::ZERO };
         let wanted = frames(settings.lookahead, rate).min(maximum);
         let mut path = Path::new(maximum);
         path.start(wanted, 0);
@@ -660,7 +653,7 @@ impl<S: Sample> TruePeakLimiter<S> {
             history_at: 0,
             delayed: vec![S::ZERO; latency.saturating_mul(channels)],
             position: 0,
-            needed: vec![Binary64::ZERO; maximum],
+            needed: vec![Kept::ZERO; maximum],
             needed_at: 0,
             entering: behind(0, maximum.saturating_sub(wanted), maximum),
             step: 0,
@@ -678,8 +671,8 @@ impl<S: Sample> TruePeakLimiter<S> {
             mode,
             protected,
             given_binary32: false,
-            remaining: Binary64::ZERO,
-            keep_mode: keep(MODE_FADE, rate),
+            remaining: Share::ZERO,
+            keep_mode: fade_keep(rate),
         };
         limiter.set(settings)?;
         Ok(limiter)
@@ -814,7 +807,7 @@ impl<S: Sample> TruePeakLimiter<S> {
     pub(crate) fn set_protected(&mut self, protected: bool) {
         self.protected = protected;
         self.remaining = if protected {
-            complement(self.applied)
+            self.applied.complement()
         } else {
             self.applied
         };
@@ -876,7 +869,7 @@ impl<S: Sample> TruePeakLimiter<S> {
     /// need to the gain runs in binary64 whatever `S` (decision 12).
     fn gain(&mut self, peak: S) -> Option<S> {
         let reduction = self.reduction(peak);
-        (reduction != Binary64::ZERO).then(|| S::toward_zero(gain(reduction)))
+        (reduction != Kept::ZERO).then(|| S::toward_zero(gain(reduction.value())))
     }
 
     /// The reduction of the frame whose peak, over the channels, is `peak`: the path's
@@ -884,13 +877,13 @@ impl<S: Sample> TruePeakLimiter<S> {
     /// zero below the least value the control path keeps ([`crossfaded`], `math::LEAST_KEPT`):
     /// no reduction, the input passed through, on every host (decision 11). The step of its
     /// need recorded if that need is not zero.
-    fn reduction(&mut self, peak: S) -> Binary64 {
+    fn reduction(&mut self, peak: S) -> Kept<Binary64> {
         let need = reduction_needed(peak.to_binary64(), self.ceiling, self.margin);
         put(&mut self.needed, self.needed_at, need);
         self.needed_at = next(self.needed_at, self.needed.len());
         self.step = self.step.saturating_add(1);
         let smoothed = self.smoothed();
-        if need > Binary64::ZERO {
+        if need > Kept::ZERO {
             self.loud = self.step;
         }
         self.crossfade();
@@ -908,7 +901,7 @@ impl<S: Sample> TruePeakLimiter<S> {
             .needed
             .get(self.entering)
             .copied()
-            .unwrap_or(Binary64::ZERO);
+            .unwrap_or(Kept::ZERO);
         self.entering = next(self.entering, self.needed.len());
         self.path
             .advance(entering, self.step, self.keep_fast, self.slow_attack)
@@ -946,12 +939,12 @@ impl<S: Sample> TruePeakLimiter<S> {
     /// toward raw it arrives at exactly 0 once the share left no longer changes any gain
     /// (`1 - share` is 1), so that raw gives its input bit for bit again.
     fn crossfade(&mut self) {
-        self.remaining = decayed(self.remaining, self.keep_mode);
+        self.remaining = self.remaining.decayed(self.keep_mode);
         self.applied = if self.protected {
-            complement(self.remaining)
+            self.remaining.complement()
         } else {
-            if complement(self.remaining) == Binary64::ONE {
-                self.remaining = Binary64::ZERO;
+            if self.remaining.complement() == Share::ONE {
+                self.remaining = Share::ZERO;
             }
             self.remaining
         };
@@ -968,17 +961,17 @@ struct Path {
     lookahead: usize,
     /// The sliding maximum of the needs: their step and value, a ring of
     /// `maximum + 2` (a monotonic queue, decreasing from its front).
-    queue: Vec<(u64, Binary64)>,
+    queue: Vec<(u64, Kept<Binary64>)>,
     /// The front of `queue`.
     front: usize,
     /// How many entries `queue` holds.
     queued: usize,
     /// The fast release stage's reduction.
-    fast: Binary64,
+    fast: Kept<Binary64>,
     /// The slow stage's reduction.
-    slow: Binary64,
+    slow: Kept<Binary64>,
     /// The released reductions of the last `maximum` frames, a ring.
-    released: Vec<Binary64>,
+    released: Vec<Kept<Binary64>>,
     /// The frame of `released` written next.
     released_at: usize,
     /// How many of the last `lookahead` released reductions are not zero.
@@ -1011,12 +1004,12 @@ impl Path {
     fn made(maximum: usize) -> Self {
         Self {
             lookahead: 0,
-            queue: vec![(0, Binary64::ZERO); maximum.saturating_add(2)],
+            queue: vec![(0, Kept::ZERO); maximum.saturating_add(2)],
             front: 0,
             queued: 0,
-            fast: Binary64::ZERO,
-            slow: Binary64::ZERO,
-            released: vec![Binary64::ZERO; maximum],
+            fast: Kept::ZERO,
+            slow: Kept::ZERO,
+            released: vec![Kept::ZERO; maximum],
             released_at: 0,
             nonzero: 0,
             sums: HannSums::ZERO,
@@ -1060,7 +1053,7 @@ impl Path {
     /// The smoothed reduction of its newest frame, from its sums: what [`Self::smooth`]
     /// returned last (zero once started, before a frame).
     fn smoothed(&self) -> Binary64 {
-        larger_reduction(Binary64::ZERO, self.sums.smoothed(self.scale))
+        larger(Binary64::ZERO, self.sums.smoothed(self.scale))
     }
 
     /// One frame of the path at the step `step`: the need `entering` its window held,
@@ -1073,18 +1066,18 @@ impl Path {
     #[inline(always)]
     fn advance(
         &mut self,
-        entering: Binary64,
+        entering: Kept<Binary64>,
         step: u64,
         keep_fast: Binary64,
         slow_attack: Binary64,
     ) -> Binary64 {
         self.enqueue(step, entering);
         let held = self.held();
-        self.fast = larger_reduction(held, decayed(self.fast, keep_fast));
+        self.fast = held.larger(decayed(self.fast, keep_fast));
         // The slow stage follows the held need through a one-pole of the release's time,
         // up and down: it rises only under a sustained need.
         self.slow = approached(self.slow, held, slow_attack);
-        self.smooth(larger_reduction(self.fast, self.slow))
+        self.smooth(self.fast.larger(self.slow))
     }
 
     /// Drops what left the window of the sliding maximum, then adds the need `value` of step
@@ -1098,7 +1091,7 @@ impl Path {
         reason = "as `Path::advance`, which it starts (spec/benchmarks.md, \"A path's frame inlined whole, measured again\")"
     )]
     #[inline(always)]
-    fn enqueue(&mut self, step: u64, value: Binary64) {
+    fn enqueue(&mut self, step: u64, value: Kept<Binary64>) {
         let length = self.queue.len();
         let span = u64::try_from(self.lookahead.saturating_add(2)).unwrap_or(u64::MAX);
         while let Some(left) = self.queued.checked_sub(1) {
@@ -1128,34 +1121,34 @@ impl Path {
     }
 
     /// The largest need of the window.
-    fn held(&self) -> Binary64 {
+    fn held(&self) -> Kept<Binary64> {
         self.queue
             .get(self.front)
-            .map_or(Binary64::ZERO, |(_, value)| *value)
+            .map_or(Kept::ZERO, |(_, value)| *value)
     }
 
     /// The released reduction recorded `back` frames before the newest.
-    fn released_before(&self, back: usize) -> Binary64 {
+    fn released_before(&self, back: usize) -> Kept<Binary64> {
         let length = self.released.len();
         let newest = behind(self.released_at, 1, length);
         self.released
             .get(behind(newest, back, length))
             .copied()
-            .unwrap_or(Binary64::ZERO)
+            .unwrap_or(Kept::ZERO)
     }
 
     /// Adds `released` to the Hann window and returns the smoothed reduction: the sums slid
     /// by it, or, once per window, replaced by the exact sums accumulated over that window
     /// (`next`), which it completes; so that no frame sums a window at once, and the sums are
     /// never slid more than `lookahead - 1` times since they were exact.
-    fn smooth(&mut self, released: Binary64) -> Binary64 {
+    fn smooth(&mut self, released: Kept<Binary64>) -> Binary64 {
         let oldest = self.released_before(self.lookahead.saturating_sub(1));
         put(&mut self.released, self.released_at, released);
         self.released_at = next(self.released_at, self.released.len());
-        if released != Binary64::ZERO {
+        if released != Kept::ZERO {
             self.nonzero = self.nonzero.saturating_add(1);
         }
-        if oldest != Binary64::ZERO {
+        if oldest != Kept::ZERO {
             self.nonzero = self.nonzero.saturating_sub(1);
         }
         let position = self.swap_in;
@@ -1176,12 +1169,14 @@ impl Path {
             .get(position)
             .copied()
             .unwrap_or((Binary64::ZERO, Binary64::ZERO));
-        let next = self.next.added(released, turn);
+        let next = self.next.added(released.value(), turn);
         if swapping {
             (self.sums, self.next) = (next, HannSums::ZERO);
         } else {
             self.next = next;
-            self.sums = self.sums.advanced(released, oldest, self.turn);
+            self.sums = self
+                .sums
+                .advanced(released.value(), oldest.value(), self.turn);
         }
         self.smoothed()
     }

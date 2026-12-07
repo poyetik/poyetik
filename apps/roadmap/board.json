@@ -1199,8 +1199,8 @@
           "done": false
         },
         {
-          "title": "A type for every stored value of the limiter's control path built only by math::kept (zero or at least 2^-100): its release stages, shares, released reductions and the reduction a frame applies, so that an unkept value does not compile; the Hann sums, proven zero or normal instead, excepted; the frame of no change measured unchanged",
-          "done": false
+          "title": "A type for every stored value of the limiter's control path, zero or at least 2^-100, built only by math's kept constructors (math::kept, the larger of two kept values, a share's complement and decay, the crossfade's keep proven a share at every rate): its release stages, needs, shares, released reductions and the reduction a frame applies, so that an unkept value does not compile; the Hann sums, proven zero or normal instead, excepted; the frame of no change measured unchanged",
+          "done": true
         },
         {
           "title": "The limiter's gain rounded to the nearest below a per-format reduction: derive, per output format, the reduction below which the gain may round to the nearest instead of toward zero while keeping every sample at or below the ceiling, so that a binary32 render is transparent sooner in a release tail; measure its per-frame cost; if kept, align the oracle's model of the limiter and re-bless the binary32 limited cases (before the mastering application, #39)",
