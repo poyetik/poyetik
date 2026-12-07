@@ -1122,7 +1122,7 @@ fn conformance(references: &str) -> Memory {
     Memory::with(&[
         ("conf/cases/sine.json", SINE),
         ("conf/patches/sine.json", PATCH),
-        ("conf/cases/notes.txt", "ignored"),
+        ("conf/cases/.DS_Store", "ignored"),
         ("conf/references.json", &canonical(references)),
         (
             "conf/algorithms.json",
@@ -4367,6 +4367,62 @@ fn reads_only_case_names_a_command_can_hold_unquoted() {
     }
 }
 
+/// What `check` says of a file of a case or patch folder that is neither a `.json` file nor
+/// one an operating system writes.
+const NOT_A_CASE_FILE: &str = "not a .json file (beside them, a folder of cases or patches \
+                               may hold only the files operating systems write: .DS_Store, \
+                               ._*, Thumbs.db and desktop.ini)";
+
+#[test]
+fn refuses_every_file_but_case_files_and_those_operating_systems_write() {
+    // A file not read is never skipped in silence: a case saved under another extension, a
+    // hidden one, a note, would otherwise leave the corpus without saying so. Only the
+    // files an operating system writes into a folder it shows are passed over.
+    for name in [
+        "notes.txt",
+        "sine.JSON",
+        "sine.json.txt",
+        ".notes",
+        "README",
+        "DS_Store",
+        ".ds_store",
+        "thumbs.db",
+        "Desktop.ini",
+    ] {
+        for folder in ["cases", "patches"] {
+            let mut memory = Memory::with(&[
+                ("conf/cases/sine.json", SINE),
+                ("conf/patches/sine.json", PATCH),
+                (&format!("conf/{folder}/{name}"), PATCH),
+            ]);
+            assert_eq!(
+                run_with(&mut memory, &["check", "conf"]).0,
+                Err(format!("conf/{folder}/{name}: {NOT_A_CASE_FILE}")),
+                "{name:?} in {folder}"
+            );
+        }
+    }
+    for name in [".DS_Store", "._sine.json", "._", "Thumbs.db", "desktop.ini"] {
+        for folder in ["cases", "patches"] {
+            let mut memory = Memory::with(&[
+                ("conf/cases/sine.json", SINE),
+                ("conf/patches/sine.json", PATCH),
+                (
+                    &format!("conf/{folder}/{name}"),
+                    "written by a file manager",
+                ),
+            ]);
+            assert_eq!(
+                run_with(&mut memory, &["check", "conf"]).0,
+                Err(at_root(
+                    "cannot read conf/references.json: no such file (restore conf/references.json (see: git checkout HEAD -- /ROOT/conf/references.json); a new directory: bless (see: cargo xtask bless --from-nothing))"
+                )),
+                "{name:?} in {folder}: passed over"
+            );
+        }
+    }
+}
+
 /// Two cases, `a` and `b`, the second one an octave up.
 fn two_cases() -> Memory {
     Memory::with(&[
@@ -4380,7 +4436,7 @@ fn two_cases() -> Memory {
         ),
         ("conf/cases/a.json", SINE),
         ("conf/patches/a.json", PATCH),
-        ("conf/cases/notes.txt", "ignored"),
+        ("conf/cases/Thumbs.db", "ignored"),
     ])
 }
 
@@ -4507,7 +4563,7 @@ fn pairs_every_case_with_its_patch() {
         ("conf/cases/sine.json", SINE),
         ("conf/patches/sine.json", PATCH),
         ("conf/patches/zombie.json", PATCH),
-        ("conf/patches/notes.txt", "ignored"),
+        ("conf/patches/._zombie.json", "ignored"),
         ("conf/references.json", "{}"),
     ]);
     assert_eq!(
@@ -4664,8 +4720,8 @@ fn ignores_a_closed_reader_but_not_other_output_errors() {
 fn fails_on_an_empty_corpus() {
     // A corpus without a case proves nothing: check and export refuse it.
     let mut empty = Memory::with(&[
-        ("conf/cases/notes.txt", "no case here"),
-        ("conf/patches/notes.txt", "no patch here"),
+        ("conf/cases/desktop.ini", "no case here"),
+        ("conf/patches/Thumbs.db", "no patch here"),
         ("conf/references.json", "{}"),
     ]);
     for command in ["check", "bless"] {

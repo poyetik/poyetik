@@ -171,6 +171,14 @@ struct Document {
     connections: Vec<ConnectionDocument>,
 }
 
+/// A patch document of any version, its format version alone read: what tells a document
+/// of another version from one this version cannot read.
+#[derive(Debug, Deserialize)]
+struct Version {
+    /// Format version.
+    format: u32,
+}
+
 /// A box, as written.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -214,8 +222,15 @@ pub fn parse_patch(json: &str) -> Result<Patch, PatchError> {
     if json.len() > MAX_PATCH_BYTES {
         return Err(PatchError::TooLarge(json.len()));
     }
-    let document: Document =
-        serde_json::from_str(json).map_err(|error| PatchError::Invalid(error.to_string()))?;
+    let document: Document = serde_json::from_str(json).map_err(|error| {
+        // A document this version does not read is refused for its version, never for a
+        // field it names otherwise: read again for its version alone, only when it failed,
+        // so that a document read whole is read once.
+        match serde_json::from_str::<Version>(json) {
+            Ok(Version { format }) if format != FORMAT => PatchError::UnsupportedFormat(format),
+            _ => PatchError::Invalid(error.to_string()),
+        }
+    })?;
     if document.format != FORMAT {
         return Err(PatchError::UnsupportedFormat(document.format));
     }

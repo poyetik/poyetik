@@ -87,7 +87,7 @@ function memory(files: Record<string, string | Uint8Array>): Io & { lines: strin
 function corpus(references: Record<string, unknown>): Record<string, string | Uint8Array> {
   return {
     "conf/cases/tone.json": JSON.stringify({ sample_rate: 8000, frames: 32 }),
-    "conf/cases/README.md": "not a case",
+    "conf/cases/.DS_Store": "written by a file manager",
     "conf/references.json": JSON.stringify(references),
     "conf/expectations.json": JSON.stringify({ tone: { sample_rate: 8000, frames: 32, channels: [CHANNEL] } }),
     ...Object.fromEntries([...tone().wavs].map(([format, bytes]) => [`wav/tone.${format}.wav`, bytes])),
@@ -150,6 +150,31 @@ describe("main", () => {
     const missing = memory({});
     expect(main(["conf", "wav"], missing)).toBe(1);
     expect(missing.errors).toStrictEqual(["error: ENOENT: conf/references.json"]);
+  });
+
+  test("refuses every file of a case folder but case files and those operating systems write, as audio-cli and visual-cli do", () => {
+    // A file not read is never skipped in silence: a case saved under another extension, a
+    // hidden one, a note, would otherwise leave the corpus without saying so.
+    const refusal = "not a .json file (beside them, a folder of cases or patches may hold only the files operating systems write: .DS_Store, ._*, Thumbs.db and desktop.ini)";
+    for (const name of ["notes.txt", "sine.JSON", "sine.json.txt", ".notes", "README", "DS_Store", ".ds_store", "thumbs.db", "Desktop.ini"]) {
+      const io = memory({ ...corpus({ tone: hashes() }), [`conf/cases/${name}`]: "{}" });
+      expect(main(["conf", "wav"], io)).toBe(1);
+      expect(io.lines).toStrictEqual([]);
+      expect(io.errors).toStrictEqual([`error: conf/cases/${name}: ${refusal}`]);
+      const visual = memory({ ...visualCorpus(squareImages().hash), [`vis/cases/${name}`]: "{}" });
+      expect(main(["visual", "vis", "out"], visual)).toBe(1);
+      expect(visual.errors).toStrictEqual([`error: vis/cases/${name}: ${refusal}`]);
+    }
+    const plain = memory(corpus({ tone: hashes() }));
+    const plainCode = main(["conf", "wav"], plain);
+    const plainVisual = memory(visualCorpus(squareImages().hash));
+    const plainVisualCode = main(["visual", "vis", "out"], plainVisual);
+    for (const name of [".DS_Store", "._tone.json", "._", "Thumbs.db", "desktop.ini"]) {
+      const io = memory({ ...corpus({ tone: hashes() }), [`conf/cases/${name}`]: "written by a file manager" });
+      expect([main(["conf", "wav"], io), io.lines, io.errors]).toStrictEqual([plainCode, plain.lines, plain.errors]);
+      const visual = memory({ ...visualCorpus(squareImages().hash), [`vis/cases/${name}`]: "written by a file manager" });
+      expect([main(["visual", "vis", "out"], visual), visual.lines, visual.errors]).toStrictEqual([plainVisualCode, plainVisual.lines, plainVisual.errors]);
+    }
   });
 
   test("reads only case names, as audio-cli does: lowercase ASCII letters, digits, dots and hyphens, starting with a letter or a digit", () => {
@@ -220,7 +245,7 @@ const squareImages = once(() => {
 function visualCorpus(reference: string): Record<string, string | Uint8Array> {
   return {
     "vis/cases/square.json": SQUARE_CASE,
-    "vis/cases/README.md": "not a case",
+    "vis/cases/Thumbs.db": "written by a file manager",
     "vis/references.json": blessedReferences({ square: reference }),
     "out/square.rgba32f": squareImages().bytes,
     "out/notes.txt": "not exported images",

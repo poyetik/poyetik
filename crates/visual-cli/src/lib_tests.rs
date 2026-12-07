@@ -732,14 +732,26 @@ fn refuses_a_corpus_it_cannot_read_whole() {
         )),
         "no cases directory"
     );
+    // Only the files an operating system writes into a folder it shows are passed over;
+    // every other file that is not a `.json` one is refused, never skipped in silence.
     let mut stray = corpus(&blessed());
-    for file in ["d/cases/.DS_Store", "d/cases/notes.txt", "d/cases/.json"] {
-        drop(stray.files.insert(PathBuf::from(file), b"x".to_vec()));
+    for file in [
+        ".DS_Store",
+        "._small.json",
+        "._",
+        "Thumbs.db",
+        "desktop.ini",
+    ] {
+        drop(
+            stray
+                .files
+                .insert(PathBuf::from(format!("d/cases/{file}")), b"x".to_vec()),
+        );
     }
     assert_eq!(
         run_words(&mut stray, &["check", "d"]),
         run_words(&mut corpus(&blessed()), &["check", "d"]),
-        "a file that is not a case file is not a case"
+        "a file an operating system writes is not a case"
     );
     for name in ["Small", "-small", "small_case", "small case", "_é"] {
         let mut named = corpus(&blessed());
@@ -770,6 +782,38 @@ fn refuses_a_corpus_it_cannot_read_whole() {
         assert!(
             said.contains(&format!("MISSING  {name}: no reference")),
             "{name}: a case name, dots and hyphens included, read as a case: {said}"
+        );
+    }
+}
+
+#[test]
+fn refuses_every_file_but_case_files_and_those_operating_systems_write() {
+    // A file not read is never skipped in silence: a case saved under another extension, a
+    // hidden one, a note, would otherwise leave the corpus without saying so.
+    for name in [
+        "notes.txt",
+        "small.JSON",
+        "small.json.txt",
+        ".notes",
+        "README",
+        "DS_Store",
+        ".ds_store",
+        "thumbs.db",
+        "Desktop.ini",
+    ] {
+        let mut refused = corpus(&blessed());
+        drop(refused.files.insert(
+            PathBuf::from(format!("d/cases/{name}")),
+            SMALL.as_bytes().to_vec(),
+        ));
+        assert_eq!(
+            run_words(&mut refused, &["check", "d"]).0,
+            Err(CliError::Failed(format!(
+                "d/cases/{name}: not a .json file (beside them, a folder of cases or patches may \
+                 hold only the files operating systems write: .DS_Store, ._*, Thumbs.db and \
+                 desktop.ini)"
+            ))),
+            "{name:?}: refused"
         );
     }
 }
@@ -856,7 +900,7 @@ fn says_when_the_cases_directory_holds_no_case() {
     for command in ["check", "bless"] {
         let mut memory = Memory::with(&[
             ("d/cases/.DS_Store", "x"),
-            ("d/cases/notes.txt", "x"),
+            ("d/cases/Thumbs.db", "x"),
             ("d/references.json", "{}\n"),
         ]);
         assert_eq!(

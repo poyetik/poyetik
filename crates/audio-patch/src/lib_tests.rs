@@ -295,6 +295,52 @@ fn rejects_other_format_versions() {
 }
 
 #[test]
+fn reads_the_format_version_before_the_rest_of_the_document() {
+    // A document of another version, whose fields this version does not know or reads
+    // otherwise, is refused for its version, never for a field: the version is what the
+    // reader must be told first. The version is read wherever it stands, and a document
+    // that is not JSON, or whose version is missing or mistyped, keeps its own error.
+    for (json, version) in [
+        (r#"{"format": 2, "boxes": [], "cables": []}"#, 2),
+        (r#"{"nodes": [{"id": "a"}], "format": 3}"#, 3),
+        (
+            r#"{"format": 0, "nodes": [], "connections": [], "more": 1}"#,
+            0,
+        ),
+    ] {
+        assert_eq!(
+            parse_patch(json),
+            Err(PatchError::UnsupportedFormat(version)),
+            "{json}"
+        );
+    }
+    for (json, error) in [
+        (
+            r#"{"format": 1, "boxes": []}"#,
+            "unknown field `boxes`, expected one of `format`, `nodes`, `connections` at line 1 column 21",
+        ),
+        (
+            r#"{"nodes": [], "connections": [], "more": 1}"#,
+            "unknown field `more`, expected one of `format`, `nodes`, `connections` at line 1 column 39",
+        ),
+        (
+            r#"{"format": "2", "nodes": [], "connections": []}"#,
+            "invalid type: string \"2\", expected u32 at line 1 column 14",
+        ),
+        (
+            r#"{"format": 2, "#,
+            "EOF while parsing a value at line 1 column 14",
+        ),
+    ] {
+        assert_eq!(
+            parse_patch(json),
+            Err(PatchError::Invalid((*error).into())),
+            "{json}"
+        );
+    }
+}
+
+#[test]
 fn rejects_unknown_fields_everywhere() {
     for (json, field) in [
         (

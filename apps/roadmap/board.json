@@ -575,8 +575,8 @@
       "updatedAt": "2026-12-08",
       "tasks": [
         {
-          "title": "Patch reading: the format version is checked after the whole document parses, so a version-2 patch is reported as an unknown field; read format first. audio-cli and the oracle skip non-.json entries of cases/ and patches/ silently; refuse them",
-          "done": false
+          "title": "Patch reading: the format version is read first, so that a patch of another version is refused for its version, never for a field it names otherwise; and audio-cli, visual-cli and the oracle refuse every file of a folder of cases or patches that is not a .json file, but those operating systems write (.DS_Store, ._*, Thumbs.db, desktop.ini), instead of skipping it in silence",
+          "done": true
         },
         {
           "title": "Non-finite samples: cable and output sums keep NaN bits that depend on the target and on the build (the compiler may swap the operands of an addition); canonicalize NaN or refuse non-finite output, with a NaN-emitting test box, and reword the render-hash and patch-format specs to match. If sums keep NaN, the reduction tests that run in WebAssembly accept any quiet NaN there (its specification), never natively",

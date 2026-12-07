@@ -189,8 +189,29 @@ fn case_name(name: &str) -> bool {
     bytes.next().is_some_and(word) && bytes.all(|byte| word(byte) || byte == b'.' || byte == b'-')
 }
 
-/// The `.json` files of `<dir>/cases`, sorted, each with its case name ([`CASE_NAME`]);
-/// any other file (a `.DS_Store` a file manager left) is not a case and is skipped.
+/// The files an operating system writes into a folder it shows, passed over in a folder of
+/// cases: macOS's `.DS_Store` and the files it keeps beside a copied file (`._` then its name), Windows's
+/// `Thumbs.db` and `desktop.ini`. The same list as `audio-cli`'s and the oracle's, which
+/// their tests hold to the same names.
+const SYSTEM_FILES: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
+
+/// Why a file of the folder of cases that is neither a `.json` file nor one of
+/// [`SYSTEM_FILES`] is refused.
+const NOT_A_JSON_FILE: &str = "not a .json file (beside them, a folder of cases or patches \
+                               may hold only the files operating systems write: .DS_Store, \
+                               ._*, Thumbs.db and desktop.ini)";
+
+/// Whether `path` names a file an operating system writes ([`SYSTEM_FILES`], or an
+/// file macOS keeps beside a copied file).
+fn system_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| SYSTEM_FILES.contains(&name) || name.starts_with("._"))
+}
+
+/// The `.json` files of `<dir>/cases`, sorted, each with its case name ([`CASE_NAME`]).
+/// Every other file is refused, but those an operating system writes ([`SYSTEM_FILES`]),
+/// so that none is skipped in silence.
 fn case_files(files: &mut dyn Files, dir: &Path) -> Result<Vec<(String, PathBuf)>, CliError> {
     let cases = dir.join("cases");
     let mut entries = files
@@ -199,11 +220,14 @@ fn case_files(files: &mut dyn Files, dir: &Path) -> Result<Vec<(String, PathBuf)
     entries.sort();
     let named: Vec<(String, PathBuf)> = entries
         .into_iter()
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "json")
-        })
+        .filter(|path| !system_file(path))
         .map(|path| {
+            if path.extension().is_none_or(|extension| extension != "json") {
+                return Err(CliError::Failed(format!(
+                    "{}: {NOT_A_JSON_FILE}",
+                    path.display()
+                )));
+            }
             path.file_stem()
                 .and_then(|stem| stem.to_str())
                 .filter(|name| case_name(name))

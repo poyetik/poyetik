@@ -57,11 +57,27 @@ export interface Io {
 const CASE_NAME = /^[a-z0-9][a-z0-9.-]*$/u;
 
 /**
- * The case files of `dir`, by name, each read by `read`.
- * @throws {Error} Naming the first file whose name is not a case name.
+ * The files an operating system writes into a folder it shows, passed over in a folder of
+ * cases: macOS's `.DS_Store` and the files it keeps beside a copied file (`._` then its name), Windows's
+ * `Thumbs.db` and `desktop.ini`. The same list as `audio-cli`'s and `visual-cli`'s, which
+ * their tests hold to the same names.
+ */
+const SYSTEM_FILES: ReadonlySet<string> = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
+
+/**
+ * The case files of `dir`, by name, each read by `read`. Every other file is refused, but
+ * those an operating system writes ({@link SYSTEM_FILES}), so that none is skipped in silence.
+ * @throws {Error} Naming the first file that is not a `.json` file nor one an operating
+ * system writes, or else the first whose name is not a case name.
  */
 function caseFiles(io: Io, dir: string, read: (path: string) => string): Map<string, string> {
-  const files = byName(io, dir, ".json", (path) => path);
+  const files = new Map<string, string>();
+  for (const file of io.list(dir).filter((name) => !SYSTEM_FILES.has(name) && !name.startsWith("._"))) {
+    if (!file.endsWith(".json")) {
+      throw new Error(`${join(dir, file)}: not a .json file (beside them, a folder of cases or patches may hold only the files operating systems write: .DS_Store, ._*, Thumbs.db and desktop.ini)`);
+    }
+    files.set(file.slice(0, -".json".length), join(dir, file));
+  }
   for (const [name, path] of files) {
     if (!CASE_NAME.test(name)) {
       throw new Error(`${path}: not a case name (lowercase ASCII letters, digits, dots and hyphens, starting with a letter or a digit)`);
