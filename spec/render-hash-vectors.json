@@ -136,6 +136,54 @@
       ],
       "bytes": "72656e6465722d686173682f322020000000000000000000dc0500010000000000000001000000000000000000003f",
       "sha256": "d0b1b7f056b9f99e7adb9a3b678a0c260d2c1c948db3a47d426ab3f7403f1b4e"
+    },
+    {
+      "name": "nan-payloads-binary64",
+      "description": "Two frames of two channels at 44 100 Hz in binary64: a signaling NaN with payload 1, a negative quiet NaN, a negative signaling NaN with payload 2, then the positive quiet NaN. Each is hashed by its bits: no NaN is quieted, made positive or made canonical.",
+      "format": "binary64",
+      "arithmetic_mode": "0000000000000000",
+      "rate": 44100,
+      "channels": 2,
+      "samples": [
+        "7ff0000000000001",
+        "fff8000000000000",
+        "fff0000000000002",
+        "7ff8000000000000"
+      ],
+      "bytes": "72656e6465722d686173682f324040000000000000000044ac000002000000000000000400000000000000010000000000f07f000000000000f8ff020000000000f0ff000000000000f87f",
+      "sha256": "6a67fd686e4c09a2aa488b778098c573ac7f4fcc1d9cd298b6fe98503f35db18"
+    },
+    {
+      "name": "nan-payloads-binary64-as-binary32",
+      "description": "The same NaNs in binary32, computed in binary64.",
+      "format": "binary64-as-binary32",
+      "arithmetic_mode": "0000000000000000",
+      "rate": 44100,
+      "channels": 2,
+      "samples": [
+        "7f800001",
+        "ffc00000",
+        "ff800002",
+        "7fc00000"
+      ],
+      "bytes": "72656e6465722d686173682f324020000000000000000044ac0000020000000000000004000000000000000100807f0000c0ff020080ff0000c07f",
+      "sha256": "d86d654e4a3365165b0f40d689eb494210543558dddc0f2b6531e88ec60c9f6c"
+    },
+    {
+      "name": "nan-payloads-binary32",
+      "description": "The same binary32 NaNs, computed in binary32.",
+      "format": "binary32",
+      "arithmetic_mode": "0000000000000000",
+      "rate": 44100,
+      "channels": 2,
+      "samples": [
+        "7f800001",
+        "ffc00000",
+        "ff800002",
+        "7fc00000"
+      ],
+      "bytes": "72656e6465722d686173682f322020000000000000000044ac0000020000000000000004000000000000000100807f0000c0ff020080ff0000c07f",
+      "sha256": "c356ae17a41a3a8fd5041d1d785a5211423b258a868630a59e1db57bf6ddbff5"
     }
   ],
   "refused_modes": [

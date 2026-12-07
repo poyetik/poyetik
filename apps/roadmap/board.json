@@ -996,7 +996,7 @@
         },
         {
           "title": "Render-hash vectors: none holds a signaling NaN or a negative NaN, although the hash keeps every payload; add both in each format, their digests computed independently in Python",
-          "done": false
+          "done": true
         },
         {
           "title": "xtask test expectations: the step and operation counts of the steps, parts, cli and changes tests are literals plus deltas (skip(5), len() - 5, a +3 special case, crates filtered by name prefix); derive each count from the registries the checks read",

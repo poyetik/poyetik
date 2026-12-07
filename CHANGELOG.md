@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `spec/render-hash-vectors.json` holds three vectors of signaling and negative NaNs, one per render format, so that an implementation that quiets a NaN or clears its sign fails them; their bytes and digests come from an implementation independent of the repository's three (#24 step 106).
+
 ### Fixed
 
 - `parse_patch` refuses a document of another format version as `PatchError::UnsupportedFormat`, whatever else it holds: a document that does not read is read again for its `format` alone, so that a version-2 patch is refused for its version, never for a field this version does not know; a document that reads is read once (#24 step 1).
