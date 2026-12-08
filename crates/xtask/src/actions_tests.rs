@@ -580,6 +580,9 @@ impl Runner for Unreadable {
     fn parallelism(&mut self) -> NonZeroUsize {
         self.0.parallelism()
     }
+    fn jobs_cap(&mut self) -> Result<Option<NonZeroUsize>, String> {
+        self.0.jobs_cap()
+    }
     fn environment(&mut self) -> crate::Environment {
         self.0.environment()
     }

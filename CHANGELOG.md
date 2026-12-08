@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `cargo xtask` caps the threads of every command it starts to `XTASK_JOBS` (`JOBS_VARIABLE`), a whole number from 1 to the machine's threads, any other value refused before any command (`jobs_cap`): the mutation jobs are half of it, as they are of the machine's threads without it, each job of a cargo-mutants run gets its share, and every command gets the variables of its tools' widths (`WIDTH_VARIABLES`) set to its width (`width`), and a Stryker run its `--concurrency` (`width_args`); unset, every command runs as before, its arguments and variables unchanged.
+
+### Changed
+
+- The roadmap's `playwright.config.ts` runs its end-to-end tests one browser at a time (`workers: 1`), as the playground's and the engine package's do: Playwright reads no variable for its workers, so only this way does a run capped by `XTASK_JOBS` stay within its cap.
+
 ## [0.32.2] - 2026-12-08
 
 ### Added
