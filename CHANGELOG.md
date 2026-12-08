@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.2] - 2026-12-08
+
 ### Changed
 
 - The sample peak the playground's oscilloscope shows is in dBFS to a tenth of a decibel (`formatPeak`), `-∞ dBFS` for silence (`SILENT_PEAK`), and a note under the readout says what its dash means (`DASH_MEANS`).
