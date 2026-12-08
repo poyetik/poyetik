@@ -729,7 +729,7 @@ test("says, accessibly, that it resumes while the browser has not answered Resum
 
 /** What the page's gain stage was told, and when: the calls on its gain, the clock's time with each. */
 interface Scheduled {
-  /** The call: a cancellation, a value set at a time, or a linear ramp to it. */
+  /** The call: a cancellation, a value set at a time, a linear ramp to it, or a value set at once (its time 0). */
   readonly call: string;
   /** The value set or ramped to, 0 for a cancellation. */
   readonly value: number;
@@ -793,6 +793,21 @@ async function recordTheGain(page: Page): Promise<void> {
         }
       });
     }
+    // A value set at once, untimed: what the player does where the clock is no time.
+    const value = Object.getOwnPropertyDescriptor(AudioParam.prototype, "value");
+    const set: unknown = value === undefined ? undefined : Reflect.get(value, "set");
+    if (value === undefined || typeof set !== "function") {
+      throw new Error("no value of AudioParam to record");
+    }
+    Object.defineProperty(AudioParam.prototype, "value", {
+      ...value,
+      set(this: AudioParam, at: number) {
+        if (stages.has(this)) {
+          scheduled.push({ call: "value", value: at, time: 0 });
+        }
+        Reflect.apply(set, this, [at]);
+      },
+    });
     recording(AudioContext.prototype, "close", (self) => {
       if (self instanceof AudioContext) {
         // A test's read of the clock, compared, never scheduled on: no time reads as NaN, and fails.
@@ -905,6 +920,96 @@ test("fades in and out on the audio clock, saying it stops while the fade out ru
   const sizers = page.locator("button > .sizer");
   expect(await sizers.allTextContents()).toStrictEqual([...BUTTON_LABELS]);
   expect(await sizers.evaluateAll((spans) => spans.map((span) => getComputedStyle(span).visibility))).toStrictEqual(BUTTON_LABELS.map(() => "hidden"));
+});
+
+/**
+ * Makes every audio context of the page report its clock as no time (NaN) while
+ * `window.noClock` is true, as a browser may while its context runs; the clock reads as the
+ * browser's again once it is false. Off at first.
+ */
+async function emulateNoClock(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    Reflect.set(window, "noClock", false);
+    const clock = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, "currentTime");
+    const read: unknown = clock === undefined ? undefined : Reflect.get(clock, "get");
+    if (clock === undefined || typeof read !== "function") {
+      throw new Error("no audio clock to emulate");
+    }
+    Object.defineProperty(BaseAudioContext.prototype, "currentTime", {
+      ...clock,
+      get(this: BaseAudioContext): number {
+        const now: unknown = Reflect.apply(read, this, []);
+        return Reflect.get(window, "noClock") === true ? Number.NaN : Number(now);
+      },
+    });
+  });
+}
+
+/** Sets whether the page's audio clock reads as no time ({@link emulateNoClock}), and proves it took effect. */
+async function noClock(page: Page, on: boolean): Promise<void> {
+  await page.evaluate((value) => Reflect.set(window, "noClock", value), on);
+  const reads = await page.evaluate(() => {
+    const audio: unknown = Reflect.get(window, "audio");
+    return audio instanceof AudioContext ? Number.isNaN(Reflect.get(audio, "currentTime")) : "no context";
+  });
+  expect(reads).toBe(on);
+}
+
+test("starts on a running context whose clock is no time silent, says Starting until it is a time, then fades in", async ({ page }) => {
+  await trackAudio(page);
+  await recordTheGain(page);
+  await emulateNoClock(page);
+  await page.goto("./?muted");
+  // No time from the first read of the start.
+  await page.evaluate(() => Reflect.set(window, "noClock", true));
+  await page.getByRole("button", { name: "Start" }).click();
+  // Silenced at once, untimed: no ramp, and still starting, never playing silent.
+  await expect.poll(async () => (await scheduledCalls(page)).map(({ call, value }) => `${call} ${String(value)}`)).toStrictEqual(["cancel 0", "value 0"]);
+  await noClock(page, true);
+  await expect(page.getByRole("status")).toHaveText("Starting…");
+  await noClock(page, false);
+  await expect(page.getByRole("status")).toHaveText("Playing");
+  const [, , , setIn, rampIn] = await scheduledCalls(page);
+  expect([setIn?.call, setIn?.value, rampIn?.call, rampIn?.value, rampIn?.time]).toStrictEqual(["set", 0, "ramp", 0.25, (setIn?.time ?? 0) + 0.02]);
+});
+
+test("says it resumes, silent, while a resumed context's clock is no time, then plays once it fades in", async ({ page }) => {
+  await trackAudio(page);
+  await recordTheGain(page);
+  await emulateNoClock(page);
+  await page.goto("./?muted");
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("status")).toHaveText("Playing");
+  // The clock is no time from before the suspension: the fade in the suspension arms is
+  // silence at once, untimed, due until the clock is a time again.
+  await noClock(page, true);
+  await suspendAudio(page);
+  await expect(page.getByRole("status")).toHaveText("Paused by the browser");
+  expect((await scheduledCalls(page)).slice(-2).map(({ call, value }) => `${call} ${String(value)}`)).toStrictEqual(["cancel 0", "value 0"]);
+  await page.getByRole("button", { name: "Resume" }).click();
+  // Running again, its clock still no time: resuming, silent, never playing.
+  await expect(page.getByRole("status")).toHaveText("Resuming…");
+  expect((await scheduledCalls(page)).slice(-2).map(({ call, value }) => `${call} ${String(value)}`)).toStrictEqual(["cancel 0", "value 0"]);
+  await noClock(page, false);
+  await expect(page.getByRole("status")).toHaveText("Playing");
+  const [ramp] = (await scheduledCalls(page)).slice(-1);
+  expect([ramp?.call, ramp?.value]).toStrictEqual(["ramp", 0.25]);
+});
+
+test("stops a playing context whose clock turned to no time at once, silent, untimed, never failing", async ({ page }) => {
+  await trackAudio(page);
+  await recordTheGain(page);
+  await emulateNoClock(page);
+  await page.goto("./?muted");
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("status")).toHaveText("Playing");
+  const before = (await scheduledCalls(page)).length;
+  await noClock(page, true);
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect(page.getByRole("status")).toHaveText("Stopped");
+  expect((await scheduledCalls(page)).slice(before).map(({ call, value }) => `${call} ${String(value)}`)).toStrictEqual(["cancel 0", "value 0"]);
+  await expect.poll(() => closes(page)).toHaveLength(1);
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("fails while playing by fading out, then closing the context, saying so at once", async ({ page }) => {
