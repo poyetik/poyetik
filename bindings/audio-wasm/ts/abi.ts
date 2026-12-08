@@ -16,6 +16,13 @@ type Exported2 = (first: number, second: number) => number;
 /** A function exported by the module, with four arguments. */
 type Exported4 = (first: number, second: number, third: number, fourth: number) => number;
 
+/**
+ * The function exported by the module that stamps a change (`engine_change`): a handle, an
+ * absolute frame (a BigInt, the module's `u64`), a value, a ramp flag and a ramp in
+ * microseconds (a BigInt, the module's `u64`).
+ */
+type ExportedChange = (handle: number, frame: bigint, value: number, ramped: number, ramp: bigint) => number;
+
 /** A function exported by the module, with seven arguments. */
 type Exported7 = (first: number, second: number, third: number, fourth: number, fifth: number, sixth: number, seventh: number) => number;
 
@@ -58,13 +65,28 @@ export interface Exports {
    * without a limiter.
    */
   readonly lookaheadPending: Exported0;
+  /**
+   * `engine_param(node)`: resolves the parameter named by the input buffer (UTF-8, written
+   * through `engine_input`) of the box `node` of the loaded patch into its handle, the same
+   * for the same parameter until the next load; 2^32 - 1 when refused (no engine loaded, a
+   * name that is not UTF-8, no such box or parameter, every handle of the instance given).
+   */
+  readonly param: Exported1;
+  /**
+   * `engine_change(handle, frame, value, ramped, ramp)`: stamps `value` for the parameter of
+   * handle `handle` at the absolute frame `frame` of the loaded engine's render, ramping over
+   * `ramp` microseconds when `ramped` is 1, over its parameter's own ramp when it is 0, queued
+   * until the block it acts in (refused when none is loaded, for a handle not given for the
+   * loaded patch, a flag other than 0 or 1, and a full queue); 1 when queued, 0 when refused.
+   */
+  readonly change: ExportedChange;
 }
 
 /**
  * The identity and version of the exported interface this code drives (`ABI_VERSION` in
- * `ffi.rs`): "PY" in the high 16 bits, version 5 in the low 16 bits.
+ * `ffi.rs`): "PY" in the high 16 bits, version 6 in the low 16 bits.
  */
-export const ABI_VERSION = 0x5059_0005;
+export const ABI_VERSION = 0x5059_0006;
 
 /** Thrown when the module does not have the expected interface. */
 export class ModuleError extends Error {
@@ -96,7 +118,7 @@ function unsigned(name: string, result: unknown): number {
 }
 
 /** Reads one exported function taking `arity` arguments: a caller, given the arguments. */
-function exportedFunction(exports: WebAssembly.Exports, name: string, arity: number): (args: readonly number[]) => number {
+function exportedFunction(exports: WebAssembly.Exports, name: string, arity: number): (args: readonly (number | bigint)[]) => number {
   const value = exports[name];
   if (typeof value !== "function") {
     throw new ModuleError(`no function ${name}`);
@@ -127,7 +149,7 @@ function exported2(exports: WebAssembly.Exports, name: string): Exported2 {
 
 /**
  * Reads the result of a call of `name` that succeeds or is refused (`engine_load`,
- * `engine_output`, `engine_limiter`, `engine_protect`): true when it succeeded (1), false
+ * `engine_output`, `engine_limiter`, `engine_protect`, `engine_change`): true when it succeeded (1), false
  * when the engine refused it (0), its explanation then in `engine_message_ptr` and
  * `engine_message_len`.
  * @throws {ModuleError} for any other result: the module breaks the interface, and its
@@ -165,6 +187,12 @@ function exported4(exports: WebAssembly.Exports, name: string): Exported4 {
   return (first, second, third, fourth) => call([first, second, third, fourth]);
 }
 
+/** Reads the exported function that stamps a change, with its five arguments. */
+function exportedChange(exports: WebAssembly.Exports, name: string): ExportedChange {
+  const call = exportedFunction(exports, name, 5);
+  return (handle, frame, value, ramped, ramp) => call([handle, frame, value, ramped, ramp]);
+}
+
 /** Reads one exported function with seven arguments. */
 function exported7(exports: WebAssembly.Exports, name: string): Exported7 {
   const call = exportedFunction(exports, name, 7);
@@ -198,5 +226,7 @@ export function readExports(exports: WebAssembly.Exports): Exports {
     protect: exported1(exports, "engine_protect"),
     latency: exported0(exports, "engine_latency"),
     lookaheadPending: exported0(exports, "engine_lookahead_pending"),
+    param: exported1(exports, "engine_param"),
+    change: exportedChange(exports, "engine_change"),
   };
 }

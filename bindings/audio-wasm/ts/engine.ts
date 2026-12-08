@@ -247,6 +247,58 @@ export class OutputError extends Error {
 }
 
 /**
+ * Thrown when the engine refuses a parameter command, with its explanation: a parameter it
+ * cannot resolve ({@link WasmEngine.param}) or a change it does not queue
+ * ({@link WasmEngine.change}); also thrown, before the module is called, for a handle this
+ * engine did not give, its explanation then "not a parameter handle of this engine".
+ */
+export class ParamError extends Error {
+  /** The UTF-8 explanation given by the engine. */
+  readonly detail: Uint8Array;
+
+  /**
+   * Records the explanation of the engine.
+   * @param detail The UTF-8 explanation given by the engine.
+   */
+  constructor(detail: Uint8Array) {
+    super("the engine refused the parameter command");
+    this.name = "ParamError";
+    this.detail = detail;
+  }
+}
+
+/**
+ * A parameter of a box of an engine's patch, resolved by {@link WasmEngine.param}: what
+ * {@link WasmEngine.change} stamps a value for, on the engine that resolved it only.
+ */
+export interface ParamHandle {
+  /** The box's id in the patch. */
+  readonly box: number;
+  /** The parameter's name, as given (UTF-8). */
+  readonly name: Uint8Array;
+}
+
+/**
+ * The largest frame and ramp a change takes, 2^64 - 1: each is a `u64` of the C interface
+ * (`engine_change`), which a larger BigInt would reach wrapped.
+ */
+export const MAX_STAMP = 0xff_ff_ff_ff_ff_ff_ff_ffn;
+
+/** The handle `engine_param` answers when it refuses: never a parameter's. */
+const NO_HANDLE = 0xff_ff_ff_ff;
+
+/**
+ * Checks that `value`, the `what` of a change, is a `u64` of the C interface.
+ * @throws {RangeError} when it is negative or above {@link MAX_STAMP}.
+ */
+function stamp(what: string, value: bigint): bigint {
+  if (value < 0n || value > MAX_STAMP) {
+    throw new RangeError(`the ${what} of a change must be from 0 to 2^64 - 1, not ${String(value)}`);
+  }
+  return value;
+}
+
+/**
  * Changes the limiter of the engine module `exports` live (`engine_limiter`): whether it
  * succeeded.
  * @throws {ModuleError} when the module answers neither 1 nor 0.
@@ -391,6 +443,8 @@ export class WasmEngine<A extends Samples> {
   #position: number;
   /** Number of blocks rendered so far. */
   #blocks = 0;
+  /** The parameter handles it gave ({@link WasmEngine.param}), each with its code in the module. */
+  readonly #handles = new WeakMap<ParamHandle, number>();
   /** Whether the module failed (a trap, a wrong result): it is never called again. */
   #dead = false;
   /** Length of every output of the current render, in frames. */
@@ -547,6 +601,72 @@ export class WasmEngine<A extends Samples> {
   #settle(done: boolean): void {
     if (!done) {
       throw new OutputError(this.#call(() => explanation(this.#exports)));
+    }
+  }
+
+  /**
+   * Resolves the parameter `name` (UTF-8) of the box `box` of its patch into a handle, for
+   * {@link WasmEngine.change}: written into the module's input buffer, then looked up
+   * (`engine_param`). Allocates: call it before rendering, outside the audio thread's
+   * real-time path.
+   * @throws {RangeError} when `box` is not a whole number that fits 32 bits, or `name` is
+   * longer than the longest patch the engine reads (`engine_max_patch_bytes`), refused before
+   * it is written, since the memory it would grow is never given back.
+   * @throws {ParamError} when the engine refuses it: no such box or parameter, a name that
+   * is not UTF-8.
+   * @throws {ModuleError} when the module places its explanation outside its memory; the
+   * engine is then dead.
+   * @throws {EngineTrap} when the module traps, or failed before.
+   */
+  param(box: number, name: Uint8Array): ParamHandle {
+    if (!Number.isInteger(box) || box < 0 || box > 0xff_ff_ff_ff) {
+      throw new RangeError(`a box id must be a whole number that fits 32 bits, not ${String(box)}`);
+    }
+    const max = this.#call(() => this.#exports.maxPatchBytes());
+    if (name.length > max) {
+      throw new RangeError(`a parameter name must be at most ${String(max)} bytes, not ${String(name.length)}`);
+    }
+    // Writing the name may grow the memory: `#call` renews the views of a block partly
+    // output over its same samples once it returns.
+    const code = this.#call(() => {
+      // Every call may grow the memory: call first, then read `memory.buffer`.
+      const input = this.#exports.input(name.length);
+      new Uint8Array(this.#exports.memory.buffer, input, name.length).set(name);
+      return this.#exports.param(box);
+    });
+    if (code === NO_HANDLE) {
+      throw new ParamError(this.#call(() => explanation(this.#exports)));
+    }
+    const handle: ParamHandle = Object.freeze({ box, name: name.slice() });
+    this.#handles.set(handle, code);
+    return handle;
+  }
+
+  /**
+   * Stamps `value` for the parameter `handle` at the absolute frame `frame` of its render,
+   * counted from its frame 0 at its rate, ramping over `ramp` microseconds, or, without one,
+   * over its parameter's own ramp (`engine_change`), a ramp beyond the engine's longest
+   * (`MAX_RAMP_MICROSECONDS` of `audio-core`) being that one: queued until the block it acts
+   * in, after the changes stamped earlier at its frame. A change whose frame was rendered
+   * already acts at the next block's first frame. A value is taken at the parameter's
+   * boundary: one that is not finite is ignored, one outside its range clamped to it, one
+   * below 2^-126 in magnitude a zero of its sign (decision 5 of `spec/engine-design.md`).
+   * @throws {RangeError} when `frame` or `ramp` is not from 0 to {@link MAX_STAMP}.
+   * @throws {ParamError} when `handle` is not one this engine gave, or the engine refuses
+   * the change (its queue full); nothing is queued.
+   * @throws {ModuleError} when the module answers neither 1 nor 0, or places its explanation
+   * outside its memory; the engine is then dead.
+   * @throws {EngineTrap} when the module traps, or failed before.
+   */
+  change(handle: ParamHandle, frame: bigint, value: number, ramp?: bigint): void {
+    const code = this.#handles.get(handle);
+    if (code === undefined) {
+      throw new ParamError(ascii("not a parameter handle of this engine"));
+    }
+    const at = stamp("frame", frame);
+    const over = ramp === undefined ? 0n : stamp("ramp", ramp);
+    if (!this.#call(() => succeeded("engine_change", this.#exports.change(code, at, value, ramp === undefined ? 0 : 1, over)))) {
+      throw new ParamError(this.#call(() => explanation(this.#exports)));
     }
   }
 

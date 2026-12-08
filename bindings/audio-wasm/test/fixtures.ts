@@ -324,6 +324,8 @@ export const FUNCTIONS = [
   "engine_protect",
   "engine_latency",
   "engine_lookahead_pending",
+  "engine_param",
+  "engine_change",
 ] as const;
 
 /**
@@ -355,12 +357,18 @@ function section(id: number, contents: number[]): number[] {
   return [id, ...leb128(contents.length), ...contents];
 }
 
+/** A value type of a hand-made function's parameter: `i32` (a JavaScript number), `i64` (a BigInt) or `f64` (a number). */
+export type ValueType = "i32" | "i64" | "f64";
+
+/** The code of each value type in a module's type section. */
+const VALUE_CODES: Readonly<Record<ValueType, number>> = { i32: 0x7f, i64: 0x7e, f64: 0x7c };
+
 /** A function of a hand-made module. */
 export interface HandMadeFunction {
   /** Export name of the function, such as `engine_load`. */
   readonly name: string;
-  /** Number of `i32` parameters. */
-  readonly params: number;
+  /** The types of its parameters, in order. */
+  readonly params: readonly ValueType[];
   /**
    * An `i32` result (a JavaScript number), an `i64` one (a BigInt), a trap (typed `i32`),
    * `grow`: grows the memory by one page, writes 0.5 (f32) at address 0, returns 0; or
@@ -383,12 +391,20 @@ export interface HandMadeFunction {
     | "counting";
 }
 
-/** The arity of each engine export. */
-const ARITY: Readonly<Record<string, number>> = { engine_input: 1, engine_load: 2, engine_output: 7, engine_limiter: 4, engine_protect: 1 };
+/** The parameters of each engine export, as the C interface types them; none when not listed. */
+const PARAMS: Readonly<Record<string, readonly ValueType[]>> = {
+  engine_input: ["i32"],
+  engine_load: ["i32", "i32"],
+  engine_output: ["i32", "f64", "i32", "f64", "f64", "f64", "f64"],
+  engine_limiter: ["f64", "f64", "f64", "f64"],
+  engine_protect: ["i32"],
+  engine_param: ["i32"],
+  engine_change: ["i32", "i64", "f64", "i32", "i64"],
+};
 
 /** What each engine export returns when no `body` is given: 1, except these. */
 const ANSWERS: Readonly<Record<string, number>> = {
-  engine_abi_version: 0x5059_0005,
+  engine_abi_version: 0x5059_0006,
   // Any patch of the tests fits.
   engine_max_patch_bytes: 0x10_00_00,
   // Every subnormal kept: IEEE arithmetic.
@@ -400,7 +416,7 @@ const ANSWERS: Readonly<Record<string, number>> = {
 };
 
 /**
- * The engine functions with their arity, each returning `i32` 1 (or `body`), except the
+ * The engine functions with their parameters, each returning `i32` 1 (or `body`), except the
  * interface version, which gives the expected one, the largest patch, a mebibyte, and the
  * subnormal arithmetic, IEEE (15), and the output stage's report, at
  * {@link REPORT_ADDRESS}, which holds nothing replaced, unless `body` is given.
@@ -408,7 +424,7 @@ const ANSWERS: Readonly<Record<string, number>> = {
 export function engineFunctions(body?: HandMadeFunction["body"]): HandMadeFunction[] {
   return FUNCTIONS.map((name) => ({
     name,
-    params: ARITY[name] ?? 0,
+    params: PARAMS[name] ?? [],
     body: body ?? { i32: ANSWERS[name] ?? 1 },
   }));
 }
@@ -450,7 +466,7 @@ export interface HandMade {
  * engine module has), and `functions`, each with its own type and body.
  */
 export function handMadeBytes(options: HandMade): Uint8Array<ArrayBuffer> {
-  const types = options.functions.map((func) => [0x60, func.params, ...Array<number>(func.params).fill(0x7f), 0x01, func.body === "i64" ? 0x7e : 0x7f]);
+  const types = options.functions.map((func) => [0x60, func.params.length, ...func.params.map((type) => VALUE_CODES[type]), 0x01, func.body === "i64" ? 0x7e : 0x7f]);
   const bodies = options.functions.map((func) => {
     const grow = [0x41, 0x01, 0x40, 0x00, 0x1a, 0x41, 0x00, 0x43, 0x00, 0x00, 0x00, 0x3f, 0x38, 0x02, 0x00, 0x41, 0x00];
     const alternate = [

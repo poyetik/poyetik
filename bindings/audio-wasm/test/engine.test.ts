@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { ABI_VERSION, DEFAULT_LIMITER, DETECTORS, EngineTrap, MAX_LOOKAHEAD, MAX_REPLACED_COUNT, MIN_LOOKAHEAD, ModuleError, OUTPUT_MODES, OutputError, PROTECTED_OUTPUT, PatchError, RAW_OUTPUT, RENDER_FORMATS, WasmEngine, givenAsBinary32, parsePrecision, subnormalArithmetic, type Output, type RenderFormat } from "../ts/engine.ts";
+import { ABI_VERSION, DEFAULT_LIMITER, DETECTORS, EngineTrap, MAX_LOOKAHEAD, MAX_REPLACED_COUNT, MAX_STAMP, MIN_LOOKAHEAD, ModuleError, OUTPUT_MODES, OutputError, PROTECTED_OUTPUT, ParamError, PatchError, RAW_OUTPUT, RENDER_FORMATS, WasmEngine, givenAsBinary32, parsePrecision, subnormalArithmetic, type Output, type RenderFormat } from "../ts/engine.ts";
 import { DEFAULT_ENGINE_BLOCK, ENGINE_BLOCKS } from "../ts/blocks.ts";
 import { interleave, interleave64, renderHash, STRICT } from "../ts/hash.ts";
 import { Counted, created } from "./counted.ts";
@@ -427,7 +427,7 @@ describe("WasmEngine", () => {
   });
 
   test("rejects a function with the wrong number of arguments", () => {
-    const functions = engineFunctions().map((func) => (func.name === "engine_load" ? { ...func, params: 0 } : func));
+    const functions = engineFunctions().map((func) => (func.name === "engine_load" ? { ...func, params: [] } : func));
     expect(() => WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary64-as-binary32")).toThrow(
       new ModuleError("engine_load takes 0 argument(s), expected 2"),
     );
@@ -439,19 +439,19 @@ describe("WasmEngine", () => {
   });
 
   test("checks the interface identity and version before anything else", () => {
-    expect(ABI_VERSION).toBe(0x5059_0005);
+    expect(ABI_VERSION).toBe(0x5059_0006);
     // engineFunctions gives every function the same result: here, the version answered.
-    // Far from ours, then one step from ours in the version both ways, and in the identity
-    // both ways.
+    // Far from ours, then one step from ours in the version both ways (version 5, without
+    // the parameter commands, among them), and in the identity both ways.
     for (const [answer, shown] of [
       [1, "0x1"],
-      [0x5059_0004, "0x50590004"],
-      [0x5059_0006, "0x50590006"],
-      [0x505a_0004, "0x505a0004"],
-      [0x5058_0004, "0x50580004"],
+      [0x5059_0005, "0x50590005"],
+      [0x5059_0007, "0x50590007"],
+      [0x505a_0006, "0x505a0006"],
+      [0x5058_0006, "0x50580006"],
     ] as const) {
       const other = handMadeModule({ memory: true, functions: engineFunctions({ i32: answer }) });
-      expect(() => WasmEngine.create(other, SINE_PATCH, RATE, "binary64-as-binary32")).toThrow(new ModuleError(`interface ${shown}, expected 0x50590005`));
+      expect(() => WasmEngine.create(other, SINE_PATCH, RATE, "binary64-as-binary32")).toThrow(new ModuleError(`interface ${shown}, expected 0x50590006`));
     }
   });
 
@@ -1085,6 +1085,162 @@ describe("the output stage", () => {
     const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary32");
     expect(() => { engine.setLimiter(DEFAULT_LIMITER); }).toThrow(new ModuleError("engine_limiter returned 2, not 1 (succeeded) or 0 (refused)"));
     expect(() => { engine.setProtected(true); }).toThrow(new EngineTrap());
+  });
+});
+
+describe("parameter changes", () => {
+  /** `text` as UTF-8 bytes. */
+  const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
+
+  /** A change of the sine case's frequency: its frame, its value, its ramp if any. */
+  type Stamp = readonly [frame: bigint, value: number, ramp?: bigint];
+
+  /** The first channel of `blocks` blocks of the sine case at {@link RATE} in binary64, as bits, with `stamps` stamped first, in their order. */
+  const stamped = (stamps: readonly Stamp[], blocks = 4): BigUint64Array => {
+    const engine = WasmEngine.create(module, SINE_PATCH, RATE, "binary64");
+    const frequency = engine.param(1, utf8("frequency"));
+    for (const [frame, value, ramp] of stamps) {
+      engine.change(frequency, frame, value, ramp);
+    }
+    const out = [new Float64Array(blocks * engine.blockSize), new Float64Array(blocks * engine.blockSize)];
+    engine.render(out);
+    return new BigUint64Array(out[0]?.buffer ?? new ArrayBuffer(0));
+  };
+
+  test("resolves a parameter by its box and its name, and refuses one its patch lacks", () => {
+    const engine = WasmEngine.create(module, SINE_PATCH, RATE, "binary64");
+    const name = utf8("frequency");
+    const handle = engine.param(1, name);
+    expect(handle).toStrictEqual({ box: 1, name: utf8("frequency") });
+    expect(Object.isFrozen(handle)).toBe(true);
+    name.fill(0);
+    expect(handle.name).toStrictEqual(utf8("frequency"));
+    for (const [box, text, detail] of [
+      [1, "frequenc", 'box 1 of the loaded patch has no parameter "frequenc"'],
+      [2, "frequency", 'box 2 of the loaded patch has no parameter "frequency"'],
+      [0xff_ff_ff_ff, "frequency", 'box 4294967295 of the loaded patch has no parameter "frequency"'],
+    ] as const) {
+      expect(thrownBy(() => engine.param(box, utf8(text)))).toStrictEqual(new ParamError(utf8(detail)));
+    }
+    expect(thrownBy(() => engine.param(1, new Uint8Array([0x66, 0xff])))).toStrictEqual(new ParamError(utf8("parameter name is not UTF-8: invalid utf-8 sequence of 1 bytes from index 1")));
+    for (const box of [-1, 1.5, 2 ** 32, Number.NaN]) {
+      expect(thrownBy(() => engine.param(box, utf8("frequency")))).toStrictEqual(new RangeError(`a box id must be a whole number that fits 32 bits, not ${String(box)}`));
+    }
+  });
+
+  test("applies its changes by frame, in the order stamped within a frame, with the ramp given or its parameter's", () => {
+    const still = stamped([]);
+    const changes: readonly Stamp[] = [[100n, 880], [10n, 220, 1_500n], [100n, 660], [70n, 990]];
+    const sorted = stamped([[10n, 220, 1_500n], [70n, 990], [100n, 880], [100n, 660]]);
+    expect(stamped(changes)).toStrictEqual(sorted);
+    expect(sorted).not.toStrictEqual(still);
+    // The last of one frame wins its value: the two at frame 100 swapped differ.
+    expect(stamped([[10n, 220, 1_500n], [70n, 990], [100n, 660], [100n, 880]])).not.toStrictEqual(sorted);
+    // osc~'s frequency ramps over 20 ms of its own: a change without a ramp takes it, and
+    // one with a ramp of 0 takes none.
+    expect(stamped([[10n, 220]])).toStrictEqual(stamped([[10n, 220, 20_000n]]));
+    expect(stamped([[10n, 220]])).not.toStrictEqual(stamped([[10n, 220, 0n]]));
+  });
+
+  test("refuses a frame or a ramp beyond 64 bits, a handle of another engine, and a change beyond its queue", () => {
+    const engine = WasmEngine.create(module, SINE_PATCH, RATE, "binary64");
+    const frequency = engine.param(1, utf8("frequency"));
+    for (const value of [-1n, MAX_STAMP + 1n]) {
+      expect(thrownBy(() => { engine.change(frequency, value, 220); })).toStrictEqual(new RangeError(`the frame of a change must be from 0 to 2^64 - 1, not ${String(value)}`));
+      expect(thrownBy(() => { engine.change(frequency, 0n, 220, value); })).toStrictEqual(new RangeError(`the ramp of a change must be from 0 to 2^64 - 1, not ${String(value)}`));
+    }
+    const other = WasmEngine.create(module, SINE_PATCH, RATE, "binary64");
+    for (const handle of [other.param(1, utf8("frequency")), { box: 1, name: utf8("frequency") }]) {
+      expect(thrownBy(() => { engine.change(handle, 0n, 220); })).toStrictEqual(new ParamError(utf8("not a parameter handle of this engine")));
+    }
+    expect(MAX_STAMP).toBe(2n ** 64n - 1n);
+    // Never acting: each stays in the queue.
+    for (let queued = 0; queued !== 1024; queued += 1) {
+      engine.change(frequency, MAX_STAMP, 220, MAX_STAMP);
+    }
+    expect(thrownBy(() => { engine.change(frequency, 0n, 220); })).toStrictEqual(new ParamError(utf8("the engine holds 1024 pending changes already: the change is refused")));
+    engine.render([new Float64Array(engine.blockSize)]);
+  });
+
+  test("refuses a name beyond the longest patch unwritten, and renders on, bit for bit, through a block partly output when a name at it grows the memory", () => {
+    // `audio_patch::MAX_PATCH_BYTES`, 16 MiB: the longest patch, and so the longest name.
+    const longest = 16 * 2 ** 20;
+    // The control: the module's memory, as instantiated, holds less than the name, so that
+    // writing it grows the memory, which detaches every view of the block partly output.
+    const memory = new WebAssembly.Instance(module).exports["memory"];
+    expect(memory instanceof WebAssembly.Memory && memory.buffer.byteLength < longest).toBe(true);
+    // At the limit, its last byte not UTF-8, so that the engine reads it whole and refuses it.
+    const name = new Uint8Array(longest).fill(0x61);
+    name[longest - 1] = 0xff;
+    const frames = 4 * DEFAULT_ENGINE_BLOCK;
+    const render = (resolve: boolean): Float64Array => {
+      const engine = WasmEngine.create(module, SINE_PATCH, RATE, "binary64");
+      const out = new Float64Array(frames);
+      const part = 10;
+      engine.render([out.subarray(0, part)]);
+      if (resolve) {
+        expect(thrownBy(() => engine.param(1, new Uint8Array(longest + 1)))).toStrictEqual(new RangeError(`a parameter name must be at most ${String(longest)} bytes, not ${String(longest + 1)}`));
+        expect(thrownBy(() => engine.param(1, name))).toStrictEqual(new ParamError(utf8(`parameter name is not UTF-8: invalid utf-8 sequence of 1 bytes from index ${String(longest - 1)}`)));
+      }
+      engine.render([out.subarray(part)]);
+      return out;
+    };
+    expect(render(true)).toStrictEqual(render(false));
+  });
+
+  test("takes a value at the parameter's boundary: ignores one that is not finite, flushes one below 2^-126, clamps one beyond the range", () => {
+    const still = stamped([]);
+    const ramp = stamped([[10n, 220]]);
+    expect(ramp).not.toStrictEqual(still);
+    for (const ignored of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(stamped([[10n, ignored]])).toStrictEqual(still);
+      // On a running ramp, which runs on to its target.
+      expect(stamped([[10n, 220], [100n, ignored]])).toStrictEqual(ramp);
+    }
+    // osc~'s frequency, from 0 to 20 kHz, stepped to each value.
+    const zero = stamped([[10n, 0, 0n]]);
+    expect(zero).not.toStrictEqual(still);
+    for (const flushed of [-0, Number.MIN_VALUE, -Number.MIN_VALUE, 2 ** -127, -(2 ** -127), -1e300]) {
+      expect(stamped([[10n, flushed, 0n]])).toStrictEqual(zero);
+    }
+    const top = stamped([[10n, 20_000, 0n]]);
+    expect(top).not.toStrictEqual(zero);
+    expect(stamped([[10n, 1e300, 0n]])).toStrictEqual(top);
+    expect(stamped([[10n, 20_000.5, 0n]])).toStrictEqual(top);
+  });
+
+  test("takes a ramp beyond the engine's longest as the longest", () => {
+    // `audio_core::MAX_RAMP_MICROSECONDS`, the longest ramp the engine takes.
+    const longest = 2_932_031_007_402_667n;
+    const atLongest = stamped([[10n, 220, longest]]);
+    expect(stamped([[10n, 220, longest + 1n]])).toStrictEqual(atLongest);
+    expect(stamped([[10n, 220, MAX_STAMP]])).toStrictEqual(atLongest);
+    // The control: a ramp half as long moves its frames apart.
+    expect(stamped([[10n, 220, longest / 2n]])).not.toStrictEqual(atLongest);
+  });
+
+  test("dies on an answer of engine_change neither 1 nor 0, and on a trap of either command", () => {
+    for (const [name, body, error] of [
+      ["engine_change", { i32: 2 }, new ModuleError("engine_change returned 2, not 1 (succeeded) or 0 (refused)")],
+      ["engine_change", "trap", new EngineTrap()],
+      ["engine_param", "trap", new EngineTrap()],
+    ] as const) {
+      const functions = engineFunctions().map((func) => (func.name === name ? { ...func, body } : func.name === "engine_param" ? { ...func, body: { i32: 7 } } : func));
+      const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary32");
+      expect(thrownBy(() => { engine.change(engine.param(1, utf8("frequency")), 0n, 220); })).toStrictEqual(error);
+      expect(thrownBy(() => { engine.setProtected(true); })).toStrictEqual(new EngineTrap());
+    }
+  });
+
+  test("passes the arguments of a change to the module with the types of the C interface", () => {
+    // A hand-made engine_change with the interface's types, answering 1, then 2, …: the
+    // BigInts reach its i64 parameters, which a number would not, and its second answer is
+    // neither 1 nor 0. The values themselves are proven by the real module's renders.
+    const functions = engineFunctions().map((func) => (func.name === "engine_change" ? { ...func, body: "counting" as const } : func));
+    const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary32");
+    const handle = engine.param(1, utf8("frequency"));
+    expect(() => { engine.change(handle, MAX_STAMP, 220, MAX_STAMP); }).not.toThrow();
+    expect(thrownBy(() => { engine.change(handle, 0n, 220); })).toStrictEqual(new ModuleError("engine_change returned 2, not 1 (succeeded) or 0 (refused)"));
   });
 });
 

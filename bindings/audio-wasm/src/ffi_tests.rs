@@ -8,10 +8,10 @@ use audio_core::{
 };
 
 use super::{
-    ABI_VERSION, engine_abi_version, engine_block_size, engine_channels, engine_input,
-    engine_latency, engine_limiter, engine_load, engine_lookahead_pending, engine_max_patch_bytes,
-    engine_message_len, engine_message_ptr, engine_output, engine_process, engine_protect,
-    engine_replaced, engine_subnormals, subnormals_code,
+    ABI_VERSION, engine_abi_version, engine_block_size, engine_change, engine_channels,
+    engine_input, engine_latency, engine_limiter, engine_load, engine_lookahead_pending,
+    engine_max_patch_bytes, engine_message_len, engine_message_ptr, engine_output, engine_param,
+    engine_process, engine_protect, engine_replaced, engine_subnormals, subnormals_code,
 };
 
 /// Writes `bytes` through the exported input buffer, as JavaScript does.
@@ -169,7 +169,7 @@ fn first_channels(
 fn follows_the_protocol() {
     assert_eq!(engine_abi_version(), ABI_VERSION, "version");
     assert_eq!(ABI_VERSION >> 16_u32, 0x5059_u32, "identity");
-    assert_eq!(ABI_VERSION & 0xFFFF_u32, 5_u32, "fifth version");
+    assert_eq!(ABI_VERSION & 0xFFFF_u32, 6_u32, "sixth version");
     assert_eq!(engine_block_size(), BLOCK_SIZE, "engine block");
     assert_eq!(
         engine_max_patch_bytes(),
@@ -194,6 +194,9 @@ fn follows_the_protocol() {
                 engine_limiter(-2.0, 1.0, 100.0, 0.5)
             }),
             ("engine_protect, no engine", || engine_protect(1)),
+            ("engine_change, no engine", || {
+                engine_change(0, 0, 440.0, 0, 0)
+            }),
         ],
         b"no engine is loaded",
         2,
@@ -271,6 +274,110 @@ fn follows_the_protocol() {
     }
 
     follows_the_output_protocol(sine);
+    follows_the_param_protocol(sine);
+}
+
+/// Resolves the parameter named `name` of the box `node` through the exported interface, as
+/// JavaScript does: the name written into the input buffer first.
+fn param(node: u32, name: &[u8]) -> u32 {
+    write(name);
+    engine_param(node)
+}
+
+/// The parameter commands: a handle resolved by name, changes stamped and queued without the
+/// heap, then rendered exactly as the safe engine renders them, and each refusal explained.
+fn follows_the_param_protocol(sine: &[u8]) {
+    write(sine);
+    assert_eq!(engine_load(48_000, 1), 1, "loaded");
+    assert_eq!(
+        param(1, b"frequency"),
+        0,
+        "the first handle this instance gives"
+    );
+    assert_eq!(engine_message_len(), 0, "no error");
+    assert_eq!(param(1, b"phase"), u32::MAX, "no such parameter");
+    assert_eq!(
+        message(),
+        br#"box 1 of the loaded patch has no parameter "phase""#,
+        "explained"
+    );
+    // The handle 0 is the parameter's until the next load.
+    assert_accepted_without_the_heap(&[
+        ("engine_change, the parameter's own ramp", || {
+            engine_change(0, 70, 990.0, 0, 1_500)
+        }),
+        ("engine_change, a ramp given", || {
+            engine_change(0, 10, 220.0, 1, 1_500)
+        }),
+    ]);
+    let mut expected = audio_host::Engine::<BLOCK_SIZE>::new(
+        sine,
+        48_000,
+        RenderFormat::Binary64AsBinary32,
+        audio_host::Output::Raw,
+    )
+    .expect("an engine of the same patch");
+    let frequency = expected
+        .param(audio_core::NodeId(1), "frequency")
+        .expect("osc~'s frequency");
+    assert_eq!(expected.change(frequency, 70, 990.0, None), Ok(()));
+    assert_eq!(expected.change(frequency, 10, 220.0, Some(1_500)), Ok(()));
+    // Two blocks of 64 frames: both changes and the ramp's first frames.
+    for index in 0_u8..2_u8 {
+        let exported = block_bytes(4);
+        let blocks = expected.process();
+        // SAFETY: the engine's blocks are `channels × N` initialized binary32 samples at
+        // their address, valid while `expected` is not used again, and nothing uses it
+        // before this copy.
+        let direct =
+            unsafe { core::slice::from_raw_parts(blocks.as_ptr(), exported.len()) }.to_vec();
+        assert_eq!(exported, direct, "block {index}: the changes, bit for bit");
+    }
+    assert_refused(
+        &[("engine_change, an unknown handle", || {
+            engine_change(1, 0, 440.0, 0, 0)
+        })],
+        b"unknown parameter handle 1: not given for the loaded patch",
+        2,
+    );
+    assert_refused(
+        &[("engine_change, an unknown ramp flag", || {
+            engine_change(0, 0, 440.0, 2, 0)
+        })],
+        b"unknown ramp flag 2 (0 the parameter's own ramp, 1 the ramp given)",
+        2,
+    );
+    for _ in 0..audio_host::MAX_PENDING_CHANGES {
+        assert_eq!(
+            engine_change(0, u64::MAX, 440.0, 0, 0),
+            1,
+            "queued, never acting"
+        );
+    }
+    assert_refused(
+        &[("engine_change, a full queue", || {
+            engine_change(0, 0, 440.0, 0, 0)
+        })],
+        b"the engine holds 1024 pending changes already: the change is refused",
+        2,
+    );
+    write(sine);
+    assert_eq!(engine_load(48_000, 1), 1, "loaded again");
+    assert_eq!(
+        engine_change(0, 0, 440.0, 0, 0),
+        0,
+        "a handle of the last load"
+    );
+    assert_eq!(
+        message(),
+        b"unknown parameter handle 0: not given for the loaded patch",
+        "void after a load"
+    );
+    assert_eq!(
+        param(1, b"frequency"),
+        1,
+        "a new handle, never one given before"
+    );
 }
 
 /// The heap operations of `call`, a live command of the C interface, which the audio thread

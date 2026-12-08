@@ -86,8 +86,8 @@ describe("CountedInstance", () => {
   });
 
   test("refuses a module without its counter or memory, of another interface, without a function or with another arity (read as the engine reads them), or whose counter is not an i64", () => {
-    const version = { params: 0, result: true, locals: [0x00], code: [0x41, 0x85, 0x80, 0xe4, 0x82, 0x05, 0x0b], exported: "engine_abi_version" };
-    const other = { ...version, code: [0x41, 0x86, 0x80, 0xe4, 0x82, 0x05, 0x0b] };
+    const version = { params: 0, result: true, locals: [0x00], code: [0x41, 0x86, 0x80, 0xe4, 0x82, 0x05, 0x0b], exported: "engine_abi_version" };
+    const other = { ...version, code: [0x41, 0x87, 0x80, 0xe4, 0x82, 0x05, 0x0b] };
     const counter = (kind: readonly number[]): readonly (readonly [string, number, number])[] => [
       ["memory", 0x02, 0],
       ["instructions", kind[0] ?? 0, 0],
@@ -97,7 +97,7 @@ describe("CountedInstance", () => {
       new WebAssembly.Module(assemble({ functions, globals, exports }));
     expect(() => new CountedInstance(module([version], [i64], [["memory", 0x02, 0]]))).toThrow(new CountError('the module does not export its counter "instructions"'));
     expect(() => new CountedInstance(module([version], [i64], [["instructions", 0x03, 0]]))).toThrow(new ModuleError("no memory"));
-    expect(() => new CountedInstance(module([other], [i64], counter([0x03])))).toThrow(new ModuleError("interface 0x50590006, expected 0x50590005"));
+    expect(() => new CountedInstance(module([other], [i64], counter([0x03])))).toThrow(new ModuleError("interface 0x50590007, expected 0x50590006"));
     expect(() => new CountedInstance(module([version], [i64], counter([0x03])))).toThrow(new ModuleError("no function engine_input"));
     const arities: Readonly<Record<string, number>> = {
       engine_input: 1,
@@ -115,6 +115,8 @@ describe("CountedInstance", () => {
       engine_protect: 1,
       engine_latency: 0,
       engine_lookahead_pending: 0,
+      engine_param: 1,
+      engine_change: 5,
     };
     const stubbed = (arity: (name: string, expected: number) => number): (typeof version)[] =>
       Object.entries(arities).map(([name, expected]) => ({ params: arity(name, expected), result: true, locals: [0x00], code: [0x41, 0x01, 0x0b], exported: name }));

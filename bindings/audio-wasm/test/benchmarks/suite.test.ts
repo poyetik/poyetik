@@ -298,8 +298,8 @@ function standIn(fixed: number): CountedEngine {
   const pass = [0x03, 0x40, 0x20, 0x00, 0x45, 0x0d, 0x01, 0x20, 0x00, 0x41, 0x01, 0x6b, 0x21, 0x00, 0x0c, 0x00, 0x0b];
   const wasm = assemble({
     functions: [
-      // 0x5059_0005 in signed LEB128: the interface's identity and version.
-      func("engine_abi_version", 0, constant([0x85, 0x80, 0xe4, 0x82, 0x05])),
+      // 0x5059_0006 in signed LEB128: the interface's identity and version.
+      func("engine_abi_version", 0, constant([0x86, 0x80, 0xe4, 0x82, 0x05])),
       func("engine_input", 1, [0x20, 0x00, 0x24, 0x00, ...constant([0x00])]),
       func("engine_load", 2, constant([0x01])),
       func("engine_message_ptr", 0, constant([0x00])),
@@ -317,6 +317,9 @@ function standIn(fixed: number): CountedEngine {
       func("engine_protect", 1, constant([0x01])),
       func("engine_latency", 0, constant([0x00])),
       func("engine_lookahead_pending", 0, constant([0x00])),
+      // No parameter to resolve or change: the benchmarks never stamp one.
+      func("engine_param", 1, constant([0x00])),
+      func("engine_change", 5, constant([0x00])),
     ],
     globals: [I32_GLOBAL],
     exports: [["memory", 0x02, 0]],

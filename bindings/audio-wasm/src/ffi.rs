@@ -15,12 +15,14 @@
 //!    [`engine_channels`] × [`engine_block_size`] samples, channel after channel: `f64`
 //!    samples (8 bytes) in binary64, `f32` samples (4 bytes) in the two binary32 formats.
 //!
-//! Once a patch is loaded, [`engine_limiter`] and [`engine_protect`] change the loaded
-//! engine's limiter live; at any time, [`engine_latency`] gives its output stage's latency,
-//! [`engine_subnormals`] observes what the arithmetic of the calling thread does with subnormal
-//! numbers (a browser may run it in a hardware flush mode), and [`engine_replaced`] locates what
-//! the output stage replaced since the load: how many non-finite samples, and the first of them
-//! (`spec/engine-design.md`, decision 12).
+//! Once a patch is loaded, [`engine_param`] resolves a parameter of one of its boxes, named in the
+//! input buffer, into a handle, and [`engine_change`] stamps a value for it at an absolute frame of
+//! the render, queued until the block it acts in; [`engine_limiter`] and [`engine_protect`] change
+//! the loaded engine's limiter live; at any time, [`engine_latency`] gives its output stage's
+//! latency, [`engine_subnormals`] observes what the arithmetic of the calling thread does with
+//! subnormal numbers (a browser may run it in a hardware flush mode), and [`engine_replaced`]
+//! locates what the output stage replaced since the load: how many non-finite samples, and the
+//! first of them (`spec/engine-design.md`, decision 12).
 //!
 //! What invalidates each address returned (each function's doc says it too):
 //!
@@ -69,7 +71,7 @@ use audio_host::Instance;
 /// same name by chance is not mistaken for an engine; the version in the low 16 bits,
 /// changed whenever a function is added, removed or changes meaning, so that a caller
 /// never drives a module it does not understand.
-pub const ABI_VERSION: u32 = 0x5059_0005;
+pub const ABI_VERSION: u32 = 0x5059_0006;
 
 /// The version of this interface, [`ABI_VERSION`].
 #[unsafe(no_mangle)]
@@ -193,6 +195,47 @@ pub extern "C" fn engine_limiter(
 #[unsafe(no_mangle)]
 pub extern "C" fn engine_protect(protected: u32) -> u32 {
     u32::from(instance().protect(protected))
+}
+
+/// Resolves a parameter of the box `node` of the loaded patch into its handle.
+///
+/// The parameter is named by the input buffer (UTF-8, written through [`engine_input`]); the
+/// handle is for [`engine_change`], or `audio_host::NO_HANDLE` (`u32::MAX`) on failure,
+/// explained by [`engine_message_ptr`] and [`engine_message_len`].
+///
+/// The same parameter has the same handle until the next load, which voids every handle given
+/// before it; no instance gives a handle twice. Refused when no engine is loaded, for a name
+/// that is not UTF-8, a box or a parameter the patch does not have, and once every handle of
+/// the instance is given. Looks the name up: called outside the audio thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn engine_param(node: u32) -> u32 {
+    instance().param(node)
+}
+
+/// Stamps `value` for the parameter of handle `handle` ([`engine_param`]) at the absolute
+/// frame `frame` of the loaded engine's render: 1 when queued, 0 when refused.
+///
+/// The frame is counted from the render's frame 0 at its rate. It ramps over `ramp`
+/// microseconds when `ramped` is 1, a ramp beyond [`audio_core::MAX_RAMP_MICROSECONDS`] being
+/// that one, over its parameter's own ramp when it is 0. The value is taken at the
+/// parameter's boundary (`spec/engine-design.md`, decision 5): one that is not finite is
+/// ignored, one outside the range clamped to it, one below 2^-126 in magnitude a zero of its
+/// sign. A refusal is explained by [`engine_message_ptr`] and [`engine_message_len`].
+///
+/// Queued until the block it acts in, by frame, after the changes stamped earlier at its
+/// frame; one whose frame was processed already acts at the next block's first frame.
+/// Refused when no engine is loaded, for a handle the loaded engine did not give, a code
+/// other than 0 or 1 for `ramped`, and when `audio_host::MAX_PENDING_CHANGES` changes are
+/// pending. Does not use the heap when it succeeds.
+#[unsafe(no_mangle)]
+pub extern "C" fn engine_change(
+    handle: u32,
+    frame: u64,
+    value: f64,
+    ramped: u32,
+    ramp: u64,
+) -> u32 {
+    u32::from(instance().change(handle, frame, value, ramped, ramp))
 }
 
 /// The latency of the loaded engine's output stage, in frames; 0 when it is raw or none is
