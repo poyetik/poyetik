@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `GpuSquare::footprint` gives the GPU memory the square's renderer holds and makes for an image of a size, as a `Footprint` (`footprint` at given bands): the bytes of the buffers held from its construction (the display thresholds), of those one image's render makes, and of those one display encoding makes, so that a host sharing its device with other work reserves them in its budget. Each part equals the sum of wgpu's own sizes of the buffers the renderer makes, at every size of the visual test matrix and at bands of any height; pipelines, bind groups and query sets, which wgpu does not size, are not counted.
+
 ## [0.32.2] - 2026-12-08
 
 ### Added

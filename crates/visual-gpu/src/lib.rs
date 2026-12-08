@@ -293,6 +293,70 @@ fn display_band(pixels: u64, band_bytes: u64) -> u64 {
     (band_bytes / Image::PIXEL_BYTES).clamp(1, pixels.max(1))
 }
 
+/// The bytes of pixels of each band of rendering an image of `size` when a band holds at most
+/// `band_bytes` ([`band_rows`] whole rows): what the band's values buffer holds. The one size
+/// both the rendering and its [`footprint`] use.
+fn render_band_bytes(size: ImageSize, band_bytes: u64) -> u64 {
+    u64::from(size.width())
+        .saturating_mul(Image::PIXEL_BYTES)
+        .saturating_mul(u64::from(band_rows(size, band_bytes)))
+}
+
+/// The bytes of each band of encoding an image of `size` for display when a band holds at
+/// most `band_bytes` bytes of values ([`display_band`] pixels): its values, then its encoded
+/// bytes. The one pair of sizes both the encoding and its [`footprint`] use.
+fn encode_band_bytes(size: ImageSize, band_bytes: u64) -> (u64, u64) {
+    let pixels = display_band(size.pixels(), band_bytes);
+    (
+        pixels.saturating_mul(Image::PIXEL_BYTES),
+        pixels.saturating_mul(DisplayImage::PIXEL_BYTES),
+    )
+}
+
+/// The GPU memory a renderer holds and makes, in bytes of the buffers it creates: what a host
+/// that shares its device reserves in its budget for it.
+///
+/// Every renderer of the library reports the same three parts, so that a host counts each the
+/// same way. Pipelines, bind groups and query sets are not counted: wgpu does not size them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Footprint {
+    /// Held from the renderer's construction until it is dropped.
+    pub resident: u64,
+    /// Made for one image's rendering at a size, and released after it.
+    pub render: u64,
+    /// Made for one image's display encoding at a size, and released after it.
+    pub encode: u64,
+}
+
+/// The buffers [`GpuSquare`] holds and makes for an image of `size` when a band holds at most
+/// `band_bytes` bytes ([`Footprint`]).
+///
+/// The display thresholds, held; for a render, the
+/// placement, a band's values and their read-back with the pass's timestamps, and the
+/// timestamps' own buffer; for an encoding, its parameters, a band's values and encoded bytes,
+/// and the same read-back and timestamps for the encoded bytes.
+#[must_use]
+pub fn footprint(size: ImageSize, band_bytes: u64) -> Footprint {
+    let read_back = |bytes: u64| {
+        bytes
+            .saturating_add(STAMP_BYTES)
+            .saturating_add(STAMP_BYTES)
+    };
+    let band = render_band_bytes(size, band_bytes);
+    let (values, encoded) = encode_band_bytes(size, band_bytes);
+    Footprint {
+        resident: byte_count(size_of_val(&DISPLAY_THRESHOLD_BITS)),
+        render: byte_count(PLACEMENT_BYTES)
+            .saturating_add(band)
+            .saturating_add(read_back(band)),
+        encode: byte_count(PARAMS_BYTES)
+            .saturating_add(values)
+            .saturating_add(encoded)
+            .saturating_add(read_back(encoded)),
+    }
+}
+
 /// What rendering one image costs the GPU, in exact counts.
 ///
 /// The same on every GPU whose buffers allow the same bands: exact counts, which the benchmarks
@@ -821,8 +885,7 @@ impl GpuSquare {
         display: &mut DisplayImage,
     ) -> Result<Option<u64>, GpuError> {
         let pixels_per_band = display_band(image.size().pixels(), self.band_bytes);
-        let band_bytes = pixels_per_band.saturating_mul(Image::PIXEL_BYTES);
-        let out_bytes = pixels_per_band.saturating_mul(DisplayImage::PIXEL_BYTES);
+        let (band_bytes, out_bytes) = encode_band_bytes(image.size(), self.band_bytes);
         let EncodeBuffers {
             params,
             values,
@@ -927,6 +990,14 @@ impl GpuSquare {
         }
     }
 
+    /// The GPU memory this renderer holds and makes for an image of `size` on this GPU
+    /// ([`footprint`] at the bands its buffers allow): what a host sharing the device reserves
+    /// in its budget for it.
+    #[must_use]
+    pub fn footprint(&self, size: ImageSize) -> Footprint {
+        footprint(size, self.band_bytes)
+    }
+
     /// What rendering an image of `size` costs on this GPU, in transfers and work
     /// ([`render_cost`] at the bands its buffers allow).
     #[must_use]
@@ -1002,7 +1073,7 @@ impl GpuSquare {
         let placed = square.placement(index, size);
         let row_bytes = u64::from(size.width()).saturating_mul(Image::PIXEL_BYTES);
         let band_rows = band_rows(size, self.band_bytes);
-        let band_bytes = row_bytes.saturating_mul(u64::from(band_rows));
+        let band_bytes = render_band_bytes(size, self.band_bytes);
         let BandBuffers {
             uniform,
             storage,

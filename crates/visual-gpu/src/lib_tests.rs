@@ -22,8 +22,9 @@ use visual_testkit::proptest::test_runner::{RngAlgorithm, TestCaseError, TestRng
 use visual_testkit::runner::runner;
 
 use super::{
-    DISPLAY_WORKGROUP, EncodeCost, GpuError, GpuSquare, PARAMS_BYTES, PLACEMENT_BYTES, RenderCost,
-    SQUARE_WORKGROUP, block_on, display_band, driver_text, encode_cost, render_cost,
+    DISPLAY_WORKGROUP, EncodeCost, Footprint, GpuError, GpuSquare, PARAMS_BYTES, PLACEMENT_BYTES,
+    RenderCost, SQUARE_WORKGROUP, block_on, display_band, driver_text, encode_band_bytes,
+    encode_cost, footprint, render_band_bytes, render_cost,
 };
 
 /// The GPU the tests render on: the first of any API.
@@ -1579,4 +1580,99 @@ fn hears_a_given_devices_loss_through_the_callers_callback() {
     let visual = square(ImageRate::new(1, 1).expect("a valid rate"), 1, (1, 1));
     let outcome = given.render(&visual, ImageIndex(0), &mut image);
     assert!(matches!(outcome, Err(GpuError::Lost(_))), "{outcome:?}");
+}
+
+#[test]
+fn counts_its_footprint_in_exact_bytes() {
+    // 17 by 9 pixels of 16 bytes, 2,448 bytes of values, 612 encoded. In one band: a render
+    // makes the placement (32), the band's values and their read-back with two timestamps
+    // (2,448 twice, 16 twice); an encoding, its parameters (16), the values, the encoded bytes
+    // and their read-back with two timestamps (612 twice, 16 twice). The thresholds held: 510
+    // of 4 bytes.
+    let size = ImageSize::new(17, 9).expect("a valid size");
+    assert_eq!(
+        footprint(size, u64::MAX),
+        Footprint {
+            resident: 2040,
+            render: 32 + 2448 + 2448 + 32,
+            encode: 16 + 2448 + 612 + 612 + 32,
+        },
+        "one band"
+    );
+    // Bands of at most 2,176 bytes: eight rows of the render (2,176 bytes), 136 pixels of the
+    // encoding (2,176 bytes of values, 544 encoded).
+    assert_eq!(
+        footprint(size, 17 * 16 * 8),
+        Footprint {
+            resident: 2040,
+            render: 32 + 2176 + 2176 + 32,
+            encode: 16 + 2176 + 544 + 544 + 32,
+        },
+        "bands of eight rows"
+    );
+}
+
+#[test]
+fn reports_the_bytes_of_every_buffer_it_makes() {
+    // Each part of the footprint is the sum of wgpu's own record of the buffers the renderer
+    // makes (`Buffer::size`), at every size of the matrix, on a GPU whose bands hold the
+    // whole image and on one whose bindings cut it into bands of eight rows of 17 pixels.
+    let limited = GpuSquare::open(
+        wgpu::Backends::all(),
+        |limits| wgpu::Limits {
+            max_storage_buffer_binding_size: 17 * 16 * 8,
+            ..limits
+        },
+        true,
+    )
+    .expect("a GPU (a software one in CI)");
+    for gpu in [gpu(), limited] {
+        // A size whose one row is more than a binding holds cannot be rendered on that GPU at
+        // all (the render refuses it); every other size is measured.
+        for size in image_sizes()
+            .into_iter()
+            .filter(|&size| render_band_bytes(size, gpu.band_bytes) <= gpu.band_bytes)
+        {
+            let held = gpu.footprint(size);
+            assert_eq!(
+                held,
+                footprint(size, gpu.band_bytes),
+                "{size:?}: this GPU's bands"
+            );
+            assert_eq!(held.resident, gpu.thresholds.size(), "{size:?}: resident");
+            let band = render_band_bytes(size, gpu.band_bytes);
+            let rendered = gpu.band_buffers(band);
+            let read = gpu.readback_buffers(band);
+            assert_eq!(
+                held.render,
+                [
+                    &rendered.uniform,
+                    &rendered.storage,
+                    &read.buffer,
+                    &read.stamps
+                ]
+                .iter()
+                .map(|buffer| buffer.size())
+                .sum::<u64>(),
+                "{size:?}: a render's buffers"
+            );
+            let (values, encoded) = encode_band_bytes(size, gpu.band_bytes);
+            let encoding = gpu.encode_buffers(values, encoded);
+            let read_encoded = gpu.readback_buffers(encoded);
+            assert_eq!(
+                held.encode,
+                [
+                    &encoding.params,
+                    &encoding.values,
+                    &encoding.pixels,
+                    &read_encoded.buffer,
+                    &read_encoded.stamps
+                ]
+                .iter()
+                .map(|buffer| buffer.size())
+                .sum::<u64>(),
+                "{size:?}: an encoding's buffers"
+            );
+        }
+    }
 }
