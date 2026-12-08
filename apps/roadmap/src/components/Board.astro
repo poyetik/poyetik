@@ -56,8 +56,8 @@ const { view } = Astro.props;
                   Steps {card.doneSteps} of {card.steps.length}
                   {card.currentStep !== null && <span class="current"> · {card.currentStep}</span>}
                 </summary>
-                {card.groups.length > 0 && <p class="block-end">Each block ends with {BLOCK_END}.</p>}
-                {card.groups.length === 0 ? (
+                {card.layout === "in-blocks" && <p class="block-end">Each block ends with {BLOCK_END}.</p>}
+                {card.layout === "one-list" ? (
                   <ol class="steps" aria-label="Steps">
                     {card.steps.map((step, i) => stepItem(step, i + 1))}
                   </ol>

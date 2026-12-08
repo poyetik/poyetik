@@ -65,51 +65,6 @@ export class UsageError extends Error {
   }
 }
 
-/** Usage line of each command but `step`, then what it does; its keys are also the list of commands (see `COMMAND_OPTIONS`). */
-const COMMAND_USAGE = {
-  list: ["list [--column <col>]", "List cards (ids: 12 or #12)"],
-  show: ["show <id>", "Show a card"],
-  add: ["add <title> [--desc <t>] [--column <col>] [--milestone <m>]", "Add a card"],
-  move: ["move <id> <col> [--position <n>]", "Move a card (position within the column, 1 = top; default: the end)"],
-  edit: ["edit <id> [--title <t>] [--desc <t>] [--milestone <m>]", "Change a card's fields"],
-  rm: ["rm <id>", "Remove a card"],
-  title: ["title <text>", "Set the board title (the page heading)"],
-  validate: ["validate", "Check board.json"],
-  help: ["help", "Show this help"],
-} as const satisfies Record<Exclude<Command, "step">, readonly [string, string]>;
-
-/** Usage line of each `step` action, then what it does; its keys are also the list of valid actions. */
-const STEP_USAGE = {
-  add: ["step add <id> <title>", "Add a step at the end"],
-  done: ["step done <id> [n]", "Mark step n done (default: the step in progress)"],
-  undo: ["step undo <id> <n>", "Mark step n not done"],
-  edit: ["step edit <id> <n> <title>", "Rename step n"],
-  rm: ["step rm <id> <n>", "Remove step n"],
-  block: ["step block <id> <n> <block|none>", "Put step n in a review block (a number from 1), or in none"],
-} as const satisfies Record<string, readonly [string, string]>;
-
-/** Width of the usage column of the help: what comes after it, past one space, says what the line does. */
-const USAGE_WIDTH = 43;
-
-/** One line of the help: `usage`, padded to {@link USAGE_WIDTH}, then what it does, past at least one space. */
-function helpLine([usage, does]: readonly [string, string]): string {
-  return `  ${usage.padEnd(USAGE_WIDTH)} ${does}`;
-}
-
-/** Help text printed by `roadmap help`, built from the usage tables, so that a command and its usage are written once. */
-export const HELP = [
-  "usage: roadmap <command> [options]",
-  "",
-  ...Object.values(COMMAND_USAGE).map(helpLine),
-  ...Object.values(STEP_USAGE).map(helpLine),
-  "",
-  'A value starting with "-" goes after --: roadmap step add 3 -- -title',
-  `Columns: ${COLUMNS.map((column) => `${column.id} (${column.title})`).join(", ")}`,
-  "Positions and steps count from 1, in the order `show` and `list` print them.",
-  "Steps: in a card of the doing column, the first step not done of the lowest open block, else the first not done in no block, is in progress.",
-  `Blocks: a block ends with ${BLOCK_END}; it is done when all its steps are.`,
-].join("\n");
-
 /** The options `parseArgs` reads; each command accepts only some of them (see `COMMAND_OPTIONS`). */
 const OPTIONS = {
   column: { type: "string" },
@@ -135,6 +90,77 @@ const COMMAND_OPTIONS = {
   step: [],
   validate: [],
 } as const satisfies Record<string, readonly OptionName[]>;
+
+/** What follows each option's name in the usage, the value it takes. */
+const OPTION_VALUES = {
+  column: "<col>",
+  desc: "<t>",
+  milestone: "<m>",
+  position: "<n>",
+  title: "<t>",
+} as const satisfies Record<OptionName, string>;
+
+/**
+ * The command and its arguments, then what it does, of each command but `step`; its keys
+ * are also the list of commands. The options are added from `COMMAND_OPTIONS` ({@link commandUsage}),
+ * so that the usage never names an option the command refuses, nor leaves one out.
+ */
+const COMMAND_USAGE = {
+  list: ["list", "List cards (ids: 12 or #12)"],
+  show: ["show <id>", "Show a card"],
+  add: ["add <title>", "Add a card"],
+  move: ["move <id> <col>", "Move a card (position within the column, 1 = top; default: the end)"],
+  edit: ["edit <id>", "Change a card's fields"],
+  rm: ["rm <id>", "Remove a card"],
+  title: ["title <text>", "Set the board title (the page heading)"],
+  validate: ["validate", "Check board.json"],
+  help: ["help", "Show this help"],
+} as const satisfies Record<Exclude<Command, "step">, readonly [string, string]>;
+
+/** Usage line of each `step` action, then what it does; its keys are also the list of valid actions. */
+const STEP_USAGE = {
+  add: ["step add <id> <title>", "Add a step at the end"],
+  done: ["step done <id> [n]", "Mark step n done (default: the step in progress)"],
+  undo: ["step undo <id> <n>", "Mark step n not done"],
+  edit: ["step edit <id> <n> <title>", "Rename step n"],
+  rm: ["step rm <id> <n>", "Remove step n"],
+  block: ["step block <id> <n> <block|none>", "Put step n in a review block (a number from 1), or in none"],
+} as const satisfies Record<string, readonly [string, string]>;
+
+/** The commands but `step`, in the order the help lists them (each is checked to be listed). */
+const HELP_ORDER = ["list", "show", "add", "move", "edit", "rm", "title", "validate", "help"] as const satisfies readonly Exclude<Command, "step">[];
+
+/** The usage of `command`: its arguments, then each option it accepts with the value it takes. */
+function commandUsage(command: Exclude<Command, "step">): string {
+  return [COMMAND_USAGE[command][0], ...COMMAND_OPTIONS[command].map((option: OptionName) => `[--${option} ${OPTION_VALUES[option]}]`)].join(" ");
+}
+
+/** Each line of the help's table, a usage and what it does: every command but `step`, then each `step` action. */
+const USAGE_LINES: readonly (readonly [string, string])[] = [
+  ...HELP_ORDER.map((command) => [commandUsage(command), COMMAND_USAGE[command][1]] as const),
+  ...Object.values(STEP_USAGE),
+];
+
+/** Width of the usage column of the help, its longest usage's: what comes after it, past one space, says what the line does. */
+const USAGE_WIDTH = Math.max(...USAGE_LINES.map(([line]) => line.length));
+
+/** One line of the help: `usage`, padded to {@link USAGE_WIDTH}, then what it does, past one space. */
+function helpLine([line, does]: readonly [string, string]): string {
+  return `  ${line.padEnd(USAGE_WIDTH)} ${does}`;
+}
+
+/** Help text printed by `roadmap help`, built from the usage tables, so that a command and its usage are written once. */
+export const HELP = [
+  "usage: roadmap <command> [options]",
+  "",
+  ...USAGE_LINES.map(helpLine),
+  "",
+  'A value starting with "-" goes after --: roadmap step add 3 -- -title',
+  `Columns: ${COLUMNS.map((column) => `${column.id} (${column.title})`).join(", ")}`,
+  "Positions and steps count from 1, in the order `show` and `list` print them.",
+  "Steps: in a card of the doing column, the first step not done of the lowest open block, else the first not done in no block, is in progress.",
+  `Blocks: a block ends with ${BLOCK_END}; it is done when all its steps are.`,
+].join("\n");
 
 /** A command name. */
 type Command = keyof typeof COMMAND_OPTIONS;
@@ -441,7 +467,7 @@ function execute(args: readonly string[], io: Io): void {
     }
     case "move": {
       if (!isTwo(positionals)) {
-        throw new UsageError(`expected: ${COMMAND_USAGE.move[0]}`);
+        throw new UsageError(`expected: ${commandUsage("move")}`);
       }
       const [idText, column] = positionals;
       const id = parseId(idText);

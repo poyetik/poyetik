@@ -42,6 +42,8 @@ import {
 const DAY = "2026-11-07";
 /** A later day passed as `today`, so a test can tell an updated date from an untouched one. */
 const LATER = "2026-11-08";
+/** A day before the fixtures' creation, passed as `today` where the date is still the day before. */
+const EARLIER = "2026-11-06";
 
 /** Builds a valid card with id `id` in `column` and no steps, dated `DAY`; `extra` overrides any field. */
 function card(id: number, column: Card["column"], extra: Partial<Card> = {}): Card {
@@ -585,6 +587,13 @@ describe("addCard", () => {
 describe("moveCard", () => {
   const start = board([card(1, "next"), card(2, "next"), card(3, "done"), card(4, "next")]);
   const ids = (result: Board): string[] => result.cards.map((entry) => `${String(entry.id)}:${entry.column}`);
+
+  it("records no update before the card's creation, a day before it giving its creation day", () => {
+    expect(moveCard(start, 1, "done", undefined, EARLIER).cards.at(-1)?.updatedAt).toBe(DAY);
+    expect(moveCard(start, 1, "done", undefined, DAY).cards.at(-1)?.updatedAt).toBe(DAY);
+    expect(editCard(start, 1, { title: "T" }, EARLIER).cards[0]?.updatedAt).toBe(DAY);
+    expect(editCard(start, 1, { title: "T" }, LATER).cards[0]?.updatedAt).toBe(LATER);
+  });
 
   it("moves to the end of the column by default and updates the date", () => {
     const moved = moveCard(start, 1, "done", undefined, LATER);
@@ -1137,32 +1146,34 @@ describe("closure law", () => {
     },
   ];
 
-  /** Every command applied to `start` in every way that succeeds on it. */
-  function results(start: Board): Board[] {
-    const all: Board[] = [addCard(start, { title: "New", column: "doing" }, LATER).board, setTitle(start, "Poyetik")];
+  /** Every command applied to `start` on `today` in every way that succeeds on it. */
+  function results(start: Board, today: string): Board[] {
+    const all: Board[] = [addCard(start, { title: "New", column: "doing" }, today).board, setTitle(start, "Poyetik")];
     for (const existing of start.cards) {
       for (const column of COLUMNS) {
-        all.push(moveCard(start, existing.id, column.id, 1, LATER));
+        all.push(moveCard(start, existing.id, column.id, 1, today));
       }
-      all.push(editCard(start, existing.id, { title: "T", description: "", milestone: "" }, LATER));
+      all.push(editCard(start, existing.id, { title: "T", description: "", milestone: "" }, today));
       all.push(removeCard(start, existing.id));
-      all.push(addStep(start, existing.id, "S", LATER));
+      all.push(addStep(start, existing.id, "S", today));
       existing.steps.forEach((_step, i) => {
-        all.push(completeStep(start, existing.id, i + 1, LATER));
-        all.push(reopenStep(start, existing.id, i + 1, LATER));
-        all.push(renameStep(start, existing.id, i + 1, "R", LATER));
-        all.push(removeStep(start, existing.id, i + 1, LATER));
-        all.push(setStepBlock(start, existing.id, i + 1, 1, LATER));
-        all.push(setStepBlock(start, existing.id, i + 1, undefined, LATER));
+        all.push(completeStep(start, existing.id, i + 1, today));
+        all.push(reopenStep(start, existing.id, i + 1, today));
+        all.push(renameStep(start, existing.id, i + 1, "R", today));
+        all.push(removeStep(start, existing.id, i + 1, today));
+        all.push(setStepBlock(start, existing.id, i + 1, 1, today));
+        all.push(setStepBlock(start, existing.id, i + 1, undefined, today));
       });
     }
     return all;
   }
 
-  it.each(edges.map((start, i) => [i, start] as const))("keeps edge board %i valid through every command", (_i, start) => {
-    expect(parseBoard(JSON.parse(serializeBoard(start)))).toEqual(start);
-    for (const result of [start, ...results(start)]) {
-      expect(parseBoard(JSON.parse(serializeBoard(result)))).toEqual(result);
+  // Run on a later day, and on a day before the cards were created (a command run where the
+  // date is still the day before the one the card was created on).
+  it.each(edges.flatMap((start, i) => [LATER, EARLIER].map((today) => [i, today, start] as const)))("keeps edge board %i valid through every command run on %s", (_i, today, start) => {
+    expect(parseBoardText(serializeBoard(start))).toEqual(start);
+    for (const result of [start, ...results(start, today)]) {
+      expect(parseBoardText(serializeBoard(result))).toEqual(result);
       // What reads the blocks answers on every board the commands give, its work bounded by the steps.
       for (const found of result.cards) {
         expect(blockGaps(found).length).toBeLessThanOrEqual(found.steps.length);

@@ -18,6 +18,12 @@ export interface StepGroup {
   readonly steps: readonly NumberedStep[];
 }
 
+/**
+ * How the page shows a card's steps: as one list, when no step is in a review block, or in
+ * review blocks. The end-to-end tests audit each kind (a record over this type).
+ */
+export type StepsLayout = "one-list" | "in-blocks";
+
 /** A card prepared for display. */
 export interface CardView extends Card {
   /** The card's steps with their status (refining `Card.steps`, since `StepWithStatus` extends `Step`): in the `doing` column, the first one not done is in progress. */
@@ -32,6 +38,8 @@ export interface CardView extends Card {
    * is in a block.
    */
   readonly groups: readonly StepGroup[];
+  /** How the page shows the steps: in blocks exactly when `groups` holds any. */
+  readonly layout: StepsLayout;
 }
 
 /** A column and its cards, prepared for display. */
@@ -98,13 +106,15 @@ function stepGroups(steps: readonly StepWithStatus[]): StepGroup[] {
 /** Adds to a card its step statuses, its count of done steps, the title of the step in progress and its review blocks. */
 function toCardView(card: Card): CardView {
   const steps = withStatus(card);
+  const groups = stepGroups(steps);
   return {
     ...card,
     steps,
     doneSteps: card.steps.filter((step) => step.done).length,
     // Index -1 (nothing in progress) reads `undefined`, hence null.
     currentStep: card.steps[currentStepIndex(card)]?.title ?? null,
-    groups: stepGroups(steps),
+    groups,
+    layout: groups.length === 0 ? "one-list" : "in-blocks",
   };
 }
 

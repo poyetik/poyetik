@@ -70,6 +70,20 @@ describe("replaceFile", () => {
     expect(existsSync(`${file}.7.tmp`)).toBe(false);
   });
 
+  it("passes the write's own error through when it creates no temporary file, which nothing then removes", () => {
+    // A missing directory: the write fails before any file exists, and removing the
+    // temporary file finds none, which only a forced removal accepts.
+    const file = join(dir, "missing", "board.json");
+    let thrown: unknown;
+    try {
+      replaceFile(file, `${file}.7.tmp`, "new\n");
+    } catch (error) {
+      thrown = error;
+    }
+    expect([Reflect.get(Object(thrown), "code"), Reflect.get(Object(thrown), "syscall")]).toStrictEqual(["ENOENT", "open"]);
+    expect(readdirSync(dir)).toStrictEqual([]);
+  });
+
   it("removes the temporary file and passes the error through when the write fails", () => {
     const failure = new Error("ENOSPC: no space left on device");
     const removed: string[] = [];

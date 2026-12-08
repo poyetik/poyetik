@@ -9,7 +9,7 @@ function card(id: number, column: Card["column"], updatedAt: string): Card {
 
 /** The view expected for a card without steps: the card plus empty step fields. */
 function plain(source: Card | undefined): unknown {
-  return { ...source, steps: [], doneSteps: 0, currentStep: null, groups: [] };
+  return { ...source, steps: [], doneSteps: 0, currentStep: null, groups: [], layout: "one-list" };
 }
 
 describe("toView", () => {
@@ -59,6 +59,13 @@ describe("toView", () => {
     const steps = [{ title: "A", done: true }];
     const board: Board = { version: 1, title: "P", nextId: 2, cards: [{ ...card(1, "doing", "2026-11-01"), steps }] };
     expect(toView(board).columns[2]?.cards[0]?.groups).toEqual([]);
+    expect(toView(board).columns[2]?.cards[0]?.layout).toBe("one-list");
+  });
+
+  it("lays out in review blocks a card with a step in a block", () => {
+    const steps = [{ title: "A", done: true }, { title: "B", done: false, block: 1 }];
+    const board: Board = { version: 1, title: "P", nextId: 2, cards: [{ ...card(1, "doing", "2026-11-01"), steps }] };
+    expect(toView(board).columns[2]?.cards[0]?.layout).toBe("in-blocks");
   });
 
   it("groups steps by review block, by increasing number, and the steps in no block first or last, each with its number and status", () => {

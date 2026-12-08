@@ -150,6 +150,10 @@ describe("the roadmap CLI's hints, followed from a subdirectory", () => {
     const refused = shell("pnpm -s -w roadmap frobnicate");
     expect([refused.status, refused.stderr]).toStrictEqual([2, "error: unknown command: frobnicate (see: pnpm -w roadmap help)\n"]);
     expect(hints(refused.stderr)).toStrictEqual(["pnpm -w roadmap help"]);
+    // Without -s, as a user types it: pnpm adds its own lines, and keeps the status.
+    const typed = shell("pnpm -w roadmap frobnicate");
+    expect(typed.status).toBe(2);
+    expect(typed.stderr).toContain("error: unknown command: frobnicate (see: pnpm -w roadmap help)\n");
     const usage = shell("pnpm -w roadmap help");
     expect(usage.status).toBe(0);
     expect(usage.stdout).toContain("usage: roadmap <command> [options]\n");

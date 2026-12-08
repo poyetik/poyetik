@@ -4,6 +4,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import type { ColumnId } from "../src/lib/board.ts";
+import type { StepsLayout } from "../src/lib/view.ts";
 import { channels, contrast } from "./contrast.ts";
 import { columnsInTabOrder, tabTo } from "./keyboard.ts";
 
@@ -139,8 +140,8 @@ test("groups a card's steps by review block, each list named by its heading, and
   expect((await new AxeBuilder({ page }).analyze()).violations).toStrictEqual([]);
 });
 
-/** The states a card's steps render in, listed by hand from Board.astro, each with the fixture card that holds it. */
-const STEP_STATES: Readonly<Record<"one-list" | "in-blocks", number>> = { "one-list": 11, "in-blocks": 10 };
+/** The fixture card that holds each layout of a card's steps: a layout added to the view's type does not compile without one. */
+const STEP_STATES: Readonly<Record<StepsLayout, number>> = { "one-list": 11, "in-blocks": 10 };
 
 /** Opens the card `id` and its steps, on the fixture page. */
 async function openSteps(page: Page, id: number): Promise<void> {

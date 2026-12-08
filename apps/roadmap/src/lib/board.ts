@@ -433,7 +433,8 @@ export function addCard(board: Board, input: AddInput, today: string): { board: 
  */
 export function moveCard(board: Board, id: number, column: ColumnId, position: number | undefined, today: string): Board {
   const date = requireDate(today, "today's date");
-  const card: Card = { ...findCard(board, id), column, updatedAt: date };
+  const found = findCard(board, id);
+  const card: Card = { ...found, column, updatedAt: updatedOn(found, date) };
   const others = board.cards.filter((other) => other.id !== id);
   const inTarget = others.filter((other) => other.column === column);
   const last = inTarget.length + 1;
@@ -518,10 +519,23 @@ export function parseStepNumber(text: string): number {
   return Number(text);
 }
 
-/** Applies `change` to the card `id`, stamps it with `today` (YYYY-MM-DD) and returns the new board; throws a `BoardError` if the date is invalid or the card does not exist. */
+/**
+ * The day a change made on `date` (a valid YYYY-MM-DD day) records on `card`: that day, or
+ * the card's own creation day when it is before it (a card created where the date was
+ * already the next day), so that no command writes a card updated before it was created,
+ * which the reader refuses.
+ */
+function updatedOn(card: Card, date: string): string {
+  // Days written YYYY-MM-DD compare as text in the order of time.
+  // Stryker disable next-line EqualityOperator: on the same day both branches give that day
+  return date < card.createdAt ? card.createdAt : date;
+}
+
+/** Applies `change` to the card `id`, stamps it with `today` (YYYY-MM-DD, never before its creation: `updatedOn`) and returns the new board; throws a `BoardError` if the date is invalid or the card does not exist. */
 function updateCard(board: Board, id: number, today: string, change: (card: Card) => Card): Board {
   const date = requireDate(today, "today's date");
-  const card = { ...change(findCard(board, id)), updatedAt: date };
+  const found = findCard(board, id);
+  const card = { ...change(found), updatedAt: updatedOn(found, date) };
   return { ...board, cards: board.cards.map((existing) => (existing.id === id ? card : existing)) };
 }
 

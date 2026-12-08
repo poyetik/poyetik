@@ -20,3 +20,5 @@ playwright-report/
 
 # Personal notes for Claude Code (see CLAUDE.local.md)
 CLAUDE.local.md
+# A board the roadmap CLI was writing when it was stopped, between its write and its rename (replaceFile).
+apps/roadmap/board.json.*.tmp
