@@ -101,9 +101,10 @@ impl Change {
     /// start of the render, ramping over `ramp` microseconds, or (`None`) its parameter's
     /// own ramp; only a continuous parameter ramps, a ramp beyond
     /// [`MAX_RAMP_MICROSECONDS`] being that one. The value is taken at the parameter's
-    /// boundary (decision 5, "Input domain"): one that is not finite keeps the value the
-    /// parameter had, a finite one outside the range is clamped to it, and one below
-    /// 2^-126 in magnitude is a zero of its sign.
+    /// boundary (decision 5, "Input domain"): one that is not finite is ignored, the
+    /// parameter going on as if it had never come (a running ramp running on to its
+    /// target), a finite one outside the range is clamped to it, and one below 2^-126 in
+    /// magnitude is a zero of its sign.
     #[must_use]
     pub const fn at(frame: u64, param: ParamRef, value: f64, ramp: Option<u64>) -> Self {
         Self {
@@ -170,7 +171,8 @@ impl Param {
     /// Takes `value` at the absolute frame `frame`, the parameter `spec` being `before` at
     /// the frame before: a continuous parameter ramps over `ramp` microseconds, or its own
     /// ramp, along its curve; a ramp of one frame or less, a stepped and a trigger
-    /// parameter take the value at that frame. A value that is not finite is not taken.
+    /// parameter take the value at that frame. A value that is not finite is not taken, and
+    /// a running ramp runs on to its target (`spec/engine-design.md`, decision 5).
     fn take(
         &mut self,
         value: f64,
@@ -284,8 +286,9 @@ impl Drive {
     /// at the place `instance` of the plan, each at the frame it acts at on the grid of
     /// `quantum` ([`EventQuantum::acting`]; one acting before `start` at
     /// the block's first, one acting before a change given earlier in `changes` at that
-    /// change's frame), in the order given: several at one frame, the last given wins its
-    /// value, each starting from the value at the frame before. Returns whether every value
+    /// change's frame), in the order given: several at one frame, the last finite one given
+    /// wins its value (one that is not finite is ignored), each starting from the value at
+    /// the frame before. Returns whether every value
     /// holds through the block, every block constant, so that the box may be given them
     /// ([`Drive::untold`]) and render the block by its steady body, equal to its driven
     /// body by the driven laws.

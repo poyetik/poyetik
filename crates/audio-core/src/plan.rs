@@ -623,7 +623,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     /// queue, sorted by frame, decision 23 of `spec/engine-design.md`). A change acting before
     /// the block's first frame is applied at it and counted late ([`Plan::late`]); one
     /// acting before a change given earlier, at that change's frame; several of one parameter at one frame, in the order
-    /// given, the last winning. A change of a parameter no box of the plan has at its place
+    /// given, the last finite one winning (one that is not finite is ignored). A change of a parameter no box of the plan has at its place
     /// ([`Plan::param`] of another plan) is taken and changes nothing.
     ///
     /// A box whose values hold through the block renders it by its steady body

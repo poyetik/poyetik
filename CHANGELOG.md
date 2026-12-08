@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking (`audio-wasm`):** the engine module's interface is version 6 (`ABI_VERSION`, `0x5059_0006`): two functions added, `engine_param` and `engine_change`. A module of version 5 is refused by the new JavaScript side, and the reverse.
+- Decision 5's input domain (`spec/engine-design.md`) says how a value that is not finite is taken: a message is ignored before any combination, a running ramp included, which runs on to its target, and of several changes at one frame the last finite one wins (`runs_a_ramp_through_a_change_that_is_not_finite`, `takes_the_last_finite_change_of_a_frame`); a non-finite combined value holds the combined value of the frame before, for the signal-driven parameters of #12 step 45.
 
 ## [0.33.0] - 2026-12-08
 

@@ -1510,7 +1510,7 @@
       "column": "doing",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-07",
-      "updatedAt": "2026-12-07",
+      "updatedAt": "2026-12-08",
       "tasks": [
         {
           "title": "Engine design decisions, recorded before any code that depends on them: messages, event scheduling, feedback, polyphony, multichannel, rates, parallelism, hot swap, latency, state; including the Nyquist policy of oscillators, an exact integer phase accumulator, the output stage (headroom, non-finite samples), the input domain of boxes, and compiling, instantiating, parsing and building plans off the audio thread, or bounding and measuring what must stay there (the construction of the engine processor), hot swap included",
@@ -1723,6 +1723,10 @@
         },
         {
           "title": "Third-party modules bounded, lifting step 40's rule that its host loads only modules the project builds: a third-party module given fuel at load (a count decremented at each loop back-edge and function entry, its budget per call derived from the box's declared cost; built-in boxes exempt), its exhaustion treated as a trap; a live deadline per call as a safety net, a missed deadline treated as a trap and logged as an event so that its replay gives the same bits, and no deadline in offline and build modes (decision 20), so that a render's bits never depend on the machine's speed; a module's memory bounded by a maximum its description declares, enforced by the runtime (the memory's declared maximum at instantiation, and the runtime's resource limiter), a growth beyond it treated as a trap, and every plan given a memory budget by its host, the declared maxima, the buffers of every box's ports and the plan's own buffers summed and refused with a code before any instantiation or allocation when they exceed it, tested at the budget and one past it; a declared cost bounded, and a plan whose summed declared costs exceed what its host can render refused with a code in live mode (decision 20), an offline or build render taking the time it needs, so that fuel never allows a module more than a live host can afford; a module's bytes, its functions, its locals and its nesting bounded at load, each refused with its code, tested at the limit and one past it; a runtime's security advisory (natively, the runtime the engine ships; in the browser, the supported versions of #17) blocking a release until the runtime is updated, and the interpreter against the compiler weighed for third-party modules (attack surface, cost), the choice recorded in spec/engine-design.md; a deterministic stack-depth counter instrumented at load, required for the verified tier before any third-party module is published",
+          "done": false
+        },
+        {
+          "title": "Drive a parameter by a signal at its inlet, combined with its messages: a non-finite combined value holds the combined value of the frame before (the parameter's value at frame 0), a message whose value is not finite being ignored before combination (spec/engine-design.md, decision 5, Input domain); tested at every rate in both precisions, NaN, ±infinity and the overflow of a finite message plus a finite signal included.",
           "done": false
         }
       ]

@@ -710,6 +710,52 @@ fn ramps_along_each_curve_as_its_ramp_gives_it() {
     }
 }
 
+/// A change whose value is not finite is ignored, a running ramp included
+/// (`spec/engine-design.md`, decision 5, "Input domain"): the ramp runs on to its target as
+/// if no such change were stamped, along each curve. Freezing the ramp on one would make a
+/// NaN a command to stop, which no other value is (decided 2026-12-07).
+#[test]
+fn runs_a_ramp_through_a_change_that_is_not_finite() {
+    let cases = [
+        (
+            "linear~",
+            4.0_f64,
+            (1..=48)
+                .map(|index| linear(1.0, 4.0, index, 48))
+                .collect::<Vec<_>>(),
+        ),
+        ("glide~", 4.0_f64, {
+            let ramp = crate::Ramp::exponential(1.0, 4.0, 48, None).expect("a ramp");
+            (1..=48).map(|index| ramp.value(index)).collect::<Vec<_>>()
+        }),
+        ("floor~", 0.0_f64, {
+            let ramp = crate::Ramp::exponential(1.0, 0.0, 48, Some(1.0e-3_f64)).expect("a ramp");
+            (1..=48).map(|index| ramp.value(index)).collect::<Vec<_>>()
+        }),
+    ];
+    for (kind, target, ramp) in cases {
+        let mut plan = probe::<64>(kind);
+        let value = value_of(&plan);
+        let changes = [
+            at(5, value, target),
+            at(20, value, f64::NAN),
+            at(30, value, f64::INFINITY),
+            at(40, value, f64::NEG_INFINITY),
+            at(52, value, f64::NAN),
+            at(100, value, f64::INFINITY),
+        ];
+        let (channels, _) = rendered(&mut plan, &changes, 2);
+        let mut expected = vec![1.0_f64; 5];
+        expected.extend(ramp);
+        expected.extend(vec![target; 75]);
+        assert_eq!(
+            bits(&channels[0]),
+            bits(&expected),
+            "{kind}: on to {target}"
+        );
+    }
+}
+
 #[test]
 fn ramps_over_the_messages_own_duration() {
     let mut plan = probe::<64>("linear~");
@@ -745,6 +791,33 @@ fn retargets_a_running_ramp_from_its_value_at_the_frame_before() {
     expected.extend((1..=48).map(|index| linear(before, -3.0, index, 48)));
     expected.extend([-3.0_f64; 60]);
     assert_eq!(bits(&channels[0]), bits(&expected), "from frame 19's value");
+}
+
+/// Several changes at one frame, the last of them not finite: it is ignored, so the last
+/// finite one wins, its ramp starting at that frame as if the last had never come, for a
+/// continuous, a stepped and a trigger parameter (`plan.rs`, `Plan::process_changes`).
+#[test]
+fn takes_the_last_finite_change_of_a_frame() {
+    for kind in ["linear~", "step~", "trigger~"] {
+        for ignored in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut plan = probe::<64>(kind);
+            let value = value_of(&plan);
+            let changes = [at(8, value, 3.0), at(8, value, 7.0), at(8, value, ignored)];
+            let (channels, _) = rendered(&mut plan, &changes, 2);
+            let mut expected = vec![1.0_f64; 8];
+            if kind == "linear~" {
+                expected.extend((1..=48).map(|index| linear(1.0, 7.0, index, 48)));
+                expected.extend([7.0_f64; 72]);
+            } else {
+                expected.extend([7.0_f64; 120]);
+            }
+            assert_eq!(
+                bits(&channels[0]),
+                bits(&expected),
+                "{kind}: 7, then {ignored} ignored"
+            );
+        }
+    }
 }
 
 #[test]
@@ -806,6 +879,8 @@ fn takes_a_value_at_the_parameters_boundary() {
     );
 }
 
+/// The same frames at every engine block, changes acting on a block's first and last frames
+/// and within one, those that are not finite among them (ignored alike wherever they fall).
 #[test]
 fn renders_the_same_frames_at_every_engine_block() {
     /// What a probe of `kind` outputs over 192 frames in blocks of `N`, given changes
@@ -817,9 +892,13 @@ fn renders_the_same_frames_at_every_engine_block() {
             at(0, value, 3.0),
             at(63, value, -2.0),
             at(64, value, 6.0),
+            at(64, value, f64::NAN),
             at(65, value, 0.5),
+            at(100, value, f64::INFINITY),
             at(127, value, 8.0),
+            at(128, value, f64::NEG_INFINITY),
             at(150, value, 0.0),
+            at(151, value, f64::NAN),
         ];
         let blocks = 192_usize.div_ceil(N);
         let (channels, _) = rendered(&mut plan, &changes, blocks);
