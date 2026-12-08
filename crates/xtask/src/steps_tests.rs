@@ -3085,6 +3085,57 @@ fn shows_untrusted_text_on_one_bounded_line() {
 }
 
 #[test]
+fn gives_the_wgsl_tools_mutants_the_memory_measured_for_them() {
+    // The WGSL tools' tests at the depth limit peak at 9,477 MiB of address space under
+    // lavapipe (CI runs 48163840126 and 48173936599): their mutants run under 10 GiB, the
+    // GPU workspace's and the root's under 4.
+    assert_eq!(crate::WGSL_MUTANT_MEMORY_LIMIT, 10_737_418_240, "10 GiB");
+    assert_eq!(
+        crate::WGSL_MUTANT_MEMORY_LIMIT,
+        (9_477_u64 * 108 / 100).div_ceil(1_024) << 30_u32,
+        "the measured peak of 9,477 MiB and 8% more, rounded up to whole GiB"
+    );
+    assert_eq!(
+        crate::WGSL_MUTANT_TEST_RUNNER,
+        "--cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \
+         \"--as=10737418240\"]",
+        "prlimit's address-space limit, the test programs of Linux only"
+    );
+    assert!(
+        crate::WGSL_MUTANT_TEST_RUNNER
+            .ends_with(&format!("{}\"]", crate::WGSL_MUTANT_MEMORY_LIMIT)),
+        "the runner holds the limit the constant names"
+    );
+    for (workspace, runner, other) in [
+        (
+            crate::ApartWorkspace::Wgsl,
+            crate::WGSL_MUTANT_TEST_RUNNER,
+            crate::MUTANT_TEST_RUNNER,
+        ),
+        (
+            crate::ApartWorkspace::Gpu,
+            crate::MUTANT_TEST_RUNNER,
+            crate::WGSL_MUTANT_TEST_RUNNER,
+        ),
+    ] {
+        for cmd in [
+            crate::apart_mutants_command(workspace),
+            crate::apart_mutants_list_command(workspace),
+        ] {
+            assert_eq!(
+                (
+                    cmd.args.iter().filter(|arg| *arg == runner).count(),
+                    cmd.args.iter().filter(|arg| *arg == other).count()
+                ),
+                (1, 0),
+                "{workspace:?}: its own runner alone: {}",
+                cmd.line()
+            );
+        }
+    }
+}
+
+#[test]
 fn limits_the_memory_of_every_mutant_test_program_on_linux_only() {
     assert_eq!(crate::MUTANT_MEMORY_LIMIT, 4_294_967_296, "4 GiB");
     assert_eq!(
@@ -4053,13 +4104,13 @@ fn tests_the_gpu_workspace_in_place_and_the_wgsl_tools_in_copies() {
         "copies leaving out what git ignores: {}",
         wgsl.line()
     );
-    for command in [&gpu, &wgsl] {
+    for (command, runner) in [
+        (&gpu, crate::MUTANT_TEST_RUNNER),
+        (&wgsl, crate::WGSL_MUTANT_TEST_RUNNER),
+    ] {
         assert!(
-            command
-                .args
-                .iter()
-                .any(|arg| arg == crate::MUTANT_TEST_RUNNER),
-            "under the memory limit of every cargo-mutants run: {}",
+            command.args.iter().any(|arg| arg == runner),
+            "under its workspace's memory limit: {}",
             command.line()
         );
     }

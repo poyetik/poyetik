@@ -1704,14 +1704,11 @@ pub const MUTANT_NO_TESTS: &str = "--cargo-test-arg=--no-tests=warn";
 /// baseline runs under the same limit, so a test that needs more fails the baseline and
 /// with it the whole run, loudly, and a mutant that only needs more memory than the
 /// unmutated code behaves differently. That the root workspace's test programs fit is
-/// shown by the baseline of each run, on CI's Linux runners. The mutants of the workspaces
-/// apart run under the same limit, but have not run on CI yet: the limit counts reserved
-/// address space, which a Vulkan driver inflates (lavapipe's threads and LLVM), so their
-/// baselines there are measured at #22 step 7, with a data limit (`prlimit --data`) if one
-/// does not fit. The WGSL tools' tests that reserve most are
-/// `compiles_a_kernel_within_the_depth_its_device_reads` (750 MiB of stack, two devices
-/// open) and `refuses_buffers_and_steps_that_do_not_fit` (a buffer of 256 MiB); nextest
-/// runs each test in a process of its own, so their reservations do not add up.
+/// shown by the baseline of each run, on CI's Linux runners. The GPU workspace's mutants
+/// run under the same limit, their baseline on CI measured at #22 step 7; the WGSL tools'
+/// run under a limit of their own, [`WGSL_MUTANT_MEMORY_LIMIT`], measured, since their
+/// tests at the depth limit compile through lavapipe what this one cannot hold. nextest
+/// runs each test in a process of its own, so no two tests' reservations add up.
 pub const MUTANT_MEMORY_LIMIT: u64 = 4 << 30;
 
 /// The test runner of every cargo-mutants build on Linux: [`MUTANT_MEMORY_LIMIT`].
@@ -1726,6 +1723,32 @@ pub const MUTANT_MEMORY_LIMIT: u64 = 4 << 30;
 /// itself, are outside it. Elsewhere (macOS) the `cfg` matches nothing and the tests run
 /// as before: the incident is CI's, whose runners are Linux.
 pub const MUTANT_TEST_RUNNER: &str = "--cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \"--as=4294967296\"]";
+
+/// The address space a test program of the WGSL tools' mutants may take on Linux, in
+/// bytes: 10 GiB, where [`MUTANT_MEMORY_LIMIT`] gives the root's 4.
+///
+/// Measured on CI's Linux runner (2026-12-08, runs 48163840126 and 48173936599, a probe
+/// running `compiles_each_construct_at_its_limit_as_its_backend_does` alone in a process):
+/// the test, which compiles each construct at the default depth's limit as a kernel through
+/// lavapipe, peaks at 9,477 MiB of address space in both runs, about 7 to 8 GiB of it
+/// resident (LLVM compiling the deepest shaders), so it is memory used, not only reserved;
+/// it fails at 9,216 MiB and passes at 9,472 and above. The limit is that peak and 8% more
+/// (763 MiB), at whole GiB, so that the baseline fits and a mutant inflating a size still
+/// fails its allocation within the 16 GB runner, as the root's limit makes it fail.
+pub const WGSL_MUTANT_MEMORY_LIMIT: u64 = 10 << 30;
+
+/// The test runner of the WGSL tools' mutant builds on Linux: [`WGSL_MUTANT_MEMORY_LIMIT`],
+/// as [`MUTANT_TEST_RUNNER`] gives the root's and the GPU workspace's.
+pub const WGSL_MUTANT_TEST_RUNNER: &str = "--cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \"--as=10737418240\"]";
+
+/// The test runner of the mutant builds of `workspace` on Linux: the WGSL tools' own
+/// ([`WGSL_MUTANT_TEST_RUNNER`]), every other's [`MUTANT_TEST_RUNNER`].
+const fn mutant_test_runner(workspace: ApartWorkspace) -> &'static str {
+    match workspace {
+        ApartWorkspace::Wgsl => WGSL_MUTANT_TEST_RUNNER,
+        ApartWorkspace::Gpu => MUTANT_TEST_RUNNER,
+    }
+}
 
 /// The one profile setting of cargo-mutants' builds that differs from the other builds of
 /// the checks: no debug information in the test profile.
@@ -1931,6 +1954,13 @@ pub fn scoped_apart_mutants_command(workspace: ApartWorkspace, scope: &[String])
     let args: Vec<&str> = args
         .iter()
         .map(String::as_str)
+        .map(|arg| {
+            if arg == MUTANT_TEST_RUNNER {
+                mutant_test_runner(workspace)
+            } else {
+                arg
+            }
+        })
         .filter(|&arg| !(in_place && arg == "--gitignore=true"))
         .chain(workspace.manifest_args().iter().copied())
         .chain(scope.iter().map(String::as_str))
@@ -1954,6 +1984,13 @@ pub fn apart_mutants_list_command(workspace: ApartWorkspace) -> Cmd {
     let args: Vec<&str> = MUTANTS_ARGS
         .iter()
         .copied()
+        .map(|arg| {
+            if arg == MUTANT_TEST_RUNNER {
+                mutant_test_runner(workspace)
+            } else {
+                arg
+            }
+        })
         .filter(|&arg| !(in_place && arg == "--gitignore=true"))
         .chain(workspace.manifest_args().iter().copied())
         .chain(["--list"])
