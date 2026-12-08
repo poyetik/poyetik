@@ -138,6 +138,31 @@ describe("judge", () => {
     expect(verdict.failures).toBe(15);
   });
 
+  test("judges the sines of the channels the WAV file has, when its expectations declare more", () => {
+    // At the case's rate, so that the render reaches its sines: the expectations declare a
+    // third channel the WAV file lacks, a sine of another frequency, and a second channel
+    // off by 1 Hz. The channels' line is the only shape problem; the sines are judged on
+    // the two channels the file has, the second failing, and the third never.
+    const off = { ...CHANNEL, sine: { ...CHANNEL.sine, frequency: 1001 } };
+    const absent = { ...CHANNEL, sine: { ...CHANNEL.sine, frequency: 1500 } };
+    const verdict = judge(corpus({ expectations: { sine: { sample_rate: RATE, frames: FRAMES, channels: [CHANNEL, off, absent] } } }));
+    // Each render's bounds, as the sibling test above reads them: the measured figures by
+    // their form, the bounds exactly.
+    const lines = (
+      [
+        ["binary64", "9.29e-14", "-207.6", "201.5"],
+        ["binary64-as-binary32", "2.98e-8", "-147.5", "141.5"],
+        ["binary32", "2.98e-7", "-127.5", "121.5"],
+      ] as const
+    ).flatMap(([format, distance, thd, sfdr]): unknown[] => [
+      `FAIL     sine ${format}: channels (expectations): the WAV file has 2, expected 3`,
+      expect.stringMatching(new RegExp(`^FAIL {5}sine ${format}: channel 1: off the expected sine by \\d\\.\\d{2}e-\\d+ \\(at most ${distance.replace(".", "\\.")}\\)$`)),
+      expect.stringMatching(new RegExp(`^FAIL {5}sine ${format}: channel 1: THD\\+N -\\d+\\.\\d dB, above its bound ${thd.replace(".", "\\.")} dB$`)),
+      expect.stringMatching(new RegExp(`^FAIL {5}sine ${format}: channel 1: SFDR \\d+\\.\\d dB, below its bound ${sfdr.replace(".", "\\.")} dB$`)),
+    ]);
+    expect(verdict).toStrictEqual({ lines, failures: 12 });
+  });
+
   test.each([4000, 384_001])("judges a WAV file at %d Hz, a rate the engine does not run at, without hashing it", (rate) => {
     // The render hash refuses a rate outside the engine's: the render is judged on its
     // shape alone, and the other renders of the case still are.
