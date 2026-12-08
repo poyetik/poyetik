@@ -9,7 +9,7 @@ use crate::{
     cli::Revision,
     corpus::corpus_steps,
     parts::{MUTATION_SHARDS, Part, Role, Setup, Shard, apart_mutation},
-    preflight::{GpuDriver, MutationRun},
+    preflight::{GpuDriver, MutationRun, Preflight, ToolId, Windows},
     reviews::STRYKER_CONFIG,
     unsafety::{ASSEMBLY_FILES, UNSAFE_FILES},
     workspace::{
@@ -396,10 +396,11 @@ pub enum Action {
     /// Require every commit message to follow the convention, and every change of behavior
     /// since [`CHANGELOG_SINCE`](crate::history::CHANGELOG_SINCE) to update the changelog.
     HistoryGate,
-    /// Require every tool the checks use, at the versions they need, on a supported
-    /// platform, and a Vulkan driver when this says so ([`preflighted`]): checked first, so
+    /// Require the tools the checks use that this names, at the versions they need, on a
+    /// supported platform, and a Vulkan driver when this says so ([`preflighted`]), Windows
+    /// only where it is accepted (the Windows part's, [`Part::Windows`]): checked first, so
     /// that a missing tool is named before anything runs.
-    Preflight(GpuDriver, MutationRun),
+    Preflight(Preflight, MutationRun),
     /// Require no source of the GPU workspace, which its mutation run mutates in place, to
     /// hold a mutant a stopped run left there (`preflight::mutant_left_gate`): checked right
     /// after the preflight, before anything reads, records or tests the tree.
@@ -498,6 +499,93 @@ impl Action {
             | Self::TreeRecorded
             | Self::TreeUnchanged
             | Self::Preflight(..) => false,
+        }
+    }
+
+    /// The tools of [`TOOLS`](crate::TOOLS) this step starts, as a part's preflight requires
+    /// them ([`preflighted`]): a command's by its program and Cargo's subcommand
+    /// (`cmd_tools`); git for every gate that lists the tracked files; the preflight's
+    /// own, none, since it asks each tool it requires for its version.
+    #[must_use]
+    pub fn tools(&self) -> Vec<ToolId> {
+        use ToolId::{
+            Cargo, Deny, Fuzz, Git, Grep, LlvmCov, Mutants, Nextest, Nightly, Node, Pnpm, Prlimit,
+            Rustc, Tar,
+        };
+        match self {
+            Self::Run(cmd) | Self::ToolGate(cmd) => cmd_tools(cmd),
+            Self::RustMutants(cmd) => [cmd_tools(cmd), vec![Nextest, Prlimit]].concat(),
+            Self::Coverage(_) | Self::CoverageLocality => vec![Cargo, Nightly, LlvmCov],
+            Self::ApartMutants(..)
+            | Self::CorpusMutants(_)
+            | Self::RustMutantsOfChanges { .. }
+            | Self::RustMutantsOfChangedLines { .. } => {
+                vec![Git, Cargo, Mutants, Nextest, Prlimit]
+            }
+            Self::WgslFuzz(_) => vec![Git, Cargo, Nightly, Fuzz],
+            Self::LicenseGate | Self::ZeroTests => vec![Pnpm, Node],
+            Self::FloatMethodGate => vec![Rustc, Nightly],
+            Self::VendoredGate => vec![Cargo, Deny, Tar],
+            Self::MutantLeftGate => vec![Grep],
+            Self::BuildTimeGate
+            | Self::DependencyGate
+            | Self::LibraryGate
+            | Self::PartLicenseGate
+            | Self::PinGate
+            | Self::CpuReferenceGate
+            | Self::DocTests
+            | Self::DocCodesChecked
+            | Self::OptimizedBuild
+            | Self::FusedBuild => vec![Cargo],
+            Self::Conformance
+            | Self::Bless(_)
+            | Self::LoadedFilesGate
+            | Self::MathLayerGate
+            | Self::UntestedTargetsGate
+            | Self::WgslGate
+            | Self::UnviableGate(_)
+            | Self::UnviableReviewsCurrent => vec![Git, Cargo],
+            Self::BypassGate
+            | Self::CargoConfigGate
+            | Self::CitationGate
+            | Self::ConflictMarkerGate
+            | Self::CorpusSourcesGate
+            | Self::DelegatingNewGate
+            | Self::EquivalentGate
+            | Self::HermeticGitGate
+            | Self::LibraryLintsGate
+            | Self::ListCountsGate
+            | Self::MembershipGate
+            | Self::PackageCheckGate
+            | Self::ReadmeGate
+            | Self::RegisterNamesGate
+            | Self::RetiredPatternsGate
+            | Self::RunnableHintsGate
+            | Self::SourceKindsGate
+            | Self::SupplyChainGate
+            | Self::TestCodeGate
+            | Self::TestDataGate
+            | Self::TypeScriptReportsGate(_)
+            | Self::TypeScriptScopeGate(_)
+            | Self::TypeScriptCoverageGate(_)
+            | Self::SplitReportsGate(..)
+            | Self::SplitScopeGate(..)
+            | Self::UnsafeGate
+            | Self::VocabularyGate
+            | Self::WorkflowGate
+            | Self::UnviableNamesGate
+            | Self::HistoryGate
+            | Self::VersionGate
+            | Self::MutationProofRecorded
+            | Self::TreeRecorded
+            | Self::TreeUnchanged => vec![Git],
+            Self::FreshDirs(_)
+            | Self::PartsGate
+            | Self::ShardsUnviableGate(_)
+            | Self::StrykerConfigGate
+            | Self::WgslCopiesGate
+            | Self::TypeScriptMutationGate { .. }
+            | Self::Preflight(..) => Vec::new(),
         }
     }
 
@@ -700,24 +788,29 @@ pub fn runs_gpu_command(cmd: &Cmd) -> bool {
             .is_some_and(|subcommand| RUNNING_SUBCOMMANDS.contains(&subcommand.as_str()))
 }
 
-/// `steps`, each preflight among them requiring a Vulkan driver exactly when one of them
-/// runs code on a GPU.
+/// `steps`, each preflight among them derived from them and accepting Windows as `windows`
+/// says.
+///
+/// It requires exactly the tools they run ([`Action::tools`]) and what those need, and a
+/// Vulkan driver exactly when one of them runs code on a GPU.
 ///
 /// [`Action::runs_gpu_code`] says which do: what a part of the full check requires is
 /// derived from what it runs, never listed.
 #[must_use]
-pub fn preflighted(steps: Vec<Step>) -> Vec<Step> {
+pub fn preflighted(steps: Vec<Step>, windows: Windows) -> Vec<Step> {
     let driver = if steps.iter().any(|step| step.action.runs_gpu_code()) {
         GpuDriver::Required
     } else {
         GpuDriver::Unneeded
     };
+    let used: Vec<ToolId> = steps.iter().flat_map(|step| step.action.tools()).collect();
+    let required = Preflight::of(&used, driver, windows);
     steps
         .into_iter()
         .map(|step| {
             if let Action::Preflight(_, mutation) = step.action {
                 Step {
-                    action: Action::Preflight(driver, mutation),
+                    action: Action::Preflight(required.clone(), mutation),
                     ..step
                 }
             } else {
@@ -742,9 +835,9 @@ pub fn mutation_preflighted(steps: &[Step]) -> Vec<Step> {
     steps
         .iter()
         .map(|step| {
-            if let Action::Preflight(driver, _) = step.action {
+            if let Action::Preflight(required, _) = &step.action {
                 Step {
-                    action: Action::Preflight(driver, mutation),
+                    action: Action::Preflight(required.clone(), mutation),
                     ..step.clone()
                 }
             } else {
@@ -752,6 +845,37 @@ pub fn mutation_preflighted(steps: &[Step]) -> Vec<Step> {
             }
         })
         .collect()
+}
+
+/// The tools of [`TOOLS`](crate::TOOLS) `cmd` starts: its program, and for Cargo the
+/// toolchain it names (`+nightly…`) and its subcommand when a tool of its own provides it.
+pub(crate) fn cmd_tools(cmd: &Cmd) -> Vec<ToolId> {
+    match cmd.program {
+        "git" => vec![ToolId::Git],
+        "grep" => vec![ToolId::Grep],
+        "rustc" => vec![ToolId::Rustc],
+        "node" => vec![ToolId::Node],
+        "pnpm" => vec![ToolId::Pnpm],
+        "tar" => vec![ToolId::Tar],
+        "cargo" => {
+            let mut args = cmd.args.iter().map(String::as_str).peekable();
+            let mut tools = vec![ToolId::Cargo];
+            if args.next_if(|arg| *arg == NIGHTLY_TOOLCHAIN).is_some() {
+                tools.push(ToolId::Nightly);
+            }
+            tools.extend(match args.next() {
+                Some("miri") => Some(ToolId::Miri),
+                Some("llvm-cov") => Some(ToolId::LlvmCov),
+                Some("mutants") => Some(ToolId::Mutants),
+                Some("deny") => Some(ToolId::Deny),
+                Some("nextest") => Some(ToolId::Nextest),
+                Some("fuzz") => Some(ToolId::Fuzz),
+                _ => None,
+            });
+            tools
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// One named check.
@@ -970,7 +1094,7 @@ pub(crate) fn tool_gate(name: &str, program: &'static str, args: &[&str], dir: D
 pub(crate) fn preflight_step() -> Step {
     Step {
         name: "Tools and platform".to_owned(),
-        action: Action::Preflight(GpuDriver::Required, MutationRun::Absent),
+        action: Action::Preflight(Preflight::every(), MutationRun::Absent),
     }
 }
 
@@ -1090,6 +1214,13 @@ fn workspace_static_steps(workspace: CargoWorkspace) -> Vec<Step> {
         workspace_tests_step(workspace),
     ]);
     steps
+}
+
+/// The steps of the Rust part that the Windows part repeats ([`Part::Windows`]): the tests
+/// of the workspaces apart, which build the Direct3D 12 backend.
+pub(crate) fn windows_tests() -> [Step; 2] {
+    [ApartWorkspace::Gpu, ApartWorkspace::Wgsl]
+        .map(|apart| workspace_tests_step(CargoWorkspace::Apart(apart)))
 }
 
 /// The tests of every crate of `workspace`, the ignored ones included.
@@ -2816,7 +2947,7 @@ pub(crate) const fn default_rank(role: Role) -> Option<u8> {
     match role {
         Role::Frame | Role::Setup(_) => None,
         Role::Proof(Part::Gates) => Some(0),
-        Role::Proof(Part::Rust) => Some(1),
+        Role::Proof(Part::Rust | Part::Windows) => Some(1),
         Role::Proof(Part::Coverage) => Some(2),
         Role::Proof(Part::Miri | Part::Fuzz) => Some(3),
         Role::Proof(Part::Package(_)) | Role::Halved(_) | Role::AcrossHalves(_) => Some(4),

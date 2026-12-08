@@ -30,6 +30,7 @@ use crate::validation::{Invalid, UNRUN, naga_checked, scanned, thread_refused};
 
 #[path = "chain.rs"]
 mod chain;
+
 #[cfg(test)]
 #[path = "run_tests.rs"]
 mod tests;
@@ -458,9 +459,12 @@ static SHARED: OnceLock<Result<Gpu, RunError>> = OnceLock::new();
 impl Gpu {
     /// The device every test of this program shares: opened once, at the first call, on the
     /// first adapter of the APIs the environment variable `WGPU_BACKEND` lists (wgpu's own
-    /// variable, so that a CI runner picks its software GPU without a change of code), of
-    /// all of them when it is not set (wgpu's reading of it, any case, a list naming none
-    /// refused); under WebGPU's default limits
+    /// variable), of all of them when it is not set (wgpu's reading of it, any case, a list
+    /// naming none refused). Every `cargo xtask` command refuses the variable before it starts
+    /// a test (its preflight refuses wgpu's family), so a check, local or in CI, opens on every
+    /// API and proves the adapter the machine has (lavapipe on CI's Linux runner, WARP in its
+    /// Windows job): the variable only chooses for a test run by hand, which records nothing;
+    /// under WebGPU's default limits
     /// ([`Limits::WebGpu`]), so that a kernel the tests prove fits the limits every browser
     /// grants.
     ///
@@ -558,12 +562,9 @@ impl Gpu {
         }
     }
 
-    /// A wgpu instance of `backends`, needing no display.
+    /// A wgpu instance of `backends`, needing no display ([`described`]).
     fn instance(backends: wgpu::Backends) -> wgpu::Instance {
-        wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        })
+        wgpu::Instance::new(described(backends))
     }
 
     /// A device on `adapter`, asking for `limits` applied to the adapter's own, polled by
@@ -1292,5 +1293,31 @@ impl Outputs {
                 .map(|&word| f32::from_bits(u32::from_le_bytes(word)))
                 .collect()
         })
+    }
+}
+
+/// What a wgpu instance of `backends` is made with: no display, and on DirectX 12 the FXC
+/// shader compiler, chosen explicitly (`d3dcompiler_47.dll`, part of Windows), so that wgpu
+/// never searches the DLL search path for DXC's library, which its default (`Auto`) does,
+/// and the compiler is the same on every machine: the descriptor is built without wgpu's
+/// `from_env` or `with_env`, so no variable (`WGPU_DX12_COMPILER`) chooses another, and the
+/// preflight of the checks refuses wgpu's variables too.
+/// DXC, linked statically, would be a later choice, measured first (roadmap #53 step 3).
+/// The instance flags are wgpu's release default in every build, `VALIDATION_INDIRECT_CALL`
+/// alone, so that a debug test runs the instance a release one does: wgpu's debug default
+/// adds `DEBUG` and `VALIDATION`, which turn on the backends' validation layers only where
+/// one happens to be installed, never in CI. Running them on purpose is roadmap #46 step 36.
+fn described(backends: wgpu::Backends) -> wgpu::InstanceDescriptor {
+    wgpu::InstanceDescriptor {
+        backends,
+        backend_options: wgpu::BackendOptions {
+            dx12: wgpu::Dx12BackendOptions {
+                shader_compiler: wgpu::Dx12Compiler::Fxc,
+                ..wgpu::Dx12BackendOptions::default()
+            },
+            ..wgpu::BackendOptions::default()
+        },
+        flags: wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
     }
 }

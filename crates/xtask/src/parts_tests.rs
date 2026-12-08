@@ -71,25 +71,32 @@ fn splits_the_full_check_into_named_parts() {
     }
 }
 
+/// The lines of a part with no GPU driver whose preflight requires `tools`: its preflight,
+/// the search for a mutant left in place and the tree recorded, then `inner`, then the tree
+/// unchanged.
+fn frame(tools: &str, inner: &[&str]) -> Vec<String> {
+    let mut all = vec![
+        format!("preflight, no GPU driver ({tools})"),
+        "mutant left gate".to_owned(),
+        "tree recorded".to_owned(),
+    ];
+    all.extend(inner.iter().map(|line| (*line).to_owned()));
+    all.push("tree unchanged".to_owned());
+    all
+}
+
 #[test]
 fn runs_each_part_of_the_full_check_as_its_own_job() {
     let lines = |name: &str| command_lines(&part_named(name));
-    let frame = |inner: &[&str]| {
-        let mut all = vec![
-            "preflight, no GPU driver".to_owned(),
-            "mutant left gate".to_owned(),
-            "tree recorded".to_owned(),
-        ];
-        all.extend(inner.iter().map(|line| (*line).to_owned()));
-        all.push("tree unchanged".to_owned());
-        all
-    };
     assert_eq!(
         lines("mutation-3"),
-        frame(&[
-            "fresh mutants.out",
-            "Root: cargo mutants --no-config --output=. --cap-lints=true --gitignore=true --cargo-arg=--locked --cargo-arg=--config=profile.test.debug=false --cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \"--as=4294967296\"] --test-tool=nextest --cargo-test-arg=--max-fail=1:immediate --cargo-test-arg=--no-tests=warn --workspace --shard 3/12 --sharding=round-robin --jobs 3 --timeout-multiplier 15 --minimum-test-timeout 60 -- -- --include-ignored",
-        ]),
+        frame(
+            "Git Grep Cargo Mutants Nextest Prlimit Rustc",
+            &[
+                "fresh mutants.out",
+                "Root: cargo mutants --no-config --output=. --cap-lints=true --gitignore=true --cargo-arg=--locked --cargo-arg=--config=profile.test.debug=false --cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \"--as=4294967296\"] --test-tool=nextest --cargo-test-arg=--max-fail=1:immediate --cargo-test-arg=--no-tests=warn --workspace --shard 3/12 --sharding=round-robin --jobs 3 --timeout-multiplier 15 --minimum-test-timeout 60 -- -- --include-ignored",
+            ]
+        ),
         "one shard of the mutants, round-robin"
     );
     assert_eq!(
@@ -101,20 +108,26 @@ fn runs_each_part_of_the_full_check_as_its_own_job() {
     );
     assert_eq!(
         lines("final"),
-        frame(&[
-            "unviable gate over mutants.out/shards/unviable-mutation-0/unviable.txt mutants.out/shards/unviable-mutation-1/unviable.txt mutants.out/shards/unviable-mutation-2/unviable.txt mutants.out/shards/unviable-mutation-3/unviable.txt mutants.out/shards/unviable-mutation-4/unviable.txt mutants.out/shards/unviable-mutation-5/unviable.txt mutants.out/shards/unviable-mutation-6/unviable.txt mutants.out/shards/unviable-mutation-7/unviable.txt mutants.out/shards/unviable-mutation-8/unviable.txt mutants.out/shards/unviable-mutation-9/unviable.txt mutants.out/shards/unviable-mutation-10/unviable.txt mutants.out/shards/unviable-mutation-11/unviable.txt mutants.out/shards/unviable-mutation-visual/unviable-gpu.txt mutants.out/shards/unviable-mutation-wgsl/unviable-wgsl.txt",
-            "typescript reports gate of tooling/oracle over mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json",
-            "typescript scope gate of tooling/oracle over mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json",
-        ]),
+        frame(
+            "Git Grep",
+            &[
+                "unviable gate over mutants.out/shards/unviable-mutation-0/unviable.txt mutants.out/shards/unviable-mutation-1/unviable.txt mutants.out/shards/unviable-mutation-2/unviable.txt mutants.out/shards/unviable-mutation-3/unviable.txt mutants.out/shards/unviable-mutation-4/unviable.txt mutants.out/shards/unviable-mutation-5/unviable.txt mutants.out/shards/unviable-mutation-6/unviable.txt mutants.out/shards/unviable-mutation-7/unviable.txt mutants.out/shards/unviable-mutation-8/unviable.txt mutants.out/shards/unviable-mutation-9/unviable.txt mutants.out/shards/unviable-mutation-10/unviable.txt mutants.out/shards/unviable-mutation-11/unviable.txt mutants.out/shards/unviable-mutation-visual/unviable-gpu.txt mutants.out/shards/unviable-mutation-wgsl/unviable-wgsl.txt",
+                "typescript reports gate of tooling/oracle over mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json",
+                "typescript scope gate of tooling/oracle over mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json",
+            ]
+        ),
         "the unviable mutants of every shard, then each workspace apart's, then the oracle's \
          reports over its halves"
     );
     assert_eq!(
         lines("miri"),
-        frame(&[&format!(
-            "Root: cargo +nightly-2026-11-01 {} test --package visual-wasm --package alloc-counter --package audio-wasm --package web-page --locked -- --include-ignored",
-            "miri"
-        )]),
+        frame(
+            "Git Grep Cargo Nightly Miri Rustc",
+            &[&format!(
+                "Root: cargo +nightly-2026-11-01 {} test --package visual-wasm --package alloc-counter --package audio-wasm --package web-page --locked -- --include-ignored",
+                "miri"
+            )]
+        ),
         "Miri alone"
     );
     assert_eq!(
@@ -180,7 +193,7 @@ fn requires_a_gpu_driver_only_of_the_parts_that_run_gpu_code() {
         let preflights: Vec<&Action> = steps
             .iter()
             .map(|step| &step.action)
-            .filter(|action| matches!(action, Action::Preflight(..)))
+            .filter(|action| matches!(action, Action::Preflight(.., crate::MutationRun::Absent)))
             .collect();
         let driver = if runs {
             crate::GpuDriver::Required
@@ -188,8 +201,17 @@ fn requires_a_gpu_driver_only_of_the_parts_that_run_gpu_code() {
             crate::GpuDriver::Unneeded
         };
         assert_eq!(
-            preflights,
-            [&Action::Preflight(driver, crate::MutationRun::Absent)],
+            preflights
+                .iter()
+                .map(|action| {
+                    if let Action::Preflight(preflight, _) = action {
+                        Some((preflight.driver(), preflight.windows()))
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>(),
+            [Some((driver, crate::Windows::Refused))],
             "{name}: one preflight, requiring a driver exactly when a step runs GPU code"
         );
         if runs {
@@ -210,7 +232,12 @@ fn requires_a_gpu_driver_only_of_the_parts_that_run_gpu_code() {
          WGSL tools' kernels"
     );
     assert_eq!(
-        crate::parts_gate(&full_check(), &every_part(), &crate::preparation_steps()),
+        crate::parts_gate(
+            &full_check(),
+            &every_part(),
+            &[],
+            &crate::preparation_steps()
+        ),
         Ok(()),
         "a part's preflight stands for the full check's, whatever driver it requires"
     );
@@ -218,35 +245,28 @@ fn requires_a_gpu_driver_only_of_the_parts_that_run_gpu_code() {
 
 #[test]
 fn builds_what_the_playground_reads_for_its_part() {
-    let frame = |inner: &[&str]| {
-        let mut all = vec![
-            "preflight, no GPU driver".to_owned(),
-            "mutant left gate".to_owned(),
-            "tree recorded".to_owned(),
-        ];
-        all.extend(inner.iter().map(|line| (*line).to_owned()));
-        all.push("tree unchanged".to_owned());
-        all
-    };
     assert_eq!(
         command_lines(&part_named("apps-playground")),
-        frame(&[
-            "Root: pnpm install --frozen-lockfile",
-            "fresh tooling/config/coverage tooling/config/reports/mutation tooling/oracle/coverage tooling/oracle/reports/mutation tooling/wasm-build/coverage tooling/wasm-build/reports/mutation bindings/audio-wasm/coverage bindings/audio-wasm/reports/mutation bindings/visual-wasm/coverage bindings/visual-wasm/reports/mutation bindings/web-page/coverage bindings/web-page/reports/mutation apps/playground/coverage apps/playground/reports/mutation apps/roadmap/coverage apps/roadmap/reports/mutation",
-            "fresh bindings/audio-wasm/dist bindings/visual-wasm/dist bindings/web-page/dist",
-            "Package(\"bindings/audio-wasm\"): pnpm run build",
-            "Package(\"bindings/visual-wasm\"): pnpm run build",
-            "Package(\"bindings/web-page\"): pnpm run build",
-            "Package(\"apps/playground\"): pnpm run typecheck",
-            "Package(\"apps/playground\"): pnpm run lint",
-            "Package(\"apps/playground\"): pnpm run test",
-            "Package(\"apps/playground\"): pnpm run test:allocation",
-            "Package(\"apps/playground\"): pnpm run build",
-            "Package(\"apps/playground\"): pnpm run test:e2e",
-            "Package(\"apps/playground\"): pnpm exec stryker run stryker.config.json --incremental --incrementalFile reports/stryker-incremental.json --force",
-            "typescript reports gate of apps/playground",
-            "typescript scope gate of apps/playground",
-        ]),
+        frame(
+            "Git Grep Node Pnpm",
+            &[
+                "Root: pnpm install --frozen-lockfile",
+                "fresh tooling/config/coverage tooling/config/reports/mutation tooling/oracle/coverage tooling/oracle/reports/mutation tooling/wasm-build/coverage tooling/wasm-build/reports/mutation bindings/audio-wasm/coverage bindings/audio-wasm/reports/mutation bindings/visual-wasm/coverage bindings/visual-wasm/reports/mutation bindings/web-page/coverage bindings/web-page/reports/mutation apps/playground/coverage apps/playground/reports/mutation apps/roadmap/coverage apps/roadmap/reports/mutation",
+                "fresh bindings/audio-wasm/dist bindings/visual-wasm/dist bindings/web-page/dist",
+                "Package(\"bindings/audio-wasm\"): pnpm run build",
+                "Package(\"bindings/visual-wasm\"): pnpm run build",
+                "Package(\"bindings/web-page\"): pnpm run build",
+                "Package(\"apps/playground\"): pnpm run typecheck",
+                "Package(\"apps/playground\"): pnpm run lint",
+                "Package(\"apps/playground\"): pnpm run test",
+                "Package(\"apps/playground\"): pnpm run test:allocation",
+                "Package(\"apps/playground\"): pnpm run build",
+                "Package(\"apps/playground\"): pnpm run test:e2e",
+                "Package(\"apps/playground\"): pnpm exec stryker run stryker.config.json --incremental --incrementalFile reports/stryker-incremental.json --force",
+                "typescript reports gate of apps/playground",
+                "typescript scope gate of apps/playground",
+            ]
+        ),
         "the playground on the builds of the engine, the visual library and the page \
          module, the visual library's first, without their checks"
     );
@@ -273,7 +293,7 @@ fn builds_the_visual_library_for_the_page_module_s_part() {
 fn the_parts_run_every_step_of_the_full_check_once() {
     let preparation = crate::preparation_steps();
     assert_eq!(
-        crate::parts_gate(&full_check(), &every_part(), &preparation),
+        crate::parts_gate(&full_check(), &every_part(), &[], &preparation),
         Ok(()),
         "the real parts"
     );
@@ -432,6 +452,108 @@ fn refuses_parts_with_steps_or_names_of_their_own() {
         gate(&[("x", vec![first, second]), ("x", vec![third])], &[]),
         parts_refused(&["two parts are named x"]),
         "unique part names"
+    );
+}
+
+#[test]
+fn repeats_on_windows_the_tests_of_the_workspaces_apart_and_accepts_windows_there_alone() {
+    assert_eq!(
+        crate::PLATFORM_PARTS,
+        [crate::Part::Windows],
+        "one platform part"
+    );
+    let windows = crate::part_steps(crate::Part::Windows, FAKE_JOBS);
+    assert_eq!(
+        command_lines(&windows),
+        [
+            "preflight, Windows accepted (Git Grep Cargo Rustc)",
+            "mutant left gate",
+            "tree recorded",
+            "Root: cargo test --manifest-path crates/visual-gpu/Cargo.toml --workspace --locked -- \
+             --include-ignored",
+            "Root: cargo test --manifest-path tooling/wgsl/Cargo.toml --workspace --locked -- \
+             --include-ignored",
+            "tree unchanged",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        "the frame of every part, Windows accepted, around the tests of the GPU workspace \
+         and the WGSL tools"
+    );
+    let mut parts = every_part();
+    parts.push(("windows".to_owned(), windows));
+    let accepting: Vec<&str> = parts
+        .iter()
+        .filter(|(_, steps)| {
+            steps
+                .iter()
+                .any(|step| matches!(&step.action, Action::Preflight(preflight, _) if preflight.windows() == crate::Windows::Accepted))
+        })
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(
+        accepting,
+        ["windows"],
+        "Windows accepted by the Windows part alone"
+    );
+    let (matrix, platform) = parts.split_at(PART_NAMES.len());
+    assert_eq!(
+        crate::parts_gate(&full_check(), matrix, platform, &crate::preparation_steps()),
+        Ok(()),
+        "the Windows part repeats steps the matrix runs"
+    );
+}
+
+#[test]
+fn refuses_a_platform_part_that_runs_a_step_no_part_of_the_matrix_runs() {
+    // The cheat this law catches: a step that only the Windows part runs, which the matrix
+    // (and so every full run of CI on Linux) would never prove.
+    let windows_only = plain("w", "w", &[]);
+    let platform = |steps: Vec<Step>| -> Result<(), Failure> {
+        crate::parts_gate(
+            &abc(),
+            &[("x".to_owned(), abc().to_vec())],
+            &[("windows".to_owned(), steps)],
+            &[],
+        )
+    };
+    assert_eq!(
+        platform(vec![plain("b", "b", &[])]),
+        Ok(()),
+        "a platform part repeating a step of the matrix"
+    );
+    assert_eq!(
+        platform(vec![plain("b", "b", &[]), windows_only]),
+        parts_refused(&[
+            "windows: `w` runs in no part of the matrix, which a platform part only repeats"
+        ]),
+        "a step of a platform part alone"
+    );
+    assert_eq!(
+        crate::parts_gate(
+            &abc(),
+            &[(
+                "x".to_owned(),
+                vec![plain("a", "a", &[]), plain("b", "b", &[])]
+            )],
+            &[("windows".to_owned(), vec![plain("c", "c", &[])])],
+            &[],
+        ),
+        parts_refused(&[
+            "windows: `c` runs in no part of the matrix, which a platform part only repeats",
+            "`c` runs in no part",
+        ]),
+        "a step of the full check the matrix leaves to a platform part"
+    );
+    assert_eq!(
+        crate::parts_gate(
+            &abc(),
+            &[("x".to_owned(), abc().to_vec())],
+            &[("x".to_owned(), vec![plain("b", "b", &[])])],
+            &[],
+        ),
+        parts_refused(&["two parts are named x"]),
+        "a platform part named as a part of the matrix"
     );
 }
 
@@ -737,7 +859,7 @@ fn gate(parts: &[(&str, Vec<Step>)], preparation: &[&str]) -> Result<(), Failure
         .map(|(name, steps)| ((*name).to_owned(), steps.clone()))
         .collect();
     let preparation: Vec<String> = preparation.iter().map(|name| (*name).to_owned()).collect();
-    crate::parts_gate(&abc(), &parts, &preparation)
+    crate::parts_gate(&abc(), &parts, &[], &preparation)
 }
 
 /// The unviable-mutant gate over the reports of the parts `parts`.
@@ -781,6 +903,7 @@ fn refuses_a_final_part_that_reads_not_the_gpu_workspace_s_report() {
                     }],
                 ),
             ],
+            &[],
             &[],
         )
     };
@@ -850,7 +973,7 @@ fn shards_gate(parts: Vec<(&str, Vec<Step>)>) -> Result<(), Failure> {
         .into_iter()
         .map(|(name, steps)| (name.to_owned(), steps))
         .collect();
-    crate::parts_gate(&mutation_check(), &parts, &[])
+    crate::parts_gate(&mutation_check(), &parts, &[], &[])
 }
 
 /// The parts gate on two shard parts `s0` and `s1` running `first` and `second`, and a
@@ -970,7 +1093,7 @@ fn refuses_halves_that_do_not_split_the_package_s_mutants_exactly() {
     let with = |edit: &dyn Fn(&mut Parts)| {
         let mut parts = every_part();
         edit(&mut parts);
-        crate::parts_gate(&full, &parts, &preparation)
+        crate::parts_gate(&full, &parts, &[], &preparation)
     };
     let half = |parts: &mut Parts, index: usize| -> Step {
         let (_, steps) = parts
@@ -1165,7 +1288,7 @@ fn refuses_a_half_or_a_gate_over_halves_named_otherwise_than_the_full_check_s_st
             .expect("the step");
         step.name = format!("Renamed {}", step.name);
         let name = step.name.clone();
-        (crate::parts_gate(&full, &parts, &preparation), name)
+        (crate::parts_gate(&full, &parts, &[], &preparation), name)
     };
     let (half, _) = renamed("tooling-oracle-mutation-0", ORACLE_MUTANTS);
     assert_eq!(
@@ -1224,7 +1347,7 @@ fn refuses_a_half_or_a_gate_over_halves_named_otherwise_than_the_full_check_s_st
         }
     }
     assert_eq!(
-        crate::parts_gate(&full, &parts, &preparation),
+        crate::parts_gate(&full, &parts, &[], &preparation),
         parts_refused(&[
             "final: `Every TypeScript source of tooling/oracle measured and mutated, or \
              reviewed (every half)` is no step of the full check",
@@ -1235,5 +1358,131 @@ fn refuses_a_half_or_a_gate_over_halves_named_otherwise_than_the_full_check_s_st
              in no part",
         ]),
         "gates over the halves named after each other's step"
+    );
+}
+
+/// The tools of [`crate::TOOLS`] a line of the fake's record starts, read from the line
+/// alone (the program, Cargo's toolchain and subcommand), or the program when it is no tool
+/// of the preflight.
+fn started(line: &str) -> Result<Vec<crate::ToolId>, String> {
+    use crate::ToolId::{
+        Cargo, Deny, Fuzz, Git, Grep, LlvmCov, Miri, Mutants, Nextest, Nightly, Node, Pnpm,
+        Prlimit, Rustc, Tar,
+    };
+    let line = line.strip_prefix("capture ").unwrap_or(line);
+    // What xtask does itself: files read, written, emptied, hashed and walked.
+    if ["read ", "write ", "fresh ", "sha256 ", "walk "]
+        .iter()
+        .any(|kind| line.starts_with(kind))
+    {
+        return Ok(Vec::new());
+    }
+    // The fake records the tracked files listed as `list`: git's.
+    if line.starts_with("list ") {
+        return Ok(vec![Git]);
+    }
+    let mut words = line.split(' ').skip_while(|word| word.contains('='));
+    let mut tools = match words.next() {
+        Some("git") => vec![Git],
+        Some("grep") => vec![Grep],
+        Some("rustc") => vec![Rustc],
+        Some("node") => vec![Node],
+        Some("pnpm") => vec![Pnpm, Node],
+        Some("tar") => vec![Tar],
+        Some("cargo") => vec![Cargo, Rustc],
+        other => return Err(other.unwrap_or_default().to_owned()),
+    };
+    let mut rest = words.peekable();
+    if rest
+        .next_if(|word| *word == "+nightly-2026-11-01")
+        .is_some()
+    {
+        tools.push(Nightly);
+    }
+    tools.extend(match rest.next() {
+        Some("miri") if tools.contains(&Cargo) => vec![Miri],
+        Some("llvm-cov") => vec![LlvmCov],
+        Some("mutants") => vec![Mutants],
+        Some("deny") => vec![Deny],
+        Some("nextest") => vec![Nextest],
+        Some("fuzz") => vec![Fuzz],
+        _ => Vec::new(),
+    });
+    if line.contains("--test-tool=nextest") {
+        tools.push(Nextest);
+    }
+    if line.contains("\"prlimit\"") {
+        tools.push(Prlimit);
+    }
+    Ok(tools)
+}
+
+/// What `steps` start, on a passing fake, that their preflight does not require: each
+/// program no tool of the preflight is, and each tool it does not name.
+fn unrequired(steps: &[Step]) -> Vec<String> {
+    let Some(Action::Preflight(preflight, _)) = steps.first().map(|step| &step.action) else {
+        return vec!["no preflight first".to_owned()];
+    };
+    let mut problems = Vec::new();
+    for step in steps.iter().skip(1) {
+        let mut fake = crate::tests::passing();
+        drop(run_steps(
+            core::slice::from_ref(step),
+            &mut fake,
+            &mut Vec::new(),
+        ));
+        for line in &fake.ran {
+            match started(line) {
+                Err(program) => problems.push(format!("{}: {program}, no tool", step.name)),
+                Ok(tools) => problems.extend(
+                    tools
+                        .into_iter()
+                        .filter(|tool| !preflight.tools().contains(tool))
+                        .map(|tool| format!("{}: {tool:?} not required", step.name)),
+                ),
+            }
+        }
+    }
+    problems.sort();
+    problems.dedup();
+    problems
+}
+
+#[test]
+fn requires_of_each_part_every_tool_its_steps_start() {
+    let mut parts = every_part();
+    parts.push((
+        "windows".to_owned(),
+        crate::part_steps(crate::Part::Windows, FAKE_JOBS),
+    ));
+    for (name, steps) in &parts {
+        assert_eq!(unrequired(steps), Vec::<String>::new(), "{name}");
+    }
+    // The cheat: a step starting a tool its part's preflight does not require, which would
+    // pass the preflight on a runner without it and fail only when the step runs.
+    let cheat = [
+        Step {
+            name: "Tools and platform".to_owned(),
+            action: Action::Preflight(
+                crate::Preflight::of(
+                    &[crate::ToolId::Git],
+                    crate::GpuDriver::Unneeded,
+                    crate::Windows::Refused,
+                ),
+                crate::MutationRun::Absent,
+            ),
+        },
+        mutants("m", &["mutants", "--workspace"]),
+        plain("s", "sh", &["-c", "true"]),
+    ];
+    assert_eq!(
+        unrequired(&cheat),
+        [
+            "m: Cargo not required",
+            "m: Mutants not required",
+            "m: Rustc not required",
+            "s: sh, no tool",
+        ],
+        "a tool not required, and a program no tool of the preflight is"
     );
 }

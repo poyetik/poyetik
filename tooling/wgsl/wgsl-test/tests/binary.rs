@@ -35,9 +35,13 @@ mod tests {
 
     /// The shared test matrix, a copy of the project's that xtask's copies gate keeps
     /// identical to it.
+    // Unix only: read by the tests that follow a hint through a POSIX shell.
+    #[cfg(unix)]
     const MATRIX: &str = include_str!("data/test-matrix.json");
 
     /// The matrix's value at `key`.
+    // Unix only: read by the tests that follow a hint through a POSIX shell.
+    #[cfg(unix)]
     fn matrix(key: &str) -> serde_json::Value {
         let matrix: serde_json::Value = serde_json::from_str(MATRIX).expect("valid JSON");
         matrix.get(key).expect("a key of the matrix").clone()
@@ -45,12 +49,16 @@ mod tests {
 
     /// What opens a runnable hint: written in two pieces, so that the hints gate reads no
     /// hint here.
+    // Unix only: read by the tests that follow a hint through a POSIX shell.
+    #[cfg(unix)]
     const HINT_OPENING: &str = concat!("(see", ": ");
 
     /// The variables under which a test runs git without the machine's or the user's
     /// configuration: a copy of xtask's `HERMETIC_GIT`, which its hermetic git gate holds
     /// this file to. `GIT_CONFIG_GLOBAL` needs git 2.32 or later, an older git ignoring it
     /// silently (the preflight's refusal of an older git is #24 step 153).
+    // Unix only: a POSIX shell, and `/dev/null` as git's configuration, which Windows lacks.
+    #[cfg(unix)]
     const HERMETIC_GIT: [(&str, &str); 4] = [
         ("GIT_CONFIG_NOSYSTEM", "1"),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
@@ -61,6 +69,8 @@ mod tests {
     /// The variables git sets for a hook that name one repository, removed so that the
     /// process running the tests leaks none in: a copy of xtask's `LOCAL_GIT_VARIABLES`,
     /// which its hermetic git gate holds this file to.
+    // Unix only: a POSIX shell, and `/dev/null` as git's configuration, which Windows lacks.
+    #[cfg(unix)]
     const LOCAL_GIT_VARIABLES: [&str; 14] = [
         "GIT_ALTERNATE_OBJECT_DIRECTORIES",
         "GIT_CONFIG",
@@ -81,6 +91,8 @@ mod tests {
     /// Runs `command` in `dir` through a POSIX shell, as a user types it, git reading no
     /// configuration of the machine's or the user's ([`HERMETIC_GIT`]) and no setting of the
     /// process running the tests ([`LOCAL_GIT_VARIABLES`]).
+    // Unix only: a POSIX shell, and `/dev/null` as git's configuration, which Windows lacks.
+    #[cfg(unix)]
     fn shell(dir: &std::path::Path, command: &str) -> std::process::Output {
         let mut sh = Command::new("sh");
         let _hermetic = sh.args(["-c", command]).current_dir(dir).envs(HERMETIC_GIT);
@@ -136,6 +148,8 @@ mod tests {
     }
 
     #[test]
+    // Unix only: a POSIX shell, and `/dev/null` as git's configuration, which Windows lacks.
+    #[cfg(unix)]
     fn follows_its_usage_hint_from_every_directory_of_a_repository() {
         // Finding A13-6 of the second deep review of WGSL block 1 (#46): the hint was only
         // compared as text. Followed here as a user runs it, from the root and from below it

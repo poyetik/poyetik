@@ -46,9 +46,9 @@ use crate::{
         MATH_LAYER_SOURCES, box_dependencies_gate, indirect_math_gate, math_layer_gate,
         named_sources_gate,
     },
-    parts::{Part, full_parts, part_steps, parts_gate, preparation_steps},
+    parts::{PLATFORM_PARTS, Part, full_parts, part_steps, parts_gate, preparation_steps},
     preflight::{
-        CARGO_CONFIG_FILE, GPU_LOCK, GpuDriver, RUST_TOOLCHAIN_FILE, TOOL_CONFIGS, TOOLS,
+        CARGO_CONFIG_FILE, GPU_LOCK, Preflight, RUST_TOOLCHAIN_FILE, TOOL_CONFIGS, TOOLS,
         WGSL_LOCK, apart_manifest_gate, cargo_config_gate, fuzz_versions_gate, mutant_left_gate,
         mutant_search_command, nested_tool_configs_gate, preflight_gate, shared_gpu_versions_gate,
     },
@@ -220,15 +220,16 @@ pub(crate) fn history(runner: &mut dyn Runner) -> Result<(), Failure> {
     ])
 }
 
-/// Asks every tool of [`TOOLS`] for its version, then checks them, a Vulkan driver too when
-/// `driver` requires one.
+/// Asks each tool of [`TOOLS`] that `required` names for its version, and no other, then
+/// checks them, a Vulkan driver too when it requires one.
 pub(crate) fn preflight(
     runner: &mut dyn Runner,
-    driver: GpuDriver,
+    required: &Preflight,
     mutation: crate::MutationRun,
 ) -> Result<(), Failure> {
     let answers: Vec<Result<String, CommandFailure>> = TOOLS
         .iter()
+        .filter(|tool| required.tools().contains(&tool.id))
         .map(|tool| runner.capture(&Cmd::new(tool.program, tool.args, Dir::Root)))
         .collect();
     let node_version = read_file(runner, NODE_VERSION_FILE)?;
@@ -241,7 +242,7 @@ pub(crate) fn preflight(
         &toolchain,
         &manifest,
         &environment,
-        driver,
+        required,
         mutation,
     )
 }
@@ -1255,17 +1256,20 @@ pub(crate) fn shards_unviable(runner: &mut dyn Runner, reports: &[String]) -> Re
     )
 }
 
-/// Checks `parts` against the full check ([`parts_gate`]); the number of cargo-mutants
-/// jobs changes neither.
-pub(crate) fn parts_of_the_full_check(parts: Vec<Part>) -> Result<(), Failure> {
+/// Checks `parts` and the platform parts `platform` against the full check
+/// ([`parts_gate`]); the number of cargo-mutants jobs changes neither.
+pub(crate) fn parts_of_the_full_check(parts: &[Part], platform: &[Part]) -> Result<(), Failure> {
     let jobs = NonZeroUsize::MIN;
-    let parts: Vec<(String, Vec<Step>)> = parts
-        .into_iter()
-        .map(|part| (part.name(), part_steps(part, jobs)))
-        .collect();
+    let steps = |named: &[Part]| -> Vec<(String, Vec<Step>)> {
+        named
+            .iter()
+            .map(|part| (part.name(), part_steps(*part, jobs)))
+            .collect()
+    };
     parts_gate(
         &check_steps(Mode::Full { jobs }),
-        &parts,
+        &steps(parts),
+        &steps(platform),
         &preparation_steps(),
     )
 }
@@ -1725,7 +1729,7 @@ pub(crate) fn run_action(
         Action::DelegatingNewGate => delegating_new(runner),
         Action::RegisterNamesGate => register_names(runner),
         Action::CorpusSourcesGate => crate::corpus::corpus_sources_listed(runner),
-        Action::Preflight(driver, mutation) => preflight(runner, *driver, *mutation),
+        Action::Preflight(required, mutation) => preflight(runner, required, *mutation),
         Action::MutantLeftGate => mutant_left(runner),
         Action::HistoryGate => history(runner),
         Action::WorkflowGate => workflows(runner),
@@ -1788,7 +1792,7 @@ pub(crate) fn run_action(
         Action::ShardsUnviableGate(reports) => shards_unviable(runner, reports),
         Action::SplitReportsGate(package, reports) => split_reports(runner, *package, reports),
         Action::SplitScopeGate(package, reports) => split_scope(runner, *package, reports),
-        Action::PartsGate => parts_of_the_full_check(full_parts()),
+        Action::PartsGate => parts_of_the_full_check(&full_parts(), &PLATFORM_PARTS),
     }
 }
 

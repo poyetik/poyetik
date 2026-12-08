@@ -5,7 +5,11 @@ use alloc::collections::BTreeSet;
 use core::num::NonZeroUsize;
 
 use crate::{
-    steps::{Action, Cmd, Failure, Step, preflighted, roles, verdict, workspace_mutants_command},
+    preflight::Windows,
+    steps::{
+        Action, Cmd, Failure, Step, preflighted, roles, verdict, windows_tests,
+        workspace_mutants_command,
+    },
     workspace::{ApartWorkspace, Extent, Mode, PACKAGES, Package, UNVIABLE_REPORT},
 };
 
@@ -86,6 +90,10 @@ pub enum Part {
     /// every review current, and the reports of the packages whose mutation testing is
     /// split, read whole. Run last, by a job that needs every other one.
     Final,
+    /// The tests of the workspaces apart on Windows, whose Direct3D 12
+    /// backend no other platform runs: a platform part, outside [`full_parts`], which only
+    /// repeats steps of the Rust part ([`parts_gate`]).
+    Windows,
 }
 
 impl Part {
@@ -107,6 +115,7 @@ impl Part {
                 format!("{}-mutation-{half}", Self::Package(package).name())
             }
             Self::Final => "final".to_owned(),
+            Self::Windows => "windows".to_owned(),
         }
     }
 
@@ -125,7 +134,8 @@ impl Part {
             | Self::WgslMutation
             | Self::Miri
             | Self::Fuzz
-            | Self::Final => Vec::new(),
+            | Self::Final
+            | Self::Windows => Vec::new(),
         }
     }
 }
@@ -146,6 +156,10 @@ pub fn full_parts() -> Vec<Part> {
     parts.push(Part::Final);
     parts
 }
+
+/// The platform parts: each runs, on another platform than the matrix's, steps the parts of
+/// [`full_parts`] already run ([`parts_gate`]).
+pub const PLATFORM_PARTS: [Part; 1] = [Part::Windows];
 
 /// Where the final part reads the unviable mutants of the shard `part` (named as by
 /// [`Part::name`]).
@@ -263,6 +277,9 @@ pub fn part_steps(part: Part, jobs: NonZeroUsize) -> Vec<Step> {
                 Some(step)
             }
             (Role::Setup(setup), _) => needs.contains(&setup).then_some(step),
+            (Role::Proof(Part::Rust), Part::Windows) => {
+                windows_tests().contains(&step).then_some(step)
+            }
             (Role::Proof(owner), _) => (owner == part).then_some(step),
             (Role::Sharded, Part::Mutation(shard)) => Some(Step {
                 name: format!("{} (shard {}/{MUTATION_SHARDS})", step.name, shard.index()),
@@ -291,7 +308,12 @@ pub fn part_steps(part: Part, jobs: NonZeroUsize) -> Vec<Step> {
             ) => None,
         })
         .collect();
-    preflighted(steps)
+    let windows = if part == Part::Windows {
+        Windows::Accepted
+    } else {
+        Windows::Refused
+    };
+    preflighted(steps, windows)
 }
 
 /// The gate `whole`, of the reports of `package`, run over the reports of its halves
@@ -564,6 +586,26 @@ pub(crate) fn shard_problems(
     problems
 }
 
+/// The problems of the steps of `part`, a platform part, that stand for no step of the
+/// matrix's `parts`: a platform part only repeats them.
+fn unrepeated(parts: &[(String, Vec<Step>)], part: &str, steps: &[Step]) -> Vec<String> {
+    steps
+        .iter()
+        .filter(|step| {
+            !parts
+                .iter()
+                .flat_map(|(_, matrix)| matrix)
+                .any(|repeated| stands_for(repeated, step))
+        })
+        .map(|step| {
+            format!(
+                "{part}: `{}` runs in no part of the matrix, which a platform part only repeats",
+                step.name
+            )
+        })
+        .collect()
+}
+
 /// The reports of unviable mutants the gate over the shards must read: the shards' in order,
 /// then each workspace apart's, from each part that runs its mutants.
 fn unviable_reports(full: &[Step], origins: &Origins) -> Vec<String> {
@@ -613,7 +655,9 @@ fn unviable_reports(full: &[Step], origins: &Origins) -> Vec<String> {
 /// [`ApartWorkspace::ALL`], from the part that runs its mutants ([`apart_unviable_report`]); a
 /// step run in halves, as one run in shards; and a gate
 /// over the halves, reading the report of every part that runs a half of its package
-/// ([`half_report`]), in the order of the halves. Part names are unique.
+/// ([`half_report`]), in the order of the halves. Each step of a part of `platform` (a platform
+/// part, [`PLATFORM_PARTS`]) stands for a step of one of `parts`, which it repeats on its
+/// platform. Part names are unique, across `parts` and `platform`.
 ///
 /// It does not prove when a part runs: that the final part runs after every other one, the
 /// gates over the halves after the halves among them, is the workflow's (its final job needs
@@ -622,17 +666,19 @@ fn unviable_reports(full: &[Step], origins: &Origins) -> Vec<String> {
 /// So no step of the full check is lost or proven twice, and no part runs a step the full
 /// check does not (cargo-mutants itself splits the mutants exactly among the shards; Stryker
 /// makes the mutants of a file from that file alone, and the scope gate holds the halves to a
-/// partition of every file it mutates, a test-named one too).
+/// partition of every file it mutates, a test-named one too), and a platform part, which the matrix of `parts` does not run, is
+/// never the one part that runs a step.
 ///
 /// # Errors
 ///
 /// Returns every step run in no part or in several, every shard or half missing or repeated,
 /// every gate over halves reading other reports, every
-/// step of a part that stands for none of `full` or runs out of its order, and every
-/// repeated part name.
+/// step of a part that stands for none of `full` or runs out of its order, every step of a
+/// platform part that stands for no step of `parts`, and every repeated part name.
 pub fn parts_gate(
     full: &[Step],
     parts: &[(String, Vec<Step>)],
+    platform: &[(String, Vec<Step>)],
     preparation: &[String],
 ) -> Result<(), Failure> {
     let mut problems = Vec::new();
@@ -658,6 +704,12 @@ pub fn parts_gate(
             }
             last = Some(index);
         }
+    }
+    for (part, steps) in platform {
+        if !names.insert(part) {
+            problems.push(format!("two parts are named {part}"));
+        }
+        problems.extend(unrepeated(parts, part, steps));
     }
     let reports = unviable_reports(full, &origins);
     for (index, (step, whole)) in full.iter().zip(&origins.whole).enumerate() {

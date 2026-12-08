@@ -2768,6 +2768,29 @@ fn apart_mutants_line(workspace: crate::ApartWorkspace, scope: &[String]) -> Str
     )
 }
 
+/// A preflight as [`command_lines`] shows it: what it does not require or accepts beyond
+/// the default named, then the tools it requires when they are not every tool.
+fn preflight_line(preflight: &crate::Preflight) -> String {
+    let mut line = [
+        Some("preflight"),
+        (preflight.driver() == crate::GpuDriver::Unneeded).then_some("no GPU driver"),
+        (preflight.windows() == crate::Windows::Accepted).then_some("Windows accepted"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(", ");
+    if preflight.tools().len() < crate::TOOLS.len() {
+        let tools: Vec<String> = preflight
+            .tools()
+            .iter()
+            .map(|tool| format!("{tool:?}"))
+            .collect();
+        line = format!("{line} ({})", tools.join(" "));
+    }
+    line
+}
+
 pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
     steps
         .iter()
@@ -2856,10 +2879,7 @@ pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
             Action::SupplyChainGate => "supply chain gate".to_owned(),
             Action::CpuReferenceGate => "CPU reference gate".to_owned(),
             Action::BuildTimeGate => "build-time code gate".to_owned(),
-            Action::Preflight(crate::GpuDriver::Required, _) => "preflight".to_owned(),
-            Action::Preflight(crate::GpuDriver::Unneeded, _) => {
-                "preflight, no GPU driver".to_owned()
-            }
+            Action::Preflight(preflight, _) => preflight_line(preflight),
             Action::MutantLeftGate => "mutant left gate".to_owned(),
             Action::HistoryGate => "history gate".to_owned(),
             Action::WorkflowGate => "workflow gate".to_owned(),

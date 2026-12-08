@@ -57,6 +57,7 @@ allow node as "Web Audio node" -- the browser's audio graph, not a patch
 allow node as "node scripts/benchmarks.ts" -- the Node.js command that runs the benchmark command, named by its usage
 allow node as "node src/bin.ts" -- the Node.js command that runs the oracle, named by its usage
 allow node as "node apps/roadmap/src/cli/bin.ts" -- the Node.js command the root's roadmap script runs, named as the script writes it
+allow node as "node --version" -- the Node.js program asked for its version by the preflight
 allow node in crates/xtask/src/hints_tests.rs -- the Node.js program, a prefix of the commands a hint may name, and its near misses
 allow node in bindings/audio-wasm/ts/web.ts -- the main-thread API of Web Audio: every node there is an `AudioNode`, never a box
 allow node in bindings/audio-wasm/ts/worklet/processors.ts -- the processors of Web Audio nodes: the node options are `AudioWorkletNode` options
@@ -67,7 +68,6 @@ allow node in bindings/audio-wasm/test/types/ -- compiler fixtures about `Marked
 allow node in crates/xtask/src/lib_tests.rs -- the vocabulary file the fake runner serves (FAKE_WORDS), a rule of this gate
 allow node in crates/xtask/src/vocabulary_tests.rs -- the tests of this gate, whose fixtures hold the refused words on purpose
 allow node in crates/xtask/src/logical_text_tests.rs -- the rewrap law's fixtures of this gate, which hold the refused words on purpose
-allow node in crates/xtask/src/cli_tests.rs -- Node.js, the tool the preflight asks for its version and that runs the benchmarks script
 allow node in apps/playground/test/fakes.ts -- the fake Web Audio nodes the tests of the player drive
 
 forbid object -> box in crates/audio-core/ crates/audio-boxes/ crates/audio-patch/ crates/audio-testkit/ crates/audio-hash/ crates/audio-cli/ crates/audio-host/ bindings/audio-wasm/src/ crates/visual-*/ bindings/visual-wasm/src/ bindings/visual-wasm/ts/ spec/ conformance/ GLOSSARY.md -- GLOSSARY.md: one processing unit of a patch is a box (the `Object` trait keeps its name until #32 step 15)

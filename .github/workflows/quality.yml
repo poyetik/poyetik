@@ -240,10 +240,56 @@ jobs:
             apps/*/test-results
           if-no-files-found: ignore
 
+  windows:
+    name: windows
+    # The tests of the GPU workspace and of the WGSL tools on Windows, Direct3D 12 on WARP, its
+    # software adapter, on full runs only. WARP is pinned (Microsoft.Direct3D.WARP on NuGet, its
+    # SHA-256 checked, copied beside the test programs, which Windows loads before System32's):
+    # a test-only tool, never shipped. Its license, the Microsoft Software License Terms of
+    # Microsoft Direct3D WARP, allows using it to test on Windows and forbids distributing it,
+    # so it is downloaded on each run and removed before the Rust cache is saved (the
+    # maintainer's decision of 2026-11-29). Its version and hash are xtask's `WARP`.
+    needs: parts
+    if: needs.parts.outputs.full == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The runner's processor
+        shell: pwsh
+        run: Get-CimInstance Win32_Processor | Select-Object -ExpandProperty Name
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: windows
+          workspaces: |
+            crates/visual-gpu -> target
+            tooling/wgsl -> target
+          cache-on-failure: true
+      - name: Install WARP 1.0.22, pinned
+        shell: bash
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/warp.nupkg" https://www.nuget.org/api/v2/package/Microsoft.Direct3D.WARP/1.0.22
+          cd "$RUNNER_TEMP"
+          echo "afc058f4d1066edc4231a38f3ab3592b1930f7287d4ac700e6a056e0874bb0be  warp.nupkg" | sha256sum -c
+          tar -xf warp.nupkg build/native/bin/x64/d3d10warp.dll
+          sha256sum build/native/bin/x64/d3d10warp.dll
+          cd "$GITHUB_WORKSPACE"
+          for dir in crates/visual-gpu/target/debug crates/visual-gpu/target/debug/deps tooling/wgsl/target/debug tooling/wgsl/target/debug/deps; do mkdir -p "$dir"; cp "$RUNNER_TEMP/build/native/bin/x64/d3d10warp.dll" "$dir"; done
+      - name: cargo xtask check --full --part windows, then WARP removed
+        shell: bash
+        run: |
+          cargo xtask check --full --part windows && checked=0 || checked=$?
+          rm -f crates/visual-gpu/target/debug/d3d10warp.dll crates/visual-gpu/target/debug/deps/d3d10warp.dll tooling/wgsl/target/debug/d3d10warp.dll tooling/wgsl/target/debug/deps/d3d10warp.dll
+          exit "$checked"
+
   final:
     name: final
     # Once every part has passed, and only when every part ran: what needs them all.
-    needs: [parts, check]
+    needs: [parts, check, windows]
     if: needs.parts.outputs.full == 'true'
     runs-on: ubuntu-24.04
     # Set by the same rule as the parts' timeout, from this job's own time.

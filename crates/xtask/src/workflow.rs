@@ -5,8 +5,8 @@ use crate::{
     preflight::{BUILT_FROM_SOURCE, NODE_FLOOR, PINNED_TOOLS, node_release, supported},
     steps::{Failure, step_verdict},
     workspace::{
-        COVERAGE_DIR, CargoWorkspace, NIGHTLY_TOOLCHAIN, PACKAGES, Package, UNVIABLE_REPORT,
-        UNVIABLE_UPLOAD, typescript_reports,
+        ApartWorkspace, COVERAGE_DIR, CargoWorkspace, NIGHTLY_TOOLCHAIN, PACKAGES, Package,
+        UNVIABLE_REPORT, UNVIABLE_UPLOAD, typescript_reports,
     },
 };
 
@@ -266,6 +266,47 @@ pub fn workflow_concurrency() -> [String; 3] {
 /// still receives GitHub's weekly updates, which no workflow can pin.
 pub const RUNNER: &str = "ubuntu-24.04";
 
+/// The runner of the Windows job ([`Part::Windows`]): Windows Server 2025, named rather than
+/// `windows-latest`, which GitHub moves to newer images.
+pub(crate) const WINDOWS_RUNNER: &str = "windows-2025";
+
+/// The timeout of the Windows job, in minutes: two cold builds of wgpu's tree and the tests
+/// on WARP, a guard against a hung job until a run measures it.
+pub(crate) const WINDOWS_TIMEOUT: u32 = 90;
+
+/// WARP, Direct3D 12's software adapter, which the Windows job's tests run on: the version
+/// of Microsoft's `Microsoft.Direct3D.WARP` package on nuget.org, and the SHA-256 of that
+/// package, computed 2026-11-29 from nuget.org's download (15,564,228 bytes).
+///
+/// Pinned, so that a change on Windows between runs comes from the repository, not from the
+/// runner's image, whose own WARP (in System32) Windows loads only when no copy stands
+/// beside the program: the job copies the package's `d3d10warp.dll` beside the test
+/// programs of each workspace apart ([`warp_dirs`]), as wgpu's own CI does, and logs its
+/// hash. A test-only tool, never shipped: its license, the Microsoft Software License Terms
+/// of Microsoft Direct3D WARP, allows installing and using it to develop and test
+/// applications on Windows, and forbids distributing it, so the job downloads it on each run
+/// and removes it before the Rust cache is saved (the maintainer's decision of 2026-11-29).
+pub(crate) const WARP: (&str, &str) = (
+    "1.0.22",
+    "afc058f4d1066edc4231a38f3ab3592b1930f7287d4ac700e6a056e0874bb0be",
+);
+
+/// Where the Windows job copies WARP: beside the test programs of each workspace apart,
+/// where Cargo builds them (the debug profile's directory and its `deps`).
+#[must_use]
+pub(crate) fn warp_dirs() -> Vec<String> {
+    ApartWorkspace::ALL
+        .into_iter()
+        .flat_map(|apart| {
+            let dir = apart.dir();
+            [
+                format!("{dir}/target/debug"),
+                format!("{dir}/target/debug/deps"),
+            ]
+        })
+        .collect()
+}
+
 /// The timeout of the job reading the parts, of each job of the check's matrix, then of
 /// the final job, in minutes.
 ///
@@ -468,14 +509,23 @@ pub fn workflow_text() -> Vec<String> {
             .into_iter()
             .map(|path| format!("            {path}")),
     );
+    lines.extend(["          if-no-files-found: ignore".to_owned()]);
+    lines.extend(windows_job(every));
+    lines.extend(final_job(every, final_timeout));
+    lines
+}
+
+/// The final job, held by `every` (a full run), within `timeout` minutes: after every other
+/// job, the gates over every part's reports ([`Part::Final`]).
+fn final_job(every: &str, timeout: u32) -> Vec<String> {
+    let mut lines = Vec::new();
     lines.extend([
-        "          if-no-files-found: ignore".to_owned(),
         "  final:".to_owned(),
         format!("    name: {}", Part::Final.name()),
-        "    needs: [parts, check]".to_owned(),
+        format!("    needs: [parts, check, {}]", Part::Windows.name()),
         format!("    {every}"),
         format!("    runs-on: {RUNNER}"),
-        format!("    timeout-minutes: {final_timeout}"),
+        format!("    timeout-minutes: {timeout}"),
         "    steps:".to_owned(),
     ]);
     lines.extend(tool_steps(false));
@@ -566,6 +616,76 @@ fn split_downloads() -> Vec<String> {
         })
         .collect()
 }
+
+/// The Windows job, held by `full` (a full run only, like the final job): the Windows part
+/// ([`Part::Windows`]) on [`WINDOWS_RUNNER`], its tests on the pinned [`WARP`], downloaded
+/// and checked in the runner's temporary directory, outside the working tree the part
+/// records, then copied beside the test programs ([`warp_dirs`]) and removed in the step that runs the check,
+/// whatever it found, its exit code kept, before the Rust cache saves them (no condition
+/// of its own, so the workflow holds only [`WORKFLOW_CONDITIONS`]). It installs only what the part's preflight requires: git and grep
+/// come with the runner's image, rustup's toolchain is the pinned one.
+pub(crate) fn windows_job(full: &str) -> Vec<String> {
+    let windows = Part::Windows.name();
+    let (version, sha256) = WARP;
+    let dirs = warp_dirs();
+    let mut lines = vec![
+        format!("  {windows}:"),
+        format!("    name: {windows}"),
+        "    needs: parts".to_owned(),
+        format!("    {full}"),
+        format!("    runs-on: {WINDOWS_RUNNER}"),
+        format!("    timeout-minutes: {WINDOWS_TIMEOUT}"),
+        "    steps:".to_owned(),
+        "      - uses: actions/checkout@".to_owned(),
+        "        with:".to_owned(),
+        "          persist-credentials: false".to_owned(),
+        "      - name: The runner's processor".to_owned(),
+        "        shell: pwsh".to_owned(),
+        "        run: Get-CimInstance Win32_Processor | Select-Object -ExpandProperty Name"
+            .to_owned(),
+        "      - name: Install the Rust toolchain".to_owned(),
+        "        run: rustup toolchain install".to_owned(),
+        "      - uses: Swatinem/rust-cache@".to_owned(),
+        "        with:".to_owned(),
+        format!("          key: {windows}"),
+        "          workspaces: |".to_owned(),
+    ];
+    lines.extend(ApartWorkspace::ALL.map(|apart| format!("            {} -> target", apart.dir())));
+    lines.extend([
+        "          cache-on-failure: true".to_owned(),
+        format!("      - name: Install WARP {version}, pinned"),
+        "        shell: bash".to_owned(),
+        "        run: |".to_owned(),
+        format!(
+            "          curl -fsSL --retry 3 -o \"$RUNNER_TEMP/warp.nupkg\" https://www.nuget.org/api/v2/package/Microsoft.Direct3D.WARP/{version}"
+        ),
+        "          cd \"$RUNNER_TEMP\"".to_owned(),
+        format!("          echo \"{sha256}  warp.nupkg\" | sha256sum -c"),
+        format!("          tar -xf warp.nupkg {WARP_DLL}"),
+        format!("          sha256sum {WARP_DLL}"),
+        "          cd \"$GITHUB_WORKSPACE\"".to_owned(),
+        format!(
+            "          for dir in {}; do mkdir -p \"$dir\"; cp \"$RUNNER_TEMP/{WARP_DLL}\" \"$dir\"; done",
+            dirs.join(" ")
+        ),
+        format!("      - name: cargo xtask check --full --part {windows}, then WARP removed"),
+        "        shell: bash".to_owned(),
+        "        run: |".to_owned(),
+        format!("          cargo xtask check --full --part {windows} && checked=0 || checked=$?"),
+        format!(
+            "          rm -f {}",
+            dirs.iter()
+                .map(|dir| format!("{dir}/d3d10warp.dll"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+        "          exit \"$checked\"".to_owned(),
+    ]);
+    lines
+}
+
+/// The DLL of WARP's package the Windows job uses: the x64 one.
+const WARP_DLL: &str = "build/native/bin/x64/d3d10warp.dll";
 
 /// Whether `found`, a line of the workflow, is `expected`, a line of [`workflow_text`]: the
 /// same text, but that a line using an action (ending with `@`) is followed by a full

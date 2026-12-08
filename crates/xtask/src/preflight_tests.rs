@@ -25,8 +25,24 @@ const CLEAN: crate::Environment = crate::Environment {
 /// A root manifest naming the pnpm release the fake's `pnpm` answers ([`tool_answer`]).
 const MANIFEST: &str = r#"{"packageManager": "pnpm@1.2.3+sha512.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#;
 
-/// What every command's preflight requires: a Vulkan driver on Linux.
-const REQUIRED: crate::GpuDriver = crate::GpuDriver::Required;
+/// The preflight of every command: every tool, a Vulkan driver required, Windows refused.
+fn required(
+    answers: &[Result<String, CommandFailure>],
+    node_version: &str,
+    toolchain: &str,
+    manifest: &str,
+    environment: &crate::Environment,
+) -> Result<(), Failure> {
+    preflight_gate(
+        answers,
+        node_version,
+        toolchain,
+        manifest,
+        environment,
+        &crate::Preflight::every(),
+        crate::MutationRun::Absent,
+    )
+}
 
 #[test]
 fn checks_the_tools_and_the_platform_first() {
@@ -43,7 +59,7 @@ fn checks_the_tools_and_the_platform_first() {
             .collect()
     };
     assert_eq!(
-        preflight_gate(
+        required(
             &present("v22.23.4\n"),
             "22.23.4\n",
             TOOLCHAIN,
@@ -51,9 +67,7 @@ fn checks_the_tools_and_the_platform_first() {
             &crate::Environment {
                 os: "macos",
                 ..CLEAN
-            },
-            REQUIRED,
-            crate::MutationRun::Absent
+            }
         ),
         Ok(()),
         "the release of .node-version"
@@ -66,15 +80,7 @@ fn checks_the_tools_and_the_platform_first() {
         ("v22.23.4", "22.23"),
     ] {
         assert_eq!(
-            preflight_gate(
-                &present(node),
-                pinned,
-                TOOLCHAIN,
-                MANIFEST,
-                &CLEAN,
-                REQUIRED,
-                crate::MutationRun::Absent
-            ),
+            required(&present(node), pinned, TOOLCHAIN, MANIFEST, &CLEAN),
             found(
                 "the checks cannot run here",
                 &[format!(
@@ -86,7 +92,7 @@ fn checks_the_tools_and_the_platform_first() {
         );
     }
     let mut missing = present("v22.23.4");
-    missing[5] = Err(CommandFailure {
+    missing[6] = Err(CommandFailure {
         line: "cargo mutants --version".to_owned(),
         failed: Failed::Ended {
             exit: Exit::Code(101_i32),
@@ -94,12 +100,23 @@ fn checks_the_tools_and_the_platform_first() {
         },
     });
     assert_eq!(
-        preflight_gate(&missing, "22.23.4", TOOLCHAIN, MANIFEST, &crate::Environment { os: "windows", ..CLEAN }, REQUIRED, crate::MutationRun::Absent),
+        required(&missing, "22.23.4", TOOLCHAIN, MANIFEST, &crate::Environment { os: "windows", ..CLEAN }),
         found("the checks cannot run here", &[
             "the checks run on macOS and Linux: on Windows, run them in WSL2".to_owned(),
             "`cargo mutants --version` exited with code 101: error: no such command: `mutants`; to install: cargo install --locked cargo-mutants@27.1.0".to_owned(),
         ]),
         "platform, and a missing tool with its own reason and how to install it"
+    );
+    assert_eq!(
+        preflight_gate(&missing, "22.23.4", TOOLCHAIN, MANIFEST, &crate::Environment { os: "windows", ..CLEAN }, &crate::Preflight::of(
+                &crate::TOOLS.map(|tool| tool.id),
+                crate::GpuDriver::Required,
+                crate::Windows::Accepted
+            ), crate::MutationRun::Absent),
+        found("the checks cannot run here", &[
+            "`cargo mutants --version` exited with code 101: error: no such command: `mutants`; to install: cargo install --locked cargo-mutants@27.1.0".to_owned(),
+        ]),
+        "Windows accepted where the Windows part runs, every tool still required"
     );
     assert_eq!(
         crate::NODE_FLOOR,
@@ -121,14 +138,12 @@ fn requires_prlimit_on_linux_only() {
     assert_eq!(crate::TOOLS[at].args, ["--version"], "asked its version");
     for os in ["linux", "macos"] {
         assert_eq!(
-            preflight_gate(
+            required(
                 &answers,
                 "22.23.4",
                 TOOLCHAIN,
                 MANIFEST,
-                &crate::Environment { os, ..CLEAN },
-                REQUIRED,
-                crate::MutationRun::Absent
+                &crate::Environment { os, ..CLEAN }
             ),
             Ok(()),
             "{os}: installed"
@@ -139,7 +154,7 @@ fn requires_prlimit_on_linux_only() {
         failed: Failed::NotStarted("No such file or directory (os error 2)".to_owned()),
     });
     assert_eq!(
-        preflight_gate(
+        required(
             &answers,
             "22.23.4",
             TOOLCHAIN,
@@ -147,23 +162,13 @@ fn requires_prlimit_on_linux_only() {
             &crate::Environment {
                 os: "macos",
                 ..CLEAN
-            },
-            REQUIRED,
-            crate::MutationRun::Absent
+            }
         ),
         Ok(()),
         "not read off Linux, where the mutation tests run without it"
     );
     assert_eq!(
-        preflight_gate(
-            &answers,
-            "22.23.4",
-            TOOLCHAIN,
-            MANIFEST,
-            &CLEAN,
-            REQUIRED,
-            crate::MutationRun::Absent
-        ),
+        required(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN),
         failed(
             "the checks cannot run here: cannot run `prlimit --version`: No such file or \
              directory (os error 2); to install: install util-linux (its prlimit bounds the \
@@ -187,7 +192,7 @@ fn requires_a_vulkan_driver_on_linux_only() {
         ..CLEAN
     };
     assert_eq!(
-        preflight_gate(
+        required(
             &answers,
             "22.23.4",
             TOOLCHAIN,
@@ -195,23 +200,13 @@ fn requires_a_vulkan_driver_on_linux_only() {
             &crate::Environment {
                 os: "macos",
                 ..missing.clone()
-            },
-            REQUIRED,
-            crate::MutationRun::Absent
+            }
         ),
         Ok(()),
         "not read off Linux, where Metal needs no driver to install"
     );
     assert_eq!(
-        preflight_gate(
-            &answers,
-            "22.23.4",
-            TOOLCHAIN,
-            MANIFEST,
-            &missing,
-            REQUIRED,
-            crate::MutationRun::Absent
-        ),
+        required(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &missing),
         failed(
             "the checks cannot run here: no Vulkan driver declared to the loader (searched \
              /etc/vulkan/icd.d, /usr/share/vulkan/icd.d; VK_DRIVER_FILES and VK_ICD_FILENAMES \
@@ -223,15 +218,7 @@ fn requires_a_vulkan_driver_on_linux_only() {
         "missing on Linux, with where the loader looked and how to install one"
     );
     assert_eq!(
-        preflight_gate(
-            &answers,
-            "22.23.4",
-            TOOLCHAIN,
-            MANIFEST,
-            &CLEAN,
-            REQUIRED,
-            crate::MutationRun::Absent
-        ),
+        required(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN),
         Ok(()),
         "a driver declared"
     );
@@ -242,7 +229,11 @@ fn requires_a_vulkan_driver_on_linux_only() {
             TOOLCHAIN,
             MANIFEST,
             &missing,
-            crate::GpuDriver::Unneeded,
+            &crate::Preflight::of(
+                &crate::TOOLS.map(|tool| tool.id),
+                crate::GpuDriver::Unneeded,
+                crate::Windows::Refused
+            ),
             crate::MutationRun::Absent
         ),
         Ok(()),
@@ -532,14 +523,12 @@ fn requires_the_rust_release_of_the_toolchain_file() {
             .collect()
     };
     assert_eq!(
-        preflight_gate(
+        required(
             &answers("rustc 1.99.1 (58cf8f9c3 2026-10-13)\n"),
             "22.23.4",
             TOOLCHAIN,
             MANIFEST,
-            &CLEAN,
-            REQUIRED,
-            crate::MutationRun::Absent
+            &CLEAN
         ),
         Ok(()),
         "the channel of rust-toolchain.toml"
@@ -558,15 +547,7 @@ fn requires_the_rust_release_of_the_toolchain_file() {
     ] {
         let channel = crate::toolchain_channel(toolchain).unwrap_or_default();
         assert_eq!(
-            preflight_gate(
-                &answers(rustc),
-                "22.23.4",
-                toolchain,
-                MANIFEST,
-                &CLEAN,
-                REQUIRED,
-                crate::MutationRun::Absent
-            ),
+            required(&answers(rustc), "22.23.4", toolchain, MANIFEST, &CLEAN),
             found(
                 "the checks cannot run here",
                 &[format!(
@@ -584,14 +565,12 @@ fn requires_the_rust_release_of_the_toolchain_file() {
     ] {
         assert_eq!(crate::toolchain_channel(toolchain), None, "{toolchain:?}");
         assert_eq!(
-            preflight_gate(
+            required(
                 &answers("rustc 1.99.1 (58cf8f9c3 2026-10-13)"),
                 "22.23.4",
                 toolchain,
                 MANIFEST,
-                &CLEAN,
-                REQUIRED,
-                crate::MutationRun::Absent
+                &CLEAN
             ),
             found(
                 "the checks cannot run here",
@@ -690,15 +669,7 @@ fn refuses_what_changes_cargo_from_outside_the_repository() {
             .to_owned(),
     );
     assert_eq!(
-        preflight_gate(
-            &answers,
-            "22.23.4",
-            TOOLCHAIN,
-            MANIFEST,
-            &hostile,
-            REQUIRED,
-            crate::MutationRun::Absent
-        ),
+        required(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &hostile),
         found("the checks cannot run here", &problems),
         "each by name"
     );
@@ -895,23 +866,15 @@ fn refuses_cargo_tools_at_other_versions() {
         .map(|tool| Ok(tool_answer(tool.program, tool.args.first().copied())))
         .collect();
     assert_eq!(
-        preflight_gate(
-            &answers,
-            "22.23.4",
-            TOOLCHAIN,
-            MANIFEST,
-            &CLEAN,
-            REQUIRED,
-            crate::MutationRun::Absent
-        ),
+        required(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN),
         Ok(()),
         "the pinned versions"
     );
     let mut older = answers;
-    older[5] = Ok("cargo-mutants 26.0.0\n".to_owned());
-    older[6] = Ok("cargo-deny".to_owned());
+    older[6] = Ok("cargo-mutants 26.0.0\n".to_owned());
+    older[7] = Ok("cargo-deny".to_owned());
     assert_eq!(
-        preflight_gate(&older, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN, REQUIRED, crate::MutationRun::Absent),
+        required(&older, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN),
         found("the checks cannot run here", &[
             "cargo-mutants 26.0.0 is installed, the checks need cargo-mutants 27.1.0: \
              cargo install --locked cargo-mutants@27.1.0".to_owned(),
@@ -999,16 +962,7 @@ fn reads_node_releases_alike_everywhere() {
             })
             .collect();
         assert_eq!(
-            preflight_gate(
-                &answers,
-                text,
-                TOOLCHAIN,
-                MANIFEST,
-                &CLEAN,
-                REQUIRED,
-                crate::MutationRun::Absent
-            )
-            .is_ok(),
+            required(&answers, text, TOOLCHAIN, MANIFEST, &CLEAN).is_ok(),
             crate::workflow_gate(&[crate::WORKFLOW.to_owned()], QUALITY, text).is_ok(),
             "{text:?}: the same verdict from the preflight and the workflow gate"
         );
@@ -1549,15 +1503,7 @@ fn says_what_each_gpu_and_loader_variable_changes() {
         foreign_library_dirs: Vec::new(),
     };
     assert_eq!(
-        preflight_gate(
-            &answers,
-            "22.23.4",
-            TOOLCHAIN,
-            MANIFEST,
-            &environment,
-            REQUIRED,
-            crate::MutationRun::Absent
-        ),
+        required(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &environment),
         found(
             "the checks cannot run here",
             &[
@@ -1686,15 +1632,7 @@ fn refuses_what_changes_how_a_runtime_runs_the_checks() {
         foreign_library_dirs: Vec::new(),
     };
     assert_eq!(
-        preflight_gate(
-            &answers,
-            "22.23.4",
-            TOOLCHAIN,
-            MANIFEST,
-            &environment,
-            REQUIRED,
-            crate::MutationRun::Absent
-        ),
+        required(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &environment),
         found(
             "the checks cannot run here",
             &[
@@ -1844,7 +1782,7 @@ fn refuses_the_settings_of_the_checks_other_tools() {
             TOOLCHAIN,
             MANIFEST,
             &environment,
-            REQUIRED,
+            &crate::Preflight::every(),
             crate::MutationRun::Absent
         ),
         found(
@@ -1945,7 +1883,7 @@ fn refuses_a_shared_target_to_a_command_that_starts_cargo_mutants_alone() {
                 variables: variables.iter().map(|name| (*name).to_owned()).collect(),
                 ..CLEAN
             },
-            REQUIRED,
+            &crate::Preflight::every(),
             mutation,
         )
     };
@@ -2099,14 +2037,12 @@ fn runs_pnpm_only_at_the_release_package_manager_names() {
             .collect()
     };
     assert_eq!(
-        preflight_gate(
+        required(
             &answering("1.2.3\n"),
             "22.23.4",
             TOOLCHAIN,
             MANIFEST,
-            &CLEAN,
-            REQUIRED,
-            crate::MutationRun::Absent
+            &CLEAN
         ),
         Ok(()),
         "the release of packageManager"
@@ -2122,15 +2058,7 @@ fn runs_pnpm_only_at_the_release_package_manager_names() {
                   packageManager names";
     for pnpm in ["1.2.4", "1.2.2", "10.18.3", "1.2", "v1.2.3", "garbage"] {
         assert_eq!(
-            preflight_gate(
-                &answering(pnpm),
-                "22.23.4",
-                TOOLCHAIN,
-                MANIFEST,
-                &CLEAN,
-                REQUIRED,
-                crate::MutationRun::Absent
-            ),
+            required(&answering(pnpm), "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN),
             found(
                 "the checks cannot run here",
                 &[format!(
@@ -2143,15 +2071,7 @@ fn runs_pnpm_only_at_the_release_package_manager_names() {
     }
     for text in [manifest("pnpm@1.2.3"), "{}".to_owned()] {
         assert_eq!(
-            preflight_gate(
-                &answering("1.2.3"),
-                "22.23.4",
-                TOOLCHAIN,
-                &text,
-                &CLEAN,
-                REQUIRED,
-                crate::MutationRun::Absent
-            ),
+            required(&answering("1.2.3"), "22.23.4", TOOLCHAIN, &text, &CLEAN),
             found(
                 "the checks cannot run here",
                 &[
@@ -2444,15 +2364,7 @@ fn names_each_refused_driver_variable_and_library_path_entry() {
         ..CLEAN
     };
     assert_eq!(
-        preflight_gate(
-            &answers,
-            "22.23.4",
-            TOOLCHAIN,
-            MANIFEST,
-            &environment,
-            REQUIRED,
-            crate::MutationRun::Absent
-        ),
+        required(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &environment),
         found(
             "the checks cannot run here",
             &[
@@ -3285,4 +3197,91 @@ fn names_each_manifest_of_a_workspace_apart_it_cannot_read() {
             "{manifest} unread, named"
         );
     }
+}
+
+#[test]
+fn requires_the_tools_it_names_with_what_each_needs_and_reads_no_other_answer() {
+    use crate::ToolId::{Cargo, Fuzz, Git, Grep, Miri, Nightly, Node, Pnpm, Rustc};
+    let of = |used: &[crate::ToolId]| {
+        crate::Preflight::of(used, crate::GpuDriver::Unneeded, crate::Windows::Accepted)
+    };
+    assert_eq!(of(&[Pnpm]).tools(), [Node, Pnpm], "pnpm runs on Node.js");
+    assert_eq!(
+        of(&[Miri, Git, Miri]).tools(),
+        [Git, Cargo, Nightly, Miri, Rustc],
+        "Miri on the nightly toolchain, Cargo and its compiler, each once, in the order of the \
+         tools"
+    );
+    assert_eq!(
+        of(&[Fuzz]).tools(),
+        [Cargo, Nightly, Fuzz, Rustc],
+        "cargo-fuzz builds with the nightly toolchain"
+    );
+    assert_eq!(of(&[]).tools(), [], "nothing used, nothing required");
+    assert_eq!(
+        crate::Preflight::every().tools(),
+        crate::TOOLS.map(|tool| tool.id),
+        "every command's: every tool"
+    );
+    // Every tool but git, grep, Cargo and the compiler missing: a part that runs only them,
+    // on Windows, passes.
+    // The answers of the tools each preflight requires, in their order: git, grep, Cargo and
+    // the compiler installed, Node.js and pnpm missing.
+    let installed = |program: &str, args: &[&str]| Ok(tool_answer(program, args.first().copied()));
+    let missing = |line: &str| {
+        Err(CommandFailure {
+            line: line.to_owned(),
+            failed: Failed::NotStarted("not found".to_owned()),
+        })
+    };
+    let windows = crate::Environment {
+        os: "windows",
+        ..CLEAN
+    };
+    assert_eq!(
+        preflight_gate(
+            &[
+                installed("git", &["--version"]),
+                installed("grep", &["--version"]),
+                installed("cargo", &["--version"]),
+                installed("rustc", &["--version"]),
+            ],
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &windows,
+            &of(&[Git, Grep, Cargo]),
+            crate::MutationRun::Absent
+        ),
+        Ok(()),
+        "only the tools it requires asked, on Windows where it accepts it"
+    );
+    assert_eq!(
+        preflight_gate(
+            &[
+                installed("git", &["--version"]),
+                installed("grep", &["--version"]),
+                missing("node --version"),
+                missing("pnpm --version"),
+            ],
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &windows,
+            &of(&[Git, Grep, Pnpm]),
+            crate::MutationRun::Absent
+        ),
+        found(
+            "the checks cannot run here",
+            &[
+                "cannot run `node --version`: not found; to install: install the Node.js \
+                 release of .node-version (fnm, nvm and volta read it)"
+                    .to_owned(),
+                "cannot run `pnpm --version`: not found; to install: corepack enable (which \
+                 gives the pnpm release packageManager names in package.json)"
+                    .to_owned(),
+            ]
+        ),
+        "a tool it requires, and what that tool needs, each refused when missing"
+    );
 }

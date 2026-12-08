@@ -749,6 +749,8 @@ impl core::fmt::Display for Install {
 /// A tool the checks run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tool {
+    /// Which tool it is, as the steps that run it name it ([`Action::tools`](crate::Action::tools)).
+    pub id: ToolId,
     /// The program.
     pub program: &'static str,
     /// The arguments that make it print its version, proving it is installed.
@@ -759,15 +761,146 @@ pub struct Tool {
     pub install: Install,
 }
 
+/// A tool of [`TOOLS`], as a step names what it runs ([`Action::tools`](crate::Action::tools)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ToolId {
+    /// git.
+    Git,
+    /// grep.
+    Grep,
+    /// Cargo, on the pinned toolchain.
+    Cargo,
+    /// Cargo on the [`NIGHTLY_TOOLCHAIN`].
+    Nightly,
+    /// Miri, a component of the [`NIGHTLY_TOOLCHAIN`].
+    Miri,
+    /// cargo-llvm-cov.
+    LlvmCov,
+    /// cargo-mutants.
+    Mutants,
+    /// cargo-deny.
+    Deny,
+    /// cargo-nextest.
+    Nextest,
+    /// cargo-fuzz.
+    Fuzz,
+    /// Node.js.
+    Node,
+    /// pnpm.
+    Pnpm,
+    /// prlimit, on Linux ([`Need::PresentOnLinux`]).
+    Prlimit,
+    /// The Rust compiler, the release of [`RUST_TOOLCHAIN_FILE`].
+    Rustc,
+    /// tar, which unpacks a vendored crate's published release.
+    Tar,
+}
+
+impl ToolId {
+    /// The tools this one needs to run: the Rust compiler for Cargo (whose toolchain the
+    /// preflight checks through it), Node.js for pnpm, the nightly toolchain for its
+    /// components and for cargo-fuzz, which builds with it.
+    #[must_use]
+    pub const fn needs(self) -> &'static [Self] {
+        match self {
+            Self::Cargo => &[Self::Rustc],
+            Self::Pnpm => &[Self::Node],
+            Self::Miri | Self::LlvmCov | Self::Fuzz => &[Self::Nightly],
+            Self::Nightly | Self::Mutants | Self::Deny | Self::Nextest => &[Self::Cargo],
+            Self::Git | Self::Grep | Self::Node | Self::Prlimit | Self::Rustc | Self::Tar => &[],
+        }
+    }
+}
+
+/// What a preflight requires: the tools of [`TOOLS`] it checks, a Vulkan driver or not, and
+/// whether it accepts Windows.
+///
+/// Every command's requires every tool ([`Preflight::every`]); a part of the full check's
+/// only the tools its steps run, with what they need ([`ToolId::needs`]), derived from them
+/// ([`preflighted`](crate::steps::preflighted)), so that a CI job installs only what its
+/// part runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preflight {
+    /// The tools it checks, each once, in the order of [`TOOLS`].
+    tools: Vec<ToolId>,
+    /// Whether it requires a Vulkan driver on Linux.
+    driver: GpuDriver,
+    /// Whether it accepts Windows.
+    windows: Windows,
+}
+
+impl Preflight {
+    /// Every command's: every tool, a Vulkan driver, Windows refused.
+    #[must_use]
+    pub fn every() -> Self {
+        Self {
+            tools: TOOLS.iter().map(|tool| tool.id).collect(),
+            driver: GpuDriver::Required,
+            windows: Windows::Refused,
+        }
+    }
+
+    /// The preflight requiring `used` and what each needs, in the order of [`TOOLS`],
+    /// `driver` and `windows`.
+    #[must_use]
+    pub fn of(used: &[ToolId], driver: GpuDriver, windows: Windows) -> Self {
+        let (mut needed, mut pending) = (Vec::new(), used.to_vec());
+        while let Some(tool) = pending.pop() {
+            if !needed.contains(&tool) {
+                needed.push(tool);
+                pending.extend_from_slice(tool.needs());
+            }
+        }
+        Self {
+            tools: TOOLS
+                .iter()
+                .map(|tool| tool.id)
+                .filter(|id| needed.contains(id))
+                .collect(),
+            driver,
+            windows,
+        }
+    }
+
+    /// The tools it checks, in the order of [`TOOLS`].
+    #[must_use]
+    pub fn tools(&self) -> &[ToolId] {
+        &self.tools
+    }
+
+    /// Whether it requires a Vulkan driver on Linux.
+    #[must_use]
+    pub const fn driver(&self) -> GpuDriver {
+        self.driver
+    }
+
+    /// Whether it accepts Windows.
+    #[must_use]
+    pub const fn windows(&self) -> Windows {
+        self.windows
+    }
+}
+
 /// The tools the checks run.
-pub const TOOLS: [Tool; 14] = [
+pub const TOOLS: [Tool; 15] = [
     Tool {
+        id: ToolId::Git,
         program: "git",
         args: &["--version"],
         need: Need::Present,
         install: Install::Text("install git"),
     },
     Tool {
+        id: ToolId::Grep,
+        program: "grep",
+        args: &["--version"],
+        need: Need::Present,
+        install: Install::Text(
+            "install grep (its search for a mutant left in place opens every check of the GPU workspace)",
+        ),
+    },
+    Tool {
+        id: ToolId::Cargo,
         program: "cargo",
         args: &["--version"],
         need: Need::Present,
@@ -776,54 +909,63 @@ pub const TOOLS: [Tool; 14] = [
         ),
     },
     Tool {
+        id: ToolId::Nightly,
         program: "cargo",
         args: &[NIGHTLY_TOOLCHAIN, "--version"],
         need: Need::Present,
         install: Install::Nightly(&NIGHTLY_COMPONENTS),
     },
     Tool {
+        id: ToolId::Miri,
         program: "cargo",
         args: &[NIGHTLY_TOOLCHAIN, "miri", "--version"],
         need: Need::Present,
         install: Install::NightlyComponents(&["miri", "rust-src"]),
     },
     Tool {
+        id: ToolId::LlvmCov,
         program: "cargo",
         args: &["llvm-cov", "--version"],
         need: Need::Pinned(PINNED_TOOLS[0]),
         install: Install::Cargo(PINNED_TOOLS[0]),
     },
     Tool {
+        id: ToolId::Mutants,
         program: "cargo",
         args: &["mutants", "--version"],
         need: Need::Pinned(PINNED_TOOLS[1]),
         install: Install::Cargo(PINNED_TOOLS[1]),
     },
     Tool {
+        id: ToolId::Deny,
         program: "cargo",
         args: &["deny", "--version"],
         need: Need::Pinned(PINNED_TOOLS[2]),
         install: Install::Cargo(PINNED_TOOLS[2]),
     },
     Tool {
+        id: ToolId::Nextest,
         program: "cargo",
         args: &["nextest", "--version"],
         need: Need::Pinned(PINNED_TOOLS[3]),
         install: Install::Cargo(PINNED_TOOLS[3]),
     },
     Tool {
+        id: ToolId::Fuzz,
         program: "cargo",
         args: &["fuzz", "--version"],
         need: Need::Pinned(PINNED_TOOLS[4]),
         install: Install::Cargo(PINNED_TOOLS[4]),
     },
     Tool {
+        id: ToolId::Node,
         program: "node",
         args: &["--version"],
         need: Need::NodeRelease,
         install: Install::Node,
     },
     Tool {
+        id: ToolId::Pnpm,
         program: "pnpm",
         args: &["--version"],
         need: Need::PackageManager,
@@ -832,6 +974,7 @@ pub const TOOLS: [Tool; 14] = [
         ),
     },
     Tool {
+        id: ToolId::Prlimit,
         program: "prlimit",
         args: &["--version"],
         need: Need::PresentOnLinux,
@@ -840,6 +983,7 @@ pub const TOOLS: [Tool; 14] = [
         ),
     },
     Tool {
+        id: ToolId::Rustc,
         program: "rustc",
         args: &["--version"],
         need: Need::Toolchain,
@@ -848,6 +992,7 @@ pub const TOOLS: [Tool; 14] = [
         ),
     },
     Tool {
+        id: ToolId::Tar,
         program: "tar",
         args: &["--version"],
         need: Need::Present,
@@ -1518,6 +1663,19 @@ pub(crate) fn shared_target(environment: &Environment, mutation: MutationRun) ->
     .then(|| TARGET_DIR_UNDER_MUTANTS.to_owned())
 }
 
+/// Whether a preflight accepts Windows, where the checks need a Unix system (a POSIX shell,
+/// `/dev/null`, the tools' Unix builds) and run in WSL2.
+///
+/// Only the Windows part's ([`Part::Windows`](crate::Part::Windows)) does: the tests of the
+/// workspaces apart, on Direct3D 12, which no other part runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Windows {
+    /// Every command's and every other part's.
+    Refused,
+    /// The Windows part's.
+    Accepted,
+}
+
 /// The variables that name the Vulkan driver manifests to the loader directly, in place of its
 /// directories: a driver they name is declared. Not `VK_ADD_DRIVER_FILES`, which adds a driver
 /// beside the system's and is refused (it would hide that the system declares none).
@@ -1821,19 +1979,20 @@ fn refusal(name: &str) -> String {
 
 /// Checks the platform and the tools the checks need.
 ///
-/// `answers` holds what each of [`TOOLS`] answered: its version line, or why asking failed
+/// `answers` holds what each tool of [`TOOLS`] that `preflight` requires
+/// ([`Preflight::tools`]) answered, in that order: its version line, or why asking failed
 /// (a missing program, a missing cargo subcommand or toolchain, a broken install). Every
-/// tool must answer (`prlimit` on Linux only, [`Need::PresentOnLinux`]), the Cargo tools at
+/// one must answer (`prlimit` on Linux only, [`Need::PresentOnLinux`]), the Cargo tools at
 /// their pinned version and Node.js at exactly the release of `node_version` (the text of
 /// [`NODE_VERSION_FILE`], which CI installs, so that the local Node.js is CI's), and the Rust
 /// compiler at exactly the release of `toolchain` (the text of
 /// [`RUST_TOOLCHAIN_FILE`]: an override, a `+toolchain` or `RUSTUP_TOOLCHAIN` would replace
 /// it), pnpm at exactly the release `manifest` (the text of [`ROOT_PACKAGE_JSON`]) names
 /// ([`package_manager_release`]), on a platform the checks support (`environment.os`: macOS or Linux; Windows through
-/// WSL2), in an `environment` that sets none of the variables of [`refused_variable`] and has no Cargo
+/// WSL2, or natively when `preflight` accepts it, [`Preflight::windows`]), in an `environment` that sets none of the variables of [`refused_variable`] and has no Cargo
 /// configuration outside the repository's own, nor an npm or pnpm configuration file of the
-/// user's or the machine's ([`node_config_candidates`]); on Linux when `driver` is
-/// [`GpuDriver::Required`], with a Vulkan driver declared to the loader; and, when `mutation`
+/// user's or the machine's ([`node_config_candidates`]); on Linux when `preflight` requires it
+/// ([`Preflight::driver`]), with a Vulkan driver declared to the loader; and, when `mutation`
 /// is [`MutationRun::Starts`], with no `CARGO_TARGET_DIR`, which only that refuses
 /// ([`TARGET_DIR_UNDER_MUTANTS`]).
 ///
@@ -1853,15 +2012,18 @@ pub fn preflight_gate(
     toolchain: &str,
     manifest: &str,
     environment: &Environment,
-    driver: GpuDriver,
+    preflight: &Preflight,
     mutation: MutationRun,
 ) -> Result<(), Failure> {
     let os = environment.os;
     let mut problems = Vec::new();
-    if os == "windows" {
+    if os == "windows" && preflight.windows == Windows::Refused {
         problems.push("the checks run on macOS and Linux: on Windows, run them in WSL2".to_owned());
     }
-    for (tool, answer) in TOOLS.iter().zip(answers) {
+    let required = TOOLS
+        .iter()
+        .filter(|tool| preflight.tools.contains(&tool.id));
+    for (tool, answer) in required.zip(answers) {
         if tool.need == Need::PresentOnLinux && os != "linux" {
             continue;
         }
@@ -1929,7 +2091,7 @@ pub fn preflight_gate(
         )
     }));
     if os == "linux"
-        && driver == GpuDriver::Required
+        && preflight.driver == GpuDriver::Required
         && let Some(searched) = &environment.vulkan_searched
     {
         problems.push(format!(

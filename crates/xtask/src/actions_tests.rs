@@ -557,7 +557,7 @@ fn knows_a_deletion_by_its_all_zero_object_name() {
 #[test]
 fn checks_the_parts_of_the_full_check_as_a_step() {
     assert_eq!(
-        crate::actions::parts_of_the_full_check(crate::full_parts()),
+        crate::actions::parts_of_the_full_check(&crate::full_parts(), &crate::PLATFORM_PARTS),
         Ok(()),
         "every part"
     );
@@ -566,9 +566,28 @@ fn checks_the_parts_of_the_full_check_as_a_step() {
         .filter(|part| *part != crate::Part::Miri)
         .collect();
     assert_eq!(
-        crate::actions::parts_of_the_full_check(without_miri),
+        crate::actions::parts_of_the_full_check(&without_miri, &[]),
         parts_refused(&["`Unsafe code under Miri` runs in no part"]),
         "a part left out"
+    );
+    let without_fuzz: Vec<crate::Part> = crate::full_parts()
+        .into_iter()
+        .filter(|part| *part != crate::Part::Fuzz)
+        .collect();
+    assert_eq!(
+        crate::actions::parts_of_the_full_check(&without_fuzz, &[crate::Part::Fuzz]),
+        parts_refused(&[
+            "fuzz: `Fresh WGSL fuzzing corpora` runs in no part of the matrix, which a \
+             platform part only repeats",
+            "fuzz: `WGSL fuzzing of validate: 100000 inputs from every tracked shader` runs in \
+             no part of the matrix, which a platform part only repeats",
+            "fuzz: `WGSL fuzzing of kernel: 100000 inputs from every tracked shader` runs in no \
+             part of the matrix, which a platform part only repeats",
+            "`Fresh WGSL fuzzing corpora` runs in no part",
+            "`WGSL fuzzing of validate: 100000 inputs from every tracked shader` runs in no part",
+            "`WGSL fuzzing of kernel: 100000 inputs from every tracked shader` runs in no part",
+        ]),
+        "a part left out of the matrix, run as a platform part instead"
     );
 }
 
@@ -2418,7 +2437,7 @@ fn changelog_and_machine_rules() -> Vec<Rule> {
         ),
         (
             "preflight_gate",
-            Action::Preflight(crate::GpuDriver::Required, crate::MutationRun::Absent),
+            Action::Preflight(crate::Preflight::every(), crate::MutationRun::Absent),
             "step: the checks cannot run here: npm_config_registry is set, which changes how npm runs the TypeScript checks and the processes their tests start (a setting of every npm and pnpm command, read in any case): unset it",
             |fake| {
                 fake.environment.variables = vec!["npm_config_registry".to_owned()];
@@ -2426,7 +2445,7 @@ fn changelog_and_machine_rules() -> Vec<Rule> {
         ),
         (
             "preflight_gate",
-            Action::Preflight(crate::GpuDriver::Required, crate::MutationRun::Absent),
+            Action::Preflight(crate::Preflight::every(), crate::MutationRun::Absent),
             "step: the checks cannot run here: /home/a/.npmrc may configure every npm or pnpm command here (each file npm or pnpm could read is refused): move it away (the configuration of the repository is pnpm-workspace.yaml)",
             |fake| {
                 fake.environment.node_configs = vec!["/home/a/.npmrc".to_owned()];
@@ -3140,10 +3159,12 @@ fn stops_each_gate_at_whichever_read_fails() {
     // the same on main at 0.36.0, whose calls of its own are counted beside; roadmap #24 step
     // 107 derives each count from the registries). The crate kinds gate of
     // the modules reads their three manifests, adding three (counted on a run, 2026-12-19).
+    // The preflight's grep, the tool of the search for a mutant left in place, added two.
     assert_eq!(
         calls,
         1615 + 187
             + 3
+            + 2
             + 12 * crate::tests::extra_fake_sources()
             + crate::tests::decimals_gate_operations(),
         "every way each gate's calls fail"
@@ -3202,7 +3223,7 @@ fn needs_prlimit_on_linux_only_whatever_machine_runs_the_tests() {
     // Mac, on any machine.
     let step = [Step {
         name: "step".to_owned(),
-        action: Action::Preflight(crate::GpuDriver::Required, crate::MutationRun::Absent),
+        action: Action::Preflight(crate::Preflight::every(), crate::MutationRun::Absent),
     }];
     let without_prlimit = |os| {
         let mut fake = passing();

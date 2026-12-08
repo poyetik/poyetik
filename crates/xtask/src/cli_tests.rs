@@ -733,10 +733,39 @@ fn ignores_a_closed_reader_but_not_other_output_errors() {
     );
 }
 
+/// What the preflight of `task` asks and reads in a passing fake: a part's only its own
+/// tools ([`GATES_PREFLIGHT_RAN`], the one part the commands' test runs), every other
+/// command's every tool ([`PREFLIGHT_RAN`]).
+const fn preflight_ran(task: &super::Task) -> &'static [&'static str] {
+    if matches!(task, super::Task::CheckPart(_)) {
+        &GATES_PREFLIGHT_RAN
+    } else {
+        &PREFLIGHT_RAN
+    }
+}
+
+/// What the gates part's preflight asks and reads in a passing fake: only the tools its steps
+/// run (its gates, cargo-deny, pnpm's audit and install, tar for the vendored crates),
+/// `.node-version`, the toolchain file and the root manifest.
+const GATES_PREFLIGHT_RAN: [&str; 11] = [
+    "capture git --version",
+    "capture grep --version",
+    "capture cargo --version",
+    "capture cargo deny --version",
+    "capture node --version",
+    "capture pnpm --version",
+    "capture rustc --version",
+    "capture tar --version",
+    "read .node-version",
+    "read rust-toolchain.toml",
+    "read package.json",
+];
+
 /// What the preflight asks and reads in a passing fake: the tools, `.node-version`, the
 /// toolchain file and the root manifest.
-const PREFLIGHT_RAN: [&str; 17] = [
+const PREFLIGHT_RAN: [&str; 18] = [
     "capture git --version",
+    "capture grep --version",
     "capture cargo --version",
     "capture cargo +nightly-2026-11-01 --version",
     "capture cargo +nightly-2026-11-01 miri --version",
@@ -1651,11 +1680,12 @@ fn every_command_that_starts_tools_runs_the_preflight_first() {
             .iter()
             .position(|line| line == PREFLIGHT_RAN[0])
             .expect("the preflight ran");
+        let preflight = preflight_ran(&task);
         assert!(
             drifted
                 .ran
-                .get(first..first.saturating_add(PREFLIGHT_RAN.len()))
-                .is_some_and(|ran| ran.iter().eq(PREFLIGHT_RAN.iter())),
+                .get(first..first.saturating_add(preflight.len()))
+                .is_some_and(|ran| ran.iter().eq(preflight.iter())),
             "{command:?}: the whole preflight: {:?}",
             drifted.ran
         );
@@ -2827,6 +2857,10 @@ fn reads_every_form_of_check_its_synopsis_allows_and_no_other() {
         (
             &["check", "--full", "--part", "rust"],
             super::Task::CheckPart(rust),
+        ),
+        (
+            &["check", "--full", "--part", "windows"],
+            super::Task::CheckPart(crate::Part::Windows),
         ),
         (&["check", "--gates"], super::Task::CheckGates),
         (&["check", "--native"], super::Task::CheckNative),

@@ -16,7 +16,7 @@ use crate::{
     commits::{ci_outputs, ci_parts, commit_msg_gate},
     corpus::corpus_steps,
     light::{light_selection, light_steps},
-    parts::{Part, full_parts, part_steps},
+    parts::{PLATFORM_PARTS, Part, full_parts, part_steps},
     reviews::{STRYKER_CONFIG, is_test},
     runner::{CommandFailure, Exit, Failed, Runner},
     steps::{
@@ -901,6 +901,7 @@ fn command(args: &[String], runner: &mut dyn Runner) -> Result<Task, Failure> {
         {
             full_parts()
                 .into_iter()
+                .chain(PLATFORM_PARTS)
                 .find(|part| part.name() == *name)
                 .map(Task::CheckPart)
                 .ok_or_else(|| {

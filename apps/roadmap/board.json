@@ -2837,6 +2837,10 @@
         {
           "title": "Check that every fix that review decided landed, each named with its commit",
           "done": false
+        },
+        {
+          "title": "Backend validation layers in CI, pinned: the tests of the GPU and WGSL workspaces run a second, validated pass beside the plain one, wgpu's InstanceFlags set explicitly for that pass to the plain pass's flags with DEBUG and VALIDATION added (the plain pass keeps wgpu's release flags, VALIDATION_INDIRECT_CALL alone, in every build, so that no result depends on what a machine has installed), each backend's layer installed at a pinned version and named in the job's log (Vulkan's validation layers beside lavapipe on the Linux job; Direct3D 12's debug layer on the Windows job, after #53 step 2), a validation message failing the test that caused it, and the validated pass's cost recorded in crates/xtask/README.md",
+          "done": false
         }
       ]
     },
@@ -3056,11 +3060,11 @@
       "column": "next",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-26",
-      "updatedAt": "2026-11-26",
+      "updatedAt": "2026-12-08",
       "tasks": [
         {
           "title": "xtask runs the Windows job's part on Windows: the preflight accepts Windows for that part alone and refuses it for every other, and the tests of the GPU and WGSL workspaces run there (no Unix path such as /dev/null outside a test marked for Unix, each test that cannot run on Windows stated with its reason)",
-          "done": false
+          "done": true
         },
         {
           "title": "The Windows job: the tests of wgsl-test and visual-gpu on WARP, the adapter and the DirectX 12 shader compiler named in its log, WARP's version the runner's or a pinned package chosen by a measured first run, every difference from the other adapters fixed or stated as an expected failure with its reason; each DirectX 12 claim of the docs then cites the job",

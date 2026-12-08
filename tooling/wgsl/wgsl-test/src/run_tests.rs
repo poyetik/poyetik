@@ -2014,3 +2014,30 @@ fn a_check_refuses_as_compare_does_placed_once_and_never_an_unwritten_binding() 
         "an unwritten binding refused unwrapped"
     );
 }
+
+#[test]
+fn compiles_with_fxc_on_directx_12_and_asks_no_display() {
+    // #53 step 3: wgpu's default compiler searches the DLL search path for DXC's library;
+    // the harness names FXC, and keeps the backends it is given.
+    for backends in [
+        wgpu::Backends::DX12,
+        wgpu::Backends::all(),
+        wgpu::Backends::VULKAN,
+    ] {
+        let descriptor = super::described(backends);
+        assert!(
+            matches!(
+                descriptor.backend_options.dx12.shader_compiler,
+                wgpu::Dx12Compiler::Fxc
+            ),
+            "FXC, never `Auto`"
+        );
+        assert_eq!(descriptor.backends, backends, "the backends asked");
+        assert!(descriptor.display.is_none(), "no display");
+        assert_eq!(
+            descriptor.flags,
+            wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL,
+            "wgpu's release flags, in a debug build as in a release one"
+        );
+    }
+}

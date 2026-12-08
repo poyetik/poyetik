@@ -686,8 +686,8 @@ fn each_job_checks_the_gpu_driver_exactly_when_one_of_its_parts_requires_it() {
             crate::part_steps(*part, core::num::NonZeroUsize::MIN)
                 .iter()
                 .any(|step| {
-                    step.action
-                        == Action::Preflight(crate::GpuDriver::Required, crate::MutationRun::Absent)
+                    matches!(&step.action, Action::Preflight(preflight, _)
+                        if preflight.driver() == crate::GpuDriver::Required)
                 })
         })
     };
@@ -713,5 +713,71 @@ fn each_job_checks_the_gpu_driver_exactly_when_one_of_its_parts_requires_it() {
     assert!(
         requires(&crate::matrix_parts()) && !requires(&[crate::Part::Final]),
         "the matrix's parts render on the GPU, the final part does not"
+    );
+}
+
+#[test]
+fn runs_the_windows_part_on_a_pinned_warp_removed_before_the_cache_saves_it() {
+    let text = crate::workflow::workflow_text();
+    let at = |line: &str| text.iter().position(|found| found == line);
+    let (Some(start), Some(end)) = (at("  windows:"), at("  final:")) else {
+        panic!("a Windows job before the final one: {text:?}");
+    };
+    let job = text.get(start..end).expect("the Windows job");
+    assert_eq!(
+        job.get(..6).map(<[String]>::to_vec),
+        Some(
+            [
+                "  windows:",
+                "    name: windows",
+                "    needs: parts",
+                "    if: needs.parts.outputs.full == 'true'",
+                "    runs-on: windows-2025",
+                "    timeout-minutes: 90",
+            ]
+            .map(str::to_owned)
+            .to_vec()
+        ),
+        "the Windows part on full runs only, on a named image"
+    );
+    let dirs = "crates/visual-gpu/target/debug crates/visual-gpu/target/debug/deps \
+                tooling/wgsl/target/debug tooling/wgsl/target/debug/deps";
+    for line in [
+        "          curl -fsSL --retry 3 -o \"$RUNNER_TEMP/warp.nupkg\" \
+         https://www.nuget.org/api/v2/package/Microsoft.Direct3D.WARP/1.0.22",
+        "          echo \"afc058f4d1066edc4231a38f3ab3592b1930f7287d4ac700e6a056e0874bb0be  \
+         warp.nupkg\" | sha256sum -c",
+        "          sha256sum build/native/bin/x64/d3d10warp.dll",
+        &format!(
+            "          for dir in {dirs}; do mkdir -p \"$dir\"; cp \
+             \"$RUNNER_TEMP/build/native/bin/x64/d3d10warp.dll\" \"$dir\"; done"
+        ),
+        "          cargo xtask check --full --part windows && checked=0 || checked=$?",
+        "          rm -f crates/visual-gpu/target/debug/d3d10warp.dll \
+         crates/visual-gpu/target/debug/deps/d3d10warp.dll \
+         tooling/wgsl/target/debug/d3d10warp.dll tooling/wgsl/target/debug/deps/d3d10warp.dll",
+        "          exit \"$checked\"",
+    ] {
+        assert!(
+            job.iter().any(|found| found == line),
+            "the pinned WARP, checked, logged, copied beside the test programs, then removed \
+             in the check's own step, its exit code kept: {line}"
+        );
+    }
+    assert_eq!(
+        job.iter()
+            .filter(
+                |line| ["taiki-e", "pnpm", "setup-node", "nightly", "apt-get"]
+                    .iter()
+                    .any(|tool| line.contains(tool))
+            )
+            .collect::<Vec<_>>(),
+        Vec::<&String>::new(),
+        "nothing installed the Windows part's preflight does not require"
+    );
+    assert!(
+        text.iter()
+            .any(|line| line == "    needs: [parts, check, windows]"),
+        "the final job after the Windows one"
     );
 }

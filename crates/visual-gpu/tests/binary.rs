@@ -8,6 +8,8 @@ extern crate alloc;
 mod tests {
     use std::process::{Command, Stdio};
 
+    // Unix only: read by the tests that follow a hint through a POSIX shell.
+    #[cfg(unix)]
     use visual_testkit::matrix::{HINT_DIRECTORIES, HINT_REPOSITORY, HINT_STAGED};
 
     /// Runs the binary with `args` in `dir`, and returns its exit code, stdout and stderr.
@@ -151,12 +153,16 @@ mod tests {
 
     /// What opens a runnable hint: written in two pieces, so that the hints gate reads no
     /// hint here.
+    // Unix only: read by the tests that follow a hint through a POSIX shell.
+    #[cfg(unix)]
     const HINT_OPENING: &str = concat!("(see", ": ");
 
     /// The variables under which a test runs git without the machine's or the user's
     /// configuration: a copy of xtask's `HERMETIC_GIT`, which its hermetic git gate holds
     /// this file to. `GIT_CONFIG_GLOBAL` needs git 2.32 or later, an older git ignoring it
     /// silently (the preflight's refusal of an older git is #24 step 153).
+    // Unix only: a POSIX shell, and `/dev/null` as git's configuration, which Windows lacks.
+    #[cfg(unix)]
     const HERMETIC_GIT: [(&str, &str); 4] = [
         ("GIT_CONFIG_NOSYSTEM", "1"),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
@@ -167,6 +173,8 @@ mod tests {
     /// The variables git sets for a hook that name one repository, removed so that the
     /// process running the tests leaks none in: a copy of xtask's `LOCAL_GIT_VARIABLES`,
     /// which its hermetic git gate holds this file to.
+    // Unix only: a POSIX shell, and `/dev/null` as git's configuration, which Windows lacks.
+    #[cfg(unix)]
     const LOCAL_GIT_VARIABLES: [&str; 14] = [
         "GIT_ALTERNATE_OBJECT_DIRECTORIES",
         "GIT_CONFIG",
@@ -187,6 +195,8 @@ mod tests {
     /// Runs `command` in `dir` through a POSIX shell, as a user types it, git reading no
     /// configuration of the machine's or the user's ([`HERMETIC_GIT`]) and no setting of the
     /// process running the tests ([`LOCAL_GIT_VARIABLES`]).
+    // Unix only: a POSIX shell, and `/dev/null` as git's configuration, which Windows lacks.
+    #[cfg(unix)]
     fn shell(dir: &std::path::Path, command: &str) -> std::process::Output {
         let mut sh = Command::new("sh");
         let _hermetic = sh.args(["-c", command]).current_dir(dir).envs(HERMETIC_GIT);
@@ -197,6 +207,8 @@ mod tests {
     }
 
     #[test]
+    // Unix only: a POSIX shell, and `/dev/null` as git's configuration, which Windows lacks.
+    #[cfg(unix)]
     fn says_a_current_directory_it_cannot_read_in_one_error_line() {
         // Finding PB-8 of the eighth deep review of visual block 2 (#34): a directory removed
         // under the command was read as no directory, and refused as one without spec/.
@@ -223,6 +235,8 @@ mod tests {
     }
 
     #[test]
+    // Unix only: a POSIX shell, and `/dev/null` as git's configuration, which Windows lacks.
+    #[cfg(unix)]
     fn restores_the_baseline_by_the_hint_it_gives() {
         // Findings H1-1 and H14-3 of the fifth deep review of visual block 2 (#34): the hint
         // restored from the index, which kept a damaged file once staged, and named a path

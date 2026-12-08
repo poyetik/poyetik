@@ -126,22 +126,22 @@ pub use math_layer::{
     indirect_math_gate, math_layer_gate, named_sources_gate,
 };
 pub use parts::{
-    MUTATION_SHARDS, Part, SHARD_REPORTS, STRYKER_ARTIFACT, Setup, Shard, UNVIABLE_ARTIFACT,
-    apart_mutation, apart_unviable_report, full_parts, half_report, half_reports, part_steps,
-    parts_gate, preparation_steps, shard_unviable_report,
+    MUTATION_SHARDS, PLATFORM_PARTS, Part, SHARD_REPORTS, STRYKER_ARTIFACT, Setup, Shard,
+    UNVIABLE_ARTIFACT, apart_mutation, apart_unviable_report, full_parts, half_report,
+    half_reports, part_steps, parts_gate, preparation_steps, shard_unviable_report,
 };
 pub use preflight::{
     BUILT_FROM_SOURCE, CARGO_CONFIG_FILE, Environment, GPU_LOCK, GPU_MANIFEST, GpuDriver, Install,
     LIBRARY_PATH_VARIABLES, LibraryRoots, MutationRun, NODE_FLOOR, Need,
-    PACKAGE_MANAGER_HASH_DIGITS, PINNED_TOOLS, REFUSED_GPU_PREFIXES, REFUSED_GPU_VARIABLES,
-    REFUSED_LOADER_PREFIXES, REFUSED_LOADER_VARIABLES, REFUSED_RUNTIME_PREFIXES,
-    REFUSED_RUNTIME_VARIABLES, REFUSED_TOOL_PREFIXES, REFUSED_TOOL_VARIABLES,
-    REFUSED_VARIABLE_PREFIXES, REFUSED_VARIABLES, RUST_TOOLCHAIN_FILE, SHARED_GPU_PACKAGES,
-    SHARED_MANIFEST_TABLES, TARGET_DIR_UNDER_MUTANTS, TOOL_CONFIGS, TOOLS, Tool, WGSL_LOCK,
-    WGSL_MANIFEST, apart_manifest_gate, cargo_config_candidates, cargo_config_gate,
-    fuzz_versions_gate, nested_tool_configs_gate, node_config_candidates, node_release,
-    package_manager_release, preflight_gate, refused_variable, shared_gpu_versions_gate,
-    toolchain_channel,
+    PACKAGE_MANAGER_HASH_DIGITS, PINNED_TOOLS, Preflight, REFUSED_GPU_PREFIXES,
+    REFUSED_GPU_VARIABLES, REFUSED_LOADER_PREFIXES, REFUSED_LOADER_VARIABLES,
+    REFUSED_RUNTIME_PREFIXES, REFUSED_RUNTIME_VARIABLES, REFUSED_TOOL_PREFIXES,
+    REFUSED_TOOL_VARIABLES, REFUSED_VARIABLE_PREFIXES, REFUSED_VARIABLES, RUST_TOOLCHAIN_FILE,
+    SHARED_GPU_PACKAGES, SHARED_MANIFEST_TABLES, TARGET_DIR_UNDER_MUTANTS, TOOL_CONFIGS, TOOLS,
+    Tool, ToolId, WGSL_LOCK, WGSL_MANIFEST, Windows, apart_manifest_gate, cargo_config_candidates,
+    cargo_config_gate, fuzz_versions_gate, nested_tool_configs_gate, node_config_candidates,
+    node_release, package_manager_release, preflight_gate, refused_variable,
+    shared_gpu_versions_gate, toolchain_channel,
 };
 pub use proof_record::{
     LINKER_DRIVER, MEASURED_BASE, PROOF_RECORD_FORMAT, PROOF_RECORD_RULES, PROOF_RECORD_TAG,

@@ -3526,7 +3526,7 @@ fn runs_the_static_gates_of_the_full_check_alone() {
     assert_eq!(
         gates.first().map(|step| &step.action),
         Some(&Action::Preflight(
-            crate::GpuDriver::Required,
+            crate::Preflight::every(),
             crate::MutationRun::Absent
         )),
         "the preflight first"
@@ -3900,7 +3900,7 @@ fn tells_the_steps_that_run_code_on_a_gpu() {
     }
     for action in [
         Action::RustMutants(Cmd::new("cargo", &["mutants"], Dir::Root)),
-        Action::Preflight(crate::GpuDriver::Required, crate::MutationRun::Absent),
+        Action::Preflight(crate::Preflight::every(), crate::MutationRun::Absent),
         Action::CoverageLocality,
         Action::FusedBuild,
         Action::WgslGate,
@@ -4333,4 +4333,39 @@ fn fuzzes_each_wgsl_target_from_a_fixed_seed_on_its_budget() {
         fuzzing(check_steps(Mode::Full { jobs })),
         "the default check fuzzes as the full check does"
     );
+}
+
+#[test]
+fn names_the_tools_a_command_starts_by_its_program_toolchain_and_subcommand() {
+    use crate::ToolId::{
+        Cargo, Deny, Fuzz, Git, Grep, LlvmCov, Miri, Mutants, Nextest, Nightly, Node, Pnpm, Rustc,
+    };
+    for (program, args, tools) in [
+        ("git", &["status"][..], &[Git][..]),
+        ("grep", &["-rnF"], &[Grep]),
+        ("rustc", &["-vV"], &[Rustc]),
+        ("node", &["scripts/benchmarks.ts"], &[Node]),
+        ("pnpm", &["audit"], &[Pnpm]),
+        ("cargo", &["test"], &[Cargo]),
+        (
+            "cargo",
+            &["+nightly-2026-11-01", "miri", "test"],
+            &[Cargo, Nightly, Miri],
+        ),
+        ("cargo", &["+nightly-2026-11-01", "test"], &[Cargo, Nightly]),
+        ("cargo", &["+1.91.0", "test"], &[Cargo]),
+        ("cargo", &["miri"], &[Cargo, Miri]),
+        ("cargo", &["llvm-cov", "report"], &[Cargo, LlvmCov]),
+        ("cargo", &["mutants", "--list"], &[Cargo, Mutants]),
+        ("cargo", &["deny", "check"], &[Cargo, Deny]),
+        ("cargo", &["nextest", "run"], &[Cargo, Nextest]),
+        ("cargo", &["fuzz", "build"], &[Cargo, Fuzz]),
+        ("sh", &["-c", "true"], &[]),
+    ] {
+        assert_eq!(
+            crate::steps::cmd_tools(&Cmd::new(program, args, Dir::Root)),
+            tools,
+            "{program} {args:?}"
+        );
+    }
 }

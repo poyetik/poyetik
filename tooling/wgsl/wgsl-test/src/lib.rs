@@ -32,7 +32,8 @@
 //! panics itself when the device is lost while it waits for the GPU, and on Metal it takes a
 //! command buffer the system aborted as completed, so a run the system stops (a kernel that
 //! never ends) may be read back as if it had finished. The tests of a program share one device
-//! ([`Gpu::shared`]), on the APIs wgpu's own `WGPU_BACKEND` variable lists, under WebGPU's
+//! ([`Gpu::shared`]), on the APIs wgpu's own `WGPU_BACKEND` variable lists when a test is run
+//! by hand, every API under `cargo xtask`, whose preflight refuses it, under WebGPU's
 //! default limits ([`Limits::WebGpu`]), so that a kernel its tests prove fits the limits
 //! every browser grants (whether a browser's own WGSL compiler accepts it is roadmap #46 step
 //! 23). A test may also prove its kernels on every adapter of the machine ([`Gpu::every`]),
@@ -41,9 +42,9 @@
 //! (lavapipe, which xtask's workflow installs) as on a real one. What proves each of wgpu's
 //! APIs: Vulkan runs on lavapipe in CI, Metal on the maintainer's Mac (`cargo xtask check
 //! --native`), and DirectX 12 is type-checked only, by the Windows lints of `cargo xtask
-//! check`, its run being roadmap #53 step 2. On DirectX 12, wgpu compiles shaders with DXC
-//! when it finds DXC's library on the DLL search path, and with FXC otherwise, which nothing
-//! checks (the explicit choice is roadmap #53 step 3).
+//! check`, its run being roadmap #53 step 2. On DirectX 12, the harness compiles shaders with
+//! FXC, chosen explicitly, never searching the DLL search path for DXC's library (the GPU
+//! renderer's choice and its test on Windows are roadmap #53 step 3).
 //!
 //! Kernels chain on buffers that stay on the GPU ([`Buffers`], roadmap #46 step 6): buffers
 //! made once, bound to each kernel that uses them, then passes and copies ([`Step`]) in one
