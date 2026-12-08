@@ -1148,3 +1148,53 @@ fn states_the_stack_s_margins_as_the_record_and_the_constant_give_them() {
         assert!(doc.contains(stated), "the doc states {stated:?}");
     }
 }
+
+#[test]
+fn counts_the_edges_naga_reads_without_a_bracket_or_a_template() {
+    // The branches CI's coverage of the WGSL proof suite's first block found unrun, each
+    // compared with a source that must count the same by WGSL's rules, not with a count:
+    // a `<` after a number is a comparison, opening no template list, so the comma after it
+    // folds its argument as after a plain one; a `)` or a `}` that closes nothing counts
+    // nothing; and a block comment never closed makes the rest of the source a comment,
+    // however deep.
+    let long = "x + x + x + x + x + x";
+    let scanned = |source: String| scan(&source, 8, Breadth::MOST);
+    assert_eq!(
+        scanned(format!(
+            "fn f(x: u32) -> u32 {{ return g(1u < x, {long}); }}"
+        )),
+        scanned(format!("fn f(x: u32) -> u32 {{ return g(1u, {long}); }}")),
+        "a comparison after a number, folded at its comma"
+    );
+    assert_eq!(
+        scanned("fn f(x: u32) -> u32 { return x) + x; }".to_owned()),
+        scanned("fn f(x: u32) -> u32 { return x + x; }".to_owned()),
+        "a `)` that closes no bracket"
+    );
+    assert_eq!(
+        scanned("fn f() {} } fn g() {}".to_owned()),
+        scanned("fn f() {} fn g() {}".to_owned()),
+        "a `}}` that closes no brace"
+    );
+    assert_eq!(
+        scanned(format!("fn f() {{}} /* never closed {}", "(".repeat(64))),
+        scanned("fn f() {}".to_owned()),
+        "the rest of the source after a block comment never closed"
+    );
+    // A number holds its `_` as naga's does, so that what follows it is no word before a
+    // `<`; and a number may end the source.
+    assert_eq!(
+        scanned(format!(
+            "fn f(x: u32) -> u32 {{ return g(1_2u < x, {long}); }}"
+        )),
+        scanned(format!(
+            "fn f(x: u32) -> u32 {{ return g(12u < x, {long}); }}"
+        )),
+        "an underscore inside a number"
+    );
+    assert_eq!(
+        scanned("fn f() {} const N = 7".to_owned()),
+        scanned("fn f() {} const N = 7 ".to_owned()),
+        "a number at the end of the source"
+    );
+}

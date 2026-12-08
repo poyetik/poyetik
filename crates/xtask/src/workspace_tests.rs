@@ -805,3 +805,21 @@ fn names_the_directory_of_every_workspace_it_checks() {
         "each workspace's directory, from the root"
     );
 }
+
+#[test]
+fn names_a_workspace_apart_as_the_check_does() {
+    // Each workspace apart is a tested Cargo workspace of the check, as the commands that
+    // take any of them name it; and the root is one too.
+    for apart in crate::ApartWorkspace::ALL {
+        assert_eq!(
+            crate::Checked::from(apart),
+            crate::Checked::Tested(crate::CargoWorkspace::Apart(apart)),
+            "{apart:?}"
+        );
+    }
+    assert_eq!(
+        crate::Checked::from(crate::CargoWorkspace::Root),
+        crate::Checked::Tested(crate::CargoWorkspace::Root),
+        "the root"
+    );
+}
