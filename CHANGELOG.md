@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-08
+
 ### Added
 
 - `spec/render-hash-vectors.json` holds three vectors of signaling and negative NaNs, one per render format, so that an implementation that quiets a NaN or clears its sign fails them; their bytes and digests come from an implementation independent of the repository's three (#24 step 106).
