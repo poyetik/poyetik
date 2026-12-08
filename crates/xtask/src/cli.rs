@@ -44,8 +44,9 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         --part <part>, only that part, as one CI job runs it (the
                         parts together run every check once; the final part reads
                         the unviable mutants of every mutation part); --part
-                        windows, the one platform part, outside that list, repeats the
-                        tests of the workspaces apart on Windows (CI's full runs only)
+                        windows, a platform part, which `list --full --parts` does not
+                        give, repeats the tests of the workspaces apart on Windows
+                        (CI's full runs only)
   check --gates         run the preflight and the static gates of either mode only,
                         every one whatever fails, their tool runs included (rustdoc,
                         cargo-deny, the frozen JavaScript install, pnpm audit,

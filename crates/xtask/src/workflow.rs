@@ -690,7 +690,9 @@ pub(crate) fn windows_job(full: &str) -> Vec<String> {
     lines
 }
 
-/// The DLL of WARP's package the Windows job uses: the x64 one.
+/// The DLL of WARP's package the Windows job uses: the x64 one, at this path in the listing of
+/// the 1.0.22 package (read 2026-12-08, its SHA-256 the one [`WARP`] pins); a path the
+/// package lacks fails the job, `tar` refusing a member it does not hold.
 const WARP_DLL: &str = "build/native/bin/x64/d3d10warp.dll";
 
 /// Whether `found`, a line of the workflow, is `expected`, a line of [`workflow_text`]: the

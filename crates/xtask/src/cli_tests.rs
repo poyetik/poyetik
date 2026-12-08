@@ -2232,6 +2232,28 @@ fn names_every_native_part_in_the_usage() {
     }
 }
 
+#[test]
+fn names_every_platform_part_in_the_usage() {
+    // The review of the fixes of the WGSL proof suite's second block (#53), from its
+    // finding W3: an unknown part's hint is the usage, which must name the parts the list of
+    // the matrix's does not give.
+    let words = USAGE.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (_, full) = words
+        .split_once("check [--full [--part <part>]")
+        .expect("the full check in the usage");
+    let (full, _) = full
+        .split_once(" check --gates ")
+        .expect("the command after the full check");
+    assert!(!crate::PLATFORM_PARTS.is_empty(), "parts to name");
+    for part in crate::PLATFORM_PARTS {
+        let name = part.name();
+        assert!(
+            full.contains(&format!("--part {name}, a platform part")),
+            "{name} in the usage: {full}"
+        );
+    }
+}
+
 /// The usage error of `check` with other arguments than it takes.
 const CHECK_USAGE: &str = "`check` takes `--full` (optionally then `--part <part>`), or one of `--gates`, `--native`, `--light`";
 
