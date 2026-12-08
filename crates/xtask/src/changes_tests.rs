@@ -36,12 +36,13 @@ fn mutates_the_changes_since_the_merge_base_with_the_upstream() {
             "read .git/poyetik/rust-mutants-proven/abc1230000000000000000000000000000000000",
             "capture git ls-files -z --others --exclude-per-directory=.gitignore -- *.rs",
             "capture git diff --no-color --name-only -z --no-renames abc1230000000000000000000000000000000000",
-            "capture git -c diff.suppressBlankEmpty=false diff --no-color --no-ext-diff --no-textconv --text --no-renames --unified=3 --inter-hunk-context=0 --diff-algorithm=myers --indent-heuristic --src-prefix=a/ --dst-prefix=b/ abc1230000000000000000000000000000000000 -- *.rs :(exclude)crates/visual-gpu/",
+            "capture git -c diff.suppressBlankEmpty=false diff --no-color --no-ext-diff --no-textconv --text --no-renames --unified=3 --inter-hunk-context=0 --diff-algorithm=myers --indent-heuristic --src-prefix=a/ --dst-prefix=b/ abc1230000000000000000000000000000000000 -- *.rs :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/",
             "write target/xtask/changes.diff",
             "cargo mutants --no-config --output=. --cap-lints=true --gitignore=true --cargo-arg=--locked --cargo-arg=--config=profile.test.debug=false --cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \"--as=4294967296\"] --test-tool=nextest --cargo-test-arg=--max-fail=1:immediate --cargo-test-arg=--no-tests=warn --workspace --in-diff target/xtask/changes.diff --jobs 3 --timeout-multiplier 15 --minimum-test-timeout 60 -- -- --include-ignored",
             "read mutants.out/log/baseline.log",
             "read mutants.out/unviable.txt",
             "read mutants.out/unviable-gpu.txt",
+            "read mutants.out/unviable-wgsl.txt",
             "read mutants-unviable.txt",
         ],
         "the diff since the merge base is written, then mutated; a change to no crate's test \
@@ -158,7 +159,7 @@ fn mutates_a_whole_crate_whose_integration_tests_changed() {
     );
     assert!(
         fake.ran.contains(&format!(
-            "{} :(exclude)crates/audio-core/ :(exclude)crates/visual-gpu/",
+            "{} :(exclude)crates/audio-core/ :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/",
             diff_since(MERGE_BASE.1.trim())
         )),
         "git leaves the crate out of the diff"
@@ -246,7 +247,7 @@ fn mutates_the_source_declaring_the_unit_tests_changed_and_no_other() {
         );
         assert!(
             ran.contains(&format!(
-                "{} :(exclude)crates/visual-gpu/ :(exclude,literal){source}",
+                "{} :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/ :(exclude,literal){source}",
                 diff_since(MERGE_BASE.1.trim())
             )),
             "{test}: git leaves the source out of the diff, literally: {ran:?}"
@@ -598,7 +599,7 @@ fn gives_each_changed_file_one_section_when_its_crate_is_tested_whole() {
     );
     let _ignored = careless.files.insert(
         format!(
-            "{} :(exclude)crates/audio-core/ :(exclude)crates/visual-gpu/",
+            "{} :(exclude)crates/audio-core/ :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/",
             diff_since(MERGE_BASE.1.trim())
         ),
         one_line_change("crates/audio-core/src/lib.rs"),
@@ -640,7 +641,7 @@ fn refuses_a_diff_git_left_a_change_out_of() {
     );
     let _lost = lossy.files.insert(
         format!(
-            "{} :(exclude)crates/audio-core/ :(exclude)crates/visual-gpu/",
+            "{} :(exclude)crates/audio-core/ :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/",
             diff_since(MERGE_BASE.1.trim())
         ),
         String::new(),
@@ -1315,7 +1316,10 @@ fn mutates_new_rust_files_whole() {
 #[test]
 fn reports_why_the_changes_cannot_be_mutated() {
     // The changes of the root's workspace: git leaves the GPU workspace out.
-    let root_changes = format!("{} :(exclude)crates/visual-gpu/", CHANGES.0);
+    let root_changes = format!(
+        "{} :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/",
+        CHANGES.0
+    );
     for (broken, expected) in [
         (
             root_changes.as_str(),
@@ -1695,6 +1699,7 @@ fn mutates_every_crate_not_proven_whole_when_what_every_test_uses_changed() {
         "audio-wasm",
         "coordinator",
         "web-page",
+        "wgsl-test",
         "xtask",
     ]
     .iter()
@@ -2102,6 +2107,13 @@ fn widens_each_kind_of_shared_input_as_far_as_it_reaches() {
         ),
         ("tooling/x/Cargo.toml", Some(Widening::Everything)),
         ("doc/Cargo.lock", Some(Widening::Everything)),
+        // The WGSL tools workspace's own Cargo files, at its root, below none of its crates.
+        ("tooling/wgsl/Cargo.lock", Some(Widening::Everything)),
+        ("tooling/wgsl/Cargo.toml", Some(Widening::Everything)),
+        (
+            "tooling/wgsl/wgsl-test/Cargo.toml",
+            Some(Widening::Manifest("wgsl-test")),
+        ),
         ("apps/a/rust-toolchain.toml", Some(Widening::Everything)),
         ("crates/xtask/tests/fixtures/workspace/Cargo.toml", None),
         (
@@ -2448,12 +2460,18 @@ fn narrows_a_root_lock_that_holds_no_crate_of_another_workspace() {
         .filter(|krate| krate.workspace != crate::CargoWorkspace::Root)
         .map(|krate| krate.name)
         .collect();
-    assert_eq!(others, ["visual-gpu"], "the crates of another workspace");
-    let lock = lock_text(&LOCKED_WORKSPACE, &LOCKED_REGISTRY);
-    assert!(
-        !lock.contains("name = \"visual-gpu\""),
-        "the root's lock holds no entry of the GPU workspace's crate"
+    assert_eq!(
+        others,
+        ["visual-gpu", "wgsl-test"],
+        "the crates of another workspace"
     );
+    let lock = lock_text(&LOCKED_WORKSPACE, &LOCKED_REGISTRY);
+    for other in others {
+        assert!(
+            !lock.contains(&format!("name = \"{other}\"")),
+            "the root's lock holds no entry of {other}, a crate of a workspace apart"
+        );
+    }
     let mut registry = LOCKED_REGISTRY.to_vec();
     registry[3] = ("serde_json", "1.0.0", "c9", &["itoa"]);
     assert_eq!(
@@ -3418,7 +3436,10 @@ fn mutates_nothing_when_no_rust_line_changed() {
 
 #[test]
 fn reports_why_the_lines_changed_cannot_be_mutated() {
-    let changes = format!("{} :(exclude)crates/visual-gpu/", CHANGES.0);
+    let changes = format!(
+        "{} :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/",
+        CHANGES.0
+    );
     for (broken, expected) in [
         (
             "git ls-files -v -z",
@@ -3495,34 +3516,82 @@ fn counts_one_mutant_in_the_singular() {
     );
 }
 
+/// Each workspace apart, written out: its directory, a source of one of its crates, that
+/// source from the workspace's root (as its cargo-mutants names it), its name in what the
+/// check says, and where its report goes; held to [`crate::ApartWorkspace::ALL`].
+const APART: [(crate::ApartWorkspace, &str, &str, &str, &str, &str, &str); 2] = [
+    (
+        crate::ApartWorkspace::Gpu,
+        "crates/visual-gpu",
+        "crates/visual-gpu/src/lib.rs",
+        "src/lib.rs",
+        "GPU workspace",
+        "mutants.out/gpu/mutants.out",
+        "mutants.out/unviable-gpu.txt",
+    ),
+    (
+        crate::ApartWorkspace::Wgsl,
+        "tooling/wgsl",
+        "tooling/wgsl/wgsl-test/src/lib.rs",
+        "wgsl-test/src/lib.rs",
+        "WGSL tools workspace",
+        "mutants.out/wgsl/mutants.out",
+        "mutants.out/unviable-wgsl.txt",
+    ),
+];
+
 #[test]
-fn mutates_the_gpu_workspace_whole_when_its_lines_changed() {
-    let mut gpu_only = changed_lines_fake();
-    let _gpu_change = gpu_only.files.insert(
-        format!("capture {}", CHANGES.0),
-        one_line_change("crates/visual-gpu/src/lib.rs"),
+fn writes_out_every_workspace_apart() {
+    assert_eq!(
+        APART.map(|(workspace, ..)| workspace),
+        crate::ApartWorkspace::ALL,
+        "each, in order"
     );
+}
+
+#[test]
+fn mutates_each_workspace_apart_whole_when_its_lines_changed() {
+    for (workspace, dir, source, _, name, _, _) in APART {
+        mutates_whole_when_its_lines_changed(workspace, dir, source, name);
+    }
+}
+
+/// The law of [`mutates_each_workspace_apart_whole_when_its_lines_changed`] for `workspace`,
+/// in `dir`, named `name`, a line of `source` changed.
+fn mutates_whole_when_its_lines_changed(
+    workspace: crate::ApartWorkspace,
+    dir: &str,
+    source: &str,
+    name: &str,
+) {
+    let mut apart_only = changed_lines_fake();
+    let _apart_change = apart_only
+        .files
+        .insert(format!("capture {}", CHANGES.0), one_line_change(source));
     let mut out = Vec::new();
     assert_eq!(
-        run_steps(&changed_lines_steps(), &mut gpu_only, &mut out),
-        Ok(())
+        run_steps(&changed_lines_steps(), &mut apart_only, &mut out),
+        Ok(()),
+        "{name}"
     );
     let said = String::from_utf8(out).expect("UTF-8");
     assert!(
-        said.contains(
+        said.contains(&format!(
             "  no Rust line of the root's workspace changed since abc1230 feat: the base \
-             (merge base of HEAD with dsp/block-2)\n  crates/visual-gpu changed: every mutant \
-             of the GPU workspace, its lines not mutated alone\n"
-        ),
-        "the root's diff leaves the GPU workspace out, which is mutated whole: {said}"
+             (merge base of HEAD with dsp/block-2)\n  {dir} changed: every mutant of the \
+             {name}, its lines not mutated alone\n"
+        )),
+        "the root's diff leaves the {name} out, which is mutated whole: {said}"
     );
     assert!(
-        gpu_only.ran.contains(&crate::gpu_mutants_command().line())
-            && !gpu_only
+        apart_only
+            .ran
+            .contains(&crate::apart_mutants_command(workspace).line())
+            && !apart_only
                 .ran
                 .contains(&changes_mutants_command(FAKE_JOBS).line()),
-        "the GPU workspace's run, and none of the root's: {:?}",
-        gpu_only.ran
+        "the {name}'s run, and none of the root's: {:?}",
+        apart_only.ran
     );
     let mut both = changed_lines_fake();
     let _changes = both.files.insert(
@@ -3530,7 +3599,7 @@ fn mutates_the_gpu_workspace_whole_when_its_lines_changed() {
         format!(
             "{}{}",
             one_line_change("crates/audio-core/src/lib.rs"),
-            one_line_change("crates/visual-gpu/src/lib.rs")
+            one_line_change(source)
         ),
     );
     let _source = both.files.insert(
@@ -3539,24 +3608,25 @@ fn mutates_the_gpu_workspace_whole_when_its_lines_changed() {
     );
     assert_eq!(
         run_steps(&changed_lines_steps(), &mut both, &mut Vec::new()),
-        Ok(())
+        Ok(()),
+        "{name}"
     );
     assert_eq!(
         both.files.get(CHANGES_DIFF).cloned(),
         Some(one_line_change("crates/audio-core/src/lib.rs")),
-        "the root's lines alone in the root's diff"
+        "the root's lines alone in the root's diff, beside the {name}"
     );
     let root = both
         .ran
         .iter()
         .position(|line| *line == changes_mutants_command(FAKE_JOBS).line());
-    let gpu = both
+    let apart = both
         .ran
         .iter()
-        .position(|line| *line == crate::gpu_mutants_command().line());
+        .position(|line| *line == crate::apart_mutants_command(workspace).line());
     assert!(
-        matches!((root, gpu), (Some(root), Some(gpu)) if root < gpu),
-        "the root's lines, then the GPU workspace: {:?}",
+        matches!((root, apart), (Some(root), Some(apart)) if root < apart),
+        "the root's lines, then the {name}: {:?}",
         both.ran
     );
 }
@@ -3589,7 +3659,12 @@ fn every_mutants_target_reaching_another_workspace_reviews_its_unviable_mutants(
                 .insert(format!("capture {}", CHANGES.0), one_line_change(&source));
             let _report = fake.files.insert(
                 format!("{}/unviable.txt", krate.workspace.mutants_report()),
-                "src/lib.rs:1:1: replace f -> T with Default::default()\n".to_owned(),
+                // cargo-mutants names a file from the root of the workspace it runs in.
+                format!(
+                    "{}:1:1: replace f -> T with Default::default()\n",
+                    crate::workspace::below(krate.workspace.dir(), &source)
+                        .expect("a crate of its workspace")
+                ),
             );
             let _none = fake.files.remove(UNVIABLE_REPORT);
             let refused = run_steps(
@@ -3597,10 +3672,14 @@ fn every_mutants_target_reaching_another_workspace_reviews_its_unviable_mutants(
                 &mut fake,
                 &mut Vec::new(),
             );
-            let written = if krate.workspace == crate::CargoWorkspace::Gpu {
-                crate::GPU_UNVIABLE_REPORT
-            } else {
-                UNVIABLE_REPORT
+            let written = match krate.workspace {
+                crate::CargoWorkspace::Root => UNVIABLE_REPORT,
+                crate::CargoWorkspace::Apart(crate::ApartWorkspace::Gpu) => {
+                    "mutants.out/unviable-gpu.txt"
+                }
+                crate::CargoWorkspace::Apart(crate::ApartWorkspace::Wgsl) => {
+                    "mutants.out/unviable-wgsl.txt"
+                }
             };
             assert_eq!(
                 fake.files.get(written).cloned(),
@@ -3624,52 +3703,63 @@ fn every_mutants_target_reaching_another_workspace_reviews_its_unviable_mutants(
 }
 
 #[test]
-fn mutates_the_gpu_workspace_whole_when_the_changes_reach_it() {
-    let mut fake = passing();
-    let _gpu_change = fake.files.insert(
-        format!("capture {}", CHANGES.0),
-        one_line_change("crates/visual-gpu/src/lib.rs"),
-    );
-    let _gpu_report = fake.files.insert(
-        format!("{}/mutants.out/unviable.txt", crate::GPU_MUTANTS_OUT),
-        "src/lib.rs:1:1: replace f -> T with Default::default()\n".to_owned(),
-    );
-    // The root's run tests no mutant here, so it writes no report.
-    let _none = fake.files.remove(UNVIABLE_REPORT);
-    let mut out = Vec::new();
+fn mutates_each_workspace_apart_whole_when_the_changes_reach_it() {
     let mutation: Vec<Step> = rust_mutation_of_changes().into_iter().take(1).collect();
-    assert_eq!(run_steps(&mutation, &mut fake, &mut out), Ok(()), "mutated");
-    let said = String::from_utf8(out).expect("UTF-8");
-    assert!(
-        said.contains("  no Rust file changed: no mutant to test\n  crates/visual-gpu reached: every mutant of the GPU workspace\n"),
-        "the root's diff leaves the GPU workspace out; that workspace is tested whole: {said}"
-    );
-    assert!(
-        fake.ran.contains(&crate::gpu_mutants_command().line())
-            && !fake.ran.iter().any(|line| line.contains("--in-diff")),
-        "the GPU workspace's run, and none of the root's: {:?}",
-        fake.ran
-    );
-    assert_eq!(
-        fake.files
-            .get(crate::GPU_UNVIABLE_REPORT)
-            .map(String::as_str),
-        Some("crates/visual-gpu/src/lib.rs:1:1: replace f -> T with Default::default()\n"),
-        "its unviable mutants in a report of their own, from the root"
-    );
-    assert_eq!(
-        fake.files.get(UNVIABLE_REPORT),
-        None,
-        "and none written for the root's run, which wrote none"
-    );
-    // Unchanged, it is not tested.
-    let mut root_only = passing();
-    let mut quiet = Vec::new();
-    assert_eq!(run_steps(&mutation, &mut root_only, &mut quiet), Ok(()));
-    assert!(
-        !root_only.ran.contains(&crate::gpu_mutants_command().line()),
-        "a change of the root's crates only leaves it untested"
-    );
+    for (workspace, dir, source, from_its_root, name, report, unviable) in APART {
+        let mut fake = passing();
+        let _apart_change = fake
+            .files
+            .insert(format!("capture {}", CHANGES.0), one_line_change(source));
+        let _apart_report = fake.files.insert(
+            format!("{report}/unviable.txt"),
+            format!("{from_its_root}:1:1: replace f -> T with Default::default()\n"),
+        );
+        // The root's run tests no mutant here, so it writes no report.
+        let _none = fake.files.remove(UNVIABLE_REPORT);
+        let mut out = Vec::new();
+        assert_eq!(
+            run_steps(&mutation, &mut fake, &mut out),
+            Ok(()),
+            "{name}: mutated"
+        );
+        let said = String::from_utf8(out).expect("UTF-8");
+        assert!(
+            said.contains(&format!(
+                "  no Rust file changed: no mutant to test\n  {dir} reached: every mutant of \
+                 the {name}\n"
+            )),
+            "the root's diff leaves the {name} out; that workspace is tested whole: {said}"
+        );
+        assert!(
+            fake.ran
+                .contains(&crate::apart_mutants_command(workspace).line())
+                && !fake.ran.iter().any(|line| line.contains("--in-diff")),
+            "the {name}'s run, and none of the root's: {:?}",
+            fake.ran
+        );
+        assert_eq!(
+            fake.files.get(unviable).cloned(),
+            Some(format!(
+                "{source}:1:1: replace f -> T with Default::default()\n"
+            )),
+            "the {name}'s unviable mutants in a report of their own, from the root"
+        );
+        assert_eq!(
+            fake.files.get(UNVIABLE_REPORT),
+            None,
+            "and none written for the root's run, which wrote none"
+        );
+        // Unchanged, it is not tested.
+        let mut root_only = passing();
+        let mut quiet = Vec::new();
+        assert_eq!(run_steps(&mutation, &mut root_only, &mut quiet), Ok(()));
+        assert!(
+            !root_only
+                .ran
+                .contains(&crate::apart_mutants_command(workspace).line()),
+            "a change of the root's crates only leaves the {name} untested"
+        );
+    }
 }
 
 #[test]
@@ -3721,22 +3811,22 @@ fn every_mutation_run_of_the_changes_is_followed_by_its_doc_test_pass() {
         root,
         "every mutant of the workspace",
     );
-    let mut gpu = passing();
-    let _gpu_change = gpu.files.insert(
-        format!("capture {}", CHANGES.0),
-        one_line_change("crates/visual-gpu/src/lib.rs"),
-    );
-    let _gpu_unviable = gpu.files.insert(
-        format!("{}/mutants.out/unviable.txt", crate::GPU_MUTANTS_OUT),
-        String::new(),
-    );
-    check(
-        gpu,
-        &rust_mutation_of_changes(),
-        &crate::gpu_mutants_command(),
-        crate::GPU_MUTANTS_REPORT,
-        "the GPU workspace",
-    );
+    for (workspace, _, source, _, workspace_name, report, _) in APART {
+        let mut apart = passing();
+        let _apart_change = apart
+            .files
+            .insert(format!("capture {}", CHANGES.0), one_line_change(source));
+        let _apart_unviable = apart
+            .files
+            .insert(format!("{report}/unviable.txt"), String::new());
+        check(
+            apart,
+            &rust_mutation_of_changes(),
+            &crate::apart_mutants_command(workspace),
+            report,
+            workspace_name,
+        );
+    }
     let mut lines = changed_lines_fake();
     let _changes = lines.files.insert(
         format!("capture {}", CHANGES.0),
@@ -3780,7 +3870,7 @@ fn native_selection(
 
 #[test]
 fn selects_each_native_part_by_the_inputs_of_the_crates_it_runs() {
-    use crate::NativePart::{Audio, Gpu, Tests, Visual};
+    use crate::NativePart::{Audio, Gpu, Tests, Visual, Wgsl};
     let none = crate::changes::Reach::Crates(alloc::collections::BTreeMap::new());
     let at = |part, path: &str| (part, path.to_owned());
     for (paths, parts, why) in [
@@ -3840,6 +3930,11 @@ fn selects_each_native_part_by_the_inputs_of_the_crates_it_runs() {
             "the GPU workspace's own lock file",
         ),
         (
+            &["tooling/wgsl/wgsl-test/src/lib.rs"],
+            vec![at(Wgsl, "tooling/wgsl/wgsl-test/src/lib.rs")],
+            "the WGSL tools, a workspace of their own",
+        ),
+        (
             &["spec/gpu-time-baseline.txt"],
             vec![at(Gpu, "spec/gpu-time-baseline.txt")],
             "the GPU's time baseline",
@@ -3870,7 +3965,7 @@ fn selects_each_native_part_by_the_inputs_of_the_crates_it_runs() {
 
 #[test]
 fn selects_every_native_part_a_shared_input_widens_to() {
-    use crate::NativePart::{Audio, Gpu, Tests, Visual};
+    use crate::NativePart::{Audio, Gpu, Tests, Visual, Wgsl};
     let at = |part, path: &str| (part, path.to_owned());
     let everything = crate::changes::Reach::Everything {
         path: "rust-toolchain.toml".to_owned(),
@@ -3878,7 +3973,7 @@ fn selects_every_native_part_a_shared_input_widens_to() {
     };
     assert_eq!(
         native_selection(&["rust-toolchain.toml"], &everything),
-        [Tests, Audio, Visual, Gpu].map(|part| at(part, "rust-toolchain.toml")),
+        [Tests, Audio, Visual, Wgsl, Gpu].map(|part| at(part, "rust-toolchain.toml")),
         "what every crate depends on selects every part"
     );
     let widened = crate::changes::Reach::Crates(alloc::collections::BTreeMap::from([(
@@ -3927,12 +4022,12 @@ const NATIVE_COMMIT: &str = "c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffe";
 
 #[test]
 fn says_which_native_parts_the_changes_since_main_reach() {
-    use crate::NativePart::{Audio, Gpu, Tests, Visual};
+    use crate::NativePart::{Audio, Gpu, Tests, Visual, Wgsl};
     let base = MAIN_BASE.1.trim();
     let head =
         format!("  the changes of {NATIVE_COMMIT} since {base} (merge base with origin/main)\n");
     // Why a lock that cannot be narrowed selects every part, as the default check says it.
-    let unreadable_lock: String = ["Rust tests", "audio", "visual", "GPU"]
+    let unreadable_lock: String = ["Rust tests", "audio", "visual", "WGSL", "GPU"]
         .map(|part| {
             format!(
                 "  Cargo.lock changed and cannot be narrowed (cannot read Cargo.lock at the merge \
@@ -3948,6 +4043,7 @@ fn says_which_native_parts_the_changes_since_main_reach() {
             "  crates/fpenv/src/new.rs changed: the Rust tests part runs\n  \
              crates/fpenv/src/new.rs changed: the audio part runs\n  \
              no change reaches the visual part: not run\n  \
+             no change reaches the WGSL part: not run\n  \
              crates/visual-gpu/src/lib.rs changed: the GPU part runs\n",
             "the crates of two parts",
         ),
@@ -3957,40 +4053,44 @@ fn says_which_native_parts_the_changes_since_main_reach() {
             "  no change reaches the Rust tests part: not run\n  \
              no change reaches the audio part: not run\n  \
              no change reaches the visual part: not run\n  \
+             no change reaches the WGSL part: not run\n  \
              no change reaches the GPU part: not run\n",
             "no change",
         ),
         (
             vec!["README.md", "crates/xtask/src/actions.rs"],
-            vec![Tests, Audio, Visual, Gpu],
+            vec![Tests, Audio, Visual, Wgsl, Gpu],
             "  crates/xtask/src/actions.rs changed, the mutation rules: the Rust tests part runs\n  \
              crates/xtask/src/actions.rs changed, the mutation rules: the audio part runs\n  \
              crates/xtask/src/actions.rs changed, the mutation rules: the visual part runs\n  \
+             crates/xtask/src/actions.rs changed, the mutation rules: the WGSL part runs\n  \
              crates/xtask/src/actions.rs changed, the mutation rules: the GPU part runs\n",
             "what decides xtask's checks, and why",
         ),
         (
             vec!["crates/xtask/Cargo.toml"],
-            vec![Tests, Audio, Visual, Gpu],
+            vec![Tests, Audio, Visual, Wgsl, Gpu],
             "  crates/xtask/Cargo.toml changed, what builds xtask: the Rust tests part runs\n  \
              crates/xtask/Cargo.toml changed, what builds xtask: the audio part runs\n  \
              crates/xtask/Cargo.toml changed, what builds xtask: the visual part runs\n  \
+             crates/xtask/Cargo.toml changed, what builds xtask: the WGSL part runs\n  \
              crates/xtask/Cargo.toml changed, what builds xtask: the GPU part runs\n",
             "xtask's build",
         ),
         (
             vec!["Cargo.lock"],
-            vec![Tests, Audio, Visual, Gpu],
+            vec![Tests, Audio, Visual, Wgsl, Gpu],
             &unreadable_lock,
             "a lock whose base cannot be read",
         ),
         (
             // Through `reach`, which widens what every test depends on to every crate.
             vec!["rust-toolchain.toml"],
-            vec![Tests, Audio, Visual, Gpu],
+            vec![Tests, Audio, Visual, Wgsl, Gpu],
             "  rust-toolchain.toml changed, what every test depends on: the Rust tests part runs\n  \
              rust-toolchain.toml changed, what every test depends on: the audio part runs\n  \
              rust-toolchain.toml changed, what every test depends on: the visual part runs\n  \
+             rust-toolchain.toml changed, what every test depends on: the WGSL part runs\n  \
              rust-toolchain.toml changed, what every test depends on: the GPU part runs\n",
             "the toolchain",
         ),
@@ -4072,7 +4172,8 @@ fn says_why_it_cannot_select_the_native_parts() {
     }
     // The changes, the GPU workspace's crates: a command that cannot start.
     let changes = format!("git diff --no-color --name-only -z --no-renames {base}");
-    let gpu = crate::metadata_command(crate::CargoWorkspace::Gpu).line();
+    let gpu =
+        crate::metadata_command(crate::CargoWorkspace::Apart(crate::ApartWorkspace::Gpu)).line();
     for (broken, what) in [(changes, "list the changes"), (gpu, "list the crates")] {
         let mut fake = crate::tests::native_fake(&["crates/fpenv/src/lib.rs"]);
         fake.broken = Some(broken.clone());
@@ -4098,7 +4199,7 @@ fn says_why_it_cannot_select_the_native_parts() {
 
 #[test]
 fn selects_every_native_part_when_what_decides_the_checks_changes() {
-    use crate::NativePart::{Audio, Gpu, Tests, Visual};
+    use crate::NativePart::{Audio, Gpu, Tests, Visual, Wgsl};
     let none = crate::changes::Reach::Crates(alloc::collections::BTreeMap::new());
     // Every file of xtask's own code, the reviews of unviable mutants the GPU part's gate
     // reads, and the Cargo configuration: the rule of the mutation proof record.
@@ -4113,7 +4214,7 @@ fn selects_every_native_part_when_what_decides_the_checks_changes() {
     ] {
         assert_eq!(
             native_selection(&["README.md", source], &none),
-            [Tests, Audio, Visual, Gpu].map(|part| (part, source.to_owned())),
+            [Tests, Audio, Visual, Wgsl, Gpu].map(|part| (part, source.to_owned())),
             "{source}"
         );
     }

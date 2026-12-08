@@ -6,7 +6,7 @@ use core::num::NonZeroUsize;
 
 use crate::{
     steps::{Action, Cmd, Failure, Step, preflighted, roles, verdict, workspace_mutants_command},
-    workspace::{Extent, GPU_UNVIABLE_REPORT, Mode, PACKAGES, Package, UNVIABLE_REPORT},
+    workspace::{ApartWorkspace, Extent, Mode, PACKAGES, Package, UNVIABLE_REPORT},
 };
 
 /// How many shards the Rust mutation testing of the full check is split into in CI, each a
@@ -66,8 +66,13 @@ pub enum Part {
     /// The mutants that are not split: the GPU workspace's, and the visual corpus's
     /// adequacy. A part of its own, so that no shard waits for them after its own mutants.
     VisualMutation,
+    /// The WGSL tools workspace's mutants, which are not split either: a part of its own, as
+    /// the GPU workspace's are ([`Part::VisualMutation`]).
+    WgslMutation,
     /// Miri on the unsafe code.
     Miri,
+    /// The WGSL tools fuzzed, each target a budget of inputs.
+    Fuzz,
     /// Conformance, supply chain and the gates on the repository.
     Gates,
     /// The checks, mutation testing and gates of one TypeScript package; for a package
@@ -93,7 +98,9 @@ impl Part {
             Self::Coverage => "coverage".to_owned(),
             Self::Mutation(shard) => format!("mutation-{}", shard.index()),
             Self::VisualMutation => "mutation-visual".to_owned(),
+            Self::WgslMutation => "mutation-wgsl".to_owned(),
             Self::Miri => "miri".to_owned(),
+            Self::Fuzz => "fuzz".to_owned(),
             Self::Gates => "gates".to_owned(),
             Self::Package(package) => package.dir.replace('/', "-"),
             Self::PackageMutation(package, half) => {
@@ -115,7 +122,9 @@ impl Part {
             | Self::Coverage
             | Self::Mutation(_)
             | Self::VisualMutation
+            | Self::WgslMutation
             | Self::Miri
+            | Self::Fuzz
             | Self::Final => Vec::new(),
         }
     }
@@ -126,8 +135,8 @@ impl Part {
 pub fn full_parts() -> Vec<Part> {
     let mut parts = vec![Part::Rust, Part::Coverage];
     parts.extend(Shard::all().map(Part::Mutation));
-    parts.push(Part::VisualMutation);
-    parts.extend([Part::Miri, Part::Gates]);
+    parts.extend([Part::VisualMutation, Part::WgslMutation]);
+    parts.extend([Part::Miri, Part::Fuzz, Part::Gates]);
     for package in PACKAGES {
         parts.push(Part::Package(package));
         parts.extend(
@@ -150,11 +159,21 @@ pub fn shard_unviable_report(part: &str) -> String {
     artifact_report(part, UNVIABLE_REPORT)
 }
 
-/// Where the final part reads the GPU workspace's unviable mutants, which the part `part`
-/// found ([`GPU_UNVIABLE_REPORT`], uploaded as [`shard_unviable_report`] says).
+/// Where the final part reads the unviable mutants of the workspace apart `workspace`, which
+/// the part `part` found ([`ApartWorkspace::unviable_report`], uploaded as
+/// [`shard_unviable_report`] says).
 #[must_use]
-pub fn gpu_unviable_report(part: &str) -> String {
-    artifact_report(part, GPU_UNVIABLE_REPORT)
+pub fn apart_unviable_report(part: &str, workspace: ApartWorkspace) -> String {
+    artifact_report(part, workspace.unviable_report())
+}
+
+/// The part that runs the mutants of the workspace apart `workspace`, which are not split.
+#[must_use]
+pub const fn apart_mutation(workspace: ApartWorkspace) -> Part {
+    match workspace {
+        ApartWorkspace::Gpu => Part::VisualMutation,
+        ApartWorkspace::Wgsl => Part::WgslMutation,
+    }
 }
 
 /// Where the final part reads the report `report` (a path below [`MUTANTS_OUT`](crate::workspace::MUTANTS_OUT)) of
@@ -164,13 +183,16 @@ fn artifact_report(part: &str, report: &str) -> String {
     format!("{SHARD_REPORTS}/{UNVIABLE_ARTIFACT}{part}/{name}")
 }
 
-/// What the final part reads: the unviable mutants of every shard, in order, then the GPU
-/// workspace's.
+/// What the final part reads: the unviable mutants of every shard, in order, then each
+/// workspace apart's, in [`ApartWorkspace::ALL`]'s order.
 fn final_reports() -> Vec<String> {
     let mut reports: Vec<String> = Shard::all()
         .map(|shard| shard_unviable_report(&Part::Mutation(shard).name()))
         .collect();
-    reports.push(gpu_unviable_report(&Part::VisualMutation.name()));
+    reports.extend(
+        ApartWorkspace::ALL
+            .map(|workspace| apart_unviable_report(&apart_mutation(workspace).name(), workspace)),
+    );
     reports
 }
 
@@ -210,7 +232,8 @@ pub(crate) enum Role {
     Setup(Setup),
     /// That part only.
     Proof(Part),
-    /// Every shard ([`Part::Mutation`]) and the unsplit mutants ([`Part::VisualMutation`]):
+    /// Every shard ([`Part::Mutation`]) and the unsplit mutants ([`Part::VisualMutation`],
+    /// [`Part::WgslMutation`]):
     /// the mutation report emptied.
     EveryShard,
     /// Split among the shards: each runs its own mutants.
@@ -227,7 +250,7 @@ pub(crate) enum Role {
 /// The steps of `part` of the full check, in the order of the full check, with `jobs`
 /// cargo-mutants jobs.
 ///
-/// Its preflight requires a Vulkan driver only when its steps run code of the GPU workspace
+/// Its preflight requires a Vulkan driver only when its steps run code on a GPU
 /// ([`preflighted`]).
 #[must_use]
 pub fn part_steps(part: Part, jobs: NonZeroUsize) -> Vec<Step> {
@@ -235,7 +258,8 @@ pub fn part_steps(part: Part, jobs: NonZeroUsize) -> Vec<Step> {
     let steps = roles(Mode::Full { jobs })
         .into_iter()
         .filter_map(|(role, step)| match (role, part) {
-            (Role::Frame, _) | (Role::EveryShard, Part::Mutation(_) | Part::VisualMutation) => {
+            (Role::Frame, _)
+            | (Role::EveryShard, Part::Mutation(_) | Part::VisualMutation | Part::WgslMutation) => {
                 Some(step)
             }
             (Role::Setup(setup), _) => needs.contains(&setup).then_some(step),
@@ -540,6 +564,33 @@ pub(crate) fn shard_problems(
     problems
 }
 
+/// The reports of unviable mutants the gate over the shards must read: the shards' in order,
+/// then each workspace apart's, from each part that runs its mutants.
+fn unviable_reports(full: &[Step], origins: &Origins) -> Vec<String> {
+    let mut reports: Vec<String> = origins
+        .shard_parts
+        .iter()
+        .map(|part| shard_unviable_report(part))
+        .collect();
+    reports.extend(
+        full.iter()
+            .zip(&origins.whole)
+            .filter_map(|(step, runners)| {
+                if let Action::ApartMutants(workspace, _) = &step.action {
+                    Some((*workspace, runners))
+                } else {
+                    None
+                }
+            })
+            .flat_map(|(workspace, runners)| {
+                runners
+                    .iter()
+                    .map(move |part| apart_unviable_report(part, workspace))
+            }),
+    );
+    reports
+}
+
 /// Checks that `parts` (each named, with its steps) run every step of `full`, the full check,
 /// once.
 ///
@@ -558,8 +609,9 @@ pub(crate) fn shard_problems(
 /// run in shards, which runs whole in no part, every shard `k` from 0 to `n - 1` in exactly
 /// one part, a part running one shard at most; and the unviable-mutant gate, run over the
 /// shards in exactly one part, reading the report of every part that runs a shard
-/// ([`shard_unviable_report`]), in order, then the GPU workspace's of the part that runs its
-/// mutants ([`gpu_unviable_report`]); a step run in halves, as one run in shards; and a gate
+/// ([`shard_unviable_report`]), in order, then each workspace apart's, in the order of
+/// [`ApartWorkspace::ALL`], from the part that runs its mutants ([`apart_unviable_report`]); a
+/// step run in halves, as one run in shards; and a gate
 /// over the halves, reading the report of every part that runs a half of its package
 /// ([`half_report`]), in the order of the halves. Part names are unique.
 ///
@@ -607,19 +659,7 @@ pub fn parts_gate(
             last = Some(index);
         }
     }
-    // The shards' reports in order, then the GPU workspace's, from each part that runs its
-    // mutants.
-    let mut reports: Vec<String> = origins
-        .shard_parts
-        .iter()
-        .map(|part| shard_unviable_report(part))
-        .collect();
-    reports.extend(
-        full.iter()
-            .zip(&origins.whole)
-            .filter(|(step, _)| step.action == Action::GpuMutants)
-            .flat_map(|(_, runners)| runners.iter().map(|part| gpu_unviable_report(part))),
-    );
+    let reports = unviable_reports(full, &origins);
     for (index, (step, whole)) in full.iter().zip(&origins.whole).enumerate() {
         let name = &step.name;
         if let Some(sharded) = origins.shards.get(&index) {

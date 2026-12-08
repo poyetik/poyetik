@@ -52,6 +52,7 @@ mod test_order;
 mod tied;
 mod unsafety;
 mod vocabulary;
+mod wgsl;
 mod workflow;
 mod workspace;
 
@@ -86,6 +87,7 @@ pub use dependencies::{
     BIT_DEFINING, BUILD_TIME_REVIEWED, CARGO_CONFIG, DEPENDENCIES_REVIEWED, NPM_FIELDS,
     build_time_gate, dependency_gate, features_gate, library_gate, merged_metadata,
     metadata_command, pin_gate, resolved_metadata_command, shared_tests_gate, shared_versions_gate,
+    wgsl_standalone_gate,
 };
 pub use exact_errors::{INEXACT_ERRORS, exact_errors_gate};
 pub use float::{
@@ -112,17 +114,19 @@ pub use math_layer::{
 };
 pub use parts::{
     MUTATION_SHARDS, Part, SHARD_REPORTS, STRYKER_ARTIFACT, Setup, Shard, UNVIABLE_ARTIFACT,
-    full_parts, gpu_unviable_report, half_report, half_reports, part_steps, parts_gate,
-    preparation_steps, shard_unviable_report,
+    apart_mutation, apart_unviable_report, full_parts, half_report, half_reports, part_steps,
+    parts_gate, preparation_steps, shard_unviable_report,
 };
 pub use preflight::{
-    CARGO_CONFIG_FILE, Environment, GPU_MANIFEST, GpuDriver, Install, LIBRARY_PATH_VARIABLES,
-    LibraryRoots, NODE_FLOOR, Need, PACKAGE_MANAGER_HASH_DIGITS, PINNED_TOOLS,
-    REFUSED_GPU_PREFIXES, REFUSED_GPU_VARIABLES, REFUSED_LOADER_PREFIXES, REFUSED_LOADER_VARIABLES,
-    REFUSED_RUNTIME_PREFIXES, REFUSED_RUNTIME_VARIABLES, REFUSED_VARIABLE_PREFIXES,
-    REFUSED_VARIABLES, RUST_TOOLCHAIN_FILE, SHARED_MANIFEST_TABLES, TOOLS, Tool,
-    cargo_config_candidates, cargo_config_gate, gpu_manifest_gate, node_config_candidates,
-    node_release, package_manager_release, preflight_gate, refused_variable, toolchain_channel,
+    BUILT_FROM_SOURCE, CARGO_CONFIG_FILE, Environment, GPU_LOCK, GPU_MANIFEST, GpuDriver, Install,
+    LIBRARY_PATH_VARIABLES, LibraryRoots, NODE_FLOOR, Need, PACKAGE_MANAGER_HASH_DIGITS,
+    PINNED_TOOLS, REFUSED_GPU_PREFIXES, REFUSED_GPU_VARIABLES, REFUSED_LOADER_PREFIXES,
+    REFUSED_LOADER_VARIABLES, REFUSED_RUNTIME_PREFIXES, REFUSED_RUNTIME_VARIABLES,
+    REFUSED_VARIABLE_PREFIXES, REFUSED_VARIABLES, RUST_TOOLCHAIN_FILE, SHARED_GPU_PACKAGES,
+    SHARED_MANIFEST_TABLES, TOOL_CONFIGS, TOOLS, Tool, WGSL_LOCK, WGSL_MANIFEST,
+    apart_manifest_gate, cargo_config_candidates, cargo_config_gate, fuzz_versions_gate,
+    nested_tool_configs_gate, node_config_candidates, node_release, package_manager_release,
+    preflight_gate, refused_variable, shared_gpu_versions_gate, toolchain_channel,
 };
 pub use proof_record::{
     LINKER_DRIVER, MEASURED_BASE, PROOF_RECORD_FORMAT, PROOF_RECORD_RULES, PROOF_RECORD_TAG,
@@ -150,28 +154,33 @@ pub use runner::{
 pub use rust_source::RustSource;
 pub use steps::{
     Action, BOOTSTRAP_VARIABLE, Cmd, DOC_CODES_FIXTURE, DOC_TESTS_TARGET, Dir, FUSED_CONFIG,
-    FUSED_PROOF, FUSED_TARGET, Failure, HOST_MODE_PACKAGES, INCLUDE_IGNORED, MAX_MESSAGE_CHARS,
-    MUTANT_BUILD_CONFIG, MUTANT_FAIL_FAST, MUTANT_MEMORY_LIMIT, MUTANT_NO_TESTS,
-    MUTANT_TEST_RUNNER, MUTANT_TEST_TOOL, MUTANT_TIMEOUT_FLOOR, MUTANT_TIMEOUT_MARGIN, NativePart,
-    OPTIMIZED_CONFIG, OPTIMIZED_PROOF, OPTIMIZED_TARGET, RUNNING_SUBCOMMANDS, Step, UNCHECKED_CODE,
-    VISUAL_CONFORMANCE, bootstrapped, changes_list_command, changes_mutants_command, check_steps,
-    doc_codes_fixture_command, doc_tests_command, fused_command, fused_gate, gates_steps,
-    gpu_mutants_command, gpu_mutants_list_command, host_mode_crates_gate, miri_command,
-    mutant_timeout_args, native_steps, optimized_command, optimized_gate, preflighted,
-    runs_gpu_command, safe_message, stryker_command, unsafe_crates, workspace_mutants_command,
+    FUSED_PROOF, FUSED_TARGET, FUZZ_OUTPUT, FUZZ_SEED, FUZZ_TARGETS, Failure, FuzzTarget,
+    HOST_MODE_PACKAGES, INCLUDE_IGNORED, MAX_MESSAGE_CHARS, MUTANT_BUILD_CONFIG, MUTANT_FAIL_FAST,
+    MUTANT_MEMORY_LIMIT, MUTANT_NO_TESTS, MUTANT_TEST_RUNNER, MUTANT_TEST_TOOL,
+    MUTANT_TIMEOUT_FLOOR, MUTANT_TIMEOUT_MARGIN, NativePart, OPTIMIZED_CONFIG, OPTIMIZED_PROOF,
+    OPTIMIZED_TARGET, RUNNING_SUBCOMMANDS, Step, UNCHECKED_CODE, VISUAL_CONFORMANCE,
+    apart_mutants_command, apart_mutants_list_command, bootstrapped, changes_list_command,
+    changes_mutants_command, check_steps, doc_codes_fixture_command, doc_tests_command,
+    fused_command, fused_gate, fuzz_command, fuzz_dirs, gates_steps, host_mode_crates_gate,
+    miri_command, mutant_timeout_args, native_steps, optimized_command, optimized_gate,
+    preflighted, runs_gpu_command, safe_message, scoped_apart_mutants_command, stryker_command,
+    unsafe_crates, workspace_mutants_command,
 };
 pub use supply_chain::{
     AUDIT_CONFIG, CPU_REFERENCE, DENY_CONFIG, DENY_TOML, DEPENDABOT, DEPENDABOT_CONFIG,
-    GPU_DENY_EXCEPTIONS, GPU_DENY_HEADER, GPU_DENY_TOML, MINIMUM_RELEASE_AGE, NODE_LINKER,
-    PNPM_LOCK, PNPM_SETTINGS_FILES, PNPM_WORKSPACE, PNPM_WORKSPACE_KEYS, RELEASE_AGE_EXCLUSIONS,
-    ROOT_PACKAGE_JSON, SUPPLY_CHAIN_FILES, cpu_reference_command, cpu_reference_gate,
-    gpu_deny_config, release_age_exclusions_gate, supply_chain_gate,
+    FUZZ_DENY_EXCEPTIONS, FUZZ_DENY_HEADER, FUZZ_DENY_TOML, GPU_DENY_EXCEPTIONS, GPU_DENY_HEADER,
+    GPU_DENY_TOML, MINIMUM_RELEASE_AGE, NODE_LINKER, PNPM_LOCK, PNPM_SETTINGS_FILES,
+    PNPM_WORKSPACE, PNPM_WORKSPACE_KEYS, RELEASE_AGE_EXCLUSIONS, ROOT_PACKAGE_JSON,
+    SUPPLY_CHAIN_FILES, WGSL_DENY_EXCEPTIONS, WGSL_DENY_HEADER, WGSL_DENY_TOML,
+    cpu_reference_command, cpu_reference_gate, fuzz_deny_config, gpu_deny_config,
+    release_age_exclusions_gate, supply_chain_gate, wgsl_deny_config,
 };
 pub use test_code::{
     DOC_TESTED_KINDS, ESCAPED_ELSEWHERE, FOREIGN_WRITERS, NOT_TEST_ATTRIBUTES, SAFE_VECTORS,
-    SPEC_INDEX, TARGET_KINDS, TOOL_FILES_HEADING, compile_fail_codes_gate, reader_tests_gate,
-    review_names_gate, review_reasons_gate, safe_vectors_gate, spec_names_gate, test_code_gate,
-    test_data_gate, untested_targets_gate, unviable_names_gate, unviable_reasons_gate,
+    SPEC_INDEX, TARGET_KINDS, TOOL_FILES_HEADING, compile_fail_codes_gate, fuzz_targets_gate,
+    reader_tests_gate, review_names_gate, review_reasons_gate, safe_vectors_gate, spec_names_gate,
+    test_code_gate, test_data_gate, untested_targets_gate, unviable_names_gate,
+    unviable_reasons_gate,
 };
 pub use test_order::{
     FAST_TEST_MILLIS, OVERRIDE_HEADER, SLOW_PRIORITY_LINE, SLOW_TEST_MILLIS,
@@ -188,6 +197,7 @@ pub use unsafety::{
     TestDeclaration, UNSAFE_CODE_KEPT, UNSAFE_FILES, test_declarations, unsafe_gate,
 };
 pub use vocabulary::{VOCABULARY, vocabulary_gate, vocabulary_sources};
+pub use wgsl::{COPIES, INVALID_SHADERS, copies_gate, wgsl_command, wgsl_gate};
 pub use workflow::{
     APT_SETUP, AUDIO_SINK, JOB_TIMEOUTS, MIRI_TIMEOUT, NIGHTLY_COMPONENTS, NODE_VERSION_FILE,
     PLAYWRIGHT_OUTPUTS, RUNNER, SOFTWARE_GPU, WASM_MODULES, WORKFLOW, WORKFLOW_CONDITIONS,
@@ -195,13 +205,15 @@ pub use workflow::{
     workflow_text,
 };
 pub use workspace::{
-    CHANGES_DIFF, CONFORMANCE_EXPORT, COVERAGE_DIR, COVERAGE_LOCALITY, CargoWorkspace, Coverage,
-    CrateRole, EQUIVALENT_REVIEWED, Extent, FIXTURES, GPU_MUTANTS_OUT, GPU_MUTANTS_REPORT,
+    ApartWorkspace, CHANGES_DIFF, CONFORMANCE_EXPORT, COVERAGE_DIR, COVERAGE_LOCALITY,
+    CargoWorkspace, Checked, Coverage, CrateRole, EQUIVALENT_REVIEWED, Extent, FIXTURES, FUZZ_LOCK,
+    FUZZ_MANIFEST, FUZZ_PACKAGE, FUZZ_WORKSPACE, GPU_MUTANTS_OUT, GPU_MUTANTS_REPORT,
     GPU_UNVIABLE_REPORT, GPU_WORKSPACE, LIBRARIES, LIBRARY_LINTS, Library, MAIN_BASES, MUTANTS_OUT,
     MUTATION_BASES, Measured, Mode, NATIVE_PACKAGES, NATIVE_TARGETS, NIGHTLY_TOOLCHAIN,
     NO_STD_NOT_PORTABLE, OnFailure, PACKAGES, PORTABILITY_PACKAGES, PORTABILITY_TARGETS, Package,
     RUST_CRATES, Reading, RustCrate, SOURCE_KINDS, STRYKER_INCREMENTAL, SourceKind, SourceRole,
     UNVIABLE_REPORT, UNVIABLE_REVIEWED, UNVIABLE_UPLOAD, VISUAL_EXPORT, WASM_PACKAGES, WASM_TARGET,
+    WGSL_MUTANTS_OUT, WGSL_MUTANTS_REPORT, WGSL_UNVIABLE_REPORT, WGSL_WORKSPACE, WINDOWS_TARGET,
     build_outputs, code_sources, crates_in, library_lints_gate, mutation_jobs, needed_builds,
     no_std_portability_gate, package_jsons, reading_of, source_kinds, source_kinds_gate,
     stryker_sources, ts_sources, typescript_reports,

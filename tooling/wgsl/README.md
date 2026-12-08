@@ -1,0 +1,118 @@
+# tooling/wgsl
+
+The WGSL proof suite: tools that hold WebGPU shaders to the bar the rest of the code meets
+(validated, run on wgpu and compared with a reference; then mutation, coverage, lint and
+formatting, each a card of its own: #47, #48, #49, #50). Each tool is a crate of its
+own, built on naga (the WGSL compiler and validator of wgpu, used as is, never reimplemented),
+depending on no other part of the repository, so that each can be published and used alone.
+
+These crates form a Cargo workspace of their own (`Cargo.toml` here, with its `Cargo.lock`
+and its `deny.toml`): their tree turns on features of crates the engine shares, which one
+workspace would unify into the engine's builds, and holds licenses the root's policy does not
+allow. Its package fields and lints are exactly the root's, its supply-chain policy derived
+from the root's, and its naga the very version the GPU renderer's wgpu uses (each checked by
+`cargo xtask check`). What proves each of wgpu's APIs: Vulkan runs on lavapipe in CI, Metal on
+the maintainer's Mac (`cargo xtask check --native`), and DirectX 12 is type-checked only, by
+the Windows lints of `cargo xtask check`, its run being roadmap #53 step 2; on DirectX 12, wgpu
+compiles shaders with DXC when it finds DXC's library on the DLL search path, and with FXC
+otherwise, which nothing checks (roadmap #53 step 3).
+
+| Crate | Contents |
+|---|---|
+| `wgsl-test` | Test WGSL shaders from Rust: validate them with wgpu's naga, refusing sources too deep or too broad for it, run compute kernels on wgpu, alone or chained on buffers that stay on the GPU, and compare their buffers with a reference, bit for bit or within a stated tolerance (the detail in its crate doc) |
+
+## Fuzzing
+
+`fuzz/` is a Cargo workspace of its own (its `Cargo.toml`, `Cargo.lock` and `deny.toml`),
+so that libFuzzer's crate, its C++ build and its license (NCSA, allowed for that crate alone)
+stay out of the tools' builds. Its targets, run by cargo-fuzz on the pinned nightly with
+AddressSanitizer, are libFuzzer's programs over the tools' public interface:
+
+| Target | What it holds |
+|---|---|
+| `validate` | `validate` over any source, and `validate_within` at small limits derived from its length and bytes: never a panic or an abort, and a source accepted within limits at most the defaults is accepted at them |
+| `kernel` | `Kernel::new` over any source, on one device: a kernel or an error, never a panic |
+
+`cargo xtask check` checks its formatting, lints, supply chain and manifest, that it builds
+the tools' wgsl-test with the very packages beneath it, and that the check fuzzes each of its
+programs (`fuzz_targets_gate`); it has no tests of its own, its logic being wgsl-test's. Both
+modes of the check run each target of xtask's `FUZZ_TARGETS` on its budget of inputs, from a
+fixed seed, every tracked shader a seed input, the inputs it finds and its crashes kept below
+the root's build directory (`fuzz_command`; cargo-fuzz still makes an empty `artifacts/`
+directory per target in `fuzz/`, which git does not see); a crash fails the check, its input
+kept, and once fixed becomes a test of wgsl-test. In the full check the fuzzing is a part of
+its own; to run it, from the root:
+
+```sh
+cargo xtask check --full --part fuzz
+```
+
+## Checks
+
+`cargo xtask check` checks this workspace as it checks the root's: formatting, lints,
+documentation, tests, 100% line and branch coverage of each crate by its own unit tests, no
+surviving mutant, and the supply chain. To run its tests alone, from the root:
+
+```sh
+cargo test --manifest-path tooling/wgsl/Cargo.toml --workspace --locked -- --include-ignored
+```
+
+## Measurements
+
+Dated records the code points to, each with its conditions. All on an Apple M2 Pro (Metal, 16 GiB)
+shared with other work.
+
+- **A callback taken as fired once the poll returned** (a debug build, 2026-11-24, load 2.5 to
+  5.8): the stress test below, `Mapped`'s wait replaced by a `try_recv`, failed in 61 of 200,
+  85 of 200, then 338 of 1,000 runs, each a process of its own: about 35% (484 of 1,400), a
+  few of them the device's loss of the record below rather than the race.
+- **Two threads on one queue** (a debug build, 2026-11-24 unless dated, load 2.5 to 5.8 where no other is stated). The stress test `reads_back_from_many_threads_sharing_the_device`
+  (16 threads, 60 reads each), run in a process of its own each time: 10 of 2,200 runs lost the
+  device for no reason when submissions and waits could overlap, the failure starting with wgpu's
+  panic "Parent device is lost" in `Device::poll` in the run kept whole; 37 of 2,000 runs failed
+  when only submissions were kept apart from waits that poll a millisecond at a time, the one
+  examined with wgpu-core's panic "If the queue is empty, the current submission index should be
+  at least the wait submission index". The causes are read in wgpu 30.0.2's source (`wgpu-hal`'s
+  Metal fence, `wgpu-core`'s `Device::maintain`) and not confirmed by a log.
+  With one thread at a time, in turns of a millisecond at most: 0 of 2,000 runs failed (load 2.0
+  to 6.9). Each wait polling for its own submission's index instead of the last submission
+  so far (2026-11-27, the same test, each run a process of its own): 0 of 2,000 runs failed (load
+  1.7 to 12.2, median 4.3, four runs in five from 3.5 to 5.3). Each write taking a turn too (2026-11-27, the
+  same test and runs): 0 of 2,000 runs failed (load 2.3 to 6.1, median 3.7, four runs in five
+  from 2.8 to 4.7). The cost of the turns, on this
+  test alone, which does nothing but contend: the process
+  takes 0.223 s against 0.110 s (medians of 150 runs each, interleaved, load 6.9 to 8.6). How long
+  a thread waits for its turn is not measured; each other thread holds at most one turn before
+  it, a submission or a poll of a millisecond.
+- **The memory of a comparison** (a debug build, 2026-11-24, load 2.5 to 5.8, 3 runs each,
+  their spread under 2 MB). A 64 MiB buffer compared as bytes peaked at 1,284 MB of footprint
+  when every pair of values was made before the first was looked at, and at 278 MB once they are
+  paired one at a time (the commit "pair the values of a comparison one at a time"); the test
+  took 1.9 s, then 2.3 s.
+- **Stack a level** (2026-11-25, on the branch's commit "never use a device again after a wait
+  timed out", load 4.6 to 7): the stack naga's walks
+  take for each level of a construct, by bisection to 1/64 of the depths that return on threads
+  of 8 MiB and of 32 MiB, in a child process each. In a debug build, `Kernel::new` takes 25,785
+  bytes a level of an expression of operators (24,966 of prefixes, 25,471 of swizzles) and
+  40,590 a link of `else if`, which the depth counts as four levels; `validate` alone, 7,384 and
+  40,590. In release, about 600 bytes a level of an expression and 1,748 a link. So the 64 KiB a
+  level of `STACK_PER_LEVEL` is 2.5 times an expression's level and 6.4 times a link's four
+  levels in a debug build (each rounded down to a tenth), declarations and braces not measured, and an
+  expression at the depth's limit inside a chain at its own needs 1.82 times less than the
+  depth's stack. Not measured: x86_64, Windows, the coverage build, the SPIR-V and HLSL back
+  ends, `Kernel::new` on inferred types and constants (the run was cut by its time limit), and
+  the drop of a kernel's module by wgpu. The tests at the limits, which the coverage step and
+  CI's lavapipe run too, observe on each platform that the stack holds.
+- **naga's parse time** (2026-11-26, load 1.6 to 3.4, medians of 3 runs a size, their spread
+  within 5% above 5 ms). naga 30.0.2's `parse_str`, timed alone on sources of one shape, grows
+  with the square of the functions of a source and of the expressions of one function or of the
+  module's constants, in a debug build as in release, while lines of comments grow linearly.
+  4,096 functions, the declarations of the default depth, take 0.96 s in a debug build and
+  0.037 s in release; 16,384, those of `Depth::MOST`, take 15.1 s and 0.55 s. `let` statements,
+  which the depth scan does not count: 32,768 in one function take 12.4 s in a debug build, and
+  524,288 take 10.8 s in release. `Kernel::new` parses a source twice, once for its checks and
+  once in wgpu. In one function, lines of a sum of a parameter (`s = s + p + … ;`, 17 tokens
+  each) cost about 3.7 times what `let` statements do a token: 17,408 tokens take 0.77 s in a
+  debug build, 34,816 take 3.1 s and 69,632 take 11.8 s (2026-11-26, load 3.5 to 3.9, medians of
+  3 runs, their spread within 9%); not measured in release. `Breadth` bounds these times: at its
+  default, 65,536 tokens of one function and 1,024 functions.

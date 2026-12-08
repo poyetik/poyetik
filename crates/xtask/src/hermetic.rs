@@ -26,7 +26,7 @@ pub enum StartKind {
 
 /// The functions of Rust code that start a process (a file, a function), each with what it
 /// may start and why, the binary and the test program of a crate's own tests apart.
-pub const PROCESS_STARTS: [(&str, &str, StartKind, &str); 8] = [
+pub const PROCESS_STARTS: [(&str, &str, StartKind, &str); 10] = [
     (
         "crates/audio-cli/tests/binary.rs",
         "shell",
@@ -40,13 +40,13 @@ pub const PROCESS_STARTS: [(&str, &str, StartKind, &str); 8] = [
         "the shell that follows a restore hint, a git command",
     ),
     (
-        "crates/visual-gpu/src/bench.rs",
+        concat!(crate::workspace::gpu_workspace!(), "/src/bench.rs"),
         "system",
         StartKind::NotGit,
         "the program that names the operating system's version",
     ),
     (
-        "crates/visual-gpu/tests/binary.rs",
+        concat!(crate::workspace::gpu_workspace!(), "/tests/binary.rs"),
         "shell",
         StartKind::HermeticGit,
         "the shell that follows a restore hint, a git command",
@@ -74,6 +74,24 @@ pub const PROCESS_STARTS: [(&str, &str, StartKind, &str); 8] = [
         "git_command",
         StartKind::HermeticGit,
         "the git of the hooks' tests",
+    ),
+    (
+        concat!(
+            crate::workspace::wgsl_workspace!(),
+            "/wgsl-test/tests/binary.rs"
+        ),
+        "shell",
+        StartKind::HermeticGit,
+        "the shell that follows the usage hint, a git command",
+    ),
+    (
+        concat!(
+            crate::workspace::wgsl_workspace!(),
+            "/wgsl-test/tests/binary.rs"
+        ),
+        "a_pipe",
+        StartKind::NotGit,
+        "mkfifo, which makes the pipe the test gives the binary in its scratch directory",
     ),
 ];
 

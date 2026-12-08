@@ -451,9 +451,9 @@ fn derives_the_workflow_s_lists_and_reads_its_node_release() {
         concat!(
             "rust coverage mutation-0 mutation-1 mutation-2 mutation-3 ",
             "mutation-4 mutation-5 mutation-6 mutation-7 mutation-8 mutation-9 ",
-            "mutation-10 mutation-11 mutation-visual ",
+            "mutation-10 mutation-11 mutation-visual mutation-wgsl ",
             "miri",
-            " gates tooling-config tooling-oracle tooling-oracle-mutation-0",
+            " fuzz gates tooling-config tooling-oracle tooling-oracle-mutation-0",
             " tooling-oracle-mutation-1 tooling-wasm-build bindings-audio-wasm",
             " bindings-visual-wasm bindings-web-page apps-playground apps-roadmap"
         ),

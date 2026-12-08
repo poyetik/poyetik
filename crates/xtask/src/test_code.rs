@@ -9,11 +9,11 @@ use crate::{
     math_layer::{BOX_FLOAT_FORBID, ENGINE_ARITHMETIC_FORBID, cargo_packages, workspace_root},
     release::CARGO_TOML,
     rust_source::{RustSource, Token, TokenKind, close_of, quoted},
-    steps::{Failure, step_verdict},
+    steps::{FUZZ_TARGETS, Failure, step_verdict},
     unsafety::{
         DOC_TESTS_FORBID_UNSAFE_CODE, TEST_DECLARATION_FORM, TestDeclaration, test_declarations,
     },
-    workspace::{RUST_CRATES, RustCrate, UNVIABLE_REVIEWED},
+    workspace::{FUZZ_MANIFEST, FUZZ_PACKAGE, RUST_CRATES, RustCrate, UNVIABLE_REVIEWED},
 };
 
 /// Checks that every function a review of an unviable mutant names exists, and that its
@@ -710,7 +710,7 @@ pub fn untested_targets_gate(metadata: &str, sources: &[RustSource]) -> Result<(
     step_verdict(problems)
 }
 
-/// Whether `source`, of the crate in `dir`, reads [`SAFE_VECTORS`] in a form
+/// Whether `source`, of the crate in `dir`, reads [`SAFE_VECTORS`], or its copy the WGSL tools hold, in a form
 /// [`test_data_gate`] follows ([`test_data_read`]).
 fn reads_safe_vectors(source: &RustSource, dir: &str) -> bool {
     let file_dir = source
@@ -728,7 +728,12 @@ fn reads_safe_vectors(source: &RustSource, dir: &str) -> bool {
             Read::Joined(Some(literal)) => resolve(dir, literal),
             Read::Literal(None) | Read::Joined(None) | Read::Other | Read::Refused(_) => None,
         };
-        target.as_deref() == Some(SAFE_VECTORS)
+        target.as_deref().is_some_and(|path| {
+            path == SAFE_VECTORS
+                || crate::wgsl::COPIES
+                    .iter()
+                    .any(|&(copy, original)| original == SAFE_VECTORS && path == copy)
+        })
     })
 }
 
@@ -1110,7 +1115,9 @@ pub const ESCAPED_ELSEWHERE: [(&str, &str); 1] = [(
 /// Requires the test code of every binary crate of `crates`, a command-line tool, to read
 /// [`SAFE_VECTORS`], but those of `elsewhere` ([`RUST_CRATES`], [`ESCAPED_ELSEWHERE`]).
 ///
-/// So a binary crate's tests read the vectors; that they hold its escaping to them, and a tool
+/// So a binary crate's tests read the vectors, or a copy of them the WGSL tools hold
+/// ([`COPIES`](crate::wgsl::COPIES), kept identical by
+/// [`copies_gate`](crate::wgsl::copies_gate)); that they hold its escaping to them, and a tool
 /// of another language, is review only. A test that reads them declares them as test data
 /// ([`test_data_gate`]).
 ///
@@ -1313,3 +1320,55 @@ pub fn compile_fail_codes_gate(sources: &[RustSource]) -> Result<(), Failure> {
 #[cfg(test)]
 #[path = "test_code_tests.rs"]
 mod tests;
+
+/// Checks that the check fuzzes exactly the programs of the fuzzing workspace.
+///
+/// The `bin` targets cargo metadata lists for [`FUZZ_PACKAGE`] are the names of
+/// [`FUZZ_TARGETS`], so that a target added to the manifest is never left unfuzzed, nor one
+/// removed still named.
+///
+/// # Errors
+///
+/// Returns one line per program fuzzed by no step, per name of [`FUZZ_TARGETS`] that is no
+/// program, and one when cargo metadata does not list the package or its targets.
+pub fn fuzz_targets_gate(metadata: &str) -> Result<(), Failure> {
+    let package = cargo_packages(metadata)?
+        .into_iter()
+        .find_map(|(name, package)| (name == FUZZ_PACKAGE).then_some(package))
+        .ok_or_else(|| {
+            Failure::from(format!(
+                "{FUZZ_MANIFEST}: cargo metadata lists no package {FUZZ_PACKAGE}"
+            ))
+        })?;
+    let targets = package
+        .get("targets")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| {
+            Failure::from(format!("cargo metadata lists no targets of {FUZZ_PACKAGE}"))
+        })?;
+    let programs: BTreeSet<&str> = targets
+        .iter()
+        .filter(|target| {
+            target
+                .get("kind")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"))
+        })
+        .filter_map(|target| target.get("name").and_then(serde_json::Value::as_str))
+        .collect();
+    let fuzzed: BTreeSet<&str> = FUZZ_TARGETS.iter().map(|target| target.name).collect();
+    let mut problems: Vec<String> = programs
+        .difference(&fuzzed)
+        .map(|name| {
+            format!(
+                "{FUZZ_MANIFEST}: the program {name} is fuzzed by no step of the check (FUZZ_TARGETS)"
+            )
+        })
+        .collect();
+    problems.extend(
+        fuzzed
+            .difference(&programs)
+            .map(|name| format!("FUZZ_TARGETS: {name} is no program of {FUZZ_MANIFEST}")),
+    );
+    step_verdict(problems)
+}

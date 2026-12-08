@@ -687,7 +687,7 @@ fn lists_the_crates_of_each_workspace_from_the_root() {
         "cargo metadata --format-version 1 --no-deps --locked"
     );
     assert_eq!(
-        crate::metadata_command(crate::CargoWorkspace::Gpu).line(),
+        crate::metadata_command(crate::CargoWorkspace::Apart(crate::ApartWorkspace::Gpu)).line(),
         "cargo metadata --format-version 1 --no-deps --locked --manifest-path crates/visual-gpu/Cargo.toml"
     );
 }
@@ -695,7 +695,9 @@ fn lists_the_crates_of_each_workspace_from_the_root() {
 #[test]
 fn fails_when_the_gpu_workspaces_crates_cannot_be_listed() {
     let mut fake = passing();
-    fake.broken = Some(crate::metadata_command(crate::CargoWorkspace::Gpu).line());
+    fake.broken = Some(
+        crate::metadata_command(crate::CargoWorkspace::Apart(crate::ApartWorkspace::Gpu)).line(),
+    );
     assert_eq!(
         run_steps(&check_steps(CHANGES_MODE), &mut fake, &mut Vec::new()),
         failed(
@@ -771,7 +773,8 @@ fn requires_every_third_party_build_script_and_procedural_macro_to_be_reviewed()
         "unreadable metadata"
     );
     assert_eq!(
-        crate::resolved_metadata_command(crate::CargoWorkspace::Gpu).line(),
+        crate::resolved_metadata_command(crate::CargoWorkspace::Apart(crate::ApartWorkspace::Gpu))
+            .line(),
         "cargo metadata --format-version 1 --locked --manifest-path crates/visual-gpu/Cargo.toml",
         "every crate the workspace builds, its dependencies' included"
     );
@@ -794,11 +797,20 @@ fn metadata(packages: &[(&str, &str)]) -> String {
     )
 }
 
+/// The gate holding the GPU workspace's resolved metadata, `gpu`, to the root's, `root`.
+fn against_gpu(root: &str, gpu: &str) -> Result<(), crate::Failure> {
+    crate::shared_versions_gate(
+        (crate::CargoWorkspace::Root, root),
+        crate::ApartWorkspace::Gpu,
+        gpu,
+    )
+}
+
 #[test]
 fn holds_the_crates_both_lock_files_share_at_one_version() {
     let root = metadata(&[("syn", "3.0.9"), ("proptest", "1.12.0"), ("libm", "0.2.16")]);
     assert_eq!(
-        crate::shared_versions_gate(
+        against_gpu(
             &root,
             &metadata(&[
                 ("syn", "2.0.119"),
@@ -814,12 +826,12 @@ fn holds_the_crates_both_lock_files_share_at_one_version() {
     // What revealed it (third deep review of visual block 2, C17-3): two lock files nothing tied,
     // which Dependabot updates apart.
     assert_eq!(
-        crate::shared_versions_gate(
+        against_gpu(
             &root,
             &metadata(&[("proptest", "1.13.0"), ("libm", "0.2.15")])
         ),
         found(
-            "the crates both Cargo workspaces resolve must be at one version in both lock files",
+            "the crates the root workspace and the GPU workspace resolve must be at one version in both lock files",
             &[
                 format!(
                     "libm: Cargo.lock resolves 0.2.16, crates/visual-gpu/Cargo.lock 0.2.15: \
@@ -839,12 +851,12 @@ fn holds_the_crates_both_lock_files_share_at_one_version() {
          redirection); the commands need the network, so no test runs them"
     );
     assert_eq!(
-        crate::shared_versions_gate(
+        against_gpu(
             &metadata(&[("zerocopy", "0.0.1")]),
             &metadata(&[("zerocopy", "0.0.2"), ("bytemuck", "0.1.0")])
         ),
         found(
-            "the crates both Cargo workspaces resolve must be at one version in both lock files",
+            "the crates the root workspace and the GPU workspace resolve must be at one version in both lock files",
             &[format!(
                 "zerocopy: Cargo.lock resolves 0.0.1, crates/visual-gpu/Cargo.lock 0.0.2: {}",
                 no_line_in_common("0.0.1", "root", "0.0.2")
@@ -853,7 +865,7 @@ fn holds_the_crates_both_lock_files_share_at_one_version() {
         "no version in common, below 0.1 every patch release a line of its own"
     );
     assert_eq!(
-        crate::shared_versions_gate(
+        against_gpu(
             &metadata(&[
                 ("rand", "1.2.0"),
                 ("rand", "2.0.0"),
@@ -868,7 +880,7 @@ fn holds_the_crates_both_lock_files_share_at_one_version() {
             ])
         ),
         found(
-            "the crates both Cargo workspaces resolve must be at one version in both lock files",
+            "the crates the root workspace and the GPU workspace resolve must be at one version in both lock files",
             &[
                 format!(
                     "rand: Cargo.lock resolves 1.2.0 and 2.0.0, crates/visual-gpu/Cargo.lock \
@@ -886,7 +898,7 @@ fn holds_the_crates_both_lock_files_share_at_one_version() {
          minor below"
     );
     assert_eq!(
-        crate::shared_versions_gate("{", &root).map_err(|failure| failure.summary),
+        against_gpu("{", &root).map_err(|failure| failure.summary),
         Err("invalid cargo metadata: EOF while parsing an object at line 1 column 1".to_owned()),
         "unreadable metadata"
     );
@@ -895,7 +907,7 @@ fn holds_the_crates_both_lock_files_share_at_one_version() {
 #[test]
 fn names_one_exact_command_per_version_apart() {
     assert_eq!(
-        crate::shared_versions_gate(
+        against_gpu(
             &metadata(&[
                 ("rand", "1.2.0"),
                 ("rand", "2.1.0"),
@@ -911,7 +923,7 @@ fn names_one_exact_command_per_version_apart() {
             ])
         ),
         found(
-            "the crates both Cargo workspaces resolve must be at one version in both lock files",
+            "the crates the root workspace and the GPU workspace resolve must be at one version in both lock files",
             &[
                 format!(
                     "rand: Cargo.lock resolves 1.2.0 and 2.1.0 and 4.0.0, \
@@ -930,12 +942,12 @@ fn names_one_exact_command_per_version_apart() {
          elsewhere, left alone; a pre-release's number compared as a number"
     );
     assert_eq!(
-        crate::shared_versions_gate(
+        against_gpu(
             &metadata(&[("a", "0.0.3"), ("a", "0.0.9")]),
             &metadata(&[("a", "0.0.4")])
         ),
         found(
-            "the crates both Cargo workspaces resolve must be at one version in both lock files",
+            "the crates the root workspace and the GPU workspace resolve must be at one version in both lock files",
             &[format!(
                 "a: Cargo.lock resolves 0.0.3 and 0.0.9, crates/visual-gpu/Cargo.lock 0.0.4: {}",
                 no_line_in_common("0.0.4", "GPU", "0.0.9")
@@ -968,9 +980,9 @@ fn names_one_exact_command_per_version_apart() {
         ),
     ] {
         assert_eq!(
-            crate::shared_versions_gate(&metadata(&root), &metadata(&gpu)),
+            against_gpu(&metadata(&root), &metadata(&gpu)),
             found(
-                "the crates both Cargo workspaces resolve must be at one version in both lock files",
+                "the crates the root workspace and the GPU workspace resolve must be at one version in both lock files",
                 &[format!(
                     "x: Cargo.lock resolves 1.0.0, crates/visual-gpu/Cargo.lock {versions}: \
                      {remedy}"
@@ -978,7 +990,7 @@ fn names_one_exact_command_per_version_apart() {
             )
         );
         assert_eq!(
-            crate::shared_versions_gate(&metadata(&[("x", to)]), &metadata(&gpu)),
+            against_gpu(&metadata(&[("x", to)]), &metadata(&gpu)),
             Ok(()),
             "{followed}"
         );
@@ -1068,10 +1080,7 @@ fn refuses_cargo_metadata_without_its_root_or_its_packages_in_every_reader() {
         assert_eq!(&got, expected, "{reader}");
     }
     assert_eq!(
-        summary(crate::shared_versions_gate(
-            &metadata(&[("zerocopy", "0.0.1")]),
-            ""
-        )),
+        summary(against_gpu(&metadata(&[("zerocopy", "0.0.1")]), "")),
         Err("invalid cargo metadata: EOF while parsing a value at line 1 column 0".to_owned()),
         "the GPU workspace's metadata, read after the root's"
     );
@@ -1194,5 +1203,151 @@ fn refuses_each_way_a_crate_leaves_a_feature_it_relies_on_to_others() {
         crate::features_gate("[]").map_err(|failure| failure.summary),
         Err("cargo metadata lists no packages".to_owned()),
         "the metadata's error"
+    );
+}
+
+/// What the real `cargo metadata` says of the standalone fixture workspace, which takes the
+/// places of the WGSL tools and of a crate of the project, and the root it names.
+fn standalone_metadata() -> (String, String) {
+    use crate::runner::Runner as _;
+    let metadata = crate::tests::system(crate::tests::fixture("standalone"))
+        .capture(&crate::metadata_command(crate::Checked::Tested(
+            crate::CargoWorkspace::Root,
+        )))
+        .expect("cargo metadata");
+    let root = crate::math_layer::workspace_root(&metadata).expect("a workspace root");
+    (metadata, root)
+}
+
+#[test]
+fn keeps_the_wgsl_tools_apart_from_every_other_part_in_real_cargo_metadata() {
+    let (metadata, root) = standalone_metadata();
+    let core = format!("{root}/crates/visual-core");
+    let outside = |name: &str, kind: &str| {
+        format!(
+            "{name} depends on visual-core ({kind}, {core}): the WGSL tools depend on no other \
+             part of the project, so that each can be published alone and its mutants tested \
+             in copies of its workspace; move what it needs into tooling/wgsl, or the \
+             dependency out of it"
+        )
+    };
+    assert_eq!(
+        crate::wgsl_standalone_gate(&metadata),
+        step_found(&[
+            outside("wgsl-test", "normal"),
+            outside("wgsl-test-fuzz", "dev")
+        ]),
+        "a dependency of the tools and one of their fuzzing crate's tests, both out of the \
+         suite; the fuzzing crate's on wgsl-test, and visual-core's own, accepted"
+    );
+    let within = metadata.replace(&format!("\"path\":\"{core}\""), "\"name\":\"none\"");
+    assert_eq!(
+        crate::wgsl_standalone_gate(&within),
+        Ok(()),
+        "no path out of the suite"
+    );
+    let dotted = metadata.replace(
+        &format!("\"path\":\"{core}\""),
+        &format!("\"path\":\"{root}/tooling/wgsl/../../crates/visual-core\""),
+    );
+    let dotted_path = format!("{root}/tooling/wgsl/../../crates/visual-core");
+    assert_eq!(
+        crate::wgsl_standalone_gate(&dotted),
+        step_found(&[
+            format!(
+                "wgsl-test depends on visual-core (normal) by a path that is not as cargo \
+                 writes it: {dotted_path}"
+            ),
+            format!(
+                "wgsl-test-fuzz depends on visual-core (dev) by a path that is not as cargo \
+                 writes it: {dotted_path}"
+            ),
+        ]),
+        "a path below the suite only in its text, refused unread"
+    );
+    assert_eq!(
+        crate::wgsl_standalone_gate(r#"{"workspace_root":"/r","packages":[{"name":"wgsl-test"}]}"#),
+        failed("cargo metadata lists wgsl-test without a manifest"),
+        "a package without its manifest"
+    );
+}
+
+#[test]
+fn holds_the_gpu_renderer_s_lock_and_the_wgsl_tools_to_each_other() {
+    let gpu = metadata(&[("pollster", "0.4.1"), ("half", "2.7.1")]);
+    let gate = |wgsl: &[(&str, &str)]| {
+        crate::shared_versions_gate(
+            (
+                crate::CargoWorkspace::Apart(crate::ApartWorkspace::Gpu),
+                &gpu,
+            ),
+            crate::ApartWorkspace::Wgsl,
+            &metadata(wgsl),
+        )
+    };
+    let refused = |problem: &str| {
+        found(
+            "the crates the GPU workspace and the WGSL tools workspace resolve must be at one \
+             version in both lock files",
+            &[problem.to_owned()],
+        )
+    };
+    assert_eq!(
+        gate(&[("pollster", "0.4.1"), ("half", "2.7.1"), ("libm", "0.2.16")]),
+        Ok(()),
+        "the crates both resolve at one version, a crate of the tools alone apart"
+    );
+    assert_eq!(
+        gate(&[("pollster", "0.4.0")]),
+        refused(
+            "pollster: crates/visual-gpu/Cargo.lock resolves 0.4.1, tooling/wgsl/Cargo.lock \
+             0.4.0: bring them to one version (see: cargo update --manifest-path \"$(git \
+             rev-parse --show-toplevel)/tooling/wgsl/Cargo.toml\" -p pollster@0.4.0 --precise \
+             0.4.1)"
+        ),
+        "a crate the root does not resolve, older in the tools' lock: the tools' moved"
+    );
+    assert_eq!(
+        gate(&[("pollster", "0.4.2")]),
+        refused(
+            "pollster: crates/visual-gpu/Cargo.lock resolves 0.4.1, tooling/wgsl/Cargo.lock \
+             0.4.2: bring them to one version (see: cargo update --manifest-path \"$(git \
+             rev-parse --show-toplevel)/crates/visual-gpu/Cargo.toml\" -p pollster@0.4.1 \
+             --precise 0.4.2)"
+        ),
+        "newer in the tools' lock: the renderer's moved, by its own manifest"
+    );
+    assert_eq!(
+        gate(&[("pollster", "0.5.0")]),
+        refused(
+            "pollster: crates/visual-gpu/Cargo.lock resolves 0.4.1, tooling/wgsl/Cargo.lock \
+             0.5.0: no release line is common to both: bring the GPU workspace's 0.4.1 to \
+             0.5.0's release line (raise its requirement on the crate, or update the crate \
+             requiring it), or move both workspaces to one line at once"
+        ),
+        "no line in common, the renderer's older: the leading workspace named"
+    );
+    assert_eq!(
+        gate(&[("pollster", "0.3.9")]),
+        refused(
+            "pollster: crates/visual-gpu/Cargo.lock resolves 0.4.1, tooling/wgsl/Cargo.lock \
+             0.3.9: no release line is common to both: bring the WGSL tools workspace's 0.3.9 \
+             to 0.4.1's release line (raise its requirement on the crate, or update the crate \
+             requiring it), or move both workspaces to one line at once"
+        ),
+        "no line in common, the tools' older"
+    );
+}
+
+#[test]
+fn names_each_workspace_and_its_lock_file() {
+    assert_eq!(
+        crate::CargoWorkspace::ALL.map(|workspace| (workspace.name(), workspace.lock())),
+        [
+            ("root workspace", "Cargo.lock"),
+            ("GPU workspace", "crates/visual-gpu/Cargo.lock"),
+            ("WGSL tools workspace", "tooling/wgsl/Cargo.lock"),
+        ],
+        "as the gates' messages say them"
     );
 }

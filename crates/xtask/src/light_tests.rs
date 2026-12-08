@@ -400,6 +400,12 @@ fn runs_the_gates_formatting_lints_and_coverage_control_alone_when_nothing_is_re
             "cargo clippy --workspace --all-targets --locked",
             "cargo fmt --manifest-path crates/visual-gpu/Cargo.toml --all --check",
             "cargo clippy --manifest-path crates/visual-gpu/Cargo.toml --workspace --all-targets --locked",
+            "cargo clippy --manifest-path crates/visual-gpu/Cargo.toml --workspace --all-targets --locked --target x86_64-pc-windows-msvc",
+            "cargo fmt --manifest-path tooling/wgsl/Cargo.toml --all --check",
+            "cargo clippy --manifest-path tooling/wgsl/Cargo.toml --workspace --all-targets --locked",
+            "cargo clippy --manifest-path tooling/wgsl/Cargo.toml --workspace --all-targets --locked --target x86_64-pc-windows-msvc",
+            "cargo fmt --manifest-path tooling/wgsl/fuzz/Cargo.toml --all --check",
+            "cargo clippy --manifest-path tooling/wgsl/fuzz/Cargo.toml --workspace --all-targets --locked",
             "cargo clippy --package fpenv --package audio-cli --all-targets --locked --target aarch64-apple-darwin",
             "cargo clippy --package fpenv --package audio-cli --all-targets --locked --target x86_64-unknown-linux-gnu",
             // The coverage's control, which needs no reached crate: the gate proven to refuse

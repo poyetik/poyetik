@@ -6,6 +6,8 @@ updates:
     directories:
       - /
       - /crates/visual-gpu
+      - /tooling/wgsl
+      - /tooling/wgsl/fuzz
     schedule:
       interval: weekly
     # A release is proposed only once it is a week old, so that a hijacked one is likely
@@ -14,8 +16,8 @@ updates:
       default-days: 7
     commit-message:
       prefix: build
-    # One proposal per crate for both workspaces, for a crate both declare directly, so
-    # that their two lock files move together: the check refuses a crate they share at two
+    # One proposal per crate for every workspace, for a crate they declare directly, so
+    # that their lock files move together: the check refuses a crate they share at two
     # versions. Version updates propose only the crates a manifest declares (GitHub's
     # Dependabot options reference, `allow`); a crate one workspace resolves only through
     # another crate moves in the other's lock file alone, refused until both agree. Grouping
@@ -23,10 +25,19 @@ updates:
     # update, off for the repository (its settings, read 2026-11-23; alerts are on), would
     # move one lock file alone, refused alike. No grouped proposal has been observed yet.
     groups:
-      both-workspaces:
+      every-workspace:
         patterns:
           - "*"
         group-by: dependency-name
+    # wgpu and naga move together: every workspace pins both at the versions wgpu's tree
+    # agrees on, and grouping by name makes one proposal per crate, never one for two
+    # names (GitHub's Dependabot options reference, `group-by`, read 2026-11-29). So naga
+    # alone is never proposed, a proposal of it alone being always refused; wgpu still is,
+    # every release of it, and its proposal, refused while naga lags, is where naga is
+    # bumped by hand to the version the new wgpu requires. A vulnerability of either is
+    # refused by cargo-deny's advisory check at every check, whatever Dependabot proposes.
+    ignore:
+      - dependency-name: "naga"
   - package-ecosystem: npm
     directory: /
     schedule:

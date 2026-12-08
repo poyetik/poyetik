@@ -2,7 +2,7 @@
 
 use crate::{
     parts::{Part, SHARD_REPORTS, STRYKER_ARTIFACT, UNVIABLE_ARTIFACT},
-    preflight::{NODE_FLOOR, PINNED_TOOLS, node_release, supported},
+    preflight::{BUILT_FROM_SOURCE, NODE_FLOOR, PINNED_TOOLS, node_release, supported},
     steps::{Failure, step_verdict},
     workspace::{
         COVERAGE_DIR, CargoWorkspace, NIGHTLY_TOOLCHAIN, PACKAGES, Package, UNVIABLE_REPORT,
@@ -144,11 +144,11 @@ pub const APT_SETUP: [&str; 2] = [
 
 /// The commands that give each job of the check's matrix a software GPU, in this order.
 ///
-/// The final job's part runs no code of the GPU workspace, so its preflight requires no
-/// driver ([`preflighted`](crate::steps::preflighted)), and it installs none.
+/// The final job's part runs no code on a GPU, so its preflight requires no driver
+/// ([`preflighted`](crate::steps::preflighted)), and it installs none.
 ///
-/// Lavapipe, Mesa's Vulkan driver on the CPU, which the GPU workspace's tests,
-/// coverage and mutants render on (the runner has no GPU).
+/// Lavapipe, Mesa's Vulkan driver on the CPU, which the tests, coverage and mutants of the
+/// GPU workspace and of the WGSL tools workspace run on (the runner has no GPU).
 ///
 /// Installed at an exact version without its recommended packages, from the snapshot
 /// [`AUDIO_SINK`] adds to the package sources and prefers over every other, its
@@ -157,7 +157,7 @@ pub const APT_SETUP: [&str; 2] = [
 /// driver is declared to the loader.
 pub const SOFTWARE_GPU: [&str; 2] = [
     "sudo apt-get install --yes --no-install-recommends --allow-downgrades mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.4",
-    "ls /usr/share/vulkan/icd.d/lvp_icd*.json >/dev/null || { echo \"::error::no software GPU: lavapipe's Vulkan driver is not declared (the GPU workspace's tests need it)\"; exit 1; }",
+    "ls /usr/share/vulkan/icd.d/lvp_icd*.json >/dev/null || { echo \"::error::no software GPU: lavapipe's Vulkan driver is not declared (the tests of the workspaces apart need it)\"; exit 1; }",
 ];
 
 /// The only conditions the workflow may hold, exactly.
@@ -221,11 +221,16 @@ pub const NIGHTLY_COMPONENTS: [&str; 3] = ["llvm-tools-preview", "miri", "rust-s
 /// history gate, and no credential kept), the model of the runner's processor (`lscpu`, so
 /// that a slow run is explained by its log: hosted runners differ), the pinned toolchains,
 /// the Rust cache (`keyed`
-/// by the part, for the check's matrix, and saved even when the run fails), the Cargo tools
-/// of [`PINNED_TOOLS`], pnpm and Node.js (its packages cached, for the check's matrix).
+/// by the part, for the check's matrix, and saved even when the run fails, the tools Cargo
+/// installs with it: Swatinem/rust-cache's README, `cache-bin`, read 2026-11-26), the Cargo tools of [`PINNED_TOOLS`] (those of [`BUILT_FROM_SOURCE`]
+/// built by `cargo install --locked`, which keeps a version already installed), pnpm and
+/// Node.js (its packages cached, for the check's matrix).
 pub(crate) fn tool_steps(keyed: bool) -> Vec<String> {
     let nightly = NIGHTLY_TOOLCHAIN.trim_start_matches('+');
-    let tools = PINNED_TOOLS
+    let (built, installed): (Vec<_>, Vec<_>) = PINNED_TOOLS
+        .iter()
+        .partition(|(name, _)| BUILT_FROM_SOURCE.contains(name));
+    let tools = installed
         .iter()
         .map(|(name, version)| format!("{name}@{version}"))
         .collect::<Vec<_>>()
@@ -248,7 +253,7 @@ pub(crate) fn tool_steps(keyed: bool) -> Vec<String> {
         "        with:".to_owned(),
     ];
     if keyed {
-        // Every Cargo workspace's target directory, each part building the GPU workspace's
+        // Every Cargo workspace's target directory, each part building the workspaces apart's
         // too.
         steps.push("          key: ${{ matrix.part }}".to_owned());
         steps.push("          workspaces: |".to_owned());
@@ -262,6 +267,15 @@ pub(crate) fn tool_steps(keyed: bool) -> Vec<String> {
         "      - uses: taiki-e/install-action@".to_owned(),
         "        with:".to_owned(),
         format!("          tool: {tools}"),
+        "      - name: Build the pinned Cargo tools from their sources".to_owned(),
+        "        run: |".to_owned(),
+    ]);
+    steps.extend(
+        built
+            .iter()
+            .map(|(name, version)| format!("          cargo install --locked {name}@{version}")),
+    );
+    steps.extend([
         "      - uses: pnpm/action-setup@".to_owned(),
         "      - uses: actions/setup-node@".to_owned(),
         "        with:".to_owned(),

@@ -1620,3 +1620,75 @@ fn requires_the_index_to_name_the_test_of_every_reader_of_a_tool_s_file() {
         "no table at all"
     );
 }
+
+/// The metadata of a fuzzing package named `name`, with a target of each kind and name of
+/// `targets`.
+fn fuzzing_metadata(name: &str, targets: &[(&str, &str)]) -> String {
+    let targets: Vec<String> = targets
+        .iter()
+        .map(|(kind, target)| format!(r#"{{"kind":["{kind}"],"name":"{target}"}}"#))
+        .collect();
+    format!(
+        r#"{{"packages":[{{"name":"{name}","targets":[{}]}}]}}"#,
+        targets.join(",")
+    )
+}
+
+#[test]
+fn fuzzes_exactly_the_programs_of_the_fuzzing_workspace() {
+    use crate::fuzz_targets_gate;
+    let programs = [("bin", "validate"), ("bin", "kernel")];
+    assert_eq!(
+        fuzz_targets_gate(&fuzzing_metadata("wgsl-test-fuzz", &programs)),
+        Ok(()),
+        "every program fuzzed, in any order"
+    );
+    assert_eq!(
+        fuzz_targets_gate(&fuzzing_metadata(
+            "wgsl-test-fuzz",
+            &[("bin", "kernel"), ("lib", "shared"), ("bin", "validate")]
+        )),
+        Ok(()),
+        "a target of another kind is no program"
+    );
+    assert_eq!(
+        fuzz_targets_gate(&fuzzing_metadata(
+            "wgsl-test-fuzz",
+            &[("bin", "validate"), ("bin", "kernel"), ("bin", "scan")]
+        )),
+        failed(
+            "tooling/wgsl/fuzz/Cargo.toml: the program scan is fuzzed by no step of the check \
+             (FUZZ_TARGETS)"
+        ),
+        "a program added to the manifest only"
+    );
+    assert_eq!(
+        fuzz_targets_gate(&fuzzing_metadata(
+            "wgsl-test-fuzz",
+            &[("bin", "validate"), ("lib", "kernel")]
+        )),
+        failed("FUZZ_TARGETS: kernel is no program of tooling/wgsl/fuzz/Cargo.toml"),
+        "a name fuzzed that is no program"
+    );
+    assert_eq!(
+        fuzz_targets_gate(&fuzzing_metadata("wgsl-test-fuzz", &[("bin", "scan")])),
+        step_found(&[
+            "tooling/wgsl/fuzz/Cargo.toml: the program scan is fuzzed by no step of the check \
+             (FUZZ_TARGETS)"
+                .to_owned(),
+            "FUZZ_TARGETS: kernel is no program of tooling/wgsl/fuzz/Cargo.toml".to_owned(),
+            "FUZZ_TARGETS: validate is no program of tooling/wgsl/fuzz/Cargo.toml".to_owned(),
+        ]),
+        "each problem on its line"
+    );
+    assert_eq!(
+        fuzz_targets_gate(&fuzzing_metadata("wgsl-test", &programs)),
+        failed("tooling/wgsl/fuzz/Cargo.toml: cargo metadata lists no package wgsl-test-fuzz"),
+        "another package"
+    );
+    assert_eq!(
+        fuzz_targets_gate(r#"{"packages":[{"name":"wgsl-test-fuzz"}]}"#),
+        failed("cargo metadata lists no targets of wgsl-test-fuzz"),
+        "no targets"
+    );
+}

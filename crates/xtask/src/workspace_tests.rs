@@ -51,11 +51,20 @@ fn measures_each_crate_by_its_own_unit_tests() {
         })
         .collect();
     expected.extend(
-        ["visual-cli", "visual-gpu", "audio-cli", "xtask"]
-            .map(|name| format!(
-                "cargo +nightly-2026-11-01 llvm-cov --manifest-path crates/{name}/Cargo.toml \
+        [
+            "crates/visual-cli",
+            "crates/visual-gpu",
+            "crates/audio-cli",
+            "tooling/wgsl/wgsl-test",
+            "crates/xtask",
+        ]
+        .map(|dir| {
+            let name = dir.rsplit('/').next().unwrap_or(dir);
+            format!(
+                "cargo +nightly-2026-11-01 llvm-cov --manifest-path {dir}/Cargo.toml \
                  --locked --branch --json --summary-only --output-path target/coverage/{name}-main.json -- --include-ignored"
-            )),
+            )
+        }),
     );
     assert_eq!(
         lines, expected,
@@ -713,5 +722,29 @@ fn lists_no_kind_of_source_by_hand() {
     );
     for (module, tokens) in crate::tests::own_sources(false) {
         assert_eq!(typed(&tokens), Vec::<Vec<String>>::new(), "{module}");
+    }
+}
+
+/// Finding K22 of the second deep review of WGSL block 1 (#46): a step's label and the
+/// report of a run apart restate what they derive from, so each copy is held to its source.
+#[test]
+fn derives_each_workspace_apart_s_label_and_report_from_its_name_and_output() {
+    for workspace in crate::ApartWorkspace::ALL {
+        assert_eq!(
+            workspace.label(),
+            format!(" ({})", workspace.name()),
+            "the label of {workspace:?}: its name"
+        );
+        assert_eq!(
+            workspace.mutants_report(),
+            format!("{}/mutants.out", workspace.mutants_out()),
+            "the report of {workspace:?}: in its output"
+        );
+        assert!(
+            workspace
+                .mutants_out()
+                .starts_with(&format!("{}/", crate::MUTANTS_OUT)),
+            "the output of {workspace:?}: below the root's, which emptying empties both"
+        );
     }
 }

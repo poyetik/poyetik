@@ -1,18 +1,19 @@
 //! The pinned tools and the environment the check refuses, checked before any step.
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::path::PathBuf;
 
 use crate::{
-    dependencies::CARGO_CONFIG,
+    changes::{LockEntry, LockKey, lock_dependency, lock_entries},
+    dependencies::{CARGO_CONFIG, release_line},
     release::Version,
     runner::CommandFailure,
     steps::{Cmd, Dir, Failure, remedied, verdict},
     supply_chain::ROOT_PACKAGE_JSON,
     workflow::{NIGHTLY_COMPONENTS, NODE_VERSION_FILE},
-    workspace::NIGHTLY_TOOLCHAIN,
+    workspace::{ApartWorkspace, CargoWorkspace, Checked, NIGHTLY_TOOLCHAIN},
 };
 
 /// The Cargo configuration file.
@@ -39,7 +40,7 @@ pub fn cargo_config_gate(config: &str) -> Result<(), Failure> {
     }
 }
 
-/// The tables of the root manifest the GPU workspace's manifest holds exactly.
+/// The tables of the root manifest every workspace apart's manifest holds exactly.
 ///
 /// Each runs from its header to the header that follows it in the root's: the package
 /// fields its crates inherit, then every lint and the development profile, which its tests
@@ -64,11 +65,106 @@ pub(crate) const GPU_MANIFEST_SECTIONS: [&str; 10] = [
     "[lints]",
 ];
 
+/// The sections of the WGSL tools workspace's manifest, exactly, in this order: its
+/// workspace, then the root's tables ([`SHARED_MANIFEST_TABLES`]); its crates have their
+/// own manifests below it.
+pub(crate) const WGSL_MANIFEST_SECTIONS: [&str; 6] = [
+    "[workspace]",
+    "[workspace.package]",
+    "[workspace.lints.rust]",
+    "[workspace.lints.rustdoc]",
+    "[workspace.lints.clippy]",
+    "[profile.dev]",
+];
+
 /// The body of the GPU manifest's `[workspace]` table, exactly: its one crate.
 const GPU_WORKSPACE_TABLE: &str = "resolver = \"3\"\nmembers = [\".\"]\n\n";
 
+/// The body of the WGSL tools manifest's `[workspace]` table, exactly: its crates.
+const WGSL_WORKSPACE_TABLE: &str = "resolver = \"3\"\nmembers = [\"wgsl-test\"]\n\n";
+
 /// The body of the GPU crate's `[lints]` table, exactly: the workspace's.
 const GPU_LINTS_TABLE: &str = "workspace = true\n";
+
+/// The sections of the WGSL fuzzing workspace's manifest, exactly, in this order: its
+/// workspace, the root's tables ([`SHARED_MANIFEST_TABLES`]), then its one crate and its
+/// fuzz targets, the programs cargo-fuzz builds.
+pub(crate) const FUZZ_MANIFEST_SECTIONS: [&str; 12] = [
+    "[workspace]",
+    "[workspace.package]",
+    "[workspace.lints.rust]",
+    "[workspace.lints.rustdoc]",
+    "[workspace.lints.clippy]",
+    "[profile.dev]",
+    "[package]",
+    "[package.metadata]",
+    "[dependencies]",
+    "[lints]",
+    "[[bin]]",
+    "[[bin]]",
+];
+
+/// The body of the fuzzing crate's `[lints]` table, exactly: the workspace's, then the line
+/// that parts it from its first fuzz target.
+const FUZZ_LINTS_TABLE: &str = "workspace = true\n\n";
+
+/// What the manifest of a workspace apart holds exactly ([`apart_manifest_gate`]).
+struct ApartManifest {
+    /// Its path.
+    path: &'static str,
+    /// Its sections, in order.
+    sections: &'static [&'static str],
+    /// The body of its `[workspace]` table.
+    workspace: &'static str,
+    /// Its members, as its refusal names them.
+    members: &'static str,
+    /// The section after the root's lints: its crate's, or none when they end it.
+    after_lints: Option<&'static str>,
+    /// The body of its `[lints]` table, when it is a crate too, and the section after it.
+    lints: Option<(&'static str, Option<&'static str>)>,
+    /// What it is called in what the checks say.
+    name: &'static str,
+}
+
+/// What the manifest of `workspace` holds exactly: nothing for the root's, which the others
+/// are held to.
+const fn apart_manifest(workspace: Checked) -> Option<ApartManifest> {
+    let apart = match workspace {
+        Checked::Tested(CargoWorkspace::Root) => return None,
+        Checked::Tested(CargoWorkspace::Apart(apart)) => apart,
+        Checked::Fuzz => {
+            return Some(ApartManifest {
+                path: crate::workspace::FUZZ_MANIFEST,
+                sections: &FUZZ_MANIFEST_SECTIONS,
+                workspace: GPU_WORKSPACE_TABLE,
+                members: "`members = [\".\"]`",
+                after_lints: Some("[package]"),
+                lints: Some((FUZZ_LINTS_TABLE, Some("[[bin]]"))),
+                name: "WGSL fuzzing workspace",
+            });
+        }
+    };
+    Some(match apart {
+        ApartWorkspace::Gpu => ApartManifest {
+            path: GPU_MANIFEST,
+            sections: &GPU_MANIFEST_SECTIONS,
+            workspace: GPU_WORKSPACE_TABLE,
+            members: "`members = [\".\"]`",
+            after_lints: Some("[package]"),
+            lints: Some((GPU_LINTS_TABLE, None)),
+            name: apart.name(),
+        },
+        ApartWorkspace::Wgsl => ApartManifest {
+            path: WGSL_MANIFEST,
+            sections: &WGSL_MANIFEST_SECTIONS,
+            workspace: WGSL_WORKSPACE_TABLE,
+            members: "`members = [\"wgsl-test\"]`",
+            after_lints: None,
+            lints: None,
+            name: apart.name(),
+        },
+    })
+}
 
 /// The text of `manifest` from the line `start` to the line `end`, or to its end with no
 /// `end`: `start`'s line included, `end`'s not.
@@ -81,40 +177,49 @@ fn table<'text>(manifest: &'text str, start: &str, end: Option<&str>) -> Option<
     Some(body)
 }
 
-/// Checks that the GPU workspace's manifest shares the root's settings and holds nothing
-/// else but its one crate.
+/// Checks that the manifest of the workspace apart `apart` (`text`) shares the root's
+/// settings and holds nothing else but its crates.
 ///
-/// The GPU workspace's manifest (`gpu`) holds exactly its sections (`GPU_MANIFEST_SECTIONS`), a header
-/// being any line whose text starts with `[`, and nothing but comments and blank lines
-/// before the first (a key there would be a top-level key, such as a dotted
-/// `patch.crates-io.<crate>`); from `[workspace.package]` to
-/// `[workspace.lints.rust]`, and from there to `[package]`, exactly the root's
-/// [`SHARED_MANIFEST_TABLES`] (`root`), so that its crate shares the root's version,
-/// edition, license, lints and development profile (the debug information its tests are
-/// built with), with nothing added after them; and its `[workspace]` and
-/// `[lints]` tables exactly its one crate and the workspace's lints. Its crate's fields
-/// and dependencies are its own.
+/// It holds exactly its sections (`GPU_MANIFEST_SECTIONS`, `WGSL_MANIFEST_SECTIONS`, and
+/// `FUZZ_MANIFEST_SECTIONS` for the WGSL fuzzing workspace's), a header being any line whose
+/// text starts with `[`, and nothing but comments and blank
+/// lines before the first (a key there would be a top-level key, such as a dotted
+/// `patch.crates-io.<crate>`); from `[workspace.package]` to `[workspace.lints.rust]`, and
+/// from there to the next section or its end, exactly the root's [`SHARED_MANIFEST_TABLES`]
+/// (`root`), so that its crates share the root's version, edition, license, lints and
+/// development profile (the debug information their tests are built with), with nothing
+/// added after them; and its `[workspace]` table, and the `[lints]` of the GPU crate and of
+/// the fuzzing crate, exactly its crates and the workspace's lints. Its crates' fields and
+/// dependencies are their own.
 ///
 /// # Errors
 ///
-/// Returns each table the root does not hold as expected, and each way the GPU manifest
+/// Returns each table the root does not hold as expected, and each way the manifest
 /// departs from that form.
-pub fn gpu_manifest_gate(root: &str, gpu: &str) -> Result<(), Failure> {
+pub fn apart_manifest_gate(
+    root: &str,
+    workspace: impl Into<Checked>,
+    text: &str,
+) -> Result<(), Failure> {
+    let Some(expected) = apart_manifest(workspace.into()) else {
+        return Ok(());
+    };
+    let path = expected.path;
     let mut problems: Vec<String> = Vec::new();
-    let headers: Vec<&str> = gpu
+    let headers: Vec<&str> = text
         .lines()
         .filter(|line| line.trim_start().starts_with('['))
         .collect();
-    if headers != GPU_MANIFEST_SECTIONS {
+    if headers != expected.sections {
         problems.push(format!(
-            "{GPU_MANIFEST} holds other sections than {}, in that order",
-            GPU_MANIFEST_SECTIONS.join(", ")
+            "{path} holds other sections than {}, in that order",
+            expected.sections.join(", ")
         ));
     }
     // Keys before the first table are top-level keys, which no table above reads: a dotted
     // one there (`patch.crates-io.wgpu = …`, `profile.test.overflow-checks = false`) would
     // patch a dependency or set a profile unseen.
-    let opening = gpu
+    let opening = text
         .lines()
         .take_while(|line| !line.trim_start().starts_with('['))
         .map(str::trim);
@@ -123,36 +228,48 @@ pub fn gpu_manifest_gate(root: &str, gpu: &str) -> Result<(), Failure> {
         .any(|line| !line.is_empty() && !line.starts_with('#'))
     {
         problems.push(format!(
-            "{GPU_MANIFEST} holds more than comments and blank lines before its first table, \
-             {}",
-            GPU_MANIFEST_SECTIONS[0]
+            "{path} holds more than comments and blank lines before its first table, [workspace]"
         ));
     }
     for (&(start, end), next) in SHARED_MANIFEST_TABLES
         .iter()
-        .zip(["[workspace.lints.rust]", "[package]"])
+        .zip([Some("[workspace.lints.rust]"), expected.after_lints])
     {
+        // A table that ends the manifest ends at its last line: the blank lines that part
+        // it from the root's next table would trail the file.
+        let held = |shared: &str| match next {
+            Some(_) => shared.to_owned(),
+            None => match shared.trim_end_matches('\n') {
+                "" => String::new(),
+                lines => format!("{lines}\n"),
+            },
+        };
         match table(root, start, Some(end)) {
             None => problems.push(format!("Cargo.toml has no {start} table followed by {end}")),
-            Some(shared) if table(gpu, start, Some(next)) == Some(shared) => {}
+            Some(shared) if table(text, start, next) == Some(held(shared).as_str()) => {}
             Some(_) => problems.push(format!(
-                "{GPU_MANIFEST} does not hold the root's {start} table exactly"
+                "{path} does not hold the root's {start} table exactly"
             )),
         }
     }
-    if table(gpu, "[workspace]", Some("[workspace.package]")) != Some(GPU_WORKSPACE_TABLE) {
+    if table(text, "[workspace]", Some("[workspace.package]")) != Some(expected.workspace) {
         problems.push(format!(
-            "{GPU_MANIFEST}: its [workspace] table is not exactly `resolver = \"3\"` and \
-             `members = [\".\"]`"
+            "{path}: its [workspace] table is not exactly `resolver = \"3\"` and {}",
+            expected.members
         ));
     }
-    if table(gpu, "[lints]", None) != Some(GPU_LINTS_TABLE) {
+    if let Some((lints, next)) = expected.lints
+        && table(text, "[lints]", next) != Some(lints)
+    {
         problems.push(format!(
-            "{GPU_MANIFEST}: its [lints] table is not exactly `workspace = true`"
+            "{path}: its [lints] table is not exactly `workspace = true`"
         ));
     }
     verdict(
-        "the GPU workspace shares the root's package fields and lints",
+        &format!(
+            "the {} shares the root's package fields and lints",
+            expected.name
+        ),
         problems,
     )
 }
@@ -160,39 +277,317 @@ pub fn gpu_manifest_gate(root: &str, gpu: &str) -> Result<(), Failure> {
 /// The manifest of the GPU workspace.
 pub const GPU_MANIFEST: &str = concat!(crate::workspace::gpu_workspace!(), "/Cargo.toml");
 
+/// The manifest of the WGSL tools workspace.
+pub const WGSL_MANIFEST: &str = concat!(crate::workspace::wgsl_workspace!(), "/Cargo.toml");
+
+/// The configuration files that Cargo, rustfmt, Clippy and rustup look for from a
+/// directory upward, as git pathspecs matching them at any depth.
+///
+/// A leading `*` matches the dot of a hidden name too (`.clippy.toml`, `.rustfmt.toml`),
+/// and the `/` of a directory.
+pub const TOOL_CONFIGS: [&str; 6] = [
+    "*clippy.toml",
+    "*rustfmt.toml",
+    "*rust-toolchain",
+    "*rust-toolchain.toml",
+    "*.cargo/config.toml",
+    "*.cargo/config",
+];
+
+/// Checks that each of `tracked` (the tracked files [`TOOL_CONFIGS`] match) is at the root.
+///
+/// Clippy and rustfmt read the nearest of their files going up from the crate or the file
+/// they work on, Cargo and rustup the nearest going up from the working directory, which a
+/// mutant copy of a workspace apart puts below such a file; so one below the root would
+/// replace the root's for every crate beneath it (a workspace apart's, among them):
+/// Clippy's determinism bans, rustfmt's style, the pinned toolchain or a build flag, unseen
+/// by the gates that read the root's.
+///
+/// # Errors
+///
+/// Returns each such file below the root.
+pub fn nested_tool_configs_gate(tracked: &[String]) -> Result<(), Failure> {
+    let problems = tracked
+        .iter()
+        .filter(|path| path.trim_start_matches(".cargo/").contains('/'))
+        .map(|path| {
+            format!(
+                "{path} would replace the root's configuration below it: move its settings into \
+                 the root's file, then remove it"
+            )
+        })
+        .collect();
+    verdict(
+        "the tools read their configuration from the root only",
+        problems,
+    )
+}
+
+/// The packages the GPU renderer and the WGSL tools must resolve to the same versions.
+///
+/// The GPU layer and its shader compiler, so that the shaders the tools accept are those
+/// the renderer's compiler accepts, and a crate using both never builds two of them.
+pub const SHARED_GPU_PACKAGES: [&str; 2] = ["naga", "wgpu"];
+
+/// Checks that the WGSL tools build the very naga and wgpu the GPU renderer builds, with
+/// the very packages beneath them.
+///
+/// `gpu` and `wgsl` are the texts of their `Cargo.lock` files ([`GPU_LOCK`], [`WGSL_LOCK`]),
+/// read as Cargo writes them (the lock parser of the default check's widening). The tools
+/// must resolve each of [`SHARED_GPU_PACKAGES`], and every package their lock reaches from
+/// each (the package and its dependencies, followed) must be
+/// one the renderer's lock resolves, at the same version, from the same source, with the
+/// same checksum: a patched or vendored copy, or a dependency of naga at another version
+/// (a number parser, a float type), would let the tools accept a shader the renderer's
+/// compiler reads otherwise. Only their features may differ: the renderer turns on more
+/// of naga's (its backends) than the tools' validation needs.
+///
+/// # Errors
+///
+/// Returns each package reached that the renderer does not resolve as the tools do, a
+/// naga missing from the tools' lock, and each lock file not in Cargo's shape.
+pub fn shared_gpu_versions_gate(gpu: &str, wgsl: &str) -> Result<(), Failure> {
+    let summary =
+        "the WGSL tools build the GPU renderer's naga and wgpu, and the packages beneath them";
+    let parsed = |path: &str, lock: &str| {
+        lock_entries(lock).map_err(|why| format!("{path} is not as Cargo writes it: {why}"))
+    };
+    let (renderer, tools) = match (parsed(GPU_LOCK, gpu), parsed(WGSL_LOCK, wgsl)) {
+        (Ok(renderer), Ok(tools)) => (renderer, tools),
+        (renderer, tools) => {
+            return verdict(
+                summary,
+                renderer.err().into_iter().chain(tools.err()).collect(),
+            );
+        }
+    };
+    let mut problems = Vec::new();
+    let mut pending: Vec<(&LockKey, &LockEntry)> = tools
+        .iter()
+        .filter(|((name, _, _), _)| SHARED_GPU_PACKAGES.contains(&name.as_str()))
+        .collect();
+    for shared in SHARED_GPU_PACKAGES {
+        if !pending.iter().any(|((name, _, _), _)| name == shared) {
+            problems.push(format!("{WGSL_LOCK} resolves no {shared}"));
+        }
+    }
+    let mut reached = BTreeSet::new();
+    while let Some((key, entry)) = pending.pop() {
+        if !reached.insert(key) {
+            continue;
+        }
+        for dependency in entry.dependencies() {
+            match lock_dependency(&tools, dependency) {
+                Ok(found) => pending.push(found),
+                Err(why) => problems.push(format!("{WGSL_LOCK}: {why}")),
+            }
+        }
+        let (name, version, source) = key;
+        let named = format!("{name} {version} ({source})");
+        match renderer.get(key) {
+            Some(same) if same.checksum() == entry.checksum() => {}
+            Some(_) => problems.push(format!(
+                "{WGSL_LOCK} resolves {named} with another checksum than {GPU_LOCK}"
+            )),
+            None => problems.push(format!(
+                "{WGSL_LOCK} resolves {named}, which {GPU_LOCK} does not: {}{}",
+                listed(
+                    &renderer
+                        .keys()
+                        .filter(|(other, _, _)| other == name)
+                        .map(|(_, other, from)| format!("{other} ({from})"))
+                        .collect::<Vec<_>>()
+                ),
+                followed(crate::workspace::wgsl_workspace!(), key, &renderer)
+            )),
+        }
+    }
+    verdict(summary, problems)
+}
+
+/// Checks that the WGSL fuzzing workspace builds the very wgsl-test the WGSL tools workspace
+/// tests, with the very packages beneath it, and its own packages at the root's versions.
+///
+/// `root`, `wgsl` and `fuzz` are the texts of their `Cargo.lock` files (`Cargo.lock`,
+/// [`WGSL_LOCK`], [`FUZZ_LOCK`](crate::workspace::FUZZ_LOCK)), read as
+/// [`shared_gpu_versions_gate`] reads them: every package the fuzzing lock reaches from
+/// `wgsl-test` (followed through its dependencies) is one the tools' lock resolves, at the
+/// same version, from the same source, with the same checksum, so that what the fuzzers find
+/// is the tested code's; and every other package it resolves (libFuzzer's crate and what it
+/// builds with) that the root's lock names too is one the root's resolves exactly, so that a
+/// dependency updated in one lock file alone is refused.
+///
+/// # Errors
+///
+/// Returns each package the other lock does not resolve as the fuzzing workspace does, a
+/// wgsl-test missing from the fuzzing lock, and each lock file not in Cargo's shape.
+pub fn fuzz_versions_gate(root: &str, wgsl: &str, fuzz: &str) -> Result<(), Failure> {
+    let summary = "the WGSL fuzzing workspace builds the WGSL tools' wgsl-test, and the packages \
+                   beneath it";
+    let fuzz_lock = crate::workspace::FUZZ_LOCK;
+    let parsed = |path: &str, lock: &str| {
+        lock_entries(lock).map_err(|why| format!("{path} is not as Cargo writes it: {why}"))
+    };
+    let (base, tools, fuzzing) = match (
+        parsed(crate::changes::LOCK_FILE, root),
+        parsed(WGSL_LOCK, wgsl),
+        parsed(fuzz_lock, fuzz),
+    ) {
+        (Ok(base), Ok(tools), Ok(fuzzing)) => (base, tools, fuzzing),
+        (base, tools, fuzzing) => {
+            return verdict(
+                summary,
+                base.err()
+                    .into_iter()
+                    .chain(tools.err())
+                    .chain(fuzzing.err())
+                    .collect(),
+            );
+        }
+    };
+    let mut problems = Vec::new();
+    let mut pending: Vec<(&LockKey, &LockEntry)> = fuzzing
+        .iter()
+        .filter(|((name, _, _), _)| name == "wgsl-test")
+        .collect();
+    if pending.is_empty() {
+        problems.push(format!("{fuzz_lock} resolves no wgsl-test"));
+    }
+    let mut reached = BTreeSet::new();
+    while let Some((key, entry)) = pending.pop() {
+        if !reached.insert(key) {
+            continue;
+        }
+        for dependency in entry.dependencies() {
+            match lock_dependency(&fuzzing, dependency) {
+                Ok(found) => pending.push(found),
+                Err(why) => problems.push(format!("{fuzz_lock}: {why}")),
+            }
+        }
+        let (name, version, source) = key;
+        match tools.get(key) {
+            Some(same) if same.checksum() == entry.checksum() => {}
+            Some(_) => problems.push(format!(
+                "{fuzz_lock} resolves {name} {version} ({source}) with another checksum than \
+                 {WGSL_LOCK}"
+            )),
+            None => problems.push(format!(
+                "{fuzz_lock} resolves {name} {version} ({source}), which {WGSL_LOCK} does not{}",
+                followed(crate::workspace::fuzz_workspace!(), key, &tools)
+            )),
+        }
+    }
+    for (key, entry) in fuzzing.iter().filter(|(key, _)| !reached.contains(key)) {
+        let (name, version, source) = key;
+        if !base.keys().any(|(other, _, _)| other == name) {
+            continue;
+        }
+        match base.get(key) {
+            Some(same) if same.checksum() == entry.checksum() => {}
+            Some(_) => problems.push(format!(
+                "{fuzz_lock} resolves {name} {version} ({source}) with another checksum than \
+                 {}",
+                crate::changes::LOCK_FILE
+            )),
+            None => problems.push(format!(
+                "{fuzz_lock} resolves {name} {version} ({source}), which {} does not{}",
+                crate::changes::LOCK_FILE,
+                followed(crate::workspace::fuzz_workspace!(), key, &base)
+            )),
+        }
+    }
+    verdict(summary, problems)
+}
+
+/// How to bring the package `key` that the lock of the workspace in `dir` resolves to the
+/// version `held` resolves of it: the exact command (`cargo update --precise`) when `held`
+/// resolves one version of it from the same source, in the same release line
+/// ([`release_line`]), as `shared_versions_gate`'s remedy gives; nothing otherwise, the
+/// problem's own line naming the versions `held` resolves (`cargo update --precise` refuses
+/// a version outside a requirement's line, and a source or a choice among several versions
+/// is the maintainer's).
+fn followed(dir: &str, key: &LockKey, held: &BTreeMap<LockKey, LockEntry>) -> String {
+    let (name, version, source) = key;
+    let mut theirs = held
+        .keys()
+        .filter(|(other, _, from)| other == name && from == source)
+        .map(|(_, other, _)| other);
+    match (theirs.next(), theirs.next()) {
+        (Some(target), None) if release_line(target) == release_line(version) => format!(
+            "; bring it to {target} (see: cargo update --manifest-path \"$(git rev-parse \
+             --show-toplevel)/{dir}/Cargo.toml\" -p {name}@{version} --precise {target})"
+        ),
+        _ => String::new(),
+    }
+}
+
+/// `versions` as a reader sees them: `none` when empty, else joined by `, `.
+fn listed(versions: &[String]) -> String {
+    if versions.is_empty() {
+        "none".to_owned()
+    } else {
+        versions.join(", ")
+    }
+}
+
+/// The lock file of the GPU workspace.
+pub const GPU_LOCK: &str = concat!(crate::workspace::gpu_workspace!(), "/Cargo.lock");
+
+/// The lock file of the WGSL tools workspace.
+pub const WGSL_LOCK: &str = concat!(crate::workspace::wgsl_workspace!(), "/Cargo.lock");
+
 /// The Cargo tools the checks run, at the exact version they need (as `cargo install`
 /// names them): the preflight refuses another version, and the CI workflow installs these.
-pub const PINNED_TOOLS: [(&str, &str); 4] = [
+pub const PINNED_TOOLS: [(&str, &str); 5] = [
     ("cargo-llvm-cov", "0.9.1"),
     ("cargo-mutants", "27.1.0"),
     ("cargo-deny", "0.20.2"),
     ("cargo-nextest", "0.9.152"),
+    ("cargo-fuzz", "0.13.2"),
 ];
+
+/// The tools of [`PINNED_TOOLS`] that CI builds from their sources, `cargo install --locked`
+/// as the preflight's hint says, rather than taking a binary from its installing action.
+///
+/// That action knows no binary of cargo-fuzz, and for a tool it does not know it falls
+/// back on downloading one from wherever cargo-binstall finds it, a third party's build
+/// included (taiki-e/install-action's README, its `fallback` input, read 2026-11-26): its
+/// crate's sources, at the release's lock, are the provenance the other pins have.
+pub const BUILT_FROM_SOURCE: [&str; 1] = ["cargo-fuzz"];
 
 /// What the pinned cargo-mutants ([`PINNED_TOOLS`], 27.1.0: `Mutant::mutated_code`) writes
 /// after every span it mutates. Another version may write another: [`mutant_left_gate`]
 /// reads this one, so a change of the pin checks it again.
 pub(crate) const MUTANT_MARKER: &str = "/* ~ changed by cargo-mutants ~ */";
 
-/// The search for [`MUTANT_MARKER`] in the Rust files of the GPU workspace, which its
-/// mutation run mutates in place ([`gpu_mutants_command`](crate::gpu_mutants_command)),
-/// tracked or not, its build directory apart: grep's lines `<file>:<line>:<text>`, and its
-/// exit code 1 when it finds none. On the files themselves, not through git: cargo-mutants
-/// copies no `.git` into the trees where it runs the tests of xtask.
+/// The search for [`MUTANT_MARKER`] in the Rust files of every workspace apart whose
+/// mutation run mutates it in place ([`ApartWorkspace::mutated_in_place`],
+/// [`apart_mutants_command`](crate::apart_mutants_command)): [`mutant_search_in`] their
+/// directories.
 pub(crate) fn mutant_search_command() -> Cmd {
-    Cmd::new(
-        "grep",
-        &[
-            "-rnF",
-            "--include=*.rs",
-            "--exclude-dir=target",
-            "-e",
-            MUTANT_MARKER,
-            "--",
-            crate::workspace::gpu_workspace!(),
-        ],
-        Dir::Root,
-    )
+    let dirs: Vec<&str> = ApartWorkspace::ALL
+        .into_iter()
+        .filter(|workspace| workspace.mutated_in_place())
+        .map(ApartWorkspace::dir)
+        .collect();
+    mutant_search_in(&dirs)
+}
+
+/// The search for [`MUTANT_MARKER`] in the Rust files below `dirs`, tracked or not, their
+/// build directories apart: grep's lines `<file>:<line>:<text>`, and its exit code 1 when it
+/// finds none. On the files themselves, not through git: cargo-mutants copies no `.git` into
+/// the trees where it runs the tests of xtask.
+pub(crate) fn mutant_search_in(dirs: &[&str]) -> Cmd {
+    let mut args = vec![
+        "-rnF",
+        "--include=*.rs",
+        "--exclude-dir=target",
+        "-e",
+        MUTANT_MARKER,
+        "--",
+    ];
+    args.extend_from_slice(dirs);
+    Cmd::new("grep", &args, Dir::Root)
 }
 
 /// Checks that `found`, the lines of [`mutant_search_command`], names no file: a mutation
@@ -309,7 +704,7 @@ pub struct Tool {
 }
 
 /// The tools the checks run.
-pub const TOOLS: [Tool; 12] = [
+pub const TOOLS: [Tool; 13] = [
     Tool {
         program: "git",
         args: &["--version"],
@@ -359,6 +754,12 @@ pub const TOOLS: [Tool; 12] = [
         args: &["nextest", "--version"],
         need: Need::Pinned(PINNED_TOOLS[3]),
         install: Install::Cargo(PINNED_TOOLS[3]),
+    },
+    Tool {
+        program: "cargo",
+        args: &["fuzz", "--version"],
+        need: Need::Pinned(PINNED_TOOLS[4]),
+        install: Install::Cargo(PINNED_TOOLS[4]),
     },
     Tool {
         program: "node",
@@ -440,7 +841,7 @@ pub const REFUSED_VARIABLE_PREFIXES: [&str; 5] = [
 /// `NODE_PRESERVE_SYMLINKS`); and what moves npm's global configuration file (`PREFIX`,
 /// `DESTDIR`); each with its runtime and what it changes. Node.js's other variables are
 /// refused by their prefix, `NODE_`, but the reviewed `NODE_VARIABLE_EXCEPTIONS`. The
-/// runtimes covered: Node.js, npm and pnpm ([`REFUSED_RUNTIME_PREFIXES`]); the Rust
+/// runtimes covered: Node.js, npm, pnpm and wgpu ([`REFUSED_RUNTIME_PREFIXES`]); the Rust
 /// toolchain's variables are [`REFUSED_VARIABLES`] and [`REFUSED_VARIABLE_PREFIXES`].
 pub const REFUSED_RUNTIME_VARIABLES: [(&str, &str, &str); 6] = [
     (
@@ -475,12 +876,15 @@ pub const REFUSED_RUNTIME_VARIABLES: [(&str, &str, &str); 6] = [
     ),
 ];
 
-/// The prefixes of the variables npm and pnpm read their settings from.
+/// The prefixes of the variables npm, pnpm and wgpu read their settings from.
 ///
 /// Refused by the preflight in any case, as npm reads them (`npm_config_registry`, `NPM_CONFIG_REGISTRY`),
 /// each with its runtime and what it changes: the workspace's settings are its own
-/// (`pnpm-workspace.yaml`, checked by the supply-chain gate).
-pub const REFUSED_RUNTIME_PREFIXES: [(&str, &str, &str); 2] = [
+/// (`pnpm-workspace.yaml`, checked by the supply-chain gate). wgpu's family (`WGPU_BACKEND`,
+/// which `wgsl_test::Gpu::shared` reads, and the adapter, power and compiler choices its
+/// other helpers read) would make a check prove another adapter than CI's, or none, with no
+/// record of it (findings A17-1, A2-3 and D11-n2 of the second deep review of WGSL block 1).
+pub const REFUSED_RUNTIME_PREFIXES: [(&str, &str, &str); 3] = [
     (
         "npm_config_",
         "npm",
@@ -490,6 +894,11 @@ pub const REFUSED_RUNTIME_PREFIXES: [(&str, &str, &str); 2] = [
         "pnpm_config_",
         "pnpm",
         "a setting of every pnpm command, read in any case",
+    ),
+    (
+        "WGPU_",
+        GPU_RUNTIME,
+        "the graphics APIs, the adapter and the backend options a GPU test opens",
     ),
 ];
 
@@ -740,6 +1149,27 @@ pub(crate) fn foreign_library_dirs(
         .collect()
 }
 
+/// The runtime of the GPU tests, wgpu, whose variables change which GPU they prove rather
+/// than how a TypeScript check runs.
+const GPU_RUNTIME: &str = "wgpu";
+
+/// What the preflight says of the variable `name`, which `runtime` reads to change `what`:
+/// how a TypeScript check runs, or, for wgpu, which GPU the tests of the workspaces apart
+/// open.
+fn runtime_refusal(name: &str, runtime: &str, what: &str) -> String {
+    if runtime == GPU_RUNTIME {
+        format!(
+            "{name} is set, which changes the GPU the tests of the workspaces apart open \
+             through {runtime} ({what}): unset it"
+        )
+    } else {
+        format!(
+            "{name} is set, which changes how {runtime} runs the TypeScript checks and the \
+             processes their tests start ({what}): unset it"
+        )
+    }
+}
+
 /// The variables named `NODE_*` the preflight accepts, each with the reason it may be set: a
 /// reviewed list, where a contributor whose machine needs one asks for it.
 pub(crate) const NODE_VARIABLE_EXCEPTIONS: [(&str, &str); 0] = [];
@@ -828,12 +1258,11 @@ pub struct Environment {
 /// Whether a preflight requires a Vulkan driver on Linux.
 ///
 /// Every command's does, but a part of the full check's, derived from its steps
-/// ([`preflighted`](crate::steps::preflighted)), so that a part that runs no code of the
-/// GPU workspace starts in a CI job that installs no driver.
+/// ([`preflighted`](crate::steps::preflighted)), so that a part that runs no code on a GPU
+/// starts in a CI job that installs no driver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GpuDriver {
-    /// One of its steps runs code of the GPU workspace, which renders through Vulkan on
-    /// Linux ([`Action::runs_gpu_code`](crate::Action::runs_gpu_code)).
+    /// One of its steps runs code on a GPU, which renders through Vulkan on Linux ([`Action::runs_gpu_code`](crate::Action::runs_gpu_code)).
     Required,
     /// None of its steps does.
     Unneeded,
@@ -844,11 +1273,12 @@ pub enum GpuDriver {
 /// beside the system's and is refused (it would hide that the system declares none).
 pub(crate) const VULKAN_DRIVER_VARIABLES: [&str; 2] = ["VK_DRIVER_FILES", "VK_ICD_FILENAMES"];
 
-/// What the GPU workspace's tests need on Linux, where they render through Vulkan.
-const VULKAN_INSTALL: &str = "install a Vulkan driver, which the GPU workspace's tests render \
-                              on (on Ubuntu, mesa-vulkan-drivers: lavapipe renders on the \
-                              CPU), or name its manifest with VK_DRIVER_FILES if your \
-                              loader searches other system directories than these";
+/// What the tests of the workspaces apart need on Linux, where they render through Vulkan.
+const VULKAN_INSTALL: &str = "install a Vulkan driver, which the tests of the workspaces \
+                              apart render on (on Ubuntu, mesa-vulkan-drivers: lavapipe \
+                              renders on the CPU), or name its manifest with \
+                              VK_DRIVER_FILES if your loader searches other system \
+                              directories than these";
 
 /// The directories the Vulkan loader searches for driver manifests on Linux, in its order,
 /// each `vulkan/icd.d` below: the XDG configuration home (`XDG_CONFIG_HOME`, else
@@ -1107,8 +1537,8 @@ pub const NODE_FLOOR: (u64, u64) = (22, 18);
 fn refusal(name: &str) -> String {
     if let Some(what) = refused_gpu(name) {
         return format!(
-            "{name} is set, which changes the GPU driver the GPU workspace's tests run on or \
-             how it runs ({what}): unset it"
+            "{name} is set, which changes the GPU driver the tests of the workspaces apart run \
+             on or how it runs ({what}): unset it"
         );
     }
     if let Some(what) = refused_loader(name) {
@@ -1119,12 +1549,7 @@ fn refusal(name: &str) -> String {
     }
     refused_runtime(name, &NODE_VARIABLE_EXCEPTIONS).map_or_else(
         || format!("{name} is set, which changes what cargo builds or how it lints: unset it"),
-        |(runtime, what)| {
-            format!(
-                "{name} is set, which changes how {runtime} runs the TypeScript checks and the \
-                 processes their tests start ({what}): unset it"
-            )
-        },
+        |(runtime, what)| runtime_refusal(name, runtime, what),
     )
 }
 

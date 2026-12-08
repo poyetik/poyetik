@@ -36,6 +36,8 @@ const DEFAULT_PIPELINE: &[&str] = &[
     "Root: cargo run --release --package visual-cli --locked --quiet -- check conformance/visual",
     "Root: cargo deny --locked check",
     "Root: cargo deny --manifest-path crates/visual-gpu/Cargo.toml --locked check",
+    "Root: cargo deny --manifest-path tooling/wgsl/Cargo.toml --locked check",
+    "Root: cargo deny --manifest-path tooling/wgsl/fuzz/Cargo.toml --locked check",
     "dependency gate",
     "pin gate",
     "build-time code gate",
@@ -72,8 +74,18 @@ const DEFAULT_PIPELINE: &[&str] = &[
     "Root: cargo test --workspace --locked -- --include-ignored",
     "Root: cargo fmt --manifest-path crates/visual-gpu/Cargo.toml --all --check",
     "Root: cargo clippy --manifest-path crates/visual-gpu/Cargo.toml --workspace --all-targets --locked",
+    "Root: cargo clippy --manifest-path crates/visual-gpu/Cargo.toml --workspace --all-targets --locked --target x86_64-pc-windows-msvc",
     "Root: cargo doc --manifest-path crates/visual-gpu/Cargo.toml --workspace --no-deps --document-private-items --locked",
     "Root: cargo test --manifest-path crates/visual-gpu/Cargo.toml --workspace --locked -- --include-ignored",
+    "Root: cargo fmt --manifest-path tooling/wgsl/Cargo.toml --all --check",
+    "Root: cargo clippy --manifest-path tooling/wgsl/Cargo.toml --workspace --all-targets --locked",
+    "Root: cargo clippy --manifest-path tooling/wgsl/Cargo.toml --workspace --all-targets --locked --target x86_64-pc-windows-msvc",
+    "Root: cargo doc --manifest-path tooling/wgsl/Cargo.toml --workspace --no-deps --document-private-items --locked",
+    "Root: cargo test --manifest-path tooling/wgsl/Cargo.toml --workspace --locked -- --include-ignored",
+    "Root: cargo fmt --manifest-path tooling/wgsl/fuzz/Cargo.toml --all --check",
+    "Root: cargo clippy --manifest-path tooling/wgsl/fuzz/Cargo.toml --workspace --all-targets --locked",
+    "wgsl gate",
+    "wgsl copies gate",
     "Root: cargo run --manifest-path crates/visual-gpu/Cargo.toml --locked --quiet -- check",
     "doc tests",
     "loaded files gate",
@@ -110,15 +122,20 @@ const DEFAULT_PIPELINE: &[&str] = &[
     "coverage cargo +nightly-2026-11-01 llvm-cov --manifest-path bindings/audio-wasm/Cargo.toml --lib --locked --branch --json --summary-only --output-path target/coverage/audio-wasm.json -- --include-ignored",
     "coverage cargo +nightly-2026-11-01 llvm-cov --manifest-path crates/coordinator/Cargo.toml --lib --locked --branch --json --summary-only --output-path target/coverage/coordinator.json -- --include-ignored",
     "coverage cargo +nightly-2026-11-01 llvm-cov --manifest-path bindings/web-page/Cargo.toml --lib --locked --branch --json --summary-only --output-path target/coverage/web-page.json -- --include-ignored",
+    "coverage cargo +nightly-2026-11-01 llvm-cov --manifest-path tooling/wgsl/wgsl-test/Cargo.toml --lib --locked --branch --json --summary-only --output-path target/coverage/wgsl-test.json -- --include-ignored",
     "coverage cargo +nightly-2026-11-01 llvm-cov --manifest-path crates/xtask/Cargo.toml --lib --locked --branch --json --summary-only --output-path target/coverage/xtask.json -- --include-ignored",
     "coverage cargo +nightly-2026-11-01 llvm-cov --manifest-path crates/visual-cli/Cargo.toml --locked --branch --json --summary-only --output-path target/coverage/visual-cli-main.json -- --include-ignored",
     "coverage cargo +nightly-2026-11-01 llvm-cov --manifest-path crates/visual-gpu/Cargo.toml --locked --branch --json --summary-only --output-path target/coverage/visual-gpu-main.json -- --include-ignored",
     "coverage cargo +nightly-2026-11-01 llvm-cov --manifest-path crates/audio-cli/Cargo.toml --locked --branch --json --summary-only --output-path target/coverage/audio-cli-main.json -- --include-ignored",
+    "coverage cargo +nightly-2026-11-01 llvm-cov --manifest-path tooling/wgsl/wgsl-test/Cargo.toml --locked --branch --json --summary-only --output-path target/coverage/wgsl-test-main.json -- --include-ignored",
     "coverage cargo +nightly-2026-11-01 llvm-cov --manifest-path crates/xtask/Cargo.toml --locked --branch --json --summary-only --output-path target/coverage/xtask-main.json -- --include-ignored",
     concat!(
         "Root: cargo +nightly-2026-11-01 mi",
         "ri test --package visual-wasm --package alloc-counter --package audio-wasm --package web-page --locked -- --include-ignored"
     ),
+    "fresh target/wgsl-fuzz/validate/corpus target/wgsl-fuzz/validate/crashes target/wgsl-fuzz/kernel/corpus target/wgsl-fuzz/kernel/crashes",
+    "wgsl fuzz cargo +nightly-2026-11-01 fuzz run --fuzz-dir tooling/wgsl/fuzz validate target/wgsl-fuzz/validate/corpus -- -seed=1 -runs=100000 -artifact_prefix=target/wgsl-fuzz/validate/crashes/",
+    "wgsl fuzz cargo +nightly-2026-11-01 fuzz run --fuzz-dir tooling/wgsl/fuzz kernel target/wgsl-fuzz/kernel/corpus -- -seed=1 -runs=100000 -artifact_prefix=target/wgsl-fuzz/kernel/crashes/",
     "Package(\"tooling/config\"): pnpm run typecheck",
     "Package(\"tooling/config\"): pnpm run lint",
     "Package(\"tooling/config\"): pnpm run test",
@@ -220,7 +237,7 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Every bypass of coverage or mutation testing reviewed",
     "Unsafe code confined to the audited files",
     "Every root of both libraries denies its lints; every `no_std` crate built for every portability target or listed",
-    "Cargo configuration: no build flag, a locked alias, the GPU workspace sharing the root's settings",
+    "Cargo configuration: no build flag, a locked alias, the workspaces apart sharing the root's settings, the WGSL tools on the GPU renderer's naga",
     "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an error whole; a crate forcing a host mode runs its laws optimized",
     "The tests of each crate read only its declared test data; each Rust command-line tool's tests read the shared vectors",
     "Tests turned off only where no test can hide, doc tests kept, each compile_fail \
@@ -230,10 +247,12 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Visual conformance (native)",
     "Rust supply chain",
     "Rust supply chain (GPU workspace)",
+    "Rust supply chain (WGSL tools workspace)",
+    "Rust supply chain (WGSL fuzzing workspace)",
     "Every direct dependency reviewed",
     "Bit-defining dependencies pinned to one exact version",
-    "Every third-party build script and procedural macro reviewed; the crates both lock files share at one version",
-    "Each library depends only on its own crates, its tests also on its test crates; every crate only tests use is shared test code",
+    "Every third-party build script and procedural macro reviewed; the crates each workspace apart shares with the root at one version",
+    "Each library depends only on its own crates, its tests also on its test crates; every crate only tests use is shared test code; the WGSL tools on no other part",
     "Every part under the license of its folder, no open part depending on an app",
     "Box arithmetic only through the math layer: libm in audio-core and audio-testkit only, no raw float in box code, no iterator reduction outside the math layer",
     "Supply-chain configuration as xtask defines it",
@@ -267,8 +286,18 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Rust tests",
     "Rust formatting (GPU workspace)",
     "Rust lints (GPU workspace)",
+    "Rust lints for Windows (x86_64-pc-windows-msvc) (GPU workspace)",
     "Rust documentation (GPU workspace)",
     "Rust tests (GPU workspace)",
+    "Rust formatting (WGSL tools workspace)",
+    "Rust lints (WGSL tools workspace)",
+    "Rust lints for Windows (x86_64-pc-windows-msvc) (WGSL tools workspace)",
+    "Rust documentation (WGSL tools workspace)",
+    "Rust tests (WGSL tools workspace)",
+    "Rust formatting (WGSL fuzzing workspace)",
+    "Rust lints (WGSL fuzzing workspace)",
+    "Every WGSL shader valid, as wgpu's naga validates it",
+    "The WGSL tools' copies of the project's files identical to them",
     "Visual GPU time benchmark, checked only on a GPU the baseline holds (GPU workspace)",
     "Rust doc tests, the error code of each compile_fail checked",
     "Files rustc loads: tracked, in their crate, those of tests alone named as test code",
@@ -305,12 +334,17 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Rust coverage of audio-wasm: 100% by its own unit tests",
     "Rust coverage of coordinator: 100% by its own unit tests",
     "Rust coverage of web-page: 100% by its own unit tests",
+    "Rust coverage of wgsl-test: 100% by its own unit tests",
     "Rust coverage of xtask: 100% by its own unit tests",
     "Rust coverage of the visual-cli binary: 100% by its tests",
     "Rust coverage of the visual-gpu binary: 100% by its tests",
     "Rust coverage of the audio-cli binary: 100% by its tests",
+    "Rust coverage of the wgsl-test binary: 100% by its tests",
     "Rust coverage of the xtask binary: 100% by its tests",
     "Unsafe code under Miri",
+    "Fresh WGSL fuzzing corpora",
+    "WGSL fuzzing of validate: 100000 inputs from every tracked shader",
+    "WGSL fuzzing of kernel: 100000 inputs from every tracked shader",
     "Shared TypeScript policy (each rule proven to reject what it forbids): typecheck",
     "Shared TypeScript policy (each rule proven to reject what it forbids): lint",
     "Shared TypeScript policy (each rule proven to reject what it forbids): test",
@@ -498,16 +532,21 @@ fn prepares_what_a_part_needs_before_its_first_step_in_the_default_check() {
     assert!(checked > 0, "some part needs a preparation");
 }
 
-/// The steps of a full check but its one test of every mutant of the GPU workspace, which
-/// the default check runs within its run of the changes, when they reach it.
-fn without_gpu_mutants(full: Vec<Step>) -> Vec<Step> {
-    let gpu = full
-        .iter()
-        .filter(|step| matches!(step.action, Action::GpuMutants))
-        .count();
-    assert_eq!(gpu, 1, "the GPU workspace's mutants, once, every one");
+/// The steps of a full check but its one test of every mutant of each workspace apart,
+/// which the default check runs within its run of the changes, when they reach it.
+fn without_apart_mutants(full: Vec<Step>) -> Vec<Step> {
+    for workspace in crate::ApartWorkspace::ALL {
+        let runs = full
+            .iter()
+            .filter(|step| step.action == Action::ApartMutants(workspace, Vec::new()))
+            .count();
+        assert_eq!(
+            runs, 1,
+            "the {workspace:?} workspace's mutants, once, every one"
+        );
+    }
     full.into_iter()
-        .filter(|step| !matches!(step.action, Action::GpuMutants))
+        .filter(|step| !matches!(step.action, Action::ApartMutants(..)))
         .collect()
 }
 
@@ -526,7 +565,7 @@ fn the_full_check_differs_only_by_its_mutation_testing() {
         )),
         "the full check records nothing, and its complete run sees stale reviews"
     );
-    let full = without_gpu_mutants(full);
+    let full = without_apart_mutants(full);
     assert_eq!(changes.len(), full.len(), "the same number of steps");
     let differences: Vec<(String, String)> = command_lines(&changes)
         .into_iter()
@@ -858,6 +897,59 @@ const fn gpu_operations() -> usize {
     17 + 3 + 1 + 9 + 2
 }
 
+/// What the Windows lints add to a default run, for each workspace apart: its lints for
+/// Windows, and its Windows build the loaded-files gate runs and reads (3 each, counted on a
+/// run, 2026-11-26; roadmap #24 step 107 derives each count from the registries).
+fn windows_operations() -> usize {
+    crate::ApartWorkspace::ALL
+        .len()
+        .checked_mul(3)
+        .expect("a small count")
+}
+
+/// The operations of a default run that the WGSL tools workspace adds, beyond what the
+/// counts above derive from every crate and every workspace.
+///
+/// Its formatting, lints, documentation, tests, doc tests, supply chain, coverage (a clean
+/// and two measurements) and the loaded-files build; its metadata, resolved metadata and
+/// mutants listed; its virtual manifest, README, policy, nextest configuration, mutation
+/// report, lock file (and the GPU renderer's, for the shared versions gate) read by the
+/// gates that check them; the WGSL gate (the shaders listed, the valid one and the invalid
+/// fixture validated, each read by the gates over tracked files); its copies of the vectors
+/// of escaped messages and of the test matrix and their originals, with the index of the
+/// specifications, read by the copies gate and the gates over tracked files; the test of the
+/// fake reading the copy, its declared test data, read by the gates over sources and test
+/// data (but the library lints gate's read, which [`library_lints_reads`] counts with every
+/// test data reader's); the tools' configuration files listed. Counted on a run, 2026-11-25,
+/// each operation of the run's list checked to be one of these, then 5 more with the copy
+/// of the test matrix, 2026-11-26, then 2 more with a second invalid fixture (its
+/// validation, and its read by the gates over tracked files), 2026-11-28, then 2 more with
+/// its report of unviable mutants, which the fake holds as it holds the GPU workspace's,
+/// read by the unviable gate beside the root's and by the citation gate as every tracked
+/// text file, 2026-12-07 (roadmap #24 step 107 derives each count from the registries).
+const WGSL_OPERATIONS: usize = 72;
+
+/// The operations of a default run that the WGSL fuzzing workspace adds, beyond what the
+/// counts above derive from every crate and every workspace.
+///
+/// Its formatting, lints and supply chain; its metadata, read by every gate over the
+/// metadata of every workspace, and its resolved metadata, by the build-time code gate; its
+/// manifest, read by the manifest and membership gates; its policy, read by the supply-chain
+/// gate; its lock file, with the root's, read by the fuzzing versions gate, which shares the
+/// shared versions gate's read of the WGSL tools' lock; and the root's lock file the fake
+/// then holds, read by the gates over tracked files. Counted on a run, 2026-11-26, each
+/// operation naming the workspace or a lock file listed and checked to be one of these
+/// (roadmap #24 step 107 derives each count from the registries).
+const FUZZ_OPERATIONS: usize = 19;
+
+/// What the fuzzing steps of a passing check do: the two directories of each target
+/// emptied, then, for each target, the tracked shaders listed, its seeds, and its run.
+const FUZZING_OPERATIONS: usize = 4 * crate::FUZZ_TARGETS.len();
+
+/// What the WGSL tools workspace and the fuzzing workspace add to a default run, its
+/// fuzzing included.
+const APART_OPERATIONS: usize = WGSL_OPERATIONS + FUZZ_OPERATIONS + FUZZING_OPERATIONS;
+
 /// What the page adds to a default run: the coordinating layer's crate and the page
 /// module, each its coverage measured (a clean and a measurement) and its manifest and
 /// report read, as every crate's (7 each); the page module's audited unsafe file read by
@@ -970,6 +1062,21 @@ fn split_source_reads() -> usize {
     crate::tests::extra_fake_sources().saturating_mul(12)
 }
 
+/// What the gates read of each other root of the audio library, which the fake holds for
+/// the lints its roots deny: each is read by the nine gates of every Rust source but the
+/// math layer's.
+fn audio_roots_reads() -> usize {
+    crate::RUST_CRATES
+        .iter()
+        .filter(|krate| krate.roles.contains(&crate::CrateRole::Library))
+        .filter(|krate| {
+            !crate::MATH_LAYER_NAMED.contains(&format!("{}/src/lib.rs", krate.dir).as_str())
+        })
+        .count()
+        .checked_mul(9)
+        .expect("a small count")
+}
+
 #[test]
 fn runs_every_step_and_reports_success() {
     let mut fake = passing();
@@ -1039,17 +1146,10 @@ fn runs_every_step_and_reports_success() {
         // Each file the math layer gate names, held by the fake as the gate requires it,
         // read by ten gates of Rust sources besides the conflict marker gate's read above.
         + 10 * crate::MATH_LAYER_NAMED.len()
-        // Each other root of the audio library, which the fake holds for the lints its
-        // roots deny, read by the nine gates of every Rust source but the math layer's.
-        + 9 * crate::RUST_CRATES
-            .iter()
-            .filter(|krate| krate.roles.contains(&crate::CrateRole::Library))
-            .filter(|krate| {
-                !crate::MATH_LAYER_NAMED.contains(&format!("{}/src/lib.rs", krate.dir).as_str())
-            })
-            .count()
+        + audio_roots_reads()
         + nextest_reads()
         + gpu_operations()
+        + windows_operations()
         // Each root of the visual library in the root workspace, which the fake holds for
         // the lints its roots deny, read by the nine gates of every Rust source (the GPU
         // renderer's root the fake holds already, among its workspace's sources).
@@ -1093,7 +1193,7 @@ fn runs_every_step_and_reports_success() {
             .count();
     assert_eq!(
         ran,
-        tools + commands + emptied + listed + captured + written + read,
+        tools + commands + emptied + listed + captured + written + read + APART_OPERATIONS,
         "every operation of a default run, by kind: the tools the preflight asks, the \
          commands run, the directories emptied, what git lists, what is captured, the files \
          written and the files read, each count derived above from the registries it \
@@ -1448,6 +1548,8 @@ const fn carries_its_problems_alone(action: &Action) -> bool {
         | Action::SupplyChainGate
         | Action::CpuReferenceGate
         | Action::BuildTimeGate
+        | Action::WgslGate
+        | Action::WgslCopiesGate
         | Action::TypeScriptMutationGate { .. }
         | Action::TypeScriptReportsGate(_)
         | Action::TypeScriptCoverageGate(_)
@@ -1467,12 +1569,13 @@ const fn carries_its_problems_alone(action: &Action) -> bool {
         | Action::RustMutants(_)
         | Action::Coverage(_)
         | Action::CoverageLocality
-        | Action::GpuMutants
+        | Action::ApartMutants(..)
         | Action::CorpusMutants(_)
         | Action::RustMutantsOfChanges { .. }
         | Action::RustMutantsOfChangedLines { .. }
         | Action::Bless(_)
         | Action::Conformance
+        | Action::WgslFuzz(_)
         | Action::MutationProofRecorded
         | Action::FreshDirs(_)
         | Action::FusedBuild
@@ -2100,8 +2203,9 @@ fn empties_the_coverage_build_before_every_measurement() {
         .collect();
     assert_eq!(
         measurements.len(),
-        // The coordinating layer's crate and the page module: two more.
-        14 + visual_crates() + visual_binaries() + 1 + 2,
+        // The coordinating layer's crate and the page module: two more; the WGSL tools'
+        // crate and its binary: two more.
+        14 + visual_crates() + visual_binaries() + 1 + 2 + 2,
         "every crate and binary measured, and the locality fixture"
     );
     for index in measurements {
@@ -2890,7 +2994,7 @@ fn runs_every_mutant_s_tests_under_nextest_stopping_at_the_first_failure() {
     for cmd in [
         crate::changes_mutants_command(FAKE_JOBS),
         crate::workspace_mutants_command(FAKE_JOBS, None),
-        crate::gpu_mutants_command(),
+        crate::apart_mutants_command(crate::ApartWorkspace::Gpu),
     ] {
         for arg in [
             crate::MUTANT_TEST_TOOL,
@@ -2987,7 +3091,7 @@ fn tests_again_with_the_doc_tests_exactly_the_mutants_a_run_missed() {
             ),
         ),
         (
-            crate::gpu_mutants_command(),
+            crate::apart_mutants_command(crate::ApartWorkspace::Gpu),
             format!("{}/mutants.out", crate::GPU_MUTANTS_OUT),
             format!(
                 "cargo mutants --no-config --output=mutants.out/gpu/mutants.out/doc-tests \
@@ -3136,12 +3240,14 @@ fn runs_the_static_gates_of_the_full_check_alone() {
             "Float methods of the pinned toolchain banned or reviewed as deterministic",
             "Rust documentation",
             "Rust documentation (GPU workspace)",
+            "Rust documentation (WGSL tools workspace)",
+            "The WGSL tools' copies of the project's files identical to them",
             "Files rustc loads: tracked, in their crate, those of tests alone named as test code",
             "TypeScript equivalent mutants reviewed",
             "Every bypass of coverage or mutation testing reviewed",
             "Unsafe code confined to the audited files",
             "Every root of both libraries denies its lints; every `no_std` crate built for every portability target or listed",
-            "Cargo configuration: no build flag, a locked alias, the GPU workspace sharing the root's settings",
+            "Cargo configuration: no build flag, a locked alias, the workspaces apart sharing the root's settings, the WGSL tools on the GPU renderer's naga",
             "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an error whole; a crate forcing a host mode runs its laws optimized",
             "The tests of each crate read only its declared test data; each Rust command-line tool's tests read the shared vectors",
             "Tests turned off only where no test can hide, doc tests kept, each compile_fail \
@@ -3149,11 +3255,13 @@ fn runs_the_static_gates_of_the_full_check_alone() {
             "Every function a review or a specification names exists, each review naming its test; each reader of a file only a tool writes is named in the index",
             "Rust supply chain",
             "Rust supply chain (GPU workspace)",
+            "Rust supply chain (WGSL tools workspace)",
+            "Rust supply chain (WGSL fuzzing workspace)",
             "Every direct dependency reviewed",
             "Bit-defining dependencies pinned to one exact version",
-            "Every third-party build script and procedural macro reviewed; the crates both lock files share at one version",
+            "Every third-party build script and procedural macro reviewed; the crates each workspace apart shares with the root at one version",
             "Each library depends only on its own crates, its tests also on its test crates; \
-             every crate only tests use is shared test code",
+             every crate only tests use is shared test code; the WGSL tools on no other part",
             "Every part under the license of its folder, no open part depending on an app",
             "Box arithmetic only through the math layer: libm in audio-core and audio-testkit \
              only, no raw float in box code, no iterator reduction outside the math layer",
@@ -3215,7 +3323,7 @@ fn checks_the_error_codes_of_the_doc_tests_of_the_workspace_crates_alone() {
         "each name as rustc reads it, comma-separated"
     );
     assert_eq!(
-        crate::doc_tests_command(crate::CargoWorkspace::Gpu).line(),
+        crate::doc_tests_command(crate::CargoWorkspace::Apart(crate::ApartWorkspace::Gpu)).line(),
         "RUSTC_BOOTSTRAP=visual_gpu cargo test --manifest-path crates/visual-gpu/Cargo.toml \
          --workspace --doc --locked --target-dir target/doc-codes -- --include-ignored",
         "the GPU workspace's, alike"
@@ -3245,7 +3353,16 @@ fn checks_the_error_codes_of_the_doc_tests_of_the_workspace_crates_alone() {
 fn proves_the_codes_are_checked_before_the_doc_tests_run() {
     let fixture = crate::doc_codes_fixture_command().line();
     let workspace = crate::doc_tests_command(crate::CargoWorkspace::Root).line();
-    let gpu = crate::doc_tests_command(crate::CargoWorkspace::Gpu).line();
+    let gpu =
+        crate::doc_tests_command(crate::CargoWorkspace::Apart(crate::ApartWorkspace::Gpu)).line();
+    let wgsl =
+        crate::doc_tests_command(crate::CargoWorkspace::Apart(crate::ApartWorkspace::Wgsl)).line();
+    assert_eq!(
+        wgsl,
+        "RUSTC_BOOTSTRAP=wgsl_test cargo test --manifest-path tooling/wgsl/Cargo.toml \
+         --workspace --doc --locked --target-dir target/doc-codes -- --include-ignored",
+        "the WGSL tools' crate, in its workspace"
+    );
     let mut fake = passing();
     assert_eq!(
         crate::actions::doc_tests(&mut fake),
@@ -3254,7 +3371,7 @@ fn proves_the_codes_are_checked_before_the_doc_tests_run() {
     );
     assert_eq!(
         fake.ran,
-        [fixture.clone(), workspace.clone(), gpu],
+        [fixture.clone(), workspace.clone(), gpu, wgsl],
         "the fixture first, then each workspace's"
     );
     let mut unchecked = passing();
@@ -3372,7 +3489,7 @@ fn rustdoc_checks_the_error_code_of_the_fixture_under_the_variable() {
 
 #[test]
 fn writes_the_gpu_workspaces_unviable_mutants_to_a_report_of_their_own() {
-    let command = crate::gpu_mutants_command();
+    let command = crate::apart_mutants_command(crate::ApartWorkspace::Gpu);
     assert!(
         command
             .line()
@@ -3402,7 +3519,12 @@ fn writes_the_gpu_workspaces_unviable_mutants_to_a_report_of_their_own() {
         jobs: NonZeroUsize::MIN,
     })
     .into_iter()
-    .filter(|step| matches!(step.action, Action::GpuMutants))
+    .filter(|step| {
+        matches!(
+            step.action,
+            Action::ApartMutants(crate::ApartWorkspace::Gpu, ..)
+        )
+    })
     .collect();
     let report = format!("{}/mutants.out/unviable.txt", crate::GPU_MUTANTS_OUT);
     let mut fake = passing();
@@ -3429,10 +3551,10 @@ fn writes_the_gpu_workspaces_unviable_mutants_to_a_report_of_their_own() {
     let name = "Rust mutation testing (GPU workspace)";
     for (broken, expected) in [
         (
-            crate::gpu_mutants_command().line(),
+            crate::apart_mutants_command(crate::ApartWorkspace::Gpu).line(),
             format!(
                 "{name}: cannot run `{}`: not found",
-                crate::gpu_mutants_command().line()
+                crate::apart_mutants_command(crate::ApartWorkspace::Gpu).line()
             ),
         ),
         (
@@ -3466,7 +3588,12 @@ fn writes_the_gpu_workspaces_unviable_mutants_without_a_run_of_the_roots() {
         jobs: NonZeroUsize::MIN,
     })
     .into_iter()
-    .filter(|step| matches!(step.action, Action::GpuMutants))
+    .filter(|step| {
+        matches!(
+            step.action,
+            Action::ApartMutants(crate::ApartWorkspace::Gpu, _)
+        )
+    })
     .collect();
     let report = format!("{}/mutants.out/unviable.txt", crate::GPU_MUTANTS_OUT);
     let mut alone = passing();
@@ -3488,7 +3615,7 @@ fn writes_the_gpu_workspaces_unviable_mutants_without_a_run_of_the_roots() {
 }
 
 #[test]
-fn tells_the_steps_that_run_code_of_the_gpu_workspace() {
+fn tells_the_steps_that_run_code_on_a_gpu() {
     let cargo = |args: &[&str]| Action::Run(Cmd::new("cargo", args, Dir::Root));
     let gpu = ["--manifest-path", crate::GPU_MANIFEST];
     for subcommand in ["test", "run", "nextest", "llvm-cov", "mutants", "miri"] {
@@ -3500,6 +3627,10 @@ fn tells_the_steps_that_run_code_of_the_gpu_workspace() {
     assert!(
         cargo(&["+nightly-2026-11-01", "llvm-cov", gpu[0], gpu[1]]).runs_gpu_code(),
         "a toolchain named before the subcommand"
+    );
+    assert!(
+        cargo(&["test", "--manifest-path", crate::WGSL_MANIFEST]).runs_gpu_code(),
+        "the WGSL tools' tests, which run kernels"
     );
     for (action, why) in [
         (cargo(&["clippy", gpu[0], gpu[1]]), "lints run nothing"),
@@ -3538,11 +3669,12 @@ fn tells_the_steps_that_run_code_of_the_gpu_workspace() {
         .collect();
     assert_eq!(
         coverages,
-        ["visual-gpu", "visual-gpu"],
-        "the coverage of the GPU workspace's one crate alone, its library and its binary"
+        ["visual-gpu", "wgsl-test", "visual-gpu", "wgsl-test"],
+        "the coverage of each workspace apart's crates, their libraries and their binaries"
     );
     for action in [
-        Action::GpuMutants,
+        Action::ApartMutants(crate::ApartWorkspace::Gpu, Vec::new()),
+        Action::ApartMutants(crate::ApartWorkspace::Wgsl, Vec::new()),
         Action::DocTests,
         Action::RustMutantsOfChanges { jobs: FAKE_JOBS },
     ] {
@@ -3553,6 +3685,8 @@ fn tells_the_steps_that_run_code_of_the_gpu_workspace() {
         Action::Preflight(crate::GpuDriver::Required),
         Action::CoverageLocality,
         Action::FusedBuild,
+        Action::WgslGate,
+        Action::WgslCopiesGate,
     ] {
         assert!(!action.runs_gpu_code(), "{action:?}");
     }
@@ -3561,14 +3695,14 @@ fn tells_the_steps_that_run_code_of_the_gpu_workspace() {
 #[test]
 fn runs_in_each_native_part_what_ci_cannot_prove() {
     let gpu = "cargo --manifest-path crates/visual-gpu/Cargo.toml";
-    // The crates each part runs: the tests part every crate but the GPU workspace's, the
-    // one crate outside the root workspace; each corpus, the command checking it.
+    // The crates each part runs: the tests part every crate but those of the workspaces
+    // apart, each its own; each corpus, the command checking it.
     let root: Vec<&str> = crate::RUST_CRATES
         .iter()
         .map(|krate| krate.name)
-        .filter(|name| *name != "visual-gpu")
+        .filter(|name| !["visual-gpu", "wgsl-test"].contains(name))
         .collect();
-    let expected: [(crate::NativePart, &str, Vec<&str>, Vec<String>); 4] = [
+    let expected: [(crate::NativePart, &str, Vec<&str>, Vec<String>); 5] = [
         (
             crate::NativePart::Tests,
             "Rust tests",
@@ -3594,6 +3728,15 @@ fn runs_in_each_native_part_what_ci_cannot_prove() {
             ],
         ),
         (
+            crate::NativePart::Wgsl,
+            "WGSL",
+            vec!["wgsl-test"],
+            vec![
+                "Root: cargo test --manifest-path tooling/wgsl/Cargo.toml --workspace --locked -- --include-ignored"
+                    .to_owned(),
+            ],
+        ),
+        (
             crate::NativePart::Gpu,
             "GPU",
             vec!["visual-gpu"],
@@ -3601,7 +3744,7 @@ fn runs_in_each_native_part_what_ci_cannot_prove() {
                 format!("Root: {} --workspace --locked -- --include-ignored", gpu.replacen("cargo", "cargo test", 1)),
                 format!("Root: {} --locked --quiet -- check", gpu.replacen("cargo", "cargo run", 1)),
                 "fresh mutants.out".to_owned(),
-                format!("gpu mutants {}", crate::gpu_mutants_command().line()),
+                format!("gpu mutants {}", crate::apart_mutants_command(crate::ApartWorkspace::Gpu).line()),
                 "unviable gate (Partial)".to_owned(),
             ],
         ),
@@ -3617,8 +3760,8 @@ fn runs_in_each_native_part_what_ci_cannot_prove() {
             .filter(|krate| krate.workspace != crate::CargoWorkspace::Root)
             .map(|krate| krate.name)
             .collect::<Vec<_>>(),
-        ["visual-gpu"],
-        "the one crate outside the root workspace"
+        ["visual-gpu", "wgsl-test"],
+        "the crates outside the root workspace"
     );
     for (part, name, crates, lines) in expected {
         assert_eq!(part.name(), name, "{part:?}");
@@ -3693,4 +3836,247 @@ fn frames_the_native_parts_with_the_tree_recorded_then_unchanged() {
             "{parts:?}"
         );
     }
+}
+
+#[test]
+fn tests_the_gpu_workspace_in_place_and_the_wgsl_tools_in_copies() {
+    let gpu = crate::apart_mutants_command(crate::ApartWorkspace::Gpu);
+    assert!(
+        gpu.line()
+            .starts_with("cargo mutants --no-config --output=mutants.out/gpu --cap-lints=true")
+            && gpu.line().ends_with(
+                "--manifest-path crates/visual-gpu/Cargo.toml --in-place -- -- --include-ignored"
+            ),
+        "every mutant, reported apart, tested in place: {}",
+        gpu.line()
+    );
+    assert!(
+        !gpu.args.iter().any(|arg| arg.starts_with("--gitignore")),
+        "no copy's option, which cargo-mutants refuses with --in-place: {}",
+        gpu.line()
+    );
+    let wgsl = crate::apart_mutants_command(crate::ApartWorkspace::Wgsl);
+    assert!(
+        wgsl.line()
+            .starts_with("cargo mutants --no-config --output=mutants.out/wgsl --cap-lints=true")
+            && wgsl
+                .line()
+                .ends_with("--manifest-path tooling/wgsl/Cargo.toml -- -- --include-ignored"),
+        "every mutant, reported apart, tested in copies: {}",
+        wgsl.line()
+    );
+    assert!(
+        wgsl.args.iter().any(|arg| arg == "--gitignore=true")
+            && !wgsl.args.iter().any(|arg| arg == "--in-place"),
+        "copies leaving out what git ignores: {}",
+        wgsl.line()
+    );
+    for command in [&gpu, &wgsl] {
+        assert!(
+            command
+                .args
+                .iter()
+                .any(|arg| arg == crate::MUTANT_TEST_RUNNER),
+            "under the memory limit of every cargo-mutants run: {}",
+            command.line()
+        );
+    }
+}
+
+#[test]
+fn writes_each_workspace_aparts_unviable_mutants_to_a_report_of_its_own() {
+    for (workspace, out, dir, written, name) in [
+        (
+            crate::ApartWorkspace::Gpu,
+            crate::GPU_MUTANTS_OUT,
+            "crates/visual-gpu",
+            "mutants.out/unviable-gpu.txt",
+            "Rust mutation testing (GPU workspace)",
+        ),
+        (
+            crate::ApartWorkspace::Wgsl,
+            crate::WGSL_MUTANTS_OUT,
+            "tooling/wgsl",
+            "mutants.out/unviable-wgsl.txt",
+            "Rust mutation testing (WGSL tools workspace)",
+        ),
+    ] {
+        let steps: Vec<Step> = check_steps(Mode::Full {
+            jobs: NonZeroUsize::MIN,
+        })
+        .into_iter()
+        .filter(|step| matches!(step.action, Action::ApartMutants(apart, ..) if apart == workspace))
+        .collect();
+        let report = format!("{out}/mutants.out/unviable.txt");
+        let mut fake = passing();
+        let _root = fake.files.insert(
+            UNVIABLE_REPORT.to_owned(),
+            "crates/a/src/b.rs: r\n".to_owned(),
+        );
+        let _apart = fake
+            .files
+            .insert(report.clone(), "src/lib.rs: s\nsrc/lib.rs: t\n".to_owned());
+        assert_eq!(
+            run_steps(&steps, &mut fake, &mut Vec::new()),
+            Ok(()),
+            "{name}"
+        );
+        assert_eq!(
+            fake.files.get(written).map(String::as_str),
+            Some(format!("{dir}/src/lib.rs: s\n{dir}/src/lib.rs: t\n").as_str()),
+            "the workspace's, from the root, in a report of their own: {name}"
+        );
+        assert_eq!(
+            fake.files.get(UNVIABLE_REPORT).map(String::as_str),
+            Some("crates/a/src/b.rs: r\n"),
+            "the root's report untouched: {name}"
+        );
+        let command = crate::apart_mutants_command(workspace).line();
+        for (broken, expected) in [
+            (
+                command.clone(),
+                format!("{name}: cannot run `{command}`: not found"),
+            ),
+            (
+                format!("write {written}"),
+                format!("{name}: cannot write {written}: read-only"),
+            ),
+        ] {
+            let mut broken_fake = passing();
+            broken_fake.broken = Some(broken.clone());
+            assert_eq!(
+                run_steps(&steps, &mut broken_fake, &mut Vec::new()),
+                failed(expected),
+                "{broken}"
+            );
+        }
+        let mut unreported = passing();
+        let _removed = unreported.files.remove(&report);
+        assert_eq!(
+            run_steps(&steps, &mut unreported, &mut Vec::new()),
+            failed(format!("{name}: cannot read {report}: missing")),
+            "a complete run always writes its report: {name}"
+        );
+    }
+}
+
+/// cargo-fuzz 0.13.2 puts its own `-artifact_prefix` first after `--`, before the flags
+/// given there, and libFuzzer keeps a flag's last value (`fuzz_command`'s doc): each real
+/// target's command gives one prefix, among libFuzzer's flags after `--`, below the root's
+/// build directory, so that our side of the order cannot regress unseen.
+#[test]
+fn gives_each_fuzzing_run_its_crashes_directory_last() {
+    for target in crate::FUZZ_TARGETS {
+        let cmd = crate::fuzz_command(target, &["a.wgsl".to_owned()]);
+        let after = cmd
+            .args
+            .iter()
+            .position(|arg| arg == "--")
+            .expect("libFuzzer's flags after `--`");
+        let prefixes: Vec<(usize, &str)> = cmd
+            .args
+            .iter()
+            .enumerate()
+            .filter_map(|(at, arg)| Some((at, arg.strip_prefix("-artifact_prefix=")?)))
+            .collect();
+        let expected = format!("target/wgsl-fuzz/{}/crashes/", target.name);
+        assert_eq!(
+            prefixes.iter().map(|&(_, path)| path).collect::<Vec<_>>(),
+            [expected.as_str()],
+            "{}: one prefix, the target's crashes directory below target/wgsl-fuzz",
+            target.name
+        );
+        assert!(
+            prefixes.iter().all(|&(at, _)| at > after),
+            "{}: a flag of libFuzzer, after `--`, so after the one cargo-fuzz puts first: {:?}",
+            target.name,
+            cmd.args
+        );
+    }
+}
+
+#[test]
+fn fuzzes_each_wgsl_target_from_a_fixed_seed_on_its_budget() {
+    use crate::{FUZZ_TARGETS, FuzzTarget, Part, fuzz_command, fuzz_dirs};
+    let validate = FuzzTarget {
+        name: "validate",
+        runs: 7,
+    };
+    assert_eq!(
+        fuzz_dirs(validate),
+        [
+            "target/wgsl-fuzz/validate/corpus",
+            "target/wgsl-fuzz/validate/crashes"
+        ],
+        "below the root's build directory, the target's own"
+    );
+    let seeds = ["a.wgsl".to_owned(), "b/c.wgsl".to_owned()];
+    assert_eq!(
+        fuzz_command(validate, &seeds),
+        Cmd::new(
+            "cargo",
+            &[
+                "+nightly-2026-11-01",
+                "fuzz",
+                "run",
+                "--fuzz-dir",
+                "tooling/wgsl/fuzz",
+                "validate",
+                "target/wgsl-fuzz/validate/corpus",
+                "--",
+                "-seed=1",
+                "-runs=7",
+                "-artifact_prefix=target/wgsl-fuzz/validate/crashes/",
+                "-seed_inputs=a.wgsl,b/c.wgsl",
+            ],
+            Dir::Root,
+        ),
+        "the target's budget, the seed inputs joined"
+    );
+    assert_eq!(
+        fuzz_command(validate, &[]).args.last().map(String::as_str),
+        Some("-artifact_prefix=target/wgsl-fuzz/validate/crashes/"),
+        "no seed input given when no shader is tracked"
+    );
+    assert!(
+        Action::WgslFuzz(validate).runs_gpu_code() && !Action::WgslFuzz(validate).is_static_gate(),
+        "the fuzz part runs kernels on a GPU"
+    );
+    let jobs = NonZeroUsize::MIN;
+    let full = crate::steps::full_order(Mode::Full { jobs });
+    let fuzz: Vec<String> = full
+        .iter()
+        .filter(|(role, _)| *role == crate::parts::Role::Proof(Part::Fuzz))
+        .map(|(_, step)| step.name.clone())
+        .collect();
+    assert_eq!(
+        fuzz,
+        [
+            "Fresh WGSL fuzzing corpora",
+            "WGSL fuzzing of validate: 100000 inputs from every tracked shader",
+            "WGSL fuzzing of kernel: 100000 inputs from every tracked shader",
+        ],
+        "the directories emptied, then each target"
+    );
+    assert!(
+        full.iter().any(|(_, step)| step.action
+            == Action::FreshDirs(
+                FUZZ_TARGETS
+                    .iter()
+                    .flat_map(|&target| fuzz_dirs(target))
+                    .collect()
+            )),
+        "every directory a run writes emptied"
+    );
+    let fuzzing = |steps: Vec<Step>| -> Vec<Step> {
+        steps
+            .into_iter()
+            .filter(|step| matches!(step.action, Action::WgslFuzz(_)))
+            .collect()
+    };
+    assert_eq!(
+        fuzzing(check_steps(CHANGES_MODE)),
+        fuzzing(check_steps(Mode::Full { jobs })),
+        "the default check fuzzes as the full check does"
+    );
 }
