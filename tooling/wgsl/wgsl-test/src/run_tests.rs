@@ -2116,11 +2116,20 @@ fn holds_a_kernel_s_exact_outputs_to_bit_for_bit() {
 
 #[test]
 fn refuses_a_kernel_whose_tier_is_malformed() {
-    let refused = Kernel::new(gpu(), &format!("// tier: exactly\n{ADD}"), "main").map(|_| ());
-    assert!(
-        matches!(&refused, Err(RunError::InvalidShader(invalid)) if invalid.stage() == crate::Stage::Tier
-            && invalid.location().map(|at| (at.line(), at.column())) == Some((1, 1))),
-        "{refused:?}"
+    // Finding T5 of the review of the tier (F1): the refusal asserted whole, its message
+    // included, as the validation gives it.
+    let source = format!("// tier: exactly\n{ADD}");
+    assert_eq!(
+        Kernel::new(gpu(), &source, "main")
+            .map(|_| ())
+            .map_err(|refused| refused.to_string()),
+        Err(
+            "invalid shader: 1:1: tier: \"// tier: exactly\" declares no tier: write one line of \
+             \"// tier: exact\", \"// tier: measured\", \"// tier: not-guaranteed\" in the \
+             comments that open the file"
+                .to_owned()
+        ),
+        "the tier's refusal, whole"
     );
 }
 

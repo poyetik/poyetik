@@ -47,6 +47,7 @@ fn reads_a_declaration_anywhere_in_the_opening_comments() {
         "\n\n  // tier: measured  \nfn f() {}\n",
         "// tier: measured\r\nfn f() {}\r\n",
         "//tier: measured\nfn f() {}\n",
+        "/// Docs.\n//! More.\n// tier: measured\nfn f() {}\n",
     ] {
         assert_eq!(read(source), Ok(Tier::Measured), "{source:?}");
     }
@@ -67,12 +68,7 @@ fn reads_prose_about_tiers_as_no_declaration() {
 
 #[test]
 fn refuses_a_source_that_declares_no_tier() {
-    for source in [
-        "",
-        "fn f() {}\n",
-        "// A shader.\nfn f() {}\n",
-        "/* tier: exact */\n",
-    ] {
+    for source in ["", "fn f() {}\n", "// A shader.\nfn f() {}\n"] {
         assert_eq!(
             read(source),
             Err(format!("tier: no tier declared: {FORMS}")),
@@ -104,6 +100,63 @@ fn refuses_each_malformed_declaration_at_its_line() {
             "{line:?}"
         );
     }
+}
+
+#[test]
+fn refuses_a_tier_in_any_other_form_of_comment_at_its_column() {
+    // Finding T1 of the review of the tier (F1): another form beside a valid line was
+    // skipped. Each is refused where its comment starts, before or after the valid line,
+    // and alone, naming the one form; WGSL has no strings, so a marker always opens a comment.
+    for (written, line, column) in [
+        ("/// tier: exact", "/// tier: exact", 1_u32),
+        ("//! tier: exact", "//! tier: exact", 1),
+        ("/* tier: exact */", "/* tier: exact */", 1),
+        ("/** tier: exact */", "/** tier: exact */", 1),
+        ("  /// tier: exact", "/// tier: exact", 3),
+        ("fn f() {} // tier: exact", "// tier: exact", 11),
+        ("fn f() {} /* tier: exact */", "/* tier: exact */", 11),
+    ] {
+        for (source, at) in [
+            (format!("// tier: measured\n{written}\n"), 2_u32),
+            (format!("{written}\n// tier: measured\n"), 1),
+            (format!("{written}\n"), 1),
+        ] {
+            assert_eq!(
+                read(&source),
+                Err(format!(
+                    "{at}:{column}: tier: \"{line}\" declares no tier: {FORMS}"
+                )),
+                "{source:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn refuses_a_malformed_declaration_at_its_column() {
+    // Finding T6 of the review of the tier (F1): an indented line is refused where its
+    // comment starts, and a plural key is read as a malformed declaration, not as prose.
+    assert_eq!(
+        read("// tier: exact\n   // tier:exact\n"),
+        Err(format!(
+            "2:4: tier: \"// tier:exact\" declares no tier: {FORMS}"
+        )),
+        "indented"
+    );
+    assert_eq!(
+        read("// tiers: exact\n"),
+        Err(format!(
+            "1:1: tier: \"// tiers: exact\" declares no tier: {FORMS}"
+        )),
+        "plural"
+    );
+    assert_eq!(
+        read("//* tier: exact\n"),
+        Err(format!(
+            "1:1: tier: \"//* tier: exact\" declares no tier: {FORMS}"
+        )),
+        "a star after the declaration's marker"
+    );
 }
 
 #[test]
@@ -147,8 +200,11 @@ fn reads_a_declaration_after_a_byte_order_mark() {
     );
     assert_eq!(
         read("// A shader.\n\u{feff}// tier: exact\n"),
-        Err(format!("tier: no tier declared: {FORMS}")),
-        "only the file's first character may be one"
+        Err(format!(
+            "2:4: tier: \"// tier: exact\" declares no tier: {FORMS}"
+        )),
+        "only the file's first character may be one: past it, the mark opens the line, and the \
+         comment after it is refused where it starts (its three bytes before it), never skipped"
     );
 }
 

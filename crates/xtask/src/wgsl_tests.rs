@@ -103,6 +103,43 @@ fn requires_each_invalid_fixture_tracked_and_refused() {
 }
 
 #[test]
+fn says_to_declare_the_tier_of_an_invalid_fixture_refused_for_it() {
+    // Finding T7 of the review of the tier (F1): a fixture refused for its tier, which
+    // naga's validator never reached, is told to declare it, not to be made invalid again.
+    let [_, (invalid, _)] = INVALID_SHADERS;
+    let answer = |line: String| {
+        let mut fake = passing();
+        drop(fake.files.insert(format!("stdout {}", refusal()), line));
+        fake
+    };
+    for (mut fake, problem, why) in [
+        (
+            answer(format!("{invalid}: tier: no tier declared: x\n")),
+            format!(
+                "{invalid}: refused, but not by naga's validator at 5:12 alone, as \
+                 INVALID_SHADERS lists it: wgsl-test wrote \"{invalid}: tier: no tier declared: \
+                 x\"; declare its tier in the comments that open it, one line `// tier: <name>`"
+            ),
+            "refused for declaring no tier (finding T7 of the review of the tier, F1)",
+        ),
+        (
+            answer(format!(
+                "{invalid}:2:1: tier: \"// tier: x\" declares no tier: x\n"
+            )),
+            format!(
+                "{invalid}: refused, but not by naga's validator at 5:12 alone, as \
+                 INVALID_SHADERS lists it: wgsl-test wrote \"{invalid}:2:1: tier: \"// tier: \
+                 x\" declares no tier: x\"; declare its tier in the comments that open it, one \
+                 line `// tier: <name>`"
+            ),
+            "refused for a malformed tier, at its place",
+        ),
+    ] {
+        assert_eq!(wgsl_gate(&mut fake), refused(&[problem]), "{why}");
+    }
+}
+
+#[test]
 fn says_what_wgsl_test_wrote_of_an_invalid_fixture_refused_otherwise() {
     let [_, (invalid, _)] = INVALID_SHADERS;
     let mut silent = passing();

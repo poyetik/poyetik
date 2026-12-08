@@ -199,11 +199,32 @@ fn refused_elsewhere(shader: &str, at: &str, stdout: &str) -> String {
             safe_message(stdout.strip_suffix('\n').unwrap_or(stdout))
         )
     };
+    let remedy = if refused_for_its_tier(shader, stdout) {
+        "; declare its tier in the comments that open it, one line `// tier: <name>`".to_owned()
+    } else {
+        format!("; make it invalid at {at} again, or change its place in INVALID_SHADERS")
+    };
     remedied(
         &format!(
             "{shader}: refused, but not by naga's validator at {at} alone, as INVALID_SHADERS \
              lists it: wgsl-test wrote {wrote}"
         ),
-        &format!("; make it invalid at {at} again, or change its place in INVALID_SHADERS"),
+        &remedy,
     )
+}
+
+/// Whether `stdout` is one line refusing `shader` for its tier, at a place or not
+/// (`<shader>: tier: …`, `<shader>:<line>:<column>: tier: …`): a fixture that declares no tier,
+/// or not as written, which naga's validator never reached.
+fn refused_for_its_tier(shader: &str, stdout: &str) -> bool {
+    let Some(rest) = stdout
+        .strip_suffix('\n')
+        .filter(|line| !line.contains('\n'))
+        .and_then(|line| line.strip_prefix(shader))
+        .and_then(|line| line.strip_prefix(':'))
+    else {
+        return false;
+    };
+    let rest = rest.trim_start_matches(|place: char| place.is_ascii_digit() || place == ':');
+    rest.starts_with(" tier: ")
 }
