@@ -6,7 +6,7 @@
 import type * as Web from "@poyetik/audio-wasm/web";
 import type { LoadedPatch } from "@poyetik/audio-wasm/web";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { SINE_440 } from "../src/patch.ts";
+import { SINE_440 } from "../src/sine.ts";
 import { CLOCK_POLL_MS, EnginePlayer } from "../src/player.ts";
 import { FakeContext, WASM, flush, lastContext, log, playerOptions, resetFakes, workletNode } from "./fakes.ts";
 import { random } from "./random.ts";

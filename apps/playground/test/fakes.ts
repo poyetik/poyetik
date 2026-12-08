@@ -3,7 +3,7 @@
 // worklet nodes, gains, constant sources and a fetch, every action logged in order.
 import { readFileSync } from "node:fs";
 import { vi } from "vitest";
-import { SINE_440 } from "../src/patch.ts";
+import { SINE_440 } from "../src/sine.ts";
 import type { Environment, EnginePlayer, PlayerOptions } from "../src/player.ts";
 
 /** The built engine module. */

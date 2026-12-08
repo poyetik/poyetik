@@ -31,7 +31,7 @@ export function backingStore(cssWidth: number, density: number, sceneWidth: numb
   return { width, height: Math.max(1, Math.round((width * sceneHeight) / sceneWidth)), scale: width / sceneWidth, pixel: sceneWidth / css };
 }
 
-/** Colors of the drawing, matching the page theme. */
+/** Colors of the drawing: the page theme's border and accent (style.css), held equal by a test. */
 export const COLORS = { grid: "#2a2f3a", trace: "#4fd1a5" } as const;
 
 /** Clears the canvas, then draws the grid and the trace of `scene`, through `view`. */

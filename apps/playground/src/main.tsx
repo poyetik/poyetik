@@ -9,7 +9,7 @@ import page from "@poyetik/web-page/page.wasm?url";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
-import { SINE_440 } from "./patch.ts";
+import { SINE_440, SINE_FREQUENCY } from "./sine.ts";
 import { EnginePlayer } from "./player.ts";
 import { FADE, GAIN, HISTORY_SECONDS } from "./settings.ts";
 import { loadSquare, once } from "./square-module.ts";
@@ -25,6 +25,6 @@ const muted = new URLSearchParams(location.search).has("muted");
 const player = new EnginePlayer({ wasm, worklet, patch: SINE_440, gain: muted ? 0 : GAIN, fade: FADE, historySeconds: HISTORY_SECONDS, environment: globalThis });
 createRoot(root).render(
   <StrictMode>
-    <App player={player} images={once(() => loadSquare(page))} />
+    <App player={player} images={once(() => loadSquare(page))} frequency={SINE_FREQUENCY} />
   </StrictMode>,
 );

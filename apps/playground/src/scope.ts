@@ -134,12 +134,12 @@ export function scopeScene(samples: Float32Array, windowSamples: number, width: 
     .pop();
   const start = crossing === undefined ? Math.max(0, latestStart) : Math.ceil(crossing);
   const shift = crossing === undefined ? 0 : start - crossing;
-  const window = samples.subarray(start, start + windowSamples);
+  const shown = samples.subarray(start, start + windowSamples);
   const step = windowSamples > 1 ? width / (windowSamples - 1) : 0;
   return {
     width,
     height,
     grid: [middle - amplitude, middle, middle + amplitude],
-    trace: Array.from(window, (sample, index) => ({ x: (index + shift) * step, y: middle - sample * amplitude })),
+    trace: Array.from(shown, (sample, index) => ({ x: (index + shift) * step, y: middle - sample * amplitude })),
   };
 }

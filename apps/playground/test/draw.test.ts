@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { backingStore, COLORS, drawScope, NATURAL, type ScopeCanvas } from "../src/draw.ts";
+import { findUp } from "./repository.ts";
 
 /** A canvas recording every call, with the style in effect. */
 function recorder(): { canvas: ScopeCanvas; calls: string[] } {
@@ -56,6 +58,15 @@ test("draws only the grid without a trace", () => {
 
 test("uses the page theme", () => {
   expect(COLORS).toStrictEqual({ grid: "#2a2f3a", trace: "#4fd1a5" });
+});
+
+test("draws in the colors of the stylesheet's theme, its border and its accent", () => {
+  // The two copies of each color, the canvas's and the page's, held equal.
+  const sheet = readFileSync(findUp("apps/playground/src/style.css"), "utf8");
+  const root = /^:root \{\n(?<body>[^}]*)\}/mu.exec(sheet)?.groups?.["body"] ?? "";
+  const custom = new Map([...root.matchAll(/^ {2}(?<name>--[a-z-]+): (?<value>[^;]+);$/gmu)].map((match) => [match.groups?.["name"], match.groups?.["value"]]));
+  expect(custom.get("--border"), "found").toBe("#2a2f3a");
+  expect([custom.get("--border"), custom.get("--accent")]).toStrictEqual([COLORS.grid, COLORS.trace]);
 });
 
 test("scales the scene to the backing store, keeping lines one and two CSS pixels wide", () => {

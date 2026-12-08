@@ -7,8 +7,15 @@ export class SampleHistory {
   /** Number of samples received, capped at the ring size. */
   #filled = 0;
 
-  /** Keeps the last `size` samples. */
+  /**
+   * Keeps the last `size` samples.
+   * @throws {RangeError} when `size` is not a whole number of samples from 1: a ring of none
+   * would place its samples at no index (a remainder by 0).
+   */
   constructor(size: number) {
+    if (!Number.isSafeInteger(size) || size < 1) {
+      throw new RangeError(`a history keeps a whole number of samples from 1, not ${String(size)}`);
+    }
     this.#ring = new Float32Array(size);
   }
 

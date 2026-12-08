@@ -1,9 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import type { JSX } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ScopeCanvas } from "../src/draw.ts";
 import type { Signal } from "../src/player.ts";
-import { DASH_MEANS, HEIGHT, Oscilloscope, WIDTH, WINDOW_SECONDS, animationFrames } from "../src/Oscilloscope.tsx";
+import { DASH_MEANS, HEIGHT, Oscilloscope, STOPPED, STOPPED_DETAILS, STOPPED_LOGGED, WIDTH, WINDOW_SECONDS, animationFrames } from "../src/Oscilloscope.tsx";
+import { SINE_FREQUENCY } from "../src/sine.ts";
 import { manual } from "./schedule.ts";
 
 /** A canvas counting the points drawn. */
@@ -164,8 +165,65 @@ describe("Oscilloscope", () => {
     expect(screen.getByTestId("frequency").textContent).toBe("100.0 Hz");
   });
 
-  test("shows about four periods of 440 Hz", () => {
+  test("says once that it stopped when a repaint throws, logs it once, and repaints nothing more", () => {
+    expect([STOPPED, STOPPED_DETAILS, STOPPED_LOGGED]).toStrictEqual([
+      "The oscilloscope stopped after an error of the page; the sound plays on. Reload the page; if it happens again, its details say what failed.",
+      "What stopped the oscilloscope",
+      "The oscilloscope stopped: ",
+    ]);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    // A scheduler that keeps the repaint after it is cancelled: one already scheduled still runs.
+    let repaint: (() => void) | undefined;
+    let cancels = 0;
+    const schedule = (each: () => void): (() => void) => {
+      repaint = each;
+      return () => {
+        cancels += 1;
+      };
+    };
+    let reads = 0;
+    const signal = (): Signal => {
+      reads += 1;
+      if (reads === 2) {
+        throw new Error("no samples");
+      }
+      return SQUARE;
+    };
+    render(<Oscilloscope active signal={signal} context={() => counter().canvas} schedule={schedule} />);
+    act(() => repaint?.());
+    expect([screen.getByTestId("frequency").textContent, screen.queryByTestId("scope-stopped")]).toStrictEqual(["100.0 Hz", null]);
+    act(() => repaint?.());
+    expect(screen.getByTestId("scope-stopped").textContent).toBe(STOPPED);
+    expect(screen.getByText(STOPPED_DETAILS).tagName).toBe("SUMMARY");
+    expect(screen.getByText("Error: no samples").tagName).toBe("CODE");
+    expect([screen.getByTestId("frequency").textContent, screen.getByTestId("peak").textContent, screen.getByTestId("rate").textContent]).toStrictEqual(["—", "—", "—"]);
+    expect(logged.mock.calls).toStrictEqual([[`${STOPPED_LOGGED}Error: no samples`]]);
+    expect(cancels).toBe(1);
+    act(() => repaint?.());
+    expect([reads, logged.mock.calls.length]).toStrictEqual([2, 1]);
+  });
+
+  test("says that it stopped when its one drawing while inactive throws", () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { schedule, scheduled } = manual();
+    render(
+      <Oscilloscope
+        active={false}
+        signal={() => {
+          throw new TypeError("not a signal");
+        }}
+        context={() => counter().canvas}
+        schedule={schedule}
+      />,
+    );
+    expect(screen.getByTestId("scope-stopped").textContent).toBe(STOPPED);
+    expect(screen.getByText("TypeError: not a signal").tagName).toBe("CODE");
+    expect([logged.mock.calls, scheduled()]).toStrictEqual([[[`${STOPPED_LOGGED}TypeError: not a signal`]], 0]);
+  });
+
+  test("shows four periods and part of a fifth of the played sine", () => {
     expect(WINDOW_SECONDS).toBe(0.01);
+    expect(Math.floor(WINDOW_SECONDS * SINE_FREQUENCY)).toBe(4);
     expect(WIDTH / HEIGHT).toBe(3);
   });
 });

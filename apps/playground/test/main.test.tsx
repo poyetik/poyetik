@@ -1,6 +1,6 @@
 import { act } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { SINE_440 } from "../src/patch.ts";
+import { SINE_440 } from "../src/sine.ts";
 import type { PlayerOptions } from "../src/player.ts";
 import { FADE, GAIN, HISTORY_SECONDS } from "../src/settings.ts";
 

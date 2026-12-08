@@ -1,6 +1,6 @@
 import { loadPatch } from "@poyetik/audio-wasm/web";
 import { afterEach, assert, beforeEach, describe, expect, test, vi } from "vitest";
-import { SINE_440 } from "../src/patch.ts";
+import { SINE_440 } from "../src/sine.ts";
 import { CLOCK_POLL_MS, CLOCK_READS, ENGINE_RATES, EnginePlayer, explain, missing, type Environment, type Failure, type Missing } from "../src/player.ts";
 import { CAPABLE, FakeContext, READY, WASM, flush, lastContext, log, playerOptions, processor, holdFetch, paramReads, resetFakes, signals, stopPlaying, stubFetch, workletNode } from "./fakes.ts";
 import { SAMPLE_RATES } from "./matrix.ts";
@@ -1112,5 +1112,17 @@ describe("the fake context", () => {
     expect(seen).toStrictEqual(["returned", "settled", "statechange closed"]);
     await expect(context.close()).rejects.toThrow(new DOMException("already closed", "InvalidStateError"));
     expect(seen).toHaveLength(3);
+  });
+});
+
+describe("EnginePlayer's history", () => {
+  test("refuses a history that keeps no sample at the lowest rate of a session, NaN included", () => {
+    // Under half a sample at 8 kHz rounds to none; one sample is kept.
+    for (const historySeconds of [0, -1, 1 / 16_001, Number.NaN]) {
+      expect(() => new EnginePlayer(playerOptions(SINE_440, CAPABLE, { historySeconds })), String(historySeconds)).toThrow(
+        new RangeError(`a history of ${String(historySeconds)} s keeps no sample at 8000 Hz`),
+      );
+    }
+    expect(new EnginePlayer(playerOptions(SINE_440, CAPABLE, { historySeconds: 1 / 8_000 })).state()).toStrictEqual({ kind: "stopped" });
   });
 });

@@ -1,20 +1,31 @@
 import { PROTECTED_OUTPUT, type ProtectedOutput } from "@poyetik/audio-wasm/web";
+/**
+ * The frequency of the oscillator of `patch` (a parsed patch), in hertz: its first `osc~`
+ * box's `frequency` parameter.
+ * @throws {RangeError} when no `osc~` box of `patch` gives a numeric frequency.
+ */
+export function oscillatorFrequency(patch: unknown): number {
+  const nodes: unknown = typeof patch === "object" && patch !== null ? Reflect.get(patch, "nodes") : undefined;
+  const frequency = Array.isArray(nodes) ? firstFrequency(nodes) : undefined;
+  if (frequency === undefined) {
+    throw new RangeError("the patch has no osc~ box with a numeric frequency");
+  }
+  return frequency;
+}
 
-/** The patch the playground plays: a 440 Hz sine on both channels. */
-const PATCH = {
-  format: 1,
-  nodes: [
-    { id: 1, box: "osc~", params: { frequency: 440 } },
-    { id: 2, box: "dac~" },
-  ],
-  connections: [
-    { from: [1, 0], to: [2, 0] },
-    { from: [1, 0], to: [2, 1] },
-  ],
-};
-
-/** The patch, as UTF-8 text in the patch format. */
-export const SINE_440 = new TextEncoder().encode(JSON.stringify(PATCH));
+/** The numeric `frequency` parameter of the first `osc~` box of `nodes`, or undefined when none gives one. */
+function firstFrequency(nodes: readonly unknown[]): number | undefined {
+  for (const node of nodes) {
+    if (typeof node === "object" && node !== null && Reflect.get(node, "box") === "osc~") {
+      const params: unknown = Reflect.get(node, "params");
+      const frequency: unknown = typeof params === "object" && params !== null ? Reflect.get(params, "frequency") : undefined;
+      if (typeof frequency === "number") {
+        return frequency;
+      }
+    }
+  }
+  return undefined;
+}
 
 /**
  * The output stage the playground plays through: protected (decision 12), since a page must

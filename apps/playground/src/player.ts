@@ -423,8 +423,14 @@ export class EnginePlayer implements Player {
   /**
    * Sets the player up; nothing is loaded before the first start. A browser lacking what
    * the player needs is known at once: the player is then unsupported, for good.
+   * @throws {RangeError} when `options.historySeconds` keeps no sample at the lowest rate a
+   * session runs at ({@link ENGINE_RATES}): the oscilloscope would have nothing to show.
    */
   constructor(options: PlayerOptions) {
+    // Negated, so that NaN is refused too.
+    if (!(Math.round(options.historySeconds * ENGINE_RATES.min) >= 1)) {
+      throw new RangeError(`a history of ${String(options.historySeconds)} s keeps no sample at ${String(ENGINE_RATES.min)} Hz`);
+    }
     this.#options = options;
     const lacking = missing(options.environment);
     this.#idle = lacking === undefined ? STOPPED : { kind: "unsupported", lacking };
@@ -689,10 +695,10 @@ export class EnginePlayer implements Player {
           this.#goLive(PLAYING, session);
         }
       }
-    } else if (live.state === PLAYING) {
+    } else if (live.state.kind === "playing") {
       this.#fadeIn(session);
       this.#goLive(SUSPENDED, session);
-    } else if (live.state === STOPPING) {
+    } else if (live.state.kind === "stopping") {
       void this.#end(session, STOPPED);
     }
   }
@@ -727,7 +733,7 @@ export class EnginePlayer implements Player {
       }
       return Promise.resolve();
     }
-    if (live.state === STARTING) {
+    if (live.state.kind === "starting") {
       return this.#end(live.session, STOPPED);
     }
     live.session.stopping ??= this.#stop(live.session);
@@ -799,7 +805,7 @@ export class EnginePlayer implements Player {
   /** What was played most recently, or undefined when not playing. */
   latest(): Signal | undefined {
     const live = this.#live;
-    return live?.state === PLAYING ? { samples: live.session.history.snapshot(), rate: live.session.context.sampleRate } : undefined;
+    return live?.state.kind === "playing" ? { samples: live.session.history.snapshot(), rate: live.session.context.sampleRate } : undefined;
   }
 
   /** The arithmetic of the audio thread the engine last observed, or undefined before it first has. */

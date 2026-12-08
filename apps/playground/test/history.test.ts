@@ -37,3 +37,13 @@ test("ignores empty render quanta", () => {
   history.push(new Float32Array());
   expect(history.snapshot()).toStrictEqual(new Float32Array([1]));
 });
+
+test("refuses a size that is not a whole number of samples from 1, and keeps one sample at 1", () => {
+  for (const size of [0, -0, -1, 0.5, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53]) {
+    expect(() => new SampleHistory(size), String(size)).toThrow(new RangeError(`a history keeps a whole number of samples from 1, not ${String(size)}`));
+  }
+  const history = new SampleHistory(1);
+  history.push(new Float32Array([1, 2]));
+  history.push(new Float32Array([3]));
+  expect(history.snapshot()).toStrictEqual(new Float32Array([3]));
+});

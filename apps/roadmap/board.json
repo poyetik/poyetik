@@ -748,7 +748,7 @@
         },
         {
           "title": "Playground single sources: 440 Hz and the theme colors are typed twice, the played patch is a retyped copy of a corpus file compared after parsing (import its bytes), states are compared by identity and by kind, a local window shadows the global, a history of size 0 gives NaN indices, and a throwing scope frame stops silently with no error boundary",
-          "done": false
+          "done": true
         },
         {
           "title": "Scope frequency: frequency() is off by up to 0.124 Hz on short inputs inside its domain, and its derivation is wrong; add a derived minimum span (about 4 ms), fix the comment, test the worst case",
