@@ -39,8 +39,8 @@ use super::OSC;
 ///   sine by at most as much; `libm::sinf` computes in binary64 within 2^-34.1 of the
 ///   sine of that angle (FreeBSD's kernels: 2^-34.1 for the cosine, 2^-37.5 relative for
 ///   the sine, after a reduction by multiples of π/2 in binary64), bounded by 2^-33, then
-///   rounds to binary32, half an ulp below 1, 2^-25; a value below 2^-126 in magnitude is
-///   flushed to zero, an error below 2^-126. The shared formula of a binary32 sine
+///   rounds to binary32, half an ulp below 1, 2^-25; a value rounding below 2^-126 in
+///   magnitude is flushed to zero, an error below 2^-126. The shared formula of a binary32 sine
 ///   (`sine_error_bounds`, `spec/measurements.md`) also counts the rounding of a gain
 ///   after the sine, half an ulp of the output, 2^-25 at full scale: `osc~` has no gain,
 ///   so it meets that bound with that much to spare.
@@ -223,24 +223,25 @@ fn render_at(format: RenderFormat, frequency: f32, rate: u32, frames: usize) -> 
     }
 }
 
-/// Renders `blocks` blocks of `osc~` in `format` at 48 kHz.
-fn render(format: RenderFormat, frequency: f32, blocks: usize) -> Vec<f64> {
-    render_at(format, frequency, 48_000, blocks.saturating_mul(BLOCK_SIZE))
-}
-
-#[test]
-fn produces_a_440_hz_sine() {
-    for format in RenderFormat::ALL {
-        let samples = render(format, 440.0, 40);
-        assert_exact(&samples, format, 440.0, 48_000);
-        assert_eq!(samples[0].to_bits(), 0_u64, "{format}: starts at phase 0");
-    }
+/// How many times `samples` rise through zero: a negative sample followed by one at or
+/// above zero.
+fn rising_crossings(samples: &[f64]) -> usize {
+    samples
+        .windows(2)
+        .filter(|pair| pair[0] < 0.0_f64 && pair[1] >= 0.0_f64)
+        .count()
 }
 
 #[test]
 fn has_a_full_scale_amplitude() {
+    // 440 Hz at 48 kHz, over 2,560 frames: each crest lies within half a step of a frame,
+    // `440 / 48,000 / 2` cycle, where the sine is at least the cosine of that angle, less
+    // the oscillator's error at that length.
+    let (frequency, rate, frames) = (440.0_f32, 48_000_u32, 2_560_usize);
+    let half_step = core::f64::consts::PI * f64::from(frequency) / f64::from(rate);
     for format in RenderFormat::ALL {
-        let samples = render(format, 440.0, 40);
+        let samples = render_at(format, frequency, rate, frames);
+        let lowest = libm::cos(half_step) - bound(format, 2_560_u32);
         let peak = samples.iter().fold(0.0_f64, |max, sample| {
             if sample.abs() > max {
                 sample.abs()
@@ -248,7 +249,7 @@ fn has_a_full_scale_amplitude() {
                 max
             }
         });
-        assert!(peak > 0.999_f64, "{format}: peak {peak} reaches full scale");
+        assert!(peak >= lowest, "{format}: peak {peak} reaches {lowest}");
         assert!(
             peak <= 1.0_f64,
             "{format}: peak {peak} never exceeds full scale"
@@ -257,32 +258,21 @@ fn has_a_full_scale_amplitude() {
 }
 
 #[test]
-fn rises_through_zero_once_per_period() {
+fn rises_through_zero_once_per_period_at_its_frequency() {
+    // One second at 48 kHz: `f` periods of `f` Hz, the first starting at 0, so `f - 1`
+    // rising crossings after it.
+    let rate = 48_000_u32;
+    let second = usize::try_from(rate).expect("small");
     for format in RenderFormat::ALL {
-        let samples = render(format, 440.0, 750);
-        let rising = samples
-            .windows(2)
-            .filter(|pair| pair[0] < 0.0_f64 && pair[1] >= 0.0_f64)
-            .count();
-        // 750 blocks of 64 frames = 1 second: 440 periods, the first starting at 0.
+        for (frequency, rising) in [(440.0_f32, 439_usize), (1_000.0_f32, 999_usize)] {
+            assert_eq!(
+                rising_crossings(&render_at(format, frequency, rate, second)),
+                rising,
+                "{format}: {frequency} Hz"
+            );
+        }
         assert_eq!(
-            rising, 439,
-            "{format}: one rising zero crossing per period after the first"
-        );
-    }
-}
-
-#[test]
-fn follows_its_frequency_parameter() {
-    for format in RenderFormat::ALL {
-        let samples = render(format, 1_000.0, 750);
-        let rising = samples
-            .windows(2)
-            .filter(|pair| pair[0] < 0.0_f64 && pair[1] >= 0.0_f64)
-            .count();
-        assert_eq!(rising, 999, "{format}: 1 kHz");
-        assert_eq!(
-            render(format, 0.0, 2),
+            render_at(format, 0.0, rate, 2 * BLOCK_SIZE),
             vec![0.0_f64; 2 * BLOCK_SIZE],
             "{format}: 0 Hz is silence"
         );
@@ -301,8 +291,22 @@ fn leaves_extra_buffers<S: Sample>() {
     let mut out: [Block<S>; 2] = [S::SILENCE, seven];
     osc.process(&[], &mut out);
     assert_eq!(out[1], seven, "extra buffers are left untouched");
+    // A call with no outlet computes no frame: the phase stays, so the next block is the
+    // second block of an oscillator that never had that call.
     let mut none: [Block<S>; 0] = [];
     osc.process(&[], &mut none);
+    let mut next: [Block<S>; 1] = [S::SILENCE];
+    osc.process(&[], &mut next);
+    let mut fresh = <Box<dyn BoxInstance<S>> as Dispatch<S>>::create(
+        rate,
+        &ParamValues::defaults(&Spec::new(OSC)),
+    )
+    .expect("a test build creates every box type");
+    let mut second: [Block<S>; 1] = [S::SILENCE];
+    fresh.process(&[], &mut second);
+    fresh.process(&[], &mut second);
+    assert_eq!(next, second, "a call with no outlet keeps the phase");
+    assert_ne!(next[0], out[0], "the second block differs from the first");
 }
 
 #[test]
@@ -314,7 +318,8 @@ fn writes_only_its_single_outlet() {
 #[test]
 fn keeps_its_phase_within_one_cycle_at_every_rate() {
     // Every rate of the matrix, with frequencies at the limits, below, at and above
-    // Nyquist: one subtraction must always wrap the phase.
+    // Nyquist, and at the edges of the wrap (`wrap_edges`): one subtraction must always
+    // wrap the phase.
     for rate in audio_testkit::matrix::sample_rates() {
         let nyquist = f64::from(rate.hz()) / 2.0_f64;
         for frequency in [
@@ -325,7 +330,10 @@ fn keeps_its_phase_within_one_cycle_at_every_rate() {
             20_000.0_f64,
             nyquist,
             nyquist + 1.0_f64,
-        ] {
+        ]
+        .into_iter()
+        .chain(wrap_edges(rate.hz()).map(f64::from))
+        {
             let mut osc = super::Osc::new(rate, param(frequency));
             let mut out: [Block<Binary64>; 1] = [Binary64::SILENCE];
             for _ in 0_u16..200_u16 {
@@ -360,6 +368,27 @@ fn stays_exact_between_two_and_four_cycles_per_sample() {
     }
 }
 
+/// The frequencies at the edges of the phase's wrap at `rate` Hz, each a binary32: just
+/// below one cycle per sample (an increment just below 1, so that nearly every frame
+/// wraps), whole cycles per sample (an increment of 0, whose whole cycles are dropped), and
+/// just below four, the largest regime of [`bound`].
+fn wrap_edges(rate: u32) -> [f32; 5] {
+    let below = |value: f32| f32::from_bits(value.to_bits().checked_sub(1).expect("positive"));
+    let whole = |cycles: u32| {
+        let hz = rate.checked_mul(cycles).expect("below 2^24 Hz");
+        // Exact: a whole number below 2^24.
+        f32::from(u16::try_from(hz >> 8_u32).expect("below 2^24")) * 256.0_f32
+            + f32::from(u8::try_from(hz & 0xff).expect("a byte"))
+    };
+    [
+        below(whole(1)),
+        whole(1),
+        whole(2),
+        whole(3),
+        below(whole(4)),
+    ]
+}
+
 /// 16,000.0087890625 Hz, 16,000 + 9/1024: a binary32 frequency that is not whole.
 const FRACTIONAL: f32 = 16_384_009.0_f32 / 1_024.0_f32;
 
@@ -368,10 +397,11 @@ fn stays_exact_at_every_rate_and_frequency() {
     // Every rate of the matrix, crossed with the ends of the range, the smallest
     // normal frequency, binary32 frequencies that are not whole (16,000.0087890625 Hz
     // rounds its increment by 0.992 · 2^-52 at 8 kHz, among the worst) and the
-    // regimes of `bound`: a rate- or frequency-specific defect cannot pass.
+    // regimes of `bound`, with the edges of the wrap at each rate (`wrap_edges`): a rate-
+    // or frequency-specific defect cannot pass. Every render starts at phase 0, +0.
     for format in RenderFormat::ALL {
         for rate in audio_testkit::matrix::sample_rates() {
-            for frequency in [
+            let regular = [
                 0.0_f32,
                 f32::MIN_POSITIVE,
                 1.0,
@@ -380,12 +410,14 @@ fn stays_exact_at_every_rate_and_frequency() {
                 FRACTIONAL,
                 19_984.0,
                 20_000.0,
-            ] {
-                assert_exact(
-                    &render_at(format, frequency, rate.hz(), 4_096),
-                    format,
-                    frequency,
-                    rate.hz(),
+            ];
+            for frequency in regular.into_iter().chain(wrap_edges(rate.hz())) {
+                let samples = render_at(format, frequency, rate.hz(), 4_096);
+                assert_exact(&samples, format, frequency, rate.hz());
+                assert_eq!(
+                    samples[0].to_bits(),
+                    0_u64,
+                    "{format}: {frequency} Hz starts at phase 0, +0"
                 );
             }
         }

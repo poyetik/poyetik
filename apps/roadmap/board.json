@@ -596,11 +596,11 @@
         },
         {
           "title": "osc~: the phase wrap is never tested at an increment just below 1 or at whole cycles per sample; keep one render helper and one crossing counter; compute the 750 blocks of the comment, drop the redundant test, assert the zero-output call",
-          "done": false
+          "done": true
         },
         {
           "title": "osc~ wording: \"identical on every target\" lacks the flush-to-zero caveat, \"at any frequency\" should be \"at any accepted frequency\", and the derivations misstate the subnormal threshold, the rounding sequence and 0.999; reword the oracle and the box alike",
-          "done": false
+          "done": true
         },
         {
           "title": "Frame limits: the 2^29-frame domain does not hold end to end (the WAV header refuses stereo above 536,870,905 frames, even without --wav; the oracle cannot read 2 GiB files); state and enforce a frames times channels limit with boundary cases; render --wav and export also hold the samples twice, up to 8 GiB: stream the WAV, or document the peak",

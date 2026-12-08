@@ -12,15 +12,20 @@ use audio_core::{
 /// of decision 9 of `spec/engine-design.md` (roadmap #12 step 19); the increment derives
 /// from the parameter in binary64 (decision 10); the sine is computed in the precision of
 /// the render, `S`, from the angle `2π · phase` rounded to it, with the math layer's `libm`,
-/// so the output is identical on every target. All its arithmetic is the math layer's.
+/// so the output is identical on every target, but for a host that flushes subnormal numbers
+/// itself, which may give as zero an output rounded up to the smallest normal from just below
+/// it (`spec/limitations.md`, "Rounding before a flush, under a host's flush-to-zero"). All
+/// its arithmetic is the math layer's.
 ///
 /// The increment is reduced to `[0, 1)` cycle per sample, so that one subtraction always
-/// wraps the phase, at any frequency and sample rate. Above Nyquist the output aliases
+/// wraps the phase, at any frequency the parameter accepts (finite, not negative) and any
+/// sample rate. Above Nyquist the output aliases
 /// (the policy there is decided with #12 step 41).
 ///
 /// Subnormal outputs are flushed to zero (`spec/engine-design.md`, decision 11): at the
-/// smallest frequencies, the first frames of a binary32 sine are below 2^-126 in magnitude
-/// and come out as +0. The phase, its only recursive state, is never subnormal
+/// smallest frequencies, the first frames of a binary32 sine round below 2^-126 in magnitude
+/// (an exact sine just below it may round up to the smallest normal, and is kept) and come
+/// out as +0. The phase, its only recursive state, is never subnormal
 /// (`keeps_its_phase_zero_or_normal`).
 #[derive(Debug)]
 pub(crate) struct Osc {
