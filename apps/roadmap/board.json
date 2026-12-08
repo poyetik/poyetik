@@ -788,7 +788,7 @@
         },
         {
           "title": "Playground: an end-to-end test that starts the player from an already suspended context in every browser project (today checked once by hand; Safari unchecked)",
-          "done": false
+          "done": true
         },
         {
           "title": "xtask: test its copy of the safe-message escaping against spec/safe-message-vectors.json, as audio-patch and the TypeScript tools do",

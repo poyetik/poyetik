@@ -665,6 +665,45 @@ test("says, accessibly, when the browser keeps the audio paused after Resume", a
   expect((await new AxeBuilder({ page }).analyze()).violations).toStrictEqual([]);
 });
 
+/**
+ * The player awaits the engine's `ready` before it resumes the context: every engine of the
+ * browser projects must construct the processor, and so settle `ready`, while the context is
+ * still suspended, or the start never ends. The page suspends each context it creates at
+ * once, whatever the engine's policy for a context created in a click, and records the
+ * context's state when the engine node is constructed and when the player first resumes it.
+ */
+test("starts from a context still suspended: the engine gets ready before the player resumes it", async ({ page }) => {
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    Reflect.set(window, "seen", seen);
+    const Native = window.AudioContext;
+    window.AudioContext = class extends Native {
+      constructor(options?: AudioContextOptions) {
+        super(options);
+        void this.suspend();
+        const resume = this.resume.bind(this);
+        this.resume = () => {
+          seen.push(`resume while ${this.state}`);
+          return resume();
+        };
+      }
+    };
+    const NativeNode = window.AudioWorkletNode;
+    window.AudioWorkletNode = class extends NativeNode {
+      constructor(context: BaseAudioContext, name: string, options?: AudioWorkletNodeOptions) {
+        super(context, name, options);
+        seen.push(`${name} while ${context.state}`);
+      }
+    };
+  });
+  await page.goto("./?muted");
+  // The control: nothing is recorded before Start, so what follows is the start's.
+  expect(await page.evaluate((): unknown => Reflect.get(window, "seen"))).toStrictEqual([]);
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("status")).toHaveText("Playing");
+  expect(await page.evaluate((): unknown => Reflect.get(window, "seen"))).toStrictEqual(["poyetik-engine while suspended", "poyetik-tap while suspended", "resume while suspended"]);
+});
+
 test("says, accessibly, that it resumes while the browser has not answered Resume, and stops from there", async ({ page }) => {
   await trackAudio(page);
   await page.goto("./?muted");
