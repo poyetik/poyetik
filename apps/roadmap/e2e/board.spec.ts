@@ -89,7 +89,7 @@ test("steps are collapsed by default and expand on click", async ({ page }) => {
   const card = page.locator(`[data-id="${String(withSteps.id)}"]`);
   const steps = card.locator(".step");
   const summary = card.locator("details.steps-toggle > summary");
-  await expect(summary).toContainText(`Steps ${String(withSteps.doneSteps)}/${String(withSteps.steps.length)}`);
+  await expect(summary).toContainText(`Steps ${String(withSteps.doneSteps)} of ${String(withSteps.steps.length)}`);
   await expect(steps.first()).toBeHidden();
   await summary.click();
   await expect(steps).toHaveCount(withSteps.steps.length);
@@ -217,17 +217,21 @@ test("shows the columns in classic kanban order from left to right", async ({ pa
   expect(new Set(lefts).size).toBe(4);
 });
 
-test("shows In progress first on a phone, where the columns stack", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("./");
-  const tops = [];
-  for (const id of ["doing", "later", "next", "done"]) {
-    const box = await page.locator(`[data-column="${id}"]`).boundingBox();
-    tops.push(box?.y ?? Number.NaN);
-  }
-  expect(tops).toStrictEqual([...tops].sort((top, bottom) => top - bottom));
-  expect(new Set(tops).size).toBe(4);
-});
+// The widths of a phone and of a narrow window, each below the four-column layout.
+for (const width of [390, 700]) {
+  test(`stacks the columns in kanban order at ${String(width)} px, one under the other`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("./");
+    const boxes = [];
+    for (const id of ["later", "next", "doing", "done"]) {
+      boxes.push(await page.locator(`[data-column="${id}"]`).boundingBox());
+    }
+    const tops = boxes.map((box) => box?.y ?? Number.NaN);
+    expect(tops).toStrictEqual([...tops].sort((top, bottom) => top - bottom));
+    expect(new Set(tops).size).toBe(4);
+    expect(new Set(boxes.map((box) => box?.x ?? Number.NaN)).size).toBe(1);
+  });
+}
 
 test("runs in a time zone and a locale of the test matrix, not the machine's", async ({ page }, testInfo) => {
   const { timezoneId, locale } = testInfo.project.use;

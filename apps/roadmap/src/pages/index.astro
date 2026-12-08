@@ -44,13 +44,9 @@ const policy = pagePolicy(import.meta.env.MODE);
       .muted, .empty { color: var(--muted); }
       .summary p { margin: 0 0 1rem; }
       .board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; align-items: start; }
-      @media (max-width: 900px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-      /* On a phone the columns stack: In progress moves first, so that the work under way never
-         comes after the backlog. Wider screens keep the classic kanban order of the markup. */
-      @media (max-width: 560px) {
-        .board { grid-template-columns: 1fr; }
-        .column[data-column="doing"] { order: -1; }
-      }
+      /* Too narrow for four columns, they stack in the order of the markup, the kanban order, so
+         that what is seen first is what Tab and a screen reader reach first. */
+      @media (max-width: 900px) { .board { grid-template-columns: 1fr; } }
       .column h2 { font-size: 0.95rem; text-transform: uppercase; letter-spacing: 0.04em; margin: 0 0 0.75rem; }
       .count { color: var(--muted); font-weight: normal; }
       /* Read by screen readers, never shown: the unit of a column's count ("2 cards"). */

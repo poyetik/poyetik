@@ -61,7 +61,7 @@ export interface BoardProps {
 export interface BoardView {
   /** Title of the board, shown as the page heading. */
   readonly title: string;
-  /** The columns, in the order of `COLUMNS` (the page's stylesheet moves In progress first on a phone). */
+  /** The columns, in the order of `COLUMNS`, which the page keeps at every width. */
   readonly columns: readonly ColumnView[];
   /** Date of the most recent card update, or null if the board is empty. */
   readonly lastUpdated: string | null;
@@ -126,9 +126,8 @@ function columnCards(board: Board, column: ColumnId): Card[] {
 /**
  * Prepares the display: cards grouped by column, in the classic kanban order of `COLUMNS`
  * (Later, Next, In progress, Done, from left to right), then in board order, except Done, most
- * recent first, of which only the {@link DONE_SHOWN} first are shown until "Show all". On a phone
- * the page's stylesheet moves In progress first, so that the work under way never comes after
- * the backlog.
+ * recent first, of which only the {@link DONE_SHOWN} first are shown until "Show all". Too narrow for four
+ * columns, the page stacks them in that order, the order Tab reaches them in.
  */
 export function toView(board: Board): BoardView {
   const columns = COLUMNS.map((col) => {

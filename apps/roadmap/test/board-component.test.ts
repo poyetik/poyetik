@@ -80,7 +80,7 @@ describe("Board.astro", () => {
     // A space between a step's title and its tag, so that the item reads "Install Done", never "InstallDone".
     expect(html).toContain('<span class="step-title">Install</span> <span class="tag tag-done">Done</span>');
     expect(html).toContain('<span class="step-title">Build</span> <span class="tag tag-doing">In progress</span>');
-    expect(html).toMatch(/<details class="steps-toggle"[^>]*>\s*<summary[^>]*>\s*Steps 1\/3[\s\S]*· Build[\s\S]*<\/summary>/);
+    expect(html).toMatch(/<details class="steps-toggle"[^>]*>\s*<summary[^>]*>\s*Steps 1 of 3[\s\S]*· Build[\s\S]*<\/summary>/);
     expect(html).not.toMatch(/<details[^>]*\bopen\b/);
   });
 
@@ -177,7 +177,7 @@ describe("Board.astro", () => {
 
   it("shows no current step in the summary when every step is done", async () => {
     const html = await render([card(1, "done", { steps: [{ title: "Install", done: true }] })]);
-    expect(html).toMatch(/<summary[^>]*>\s*Steps 1\/1\s*<\/summary>/);
+    expect(html).toMatch(/<summary[^>]*>\s*Steps 1 of 1\s*<\/summary>/);
     expect(html).not.toContain('class="current"');
   });
 
@@ -198,7 +198,7 @@ describe("Board.astro", () => {
   it("collapses every card to its title, its content inside the same toggle", async () => {
     const html = await render([card(1, "doing", { description: "The core", milestone: "M1", steps: [{ title: "Install", done: false }] })]);
     expect(html).toMatch(
-      /<li class="card" data-id="1"[^>]*>\s*<details class="card-toggle"[^>]*>\s*<summary[^>]*>\s*<h3[^>]*>Card 1<\/h3>\s*<span class="progress"[^>]*>\s*Steps 0\/1\s*<\/span>\s*<\/summary>[\s\S]*The core[\s\S]*steps-toggle[\s\S]*#1[\s\S]*M1[\s\S]*<\/details>\s*<\/li>/,
+      /<li class="card" data-id="1"[^>]*>\s*<details class="card-toggle"[^>]*>\s*<summary[^>]*>\s*<h3[^>]*>Card 1<\/h3>\s*<span class="progress"[^>]*>\s*Steps 0 of 1\s*<\/span>\s*<\/summary>[\s\S]*The core[\s\S]*steps-toggle[\s\S]*#1[\s\S]*M1[\s\S]*<\/details>\s*<\/li>/,
     );
     expect(html).not.toMatch(/<details[^>]*\bopen\b/);
   });
@@ -211,7 +211,7 @@ describe("Board.astro", () => {
     ];
     const html = await render([card(1, "doing", { steps }), card(2, "next", { steps }), card(3, "done", { steps }), card(4, "doing")]);
     expect(html.match(/class="progress"/g)).toHaveLength(1);
-    expect(html).toMatch(/data-id="1"[^>]*>\s*<details class="card-toggle"[^>]*>\s*<summary[^>]*>\s*<h3[^>]*>Card 1<\/h3>\s*<span class="progress"[^>]*>\s*Steps 1\/3\s*<\/span>\s*<\/summary>/);
+    expect(html).toMatch(/data-id="1"[^>]*>\s*<details class="card-toggle"[^>]*>\s*<summary[^>]*>\s*<h3[^>]*>Card 1<\/h3>\s*<span class="progress"[^>]*>\s*Steps 1 of 3\s*<\/span>\s*<\/summary>/);
     expect(html).toMatch(/data-id="4"[^>]*>\s*<details class="card-toggle"[^>]*>\s*<summary[^>]*>\s*<h3[^>]*>Card 4<\/h3>\s*<\/summary>/);
   });
 

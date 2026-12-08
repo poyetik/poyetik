@@ -756,7 +756,7 @@
         },
         {
           "title": "Roadmap page order: between 561 and 900 px In progress sits below the backlog, on a phone Later comes before Next, and order: -1 makes the visual order differ from the reading and focus order; one narrow-screen rule keeping the DOM order, e2e at 390 and 700 px comparing visual and Tab order; the aria-labels Progress and Steps are untested, and \"Steps 1/3\" may be read as a fraction or a date: assert the names and say \"1 of 3\"",
-          "done": false
+          "done": true
         },
         {
           "title": "Documentation claims: numbers retyped in comments and specs with no test (name or compute them), the bypass register \"holds only\" entries but holds a test helper, README commands no check runs (a smoke run or a narrower rule), the README spec row omits the render hash, the crates README undersells audio-testkit, and the GLOSSARY rows of render hash and conformance case are incomplete",

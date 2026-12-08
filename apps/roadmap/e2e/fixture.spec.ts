@@ -5,7 +5,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import type { ColumnId } from "../src/lib/board.ts";
 import { channels, contrast } from "./contrast.ts";
-import { tabTo } from "./keyboard.ts";
+import { columnsInTabOrder, tabTo } from "./keyboard.ts";
 
 /** The port of the fixture page's preview, chosen by playwright.config.ts. */
 const PORT = process.env["ROADMAP_E2E_FIXTURE_PORT"];
@@ -77,7 +77,7 @@ test("shows the progress of an In progress card on its closed line", async ({ pa
   const summary = card.locator("details.card-toggle > summary");
   await expect(card.locator("details.card-toggle")).not.toHaveAttribute("open", "");
   await expect(summary.locator(".progress")).toBeVisible();
-  await expect(summary).toHaveAccessibleName("Work under way Steps 2/4");
+  await expect(summary).toHaveAccessibleName("Work under way Steps 2 of 4");
   // Beside the title, on its one line.
   const [title, progress] = await Promise.all([summary.locator("h3").boundingBox(), summary.locator(".progress").boundingBox()]);
   expect(Math.abs((title?.y ?? 0) + (title?.height ?? 0) - ((progress?.y ?? 0) + (progress?.height ?? 0)))).toBeLessThan(4);
@@ -85,7 +85,7 @@ test("shows the progress of an In progress card on its closed line", async ({ pa
   await summary.click();
   await expect(card.locator("details.card-toggle")).toHaveAttribute("open", "");
   await expect(summary.locator(".progress")).toBeHidden();
-  await expect(card.locator("details.steps-toggle > summary")).toContainText("Steps 2/4");
+  await expect(card.locator("details.steps-toggle > summary")).toContainText("Steps 2 of 4");
 });
 
 test("names a card by its title alone, its marker apart, closed and open, and its steps as a list", async ({ page }) => {
@@ -102,6 +102,7 @@ test("names a card by its title alone, its marker apart, closed and open, and it
   await doing.locator("details.card-toggle > summary").click();
   await doing.locator("details.steps-toggle > summary").click();
   await expect(doing.getByRole("list", { name: "Steps" })).toBeVisible();
+  await expect(doing.locator("ol.steps")).toHaveAccessibleName("Steps");
 });
 
 test("groups a card's steps by review block, each list named by its heading, and says once what ends a block", async ({ page }) => {
@@ -205,4 +206,28 @@ test("shows a step number of three digits clear of its card's border", async ({ 
   });
   const reaching = await items.evaluateAll(overflowingMarkers, id);
   expect(reaching.map((line) => line.split(":")[0]).slice(-2)).toStrictEqual(["100", "101"]);
+});
+
+// The widths of a phone and of a narrow window, each below the four-column layout.
+for (const width of [390, 700]) {
+  test(`reaches the columns with Tab in the order they are seen at ${String(width)} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await openFixture(page);
+    // Seen: from top to bottom, then left to right.
+    const seen = await page.locator("[data-column]").evaluateAll((columns) =>
+      columns
+        .map((column) => ({ id: column.getAttribute("data-column") ?? "", box: column.getBoundingClientRect() }))
+        .sort((one, other) => (one.box.top === other.box.top ? one.box.left - other.box.left : one.box.top - other.box.top))
+        .map((column) => column.id),
+    );
+    expect(seen).toStrictEqual(["later", "next", "doing", "done"]);
+    // The fixture's Later column is empty, so Tab reaches no element in it.
+    expect(await columnsInTabOrder(page)).toStrictEqual(["next", "doing", "done"]);
+  });
+}
+
+test("names the progress summary as a region, Progress", async ({ page }) => {
+  await openFixture(page);
+  await expect(page.locator("section.summary")).toHaveAccessibleName("Progress");
+  await expect(page.locator("section.summary")).toHaveRole("region");
 });

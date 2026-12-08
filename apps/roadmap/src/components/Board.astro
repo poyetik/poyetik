@@ -45,7 +45,7 @@ const { view } = Astro.props;
               <h3>{card.title}</h3>
               {column.id === "doing" && card.steps.length > 0 && (
                 <span class="progress">
-                  Steps {card.doneSteps}/{card.steps.length}
+                  Steps {card.doneSteps} of {card.steps.length}
                 </span>
               )}
             </summary>
@@ -53,7 +53,7 @@ const { view } = Astro.props;
             {card.steps.length > 0 && (
               <details class="steps-toggle">
                 <summary>
-                  Steps {card.doneSteps}/{card.steps.length}
+                  Steps {card.doneSteps} of {card.steps.length}
                   {card.currentStep !== null && <span class="current"> · {card.currentStep}</span>}
                 </summary>
                 {card.groups.length > 0 && <p class="block-end">Each block ends with {BLOCK_END}.</p>}
