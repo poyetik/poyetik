@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-12-08
+
 ### Changed
 
 - The C interface of `audio-wasm` (`ffi.rs`) says, for each address it returns, what invalidates it: the next `engine_input` for the input buffer, the next call that records an outcome for the message, the next `engine_process` or `engine_load` for the block, nothing for `engine_replaced`'s words; and that a view of the memory, unlike an address, does not survive a call that may grow it.
