@@ -852,7 +852,7 @@ pub enum Fault {
     },
     /// A parameter's kind that breaks the rule of a parameter's kind with its range (the
     /// one rule of a built-in box type's [`crate::ParamSpec::of_kind`] too): a ramp too
-    /// long, a floor refused or a ratio that is not finite.
+    /// long, a floor refused or a ratio above 2^1021.
     Kind {
         /// The rule the kind breaks: [`RangeRule::Ramp`], [`RangeRule::Floor`] or
         /// [`RangeRule::Ratio`].
@@ -971,12 +971,12 @@ fn kind_fault(
         RangeRule::Ratio if floor == 0 => write!(
             out,
             "the ratio of the largest magnitude of [{minimum}, {maximum}] to its least \
-             non-zero one is not finite"
+             non-zero one is above 2^1021"
         ),
         RangeRule::Ratio => write!(
             out,
             "the ratio of the largest magnitude of [{minimum}, {maximum}] to its least \
-             non-zero one, or to the floor {floor_shown}, is not finite"
+             non-zero one, or to the floor {floor_shown}, is above 2^1021"
         ),
         rule @ (RangeRule::NotFinite(_)
         | RangeRule::Unreachable(_)

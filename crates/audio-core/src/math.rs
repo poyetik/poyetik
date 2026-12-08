@@ -937,6 +937,12 @@ pub(crate) fn larger<S: Sample>(first: S, second: S) -> S {
     if second > first { second } else { first }
 }
 
+/// The smaller of `first` and `second`, `first` when they compare equal: the lower end of
+/// a ramp, and a frame held below its higher one.
+pub(crate) fn smaller<S: Sample>(first: S, second: S) -> S {
+    if second < first { second } else { first }
+}
+
 /// The true-peak estimate of the interval at the middle of `window`, the last `taps`
 /// samples of a channel, oldest first: the largest magnitude of its two middle samples
 /// (`taps / 2 - 1` and `taps / 2`, the interval's ends) and of each phase of `filter`,
@@ -1357,11 +1363,24 @@ impl Binary64 {
     reason = "IEEE 754 binary64 arithmetic on finite ends, and a duration's product in u128, below 2^96, far from overflow"
 )]
 pub(crate) mod ramp {
-    /// Whether `large / small`, rounded to nearest, is finite: the ratio of two magnitudes
-    /// an exponential ramp may take the logarithm of, `small` at least 2^-126 (or `large` a
-    /// zero), so that no floating-point mode of a host changes the answer.
-    pub(crate) const fn finite_ratio(large: f64, small: f64) -> bool {
-        (large / small).is_finite()
+    /// The largest magnitude of a ratio an exponential ramp takes the logarithm of, 2^1021,
+    /// and the reciprocal of the least, [`LEAST_RATIO`]: a quotient between them is normal,
+    /// so that no floating-point mode of a host changes it, nor a test of it
+    /// (`spec/engine-design.md`, decision 11).
+    pub(crate) const RATIO_BOUND: f64 = f64::from_bits(0x7fc0_0000_0000_0000);
+
+    /// The least magnitude of a ratio an exponential ramp takes the logarithm of, 2^-1021.
+    pub(crate) const LEAST_RATIO: f64 = f64::from_bits(0x0020_0000_0000_0000);
+
+    /// Whether `large / small` is at most [`RATIO_BOUND`], decided exactly without the
+    /// quotient: `large` at most `small · 2^1021`, `small` at least 2^-126 (or `large` a
+    /// zero), so that the product scales a normal number by a power of two, exact, or is
+    /// infinite above the largest binary64, which no finite `large` reaches; every operand is
+    /// normal, so that no floating-point mode of a host changes the answer. Every ratio of
+    /// two magnitudes from `small` to `large` is then between [`LEAST_RATIO`] and
+    /// [`RATIO_BOUND`].
+    pub(crate) const fn bounded_ratio(large: f64, small: f64) -> bool {
+        large <= small * RATIO_BOUND
     }
 
     /// Microseconds in a second, the unit of a ramp's duration.
@@ -1386,11 +1405,32 @@ pub(crate) mod ramp {
         start + width * (exact(index) / length)
     }
 
+    /// `first` and `second` in order, the lower first, `first` in both places when they
+    /// compare equal: an exponential ramp's ends, held by its frames ([`held`]).
+    pub(crate) fn ordered(first: f64, second: f64) -> (f64, f64) {
+        let (first, second) = (super::Binary64(first), super::Binary64(second));
+        (
+            super::smaller(first, second).0,
+            super::larger(first, second).0,
+        )
+    }
+
+    /// `value` held to `[low, high]`, `low` at most `high`: a frame of an exponential ramp,
+    /// whose rounded `exp` is not monotonic in general (`spec/measurements.md`, "Ramps"),
+    /// kept between its ends.
+    pub(crate) fn held(value: f64, low: f64, high: f64) -> f64 {
+        let value = super::smaller(super::Binary64(value), super::Binary64(high));
+        super::larger(super::Binary64(low), value).0
+    }
+
     /// `ln(end / base)`, the logarithm of an exponential ramp's ratio, once per ramp: `None`
-    /// when the ratio is not finite or is a zero, so that its logarithm is not finite.
+    /// unless the ratio's magnitude is from [`LEAST_RATIO`] to [`RATIO_BOUND`], so that every
+    /// host answers alike: a quotient below 2^-1021, subnormal or rounded up to 2^-1022 where
+    /// IEEE 754 keeps it, a zero where a host flushes it, is refused on each, as an infinite
+    /// one or not a number is.
     pub(crate) fn log_ratio(base: f64, end: f64) -> Option<f64> {
         let ratio = end / base;
-        if ratio.is_finite() && ratio.abs() > 0.0_f64 {
+        if (LEAST_RATIO..=RATIO_BOUND).contains(&ratio.abs()) {
             Some(super::Binary64(ratio).ln().0)
         } else {
             None

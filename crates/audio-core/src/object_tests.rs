@@ -930,7 +930,7 @@ fn says_why_a_parameter_is_refused() {
         ),
         (
             RangeRule::Ratio,
-            "the ratio of its largest magnitude to its least, or to its floor, is not finite",
+            "the ratio of its largest magnitude to its least, or to its floor, is above 2^1021",
         ),
     ] {
         let refused = ParamSpecError { name: "gain", rule };
@@ -1817,9 +1817,14 @@ fn are_errors_of_their_own() {
     );
 }
 
-/// 2^898, the least magnitude whose ratio to 2^-126 is not finite in binary64 (2^1024),
-/// written from its bits so that no computation of the code under test gives it.
-const OVER: f64 = f64::from_bits(0x7810_0000_0000_0000);
+/// The binary64 after 2^895, the least magnitude whose ratio to 2^-126 is above the bound of
+/// a ramp's ratios, 2^1021, written from its bits so that no computation of the code under
+/// test gives it.
+const OVER: f64 = f64::from_bits(0x77e0_0000_0000_0001);
+
+/// 2^1021, the bound of a ramp's ratios, written from its bits: the largest magnitude whose
+/// ratio to 1 a range may hold.
+const BOUND: f64 = f64::from_bits(0x7fc0_0000_0000_0000);
 
 /// The rule a spec of range `[minimum, maximum]` (its default its minimum) and kind `kind`
 /// breaks, if any.
@@ -1901,22 +1906,30 @@ fn takes_a_floor_from_2_to_the_minus_126_to_the_largest_magnitude_only() {
 }
 
 #[test]
-fn takes_an_exponential_range_whose_ratios_are_finite_only() {
+fn takes_an_exponential_range_whose_ratios_are_bounded_only() {
     let below = f64::from_bits(OVER.to_bits() - 1);
+    let above = f64::from_bits(BOUND.to_bits() + 1);
     let none = ParamKind::exponential(0, None);
     for (minimum, maximum, expected) in [
-        // Reaching zero: the least magnitude is 2^-126, so 2^898 is the first refused.
+        // Reaching zero: the least magnitude is 2^-126, so the binary64 after 2^895 is the
+        // first refused.
         (0.0_f64, below, None),
         (0.0_f64, OVER, Some(RangeRule::Ratio)),
         (-OVER, 0.0_f64, Some(RangeRule::Ratio)),
         (-1.0_f64, below, None),
         (-below, 1.0_f64, None),
-        // Without zero, the bound nearer zero is the least.
-        (1.0_f64, f64::MAX, None),
+        // Without zero, the bound nearer zero is the least: from 1, 2^1021 is the last taken.
+        (1.0_f64, BOUND, None),
+        (1.0_f64, above, Some(RangeRule::Ratio)),
+        (1.0_f64, f64::MAX, Some(RangeRule::Ratio)),
         (SMALLEST, below, None),
         (SMALLEST, OVER, Some(RangeRule::Ratio)),
         (-OVER, -SMALLEST, Some(RangeRule::Ratio)),
-        (-f64::MAX, -1.0_f64, None),
+        (-BOUND, -1.0_f64, None),
+        (-above, -1.0_f64, Some(RangeRule::Ratio)),
+        // Finite in binary64, as the rule once took it, the ratio of the largest binary64 to
+        // 2 is above the bound.
+        (2.0_f64, f64::MAX, Some(RangeRule::Ratio)),
         (0.0_f64, 0.0_f64, None),
     ] {
         assert_eq!(
@@ -1925,21 +1938,31 @@ fn takes_an_exponential_range_whose_ratios_are_finite_only() {
             "[{minimum:?}, {maximum:?}]"
         );
     }
-    // The ratio to the floor: a range from 1 to the largest binary64 holds no zero, but
-    // its floor is held too.
+    // The ratio to the floor: a range from 1 to 2^1021 holds no zero, but its floor is
+    // held too.
     assert_eq!(
-        kind_verdict(0.0, f64::MAX, ParamKind::exponential(0, Some(1.0_f64))),
+        kind_verdict(0.0, BOUND, ParamKind::exponential(0, Some(1.0_f64))),
         Some(RangeRule::Ratio),
         "reaching zero, 2^-126 is the least"
     );
     assert_eq!(
-        kind_verdict(1.0, f64::MAX, ParamKind::exponential(0, Some(1.0_f64))),
+        kind_verdict(1.0, BOUND, ParamKind::exponential(0, Some(1.0_f64))),
         None
     );
     assert_eq!(
-        kind_verdict(1.0, f64::MAX, ParamKind::exponential(0, Some(SMALLEST))),
+        kind_verdict(2.0, BOUND, ParamKind::exponential(0, Some(1.0_f64))),
+        None,
+        "a floor of 1 under 2^1021"
+    );
+    assert_eq!(
+        kind_verdict(2.0, above, ParamKind::exponential(0, Some(1.0_f64))),
         Some(RangeRule::Ratio),
-        "a floor of 2^-126 under the largest binary64"
+        "a floor of 1 under the binary64 after 2^1021, whose least is 2"
+    );
+    assert_eq!(
+        kind_verdict(1.0, BOUND, ParamKind::exponential(0, Some(SMALLEST))),
+        Some(RangeRule::Ratio),
+        "a floor of 2^-126 under 2^1021"
     );
 }
 
@@ -1999,7 +2022,7 @@ fn takes_no_exponential_spec_a_ramp_in_its_range_would_refuse() {
     // The control: how many of the grid's specs the rule accepts, as an independent model
     // of it (in binary64, written apart in another language, which the tree does not keep)
     // counted them: fixed by review.
-    assert_eq!(accepted, 87, "the specs the law tried");
+    assert_eq!(accepted, 75, "the specs the law tried");
 }
 
 #[test]

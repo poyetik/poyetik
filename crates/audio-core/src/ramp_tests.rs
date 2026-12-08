@@ -412,6 +412,9 @@ fn refuses_a_duration_beyond_the_longest_ramp() {
 /// 2^-126, the smallest normal binary32 value, exactly: the least floor.
 const NORMAL: f64 = 1.175_494_350_822_287_5e-38_f64;
 
+/// 2^895, written from its bits: its ratio to 2^-126 is 2^1021, the largest a ramp takes.
+const TOP: f64 = f64::from_bits(0x77e0_0000_0000_0000);
+
 /// The distance in units in the last place between two finite binary64 values of one sign.
 fn ulps(value: f64, other: f64) -> u64 {
     value.to_bits().abs_diff(other.to_bits())
@@ -453,7 +456,9 @@ fn stays_between_its_ends_and_never_goes_back_at_its_corners() {
         (1.0_f64, 2.0_f64),
         (NORMAL, 1.0_f64),
         (1.0_f64, NORMAL),
-        (NORMAL, f64::MAX * NORMAL),
+        // The largest ratio a ramp takes, 2^1021, and the least, 2^-1021.
+        (NORMAL, TOP),
+        (TOP, NORMAL),
         // The least magnitude an end keeps: one below it is flushed to a zero.
         (-3.0_f64, -NORMAL),
         (1e300_f64, 1e-6_f64),
@@ -574,4 +579,55 @@ fn refuses_a_floor_or_a_ratio_it_cannot_ramp_through() {
         Ramp::exponential(f64::MAX, 0.0, 4, Some(NORMAL)),
         Err(RampError::Ratio)
     );
+    assert_eq!(
+        RampError::Floor.to_string(),
+        "a ramp's floor is not a finite number of at least 2^-126"
+    );
+    assert_eq!(
+        RampError::Ratio.to_string(),
+        "the ratio of an exponential ramp's ends, or of an end and its floor, is not from \
+         2^-1021 to 2^1021 in magnitude"
+    );
+}
+
+/// A ramp takes a ratio from 2^-1021 to 2^1021 in magnitude and refuses one beyond, alike on
+/// every host (`spec/engine-design.md`, decision 11): within, every quotient is normal. The
+/// cheat it refuses is the bound it replaced, a finite and non-zero quotient: one below
+/// 2^-1022 is subnormal, kept by IEEE 754 and flushed to zero by a host that flushes, so that
+/// the same change ramped on one host and jumped on the other.
+#[test]
+fn takes_a_ratio_from_its_least_to_its_largest_alike_on_every_host() {
+    let after = f64::from_bits(TOP.to_bits() + 1);
+    // 2^896 and 2^900: ratios to 2^-126 of 2^-1022, normal but under the least, and 2^-1026,
+    // subnormal, which the finite and non-zero bound took.
+    let (normal_under, subnormal) = (
+        f64::from_bits(0x77f0_0000_0000_0000),
+        f64::from_bits(0x7830_0000_0000_0000),
+    );
+    for (start, target, floor, taken) in [
+        (TOP, NORMAL, None, true),
+        (NORMAL, TOP, None, true),
+        (-TOP, -NORMAL, None, true),
+        (after, NORMAL, None, false),
+        (NORMAL, after, None, false),
+        (normal_under, NORMAL, None, false),
+        (subnormal, NORMAL, None, false),
+        (NORMAL, subnormal, None, false),
+        // To and from zero, the ratio is the floor's to the other end.
+        (TOP, 0.0_f64, Some(NORMAL), true),
+        (0.0_f64, TOP, Some(NORMAL), true),
+        (after, 0.0_f64, Some(NORMAL), false),
+        (0.0_f64, -subnormal, Some(NORMAL), false),
+    ] {
+        let ramp = Ramp::exponential(start, target, 4, floor);
+        if taken {
+            assert!(ramp.is_ok(), "{start:?} to {target:?}, floor {floor:?}");
+        } else {
+            assert_eq!(
+                ramp,
+                Err(RampError::Ratio),
+                "{start:?} to {target:?}, floor {floor:?}"
+            );
+        }
+    }
 }

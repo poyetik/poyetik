@@ -13,7 +13,7 @@ use core::num::NonZeroU32;
 use core::ops::Deref;
 
 use crate::host::Raw as _;
-use crate::math::ramp::finite_ratio;
+use crate::math::ramp::bounded_ratio;
 use crate::math::{Constructor, Shown};
 use crate::output::silent_blocks;
 use crate::{BLOCK_SIZE, Binary32, Binary64, Block, Sample, SampleRate, flush};
@@ -209,7 +209,7 @@ impl ParamSpec {
     /// than [`crate::MAX_RAMP_MICROSECONDS`], then, for an exponential curve,
     /// [`RangeRule::Floor`] for a floor that is not finite, below 2^-126 or above the
     /// range's largest magnitude, and [`RangeRule::Ratio`] when the ratio of the range's
-    /// largest magnitude to its least non-zero one, or to the floor, is not finite.
+    /// largest magnitude to its least non-zero one, or to the floor, is above 2^1021.
     pub const fn of_kind(
         name: &'static str,
         description: &'static str,
@@ -391,7 +391,8 @@ pub enum RangeRule {
     /// largest magnitude.
     Floor,
     /// The ratio of an exponential curve's largest magnitude in range to its least non-zero
-    /// one, or to its floor, is not finite: a ramp would take a logarithm that is not.
+    /// one, or to its floor, is above 2^1021: a ramp would take the logarithm of a ratio
+    /// beyond the bounds every host answers alike.
     Ratio,
 }
 
@@ -416,7 +417,7 @@ impl RangeRule {
                 "its floor is not finite, is below 2^-126 or is above its largest magnitude"
             }
             Self::Ratio => {
-                "the ratio of its largest magnitude to its least, or to its floor, is not finite"
+                "the ratio of its largest magnitude to its least, or to its floor, is above 2^1021"
             }
         }
     }
@@ -468,11 +469,12 @@ pub(crate) const fn range_rule(
 /// parameter's ramp at most [`crate::MAX_RAMP_MICROSECONDS`]; an exponential curve's floor
 /// finite, at least 2^-126 and at most the range's largest magnitude `L`; and `L` over the
 /// least non-zero magnitude in range (2^-126 when the range reaches zero, a flushed value
-/// being zero below it), and over the floor, finite, so that no ramp between two values in
-/// range, or between one and the floor, is refused ([`crate::RampError::Ratio`]): every
-/// ratio of two such magnitudes is at most one of those, and its reciprocal, at least
-/// 2^-1024 when it is finite, is never zero. Every value compared is zero or at least
-/// 2^-126 in magnitude, which no floating-point mode of a host changes.
+/// being zero below it), and over the floor, at most 2^1021, so that no ramp between two
+/// values in range, or between one and the floor, is refused ([`crate::RampError::Ratio`]):
+/// every ratio of two such magnitudes is at most one of those, and its reciprocal at least
+/// 2^-1021, both normal. Every value compared is zero or at least 2^-126 in magnitude, and
+/// the bound is checked without a quotient (`math::ramp::bounded_ratio`), which no
+/// floating-point mode of a host changes.
 pub(crate) const fn kind_rule(
     kind: ParamKind,
     minimum: f64,
@@ -487,24 +489,30 @@ pub(crate) const fn kind_rule(
     let Curve::Exponential { floor } = curve else {
         return Ok(());
     };
+    // Each bound's magnitude is held to the rule, the largest among them, so that no choice
+    // between two equal magnitudes is made, which no test could tell apart.
     let (low, high) = (minimum.abs(), maximum.abs());
-    let largest = if low > high { low } else { high };
+    // The least non-zero magnitude: 2^-126 when the range reaches zero; else the bound
+    // nearer zero, the minimum of a positive range, the maximum of a negative one.
     let least = if minimum <= 0.0_f64 && 0.0_f64 <= maximum {
         flush::SMALLEST_NORMAL_32
-    } else if low < high {
-        low
-    } else {
+    } else if minimum.is_sign_negative() {
         high
+    } else {
+        low
     };
     if let Some(floor) = floor {
-        if !(floor.is_finite() && flush::SMALLEST_NORMAL_32 <= floor && floor <= largest) {
+        if !(floor.is_finite()
+            && flush::SMALLEST_NORMAL_32 <= floor
+            && (floor <= low || floor <= high))
+        {
             return Err(RangeRule::Floor);
         }
-        if !finite_ratio(largest, floor) {
+        if !(bounded_ratio(low, floor) && bounded_ratio(high, floor)) {
             return Err(RangeRule::Ratio);
         }
     }
-    if finite_ratio(largest, least) {
+    if bounded_ratio(low, least) && bounded_ratio(high, least) {
         Ok(())
     } else {
         Err(RangeRule::Ratio)

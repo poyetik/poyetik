@@ -1373,7 +1373,8 @@ const fn kind_fault(rule: RangeRule, floor: u64, ramp: u64, [minimum, maximum]: 
 #[test]
 fn accepts_exactly_the_kinds_a_built_in_box_type_may_declare() {
     let smallest = f64::from(f32::MIN_POSITIVE);
-    let over = f64::from_bits(0x7810_0000_0000_0000);
+    // The binary64 after 2^895: the least magnitude whose ratio to 2^-126 is above 2^1021.
+    let over = f64::from_bits(0x77e0_0000_0000_0001);
     let bounds = [
         0.0_f64,
         -0.0_f64,
@@ -1438,7 +1439,7 @@ fn accepts_exactly_the_kinds_a_built_in_box_type_may_declare() {
     // The control: how many of the 55 accepted ranges by 9 floors each verdict takes, as
     // an independent model of the rule (in binary64, written apart in another language,
     // which the tree does not keep) counted them: fixed by review.
-    assert_eq!(verdicts, [105, 301, 89], "accepted, floor, ratio");
+    assert_eq!(verdicts, [93, 301, 101], "accepted, floor, ratio");
     // A ramp one microsecond too long, named by its part.
     let one_more = MAX_RAMP_MICROSECONDS + 1;
     assert_eq!(
@@ -1500,7 +1501,7 @@ fn says_the_kind_of_a_parameter_it_refuses() {
             kind_fault(RangeRule::Ratio, 0, 0, [0.0_f64, f64::MAX]),
             format!(
                 "the ratio of the largest magnitude of [0.0, {:?}] to its least non-zero one \
-                 is not finite",
+                 is above 2^1021",
                 f64::MAX
             ),
         ),
@@ -1508,7 +1509,7 @@ fn says_the_kind_of_a_parameter_it_refuses() {
             kind_fault(RangeRule::Ratio, 1.0_f64.to_bits(), 0, [0.0_f64, f64::MAX]),
             format!(
                 "the ratio of the largest magnitude of [0.0, {:?}] to its least non-zero one, \
-                 or to the floor 1.0, is not finite",
+                 or to the floor 1.0, is above 2^1021",
                 f64::MAX
             ),
         ),
@@ -1520,7 +1521,7 @@ fn says_the_kind_of_a_parameter_it_refuses() {
         ),
         (
             range(RangeRule::Ratio, [0.0_f64, 0.0_f64, 1.0_f64]),
-            "the ratio of its largest magnitude to its least, or to its floor, is not finite"
+            "the ratio of its largest magnitude to its least, or to its floor, is above 2^1021"
                 .to_owned(),
         ),
     ] {

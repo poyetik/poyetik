@@ -13,7 +13,8 @@ use core::fmt;
 use crate::SampleRate;
 use crate::flush;
 use crate::math::ramp::{
-    exact, exponential, frames as nearest_frames, linear, log_ratio, width as width_of,
+    exact, exponential, frames as nearest_frames, held, linear, log_ratio, ordered,
+    width as width_of,
 };
 
 /// The most frames a ramp lasts, 2^50 (93 years at 384 kHz): up to it, every frame of a
@@ -44,8 +45,9 @@ pub enum RampError {
     Width,
     /// A floor that is not a finite binary64 of at least 2^-126.
     Floor,
-    /// The ratio of an exponential ramp's ends, or of an end and its floor, is not finite or
-    /// is a zero, so that its logarithm is not finite.
+    /// The ratio of an exponential ramp's ends, or of an end and its floor, is not from
+    /// 2^-1021 to 2^1021 in magnitude, the bounds within which every host computes it alike
+    /// (`spec/engine-design.md`, decision 11).
     Ratio,
 }
 
@@ -61,7 +63,7 @@ impl fmt::Display for RampError {
             Self::Width => f.write_str("a ramp's width, its target less its start, is not finite"),
             Self::Floor => f.write_str("a ramp's floor is not a finite number of at least 2^-126"),
             Self::Ratio => f.write_str(
-                "the ratio of an exponential ramp's ends, or of an end and its floor, is not finite or is zero",
+                "the ratio of an exponential ramp's ends, or of an end and its floor, is not from 2^-1021 to 2^1021 in magnitude",
             ),
         }
     }
@@ -153,7 +155,7 @@ impl Ramp {
     /// Returns [`RampError::NoFrames`], [`RampError::TooLong`] and [`RampError::NotFinite`]
     /// as [`Ramp::linear`] does, then [`RampError::Floor`] for a floor that is not finite or
     /// is below 2^-126, then [`RampError::Ratio`] when the ratio its logarithm takes is not
-    /// finite or is a zero, or [`RampError::Width`] where the ramp is linear.
+    /// from 2^-1021 to 2^1021 in magnitude, or [`RampError::Width`] where the ramp is linear.
     pub fn exponential(
         start: f64,
         target: f64,
@@ -171,7 +173,7 @@ impl Ramp {
         let before_last = frames.saturating_sub(1);
         let between = |base: f64, end: f64, offset: u64, span: u64| {
             let log_ratio = log_ratio(base, end).ok_or(RampError::Ratio)?;
-            let (low, high) = if base < end { (base, end) } else { (end, base) };
+            let (low, high) = ordered(base, end);
             Ok(Self {
                 start,
                 target,
@@ -247,14 +249,7 @@ impl Ramp {
                 if index == span {
                     return end;
                 }
-                let value = exponential(base, log_ratio, index, length);
-                if value < low {
-                    low
-                } else if value > high {
-                    high
-                } else {
-                    value
-                }
+                held(exponential(base, log_ratio, index, length), low, high)
             }
         }
     }

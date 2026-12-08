@@ -1428,6 +1428,19 @@ fn keeps_the_sign_of_zeros_as_documented() {
         (-0.0_f64).to_bits(),
         "the first when equal"
     );
+    let (one, two) = (super::Binary64(1.0_f64), super::Binary64(2.0_f64));
+    assert_eq!(super::smaller(one, two), one, "the first, smaller");
+    assert_eq!(super::smaller(two, one), one, "the second, smaller");
+    assert_eq!(
+        super::smaller(plus, minus).0.to_bits(),
+        0.0_f64.to_bits(),
+        "the first when equal"
+    );
+    assert_eq!(
+        super::smaller(minus, plus).0.to_bits(),
+        (-0.0_f64).to_bits(),
+        "the first when equal"
+    );
 }
 
 /// The Kaiser-windowed sinc interpolator, written apart from the math layer's: point `m`
@@ -1981,5 +1994,40 @@ fn flushes_as_each_host(
         };
         let expected = if zeroed { &zeros } else { &after };
         assert_eq!(&given, expected, "{format}, {name}");
+    }
+}
+
+/// A ramp's ends in order, the lower first, and a frame held between them: kept when within,
+/// each end where it lies beyond it, the end itself when equal.
+#[test]
+fn orders_a_ramps_ends_and_holds_a_frame_between_them() {
+    use super::ramp::{held, ordered};
+    assert_eq!(ordered(1.0_f64, 3.0_f64), (1.0_f64, 3.0_f64), "in order");
+    assert_eq!(ordered(3.0_f64, 1.0_f64), (1.0_f64, 3.0_f64), "reversed");
+    assert_eq!(
+        ordered(-3.0_f64, -1.0_f64),
+        (-3.0_f64, -1.0_f64),
+        "negative"
+    );
+    assert_eq!(ordered(2.0_f64, 2.0_f64), (2.0_f64, 2.0_f64), "equal");
+    let (low, high) = (1.0_f64, 3.0_f64);
+    let after = |value: f64| f64::from_bits(value.to_bits() + 1);
+    let before = |value: f64| f64::from_bits(value.to_bits() - 1);
+    for (value, expected) in [
+        (2.0_f64, 2.0_f64),
+        (after(low), after(low)),
+        (before(high), before(high)),
+        (low, low),
+        (high, high),
+        (before(low), low),
+        (after(high), high),
+        (0.5_f64, low),
+        (4.0_f64, high),
+    ] {
+        assert_eq!(
+            held(value, low, high).to_bits(),
+            expected.to_bits(),
+            "{value:?} in [{low:?}, {high:?}]"
+        );
     }
 }
