@@ -449,7 +449,7 @@ fn says_a_refused_thread_apart_from_an_invalid_shader() {
     assert_eq!(
         refused.map_err(|error| error.to_string()),
         Err(
-            "no thread: the system refused a thread of 268435456 bytes of stack for naga: \
+            "no thread: the system refused a thread of 268697600 bytes of stack for naga: \
              no\\u{1b}room"
                 .to_owned()
         ),
