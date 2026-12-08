@@ -99,6 +99,12 @@ describe("parseCase", () => {
     ['[{"mode":1},{"mode":1}]', "c is not an object"],
     ['[{"m":1,"m":2}]', "c: m is written twice"],
     ['{"a":[{"m":1}],"a":1}', "c: a is written twice"],
+    ['{"a":[{"m":1,"m":2}]}', "c: a: m is written twice"],
+    // The innermost object holds the key, however deep it is nested.
+    ['{"a":{"b":{"m":1,"m":2}}}', "c: a: b: m is written twice"],
+    // A bracket inside a string is part of the string, not a bracket of the text.
+    ['{"frames":"}","frames":10}', "c: frames is written twice"],
+    ['{"frames":"{","sample_rate":"[","frames":10}', "c: frames is written twice"],
   ])("refuses %s, reading a key written twice in one object as such, and only that", (text, detail) => {
     expect(() => parseCase(text, "c")).toThrow(new InputError(detail));
   });

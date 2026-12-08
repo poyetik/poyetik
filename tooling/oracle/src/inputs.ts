@@ -217,21 +217,19 @@ const KEY_TOKENS = /("(?:[^"\\]|\\.)*")\s*:|"(?:[^"\\]|\\.)*"|[{}[\]]/gu;
  * @throws {InputError} Naming `name` and the key, when one is repeated.
  */
 function keysOnce(text: string, name: string): void {
-  // One entry per open bracket: the keys of an object so far, with its path (the case's name,
-  // then the keys of the objects holding it); null for an array, whose elements a case never
-  // holds, so that an object in one is named by the case's name alone.
-  const open: ({ readonly keys: Set<string>; readonly path: string } | null)[] = [];
-  let key = "";
+  // The value holding the next token: the text's root, whose path is the case's name, then one
+  // entry per open bracket, its keys so far (none for an array) and its path, the path of the
+  // value holding it followed by that value's last key, the one it is the value of.
+  const root = { keys: new Set<string>(), path: name };
+  const open: { readonly keys: Set<string>; readonly path: string }[] = [];
   for (const [token, written] of text.matchAll(KEY_TOKENS)) {
-    const holder = open.at(-1) ?? null;
-    if (token === "{") {
-      open.push({ keys: new Set(), path: holder === null ? name : `${holder.path}: ${key}` });
-    } else if (token === "[") {
-      open.push(null);
+    const holder = open.at(-1) ?? root;
+    if (token === "{" || token === "[") {
+      open.push({ keys: new Set(), path: [holder.path, ...Array.from(holder.keys).slice(-1)].join(": ") });
     } else if (token === "}" || token === "]") {
       open.pop();
-    } else if (written !== undefined && holder !== null) {
-      key = String(JSON.parse(written));
+    } else if (written !== undefined) {
+      const key = String(JSON.parse(written));
       if (holder.keys.has(key)) {
         throw new InputError(`${holder.path}: ${key} is written twice`);
       }
