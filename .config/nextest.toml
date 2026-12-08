@@ -48,7 +48,9 @@
 # thread, `/usr/bin/time`, twice, at a 1-minute load of about 11): 15.6 and 12.0 CPU-s, in.
 # And audio-host's live commands across engine blocks (2026-12-08, the same way, at a
 # 1-minute load of 15 to 20): the law 84.5 and 78.1 CPU-s, in, and its control 2.6 and 2.6,
-# in.
+# in. And the second implementation of the settling vectors' derivation (2026-12-08, the
+# same way, at a 1-minute load of about 15): every vector's plan derived within its bounds
+# 4.5 and 4.1 CPU-s, in; its push of the coefficients 0.21, out.
 
 [[profile.default.overrides]]
 filter = 'binary_id(=audio-boxes) & test(=osc::tests::measures_within_its_derived_thresholds_at_every_rate)'
@@ -316,6 +318,10 @@ priority = -1
 
 [[profile.default.overrides]]
 filter = 'binary_id(=audio-testkit::description_memory) & test(=tests::asks_the_heap_for_at_most_the_stated_factor_of_the_bytes)'
+priority = -1
+
+[[profile.default.overrides]]
+filter = 'binary_id(=audio-testkit::limited_plans) & test(=tests::derives_every_vector_s_plan_or_refusal_within_its_bounds)'
 priority = -1
 
 [[profile.default.overrides]]

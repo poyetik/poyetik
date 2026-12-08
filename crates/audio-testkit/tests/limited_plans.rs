@@ -1,15 +1,18 @@
-//! The oracle's plans of limited sines derived again, apart from the oracle: for every
-//! vector of `spec/limited-settling-vectors.json`, the plan (or the refusal) this test
-//! derives from the vector's input alone must be the one the vector holds: its kind of
+//! A second implementation, in Rust, of the derivation of the oracle's plans of limited
+//! sines: for every vector of `spec/limited-settling-vectors.json`, the plan (or the
+//! refusal) this test derives from the vector's input alone must be the one the vector
+//! holds: its kind of
 //! refusal, its start, latency and frequency exactly, each other number within a bound
 //! derived below (`tooling/oracle/src/limited.ts`, `limitedPlan`; `spec/measurements.md`,
 //! "The true-peak limiter", and "Limited-settling vectors").
 //!
 //! `limited_settling` holds the real limiter to each plan's start; this holds the plans
-//! themselves to a second derivation in another language, so that a plan the oracle gets
-//! wrong in a way the limiter happens to meet (a start too late, a range too wide, a
-//! refusal of a case it could judge) is caught too, and so that the vectors cannot drift
-//! from the derivation `spec/measurements.md` states.
+//! themselves to a second implementation of the same derivation, step by step, with the
+//! constants `spec/measurements.md` states, so that a mistake of either implementation
+//! (`limitedPlan`'s, which the limiter may happen to meet: a start too late, a range too
+//! wide, a refusal of a case it could judge) is caught, and the vectors cannot drift from
+//! the derivation. A mistake of the derivation itself, which both implement, is not: its
+//! soundness rests on `limited_settling`, which runs the real limiter, and on review.
 //!
 //! # The bounds
 //!
@@ -29,8 +32,11 @@
 //! (the onset's need against the steady one, the steady peak against the ceiling, the slow
 //! stage against the steady need, the fast stage's frames rounded up, the margin of every
 //! format) must lie farther from its boundary than the bounds of what it compares, or the
-//! test fails, naming it. Its control: coefficients scaled by four times the gain's bound
-//! move the range beyond its bound, with every detector.
+//! test fails, naming it. Its controls, sized apart from the bounds: every coefficient
+//! pushed by four times the oracle's bound of a windowed one, toward a larger response,
+//! moves the range beyond its bound with every detector, and pushed by half of it stays
+//! within every bound with each windowed detector; and every bound lies below a cap of its
+//! family (`loose_bounds`), so that each bound inflated by `2^10` fails in some vector.
 //!
 //! # What is not derived apart
 //!
@@ -146,14 +152,14 @@ mod tests {
     /// Points of the scan of the under-read over a half period.
     const SCAN: f64 = 4000.0_f64;
 
-    /// The unit roundoff of binary64.
-    const UNIT: f64 = 1.110_223_024_625_156_5e-16_f64;
+    /// The unit roundoff of binary64, `2^-53`.
+    const UNIT: f64 = f64::EPSILON / 2.0_f64;
 
-    /// The unit roundoff of binary32.
-    const BINARY32_UNIT: f64 = 5.960_464_477_539_063e-8_f64;
+    /// The unit roundoff of binary32, `2^-24`.
+    const BINARY32_UNIT: f64 = 1.0_f64 / 16_777_216.0_f64;
 
     /// The margin per frame of the maximum lookahead, `2^-47`.
-    const MARGIN_PER_FRAME: f64 = 7.105_427_357_601_002e-15_f64;
+    const MARGIN_PER_FRAME: f64 = f64::EPSILON * 32.0_f64;
 
     /// A render format, as the vectors name its allowance.
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -674,8 +680,8 @@ mod tests {
     }
 
     /// The slack that covers the second-order terms of every bound: each bound is first
-    /// order in quantities whose relative size `bounds_of` asserts below `2^-35`, so the
-    /// terms it leaves out are below `2^-35` of it.
+    /// order in `u` and in the bounds of `G`, `H` and `c`, which `bounds_of` asserts below
+    /// `2^-35` of their values, so the terms it leaves out are below `2^-35` of it.
     const SECOND_ORDER: f64 = 1.000_000_001_f64;
 
     /// The bounds of a derivation through `interpolator` (taps `T`, spread `H`, gain `G`,
@@ -737,6 +743,25 @@ mod tests {
         bounds
     }
 
+    /// `interpolator` with every coefficient `c_j` of each phase moved by `push` along
+    /// `sign(cos(ω·j + θ))`, `θ` the angle of the phase's response at `omega`, so that the
+    /// response's magnitude grows by `push · Σ |cos(ω·j + θ)|`: the most a phase's gain
+    /// can move when each coefficient moves by `push`, short of a factor of about `2/π`.
+    fn pushed(mut interpolator: Interpolator, omega: f64, push: f64) -> Interpolator {
+        for phase in &mut interpolator.phases {
+            let (mut real, mut imaginary) = (0.0_f64, 0.0_f64);
+            for (coefficient, tap) in phase.iter().zip(counted(f64::INFINITY)) {
+                real += coefficient * libm::cos(omega * tap);
+                imaginary -= coefficient * libm::sin(omega * tap);
+            }
+            let angle = libm::atan2(imaginary, real);
+            for (coefficient, tap) in phase.iter_mut().zip(counted(f64::INFINITY)) {
+                *coefficient += push * libm::copysign(1.0_f64, libm::cos(omega * tap + angle));
+            }
+        }
+        interpolator
+    }
+
     /// The bound of `quotient = c / denominator` given the bound of the denominator: the
     /// ceiling's, the denominator's, and the division's rounding on either side.
     fn quotient_bound(bounds: &Bounds, denominator: f64, moved: f64) -> f64 {
@@ -758,20 +783,15 @@ mod tests {
         (value - libm::floor(value)).smaller(libm::ceil(value) - value) > moved
     }
 
-    /// The plan of `input`, every coefficient scaled by `scale` (1 for the plan itself), or
-    /// the kind of its refusal, as `limitedPlan` derives it; and every decision the plan
-    /// takes nearer its boundary than the bounds allow (none when the bounds make it sound).
+    /// The plan of `input`, or the kind of its refusal, as `limitedPlan` derives it, every
+    /// coefficient pushed by `push` toward a larger response of its phase ([`pushed`]; 0 for
+    /// the plan itself); and every decision the plan takes nearer its boundary than the
+    /// bounds allow (none when the bounds make it sound).
     #[expect(
         clippy::too_many_lines,
         reason = "it follows limitedPlan's steps in their order, each with its bound and its decision, so that a reader compares the two step by step"
     )]
-    fn plan(input: &Input, scale: f64) -> (Derived, Vec<String>) {
-        let mut interpolator = interpolator(&input.detector);
-        for phase in &mut interpolator.phases {
-            for coefficient in phase {
-                *coefficient *= scale;
-            }
-        }
+    fn plan(input: &Input, push: f64) -> (Derived, Vec<String>) {
         let mut unsound = Vec::new();
         let frequency = fold(input.frequency, input.rate);
         let lookahead = frames_of(input.lookahead, input.rate);
@@ -782,6 +802,11 @@ mod tests {
         if input.rate / frequency > window {
             return (Derived::Refused("period-exceeds-window"), unsound);
         }
+        let interpolator = pushed(
+            interpolator(&input.detector),
+            (TAU * frequency) / input.rate,
+            push,
+        );
         let (low, high, angle) = under_read((TAU * frequency) / input.rate, &interpolator);
         let magnitude = input.amplitude.abs();
         let bounds = bounds_of(&interpolator, magnitude, high, angle);
@@ -1095,12 +1120,72 @@ mod tests {
         }
     }
 
+    /// The largest bound of each family of numbers a plan accepts, against its value: the
+    /// range within `2^-35` of its value, as `G`, `H` and `c` ([`bounds_of`]); a need, at most
+    /// 1, within `2^-32`; an allowance within `2^-24` of its value in binary64, `2^-30`
+    /// given as binary32, `2^-36` in binary32. Each lies a few powers of two above the
+    /// largest the vectors give (measured 2026-12-08: the range `1.2e-11` of it, a need
+    /// `2.6e-11`, an allowance `9.7e-9`, `9.4e-11` and `1.6e-12` of it), so that each
+    /// bound inflated by `2^10` fails in some vector, whatever its derivation.
+    fn loose_bounds(plan: &Value, bounds: &Value) -> Vec<String> {
+        paths()
+            .into_iter()
+            .filter_map(|path| {
+                let value = at(plan, &path).expect("a number").abs();
+                let bound = at(bounds, &path).expect("a bound");
+                let cap = match path[0] {
+                    "within" => libm::pow(2.0_f64, -35.0_f64) * value,
+                    "onset" | "steady" => libm::pow(2.0_f64, -32.0_f64),
+                    "allowances" => match path[1] {
+                        "binary64" => libm::pow(2.0_f64, -24.0_f64) * value,
+                        "binary64-as-binary32" => libm::pow(2.0_f64, -30.0_f64) * value,
+                        _ => libm::pow(2.0_f64, -36.0_f64) * value,
+                    },
+                    _ => 0.0_f64,
+                };
+                (bound > cap).then(|| format!("{}: bound {bound:e} above {cap:e}", path.join(".")))
+            })
+            .collect()
+    }
+
+    /// `value` with every number multiplied by `factor`.
+    fn scaled(value: &Value, factor: f64) -> Value {
+        match value {
+            Value::Number(number) => {
+                serde_json::json!(number.as_f64().expect("a number") * factor)
+            }
+            Value::Object(map) => Value::Object(
+                map.iter()
+                    .map(|(key, inner)| (key.clone(), scaled(inner, factor)))
+                    .collect(),
+            ),
+            other @ (Value::Null | Value::Bool(_) | Value::String(_) | Value::Array(_)) => {
+                other.clone()
+            }
+        }
+    }
+
     #[test]
     fn derives_every_vector_s_plan_or_refusal_within_its_bounds() {
         let mut failures = Vec::new();
         let mut kinds = Vec::new();
+        // The caps' control: every bound but the exact ones, inflated by 2^10, is refused in
+        // some vector.
+        let mut inflated = Vec::new();
         for (name, input, expected) in vectors() {
-            let (derived, unsound) = plan(&input, 1.0_f64);
+            let (derived, unsound) = plan(&input, 0.0_f64);
+            if let Derived::Plan(held, bounds) = &derived {
+                failures.extend(
+                    loose_bounds(held, bounds)
+                        .into_iter()
+                        .map(|loose| format!("{name}: {loose}")),
+                );
+                inflated.extend(
+                    loose_bounds(held, &scaled(bounds, 1024.0_f64))
+                        .into_iter()
+                        .filter_map(|loose| loose.split(':').next().map(str::to_owned)),
+                );
+            }
             if let Derived::Refused(kind) = derived {
                 kinds.push(kind);
             }
@@ -1114,6 +1199,15 @@ mod tests {
             );
         }
         assert_eq!(failures, Vec::<String>::new(), "the plans derived apart");
+        inflated.sort_unstable();
+        inflated.dedup();
+        let mut bounded: Vec<String> = paths()
+            .into_iter()
+            .filter(|path| !matches!(path[0], "start" | "latency" | "frequency"))
+            .map(|path| path.join("."))
+            .collect();
+        bounded.sort_unstable();
+        assert_eq!(inflated, bounded, "every bound inflated by 2^10 refused");
         kinds.sort_unstable();
         kinds.dedup();
         assert_eq!(
@@ -1135,7 +1229,7 @@ mod tests {
             .into_iter()
             .find(|(_, _, plan)| plan.get("refused").is_none())
             .expect("an accepted vector");
-        let (derived, unsound) = plan(&input, 1.0_f64);
+        let (derived, unsound) = plan(&input, 0.0_f64);
         assert_eq!(unsound, Vec::<String>::new(), "{name}: sound");
         assert_eq!(
             differences(&derived, &expected),
@@ -1187,7 +1281,13 @@ mod tests {
     }
 
     #[test]
-    fn refuses_coefficients_off_by_four_times_the_gain_s_bound_with_every_detector() {
+    fn refuses_coefficients_pushed_four_times_their_bound_with_every_detector() {
+        // The control that the bounds bite, sized apart from them: every coefficient pushed
+        // by four times the oracle's bound of a windowed one, `2·(T + 14)·2^-53` (its doc
+        // comment, `kaiser`), toward a larger response, grows the largest gain by about
+        // `(2/π)·T` times that, beyond the gain's bound, about `√2·T` times the coefficient's;
+        // so the lowest of the range, `c / G` below a sine of full scale, moves beyond its
+        // bound. BS.1770's exact table is pushed by the same size.
         let mut bitten = Vec::new();
         for (name, input, expected) in vectors() {
             let limited = expected.get("refused").is_none() && input.amplitude >= 1.0_f64;
@@ -1196,20 +1296,29 @@ mod tests {
             }
             let interpolator = interpolator(&input.detector);
             let omega = (TAU * fold(input.frequency, input.rate)) / input.rate;
-            let (_, gain, angle) = under_read(omega, &interpolator);
-            // A gain above 1 is a phase's (the interval's ends have 1), which the scaled
-            // coefficients move.
-            if gain <= 1.0_f64 {
+            // A gain above 1 is a phase's (the interval's ends have 1), which the push moves.
+            if under_read(omega, &interpolator).1 <= 1.0_f64 {
                 continue;
             }
-            let bounds = bounds_of(&interpolator, input.amplitude.abs(), gain, angle);
-            let (derived, _) = plan(&input, 1.0_f64 + 4.0_f64 * bounds.gain / gain);
+            let taps = interpolator.taps;
+            let push = 4.0_f64 * 2.0_f64 * (taps + 14.0_f64) * UNIT;
+            // A windowed detector's coefficients pushed by half their bound stay within
+            // every bound; BS.1770's table is exact, its bound holds no coefficient term.
+            if !interpolator.exact {
+                let (within_half, _) = plan(&input, push / 8.0_f64);
+                assert_eq!(
+                    differences(&within_half, &expected),
+                    Vec::<String>::new(),
+                    "{name}: coefficients pushed half their bound stay within every bound"
+                );
+            }
+            let (derived, _) = plan(&input, push);
             let found = differences(&derived, &expected);
             assert!(
                 found
                     .iter()
                     .any(|difference| difference.starts_with("within.lowest: ")),
-                "{name}: the lowest of a gain four times its bound too high is seen, {found:?}"
+                "{name}: the lowest of coefficients pushed four times their bound is seen, {found:?}"
             );
             bitten.push(input.detector);
         }
