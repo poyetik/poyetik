@@ -1115,12 +1115,16 @@ describe("parameter changes", () => {
     expect(Object.isFrozen(handle)).toBe(true);
     name.fill(0);
     expect(handle.name).toStrictEqual(utf8("frequency"));
+    // Box ids from 0 to 2^32 - 1 reach the engine, which refuses those its patch lacks.
     for (const [box, text, detail] of [
       [1, "frequenc", 'box 1 of the loaded patch has no parameter "frequenc"'],
+      [0, "frequency", 'box 0 of the loaded patch has no parameter "frequency"'],
       [2, "frequency", 'box 2 of the loaded patch has no parameter "frequency"'],
       [0xff_ff_ff_ff, "frequency", 'box 4294967295 of the loaded patch has no parameter "frequency"'],
     ] as const) {
-      expect(thrownBy(() => engine.param(box, utf8(text)))).toStrictEqual(new ParamError(utf8(detail)));
+      const error = thrownBy(() => engine.param(box, utf8(text)));
+      expect(error).toStrictEqual(new ParamError(utf8(detail)));
+      expect(error).toMatchObject({ name: "ParamError", message: "the engine refused the parameter command" });
     }
     expect(thrownBy(() => engine.param(1, new Uint8Array([0x66, 0xff])))).toStrictEqual(new ParamError(utf8("parameter name is not UTF-8: invalid utf-8 sequence of 1 bytes from index 1")));
     for (const box of [-1, 1.5, 2 ** 32, Number.NaN]) {
