@@ -1,10 +1,12 @@
 //! Tests of the GPU renderer: the CPU reference's bits at every point of the visual test
 //! matrix and at random squares, in bands of any height, and every way it can fail.
 
+use alloc::sync::Arc;
 use core::cell::Cell;
 use core::fmt::Write as _;
 use core::future::Future;
 use core::pin::{Pin, pin};
+use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::{Context, Poll};
 
 use visual_boxes::Square;
@@ -1405,4 +1407,176 @@ fn holds_wgpu_s_copy_alignment_as_a_length_of_memory() {
         Some(wgpu::COPY_BUFFER_ALIGNMENT),
         "one alignment, two types"
     );
+}
+
+/// A device and its queue opened by the test itself, as a caller sharing its device with the
+/// square opens it: on the first GPU of any API, with `limits` applied to the adapter's own
+/// and the adapter's clock if `with_clock` and it has one.
+fn given_device(
+    limits: fn(wgpu::Limits) -> wgpu::Limits,
+    with_clock: bool,
+) -> (wgpu::Device, wgpu::Queue) {
+    let instance = wgpu::Instance::new(super::described(wgpu::Backends::all()));
+    let mut opened = None;
+    block_on(pin!(async {
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .expect("a GPU (a software one in CI)");
+        let required_features = if with_clock {
+            adapter
+                .features()
+                .intersection(wgpu::Features::TIMESTAMP_QUERY)
+        } else {
+            wgpu::Features::empty()
+        };
+        opened = Some(
+            adapter
+                .request_device(&wgpu::DeviceDescriptor {
+                    label: Some("given"),
+                    required_features,
+                    required_limits: limits(adapter.limits()),
+                    ..wgpu::DeviceDescriptor::default()
+                })
+                .await
+                .expect("a device"),
+        );
+    }));
+    opened.expect("wgpu's native futures answer at once")
+}
+
+#[test]
+fn draws_on_a_given_device_as_on_its_own() {
+    // The device given opened as the square opens its own: the same GPU, bands and clock,
+    // and the CPU reference's bits, rendered and encoded.
+    let own = gpu();
+    let (device, queue) = given_device(|limits| limits, true);
+    let (given, _loss) = GpuSquare::from_device(&device, &queue).expect("the square on the device");
+    let size = ImageSize::new(17, 9).expect("a valid size");
+    assert_eq!(
+        (
+            given.adapter(),
+            given.driver(),
+            given.cost(size),
+            given.encode_cost(size),
+            given.period.map(f32::to_bits),
+        ),
+        (
+            own.adapter(),
+            own.driver(),
+            own.cost(size),
+            own.encode_cost(size),
+            own.period.map(f32::to_bits),
+        )
+    );
+    let visual = square(
+        ImageRate::new(60, 1).expect("a valid rate"),
+        39_322,
+        (1001, 1000),
+    );
+    assert_eq!(compare(&given, &visual, ImageIndex(7), size), Ok(()));
+    let mut image = Image::try_new(size).expect("room for the image");
+    visual.clone().render(ImageIndex(7), &mut image);
+    let mut ours = DisplayImage::try_new(size).expect("room for the display image");
+    let mut theirs = DisplayImage::try_new(size).expect("room for the display image");
+    assert_eq!(given.encode(&image, &mut ours), Ok(()));
+    assert_eq!(theirs.encode(&image), Ok(()));
+    assert_eq!(ours, theirs);
+}
+
+#[test]
+fn takes_the_given_devices_limits_and_features() {
+    // Bindings of eight rows of 17 pixels and no clock, as the caller opened the device: the
+    // image takes two bands, the square has no clock, and it still gives the CPU's bits.
+    let (device, queue) = given_device(
+        |limits| wgpu::Limits {
+            max_storage_buffer_binding_size: 17 * 16 * 8,
+            ..limits
+        },
+        false,
+    );
+    let (given, _loss) = GpuSquare::from_device(&device, &queue).expect("the square on the device");
+    let size = ImageSize::new(17, 9).expect("a valid size");
+    assert_eq!(
+        (given.cost(size).bands, given.period),
+        (2, None),
+        "eight rows then one, and no clock"
+    );
+    let visual = square(
+        ImageRate::new(60, 1).expect("a valid rate"),
+        39_322,
+        (1001, 1000),
+    );
+    assert_eq!(compare(&given, &visual, ImageIndex(7), size), Ok(()));
+}
+
+#[test]
+fn refuses_what_a_given_device_refuses_never_panicking() {
+    // A buffer limit below the thresholds' table (2,040 bytes), as when the square opens it.
+    let (device, queue) = given_device(
+        |limits| wgpu::Limits {
+            max_buffer_size: 4,
+            ..limits
+        },
+        true,
+    );
+    let refused = GpuSquare::from_device(&device, &queue).map(|(square, _)| square);
+    assert!(
+        matches!(&refused, Err(GpuError::Refused(why)) if !why.is_empty()),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn leaves_a_given_devices_loss_to_its_caller() {
+    // The caller's device-lost callback, installed before the square, still runs: the square
+    // installed none of its own. Its loss unsaid, the square takes its failure on the
+    // destroyed device as a refusal or a read that failed, never as success; said through its
+    // handle, its failure is a loss. (Not the same words: a destroyed device's next work
+    // fails at another step than the work before it did.)
+    let (device, queue) = given_device(|limits| limits, true);
+    let callers = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&callers);
+    device.set_device_lost_callback(move |_, _| flag.store(true, Ordering::SeqCst));
+    let (given, loss) = GpuSquare::from_device(&device, &queue).expect("the square on the device");
+    device.destroy();
+    // wgpu runs the callback when the destroyed device is next polled with its queue empty
+    // (wgpu-core 30.0.2 src/device/resource.rs:979), not within `destroy`.
+    assert!(
+        !callers.load(Ordering::SeqCst),
+        "not yet: the device was not polled"
+    );
+    assert_eq!(
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| error.to_string()),
+        Ok(wgpu::PollStatus::QueueEmpty)
+    );
+    assert!(callers.load(Ordering::SeqCst), "the caller's callback ran");
+    let mut image =
+        Image::try_new(ImageSize::new(4, 2).expect("a valid size")).expect("room for it");
+    let visual = square(ImageRate::new(1, 1).expect("a valid rate"), 1, (1, 1));
+    let unsaid = given.render(&visual, ImageIndex(0), &mut image);
+    assert!(
+        matches!(unsaid, Err(GpuError::Refused(_) | GpuError::NotRead(_))),
+        "{unsaid:?}"
+    );
+    loss.signal();
+    let said = given.render(&visual, ImageIndex(0), &mut image);
+    assert!(matches!(said, Err(GpuError::Lost(_))), "{said:?}");
+}
+
+#[test]
+fn hears_a_given_devices_loss_through_the_callers_callback() {
+    // The use the handle is for: the caller's own callback keeps it and signals it, and the
+    // square's failure on the destroyed device is then a loss at once.
+    let (device, queue) = given_device(|limits| limits, true);
+    let (given, loss) = GpuSquare::from_device(&device, &queue).expect("the square on the device");
+    device.set_device_lost_callback(move |_, _| loss.signal());
+    device.destroy();
+    let mut image =
+        Image::try_new(ImageSize::new(4, 2).expect("a valid size")).expect("room for it");
+    let visual = square(ImageRate::new(1, 1).expect("a valid rate"), 1, (1, 1));
+    let outcome = given.render(&visual, ImageIndex(0), &mut image);
+    assert!(matches!(outcome, Err(GpuError::Lost(_))), "{outcome:?}");
 }

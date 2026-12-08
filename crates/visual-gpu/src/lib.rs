@@ -550,10 +550,27 @@ fn described(backends: wgpu::Backends) -> wgpu::InstanceDescriptor {
     }
 }
 
+/// A handle that tells a [`GpuSquare`] its device was lost ([`GpuSquare::from_device`]).
+///
+/// Made once, with the square, and only for a square on a device its caller owns: a square
+/// that opened its own device hears its loss through its own callback and has none, so that
+/// no caller can say an intact device lost. Sent to another thread and kept by the caller's
+/// device-lost callback, it outlives the square without keeping it alive.
+#[derive(Debug)]
+pub struct DeviceLoss(Arc<AtomicBool>);
+
+impl DeviceLoss {
+    /// Marks the device lost, for good: from then on the square's failures on it are losses
+    /// ([`GpuError::Lost`]), never refusals.
+    pub fn signal(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 impl GpuSquare {
     /// Opens the first GPU of `backends` (all of them: [`wgpu::Backends::all`]) and compiles
     /// both shaders. `backends` is the pinned wgpu's own type: the crate is not published, and
-    /// its one caller, its binary, builds on the same wgpu.
+    /// its callers build on the same wgpu.
     ///
     /// The device is opened with the adapter's own limits, so that the bands are as large
     /// as this GPU allows.
@@ -623,7 +640,59 @@ impl GpuSquare {
         let lost = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&lost);
         device.set_device_lost_callback(move |_, _| flag.store(true, Ordering::SeqCst));
-        let info = adapter.get_info();
+        Self::built(device, queue, lost)
+    }
+
+    /// Compiles both shaders on `device`, an already opened GPU device, and `queue`, its
+    /// queue, so that the square draws on a device its caller shares with other work. The
+    /// square holds clones of both (wgpu's handles are shared, not copied).
+    ///
+    /// It uses the device as it was opened: its limits (the bands are as large as they
+    /// allow) and its features (its own clock only if the device was opened with
+    /// [`wgpu::Features::TIMESTAMP_QUERY`]). Its passes wait for the device to finish all
+    /// its work, the caller's included, before reading theirs back.
+    ///
+    /// The caller owns the device's lifecycle: the square installs no device-lost callback,
+    /// since wgpu keeps one per device and installing its own would silently drop the
+    /// caller's. It returns, beside the square, the [`DeviceLoss`] whose
+    /// [`DeviceLoss::signal`] the caller's own callback calls; until then, a lost device's
+    /// failures are taken as refusals ([`GpuError::Refused`]) or reads that failed
+    /// ([`GpuError::NotRead`]), never as success.
+    ///
+    /// Sharing the device is safe for its errors: wgpu's error scopes belong to the thread
+    /// that pushed them, so the caller's work on other threads never lands in the square's
+    /// scopes, and its work on the square's thread cannot run between the square's
+    /// synchronous calls.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GpuError::Refused`] when the device refuses what the square creates (a
+    /// shader its back end cannot translate, a buffer beyond its limits, memory it cannot
+    /// hold) or its error scopes do not answer at once. A device already lost when given is
+    /// refused too, never [`GpuError::Lost`]: its loss is the caller's to say.
+    pub fn from_device(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<(Self, DeviceLoss), GpuError> {
+        let flag = Arc::new(AtomicBool::new(false));
+        let loss = DeviceLoss(Arc::clone(&flag));
+        Self::built(device.clone(), queue.clone(), flag).map(|square| (square, loss))
+    }
+
+    /// Both constructors' body once the device is open: the shaders, the thresholds and the
+    /// clock on `device` and `queue`, whose loss `lost` says.
+    ///
+    /// # Errors
+    ///
+    /// As [`GpuSquare::new`] once the device is open.
+    fn built(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        lost: Arc<AtomicBool>,
+    ) -> Result<Self, GpuError> {
+        let required_limits = device.limits();
+        let required_features = device.features();
+        let info = device.adapter_info();
         // Every resource within error scopes: a refusal (a limit below a buffer, a shader
         // the back end cannot translate) is an error, never wgpu's default handler's panic.
         let scopes = pushed(&device);
