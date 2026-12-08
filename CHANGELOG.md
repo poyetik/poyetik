@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-08
+
 ### Added
 
 - `GpuSquare::from_device` compiles the square's and the display encoding's shaders on a wgpu device and queue its caller already opened, so that the square draws on a device shared with other work. It takes the device's own limits and features (its clock only if the device has timestamp queries), and gives the same bits as a square on a device of its own. It installs no device-lost callback, since wgpu keeps one per device and the caller owns it: the caller says a loss through the `DeviceLoss` handle `from_device` returns beside the square, which its own callback can keep (a square that opened its own device has none, so that no caller can say an intact device lost), after which the square's failures on that device are losses, not refusals.
