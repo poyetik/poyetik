@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The engine's tests of a raw 440 Hz sine at full scale (`audio-host`'s `protects_what_it_is_told_to_and_accepts_a_lookahead_at_its_maximum`, `audio-wasm`'s output stage tests) hold its peak to a floor derived from the step between frames and the oscillator's error in binary32 (`full_scale`, `FULL_SCALE_PEAK`), above the 0.999 they held it to, a figure with no derivation.
 - `features_gate` also requires every crate depending on `serde_json`, of any kind, to request `float_roundtrip` itself (`EVERY_DEPENDENT_FEATURES`), and every such crate now does: the default parser is not correctly rounded (it read `1.942890293094024e-14` an ulp off), so a crate built alone (`cargo test -p`), where no other crate unifies the feature in, read other values than the workspace's build.
 
 ### Fixed

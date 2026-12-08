@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { DEFAULT_LIMITER, type LimiterSettings, type Output, PROTECTED_OUTPUT, RAW_OUTPUT, WasmEngine, givenAsBinary32 } from "../ts/engine.ts";
 import { ENGINE_PROCESSOR, FAILED_MARKER, MARKER_PERIOD, SOURCE_STOPPED, TAP_PROCESSOR } from "../ts/protocol.ts";
 import { Counted, created } from "./counted.ts";
-import { engineFunctions, handMadeBytes, type HandMadeFunction, LIVE_VECTOR, PRECISION_NAMES, READY, SAMPLE_RATES, SILENT_PATCH, SINE_PATCH, UNKNOWN_BOX, wasmBytes } from "./fixtures.ts";
+import { engineFunctions, FULL_SCALE_PEAK, handMadeBytes, type HandMadeFunction, LIVE_VECTOR, PRECISION_NAMES, READY, SAMPLE_RATES, SILENT_PATCH, SINE_PATCH, UNKNOWN_BOX, wasmBytes } from "./fixtures.ts";
 import { loadProcessors, processorClass, type Processor, type ProcessorClass } from "./worklet.ts";
 
 /** The sample rate of the fake worklet scope, in hertz, restored after a test changes it. */
@@ -294,7 +294,7 @@ describe("engine processor output stage", () => {
     expect(peak(sameAs(node, reference, 400))).toBeLessThanOrEqual(10 ** (-6 / 20));
     node.port.onmessage?.({ data: { type: "protect", protect: false } });
     reference.setProtected(false);
-    expect(peak(sameAs(node, reference, 400))).toBeGreaterThan(0.999);
+    expect(peak(sameAs(node, reference, 400))).toBeGreaterThanOrEqual(FULL_SCALE_PEAK);
     expect(node.port.posted).toStrictEqual([READY, { type: "lookaheadApplied", lookahead: 1 }]);
   });
 

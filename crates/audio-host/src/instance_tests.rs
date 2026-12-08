@@ -648,6 +648,38 @@ fn switches_the_protection_of_a_loaded_limiter() {
     );
 }
 
+/// `2^power`, exactly, for a power of a normal binary64.
+fn two_to(power: i64) -> f64 {
+    let biased = power.checked_add(1_023).expect("a small power");
+    f64::from_bits(u64::try_from(biased).expect("a normal power") << 52_u32)
+}
+
+/// The least peak of [`MONO`]'s 440 Hz sine at 48 kHz, rendered raw in binary32 over whole
+/// periods and up to ten seconds: each crest lies within half a frame's step of a frame, `x =
+/// π · 440 / 48,000` radians, where the sine is at least `cos x ≥ 1 - x²/2`; less the
+/// oscillator's error in binary32, below 2^-21 (`full_scale_leaves_room_for_the_oscillator`).
+fn full_scale() -> f64 {
+    let step = core::f64::consts::PI * 440.0_f64 / 48_000.0_f64;
+    1.0_f64 - step * step / 2.0_f64 - two_to(-21)
+}
+
+#[test]
+fn full_scale_leaves_room_for_the_oscillator() {
+    // osc~'s bound in binary32 (its tests' `bound`): the sine's roundings, 2^-22 + 2^-24 +
+    // 2^-33, its phase over ten seconds at 48 kHz, 2π · 480,000 · 2^-52, its evaluation,
+    // 2^-48: below 2^-21, with room for the rounding of `full_scale` itself.
+    let error = two_to(-22)
+        + two_to(-24)
+        + two_to(-33)
+        + core::f64::consts::TAU * 480_000.0_f64 * two_to(-52)
+        + two_to(-48);
+    assert!(error < two_to(-21), "{error}");
+    // Above the default ceiling, 10^(-1/20), so that a limited sine cannot pass for it, and
+    // within a thousandth of the crest.
+    let floor = full_scale();
+    assert!(floor > 0.999_f64 && floor < 1.0_f64, "{floor}");
+}
+
 /// The largest magnitude of `blocks` blocks of the loaded engine's first channel, binary32,
 /// widened to binary64.
 fn peak(instance: &mut Instance, blocks: usize) -> f64 {
@@ -668,7 +700,7 @@ fn protects_what_it_is_told_to_and_accepts_a_lookahead_at_its_maximum() {
     );
     assert!(load_mono(&mut instance), "a switchable load");
     assert!(
-        peak(&mut instance, 100) > 0.999_f64,
+        peak(&mut instance, 100) >= full_scale(),
         "raw first: the sine at full scale"
     );
     assert!(instance.protect(1), "protected");
@@ -680,7 +712,7 @@ fn protects_what_it_is_told_to_and_accepts_a_lookahead_at_its_maximum() {
     );
     assert!(instance.protect(0), "raw");
     let _back = peak(&mut instance, 750);
-    assert!(peak(&mut instance, 100) > 0.999_f64, "full scale again");
+    assert!(peak(&mut instance, 100) >= full_scale(), "full scale again");
 }
 
 #[test]

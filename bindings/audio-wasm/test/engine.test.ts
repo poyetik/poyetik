@@ -3,7 +3,7 @@ import { ABI_VERSION, DEFAULT_LIMITER, DETECTORS, EngineTrap, MAX_LOOKAHEAD, MAX
 import { DEFAULT_ENGINE_BLOCK, ENGINE_BLOCKS } from "../ts/blocks.ts";
 import { interleave, interleave64, renderHash, STRICT } from "../ts/hash.ts";
 import { Counted, created } from "./counted.ts";
-import { CORPUS, IEEE_SUBNORMALS, INVALID_LIVE, LIVE_VECTOR, liveRefusal, engineFunctions, HOST_BUFFER_SIZES, FUNCTIONS, oscillators, PATCH_NAMES, PRECISION_NAMES, REFERENCES, SAMPLE_RATES, SILENT_PATCH, SINE_PATCH, UNKNOWN_BOX, handMadeModule, NAN_BITS, REPORT_ADDRESS, type HandMadeFunction, reference, wasmBytes, wasmBytesOf, type CorpusCase } from "./fixtures.ts";
+import { CORPUS, FULL_SCALE_PEAK, IEEE_SUBNORMALS, INVALID_LIVE, LIVE_VECTOR, liveRefusal, engineFunctions, HOST_BUFFER_SIZES, FUNCTIONS, oscillators, PATCH_NAMES, PRECISION_NAMES, REFERENCES, SAMPLE_RATES, SILENT_PATCH, SINE_PATCH, UNKNOWN_BOX, handMadeModule, NAN_BITS, REPORT_ADDRESS, type HandMadeFunction, reference, wasmBytes, wasmBytesOf, type CorpusCase } from "./fixtures.ts";
 
 /** The built engine module, compiled once and instantiated afresh by every test. */
 const module = new WebAssembly.Module(wasmBytes());
@@ -877,10 +877,24 @@ describe("the output stage", () => {
     expect([Object.isFrozen(DEFAULT_LIMITER), Object.isFrozen(RAW_OUTPUT), Object.isFrozen(PROTECTED_OUTPUT)]).toStrictEqual([true, true, true]);
   });
 
+  test("derives the full-scale peak of the sine case with room for the oscillator", () => {
+    // The case is a 440 Hz sine, at the rate of these tests.
+    expect(JSON.parse(new TextDecoder().decode(SINE_PATCH))).toMatchObject({ nodes: [{ box: "osc~", params: { frequency: 440 } }, { box: "dac~" }] });
+    expect(RATE).toBe(48_000);
+    // osc~'s bound in binary32 (its tests' `bound`): the sine's roundings, 2^-22 + 2^-24 +
+    // 2^-33, its phase over ten seconds at 48 kHz, 2π · 480,000 · 2^-52, its evaluation, 2^-48:
+    // below 2^-21, with room for the rounding of the constant itself.
+    const error = 2 ** -22 + 2 ** -24 + 2 ** -33 + 2 * Math.PI * 480_000 * 2 ** -52 + 2 ** -48;
+    expect(error).toBeLessThan(2 ** -21);
+    // Above the default ceiling, so that a limited sine cannot pass for it, below the crest.
+    expect(FULL_SCALE_PEAK).toBeGreaterThan(0.999);
+    expect(FULL_SCALE_PEAK).toBeLessThan(1);
+  });
+
   test("is raw by default: no latency, the sine at full scale", () => {
     const engine = WasmEngine.create(module, SINE_PATCH, RATE, "binary32");
     expect(engine.latency).toBe(0);
-    expect(peak(engine, 4_800)).toBeGreaterThan(0.999);
+    expect(peak(engine, 4_800)).toBeGreaterThanOrEqual(FULL_SCALE_PEAK);
   });
 
   test("sets nothing for a raw stage, which has no limiter: a fresh instance builds one", () => {
@@ -1015,11 +1029,11 @@ describe("the output stage", () => {
   test("switches its protection by a crossfade, raw first when switchable", () => {
     const engine = WasmEngine.create(module, SINE_PATCH, RATE, "binary32", { ...PROTECTED_OUTPUT, mode: "switchable" });
     expect(engine.latency).toBe(256);
-    expect(peak(engine, 4_800, 256)).toBeGreaterThan(0.999);
+    expect(peak(engine, 4_800, 256)).toBeGreaterThanOrEqual(FULL_SCALE_PEAK);
     engine.setProtected(true);
     expect(peak(engine, 48_000, 24_000)).toBeLessThanOrEqual(CEILING);
     engine.setProtected(false);
-    expect(peak(engine, 48_000, 24_000)).toBeGreaterThan(0.999);
+    expect(peak(engine, 48_000, 24_000)).toBeGreaterThanOrEqual(FULL_SCALE_PEAK);
   });
 
   test("keeps a protected stage protected, refusing to switch it to raw", () => {
@@ -1034,7 +1048,7 @@ describe("the output stage", () => {
     for (const action of [() => { engine.setProtected(true); }, () => { engine.setLimiter(DEFAULT_LIMITER); }]) {
       expect(detail(thrownBy(action))).toBe("the output stage is raw: it has no limiter to set");
     }
-    expect(peak(engine, 4_800)).toBeGreaterThan(0.999);
+    expect(peak(engine, 4_800)).toBeGreaterThanOrEqual(FULL_SCALE_PEAK);
   });
 
   test.each(["engine_output"])("refuses an answer of %s neither 1 nor 0 as a module error", (name) => {

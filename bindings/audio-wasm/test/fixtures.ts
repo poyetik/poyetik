@@ -57,6 +57,15 @@ export const READY = { type: "ready", subnormals: IEEE_SUBNORMALS } as const;
 /** The patch file of the sine-440 case, byte for byte: never parsed and written again. */
 export const SINE_PATCH = new Uint8Array(readFileSync(new URL("patches/sine-440.json", CONFORMANCE)));
 
+/**
+ * The least peak of {@link SINE_PATCH}'s 440 Hz sine at 48 kHz, rendered raw in binary32 over
+ * whole periods and up to ten seconds: each crest lies within half a frame's step of a frame,
+ * `x = π · 440 / 48,000` radians, where the sine is at least `cos x ≥ 1 - x²/2`; less the
+ * oscillator's error in binary32, below 2^-21 (`engine.test.ts`, "derives the full-scale peak
+ * of the sine case with room for the oscillator").
+ */
+export const FULL_SCALE_PEAK = 1 - ((Math.PI * 440) / 48_000) ** 2 / 2 - 2 ** -21;
+
 /** A case of the conformance corpus, read from its files. */
 export interface CorpusCase {
   /** Name of the case: its file name without `.json`, shared by its patch and its reference. */
