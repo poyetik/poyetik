@@ -231,13 +231,17 @@ fn reserves_64_kib_of_stack_a_level() {
     // Exact at each end of the domain (finding A5-11 of the second deep
     // review of WGSL block 1): a depth is at most 16,384 levels, so no size saturates.
     for (depth, bytes, what) in [
-        (Depth::at_most(1).expect("a depth"), 65_536, "a level"),
+        (
+            Depth::at_most(1).expect("a depth"),
+            327_680,
+            "a level on its base: 320 KiB",
+        ),
         (
             Depth::DEFAULT,
-            256_usize << 20_u32,
-            "the default depth: 256 MiB",
+            268_697_600,
+            "the default depth: 256 MiB on its base",
         ),
-        (Depth::MOST, 1_usize << 30_u32, "the deepest: 1 GiB"),
+        (Depth::MOST, 1_074_003_968, "the deepest: 1 GiB on its base"),
     ] {
         assert_eq!(depth.stack(), bytes, "{what}");
     }
@@ -284,8 +288,8 @@ fn a_depth_is_from_one_level_to_the_most() {
     assert_eq!(Depth::at_most(u32::MAX), None, "far past it");
     assert_eq!(Depth::DEFAULT.levels(), 4_096, "by default");
     assert_eq!(Depth::default(), Depth::DEFAULT, "the default");
-    assert_eq!(Depth::DEFAULT.stack(), 256_usize << 20_u32, "256 MiB");
-    assert_eq!(Depth::MOST.stack(), 1_usize << 30_u32, "1 GiB");
+    assert_eq!(Depth::DEFAULT.stack(), 268_697_600, "256 MiB and 256 KiB");
+    assert_eq!(Depth::MOST.stack(), 1_074_003_968, "1 GiB and 256 KiB");
 }
 
 /// A deterministic source of choices for the law below: xorshift64, seeded, so that a
@@ -1096,6 +1100,20 @@ fn counts_functions_named_anywhere() {
             at: past.rfind("fn").expect("a function"),
         }),
         "the third, refused at its name"
+    );
+}
+
+#[test]
+fn states_the_base_s_margin_as_the_record_and_the_constant_give_it() {
+    // From the record's figures ("Stack of a source's base", the WGSL tools workspace's
+    // README: run 48022898963 on CI's x86_64 Linux) and `STACK_BASE`, rounded down as its
+    // doc says: the 133 KiB of two `else if` links, the most an ordinary source took.
+    let base = u64::try_from(super::STACK_BASE).expect("a size");
+    let most = 133_u64 * 1_024;
+    assert_eq!(base.saturating_mul(10) / most, 19, "1.9");
+    assert!(
+        include_str!("depth.rs").contains("256 KiB, 1.9 times the 133 KiB"),
+        "the doc states the ratio"
     );
 }
 

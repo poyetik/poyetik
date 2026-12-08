@@ -425,7 +425,7 @@ fn says_a_refused_thread_with_its_stack_and_the_system_s_words() {
     );
     assert_eq!(
         refused.of_file("a.wgsl"),
-        "a.wgsl: no thread: the system refused a thread of 268435456 bytes of stack for naga: \
+        "a.wgsl: no thread: the system refused a thread of 268697600 bytes of stack for naga: \
          no\\u{a}room",
         "one line, the file named"
     );
@@ -433,7 +433,7 @@ fn says_a_refused_thread_with_its_stack_and_the_system_s_words() {
         validate_spawned(VALID, Depth::MOST, crate::Breadth::DEFAULT, refuse)
             .expect_err("refused")
             .to_string(),
-        "no thread: the system refused a thread of 1073741824 bytes of stack for naga: \
+        "no thread: the system refused a thread of 1074003968 bytes of stack for naga: \
          no\\u{a}room",
         "the stack of the depth asked"
     );

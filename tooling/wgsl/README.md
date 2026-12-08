@@ -103,6 +103,23 @@ shared with other work.
   ends, `Kernel::new` on inferred types and constants (the run was cut by its time limit), and
   the drop of a kernel's module by wgpu. The tests at the limits, which the coverage step and
   CI's lavapipe run too, observe on each platform that the stack holds.
+- **Stack of a source's base** (2026-12-08). CI's first run of the suite on its x86_64 Linux
+  runner (run 48002960240) aborted the unit tests with a stack overflow of naga's thread, in
+  the debug and the coverage builds, where a stack of 64 KiB a level and no base had held on
+  the Mac. A first diagnosis blamed the depth: by the same bisection, on x86_64 under Rosetta
+  standing in for Linux (the same code generation) and on aarch64, in debug and coverage
+  builds, every stage of naga (parse, validation, the SPIR-V, MSL and HLSL writers, and the
+  SPIR-V of wgpu-hal 30.0.2's Vulkan backend with and without wgpu's debug flags) takes at
+  most 6.5 KB a level of an expression and 39.6 KB a link of `else if` on either, within
+  `STACK_PER_LEVEL`; and on CI, lavapipe compiled every construct at its limit at depths of
+  1,024 and 4,096 levels in the calling thread (run 48022898963). The overflow was the base:
+  with the deep tests left out, the test at the smallest depths still overflowed (run
+  48016745893), and the smallest raw thread stacks on which naga parses and validates
+  ordinary sources are, on CI's Linux (run 48022898963), 59 KiB for a plain function, 70 KiB
+  for a storage binding written once and 133 KiB for a function with two `else if` links,
+  against 33, 49 and 113 KiB on an Apple M2 Pro: a depth of 1 gave 64 KiB. So naga's stack
+  is `STACK_BASE`, 256 KiB, 1.9 times the most measured, then 64 KiB a level. Measured on
+  lavapipe only among Linux's drivers; Windows is not measured.
 - **naga's parse time** (2026-11-26, load 1.6 to 3.4, medians of 3 runs a size, their spread
   within 5% above 5 ms). naga 30.0.2's `parse_str`, timed alone on sources of one shape, grows
   with the square of the functions of a source and of the expressions of one function or of the

@@ -29,8 +29,8 @@ mod tests;
 /// a storage array (`var<storage, read_write> o: array<u32>`) and writing to it, its
 /// templates and its index counted as levels.
 ///
-/// naga reads a source on a stack of 64 KiB a level of it ([`Depth::stack`]): reserved, and
-/// used only by a source that deep. A system that commits a thread's stack when it reserves
+/// naga reads a source on a stack of 256 KiB, its base, and 64 KiB a level of it
+/// ([`Depth::stack`]): reserved, and used only by a source that deep. A system that commits a thread's stack when it reserves
 /// it (strict overcommit, a tight limit of the address space) may refuse it, as
 /// [`Stage::Thread`](crate::Stage::Thread), whatever the source; sizing the stack from the
 /// levels a source reaches is roadmap #46 step 35. A depth bounds the stack, not the time,
@@ -39,10 +39,11 @@ mod tests;
 pub struct Depth(u32);
 
 impl Depth {
-    /// The depth of every call that names none: 4,096 levels, on 256 MiB of stack.
+    /// The depth of every call that names none: 4,096 levels, on 256 MiB of stack and its
+    /// base of 256 KiB.
     pub const DEFAULT: Self = Self(4_096);
 
-    /// The deepest allowed: 16,384 levels, on 1 GiB of stack.
+    /// The deepest allowed: 16,384 levels, on 1 GiB of stack and its base of 256 KiB.
     pub const MOST: Self = Self(16_384);
 
     /// A depth of `levels`, if it is one: from 1 to [`Depth::MOST`].
@@ -61,11 +62,15 @@ impl Depth {
         self.0
     }
 
-    /// The stack naga is given for a source this deep, in bytes: 64 KiB a level, reserved,
-    /// and used only by a source that deep.
+    /// The stack naga is given for a source this deep, in bytes: a base of 256 KiB, then
+    /// 64 KiB a level, reserved, and used only by a source that deep.
     #[must_use]
     pub fn stack(self) -> usize {
-        usize::try_from(self.0).map_or(usize::MAX, |levels| levels.saturating_mul(STACK_PER_LEVEL))
+        usize::try_from(self.0).map_or(usize::MAX, |levels| {
+            levels
+                .saturating_mul(STACK_PER_LEVEL)
+                .saturating_add(STACK_BASE)
+        })
     }
 }
 
@@ -144,6 +149,13 @@ impl Default for Breadth {
 /// times less than the depth's stack, rounded down to a hundredth; what declarations and
 /// braces take is not measured.
 pub(crate) const STACK_PER_LEVEL: usize = 64 * 1024;
+
+/// The stack naga's work takes whatever the depth of its source, given beside the levels':
+/// 256 KiB, 1.9 times the 133 KiB the most measured, an ordinary source of two `else if`
+/// links, took on CI's `x86_64` Linux runner, rounded down to a tenth (the WGSL tools
+/// workspace's README, "Measurements", "Stack of a source's base": the figures, their runs,
+/// and how a depth of 1 overflowed on Linux where 64 KiB a level and no base held on macOS).
+pub(crate) const STACK_BASE: usize = 256 * 1024;
 
 /// Runs `work` on a thread of the stack a source no deeper than `depth` needs, which also
 /// drops there whatever `work` builds and does not hand out, so that naga's recursion, in
