@@ -271,7 +271,8 @@ pub const RUNNER: &str = "ubuntu-24.04";
 pub(crate) const WINDOWS_RUNNER: &str = "windows-2025";
 
 /// The timeout of the Windows job, in minutes: two cold builds of wgpu's tree and the tests
-/// on WARP, a guard against a hung job until a run measures it.
+/// on WARP, a guard against a hung job until the job's first green run measures it (#53
+/// step 2).
 pub(crate) const WINDOWS_TIMEOUT: u32 = 90;
 
 /// WARP, Direct3D 12's software adapter, which the Windows job's tests run on: the version
@@ -620,10 +621,15 @@ fn split_downloads() -> Vec<String> {
 /// The Windows job, held by `full` (a full run only, like the final job): the Windows part
 /// ([`Part::Windows`]) on [`WINDOWS_RUNNER`], its tests on the pinned [`WARP`], downloaded
 /// and checked in the runner's temporary directory, outside the working tree the part
-/// records, then copied beside the test programs ([`warp_dirs`]) and removed in the step that runs the check,
-/// whatever it found, its exit code kept, before the Rust cache saves them (no condition
-/// of its own, so the workflow holds only [`WORKFLOW_CONDITIONS`]). It installs only what the part's preflight requires: git and grep
-/// come with the runner's image, rustup's toolchain is the pinned one.
+/// records, then copied beside the test programs ([`warp_dirs`]) and removed in the step
+/// that runs the check, whatever it found, its exit code kept. Its Rust cache is saved on a
+/// green job only (`cache-on-failure: false`): a job that fails, times out or is cancelled
+/// before the removal saves nothing, so that WARP, a test-only tool Microsoft's license lets
+/// no one distribute, is never cached, with no condition of its own (the workflow holds only
+/// [`WORKFLOW_CONDITIONS`]). The package, a zip, is unpacked by Windows' own `tar`
+/// (bsdtar, in System32), since the `tar` of the job's bash, Git's GNU tar, reads no zip.
+/// It installs only what the part's preflight requires: git and grep come with the runner's
+/// image, rustup's toolchain is the pinned one.
 pub(crate) fn windows_job(full: &str) -> Vec<String> {
     let windows = Part::Windows.name();
     let (version, sha256) = WARP;
@@ -652,7 +658,7 @@ pub(crate) fn windows_job(full: &str) -> Vec<String> {
     ];
     lines.extend(ApartWorkspace::ALL.map(|apart| format!("            {} -> target", apart.dir())));
     lines.extend([
-        "          cache-on-failure: true".to_owned(),
+        "          cache-on-failure: false".to_owned(),
         format!("      - name: Install WARP {version}, pinned"),
         "        shell: bash".to_owned(),
         "        run: |".to_owned(),
@@ -661,7 +667,7 @@ pub(crate) fn windows_job(full: &str) -> Vec<String> {
         ),
         "          cd \"$RUNNER_TEMP\"".to_owned(),
         format!("          echo \"{sha256}  warp.nupkg\" | sha256sum -c"),
-        format!("          tar -xf warp.nupkg {WARP_DLL}"),
+        format!("          /c/Windows/System32/tar.exe -xf warp.nupkg {WARP_DLL}"),
         format!("          sha256sum {WARP_DLL}"),
         "          cd \"$GITHUB_WORKSPACE\"".to_owned(),
         format!(

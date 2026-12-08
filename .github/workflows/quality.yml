@@ -268,14 +268,14 @@ jobs:
           workspaces: |
             crates/visual-gpu -> target
             tooling/wgsl -> target
-          cache-on-failure: true
+          cache-on-failure: false
       - name: Install WARP 1.0.22, pinned
         shell: bash
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/warp.nupkg" https://www.nuget.org/api/v2/package/Microsoft.Direct3D.WARP/1.0.22
           cd "$RUNNER_TEMP"
           echo "afc058f4d1066edc4231a38f3ab3592b1930f7287d4ac700e6a056e0874bb0be  warp.nupkg" | sha256sum -c
-          tar -xf warp.nupkg build/native/bin/x64/d3d10warp.dll
+          /c/Windows/System32/tar.exe -xf warp.nupkg build/native/bin/x64/d3d10warp.dll
           sha256sum build/native/bin/x64/d3d10warp.dll
           cd "$GITHUB_WORKSPACE"
           for dir in crates/visual-gpu/target/debug crates/visual-gpu/target/debug/deps tooling/wgsl/target/debug tooling/wgsl/target/debug/deps; do mkdir -p "$dir"; cp "$RUNNER_TEMP/build/native/bin/x64/d3d10warp.dll" "$dir"; done

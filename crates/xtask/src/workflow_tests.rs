@@ -747,6 +747,8 @@ fn runs_the_windows_part_on_a_pinned_warp_removed_before_the_cache_saves_it() {
          https://www.nuget.org/api/v2/package/Microsoft.Direct3D.WARP/1.0.22",
         "          echo \"afc058f4d1066edc4231a38f3ab3592b1930f7287d4ac700e6a056e0874bb0be  \
          warp.nupkg\" | sha256sum -c",
+        "          cache-on-failure: false",
+        "          /c/Windows/System32/tar.exe -xf warp.nupkg build/native/bin/x64/d3d10warp.dll",
         "          sha256sum build/native/bin/x64/d3d10warp.dll",
         &format!(
             "          for dir in {dirs}; do mkdir -p \"$dir\"; cp \
@@ -760,8 +762,9 @@ fn runs_the_windows_part_on_a_pinned_warp_removed_before_the_cache_saves_it() {
     ] {
         assert!(
             job.iter().any(|found| found == line),
-            "the pinned WARP, checked, logged, copied beside the test programs, then removed \
-             in the check's own step, its exit code kept: {line}"
+            "the pinned WARP, checked, unpacked by Windows' tar, logged, copied beside the test \
+             programs, then removed in the check's own step, its exit code kept, the cache saved \
+             only by a green job: {line}"
         );
     }
     assert_eq!(

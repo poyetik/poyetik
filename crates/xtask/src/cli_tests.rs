@@ -2255,11 +2255,11 @@ fn refuses_usage_errors_in_one_line() {
         (vec!["check", "--full", "--gates"], CHECK_USAGE),
         (
             vec!["check", "--full", "--part", "mutation-12"],
-            "unknown part \"mutation-12\": not one of the parts the full check lists",
+            "unknown part \"mutation-12\": neither a part the full check lists nor a platform part",
         ),
         (
             vec!["check", "--full", "--part", "tooling/config"],
-            "unknown part \"tooling/config\": not one of the parts the full check lists",
+            "unknown part \"tooling/config\": neither a part the full check lists nor a platform part",
         ),
         (vec!["list", "x"], LIST_USAGE),
         (vec!["list", "--full", "--full"], LIST_USAGE),

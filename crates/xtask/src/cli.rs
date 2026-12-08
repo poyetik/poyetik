@@ -43,7 +43,9 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         whatever fails, then every failure is reported. With --full
                         --part <part>, only that part, as one CI job runs it (the
                         parts together run every check once; the final part reads
-                        the unviable mutants of every mutation part)
+                        the unviable mutants of every mutation part); --part
+                        windows, the one platform part, outside that list, repeats the
+                        tests of the workspaces apart on Windows (CI's full runs only)
   check --gates         run the preflight and the static gates of either mode only,
                         every one whatever fails, their tool runs included (rustdoc,
                         cargo-deny, the frozen JavaScript install, pnpm audit,
@@ -905,7 +907,7 @@ fn command(args: &[String], runner: &mut dyn Runner) -> Result<Task, Failure> {
                 .find(|part| part.name() == *name)
                 .map(Task::CheckPart)
                 .ok_or_else(|| {
-                    format!("unknown part \"{name}\": not one of the parts the full check lists")
+                    format!("unknown part \"{name}\": neither a part the full check lists nor a platform part")
                 })
         }
         [command, options @ ..] if command == "bless" => {

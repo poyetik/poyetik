@@ -3073,6 +3073,10 @@
         {
           "title": "The DirectX 12 shader compiler chosen explicitly, the same for the GPU renderer and the harness (FXC, or DXC linked statically or loaded from a stated path), never searched for on the DLL search path, tested on the Windows job; before the suite's publication (#52)",
           "done": false
+        },
+        {
+          "title": "A run of some parts runs the Windows part: the marker [ci windows] (and a run by hand given it) starts the Windows job alone, its condition naming the part, so that the job is debugged without a full run; until then cargo xtask's usage names the part, which runs on CI's full runs only",
+          "done": false
         }
       ]
     },
