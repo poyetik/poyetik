@@ -2,7 +2,7 @@ use core::f64::consts::{PI, TAU};
 
 use audio_core::SampleRate;
 
-use super::{Complex, PADDING, WINDOW, fft, spectrum, window};
+use super::{Complex, PADDING, WINDOW, fft, spectrum, window, window_sum};
 use crate::measure::{MAX_FRAMES, MeasureError};
 
 /// 48 kHz.
@@ -437,4 +437,42 @@ fn reads_up_to_twice_a_component_beside_an_edge() {
         beside > 0.97_f64 && beside <= 1.0_f64,
         "{beside}: about twice 0.5"
     );
+}
+
+/// `value`, a positive `f64` from `2^-18` and below `2^56` (so its last bit lies at or above
+/// `2^-70`), in units of `2^-70`, exactly, which an `i128` holds.
+fn fixed(value: f64) -> i128 {
+    let bits = value.to_bits();
+    let exponent = i32::try_from(bits >> 52_u32).expect("eleven bits");
+    let mantissa = i128::from((bits & 0x000f_ffff_ffff_ffff_u64) | (1_u64 << 52_u32));
+    // The biased exponent less 1075 (the bias and the mantissa's width), plus 70.
+    let shift = exponent
+        .checked_sub(1005_i32)
+        .expect("an exponent of at least -18");
+    assert!(
+        (0_i32..=73_i32).contains(&shift),
+        "{value}: from 2^-18, below 2^56"
+    );
+    mantissa << u32::try_from(shift).expect("not negative")
+}
+
+#[test]
+fn sums_the_window_within_an_ulp_where_a_plain_sum_does_not() {
+    // At the longest signal, the exact sum of the weights, in integers: every weight is at
+    // least a0 - a1 + a2 - a3 > 2^-15, so its bits lie at or above 2^-67, and the sum of
+    // 2^17 of them below 2^87.
+    let weights = window(MAX_FRAMES);
+    let exact: i128 = weights.iter().map(|&weight| fixed(weight)).sum();
+    let off = |sum: f64| (fixed(sum) - exact).abs();
+    // Within 2^-52 of the sum: `off · 2^52 ≤ exact`.
+    assert!(
+        off(window_sum(&weights)) << 52_u32 <= exact,
+        "compensated: {}",
+        off(window_sum(&weights))
+    );
+    // The control: a plain sum is farther than that, so a plain sum fails the check above.
+    let plain = weights
+        .iter()
+        .fold(0.0_f64, |total, &weight| total + weight);
+    assert!(off(plain) << 52_u32 > exact, "plain: {}", off(plain));
 }

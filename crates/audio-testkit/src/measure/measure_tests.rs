@@ -5,8 +5,8 @@ use serde_json::Value;
 
 use super::{
     CONDITIONING_MAX, Component, FLOOR, HARMONICS, Harmonics, JACOBI_ITERATIONS, MAX_FRAMES,
-    MeasureError, Measurements, Quality, Sum, Unknown, basis, components, cycles, measure,
-    sine_bounds, solve, spectrum, split, unknowns, whole_turns,
+    MeasureError, Measurements, PADDING, Quality, Sum, Unknown, WINDOW, basis, components, cycles,
+    measure, sine_bounds, solve, spectrum, split, unknowns, whole_turns,
 };
 
 /// The known-answer vectors of the specification, shared with the oracle and computed
@@ -621,35 +621,118 @@ fn evaluates_the_basis_at_a_phase() {
     }
 }
 
+/// `|fl(2π) - 2π|`: `TAU` is 6.283185307179586231995926937088…, `2π` is
+/// 6.283185307179586476925286766559…; their difference, rounded up.
+const TAU_ERROR: f64 = 2.449_293_598_294_707e-16_f64;
+
+/// The larger of two bounds, both positive.
+fn larger(first: f64, second: f64) -> f64 {
+    if first < second { second } else { first }
+}
+
+/// The bounds of `spec/measurements.md`, "Error of the measurements", each relative to
+/// `peak + Σ|c|`: a fit's amplitude and the root mean square of its residual, for a fit of
+/// `unknowns` unknowns.
+fn fit_errors(unknowns: f64) -> (f64, f64) {
+    let unit = libm::exp2(-53.0_f64);
+    let rho = CONDITIONING_MAX;
+    // 1. A basis value of order k ≤ HARMONICS: the phase within 2u cycle, k·φ within 3ku,
+    // the angle's product within 2π·unit (checked below), the cosine or sine within unit.
+    let beta = TAU * (3.0_f64 * f64::from(HARMONICS) + 1.0_f64) * unit + unit;
+    // 2. An entry of the scaled Gram matrix: products within 2β + β² + unit, compensated sums
+    // within 2u, both on at most N terms scaled by at most 2/N, then two roundings of an
+    // entry of at most 1 + ρ.
+    let entry = 2.0_f64 * (2.0_f64 * beta + beta * beta + 3.0_f64 * unit)
+        + 2.0_f64 * unit * (1.0_f64 + rho);
+    // A coefficient, in units of `Σ|c|` (the Gram matrix's error against the solution, times
+    // √2, then its final rounding) and of `peak` (the right-hand side's, the Jacobi
+    // iterations' own rounding, the iterations left over); the second-order term of
+    // `Σ|c|` against the exact coefficients' sum, 2^-30 of the first.
+    let iterations = f64::from(JACOBI_ITERATIONS);
+    let on_coefficients = 2.0_f64.sqrt() * entry / (1.0_f64 - rho) + unit;
+    let on_peak = 2.0_f64 * (beta + 4.0_f64 * unit) / (1.0_f64 - rho)
+        + 2.0_f64 * (unknowns + 1.0_f64) * unit / ((1.0_f64 - rho) * (1.0_f64 - rho))
+        + 6.0_f64 * libm::pow(rho, iterations);
+    let second = libm::exp2(-30.0_f64) * on_coefficients;
+    let coefficient = larger(on_coefficients, on_peak) + second;
+    // 3. An amplitude, `√(a² + b²)`: √2 coefficients' errors and three roundings.
+    let amplitude = 2.0_f64.sqrt() * coefficient + 3.0_f64 * unit;
+    // 4. A residual sample: every coefficient's error, the basis values', the model's
+    // evaluation; its root mean square three roundings more.
+    let residual = unknowns * coefficient + beta + (unknowns + 1.0_f64) * unit;
+    (amplitude, residual + 3.0_f64 * unit)
+}
+
+/// The bound of a spur's amplitude, relative to `peak + Σ|c|`: twice the sine fit's
+/// residual error per sample, the window's error, the amplitude's roundings and the FFT's.
+fn spur_error() -> f64 {
+    let unit = libm::exp2(-53.0_f64);
+    let sine_fit = 3.0_f64;
+    let residual = {
+        let (_, rms) = fit_errors(sine_fit);
+        rms - 3.0_f64 * unit
+    };
+    let [a0, a1, a2, a3] = WINDOW;
+    // A window value: each angle within 2πk(3u + τ/2π), its cosine within unit, the products
+    // and the three sums within unit each.
+    let term = |order: f64, coefficient: f64| {
+        coefficient * (TAU * order * (3.0_f64 * unit + TAU_ERROR / TAU) + unit)
+    };
+    let window = term(1.0_f64, a1)
+        + term(2.0_f64, a2)
+        + term(3.0_f64, a3)
+        + (a0 + a1 + a2 + a3) * unit
+        + 3.0_f64 * unit;
+    // The FFT (Higham, 2002, theorem 24.2): twiddles within μ, each from one rounding of an
+    // angle below π, TAU's error and a cosine or sine within unit.
+    let points = (PADDING * MAX_FRAMES).next_power_of_two();
+    let stages = f64::from(points.ilog2());
+    let mu = 2.0_f64.sqrt() * (core::f64::consts::PI * unit + TAU_ERROR / 2.0_f64 + unit);
+    let gamma = 4.0_f64 * unit / (1.0_f64 - 4.0_f64 * unit);
+    let eta = mu + gamma * (2.0_f64.sqrt() + mu);
+    let relative = stages * eta / (1.0_f64 - stages * eta);
+    let transform = relative * 2.0_f64 * (2.0_f64 * f64::from(PADDING)).sqrt() / a0;
+    2.0_f64 * residual + 2.0_f64 * (window / a0 + unit) + 10.0_f64 * unit + transform
+}
+
 #[test]
 fn bounds_its_own_error_by_the_floor() {
-    // The derivation of `spec/measurements.md`, "Error of the measurements", term by term:
-    // the phase of order k errs by at most k·2^-51 + 2^-53 cycle, so a basis value by
-    // 2π·(HARMONICS·2^-51 + 2^-53) + 2^-52 (the sine or cosine itself);
-    let basis_error = TAU * (f64::from(HARMONICS) * libm::exp2(-51.0_f64) + libm::exp2(-53.0_f64))
-        + libm::exp2(-52.0_f64);
-    // a model of K ≤ 2·(HARMONICS + 1) values and the sample errs by (K + 1)·2^-53 of the
-    // sum of their magnitudes;
-    let unknowns = 2.0_f64 * (f64::from(HARMONICS) + 1.0_f64);
-    let evaluation = (unknowns + 1.0_f64) * libm::exp2(-53.0_f64);
-    // the scaled normal equations `Ĝ y = b` err, entry by entry, by at most 2·(2β + 2^-52)
-    // (products of two basis values, each within β, then compensated sums within 2^-52;
-    // the scaled entries are at most 2 in magnitude), so a row of `Ĝ` by K times that, and
-    // `b` by β·√(2N)·peak (each product has one basis value) plus the rounding of those
-    // products and their compensated sum, 2^-53 and 2^-52 of it; as `‖Ĝ⁻¹‖∞ ≤ 1/(1 - ρ)`,
-    // the coefficients `c = s·y` err by at most
-    // `(K·2·(2β + 2^-52)·Σ|c| + (2β + 2^-53 + 2^-52)·peak) / (1 - ρ)`, plus the Jacobi
-    // iterations left over (`ρ^T` of three times the right-hand side);
-    let rows = unknowns * 2.0_f64 * (2.0_f64 * basis_error + libm::exp2(-52.0_f64));
-    let right = 2.0_f64 * basis_error + libm::exp2(-53.0_f64) + libm::exp2(-52.0_f64);
-    let solve = (rows + right) / (1.0_f64 - CONDITIONING_MAX)
-        + libm::pow(CONDITIONING_MAX, f64::from(JACOBI_ITERATIONS)) * 3.0_f64;
-    // and the spectrum errs by log2(M)·5·2^-53 of its norm (Higham, 2002, theorem 24.2),
-    // at most 23 stages, times √(M/N)·2/Σw·√N ≤ 2·√8/0.358 at most.
-    let transform =
-        23.0_f64 * 5.0_f64 * libm::exp2(-53.0_f64) * 2.0_f64 * 8.0_f64.sqrt() / 0.358_f64;
-    let total = basis_error + evaluation + solve + transform;
-    assert!(total <= FLOOR, "{total} above the floor {FLOOR}");
+    // The derivation of `spec/measurements.md`, "Error of the measurements": each
+    // amplitude, root mean square and spur bounded from the constants, for the sine fit
+    // (DC and the fundamental, 3 unknowns) and the harmonic fit (DC and up to HARMONICS
+    // orders, at most 2·HARMONICS + 1 unknowns).
+    let unit = libm::exp2(-53.0_f64);
+    // The angle's product: half an ulp of a value below 2π, and TAU's own error.
+    assert!(
+        libm::exp2(-51.0_f64) + TAU_ERROR <= TAU * unit,
+        "within 2π·unit"
+    );
+    assert!(
+        TAU_ERROR < libm::exp2(-51.0_f64),
+        "below half an ulp of TAU, in [4, 8)"
+    );
+    let (sine_amplitude, sine_rms) = fit_errors(3.0_f64);
+    let (harmonic_amplitude, harmonic_rms) = fit_errors(2.0_f64 * f64::from(HARMONICS) + 1.0_f64);
+    let bounds = [
+        sine_amplitude,
+        sine_rms,
+        harmonic_amplitude,
+        harmonic_rms,
+        spur_error(),
+    ];
+    let worst = bounds.iter().copied().fold(0.0_f64, larger);
+    // The largest is the harmonic fit's residual, every coefficient of 2·HARMONICS + 1
+    // counting at each sample: between a quarter and half of the floor, so that a floor
+    // four times lower would be refused.
+    assert_eq!(worst.to_bits(), harmonic_rms.to_bits(), "{bounds:?}");
+    assert!(
+        worst <= FLOOR / 2.0_f64,
+        "{worst} above half the floor {FLOOR}"
+    );
+    assert!(
+        worst > FLOOR / 4.0_f64,
+        "{worst} within a quarter of the floor"
+    );
     assert_eq!(FLOOR.to_bits(), libm::exp2(-36.0_f64).to_bits(), "2^-36");
     assert!(
         libm::pow(CONDITIONING_MAX, f64::from(JACOBI_ITERATIONS)) <= libm::exp2(-60.0_f64),

@@ -363,6 +363,16 @@ export interface Spectrum {
   readonly scalloping: number;
 }
 
+/**
+ * The sum of the window's `weights`, which every amplitude is divided by: a compensated sum,
+ * within `2^-52` of the exact sum of the weights (all positive), where the bound of a plain
+ * sum of {@link MAX_FRAMES} weights, `2^17 · 2^-53` of it, is the whole floor
+ * (`spec/measurements.md`, "Error of the measurements").
+ */
+export function windowSum(weights: Float64Array): number {
+  return compensatedSum(weights);
+}
+
 /** The four-term Blackman-Harris window over `frames` samples, periodic. */
 export function window(frames: number): Float64Array {
   const [a0, a1, a2, a3] = WINDOW;
@@ -416,7 +426,7 @@ export function spectrum(samples: Float64Array): Spectrum {
     points *= 2;
   }
   const weights = window(frames);
-  const sum = weights.reduce((total, weight) => total + weight, 0);
+  const sum = windowSum(weights);
   const squares = weights.reduce((total, weight) => total + weight * weight, 0);
   const moment = weights.reduce((total, weight, index) => total + weight * (index - frames / 2) * (index - frames / 2), 0);
   const re = new Float64Array(points);

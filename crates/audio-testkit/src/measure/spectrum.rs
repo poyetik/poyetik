@@ -85,7 +85,7 @@ const ZERO: Complex = Complex {
 /// rows `p` and `p + n/2` of the input (each `s` values) give the rows `2p`, their sum,
 /// and `2p + 1`, their difference times `e^(-2πip/n)`. The twiddle factors are evaluated
 /// once, each from an exact angle (`p / M` is exact, `M` a power of two). Its rounding
-/// error is bounded in `spec/measurements.md` ("Error of the spectrum").
+/// error is bounded in `spec/measurements.md` ("Error of the measurements").
 fn fft(signal: Vec<Complex>, length: f64) -> Vec<Complex> {
     let points = signal.len();
     let half = points / 2;
@@ -188,6 +188,18 @@ impl Spectrum {
     }
 }
 
+/// The sum of the window's `weights`, which every amplitude is divided by: a compensated
+/// sum, within `2^-52` of the exact sum of the weights (all positive), where the bound of a
+/// plain sum of [`super::MAX_FRAMES`] weights, `2^17 · 2^-53` of it, is the whole floor
+/// (`spec/measurements.md`, "Error of the measurements").
+fn window_sum(weights: &[f64]) -> f64 {
+    let mut sum = super::Sum::default();
+    for &weight in weights {
+        sum.add(weight);
+    }
+    sum.value()
+}
+
 /// The amplitude spectrum of `samples` at `rate` (`spec/measurements.md`, "Spectrum").
 ///
 /// # Errors
@@ -198,17 +210,14 @@ pub fn spectrum(samples: &[f64], rate: SampleRate) -> Result<Spectrum, MeasureEr
     let frames = checked(samples)?;
     let points = frames.saturating_mul(PADDING).next_power_of_two();
     let weights = window(frames);
-    let (sum, squares, moment) = (0_u32..).zip(&weights).fold(
-        (0.0_f64, 0.0_f64, 0.0_f64),
-        |(sum, squares, moment), (index, &weight)| {
-            let offset = f64::from(index) - f64::from(frames) / 2.0_f64;
-            (
-                sum + weight,
-                squares + weight * weight,
-                moment + weight * offset * offset,
-            )
-        },
-    );
+    let sum = window_sum(&weights);
+    let (squares, moment) =
+        (0_u32..)
+            .zip(&weights)
+            .fold((0.0_f64, 0.0_f64), |(squares, moment), (index, &weight)| {
+                let offset = f64::from(index) - f64::from(frames) / 2.0_f64;
+                (squares + weight * weight, moment + weight * offset * offset)
+            });
     let signal: Vec<Complex> = samples
         .iter()
         .zip(&weights)

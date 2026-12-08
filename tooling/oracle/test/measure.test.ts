@@ -26,6 +26,7 @@ import {
   wholeTurns,
   WINDOW,
   window,
+  windowSum,
   type Measurements,
   type Quality,
 } from "../src/measure.ts";
@@ -420,13 +421,20 @@ describe("the fits", () => {
   });
 
   test("bounds its own error by the floor, term by term", () => {
-    const basisError = 2 * Math.PI * (HARMONICS * 2 ** -51 + 2 ** -53) + 2 ** -52;
-    const count = 2 * (HARMONICS + 1);
-    const evaluation = (count + 1) * 2 ** -53;
-    const rows = count * 2 * (2 * basisError + 2 ** -52);
-    const solution = (rows + 2 * basisError) / (1 - CONDITIONING_MAX) + CONDITIONING_MAX ** JACOBI_ITERATIONS * 3;
-    const transform = (23 * 5 * 2 ** -53 * 2 * Math.sqrt(8)) / 0.358;
-    expect(basisError + evaluation + solution + transform).toBeLessThanOrEqual(FLOOR);
+    // The derivation of `spec/measurements.md`, "Error of the measurements": each amplitude,
+    // root mean square and spur bounded from the constants, for the sine fit (3 unknowns) and
+    // the harmonic fit (at most 2·HARMONICS + 1 unknowns).
+    const unit = 2 ** -53;
+    expect(2 ** -51 + TAU_ERROR).toBeLessThanOrEqual(2 * Math.PI * unit);
+    expect(TAU_ERROR).toBeLessThan(2 ** -51);
+    const [sineAmplitude, sineRms] = fitErrors(3);
+    const [harmonicAmplitude, harmonicRms] = fitErrors(2 * HARMONICS + 1);
+    const bounds = [sineAmplitude, sineRms, harmonicAmplitude, harmonicRms, spurError()];
+    const worst = Math.max(...bounds);
+    // The largest is the harmonic fit's residual: between a quarter and half of the floor.
+    expect(worst).toBe(harmonicRms);
+    expect(worst).toBeLessThanOrEqual(FLOOR / 2);
+    expect(worst).toBeGreaterThan(FLOOR / 4);
     expect(FLOOR).toBe(2 ** -36);
     expect(CONDITIONING_MAX ** JACOBI_ITERATIONS).toBeLessThanOrEqual(2 ** -60);
   });
@@ -556,6 +564,21 @@ describe("measure", () => {
 });
 
 describe("the spectrum", () => {
+  test("sums the window within an ulp where a plain sum does not", () => {
+    // At the longest signal, the exact sum of the weights, in integers: every weight is at
+    // least a0 - a1 + a2 - a3 > 2^-15, so its bits lie at or above 2^-67.
+    const weights = window(MAX_FRAMES);
+    const exact = Array.from(weights).reduce((total, weight) => total + fixed(weight), 0n);
+    const off = (sum: number): bigint => {
+      const difference = fixed(sum) - exact;
+      return difference < 0n ? -difference : difference;
+    };
+    // Within 2^-52 of the sum; the control, a plain sum, farther than that.
+    expect(off(windowSum(weights)) << 52n <= exact).toBe(true);
+    const plain = weights.reduce((total, weight) => total + weight, 0);
+    expect(off(plain) << 52n > exact).toBe(true);
+  });
+
   /** The window from its definition. */
   const reference = (frames: number): number[] =>
     Array.from({ length: frames }, (_empty, index) => {
@@ -756,3 +779,58 @@ describe("the floor of a render within an error of a sine", () => {
     }
   }, 60_000);
 });
+
+/** `|fl(2π) - 2π|`, rounded up: `2π` is 6.283185307179586476925286766559…, its double 6.283185307179586231995926937088…. */
+const TAU_ERROR = 2.449293598294707e-16;
+
+/**
+ * The bounds of `spec/measurements.md`, "Error of the measurements", each relative to
+ * `peak + Σ|c|`: a fit's amplitude and the root mean square of its residual, for `count` unknowns.
+ */
+function fitErrors(count: number): [number, number] {
+  const unit = 2 ** -53;
+  const rho = CONDITIONING_MAX;
+  // 1. A basis value: the phase within 2u cycle, k·φ within 3ku, the angle within 2π·unit, its cosine or sine within unit.
+  const beta = 2 * Math.PI * (3 * HARMONICS + 1) * unit + unit;
+  // 2. A scaled Gram entry: products and compensated sums, then two roundings of an entry of at most 1 + ρ.
+  const entry = 2 * (2 * beta + beta * beta + 3 * unit) + 2 * unit * (1 + rho);
+  const onCoefficients = (Math.SQRT2 * entry) / (1 - rho) + unit;
+  const onPeak = (2 * (beta + 4 * unit)) / (1 - rho) + (2 * (count + 1) * unit) / ((1 - rho) * (1 - rho)) + 6 * rho ** JACOBI_ITERATIONS;
+  const second = 2 ** -30 * onCoefficients;
+  const coefficient = Math.max(onCoefficients + second, onPeak + second);
+  // 3. An amplitude, `√(a² + b²)`; 4. a residual sample, then its root mean square.
+  const amplitude = Math.SQRT2 * coefficient + 3 * unit;
+  const residual = count * coefficient + beta + (count + 1) * unit;
+  return [amplitude, residual + 3 * unit];
+}
+
+/** The bound of a spur's amplitude, relative to `peak + Σ|c|`: the sine fit's residual, the window, the roundings and the FFT. */
+function spurError(): number {
+  const unit = 2 ** -53;
+  const residual = at(fitErrors(3), 1) - 3 * unit;
+  const [a0, a1, a2, a3] = WINDOW;
+  const term = (order: number, coefficient: number): number => coefficient * (2 * Math.PI * order * (3 * unit + TAU_ERROR / (2 * Math.PI)) + unit);
+  const weight = term(1, a1) + term(2, a2) + term(3, a3) + (a0 + a1 + a2 + a3) * unit + 3 * unit;
+  let points = PADDING;
+  while (points < PADDING * MAX_FRAMES) {
+    points *= 2;
+  }
+  // The FFT (Higham, 2002, theorem 24.2), twiddles within μ.
+  const mu = Math.SQRT2 * (Math.PI * unit + TAU_ERROR / 2 + unit);
+  const gamma = (4 * unit) / (1 - 4 * unit);
+  const eta = mu + gamma * (Math.SQRT2 + mu);
+  const relative = (Math.log2(points) * eta) / (1 - Math.log2(points) * eta);
+  const transform = (relative * 2 * Math.sqrt(2 * PADDING)) / a0;
+  return 2 * residual + 2 * (weight / a0 + unit) + 10 * unit + transform;
+}
+
+/** `value`, a positive double from 2^-18 and below 2^56, in units of 2^-70, exactly. */
+function fixed(value: number): bigint {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, value);
+  const bits = view.getBigUint64(0);
+  const shift = Number(bits >> 52n) - 1075 + 70;
+  expect(shift).toBeGreaterThanOrEqual(0);
+  expect(shift).toBeLessThanOrEqual(73);
+  return ((bits & ((1n << 52n) - 1n)) | (1n << 52n)) << BigInt(shift);
+}
