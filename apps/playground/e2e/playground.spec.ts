@@ -727,6 +727,223 @@ test("says, accessibly, that it resumes while the browser has not answered Resum
   await expect.poll(() => page.evaluate((): unknown => Reflect.get(Object(Reflect.get(window, "audio")), "state"))).toBe("closed");
 });
 
+/** What the page's gain stage was told, and when: the calls on its gain, the clock's time with each. */
+interface Scheduled {
+  /** The call: a cancellation, a value set at a time, or a linear ramp to it. */
+  readonly call: string;
+  /** The value set or ramped to, 0 for a cancellation. */
+  readonly value: number;
+  /** The time the call names, in seconds of the audio clock. */
+  readonly time: number;
+}
+
+/** Whether `value` is one {@link Scheduled} call, as {@link recordTheGain} records it. */
+function isScheduled(value: unknown): value is Scheduled {
+  return typeof value === "object" && value !== null && typeof Reflect.get(value, "call") === "string" && typeof Reflect.get(value, "value") === "number" && typeof Reflect.get(value, "time") === "number";
+}
+
+/**
+ * Records, in the page, every call scheduling the gain of a Web Audio node `GainNode` built with a gain of 0
+ * (the player's gain stage, and its mute), in `window.scheduled`; the text of the status at
+ * each change, with the button's `aria-disabled`, cursor and opacity at that moment, joined
+ * by `|`, in `window.statuses`; and the audio clock's time when the page closes a context, in
+ * `window.closedAt`.
+ */
+async function recordTheGain(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const scheduled: { call: string; value: number; time: number }[] = [];
+    const statuses: string[] = [];
+    const closedAt: number[] = [];
+    Reflect.set(window, "scheduled", scheduled);
+    Reflect.set(window, "statuses", statuses);
+    Reflect.set(window, "closedAt", closedAt);
+    // Held strongly: WebKit may collect the wrapper of a parameter nothing else holds and
+    // hand out a new one, which a weak set would no longer know.
+    const stages = new Set<AudioParam>();
+    const NativeGain = window.GainNode;
+    window.GainNode = class extends NativeGain {
+      constructor(context: BaseAudioContext, options?: GainOptions) {
+        super(context, options);
+        if (options?.gain === 0) {
+          stages.add(this.gain);
+        }
+      }
+    };
+    /** Replaces the method `name` of `target` by one that records `entry` of its arguments, then calls the browser's. */
+    const recording = (target: object, name: string, entry: (self: unknown, args: readonly number[]) => void): void => {
+      const native: unknown = Reflect.get(target, name);
+      if (typeof native !== "function") {
+        throw new Error(`no ${name} to record`);
+      }
+      Reflect.set(target, name, function (this: unknown, ...args: number[]): unknown {
+        entry(this, args);
+        const result: unknown = Reflect.apply(native, this, args);
+        return result;
+      });
+    };
+    for (const [name, call] of [
+      ["cancelScheduledValues", "cancel"],
+      ["setValueAtTime", "set"],
+      ["linearRampToValueAtTime", "ramp"],
+    ] as const) {
+      recording(AudioParam.prototype, name, (self, args) => {
+        if (self instanceof AudioParam && stages.has(self)) {
+          const [first = Number.NaN, second = Number.NaN] = args;
+          scheduled.push(call === "cancel" ? { call, value: 0, time: first } : { call, value: first, time: second });
+        }
+      });
+    }
+    recording(AudioContext.prototype, "close", (self) => {
+      if (self instanceof AudioContext) {
+        // A test's read of the clock, compared, never scheduled on: no time reads as NaN, and fails.
+        closedAt.push(Reflect.get(self, "currentTime"));
+      }
+    });
+    new MutationObserver(() => {
+      const status = document.querySelector("[role=status]");
+      const button = document.querySelector("button");
+      if (status !== null && button !== null) {
+        const style = getComputedStyle(button);
+        statuses.push([status.textContent, button.getAttribute("aria-disabled"), style.cursor, style.opacity].join("|"));
+      }
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
+}
+
+/** The list {@link recordTheGain} recorded in the page under `name`. */
+async function recorded(page: Page, name: "scheduled" | "statuses" | "closedAt"): Promise<readonly unknown[]> {
+  const value = await page.evaluate((key): unknown => Reflect.get(window, key), name);
+  if (!Array.isArray(value)) {
+    throw new Error(`no ${name} recorded: the init script did not run`);
+  }
+  const list: readonly unknown[] = value;
+  return list;
+}
+
+/** The gain calls {@link recordTheGain} recorded, each checked. */
+async function scheduledCalls(page: Page): Promise<readonly Scheduled[]> {
+  return (await recorded(page, "scheduled")).filter(isScheduled);
+}
+
+/** The audio clock's times at each close {@link recordTheGain} recorded. */
+async function closes(page: Page): Promise<readonly number[]> {
+  return (await recorded(page, "closedAt")).filter((each) => typeof each === "number");
+}
+
+/** The page's audio clock now, in seconds. */
+async function clockNow(page: Page): Promise<number> {
+  return page.evaluate(() => Number(Reflect.get(Object(Reflect.get(window, "audio")), "currentTime")));
+}
+
+/**
+ * Whether each engine closes a context whose audio clock has not moved yet when asked to:
+ * Playwright's WebKit left such a context running, its close pending, for at least 30 s
+ * (seen 2026-12-08 on macOS, in repeated runs of the cancel below: every context closed with
+ * its clock at 0 s stayed running; one whose clock had moved, to 0.0029 s, closed), so a
+ * cancel there is proven by the close it asks for, not by the context's state.
+ */
+const CLOSES_UNRENDERED: Readonly<Record<Engine, boolean>> = { chromium: true, firefox: true, webkit: false };
+
+test("cancels a start: it closes its context at once, and never plays it", async ({ page, browserName }) => {
+  await trackAudio(page);
+  await recordTheGain(page);
+  // The engine is held until the start is cancelled.
+  let release = (): void => undefined;
+  const loaded = new Promise<undefined>((resolve) => {
+    release = () => {
+      resolve(undefined);
+    };
+  });
+  await page.route("**/engine-128*.wasm", async (route) => {
+    await loaded;
+    await route.continue();
+  });
+  await page.goto("./?muted");
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("status")).toHaveText("Starting…");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("status")).toHaveText("Stopped");
+  await expect.poll(() => closes(page)).toHaveLength(1);
+  if (CLOSES_UNRENDERED[browserName]) {
+    await expect.poll(() => page.evaluate((): unknown => Reflect.get(Object(Reflect.get(window, "audio")), "state"))).toBe("closed");
+  }
+  release();
+  // Started again, the page plays in a second context: the first one never faded in.
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("status")).toHaveText("Playing");
+  expect(await page.evaluate((): unknown => Reflect.get(window, "contexts"))).toBe(2);
+  expect((await scheduledCalls(page)).filter((each) => each.call === "ramp")).toHaveLength(1);
+});
+
+test("fades in and out on the audio clock, saying it stops while the fade out runs, then closes the context", async ({ page }) => {
+  await trackAudio(page);
+  await recordTheGain(page);
+  await page.goto("./?muted");
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("status")).toHaveText("Playing");
+  // The fade in: from silence to the page's gain (0.25) over its fade (0.02 s).
+  const [cancelIn, setIn, rampIn] = await scheduledCalls(page);
+  expect([cancelIn?.call, setIn?.call, setIn?.value, rampIn?.call, rampIn?.value]).toStrictEqual(["cancel", "set", 0, "ramp", 0.25]);
+  expect([cancelIn?.time, rampIn?.time]).toStrictEqual([setIn?.time, (setIn?.time ?? 0) + 0.02]);
+  // Stopped once the fade in has ended: the fade out starts from the full gain.
+  await expect.poll(() => clockNow(page)).toBeGreaterThan(rampIn?.time ?? Infinity);
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect(page.getByRole("status")).toHaveText("Stopped");
+  const [, , , cancelOut, setOut, rampOut] = await scheduledCalls(page);
+  expect([cancelOut?.call, setOut?.call, setOut?.value, rampOut?.call, rampOut?.value]).toStrictEqual(["cancel", "set", 0.25, "ramp", 0]);
+  expect([cancelOut?.time, rampOut?.time]).toStrictEqual([setOut?.time, (setOut?.time ?? 0) + 0.02]);
+  // The context closes only once its clock has reached the end of the fade out.
+  await expect.poll(() => closes(page)).toHaveLength(1);
+  const [closed] = await closes(page);
+  expect(closed).toBeGreaterThanOrEqual(rampOut?.time ?? Infinity);
+  // Stopping was said while the fade ran, the button inert then (a wait cursor, dimmed), as
+  // the stylesheet declares, and active again once stopped.
+  const statuses = await recorded(page, "statuses");
+  expect(statuses.find((each) => typeof each === "string" && each.startsWith("Stopping…|"))).toBe("Stopping…|true|wait|0.6");
+  expect(statuses.at(-1)).toBe("Stopped|false|pointer|1");
+  // The button's copies of every label size it, unseen.
+  const sizers = page.locator("button > .sizer");
+  expect(await sizers.allTextContents()).toStrictEqual([...BUTTON_LABELS]);
+  expect(await sizers.evaluateAll((spans) => spans.map((span) => getComputedStyle(span).visibility))).toStrictEqual(BUTTON_LABELS.map(() => "hidden"));
+});
+
+test("fails while playing by fading out, then closing the context, saying so at once", async ({ page }) => {
+  await trackAudio(page);
+  await recordTheGain(page);
+  await page.addInitScript(() => {
+    const NativeNode = window.AudioWorkletNode;
+    window.AudioWorkletNode = class extends NativeNode {
+      constructor(context: BaseAudioContext, name: string, options?: AudioWorkletNodeOptions) {
+        super(context, name, options);
+        if (name === "poyetik-engine") {
+          Reflect.set(window, "engine", this);
+        }
+      }
+    };
+  });
+  await page.goto("./?muted");
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("status")).toHaveText("Playing");
+  const [, , rampIn] = await scheduledCalls(page);
+  await expect.poll(() => clockNow(page)).toBeGreaterThan(rampIn?.time ?? Infinity);
+  // The engine fails on the audio thread: its processor refuses a command it cannot read,
+  // which the playground, that sets nothing live, takes for a failure of its engine.
+  await page.evaluate(() => {
+    const engine: unknown = Reflect.get(window, "engine");
+    if (!(engine instanceof AudioWorkletNode)) {
+      throw new Error("no engine node: the init script did not run");
+    }
+    engine.port.postMessage("not a command");
+  });
+  await expect(page.getByRole("status")).toHaveText("Failed");
+  await expect(page.getByRole("alert")).toHaveText(explain("engine"));
+  const [, , , cancelOut, setOut, rampOut] = await scheduledCalls(page);
+  expect([cancelOut?.call, setOut?.call, setOut?.value, rampOut?.call, rampOut?.value]).toStrictEqual(["cancel", "set", 0.25, "ramp", 0]);
+  await expect.poll(() => closes(page)).toHaveLength(1);
+  const [closed] = await closes(page);
+  expect(closed).toBeGreaterThanOrEqual(rampOut?.time ?? Infinity);
+});
+
 /**
  * The layouts the button and the status are checked in: the narrowest width the page
  * supports, also in a font wider than any platform's default (the generic monospace,
