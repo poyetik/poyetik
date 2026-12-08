@@ -13,6 +13,7 @@ The public roadmap of the project: a kanban board whose data lives in `board.jso
 
 ```sh
 pnpm roadmap help   # every command: list, show, add, move, edit, rm, title, step …, validate
+pnpm -w roadmap help  # the same, from any directory of the repository (the root's script)
 pnpm dev            # http://localhost:4321
 pnpm check          # types, lint, unit tests at 100% coverage, build, end-to-end tests
 ```

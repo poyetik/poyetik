@@ -79,11 +79,16 @@ pub const PROCESS_STARTS: [(&str, &str, StartKind, &str); 8] = [
 
 /// The TypeScript and JavaScript files that start a process, each with what it may start
 /// and why.
-pub const SCRIPT_STARTS: [(&str, StartKind, &str); 10] = [
+pub const SCRIPT_STARTS: [(&str, StartKind, &str); 11] = [
     (
         "apps/roadmap/test/bin.test.ts",
         StartKind::NotGit,
         "the roadmap's command",
+    ),
+    (
+        "apps/roadmap/test/hints.test.ts",
+        StartKind::HermeticGit,
+        "the shell that follows the roadmap's hints, through pnpm and git",
     ),
     (
         "bindings/audio-wasm/test/benchmarks/cli.test.ts",

@@ -205,7 +205,7 @@ function printCard(io: Io, card: Card): void {
 function gapLines(card: Card): string[] {
   return blockGaps(card).map(
     (gap) =>
-      `${formatId(card.id)}: no step is in ${formatGap(gap)}, below its highest block (see: pnpm roadmap show ${String(card.id)})`,
+      `${formatId(card.id)}: no step is in ${formatGap(gap)}, below its highest block (see: pnpm -w roadmap show ${String(card.id)})`,
   );
 }
 
@@ -502,7 +502,7 @@ export function run(args: readonly string[], io: Io): number {
     // parseArgs reports unknown or malformed options as TypeErrors with a code.
     if (error instanceof UsageError || error instanceof ArgumentError || (error instanceof TypeError && "code" in error)) {
       // The reason alone is bounded, so that where to read the usage is always said.
-      io.err(`error: ${oneLine(error.message)} (see: pnpm roadmap help)`);
+      io.err(`error: ${oneLine(error.message)} (see: pnpm -w roadmap help)`);
       return 2;
     }
     if (error instanceof BoardError) {
