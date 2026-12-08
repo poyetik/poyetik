@@ -1051,8 +1051,8 @@
           "done": false
         },
         {
-          "title": "Output stage across engine blocks: no test sets the limiter live, switches the protected mode or crosses a crossfade while a render is split into chunks across engine blocks; test each at every engine block with chunked renders, in both precisions, the bits equal to an unsplit render",
-          "done": false
+          "title": "Output stage across engine blocks: no test sets the limiter live, switches the protected mode or crosses a crossfade while a render is split into chunks across engine blocks; test each at every engine block, through the safe engine in every render format at every rate, each command given before a frame that starts a block at every size, the bits equal to those of the largest engine block, with a control that each command changes the render",
+          "done": true
         },
         {
           "title": "Browser allocation with the shipped and the large engine blocks: the allocation suite loads only the 64-frame module, so neither the 128-frame module the playground ships nor the larger ones are measured for garbage; with the modules of 256, 512 and 1024 frames, every 128-frame quantum is a part of a block and allocates a view per channel; make the views of each part of a block once, and run the allocation suite with the 128-frame and the 256-frame modules too, its time measured",

@@ -46,6 +46,9 @@
 # five others it suggested stay out, under 1 s alone (0.55 to 0.96 s). And the limiter's
 # settling by the start of each shared vector's plan (2026-12-08, the test program, one
 # thread, `/usr/bin/time`, twice, at a 1-minute load of about 11): 15.6 and 12.0 CPU-s, in.
+# And audio-host's live commands across engine blocks (2026-12-08, the same way, at a
+# 1-minute load of 15 to 20): the law 84.5 and 78.1 CPU-s, in, and its control 2.6 and 2.6,
+# in.
 
 [[profile.default.overrides]]
 filter = 'binary_id(=audio-boxes) & test(=osc::tests::measures_within_its_derived_thresholds_at_every_rate)'
@@ -245,6 +248,14 @@ priority = -1
 
 [[profile.default.overrides]]
 filter = 'binary_id(=audio-host) & test(=instance::tests::protects_what_it_is_told_to_and_accepts_a_lookahead_at_its_maximum)'
+priority = -1
+
+[[profile.default.overrides]]
+filter = 'binary_id(=audio-host::live_blocks) & test(=tests::each_command_changes_the_render_at_every_rate)'
+priority = -1
+
+[[profile.default.overrides]]
+filter = 'binary_id(=audio-host::live_blocks) & test(=tests::renders_live_commands_alike_at_every_engine_block_in_every_format_at_every_rate)'
 priority = -1
 
 [[profile.default.overrides]]
