@@ -12,10 +12,12 @@ workspace would unify into the engine's builds, and holds licenses the root's po
 allow. Its package fields and lints are exactly the root's, its supply-chain policy derived
 from the root's, and its naga the very version the GPU renderer's wgpu uses (each checked by
 `cargo xtask check`). What proves each of wgpu's APIs: Vulkan runs on lavapipe in CI, Metal on
-the maintainer's Mac (`cargo xtask check --native`), and DirectX 12 is type-checked only, by
-the Windows lints of `cargo xtask check`, its run being roadmap #53 step 2; on DirectX 12, the
-harness compiles shaders with FXC, chosen explicitly, never searching the DLL search path for
-DXC's library (the GPU renderer's choice and its test on Windows are roadmap #53 step 3).
+the maintainer's Mac (`cargo xtask check --native`), and DirectX 12 on WARP, Microsoft's
+software adapter, in CI's Windows job (`cargo xtask check --full --part windows`), whose
+first green run is roadmap #53 step 2: until then DirectX 12 is only type-checked, by the
+Windows lints of `cargo xtask check`. On DirectX 12, the harness compiles shaders with FXC,
+chosen explicitly, never searching the DLL search path for DXC's library, as the GPU renderer
+does (the choice tested on Windows is roadmap #53 step 3).
 
 | Crate | Contents |
 |---|---|

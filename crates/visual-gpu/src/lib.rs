@@ -601,7 +601,8 @@ pub struct GpuSquare {
 /// What a wgpu instance of `backends` is made with, every choice explicit so that it depends
 /// neither on the machine nor on the build: no display; the flags of a release build
 /// (`VALIDATION_INDIRECT_CALL` alone, where a debug build's default adds `DEBUG`, which makes
-/// naga write debug SPIR-V, and `VALIDATION`, which loads the validation layer when one is
+/// naga write debug SPIR-V and FXC compile with `D3DCOMPILE_DEBUG` and without optimization,
+/// and `VALIDATION`, which loads the validation layer when one is
 /// installed), so that the tests run the modules a release ships; and on DirectX 12 the FXC
 /// shader compiler, part of Windows, where wgpu's default (`Auto`) searches the DLL search path
 /// for DXC's library. Built without `from_env` or `with_env`, it reads none of wgpu's `WGPU_`

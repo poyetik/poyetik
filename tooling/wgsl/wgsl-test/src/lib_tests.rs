@@ -4,12 +4,10 @@
 use core::pin::pin;
 use core::task::{Context, Waker};
 
-/// A device and its queue of its own, on any adapter of the machine.
+/// A device and its queue of its own, on any adapter of the machine, made as the crate makes
+/// every instance ([`described`](crate::run::described)).
 pub(crate) fn opened() -> (wgpu::Device, wgpu::Queue) {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::all(),
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
+    let instance = wgpu::Instance::new(crate::run::described(wgpu::Backends::all()));
     let adapter = ready(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
         .expect("an adapter");
     ready(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("a device")

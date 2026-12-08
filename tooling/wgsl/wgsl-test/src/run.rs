@@ -463,7 +463,7 @@ impl Gpu {
     /// naming none refused). Every `cargo xtask` command refuses the variable before it starts
     /// a test (its preflight refuses wgpu's family), so a check, local or in CI, opens on every
     /// API and proves the adapter the machine has (lavapipe on CI's Linux runner, WARP in its
-    /// Windows job): the variable only chooses for a test run by hand, which records nothing;
+    /// Windows job, no run of which is green yet, #53 step 2): the variable only chooses for a test run by hand, which records nothing;
     /// under WebGPU's default limits
     /// ([`Limits::WebGpu`]), so that a kernel the tests prove fits the limits every browser
     /// grants.
@@ -1305,9 +1305,13 @@ impl Outputs {
 /// DXC, linked statically, would be a later choice, measured first (roadmap #53 step 3).
 /// The instance flags are wgpu's release default in every build, `VALIDATION_INDIRECT_CALL`
 /// alone, so that a debug test runs the instance a release one does: wgpu's debug default
-/// adds `DEBUG` and `VALIDATION`, which turn on the backends' validation layers only where
-/// one happens to be installed, never in CI. Running them on purpose is roadmap #46 step 36.
-fn described(backends: wgpu::Backends) -> wgpu::InstanceDescriptor {
+/// adds `VALIDATION`, which turns on a backend's validation layer where one is installed,
+/// and `DEBUG`, which changes the code compiled (FXC's shaders compiled with
+/// `D3DCOMPILE_DEBUG` and without optimization, SPIR-V written with its debug information),
+/// so that a debug test would run other shaders than a release one. Running the validation
+/// layers on purpose is roadmap #46 step 45. The crate's own test helpers make their
+/// instances here too, so that every test runs the instance that ships.
+pub(crate) fn described(backends: wgpu::Backends) -> wgpu::InstanceDescriptor {
     wgpu::InstanceDescriptor {
         backends,
         backend_options: wgpu::BackendOptions {

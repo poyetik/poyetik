@@ -41,10 +41,12 @@
 //! the harness needs no display, so it runs headless, on a CI runner's software GPU
 //! (lavapipe, which xtask's workflow installs) as on a real one. What proves each of wgpu's
 //! APIs: Vulkan runs on lavapipe in CI, Metal on the maintainer's Mac (`cargo xtask check
-//! --native`), and DirectX 12 is type-checked only, by the Windows lints of `cargo xtask
-//! check`, its run being roadmap #53 step 2. On DirectX 12, the harness compiles shaders with
-//! FXC, chosen explicitly, never searching the DLL search path for DXC's library (the GPU
-//! renderer's choice and its test on Windows are roadmap #53 step 3).
+//! --native`), and DirectX 12 on WARP, Microsoft's software adapter, in CI's Windows job
+//! (`cargo xtask check --full --part windows`), whose first green run is roadmap #53 step 2:
+//! until then DirectX 12 is only type-checked, by the Windows lints of `cargo xtask check`.
+//! On DirectX 12, the harness compiles shaders with FXC, chosen explicitly, never searching
+//! the DLL search path for DXC's library, as the GPU renderer does (the choice tested on
+//! Windows is roadmap #53 step 3).
 //!
 //! Kernels chain on buffers that stay on the GPU ([`Buffers`], roadmap #46 step 6): buffers
 //! made once, bound to each kernel that uses them, then passes and copies ([`Step`]) in one

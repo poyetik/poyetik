@@ -1680,10 +1680,7 @@ fn runs_the_same_kernels_on_every_adapter_of_the_machine() {
         "the shared device's adapter among them: {adapters:?}"
     );
     let backends = wgpu::Backends::from_env().unwrap_or_default();
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends,
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
+    let instance = wgpu::Instance::new(super::described(backends));
     let mut listed = Vec::new();
     assert!(
         answered(core::pin::pin!(async {
@@ -2040,4 +2037,20 @@ fn compiles_with_fxc_on_directx_12_and_asks_no_display() {
             "wgpu's release flags, in a debug build as in a release one"
         );
     }
+}
+
+/// On Windows, the checks' tests run on WARP through Direct3D 12, as the Windows job claims:
+/// wgpu drops a backend it cannot make (FXC not loaded, say) without an error, and picks
+/// another adapter where one answers, so a test asserts the adapter the shared device
+/// opened, by the name WARP gives itself and the API, rather than passing on another. The
+/// checks run on Windows only as CI's Windows part, on a runner with no GPU; that the DLL
+/// is the pinned package's, and not System32's, is in the job's log (its hash).
+#[cfg(windows)]
+#[test]
+fn runs_on_warp_through_direct3d_12_on_windows() {
+    assert_eq!(
+        gpu().adapter(),
+        "Microsoft Basic Render Driver (dx12)",
+        "the shared device on WARP, through Direct3D 12"
+    );
 }
