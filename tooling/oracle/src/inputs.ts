@@ -201,6 +201,45 @@ export function onlyKeys(value: unknown, keys: readonly string[], where: string,
   return checked;
 }
 
+/**
+ * The tokens of a JSON text that a scan of its keys reads: a key, its string captured, any
+ * other string, or a bracket. Matched one after the other from the start of a valid JSON
+ * text, every quote outside a string opens one, so that no match starts inside a string.
+ */
+const KEY_TOKENS = /("(?:[^"\\]|\\.)*")\s*:|"(?:[^"\\]|\\.)*"|[{}[\]]/gu;
+
+/**
+ * Refuses a JSON text, already parsed, in which an object holds the same key twice, which
+ * `JSON.parse` silently reads as its last value, as `audio-cli`'s reader refuses it; names the
+ * first key repeated, in the order of the text, with the keys of the objects holding it
+ * (`output: mode`). Its escapes read as `JSON.parse` reads them (`"fr\u0061mes"` is `frames`).
+ * A scan of the text, never a recursion, however deep its nesting.
+ * @throws {InputError} Naming `name` and the key, when one is repeated.
+ */
+function keysOnce(text: string, name: string): void {
+  // One entry per open bracket: the keys of an object so far, with its path (the case's name,
+  // then the keys of the objects holding it); null for an array, whose elements a case never
+  // holds, so that an object in one is named by the case's name alone.
+  const open: ({ readonly keys: Set<string>; readonly path: string } | null)[] = [];
+  let key = "";
+  for (const [token, written] of text.matchAll(KEY_TOKENS)) {
+    const holder = open.at(-1) ?? null;
+    if (token === "{") {
+      open.push({ keys: new Set(), path: holder === null ? name : `${holder.path}: ${key}` });
+    } else if (token === "[") {
+      open.push(null);
+    } else if (token === "}" || token === "]") {
+      open.pop();
+    } else if (written !== undefined && holder !== null) {
+      key = String(JSON.parse(written));
+      if (holder.keys.has(key)) {
+        throw new InputError(`${holder.path}: ${key} is written twice`);
+      }
+      holder.keys.add(key);
+    }
+  }
+}
+
 /** The integer fields of a case file, whose numbers must be written as whole numbers. */
 const WHOLE_FIELDS: readonly string[] = ["sample_rate", "frames"];
 
@@ -225,7 +264,7 @@ function wholeNumbers(name: string): (this: unknown, key: string, value: unknown
  * `sample_rate` (a sample rate the engine supports) and `frames` (1 to `MAX_EXACT_FRAMES`),
  * each a whole number written without fraction or exponent, and optionally `output`, the
  * output stage of its render (an object of `mode`, and `lookahead` and `detector` when
- * protected; raw when absent).
+ * protected; raw when absent); no key of either object written twice ({@link keysOnce}).
  *
  * The text is parsed twice. First plainly (`JSON.parse` does not recurse, however deep
  * the text), to check the fields and their values; then, once it is known to be an object
@@ -243,6 +282,7 @@ export function parseCase(text: string, name: string): Case {
   } catch (error) {
     throw new InputError(`${name}: not JSON (${String(error)})`);
   }
+  keysOnce(text, name);
   const checked = onlyKeys(value, ["sample_rate", "frames", "output"], name);
   const output = Object.hasOwn(checked, "output") ? parseOutput(field(checked, "output"), `${name}: output`) : RAW;
   const read = { rate: sampleRate(field(checked, "sample_rate"), `${name}: sample_rate`), frames: frames(field(checked, "frames"), `${name}: frames`), output };

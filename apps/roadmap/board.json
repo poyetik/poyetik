@@ -772,7 +772,7 @@
         },
         {
           "title": "Case files: the two readers refuse different files; the oracle accepts a repeated key (JSON.parse keeps the last) and audio-cli accepts a JSON array in place of the case object (serde's derived visit_seq, which deny_unknown_fields does not stop); refuse both in both, with a corpus file for each; a repeated key inside a case's output object too (mode, lookahead, detector), with its corpus file",
-          "done": false
+          "done": true
         },
         {
           "title": "Browser test harness: accept only the engine's sample rate range in case files; and read a case through the same shape check as the other readers (one reader), refusing a present non-object output",

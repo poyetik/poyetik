@@ -80,6 +80,26 @@ describe("parseCase", () => {
     expect(() => parseCase(text, "c")).toThrow(new InputError(detail));
   });
 
+  test.each([
+    ['{"sample_rate":48000,"frames":10,"frames":10}', "c: frames is written twice"],
+    // Its escapes read as JSON reads them, the spaces around its colon whatever they are.
+    ['{"sample_rate":48000,"frames":10,"fr\\u0061mes":10}', "c: frames is written twice"],
+    ['{ "sample_rate" : 48000 , "sample_rate"\n:\t8000, "frames": 1 }', "c: sample_rate is written twice"],
+    ['{"a\\"":1,"a\\"":2}', 'c: a" is written twice'],
+    ['{"sample_rate":48000,"frames":10,"output":{"mode":"raw","mode":"raw"}}', "c: output: mode is written twice"],
+    // Named before any other fault, as audio-cli names it, the value it would keep valid or not.
+    ['{"sample_rate":48000,"frames":10,"output":{"mode":"protected","mode":"raw","lookahead":1.5,"detector":"standard"}}', "c: output: mode is written twice"],
+    // A key once in each of two objects, or a value equal to a key, is no repeat.
+    ['{"a":{"mode":1},"b":{"mode":1}}', "c: unknown field a"],
+    ['{"note":"frames","frames":10,"sample_rate":48000}', "c: unknown field note"],
+    // An array's elements are separate values; an object after an array is the one holding it.
+    ['[{"mode":1},{"mode":1}]', "c is not an object"],
+    ['[{"m":1,"m":2}]', "c: m is written twice"],
+    ['{"a":[{"m":1}],"a":1}', "c: a is written twice"],
+  ])("refuses %s, reading a key written twice in one object as such, and only that", (text, detail) => {
+    expect(() => parseCase(text, "c")).toThrow(new InputError(detail));
+  });
+
   test("refuses a deeply nested text without overflowing the stack", () => {
     // 20 KB of nesting, within the 64 KiB of a case file: a reviver recursing through it overflows.
     const nested = `${"[".repeat(10_000)}${"]".repeat(10_000)}`;
