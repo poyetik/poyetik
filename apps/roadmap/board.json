@@ -1076,7 +1076,7 @@
         },
         {
           "title": "Hold the limiter's settling to shared vectors: the oracle's plans of a sweep over every rate and detector in spec/limited-settling-vectors.json, read by the oracle and by an engine law of audio-testkit that every frame from each plan's start holds, then an independent Rust derivation of the plans that reproduces the vectors",
-          "done": false
+          "done": true
         },
         {
           "title": "Tie the oracle's release defaults (RELEASE_MS, ADAPTIVITY, FAST_RELEASE_DIVISOR) and the ceiling to limiter.rs, with a shared vector or a gate",

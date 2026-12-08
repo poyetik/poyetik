@@ -209,8 +209,9 @@ The vectors sweep every rate of the test matrix with every detector, three kinds
 
 The lookahead takes 0.5, 1.5 and 5 ms in turn across them. Each case's frames are its start plus 4,096. One more vector holds each kind of refusal.
 
-Two suites read them:
+Three suites read them:
 - The oracle's tests (`settling-vectors.test.ts`) hold every vector to `limitedPlan` exactly, and check the sweep's reach.
+- `audio-testkit`'s `limited_plans` derives every plan again from its input alone, in Rust. The kind of a refusal, the start, the latency and the frequency must be exact. Every other number must lie within a bound the test derives from the oracle's own bound of a windowed coefficient, since the two languages' sines may differ by an ulp. Each decision a plan takes must lie farther from its boundary than those bounds. A control holds the bounds tight enough to see coefficients scaled by four times the gain's bound.
 - `audio-testkit`'s `limited_settling` feeds each accepted vector's sine to the real limiter in each render format. From the plan's start on, every sample must lie within the plan's range and allowance of the limited sine, and every sample before the latency must be silence. This is the check a start derived too early for the engine fails. For every detector, a render must settle after its latency, so that a start at the latency would be refused.
 
 The values are the oracle's, written when the vectors were chosen. A change of the oracle that changes a plan changes its vector in the same commit, and the engine sweep holds the new start.

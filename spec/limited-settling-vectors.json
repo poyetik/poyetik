@@ -2747,7 +2747,7 @@
         "detector": "standard",
         "lookahead_ms": 1.5,
         "frequency": 1000,
-        "amplitude": 2.350988701644575e-38,
+        "amplitude": 1.1754943508222875e-38,
         "phase": 0,
         "frames": 4000
       },

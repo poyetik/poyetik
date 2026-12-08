@@ -1,0 +1,1223 @@
+//! The oracle's plans of limited sines derived again, apart from the oracle: for every
+//! vector of `spec/limited-settling-vectors.json`, the plan (or the refusal) this test
+//! derives from the vector's input alone must be the one the vector holds: its kind of
+//! refusal, its start, latency and frequency exactly, each other number within a bound
+//! derived below (`tooling/oracle/src/limited.ts`, `limitedPlan`; `spec/measurements.md`,
+//! "The true-peak limiter", and "Limited-settling vectors").
+//!
+//! `limited_settling` holds the real limiter to each plan's start; this holds the plans
+//! themselves to a second derivation in another language, so that a plan the oracle gets
+//! wrong in a way the limiter happens to meet (a start too late, a range too wide, a
+//! refusal of a case it could judge) is caught too, and so that the vectors cannot drift
+//! from the derivation `spec/measurements.md` states.
+//!
+//! # The bounds
+//!
+//! Every step is written as the derivation states it, in binary64, in the order of its
+//! sums, and its root of a sum of squares is the compensated one V8 computes
+//! `Math.hypot` with. Its elementary functions are `libm`'s, each within an ulp of exact
+//! as the oracle's JavaScript engine's are, but not always the same ulp: Node 22's V8
+//! computes `Math.sin` with an algorithm of its own, and `libm::sin` differed from it by an
+//! ulp at 18 of the 1,152 points of the two windowed interpolators (measured on
+//! 2026-12-08), which moved four numbers of the plans by one or two ulps. So each number
+//! is held within a bound `bounds_of` derives, its terms named there, from the oracle's
+//! own bound of a windowed coefficient (`(T + 14)·2^-53` of exact on either side,
+//! `kaiser`), a sine or cosine within an ulp on either side, and the roundings of each
+//! step; the start, the latency, the frequency and the kind of a refusal stay exact.
+//!
+//! An exact result is only as sound as the decisions under it: each decision a plan takes
+//! (the onset's need against the steady one, the steady peak against the ceiling, the slow
+//! stage against the steady need, the fast stage's frames rounded up, the margin of every
+//! format) must lie farther from its boundary than the bounds of what it compares, or the
+//! test fails, naming it. Its control: coefficients scaled by four times the gain's bound
+//! move the range beyond its bound, with every detector.
+//!
+//! # What is not derived apart
+//!
+//! The conditioning of the sine fit over the frames measured, which only the refusals
+//! "not-measurable" and "no-margin" read, is taken from `audio_testkit::measure`, the twin
+//! of the oracle's measurement held to it by the shared measurement vectors
+//! (`spec/measurement-vectors.json`); the margin's decision is derived here, and held
+//! sound under every conditioning the fit accepts, from 0 to `CONDITIONING_MAX`.
+
+#![forbid(unsafe_code)]
+
+#[cfg(test)]
+/// The derivation, in a test module, where tests may `expect`.
+mod tests {
+    use core::f64::consts::{PI, SQRT_2, TAU};
+
+    use audio_core::SampleRate;
+    use audio_testkit::measure::{self, FLOOR, HARMONICS, MAX_FRAMES, MeasureError};
+    use serde_json::Value;
+
+    /// The shared vectors: the oracle's plans of sines through the limiter.
+    const VECTORS: &str = include_str!("../../../spec/limited-settling-vectors.json");
+
+    /// The interpolator of ITU-R BS.1770-4, Annex 2, as the standard prints it: twelve rows
+    /// of the four phases.
+    const BS1770: [[f64; 4]; 12] = [
+        [
+            0.001_708_984_375_f64,
+            -0.029_174_804_687_5_f64,
+            -0.018_920_898_437_5_f64,
+            -0.008_300_781_25_f64,
+        ],
+        [
+            0.010_986_328_125_f64,
+            0.029_296_875_f64,
+            0.033_081_054_687_5_f64,
+            0.014_892_578_125_f64,
+        ],
+        [
+            -0.019_653_320_312_5_f64,
+            -0.051_757_812_5_f64,
+            -0.058_227_539_062_5_f64,
+            -0.026_611_328_125_f64,
+        ],
+        [
+            0.033_203_125_f64,
+            0.089_111_328_125_f64,
+            0.101_562_5_f64,
+            0.047_607_421_875_f64,
+        ],
+        [
+            -0.059_448_242_187_5_f64,
+            -0.166_503_906_25_f64,
+            -0.200_317_382_812_5_f64,
+            -0.102_294_921_875_f64,
+        ],
+        [
+            0.137_329_101_562_5_f64,
+            0.465_087_890_625_f64,
+            0.779_785_156_25_f64,
+            0.972_167_968_75_f64,
+        ],
+        [
+            0.972_167_968_75_f64,
+            0.779_785_156_25_f64,
+            0.465_087_890_625_f64,
+            0.137_329_101_562_5_f64,
+        ],
+        [
+            -0.102_294_921_875_f64,
+            -0.200_317_382_812_5_f64,
+            -0.166_503_906_25_f64,
+            -0.059_448_242_187_5_f64,
+        ],
+        [
+            0.047_607_421_875_f64,
+            0.101_562_5_f64,
+            0.089_111_328_125_f64,
+            0.033_203_125_f64,
+        ],
+        [
+            -0.026_611_328_125_f64,
+            -0.058_227_539_062_5_f64,
+            -0.051_757_812_5_f64,
+            -0.019_653_320_312_5_f64,
+        ],
+        [
+            0.014_892_578_125_f64,
+            0.033_081_054_687_5_f64,
+            0.029_296_875_f64,
+            0.010_986_328_125_f64,
+        ],
+        [
+            -0.008_300_781_25_f64,
+            -0.018_920_898_437_5_f64,
+            -0.029_174_804_687_5_f64,
+            0.001_708_984_375_f64,
+        ],
+    ];
+
+    /// The ceiling of the default settings, in dBTP (decision 12).
+    const CEILING_DBTP: f64 = -1.0_f64;
+
+    /// The release of the default settings, in milliseconds (decision 12).
+    const RELEASE_MS: f64 = 100.0_f64;
+
+    /// The adaptivity of the default settings' release.
+    const ADAPTIVITY: f64 = 0.5_f64;
+
+    /// How much faster the fast release stage is than the release, at an adaptivity of 1.
+    const FAST_RELEASE_DIVISOR: f64 = 10.0_f64;
+
+    /// Points of the scan of the under-read over a half period.
+    const SCAN: f64 = 4000.0_f64;
+
+    /// The unit roundoff of binary64.
+    const UNIT: f64 = 1.110_223_024_625_156_5e-16_f64;
+
+    /// The unit roundoff of binary32.
+    const BINARY32_UNIT: f64 = 5.960_464_477_539_063e-8_f64;
+
+    /// The margin per frame of the maximum lookahead, `2^-47`.
+    const MARGIN_PER_FRAME: f64 = 7.105_427_357_601_002e-15_f64;
+
+    /// A render format, as the vectors name its allowance.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Format {
+        /// Computed and given in binary64.
+        Binary64,
+        /// Computed in binary64, given in binary32.
+        Binary64AsBinary32,
+        /// Computed and given in binary32.
+        Binary32,
+    }
+
+    impl Format {
+        /// Every format.
+        const ALL: [Self; 3] = [Self::Binary64, Self::Binary64AsBinary32, Self::Binary32];
+
+        /// The key of its allowance in a plan.
+        const fn key(self) -> &'static str {
+            match self {
+                Self::Binary64 => "binary64",
+                Self::Binary64AsBinary32 => "binary64-as-binary32",
+                Self::Binary32 => "binary32",
+            }
+        }
+
+        /// Whether binary32 computes it (the limiter's input and its estimates).
+        fn computes_in_binary32(self) -> bool {
+            self == Self::Binary32
+        }
+
+        /// The format of the precision that computes it, whose sine the limiter receives:
+        /// binary32 for a binary32 render, binary64 otherwise.
+        fn computing(self) -> Self {
+            if self.computes_in_binary32() {
+                Self::Binary32
+            } else {
+                Self::Binary64
+            }
+        }
+
+        /// The unit roundoff of the precision that computes it.
+        fn computing_unit(self) -> f64 {
+            if self.computes_in_binary32() {
+                BINARY32_UNIT
+            } else {
+                UNIT
+            }
+        }
+    }
+
+    /// A detector's interpolator: its phases, tap `k` multiplying the sample `k` frames
+    /// before the newest.
+    struct Interpolator {
+        /// Its phases.
+        phases: Vec<Vec<f64>>,
+        /// Its taps per phase.
+        taps: f64,
+        /// Whether its coefficients are exact on both sides (BS.1770's table), or computed,
+        /// each within `(taps + 14)·2^-53` of exact on either side (the windowed ones).
+        exact: bool,
+    }
+
+    impl Interpolator {
+        /// Frames the detector looks behind its input: half its taps.
+        fn delay(&self) -> f64 {
+            self.taps / 2.0_f64
+        }
+    }
+
+    /// A vector's input.
+    struct Input {
+        /// In hertz.
+        rate: f64,
+        /// The same rate, as the engine takes it.
+        sample_rate: SampleRate,
+        /// The detector's name.
+        detector: String,
+        /// In milliseconds.
+        lookahead: f64,
+        /// In hertz.
+        frequency: f64,
+        /// Peak value.
+        amplitude: f64,
+        /// In radians, at frame 0.
+        phase: f64,
+        /// The case's frames.
+        frames: f64,
+    }
+
+    /// What the derivation gives: a plan with the bound of each of its numbers, or the kind
+    /// of its refusal.
+    enum Derived {
+        /// The plan's fields, as the vectors hold them, and the bound each may lie off the
+        /// oracle's, laid out alike (0 for the counts and the frequency, exact on both sides).
+        Plan(Value, Value),
+        /// The kind of the refusal.
+        Refused(&'static str),
+    }
+
+    /// The larger and smaller of two numbers, compared and selected (`f64::max` and
+    /// `f64::min` may return either zero of two that compare equal).
+    trait Select {
+        /// The larger of `self` and `other`, `self` when they compare equal.
+        fn larger(self, other: Self) -> Self;
+        /// The smaller of `self` and `other`, `self` when they compare equal.
+        fn smaller(self, other: Self) -> Self;
+    }
+
+    impl Select for f64 {
+        fn larger(self, other: Self) -> Self {
+            if other > self { other } else { self }
+        }
+
+        fn smaller(self, other: Self) -> Self {
+            if other < self { other } else { self }
+        }
+    }
+
+    /// The numbers `0, 1, 2, …` below `end`, as binary64 values.
+    fn counted(end: f64) -> impl Iterator<Item = f64> {
+        (0_u32..)
+            .map(f64::from)
+            .take_while(move |&count| count < end)
+    }
+
+    /// A field of `value` that must be a number.
+    fn number(value: &Value, key: &str) -> f64 {
+        value[key]
+            .as_f64()
+            .unwrap_or_else(|| panic!("{key}: not a number in {value}"))
+    }
+
+    /// The modified Bessel function `I0(x)` by its series, summed until a term no longer
+    /// changes the sum.
+    fn bessel_i0(value: f64) -> f64 {
+        let half = value / 2.0_f64;
+        let mut term = 1.0_f64;
+        let mut sum = 0.0_f64;
+        let mut order = 1.0_f64;
+        loop {
+            let next = sum + term;
+            if next.to_bits() == sum.to_bits() {
+                return sum;
+            }
+            sum = next;
+            term *= libm::pow(half / order, 2.0_f64);
+            order += 1.0_f64;
+        }
+    }
+
+    /// The Kaiser-windowed sinc of decision 12 for `phases` phases of `taps` taps, each
+    /// phase scaled to a unit gain at DC.
+    fn kaiser(phases: u32, taps: u32, beta: f64) -> Interpolator {
+        let (count, length) = (f64::from(phases), f64::from(taps));
+        let centre = (count * length - 1.0_f64) / 2.0_f64;
+        let point = |index: f64| {
+            let offset = index - centre;
+            let angle = (PI * offset) / count;
+            let ratio = offset / centre;
+            (libm::sin(angle) / angle) * bessel_i0(beta * (1.0_f64 - ratio * ratio).sqrt())
+        };
+        Interpolator {
+            taps: length,
+            exact: false,
+            phases: (0..phases)
+                .map(|phase| {
+                    let raw: Vec<f64> = (0..taps)
+                        .map(|tap| point(f64::from(tap) * count + f64::from(phase)))
+                        .collect();
+                    let gain = raw
+                        .iter()
+                        .fold(0.0_f64, |sum, coefficient| sum + coefficient);
+                    raw.iter().map(|coefficient| coefficient / gain).collect()
+                })
+                .collect(),
+        }
+    }
+
+    /// The interpolator of the detector named `name`.
+    fn interpolator(name: &str) -> Interpolator {
+        match name {
+            "standard" => Interpolator {
+                taps: 12.0_f64,
+                exact: true,
+                phases: (0..4)
+                    .map(|phase| BS1770.iter().map(|row| row[phase]).collect())
+                    .collect(),
+            },
+            "precise" => kaiser(4, 32, 2.5_f64),
+            "mastering" => kaiser(8, 128, 5.0_f64),
+            other => panic!("no detector {other}"),
+        }
+    }
+
+    /// `√(Σ x²)` as JavaScript's `Math.hypot` computes it in V8: each value over the largest
+    /// magnitude, their squares summed with Kahan's compensation, the root times that
+    /// magnitude.
+    fn hypot(values: &[f64]) -> f64 {
+        let largest = values
+            .iter()
+            .fold(0.0_f64, |max, value| max.larger(value.abs()));
+        if largest == 0.0_f64 {
+            return 0.0_f64;
+        }
+        let (mut sum, mut compensation) = (0.0_f64, 0.0_f64);
+        for value in values {
+            let scaled = value.abs() / largest;
+            let summand = scaled * scaled - compensation;
+            let preliminary = sum + summand;
+            compensation = (preliminary - sum) - summand;
+            sum = preliminary;
+        }
+        sum.sqrt() * largest
+    }
+
+    /// `(R, G, a)` for a sine of `omega` radians per frame: the worst ratio of the detector's
+    /// largest estimate to the sine's peak over a period, scanned at `SCAN` points of a half
+    /// period and lowered by the scan's largest error, the largest gain of its candidates,
+    /// and a bound of the magnitude of every angle whose sine the scan takes.
+    fn under_read(omega: f64, interpolator: &Interpolator) -> (f64, f64, f64) {
+        let delay = interpolator.delay();
+        let mut candidates = vec![
+            (1.0_f64, -delay * omega),
+            (1.0_f64, -(delay - 1.0_f64) * omega),
+        ];
+        for phase in &interpolator.phases {
+            let (mut real, mut imaginary) = (0.0_f64, 0.0_f64);
+            let mut tap = 0.0_f64;
+            for coefficient in phase {
+                real += coefficient * libm::cos(omega * tap);
+                imaginary -= coefficient * libm::sin(omega * tap);
+                tap += 1.0_f64;
+            }
+            candidates.push((hypot(&[real, imaginary]), libm::atan2(imaginary, real)));
+        }
+        let periods = libm::floor(TAU / omega) + 1.0_f64;
+        let high = candidates
+            .iter()
+            .fold(f64::NEG_INFINITY, |max, &(gain, _)| max.larger(gain));
+        let step = PI / SCAN;
+        let mut low = f64::INFINITY;
+        for point in counted(SCAN) {
+            let at = step * point;
+            let mut largest = 0.0_f64;
+            for frame in counted(periods) {
+                let shift = omega * frame;
+                for &(gain, phase) in &candidates {
+                    let shifted = phase - shift;
+                    largest = largest.larger(gain * libm::sin(at + shifted).abs());
+                }
+            }
+            low = low.smaller(largest);
+        }
+        let turned = candidates
+            .iter()
+            .fold(0.0_f64, |max, &(_, phase)| max.larger(phase.abs()));
+        (
+            low - (high * step) / 2.0_f64,
+            high,
+            PI + turned + periods * omega,
+        )
+    }
+
+    /// The ceiling of the default settings as an amplitude.
+    fn ceiling() -> f64 {
+        libm::pow(10.0_f64, CEILING_DBTP / 20.0_f64)
+    }
+
+    /// Frames of `milliseconds` at `rate`, rounded to the nearest, halves up, at least one.
+    fn frames_of(milliseconds: f64, rate: f64) -> f64 {
+        let exact = (milliseconds * rate) / 1000.0_f64;
+        let floor = libm::floor(exact);
+        let rounded = if exact - floor >= 0.5_f64 {
+            floor + 1.0_f64
+        } else {
+            floor
+        };
+        rounded.larger(1.0_f64)
+    }
+
+    /// `frequency` folded into `[0, rate / 2]`.
+    fn fold(frequency: f64, rate: f64) -> f64 {
+        let reduced = frequency % rate;
+        reduced.smaller(rate - reduced)
+    }
+
+    /// The ideal sine of `input` at frame `index`, zero before frame 0, its phase reduced
+    /// exactly first.
+    fn signal(input: &Input, index: f64) -> f64 {
+        if index < 0.0_f64 {
+            0.0_f64
+        } else {
+            input.amplitude
+                * libm::sin(
+                    (TAU * ((input.frequency * index) % input.rate)) / input.rate + input.phase,
+                )
+        }
+    }
+
+    /// The detector's estimate at `frame`: the largest magnitude of the interval's ends and
+    /// of each phase's sum.
+    fn estimate(interpolator: &Interpolator, input: &Input, frame: f64) -> f64 {
+        let delay = interpolator.delay();
+        let mut largest = signal(input, frame - delay)
+            .abs()
+            .larger(signal(input, frame - delay + 1.0_f64).abs());
+        for phase in &interpolator.phases {
+            let mut sum = 0.0_f64;
+            let mut tap = 0.0_f64;
+            for coefficient in phase {
+                sum += coefficient * signal(input, frame - tap);
+                tap += 1.0_f64;
+            }
+            largest = largest.larger(sum.abs());
+        }
+        largest
+    }
+
+    /// The reduction an estimate `peak` needs: `max(0, (peak - c) / max(peak, c))`.
+    fn need(peak: f64) -> f64 {
+        let limit = ceiling();
+        ((peak - limit) / peak.larger(limit)).larger(0.0_f64)
+    }
+
+    /// The largest sum of a phase's coefficient magnitudes, at least 1.
+    fn spread(interpolator: &Interpolator) -> f64 {
+        interpolator.phases.iter().fold(1.0_f64, |max, phase| {
+            max.larger(
+                phase
+                    .iter()
+                    .fold(0.0_f64, |sum, coefficient| sum + coefficient.abs()),
+            )
+        })
+    }
+
+    /// The bound of the ideal sine's error in the precision of `format`.
+    fn sine_error_bound(amplitude: f64, frames: f64, format: Format) -> f64 {
+        let magnitude = amplitude.abs();
+        if magnitude == 0.0_f64 {
+            return 0.0_f64;
+        }
+        let exponent = libm::ceil(libm::log2(magnitude));
+        let accumulated =
+            TAU * frames * libm::pow(2.0_f64, -52.0_f64) + libm::pow(2.0_f64, -48.0_f64);
+        match format {
+            Format::Binary64 => {
+                libm::pow(2.0_f64, exponent.larger(-968.0_f64) - 54.0_f64) + magnitude * accumulated
+            }
+            Format::Binary64AsBinary32 => {
+                libm::pow(2.0_f64, exponent.larger(-101.0_f64) - 25.0_f64) + magnitude * accumulated
+            }
+            Format::Binary32 => {
+                libm::pow(2.0_f64, exponent.larger(-101.0_f64) - 25.0_f64)
+                    + magnitude
+                        * (libm::pow(2.0_f64, -22.0_f64)
+                            + libm::pow(2.0_f64, -25.0_f64)
+                            + libm::pow(2.0_f64, -33.0_f64)
+                            + accumulated)
+            }
+        }
+    }
+
+    /// Whether `value` is a binary32 value, a normal one or zero: its significand fits 24
+    /// bits and its exponent binary32's normal range.
+    fn is_binary32(value: f64) -> bool {
+        let bits = value.to_bits();
+        let exponent = (bits >> 52_u32) & 0x7ff;
+        value == 0.0_f64 || (bits.trailing_zeros() >= 29_u32 && (897..=1150).contains(&exponent))
+    }
+
+    /// The error of the engine's peak estimate.
+    fn estimate_error(interpolator: &Interpolator, input: &Input, format: Format) -> f64 {
+        let taps = interpolator.taps;
+        let spreading = spread(interpolator);
+        let magnitude = input.amplitude.abs();
+        let narrowed = if format == Format::Binary32
+            && interpolator
+                .phases
+                .iter()
+                .any(|phase| phase.iter().any(|&coefficient| !is_binary32(coefficient)))
+        {
+            BINARY32_UNIT
+        } else {
+            0.0_f64
+        };
+        let smallest = if format.computes_in_binary32() {
+            libm::pow(2.0_f64, -126.0_f64)
+        } else {
+            libm::pow(2.0_f64, -1022.0_f64)
+        };
+        let roundings = libm::ceil(taps / 16.0_f64) + 4.0_f64;
+        let summed =
+            ((roundings + 1.0_f64) * format.computing_unit() + narrowed + (taps + 1.0_f64) * UNIT)
+                * spreading
+                + 2.0_f64 * taps * (taps + 14.0_f64) * UNIT;
+        spreading * sine_error_bound(magnitude, input.frames, format.computing())
+            + summed * magnitude
+            + 2.0_f64 * taps * smallest
+    }
+
+    /// The error of the engine's need.
+    fn control_error(
+        interpolator: &Interpolator,
+        input: &Input,
+        format: Format,
+        lookahead: f64,
+    ) -> f64 {
+        estimate_error(interpolator, input, format) / ceiling()
+            + (43.0_f64 * lookahead + 3.0_f64) * UNIT
+            + 2.0_f64 * UNIT * ((RELEASE_MS * input.rate) / 1000.0_f64 + 1.0_f64)
+    }
+
+    /// The share a one-pole of `milliseconds` keeps per frame at `rate`.
+    fn keep(milliseconds: f64, rate: f64) -> f64 {
+        libm::exp(-1000.0_f64 / (milliseconds * rate))
+    }
+
+    /// The frames after `settled - 1` from which the fast stage releases to the steady need,
+    /// or `None` when the slow stage's return is not derived.
+    fn released(onset: f64, steady: f64, error: f64, rate: f64, settled: f64) -> Option<f64> {
+        if onset <= steady {
+            return Some(0.0_f64);
+        }
+        let fast_release =
+            RELEASE_MS * (1.0_f64 - ADAPTIVITY) + (RELEASE_MS / FAST_RELEASE_DIVISOR) * ADAPTIVITY;
+        let fast = keep(fast_release, rate) + 4.0_f64 * UNIT;
+        let slow_keep = keep(RELEASE_MS, rate) - 4.0_f64 * UNIT;
+        let slow = (onset + error) * (1.0_f64 - libm::pow(slow_keep, settled));
+        if steady == 0.0_f64 || slow > steady + error {
+            return None;
+        }
+        Some(libm::ceil(
+            libm::log((onset + error) / (steady + error)) / -libm::log(fast),
+        ))
+    }
+
+    /// The allowance of `format`: `(below, above)`.
+    fn allowance(
+        within: (f64, f64),
+        input: &Input,
+        error: f64,
+        margin: f64,
+        format: Format,
+    ) -> (f64, f64) {
+        let sample = format.computing_unit();
+        let given = if format == Format::Binary64 {
+            UNIT
+        } else {
+            BINARY32_UNIT
+        };
+        let delivered = if format == Format::Binary64AsBinary32 {
+            BINARY32_UNIT
+        } else {
+            0.0_f64
+        };
+        let flushed = if format == Format::Binary64 {
+            libm::pow(2.0_f64, -1022.0_f64)
+        } else {
+            libm::pow(2.0_f64, -126.0_f64)
+        };
+        let magnitude = input.amplitude.abs();
+        let sine = sine_error_bound(magnitude, input.frames, format.computing());
+        (
+            sine + magnitude * (error + margin)
+                + within.0 * (5.0_f64 * UNIT + 2.0_f64 * given)
+                + within.1 * (3.0_f64 * sample + delivered)
+                + flushed,
+            sine + magnitude * error
+                + within.1 * (5.0_f64 * UNIT + 2.0_f64 * sample + delivered)
+                + flushed,
+        )
+    }
+
+    /// Whether a fit of `conditioning` leaves the fundamental of a render within `error` of a
+    /// sine of `amplitude` a margin above that error, its largest floor included
+    /// (`spec/measurements.md`, "The oracle").
+    fn has_margin(amplitude: f64, error: f64, conditioning: f64) -> bool {
+        let unknowns = 2.0_f64 * f64::from(HARMONICS) + 1.0_f64;
+        let fitted = ((2.0_f64 * unknowns).sqrt() * (1.0_f64 + conditioning).sqrt())
+            / (1.0_f64 - conditioning);
+        let floor =
+            2.0_f64 * FLOOR * ((1.0_f64 + SQRT_2) * amplitude.abs() + (1.0_f64 + fitted) * error);
+        let total = error + floor;
+        amplitude.abs()
+            - (total * (2.0_f64 * (1.0_f64 + conditioning)).sqrt()) / (1.0_f64 - conditioning)
+            > 0.0_f64
+    }
+
+    /// The conditioning of the sine fit of `frequency` over `frames` frames of `input`'s
+    /// rate, or `None` when the fit is refused, from `audio_testkit::measure`.
+    fn conditioning(frequency: f64, input: &Input, frames: f64) -> Option<f64> {
+        if frames < 1.0_f64 {
+            return None;
+        }
+        let samples: Vec<f64> = counted(frames)
+            .map(|frame| libm::sin((TAU * ((frequency * frame) % input.rate)) / input.rate))
+            .collect();
+        match measure::measure(&samples, input.sample_rate, frequency) {
+            Ok(measured) => Some(measured.sine.conditioning),
+            Err(MeasureError::TooShort { .. } | MeasureError::Unresolvable { .. }) => None,
+            Err(other) => panic!("the sine fit at {frequency} Hz: {other}"),
+        }
+    }
+
+    /// How far two derivations of the same plan may lie apart, each bound computed from
+    /// the formulas below and the real values of the derivation (module doc, "The bounds").
+    struct Bounds {
+        /// The ceiling `c`, as either side computes it.
+        ceiling: f64,
+        /// `G`, the largest gain.
+        gain: f64,
+        /// `R`, the under-read.
+        read: f64,
+        /// A phase's sum of a signal's samples.
+        peak: f64,
+        /// The spread `H`.
+        spread: f64,
+    }
+
+    /// The slack that covers the second-order terms of every bound: each bound is first
+    /// order in quantities whose relative size `bounds_of` asserts below `2^-35`, so the
+    /// terms it leaves out are below `2^-35` of it.
+    const SECOND_ORDER: f64 = 1.000_000_001_f64;
+
+    /// The bounds of a derivation through `interpolator` (taps `T`, spread `H`, gain `G`,
+    /// largest angle scanned `a`) of a sine of `magnitude`, `u = 2^-53`:
+    /// - a coefficient: `e_c = 2·(T + 14)·u` (the oracle's bound of each side, `kaiser`), 0
+    ///   for BS.1770's table;
+    /// - a sine or cosine of `libm` and of JavaScript, each within an ulp of exact, at most
+    ///   1: `4u` apart;
+    /// - a phase's response, `T` products and their sum: `T·e_c + 4u·H + 2·T·u·H`;
+    /// - `G`, the largest root of a sum of two squares (Kahan's, within `3u` relative on
+    ///   either side): `√2·e_r + 6u·G`;
+    /// - `R`: each candidate's `g·|sin(t + ψ)|` moves by its gain's bound, by its phase's
+    ///   (`atan2` within an ulp of `π` on either side, `4πu·g`, and the response's own,
+    ///   `√2·e_r`), by the two roundings of its angle on either side (`8u·a·g`) and by its
+    ///   sine's (`4u·g`); the minimum of maxima moves by no more, and the scan's correction
+    ///   by `e_G·π / (2·SCAN)`;
+    /// - the ceiling, `10^(-1/20)` within an ulp on either side: `4u·c`;
+    /// - a sample of the sine, its sine and its product with the amplitude: `6u·|A|`;
+    /// - a peak estimate, `T` products of a coefficient and a sample and their sum:
+    ///   `T·e_c·|A| + 6u·|A|·H + 2·T·u·H·|A|`, or a sample's own;
+    /// - the spread, `T` magnitudes summed: `T·e_c + 2·T·u·H`.
+    fn bounds_of(interpolator: &Interpolator, magnitude: f64, gain: f64, angle: f64) -> Bounds {
+        let taps = interpolator.taps;
+        let spread = spread(interpolator);
+        let coefficient = if interpolator.exact {
+            0.0_f64
+        } else {
+            2.0_f64 * (taps + 14.0_f64) * UNIT
+        };
+        let trigonometric = 4.0_f64 * UNIT;
+        let response = taps * coefficient + trigonometric * spread + 2.0_f64 * taps * UNIT * spread;
+        let largest = SQRT_2 * response + 6.0_f64 * UNIT * gain;
+        let read = largest
+            + SQRT_2 * response
+            + gain * (4.0_f64 * PI * UNIT + 8.0_f64 * UNIT * angle + trigonometric)
+            + largest * PI / (2.0_f64 * SCAN);
+        let signal = 6.0_f64 * UNIT * magnitude;
+        let bounds = Bounds {
+            ceiling: 4.0_f64 * UNIT * ceiling(),
+            gain: largest,
+            read,
+            peak: signal.larger(
+                taps * coefficient * magnitude
+                    + signal * spread
+                    + 2.0_f64 * taps * UNIT * spread * magnitude,
+            ),
+            spread: taps * coefficient + 2.0_f64 * taps * UNIT * spread,
+        };
+        for (name, relative) in [
+            ("G", bounds.gain / gain),
+            ("H", bounds.spread / spread),
+            ("c", bounds.ceiling / ceiling()),
+        ] {
+            assert!(
+                relative < libm::pow(2.0_f64, -35.0_f64),
+                "{name}'s bound, {relative:e} of it, is first order"
+            );
+        }
+        bounds
+    }
+
+    /// The bound of `quotient = c / denominator` given the bound of the denominator: the
+    /// ceiling's, the denominator's, and the division's rounding on either side.
+    fn quotient_bound(bounds: &Bounds, denominator: f64, moved: f64) -> f64 {
+        let limit = ceiling();
+        (bounds.ceiling * denominator + limit * moved) / (denominator * (denominator - moved))
+            + 2.0_f64 * UNIT * limit / denominator
+    }
+
+    /// The bound of a need of a peak moved by `moved`: `need` is `1/c`-Lipschitz in the
+    /// peak and in the ceiling, and its difference and quotient round by `u` each, at most 1,
+    /// on either side.
+    fn need_bound(bounds: &Bounds, moved: f64) -> f64 {
+        (moved + bounds.ceiling) / ceiling() + 4.0_f64 * UNIT
+    }
+
+    /// The bound of `x` mod 1 as an argument of `ceil` is sound: `x` lies farther from every
+    /// whole number than `moved`.
+    fn clear_of_whole(value: f64, moved: f64) -> bool {
+        (value - libm::floor(value)).smaller(libm::ceil(value) - value) > moved
+    }
+
+    /// The plan of `input`, every coefficient scaled by `scale` (1 for the plan itself), or
+    /// the kind of its refusal, as `limitedPlan` derives it; and every decision the plan
+    /// takes nearer its boundary than the bounds allow (none when the bounds make it sound).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "it follows limitedPlan's steps in their order, each with its bound and its decision, so that a reader compares the two step by step"
+    )]
+    fn plan(input: &Input, scale: f64) -> (Derived, Vec<String>) {
+        let mut interpolator = interpolator(&input.detector);
+        for phase in &mut interpolator.phases {
+            for coefficient in phase {
+                *coefficient *= scale;
+            }
+        }
+        let mut unsound = Vec::new();
+        let frequency = fold(input.frequency, input.rate);
+        let lookahead = frames_of(input.lookahead, input.rate);
+        let window = lookahead + 2.0_f64;
+        if frequency <= 0.0_f64 || frequency >= input.rate / 2.0_f64 {
+            return (Derived::Refused("not-between-dc-and-nyquist"), unsound);
+        }
+        if input.rate / frequency > window {
+            return (Derived::Refused("period-exceeds-window"), unsound);
+        }
+        let (low, high, angle) = under_read((TAU * frequency) / input.rate, &interpolator);
+        let magnitude = input.amplitude.abs();
+        let bounds = bounds_of(&interpolator, magnitude, high, angle);
+        let limit = ceiling();
+        let within = (
+            magnitude.smaller(limit / high),
+            magnitude.smaller(limit / low),
+        );
+        // `min(A, c/x)` is `A` itself on either side when `A` lies below `c/x` by more
+        // than the quotient's bound: exact, bound 0.
+        let least = |denominator: f64, moved: f64| {
+            let bound = quotient_bound(&bounds, denominator, moved);
+            if magnitude < limit / denominator - bound {
+                0.0_f64
+            } else {
+                bound
+            }
+        };
+        let within_bounds = (least(high, bounds.gain), least(low, bounds.read));
+        let taps = interpolator.taps;
+        let (mut onset, mut onset_peak) = (f64::NEG_INFINITY, 0.0_f64);
+        for frame in counted(taps - 1.0_f64) {
+            let peak = estimate(&interpolator, input, frame);
+            onset = onset.larger(need(peak));
+            onset_peak = onset_peak.larger(peak);
+        }
+        let onset_bound = need_bound(&bounds, bounds.peak);
+        let steady = need(magnitude * high);
+        let steady_bound = need_bound(
+            &bounds,
+            magnitude * bounds.gain + 2.0_f64 * UNIT * magnitude * high,
+        );
+        let margin = lookahead * MARGIN_PER_FRAME;
+        let error = |format| control_error(&interpolator, input, format, lookahead);
+        let error_bound = |format: Format| {
+            let estimated = estimate_error(&interpolator, input, format);
+            let unit = format.computing_unit();
+            let sensitivity = sine_error_bound(magnitude, input.frames, format.computing())
+                + ((libm::ceil(taps / 16.0_f64) + 5.0_f64) * unit
+                    + BINARY32_UNIT
+                    + (taps + 1.0_f64) * UNIT)
+                    * magnitude;
+            let moved = bounds.spread * sensitivity + 16.0_f64 * UNIT * estimated;
+            moved / limit
+                + estimated * bounds.ceiling / (limit * limit)
+                + 8.0_f64 * UNIT * error(format)
+        };
+        let largest_error_bound = Format::ALL
+            .into_iter()
+            .fold(0.0_f64, |max, format| max.larger(error_bound(format)));
+        let settled = taps - 2.0_f64 + window;
+        let smallest = Format::ALL
+            .into_iter()
+            .fold(f64::INFINITY, |min, format| min.smaller(error(format)))
+            + margin;
+        // Both needs are exactly 0 on either side when both peaks lie below the ceiling by
+        // more than their bounds; otherwise they must lie apart by more than theirs.
+        let unlimited = |peak: f64, moved: f64| peak + moved + bounds.ceiling < limit;
+        let both_zero = unlimited(onset_peak, bounds.peak)
+            && unlimited(
+                magnitude * high,
+                magnitude * bounds.gain + 2.0_f64 * UNIT * magnitude * high,
+            );
+        if !both_zero && (onset - steady).abs() <= onset_bound + steady_bound {
+            unsound.push(format!(
+                "the onset's need {onset} against the steady {steady}"
+            ));
+        }
+        if onset > steady {
+            if (magnitude * high - limit).abs()
+                <= magnitude * bounds.gain + bounds.ceiling + 2.0_f64 * UNIT * magnitude * high
+            {
+                unsound.push(format!(
+                    "the steady peak {} against the ceiling",
+                    magnitude * high
+                ));
+            }
+            let slow_keep = keep(RELEASE_MS, input.rate) - 4.0_f64 * UNIT;
+            let slow = (onset + smallest) * (1.0_f64 - libm::pow(slow_keep, settled));
+            let slow_bound =
+                onset_bound + largest_error_bound + 8.0_f64 * UNIT * (onset + smallest);
+            if (slow - (steady + smallest)).abs() <= slow_bound + steady_bound + largest_error_bound
+            {
+                unsound.push(format!("the slow stage {slow} against the steady need"));
+            }
+        }
+        let Some(decayed) = released(onset, steady, smallest, input.rate, settled) else {
+            return (Derived::Refused("release-not-derived"), unsound);
+        };
+        // The frames the fast stage takes, rounded up, when it has any to take.
+        if onset > steady {
+            let fast_release = RELEASE_MS * (1.0_f64 - ADAPTIVITY)
+                + (RELEASE_MS / FAST_RELEASE_DIVISOR) * ADAPTIVITY;
+            let falling = -libm::log(keep(fast_release, input.rate) + 4.0_f64 * UNIT);
+            let ratio = libm::log((onset + smallest) / (steady + smallest));
+            let ratio_bound = (onset_bound + largest_error_bound) / (onset + smallest)
+                + (steady_bound + largest_error_bound) / (steady + smallest)
+                + 4.0_f64 * UNIT
+                + 4.0_f64 * UNIT * ratio.abs();
+            let value = ratio / falling;
+            if !clear_of_whole(
+                value,
+                ratio_bound / falling + value * (8.0_f64 * UNIT / falling + 4.0_f64 * UNIT),
+            ) {
+                unsound.push(format!("the fast stage's frames {value}, rounded up"));
+            }
+        }
+        let delay = lookahead + interpolator.delay();
+        let start = delay.larger(settled - 1.0_f64 + decayed + lookahead - 1.0_f64);
+        let measured = (input.frames - start).smaller(f64::from(MAX_FRAMES));
+        let Some(fit) = conditioning(frequency, input, measured.larger(0.0_f64)) else {
+            return (Derived::Refused("not-measurable"), unsound);
+        };
+        let middle = f64::midpoint(within.0, within.1);
+        let middle_bound =
+            f64::midpoint(within_bounds.0, within_bounds.1) + 2.0_f64 * UNIT * middle;
+        let mut allowances = serde_json::Map::new();
+        let mut allowance_bounds = serde_json::Map::new();
+        for format in Format::ALL {
+            let (below, above) = allowance(within, input, error(format), margin, format);
+            let sample = format.computing_unit();
+            let given = if format == Format::Binary64 {
+                UNIT
+            } else {
+                BINARY32_UNIT
+            };
+            let delivered = if format == Format::Binary64AsBinary32 {
+                BINARY32_UNIT
+            } else {
+                0.0_f64
+            };
+            let moved = magnitude * error_bound(format);
+            let bound = (
+                moved
+                    + within_bounds.0 * (5.0_f64 * UNIT + 2.0_f64 * given)
+                    + within_bounds.1 * (3.0_f64 * sample + delivered)
+                    + 16.0_f64 * UNIT * below,
+                moved
+                    + within_bounds.1 * (5.0_f64 * UNIT + 2.0_f64 * sample + delivered)
+                    + 16.0_f64 * UNIT * above,
+            );
+            let limited = (within.1 - within.0) / 2.0_f64 + below.larger(above);
+            let limited_bound = middle_bound + bound.0.larger(bound.1) + 4.0_f64 * UNIT * limited;
+            // `has_margin` grows with the amplitude and falls with the error and the
+            // conditioning: the decision is sound when it is the same at both extremes of
+            // the bounds and of every conditioning the fit accepts.
+            let lenient = has_margin(middle + middle_bound, limited - limited_bound, 0.0_f64);
+            let strict = has_margin(
+                middle - middle_bound,
+                limited + limited_bound,
+                measure::CONDITIONING_MAX,
+            );
+            if lenient != strict {
+                unsound.push(format!("the margin in {}", format.key()));
+            }
+            if !has_margin(middle, limited, fit) {
+                return (Derived::Refused("no-margin"), unsound);
+            }
+            assert_eq!(
+                allowances.insert(
+                    format.key().to_owned(),
+                    serde_json::json!({ "below": below, "above": above }),
+                ),
+                None,
+                "one allowance per format"
+            );
+            assert_eq!(
+                allowance_bounds.insert(
+                    format.key().to_owned(),
+                    serde_json::json!({
+                        "below": bound.0 * SECOND_ORDER,
+                        "above": bound.1 * SECOND_ORDER,
+                    }),
+                ),
+                None,
+                "one bound per format"
+            );
+        }
+        (
+            Derived::Plan(
+                serde_json::json!({
+                    "frequency": frequency,
+                    "latency": delay,
+                    "start": start,
+                    "within": { "lowest": within.0, "highest": within.1 },
+                    "onset": onset,
+                    "steady": steady,
+                    "allowances": allowances,
+                }),
+                serde_json::json!({
+                    "frequency": 0.0_f64,
+                    "latency": 0.0_f64,
+                    "start": 0.0_f64,
+                    "within": {
+                        "lowest": within_bounds.0 * SECOND_ORDER,
+                        "highest": within_bounds.1 * SECOND_ORDER,
+                    },
+                    "onset": onset_bound * SECOND_ORDER,
+                    "steady": steady_bound * SECOND_ORDER,
+                    "allowances": allowance_bounds,
+                }),
+            ),
+            unsound,
+        )
+    }
+
+    /// Every vector's name, input and plan (or refusal).
+    fn vectors() -> Vec<(String, Input, Value)> {
+        let root: Value = serde_json::from_str(VECTORS).expect("the vectors read");
+        assert_eq!(root["scheme"], "limited-settling/1", "the vectors' scheme");
+        root["vectors"]
+            .as_array()
+            .expect("a list of vectors")
+            .iter()
+            .map(|vector| {
+                let input = &vector["input"];
+                (
+                    vector["name"].as_str().expect("a name").to_owned(),
+                    Input {
+                        rate: number(input, "rate"),
+                        sample_rate: SampleRate::new(
+                            u32::try_from(input["rate"].as_u64().expect("a whole rate"))
+                                .expect("a rate below 2^32"),
+                        )
+                        .expect("a supported rate"),
+                        detector: input["detector"].as_str().expect("a detector").to_owned(),
+                        lookahead: number(input, "lookahead_ms"),
+                        frequency: number(input, "frequency"),
+                        amplitude: number(input, "amplitude"),
+                        phase: number(input, "phase"),
+                        frames: number(input, "frames"),
+                    },
+                    vector["plan"].clone(),
+                )
+            })
+            .collect()
+    }
+
+    /// The paths of a plan's numbers, as the vectors lay them out.
+    fn paths() -> Vec<Vec<&'static str>> {
+        let mut paths = vec![
+            vec!["start"],
+            vec!["latency"],
+            vec!["frequency"],
+            vec!["within", "lowest"],
+            vec!["within", "highest"],
+            vec!["onset"],
+            vec!["steady"],
+        ];
+        for format in Format::ALL {
+            for side in ["below", "above"] {
+                paths.push(vec!["allowances", format.key(), side]);
+            }
+        }
+        paths
+    }
+
+    /// The number at `path` in `plan`, if there is one.
+    fn at(plan: &Value, path: &[&str]) -> Option<f64> {
+        path.iter()
+            .try_fold(plan, |value, key| value.get(*key))?
+            .as_f64()
+    }
+
+    /// Every difference between the `derived` plan or refusal and the `expected` one: each
+    /// number compared within its bound (exactly where the bound is 0), a refusal by its
+    /// kind.
+    fn differences(derived: &Derived, expected: &Value) -> Vec<String> {
+        match (derived, expected.get("refused").and_then(Value::as_str)) {
+            (Derived::Refused(kind), Some(wanted)) if *kind == wanted => Vec::new(),
+            (Derived::Refused(kind), wanted) => {
+                vec![format!(
+                    "refused as {kind}, where the vector holds {wanted:?}"
+                )]
+            }
+            (Derived::Plan(..), Some(wanted)) => {
+                vec![format!(
+                    "a plan, where the vector holds the refusal {wanted}"
+                )]
+            }
+            (Derived::Plan(plan, bounds), None) => {
+                let mut found: Vec<String> = paths()
+                    .into_iter()
+                    .filter_map(|path| {
+                        let (ours, theirs) = (at(plan, &path), at(expected, &path));
+                        let bound = at(bounds, &path).expect("a bound for every number");
+                        let same =
+                            matches!((ours, theirs), (Some(mine), Some(held)) if (mine - held).abs() <= bound);
+                        (!same).then(|| {
+                            format!(
+                                "{}: {ours:?} derived, {theirs:?} held, within {bound:e}",
+                                path.join(".")
+                            )
+                        })
+                    })
+                    .collect();
+                let keys = |value: &Value| {
+                    value
+                        .as_object()
+                        .map(|object| object.keys().cloned().collect::<Vec<_>>())
+                };
+                if keys(plan) != keys(expected) {
+                    found.push(format!(
+                        "keys {:?} derived, {:?} held",
+                        keys(plan),
+                        keys(expected)
+                    ));
+                }
+                found
+            }
+        }
+    }
+
+    #[test]
+    fn derives_every_vector_s_plan_or_refusal_within_its_bounds() {
+        let mut failures = Vec::new();
+        let mut kinds = Vec::new();
+        for (name, input, expected) in vectors() {
+            let (derived, unsound) = plan(&input, 1.0_f64);
+            if let Derived::Refused(kind) = derived {
+                kinds.push(kind);
+            }
+            failures.extend(
+                differences(&derived, &expected)
+                    .into_iter()
+                    .chain(unsound.into_iter().map(|decision| {
+                        format!("{decision} lies within the bounds of its boundary")
+                    }))
+                    .map(|difference| format!("{name}: {difference}")),
+            );
+        }
+        assert_eq!(failures, Vec::<String>::new(), "the plans derived apart");
+        kinds.sort_unstable();
+        kinds.dedup();
+        assert_eq!(
+            kinds,
+            [
+                "no-margin",
+                "not-between-dc-and-nyquist",
+                "not-measurable",
+                "period-exceeds-window",
+                "release-not-derived",
+            ],
+            "every kind of refusal derived"
+        );
+    }
+
+    #[test]
+    fn tells_a_number_off_beyond_its_bound_and_a_refusal_of_another_kind() {
+        let (name, input, expected) = vectors()
+            .into_iter()
+            .find(|(_, _, plan)| plan.get("refused").is_none())
+            .expect("an accepted vector");
+        let (derived, unsound) = plan(&input, 1.0_f64);
+        assert_eq!(unsound, Vec::<String>::new(), "{name}: sound");
+        assert_eq!(
+            differences(&derived, &expected),
+            Vec::<String>::new(),
+            "{name}"
+        );
+        let Derived::Plan(_, bounds) = &derived else {
+            panic!("{name}: a plan derived");
+        };
+        for path in paths() {
+            let bound = at(bounds, &path).expect("a bound");
+            let mut moved = expected.clone();
+            let slot = path.iter().fold(&mut moved, |value, key| {
+                value.get_mut(*key).expect("a field")
+            });
+            let value = slot.as_f64().expect("a number");
+            let beyond = value + 3.0_f64 * bound;
+            *slot = serde_json::json!(f64::from_bits(beyond.to_bits() + 1));
+            assert_eq!(
+                differences(&derived, &moved).len(),
+                1,
+                "{name}: {} moved beyond its bound {bound:e}",
+                path.join(".")
+            );
+        }
+        let mut extra = expected;
+        assert_eq!(
+            extra
+                .as_object_mut()
+                .expect("a JSON map")
+                .insert("rate".to_owned(), serde_json::json!(1_u32)),
+            None,
+            "no rate in a plan"
+        );
+        assert_eq!(differences(&derived, &extra).len(), 1, "{name}: a key more");
+        assert_eq!(
+            differences(
+                &Derived::Refused("no-margin"),
+                &serde_json::json!({ "refused": "not-measurable" })
+            ),
+            ["refused as no-margin, where the vector holds Some(\"not-measurable\")"],
+            "a refusal of another kind"
+        );
+        assert_eq!(
+            differences(&derived, &serde_json::json!({ "refused": "no-margin" })),
+            ["a plan, where the vector holds the refusal no-margin"],
+            "a plan where a refusal is held"
+        );
+    }
+
+    #[test]
+    fn refuses_coefficients_off_by_four_times_the_gain_s_bound_with_every_detector() {
+        let mut bitten = Vec::new();
+        for (name, input, expected) in vectors() {
+            let limited = expected.get("refused").is_none() && input.amplitude >= 1.0_f64;
+            if !limited || bitten.contains(&input.detector) {
+                continue;
+            }
+            let interpolator = interpolator(&input.detector);
+            let omega = (TAU * fold(input.frequency, input.rate)) / input.rate;
+            let (_, gain, angle) = under_read(omega, &interpolator);
+            // A gain above 1 is a phase's (the interval's ends have 1), which the scaled
+            // coefficients move.
+            if gain <= 1.0_f64 {
+                continue;
+            }
+            let bounds = bounds_of(&interpolator, input.amplitude.abs(), gain, angle);
+            let (derived, _) = plan(&input, 1.0_f64 + 4.0_f64 * bounds.gain / gain);
+            let found = differences(&derived, &expected);
+            assert!(
+                found
+                    .iter()
+                    .any(|difference| difference.starts_with("within.lowest: ")),
+                "{name}: the lowest of a gain four times its bound too high is seen, {found:?}"
+            );
+            bitten.push(input.detector);
+        }
+        bitten.sort_unstable();
+        assert_eq!(
+            bitten,
+            ["mastering", "precise", "standard"],
+            "every detector bitten"
+        );
+    }
+}
