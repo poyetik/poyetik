@@ -463,8 +463,8 @@ impl Gpu {
     /// naming none refused). Every `cargo xtask` command refuses the variable before it starts
     /// a test (its preflight refuses wgpu's family), so a check, local or in CI, opens on every
     /// API and proves the adapter the machine has (lavapipe on CI's Linux runner, WARP in its
-    /// Windows job, no run of which is green yet, #53 step 2): the variable only chooses for a test run by hand, which records nothing;
-    /// under WebGPU's default limits
+    /// Windows job, no run of which is green yet, #53 step 2): the variable only chooses for a
+    /// test run by hand, which records nothing; under WebGPU's default limits
     /// ([`Limits::WebGpu`]), so that a kernel the tests prove fits the limits every browser
     /// grants.
     ///

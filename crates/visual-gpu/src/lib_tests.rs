@@ -487,6 +487,22 @@ fn makes_its_instance_with_every_choice_explicit() {
     }
 }
 
+/// On Windows, the checks' tests run on WARP through Direct3D 12, as the Windows job claims:
+/// wgpu drops a backend it cannot make without an error, and picks another adapter where one
+/// answers, so a test asserts the adapter the shared GPU opened, by the name WARP gives
+/// itself and the API, rather than passing on another (the sibling of wgsl-test's, from the
+/// review of the fixes of the WGSL proof suite's second block, #53). The checks run on
+/// Windows only as CI's Windows part.
+#[cfg(windows)]
+#[test]
+fn runs_on_warp_through_direct3d_12_on_windows() {
+    assert_eq!(
+        gpu().adapter(),
+        "Microsoft Basic Render Driver (dx12)",
+        "the shared GPU on WARP, through Direct3D 12"
+    );
+}
+
 #[test]
 fn names_its_gpu() {
     let gpu = gpu();
