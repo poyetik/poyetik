@@ -36,7 +36,7 @@ mod tests;
 /// its braces, a third of them for its chain at four a link: about 784 MiB at
 /// [`Depth::DEFAULT`] and 3 GiB at [`Depth::MOST`], reserved, not used,
 /// until a source that deep comes, and refused as a thread the system will not give (never
-/// an abort) where the system will not reserve it. A depth bounds the stack, not the time,
+/// an abort, on a 64-bit host) where the system will not reserve it. A depth bounds the stack, not the time,
 /// which a [`Breadth`] bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Depth(u32);
@@ -79,11 +79,13 @@ impl Depth {
         links.saturating_add(1).saturating_add(BRACES)
     }
 
-    /// The stack of this depth's levels, in bytes: 64 KiB a level, what a source this deep in
-    /// one construct alone is given.
+    /// The most stack naga's thread is given for a source within this depth, in bytes: the
+    /// levels of a source at every limit of it at once (`Stack::ceiling`, crate-private),
+    /// about three times its levels and 254 more for its braces, 64 KiB each. A source is
+    /// given the stack of the levels it reaches, at least 2 MiB, so most reserve far less.
     #[must_use]
     pub fn stack(self) -> usize {
-        Stack(self.0).bytes()
+        Stack::ceiling(self.0).bytes()
     }
 }
 
@@ -160,8 +162,9 @@ impl Default for Breadth {
 /// "Stack a level": the figures, their date and machine, and what was not measured, among
 /// them `x86_64`, Windows and the coverage build). A source is given the stack of the levels
 /// its constructs reach, added ([`scan`]): sources mixing them read on less than half of it
-/// (a margin of 3.6 and 3.8 measured), where the stack of their largest construct alone
-/// would leave 1.2 and 1.3.
+/// (margins of 3.6 and 3.8 measured with a brace counting one level, 5.1 and 4.7 under
+/// [`WEIGHT_BRACE`], rounded down), where the stack of their largest construct alone would
+/// leave 1.2 and 1.3.
 pub(crate) const STACK_PER_LEVEL: usize = 64 * 1024;
 
 /// The levels of [`STACK_PER_LEVEL`] one level of an expression counts for: one, its
@@ -200,6 +203,24 @@ impl Stack {
     /// The stack of the `levels` a source reaches, at least [`FLOOR`].
     pub(crate) fn of(levels: u32) -> Self {
         Self(levels.max(FLOOR.0))
+    }
+
+    /// The most levels a source within `depth` reaches, each construct at its limit at once,
+    /// as [`scan`] counts and weighs them: its deepest expression and its declarations, each
+    /// at most `depth`, four levels a link of a chain of `else if` of at most a quarter of
+    /// it, and [`BRACES`] braces; at least [`FLOOR`].
+    pub(crate) fn ceiling(depth: u32) -> Self {
+        Self::of(
+            depth
+                .saturating_mul(WEIGHT_EXPRESSION)
+                .saturating_add(
+                    (depth / 4)
+                        .saturating_mul(4)
+                        .saturating_mul(WEIGHT_LINK_LEVEL),
+                )
+                .saturating_add(BRACES.saturating_mul(WEIGHT_BRACE))
+                .saturating_add(depth.saturating_mul(WEIGHT_DECLARATION)),
+        )
     }
 
     /// In bytes: 64 KiB a level, as many as `usize` holds.

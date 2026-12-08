@@ -129,20 +129,25 @@ shared with other work.
   load 1.8 to 2.4, naga and wgpu 30.0.2 at the tools' lock): the least stack each source
   returns on, by bisection to 16 KiB from 16 KiB to 512 MiB, a probe of its own process each
   run, only a stack overflow moving the bisection (any other end reported). In a debug build,
-  `Kernel::new` takes per level 25,693 bytes of an expression of operators, 40,495 a link of
-  `else if` (four levels, about 10.1 KB each), 40,501 a brace, and per declaration 2,662 of
-  constants, 710 of functions, 534 of structures and 33 of inferred types; `validate` alone,
-  7,345 an operator and the same for links and braces. The most at depth 0 is 118,039 bytes
-  (`Kernel::new`, before a chain of `else if`). A brace, above half of the 64 KiB a level,
+  what `Kernel::new` takes a level of an expression of operators, a link of `else if` (four
+  levels), a brace and a declaration of constants, and the most at depth 0 (before a chain of
+  `else if`), is the table `MEASURED` of wgsl-test's depth tests, which derives each weight
+  from it; beside it, a declaration of functions took 710 bytes, of structures 534 and of
+  inferred types 33, and `validate` alone 7,345 an operator and the same for links and
+  braces. A brace, above half of the 64 KiB a level,
   counts two levels (`WEIGHT_BRACE`); the floor of 2 MiB is more than twice that fixed cost.
-  Sized by the sum of their constructs' levels, 125 braces around an expression of 127
-  operators and 31 links read on 6.43 MB of 24.6 MB (a margin of 3.8), 32 braces, 32 operators
-  and 8 links on 1.75 MB of 6.29 MB (3.6); the stack of their largest construct alone would
-  leave 1.29 and 1.20, so the sum is kept. In release, most sources return on 16 KiB, a link
+  Sized by the sum of their constructs' levels, a brace then counting one, 125 braces around
+  an expression of 127 operators and 31 links read on 6.43 MB of 24.6 MB (a margin of 3.8),
+  32 braces, 32 operators and 8 links on 1.75 MB of 6.29 MB (3.6); under the code's sizing, a
+  brace counting two, they are given 32.8 MB and 8.39 MB (5.1 and 4.7, rounded down, as the
+  depth tests derive them). The stack of their largest construct alone would leave 1.29 and
+  1.20, so the sum is kept. In release, most sources return on 16 KiB, a link
   about 1.7 KB. Metal's shader compiler refuses a bracket nesting past 256, whatever the
   stack: `Kernel::new` compiled expressions and chains to about 254 levels, structures to 527,
-  constants to 127. Not measured: x86_64, Windows, the coverage build, prefix, postfix and
-  index chains and templates (counted as expression levels), the declarations the scan counts
+  constants to 127. Not measured: x86_64, Windows, the coverage build, the driver's own
+  compile on naga's thread (lavapipe's, on Linux, compiled each construct alone at its limit
+  in CI, as "Stack of a source's base" says; mixed sources on it, and DirectX 12 with FXC on
+  WARP, not), prefix, postfix and index chains and templates (counted as expression levels), the declarations the scan counts
   beyond functions, structures, inferred types and constants, and a third size per construct to test linearity.
 - **naga's parse time** (2026-11-26, load 1.6 to 3.4, medians of 3 runs a size, their spread
   within 5% above 5 ms). naga 30.0.2's `parse_str`, timed alone on sources of one shape, grows

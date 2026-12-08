@@ -244,16 +244,16 @@ fn states_the_floor_s_margin_over_linux_as_the_record_and_the_constant_give_it()
 fn reserves_64_kib_of_stack_a_level() {
     // Exact at each end of the domain and at the floor (finding A5-11 of the second deep
     // review of WGSL block 1): a depth is at most 16,384 levels, so no size saturates.
-    for (depth, bytes, what) in [
-        (Depth::at_most(1).expect("a depth"), 65_536, "a level"),
+    for (levels, bytes, what) in [
+        (1, 65_536, "a level"),
         (
-            Depth::DEFAULT,
+            4_096,
             256_usize << 20_u32,
-            "the default depth: 256 MiB",
+            "the default depth's levels: 256 MiB",
         ),
-        (Depth::MOST, 1_usize << 30_u32, "the deepest: 1 GiB"),
+        (16_384, 1_usize << 30_u32, "the deepest's levels: 1 GiB"),
     ] {
-        assert_eq!(depth.stack(), bytes, "{what}");
+        assert_eq!(super::Stack(levels).bytes(), bytes, "{what}");
     }
     assert_eq!(super::FLOOR.0, 32, "2 MiB of 64 KiB levels");
     assert_eq!(super::FLOOR.bytes(), 2_usize << 20_u32, "the floor: 2 MiB");
@@ -268,7 +268,7 @@ fn reserves_64_kib_of_stack_a_level() {
 
 #[test]
 fn gives_a_stack_the_levels_reached_at_least_the_floor() {
-    for (levels, given) in [(0, 32), (1, 32), (32, 32), (33, 33), (49_279, 49_279)] {
+    for (levels, given) in [(0, 32), (1, 32), (32, 32), (33, 33), (49_406, 49_406)] {
         assert_eq!(super::Stack::of(levels).0, given, "{levels} levels");
     }
 }
@@ -363,8 +363,127 @@ fn a_depth_is_from_one_level_to_the_most() {
     assert_eq!(Depth::at_most(u32::MAX), None, "far past it");
     assert_eq!(Depth::DEFAULT.levels(), 4_096, "by default");
     assert_eq!(Depth::default(), Depth::DEFAULT, "the default");
-    assert_eq!(Depth::DEFAULT.stack(), 256_usize << 20_u32, "256 MiB");
-    assert_eq!(Depth::MOST.stack(), 1_usize << 30_u32, "1 GiB");
+}
+
+/// The stack each construct took, in bytes, in a debug build of `Kernel::new` on an Apple
+/// M2 Pro (2026-11-30, naga and wgpu 30.0.2, by bisection to 16 KiB; the WGSL tools
+/// workspace's README, "Stack a level, by construct", cites this table): a level of an
+/// expression of operators, a link of `else if` (four levels), a brace, the most of a
+/// declaration (constants), and the most at depth 0 (before a chain of `else if`). The one
+/// source of these figures: the weights are derived from it below, and the docs that state
+/// them are held to it.
+const MEASURED: [(&str, u64); 5] = [
+    ("expression", 25_693),
+    ("link", 40_495),
+    ("brace", 40_501),
+    ("declaration", 2_662),
+    ("depth 0", 118_039),
+];
+
+/// The most an ordinary source took on CI's `x86_64` Linux runner, in bytes (2026-12-08, run
+/// 48022898963, by 1 KiB: two `else if` links; the README's "Stack of a source's base").
+const LINUX_FIXED: u64 = 133 * 1_024;
+
+#[test]
+fn derives_each_weight_and_the_floor_from_the_measured_table() {
+    // Finding S3 of the review of the stack's sizing (F2): a construct counts as many levels
+    // as keep it within half of each, ⌈2·bytes / 64 KiB⌉, a link's per one of its four
+    // levels; the floor is at least twice the most fixed cost measured, on the Mac and on
+    // Linux.
+    let level = u64::try_from(super::STACK_PER_LEVEL).expect("a size");
+    let weight = |bytes: u64, levels: u64| (2 * bytes).div_ceil(level * levels);
+    let [
+        (_, expression),
+        (_, link),
+        (_, brace),
+        (_, declaration),
+        (_, fixed),
+    ] = MEASURED;
+    assert_eq!(
+        [
+            weight(expression, 1),
+            weight(link, 4),
+            weight(brace, 1),
+            weight(declaration, 1),
+        ],
+        [
+            super::WEIGHT_EXPRESSION,
+            super::WEIGHT_LINK_LEVEL,
+            super::WEIGHT_BRACE,
+            super::WEIGHT_DECLARATION,
+        ]
+        .map(u64::from),
+        "each weight, from its measured bytes"
+    );
+    // Finding S4: the mixes' margins under the code's sizing, a brace at two levels, from
+    // their measured stacks (6.43 and 1.75 MB), in tenths rounded down.
+    let mixes = [((125, 127, 31), 6_430_000_u64), ((32, 32, 8), 1_750_000)];
+    let margins = mixes.map(
+        |((braces, operators, links), read): ((u64, u64, u64), u64)| {
+            let levels = braces * u64::from(super::WEIGHT_BRACE) + operators + links * 4;
+            levels * level * 10 / read
+        },
+    );
+    assert_eq!(margins, [51, 47], "5.1 and 4.7");
+    assert!(
+        include_str!("depth.rs").contains("5.1 and 4.7 under"),
+        "the doc states them"
+    );
+    let floor = u64::try_from(super::FLOOR.bytes()).expect("a size");
+    assert!(floor >= 2 * fixed, "twice the Mac's fixed cost");
+    assert!(floor >= 2 * LINUX_FIXED, "twice Linux's");
+    let doc = include_str!("depth.rs");
+    for (construct, bytes) in MEASURED {
+        let digits = bytes.to_string();
+        let (thousands, units) = digits.split_at(digits.len() - 3);
+        let stated = format!("{thousands},{units}");
+        assert!(
+            doc.contains(&stated),
+            "the doc states {construct}'s {stated}"
+        );
+    }
+}
+
+#[test]
+fn gives_a_depth_the_stack_of_every_limit_at_once() {
+    // Findings S1 and S2 of the review of the stack's sizing (F2): the ceiling computed here
+    // from the limits and the weights, apart from `Stack::ceiling`, and the figures the docs
+    // state. An expression and declarations at the depth, a chain of a quarter of it at four
+    // levels a link, and naga's 127 braces at two levels each.
+    let ceiling = |depth: u32| {
+        depth * super::WEIGHT_EXPRESSION
+            + depth / 4 * 4 * super::WEIGHT_LINK_LEVEL
+            + 127 * super::WEIGHT_BRACE
+            + depth * super::WEIGHT_DECLARATION
+    };
+    for (depth, levels) in [(1, 256), (5, 268), (4_096, 12_542), (16_384, 49_406)] {
+        assert_eq!(ceiling(depth), levels, "the ceiling of {depth} by hand");
+        assert_eq!(
+            super::Stack::ceiling(depth).0,
+            levels,
+            "the ceiling of {depth}"
+        );
+    }
+    assert_eq!(
+        super::Stack::ceiling(0).0,
+        254,
+        "braces alone, above the floor"
+    );
+    assert_eq!(Depth::DEFAULT.stack(), 821_952_512, "about 784 MiB");
+    assert_eq!(Depth::MOST.stack(), 3_237_871_616, "about 3 GiB");
+    assert_eq!(
+        Depth::at_most(1).expect("a depth").stack(),
+        16_777_216,
+        "16 MiB at a depth of 1"
+    );
+    // The docs' figures, rounded as they say: 784 MiB and 3 GiB.
+    assert_eq!(821_952_512_usize >> 20_u32, 783, "783.9 MiB, about 784");
+    assert_eq!(3_237_871_616_usize >> 30_u32, 3, "about 3 GiB");
+    let doc = include_str!("depth.rs");
+    assert!(
+        doc.contains("about 784 MiB at\n/// [`Depth::DEFAULT`] and 3 GiB at [`Depth::MOST`]"),
+        "the doc states both"
+    );
 }
 
 /// A deterministic source of choices for the law below: xorshift64, seeded, so that a
