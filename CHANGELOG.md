@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-07
+
 ### Added
 
 - Every built-in box opens into its definition (`spec/engine-design.md`, decision 25): every built-in box type has a definition as a patch of smaller boxes, down to leaves, which either the plan runs or the native box renders bit for bit, held by a law over the box laws' matrix, so that later steps keep an exact integer port kind with its leaves (#12 step 19), reduction trees written out, tables built with the plan and a table-read leaf (#12 step 26), a channel permutation leaf (#12 step 24), a parameter's ramp as a leaf also exposed as a box (#12 step 41), and each new built-in box's definition named in its own step, its registry entry holding it or the board step that writes it; the FFT's order of operations is its specification (decision 27), so that a definition of it renders its bits.
