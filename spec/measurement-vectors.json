@@ -624,5 +624,27 @@
       "enbw": 2.0,
       "expected": null
     }
+  ],
+  "limiter_roundings": [
+    {
+      "description": "the shortest window the margin is derived for",
+      "frames": 1,
+      "units": 46
+    },
+    {
+      "description": "0.5 ms at 8 kHz, the shortest lookahead",
+      "frames": 4,
+      "units": 175
+    },
+    {
+      "description": "1.5 ms at 48 kHz",
+      "frames": 72,
+      "units": 3099
+    },
+    {
+      "description": "5 ms at 384 kHz, the longest lookahead",
+      "frames": 1920,
+      "units": 82563
+    }
   ]
 }

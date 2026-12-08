@@ -1140,7 +1140,7 @@
         },
         {
           "title": "The limiter's control-path rounding ρ = (43L + 3)u shared as a vector of spec/measurement-vectors.json, read by audio-core's derives_the_limiter_margin_from_the_window and by the oracle",
-          "done": false
+          "done": true
         },
         {
           "title": "A conformance case starting a sine at its peak (a phase for osc~, or another box), so that the oracle's plan of a 1 kHz sine from its peak is judged on an engine render, not only on the oracle's model of the limiter",

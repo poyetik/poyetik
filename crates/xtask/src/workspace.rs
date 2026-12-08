@@ -484,7 +484,11 @@ pub const RUST_CRATES: [RustCrate; 22] = [
         name: "audio-core",
         dir: "crates/audio-core",
         binary: false,
-        test_data: &["conformance/test-matrix.json", "spec/box-contract.md"],
+        test_data: &[
+            "conformance/test-matrix.json",
+            "spec/box-contract.md",
+            "spec/measurement-vectors.json",
+        ],
         roles: &[CrateRole::Library, CrateRole::Libm, CrateRole::MathLayer],
         workspace: CargoWorkspace::Root,
     },

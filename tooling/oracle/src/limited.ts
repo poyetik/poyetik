@@ -399,13 +399,22 @@ export function estimateError(interpolator: Interpolator, amplitude: number, fra
 }
 
 /**
+ * The limiter's control-path rounding at a lookahead of `lookahead` frames, `ρ = (43·L + 3)·u`
+ * (`spec/measurements.md`, "The true-peak limiter", step 5), held to the engine's tests by
+ * the `limiter_roundings` of `spec/measurement-vectors.json`.
+ */
+export function controlRounding(lookahead: number): number {
+  return (43 * lookahead + 3) * UNIT;
+}
+
+/**
  * The error of the need the engine computes, absolute, for a sine of `amplitude` rendered
  * in `format` over `frames` frames, through `interpolator` with a lookahead of `lookahead`
  * frames at `rate`, each rounding step with the precision it runs in (the control path from
  * the need on in binary64, `u = 2^-53`):
  * - the estimate's error ({@link estimateError}) over `c`: the need is `1/c`-Lipschitz in
  *   the peak;
- * - the need's roundings, the Hann mean's and the gain's, `ρ = (43·L + 3)·u`
+ * - the need's roundings, the Hann mean's and the gain's, {@link controlRounding}
  *   (`spec/measurements.md`, "The true-peak limiter", steps 3 to 5: the need's difference,
  *   quotient and sum with the margin, the mean within `(43·L - 2)·u·V` with every value
  *   `V ≤ 1 + 2^-30`, and the gain's rounding);
@@ -413,7 +422,7 @@ export function estimateError(interpolator: Interpolator, amplitude: number, fra
  *   step, `2u·(τ + 1)` with `τ` the release in frames.
  */
 export function controlError(interpolator: Interpolator, amplitude: number, frames: number, format: RenderFormat, lookahead: number, rate: number): number {
-  return estimateError(interpolator, amplitude, frames, format) / ceiling() + (43 * lookahead + 3) * UNIT + 2 * UNIT * ((RELEASE_MS * rate) / 1000 + 1);
+  return estimateError(interpolator, amplitude, frames, format) / ceiling() + controlRounding(lookahead) + 2 * UNIT * ((RELEASE_MS * rate) / 1000 + 1);
 }
 
 /**

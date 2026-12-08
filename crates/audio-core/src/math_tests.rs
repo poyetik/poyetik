@@ -1409,14 +1409,39 @@ fn derives_the_limiter_margin_from_the_window() {
             expected.to_bits(),
             "{frames} frames"
         );
-        // It covers the control path's roundings, (43 frames + 3) units of 2^-53, at every
-        // window of the ranges, from the shortest (0.5 ms at 8 kHz, 4 frames) to the longest
-        // (5 ms at 384 kHz, 1,920).
-        let rounding = (43.0_f64 * f64::from(u32::try_from(frames).expect("small")) + 3.0_f64)
-            * libm::exp2(-53.0_f64);
+    }
+    // It covers the control path's roundings, ρ = (43 frames + 3) units of 2^-53, at every
+    // window of the ranges, from the shortest (0.5 ms at 8 kHz, 4 frames) to the longest
+    // (5 ms at 384 kHz, 1,920): the `limiter_roundings` of the measurements' vectors, which
+    // the oracle reads too, each also computed apart.
+    let vectors: serde_json::Value =
+        serde_json::from_str(MEASUREMENT_VECTORS).expect("the measurements' vectors");
+    let roundings = vectors["limiter_roundings"].as_array().expect("roundings");
+    let frames_of = |vector: &serde_json::Value| {
+        usize::try_from(vector["frames"].as_u64().expect("frames")).expect("small")
+    };
+    assert_eq!(
+        roundings.iter().map(frames_of).collect::<Vec<_>>(),
+        [1_usize, 4, 72, 1_920],
+        "the windows"
+    );
+    for vector in roundings {
+        let frames = frames_of(vector);
+        // In units of 2^-53, an integer, so that no decimal is parsed.
+        let units = u32::try_from(vector["units"].as_u64().expect("units")).expect("small");
+        let rounding = f64::from(units) * libm::exp2(-53.0_f64);
+        assert_eq!(
+            rounding.to_bits(),
+            crate::tests::rounding_of(frames).to_bits(),
+            "{frames} frames"
+        );
         assert!(margin(frames).value().0 > rounding, "{frames} frames");
     }
 }
+
+/// The known-answer vectors of the measurements (`spec/measurements.md`), whose
+/// `limiter_roundings` hold the limiter's control-path rounding `ρ`.
+const MEASUREMENT_VECTORS: &str = include_str!("../../../spec/measurement-vectors.json");
 
 #[test]
 fn rounds_toward_zero_into_each_precision() {

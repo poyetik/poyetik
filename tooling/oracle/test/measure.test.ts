@@ -31,6 +31,7 @@ import {
   type Quality,
 } from "../src/measure.ts";
 import { RENDER_FORMATS } from "../src/format.ts";
+import { controlRounding } from "../src/limited.ts";
 import { sineErrorBound } from "../src/signal.ts";
 import { splitMix } from "./split-mix.ts";
 import { upTo } from "./repository.ts";
@@ -195,6 +196,11 @@ describe("the shared known answers", () => {
     expect(list(VECTORS, "refusals").map((vector) => text(vector, "name")), "the words of each refusal").toStrictEqual(Object.keys(REFUSED));
     expect(list(VECTORS, "sine_bounds")).toHaveLength(7);
     expect(list(VECTORS, "sine_error_bounds")).toHaveLength(20);
+    expect(list(VECTORS, "limiter_roundings").map((vector) => num(vector, "frames"))).toStrictEqual([1, 4, 72, 1920]);
+  });
+
+  test.each(list(VECTORS, "limiter_roundings").map((vector) => [num(vector, "frames"), vector] as const))("rounds the limiter's control path as the engine does at %d frames", (frames, vector) => {
+    expect(controlRounding(frames)).toBe(num(vector, "units") * 2 ** -53);
   });
 
   test.each(list(VECTORS, "refusals").map((vector) => [text(vector, "name"), vector] as const))("refuses %s", (name, vector) => {
