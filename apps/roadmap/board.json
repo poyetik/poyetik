@@ -525,7 +525,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-05",
+      "updatedAt": "2026-12-07",
       "tasks": [
         {
           "title": "Run the full workflow once and record its duration, the number of mutants tested and whether the caches were reused",
@@ -552,7 +552,7 @@
           "done": true
         },
         {
-          "title": "Measure the peak address space of the GPU workspace's test programs under lavapipe on the CI runner, and confirm its mutation baseline runs under the mutants' 4 GiB limit; if it does not fit, bound data instead of address space (prlimit --data), measured again on the root workspace",
+          "title": "Measure the peak address space of the test programs of each workspace apart (the GPU renderer's and the WGSL tools') under lavapipe on the CI runner, and confirm each mutation baseline runs under the mutants' 4 GiB limit; if one does not fit, bound data instead of address space (prlimit --data), measured again on the root workspace",
           "done": false
         },
         {
@@ -562,6 +562,14 @@
         {
           "title": "Write cross-spawn 7.1.2's exclusion from the release age as a security fix, naming the advisory it fixes (GHSA-ghv9-86vm-4v8m), with no date: it stays as long as its override pins it",
           "done": true
+        },
+        {
+          "title": "Measure on every software GPU the CI runs (lavapipe, then WARP) the longest wait of the WGSL tools workspace's tests (its polls and its wall time), and set wgsl-test's default wait limit (Gpu::waiting_at_most, 60,000 polls of a millisecond) from it with a stated margin; measure what a device given up on costs (the memory of a kept device, and the CPU a kernel that never ends keeps busy after the give-up, run in a process of its own); name in the run's log the adapter each GPU workspace's tests ran on; each measurement recorded in tooling/wgsl/README.md with its date and runner",
+          "done": false
+        },
+        {
+          "title": "The WGSL workspace's mutation run measured on CI: its duration, its mutants and its slowest tests, recorded in crates/xtask/README.md with the runner's processor; then its jobs (one against three, measured), and its slow group set from the measured tests",
+          "done": false
         }
       ]
     },
@@ -1007,7 +1015,7 @@
           "done": false
         },
         {
-          "title": "Command-line contract plumbing: the closed-stdout writer (four copies), the Files trait (two, untied), safe_message (four, tied only by spec/safe-message-vectors.json) and the hint builders (shell quoting of a path, a restore from the last commit) live in audio-cli, the visual command-line tool, visual-gpu and xtask; move them to one small shared crate; and the tests' hermetic git (the two lists of variables and the shell that runs a restore hint under them), copied in the binary tests of audio-cli, the visual command-line tool and visual-gpu and in two TypeScript tests, where hermetic_git_gate holds the lists equal, or set once for every test by construction (an [env] table of the Cargo configurations, the shared vitest test.env), once a run shows cargo nextest and cargo mutants pass it to each test and the oldest git the preflight accepts reads it; hermetic_git_gate then checks their use, not only that a start names the lists; LC_ALL=C among those variables, so that the words of git a test reads are untranslated whatever the locale; every hint of every tool made by the builder, the hints gate refusing one typed as text outside it, each followed by its test; audio-cli's bounded line can cut its own remedy, so a line bounds its reason and appends its remedy whole: the line of a battery changed with something else, its last command cut past 1000 characters, gives 1012 at check with the first 20 cases changed (968 with 19), by printf '%s' \"BATTERY  the fingerprints were computed with battery 1, the engine's is 2 (bless the battery change alone first: set the other changes aside, then bless (see: cargo xtask bless --battery-changed), then commit, then bring the other changes back, then bless (see: cargo xtask bless$(LC_ALL=C ls conformance/cases | head -20 | sed 's/\\.json$//; s/^/ --case-changed /' | tr -d '\\n')))\" | wc -m run from the root; bless's line, which adds \", and a battery change blesses no reference and no version\" after \"is 2\", gives 1026 with 19; the visual command-line tool's line cuts a remedy whose paths alone pass 1000 characters, after its whole reason (a references file to restore or bless, from a directory path of 417 characters in the tests): the second length of cuts_a_reason_to_the_room_its_remedy_leaves and the last two rows of leaves_a_remedy_whole_and_its_reason_the_room_left hold it as a known gap, shown by cargo test -p visual-cli --lib -- cuts_a_reason leaves_a_remedy; xtask's remedied, which leaves CONTEXT_ROOM (400) for what is said before, keeps a reason whole when its remedy leaves it no room or only its mark, never saying it empty, so that the remedy of hidden (a file hidden by both marks) is cut from a path of 205 characters, its reason cut to a few characters from 200, and unshown's, whose remedy names its path twice too, from about 180 (keeps_every_remedy_of_the_tree_whole_in_its_longest_context holds the edge of hidden); the three remedied (xtask's, the visual command-line tool's, and visual-gpu's, whose reason takes the whole 1000 before its remedy) each keep their own room, tied by nothing: one builder, one room",
+          "title": "Command-line contract plumbing: the closed-stdout writer (four copies), the Files trait (two, untied), safe_message (four, tied only by spec/safe-message-vectors.json, and a fifth in wgsl-test, which stays apart since the WGSL suite depends on no crate of the project, tied by the same vectors) and the hint builders (shell quoting of a path, a restore from the last commit) live in audio-cli, the visual command-line tool, visual-gpu and xtask; move them to one small shared crate; and the tests' hermetic git (the two lists of variables and the shell that runs a restore hint under them), copied in the binary tests of audio-cli, the visual command-line tool and visual-gpu and in two TypeScript tests, where hermetic_git_gate holds the lists equal, or set once for every test by construction (an [env] table of the Cargo configurations, the shared vitest test.env), once a run shows cargo nextest and cargo mutants pass it to each test and the oldest git the preflight accepts reads it; hermetic_git_gate then checks their use, not only that a start names the lists; LC_ALL=C among those variables, so that the words of git a test reads are untranslated whatever the locale; every hint of every tool made by the builder, the hints gate refusing one typed as text outside it, each followed by its test; audio-cli's bounded line can cut its own remedy, so a line bounds its reason and appends its remedy whole: the line of a battery changed with something else, its last command cut past 1000 characters, gives 1012 at check with the first 20 cases changed (968 with 19), by printf '%s' \"BATTERY  the fingerprints were computed with battery 1, the engine's is 2 (bless the battery change alone first: set the other changes aside, then bless (see: cargo xtask bless --battery-changed), then commit, then bring the other changes back, then bless (see: cargo xtask bless$(LC_ALL=C ls conformance/cases | head -20 | sed 's/\\.json$//; s/^/ --case-changed /' | tr -d '\\n')))\" | wc -m run from the root; bless's line, which adds \", and a battery change blesses no reference and no version\" after \"is 2\", gives 1026 with 19; the visual command-line tool's line cuts a remedy whose paths alone pass 1000 characters, after its whole reason (a references file to restore or bless, from a directory path of 417 characters in the tests): the second length of cuts_a_reason_to_the_room_its_remedy_leaves and the last two rows of leaves_a_remedy_whole_and_its_reason_the_room_left hold it as a known gap, shown by cargo test -p visual-cli --lib -- cuts_a_reason leaves_a_remedy; xtask's remedied, which leaves CONTEXT_ROOM (400) for what is said before, keeps a reason whole when its remedy leaves it no room or only its mark, never saying it empty, so that the remedy of hidden (a file hidden by both marks) is cut from a path of 205 characters, its reason cut to a few characters from 200, and unshown's, whose remedy names its path twice too, from about 180 (keeps_every_remedy_of_the_tree_whole_in_its_longest_context holds the edge of hidden); the three remedied (xtask's, the visual command-line tool's, and visual-gpu's, whose reason takes the whole 1000 before its remedy) each keep their own room, tied by nothing: one builder, one room",
           "done": false
         },
         {
@@ -1465,6 +1473,18 @@
         {
           "title": "The light check reaches no TypeScript package through a package.json changed in its `version` field alone, as it reaches no crate through a Cargo file changed in the workspaces' own versions alone: a gate reading the TypeScript syntax tree refuses every read of a package's package.json in its code (a file read, an import, a URL, `process.env.npm_package_version`, a define of the version), a fixture of each form refused, but through one reviewed reader that hands out named keys other than `version` (the tests that read a package.json whole, the roadmap's runner test and the audio-wasm benchmark command's test, moved onto it); the audio-wasm page's served route for /package.json looked at, since a served package.json lets a page read the version; a reader of package.json that accepts only a change of `version` as written, every other field and a version not as written refused by fixtures; and `reached_packages` routed through the same split as the crates, the line said once from one source, tested with fake and real git; a dependency that reads its consumer's package.json at run time stays review only.",
           "done": false
+        },
+        {
+          "title": "xtask's SystemRunner forwards a command's stdout to xtask's stderr, as the command-line contract says: a test of xtask's binary runs a step whose command writes to stdout and finds that line on xtask's stderr",
+          "done": false
+        },
+        {
+          "title": "cargo xtask mutants --changed passes cargo-mutants' --in-diff for a workspace apart mutated in copies (the WGSL tools'), its diff's paths from that workspace's root, as for the root, where it mutates that whole workspace; the GPU workspace, mutated in place, keeps its whole run; a test asserts the command line",
+          "done": false
+        },
+        {
+          "title": "The light check runs the WGSL gate (wgsl-test validate over every tracked shader) when a .wgsl file changes, so that the pre-push hook refuses a shader naga does not validate, where today only the next full CI run does: the light check keeps only the static gates, and the WGSL gate, which runs a built binary, is not one",
+          "done": false
         }
       ]
     },
@@ -1812,7 +1832,7 @@
       "column": "later",
       "milestone": "M3 Visuals",
       "createdAt": "2026-11-09",
-      "updatedAt": "2026-11-30",
+      "updatedAt": "2026-12-07",
       "tasks": [
         {
           "title": "Target matrix for the live show (node-based real-time visuals, lighting previsualization, media servers, LED pixel mapping and lasers, multi-machine shows): for each, the core concepts it needs; a target needing a new core concept is settled before any code",
@@ -1831,7 +1851,7 @@
           "done": false
         },
         {
-          "title": "Shaders written once and translated for every GPU API; a deterministic CPU interpreter of the shader representation as the exact reference of any shader, user shaders included; the shader list held once: the GPU test validates every tracked .wgsl, and the loaded-files gate accepts those, replacing VALIDATED_SHADERS and its token gate; shader mutation testing against the visual corpus, once the WGSL tooling's mutation tool exists",
+          "title": "Shaders written once and translated for every GPU API; a deterministic CPU interpreter of the shader representation as the exact reference of any shader, user shaders included; the shader list held once: the loaded-files gate accepts the shaders the WGSL validation gate validates, replacing VALIDATED_SHADERS, its token gate and the GPU test's own validation; shader mutation testing against the visual corpus, once the WGSL tooling's mutation tool exists",
           "done": false
         },
         {
@@ -1888,6 +1908,10 @@
         },
         {
           "title": "Display encodings beyond 8-bit straight sRGB: deterministic seeded dithering, its banding measured by step 7's measurements; 10- and 12-bit and wide-gamut encodings, with their transfer functions and the color metadata of step 6; and the premultiplied display output step 17 decides; each one exact on every target, in the display corpus with its own pixels, compared natively, in WebAssembly and on the GPUs",
+          "done": false
+        },
+        {
+          "title": "visual-gpu's usage hint followed by a binary test from a subdirectory of a repository whose path holds a space and a quote, as its check hints are",
           "done": false
         }
       ]
@@ -2245,7 +2269,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-19",
-      "updatedAt": "2026-11-20",
+      "updatedAt": "2026-12-07",
       "tasks": [
         {
           "title": "Measure where a full mutation run spends its time, per crate and per test",
@@ -2282,6 +2306,10 @@
         {
           "title": "Build the oracle's import-time tables lazily, so that their mutants run only their covering tests under a short timeout instead of every test under the longest one",
           "done": true
+        },
+        {
+          "title": "A change of a workspace apart's own Cargo.toml or Cargo.lock mutates that workspace alone, not every workspace, measured first and recorded in crates/xtask/README.md",
+          "done": false
         }
       ]
     },
@@ -2359,6 +2387,389 @@
         {
           "title": "CLAUDE.md states the end of a block: the pull request's CI replaces the local default check, cargo xtask check --native runs before the final push, which then skips the pre-push check, the merge is a fast-forward and a release tag waits for the full run on main",
           "done": true
+        }
+      ]
+    },
+    {
+      "id": 46,
+      "title": "wgsl-test: a shader test harness on wgpu, and the WGSL validation gate",
+      "description": "First tool of the WGSL proof suite, so that shaders are held to the same bar as every other line of the project: run WGSL shaders from a Rust test on wgpu alone (compute, then render pipelines), compare their outputs with a reference, report the first difference. A standalone crate under tooling/wgsl/, in a Cargo workspace of its own, depending on no Poyetik crate, publishable alone, held to the whole proof chain (100% line and branch coverage, no surviving mutant, strict lints, every item documented, the command-line contract).",
+      "column": "doing",
+      "milestone": "M3 Visuals",
+      "createdAt": "2026-11-25",
+      "updatedAt": "2026-12-07",
+      "tasks": [
+        {
+          "title": "The suite's Cargo workspace, tooling/wgsl/: its own lockfile and supply-chain policy, package fields and lints identical to the root's, wgpu and naga pinned to the GPU renderer's versions, all checked; known to xtask as a third workspace (lints, tests, coverage, mutants, supply chain)",
+          "done": true
+        },
+        {
+          "title": "The validation gate: every .wgsl file of the repository validates with naga, the version wgpu uses, and a loop with no way out is refused, as WGSL refuses it and naga does not, in cargo xtask check, each error one line naming the file and the position; the invalid fixtures of its tests are each required refused, where they say; with its command line, `wgsl-test validate`, under the project's contract",
+          "done": true
+        },
+        {
+          "title": "Run a compute shader from a test: a shader, typed input buffers, one dispatch, output buffers read back, every failure (no adapter, invalid shader, bad layout, read-back error) a typed error, never a panic",
+          "done": true
+        },
+        {
+          "title": "Compare with a reference, bit for bit or within a stated tolerance carried with its derivation, and report the first difference: index, inputs, expected and actual values",
+          "done": true
+        },
+        {
+          "title": "Headless on CI's runner: a software GPU in CI (lavapipe), the adapter recorded in every report, the same tests passing on every adapter; Windows in #53 step 2",
+          "done": false
+        },
+        {
+          "title": "Chain kernels on buffers that stay on the GPU: several passes in one submission, each with its own workgroup counts, buffers written between submissions and copied between passes, any buffer read back between steps, every binding checked against its shader before the GPU, the one-dispatch run built on the same path; end of block 1: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        },
+        {
+          "title": "100% region coverage of every crate of the suite, under the same gate as the root's, each region no test can reach removed by construction",
+          "done": false
+        },
+        {
+          "title": "Outputs filled with a canary pattern by default, so that an element a kernel never writes is reported, named by its index, even where the reference holds the value a zeroed buffer would; the padding of a layout left out of every comparison",
+          "done": false
+        },
+        {
+          "title": "Structures packed and read by field name from the layout the shader declares (offsets and padding from naga), a missing, extra or mistyped field refused",
+          "done": false
+        },
+        {
+          "title": "Batched property tests: many cases in one dispatch, sized from the device's limits, the edges in every batch (no element, one, a count that is not a multiple of the workgroup size, 0, -0, subnormals, the largest values, infinities, not-a-numbers), each failing case mapped back to its input, then shrunk alone; staging buffers reused, measured; the read-back decoded from the mapped range in one pass: no copy of a single buffer (Buffers::bytes' concatenation), no word copy before the typed values; end of block 2: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        },
+        {
+          "title": "Tolerances beyond one bound: an acceptance interval per element (the WGSL accuracy of each operation, composed for expressions), relative and absolute bounds together, a stated policy for flushed subnormals; aggregate measures (root mean square error, histogram distance); for nondeterministic kernels, order-insensitive comparisons and repeated runs that must agree bit for bit; a summary of every difference (count, largest error and where) beside the first ones; any not-a-number matching any other only where a test asks for it; which operations a translator may contract or reassociate (a product-add written plainly, a division repeated by one denominator), so that their results differ across translators and GPUs, measured per adapter, the explicit `fma()` and a hoisted division recorded as agreeing where measured (native and WebKit byte-identical on an interface glyph shader, 2026-11-29; Chromium and Firefox not yet run)",
+          "done": false
+        },
+        {
+          "title": "The common case in three lines: a kernel checked against a reference function of each index and its inputs, output sizes and workgroup counts inferred where the shader makes them plain, large dispatches and buffers split into bands automatically (a band boundary proven to change no output), every advanced feature out of the way until it is used",
+          "done": false
+        },
+        {
+          "title": "Tests written in WGSL beside the shader: every function named test_ in a test file is a test, run on the GPU with the shader's own functions, assertion functions (equal bit for bit, near within a stated tolerance) recording each failure with its line and both values, reported as the host-side comparisons are; runnable from the command line, so that a project in any language tests its shaders without Rust; end of block 3: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        },
+        {
+          "title": "Poyetik's GPU tests moved onto the harness: the shaders' bits of the square and the display encoding checked against the CPU reference through it; the renderer's own tests (bands, lost device, costs, timing) kept on the shipped path, with a small matrix of its bits",
+          "done": false
+        },
+        {
+          "title": "Proof of the harness on a corpus of example shaders: known-correct ones pass, each known bug is caught with the right first difference, property tests over random buffers and dispatch sizes, fuzzing of every input it reads; end of block 4: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        },
+        {
+          "title": "Specialization and device features: override constants and entry points chosen per kernel, optional features and limits (f16, subgroups, immediates) declared by a test and asked when a device opens; a test the adapter cannot run is reported as unsupported, never as passed; expected failures stated per backend, vendor, adapter or driver with their reason, an expected failure that passes being an error",
+          "done": false
+        },
+        {
+          "title": "Textures and samplers: storage and sampled textures of the common formats bound, written and read back like buffers, under the same checks",
+          "done": false
+        },
+        {
+          "title": "Run a render pipeline from a test: a vertex and a fragment entry point drawn offscreen into one or several color targets and a depth target of stated formats and size, every target read back exactly (row padding removed), compared with a reference image through the same comparisons as buffers, every failure a typed error, a difference naming its pixel and channel; end of block 5: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        },
+        {
+          "title": "Fragment shaders alone: inputs chosen per pixel, every entry value the shader declares reachable, discarded pixels reported apart from written ones, several targets, derivatives tested on quads whose inputs vary linearly, compared with a reference function of the pixel and its inputs",
+          "done": false
+        },
+        {
+          "title": "Vertex shaders alone: every output of each vertex read back as values (position, locations, builtins) before any rasterization, for chosen vertex and instance indices and attributes, compared bit for bit or within a stated tolerance; the code measured proven to be the shader's own",
+          "done": false
+        },
+        {
+          "title": "Whole-pipeline images: the unmodified shaders drawn together and compared with a reference image; what WebGPU leaves to the GPU (coverage at edges, interpolation) stated, bounded and never claimed bit for bit; each adapter's result recorded, a reference image changed only through a dedicated command; end of block 6: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        },
+        {
+          "title": "GPU timing for benchmarks: timestamp queries where the adapter has them, the median after a warm-up, compared with a baseline per adapter, never part of a pass or fail of correctness",
+          "done": false
+        },
+        {
+          "title": "The same tests in every browser: a kernel's suite run through Playwright in Chromium (Tint), Firefox (naga) and WebKit (WebKit's compiler), reading buffers back, each engine's result compared with the native reference",
+          "done": false
+        },
+        {
+          "title": "The harness's command line: the commands the later steps add, beside `wgsl-test validate`, under the project's contract (exit codes, one-line errors naming the file, closed stdout), tested on the real binary; a shader read from standard input (`-`), up to a stated size, beyond which a typed refusal; a file beginning with a UTF-8 byte order mark read without it, as a browser's text decoder reads it, its positions still those of the file; end of block 7: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        },
+        {
+          "title": "A JavaScript and TypeScript package (npm): the same kernels, buffers, comparisons and WGSL tests in Node and in browsers, typed for TypeScript, held to the same proofs as the Rust library and checked against it on a shared corpus",
+          "done": false
+        },
+        {
+          "title": "A Python package (wheels for each platform): the same kernels, buffers, comparisons and WGSL tests from Python, values exchanged as arrays, held to the same proofs and checked against the Rust library on the shared corpus",
+          "done": false
+        },
+        {
+          "title": "A C interface, for C, C++ and game engines: a stable header over the same library, every error a code with its message, held to the same proofs and checked against the Rust library on the shared corpus; end of block 8: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        },
+        {
+          "title": "Documentation for outside users: a README that runs as written, a compiled example of the common case in the crate's documentation, every item documented, a changelog entry",
+          "done": false
+        },
+        {
+          "title": "A corpus of real-world shaders from open-source projects whose license allows it (each file with its repository, commit, path and license, checked by a gate), with the expected result of each tool recorded as a reference, changed only through a dedicated command",
+          "done": false
+        },
+        {
+          "title": "Configurable as its reference tools are: a configuration file and command-line options (what to include and exclude, per shader and per rule or operator, limits and timeouts, output formats), each option documented, validated at its boundary and proven by tests",
+          "done": false
+        },
+        {
+          "title": "Long deep reviews in loops until they find nothing, the tool held to be both the most reliable and the fastest of its kind, measured against its reference tools; end of block 9: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        },
+        {
+          "title": "Exploratory fuzzing of the WGSL tools: a weekly scheduled workflow of its own (also started by hand, workflow_dispatch), apart from the check's workflow and never a required check, runs each target of the fuzzing workspace with a seed that changes from run to run, written first in its log, its corpus kept between runs; a crash fails its job visibly and keeps the crashing input as an artifact, and, once fixed, becomes a fixed-seed regression test of wgsl-test; its minutes per run stated when it lands",
+          "done": false
+        },
+        {
+          "title": "Measure the stack a link of `else if` takes when wgpu drops its own copy of a kernel's module (Metal and DirectX 12 keep it in the pipeline), at the longest chain each adapter compiles under `Depth::MOST`, on a thread of known stack in a child process; cap the chain where it would not fit a thread of 2 MiB",
+          "done": false
+        },
+        {
+          "title": "Measure what running the WGSL tools workspace's mutants in `cargo xtask check --native` costs on the maintainer's Mac, recorded in crates/xtask/README.md, for the maintainer to decide whether its WGSL part runs them, as its GPU part does",
+          "done": false
+        },
+        {
+          "title": "Size naga's thread from the depth a source reaches, once the stack a brace and a declaration take and the fixed stack naga and wgpu take at depth 0 are measured (by a probe that runs validate and Kernel::new on sources of rising depth in a debug build): the sum of the levels each construct reaches, never above the depth's stack, at least a floor derived from that fixed stack, with a mixed source at a reduced reach run through Kernel::new and shown to fail on a version sized by the most of them, so that a system that commits a thread's stack validates an ordinary shader",
+          "done": false
+        }
+      ]
+    },
+    {
+      "id": 47,
+      "title": "wgsl-mutants: mutation testing for WGSL shaders",
+      "description": "Second tool of the WGSL proof suite: mutate a shader's source one change at a time, run any test command on each mutant, and fail on every surviving mutant that is not listed as equivalent with its reason. Built on naga (parse, locate by spans, validate each mutant) without ever reimplementing it; mutates the source text so comments and formatting are kept. Standalone, under tooling/wgsl/, held to the whole proof chain.",
+      "column": "later",
+      "milestone": "M3 Visuals",
+      "createdAt": "2026-11-25",
+      "updatedAt": "2026-12-07",
+      "tasks": [
+        {
+          "title": "Mutation sites from naga's parse: expressions and statements located by spans, in a deterministic order with stable names, the source text mutated at those spans with comments and formatting kept",
+          "done": false
+        },
+        {
+          "title": "Operators: comparisons, arithmetic, bitwise and shifts, logical, literals, select arms swapped, conditions forced, statements and returns removed, builtins swapped where types allow; `discard` removed, interpolation attributes exchanged and target locations swapped in the stages that have them",
+          "done": false
+        },
+        {
+          "title": "Each mutant validated with naga first: an invalid one is reported as unviable and costs no test run; unviable mutants are reviewed and listed like the Rust ones; end of block 1: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        },
+        {
+          "title": "Run any test command per mutant, in place, the original always restored, even on interruption or failure, checked by a test; a timeout per mutant derived from the measured baseline",
+          "done": false
+        },
+        {
+          "title": "A reviewed list of equivalent mutants, each with its reason; the run fails on any surviving mutant not listed and on any stale entry",
+          "done": false
+        },
+        {
+          "title": "Output: one JSON line per mutant, --list without running, the command-line contract, tested on the real binary; end of block 2: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        },
+        {
+          "title": "Proof of the mutator on a corpus holding a shader per stage: every operator applied and its mutant killed by a test written for it, known equivalents flagged, property tests that each mutant differs from the original and the source is restored, fuzzing of the parser input",
+          "done": false
+        },
+        {
+          "title": "Gate in cargo xtask check: zero surviving mutants on every shader of the repository, the display encoding's first equivalent entry recorded with its reason",
+          "done": false
+        },
+        {
+          "title": "Documentation for outside users: a README showing a real bug it catches, every item documented, a changelog entry; end of block 3: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        },
+        {
+          "title": "Mutation measured on the real-world corpus: the mutants of each shader and their outcomes recorded as references, changed only through a dedicated command",
+          "done": false
+        },
+        {
+          "title": "Configurable as its reference tools are: a configuration file and command-line options (what to include and exclude, per shader and per rule or operator, limits and timeouts, output formats), each option documented, validated at its boundary and proven by tests",
+          "done": false
+        },
+        {
+          "title": "Long deep reviews in loops until they find nothing, the tool held to be both the most reliable and the fastest of its kind, measured against its reference tools; end of block 4: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        }
+      ]
+    },
+    {
+      "id": 48,
+      "title": "wgsl-cov: line and branch coverage for WGSL shaders",
+      "description": "Third tool of the WGSL proof suite: instrument a shader so that every line and branch it runs during the tests is counted on the GPU and read back, making \"100% of the shader ran\" a measured fact, run through wgsl-test as coverage runs through the test command in the other languages. Standalone, under tooling/wgsl/, held to the whole proof chain.",
+      "column": "later",
+      "milestone": "M3 Visuals",
+      "createdAt": "2026-11-25",
+      "updatedAt": "2026-12-07",
+      "tasks": [
+        {
+          "title": "Instrumentation: a counter per line and branch written to a storage buffer, the instrumented shader proven to compute the same outputs as the original",
+          "done": false
+        },
+        {
+          "title": "Exact counts on every adapter, read back after the tests, and a report in a standard coverage format",
+          "done": false
+        },
+        {
+          "title": "Vertex and fragment stages counted: the vertex stage through the harness's vertex runs, the fragment stage with helper invocations left out and discarded pixels counted, proven on shaders of known coverage; end of block 1: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        },
+        {
+          "title": "Out-of-range indices found while the tests run: every index computed at run time compared with its length on the GPU, each one out of range reported with its place, index and length, whatever the adapter does with it; texture coordinates against the texture's size; loops whose turns pass a stated budget found the same way, with their place, off unless asked, and asked with a stated budget for each of the project's own shaders; what is not checked (vertex stages, helper invocations, binding arrays, the loops it cannot count) said in the report; proven on every form of access at both edges; begun by a prototype of the search of each index's brackets",
+          "done": false
+        },
+        {
+          "title": "Run through wgsl-test, with a gate in cargo xtask check: 100% of the lines and branches of every shader of the repository",
+          "done": false
+        },
+        {
+          "title": "Proof on a corpus: known coverage of example shaders measured exactly, property tests, fuzzing, the whole proof chain; end of block 2: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        },
+        {
+          "title": "Measured on the real-world corpus of open-source shaders, its results recorded as references, changed only through a dedicated command",
+          "done": false
+        },
+        {
+          "title": "Configurable as its reference tools are: a configuration file and command-line options (what to include and exclude, per shader and per rule or operator, limits and timeouts, output formats), each option documented, validated at its boundary and proven by tests",
+          "done": false
+        },
+        {
+          "title": "Long deep reviews in loops until they find nothing, the tool held to be both the most reliable and the fastest of its kind, measured against its reference tools; end of block 3: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        }
+      ]
+    },
+    {
+      "id": 49,
+      "title": "wgsl-lint: a linter for WGSL shaders",
+      "description": "Fourth tool of the WGSL proof suite: rules beyond what validation checks (unused bindings and values, shadowing, float equality, inexact operations where exactness is claimed, and more), on naga's representation, every finding an error in the project's checks. Standalone, under tooling/wgsl/, held to the whole proof chain.",
+      "column": "later",
+      "milestone": "M3 Visuals",
+      "createdAt": "2026-11-25",
+      "updatedAt": "2026-12-07",
+      "tasks": [
+        {
+          "title": "The rule set on naga's representation, each rule with its reason, its positive and negative examples, and no way to silence a rule inline; the stage rules: derivatives in non-uniform control flow, an output the next stage never reads, an input the stage before never writes",
+          "done": false
+        },
+        {
+          "title": "Gate in cargo xtask check: zero findings on every shader of the repository",
+          "done": false
+        },
+        {
+          "title": "Proof on a corpus: each rule caught where it applies and silent where it does not, fuzzing, the whole proof chain; end of block 1: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        },
+        {
+          "title": "Measured on the real-world corpus of open-source shaders, its results recorded as references, changed only through a dedicated command",
+          "done": false
+        },
+        {
+          "title": "Configurable as its reference tools are: a configuration file and command-line options (what to include and exclude, per shader and per rule or operator, limits and timeouts, output formats), each option documented, validated at its boundary and proven by tests",
+          "done": false
+        },
+        {
+          "title": "Long deep reviews in loops until they find nothing, the tool held to be both the most reliable and the fastest of its kind, measured against its reference tools; end of block 2: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        },
+        {
+          "title": "A rule for the shaders of exact-tier visual boxes (#35 step 4) and of every shader a test compares with a CPU reference (until that tier is declared, the shaders the harness compares): every product-add written as `fma()` or as products kept apart explicitly, every division by one denominator hoisted, every division by an exact constant written as a product, so that no translator's contraction or reassociation choice is left, the rule's evidence recorded with #46 step 11's measurements",
+          "done": false
+        }
+      ]
+    },
+    {
+      "id": 50,
+      "title": "wgsl-fmt: a formatter for WGSL shaders",
+      "description": "Fifth tool of the WGSL proof suite: one canonical formatting of WGSL sources, checked in CI as Rust and TypeScript formatting are, comments kept and the meaning provably unchanged. Standalone, under tooling/wgsl/, held to the whole proof chain.",
+      "column": "later",
+      "milestone": "M3 Visuals",
+      "createdAt": "2026-11-25",
+      "updatedAt": "2026-12-07",
+      "tasks": [
+        {
+          "title": "One canonical formatting of WGSL sources, comments kept, formatting twice equals formatting once",
+          "done": false
+        },
+        {
+          "title": "The meaning proven unchanged: the formatted source parses to the same naga module as the original, checked on a corpus and by fuzzing",
+          "done": false
+        },
+        {
+          "title": "Gate in cargo xtask check: every shader of the repository formatted, the whole proof chain; end of block 1: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        },
+        {
+          "title": "Measured on the real-world corpus of open-source shaders, its results recorded as references, changed only through a dedicated command",
+          "done": false
+        },
+        {
+          "title": "Configurable as its reference tools are: a configuration file and command-line options (what to include and exclude, per shader and per rule or operator, limits and timeouts, output formats), each option documented, validated at its boundary and proven by tests",
+          "done": false
+        },
+        {
+          "title": "Long deep reviews in loops until they find nothing, the tool held to be both the most reliable and the fastest of its kind, measured against its reference tools; end of block 2: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
+          "done": false
+        }
+      ]
+    },
+    {
+      "id": 51,
+      "title": "wgsl-test: modular shaders",
+      "description": "Extends wgsl-test to shaders assembled from modules (WESL, naga_oil, or the project's own assembly), each error located in the module that holds it, for the visual engine and every other user. Same bar as the rest of the suite: 100% line and branch coverage, no surviving mutant, strict lints, every item documented. A prerequisite of the publication of the suite (#52); the prerequisites are looked at again when the compute part is finished.",
+      "column": "later",
+      "milestone": "M3 Visuals",
+      "createdAt": "2026-11-25",
+      "updatedAt": "2026-11-25",
+      "tasks": []
+    },
+    {
+      "id": 52,
+      "title": "Publish the WGSL proof suite",
+      "description": "Publish the WGSL proof suite (wgsl-test, wgsl-mutants, wgsl-cov, wgsl-lint, wgsl-fmt) for outside users: its public name, a version of its own apart from Poyetik's, its extraction to a repository of its own if chosen, and its packages on crates.io, npm and PyPI. Its license stays MIT OR Apache-2.0; the license files and notices go with each package. Its prerequisites: #51, and #46 steps 18 to 21. The prerequisites are looked at again when the compute part is finished.",
+      "column": "later",
+      "milestone": "M3 Visuals",
+      "createdAt": "2026-11-25",
+      "updatedAt": "2026-12-07",
+      "tasks": [
+        {
+          "title": "The public interface reviewed as a whole for semantic versioning before the first publication: Mismatch::Kinds' kinds included, a type rather than strings; wgpu's types in it (the backends a GPU is opened with, its limits) and the exact pins of wgpu and naga, kept, re-exported or wrapped; bind slots typed rather than bare pairs of numbers; the suite's own version, the gate that holds it to Poyetik's giving way",
+          "done": false
+        },
+        {
+          "title": "The hints of each published binary name the installed command (wgsl-test help), the hints gate admitting that form for the published tools, each hint followed by a test outside a checkout; --help and -h weighed as an outside user's first command",
+          "done": false
+        }
+      ]
+    },
+    {
+      "id": 53,
+      "title": "Windows CI job: the GPU workspaces' tests on WARP",
+      "description": "CI runs on x86_64 Linux only, so the DirectX 12 backend that wgsl-test and the GPU renderer build is type-checked but never run. Add a Windows job to the pull requests' CI, defined by xtask like every job, on GitHub's Windows runners (free for a public repository, to be confirmed before the job is written), running the tests of the GPU and WGSL workspaces on WARP, Direct3D 12's software adapter, so that every claim about DirectX 12 rests on a run.",
+      "column": "next",
+      "milestone": "M1 Engine",
+      "createdAt": "2026-11-26",
+      "updatedAt": "2026-11-26",
+      "tasks": [
+        {
+          "title": "xtask runs the Windows job's part on Windows: the preflight accepts Windows for that part alone and refuses it for every other, and the tests of the GPU and WGSL workspaces run there (no Unix path such as /dev/null outside a test marked for Unix, each test that cannot run on Windows stated with its reason)",
+          "done": false
+        },
+        {
+          "title": "The Windows job: the tests of wgsl-test and visual-gpu on WARP, the adapter and the DirectX 12 shader compiler named in its log, WARP's version the runner's or a pinned package chosen by a measured first run, every difference from the other adapters fixed or stated as an expected failure with its reason; each DirectX 12 claim of the docs then cites the job",
+          "done": false
+        },
+        {
+          "title": "The DirectX 12 shader compiler chosen explicitly, the same for the GPU renderer and the harness (FXC, or DXC linked statically or loaded from a stated path), never searched for on the DLL search path, tested on the Windows job; before the suite's publication (#52)",
+          "done": false
         }
       ]
     },

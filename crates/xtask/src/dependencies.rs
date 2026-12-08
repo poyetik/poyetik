@@ -4,11 +4,11 @@ use alloc::collections::BTreeMap;
 use alloc::collections::BTreeSet;
 
 use crate::{
-    changes::LOCK_FILE,
     math_layer::{cargo_packages, dependencies_of, workspace_dependency, workspace_root},
     reviews::{compare_reviews, count},
     steps::{Cmd, Dir, Failure, step_verdict, verdict},
-    workspace::{CargoWorkspace, CrateRole, Extent, LIBRARIES, Library, crates_in},
+    workspace::ApartWorkspace,
+    workspace::{CargoWorkspace, Checked, CrateRole, Extent, LIBRARIES, Library, crates_in},
 };
 
 /// The exact Cargo configuration of the repository: an alias, nothing else.
@@ -43,7 +43,8 @@ pub const BUILD_TIME_REVIEWED: &str = "build-time-code.txt";
 /// The command listing every crate `workspace` builds, its dependencies' included, with
 /// their targets.
 #[must_use]
-pub fn resolved_metadata_command(workspace: CargoWorkspace) -> Cmd {
+pub fn resolved_metadata_command(workspace: impl Into<Checked>) -> Cmd {
+    let workspace = workspace.into();
     Cmd::new(
         "cargo",
         &[
@@ -71,7 +72,7 @@ pub(crate) const MACRO_VERSION_CLAUSES: [&str; 2] = [
 /// Each crate a workspace builds that runs code at build time, a build script or a
 /// procedural macro, is reviewed in `reviewed` ([`BUILD_TIME_REVIEWED`]) at its exact
 /// version, and every review is current: `metadata` holds each
-/// workspace's resolved metadata ([`resolved_metadata_command`]). A crate both workspaces
+/// workspace's resolved metadata ([`resolved_metadata_command`]). A crate several workspaces
 /// build is reviewed once; the workspaces' own crates are reviewed as code. The review of
 /// each procedural macro states one of `MACRO_VERSION_CLAUSES`: the words are checked,
 /// what they say is review.
@@ -145,7 +146,7 @@ pub fn build_time_gate(metadata: &[String], reviewed: &str) -> Result<(), Failur
 
 /// The release line of a crate's `version`, as Cargo reads compatibility: its major
 /// version, its minor one below 1.0, its patch one below 0.1.
-fn release_line(version: &str) -> &str {
+pub(crate) fn release_line(version: &str) -> &str {
     let mut ends = version.match_indices('.').map(|(at, _)| at);
     let (first, second) = (ends.next(), ends.next());
     let end = if !version.starts_with("0.") {
@@ -194,26 +195,32 @@ fn resolved_versions(metadata: &str) -> Result<BTreeMap<String, BTreeSet<String>
     Ok(versions)
 }
 
-/// Checks that the crates both Cargo workspaces resolve are at one version in both lock
-/// files.
+/// Checks that the crates the workspace `leading` and the workspace apart `workspace` both
+/// resolve are at one version in both lock files.
 ///
-/// `root` and `gpu` are each workspace's resolved metadata ([`resolved_metadata_command`]).
+/// `leading` comes with its resolved metadata, and `resolved` is `workspace`'s
+/// ([`resolved_metadata_command`]); the check runs for every pair of workspaces, the earlier
+/// of [`CargoWorkspace::ALL`] leading, so that every lock file is held to every other.
 /// Every third-party crate both resolve has a version in common, and the same version in
-/// each release line both resolve (`release_line`: `syn` 3 in both and 2 in the GPU
-/// workspace alone passes), so that a dependency updated in one lock file alone (a
-/// proposal of Dependabot's for one directory) is refused: the two workspaces' tests then
-/// explore the same cases (`proptest`, `rand`), and a dependency of a bit-defining crate
-/// the GPU workspace shares stays what the root's checks proved.
+/// each release line both resolve (`release_line`: `syn` 3 in both and 2 in the workspace
+/// apart alone passes), so that a dependency updated in one lock file alone (a proposal of
+/// Dependabot's for one directory) is refused: the two workspaces' tests then explore the
+/// same cases (`proptest`, `rand`), and a dependency of a bit-defining crate the workspace
+/// apart shares stays what the root's checks proved.
 ///
 /// # Errors
 ///
 /// Returns every crate whose versions differ, with both, or why the metadata cannot be
 /// read.
-pub fn shared_versions_gate(root: &str, gpu: &str) -> Result<(), Failure> {
-    let (root, gpu) = (resolved_versions(root)?, resolved_versions(gpu)?);
+pub fn shared_versions_gate(
+    (leading, metadata): (CargoWorkspace, &str),
+    workspace: ApartWorkspace,
+    resolved: &str,
+) -> Result<(), Failure> {
+    let (root, theirs) = (resolved_versions(metadata)?, resolved_versions(resolved)?);
     let mut problems = Vec::new();
     for (name, held) in &root {
-        let Some(other) = gpu.get(name) else {
+        let Some(other) = theirs.get(name) else {
             continue;
         };
         let lines = |versions: &BTreeSet<String>| -> BTreeMap<String, String> {
@@ -232,24 +239,30 @@ pub fn shared_versions_gate(root: &str, gpu: &str) -> Result<(), Failure> {
                 versions.iter().cloned().collect::<Vec<_>>().join(" and ")
             };
             problems.push(format!(
-                "{name}: {LOCK_FILE} resolves {}, {GPU_LOCK} {}: {}",
+                "{name}: {} resolves {}, {} {}: {}",
+                leading.lock(),
                 joined(held),
+                workspace.lock(),
                 joined(other),
-                alignment_remedy(name, held, &held_lines, other)
+                alignment_remedy(name, (leading, workspace), (held, &held_lines), other)
             ));
         }
     }
     verdict(
-        "the crates both Cargo workspaces resolve must be at one version in both lock files",
+        &format!(
+            "the crates the {} and the {} resolve must be at one version in both lock files",
+            leading.name(),
+            workspace.name()
+        ),
         problems,
     )
 }
 
-/// How to bring the versions `other` of the crate `name` the GPU workspace resolves to those
-/// of the root's, `held` (`held_lines` by release line): one exact command per version apart,
-/// the root's first. A version of a release line the root resolves meets the root's in it,
-/// the newer of the two: the GPU workspace's updated when the root's is newer, the root's
-/// when it is older. Each runs `cargo update` with the version it changes and the one it
+/// How to bring the versions `other` of the crate `name` the workspace apart `workspace` resolves
+/// to those of the leading workspace's, `held` (`held_lines` by release line): one exact
+/// command per version apart, the leading one's first. A version of a release line the leading
+/// workspace resolves meets its version in it, the newer of the two: the workspace apart's
+/// updated when the leading one's is newer, the leading one's when it is older. Each runs `cargo update` with the version it changes and the one it
 /// sets, never a placeholder. With no line in common, no command: `cargo update --precise`
 /// refuses a version outside a requirement's line, so the workspace resolving the older of
 /// the two newest is told to bring it to the newer's line: by raising its requirement on the
@@ -257,8 +270,8 @@ pub fn shared_versions_gate(root: &str, gpu: &str) -> Result<(), Failure> {
 /// it.
 fn alignment_remedy(
     name: &str,
-    held: &BTreeSet<String>,
-    held_lines: &BTreeMap<String, String>,
+    (leading, workspace): (CargoWorkspace, ApartWorkspace),
+    (held, held_lines): (&BTreeSet<String>, &BTreeMap<String, String>),
     other: &BTreeSet<String>,
 ) -> String {
     let apart: Vec<(&String, &String)> = other
@@ -266,33 +279,42 @@ fn alignment_remedy(
         .filter_map(|version| Some((version, held_lines.get(release_line(version))?)))
         .collect();
     if apart.is_empty() {
-        let (root, gpu) = (newest(held), newest(other));
-        let (older, workspace, newer) = if version_order(root, gpu).is_lt() {
-            (root, "root", gpu)
+        let (root, theirs) = (newest(held), newest(other));
+        let (older, which, newer) = if version_order(root, theirs).is_lt() {
+            (root, leading.name(), theirs)
         } else {
-            (gpu, "GPU", root)
+            (theirs, workspace.name(), root)
         };
         return format!(
-            "no release line is common to both: bring the {workspace} workspace's {older} to \
+            "no release line is common to both: bring the {which}'s {older} to \
              {newer}'s release line (raise its requirement on the crate, or update the crate \
              requiring it), or move both workspaces to one line at once"
         );
     }
-    let (mut root, mut gpu) = (Vec::new(), Vec::new());
+    let (mut root, mut apart_commands) = (Vec::new(), Vec::new());
     for (version, target) in apart {
         if version_order(version, target).is_gt() {
-            root.push(format!(
-                "(see: cargo update -p {name}@{target} --precise {version})"
-            ));
+            root.push(precise_update(leading, name, target, version));
         } else {
-            gpu.push(format!(
-                "(see: cargo update --manifest-path \"$(git rev-parse --show-toplevel)/{}\" -p {name}@{version} --precise {target})",
-                crate::preflight::GPU_MANIFEST
-            ));
+            apart_commands.push(precise_update(workspace.into(), name, version, target));
         }
     }
-    root.extend(gpu);
+    root.extend(apart_commands);
     format!("bring them to one version {}", root.join(" and "))
+}
+
+/// The hint that moves the crate `name` from `from` to `to` in the lock file of `workspace`:
+/// the root's from the root, as a cargo command there is run, and another's by its manifest,
+/// from any directory of the repository.
+fn precise_update(workspace: CargoWorkspace, name: &str, from: &str, to: &str) -> String {
+    match workspace {
+        CargoWorkspace::Root => format!("(see: cargo update -p {name}@{from} --precise {to})"),
+        CargoWorkspace::Apart(apart) => format!(
+            "(see: cargo update --manifest-path \"$(git rev-parse --show-toplevel)/{}/Cargo.toml\" \
+             -p {name}@{from} --precise {to})",
+            apart.dir()
+        ),
+    }
 }
 
 /// The newest of `versions`, none of which is empty: a crate both workspaces resolve.
@@ -323,12 +345,10 @@ fn version_order(one: &str, other: &str) -> core::cmp::Ordering {
     precedence(one).cmp(&precedence(other))
 }
 
-/// The GPU workspace's lock file.
-const GPU_LOCK: &str = concat!(crate::workspace::gpu_workspace!(), "/Cargo.lock");
-
 /// The command listing the crates of `workspace` and their direct dependencies.
 #[must_use]
-pub fn metadata_command(workspace: CargoWorkspace) -> Cmd {
+pub fn metadata_command(workspace: impl Into<Checked>) -> Cmd {
+    let workspace = workspace.into();
     Cmd::new(
         "cargo",
         &[
@@ -792,6 +812,67 @@ pub fn library_gate(metadata: &str) -> Result<(), Failure> {
                          what it needs into the library, or the dependency out of it"
                     )
                 });
+            }
+        }
+    }
+    step_verdict(problems)
+}
+
+/// Checks that the WGSL tools depend on no other part of the project.
+///
+/// Every package of `metadata` (the output of [`metadata_command`]) whose manifest lies
+/// below [`WGSL_WORKSPACE`](crate::WGSL_WORKSPACE), its fuzzing workspace's included,
+/// depends by `path` only on a package below that directory too, whatever the kind of the
+/// dependency: so that each crate of the suite can be published alone, and its mutants are
+/// tested in copies of its workspace alone, which a path out of it would not build
+/// ([`ApartWorkspace::mutated_in_place`]). A path written with a `.` or `..` component,
+/// which cargo does not write, is refused as unread rather than compared. A dependency from
+/// a registry or a repository is reviewed by [`dependency_gate`].
+///
+/// # Errors
+///
+/// Returns every dependency of a WGSL tool by a path outside the suite, every path that is
+/// not in cargo's shape, or why the metadata cannot be read.
+pub fn wgsl_standalone_gate(metadata: &str) -> Result<(), Failure> {
+    let root = workspace_root(metadata)?;
+    let suite = format!("{root}/{}/", crate::WGSL_WORKSPACE);
+    let mut problems = Vec::new();
+    for (name, package) in cargo_packages(metadata)? {
+        let manifest = package
+            .get("manifest_path")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| {
+                Failure::from(format!("cargo metadata lists {name} without a manifest"))
+            })?;
+        if !manifest.starts_with(&suite) {
+            continue;
+        }
+        for dependency in dependencies_of(&package) {
+            let text = |key: &str| dependency.get(key).and_then(serde_json::Value::as_str);
+            let Some(path) = text("path") else {
+                continue;
+            };
+            let named = text("name").unwrap_or_default();
+            let kind = text("kind").unwrap_or("normal");
+            let unread = std::path::Path::new(path).components().any(|component| {
+                matches!(
+                    component,
+                    std::path::Component::CurDir | std::path::Component::ParentDir
+                )
+            });
+            if unread {
+                problems.push(format!(
+                    "{name} depends on {named} ({kind}) by a path that is not as cargo writes it: \
+                     {path}"
+                ));
+            } else if !format!("{path}/").starts_with(&suite) {
+                problems.push(format!(
+                    "{name} depends on {named} ({kind}, {path}): the WGSL tools depend on no \
+                     other part of the project, so that each can be published alone and its \
+                     mutants tested in copies of its workspace; move what it needs into {}, or \
+                     the dependency out of it",
+                    crate::WGSL_WORKSPACE
+                ));
             }
         }
     }

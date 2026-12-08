@@ -102,11 +102,11 @@ fn runs_each_part_of_the_full_check_as_its_own_job() {
     assert_eq!(
         lines("final"),
         frame(&[
-            "unviable gate over mutants.out/shards/unviable-mutation-0/unviable.txt mutants.out/shards/unviable-mutation-1/unviable.txt mutants.out/shards/unviable-mutation-2/unviable.txt mutants.out/shards/unviable-mutation-3/unviable.txt mutants.out/shards/unviable-mutation-4/unviable.txt mutants.out/shards/unviable-mutation-5/unviable.txt mutants.out/shards/unviable-mutation-6/unviable.txt mutants.out/shards/unviable-mutation-7/unviable.txt mutants.out/shards/unviable-mutation-8/unviable.txt mutants.out/shards/unviable-mutation-9/unviable.txt mutants.out/shards/unviable-mutation-10/unviable.txt mutants.out/shards/unviable-mutation-11/unviable.txt mutants.out/shards/unviable-mutation-visual/unviable-gpu.txt",
+            "unviable gate over mutants.out/shards/unviable-mutation-0/unviable.txt mutants.out/shards/unviable-mutation-1/unviable.txt mutants.out/shards/unviable-mutation-2/unviable.txt mutants.out/shards/unviable-mutation-3/unviable.txt mutants.out/shards/unviable-mutation-4/unviable.txt mutants.out/shards/unviable-mutation-5/unviable.txt mutants.out/shards/unviable-mutation-6/unviable.txt mutants.out/shards/unviable-mutation-7/unviable.txt mutants.out/shards/unviable-mutation-8/unviable.txt mutants.out/shards/unviable-mutation-9/unviable.txt mutants.out/shards/unviable-mutation-10/unviable.txt mutants.out/shards/unviable-mutation-11/unviable.txt mutants.out/shards/unviable-mutation-visual/unviable-gpu.txt mutants.out/shards/unviable-mutation-wgsl/unviable-wgsl.txt",
             "typescript reports gate of tooling/oracle over mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json",
             "typescript scope gate of tooling/oracle over mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json",
         ]),
-        "the unviable mutants of every shard, then the GPU workspace's, then the oracle's \
+        "the unviable mutants of every shard, then each workspace apart's, then the oracle's \
          reports over its halves"
     );
     assert_eq!(
@@ -198,9 +198,16 @@ fn requires_a_gpu_driver_only_of_the_parts_that_run_gpu_code() {
     }
     assert_eq!(
         requiring,
-        ["rust", "coverage", "mutation-visual"],
-        "the GPU workspace's tests, benchmark and doc tests, its coverage, and its mutants \
-         (a part of their own, no shard of the root's)"
+        [
+            "rust",
+            "coverage",
+            "mutation-visual",
+            "mutation-wgsl",
+            "fuzz"
+        ],
+        "the GPU workspace's tests, benchmark and doc tests, its coverage, its mutants and the \
+         WGSL tools' (each a part of their own, no shard of the root's), and the fuzzing of the \
+         WGSL tools' kernels"
     );
     assert_eq!(
         crate::parts_gate(&full_check(), &every_part(), &crate::preparation_steps()),
@@ -275,7 +282,7 @@ fn the_parts_run_every_step_of_the_full_check_once() {
     }
     assert_eq!(
         steps_run,
-        (23 + added_packages()) * 4
+        (25 + added_packages()) * 4
             + (125 + visual_steps() + added_package_steps() - 4 - 8 - 2)
             // The unoptimized build of visual-cli for the oracle's differential test.
             + 1
@@ -289,12 +296,16 @@ fn the_parts_run_every_step_of_the_full_check_once() {
                 .flat_map(|package| package.needs)
                 .filter(|setup| matches!(setup, crate::Setup::Build(_)))
                 .count()
-            + 8
+            + 9
             + 2
             + 1
             + 2
             + ORACLE.mutation_halves.len() * (4 + 3 + 4)
             + 1
+            + 1
+            + 11
+            + 3
+            + 3
             + 1,
         "each part's frame (four steps); every other step of the 124 (more with the visual \
          library's) once, but the eight preparations (and each build prepared for the packages \
@@ -303,13 +314,17 @@ fn the_parts_run_every_step_of_the_full_check_once() {
          emptied in the part of the mutants not split; the gate over the shards; the conformance \
          export (three steps: the fresh directories, the sounds, the images) for the oracle; the \
          JavaScript preparation (three steps) for the gates and each package; each build a \
-         package uses, in its part; the GPU workspace's eight steps (formatting, lints, \
-         documentation, tests, supply chain, CPU reference, time benchmark, mutation testing); \
-         the build-time code gate; the visual corpus's mutation report emptied and its run, in \
-         the part of the mutants not split; the zero tests step; and in each half of the \
+         package uses, in its part; the GPU workspace's nine steps (formatting, lints, lints for \
+         Windows, documentation, tests, supply chain, CPU reference, time benchmark, mutation \
+         testing); the build-time code gate; the visual corpus's mutation report emptied and its \
+         run, in the part of the mutants not split; the zero tests step; and in each half of the \
          oracle's mutation testing, its frame, the JavaScript preparation, the conformance export \
          and visual-cli's unoptimized build, then its half, one step more than the whole it splits (its two gates move to the \
-         final part)"
+         final part); the WGSL tools workspace's eleven (formatting, lints, lints for Windows, \
+         documentation, tests, supply chain, mutation testing, its crate's and its binary's \
+         coverage, the WGSL gate and the gate on its copies); the WGSL fuzzing workspace's three \
+         (formatting, lints, supply chain); its fuzzing, in its part: its corpora emptied, then \
+         each target fuzzed; and the report emptied in the part of the WGSL tools' mutants"
     );
 }
 
@@ -744,7 +759,7 @@ fn refuses_a_final_part_that_reads_not_the_gpu_workspace_s_report() {
         mutants("m", &["mutants", "--workspace", "--", "x"]),
         Step {
             name: "g".to_owned(),
-            action: Action::GpuMutants,
+            action: Action::ApartMutants(crate::ApartWorkspace::Gpu, Vec::new()),
         },
         Step {
             name: "u".to_owned(),
@@ -769,14 +784,14 @@ fn refuses_a_final_part_that_reads_not_the_gpu_workspace_s_report() {
         )
     };
     assert_eq!(
-        crate::gpu_unviable_report("v"),
+        crate::apart_unviable_report("v", crate::ApartWorkspace::Gpu),
         "mutants.out/shards/unviable-v/unviable-gpu.txt",
         "where the final job downloads the GPU workspace's report"
     );
     assert_eq!(
         gate(vec![
             crate::shard_unviable_report("s0"),
-            crate::gpu_unviable_report("v")
+            crate::apart_unviable_report("v", crate::ApartWorkspace::Gpu)
         ]),
         Ok(()),
         "the shard's report, then the GPU workspace's from the part that runs its mutants"
@@ -796,7 +811,7 @@ fn refuses_a_final_part_that_reads_not_the_gpu_workspace_s_report() {
     assert_eq!(
         gate(vec![
             crate::shard_unviable_report("s0"),
-            crate::gpu_unviable_report("s0")
+            crate::apart_unviable_report("s0", crate::ApartWorkspace::Gpu)
         ]),
         refusal(
             "mutants.out/shards/unviable-s0/unviable.txt \
@@ -806,7 +821,7 @@ fn refuses_a_final_part_that_reads_not_the_gpu_workspace_s_report() {
     );
     assert_eq!(
         gate(vec![
-            crate::gpu_unviable_report("v"),
+            crate::apart_unviable_report("v", crate::ApartWorkspace::Gpu),
             crate::shard_unviable_report("s0")
         ]),
         refusal(

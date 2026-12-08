@@ -13,7 +13,7 @@ use crate::{
     workflow::{NODE_VERSION_FILE, WORKFLOW, workflow_gate},
     workspace::{
         CargoWorkspace, NATIVE_PACKAGES, NATIVE_TARGETS, PORTABILITY_PACKAGES, PORTABILITY_TARGETS,
-        RUST_CRATES, RustCrate, WASM_PACKAGES, WASM_TARGET, package_args,
+        RUST_CRATES, RustCrate, WASM_PACKAGES, WASM_TARGET, WINDOWS_TARGET, package_args,
     },
 };
 
@@ -202,8 +202,9 @@ pub struct LoadedCommand {
 /// files as the first build's, since an optimization level sets no `cfg`), the crates of
 /// both libraries for each of [`PORTABILITY_TARGETS`] ([`PORTABILITY_PACKAGES`], with [`WASM_PACKAGES`] for
 /// [`WASM_TARGET`]) and the native crates, their tests included, for each of
-/// [`NATIVE_TARGETS`] ([`NATIVE_PACKAGES`]), each checked (`cargo check`: type-checked, no
-/// code generated), every build of theirs read. So a module only another target, the fused
+/// [`NATIVE_TARGETS`] ([`NATIVE_PACKAGES`]), and every workspace apart, its tests included,
+/// for [`WINDOWS_TARGET`], each checked (`cargo check`: type-checked, no code generated),
+/// every build of theirs read. So a module only another target, the fused
 /// math layer or a test build compiles is in the compiler's record too. Cargo's messages
 /// are JSON on stdout, the compiler's diagnostics rendered on stderr, so that a build that
 /// fails shows them (the loaded-files gate, [`loaded_files_gate`]).
@@ -237,34 +238,12 @@ pub fn loaded_files_commands() -> Vec<LoadedCommand> {
             Some("optimized"),
         ),
     ];
-    // Every other workspace's builds, as the root's: the GPU renderer's.
+    // Every other workspace's builds, as the root's, and for Windows.
     for workspace in CargoWorkspace::ALL
         .into_iter()
         .filter(|&workspace| workspace != CargoWorkspace::Root)
     {
-        let manifest = workspace.manifest_args();
-        commands.extend([
-            cargo(
-                &[
-                    &["check"],
-                    manifest,
-                    &["--workspace", "--lib", "--bins", "--locked", JSON],
-                ]
-                .concat(),
-                false,
-                None,
-            ),
-            cargo(
-                &[
-                    &["test"],
-                    manifest,
-                    &["--workspace", "--locked", "--no-run", JSON],
-                ]
-                .concat(),
-                true,
-                None,
-            ),
-        ]);
+        commands.extend(apart_commands(workspace));
     }
     for target in PORTABILITY_TARGETS {
         let wasm = if target == WASM_TARGET {
@@ -299,6 +278,60 @@ pub fn loaded_files_commands() -> Vec<LoadedCommand> {
         ));
     }
     commands
+}
+
+/// The builds of the workspace apart `workspace` the loaded-files gate reads, as
+/// [`loaded_files_commands`] gives them: its code, its tests, and both for
+/// [`WINDOWS_TARGET`].
+fn apart_commands(workspace: CargoWorkspace) -> [LoadedCommand; 3] {
+    const JSON: &str = "--message-format=json-render-diagnostics";
+    let cargo = |args: &[&str], tests_only, configuration| LoadedCommand {
+        cmd: Cmd::new("cargo", args, Dir::Root),
+        tests_only,
+        configuration,
+    };
+    let manifest = workspace.manifest_args();
+    [
+        cargo(
+            &[
+                &["check"],
+                manifest,
+                &["--workspace", "--lib", "--bins", "--locked", JSON],
+            ]
+            .concat(),
+            false,
+            None,
+        ),
+        cargo(
+            &[
+                &["test"],
+                manifest,
+                &["--workspace", "--locked", "--no-run", JSON],
+            ]
+            .concat(),
+            true,
+            None,
+        ),
+        cargo(
+            &[
+                &["check"],
+                manifest,
+                &[
+                    "--workspace",
+                    "--lib",
+                    "--bins",
+                    "--tests",
+                    "--locked",
+                    "--target",
+                    WINDOWS_TARGET,
+                    JSON,
+                ],
+            ]
+            .concat(),
+            false,
+            Some(WINDOWS_TARGET),
+        ),
+    ]
 }
 
 /// The files rustc read to build one target of a crate, from its dep-info file.
@@ -584,10 +617,17 @@ pub(crate) fn loaded_files_of_the_workspace(runner: &mut dyn Runner) -> Result<(
 /// of doc tests and of documentation, and a crate's features by [`bypass_gate`](crate::reviews::bypass_gate), unless
 /// reviewed in [`BYPASSES_REVIEWED`](crate::reviews::BYPASSES_REVIEWED); an example or a benchmark target by
 /// [`untested_targets_gate`](crate::test_code::untested_targets_gate) ([`TARGET_KINDS`](crate::test_code::TARGET_KINDS)). **Not seen**: code under a `cfg` of a
-/// target the check does not build (`windows`, an operating system no build targets),
-/// which no check compiles at all. **Review only**: what a doc test loads, a crate rustdoc
+/// target the check does not build (`windows` in the root workspace, which is built for
+/// Windows by no check; another operating system), which no check compiles at all. **Review only**: what a doc test loads, a crate rustdoc
 /// compiles apart that writes no dep-info (the compiler refuses unsafe code there:
-/// [`DOC_TESTS_FORBID_UNSAFE_CODE`](crate::unsafety::DOC_TESTS_FORBID_UNSAFE_CODE)).
+/// [`DOC_TESTS_FORBID_UNSAFE_CODE`](crate::unsafety::DOC_TESTS_FORBID_UNSAFE_CODE)). **Not
+/// read**: the fuzzing workspace's builds ([`FUZZ_WORKSPACE`](crate::FUZZ_WORKSPACE)). What
+/// cargo-fuzz's build loads beyond the WGSL tools' own builds is code under its `fuzzing`
+/// `cfg`, an unexpected `cfg` in every build the checks lint (the workspace lints, the same
+/// in that workspace), whose lifting [`bypass_gate`](crate::reviews::bypass_gate) refuses;
+/// the rest is its targets' own files, which ship nothing and compute no bits, and which the
+/// gates over the tracked Rust sources read. To read them as well, should that workspace gain
+/// code beyond its targets (a library, another crate), or a `cfg` its lints accept.
 ///
 /// # Errors
 ///

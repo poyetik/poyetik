@@ -299,16 +299,30 @@ pub struct RustCrate {
     pub workspace: CargoWorkspace,
 }
 
-/// A Cargo workspace of the repository.
+/// A Cargo workspace of the repository: the root's, or one apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CargoWorkspace {
-    /// The root workspace (`Cargo.toml`): every crate but the GPU renderer.
+    /// The root workspace (`Cargo.toml`): every crate but those of the workspaces apart.
     Root,
+    /// A workspace apart, with its own manifest and lock file ([`ApartWorkspace`]).
+    Apart(ApartWorkspace),
+}
+
+/// A Cargo workspace apart from the root's, its configuration the root's (checked).
+///
+/// What only a workspace apart has (a directory, a report of its own mutants) is said by this
+/// type alone, so that no code is written for the root that no caller reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApartWorkspace {
     /// The GPU renderer's own workspace ([`GPU_WORKSPACE`]): wgpu's tree turns on features
     /// of crates the engine shares (libm's `arch`), which one workspace would unify into
     /// every build of the engine, and holds licenses the root's policy does not allow
-    /// (`crates/visual-gpu/Cargo.toml` says why; its configuration is the root's, checked).
+    /// (`crates/visual-gpu/Cargo.toml` says why).
     Gpu,
+    /// The WGSL tools workspace ([`WGSL_WORKSPACE`]), apart for the same reasons as the GPU
+    /// renderer's (wgpu's tree, which its harness builds), and so that its crates depend on no
+    /// crate of the project (`tooling/wgsl/Cargo.toml` says why).
+    Wgsl,
 }
 
 /// The directory of the GPU renderer's own workspace, as a literal: every path of that
@@ -320,29 +334,156 @@ macro_rules! gpu_workspace {
 }
 pub(crate) use gpu_workspace;
 
-/// The directory of the GPU renderer's own workspace, [`CargoWorkspace::Gpu`].
+/// The directory of the GPU renderer's own workspace, [`ApartWorkspace::Gpu`].
 pub const GPU_WORKSPACE: &str = gpu_workspace!();
+
+/// The directory of the WGSL tools' own workspace, as a literal: every path of that
+/// workspace is built from it (`concat!`), its fuzzing workspace's included, so that none is
+/// typed twice.
+macro_rules! wgsl_workspace {
+    () => {
+        "tooling/wgsl"
+    };
+}
+pub(crate) use wgsl_workspace;
+
+/// The directory of the WGSL tools workspace, [`ApartWorkspace::Wgsl`].
+pub const WGSL_WORKSPACE: &str = wgsl_workspace!();
+
+/// The directory of the WGSL tools' fuzzing workspace, as a literal: every path of that
+/// workspace is built from it (`concat!`).
+macro_rules! fuzz_workspace {
+    () => {
+        concat!($crate::workspace::wgsl_workspace!(), "/fuzz")
+    };
+}
+pub(crate) use fuzz_workspace;
+
+/// The directory of the WGSL tools' fuzzing workspace, [`Checked::Fuzz`].
+pub const FUZZ_WORKSPACE: &str = fuzz_workspace!();
+
+/// The manifest of the fuzzing workspace.
+pub const FUZZ_MANIFEST: &str = concat!(fuzz_workspace!(), "/Cargo.toml");
+
+/// The lock file of the fuzzing workspace.
+pub const FUZZ_LOCK: &str = concat!(fuzz_workspace!(), "/Cargo.lock");
+
+/// The fuzzing workspace's one package, whose `[[bin]]` targets are libFuzzer's programs.
+pub const FUZZ_PACKAGE: &str = "wgsl-test-fuzz";
+
+/// A Cargo workspace the checks read statically: one whose crates are tested
+/// ([`CargoWorkspace`]), or the fuzzing workspace, whose programs only libFuzzer runs.
+///
+/// The fuzzing workspace's crate holds libFuzzer's programs (`test = false`, reviewed in
+/// `proof-bypasses.txt`), whose logic is wgsl-test's, measured by its own tests: so it has no
+/// tests, coverage nor mutants, and only the checks that read code or its tree take it
+/// (formatting, lints, supply chain, its manifest, the files rustc loads), with its runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Checked {
+    /// A workspace whose crates are tested.
+    Tested(CargoWorkspace),
+    /// The WGSL tools' fuzzing workspace ([`FUZZ_WORKSPACE`]): apart from the tools' own so
+    /// that libFuzzer's crate, its C++ build and its license stay out of their builds.
+    Fuzz,
+}
+
+impl Checked {
+    /// Every workspace the checks read, those of [`CargoWorkspace::ALL`] first.
+    pub const ALL: [Self; 4] = [
+        Self::Tested(CargoWorkspace::Root),
+        Self::Tested(CargoWorkspace::Apart(ApartWorkspace::Gpu)),
+        Self::Tested(CargoWorkspace::Apart(ApartWorkspace::Wgsl)),
+        Self::Fuzz,
+    ];
+
+    /// The arguments that make a cargo command started at the root work in it.
+    #[must_use]
+    pub const fn manifest_args(self) -> &'static [&'static str] {
+        match self {
+            Self::Tested(workspace) => workspace.manifest_args(),
+            Self::Fuzz => &["--manifest-path", FUZZ_MANIFEST],
+        }
+    }
+
+    /// What the name of a step working in it ends with: nothing for the root.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Tested(workspace) => workspace.label(),
+            Self::Fuzz => " (WGSL fuzzing workspace)",
+        }
+    }
+
+    /// Its directory, from the root: `.` for the root itself.
+    #[must_use]
+    pub const fn dir(self) -> &'static str {
+        match self {
+            Self::Tested(workspace) => workspace.dir(),
+            Self::Fuzz => FUZZ_WORKSPACE,
+        }
+    }
+
+    /// Its manifest, from the root.
+    #[must_use]
+    pub const fn manifest(self) -> &'static str {
+        match self {
+            Self::Tested(CargoWorkspace::Root) => "Cargo.toml",
+            Self::Tested(CargoWorkspace::Apart(ApartWorkspace::Gpu)) => {
+                crate::preflight::GPU_MANIFEST
+            }
+            Self::Tested(CargoWorkspace::Apart(ApartWorkspace::Wgsl)) => {
+                crate::preflight::WGSL_MANIFEST
+            }
+            Self::Fuzz => FUZZ_MANIFEST,
+        }
+    }
+}
+
+impl From<CargoWorkspace> for Checked {
+    fn from(workspace: CargoWorkspace) -> Self {
+        Self::Tested(workspace)
+    }
+}
+
+impl From<ApartWorkspace> for Checked {
+    fn from(apart: ApartWorkspace) -> Self {
+        Self::Tested(CargoWorkspace::Apart(apart))
+    }
+}
 
 /// Where cargo-mutants writes the report of the GPU workspace's run.
 ///
 /// Below [`MUTANTS_OUT`], so that emptying it empties both; its unviable mutants are then written
-/// to [`GPU_UNVIABLE_REPORT`], their paths from the root (`actions::gpu_mutants`).
+/// to [`GPU_UNVIABLE_REPORT`], their paths from the root (`actions::apart_mutants`).
 pub const GPU_MUTANTS_OUT: &str = "mutants.out/gpu";
 
 /// The report cargo-mutants writes in [`GPU_MUTANTS_OUT`]: its `mutants.out` there.
 pub const GPU_MUTANTS_REPORT: &str = "mutants.out/gpu/mutants.out";
 
+/// Where cargo-mutants writes the report of the WGSL tools workspace's run.
+///
+/// Below [`MUTANTS_OUT`], as [`GPU_MUTANTS_OUT`] is; its unviable mutants are then written to
+/// [`WGSL_UNVIABLE_REPORT`], their paths from the root (`actions::apart_mutants`).
+pub const WGSL_MUTANTS_OUT: &str = "mutants.out/wgsl";
+
+/// The report cargo-mutants writes in [`WGSL_MUTANTS_OUT`]: its `mutants.out` there.
+pub const WGSL_MUTANTS_REPORT: &str = "mutants.out/wgsl/mutants.out";
+
 impl CargoWorkspace {
-    /// Every workspace, the root first.
-    pub const ALL: [Self; 2] = [Self::Root, Self::Gpu];
+    /// Every workspace, the root first, then those of [`ApartWorkspace::ALL`] in its order.
+    pub const ALL: [Self; 3] = [
+        Self::Root,
+        Self::Apart(ApartWorkspace::Gpu),
+        Self::Apart(ApartWorkspace::Wgsl),
+    ];
 
     /// The arguments that make a cargo command started at the root work in it: none for
-    /// the root, its manifest for another.
+    /// the root, its manifest for one apart.
     #[must_use]
     pub const fn manifest_args(self) -> &'static [&'static str] {
         match self {
             Self::Root => &[],
-            Self::Gpu => &["--manifest-path", crate::preflight::GPU_MANIFEST],
+            Self::Apart(apart) => apart.manifest_args(),
         }
     }
 
@@ -352,7 +493,7 @@ impl CargoWorkspace {
     pub const fn mutants_report(self) -> &'static str {
         match self {
             Self::Root => MUTANTS_OUT,
-            Self::Gpu => GPU_MUTANTS_REPORT,
+            Self::Apart(apart) => apart.mutants_report(),
         }
     }
 
@@ -362,7 +503,7 @@ impl CargoWorkspace {
     pub const fn nextest_config(self) -> &'static str {
         match self {
             Self::Root => ".config/nextest.toml",
-            Self::Gpu => concat!(gpu_workspace!(), "/.config/nextest.toml"),
+            Self::Apart(apart) => apart.nextest_config(),
         }
     }
 
@@ -371,7 +512,7 @@ impl CargoWorkspace {
     pub const fn dir(self) -> &'static str {
         match self {
             Self::Root => ".",
-            Self::Gpu => GPU_WORKSPACE,
+            Self::Apart(apart) => apart.dir(),
         }
     }
 
@@ -380,7 +521,142 @@ impl CargoWorkspace {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Root => "",
+            Self::Apart(apart) => apart.label(),
+        }
+    }
+
+    /// Its name, as the checks say it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Root => "root workspace",
+            Self::Apart(apart) => apart.name(),
+        }
+    }
+
+    /// Its lock file, from the root.
+    #[must_use]
+    pub const fn lock(self) -> &'static str {
+        match self {
+            Self::Root => crate::changes::LOCK_FILE,
+            Self::Apart(apart) => apart.lock(),
+        }
+    }
+}
+
+impl From<ApartWorkspace> for CargoWorkspace {
+    fn from(apart: ApartWorkspace) -> Self {
+        Self::Apart(apart)
+    }
+}
+
+impl ApartWorkspace {
+    /// Every workspace apart.
+    pub const ALL: [Self; 2] = [Self::Gpu, Self::Wgsl];
+
+    /// The arguments that make a cargo command started at the root work in it: its
+    /// manifest.
+    #[must_use]
+    pub const fn manifest_args(self) -> &'static [&'static str] {
+        match self {
+            Self::Gpu => &["--manifest-path", crate::preflight::GPU_MANIFEST],
+            Self::Wgsl => &["--manifest-path", crate::preflight::WGSL_MANIFEST],
+        }
+    }
+
+    /// The path from the root of `path`, a path relative to its directory (as cargo-mutants
+    /// reports them).
+    #[must_use]
+    pub fn from_root(self, path: &str) -> String {
+        format!("{}/{path}", self.dir())
+    }
+
+    /// Its lock file, from the root.
+    #[must_use]
+    pub const fn lock(self) -> &'static str {
+        match self {
+            Self::Gpu => crate::preflight::GPU_LOCK,
+            Self::Wgsl => crate::preflight::WGSL_LOCK,
+        }
+    }
+
+    /// Its directory, relative to the root.
+    #[must_use]
+    pub const fn dir(self) -> &'static str {
+        match self {
+            Self::Gpu => GPU_WORKSPACE,
+            Self::Wgsl => WGSL_WORKSPACE,
+        }
+    }
+
+    /// What it is called in what the checks say.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Gpu => "GPU workspace",
+            Self::Wgsl => "WGSL tools workspace",
+        }
+    }
+
+    /// What the name of a step working in it ends with.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
             Self::Gpu => " (GPU workspace)",
+            Self::Wgsl => " (WGSL tools workspace)",
+        }
+    }
+
+    /// The report cargo-mutants writes in [`ApartWorkspace::mutants_out`]: its
+    /// `mutants.out` there.
+    #[must_use]
+    pub const fn mutants_report(self) -> &'static str {
+        match self {
+            Self::Gpu => GPU_MUTANTS_REPORT,
+            Self::Wgsl => WGSL_MUTANTS_REPORT,
+        }
+    }
+
+    /// The report of the unviable mutants of its last run, each path from the repository's
+    /// root, beside the root's [`UNVIABLE_REPORT`].
+    #[must_use]
+    pub const fn unviable_report(self) -> &'static str {
+        match self {
+            Self::Gpu => GPU_UNVIABLE_REPORT,
+            Self::Wgsl => WGSL_UNVIABLE_REPORT,
+        }
+    }
+
+    /// Its nextest configuration, at its root, where nextest reads it.
+    #[must_use]
+    pub const fn nextest_config(self) -> &'static str {
+        match self {
+            Self::Gpu => concat!(gpu_workspace!(), "/.config/nextest.toml"),
+            Self::Wgsl => concat!(wgsl_workspace!(), "/.config/nextest.toml"),
+        }
+    }
+
+    /// Where cargo-mutants writes the report of its own run.
+    #[must_use]
+    pub const fn mutants_out(self) -> &'static str {
+        match self {
+            Self::Gpu => GPU_MUTANTS_OUT,
+            Self::Wgsl => WGSL_MUTANTS_OUT,
+        }
+    }
+
+    /// Whether cargo-mutants tests its mutants in place, one at a time, rather than in
+    /// copies: a copy of the GPU workspace alone would lose its path dependencies on the
+    /// visual library, which cargo-mutants does not rewrite in development dependencies;
+    /// the WGSL tools depend on no other part, so their copies build. A copy, in a scratch
+    /// directory, holds no `rust-toolchain.toml`: its builds take the toolchain the rustup
+    /// proxy names in `RUSTUP_TOOLCHAIN` for `cargo mutants`, which it resolves from the
+    /// root's file, the inherited variable removed by xtask's runner for every command it starts.
+    #[must_use]
+    pub const fn mutated_in_place(self) -> bool {
+        match self {
+            Self::Gpu => true,
+            Self::Wgsl => false,
         }
     }
 }
@@ -460,7 +736,7 @@ pub(crate) fn below<'path>(dir: &str, path: &'path str) -> Option<&'path str> {
 
 /// The crates of the Cargo workspace (checked by [`membership_gate`](crate::reviews::membership_gate)): each is measured by
 /// its own unit tests, and each binary by the crate's tests.
-pub const RUST_CRATES: [RustCrate; 22] = [
+pub const RUST_CRATES: [RustCrate; 23] = [
     RustCrate {
         name: "audio-core",
         dir: "crates/audio-core",
@@ -574,7 +850,7 @@ pub const RUST_CRATES: [RustCrate; 22] = [
             "spec/safe-message-vectors.json",
         ],
         roles: &[CrateRole::VisualLibrary],
-        workspace: CargoWorkspace::Gpu,
+        workspace: CargoWorkspace::Apart(ApartWorkspace::Gpu),
     },
     RustCrate {
         name: "visual-wasm",
@@ -659,6 +935,20 @@ pub const RUST_CRATES: [RustCrate; 22] = [
         test_data: &[],
         roles: &[],
         workspace: CargoWorkspace::Root,
+    },
+    RustCrate {
+        name: "wgsl-test",
+        dir: concat!(wgsl_workspace!(), "/wgsl-test"),
+        binary: true,
+        test_data: &[
+            concat!(
+                wgsl_workspace!(),
+                "/wgsl-test/tests/data/safe-message-vectors.json"
+            ),
+            concat!(wgsl_workspace!(), "/wgsl-test/tests/data/test-matrix.json"),
+        ],
+        roles: &[],
+        workspace: CargoWorkspace::Apart(ApartWorkspace::Wgsl),
     },
     RustCrate {
         name: "xtask",
@@ -781,14 +1071,21 @@ pub const UNVIABLE_REPORT: &str = "mutants.out/unviable.txt";
 
 /// The unviable mutants of the GPU workspace's last run, each path from the repository's root.
 ///
-/// Written by `actions::gpu_mutants`, a report of its own beside [`UNVIABLE_REPORT`], so that
+/// Written by `actions::apart_mutants`, a report of its own beside [`UNVIABLE_REPORT`], so that
 /// the GPU workspace's mutants need no run of the root's, and can be a part of their own in CI
 /// ([`Part::VisualMutation`](crate::parts::Part::VisualMutation)).
 pub const GPU_UNVIABLE_REPORT: &str = "mutants.out/unviable-gpu.txt";
 
+/// The unviable mutants of the WGSL tools workspace's last run, each path from the repository's root.
+///
+/// Written by `actions::apart_mutants`, a report of its own beside [`UNVIABLE_REPORT`], as
+/// [`GPU_UNVIABLE_REPORT`] is, so that the WGSL tools' mutants are a part of their own in CI
+/// ([`Part::WgslMutation`](crate::parts::Part::WgslMutation)).
+pub const WGSL_UNVIABLE_REPORT: &str = "mutants.out/unviable-wgsl.txt";
+
 /// What each CI job uploads of the unviable mutants it found.
 ///
-/// [`UNVIABLE_REPORT`] and [`GPU_UNVIABLE_REPORT`], by one pattern, so that the artifact holds
+/// [`UNVIABLE_REPORT`], [`GPU_UNVIABLE_REPORT`] and [`WGSL_UNVIABLE_REPORT`], by one pattern, so that the artifact holds
 /// each at its name, from [`MUTANTS_OUT`] (upload-artifact keeps the path after the first
 /// wildcard).
 pub const UNVIABLE_UPLOAD: &str = "mutants.out/unviable*.txt";
@@ -1151,6 +1448,13 @@ pub fn package_jsons() -> Vec<String> {
 
 /// The WebAssembly target: that of the libraries on the web, [`WASM_PACKAGES`].
 pub const WASM_TARGET: &str = "wasm32-unknown-unknown";
+
+/// The Windows target, for which every workspace apart is linted.
+///
+/// Clippy type-checks and links nothing, so that their DirectX 12 code and every
+/// `cfg(windows)` path compile with no Windows tool: run on Windows by no check (roadmap #53
+/// step 2).
+pub const WINDOWS_TARGET: &str = "x86_64-pc-windows-msvc";
 
 /// A library of the project, standing alone (`spec/engine-design.md`, decision 32).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

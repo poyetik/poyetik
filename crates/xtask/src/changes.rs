@@ -7,8 +7,8 @@ use std::io::Write;
 
 use crate::{
     actions::{
-        crates_metadata, git_output, gpu_mutants, list_tracked, mutants_with_doc_tests, read_file,
-        say,
+        apart_mutants, crates_metadata, git_output, list_tracked, mutants_with_doc_tests,
+        read_file, say,
     },
     cli::{Revision, file_at},
     licenses::{license_commands, license_gate, shipped_exceptions_gate},
@@ -30,7 +30,7 @@ use crate::{
     test_code::{in_crate, under_root},
     unsafety::test_declarations,
     workspace::{
-        CHANGES_DIFF, CargoWorkspace, CrateRole, GPU_WORKSPACE, MAIN_BASES, MUTATION_BASES,
+        ApartWorkspace, CHANGES_DIFF, CargoWorkspace, CrateRole, MAIN_BASES, MUTATION_BASES,
         RUST_CRATES, RustCrate, code_sources,
     },
 };
@@ -247,9 +247,24 @@ pub(crate) fn widening(path: &str) -> Option<Widening> {
 pub(crate) struct LockEntry {
     /// The lines of its entry, after its name, version and source.
     lines: Vec<String>,
+    /// Its checksum, empty when it has none (a crate of the workspace, a path or a git
+    /// dependency).
+    checksum: String,
     /// Its dependencies as the lock names them: a name, then a version and a source only
     /// when the name alone is ambiguous.
     dependencies: Vec<String>,
+}
+
+impl LockEntry {
+    /// Its checksum, empty when it has none.
+    pub(crate) fn checksum(&self) -> &str {
+        &self.checksum
+    }
+
+    /// Its dependencies as the lock names them ([`lock_dependency`] finds each).
+    pub(crate) fn dependencies(&self) -> &[String] {
+        &self.dependencies
+    }
 }
 
 /// The key of a lock entry: name, version, source.
@@ -317,15 +332,15 @@ pub(crate) fn lock_entries(lock: &str) -> Result<BTreeMap<LockKey, LockEntry>, S
         };
         let mut entry = LockEntry {
             lines: Vec::new(),
+            checksum: String::new(),
             dependencies: Vec::new(),
         };
         if lines
             .peek()
             .is_some_and(|(field, _)| field.starts_with("checksum = "))
         {
-            entry
-                .lines
-                .push(lock_field(&mut lines, "checksum")?.to_owned());
+            lock_field(&mut lines, "checksum")?.clone_into(&mut entry.checksum);
+            entry.lines.push(entry.checksum.clone());
         }
         if lines
             .next_if(|(field, _)| *field == "dependencies = [")
@@ -1520,11 +1535,16 @@ pub(crate) fn rust_mutants_of_changes(
             )?;
         }
     }
-    // The GPU workspace is tested whole when the changes reach its crate: cargo-mutants of
-    // the root's workspace neither sees it nor takes its files.
-    let gpu = scoped
-        .iter()
-        .any(|(krate, _)| krate.workspace == CargoWorkspace::Gpu && !proven.contains(krate));
+    // A workspace apart is tested whole when the changes reach one of its crates:
+    // cargo-mutants of the root's workspace neither sees it nor takes its files.
+    let apart: Vec<ApartWorkspace> = ApartWorkspace::ALL
+        .into_iter()
+        .filter(|&workspace| {
+            scoped.iter().any(|(krate, _)| {
+                krate.workspace == CargoWorkspace::Apart(workspace) && !proven.contains(krate)
+            })
+        })
+        .collect();
     let root_scoped: Vec<(RustCrate, MutatedPart)> = scoped
         .into_iter()
         .filter(|(krate, _)| krate.workspace == CargoWorkspace::Root)
@@ -1536,12 +1556,16 @@ pub(crate) fn rust_mutants_of_changes(
         proven: &proven,
     };
     root_mutants(runner, out, jobs, &root_changes, root_scoped)?;
-    if gpu {
+    for workspace in apart {
         say(
             out,
-            &format!("  {GPU_WORKSPACE} reached: every mutant of the GPU workspace"),
+            &format!(
+                "  {} reached: every mutant of the {}",
+                workspace.dir(),
+                workspace.name()
+            ),
         )?;
-        gpu_mutants(runner, out)?;
+        apart_mutants(runner, out, workspace, &[])?;
     }
     Ok(())
 }
@@ -1629,10 +1653,10 @@ fn root_mutants(
 /// only ([`Action::RustMutantsOfChangedLines`](crate::steps::Action::RustMutantsOfChangedLines)):
 /// the changes of the tracked files, committed or not, and every new Rust file git does not
 /// ignore, the root's lines never widened, and with no proof record; nothing when no Rust
-/// line changed. The root's cargo-mutants does not see the GPU workspace: a change there is
-/// widened to every mutant of that workspace, run after the root's lines (its lines never
-/// mutated alone), and adds its
-/// unviable mutants to the root's report for the review gate ([`gpu_mutants`]).
+/// line changed. The root's cargo-mutants does not see the workspaces apart: a change in one
+/// is widened to every mutant of that workspace, run after the root's lines (its lines never
+/// mutated alone), and writes its unviable mutants to a report of its own, which the review
+/// gate reads beside the root's ([`apart_mutants`]).
 /// Before the run, it says the merge base (its short hash and subject) and how many mutants
 /// cargo-mutants will test ([`changes_list_command`]).
 ///
@@ -1672,17 +1696,22 @@ pub(crate) fn rust_mutants_of_changed_lines(
     let new = new_rust_files(runner)?;
     let tracked = changed_since(runner, &base)?;
     // The root's cargo-mutants does not see the other workspaces' crates: git leaves them
-    // out of its diff, and a change of the GPU workspace mutates that workspace whole.
+    // out of its diff, and a change of a workspace apart mutates that workspace whole.
     let others = other_workspaces_crates();
-    let gpu = others
-        .iter()
-        .filter(|krate| krate.workspace == CargoWorkspace::Gpu)
-        .any(|krate| {
-            tracked
+    let apart: Vec<ApartWorkspace> = ApartWorkspace::ALL
+        .into_iter()
+        .filter(|&workspace| {
+            others
                 .iter()
-                .chain(&new)
-                .any(|path| krate.holds(path).is_some())
-        });
+                .filter(|krate| krate.workspace == CargoWorkspace::Apart(workspace))
+                .any(|krate| {
+                    tracked
+                        .iter()
+                        .chain(&new)
+                        .any(|path| krate.holds(path).is_some())
+                })
+        })
+        .collect();
     let diff = mutated_diff(
         runner,
         out,
@@ -1693,7 +1722,7 @@ pub(crate) fn rust_mutants_of_changed_lines(
         &others,
     )?;
     if diff.is_empty() {
-        if !gpu {
+        if apart.is_empty() {
             return say(
                 out,
                 &format!("  no Rust line changed since {measured}: no mutant to test"),
@@ -1726,15 +1755,16 @@ pub(crate) fn rust_mutants_of_changed_lines(
             CargoWorkspace::Root,
         )?;
     }
-    if gpu {
+    for workspace in apart {
         say(
             out,
             &format!(
-                "  {GPU_WORKSPACE} changed: every mutant of the GPU workspace, its lines not \
-                 mutated alone"
+                "  {} changed: every mutant of the {}, its lines not mutated alone",
+                workspace.dir(),
+                workspace.name()
             ),
         )?;
-        gpu_mutants(runner, out)?;
+        apart_mutants(runner, out, workspace, &[])?;
     }
     Ok(())
 }

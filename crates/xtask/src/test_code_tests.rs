@@ -1532,6 +1532,35 @@ fn requires_the_escaping_vectors_of_every_tool_or_why_not() {
             .all(|(_, reason)| !reason.trim().is_empty()),
         "each with its reason"
     );
+    // A tool of the WGSL tools reads the vectors through their copy there (`COPIES`), and
+    // through no copy of another file.
+    let copies = parsed(&[
+        source(
+            "tooling/wgsl/vectors/src/a_tests.rs",
+            "const V: &str = include_str!(\"../../wgsl-test/tests/data/safe-message-vectors.json\");",
+        ),
+        source(
+            "tooling/wgsl/matrix/src/a_tests.rs",
+            "const V: &str = include_str!(\"../../wgsl-test/tests/data/test-matrix.json\");",
+        ),
+    ]);
+    assert_eq!(
+        crate::safe_vectors_gate(
+            &copies,
+            &[
+                tool("vectors", "tooling/wgsl/vectors", true),
+                tool("matrix", "tooling/wgsl/matrix", true)
+            ],
+            &[]
+        ),
+        Err(Failure::from(
+            "matrix: a tool whose tests read no spec/safe-message-vectors.json: escape and bound \
+             the untrusted text it prints by the shared rule and test it against the vectors, \
+             or list it in ESCAPED_ELSEWHERE with why (crates/xtask/src/test_code.rs)"
+                .to_owned()
+        )),
+        "the vectors' copy read, the test matrix's not counted"
+    );
 }
 
 #[test]
@@ -1618,5 +1647,77 @@ fn requires_the_index_to_name_the_test_of_every_reader_of_a_tool_s_file() {
         crate::reader_tests_gate("", &sources, &[]).map_err(|failure| failure.summary),
         Err("2 problems, listed above".to_owned()),
         "no table at all"
+    );
+}
+
+/// The metadata of a fuzzing package named `name`, with a target of each kind and name of
+/// `targets`.
+fn fuzzing_metadata(name: &str, targets: &[(&str, &str)]) -> String {
+    let targets: Vec<String> = targets
+        .iter()
+        .map(|(kind, target)| format!(r#"{{"kind":["{kind}"],"name":"{target}"}}"#))
+        .collect();
+    format!(
+        r#"{{"packages":[{{"name":"{name}","targets":[{}]}}]}}"#,
+        targets.join(",")
+    )
+}
+
+#[test]
+fn fuzzes_exactly_the_programs_of_the_fuzzing_workspace() {
+    use crate::fuzz_targets_gate;
+    let programs = [("bin", "validate"), ("bin", "kernel")];
+    assert_eq!(
+        fuzz_targets_gate(&fuzzing_metadata("wgsl-test-fuzz", &programs)),
+        Ok(()),
+        "every program fuzzed, in any order"
+    );
+    assert_eq!(
+        fuzz_targets_gate(&fuzzing_metadata(
+            "wgsl-test-fuzz",
+            &[("bin", "kernel"), ("lib", "shared"), ("bin", "validate")]
+        )),
+        Ok(()),
+        "a target of another kind is no program"
+    );
+    assert_eq!(
+        fuzz_targets_gate(&fuzzing_metadata(
+            "wgsl-test-fuzz",
+            &[("bin", "validate"), ("bin", "kernel"), ("bin", "scan")]
+        )),
+        failed(
+            "tooling/wgsl/fuzz/Cargo.toml: the program scan is fuzzed by no step of the check \
+             (FUZZ_TARGETS)"
+        ),
+        "a program added to the manifest only"
+    );
+    assert_eq!(
+        fuzz_targets_gate(&fuzzing_metadata(
+            "wgsl-test-fuzz",
+            &[("bin", "validate"), ("lib", "kernel")]
+        )),
+        failed("FUZZ_TARGETS: kernel is no program of tooling/wgsl/fuzz/Cargo.toml"),
+        "a name fuzzed that is no program"
+    );
+    assert_eq!(
+        fuzz_targets_gate(&fuzzing_metadata("wgsl-test-fuzz", &[("bin", "scan")])),
+        step_found(&[
+            "tooling/wgsl/fuzz/Cargo.toml: the program scan is fuzzed by no step of the check \
+             (FUZZ_TARGETS)"
+                .to_owned(),
+            "FUZZ_TARGETS: kernel is no program of tooling/wgsl/fuzz/Cargo.toml".to_owned(),
+            "FUZZ_TARGETS: validate is no program of tooling/wgsl/fuzz/Cargo.toml".to_owned(),
+        ]),
+        "each problem on its line"
+    );
+    assert_eq!(
+        fuzz_targets_gate(&fuzzing_metadata("wgsl-test", &programs)),
+        failed("tooling/wgsl/fuzz/Cargo.toml: cargo metadata lists no package wgsl-test-fuzz"),
+        "another package"
+    );
+    assert_eq!(
+        fuzz_targets_gate(r#"{"packages":[{"name":"wgsl-test-fuzz"}]}"#),
+        failed("cargo metadata lists no targets of wgsl-test-fuzz"),
+        "no targets"
     );
 }

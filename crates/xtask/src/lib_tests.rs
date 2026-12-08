@@ -678,7 +678,8 @@ pub(crate) const UNTRACKED_CODE: (&str, &str) = (
      conformance/live-references.json conformance/invalid/live/ spec/image-hash-vectors.json \
      conformance/visual/test-matrix.json conformance/visual/ bindings/visual-wasm/benchmarks/suite.ts \
      conformance/visual/display.json spec/benchmarks.md spec/gpu-time-baseline.txt spec/gpu-time-runs.txt conformance/ \
-     bindings/audio-wasm/ts/blocks.ts .githooks/ .github/workflows/quality.yml spec/README.md \
+     bindings/audio-wasm/ts/blocks.ts tooling/wgsl/wgsl-test/tests/data/safe-message-vectors.json \
+     tooling/wgsl/wgsl-test/tests/data/test-matrix.json .githooks/ .github/workflows/quality.yml spec/README.md \
      *.npmrc *.pnpmfile.cjs *.pnpmfile.mjs",
     "",
 );
@@ -937,6 +938,13 @@ impl Runner for Fake {
             // `fails <command line>` for fails too: one a passing check needs to fail.
             Failed::Ended {
                 exit: Exit::Code(3_i32),
+                reason: None,
+            }
+        } else if self.files.contains_key(&format!("rejects {line}")) {
+            // A command the fake holds a file `rejects <command line>` for exits with 1, as
+            // a tool refusing its input does.
+            Failed::Ended {
+                exit: Exit::Code(1_i32),
                 reason: None,
             }
         } else {
@@ -1408,8 +1416,11 @@ pub(crate) fn test_data_reader_sources() -> Vec<(String, String)> {
             continue;
         }
         let mut text = format!("#![forbid({}_{})]\n", "unsafe", "code");
+        // Up from the crate's directory to the root, however deep it lies.
+        let up = "../".repeat(krate.dir.split('/').count());
         for root in krate.test_data {
-            text.push_str("fn f() { let _ = Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"../../");
+            text.push_str("fn f() { let _ = Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"");
+            text.push_str(&up);
             text.push_str(root);
             text.push_str("\"); }\n");
         }
@@ -1434,14 +1445,25 @@ fn unviable_answers(fake: &mut Fake) {
         (UNVIABLE_REPORT.to_owned(), report.to_owned()),
         // The GPU workspace's run, which found no unviable mutant.
         (super::GPU_UNVIABLE_REPORT.to_owned(), String::new()),
+        (super::WGSL_UNVIABLE_REPORT.to_owned(), String::new()),
         (UNVIABLE_REVIEWED.to_owned(), reviewed.to_owned()),
         (
             format!("capture {}", super::mutants_list_command().line()),
             format!("{report}crates/visual-core/src/image.rs:9:1: replace g with ()\n"),
         ),
         (
-            format!("capture {}", super::gpu_mutants_list_command().line()),
+            format!(
+                "capture {}",
+                super::apart_mutants_list_command(crate::ApartWorkspace::Gpu).line()
+            ),
             "src/lib.rs:4:1: replace h with ()\n".to_owned(),
+        ),
+        (
+            format!(
+                "capture {}",
+                super::apart_mutants_list_command(crate::ApartWorkspace::Wgsl).line()
+            ),
+            "wgsl-test/src/lib.rs:5:1: replace k with ()\n".to_owned(),
         ),
     ] {
         assert!(fake.files.insert(path, text).is_none(), "fresh fake");
@@ -1479,7 +1501,14 @@ fn nextest_configs(fake: &mut Fake) {
             "# The slow group.\n\n[[profile.default.overrides]]\nfilter = \
              'binary_id(=audio-core) & test(=limiter::tests::holds)'\npriority = -1\n",
         ),
-        (super::CargoWorkspace::Gpu, "# No slow test.\n"),
+        (
+            super::CargoWorkspace::Apart(crate::ApartWorkspace::Gpu),
+            "# No slow test.\n",
+        ),
+        (
+            super::CargoWorkspace::Apart(crate::ApartWorkspace::Wgsl),
+            "# No slow test.\n",
+        ),
     ] {
         let config = fake
             .files
@@ -1671,7 +1700,7 @@ pub(crate) fn passing() -> Fake {
     .into_iter()
     .chain(supply_chain_files())
     .chain(build_answers())
-    .chain(gpu_workspace_files())
+    .chain(apart_workspaces_files())
     .chain(LICENSE_TEXTS.map(|(path, text)| (path.to_owned(), text)))
     .chain(package_jsons().into_iter().map(fake_package))
     .chain(super::RUST_CRATES.iter().map(member_manifest))
@@ -1942,7 +1971,7 @@ pub(crate) fn tool_answer(program: &str, subcommand: Option<&str>) -> String {
 }
 
 /// A toolchain file pinning the release the fake's `rustc` answers.
-pub(crate) const TOOLCHAIN: &str = "# Pinned.\n[toolchain]\nchannel = \"1.99.1\"\nprofile = \"minimal\"\ntargets = [\"aarch64-apple-darwin\", \"x86_64-unknown-linux-gnu\", \"wasm32-unknown-unknown\", \"thumbv7em-none-eabihf\"]\n";
+pub(crate) const TOOLCHAIN: &str = "# Pinned.\n[toolchain]\nchannel = \"1.99.1\"\nprofile = \"minimal\"\ntargets = [\"aarch64-apple-darwin\", \"x86_64-unknown-linux-gnu\", \"wasm32-unknown-unknown\", \"thumbv7em-none-eabihf\", \"x86_64-pc-windows-msvc\"]\n";
 
 /// A history whose two commits follow the convention, the change of behavior with its
 /// changelog entry, as `git log` writes it for the history gate.
@@ -1985,9 +2014,10 @@ pub(crate) fn readmes() -> Vec<(String, String)> {
         (
             "README.md",
             format!(
-                "| `apps/` | | `bindings/` | | `crates/` | | `tooling/` |\n- `cargo install --locked cargo-llvm-cov@0.9.1 cargo-mutants@27.1.0 cargo-deny@0.20.2 cargo-nextest@0.9.152`\n{README_LICENSE}"
+                "| `apps/` | | `bindings/` | | `crates/` | | `tooling/` | (`tooling/wgsl/`)\n- `cargo install --locked cargo-llvm-cov@0.9.1 cargo-mutants@27.1.0 cargo-deny@0.20.2 cargo-nextest@0.9.152 cargo-fuzz@0.13.2`\n{README_LICENSE}"
             ),
         ),
+        ("tooling/wgsl/README.md", "| `wgsl-test` | The part |".to_owned()),
         ("crates/README.md", crates),
         ("apps/README.md", packages_in("apps/")),
         ("bindings/README.md", bindings),
@@ -2057,11 +2087,22 @@ pub(crate) fn expected_checks(full: bool) -> usize {
     // The GPU workspace's formatting, lints, documentation, tests, supply chain, CPU reference
     // and time benchmark, and in the full check its mutation testing.
     let gpu: usize = if full { 8 } else { 7 };
+    // The WGSL tools workspace's formatting, lints, documentation, tests, supply chain, its
+    // crate's and its binary's coverage, the WGSL gate and the gate on its copies, and in the
+    // full check its mutation testing.
+    let wgsl: usize = if full { 10 } else { 9 };
     [
         engine,
         visual_steps(),
         added_package_steps(),
         gpu,
+        wgsl,
+        // Each workspace apart's lints for Windows.
+        2,
+        // The WGSL fuzzing workspace's formatting, lints and supply chain.
+        3,
+        // Its fuzzing: its corpora emptied, then each target fuzzed.
+        3,
         // The coverage of the coordinating layer and of the page module.
         2,
         // The builds prepared beyond the engine's.
@@ -2133,7 +2174,7 @@ pub(crate) const GPU_CARGO: &str = "[workspace]\nresolver = \"3\"\nmembers = [\"
 /// What the gates on the workspaces' builds read in a passing run: the CPU reference's tree
 /// at the root (the GPU workspace's is among [`gpu_workspace_files`]), each workspace's
 /// resolved metadata and the build-time code register.
-fn build_answers() -> [(String, &'static str); 4] {
+fn build_answers() -> [(String, &'static str); 5] {
     [
         (
             format!(
@@ -2152,7 +2193,20 @@ fn build_answers() -> [(String, &'static str); 4] {
         (
             format!(
                 "capture {}",
-                super::resolved_metadata_command(super::CargoWorkspace::Gpu).line()
+                super::resolved_metadata_command(super::CargoWorkspace::Apart(
+                    crate::ApartWorkspace::Gpu
+                ))
+                .line()
+            ),
+            RESOLVED_METADATA,
+        ),
+        (
+            format!(
+                "capture {}",
+                super::resolved_metadata_command(super::CargoWorkspace::Apart(
+                    crate::ApartWorkspace::Wgsl
+                ))
+                .line()
             ),
             RESOLVED_METADATA,
         ),
@@ -2194,7 +2248,10 @@ fn gpu_workspace_files() -> [(String, &'static str); 5] {
         (
             format!(
                 "capture {}",
-                super::cpu_reference_command(super::CargoWorkspace::Gpu).line()
+                super::cpu_reference_command(super::CargoWorkspace::Apart(
+                    crate::ApartWorkspace::Gpu
+                ))
+                .line()
             ),
             CPU_REFERENCE_TREE,
         ),
@@ -2202,7 +2259,8 @@ fn gpu_workspace_files() -> [(String, &'static str); 5] {
         (
             format!(
                 "capture {}",
-                super::metadata_command(super::CargoWorkspace::Gpu).line()
+                super::metadata_command(super::CargoWorkspace::Apart(crate::ApartWorkspace::Gpu))
+                    .line()
             ),
             GPU_METADATA,
         ),
@@ -2212,6 +2270,148 @@ fn gpu_workspace_files() -> [(String, &'static str); 5] {
         ),
     ]
 }
+
+/// The files of the WGSL tools workspace a passing run reads: its policy, as xtask derives
+/// it, its metadata (its one crate, alone), its mutation report (no unviable mutant), its
+/// virtual manifest, and both lock files the shared versions gate compares.
+fn wgsl_workspace_files() -> [(String, &'static str); 6] {
+    [
+        (super::WGSL_DENY_TOML.to_owned(), WGSL_DENY.as_str()),
+        (
+            format!(
+                "capture {}",
+                super::metadata_command(super::CargoWorkspace::Apart(crate::ApartWorkspace::Wgsl))
+                    .line()
+            ),
+            WGSL_METADATA,
+        ),
+        (
+            format!("{}/mutants.out/unviable.txt", super::WGSL_MUTANTS_OUT),
+            "",
+        ),
+        (super::WGSL_MANIFEST.to_owned(), WGSL_CARGO),
+        (super::GPU_LOCK.to_owned(), GPU_LOCKED),
+        (super::WGSL_LOCK.to_owned(), WGSL_LOCKED),
+    ]
+}
+
+/// The files of the WGSL fuzzing workspace a passing run reads: its manifest, its policy, as
+/// xtask derives it, its metadata (its one crate), its resolved metadata, and its lock file
+/// with the root's, which the fuzzing versions gate compares with the WGSL tools'.
+fn fuzz_workspace_files() -> [(String, &'static str); 6] {
+    [
+        (crate::FUZZ_MANIFEST.to_owned(), FUZZ_CARGO),
+        (crate::FUZZ_DENY_TOML.to_owned(), FUZZ_DENY.as_str()),
+        (
+            format!(
+                "capture {}",
+                super::metadata_command(crate::Checked::Fuzz).line()
+            ),
+            FUZZ_METADATA,
+        ),
+        (
+            format!(
+                "capture {}",
+                super::resolved_metadata_command(crate::Checked::Fuzz).line()
+            ),
+            RESOLVED_METADATA,
+        ),
+        (crate::FUZZ_LOCK.to_owned(), FUZZ_LOCKED),
+        (crate::changes::LOCK_FILE.to_owned(), ROOT_LOCKED),
+    ]
+}
+
+/// The manifest of the WGSL fuzzing workspace: the tables it shares with [`CARGO`], then its
+/// crate and its two fuzz targets.
+pub(crate) const FUZZ_CARGO: &str = "[workspace]\nresolver = \"3\"\nmembers = [\".\"]\n\n[workspace.package]\nedition = \"2024\"\nversion = \"0.2.0\"\n\n[workspace.lints.rust]\nunsafe_code = \"deny\"\n\n[workspace.lints.rustdoc]\n\n[workspace.lints.clippy]\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[package]\nversion.workspace = true\nrepository.workspace = true\n\n[package.metadata]\ncargo-fuzz = true\n\n[dependencies]\n\n[lints]\nworkspace = true\n\n[[bin]]\nname = \"validate\"\n\n[[bin]]\nname = \"kernel\"\n";
+
+/// A lock file of the fuzzing workspace resolving the WGSL tools' wgsl-test, and the root's
+/// libm.
+pub(crate) const FUZZ_LOCKED: &str = "version = 4\n\n[[package]]\nname = \"libm\"\nversion = \"0.2.16\"\nsource = \"registry\"\n\n[[package]]\nname = \"wgsl-test\"\nversion = \"0.2.0\"\n\n[[package]]\nname = \"wgsl-test-fuzz\"\nversion = \"0.2.0\"\n";
+
+/// A lock file of the root resolving libm.
+pub(crate) const ROOT_LOCKED: &str =
+    "version = 4\n\n[[package]]\nname = \"libm\"\nversion = \"0.2.16\"\nsource = \"registry\"\n";
+
+/// What `cargo metadata` says of the fuzzing workspace: its one crate and its two programs,
+/// those the check fuzzes, described as tested so that the gates on tests, whose
+/// fixtures are their own, read no source of them.
+pub(crate) const FUZZ_METADATA: &str = r#"{"workspace_root":"/r/tooling/wgsl/fuzz","packages":[{"license":"MIT OR Apache-2.0","name":"wgsl-test-fuzz","manifest_path":"/r/tooling/wgsl/fuzz/Cargo.toml","dependencies":[],"targets":[{"kind":["bin"],"name":"validate","src_path":"/r/tooling/wgsl/fuzz/fuzz_targets/validate.rs","test":true,"doctest":false},{"kind":["bin"],"name":"kernel","src_path":"/r/tooling/wgsl/fuzz/fuzz_targets/kernel.rs","test":true,"doctest":false}]}]}"#;
+
+/// The fuzzing workspace's policy, as xtask derives it.
+static FUZZ_DENY: std::sync::LazyLock<String> = std::sync::LazyLock::new(crate::fuzz_deny_config);
+
+/// The files of the workspaces apart in a passing run: the GPU workspace's, the WGSL tools
+/// workspace's and the fuzzing one's, and the shaders and copies the WGSL gates read.
+fn apart_workspaces_files() -> impl Iterator<Item = (String, &'static str)> {
+    gpu_workspace_files()
+        .into_iter()
+        .chain(wgsl_workspace_files())
+        .chain(fuzz_workspace_files())
+        .chain(wgsl_files())
+}
+
+/// The shaders of a passing run, and what `wgsl-test` answers for them: a valid shader of a
+/// crate's `src/`, and each invalid fixture, refused with its problem line and its summary; then the copies
+/// the WGSL tools hold of files of the project, and their originals, identical (the test of
+/// `wgsl-test` reading the copy, its declared test data, is among [`test_data_reader_sources`]).
+pub(crate) fn wgsl_files() -> [(String, &'static str); 14] {
+    let [(endless, _), (invalid, _)] = super::INVALID_SHADERS;
+    let refusal = super::wgsl_command(&[invalid]).line();
+    let endless_refusal = super::wgsl_command(&[endless]).line();
+    let [(copy, original), (matrix, matrix_original)] = super::COPIES;
+    [
+        (copy.to_owned(), "{}\n"),
+        (original.to_owned(), "{}\n"),
+        (matrix.to_owned(), "{}\n"),
+        (matrix_original.to_owned(), "{}\n"),
+        // The index of the specifications, linking the original of the copy.
+        (
+            "spec/README.md".to_owned(),
+            "- [The vectors](safe-message-vectors.json)\n",
+        ),
+        (
+            "crates/visual-core/src/display.wgsl".to_owned(),
+            "// valid\n",
+        ),
+        (invalid.to_owned(), "// invalid\n"),
+        (format!("rejects {refusal}"), ""),
+        (
+            format!("stderr {refusal}"),
+            "error: 1 of 1 file(s) refused, listed above\n",
+        ),
+        (
+            format!("stdout {refusal}"),
+            "tooling/wgsl/wgsl-test/tests/fixtures/invalid.wgsl:4:12: invalid: Function [0] 'f' is invalid\n",
+        ),
+        (endless.to_owned(), "// endless\n"),
+        (format!("rejects {endless_refusal}"), ""),
+        (
+            format!("stderr {endless_refusal}"),
+            "error: 1 of 1 file(s) refused, listed above\n",
+        ),
+        (
+            format!("stdout {endless_refusal}"),
+            "tooling/wgsl/wgsl-test/tests/fixtures/endless.wgsl:5:5: invalid: a loop with no way out (no break of its own, break if or return), which WGSL refuses as obviously infinite\n",
+        ),
+    ]
+}
+
+/// The manifest of the WGSL tools workspace: a virtual manifest holding the tables it shares
+/// with [`CARGO`].
+pub(crate) const WGSL_CARGO: &str = "[workspace]\nresolver = \"3\"\nmembers = [\"wgsl-test\"]\n\n[workspace.package]\nedition = \"2024\"\nversion = \"0.2.0\"\n\n[workspace.lints.rust]\nunsafe_code = \"deny\"\n\n[workspace.lints.rustdoc]\n\n[workspace.lints.clippy]\n\n[profile.dev]\ndebug = \"line-tables-only\"\n";
+
+/// A lock file of the GPU workspace resolving naga and wgpu, in Cargo's shape.
+pub(crate) const GPU_LOCKED: &str = "version = 4\n\n[[package]]\nname = \"naga\"\nversion = \"30.0.2\"\nsource = \"registry\"\n\n[[package]]\nname = \"visual-gpu\"\nversion = \"0.2.0\"\n\n[[package]]\nname = \"wgpu\"\nversion = \"30.0.2\"\nsource = \"registry\"\n";
+
+/// A lock file of the WGSL tools workspace resolving the GPU workspace's naga and wgpu.
+pub(crate) const WGSL_LOCKED: &str = "version = 4\n\n[[package]]\nname = \"naga\"\nversion = \"30.0.2\"\nsource = \"registry\"\n\n[[package]]\nname = \"wgsl-test\"\nversion = \"0.2.0\"\n\n[[package]]\nname = \"wgpu\"\nversion = \"30.0.2\"\nsource = \"registry\"\n";
+
+/// What `cargo metadata` says of the WGSL tools workspace: its one crate, on naga alone.
+pub(crate) const WGSL_METADATA: &str = r#"{"workspace_root":"/r/tooling/wgsl","packages":[{"license":"MIT OR Apache-2.0","name":"wgsl-test","manifest_path":"/r/tooling/wgsl/wgsl-test/Cargo.toml","dependencies":[],"targets":[{"kind":["test"],"src_path":"/r/tooling/wgsl/wgsl-test/tests/data.rs","test":true,"doctest":false}]}]}"#;
+
+/// The WGSL tools workspace's policy, as xtask derives it.
+static WGSL_DENY: std::sync::LazyLock<String> = std::sync::LazyLock::new(crate::wgsl_deny_config);
 
 /// What `cargo metadata` says of the GPU workspace: its one crate.
 pub(crate) const GPU_METADATA: &str = r#"{"workspace_root":"/r/crates/visual-gpu","packages":[{"license":"MIT OR Apache-2.0","name":"visual-gpu","manifest_path":"/r/crates/visual-gpu/Cargo.toml","dependencies":[{"name":"visual-core","kind":null,"path":"/r/crates/visual-core"}],"targets":[{"kind":["test"],"src_path":"/r/crates/visual-gpu/tests/shaders.rs","test":true,"doctest":false},{"kind":["test"],"src_path":"/r/crates/visual-gpu/tests/data.rs","test":true,"doctest":false}]}]}"#;
@@ -2262,6 +2462,19 @@ fn over_halves(gate: &str, package: crate::Package, reports: &[String]) -> Strin
     )
 }
 
+/// The line of a run of the mutants of `workspace`, in `scope`: the workspace named, then the
+/// command.
+fn apart_mutants_line(workspace: crate::ApartWorkspace, scope: &[String]) -> String {
+    let named = match workspace {
+        crate::ApartWorkspace::Gpu => "gpu",
+        crate::ApartWorkspace::Wgsl => "wgsl",
+    };
+    format!(
+        "{named} mutants {}",
+        super::scoped_apart_mutants_command(workspace, scope).line()
+    )
+}
+
 pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
     steps
         .iter()
@@ -2272,9 +2485,9 @@ pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
             }
             Action::Coverage(coverage) => format!("coverage {}", coverage.command().line()),
             Action::CoverageLocality => "coverage locality".to_owned(),
-            Action::GpuMutants => {
-                format!("gpu mutants {}", super::gpu_mutants_command().line())
-            }
+            Action::ApartMutants(workspace, scope) => apart_mutants_line(*workspace, scope),
+            Action::WgslGate => "wgsl gate".to_owned(),
+            Action::WgslCopiesGate => "wgsl copies gate".to_owned(),
             Action::RustMutantsOfChanges { jobs } => {
                 format!("rust mutants of the changes ({jobs} jobs)")
             }
@@ -2289,6 +2502,10 @@ pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
             Action::MutationProofRecorded => "mutation proof recorded".to_owned(),
             Action::Bless(options) => format!("bless {}", super::bless_command(options).line()),
             Action::Conformance => format!("conformance {}", super::conformance_command().line()),
+            // A fuzzing step shows its command without the seeds, which it lists when it runs.
+            Action::WgslFuzz(target) => {
+                format!("wgsl fuzz {}", super::fuzz_command(*target, &[]).line())
+            }
             Action::UnviableReviewsCurrent => "unviable reviews current".to_owned(),
             Action::EquivalentGate => "equivalent gate".to_owned(),
             Action::VersionGate => "version gate".to_owned(),
@@ -2649,7 +2866,7 @@ pub(crate) const FAKE_WORDS: &str = "forbid node -> box -- the glossary\n";
 
 /// The parts of the full check, by name, in order: the matrix of the CI workflow, then the
 /// final part.
-pub(crate) const PART_NAMES: [&str; 28] = [
+pub(crate) const PART_NAMES: [&str; 30] = [
     "rust",
     "coverage",
     "mutation-0",
@@ -2665,7 +2882,9 @@ pub(crate) const PART_NAMES: [&str; 28] = [
     "mutation-10",
     "mutation-11",
     "mutation-visual",
+    "mutation-wgsl",
     "miri",
+    "fuzz",
     "gates",
     "tooling-config",
     "tooling-oracle",

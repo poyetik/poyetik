@@ -24,12 +24,14 @@ pub const ROOT_PACKAGE_JSON: &str = "package.json";
 pub const PNPM_SETTINGS_FILES: [&str; 3] = ["*.npmrc", "*.pnpmfile.cjs", "*.pnpmfile.mjs"];
 
 /// The files [`supply_chain_gate`] reads, in the order it takes their texts.
-pub const SUPPLY_CHAIN_FILES: [&str; 5] = [
+pub const SUPPLY_CHAIN_FILES: [&str; 7] = [
     DENY_TOML,
     DEPENDABOT,
     PNPM_WORKSPACE,
     ROOT_PACKAGE_JSON,
     GPU_DENY_TOML,
+    WGSL_DENY_TOML,
+    FUZZ_DENY_TOML,
 ];
 
 /// The cargo-deny configuration of the GPU workspace
@@ -67,26 +69,89 @@ crate = "hashbrown@0.16.1"
 crate = "syn@2.0.119"
 "#;
 
+/// The cargo-deny configuration of the WGSL tools workspace
+/// ([`WGSL_WORKSPACE`](crate::workspace::WGSL_WORKSPACE)), exactly [`wgsl_deny_config`].
+pub const WGSL_DENY_TOML: &str = concat!(crate::workspace::wgsl_workspace!(), "/deny.toml");
+
+/// The first lines of [`wgsl_deny_config`], in place of [`DENY_CONFIG`]'s two.
+pub const WGSL_DENY_HEADER: &str = r"# Supply-chain policy of the WGSL tools workspace (cargo-deny): the root's (deny.toml), without
+# its libm feature ban (no engine crate is built here), with the exceptions of wgpu's tree.
+# Exactly what xtask builds from the root's (`wgsl_deny_config`).
+";
+
+/// What the WGSL tools workspace's policy adds to the root's.
+///
+/// Exactly the GPU workspace's ([`GPU_DENY_EXCEPTIONS`]): the WGSL tools build the GPU
+/// renderer's wgpu and the packages beneath it, at the same versions
+/// (`shared_gpu_versions_gate`).
+pub const WGSL_DENY_EXCEPTIONS: &str = GPU_DENY_EXCEPTIONS;
+
+/// The cargo-deny configuration of the WGSL fuzzing workspace
+/// ([`FUZZ_WORKSPACE`](crate::workspace::FUZZ_WORKSPACE)), exactly [`fuzz_deny_config`].
+pub const FUZZ_DENY_TOML: &str = concat!(crate::workspace::fuzz_workspace!(), "/deny.toml");
+
+/// The first lines of [`fuzz_deny_config`], in place of [`DENY_CONFIG`]'s two.
+pub const FUZZ_DENY_HEADER: &str = r"# Supply-chain policy of the WGSL fuzzing workspace (cargo-deny): the root's (deny.toml),
+# without its libm feature ban (no engine crate is built here), with the exceptions of wgpu's
+# tree and of libFuzzer's crate. Exactly what xtask builds from the root's (`fuzz_deny_config`).
+";
+
+/// What the WGSL fuzzing workspace's policy adds to the root's.
+///
+/// The WGSL tools workspace's ([`WGSL_DENY_EXCEPTIONS`]), since its targets build wgsl-test,
+/// then NCSA for `libfuzzer-sys` alone (the maintainer's decision, 2026-11-26).
+pub const FUZZ_DENY_EXCEPTIONS: &str = r#"
+# libFuzzer's crate states `(MIT OR Apache-2.0) AND NCSA`, its vendored libFuzzer's license
+# before LLVM's relicensing; the vendored files' own headers say `Apache-2.0 WITH
+# LLVM-exception`, and libfuzzer-sys's issue 130 proposes that string. Allowed for that crate
+# only, until a release states the new one.
+[[licenses.exceptions]]
+crate = "libfuzzer-sys"
+allow = ["NCSA"]
+"#;
+
 /// The ban of `libm`'s features in [`DENY_CONFIG`], from its comment to the section after
-/// it: the one part of the root's policy the GPU workspace does without, building no crate
+/// it: the one part of the root's policy the workspaces apart do without, building no crate
 /// of the engine.
 const LIBM_BAN: (&str, &str) = ("# libm without any feature", "[sources]");
 
-/// The cargo-deny configuration of the GPU workspace.
-///
-/// [`DENY_CONFIG`] with
-/// [`GPU_DENY_HEADER`] for its first two lines and without its ban of `libm`'s features
-/// (`LIBM_BAN`), then [`GPU_DENY_EXCEPTIONS`] after an empty line. Derived, so that a
-/// change of the root's policy is the GPU workspace's too.
+/// The cargo-deny configuration of the GPU workspace: `apart_deny_config` of
+/// [`GPU_DENY_HEADER`] and [`GPU_DENY_EXCEPTIONS`].
 #[must_use]
 pub fn gpu_deny_config() -> String {
+    apart_deny_config(GPU_DENY_HEADER, GPU_DENY_EXCEPTIONS)
+}
+
+/// The cargo-deny configuration of the WGSL tools workspace: `apart_deny_config` of
+/// [`WGSL_DENY_HEADER`] and [`WGSL_DENY_EXCEPTIONS`].
+#[must_use]
+pub fn wgsl_deny_config() -> String {
+    apart_deny_config(WGSL_DENY_HEADER, WGSL_DENY_EXCEPTIONS)
+}
+
+/// The cargo-deny configuration of the WGSL fuzzing workspace: `apart_deny_config` of
+/// [`FUZZ_DENY_HEADER`], then [`WGSL_DENY_EXCEPTIONS`] and [`FUZZ_DENY_EXCEPTIONS`].
+#[must_use]
+pub fn fuzz_deny_config() -> String {
+    apart_deny_config(
+        FUZZ_DENY_HEADER,
+        &format!("{WGSL_DENY_EXCEPTIONS}{FUZZ_DENY_EXCEPTIONS}"),
+    )
+}
+
+/// The cargo-deny configuration of a workspace apart.
+///
+/// [`DENY_CONFIG`] with `header` for its first two lines and without its ban of `libm`'s
+/// features (`LIBM_BAN`), then `exceptions` after an empty line. Derived, so that a change
+/// of the root's policy is every workspace's too.
+fn apart_deny_config(header: &str, exceptions: &str) -> String {
     let body = DENY_CONFIG.splitn(3, '\n').nth(2).unwrap_or_default();
     let (before, rest) = body.split_once(LIBM_BAN.0).unwrap_or((body, ""));
     let after = rest
         .find(LIBM_BAN.1)
         .and_then(|at| rest.get(at..))
         .unwrap_or_default();
-    format!("{GPU_DENY_HEADER}{before}{after}\n{GPU_DENY_EXCEPTIONS}")
+    format!("{header}{before}{after}\n{exceptions}")
 }
 
 /// The cargo-deny configuration, exactly.
@@ -94,7 +159,10 @@ pub fn gpu_deny_config() -> String {
 /// Licenses, advisories (no advisory ignored), bans (no duplicate crate skipped, `libm`
 /// with no feature, as the engine uses it) and sources. Only developers edit [`DENY_TOML`],
 /// so its whole text is xtask's: an exception (an advisory ignored, a crate skipped, a
-/// license allowed) is a change of xtask.
+/// license allowed) is a change of xtask. An allowance no crate uses fails the check, in each
+/// section where cargo-deny has a level for it: measured on 2026-11-27 with cargo-deny
+/// 0.20.2, every workspace's policy passes so, and a license allowed that no crate uses
+/// fails (`license-not-encountered`); a skip matching no crate it only warns of.
 pub const DENY_CONFIG: &str = r#"# Supply-chain policy (cargo-deny). Exactly xtask's `DENY_CONFIG`: a change, an exception
 # included, is made in both.
 [graph]
@@ -110,9 +178,14 @@ allow = [
 ]
 confidence-threshold = 0.93
 private = { ignore = true }
+# An allowance no crate uses is refused, in each section with a level for it (cargo-deny 0.20.2
+# has none for a `bans.skip` matching no crate: it only warns of one).
+unused-allowed-license = "deny"
+unused-license-exception = "deny"
 
 [advisories]
 yanked = "deny"
+unused-ignored-advisory = "deny"
 
 [bans]
 multiple-versions = "deny"
@@ -131,6 +204,7 @@ allow = []
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+unused-allowed-source = "deny"
 "#;
 
 /// The Dependabot configuration, exactly.
@@ -158,6 +232,12 @@ updates:
       - /
       - /",
     crate::workspace::gpu_workspace!(),
+    r"
+      - /",
+    crate::workspace::wgsl_workspace!(),
+    r"
+      - /",
+    crate::workspace::fuzz_workspace!(),
     r#"
     schedule:
       interval: weekly
@@ -167,8 +247,8 @@ updates:
       default-days: 7
     commit-message:
       prefix: build
-    # One proposal per crate for both workspaces, for a crate both declare directly, so
-    # that their two lock files move together: the check refuses a crate they share at two
+    # One proposal per crate for every workspace, for a crate they declare directly, so
+    # that their lock files move together: the check refuses a crate they share at two
     # versions. Version updates propose only the crates a manifest declares (GitHub's
     # Dependabot options reference, `allow`); a crate one workspace resolves only through
     # another crate moves in the other's lock file alone, refused until both agree. Grouping
@@ -176,10 +256,19 @@ updates:
     # update, off for the repository (its settings, read 2026-11-23; alerts are on), would
     # move one lock file alone, refused alike. No grouped proposal has been observed yet.
     groups:
-      both-workspaces:
+      every-workspace:
         patterns:
           - "*"
         group-by: dependency-name
+    # wgpu and naga move together: every workspace pins both at the versions wgpu's tree
+    # agrees on, and grouping by name makes one proposal per crate, never one for two
+    # names (GitHub's Dependabot options reference, `group-by`, read 2026-11-29). So naga
+    # alone is never proposed, a proposal of it alone being always refused; wgpu still is,
+    # every release of it, and its proposal, refused while naga lags, is where naga is
+    # bumped by hand to the version the new wgpu requires. A vulnerability of either is
+    # refused by cargo-deny's advisory check at every check, whatever Dependabot proposes.
+    ignore:
+      - dependency-name: "naga"
   - package-ecosystem: npm
     directory: /
     schedule:
@@ -650,10 +739,20 @@ pub(crate) fn pnpm_workspace_problems(text: &str) -> Vec<String> {
 ///
 /// Returns every difference, unaccepted key, `pnpm` key, npm configuration file and pnpm
 /// hooks file, or why the root manifest is not a JSON object.
-pub fn supply_chain_gate(texts: &[String; 5], settings_files: &[String]) -> Result<(), Failure> {
-    let [deny, dependabot, pnpm, package, gpu_deny] = texts;
+pub fn supply_chain_gate(texts: &[String; 7], settings_files: &[String]) -> Result<(), Failure> {
+    let [
+        deny,
+        dependabot,
+        pnpm,
+        package,
+        gpu_deny,
+        wgsl_deny,
+        fuzz_deny,
+    ] = texts;
     let mut problems = Vec::new();
     let gpu = gpu_deny_config();
+    let wgsl = wgsl_deny_config();
+    let fuzz = fuzz_deny_config();
     for (path, text, name, expected) in [
         (DENY_TOML, deny, "DENY_CONFIG", DENY_CONFIG),
         (
@@ -663,6 +762,8 @@ pub fn supply_chain_gate(texts: &[String; 5], settings_files: &[String]) -> Resu
             DEPENDABOT_CONFIG,
         ),
         (GPU_DENY_TOML, gpu_deny, "gpu_deny_config", gpu.as_str()),
+        (WGSL_DENY_TOML, wgsl_deny, "wgsl_deny_config", wgsl.as_str()),
+        (FUZZ_DENY_TOML, fuzz_deny, "fuzz_deny_config", fuzz.as_str()),
     ] {
         if let Some((line, found, wanted)) = first_difference(text, expected) {
             let shown = |side: Option<&str>| match side {

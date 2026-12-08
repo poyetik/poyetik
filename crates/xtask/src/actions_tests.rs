@@ -33,13 +33,21 @@ fn only_a_partial_run_may_leave_no_unviable_report() {
         Ok(()),
         "cargo-mutants writes no report when the changes hold no mutant"
     );
-    let mut partial_gpu = passing();
-    let _gpu_report = partial_gpu.files.remove(crate::GPU_UNVIABLE_REPORT);
-    assert_eq!(
-        run_steps(&gate(Extent::Partial), &mut partial_gpu, &mut Vec::new()),
-        Ok(()),
-        "the GPU workspace's run writes none when the changes do not reach it"
-    );
+    for (report, whose) in [
+        ("mutants.out/unviable-gpu.txt", "the GPU workspace's"),
+        (
+            "mutants.out/unviable-wgsl.txt",
+            "the WGSL tools workspace's",
+        ),
+    ] {
+        let mut partial_apart = passing();
+        let _apart_report = partial_apart.files.remove(report);
+        assert_eq!(
+            run_steps(&gate(Extent::Partial), &mut partial_apart, &mut Vec::new()),
+            Ok(()),
+            "{whose} run writes none when the changes do not reach it"
+        );
+    }
     let mut complete = passing();
     let _complete = complete.files.remove(UNVIABLE_REPORT);
     assert_eq!(
@@ -47,31 +55,52 @@ fn only_a_partial_run_may_leave_no_unviable_report() {
         failed(format!("gate: cannot read {UNVIABLE_REPORT}: missing")),
         "a complete run always writes it"
     );
-    let mut complete_gpu = passing();
-    let _gpu_missing = complete_gpu.files.remove(crate::GPU_UNVIABLE_REPORT);
-    assert_eq!(
-        run_steps(&gate(Extent::Complete), &mut complete_gpu, &mut Vec::new()),
-        failed(format!(
-            "gate: cannot read {}: missing",
-            crate::GPU_UNVIABLE_REPORT
-        )),
-        "nor the GPU workspace's, which a complete run always writes"
-    );
-    let mut both = passing();
-    let _gpu_unviable = both.files.insert(
-        crate::GPU_UNVIABLE_REPORT.to_owned(),
-        "crates/visual-gpu/src/lib.rs:1:1: replace f -> T with Default::default()\n".to_owned(),
-    );
-    assert_eq!(
-        run_steps(&gate(Extent::Complete), &mut both, &mut Vec::new())
-            .map_err(|failure| failure.summary),
-        Err(
-            "gate: unviable mutants must be reviewed in mutants-unviable.txt: not reviewed: \
-             crates/visual-gpu/src/lib.rs: replace f -> T with Default::default()"
-                .to_owned()
+    for (report, whose) in [
+        ("mutants.out/unviable-gpu.txt", "the GPU workspace's"),
+        (
+            "mutants.out/unviable-wgsl.txt",
+            "the WGSL tools workspace's",
         ),
-        "the gate reads the GPU workspace's report beside the root's"
-    );
+    ] {
+        let mut complete_apart = passing();
+        let _apart_missing = complete_apart.files.remove(report);
+        assert_eq!(
+            run_steps(
+                &gate(Extent::Complete),
+                &mut complete_apart,
+                &mut Vec::new()
+            ),
+            failed(format!("gate: cannot read {report}: missing")),
+            "nor {whose}, which a complete run always writes"
+        );
+    }
+    for (report, source, whose) in [
+        (
+            "mutants.out/unviable-gpu.txt",
+            "crates/visual-gpu/src/lib.rs",
+            "the GPU workspace's",
+        ),
+        (
+            "mutants.out/unviable-wgsl.txt",
+            "tooling/wgsl/wgsl-test/src/lib.rs",
+            "the WGSL tools workspace's",
+        ),
+    ] {
+        let mut both = passing();
+        let _apart_unviable = both.files.insert(
+            report.to_owned(),
+            format!("{source}:1:1: replace f -> T with Default::default()\n"),
+        );
+        assert_eq!(
+            run_steps(&gate(Extent::Complete), &mut both, &mut Vec::new())
+                .map_err(|failure| failure.summary),
+            Err(format!(
+                "gate: unviable mutants must be reviewed in mutants-unviable.txt: not reviewed: \
+                 {source}: replace f -> T with Default::default()"
+            )),
+            "the gate reads {whose} report beside the root's"
+        );
+    }
     let mut unreadable = Unreadable(passing());
     assert_eq!(
         run_steps(&gate(Extent::Partial), &mut unreadable, &mut Vec::new()),
@@ -1028,14 +1057,14 @@ fn reads_the_gpu_workspace_s_baseline_and_slow_group_for_its_test_order() {
     let mut out = Vec::new();
     let step = Step {
         name: "g".to_owned(),
-        action: Action::GpuMutants,
+        action: Action::ApartMutants(crate::ApartWorkspace::Gpu, Vec::new()),
     };
     assert_eq!(run_steps(&[step], &mut fake, &mut out), Ok(()));
     let said = String::from_utf8(out).expect("UTF-8");
     assert!(
         said.contains(&format!(
             "slow group of {}",
-            crate::CargoWorkspace::Gpu.nextest_config()
+            crate::CargoWorkspace::Apart(crate::ApartWorkspace::Gpu).nextest_config()
         )) && said.contains("    run last: visual-gpu tests::gives (8.266 s)\n"),
         "said: {said}"
     );
@@ -1106,15 +1135,26 @@ fn refuses_nextest_configurations_it_cannot_list_or_read() {
 #[test]
 fn names_each_gpu_mutant_from_the_root_and_drops_blank_lines() {
     assert_eq!(
-        crate::actions::from_the_root("src/a.rs:1:1: x\n\n  \nsrc/b.rs:2:2: y"),
+        crate::actions::from_the_root(
+            crate::ApartWorkspace::Gpu,
+            "src/a.rs:1:1: x\n\n  \nsrc/b.rs:2:2: y"
+        ),
         "crates/visual-gpu/src/a.rs:1:1: x\ncrates/visual-gpu/src/b.rs:2:2: y\n"
     );
-    assert_eq!(crate::actions::from_the_root(""), "", "none");
+    assert_eq!(
+        crate::actions::from_the_root(crate::ApartWorkspace::Gpu, ""),
+        "",
+        "none"
+    );
 }
 
 #[test]
 fn names_what_it_cannot_read_of_the_cpu_reference_and_the_build_time_code() {
-    for workspace in crate::CargoWorkspace::ALL {
+    // The CPU reference is the GPU renderer's: the root's tree and the GPU workspace's.
+    for workspace in [
+        crate::CargoWorkspace::Root,
+        crate::CargoWorkspace::Apart(crate::ApartWorkspace::Gpu),
+    ] {
         let mut fake = passing();
         fake.broken = Some(crate::cpu_reference_command(workspace).line());
         assert_eq!(
@@ -1246,14 +1286,18 @@ fn holds_the_tracked_specifications_to_their_index() {
     assert_eq!(
         run_steps(
             &step,
-            &mut with_index("[`render-hash.md`](render-hash.md)\n"),
+            &mut with_index("[`render-hash.md`](render-hash.md)\n[v](safe-message-vectors.json)\n"),
             &mut Vec::new()
         ),
         Ok(()),
         "the index, read among the READMEs, links the specification"
     );
     assert_eq!(
-        run_steps(&step, &mut with_index("# spec\n"), &mut Vec::new()),
+        run_steps(
+            &step,
+            &mut with_index("# spec\n[v](safe-message-vectors.json)\n"),
+            &mut Vec::new()
+        ),
         failed(
             "Every part described in a README: specifications not indexed: spec/README.md does \
              not link render-hash.md (`[…](render-hash.md)`)"
@@ -1363,14 +1407,19 @@ fn ties_the_versions_both_lock_files_share_in_the_build_time_step() {
     let _drifted = fake.files.insert(
         format!(
             "capture {}",
-            crate::resolved_metadata_command(crate::CargoWorkspace::Gpu).line()
+            crate::resolved_metadata_command(crate::CargoWorkspace::Apart(crate::ApartWorkspace::Gpu)).line()
         ),
         r#"{"packages":[{"name":"libm","version":"0.2.15","source":"registry+x","targets":[{"kind":["lib"]}]}]}"#.to_owned(),
     );
+    // The WGSL tools resolve no libm here, so that the root's pair alone differs.
+    let _none = fake
+        .files
+        .insert(wgsl_resolved(), r#"{"packages":[]}"#.to_owned());
     let refused = super::build_time(&mut fake).expect_err("two versions of libm");
     assert_eq!(
         refused.summary,
-        "the crates both Cargo workspaces resolve must be at one version in both lock files: \
+        "the crates the root workspace and the GPU workspace resolve must be at one version in \
+         both lock files: \
          libm: Cargo.lock resolves 0.2.16, crates/visual-gpu/Cargo.lock 0.2.15: bring them to \
          one version (see: cargo update --manifest-path \"$(git rev-parse --show-toplevel)/crates/visual-gpu/Cargo.toml\" \
          -p libm@0.2.15 --precise 0.2.16)",
@@ -1492,7 +1541,30 @@ fn metadata() -> String {
 /// The file of the fake holding the GPU workspace's resolved metadata.
 fn gpu_resolved() -> String {
     captured(&crate::resolved_metadata_command(
-        crate::CargoWorkspace::Gpu,
+        crate::CargoWorkspace::Apart(crate::ApartWorkspace::Gpu),
+    ))
+}
+
+/// Gives a crate both GPU workspaces resolve, and the root does not, a version apart in
+/// each: 0.4.1 in the renderer's lock, 0.4.0 in the WGSL tools'.
+fn gpu_and_wgsl_apart(fake: &mut Fake) {
+    let libm = r#""name":"libm","version":"0.2.16","source":"registry+x","targets":[{"kind":["custom-build"]}]"#;
+    for (path, version) in [(gpu_resolved(), "0.4.1"), (wgsl_resolved(), "0.4.0")] {
+        swap(
+            fake,
+            &path,
+            libm,
+            &format!(
+                r#""name":"pollster","version":"{version}","source":"registry+x","targets":[]"#
+            ),
+        );
+    }
+}
+
+/// The file of the fake holding the WGSL tools workspace's resolved metadata.
+fn wgsl_resolved() -> String {
+    captured(&crate::resolved_metadata_command(
+        crate::CargoWorkspace::Apart(crate::ApartWorkspace::Wgsl),
     ))
 }
 
@@ -1507,6 +1579,20 @@ fn add(fake: &mut Fake, path: &str, text: &str) {
 /// The rules of the gates over test code.
 fn test_code_rules() -> Vec<Rule> {
     vec![
+        (
+            "fuzz_targets_gate",
+            Action::UntestedTargetsGate,
+            "step: FUZZ_TARGETS: kernel is no program of tooling/wgsl/fuzz/Cargo.toml",
+            |fake| {
+                let kernel = r#",{"kind":["bin"],"name":"kernel","src_path":"/r/tooling/wgsl/fuzz/fuzz_targets/kernel.rs","test":true,"doctest":false}"#;
+                swap(
+                    fake,
+                    &captured(&super::metadata_command(crate::Checked::Fuzz)),
+                    kernel,
+                    "",
+                );
+            },
+        ),
         (
             "exact_errors_gate",
             Action::TestCodeGate,
@@ -1624,7 +1710,9 @@ fn rust_rules() -> Vec<Rule> {
             Action::CpuReferenceGate,
             "the root's tree:\nvisual-core v0.2.0 (/r/crates/visual-core)\n\nthe GPU workspace's tree:\nvisual-core v0.3.0 (/r/crates/visual-core)\n\nstep: the GPU workspace builds the CPU reference (visual-core, visual-boxes) otherwise than the root, so that its tests would compare the GPU's images with another reference than the shipped one",
             |fake| {
-                let tree = crate::cpu_reference_command(crate::CargoWorkspace::Gpu);
+                let tree = crate::cpu_reference_command(crate::CargoWorkspace::Apart(
+                    crate::ApartWorkspace::Gpu,
+                ));
                 put(
                     fake,
                     &captured(&tree),
@@ -1679,7 +1767,7 @@ fn rust_rules() -> Vec<Rule> {
     ]
 }
 
-/// The rules of the gates over dependencies and licenses.
+/// The rules of the gates over dependencies.
 fn dependency_rules() -> Vec<Rule> {
     vec![
         (
@@ -1730,6 +1818,21 @@ fn dependency_rules() -> Vec<Rule> {
             |fake| swap(fake, &metadata(), "\"audio-patch\"", "\"other\""),
         ),
         (
+            "wgsl_standalone_gate",
+            Action::LibraryGate,
+            "step: wgsl-test depends on visual-core (normal, /r/crates/visual-core): the WGSL tools depend on no other part of the project, so that each can be published alone and its mutants tested in copies of its workspace; move what it needs into tooling/wgsl, or the dependency out of it",
+            |fake| {
+                swap(
+                    fake,
+                    &captured(&super::metadata_command(crate::Checked::Tested(
+                        crate::CargoWorkspace::Apart(crate::ApartWorkspace::Wgsl),
+                    ))),
+                    r#""name":"wgsl-test","manifest_path":"/r/tooling/wgsl/wgsl-test/Cargo.toml","dependencies":[]"#,
+                    r#""name":"wgsl-test","manifest_path":"/r/tooling/wgsl/wgsl-test/Cargo.toml","dependencies":[{"name":"visual-core","path":"/r/crates/visual-core"}]"#,
+                );
+            },
+        ),
+        (
             "shared_tests_gate",
             Action::LibraryGate,
             "step: visual-hash: only tests reach it, so a change to it can weaken the tests of every crate using it: give it CrateRole::SharedTests",
@@ -1742,6 +1845,12 @@ fn dependency_rules() -> Vec<Rule> {
                 );
             },
         ),
+    ]
+}
+
+/// The rules of the gates over licenses.
+fn license_rules() -> Vec<Rule> {
+    vec![
         (
             "part_license_gate",
             Action::PartLicenseGate,
@@ -1802,15 +1911,23 @@ fn build_rules() -> Vec<Rule> {
         (
             "shared_versions_gate",
             Action::BuildTimeGate,
-            "step: the crates both Cargo workspaces resolve must be at one version in both lock files: libm: Cargo.lock resolves 0.2.16, crates/visual-gpu/Cargo.lock 0.2.15: bring them to one version %see%cargo update --manifest-path \"$(git rev-parse --show-toplevel)/crates/visual-gpu/Cargo.toml\" -p libm@0.2.15 --precise 0.2.16)",
+            "step: the crates the root workspace and the GPU workspace resolve must be at one version in both lock files: libm: Cargo.lock resolves 0.2.16, crates/visual-gpu/Cargo.lock 0.2.15: bring them to one version %see%cargo update --manifest-path \"$(git rev-parse --show-toplevel)/crates/visual-gpu/Cargo.toml\" -p libm@0.2.15 --precise 0.2.16)",
             |fake| {
                 swap(fake, &gpu_resolved(), "0.2.16", "0.2.15");
+                // The WGSL tools resolve no libm here, so that the root's pair alone differs.
+                put(fake, &wgsl_resolved(), r#"{"packages":[]}"#);
                 add(
                     fake,
                     crate::BUILD_TIME_REVIEWED,
                     "libm@0.2.15 (build script) -- emits cfgs\n",
                 );
             },
+        ),
+        (
+            "shared_versions_gate",
+            Action::BuildTimeGate,
+            "step: the crates the GPU workspace and the WGSL tools workspace resolve must be at one version in both lock files: pollster: crates/visual-gpu/Cargo.lock resolves 0.4.1, tooling/wgsl/Cargo.lock 0.4.0: bring them to one version %see%cargo update --manifest-path \"$(git rev-parse --show-toplevel)/tooling/wgsl/Cargo.toml\" -p pollster@0.4.0 --precise 0.4.1)",
+            gpu_and_wgsl_apart,
         ),
         (
             "cargo_config_gate",
@@ -1825,7 +1942,52 @@ fn build_rules() -> Vec<Rule> {
             |fake| put(fake, "tooling/nextest.toml", ""),
         ),
         (
-            "gpu_manifest_gate",
+            "shared_gpu_versions_gate",
+            Action::CargoConfigGate,
+            "step: the WGSL tools build the GPU renderer's naga and wgpu, and the packages beneath them: tooling/wgsl/Cargo.lock resolves naga 30.0.1 (registry), which crates/visual-gpu/Cargo.lock does not: 30.0.2 (registry); bring it to 30.0.2 (see: cargo update --manifest-path \"$(git rev-parse --show-toplevel)/tooling/wgsl/Cargo.toml\" -p naga@30.0.1 --precise 30.0.2)",
+            |fake| {
+                let lock = crate::tests::WGSL_LOCKED.replacen("30.0.2", "30.0.1", 1);
+                put(fake, crate::WGSL_LOCK, &lock);
+            },
+        ),
+        (
+            "fuzz_versions_gate",
+            Action::CargoConfigGate,
+            "step: the WGSL fuzzing workspace builds the WGSL tools' wgsl-test, and the packages beneath it: tooling/wgsl/fuzz/Cargo.lock resolves libm 0.2.15 (registry), which Cargo.lock does not; bring it to 0.2.16 (see: cargo update --manifest-path \"$(git rev-parse --show-toplevel)/tooling/wgsl/fuzz/Cargo.toml\" -p libm@0.2.15 --precise 0.2.16)",
+            |fake| {
+                let lock = crate::tests::FUZZ_LOCKED.replace("0.2.16", "0.2.15");
+                put(fake, crate::FUZZ_LOCK, &lock);
+            },
+        ),
+        (
+            "nested_tool_configs_gate",
+            Action::CargoConfigGate,
+            "step: the tools read their configuration from the root only: tooling/wgsl/clippy.toml would replace the root's configuration below it: move its settings into the root's file, then remove it",
+            |fake| put(fake, "tooling/wgsl/clippy.toml", ""),
+        ),
+        (
+            "wgsl_gate",
+            Action::WgslGate,
+            "step: every WGSL shader valid, the invalid fixtures refused: tooling/wgsl/wgsl-test/tests/fixtures/invalid.wgsl belongs to INVALID_SHADERS but is valid: make it invalid at 4:12 again, or remove it from INVALID_SHADERS",
+            |fake| {
+                let [_, (invalid, _)] = crate::INVALID_SHADERS;
+                drop(fake.files.remove(&format!(
+                    "rejects {}",
+                    crate::wgsl_command(&[invalid]).line()
+                )));
+            },
+        ),
+        (
+            "copies_gate",
+            Action::WgslCopiesGate,
+            "step: every copy the WGSL tools hold identical to the project's file: tooling/wgsl/wgsl-test/tests/data/safe-message-vectors.json differs from spec/safe-message-vectors.json, which it copies: copy spec/safe-message-vectors.json over it",
+            |fake| {
+                let [(copy, _), _] = crate::COPIES;
+                put(fake, copy, "{\"changed\": true}\n");
+            },
+        ),
+        (
+            "apart_manifest_gate",
             Action::CargoConfigGate,
             "crates/visual-gpu/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], [package], [dependencies], [dev-dependencies], [lints], in that order\ncrates/visual-gpu/Cargo.toml: its [lints] table is not exactly `workspace = true`\nstep: the GPU workspace shares the root's package fields and lints: 2 problems, listed above",
             |fake| add(fake, crate::GPU_MANIFEST, "[features]\n"),
@@ -2235,6 +2397,7 @@ fn rules() -> Vec<Rule> {
         rust_rules(),
         light_rules(),
         dependency_rules(),
+        license_rules(),
         build_rules(),
         package_rules(),
         description_rules(),
@@ -2354,6 +2517,27 @@ fn each_gate_refuses_through_the_step_that_runs_it() {
 /// The gates of a step on a package's coverage and mutation reports, whole or over its halves.
 const REPORTS_GATES: [&str; 2] = ["ts_coverage_gate", "ts_mutation_gate"];
 
+/// The gates of the step over the TypeScript packages' checks: their scripts, their order,
+/// their test exports, the constants they share and the conformance they link.
+const PACKAGE_CHECK_GATES: [&str; 5] = [
+    "package_check_gate",
+    "package_order_gate",
+    "test_exports_gate",
+    "shared_constants_gate",
+    "linked_conformance_gate",
+];
+
+/// The gates of the step over the names the registers of reviews cite: the unviable mutants'
+/// and the reviews', the spec's table of files only a tool writes, and its readers' tests.
+const REGISTER_NAMES_GATES: [&str; 6] = [
+    "unviable_names_gate",
+    "unviable_reasons_gate",
+    "review_names_gate",
+    "review_reasons_gate",
+    "spec_names_gate",
+    "reader_tests_gate",
+];
+
 /// The gates of the test code step, which reads every Rust source once for the three.
 const TEST_CODE_GATES: [&str; 3] = [
     "test_code_gate",
@@ -2381,19 +2565,18 @@ const HISTORY_GATES: &[&str] = &[
 /// only), or one of the two functions that judge a step of no such gate.
 const fn gates_of(action: &Action) -> &'static [&'static str] {
     match action {
+        Action::WgslGate => &["wgsl_gate"],
+        Action::WgslCopiesGate => &["copies_gate"],
         Action::TestCodeGate => &TEST_CODE_GATES,
         Action::TestDataGate => &["test_data_gate", "safe_vectors_gate"],
-        Action::UntestedTargetsGate => &["untested_targets_gate", "compile_fail_codes_gate"],
-        Action::UnviableNamesGate => &[
-            "unviable_names_gate",
-            "unviable_reasons_gate",
-            "review_names_gate",
-            "review_reasons_gate",
-            "spec_names_gate",
-            "reader_tests_gate",
+        Action::UntestedTargetsGate => &[
+            "untested_targets_gate",
+            "compile_fail_codes_gate",
+            "fuzz_targets_gate",
         ],
+        Action::UnviableNamesGate => &REGISTER_NAMES_GATES,
         Action::PinGate => &["pin_gate", "features_gate"],
-        Action::LibraryGate => &["library_gate", "shared_tests_gate"],
+        Action::LibraryGate => &["library_gate", "shared_tests_gate", "wgsl_standalone_gate"],
         Action::PartLicenseGate => &["part_license_gate"],
         Action::CitationGate => &["citation_gate"],
         Action::ListCountsGate => &["list_counts_gate"],
@@ -2408,7 +2591,10 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::BypassGate => &["bypass_gate"],
         Action::CargoConfigGate => &[
             "cargo_config_gate",
-            "gpu_manifest_gate",
+            "apart_manifest_gate",
+            "shared_gpu_versions_gate",
+            "fuzz_versions_gate",
+            "nested_tool_configs_gate",
             "nextest_configs_gate",
         ],
         Action::DependencyGate => &["dependency_gate"],
@@ -2426,13 +2612,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
             "module_table_gate",
         ],
         Action::StrykerConfigGate => &["stryker_config_gate", "stryker_scripts_gate"],
-        Action::PackageCheckGate => &[
-            "package_check_gate",
-            "package_order_gate",
-            "test_exports_gate",
-            "shared_constants_gate",
-            "linked_conformance_gate",
-        ],
+        Action::PackageCheckGate => &PACKAGE_CHECK_GATES,
         Action::SupplyChainGate => &["supply_chain_gate", "release_age_exclusions_gate"],
         Action::CpuReferenceGate => &["cpu_reference_gate"],
         Action::BuildTimeGate => &["build_time_gate", "shared_versions_gate"],
@@ -2470,11 +2650,12 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::Run(_)
         | Action::ToolGate(_)
         | Action::RustMutants(_)
-        | Action::GpuMutants
+        | Action::ApartMutants(..)
         | Action::RustMutantsOfChanges { .. }
         | Action::RustMutantsOfChangedLines { .. }
         | Action::Bless(_)
         | Action::Conformance
+        | Action::WgslFuzz(_)
         | Action::MutationProofRecorded
         | Action::FreshDirs(_)
         | Action::TreeRecorded => &[],
@@ -2768,10 +2949,13 @@ fn stops_each_gate_at_whichever_read_fails() {
     // of the merge base and of the reviews there, gone with #24 step 166, took four,
     // 2026-11-30). Each source the fake gives a split package beyond its one adds twelve:
     // eleven, and the history gate's read of every tracked text file (counted on a run,
-    // 2026-12-04).
+    // 2026-12-04). The WGSL tools' and their fuzzing workspace's gates, steps and reads added
+    // 190 (counted on a run, 2026-12-07, on main with them: 155 of them name the WGSL tools or
+    // their fuzzing in their call, the other 35 not, unitemized; roadmap
+    // #24 step 107 derives each count from the registries).
     assert_eq!(
         calls,
-        1575 + 12 * crate::tests::extra_fake_sources(),
+        1575 + 190 + 12 * crate::tests::extra_fake_sources(),
         "every way each gate's calls fail"
     );
 }

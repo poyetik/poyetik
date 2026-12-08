@@ -1,5 +1,5 @@
 //! The pins more than one file states, each held to its one source: the targets the
-//! toolchain installs to [`PORTABILITY_TARGETS`], the Node.js types to [`NODE_FLOOR`], and
+//! toolchain installs to [`PORTABILITY_TARGETS`] and [`WINDOWS_TARGET`], the Node.js types to [`NODE_FLOOR`], and
 //! the install command the README gives to [`PINNED_TOOLS`]. pnpm's own release is held to
 //! the root manifest's `packageManager` by the preflight
 //! ([`package_manager_release`](crate::package_manager_release)), since it is a fact of the
@@ -9,7 +9,7 @@ use crate::{
     preflight::{NODE_FLOOR, PINNED_TOOLS, RUST_TOOLCHAIN_FILE},
     steps::{Failure, verdict},
     supply_chain::PNPM_WORKSPACE,
-    workspace::PORTABILITY_TARGETS,
+    workspace::{PORTABILITY_TARGETS, WINDOWS_TARGET},
 };
 
 /// The README of the repository, which tells how to install the tools.
@@ -27,12 +27,15 @@ pub const DEPENDENCY_FIELDS: [&str; 4] = [
     "peerDependencies",
 ];
 
-/// The one line of [`RUST_TOOLCHAIN_FILE`] that names its targets: exactly
-/// [`PORTABILITY_TARGETS`], in their order, the native targets among them.
+/// The one line of [`RUST_TOOLCHAIN_FILE`] that names its targets.
+///
+/// Exactly [`PORTABILITY_TARGETS`], in their order, the native targets among them, then
+/// [`WINDOWS_TARGET`], which the Windows lints of the workspaces apart check against.
 #[must_use]
 pub fn toolchain_targets_line() -> String {
     let targets = PORTABILITY_TARGETS
         .iter()
+        .chain([&WINDOWS_TARGET])
         .map(|target| format!("\"{target}\""))
         .collect::<Vec<_>>()
         .join(", ");
@@ -92,7 +95,8 @@ pub fn tied_versions_gate(
         .collect();
     if named != [targets.as_str()] {
         problems.push(format!(
-            "{RUST_TOOLCHAIN_FILE} must install exactly PORTABILITY_TARGETS, on one line: {targets}"
+            "{RUST_TOOLCHAIN_FILE} must install exactly PORTABILITY_TARGETS and WINDOWS_TARGET, on \
+             one line: {targets}"
         ));
     }
     let types = node_types_line();

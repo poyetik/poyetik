@@ -194,10 +194,10 @@ fn requires_a_vulkan_driver_on_linux_only() {
         failed(
             "the checks cannot run here: no Vulkan driver declared to the loader (searched \
              /etc/vulkan/icd.d, /usr/share/vulkan/icd.d; VK_DRIVER_FILES and VK_ICD_FILENAMES \
-             unset); to install: install a Vulkan driver, which the \
-             GPU workspace's tests render on (on Ubuntu, mesa-vulkan-drivers: lavapipe renders \
-             on the CPU), or name its manifest with VK_DRIVER_FILES if your loader searches \
-             other system directories than these"
+             unset); to install: install a Vulkan driver, which the tests of the workspaces \
+             apart render on (on Ubuntu, mesa-vulkan-drivers: lavapipe renders on the CPU), or \
+             name its manifest with VK_DRIVER_FILES if your loader searches other system \
+             directories than these"
         ),
         "missing on Linux, with where the loader looked and how to install one"
     );
@@ -992,6 +992,14 @@ fn requires_the_exact_cargo_configuration() {
     }
 }
 
+/// The GPU workspace, as the check names it.
+const GPU_WORKSPACE: crate::Checked =
+    crate::Checked::Tested(crate::CargoWorkspace::Apart(crate::ApartWorkspace::Gpu));
+
+/// The WGSL tools workspace, as the check names it.
+const WGSL_WORKSPACE: crate::Checked =
+    crate::Checked::Tested(crate::CargoWorkspace::Apart(crate::ApartWorkspace::Wgsl));
+
 /// A root manifest holding the tables the GPU workspace's shares.
 const ROOT_MANIFEST: &str = "[workspace]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n[workspace.dependencies]\nx = 1\n\n[workspace.lints.rust]\nwarnings = \"deny\"\n\n[workspace.lints.rustdoc]\nbare_urls = \"deny\"\n\n[workspace.lints.clippy]\nall = \"deny\"\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[profile.release]\nlto = true\n";
 
@@ -1015,7 +1023,7 @@ fn requires_the_gpu_workspace_to_share_the_roots_development_profile() {
         ),
     ] {
         assert_eq!(
-            crate::gpu_manifest_gate(ROOT_MANIFEST, &edited),
+            crate::apart_manifest_gate(ROOT_MANIFEST, GPU_WORKSPACE, &edited),
             crate::steps::verdict(
                 "the GPU workspace shares the root's package fields and lints",
                 vec![lints.to_owned()],
@@ -1035,13 +1043,14 @@ fn requires_the_gpu_workspace_to_share_the_roots_settings() {
         )
     };
     assert_eq!(
-        crate::gpu_manifest_gate(root, gpu),
+        crate::apart_manifest_gate(root, GPU_WORKSPACE, gpu),
         Ok(()),
         "both tables held, and nothing else but its package and dependencies"
     );
     assert_eq!(
-        crate::gpu_manifest_gate(
+        crate::apart_manifest_gate(
             root,
+            GPU_WORKSPACE,
             &gpu.replace("wgpu = \"1\"", "wgpu = \"2\"\nbytes = \"1\"")
         ),
         Ok(()),
@@ -1106,18 +1115,22 @@ fn requires_the_gpu_workspace_to_share_the_roots_settings() {
         ),
     ] {
         assert_eq!(
-            crate::gpu_manifest_gate(root, &edited),
+            crate::apart_manifest_gate(root, GPU_WORKSPACE, &edited),
             refused(&problems),
             "{what}"
         );
     }
     assert_eq!(
-        crate::gpu_manifest_gate(&root.replace("[profile.release]", "[profile.bench]"), gpu),
+        crate::apart_manifest_gate(
+            &root.replace("[profile.release]", "[profile.bench]"),
+            GPU_WORKSPACE,
+            gpu
+        ),
         refused(&["Cargo.toml has no [workspace.lints.rust] table followed by [profile.release]"]),
         "a root without the table's end"
     );
     assert_eq!(
-        crate::gpu_manifest_gate("", gpu),
+        crate::apart_manifest_gate("", GPU_WORKSPACE, gpu),
         refused(&[
             "Cargo.toml has no [workspace.package] table followed by [workspace.dependencies]",
             "Cargo.toml has no [workspace.lints.rust] table followed by [profile.release]",
@@ -1129,7 +1142,9 @@ fn requires_the_gpu_workspace_to_share_the_roots_settings() {
 
 #[test]
 fn refuses_a_source_left_mutated_by_a_stopped_run() {
-    use crate::preflight::{MUTANT_MARKER, mutant_left_gate, mutant_search_command};
+    use crate::preflight::{
+        MUTANT_MARKER, mutant_left_gate, mutant_search_command, mutant_search_in,
+    };
     assert_eq!(
         MUTANT_MARKER, "/* ~ changed by cargo-mutants ~ */",
         "the marker of the pinned cargo-mutants, after every span it mutates"
@@ -1138,7 +1153,14 @@ fn refuses_a_source_left_mutated_by_a_stopped_run() {
         mutant_search_command().line(),
         "grep -rnF --include=*.rs --exclude-dir=target -e /* ~ changed by cargo-mutants ~ */ -- \
          crates/visual-gpu",
-        "the GPU workspace's Rust files on disk, tracked or not, its build apart"
+        "the GPU workspace's Rust files on disk, tracked or not, its build apart: the one \
+         workspace mutated in place"
+    );
+    assert_eq!(
+        mutant_search_in(&["crates/visual-gpu", "tooling/wgsl"]).line(),
+        "grep -rnF --include=*.rs --exclude-dir=target -e /* ~ changed by cargo-mutants ~ */ -- \
+         crates/visual-gpu tooling/wgsl",
+        "every workspace mutated in place, were another one"
     );
     // As grep names a line holding it: `<file>:<line>:<text>`.
     let found = format!("crates/visual-gpu/src/band.rs:2:    0 {MUTANT_MARKER}\n");
@@ -1208,14 +1230,19 @@ fn refuses_keys_before_the_gpu_manifests_first_table() {
         ),
     ] {
         assert_eq!(
-            crate::gpu_manifest_gate(ROOT_MANIFEST, &format!("{opening}{GPU_MANIFEST_TEXT}")),
+            crate::apart_manifest_gate(
+                ROOT_MANIFEST,
+                GPU_WORKSPACE,
+                &format!("{opening}{GPU_MANIFEST_TEXT}")
+            ),
             refused,
             "{what}"
         );
     }
     assert_eq!(
-        crate::gpu_manifest_gate(
+        crate::apart_manifest_gate(
             ROOT_MANIFEST,
+            GPU_WORKSPACE,
             &format!("  # Indented.\n\n{GPU_MANIFEST_TEXT}")
         ),
         Ok(()),
@@ -1466,21 +1493,22 @@ fn says_what_each_gpu_and_loader_variable_changes() {
         found(
             "the checks cannot run here",
             &[
-                "VK_ADD_DRIVER_FILES is set, which changes the GPU driver the GPU workspace's \
-                 tests run on or how it runs (the Vulkan loader's drivers, devices and layers): \
+                "VK_ADD_DRIVER_FILES is set, which changes the GPU driver the tests of the \
+                 workspaces apart run on or how it runs (the Vulkan loader's drivers, devices and \
+                 layers): unset it"
+                    .to_owned(),
+                "MESA_VK_VERSION_OVERRIDE is set, which changes the GPU driver the tests of the \
+                 workspaces apart run on or how it runs (Mesa's drivers and their settings): \
                  unset it"
                     .to_owned(),
-                "MESA_VK_VERSION_OVERRIDE is set, which changes the GPU driver the GPU \
-                 workspace's tests run on or how it runs (Mesa's drivers and their settings): \
-                 unset it"
+                "LP_NATIVE_VECTOR_WIDTH is set, which changes the GPU driver the tests of the \
+                 workspaces apart run on or how it runs (the settings of llvmpipe, Mesa's \
+                 software renderer): unset it"
                     .to_owned(),
-                "LP_NATIVE_VECTOR_WIDTH is set, which changes the GPU driver the GPU workspace's \
-                 tests run on or how it runs (the settings of llvmpipe, Mesa's software \
-                 renderer): unset it"
-                    .to_owned(),
-                "NODEVICE_SELECT is set, which changes the GPU driver the GPU workspace's tests \
-                 run on or how it runs (whether Mesa's device selection layer runs): unset it"
-                    .to_owned(),
+                "NODEVICE_SELECT is set, which changes the GPU driver the tests of the workspaces \
+                 apart run on or how it runs (whether Mesa's device selection layer runs): unset \
+                 it"
+                .to_owned(),
                 "LD_PRELOAD is set, which changes the code every program of the checks loads (the \
                  preloads, library paths and settings of the GNU dynamic linker): unset it"
                     .to_owned(),
@@ -1494,8 +1522,8 @@ fn says_what_each_gpu_and_loader_variable_changes() {
         assert_eq!(
             super::refusal(&name),
             format!(
-                "{name} is set, which changes the GPU driver the GPU workspace's tests run on or \
-                 how it runs ({what}): unset it"
+                "{name} is set, which changes the GPU driver the tests of the workspaces apart run \
+                 on or how it runs ({what}): unset it"
             )
         );
     }
@@ -1525,12 +1553,9 @@ fn says_what_each_gpu_and_loader_variable_changes() {
 }
 
 #[test]
-fn refuses_what_changes_how_a_runtime_runs_the_checks() {
-    // Node.js's options reach every TypeScript check and the processes its tests spawn: a
-    // preload or an inspector would change a run from outside the repository. Findings
-    // F1-1, F11-3 and F17-3 of the fourth deep review of visual block 2 (#34), as the
-    // maintainer decided: so do Node.js's mode and module paths, and every setting npm and
-    // pnpm read from a variable, in any case.
+fn tells_the_variables_of_a_runtime_from_their_neighbors() {
+    // The names `refuses_what_changes_how_a_runtime_runs_the_checks` refuses, in each case
+    // they are read in, and the neighbors of each, which no runtime reads.
     for name in [
         "NODE_OPTIONS",
         "NODE_ENV",
@@ -1542,6 +1567,9 @@ fn refuses_what_changes_how_a_runtime_runs_the_checks() {
         "NPM_CONFIG_NODE_LINKER",
         "pnpm_config_store_dir",
         "PNPM_CONFIG_x",
+        "WGPU_BACKEND",
+        "WGPU_ADAPTER_NAME",
+        "wgpu_power_pref",
     ] {
         assert!(crate::refused_variable(name), "{name}");
     }
@@ -1554,9 +1582,20 @@ fn refuses_what_changes_how_a_runtime_runs_the_checks() {
         "npm_config",
         "xnpm_config_a",
         "PNPM_HOME",
+        "WGPU",
+        "XWGPU_BACKEND",
     ] {
         assert!(!crate::refused_variable(name), "{name}");
     }
+}
+
+#[test]
+fn refuses_what_changes_how_a_runtime_runs_the_checks() {
+    // Node.js's options reach every TypeScript check and the processes its tests spawn: a
+    // preload or an inspector would change a run from outside the repository. Findings
+    // F1-1, F11-3 and F17-3 of the fourth deep review of visual block 2 (#34), as the
+    // maintainer decided: so do Node.js's mode and module paths, and every setting npm and
+    // pnpm read from a variable, in any case.
     let answers: Vec<Result<String, CommandFailure>> = crate::TOOLS
         .iter()
         .map(|tool| Ok(tool_answer(tool.program, tool.args.first().copied())))
@@ -1569,6 +1608,7 @@ fn refuses_what_changes_how_a_runtime_runs_the_checks() {
             "NODE_EXTRA_CA_CERTS".to_owned(),
             "PREFIX".to_owned(),
             "npm_config_registry".to_owned(),
+            "WGPU_BACKEND".to_owned(),
             "RUSTFLAGS".to_owned(),
         ],
         cargo_configs: Vec::new(),
@@ -1608,6 +1648,10 @@ fn refuses_what_changes_how_a_runtime_runs_the_checks() {
                 "npm_config_registry is set, which changes how npm runs the TypeScript checks \
                  and the processes their tests start (a setting of every npm and pnpm command, \
                  read in any case): unset it"
+                    .to_owned(),
+                "WGPU_BACKEND is set, which changes the GPU the tests of the workspaces apart \
+                 open through wgpu (the graphics APIs, the adapter and the backend options a GPU \
+                 test opens): unset it"
                     .to_owned(),
                 "RUSTFLAGS is set, which changes what cargo builds or how it lints: unset it"
                     .to_owned(),
@@ -2096,4 +2140,700 @@ fn names_each_refused_driver_variable_and_library_path_entry() {
             ]
         )
     );
+}
+
+/// A WGSL tools workspace's manifest the gate accepts against [`ROOT_MANIFEST`]: the root's
+/// tables, its crates below it.
+const WGSL_MANIFEST_TEXT: &str = "# Why.\n[workspace]\nresolver = \"3\"\nmembers = [\"wgsl-test\"]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n[workspace.lints.rust]\nwarnings = \"deny\"\n\n[workspace.lints.rustdoc]\nbare_urls = \"deny\"\n\n[workspace.lints.clippy]\nall = \"deny\"\n\n[profile.dev]\ndebug = \"line-tables-only\"\n";
+
+/// A fuzzing workspace's manifest the gate accepts against [`ROOT_MANIFEST`]: the root's
+/// tables, then its one crate and its two fuzz targets.
+const FUZZ_MANIFEST_TEXT: &str = "# Why.\n[workspace]\nresolver = \"3\"\nmembers = [\".\"]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n[workspace.lints.rust]\nwarnings = \"deny\"\n\n[workspace.lints.rustdoc]\nbare_urls = \"deny\"\n\n[workspace.lints.clippy]\nall = \"deny\"\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[package]\nname = \"f\"\n\n[package.metadata]\ncargo-fuzz = true\n\n[dependencies]\n\n[lints]\nworkspace = true\n\n[[bin]]\nname = \"validate\"\n\n[[bin]]\nname = \"kernel\"\n";
+
+#[test]
+fn requires_the_fuzzing_workspace_to_share_the_roots_settings() {
+    let refused = |problems: &[&str]| {
+        crate::steps::verdict(
+            "the WGSL fuzzing workspace shares the root's package fields and lints",
+            problems.iter().map(|&problem| problem.to_owned()).collect(),
+        )
+    };
+    assert_eq!(
+        crate::apart_manifest_gate(ROOT_MANIFEST, crate::Checked::Fuzz, FUZZ_MANIFEST_TEXT),
+        Ok(()),
+        "the root's tables, then its crate"
+    );
+    for (edited, problems) in [
+        (
+            // The development profile its fuzz targets are built with.
+            FUZZ_MANIFEST_TEXT.replace("debug = \"line-tables-only\"", "debug = \"full\""),
+            &[
+                "tooling/wgsl/fuzz/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly",
+            ][..],
+        ),
+        (
+            FUZZ_MANIFEST_TEXT.replace(
+                "[lints]\nworkspace = true\n",
+                "[lints]\nworkspace = false\n",
+            ),
+            &["tooling/wgsl/fuzz/Cargo.toml: its [lints] table is not exactly `workspace = true`"],
+        ),
+        (
+            // The crate's lints run up to its first fuzz target, parted from it by one line.
+            FUZZ_MANIFEST_TEXT.replace(
+                "[lints]\nworkspace = true\n\n",
+                "[lints]\nworkspace = true\n",
+            ),
+            &["tooling/wgsl/fuzz/Cargo.toml: its [lints] table is not exactly `workspace = true`"],
+        ),
+        (
+            FUZZ_MANIFEST_TEXT.replace("members = [\".\"]", "members = [\".\", \"other\"]"),
+            &[
+                "tooling/wgsl/fuzz/Cargo.toml: its [workspace] table is not exactly `resolver = \"3\"` and `members = [\".\"]`",
+            ],
+        ),
+        (
+            format!("{FUZZ_MANIFEST_TEXT}\n[[bin]]\nname = \"third\"\n"),
+            &[
+                "tooling/wgsl/fuzz/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], [package], [package.metadata], [dependencies], [lints], [[bin]], [[bin]], in that order",
+            ],
+        ),
+    ] {
+        assert_eq!(
+            crate::apart_manifest_gate(ROOT_MANIFEST, crate::Checked::Fuzz, &edited),
+            refused(problems),
+            "{edited}"
+        );
+    }
+}
+
+#[test]
+fn holds_the_root_manifest_to_nothing_as_the_one_the_others_are_held_to() {
+    // The check runs the gate over every workspace it tests, the root's included, whose
+    // manifest is the reference: any text passes, even one no workspace apart would.
+    let manifest = "[package]\nname = \"x\"\n";
+    assert_eq!(
+        crate::apart_manifest_gate(
+            ROOT_MANIFEST,
+            crate::Checked::Tested(crate::CargoWorkspace::Root),
+            manifest
+        ),
+        Ok(()),
+        "the root's manifest, as the check names it"
+    );
+}
+
+#[test]
+fn requires_the_wgsl_tools_workspace_to_share_the_roots_settings() {
+    let refused = |problems: &[&str]| {
+        crate::steps::verdict(
+            "the WGSL tools workspace shares the root's package fields and lints",
+            problems.iter().map(|&problem| problem.to_owned()).collect(),
+        )
+    };
+    assert_eq!(
+        crate::apart_manifest_gate(ROOT_MANIFEST, WGSL_WORKSPACE, WGSL_MANIFEST_TEXT),
+        Ok(()),
+        "the root's tables, ending it"
+    );
+    for (edited, problems) in [
+        (
+            // The blank line that parts the root's table from its next one, trailing the
+            // file, where git's whitespace check refuses it.
+            format!("{WGSL_MANIFEST_TEXT}\n"),
+            &[
+                "tooling/wgsl/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly",
+            ][..],
+        ),
+        (
+            WGSL_MANIFEST_TEXT.replace("all = \"deny\"\n", "all = \"deny\"\nextra = \"allow\"\n"),
+            &[
+                "tooling/wgsl/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly",
+            ][..],
+        ),
+        (
+            // The development profile the root's tables end with, which its tests build with.
+            WGSL_MANIFEST_TEXT.replace("debug = \"line-tables-only\"", "debug = \"full\""),
+            &[
+                "tooling/wgsl/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly",
+            ][..],
+        ),
+        (
+            WGSL_MANIFEST_TEXT.replace("version = \"1.0.0\"", "version = \"0.9.0\""),
+            &["tooling/wgsl/Cargo.toml does not hold the root's [workspace.package] table exactly"],
+        ),
+        (
+            WGSL_MANIFEST_TEXT.replace("[\"wgsl-test\"]", "[\"wgsl-test\", \"other\"]"),
+            &[
+                "tooling/wgsl/Cargo.toml: its [workspace] table is not exactly `resolver = \"3\"` and `members = [\"wgsl-test\"]`",
+            ],
+        ),
+        (
+            format!("{WGSL_MANIFEST_TEXT}\n[package]\nname = \"w\"\n"),
+            &[
+                "tooling/wgsl/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], in that order",
+                "tooling/wgsl/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly",
+            ],
+        ),
+        (
+            format!("patch.crates-io.naga = {{ path = \"x\" }}\n{WGSL_MANIFEST_TEXT}"),
+            &[
+                "tooling/wgsl/Cargo.toml holds more than comments and blank lines before its first table, [workspace]",
+            ],
+        ),
+    ] {
+        assert_eq!(
+            crate::apart_manifest_gate(ROOT_MANIFEST, WGSL_WORKSPACE, &edited),
+            refused(problems),
+            "{edited}"
+        );
+    }
+    assert_eq!(
+        crate::apart_manifest_gate(ROOT_MANIFEST, WGSL_WORKSPACE, GPU_MANIFEST_TEXT),
+        Err(Failure {
+            summary: "the WGSL tools workspace shares the root's package fields and lints: 3 \
+                      problems, listed above"
+                .to_owned(),
+            details: vec![
+                "tooling/wgsl/Cargo.toml holds other sections than [workspace], \
+                 [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], \
+                 [workspace.lints.clippy], [profile.dev], in that order"
+                    .to_owned(),
+                "tooling/wgsl/Cargo.toml does not hold the root's [workspace.lints.rust] table \
+                 exactly"
+                    .to_owned(),
+                "tooling/wgsl/Cargo.toml: its [workspace] table is not exactly `resolver = \"3\"` \
+                 and `members = [\"wgsl-test\"]`"
+                    .to_owned(),
+            ],
+            usage: false,
+        }),
+        "a manifest of the other workspace's form"
+    );
+}
+
+#[test]
+fn holds_an_empty_table_ending_the_wgsl_tools_manifest_exactly() {
+    let refused = |problems: &[&str]| {
+        crate::steps::verdict(
+            "the WGSL tools workspace shares the root's package fields and lints",
+            problems.iter().map(|&problem| problem.to_owned()).collect(),
+        )
+    };
+    // A root whose lints table and profile, ending the WGSL manifest, are empty: the
+    // manifest ending at that table's header holds it exactly, with no blank line after.
+    let bare = "[workspace]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n\
+                [workspace.dependencies]\nx = 1\n\n[workspace.lints.rust]\n[profile.release]\n";
+    let ending = "[workspace]\nresolver = \"3\"\nmembers = [\"wgsl-test\"]\n\n\
+                  [workspace.package]\nversion = \"1.0.0\"\n\n[workspace.lints.rust]\n";
+    assert_eq!(
+        crate::apart_manifest_gate(bare, WGSL_WORKSPACE, ending),
+        refused(&[
+            "tooling/wgsl/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], in that order",
+        ]),
+        "an empty table ending the manifest, held exactly: its sections alone refused"
+    );
+    assert_eq!(
+        crate::apart_manifest_gate(bare, WGSL_WORKSPACE, &format!("{ending}\n")),
+        refused(&[
+            "tooling/wgsl/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], in that order",
+            "tooling/wgsl/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly",
+        ]),
+        "a blank line after the empty table, trailing the file"
+    );
+}
+
+/// One entry of a lock file as Cargo writes it: `name`, `version`, from the registry with
+/// `checksum` (from no source without one), naming `dependencies`.
+fn locked(name: &str, version: &str, checksum: &str, dependencies: &[&str]) -> String {
+    let mut text = format!("\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\n");
+    if !checksum.is_empty() {
+        for line in ["source = \"registry\"\nchecksum = \"", checksum, "\"\n"] {
+            text.push_str(line);
+        }
+    }
+    if !dependencies.is_empty() {
+        text.push_str("dependencies = [\n");
+        for dependency in dependencies {
+            for line in [" \"", dependency, "\",\n"] {
+                text.push_str(line);
+            }
+        }
+        text.push_str("]\n");
+    }
+    text
+}
+
+/// A lock file of `entries` ([`locked`]).
+fn lock_of(entries: &[String]) -> String {
+    format!(
+        "# This file is automatically @generated by Cargo.\nversion = 4\n{}",
+        entries.concat()
+    )
+}
+
+/// The refusal of the gate on the GPU packages saying `problems`.
+fn refused_tree(problems: &[&str]) -> Result<(), Failure> {
+    crate::steps::verdict(
+        "the WGSL tools build the GPU renderer's naga and wgpu, and the packages beneath them",
+        problems.iter().map(|&problem| problem.to_owned()).collect(),
+    )
+}
+
+/// The renderer's lock of the tests of the gate on the GPU packages, and the entries of
+/// half, hexf-parse and naga a tools' lock holds to match it: its naga turns on more
+/// features, so more dependencies, which are not compared.
+fn renderer_lock() -> (String, [String; 3]) {
+    let half = locked("half", "2.7.1", "h1", &[]);
+    let hexf = locked("hexf-parse", "0.2.1", "x1", &[]);
+    let gpu = lock_of(&[
+        half.clone(),
+        hexf.clone(),
+        locked("naga", "30.0.2", "n1", &["half", "hexf-parse", "spirv"]),
+        locked("spirv", "0.3.0", "s1", &[]),
+        locked("visual-gpu", "0.6.0", "", &["naga", "wgpu"]),
+        locked("wgpu", "30.0.2", "w1", &["naga"]),
+    ]);
+    let naga = locked("naga", "30.0.2", "n1", &["half", "hexf-parse"]);
+    (gpu, [half, hexf, naga])
+}
+
+#[test]
+fn requires_the_wgsl_tools_to_build_the_gpu_renderers_naga_and_wgpu_and_their_tree() {
+    let refused = refused_tree;
+    let (gpu, [half, hexf, naga]) = renderer_lock();
+    let tool = locked("wgsl-test", "0.6.0", "", &["naga"]);
+    let wgpu = locked("wgpu", "30.0.2", "w1", &["naga"]);
+    let gate = |entries: &[String]| crate::shared_gpu_versions_gate(&gpu, &lock_of(entries));
+    assert_eq!(
+        gate(&[half.clone(), hexf.clone(), naga.clone(), tool]),
+        refused(&["tooling/wgsl/Cargo.lock resolves no wgpu"]),
+        "the same naga and the same packages beneath it, but no wgpu; the tool itself, from \
+         no source, not reached"
+    );
+    assert_eq!(
+        gate(&[half.clone(), hexf.clone(), naga.clone(), wgpu.clone()]),
+        Ok(()),
+        "the same naga and wgpu"
+    );
+    assert_eq!(
+        gate(&[
+            locked("half", "2.7.0", "h0", &[]),
+            hexf.clone(),
+            naga.clone(),
+            wgpu.clone(),
+        ]),
+        refused(&[
+            "tooling/wgsl/Cargo.lock resolves half 2.7.0 (registry), which crates/visual-gpu/Cargo.lock does not: 2.7.1 (registry); bring it to 2.7.1 (see: cargo update --manifest-path \"$(git rev-parse --show-toplevel)/tooling/wgsl/Cargo.toml\" -p half@2.7.0 --precise 2.7.1)"
+        ]),
+        "another version of a package beneath naga"
+    );
+    assert_eq!(
+        gate(&[
+            half.clone(),
+            hexf.clone(),
+            locked("naga", "30.0.2", "", &["half", "hexf-parse"]),
+            wgpu.clone(),
+        ]),
+        refused(&[
+            "tooling/wgsl/Cargo.lock resolves naga 30.0.2 (), which crates/visual-gpu/Cargo.lock does not: 30.0.2 (registry)"
+        ]),
+        "a naga of the same version patched in from a path"
+    );
+    assert_eq!(
+        gate(&[
+            half.clone(),
+            locked("hexf-parse", "0.2.1", "x2", &[]),
+            naga.clone(),
+            wgpu,
+        ]),
+        refused(&[
+            "tooling/wgsl/Cargo.lock resolves hexf-parse 0.2.1 (registry) with another checksum than crates/visual-gpu/Cargo.lock"
+        ]),
+        "another checksum"
+    );
+    assert_eq!(
+        gate(&[half, hexf, naga, locked("wgpu", "31.0.0", "w2", &[]),]),
+        refused(&[
+            "tooling/wgsl/Cargo.lock resolves wgpu 31.0.0 (registry), which crates/visual-gpu/Cargo.lock does not: 30.0.2 (registry)"
+        ]),
+        "another wgpu"
+    );
+}
+
+#[test]
+fn says_a_tree_the_gate_on_the_gpu_packages_cannot_compare() {
+    let refused = refused_tree;
+    let (gpu, [half, hexf, naga]) = renderer_lock();
+    let gate = |entries: &[String]| crate::shared_gpu_versions_gate(&gpu, &lock_of(entries));
+    assert_eq!(
+        gate(&[half.clone(), locked("wgsl-test", "0.6.0", "", &[])]),
+        refused(&[
+            "tooling/wgsl/Cargo.lock resolves no naga",
+            "tooling/wgsl/Cargo.lock resolves no wgpu",
+        ]),
+        "neither naga nor wgpu to compare"
+    );
+    assert_eq!(
+        crate::shared_gpu_versions_gate(&lock_of(&[]), &lock_of(&[half, hexf, naga])),
+        refused(&[
+            "tooling/wgsl/Cargo.lock resolves no wgpu",
+            "tooling/wgsl/Cargo.lock resolves naga 30.0.2 (registry), which crates/visual-gpu/Cargo.lock does not: none",
+            "tooling/wgsl/Cargo.lock resolves hexf-parse 0.2.1 (registry), which crates/visual-gpu/Cargo.lock does not: none",
+            "tooling/wgsl/Cargo.lock resolves half 2.7.1 (registry), which crates/visual-gpu/Cargo.lock does not: none",
+        ]),
+        "each package reached, said"
+    );
+    assert_eq!(
+        gate(&[
+            locked("naga", "30.0.2", "n1", &["half"]),
+            locked("wgpu", "30.0.2", "w1", &["naga"]),
+        ]),
+        refused(&["tooling/wgsl/Cargo.lock: a dependency, `half`, names no one entry"]),
+        "a dependency the tools' lock does not hold"
+    );
+    let broken = "version = 4\n\n[[package]]\nname = \"naga\"\n";
+    assert_eq!(
+        crate::shared_gpu_versions_gate(broken, broken),
+        Err(Failure {
+            summary: "the WGSL tools build the GPU renderer's naga and wgpu, and the packages \
+                      beneath them: 2 problems, listed above"
+                .to_owned(),
+            details: ["crates/visual-gpu/Cargo.lock", "tooling/wgsl/Cargo.lock"]
+                .map(|lock| {
+                    format!(
+                        "{lock} is not as Cargo writes it: it ends where `version = \"…\"` is \
+                         expected"
+                    )
+                })
+                .to_vec(),
+            usage: false,
+        }),
+        "an entry without its version, in each lock, said"
+    );
+    assert_eq!(
+        crate::SHARED_GPU_PACKAGES,
+        ["naga", "wgpu"],
+        "the GPU layer and its shader compiler"
+    );
+}
+
+/// The refusal of the fuzzing versions gate saying `problems`.
+fn refused_fuzzing(problems: &[&str]) -> Result<(), Failure> {
+    crate::steps::verdict(
+        "the WGSL fuzzing workspace builds the WGSL tools' wgsl-test, and the packages beneath it",
+        problems.iter().map(|&problem| problem.to_owned()).collect(),
+    )
+}
+
+#[test]
+fn requires_the_fuzzing_workspace_to_build_the_tools_wgsl_test_and_the_roots_packages() {
+    let refused = refused_fuzzing;
+    let naga = locked("naga", "30.0.2", "n1", &[]);
+    let tool = locked("wgsl-test", "0.6.0", "", &["naga"]);
+    let wgsl = lock_of(&[naga.clone(), tool.clone()]);
+    let cc = locked("cc", "1.2.0", "c1", &[]);
+    let root = lock_of(&[cc.clone(), locked("libc", "0.2.191", "l1", &[])]);
+    let engine = locked("libfuzzer-sys", "0.4.13", "f1", &["cc"]);
+    let fuzzing = locked(
+        "wgsl-test-fuzz",
+        "0.6.0",
+        "",
+        &["libfuzzer-sys", "wgsl-test"],
+    );
+    let gate = |entries: &[String]| crate::fuzz_versions_gate(&root, &wgsl, &lock_of(entries));
+    assert_eq!(
+        gate(&[
+            naga.clone(),
+            tool.clone(),
+            engine.clone(),
+            cc.clone(),
+            fuzzing
+        ]),
+        Ok(()),
+        "the tools' wgsl-test and naga; the root's cc; libFuzzer's crate, which no other lock names"
+    );
+    assert_eq!(
+        gate(&[
+            locked("naga", "30.0.1", "n0", &[]),
+            tool.clone(),
+            engine.clone(),
+            cc.clone()
+        ]),
+        refused(&[
+            "tooling/wgsl/fuzz/Cargo.lock resolves naga 30.0.1 (registry), which tooling/wgsl/Cargo.lock does not; bring it to 30.0.2 (see: cargo update --manifest-path \"$(git rev-parse --show-toplevel)/tooling/wgsl/fuzz/Cargo.toml\" -p naga@30.0.1 --precise 30.0.2)"
+        ]),
+        "another version of a package beneath wgsl-test"
+    );
+    assert_eq!(
+        gate(&[
+            locked("naga", "30.0.2", "n2", &[]),
+            tool.clone(),
+            engine.clone(),
+            cc.clone()
+        ]),
+        refused(&[
+            "tooling/wgsl/fuzz/Cargo.lock resolves naga 30.0.2 (registry) with another checksum than tooling/wgsl/Cargo.lock"
+        ]),
+        "another checksum beneath wgsl-test"
+    );
+    assert_eq!(
+        gate(&[
+            naga.clone(),
+            tool.clone(),
+            engine.clone(),
+            locked("cc", "1.2.1", "c2", &[])
+        ]),
+        refused(&[
+            "tooling/wgsl/fuzz/Cargo.lock resolves cc 1.2.1 (registry), which Cargo.lock does not; bring it to 1.2.0 (see: cargo update --manifest-path \"$(git rev-parse --show-toplevel)/tooling/wgsl/fuzz/Cargo.toml\" -p cc@1.2.1 --precise 1.2.0)"
+        ]),
+        "another version of a package the root resolves too"
+    );
+    assert_eq!(
+        gate(&[
+            naga,
+            tool.clone(),
+            engine.clone(),
+            locked("cc", "1.2.0", "c3", &[])
+        ]),
+        refused(&[
+            "tooling/wgsl/fuzz/Cargo.lock resolves cc 1.2.0 (registry) with another checksum than Cargo.lock"
+        ]),
+        "another checksum than the root's"
+    );
+    assert_eq!(
+        gate(&[engine.clone(), cc]),
+        refused(&["tooling/wgsl/fuzz/Cargo.lock resolves no wgsl-test"]),
+        "no wgsl-test to compare"
+    );
+    assert_eq!(
+        gate(&[tool, engine]),
+        refused(&["tooling/wgsl/fuzz/Cargo.lock: a dependency, `naga`, names no one entry"]),
+        "a dependency the fuzzing lock does not hold"
+    );
+}
+
+#[test]
+fn follows_a_package_the_fuzzing_lock_reaches_twice_once() {
+    // A diamond beneath wgsl-test: `half` reached through naga and directly, so the walk meets
+    // it twice and reads it once; a refusal of it is said once, not once a path.
+    let half = locked("half", "2.7.1", "h1", &[]);
+    let naga = locked("naga", "30.0.2", "n1", &["half"]);
+    let tool = locked("wgsl-test", "0.6.0", "", &["half", "naga"]);
+    let wgsl = lock_of(&[half.clone(), naga.clone(), tool.clone()]);
+    let root = lock_of(&[locked("cc", "1.2.0", "c1", &[])]);
+    let gate = |entries: &[String]| crate::fuzz_versions_gate(&root, &wgsl, &lock_of(entries));
+    assert_eq!(
+        gate(&[half, naga.clone(), tool.clone()]),
+        Ok(()),
+        "the diamond, as the tools' lock resolves it"
+    );
+    assert_eq!(
+        gate(&[locked("half", "2.7.1", "h2", &[]), naga, tool]),
+        refused_fuzzing(&[
+            "tooling/wgsl/fuzz/Cargo.lock resolves half 2.7.1 (registry) with another checksum than tooling/wgsl/Cargo.lock"
+        ]),
+        "a package of the diamond refused once"
+    );
+}
+
+#[test]
+fn gives_the_exact_update_toward_the_one_version_of_its_line_and_source_only() {
+    let held =
+        |entries: &[String]| crate::changes::lock_entries(&lock_of(entries)).unwrap_or_default();
+    let key = |name: &str, version: &str, source: &str| {
+        (name.to_owned(), version.to_owned(), source.to_owned())
+    };
+    let half = key("half", "2.7.0", "registry");
+    assert_eq!(
+        super::followed(
+            "tooling/wgsl",
+            &half,
+            &held(&[locked("half", "2.7.1", "h1", &[])])
+        ),
+        "; bring it to 2.7.1 (see: cargo update --manifest-path \"$(git rev-parse \
+         --show-toplevel)/tooling/wgsl/Cargo.toml\" -p half@2.7.0 --precise 2.7.1)",
+        "one version of its release line, from its source: the command, older or newer"
+    );
+    assert_eq!(
+        super::followed(
+            "tooling/wgsl/fuzz",
+            &key("half", "2.7.2", "registry"),
+            &held(&[locked("half", "2.7.1", "h1", &[])])
+        ),
+        "; bring it to 2.7.1 (see: cargo update --manifest-path \"$(git rev-parse \
+         --show-toplevel)/tooling/wgsl/fuzz/Cargo.toml\" -p half@2.7.2 --precise 2.7.1)",
+        "a newer version brought down, in the workspace named"
+    );
+    for (entries, at, why) in [
+        (
+            vec![
+                locked("half", "2.7.1", "h1", &[]),
+                locked("half", "2.6.0", "h2", &[]),
+            ],
+            &half,
+            "two versions to choose from",
+        ),
+        (
+            vec![locked("half", "3.0.0", "h3", &[])],
+            &half,
+            "another release line, which --precise refuses",
+        ),
+        (
+            vec![locked("half", "2.7.1", "", &[])],
+            &half,
+            "another source",
+        ),
+        (
+            vec![locked("hexf-parse", "0.2.1", "x1", &[])],
+            &half,
+            "none of it",
+        ),
+        (
+            vec![locked("half", "2.7.1", "h1", &[])],
+            &key("half", "0.2.0", "registry"),
+            "a line of a zero major version",
+        ),
+    ] {
+        assert_eq!(
+            super::followed("tooling/wgsl", at, &held(&entries)),
+            "",
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn says_each_lock_the_fuzzing_versions_gate_cannot_read() {
+    let broken = "version = 4\n\n[[package]]\nname = \"naga\"\n";
+    assert_eq!(
+        crate::fuzz_versions_gate(broken, broken, broken),
+        Err(Failure {
+            summary: "the WGSL fuzzing workspace builds the WGSL tools' wgsl-test, and the \
+                      packages beneath it: 3 problems, listed above"
+                .to_owned(),
+            details: [
+                "Cargo.lock",
+                "tooling/wgsl/Cargo.lock",
+                "tooling/wgsl/fuzz/Cargo.lock"
+            ]
+            .map(|lock| {
+                format!(
+                    "{lock} is not as Cargo writes it: it ends where `version = \"…\"` is \
+                         expected"
+                )
+            })
+            .to_vec(),
+            usage: false,
+        }),
+        "an entry without its version, in each lock, said"
+    );
+}
+
+#[test]
+fn refuses_a_configuration_of_the_tools_below_the_root() {
+    let paths =
+        |listed: &[&str]| -> Vec<String> { listed.iter().map(|&path| path.to_owned()).collect() };
+    assert_eq!(
+        crate::nested_tool_configs_gate(&paths(&[
+            ".cargo/config.toml",
+            "clippy.toml",
+            "rust-toolchain.toml",
+            "rustfmt.toml",
+        ])),
+        Ok(()),
+        "the root's"
+    );
+    assert_eq!(
+        crate::nested_tool_configs_gate(&paths(&[
+            "clippy.toml",
+            "tooling/wgsl/clippy.toml",
+            "crates/visual-gpu/.cargo/config.toml",
+        ])),
+        crate::steps::verdict(
+            "the tools read their configuration from the root only",
+            vec![
+                "tooling/wgsl/clippy.toml would replace the root's configuration below it: move its settings into the root's file, then remove it"
+                    .to_owned(),
+                "crates/visual-gpu/.cargo/config.toml would replace the root's configuration \
+                 below it: move its settings into the root's file, then remove it"
+                    .to_owned(),
+            ],
+        ),
+        "a workspace apart's own, each said"
+    );
+    assert_eq!(
+        crate::TOOL_CONFIGS,
+        [
+            "*clippy.toml",
+            "*rustfmt.toml",
+            "*rust-toolchain",
+            "*rust-toolchain.toml",
+            "*.cargo/config.toml",
+            "*.cargo/config",
+        ],
+        "Clippy's, rustfmt's, rustup's and Cargo's, each name they read"
+    );
+}
+
+#[test]
+fn lists_every_tool_configuration_at_any_depth_hidden_or_not_with_real_git() {
+    // A repository of its own: the tests also run from copies without git history.
+    let root = scratch("tool-configs");
+    let configs = [
+        ".clippy.toml",
+        "a/b/.clippy.toml",
+        "a/clippy.toml",
+        "clippy.toml",
+        "a/.rustfmt.toml",
+        "a/rustfmt.toml",
+        "a/rust-toolchain",
+        "a/b/rust-toolchain.toml",
+        "a/.cargo/config",
+        "a/.cargo/config.toml",
+    ];
+    for file in configs
+        .iter()
+        .chain(&["a/clippy.json", "a/cargo/config.toml"])
+    {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().expect("a file in the repository"))
+            .expect("its directory");
+        std::fs::write(path, "").expect("a configuration file");
+    }
+    let _init = crate::tests::hermetic_git(&root, &["init", "--quiet"]);
+    let _add = crate::tests::hermetic_git(&root, &["add", "."]);
+    let mut listed = system(root.path())
+        .tracked(&crate::TOOL_CONFIGS)
+        .expect("git lists the files");
+    listed.sort();
+    let mut expected = configs.map(str::to_owned).to_vec();
+    expected.sort();
+    assert_eq!(
+        listed, expected,
+        "Clippy's hidden name at the root and below it, each tool's at any depth; no other \
+         name, nor a Cargo configuration outside a `.cargo` directory"
+    );
+}
+
+#[test]
+fn names_each_manifest_of_a_workspace_apart_it_cannot_read() {
+    for manifest in ["crates/visual-gpu/Cargo.toml", "tooling/wgsl/Cargo.toml"] {
+        let mut fake = passing();
+        drop(fake.files.remove(manifest));
+        assert_eq!(
+            crate::actions::run_action(
+                &crate::Action::CargoConfigGate,
+                &mut fake,
+                &mut Vec::new(),
+                &mut None,
+            ),
+            Err(Failure {
+                summary: format!("cannot read {manifest}: missing"),
+                details: vec![],
+                usage: false,
+            }),
+            "{manifest} unread, named"
+        );
+    }
 }

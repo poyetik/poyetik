@@ -20,8 +20,8 @@ use crate::{
         native_steps, opening_gates, run, safe_message, stryker_command, tested_mutants_command,
     },
     workspace::{
-        CargoWorkspace, Extent, MUTANTS_OUT, Mode, OnFailure, PACKAGES, Package, RUST_CRATES,
-        RustCrate, below, mutation_jobs, pathspec_matches, stryker_sources,
+        ApartWorkspace, CargoWorkspace, Extent, MUTANTS_OUT, Mode, OnFailure, PACKAGES, Package,
+        RUST_CRATES, RustCrate, below, mutation_jobs, pathspec_matches, stryker_sources,
     },
 };
 
@@ -38,7 +38,7 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         whatever fails, then every failure is reported. With --full
                         --part <part>, only that part, as one CI job runs it (the
                         parts together run every check once; the final part reads
-                        the unviable mutants of every mutation shard)
+                        the unviable mutants of every mutation part)
   check --gates         run the preflight and the static gates of either mode only,
                         every one whatever fails, their tool runs included (rustdoc,
                         cargo-deny, the frozen JavaScript install, pnpm audit,
@@ -48,11 +48,12 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         work only: each part a change since the merge base with
                         origin/main, else main, reaches, every part when what
                         decides xtask's checks changes (its sources, the unviable
-                        reviews, the Cargo configuration, its build) (every test of
-                        the root workspace on this machine's architecture; the audio
-                        conformance; the visual conformance; the GPU workspace's
-                        tests, time and mutants), stopping at the first failure; on
-                        an idle machine, for the GPU's time
+                        reviews, the Cargo configuration, its build) (Rust tests:
+                        every test of the root workspace on this machine's
+                        architecture; audio: the audio conformance; visual: the
+                        visual conformance; WGSL: the WGSL tools workspace's tests;
+                        GPU: the GPU workspace's tests, time and mutants), stopping
+                        at the first failure; on an idle machine, for the GPU's time
   check --light         what the pre-push hook runs: the static gates, the formatting
                         and lints of each workspace, then the builds, tests, doc
                         tests and coverage of the crates the tracked files changed
@@ -321,6 +322,44 @@ pub fn mutation_target(text: &str) -> Result<Target, String> {
     ))
 }
 
+/// The steps mutating `what`, of the workspace apart `workspace`: its mutants that `scope`
+/// selects ([`crate::scoped_apart_mutants_command`]), then the gate on a partial run.
+///
+/// A crate of a workspace apart (a file of it too) is outside the root's, where
+/// cargo-mutants would find none of its mutants and pass. A workspace mutated in copies
+/// mutates the crate or the file alone (`scope`: `--package`, then `--file`, its path from
+/// the workspace's root); one mutated in place, every mutant of the workspace
+/// ([`ApartWorkspace::mutated_in_place`]: an empty `scope`).
+fn apart_mutants_steps(workspace: ApartWorkspace, what: &str, scope: Vec<String>) -> Vec<Step> {
+    let (scope, every) = if workspace.mutated_in_place() {
+        (Vec::new(), ": every mutant")
+    } else {
+        (scope, "")
+    };
+    vec![
+        Step {
+            name: "Fresh Rust mutation report".to_owned(),
+            action: Action::FreshDirs(vec![MUTANTS_OUT.to_owned()]),
+        },
+        Step {
+            name: format!(
+                "Rust mutation testing of {what}{every}{}",
+                workspace.label()
+            ),
+            action: Action::ApartMutants(workspace, scope),
+        },
+        Step {
+            name: "Rust unviable mutants reviewed".to_owned(),
+            action: Action::UnviableGate(Extent::Partial),
+        },
+    ]
+}
+
+/// `args`, owned.
+fn owned(args: &[&str]) -> Vec<String> {
+    args.iter().map(|&arg| arg.to_owned()).collect()
+}
+
 /// The steps of `cargo xtask mutants`: the preflight ("Tools and platform"), every mutant
 /// of `target`, then its gate.
 ///
@@ -364,31 +403,32 @@ pub fn mutants_steps(target: &Target, jobs: NonZeroUsize) -> Vec<Step> {
             },
         ]
     };
-    // A crate of the GPU workspace (a file of it too) is outside the root's, where
-    // cargo-mutants would find none of its mutants and pass: every mutant of that workspace
-    // runs instead, the one way it runs (in place, [`crate::gpu_mutants_command`]).
-    let gpu = |what: &str| {
-        vec![
-            Step {
-                name: "Fresh Rust mutation report".to_owned(),
-                action: Action::FreshDirs(vec![MUTANTS_OUT.to_owned()]),
-            },
-            Step {
-                name: format!(
-                    "Rust mutation testing of {what}: every mutant{}",
-                    CargoWorkspace::Gpu.label()
-                ),
-                action: Action::GpuMutants,
-            },
-            Step {
-                name: "Rust unviable mutants reviewed".to_owned(),
-                action: Action::UnviableGate(Extent::Partial),
-            },
-        ]
-    };
+
     let mutated = match target {
-        Target::Crate(krate) if krate.workspace == CargoWorkspace::Gpu => gpu(krate.name),
-        Target::RustFile { krate, path } if krate.workspace == CargoWorkspace::Gpu => gpu(path),
+        Target::Crate(RustCrate {
+            workspace: CargoWorkspace::Apart(workspace),
+            name,
+            ..
+        }) => apart_mutants_steps(*workspace, name, owned(&["--package", name])),
+        Target::RustFile {
+            krate:
+                RustCrate {
+                    workspace: CargoWorkspace::Apart(workspace),
+                    name,
+                    ..
+                },
+            path,
+        } => apart_mutants_steps(
+            *workspace,
+            path,
+            // A file of a crate of the workspace, so below its directory.
+            owned(&[
+                "--package",
+                name,
+                "--file",
+                path.trim_start_matches(&format!("{}/", workspace.dir())),
+            ]),
+        ),
         Target::Crate(krate) => rust(krate.name, &["--package", krate.name]),
         Target::ChangedLines(since) => vec![
             Step {
@@ -666,7 +706,7 @@ pub fn bless_benchmarks_steps() -> [Step; 5] {
         ),
         cargo_step(
             "Bless this GPU's time",
-            CargoWorkspace::Gpu,
+            CargoWorkspace::Apart(ApartWorkspace::Gpu),
             "run",
             &["--locked", "--quiet", "--", "bless"],
         ),

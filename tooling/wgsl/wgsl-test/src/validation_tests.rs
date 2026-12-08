@@ -1,0 +1,906 @@
+//! Tests of the validation: a valid shader accepted, and each stage's refusal reported on one
+//! line at the position of its problem.
+
+use core::fmt::Write as _;
+
+use super::{
+    Invalid, Location, MOST_ADDRESSABLE, Stage, addressable, caught, excerpt, narrowest, one_line,
+    validate, validate_spawned,
+};
+use crate::Depth;
+
+/// A compute shader valid under naga's default capabilities.
+const VALID: &str = "@group(0) @binding(0) var<storage, read_write> data: array<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if id.x < arrayLength(&data) {
+        data[id.x] = data[id.x] * 2u + 1u;
+    }
+}
+";
+
+/// The refusal of `source`, which must be refused.
+fn refusal(source: &str) -> Invalid {
+    validate(source).expect_err("a refused source")
+}
+
+#[test]
+fn accepts_a_valid_compute_shader() {
+    assert_eq!(validate(VALID), Ok(()), "a valid shader");
+    assert_eq!(validate(""), Ok(()), "an empty module is valid WGSL");
+}
+
+#[test]
+fn refuses_a_parse_error_at_its_position() {
+    // Line 2, column 10: the `+` with no operand on its right.
+    let invalid = refusal("fn f() -> u32 {\n  return + ;\n}\n");
+    assert_eq!(invalid.stage(), Stage::Parse, "{invalid}");
+    assert_eq!(
+        invalid.location(),
+        Some(Location {
+            line: 2,
+            column: 10
+        }),
+        "{invalid}"
+    );
+    assert_eq!(
+        invalid.to_string(),
+        "2:10: parse error: expected expression, found \"+\"",
+        "naga's words, whole (finding A5-10 of the second deep review of WGSL block 1)"
+    );
+    assert_eq!(
+        format!("{invalid:?}"),
+        invalid.to_string(),
+        "in a failed test, which prints Debug, as shown"
+    );
+}
+
+#[test]
+fn refuses_a_module_breaking_a_rule_at_its_position() {
+    // Parses, but returns a u32 from a function declared to return an f32.
+    let source = "fn f() -> f32 {\n    return 1u;\n}\n";
+    let invalid = refusal(source);
+    assert_eq!(invalid.stage(), Stage::Validation, "{invalid}");
+    let location = invalid.location().expect("a position");
+    assert_eq!(location.line(), 2, "{invalid}");
+    assert_eq!(
+        location.column(),
+        12,
+        "the narrowest span, the expression: {invalid}"
+    );
+    assert_eq!(
+        invalid.to_string(),
+        "2:12: invalid: Function [0] 'f' is invalid: The `return` expression Some([0]) does not match the declared return type Some([0]): at `1u`",
+        "naga's words, then the source at fault, which they name by handles only"
+    );
+}
+
+#[test]
+fn points_at_the_expression_at_fault_on_a_later_line() {
+    // Line 3, column 16: the abstract float a u32 is added to.
+    let invalid = refusal("fn f() -> u32 {\n    let x = 1u;\n    return x + 1.0;\n}\n");
+    assert_eq!(invalid.stage(), Stage::Validation, "{invalid}");
+    assert_eq!(
+        invalid.location(),
+        Some(Location {
+            line: 3,
+            column: 16
+        }),
+        "{invalid}"
+    );
+}
+
+#[test]
+fn refuses_an_optional_capability_of_a_device() {
+    // 64-bit floats are an optional capability, outside naga's default ones.
+    let invalid = refusal("fn f() -> f64 { return 1.0lf; }\n");
+    assert_eq!(invalid.stage(), Stage::Validation, "{invalid}");
+    assert!(invalid.message().contains("Capabilities"), "{invalid}");
+}
+
+#[test]
+fn chains_every_cause_of_naga_on_one_line() {
+    let invalid = refusal("fn f() -> f32 {\n    return 1u;\n}\n");
+    let message = invalid.message();
+    assert!(message.contains(": "), "causes joined: {message}");
+    assert!(!message.contains('\n'), "one line: {message}");
+}
+
+/// An error whose text and cause are given.
+#[derive(Debug)]
+struct Chained(&'static str, Option<Box<Self>>);
+
+impl core::fmt::Display for Chained {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str(self.0)
+    }
+}
+
+impl core::error::Error for Chained {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        let cause: &(dyn core::error::Error + 'static) = self.1.as_deref()?;
+        Some(cause)
+    }
+}
+
+#[test]
+fn joins_causes_in_order_and_escapes_control_characters() {
+    let error = Chained(
+        "outer",
+        Some(Box::new(Chained(
+            "middle\nforged: line",
+            Some(Box::new(Chained("inner\u{1b}[31m\u{202e}", None))),
+        ))),
+    );
+    assert_eq!(
+        one_line(&error),
+        "outer: middle\\u{a}forged: line: inner\\u{1b}[31m\\u{202e}",
+        "every cause, in order, made safe as the project's rule says (crate::safe_message)"
+    );
+}
+
+#[test]
+fn addresses_sources_up_to_naga_s_32_bit_positions() {
+    assert_eq!(addressable(0), Ok(()), "an empty source");
+    assert_eq!(
+        addressable(4_294_967_295),
+        Ok(()),
+        "the largest 32-bit offset"
+    );
+    for past in [4_294_967_296, u64::MAX] {
+        let invalid = addressable(past).expect_err("past it");
+        assert_eq!(
+            invalid.to_string(),
+            format!("too large: {past} bytes, more than naga's 32-bit positions address"),
+            "refused before naga reads it, with no position"
+        );
+        assert_eq!(invalid.stage(), Stage::Size, "{invalid}");
+        assert_eq!(invalid.location(), None, "{invalid}");
+    }
+}
+
+#[test]
+fn names_the_file_before_the_position_or_the_stage() {
+    let positioned = refusal("fn f() -> f32 {\n    return 1u;\n}\n");
+    assert_eq!(
+        positioned.of_file("a.wgsl"),
+        "a.wgsl:2:12: invalid: Function [0] 'f' is invalid: The `return` expression Some([0]) does not match the declared return type Some([0]): at `1u`",
+        "the file, then the refusal whole"
+    );
+    let unplaced = addressable(4_294_967_296).expect_err("too large");
+    assert_eq!(
+        unplaced.of_file("a.wgsl"),
+        "a.wgsl: too large: 4294967296 bytes, more than naga's 32-bit positions address",
+        "a space after the name when there is no position"
+    );
+}
+
+#[test]
+fn places_a_validation_error_at_its_narrowest_span_in_any_order() {
+    let span = |start: u32, end: u32| naga::Span::new(start, end);
+    for (spans, expected, why) in [
+        (vec![], None, "no span"),
+        (
+            vec![naga::Span::UNDEFINED],
+            None,
+            "only a span that says nothing",
+        ),
+        (
+            vec![span(0, 40), span(10, 14)],
+            Some(span(10, 14)),
+            "widest first",
+        ),
+        (
+            vec![span(10, 14), span(0, 40)],
+            Some(span(10, 14)),
+            "narrowest first",
+        ),
+        (
+            vec![span(0, 40), naga::Span::UNDEFINED],
+            Some(span(0, 40)),
+            "a span that says nothing skipped",
+        ),
+        (
+            vec![span(0, 4), span(8, 12)],
+            Some(span(8, 12)),
+            "the last of a tie",
+        ),
+    ] {
+        assert_eq!(narrowest(spans.into_iter()), expected, "{why}");
+    }
+}
+
+#[test]
+fn refuses_a_source_too_deep_for_naga_before_naga_reads_it() {
+    // 4,097 operators: past the default depth, where naga would recurse 4,097 deep.
+    // The k-th `+` of line 2 is at column 4k + 10, after `    return x`.
+    let source = format!(
+        "fn f(x: u32) -> u32 {{\n    return x{};\n}}\n",
+        " + x".repeat(4_097)
+    );
+    let invalid = refusal(&source);
+    assert_eq!(invalid.stage(), Stage::Depth, "{invalid}");
+    assert_eq!(
+        invalid.location(),
+        Some(Location {
+            line: 2,
+            column: 4_097_u32 * 4 + 10
+        }),
+        "at the operator past the limit"
+    );
+    assert_eq!(
+        invalid.to_string(),
+        format!(
+            "2:{}: too deep: an expression deeper than 4096 levels, past which naga may exhaust its stack",
+            4_097_u32 * 4 + 10
+        ),
+        "{invalid}"
+    );
+    // 100 deep: a test thread's stack holds 276 levels in a debug build (measured
+    // 2026-11-24); the depths up to the limit need the stack computed from it.
+    let within = format!(
+        "fn f(x: u32) -> u32 {{\n    return x{};\n}}\n",
+        " + x".repeat(100)
+    );
+    assert_eq!(validate(&within), Ok(()), "100 deep, within the limit");
+}
+
+/// Each construct exactly at its default limit, in a valid module, counted by hand: the
+/// entry point's `fn` and its two `var` are declarations too.
+pub(super) fn at_the_limit() -> [(&'static str, String); 8] {
+    let main = "@compute @workgroup_size(1) fn main() { var x = 0u; var v = vec4<u32>(x); ";
+    let joined = |range: core::ops::Range<u32>, line: &dyn Fn(u32) -> String| {
+        range.map(line).collect::<Vec<_>>().concat()
+    };
+    let previous = |index: u32| index.saturating_sub(1);
+    [
+        // 4,096 operators in one expression.
+        ("binary", format!("{main}x = x{}; }}", " + x".repeat(4_096))),
+        ("prefix", format!("{main}x = {}x; }}", "~".repeat(4_096))),
+        (
+            "swizzle",
+            format!("{main}v = v{}; }}", ".xyzw".repeat(4_096)),
+        ),
+        // 1,024 links, a quarter of the depth.
+        (
+            "else if",
+            format!(
+                "{main}if x == 0u {{ x = 1u; }}{} }}",
+                joined(1..1_025, &|index| format!(
+                    " else if x == {index}u {{ x = 2u; }}"
+                ))
+            ),
+        ),
+        // 4,093 functions, `main` and its two `var`.
+        (
+            "functions",
+            format!(
+                "{}fn f0() -> u32 {{ return 1u; }}\n{main}x = f4092(); }}",
+                joined(1..4_093, &|index| format!(
+                    "fn f{index}() -> u32 {{ return f{}(); }}\n",
+                    previous(index)
+                ))
+            ),
+        ),
+        // 4,092 structures, a global `var`, `main` and its two `var`.
+        (
+            "structures",
+            format!(
+                "struct S0 {{ a: u32 }}\n{}var<private> s: S4091;\n{main}x = 1u; }}",
+                joined(1..4_092, &|index| format!(
+                    "struct S{index} {{ a: S{} }}\n",
+                    previous(index)
+                ))
+            ),
+        ),
+        // 4,093 `array`, `main` and its two `var`.
+        (
+            "inferred types",
+            format!(
+                "{main}let a0 = array(x); {} }}",
+                joined(1..4_093, &|index| format!(
+                    "let a{index} = array(a{});",
+                    previous(index)
+                ))
+            ),
+        ),
+        // 2,046 `const` with an `array` each, one alone, `main` and its two `var`: each
+        // `const` of an array counting two, one alone completes the 4,096.
+        (
+            "constants",
+            format!(
+                "const Z = 0u;\nconst A0 = array(1u);\n{}{main}x = 1u; }}",
+                joined(1..2_046, &|index| format!(
+                    "const A{index} = array(A{});\n",
+                    previous(index)
+                ))
+            ),
+        ),
+    ]
+}
+
+#[test]
+fn reads_every_construct_at_its_limit_without_exhausting_the_stack() {
+    // As broad as allowed, since 4,094 functions are more than the default breadth's 1,024.
+    for (construct, source) in at_the_limit() {
+        assert_eq!(
+            super::validate_within(&source, Depth::DEFAULT, crate::Breadth::MOST),
+            Ok(()),
+            "{construct}"
+        );
+    }
+    let [_, _, _, _, (_, functions), ..] = at_the_limit();
+    assert_eq!(
+        validate(&functions).map_err(|refused| refused.stage()),
+        Err(Stage::Breadth),
+        "too broad for the default"
+    );
+}
+
+#[test]
+fn holds_every_construct_of_the_corpus_exactly_at_its_limit() {
+    // Each fixture is read at the default depth and refused one below it, by the counter of
+    // its own construct: none sits short of its limit, nor reaches it through another.
+    use crate::depth::Construct::{Declarations, ElseIf, Expression};
+    let expected = [
+        ("binary", Expression, 4_095),
+        ("prefix", Expression, 4_095),
+        ("swizzle", Expression, 4_095),
+        // A quarter of the depth, rounded down.
+        ("else if", ElseIf, 1_023),
+        ("functions", Declarations, 4_095),
+        ("structures", Declarations, 4_095),
+        ("inferred types", Declarations, 4_095),
+        ("constants", Declarations, 4_095),
+    ];
+    assert_eq!(
+        at_the_limit().map(|(construct, _)| construct),
+        expected.map(|(construct, ..)| construct),
+        "one expected counter per fixture"
+    );
+    assert_eq!(
+        Depth::DEFAULT.levels(),
+        4_096,
+        "the limit the corpus is written for"
+    );
+    for ((construct, source), (_, counter, limit)) in at_the_limit().into_iter().zip(expected) {
+        assert_eq!(
+            crate::depth::scan(&source, 4_096, crate::Breadth::MOST),
+            Ok(()),
+            "{construct}: read at its limit"
+        );
+        assert_eq!(
+            crate::depth::scan(&source, 4_095, crate::Breadth::MOST)
+                .map_err(|deep| (deep.construct, deep.limit)),
+            Err((counter, limit)),
+            "{construct}: refused one below it, by its own counter"
+        );
+    }
+}
+
+#[test]
+fn validates_within_the_depth_given() {
+    let deep = |levels: usize| {
+        format!(
+            "fn f(x: u32) -> u32 {{ return x{}; }}",
+            " + x".repeat(levels)
+        )
+    };
+    let eight = Depth::at_most(8).expect("a depth");
+    assert_eq!(
+        super::validate_within(&deep(8), eight, crate::Breadth::DEFAULT),
+        Ok(()),
+        "at it"
+    );
+    // The ninth `+`, past the limit, is at column 4 × 9 + 28, after `{ return x`.
+    assert_eq!(
+        super::validate_within(&deep(9), eight, crate::Breadth::DEFAULT)
+            .map_err(|past| past.to_string()),
+        Err(
+            "1:64: too deep: an expression deeper than 8 levels, past which naga may exhaust its stack"
+                .to_owned()
+        ),
+        "past it"
+    );
+    // The deepest allowed, on its own stack: 1 GiB reserved.
+    assert_eq!(
+        super::validate_within(&deep(16_384), Depth::MOST, crate::Breadth::DEFAULT),
+        Ok(()),
+        "at the most"
+    );
+}
+
+#[test]
+fn says_a_refused_thread_with_its_stack_and_the_system_s_words() {
+    // A spawner refusing as a system short of address space would, with a control
+    // character in its words: the stack is the depth's, written as bytes.
+    let refuse: crate::depth::Spawn = |_, _, _| Err(std::io::Error::other("no\nroom"));
+    let refused = validate_spawned(VALID, Depth::DEFAULT, crate::Breadth::DEFAULT, refuse)
+        .expect_err("refused");
+    assert_eq!(
+        (refused.stage(), refused.location()),
+        (Stage::Thread, None),
+        "{refused}"
+    );
+    assert_eq!(
+        refused.of_file("a.wgsl"),
+        "a.wgsl: no thread: the system refused a thread of 268697600 bytes of stack for naga: \
+         no\\u{a}room",
+        "one line, the file named"
+    );
+    assert_eq!(
+        validate_spawned(VALID, Depth::MOST, crate::Breadth::DEFAULT, refuse)
+            .expect_err("refused")
+            .to_string(),
+        "no thread: the system refused a thread of 1074003968 bytes of stack for naga: \
+         no\\u{a}room",
+        "the stack of the depth asked"
+    );
+}
+
+#[test]
+fn refuses_a_source_too_broad_for_naga_before_naga_reads_it() {
+    let narrow = crate::Breadth::at_most(64).expect("a breadth");
+    let functions = "fn f() {}\nfn g() {}\n";
+    assert_eq!(
+        super::validate_within(functions, Depth::DEFAULT, narrow)
+            .map_err(|refused| refused.to_string()),
+        Err(
+            "2:1: too broad: more functions than 1, past which naga's parse slows with the \
+             square of them"
+                .to_owned()
+        ),
+        "a second function"
+    );
+    let body = format!(
+        "fn f() {{{}}}",
+        (0..16_u32).fold(String::new(), |mut text, index| {
+            // Writing to a String cannot fail.
+            let _written = write!(text, " let x{index} = 1u;");
+            text
+        })
+    );
+    let refused = super::validate_within(&body, Depth::DEFAULT, narrow).expect_err("too broad");
+    assert_eq!(refused.stage(), Stage::Breadth, "{refused}");
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "1:{}: too broad: more tokens in one function's body or in the module outside every \
+             function than 64, past which naga's parse slows with the square of them",
+            body.rfind(';').expect("a statement") + 1
+        ),
+        "the body's 65th token, the 16th statement's `;`"
+    );
+    assert_eq!(
+        super::validate_within(&body, Depth::DEFAULT, crate::Breadth::DEFAULT),
+        Ok(()),
+        "within the default"
+    );
+}
+
+/// The refusal Metal's compiler gives a kernel nested deeper than its translation allows,
+/// as wgpu passes it on (measured on an Apple M2 Pro, 2026-11-27): the one device error a
+/// kernel at the depth limit may meet, after naga's writer has run.
+const METAL_REFUSES: &str = "fatal error: bracket nesting level exceeded maximum of 256";
+
+#[test]
+fn compiles_each_construct_at_its_limit_as_its_backend_does() {
+    // Every construct of the corpus through the kernel's naga walks and the driver's
+    // compiler, on a device as broad as the corpus. On Metal (measured on an Apple M2 Pro,
+    // 2026-11-27), the four nested deepest in its translation are refused by its own
+    // compiler; every other backend is expected to compile all eight, unproven until CI runs
+    // lavapipe (Vulkan) and the Windows job WARP (DirectX 12, roadmap #53 step 2).
+    let metal_refuses = ["binary", "prefix", "else if", "constants"];
+    let gpu = crate::Gpu::open(wgpu::Backends::all(), crate::Limits::WebGpu)
+        .expect("a GPU of its own")
+        .reading_broad_at_most(crate::Breadth::MOST);
+    let metal = gpu.adapter().ends_with("(metal)");
+    for (construct, source) in at_the_limit() {
+        // Run once where it compiles: some drivers (lavapipe among them) compile a pipeline
+        // only when it is first dispatched, so that a compile alone proves less (finding
+        // A11-5 of the second deep review of WGSL block 1). The kernels bind nothing, so the
+        // run proves the driver's path, not a value: one written would change the counts
+        // each fixture is held to.
+        let compiled = crate::Kernel::new(&gpu, &source, "main")
+            .and_then(|kernel| kernel.run(&[], crate::Workgroups(1, 1, 1)).map(drop));
+        if metal && metal_refuses.contains(&construct) {
+            assert!(
+                matches!(
+                    &compiled,
+                    Err(crate::RunError::Device { why, .. }) if why.contains(METAL_REFUSES)
+                ),
+                "{construct} on {}: refused by Metal's compiler alone: {compiled:?}",
+                gpu.adapter()
+            );
+        } else {
+            assert_eq!(
+                compiled,
+                Ok(()),
+                "{construct} on {}: compiled, and run",
+                gpu.adapter()
+            );
+        }
+    }
+}
+
+/// A kernel of one expression `levels` deep.
+fn deep_kernel(levels: usize) -> String {
+    format!(
+        "@group(0) @binding(0) var<storage, read_write> o: array<u32>;
+@compute @workgroup_size(1) fn main() {{ var x = o[0]; x = x{}; o[0] = x; }}",
+        " + x".repeat(levels)
+    )
+}
+
+#[test]
+fn compiles_a_kernel_deeper_than_the_default_stack_holds_as_its_backend_does() {
+    // Deeper than 256 MiB hold in a debug build (25,785 bytes a level, measured 2026-11-25,
+    // so about 10,400 levels): compiled on the larger stack of its depth, naga's writer
+    // included, then refused by Metal's own compiler (measured on an Apple M2 Pro,
+    // 2026-11-27), and expected compiled on every other backend (unproven until CI runs them).
+    let deeper = crate::Gpu::open(wgpu::Backends::all(), crate::Limits::WebGpu)
+        .expect("a GPU of its own")
+        .reading_at_most(Depth::at_most(12_000).expect("a depth"));
+    let compiled = crate::Kernel::new(&deeper, &deep_kernel(12_000), "main").map(drop);
+    if deeper.adapter().ends_with("(metal)") {
+        assert!(
+            matches!(
+                &compiled,
+                Err(crate::RunError::Device { why, .. })
+                    if why.contains(METAL_REFUSES)
+            ),
+            "12,000 deep on {}: refused by Metal's compiler alone: {compiled:?}",
+            deeper.adapter()
+        );
+    } else {
+        assert!(
+            matches!(compiled, Ok(())),
+            "12,000 deep on {}: compiled: {compiled:?}",
+            deeper.adapter()
+        );
+    }
+}
+
+#[test]
+fn counts_lines_at_line_feeds_and_columns_in_bytes() {
+    for (source, at, line, column, why) in [
+        ("a\rb\rc", 4, 1, 5, "a carriage return alone starts no line"),
+        (
+            "a\r\nb",
+            3,
+            2,
+            1,
+            "a carriage return and a line feed start one",
+        ),
+        (
+            "\u{e9}x",
+            2,
+            1,
+            3,
+            "a character beyond ASCII counts for each of its bytes",
+        ),
+        ("ab\ncd", 4, 2, 2, "a later line, from its own start"),
+    ] {
+        assert_eq!(
+            super::location_of(source, at),
+            Location { line, column },
+            "{why}"
+        );
+    }
+}
+
+/// What a loop with no way out at `at` (`<line>:<column>`) is refused as.
+fn endless_at(at: &str) -> String {
+    format!(
+        "{at}: invalid: a loop with no way out (no break of its own, break if or return), \
+         which WGSL refuses as obviously infinite"
+    )
+}
+
+#[test]
+fn naga_lets_a_loop_with_no_way_out_through() {
+    // The gap the rule fills: should naga refuse it one day, the rule only repeats it.
+    let module = naga::front::wgsl::parse_str("fn f() { loop {} }").expect("parsed");
+    assert!(
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::default()
+        )
+        .validate(&module)
+        .is_ok(),
+        "naga's validator accepts it"
+    );
+}
+
+#[test]
+fn refuses_a_loop_with_no_way_out_at_its_position() {
+    assert_eq!(
+        refusal("fn f() {\n    loop {}\n}\n").to_string(),
+        endless_at("2:5"),
+        "the loop's own line and column"
+    );
+}
+
+#[test]
+fn refuses_every_form_of_a_loop_with_no_way_out() {
+    for (source, why) in [
+        ("fn f() {\n    for (;;) {}\n}\n", "a for with no condition"),
+        (
+            "fn f() {\n    loop { loop { break; } }\n}\n",
+            "its only break that of a nested loop",
+        ),
+        (
+            "fn f(x: u32) {\n    loop { switch x { default { break; } } }\n}\n",
+            "its only break that of a switch",
+        ),
+        (
+            "@fragment\nfn main() {\n    loop { discard; }\n}\n",
+            "a discard, whose behavior is to go on",
+        ),
+        (
+            "fn helper() {\n    loop {}\n}\n@compute @workgroup_size(1) fn main() {}\n",
+            "in a function no entry point calls",
+        ),
+    ] {
+        let at = if source.starts_with("@fragment") {
+            "3:5"
+        } else {
+            "2:5"
+        };
+        assert_eq!(refusal(source).to_string(), endless_at(at), "{why}");
+    }
+}
+
+#[test]
+fn accepts_every_loop_that_has_a_way_out() {
+    for (source, why) in [
+        ("fn f() { loop { break; } }", "a break"),
+        (
+            "fn f(c: bool) { loop { if c { break; } } }",
+            "a break in an if",
+        ),
+        (
+            "fn f(c: bool) { loop { continuing { break if c; } } }",
+            "a break if",
+        ),
+        ("fn f() { loop { return; } }", "a return"),
+        (
+            "fn f() { loop { loop { return; } } }",
+            "a return in a nested loop",
+        ),
+        (
+            "fn f(x: u32) { loop { switch x { default { return; } } } }",
+            "a return in a switch",
+        ),
+        (
+            "fn f() { while true {} }",
+            "a while, whose condition breaks",
+        ),
+        (
+            "fn f() { for (var i = 0u; i < 4u; i++) {} }",
+            "a for with a condition",
+        ),
+    ] {
+        assert_eq!(validate(source), Ok(()), "{why}");
+    }
+}
+
+#[test]
+fn names_the_first_loop_with_no_way_out_in_the_file() {
+    // naga's arena holds the helper's function before the entry point's, the source the
+    // other way round.
+    assert_eq!(
+        refusal(
+            "@compute @workgroup_size(1) fn main() {\n    loop {}\n}\nfn helper() {\n    loop {}\n}\n"
+        )
+        .to_string(),
+        endless_at("2:5"),
+        "the entry point's, first in the file"
+    );
+}
+
+#[test]
+fn refuses_a_panic_of_naga_with_its_message_made_safe() {
+    // `resume_unwind` unwinds as a panic of naga would, without the panic hook, so that the
+    // test prints nothing (finding A13-8 of the second deep review of WGSL block 1).
+    let unwinding = |payload: Box<dyn core::any::Any + Send>| {
+        let mut payload = Some(payload);
+        caught(&mut || {
+            if let Some(payload) = payload.take() {
+                std::panic::resume_unwind(payload);
+            }
+        })
+        .map_err(|refused| refused.to_string())
+    };
+    assert_eq!(
+        unwinding(Box::new("index out of bounds")),
+        Err("naga panicked: index out of bounds".to_owned()),
+        "a message of text, as panic! gives with no argument"
+    );
+    assert_eq!(
+        unwinding(Box::new(String::from("arena: 7 of 3"))),
+        Err("naga panicked: arena: 7 of 3".to_owned()),
+        "a formatted message, as panic! gives with arguments"
+    );
+    assert_eq!(
+        unwinding(Box::new(7_u32)),
+        Err("naga panicked: a panic with no message".to_owned()),
+        "a payload that is no text"
+    );
+    assert_eq!(
+        unwinding(Box::new("two\nlines\u{1b}[31m")),
+        Err("naga panicked: two\\u{a}lines\\u{1b}[31m".to_owned()),
+        "a message made safe: one line, no control"
+    );
+    assert_eq!(
+        caught(&mut || {}),
+        Ok(()),
+        "a work that does not panic, its result its own"
+    );
+}
+
+#[test]
+fn says_a_panic_of_naga_as_its_stage_with_no_position() {
+    assert_eq!(
+        Invalid {
+            stage: Stage::Panic,
+            location: None,
+            message: "boom".to_owned(),
+        }
+        .to_string(),
+        "naga panicked: boom",
+        "the stage's words, then naga's message"
+    );
+}
+
+#[test]
+fn ends_a_refusal_with_the_first_line_of_the_source_at_fault() {
+    // naga names what it refuses by its arena handles (`Function [0]`, `Some([2])`): the
+    // source says it in its own words (finding A8-3 of the second deep review of WGSL
+    // block 1).
+    assert_eq!(
+        refusal("fn f() -> f32 {\n    return vec2<f32>(\n        1.0,\n        2.0);\n}\n")
+            .to_string(),
+        "2:12: invalid: Function [0] 'f' is invalid: The `return` expression Some([2]) does not \
+         match the declared return type Some([0]): at `vec2<f32>(`",
+        "a span of several lines, its first only"
+    );
+    let source = "a\u{1b}[31m b";
+    assert_eq!(
+        excerpt(source, Some(naga::Span::new(0, 6))),
+        ": at `a\\u{1b}[31m`",
+        "made safe: no control reaches the terminal"
+    );
+    assert_eq!(excerpt(source, None), "", "no span, no excerpt");
+    assert_eq!(
+        excerpt(source, Some(naga::Span::new(6, 7))),
+        "",
+        "a span of blanks says nothing"
+    );
+    assert_eq!(
+        excerpt(source, Some(naga::Span::new(4, 99))),
+        "",
+        "a span past the source, which naga's is not, says nothing rather than fail"
+    );
+}
+
+#[test]
+fn bounds_a_source_once_for_the_command_line_and_the_library() {
+    // One bound, one clause (finding D8-n4 of the second deep review of WGSL block 1): the
+    // largest 32-bit offset, counted independently here.
+    assert_eq!(
+        MOST_ADDRESSABLE,
+        u64::from(u32::MAX),
+        "the largest 32-bit offset"
+    );
+    assert_eq!(
+        crate::cli::MAX_SOURCE_BYTES,
+        MOST_ADDRESSABLE,
+        "the command line's bound"
+    );
+    assert_eq!(addressable(MOST_ADDRESSABLE), Ok(()), "at the bound");
+    assert_eq!(
+        addressable(MOST_ADDRESSABLE.saturating_add(1)).map_err(|refused| refused.to_string()),
+        Err("too large: 4294967296 bytes, more than naga's 32-bit positions address".to_owned()),
+        "one byte past it"
+    );
+}
+
+#[test]
+fn reads_an_expression_at_its_limit_inside_a_chain_at_its_own() {
+    // Both at once, the mix the stack's margin is narrowest for: 1.82 against 2.5 for one
+    // construct alone (finding A16-6 of the second deep review of WGSL block 1), read within
+    // the depth's stack in the build that takes the most a level, a debug one.
+    let deepest = format!("x = x{};", " + x".repeat(4_096));
+    let links = (1..1_024_u32).fold(String::new(), |mut links, index| {
+        // Writing to a String cannot fail.
+        let _written = write!(links, " else if x == {index}u {{ x = 2u; }}");
+        links
+    });
+    let source = format!(
+        "@compute @workgroup_size(1) fn main() {{ var x = 0u; if x == 0u {{ x = 1u; }}{links} \
+         else if x == 1024u {{ {deepest} }} }}"
+    );
+    assert_eq!(validate(&source), Ok(()), "read on its stack, whole");
+}
+
+#[test]
+fn refuses_ordinary_shaders_at_the_smallest_depths_as_their_doc_says() {
+    // Depths 1 to 5 (finding A5-17 of the second deep review of WGSL block 1), each outcome
+    // whole: `Depth`'s doc says what a small depth refuses (finding D16-n4).
+    let storage = "@group(0) @binding(0) var<storage, read_write> o: array<u32>;\n\
+                   @compute @workgroup_size(1) fn main() { o[0] = 1u; }\n";
+    let chain = "fn f(x: u32) -> u32 { if x == 0u { return 1u; } else if x == 1u { return 2u; } \
+                 return 3u; }\n";
+    let plain = "fn f() -> u32 { return 1u; }\n";
+    let expression = |levels: u32, column: u32| {
+        Err(format!(
+            "1:{column}: too deep: an expression deeper than {levels} levels, past which naga may \
+             exhaust its stack"
+        ))
+    };
+    let no_link = Err(
+        "1:54: too deep: a chain of `else if` longer than 0 links, past which naga \
+                       may exhaust its stack"
+            .to_owned(),
+    );
+    for (levels, said) in [
+        (1, [Ok(()), expression(1, 26), no_link.clone()]),
+        (2, [Ok(()), expression(2, 46), no_link.clone()]),
+        (3, [Ok(()), expression(3, 56), no_link]),
+        (4, [Ok(()), expression(4, 60), Ok(())]),
+        (5, [Ok(()), Ok(()), Ok(())]),
+    ] {
+        let depth = Depth::at_most(levels).expect("a depth");
+        let got = [plain, storage, chain].map(|source| {
+            super::validate_within(source, depth, crate::Breadth::DEFAULT)
+                .map_err(|refused| refused.to_string())
+        });
+        assert_eq!(
+            got, said,
+            "at depth {levels}: a plain function, a storage binding, a chain"
+        );
+    }
+}
+
+#[test]
+fn says_each_construct_past_its_limit_whole() {
+    // Each construct the depth bounds, refused at a depth of 8 with its own words, unit and
+    // position (finding A8-10 of the second deep review of WGSL block 1).
+    let depth = Depth::at_most(8).expect("a depth");
+    let links = format!(
+        "fn f(x: u32) -> u32 {{ if x == 0u {{ return 1u; }}{} return 3u; }}\n",
+        " else if x == 1u { return 2u; }".repeat(3)
+    );
+    let declarations = (0..9_u32).fold(String::new(), |mut text, index| {
+        // Writing to a String cannot fail.
+        let _written = writeln!(text, "const a{index} = 1u;");
+        text
+    });
+    let braces = format!("fn f() {}{}\n", "{".repeat(128), "}".repeat(128));
+    for (source, said) in [
+        (
+            links,
+            "1:116: too deep: a chain of `else if` longer than 2 links, past which naga may \
+             exhaust its stack",
+        ),
+        (
+            declarations,
+            "9:1: too deep: more declarations and type constructors than 8, past which naga may \
+             exhaust its stack",
+        ),
+        (
+            braces,
+            "1:135: too deep: braces nested deeper than 127 levels, past which naga refuses the \
+             source",
+        ),
+    ] {
+        assert_eq!(
+            super::validate_within(&source, depth, crate::Breadth::DEFAULT)
+                .map_err(|refused| refused.to_string()),
+            Err(said.to_owned()),
+            "{said}"
+        );
+    }
+}

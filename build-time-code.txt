@@ -1,5 +1,5 @@
 # The register of third-party code that runs at build time: every build script and
-# procedural macro of a crate either Cargo workspace builds, at its exact version, with what
+# procedural macro of a crate any Cargo workspace builds, at its exact version, with what
 # it does (reviewed 2026-11-19: none downloads, uses the network or writes outside its
 # OUT_DIR). `cargo xtask check` refuses an unreviewed one and a stale line, so that a new
 # crate or a new version (a Dependabot update) is refused until reviewed: refused, not kept
@@ -14,6 +14,7 @@ crunchy@0.2.4 (build script) -- Generates unrolling macros into OUT_DIR/lib.rs; 
 document-features@0.2.12 (proc macro) -- Reads the calling crate's Cargo.toml (or Cargo.toml.orig) from CARGO_MANIFEST_DIR to render feature docs; read-only, no process or network; reads no CARGO_PKG_VERSION of the crate it expands in (CARGO_MANIFEST_DIR is its one variable, and it renders the manifest's features, not its version).
 getrandom@0.4.3 (build script) -- Reads CARGO_CFG_SANITIZE and sets a cfg when the memory sanitizer is on; nothing else.
 libc@0.2.191 (build script) -- Probes `rustc --version` (honors RUSTC_WRAPPER) and reads target cfgs plus libc config vars to emit cfgs; runs emcc/freebsd-version only for Emscripten/FreeBSD-CI builds.
+libfuzzer-sys@0.4.13 (build script) -- Unless CUSTOM_LIBFUZZER_PATH names a prebuilt libFuzzer to link (then only emits link-search and link-lib lines), compiles the crate's own vendored libFuzzer C++ sources (libfuzzer/*.cpp, read from its package) with the cc crate as C++17 into OUT_DIR's libfuzzer.a; no network, no write outside OUT_DIR; only with its default `link_libfuzzer` feature, which the WGSL fuzzing workspace keeps.
 libm@0.2.16 (build script) -- Reads Cargo target/feature env vars, OPT_LEVEL and ENSURE_NO_PANIC to emit cfgs; no process, file writes or network.
 naga@30.0.2 (build script) -- Only cfg_aliases! expansion: emits cfg aliases from features and target cfgs.
 num-traits@0.2.19 (build script) -- autocfg compiles a one-line probe with rustc into OUT_DIR to detect total_cmp; nothing else.

@@ -1,0 +1,339 @@
+//! Tests of the WGSL gate: the valid shaders validated together, each invalid fixture
+//! alone and required refused, every way it can fail said.
+
+use crate::steps::Failure;
+use crate::tests::passing;
+use crate::{COPIES, INVALID_SHADERS, copies_gate, wgsl_command, wgsl_gate};
+
+/// The command validating the fixture of a rule broken alone, the one these tests break.
+fn refusal() -> String {
+    let [_, (invalid, _)] = INVALID_SHADERS;
+    wgsl_command(&[invalid]).line()
+}
+
+/// The refusal of the gate saying `problems`.
+fn refused(problems: &[String]) -> Result<(), Failure> {
+    crate::steps::verdict(
+        "every WGSL shader valid, the invalid fixtures refused",
+        problems.to_vec(),
+    )
+}
+
+#[test]
+fn validates_the_tracked_shaders_with_wgsl_test_at_its_locked_versions() {
+    assert_eq!(
+        wgsl_command(&["a.wgsl", "b.wgsl"]).line(),
+        "cargo run --manifest-path tooling/wgsl/Cargo.toml --package wgsl-test --locked --quiet \
+         -- validate a.wgsl b.wgsl",
+        "the WGSL tools workspace's own build"
+    );
+    assert_eq!(
+        INVALID_SHADERS,
+        [
+            ("tooling/wgsl/wgsl-test/tests/fixtures/endless.wgsl", "5:5"),
+            ("tooling/wgsl/wgsl-test/tests/fixtures/invalid.wgsl", "4:12")
+        ],
+        "the fixtures wgsl-test's tests require refused, where each is: a loop with no way \
+         out, which naga lets through, and a rule broken, which it refuses"
+    );
+    let mut fake = passing();
+    assert_eq!(wgsl_gate(&mut fake), Ok(()), "{:?}", fake.ran);
+    let validated = wgsl_command(&["crates/visual-core/src/display.wgsl"]).line();
+    assert!(
+        fake.ran.contains(&validated) && fake.ran.contains(&refusal()),
+        "the valid shaders together, the fixture alone: {:?}",
+        fake.ran
+    );
+}
+
+#[test]
+fn says_the_valid_shaders_refused() {
+    let mut fake = passing();
+    let validated = wgsl_command(&["crates/visual-core/src/display.wgsl"]).line();
+    fake.fail = Some(validated.clone());
+    assert_eq!(
+        wgsl_gate(&mut fake),
+        refused(&[format!("`{validated}` exited with code 3")]),
+        "wgsl-test said each problem itself"
+    );
+}
+
+#[test]
+fn validates_nothing_together_when_only_fixtures_are_tracked() {
+    let mut fake = passing();
+    drop(fake.files.remove("crates/visual-core/src/display.wgsl"));
+    assert_eq!(wgsl_gate(&mut fake), Ok(()));
+    let alone: Vec<String> = INVALID_SHADERS
+        .iter()
+        .map(|&(shader, _)| wgsl_command(&[shader]).line())
+        .collect();
+    assert!(
+        !fake
+            .ran
+            .iter()
+            .any(|line| line.contains("validate") && !alone.contains(line)),
+        "no run without a valid shader to give it, each fixture validated alone: {:?}",
+        fake.ran
+    );
+}
+
+#[test]
+fn requires_each_invalid_fixture_tracked_and_refused() {
+    let [_, (invalid, _)] = INVALID_SHADERS;
+    let mut untracked = passing();
+    drop(untracked.files.remove(invalid));
+    assert_eq!(
+        wgsl_gate(&mut untracked),
+        refused(&[format!(
+            "{invalid} belongs to INVALID_SHADERS but is not tracked: add it (see: git add --force \
+             -- ':/{invalid}'), or remove it"
+        )]),
+        "a stale entry"
+    );
+    let mut accepted = passing();
+    drop(accepted.files.remove(&format!("rejects {}", refusal())));
+    assert_eq!(
+        wgsl_gate(&mut accepted),
+        refused(&[format!(
+            "{invalid} belongs to INVALID_SHADERS but is valid: make it invalid at 4:12 again, \
+             or remove it from INVALID_SHADERS"
+        )]),
+        "a fixture turned valid"
+    );
+}
+
+#[test]
+fn says_what_wgsl_test_wrote_of_an_invalid_fixture_refused_otherwise() {
+    let [_, (invalid, _)] = INVALID_SHADERS;
+    let mut silent = passing();
+    drop(silent.files.remove(&format!("stdout {}", refusal())));
+    let mut other_name = passing();
+    drop(other_name.files.insert(
+        format!("stdout {}", refusal()),
+        "other.wgsl:1:1: invalid: x\n".to_owned(),
+    ));
+    let mut two_lines = passing();
+    drop(two_lines.files.insert(
+        format!("stdout {}", refusal()),
+        format!("{invalid}:4:12: invalid: x\n{invalid}:4:12: invalid: y\n"),
+    ));
+    let answer = |line: String| {
+        let mut fake = passing();
+        drop(fake.files.insert(format!("stdout {}", refusal()), line));
+        fake
+    };
+    let parsed = answer(format!("{invalid}:4:12: parse error: x\n"));
+    let elsewhere = answer(format!("{invalid}:4:11: invalid: x\n"));
+    let unread = answer(format!("{invalid}: cannot read: x\n"));
+    let wrote = |what: &str| {
+        format!(
+            "{invalid}: refused, but not by naga's validator at 4:12 alone, as \
+             INVALID_SHADERS lists it: wgsl-test wrote {what}; make it invalid at 4:12 again, \
+             or change its place in INVALID_SHADERS"
+        )
+    };
+    for (mut fake, problem, why) in [
+        (
+            silent,
+            wrote("nothing on stdout"),
+            "refused without its problem line",
+        ),
+        (
+            other_name,
+            wrote("\"other.wgsl:1:1: invalid: x\""),
+            "a line naming another file",
+        ),
+        (
+            two_lines,
+            wrote(&format!(
+                "\"{invalid}:4:12: invalid: x\\u{{a}}{invalid}:4:12: invalid: y\""
+            )),
+            "two lines for one file",
+        ),
+        (
+            parsed,
+            wrote(&format!("\"{invalid}:4:12: parse error: x\"")),
+            "refused by the parser, not the validator",
+        ),
+        (
+            elsewhere,
+            wrote(&format!("\"{invalid}:4:11: invalid: x\"")),
+            "refused at another place",
+        ),
+        (
+            unread,
+            wrote(&format!("\"{invalid}: cannot read: x\"")),
+            "not read",
+        ),
+        (
+            answer(format!("{invalid}:4:12: invalid: \u{1b}[2J\n")),
+            String::new(),
+            "its own line, whatever naga says",
+        ),
+    ] {
+        let expected = if problem.is_empty() {
+            Ok(())
+        } else {
+            refused(&[problem])
+        };
+        assert_eq!(wgsl_gate(&mut fake), expected, "{why}");
+    }
+    let mut forged = answer(format!(
+        "{invalid}:4:11: invalid: \u{1b}[2J\nerror: forged\n"
+    ));
+    assert_eq!(
+        wgsl_gate(&mut forged),
+        refused(&[wrote(&format!(
+            "\"{invalid}:4:11: invalid: \\u{{1b}}[2J\\u{{a}}error: forged\""
+        ))]),
+        "what wgsl-test wrote, escaped"
+    );
+}
+
+#[test]
+fn says_an_invalid_fixture_wgsl_test_did_not_validate_with_its_failure() {
+    let [_, (invalid, _)] = INVALID_SHADERS;
+    let mut usage = passing();
+    drop(usage.files.remove(&format!("rejects {}", refusal())));
+    usage.refuse = Some(refusal());
+    drop(usage.files.insert(
+        format!("stderr {}", refusal()),
+        "error: unknown argument \"-x\"\n".to_owned(),
+    ));
+    assert_eq!(
+        wgsl_gate(&mut usage),
+        refused(&[format!(
+            "{invalid}: wgsl-test did not validate it: `{}` exited with code 2: error: unknown \
+             argument \"-x\"",
+            refusal()
+        )]),
+        "a usage error, with wgsl-test's own line"
+    );
+}
+
+#[test]
+fn says_every_problem_at_once_and_why_the_shaders_cannot_be_listed() {
+    let mut both = passing();
+    let validated = wgsl_command(&["crates/visual-core/src/display.wgsl"]).line();
+    both.fail = Some(validated.clone());
+    drop(both.files.remove(&format!("rejects {}", refusal())));
+    let [_, (invalid, _)] = INVALID_SHADERS;
+    assert_eq!(
+        wgsl_gate(&mut both),
+        refused(&[
+            format!("`{validated}` exited with code 3"),
+            format!(
+                "{invalid} belongs to INVALID_SHADERS but is valid: make it invalid at 4:12 again, \
+             or remove it from INVALID_SHADERS"
+            ),
+        ]),
+        "the valid ones' failure and the fixture's"
+    );
+    let mut unlisted = passing();
+    unlisted.broken = Some("list *.wgsl".to_owned());
+    assert_eq!(
+        wgsl_gate(&mut unlisted),
+        Err(Failure {
+            summary: "cannot list the WGSL shaders: `git ls-files -- *.wgsl` exited with code \
+                      128: fatal: not a git repository"
+                .to_owned(),
+            details: vec![],
+            usage: false,
+        }),
+        "git's failure, naming what it listed"
+    );
+}
+
+#[test]
+fn requires_each_copy_identical_to_its_original() {
+    assert_eq!(
+        COPIES,
+        [
+            (
+                "tooling/wgsl/wgsl-test/tests/data/safe-message-vectors.json",
+                "spec/safe-message-vectors.json"
+            ),
+            (
+                "tooling/wgsl/wgsl-test/tests/data/test-matrix.json",
+                "conformance/test-matrix.json"
+            )
+        ],
+        "the shared vectors of the safe message rule, and the shared test matrix"
+    );
+    let same = ("{}\n".to_owned(), "{}\n".to_owned());
+    assert_eq!(
+        copies_gate(&[same.clone(), same.clone()]),
+        Ok(()),
+        "identical"
+    );
+    let [(copy, original), (matrix, matrix_original)] = COPIES;
+    assert_eq!(
+        copies_gate(&[same, ("{}".to_owned(), "{}\n".to_owned())]),
+        crate::steps::verdict(
+            "every copy the WGSL tools hold identical to the project's file",
+            vec![format!(
+                "{matrix} differs from {matrix_original}, which it copies: copy \
+                 {matrix_original} over it"
+            )],
+        ),
+        "the second copy read too"
+    );
+    for (texts, why) in [
+        (("{}".to_owned(), "{}\n".to_owned()), "a byte missing"),
+        (("{}\r\n".to_owned(), "{}\n".to_owned()), "another line end"),
+    ] {
+        assert_eq!(
+            copies_gate(&[texts]),
+            crate::steps::verdict(
+                "every copy the WGSL tools hold identical to the project's file",
+                vec![format!(
+                    "{copy} differs from {original}, which it copies: copy {original} over it"
+                )],
+            ),
+            "{why}"
+        );
+    }
+    let mut fake = passing();
+    drop(
+        fake.files
+            .insert(copy.to_owned(), "{\"x\": 1}\n".to_owned()),
+    );
+    let ran = |checked: &mut crate::tests::Fake| {
+        crate::actions::run_action(
+            &crate::Action::WgslCopiesGate,
+            checked,
+            &mut Vec::new(),
+            &mut None,
+        )
+    };
+    assert_eq!(
+        ran(&mut passing()),
+        Ok(()),
+        "the copy and its original, read"
+    );
+    assert_eq!(
+        ran(&mut fake),
+        Err(Failure {
+            summary: format!(
+                "every copy the WGSL tools hold identical to the project's file: {copy} differs \
+                 from {original}, which it copies: copy {original} over it"
+            ),
+            details: vec![],
+            usage: false,
+        }),
+        "a copy changed, refused"
+    );
+    for missing in [copy, original] {
+        let mut unread = passing();
+        drop(unread.files.remove(missing));
+        assert_eq!(
+            ran(&mut unread),
+            Err(Failure {
+                summary: format!("cannot read {missing}: missing"),
+                details: vec![],
+                usage: false,
+            }),
+            "{missing} unread, named"
+        );
+    }
+}

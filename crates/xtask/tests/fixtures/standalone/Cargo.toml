@@ -1,0 +1,11 @@
+# A workspace of its own, outside the project's, of manifests only: xtask's tests read what
+# the real `cargo metadata --no-deps` says of it. Its crates take the names and places of the
+# WGSL tools and of a crate of the project, and hold what the WGSL tools' standalone gate
+# must refuse and accept.
+[workspace]
+members = [
+    "tooling/wgsl/wgsl-test",
+    "tooling/wgsl/fuzz",
+    "crates/visual-core",
+]
+resolver = "3"

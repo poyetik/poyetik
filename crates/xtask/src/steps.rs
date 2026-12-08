@@ -8,16 +8,16 @@ use crate::rust_source::RustSource;
 use crate::{
     cli::Revision,
     corpus::corpus_steps,
-    parts::{MUTATION_SHARDS, Part, Role, Setup, Shard},
+    parts::{MUTATION_SHARDS, Part, Role, Setup, Shard, apart_mutation},
     preflight::GpuDriver,
     reviews::STRYKER_CONFIG,
     unsafety::{ASSEMBLY_FILES, UNSAFE_FILES},
     workspace::{
-        CHANGES_DIFF, CONFORMANCE_EXPORT, COVERAGE_DIR, CargoWorkspace, Coverage, Extent,
-        MUTANTS_OUT, Measured, Mode, NATIVE_PACKAGES, NATIVE_TARGETS, NIGHTLY_TOOLCHAIN, PACKAGES,
-        PORTABILITY_PACKAGES, PORTABILITY_TARGETS, Package, RUST_CRATES, RustCrate,
-        STRYKER_INCREMENTAL, VISUAL_EXPORT, build_outputs, needed_builds, package_args,
-        typescript_reports,
+        ApartWorkspace, CHANGES_DIFF, CONFORMANCE_EXPORT, COVERAGE_DIR, CargoWorkspace, Checked,
+        Coverage, Extent, FUZZ_WORKSPACE, MUTANTS_OUT, Measured, Mode, NATIVE_PACKAGES,
+        NATIVE_TARGETS, NIGHTLY_TOOLCHAIN, PACKAGES, PORTABILITY_PACKAGES, PORTABILITY_TARGETS,
+        Package, RUST_CRATES, RustCrate, STRYKER_INCREMENTAL, VISUAL_EXPORT, WINDOWS_TARGET,
+        build_outputs, needed_builds, package_args, typescript_reports,
     },
 };
 
@@ -118,10 +118,19 @@ pub enum Action {
     /// [`MUTANTS_OUT`], then the doc-test pass of the
     /// mutants it missed (`mutants_with_doc_tests`, `doc_test_pass_command`).
     RustMutants(Cmd),
-    /// Run every mutant of the GPU workspace ([`gpu_mutants_command`]), then write its
-    /// unviable mutants, their paths from the root, to
-    /// [`GPU_UNVIABLE_REPORT`](crate::workspace::GPU_UNVIABLE_REPORT).
-    GpuMutants,
+    /// Run the mutants of a workspace apart ([`scoped_apart_mutants_command`]): every one, or
+    /// those the cargo-mutants arguments of its scope select (`--package`, `--file`), then
+    /// write its unviable mutants, their paths from the root, to its own report
+    /// ([`ApartWorkspace::unviable_report`]).
+    ApartMutants(ApartWorkspace, Vec<String>),
+    /// Validate every tracked WGSL shader, the invalid fixtures refused ([`crate::wgsl_gate`]).
+    WgslGate,
+    /// Require each copy of the project's files the WGSL tools hold identical to its
+    /// original ([`crate::copies_gate`]).
+    WgslCopiesGate,
+    /// Fuzz a program of the WGSL tools' fuzzing workspace ([`fuzz_command`]), every
+    /// tracked WGSL shader a seed.
+    WgslFuzz(FuzzTarget),
     /// Run cargo-mutants on the changes of [`Mode::Changes`]: the diff since the merge base
     /// of [`MUTATION_BASES`](crate::workspace::MUTATION_BASES), written to [`CHANGES_DIFF`]; nothing when there is no change.
     RustMutantsOfChanges {
@@ -268,8 +277,8 @@ pub enum Action {
     /// ([`pin_gate`](crate::dependencies::pin_gate)).
     PinGate,
     /// Require every third-party build script and procedural macro to be reviewed
-    /// ([`build_time_gate`](crate::dependencies::build_time_gate)), and the crates both
-    /// Cargo workspaces resolve to be at one version in both lock files
+    /// ([`build_time_gate`](crate::dependencies::build_time_gate)), and the crates each
+    /// workspace apart resolves with the root to be at one version in their lock files
     /// ([`shared_versions_gate`](crate::dependencies::shared_versions_gate)): both read
     /// every workspace's resolved metadata, read once.
     BuildTimeGate,
@@ -416,13 +425,16 @@ impl Action {
             | Self::PackageCheckGate
             | Self::ToolGate(_)
             | Self::MutantLeftGate
-            | Self::UnviableReviewsCurrent => true,
+            | Self::UnviableReviewsCurrent
+            | Self::WgslCopiesGate => true,
             Self::Run(_)
             | Self::Coverage(_)
             | Self::CoverageLocality
             | Self::RustMutants(_)
             | Self::RustMutantsOfChanges { .. }
-            | Self::GpuMutants
+            | Self::ApartMutants(..)
+            | Self::WgslGate
+            | Self::WgslFuzz(_)
             | Self::CorpusMutants(_)
             | Self::RustMutantsOfChangedLines { .. }
             | Self::Conformance
@@ -448,26 +460,30 @@ impl Action {
         }
     }
 
-    /// Whether the action runs code of the GPU workspace, which renders through Vulkan on
-    /// Linux: its tests, its benchmark, its doc tests, its coverage or its mutants (a
-    /// mutation run of the changes or of changed lines among them, which runs its mutants
-    /// when the changes reach it).
+    /// Whether the action runs code on a GPU, which renders through Vulkan on Linux: code of
+    /// a workspace apart (the GPU renderer's, and the WGSL tools', whose tests run kernels),
+    /// its tests, its benchmark, its doc tests, its coverage or its mutants (a mutation run
+    /// of the changes or of changed lines among them, which runs its mutants when the
+    /// changes reach it).
     ///
     /// Each action is classed here, with no wildcard, so that a new one does not compile
     /// before it is. A command is classed by what it runs ([`runs_gpu_command`]), a static
     /// gate's tool ([`Action::ToolGate`]) too: none of today's (`cargo doc`, `cargo deny`,
-    /// `pnpm install`, `pnpm audit`) runs code of the GPU workspace, and one that would is
-    /// classed as such.
+    /// `pnpm install`, `pnpm audit`) runs code on a GPU, and one that would is classed as
+    /// such.
     #[must_use]
     pub fn runs_gpu_code(&self) -> bool {
         match self {
             Self::Run(cmd) | Self::ToolGate(cmd) => runs_gpu_command(cmd),
-            Self::Coverage(coverage) => coverage.krate.workspace == CargoWorkspace::Gpu,
-            Self::GpuMutants
+            Self::Coverage(coverage) => coverage.krate.workspace != CargoWorkspace::Root,
+            Self::ApartMutants(..)
             | Self::DocTests
+            | Self::WgslFuzz(_)
             | Self::RustMutantsOfChanges { .. }
             | Self::RustMutantsOfChangedLines { .. } => true,
-            Self::CoverageLocality
+            Self::WgslGate
+            | Self::WgslCopiesGate
+            | Self::CoverageLocality
             | Self::DocCodesChecked
             | Self::RustMutants(_)
             | Self::CorpusMutants(_)
@@ -538,16 +554,17 @@ impl Action {
 pub const RUNNING_SUBCOMMANDS: [&str; 6] =
     ["test", "run", "nextest", "llvm-cov", "mutants", "miri"];
 
-/// Whether `cmd` runs code of the GPU workspace: a cargo command given its manifest
-/// ([`CargoWorkspace::manifest_args`]) whose subcommand, after any `+toolchain`, is one of
+/// Whether `cmd` runs code on a GPU: a cargo command given the manifest of a workspace
+/// apart ([`ApartWorkspace::manifest_args`]) whose subcommand, after any `+toolchain`, is one of
 /// [`RUNNING_SUBCOMMANDS`].
 #[must_use]
 pub fn runs_gpu_command(cmd: &Cmd) -> bool {
     cmd.program == "cargo"
-        && cmd
-            .args
-            .windows(2)
-            .any(|pair| pair == CargoWorkspace::Gpu.manifest_args())
+        && cmd.args.windows(2).any(|pair| {
+            ApartWorkspace::ALL
+                .iter()
+                .any(|apart| pair == apart.manifest_args())
+        })
         && cmd
             .args
             .iter()
@@ -556,7 +573,7 @@ pub fn runs_gpu_command(cmd: &Cmd) -> bool {
 }
 
 /// `steps`, each preflight among them requiring a Vulkan driver exactly when one of them
-/// runs code of the GPU workspace.
+/// runs code on a GPU.
 ///
 /// [`Action::runs_gpu_code`] says which do: what a part of the full check requires is
 /// derived from what it runs, never listed.
@@ -845,10 +862,11 @@ pub(crate) fn tagged(role: Role, steps: Vec<Step>) -> Vec<(Role, Step)> {
 /// `subcommand` with `args` in `workspace`.
 pub(crate) fn cargo_step(
     name: &str,
-    workspace: CargoWorkspace,
+    workspace: impl Into<Checked>,
     subcommand: &str,
     args: &[&str],
 ) -> Step {
+    let workspace = workspace.into();
     run(
         &format!("{name}{}", workspace.label()),
         "cargo",
@@ -859,7 +877,8 @@ pub(crate) fn cargo_step(
 
 /// A cargo command of `workspace` whose verdict is a static gate ([`tool_gate`]), named as
 /// [`cargo_step`] names it.
-fn cargo_gate(name: &str, workspace: CargoWorkspace, subcommand: &str, args: &[&str]) -> Step {
+fn cargo_gate(name: &str, workspace: impl Into<Checked>, subcommand: &str, args: &[&str]) -> Step {
+    let workspace = workspace.into();
     tool_gate(
         &format!("{name}{}", workspace.label()),
         "cargo",
@@ -880,6 +899,20 @@ fn workspace_static_steps(workspace: CargoWorkspace) -> Vec<Step> {
             &["--workspace", "--all-targets", "--locked"],
         ),
     ];
+    if workspace != CargoWorkspace::Root {
+        steps.push(cargo_step(
+            &format!("Rust lints for Windows ({WINDOWS_TARGET})"),
+            workspace,
+            "clippy",
+            &[
+                "--workspace",
+                "--all-targets",
+                "--locked",
+                "--target",
+                WINDOWS_TARGET,
+            ],
+        ));
+    }
     if workspace == CargoWorkspace::Root {
         steps.push(Step {
             name: "Float methods of the pinned toolchain banned or reviewed as deterministic"
@@ -927,7 +960,7 @@ pub(crate) fn tests_step(workspace: CargoWorkspace, selection: &[&str]) -> Step 
 fn gpu_time_step() -> Step {
     cargo_step(
         "Visual GPU time benchmark, checked only on a GPU the baseline holds",
-        CargoWorkspace::Gpu,
+        CargoWorkspace::Apart(ApartWorkspace::Gpu),
         "run",
         &["--locked", "--quiet", "--", "check"],
     )
@@ -939,6 +972,30 @@ pub(crate) fn static_steps() -> Vec<Step> {
         .into_iter()
         .flat_map(workspace_static_steps)
         .collect();
+    // The fuzzing workspace: its formatting and its lints on this machine, its programs
+    // claimed on no other platform (libFuzzer's C++ build needs a compiler for the target).
+    steps.extend([
+        cargo_step(
+            "Rust formatting",
+            Checked::Fuzz,
+            "fmt",
+            &["--all", "--check"],
+        ),
+        cargo_step(
+            "Rust lints",
+            Checked::Fuzz,
+            "clippy",
+            &["--workspace", "--all-targets", "--locked"],
+        ),
+    ]);
+    steps.push(Step {
+        name: "Every WGSL shader valid, as wgpu's naga validates it".to_owned(),
+        action: Action::WgslGate,
+    });
+    steps.push(Step {
+        name: "The WGSL tools' copies of the project's files identical to them".to_owned(),
+        action: Action::WgslCopiesGate,
+    });
     steps.push(gpu_time_step());
     steps.extend([
         Step {
@@ -1452,10 +1509,14 @@ pub const MUTANT_NO_TESTS: &str = "--cargo-test-arg=--no-tests=warn";
 /// baseline runs under the same limit, so a test that needs more fails the baseline and
 /// with it the whole run, loudly, and a mutant that only needs more memory than the
 /// unmutated code behaves differently. That the root workspace's test programs fit is
-/// shown by the baseline of each run, on CI's Linux runners. The GPU workspace's mutants
-/// run under the same limit, but have not run on CI yet: the limit counts reserved address
-/// space, which a Vulkan driver inflates (lavapipe's threads and LLVM), so their baseline
-/// there is measured at #22 step 7, with a data limit (`prlimit --data`) if it does not fit.
+/// shown by the baseline of each run, on CI's Linux runners. The mutants of the workspaces
+/// apart run under the same limit, but have not run on CI yet: the limit counts reserved
+/// address space, which a Vulkan driver inflates (lavapipe's threads and LLVM), so their
+/// baselines there are measured at #22 step 7, with a data limit (`prlimit --data`) if one
+/// does not fit. The WGSL tools' tests that reserve most are
+/// `compiles_a_kernel_within_the_depth_its_device_reads` (750 MiB of stack, two devices
+/// open) and `refuses_buffers_and_steps_that_do_not_fit` (a buffer of 256 MiB); nextest
+/// runs each test in a process of its own, so their reservations do not add up.
 pub const MUTANT_MEMORY_LIMIT: u64 = 4 << 30;
 
 /// The test runner of every cargo-mutants build on Linux: [`MUTANT_MEMORY_LIMIT`].
@@ -1647,24 +1708,34 @@ pub(crate) fn mutants_args_to(out: &str) -> Vec<String> {
         .collect()
 }
 
-/// The cargo-mutants command of the GPU workspace ([`CargoWorkspace::Gpu`]).
+/// The cargo-mutants command of a workspace apart ([`ApartWorkspace`]).
 ///
-/// Every mutant, written to [`GPU_MUTANTS_OUT`](crate::workspace::GPU_MUTANTS_OUT), tested in place one
-/// at a time (a copy of that workspace alone would lose its path dependencies on the
-/// visual library, which cargo-mutants does not rewrite in development dependencies). A
-/// run stopped before it restored its mutant leaves it in place, which every command
-/// starting the tools of the checks then refuses ([`Action::MutantLeftGate`]). Nothing is
-/// copied, so the copy's `--gitignore` is dropped: cargo-mutants refuses it with
-/// `--in-place`.
+/// Every mutant, written to its [`ApartWorkspace::mutants_out`]. In place, one at a time,
+/// where [`ApartWorkspace::mutated_in_place`] says so (a copy of the GPU workspace alone
+/// would lose its path dependencies on the visual library, which cargo-mutants does not
+/// rewrite in development dependencies): a run stopped before it restored its mutant leaves
+/// it in place, which every command starting the tools of the checks then refuses
+/// ([`Action::MutantLeftGate`]); nothing is copied, so the copy's `--gitignore` is dropped,
+/// which cargo-mutants refuses with `--in-place`. Elsewhere in copies, as the root's.
 #[must_use]
-pub fn gpu_mutants_command() -> Cmd {
-    let args = mutants_args_to(crate::workspace::GPU_MUTANTS_OUT);
+pub fn apart_mutants_command(workspace: ApartWorkspace) -> Cmd {
+    scoped_apart_mutants_command(workspace, &[])
+}
+
+/// [`apart_mutants_command`], its mutants those the cargo-mutants arguments `scope` select
+/// (a crate's `--package`, a file's `--file`, its path from the workspace's root), every one
+/// when `scope` is empty.
+#[must_use]
+pub fn scoped_apart_mutants_command(workspace: ApartWorkspace, scope: &[String]) -> Cmd {
+    let in_place = workspace.mutated_in_place();
+    let args = mutants_args_to(workspace.mutants_out());
     let args: Vec<&str> = args
         .iter()
         .map(String::as_str)
-        .filter(|&arg| arg != "--gitignore=true")
-        .chain(CargoWorkspace::Gpu.manifest_args().iter().copied())
-        .chain(["--in-place"])
+        .filter(|&arg| !(in_place && arg == "--gitignore=true"))
+        .chain(workspace.manifest_args().iter().copied())
+        .chain(scope.iter().map(String::as_str))
+        .chain(in_place.then_some("--in-place"))
         .collect();
     Cmd::new(
         "cargo",
@@ -1673,17 +1744,18 @@ pub fn gpu_mutants_command() -> Cmd {
     )
 }
 
-/// The list of every mutant of the GPU workspace, each path from that workspace's root.
+/// The list of every mutant of `workspace`, each path from that workspace's root.
 ///
-/// As [`gpu_mutants_command`] would run them: its arguments, but `--gitignore`, which
-/// cargo-mutants refuses with `--in-place` there.
+/// As [`apart_mutants_command`] would run them: its arguments, but `--gitignore` where it
+/// mutates in place, which cargo-mutants refuses with `--in-place`.
 #[must_use]
-pub fn gpu_mutants_list_command() -> Cmd {
+pub fn apart_mutants_list_command(workspace: ApartWorkspace) -> Cmd {
+    let in_place = workspace.mutated_in_place();
     let args: Vec<&str> = MUTANTS_ARGS
         .iter()
         .copied()
-        .filter(|&arg| arg != "--gitignore=true")
-        .chain(CargoWorkspace::Gpu.manifest_args().iter().copied())
+        .filter(|&arg| !(in_place && arg == "--gitignore=true"))
+        .chain(workspace.manifest_args().iter().copied())
         .chain(["--list"])
         .collect();
     Cmd::new("cargo", &args, Dir::Root)
@@ -1734,12 +1806,12 @@ fn unviable_step(extent: Extent) -> Step {
     }
 }
 
-/// Every mutant of the GPU workspace, its unviable ones in a report of their own
-/// ([`Action::GpuMutants`]).
-fn gpu_mutants_step() -> Step {
+/// Every mutant of the workspace apart `workspace`, its unviable ones in a report of their
+/// own ([`Action::ApartMutants`]).
+fn apart_mutants_step(workspace: ApartWorkspace) -> Step {
     Step {
-        name: format!("Rust mutation testing{}", CargoWorkspace::Gpu.label()),
-        action: Action::GpuMutants,
+        name: format!("Rust mutation testing{}", workspace.label()),
+        action: Action::ApartMutants(workspace, Vec::new()),
     }
 }
 
@@ -1768,12 +1840,18 @@ pub(crate) fn rust_mutation_steps(mode: Mode) -> Vec<(Role, Step)> {
         ),
         (Role::AcrossShards, unviable_step(extent)),
     ];
-    // The GPU workspace's mutants: every one in a full check (in CI, a part of their own
-    // beside the root's shards, which they need nothing of: their unviable mutants have a
-    // report of their own); in the default check, only when the changes reach its crate, by
-    // the changes' own run (`rust_mutants_of_changes`).
+    // The mutants of each workspace apart: every one in a full check (in CI, a part of their
+    // own beside the root's shards, which they need nothing of: their unviable mutants have a
+    // report of their own); in the default check, only when the changes reach one of its
+    // crates, by the changes' own run (`rust_mutants_of_changes`).
     if matches!(mode, Mode::Full { .. }) {
-        steps.insert(2, (Role::Proof(Part::VisualMutation), gpu_mutants_step()));
+        let apart = ApartWorkspace::ALL.map(|workspace| {
+            (
+                Role::Proof(apart_mutation(workspace)),
+                apart_mutants_step(workspace),
+            )
+        });
+        drop(steps.splice(2..2, apart));
     }
     // The corpus's adequacy: its own report, in CI in the part of the GPU workspace's
     // mutants (`corpus`).
@@ -1858,7 +1936,7 @@ pub(crate) fn proof_steps(mode: Mode) -> Vec<(Role, Step)> {
             action: Action::LibraryLintsGate,
         },
         Step {
-            name: "Cargo configuration: no build flag, a locked alias, the GPU workspace sharing the root's settings".to_owned(),
+            name: "Cargo configuration: no build flag, a locked alias, the workspaces apart sharing the root's settings, the WGSL tools on the GPU renderer's naga".to_owned(),
             action: Action::CargoConfigGate,
         },
         Step {
@@ -1887,6 +1965,7 @@ pub(crate) fn proof_steps(mode: Mode) -> Vec<(Role, Step)> {
             action: Action::Run(miri_command()),
         },
     ));
+    steps.extend(fuzz_steps());
     steps
 }
 
@@ -1918,22 +1997,134 @@ pub fn miri_command() -> Cmd {
     Cmd::new("cargo", &args, Dir::Root)
 }
 
+/// A program of the WGSL tools' fuzzing workspace, a `[[bin]]` of its manifest
+/// ([`fuzz_targets_gate`](crate::fuzz_targets_gate) holds them to [`FUZZ_TARGETS`]), and the
+/// inputs the full check runs it on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FuzzTarget {
+    /// Its name, its `[[bin]]`'s.
+    pub name: &'static str,
+    /// How many inputs libFuzzer runs it on: a budget of inputs rather than of time, so that
+    /// a run of the same build draws the same inputs whatever the machine's speed.
+    pub runs: u32,
+}
+
+/// The programs both modes of the check fuzz, in the order they run them.
+pub const FUZZ_TARGETS: [FuzzTarget; 2] = [
+    FuzzTarget {
+        name: "validate",
+        runs: 100_000,
+    },
+    FuzzTarget {
+        name: "kernel",
+        runs: 100_000,
+    },
+];
+
+/// The seed of libFuzzer's choices, fixed.
+///
+/// With one worker and the same seeds, a run of the same build of a target that decides the
+/// same way on the same input runs the same inputs, so that a crash it finds is found again
+/// by running it again.
+pub const FUZZ_SEED: u32 = 1;
+
+/// Where a fuzzing run writes: below the root's build directory, which git ignores, each
+/// target's corpus and crashes in directories of their own ([`fuzz_dirs`]).
+pub const FUZZ_OUTPUT: &str = "target/wgsl-fuzz";
+
+/// The corpus a run of `target` writes the inputs it finds to, then the directory it
+/// writes each crashing input to, both below [`FUZZ_OUTPUT`].
+#[must_use]
+pub fn fuzz_dirs(target: FuzzTarget) -> [String; 2] {
+    ["corpus", "crashes"].map(|kind| format!("{FUZZ_OUTPUT}/{}/{kind}", target.name))
+}
+
+/// cargo-fuzz running `target` on the pinned nightly from `seeds`.
+///
+/// With its default sanitizer, the address sanitizer, each seed a file libFuzzer reads first:
+/// [`FUZZ_SEED`], the target's budget of inputs, one worker, the inputs it finds and its
+/// crashes below [`FUZZ_OUTPUT`] ([`fuzz_dirs`]), never in the tracked tree.
+///
+/// cargo-fuzz 0.13.2 passes libFuzzer an `-artifact_prefix` of its own first, in an
+/// `artifacts/` directory of the fuzzing workspace that it makes empty (its `project.rs`,
+/// read 2026-11-26); libFuzzer keeps the last value of a flag (its `ParseFlags` sets each in
+/// the order given, in the libFuzzer libfuzzer-sys 0.4.13 vendors), so the crashes land in
+/// [`fuzz_dirs`]': seen 2026-11-27, a panic put in `validate` for the run and a seed that
+/// reaches it, the crashing input written to its crashes directory and none to cargo-fuzz's.
+/// The order rests on cargo-fuzz's version, pinned with the other Cargo tools: an update of
+/// it is checked the same way again (review).
+#[must_use]
+pub fn fuzz_command(target: FuzzTarget, seeds: &[String]) -> Cmd {
+    let [corpus, crashes] = fuzz_dirs(target);
+    let mut args: Vec<String> = [
+        NIGHTLY_TOOLCHAIN,
+        "fuzz",
+        "run",
+        "--fuzz-dir",
+        FUZZ_WORKSPACE,
+        target.name,
+        &corpus,
+        "--",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    args.extend([
+        format!("-seed={FUZZ_SEED}"),
+        format!("-runs={}", target.runs),
+        format!("-artifact_prefix={crashes}/"),
+    ]);
+    if !seeds.is_empty() {
+        args.push(format!("-seed_inputs={}", seeds.join(",")));
+    }
+    Cmd {
+        program: "cargo",
+        args,
+        dir: Dir::Root,
+        env: Vec::new(),
+    }
+}
+
+/// The fuzz part's steps, the same in both modes: the directories a run writes emptied, then
+/// each of [`FUZZ_TARGETS`] fuzzed from [`FUZZ_SEED`] on its budget, so that every run tries
+/// the same inputs; a crash a run finds becomes a test of the crate it crashed.
+fn fuzz_steps() -> Vec<(Role, Step)> {
+    let fresh = Step {
+        name: "Fresh WGSL fuzzing corpora".to_owned(),
+        action: Action::FreshDirs(
+            FUZZ_TARGETS
+                .iter()
+                .flat_map(|&target| fuzz_dirs(target))
+                .collect(),
+        ),
+    };
+    let runs = FUZZ_TARGETS.map(|target| Step {
+        name: format!(
+            "WGSL fuzzing of {}: {} inputs from every tracked shader",
+            target.name, target.runs
+        ),
+        action: Action::WgslFuzz(target),
+    });
+    tagged(
+        Role::Proof(Part::Fuzz),
+        core::iter::once(fresh).chain(runs).collect(),
+    )
+}
+
 /// The supply chain and the dependencies: every one reviewed, the bit-defining ones pinned,
 /// each library standing alone.
 pub(crate) fn dependency_steps() -> Vec<Step> {
-    vec![
-        cargo_gate(
-            "Rust supply chain",
-            CargoWorkspace::Root,
-            "deny",
-            &["--locked", "check"],
-        ),
-        cargo_gate(
-            "Rust supply chain",
-            CargoWorkspace::Gpu,
-            "deny",
-            &["--locked", "check"],
-        ),
+    let mut steps: Vec<Step> = Checked::ALL
+        .into_iter()
+        .map(|workspace| {
+            cargo_gate(
+                "Rust supply chain",
+                workspace,
+                "deny",
+                &["--locked", "check"],
+            )
+        })
+        .collect();
+    steps.extend([
         Step {
             name: "Every direct dependency reviewed".to_owned(),
             action: Action::DependencyGate,
@@ -1943,12 +2134,13 @@ pub(crate) fn dependency_steps() -> Vec<Step> {
             action: Action::PinGate,
         },
         Step {
-            name: "Every third-party build script and procedural macro reviewed; the crates both lock files share at one version".to_owned(),
+            name: "Every third-party build script and procedural macro reviewed; the crates each workspace apart shares with the root at one version".to_owned(),
             action: Action::BuildTimeGate,
         },
         Step {
             name: "Each library depends only on its own crates, its tests also on its test \
-                   crates; every crate only tests use is shared test code"
+                   crates; every crate only tests use is shared test code; the WGSL tools on \
+                   no other part"
                 .to_owned(),
             action: Action::LibraryGate,
         },
@@ -1957,7 +2149,8 @@ pub(crate) fn dependency_steps() -> Vec<Step> {
                 .to_owned(),
             action: Action::PartLicenseGate,
         },
-    ]
+    ]);
+    steps
 }
 
 /// The visual conformance corpus, read by `visual-cli` and by the visual WebAssembly
@@ -2360,10 +2553,14 @@ pub(crate) const fn default_rank(role: Role) -> Option<u8> {
         Role::Proof(Part::Gates) => Some(0),
         Role::Proof(Part::Rust) => Some(1),
         Role::Proof(Part::Coverage) => Some(2),
-        Role::Proof(Part::Miri) => Some(3),
+        Role::Proof(Part::Miri | Part::Fuzz) => Some(3),
         Role::Proof(Part::Package(_)) | Role::Halved(_) | Role::AcrossHalves(_) => Some(4),
         Role::Proof(
-            Part::Mutation(_) | Part::VisualMutation | Part::PackageMutation(..) | Part::Final,
+            Part::Mutation(_)
+            | Part::VisualMutation
+            | Part::WgslMutation
+            | Part::PackageMutation(..)
+            | Part::Final,
         )
         | Role::EveryShard
         | Role::Sharded
@@ -2499,11 +2696,22 @@ pub enum NativePart {
     /// The GPU workspace, on this machine's GPU: its tests, its time against the baseline,
     /// then its mutants, run in place.
     Gpu,
+    /// The WGSL tools workspace, on this machine's GPU: its tests, which run kernels. Not its
+    /// mutants, as the GPU part runs: their cost on the maintainer's Mac is measured first,
+    /// for the maintainer to decide (roadmap #46 step 34); until then each review block's
+    /// whole-crate mutation run on the Mac proves them on its GPU.
+    Wgsl,
 }
 
 impl NativePart {
     /// Every part, in the order they run: the GPU's last, since its mutants take longest.
-    pub const ALL: [Self; 4] = [Self::Tests, Self::Audio, Self::Visual, Self::Gpu];
+    pub const ALL: [Self; 5] = [
+        Self::Tests,
+        Self::Audio,
+        Self::Visual,
+        Self::Wgsl,
+        Self::Gpu,
+    ];
 
     /// The part's name, as the check says it.
     #[must_use]
@@ -2513,6 +2721,7 @@ impl NativePart {
             Self::Audio => "audio",
             Self::Visual => "visual",
             Self::Gpu => "GPU",
+            Self::Wgsl => "WGSL",
         }
     }
 
@@ -2525,7 +2734,8 @@ impl NativePart {
             Self::Tests => krate.workspace == CargoWorkspace::Root,
             Self::Audio => krate.name == "audio-cli",
             Self::Visual => krate.name == "visual-cli",
-            Self::Gpu => krate.name == "visual-gpu",
+            Self::Gpu => krate.workspace == CargoWorkspace::Apart(ApartWorkspace::Gpu),
+            Self::Wgsl => krate.workspace == CargoWorkspace::Apart(ApartWorkspace::Wgsl),
         }
     }
 
@@ -2539,12 +2749,15 @@ impl NativePart {
             // The time before the mutants, which load the machine; the mutants as a partial
             // run, the root's not run: their unviable ones reviewed, none called stale.
             Self::Gpu => vec![
-                workspace_tests_step(CargoWorkspace::Gpu),
+                workspace_tests_step(CargoWorkspace::Apart(ApartWorkspace::Gpu)),
                 gpu_time_step(),
                 fresh_mutation_report_step(),
-                gpu_mutants_step(),
+                apart_mutants_step(ApartWorkspace::Gpu),
                 unviable_step(Extent::Partial),
             ],
+            Self::Wgsl => vec![workspace_tests_step(CargoWorkspace::Apart(
+                ApartWorkspace::Wgsl,
+            ))],
         }
     }
 }

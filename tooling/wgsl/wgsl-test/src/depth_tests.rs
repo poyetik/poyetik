@@ -1,0 +1,1150 @@
+//! Tests of the depth scan: each construct counted at its limit and one past it, what is
+//! flat or hidden never counted, and the place of the first excess.
+
+use core::fmt::Write as _;
+
+use super::{BLANKS, BRACES, Breadth, Construct, Deep, Depth, LINE_BREAKS, scan};
+
+/// The scan of `source` under a depth of 8: expressions 8, `else if` 2, declarations 8.
+fn at8(source: &str) -> Result<(), Deep> {
+    scan(source, 8, Breadth::MOST)
+}
+
+/// The construct `source` passes its limit with under a depth of 8.
+fn passed(source: &str) -> Construct {
+    at8(source).expect_err("past its limit").construct
+}
+
+/// A function returning `body`.
+fn returning(body: &str) -> String {
+    format!("fn f(x: u32) -> u32 {{ return {body}; }}")
+}
+
+#[test]
+fn counts_a_chain_of_binary_operators() {
+    let chain = |operators: usize| returning(&format!("x{}", " + x".repeat(operators)));
+    assert_eq!(at8(&chain(8)), Ok(()), "8 deep");
+    assert_eq!(passed(&chain(9)), Construct::Expression, "9 deep");
+    for operator in [
+        "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "&&", "||", "==", "!=", "<=", ">=", "<", ">",
+    ] {
+        let source = returning(&format!("x{}", format!(" {operator} x").repeat(9)));
+        assert_eq!(passed(&source), Construct::Expression, "{operator}");
+    }
+}
+
+#[test]
+fn counts_prefixes_and_postfixes() {
+    for chain in [
+        "~~~~~~~~~x".to_owned(),
+        format!("{}x", "-".repeat(9)),
+        "!!!!!!!!!x".to_owned(),
+        "*&*&*&*&*x".to_owned(),
+    ] {
+        assert_eq!(passed(&returning(&chain)), Construct::Expression, "{chain}");
+    }
+    assert_eq!(
+        at8(&returning(&format!("v{}", ".xyzw".repeat(8)))),
+        Ok(()),
+        "8 swizzles"
+    );
+    assert_eq!(
+        passed(&returning(&format!("v{}", ".xyzw".repeat(9)))),
+        Construct::Expression,
+        "9 swizzles"
+    );
+    assert_eq!(
+        passed(&returning(&format!("a{}", "[0]".repeat(9)))),
+        Construct::Expression,
+        "9 indexes"
+    );
+    assert_eq!(
+        passed(&returning(&format!("s{}", ".a".repeat(9)))),
+        Construct::Expression,
+        "9 members"
+    );
+}
+
+#[test]
+fn adds_the_depth_inside_brackets_to_the_depth_around_them() {
+    // A bracket counts one level (naga's call, or the parentheses it holds).
+    let inner = format!("({})", "x + ".repeat(4) + "x");
+    assert_eq!(
+        at8(&returning(&format!("{inner} + {inner} + {inner} + x"))),
+        Ok(()),
+        "3 around 4, and its parentheses"
+    );
+    assert_eq!(
+        passed(&returning(&format!(
+            "{inner} + {inner} + {inner} + {inner} + x"
+        ))),
+        Construct::Expression,
+        "4 around 4, and its parentheses"
+    );
+    assert_eq!(
+        passed(&returning(&format!("f(1, {})", "x + ".repeat(9) + "x"))),
+        Construct::Expression,
+        "in an argument"
+    );
+}
+
+#[test]
+fn keeps_the_deepest_bracket_of_an_expression() {
+    let deep = format!("({})", "x + ".repeat(5) + "x");
+    assert_eq!(
+        passed(&returning(&format!("{deep} + (x) + x + x + x"))),
+        Construct::Expression,
+        "5 inside, 4 around, a shallow bracket after the deep one"
+    );
+}
+
+#[test]
+fn counts_a_flat_list_as_one_level() {
+    let table = format!("array({})", vec!["1u + 1u"; 10_000].join(", "));
+    assert_eq!(
+        at8(&returning(&table)),
+        Ok(()),
+        "10,000 elements of depth 1"
+    );
+    let statements = "x = x + 1u;\n".repeat(10_000);
+    assert_eq!(
+        at8(&format!("fn f() {{ var x = 0u;\n{statements}}}")),
+        Ok(()),
+        "10,000 statements"
+    );
+}
+
+#[test]
+fn never_counts_comments_numbers_or_arrows() {
+    let hidden = format!(
+        "// {}\n/* {} /* {} */ {} */",
+        " + x".repeat(20),
+        " + x".repeat(20),
+        " - x".repeat(20),
+        " * x".repeat(20)
+    );
+    assert_eq!(
+        at8(&format!("{hidden}\n{}", returning("x"))),
+        Ok(()),
+        "comments"
+    );
+    let numbers = returning(
+        &[
+            "1e-5f", "2.5E+3", "0x1p-3f", "0x1.8P+4", "1e-5", "3E-2h", "0X2p+1", "0x1P-1",
+        ]
+        .join(" + "),
+    );
+    assert_eq!(at8(&numbers), Ok(()), "signs inside numbers: 7 levels");
+    assert_eq!(
+        at8(&format!("x{}", " -> x".repeat(20))),
+        Ok(()),
+        "20 arrows"
+    );
+}
+
+#[test]
+fn counts_a_chain_of_else_if_along_its_nesting() {
+    let chain = |links: usize| {
+        format!(
+            "fn f(x: u32) {{ if x == 0u {{ }}{} }}",
+            " else if x == 1u { }".repeat(links)
+        )
+    };
+    assert_eq!(at8(&chain(2)), Ok(()), "2 links");
+    assert_eq!(passed(&chain(3)), Construct::ElseIf, "3 links");
+    let apart = format!(
+        "fn f(x: u32) {{ {} }}",
+        "if x == 0u { } else if x == 1u { } else if x == 2u { }\n".repeat(50)
+    );
+    assert_eq!(at8(&apart), Ok(()), "50 chains of 2, one after another");
+    let nested = "fn f(x: u32) { if x == 0u { } else if x == 1u { if x == 2u { } else if x == 3u { } else if x == 4u { } } }";
+    assert_eq!(passed(nested), Construct::ElseIf, "2 links inside 1");
+}
+
+#[test]
+fn counts_declarations_and_type_constructors() {
+    let functions = |count: usize| {
+        (0..count)
+            .map(|index| format!("fn f{index}() {{ }}\n"))
+            .collect::<Vec<_>>()
+            .concat()
+    };
+    assert_eq!(at8(&functions(8)), Ok(()), "8 functions");
+    assert_eq!(
+        passed(&functions(9)),
+        Construct::Declarations,
+        "9 functions"
+    );
+    for declaration in [
+        "const c = 1u;",
+        "override o: u32;",
+        "alias A = u32;",
+        "struct S { a: u32 }",
+        "var<private> v: u32;",
+    ] {
+        assert_eq!(
+            passed(&format!("{declaration}\n").repeat(9)),
+            Construct::Declarations,
+            "{declaration}"
+        );
+    }
+    let inferred = format!(
+        "fn f() {{ let a0 = array(1u); {} }}",
+        (1..9_u32)
+            .map(|level| format!("let a{level} = array(a{});", level - 1))
+            .collect::<Vec<_>>()
+            .concat()
+    );
+    assert_eq!(
+        passed(&inferred),
+        Construct::Declarations,
+        "types nested by inference"
+    );
+}
+
+#[test]
+fn says_where_the_first_limit_is_passed() {
+    let source = format!(
+        "fn f(x: u32) -> u32 {{\n    return x{};\n}}",
+        " + x".repeat(9)
+    );
+    let deep = at8(&source).expect_err("too deep");
+    let ninth = source.match_indices('+').nth(8).expect("nine").0;
+    assert_eq!(
+        deep,
+        Deep {
+            construct: Construct::Expression,
+            limit: 8,
+            at: ninth
+        },
+        "at the ninth operator"
+    );
+    assert_eq!(
+        scan(&source, 9, Breadth::MOST),
+        Ok(()),
+        "within a larger depth"
+    );
+}
+
+#[test]
+fn reserves_64_kib_of_stack_a_level() {
+    // Exact at each end of the domain (finding A5-11 of the second deep
+    // review of WGSL block 1): a depth is at most 16,384 levels, so no size saturates.
+    for (depth, bytes, what) in [
+        (
+            Depth::at_most(1).expect("a depth"),
+            327_680,
+            "a level on its base: 320 KiB",
+        ),
+        (
+            Depth::DEFAULT,
+            268_697_600,
+            "the default depth: 256 MiB on its base",
+        ),
+        (Depth::MOST, 1_074_003_968, "the deepest: 1 GiB on its base"),
+    ] {
+        assert_eq!(depth.stack(), bytes, "{what}");
+    }
+}
+
+#[test]
+fn runs_its_work_on_a_thread_of_its_own_and_passes_on_a_panic() {
+    // The stack's size is `Depth::stack`'s, asserted by the tests above: no thread of the
+    // standard library says its own.
+    let mut ran_on = None;
+    let started = super::on_deep_stack(
+        Depth::at_most(1).expect("a depth"),
+        &mut || {
+            ran_on = std::thread::current().name().map(str::to_owned);
+        },
+        super::spawned,
+    );
+    assert_eq!(started, Ok(()), "started");
+    assert_eq!(
+        ran_on.as_deref(),
+        Some("wgsl-test naga"),
+        "on its own thread"
+    );
+    let panicked = std::panic::catch_unwind(|| {
+        drop(super::on_deep_stack(
+            Depth::at_most(1).expect("a depth"),
+            &mut || panic!("naga panicked"),
+            super::spawned,
+        ));
+    });
+    assert_eq!(
+        panicked.map_err(|payload| payload.downcast_ref::<&str>().copied()),
+        Err(Some("naga panicked")),
+        "the panic goes on to the caller, its own"
+    );
+}
+
+#[test]
+fn a_depth_is_from_one_level_to_the_most() {
+    assert_eq!(Depth::at_most(0), None, "no level");
+    assert_eq!(Depth::at_most(1).map(Depth::levels), Some(1), "one");
+    assert_eq!(Depth::at_most(16_384), Some(Depth::MOST), "the most");
+    assert_eq!(Depth::at_most(16_385), None, "past the most");
+    assert_eq!(Depth::at_most(u32::MAX), None, "far past it");
+    assert_eq!(Depth::DEFAULT.levels(), 4_096, "by default");
+    assert_eq!(Depth::default(), Depth::DEFAULT, "the default");
+    assert_eq!(Depth::DEFAULT.stack(), 268_697_600, "256 MiB and 256 KiB");
+    assert_eq!(Depth::MOST.stack(), 1_074_003_968, "1 GiB and 256 KiB");
+}
+
+/// A deterministic source of choices for the law below: xorshift64, seeded, so that a
+/// failing case is the same on every run and every machine.
+struct Choices(u64);
+
+impl Choices {
+    /// The next of `count` choices, from 0.
+    fn below(&mut self, count: usize) -> usize {
+        self.0 ^= self.0 << 13_u32;
+        self.0 ^= self.0 >> 7_u32;
+        self.0 ^= self.0 << 17_u32;
+        let count = u64::try_from(count).expect("a count");
+        usize::try_from(self.0.checked_rem(count).expect("a count above 0")).expect("an index")
+    }
+
+    /// One of `items`.
+    fn of<'item>(&mut self, items: &[&'item str]) -> &'item str {
+        items[self.below(items.len())]
+    }
+}
+
+/// What may stand between two tokens of WGSL, each as the WGSL specification defines it:
+/// its 11 blank characters (`Pattern_White_Space`), a line comment ended by each of its 7 line
+/// breaks, and block comments, nested ones included.
+const TRIVIA: [&str; 22] = [
+    " ",
+    "\t",
+    "\n",
+    "\u{b}",
+    "\u{c}",
+    "\r",
+    "\u{85}",
+    "\u{200e}",
+    "\u{200f}",
+    "\u{2028}",
+    "\u{2029}",
+    "// c\n",
+    "// c\r",
+    "// c\u{b}",
+    "// c\u{c}",
+    "// c\u{85}",
+    "// c\u{2028}",
+    "// c\u{2029}",
+    "/* c */",
+    "/* a /* b */ c */",
+    "/*/ c */",
+    "/**/",
+];
+
+/// The families of the law's cases, each a way the scan has read WGSL otherwise than naga
+/// (findings C6 and K1 of the deep reviews of WGSL block 1 (#46)), counted so that the law
+/// cannot pass by never reaching one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Family {
+    /// A deep argument before a comma.
+    ArgumentBeforeComma,
+    /// A comma of a template list inside a chain.
+    TemplateComma,
+    /// A member chain on a literal.
+    LiteralMember,
+    /// A line comment ended by a break other than `\n`.
+    LineBreak,
+    /// A nested block comment.
+    NestedComment,
+    /// A blank other than ASCII between `else` and `if`.
+    ElseBlank,
+}
+
+/// An expression the law renders, which knows the height naga's tree of it has: a leaf is 1,
+/// and each operation one more than its tallest operand; parentheses make none.
+#[derive(Debug, Clone)]
+enum Expr {
+    /// A parameter or a literal.
+    Leaf(&'static str),
+    /// Operands joined by one operator, left to right.
+    Chain(&'static str, Vec<Self>),
+    /// A prefix.
+    Prefix(&'static str, Box<Self>),
+    /// A member of a vector, or a swizzle.
+    Member(Box<Self>),
+    /// An index.
+    Index(Box<Self>),
+    /// A built-in call.
+    Call(&'static str, Vec<Self>),
+    /// A constructor of a template-elaborated type.
+    Template(Box<Self>),
+    /// Parentheses.
+    Paren(Box<Self>),
+}
+
+impl Expr {
+    /// naga's height of it.
+    fn height(&self) -> usize {
+        match self {
+            Self::Leaf(_) => 1,
+            Self::Chain(_, operands) => operands.iter().fold(0, |left, operand| {
+                if left == 0 {
+                    operand.height()
+                } else {
+                    left.max(operand.height()).saturating_add(1)
+                }
+            }),
+            Self::Prefix(_, inner)
+            | Self::Member(inner)
+            | Self::Index(inner)
+            | Self::Template(inner) => inner.height().saturating_add(1),
+            Self::Call(_, arguments) => arguments
+                .iter()
+                .map(Self::height)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1),
+            Self::Paren(inner) => inner.height(),
+        }
+    }
+
+    /// Whether it needs parentheses as an operand.
+    const fn compound(&self) -> bool {
+        matches!(self, Self::Chain(..) | Self::Prefix(..))
+    }
+
+    /// Its tokens.
+    fn tokens(&self, out: &mut Vec<String>) {
+        let operand = |inner: &Self, into: &mut Vec<String>| {
+            if inner.compound() {
+                into.push("(".to_owned());
+                inner.tokens(into);
+                into.push(")".to_owned());
+            } else {
+                inner.tokens(into);
+            }
+        };
+        match self {
+            Self::Leaf(leaf) => out.push((*leaf).to_owned()),
+            Self::Chain(operator, operands) => {
+                for (index, inner) in operands.iter().enumerate() {
+                    if index > 0 {
+                        out.push((*operator).to_owned());
+                    }
+                    operand(inner, out);
+                }
+            }
+            Self::Prefix(prefix, inner) => {
+                out.push((*prefix).to_owned());
+                operand(inner, out);
+            }
+            Self::Member(inner) => {
+                operand(inner, out);
+                out.push(".".to_owned());
+                out.push("x".to_owned());
+            }
+            Self::Index(inner) => {
+                operand(inner, out);
+                out.push("[".to_owned());
+                out.push("0".to_owned());
+                out.push("]".to_owned());
+            }
+            Self::Call(name, arguments) => {
+                out.push((*name).to_owned());
+                out.push("(".to_owned());
+                for (index, inner) in arguments.iter().enumerate() {
+                    if index > 0 {
+                        out.push(",".to_owned());
+                    }
+                    inner.tokens(out);
+                }
+                out.push(")".to_owned());
+            }
+            Self::Template(inner) => {
+                for token in ["array", "<", "u32", ",", "1", ">", "("] {
+                    out.push(token.to_owned());
+                }
+                inner.tokens(out);
+                out.push(")".to_owned());
+            }
+            Self::Paren(inner) => {
+                out.push("(".to_owned());
+                inner.tokens(out);
+                out.push(")".to_owned());
+            }
+        }
+    }
+}
+
+/// An expression at most `budget` levels tall, drawn from `choices`.
+fn expression(choices: &mut Choices, budget: usize) -> Expr {
+    if budget <= 1 {
+        return Expr::Leaf(choices.of(&["x", "1u", "0x1u", "2u", "y"]));
+    }
+    let below = budget.saturating_sub(1);
+    match choices.below(8) {
+        0 => {
+            let operands = choices.below(4).saturating_add(2);
+            Expr::Chain(
+                choices.of(&["+", "*", "&", "|", "^"]),
+                (0..operands)
+                    .map(|_| {
+                        let shorter = choices.below(budget).min(below);
+                        expression(choices, budget.saturating_sub(shorter))
+                    })
+                    .collect(),
+            )
+        }
+        1 => Expr::Prefix(
+            choices.of(&["-", "~", "!"]),
+            Box::new(expression(choices, below)),
+        ),
+        2 => Expr::Member(Box::new(if choices.below(2) == 0 {
+            Expr::Leaf(choices.of(&["1u", "1i", "1.5"]))
+        } else {
+            expression(choices, below)
+        })),
+        3 => Expr::Index(Box::new(expression(choices, below))),
+        4 => {
+            let (name, count) =
+                [("max", 2), ("min", 2), ("select", 3), ("abs", 1)][choices.below(4)];
+            Expr::Call(
+                name,
+                (0..count).map(|_| expression(choices, below)).collect(),
+            )
+        }
+        5 => Expr::Template(Box::new(expression(choices, below))),
+        6 => Expr::Paren(Box::new(expression(choices, budget))),
+        _ => Expr::Chain(
+            "+",
+            vec![expression(choices, below), expression(choices, below)],
+        ),
+    }
+}
+
+/// `tokens` joined by trivia drawn from `choices`, and the families of trivia it holds.
+fn rendered(tokens: &[String], choices: &mut Choices, families: &mut Vec<Family>) -> String {
+    let mut source = String::new();
+    for token in tokens {
+        let trivia = choices.of(&TRIVIA);
+        if trivia.starts_with("//") && !trivia.ends_with('\n') {
+            families.push(Family::LineBreak);
+        }
+        if trivia.starts_with("/* a /*") {
+            families.push(Family::NestedComment);
+        }
+        source.push_str(trivia);
+        source.push_str(token);
+    }
+    source
+}
+
+/// The families an expression reaches by its structure.
+fn structural(expression: &Expr, families: &mut Vec<Family>) {
+    match expression {
+        Expr::Leaf(_) => {}
+        Expr::Chain(_, operands) => {
+            for inner in operands {
+                structural(inner, families);
+            }
+        }
+        Expr::Call(_, arguments) => {
+            if arguments.len() > 1 && arguments.iter().any(|inner| inner.height() > 1) {
+                families.push(Family::ArgumentBeforeComma);
+            }
+            for inner in arguments {
+                structural(inner, families);
+            }
+        }
+        Expr::Member(inner) => {
+            if matches!(**inner, Expr::Leaf(_)) {
+                families.push(Family::LiteralMember);
+            }
+            structural(inner, families);
+        }
+        Expr::Template(inner) => {
+            families.push(Family::TemplateComma);
+            structural(inner, families);
+        }
+        Expr::Prefix(_, inner) | Expr::Index(inner) | Expr::Paren(inner) => {
+            structural(inner, families);
+        }
+    }
+}
+
+/// The law: for every expression drawn, naga's height is at most the scan's count plus one,
+/// so that the scan refuses it under a depth two below that height, whatever trivia stands
+/// between its tokens; and every chain of `else if`, whatever blank stands between `else` and
+/// `if`, is refused under a depth whose quarter is below its length. Seeded, so that a failure
+/// is the same on every run; each family of the known divergences is counted, so that the law
+/// cannot pass by never reaching one.
+#[test]
+fn never_counts_less_than_naga_recurses_whatever_the_source() {
+    let mut choices = Choices(0x9e37_79b9_7f4a_7c15);
+    let mut families = Vec::new();
+    let mut failures = Vec::new();
+    let mut failing: alloc::collections::BTreeMap<Family, usize> =
+        alloc::collections::BTreeMap::new();
+    let tally = |found: &[Family], into: &mut alloc::collections::BTreeMap<Family, usize>| {
+        for family in found {
+            let count = into.entry(*family).or_default();
+            *count = count.saturating_add(1);
+        }
+    };
+    for _ in 0..2_000_u32 {
+        let start = families.len();
+        let budget = 3 + choices.below(30);
+        let tree = Expr::Chain("+", vec![expression(&mut choices, budget), Expr::Leaf("x")]);
+        let height = tree.height();
+        structural(&tree, &mut families);
+        let mut tokens = vec![
+            "fn", "f", "(", "x", ":", "u32", ")", "->", "u32", "{", "return",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+        tree.tokens(&mut tokens);
+        tokens.push(";".to_owned());
+        tokens.push("}".to_owned());
+        let source = rendered(&tokens, &mut choices, &mut families);
+        let depth = u32::try_from(height - 2).expect("a depth");
+        if scan(&source, depth, Breadth::MOST) == Ok(()) {
+            failures.push(format!(
+                "height {height} accepted at depth {depth}: {source:?}"
+            ));
+            tally(&families[start..], &mut failing);
+        }
+    }
+    for _ in 0..500_u32 {
+        let start = families.len();
+        let links = 2 + choices.below(12);
+        let mut tokens = vec![
+            "fn", "f", "(", "x", ":", "u32", ")", "{", "if", "x", "{", "}",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+        let mut blanks = Vec::new();
+        for _ in 0..links {
+            tokens.extend(["else", "if", "x", "{", "}"].map(str::to_owned));
+            blanks.push(choices.below(TRIVIA.len()));
+        }
+        tokens.push("}".to_owned());
+        let mut source = String::new();
+        let mut gap = blanks.iter();
+        for (index, token) in tokens.iter().enumerate() {
+            let trivia = if token == "if" && index > 8 {
+                let blank = TRIVIA[*gap.next().expect("a gap")];
+                if !blank.is_ascii() {
+                    families.push(Family::ElseBlank);
+                }
+                blank
+            } else {
+                choices.of(&TRIVIA)
+            };
+            source.push_str(trivia);
+            source.push_str(token);
+        }
+        let depth = u32::try_from(4 * (links - 1)).expect("a depth");
+        if scan(&source, depth, Breadth::MOST) == Ok(()) {
+            failures.push(format!(
+                "{links} links accepted at depth {depth}: {source:?}"
+            ));
+            tally(&families[start..], &mut failing);
+        }
+    }
+    let counted = |family| families.iter().filter(|&&found| found == family).count();
+    for family in [
+        Family::ArgumentBeforeComma,
+        Family::TemplateComma,
+        Family::LiteralMember,
+        Family::LineBreak,
+        Family::NestedComment,
+        Family::ElseBlank,
+    ] {
+        assert!(
+            counted(family) >= 50,
+            "{family:?} reached {} times",
+            counted(family)
+        );
+    }
+    let shown: Vec<&String> = failures.iter().take(5).collect();
+    assert_eq!(
+        failures.len(),
+        0,
+        "{} failures, by family {failing:?}, the first: {shown:#?}",
+        failures.len()
+    );
+}
+
+#[test]
+fn refuses_each_divergence_the_deep_reviews_found() {
+    // Each source is 9 or more levels deep for naga, so past a depth of 8, and was accepted
+    // by the scan as it read WGSL otherwise than naga (findings K1 and C6 of the deep reviews
+    // of WGSL block 1 (#46)).
+    let chain = |operators: usize| format!("x{}", " + x".repeat(operators));
+    let mut sources = Vec::new();
+    for line_break in ["\r", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}"] {
+        sources.push((
+            format!("a line comment ended by {line_break:?}"),
+            returning(&format!("// c{line_break}{}", chain(9))),
+        ));
+    }
+    sources.extend([
+        (
+            "a member chain on a literal".to_owned(),
+            returning(&format!("1u{}", ".x".repeat(9))),
+        ),
+        (
+            "a deep argument before a comma".to_owned(),
+            returning(&format!("max({}, x) + {}", chain(5), chain(5))),
+        ),
+        (
+            "a template comma inside a chain".to_owned(),
+            returning(&format!(
+                "{} + array<u32, 1>(x)[0] + {}",
+                chain(5),
+                chain(5)
+            )),
+        ),
+        (
+            "nested calls".to_owned(),
+            returning(&format!("{}x{}", "abs(".repeat(9), ")".repeat(9))),
+        ),
+        (
+            "a nested block comment before a chain".to_owned(),
+            returning(&format!("/* a /* b */ c */ {}", chain(9))),
+        ),
+    ]);
+    for (what, source) in &sources {
+        assert_eq!(passed(source), Construct::Expression, "{what}");
+    }
+    for blank in ["\u{200e}", "\u{200f}"] {
+        // A chain of 3 links, past the 2 a depth of 8 allows.
+        let source = format!(
+            "fn f(x: u32) {{ if x {{}}{} }}",
+            format!(" else{blank} if x {{}}").repeat(3)
+        );
+        assert_eq!(
+            passed(&source),
+            Construct::ElseIf,
+            "{blank:?} between else and if"
+        );
+    }
+}
+
+#[test]
+fn bounds_what_it_holds_by_the_depth_and_naga_s_braces() {
+    // Brackets nested count as levels, so that the stack of brackets never holds more than
+    // the depth: refused at the ninth under a depth of 8, as soon as it opens.
+    for open in ["(", "["] {
+        let source = returning(&format!("{}x", open.repeat(9)));
+        assert_eq!(
+            at8(&source),
+            Err(Deep {
+                construct: Construct::Expression,
+                limit: 8,
+                // The ninth bracket of the nesting.
+                at: source.find(&open.repeat(9)).expect("the nesting") + 8,
+            }),
+            "{open} nested"
+        );
+    }
+    // Braces past naga's own limit, which naga refuses too.
+    let deepest = format!("fn f() {}{}", "{".repeat(127), "}".repeat(127));
+    assert_eq!(
+        scan(&deepest, 8, Breadth::MOST),
+        Ok(()),
+        "naga's deepest braces"
+    );
+    let past = format!("fn f() {}{}", "{".repeat(128), "}".repeat(128));
+    assert_eq!(
+        scan(&past, 8, Breadth::MOST),
+        Err(Deep {
+            construct: Construct::Braces,
+            limit: BRACES,
+            at: past.find('{').expect("a brace") + 127,
+        }),
+        "one brace more"
+    );
+}
+
+#[test]
+fn folds_arguments_by_their_deepest_outside_any_template_list() {
+    let chain = |operators: usize| format!("x{}", " + x".repeat(operators));
+    // Each argument as deep as its own chain: the call one level more than the deepest.
+    assert_eq!(
+        at8(&returning(&format!("max({}, {})", chain(6), chain(6)))),
+        Ok(()),
+        "arguments folded by their deepest"
+    );
+    // After a `<` that may open a template list, a comma may be the list's, so the
+    // arguments add up.
+    assert_eq!(
+        passed(&returning(&format!("f(a < {}, {})", chain(4), chain(4)))),
+        Construct::Expression,
+        "summed after an open `<`"
+    );
+    // A flat table keeps one level an element, however long (finding C6's decision: the
+    // depth, never the number of operators of a statement).
+    let table = format!(
+        "const t = array({});",
+        vec!["vec2<f32>(1.0, 2.0)"; 10_000].join(", ")
+    );
+    assert_eq!(at8(&table), Ok(()), "a flat table of 10,000 elements");
+}
+
+#[test]
+fn ends_a_line_comment_at_naga_s_line_breaks_exactly() {
+    // Every code point, read by naga in one source, a line each: a constant after a line
+    // comment ended by the code point exists in naga's module exactly when naga ends the
+    // comment there. naga declares only those constants: a constant on every line makes its
+    // parse grow with the square of the lines (32,768 of them took 12 s in a debug build on
+    // the maintainer's Mac, 2026-11-26).
+    let points: Vec<(u32, char)> = (0..0x11_0000_u32)
+        .filter_map(|point| char::from_u32(point).map(|found| (point, found)))
+        .collect();
+    let source = points
+        .iter()
+        .fold(String::new(), |mut text, (point, found)| {
+            // Writing to a String cannot fail.
+            let _written = writeln!(text, "//{found}const b{point} = 2u;");
+            text
+        });
+    let module = naga::front::wgsl::parse_str(&source).expect("every line parses");
+    let named: alloc::collections::BTreeSet<&str> = module
+        .constants
+        .iter()
+        .filter_map(|(_, constant)| constant.name.as_deref())
+        .collect();
+    let differ: Vec<String> = points
+        .iter()
+        .filter(|(point, found)| {
+            named.contains(format!("b{point}").as_str()) != LINE_BREAKS.contains(found)
+        })
+        .map(|(point, _)| format!("U+{point:04X}"))
+        .collect();
+    assert_eq!(
+        differ,
+        Vec::<String>::new(),
+        "the scan's line breaks against naga's"
+    );
+}
+
+#[test]
+fn reads_naga_s_blanks_as_blanks() {
+    for blank in BLANKS {
+        assert!(
+            naga::front::wgsl::parse_str(&format!("const a = 1u;{blank}const b = 2u;")).is_ok(),
+            "{blank:?} between two declarations"
+        );
+        assert_eq!(
+            naga::front::wgsl::parse_str(&format!("const x{blank}y = 1u;"))
+                .map(drop)
+                .map_err(|refused| refused.message().to_owned()),
+            Err("expected operation (`=`), found \"y\"".to_owned()),
+            "{blank:?} parts two words"
+        );
+    }
+}
+
+#[test]
+fn holds_naga_s_brace_limit() {
+    let braces = |count: usize| format!("fn f() {}{}", "{".repeat(count), "}".repeat(count));
+    let limit = usize::try_from(BRACES).expect("a count");
+    assert!(
+        naga::front::wgsl::parse_str(&braces(limit)).is_ok(),
+        "naga reads {limit} braces nested"
+    );
+    assert_eq!(
+        naga::front::wgsl::parse_str(&braces(limit + 1))
+            .map(drop)
+            .map_err(|refused| refused.message().to_owned()),
+        Err("brace nesting limit reached".to_owned()),
+        "and refuses one more"
+    );
+}
+
+#[test]
+fn counts_each_operator_its_tokens_and_words_exactly() {
+    // At the limit and one past it, each counted exactly once: a double operator as one
+    // level, an assignment by an operator as none, a number of any spelling as none.
+    for operator in ["&&", "||", "<<", ">>"] {
+        let at = |operators: usize| {
+            returning(&format!("x{}", format!(" {operator} x").repeat(operators)))
+        };
+        assert_eq!(at8(&at(8)), Ok(()), "8 {operator}");
+        assert_eq!(passed(&at(9)), Construct::Expression, "9 {operator}");
+    }
+    for assigning in ["<<=", ">>=", "+=", "&="] {
+        let body = |operators: usize| {
+            format!(
+                "fn f(x: u32) {{ var y = x; y {assigning} x{}; }}",
+                " + x".repeat(operators)
+            )
+        };
+        assert_eq!(at8(&body(8)), Ok(()), "{assigning} counts nothing");
+        assert_eq!(
+            passed(&body(9)),
+            Construct::Expression,
+            "{assigning} then 9"
+        );
+    }
+    for number in [
+        ".5f",
+        "1.5e+10f",
+        "2e-3f",
+        "0x1p+2f",
+        "0x1.8p-1f",
+        "1e5",
+        "0xfu",
+    ] {
+        let chain = |operators: usize| {
+            returning(&format!(
+                "{number}{}",
+                format!(" + {number}").repeat(operators)
+            ))
+        };
+        assert_eq!(at8(&chain(8)), Ok(()), "8 additions of {number}");
+        assert_eq!(
+            passed(&chain(9)),
+            Construct::Expression,
+            "9 additions of {number}"
+        );
+    }
+    // Numbers with no blank around the operators: each sign one level, not a number's.
+    assert_eq!(at8(&returning("1+2+3+4+5+6+7+8+9")), Ok(()), "8 signs");
+    assert_eq!(
+        passed(&returning("1+2+3+4+5+6+7+8+9+10")),
+        Construct::Expression,
+        "9 signs"
+    );
+    // Words of letters, digits and `_`, and words that only begin like `else` or `if`.
+    assert_eq!(
+        at8(&returning(
+            "x_1 + y2 + x_1 + y2 + x_1 + y2 + x_1 + y2 + x_1"
+        )),
+        Ok(()),
+        "8"
+    );
+    assert_eq!(
+        at8("fn f(x: u32) { if x {} else_x {} elsex {} else ifx {} }"),
+        Ok(()),
+        "no chain of else if"
+    );
+    // A character no token starts with stands for nothing.
+    let unknown = |operators: usize| returning(&format!("x{}", " $ + # x".repeat(operators)));
+    assert_eq!(at8(&unknown(8)), Ok(()), "8 among unknown characters");
+    assert_eq!(passed(&unknown(9)), Construct::Expression, "9 among them");
+}
+
+#[test]
+fn keeps_a_bracket_s_own_level_across_a_for_header_s_statements() {
+    // A `for` header's parts are ended by `;` inside its bracket, whose own level stays.
+    let header = |operators: usize| {
+        let chain = " + x".repeat(operators);
+        format!("fn f(x: u32) {{ for (var i = 0u; x{chain}; i++) {{}} }}")
+    };
+    assert_eq!(at8(&header(7)), Ok(()), "7 in its bracket's level");
+    assert_eq!(
+        passed(&header(8)),
+        Construct::Expression,
+        "8 and its bracket's level"
+    );
+}
+
+#[test]
+fn reads_every_token_of_a_source_of_one_byte_tokens() {
+    // The scan reads at most as many tokens as the source has bytes: a source whose every
+    // byte is a token is read to its last byte, which passes the limit.
+    for (open, construct) in [("(", Construct::Expression), ("-", Construct::Expression)] {
+        let source = open.repeat(9);
+        assert_eq!(
+            at8(&source),
+            Err(Deep {
+                construct,
+                limit: 8,
+                at: 8
+            }),
+            "the ninth of 9 {open}"
+        );
+        assert_eq!(at8(&open.repeat(8)), Ok(()), "8 {open}");
+    }
+}
+
+#[test]
+fn says_a_refused_thread_without_running_the_work() {
+    let refuse: super::Spawn = |_, _, _| Err(std::io::Error::other("refused"));
+    let mut ran = false;
+    let refused = super::on_deep_stack(
+        Depth::at_most(3).expect("a depth"),
+        &mut || ran = true,
+        refuse,
+    );
+    assert_eq!(refused, Err("refused".to_owned()), "the refusal as said");
+    assert!(!ran, "the work never ran");
+}
+
+#[test]
+fn a_breadth_is_from_one_token_to_the_most() {
+    assert_eq!(Breadth::at_most(0), None, "no token");
+    let one = Breadth::at_most(1).expect("one token");
+    assert_eq!(
+        (one.tokens(), one.functions()),
+        (1, 1),
+        "a function at least"
+    );
+    let tokens = |breadth: u32| Breadth::at_most(breadth).expect("a breadth").functions();
+    assert_eq!(
+        (tokens(64), tokens(65), tokens(128)),
+        (1, 2, 2),
+        "64 tokens a function"
+    );
+    assert_eq!(
+        (Breadth::DEFAULT.tokens(), Breadth::DEFAULT.functions()),
+        (65_536, 1_024),
+        "the default"
+    );
+    assert_eq!(
+        (Breadth::MOST.tokens(), Breadth::MOST.functions()),
+        (262_144, 4_096),
+        "the most"
+    );
+    assert_eq!(
+        Breadth::at_most(262_144),
+        Some(Breadth::MOST),
+        "the most itself"
+    );
+    assert_eq!(Breadth::at_most(262_145), None, "one past it");
+    assert_eq!(
+        Breadth::default(),
+        Breadth::DEFAULT,
+        "the default by default"
+    );
+}
+
+/// The breadth of `tokens` tokens, scanned as deep as allowed.
+fn broad(source: &str, tokens: u32) -> Result<(), Deep> {
+    scan(
+        source,
+        Depth::MOST.levels(),
+        Breadth::at_most(tokens).expect("a breadth"),
+    )
+}
+
+#[test]
+fn counts_the_tokens_of_each_function_s_body_apart() {
+    // A body is its `{` and its tokens: `{` and 31 statements of two are 63 tokens; the 32nd
+    // statement's `;` is the 65th.
+    let body = |statements: usize| format!("fn f() {{{}}}", " x;".repeat(statements));
+    assert_eq!(broad(&body(31), 64), Ok(()), "63 tokens");
+    let past = body(32);
+    assert_eq!(
+        broad(&past, 64),
+        Err(Deep {
+            construct: Construct::Tokens,
+            limit: 64,
+            at: past.rfind(';').expect("a statement"),
+        }),
+        "65 tokens, refused at the 65th"
+    );
+    // Two bodies of 63 each, 126 in all: each counted apart, the module's tokens apart too.
+    let two = format!("{}\n{}", body(31), body(31).replace("fn f", "fn g"));
+    assert_eq!(broad(&two, 128), Ok(()), "each body within 128");
+    assert_eq!(
+        broad(&two, 64).map_err(|deep| deep.construct),
+        Err(Construct::Functions),
+        "two functions where one is allowed"
+    );
+}
+
+#[test]
+fn counts_the_tokens_of_the_module_outside_every_function() {
+    // `const c = 1u;` is four tokens to the scan (the `=` is none): 16 lines are 64.
+    let module = |lines: usize| "const c = 1u;\n".repeat(lines);
+    assert_eq!(broad(&module(16), 64), Ok(()), "64 tokens");
+    let past = module(17);
+    assert_eq!(
+        broad(&past, 64),
+        Err(Deep {
+            construct: Construct::Tokens,
+            limit: 64,
+            at: past.rfind("const").expect("a declaration"),
+        }),
+        "the 65th token, the 17th declaration's first"
+    );
+    // A function's header and its closing brace belong to the module, its body not.
+    let with_function = format!("{}fn f() {{{}}}", module(15), " x;".repeat(31));
+    assert_eq!(
+        broad(&with_function, 64),
+        Err(Deep {
+            construct: Construct::Tokens,
+            limit: 64,
+            at: with_function.rfind('}').expect("the body's end"),
+        }),
+        "60 tokens, then the header's 4, then the closing brace the 65th of the module"
+    );
+    assert_eq!(broad(&with_function, 65), Ok(()), "within 65");
+}
+
+#[test]
+fn counts_functions_named_anywhere() {
+    let functions = |count: usize| "fn f() {}\n".repeat(count);
+    // 128 tokens allow two functions.
+    assert_eq!(broad(&functions(2), 128), Ok(()), "two functions");
+    let past = functions(3);
+    assert_eq!(
+        broad(&past, 128),
+        Err(Deep {
+            construct: Construct::Functions,
+            limit: 2,
+            at: past.rfind("fn").expect("a function"),
+        }),
+        "the third, refused at its name"
+    );
+}
+
+#[test]
+fn states_the_base_s_margin_as_the_record_and_the_constant_give_it() {
+    // From the record's figures ("Stack of a source's base", the WGSL tools workspace's
+    // README: run 48022898963 on CI's x86_64 Linux) and `STACK_BASE`, rounded down as its
+    // doc says: the 133 KiB of two `else if` links, the most an ordinary source took.
+    let base = u64::try_from(super::STACK_BASE).expect("a size");
+    let most = 133_u64 * 1_024;
+    assert_eq!(base.saturating_mul(10) / most, 19, "1.9");
+    assert!(
+        include_str!("depth.rs").contains("256 KiB, 1.9 times the 133 KiB"),
+        "the doc states the ratio"
+    );
+}
+
+#[test]
+fn states_the_stack_s_margins_as_the_record_and_the_constant_give_them() {
+    // From the record's figures ("Stack a level", the WGSL tools workspace's README) and
+    // `STACK_PER_LEVEL`, each rounded down as the doc says: an expression's 25,785 bytes a
+    // level and a link's 40,590 for its four levels, alone and together at the default
+    // depth's limits (findings A16-6 and A10-15 of the second deep review of WGSL block 1).
+    let per_level = u64::try_from(super::STACK_PER_LEVEL).expect("a size");
+    let (expression, link) = (25_785_u64, 40_590_u64);
+    let tenths = |stack: u64, need: u64| stack.saturating_mul(10) / need;
+    let mixed = per_level.saturating_mul(4_096).saturating_mul(100)
+        / expression
+            .saturating_mul(4_096)
+            .saturating_add(link.saturating_mul(1_024));
+    assert_eq!(
+        (
+            tenths(per_level, expression),
+            tenths(per_level.saturating_mul(4), link),
+            mixed
+        ),
+        (25, 64, 182),
+        "2.5, 6.4 and 1.82"
+    );
+    let doc = include_str!("depth.rs");
+    for stated in [
+        "2.5 times the 25,785 bytes",
+        "6.4 times the 40,590 bytes",
+        "1.82\n/// times less than the depth's stack",
+    ] {
+        assert!(doc.contains(stated), "the doc states {stated:?}");
+    }
+}

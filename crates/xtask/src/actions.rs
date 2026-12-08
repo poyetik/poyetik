@@ -26,7 +26,7 @@ use crate::{
     dependencies::{
         BUILD_TIME_REVIEWED, DEPENDENCIES_REVIEWED, build_time_gate, dependency_gate,
         features_gate, library_gate, merged_metadata, metadata_command, pin_gate,
-        resolved_metadata_command, shared_tests_gate, shared_versions_gate,
+        resolved_metadata_command, shared_tests_gate, shared_versions_gate, wgsl_standalone_gate,
     },
     exact_errors::exact_errors_gate,
     float::float_methods,
@@ -41,8 +41,9 @@ use crate::{
     math_layer::{MATH_LAYER_SOURCES, math_layer_gate, named_sources_gate},
     parts::{Part, full_parts, part_steps, parts_gate, preparation_steps},
     preflight::{
-        CARGO_CONFIG_FILE, GPU_MANIFEST, GpuDriver, RUST_TOOLCHAIN_FILE, TOOLS, cargo_config_gate,
-        gpu_manifest_gate, mutant_left_gate, mutant_search_command, preflight_gate,
+        CARGO_CONFIG_FILE, GPU_LOCK, GpuDriver, RUST_TOOLCHAIN_FILE, TOOL_CONFIGS, TOOLS,
+        WGSL_LOCK, apart_manifest_gate, cargo_config_gate, fuzz_versions_gate, mutant_left_gate,
+        mutant_search_command, nested_tool_configs_gate, preflight_gate, shared_gpu_versions_gate,
     },
     proof_record::{record_mutation_proof, tree_cleanliness},
     release::{
@@ -62,19 +63,19 @@ use crate::{
     rust_source::RustSource,
     steps::{
         Action, Cmd, DOC_CODES_FIXTURE, DOC_TEST_PASS, Dir, Failure, MUTANTS_MISSED_EXIT, Step,
-        UNCHECKED_CODE, all_of, check_steps, doc_codes_fixture_command, doc_test_pass_command,
-        doc_tests_command, fused_command, fused_gate, gpu_mutants_command,
-        gpu_mutants_list_command, host_mode_crates_gate, listed_above, optimized_command,
-        optimized_gate, verdict,
+        UNCHECKED_CODE, all_of, apart_mutants_list_command, check_steps, doc_codes_fixture_command,
+        doc_test_pass_command, doc_tests_command, fused_command, fused_gate, host_mode_crates_gate,
+        listed_above, optimized_command, optimized_gate, scoped_apart_mutants_command, verdict,
     },
     supply_chain::{
         PNPM_LOCK, PNPM_SETTINGS_FILES, PNPM_WORKSPACE, ROOT_PACKAGE_JSON, SUPPLY_CHAIN_FILES,
         cpu_reference_command, cpu_reference_gate, release_age_exclusions_gate, supply_chain_gate,
     },
     test_code::{
-        ESCAPED_ELSEWHERE, SPEC_INDEX, compile_fail_codes_gate, reader_tests_gate,
-        review_names_gate, review_reasons_gate, safe_vectors_gate, spec_names_gate, test_code_gate,
-        test_data_gate, untested_targets_gate, unviable_names_gate, unviable_reasons_gate,
+        ESCAPED_ELSEWHERE, SPEC_INDEX, compile_fail_codes_gate, fuzz_targets_gate,
+        reader_tests_gate, review_names_gate, review_reasons_gate, safe_vectors_gate,
+        spec_names_gate, test_code_gate, test_data_gate, untested_targets_gate,
+        unviable_names_gate, unviable_reasons_gate,
     },
     test_order::{baseline_times, nextest_configs_gate, order_suggestion, slow_group},
     tied::{README, descriptions_gate, tied_versions_gate},
@@ -82,10 +83,10 @@ use crate::{
     vocabulary::{VOCABULARY, vocabulary_gate, vocabulary_sources},
     workflow::NODE_VERSION_FILE,
     workspace::{
-        CargoWorkspace, EQUIVALENT_REVIEWED, Extent, GPU_MUTANTS_REPORT, GPU_UNVIABLE_REPORT,
-        GPU_WORKSPACE, Mode, OnFailure, PACKAGES, Package, RUST_CRATES, UNVIABLE_REPORT,
-        UNVIABLE_REVIEWED, code_sources, library_lints_gate, no_std_portability_gate,
-        package_jsons, source_kinds_gate, stryker_sources, ts_sources,
+        ApartWorkspace, CargoWorkspace, Checked, EQUIVALENT_REVIEWED, Extent, Mode, OnFailure,
+        PACKAGES, Package, RUST_CRATES, UNVIABLE_REPORT, UNVIABLE_REVIEWED, code_sources,
+        library_lints_gate, no_std_portability_gate, package_jsons, source_kinds_gate,
+        stryker_sources, ts_sources,
     },
 };
 
@@ -844,26 +845,27 @@ pub(crate) fn disabled_mutants(runner: &mut dyn Runner) -> Result<Vec<Disable>, 
     Ok(found.into_iter().map(|(disable, _)| disable).collect())
 }
 
-/// The unviable mutants of a run of `extent`: the root's ([`UNVIABLE_REPORT`]), then the GPU
-/// workspace's ([`GPU_UNVIABLE_REPORT`]), each read by [`unviable_file`].
+/// The unviable mutants of a run of `extent`: the root's ([`UNVIABLE_REPORT`]), then each
+/// workspace apart's ([`ApartWorkspace::unviable_report`]), in [`ApartWorkspace::ALL`]'s order,
+/// each read by [`unviable_file`].
 ///
 /// # Errors
 ///
 /// Returns why a report cannot be read.
 pub(crate) fn unviable_report(runner: &mut dyn Runner, extent: Extent) -> Result<String, Failure> {
-    Ok(format!(
-        "{}{}",
-        unviable_file(runner, UNVIABLE_REPORT, extent)?,
-        unviable_file(runner, GPU_UNVIABLE_REPORT, extent)?
-    ))
+    let mut report = unviable_file(runner, UNVIABLE_REPORT, extent)?;
+    for workspace in ApartWorkspace::ALL {
+        report.push_str(&unviable_file(runner, workspace.unviable_report(), extent)?);
+    }
+    Ok(report)
 }
 
 /// The unviable mutants of the report `path` in a run of `extent`.
 ///
-/// cargo-mutants writes no report when the changes hold no mutant, the GPU workspace's run
+/// cargo-mutants writes no report when the changes hold no mutant, a workspace apart's run
 /// writes none when the changes do not reach it, and the report directory was emptied just
 /// before they ran: after a partial run, a missing report means none found. A complete run
-/// always writes both.
+/// always writes every one.
 ///
 /// # Errors
 ///
@@ -1023,33 +1025,45 @@ pub(crate) fn mutants_with_doc_tests(
     )
 }
 
-/// Runs every mutant of the GPU workspace ([`gpu_mutants_command`]), then writes the unviable
-/// mutants it reported to [`GPU_UNVIABLE_REPORT`], each path from the root ([`GPU_WORKSPACE`]
-/// before it), so that the review gate reads them beside the root's ([`unviable_report`])
-/// without depending on a run of the root's.
+/// Runs the mutants of `workspace` that `scope` selects, every one when it is empty
+/// ([`scoped_apart_mutants_command`]), then writes the unviable mutants it reported to the
+/// workspace's own report ([`ApartWorkspace::unviable_report`]), each path from the root
+/// ([`ApartWorkspace::from_root`]), so that the review gate reads them beside the root's
+/// ([`unviable_report`]) without depending on a run of the root's.
 ///
 /// # Errors
 ///
 /// Returns why the run failed (a mutant missed, even by the doc tests
 /// ([`mutants_with_doc_tests`]), or timed out among them), or why its report cannot be read
 /// or written.
-pub(crate) fn gpu_mutants(runner: &mut dyn Runner, out: &mut dyn Write) -> Result<(), Failure> {
-    mutants_with_doc_tests(runner, out, &gpu_mutants_command(), CargoWorkspace::Gpu)?;
-    let report = format!("{GPU_MUTANTS_REPORT}/unviable.txt");
-    let gpu = read_file(runner, &report)?;
+pub(crate) fn apart_mutants(
+    runner: &mut dyn Runner,
+    out: &mut dyn Write,
+    workspace: ApartWorkspace,
+    scope: &[String],
+) -> Result<(), Failure> {
+    mutants_with_doc_tests(
+        runner,
+        out,
+        &scoped_apart_mutants_command(workspace, scope),
+        CargoWorkspace::Apart(workspace),
+    )?;
+    let report = format!("{}/unviable.txt", workspace.mutants_report());
+    let apart = read_file(runner, &report)?;
+    let path = workspace.unviable_report();
     runner
-        .write(GPU_UNVIABLE_REPORT, &from_the_root(&gpu))
-        .map_err(|error| Failure::from(format!("cannot write {GPU_UNVIABLE_REPORT}: {error}")))
+        .write(path, &from_the_root(workspace, &apart))
+        .map_err(|error| Failure::from(format!("cannot write {path}: {error}")))
 }
 
-/// The mutants of `listed`, one a line as cargo-mutants of the GPU workspace writes them
-/// (each path from that workspace's root), each path from the repository's root
-/// ([`GPU_WORKSPACE`] before it), one a line; blank lines dropped.
-pub(crate) fn from_the_root(listed: &str) -> String {
+/// The mutants of `listed`, one a line as cargo-mutants of `workspace` writes them (each
+/// path from that workspace's root), each path from the repository's root
+/// ([`ApartWorkspace::from_root`]), one a line; blank lines dropped.
+pub(crate) fn from_the_root(workspace: ApartWorkspace, listed: &str) -> String {
     listed
         .lines()
         .filter(|line| !line.trim().is_empty())
-        .flat_map(|line| [GPU_WORKSPACE, "/", line, "\n"])
+        .flat_map(|line| [workspace.from_root(line), "\n".to_owned()])
         .collect()
 }
 
@@ -1130,7 +1144,7 @@ fn cpu_reference(runner: &mut dyn Runner) -> Result<(), Failure> {
             })
     };
     let root = read(CargoWorkspace::Root)?;
-    cpu_reference_gate(&root, &read(CargoWorkspace::Gpu)?)
+    cpu_reference_gate(&root, &read(CargoWorkspace::Apart(ApartWorkspace::Gpu))?)
 }
 
 /// The tracked Rust files, each read into its tokens ([`RustSource::parse`]).
@@ -1161,16 +1175,20 @@ pub(crate) fn unviable_reviews(runner: &mut dyn Runner) -> Result<(), Failure> {
     let root = runner
         .capture(&mutants_list_command())
         .map_err(|failure| Failure::from(format!("cannot list the Rust mutants: {failure}")))?;
-    let gpu = runner
-        .capture(&gpu_mutants_list_command())
-        .map_err(|failure| {
-            Failure::from(format!(
-                "cannot list the Rust mutants of the GPU workspace: {failure}"
-            ))
-        })?;
-    // The GPU workspace's mutants, each path from the root, as their reviews name them.
+    // The mutants of each workspace apart, each path from the root, as their reviews name
+    // them.
     let mut listed: String = root.lines().flat_map(|line| [line, "\n"]).collect();
-    listed.push_str(&from_the_root(&gpu));
+    for workspace in ApartWorkspace::ALL {
+        let apart = runner
+            .capture(&apart_mutants_list_command(workspace))
+            .map_err(|failure| {
+                Failure::from(format!(
+                    "cannot list the Rust mutants of the {}: {failure}",
+                    workspace.name()
+                ))
+            })?;
+        listed.push_str(&from_the_root(workspace, &apart));
+    }
     unviable_reviews_gate(&listed, &read_file(runner, UNVIABLE_REVIEWED)?)
 }
 
@@ -1212,11 +1230,11 @@ pub(crate) fn crates_metadata(runner: &mut dyn Runner) -> Result<String, Failure
             .capture(&metadata_command(workspace))
             .map_err(|failure| Failure::from(format!("cannot list the crates: {failure}")))
     };
-    let root = capture(CargoWorkspace::Root)?;
-    let others = CargoWorkspace::ALL
+    let root = capture(CargoWorkspace::Root.into())?;
+    let others = Checked::ALL
         .into_iter()
-        .filter(|&workspace| workspace != CargoWorkspace::Root)
-        .map(capture)
+        .filter(|workspace| *workspace != Checked::Tested(CargoWorkspace::Root))
+        .map(&mut capture)
         .collect::<Result<Vec<_>, _>>()?;
     merged_metadata(&root, &others)
 }
@@ -1232,24 +1250,36 @@ pub(crate) fn dependencies(runner: &mut dyn Runner) -> Result<(), Failure> {
     )
 }
 
-/// Reads every workspace's resolved metadata and the register, and runs the build-time
-/// code gate ([`build_time_gate`]) and the gate tying the versions both lock files share
-/// ([`shared_versions_gate`]).
+/// Reads every workspace's resolved metadata (the fuzzing one's too) and the register, and
+/// runs the build-time code gate ([`build_time_gate`]) and the gate tying the versions each
+/// pair of lock files shares ([`shared_versions_gate`]): the root's with each workspace
+/// apart's, and the GPU renderer's with the WGSL tools'.
 pub(crate) fn build_time(runner: &mut dyn Runner) -> Result<(), Failure> {
-    let [root, gpu] = CargoWorkspace::ALL.map(|workspace| {
+    let [root, gpu, wgsl] = CargoWorkspace::ALL.map(|workspace| {
         runner
             .capture(&resolved_metadata_command(workspace))
             .map_err(|failure| {
                 Failure::from(format!("cannot list the crates the builds use: {failure}"))
             })
     });
-    let (root, gpu) = (root?, gpu?);
+    let (root, gpu, wgsl) = (root?, gpu?, wgsl?);
+    let fuzz = runner
+        .capture(&resolved_metadata_command(Checked::Fuzz))
+        .map_err(|failure| {
+            Failure::from(format!("cannot list the crates the builds use: {failure}"))
+        })?;
     all_of([
         build_time_gate(
-            &[root.clone(), gpu.clone()],
+            &[root.clone(), gpu.clone(), wgsl.clone(), fuzz],
             &read_file(runner, BUILD_TIME_REVIEWED)?,
         ),
-        shared_versions_gate(&root, &gpu),
+        shared_versions_gate((CargoWorkspace::Root, &root), ApartWorkspace::Gpu, &gpu),
+        shared_versions_gate((CargoWorkspace::Root, &root), ApartWorkspace::Wgsl, &wgsl),
+        shared_versions_gate(
+            (CargoWorkspace::Apart(ApartWorkspace::Gpu), &gpu),
+            ApartWorkspace::Wgsl,
+            &wgsl,
+        ),
     ])
 }
 
@@ -1422,31 +1452,67 @@ fn typescript_coverage(runner: &mut dyn Runner, package: Package) -> Result<(), 
 /// Reads what the supply-chain gates check, and runs them ([`supply_chain_gate`], then
 /// [`release_age_exclusions_gate`] on the pnpm lock file).
 pub(crate) fn supply_chain(runner: &mut dyn Runner) -> Result<(), Failure> {
-    let [deny, dependabot, pnpm, package, gpu_deny] =
-        SUPPLY_CHAIN_FILES.map(|path| read_file(runner, path));
-    let texts = [deny?, dependabot?, pnpm?, package?, gpu_deny?];
+    let [
+        deny,
+        dependabot,
+        pnpm,
+        package,
+        gpu_deny,
+        wgsl_deny,
+        fuzz_deny,
+    ] = SUPPLY_CHAIN_FILES.map(|path| read_file(runner, path));
+    let texts = [
+        deny?,
+        dependabot?,
+        pnpm?,
+        package?,
+        gpu_deny?,
+        wgsl_deny?,
+        fuzz_deny?,
+    ];
     let settings = list_tracked(
         runner,
         &PNPM_SETTINGS_FILES,
         "the npm configuration and pnpm hooks files",
     )?;
     let lock = read_file(runner, PNPM_LOCK)?;
-    let [_, _, workspace, _, _] = &texts;
+    let [_, _, workspace, _, _, _, _] = &texts;
     all_of([
         supply_chain_gate(&texts, &settings),
         release_age_exclusions_gate(workspace, &lock),
     ])
 }
 
-/// Reads the Cargo configuration, the manifests the GPU workspace shares settings with and
-/// the nextest configurations, and runs their gates ([`cargo_config_gate`],
-/// [`gpu_manifest_gate`], [`nextest_configs_gate`]).
+/// Reads the Cargo configuration, the manifests every workspace apart shares settings with,
+/// the lock files of the GPU renderer and the WGSL tools, the configuration files of the
+/// tools and the nextest configurations, and runs their gates ([`cargo_config_gate`],
+/// [`apart_manifest_gate`], [`shared_gpu_versions_gate`], [`nested_tool_configs_gate`],
+/// [`nextest_configs_gate`]).
 pub(crate) fn cargo_configs(runner: &mut dyn Runner) -> Result<(), Failure> {
     let config = read_file(runner, CARGO_CONFIG_FILE).and_then(|text| cargo_config_gate(&text));
-    let manifests = read_file(runner, CARGO_TOML)
-        .and_then(|root| gpu_manifest_gate(&root, &read_file(runner, GPU_MANIFEST)?));
+    let manifests = read_file(runner, CARGO_TOML).and_then(|root| {
+        all_of(Checked::ALL.map(|workspace| {
+            read_file(runner, workspace.manifest())
+                .and_then(|text| apart_manifest_gate(&root, workspace, &text))
+        }))
+    });
+    // The WGSL tools' lock read once, for both gates that hold it to another.
+    let locks = read_file(runner, WGSL_LOCK).and_then(|wgsl| {
+        let versions =
+            read_file(runner, GPU_LOCK).and_then(|gpu| shared_gpu_versions_gate(&gpu, &wgsl));
+        let fuzzing = read_file(runner, crate::changes::LOCK_FILE).and_then(|root| {
+            fuzz_versions_gate(
+                &root,
+                &wgsl,
+                &read_file(runner, crate::workspace::FUZZ_LOCK)?,
+            )
+        });
+        all_of([versions, fuzzing])
+    });
+    let nested = list_tracked(runner, &TOOL_CONFIGS, "the tools' configuration files")
+        .and_then(|configs| nested_tool_configs_gate(&configs));
     let nextest = nextest_configs(runner);
-    all_of([config, manifests, nextest])
+    all_of([config, manifests, locks, nested, nextest])
 }
 
 /// Lists the tracked files named like a nextest configuration, reads each workspace's, and
@@ -1461,6 +1527,35 @@ fn nextest_configs(runner: &mut dyn Runner) -> Result<(), Failure> {
             .collect(),
     )?;
     nextest_configs_gate(&configs, &tracked)
+}
+
+/// The gates over the targets cargo builds: none leaves a test unbuilt or unrun, each
+/// `compile_fail` doc test names its error code, and the check fuzzes each program of the
+/// fuzzing workspace.
+///
+/// # Errors
+///
+/// When cargo or git cannot be read, or every problem the gates found.
+fn untested_targets(runner: &mut dyn Runner) -> Result<(), Failure> {
+    let metadata = crates_metadata(runner)?;
+    let sources = rust_sources(runner)?;
+    all_of([
+        untested_targets_gate(&metadata, &sources),
+        compile_fail_codes_gate(&sources),
+        fuzz_targets_gate(&metadata),
+    ])
+}
+
+/// Fuzzes `target` on its budget, every tracked shader a seed ([`crate::steps::fuzz_command`]).
+///
+/// # Errors
+///
+/// When git cannot list the shaders, or the run fails: a crash, or cargo-fuzz itself.
+fn wgsl_fuzz(runner: &mut dyn Runner, target: crate::FuzzTarget) -> Result<(), Failure> {
+    let seeds = list_tracked(runner, &["*.wgsl"], "the WGSL shaders")?;
+    runner
+        .run(&crate::steps::fuzz_command(target, &seeds))
+        .map_err(|failure| Failure::from(failure.to_string()))
 }
 
 /// Runs one action of a step, saying on `out` what it found when that matters.
@@ -1487,8 +1582,13 @@ pub(crate) fn run_action(
         Action::ReadmeGate => readmes(runner),
         Action::CitationGate => citations(runner),
         Action::PinGate => pins(runner),
-        Action::LibraryGate => crates_metadata(runner)
-            .and_then(|metadata| all_of([library_gate(&metadata), shared_tests_gate(&metadata)])),
+        Action::LibraryGate => crates_metadata(runner).and_then(|metadata| {
+            all_of([
+                library_gate(&metadata),
+                shared_tests_gate(&metadata),
+                wgsl_standalone_gate(&metadata),
+            ])
+        }),
         Action::PartLicenseGate => part_licenses(runner),
         Action::ConflictMarkerGate => conflict_markers(runner),
         Action::SourceKindsGate => source_kinds(runner),
@@ -1512,14 +1612,7 @@ pub(crate) fn run_action(
         }),
         Action::TestCodeGate => test_code(runner),
         Action::TestDataGate => test_data(runner),
-        Action::UntestedTargetsGate => {
-            let metadata = crates_metadata(runner)?;
-            let sources = rust_sources(runner)?;
-            all_of([
-                untested_targets_gate(&metadata, &sources),
-                compile_fail_codes_gate(&sources),
-            ])
-        }
+        Action::UntestedTargetsGate => untested_targets(runner),
         Action::LicenseGate => licenses(runner),
         Action::BuildTimeGate => build_time(runner),
         Action::CargoConfigGate => cargo_configs(runner),
@@ -1549,7 +1642,10 @@ pub(crate) fn run_action(
         Action::BypassGate => bypasses(runner),
         Action::EquivalentGate => equivalents(runner),
         Action::RustMutants(cmd) => mutants_with_doc_tests(runner, out, cmd, CargoWorkspace::Root),
-        Action::GpuMutants => gpu_mutants(runner, out),
+        Action::ApartMutants(workspace, scope) => apart_mutants(runner, out, *workspace, scope),
+        Action::WgslGate => crate::wgsl::wgsl_gate(runner),
+        Action::WgslFuzz(target) => wgsl_fuzz(runner, *target),
+        Action::WgslCopiesGate => crate::wgsl::wgsl_copies(runner),
         Action::CorpusMutants(mode) => corpus_mutants(runner, out, *mode),
         Action::RustMutantsOfChanges { jobs } => rust_mutants_of_changes(runner, out, *jobs),
         Action::RustMutantsOfChangedLines { jobs, since } => {

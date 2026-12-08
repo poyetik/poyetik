@@ -4,14 +4,17 @@ use crate::Failure;
 use crate::tests::{PACKAGE, PNPM, failed, found};
 
 /// The texts of the supply-chain files, in the order of `SUPPLY_CHAIN_FILES`.
-/// The GPU workspace's policy is `gpu_deny_config()` there.
-fn supply_texts(deny: &str, dependabot: &str, pnpm: &str, package: &str) -> [String; 5] {
+/// The policies of the workspaces apart are `gpu_deny_config()`, `wgsl_deny_config()` and
+/// `fuzz_deny_config()` there.
+fn supply_texts(deny: &str, dependabot: &str, pnpm: &str, package: &str) -> [String; 7] {
     [
         deny.to_owned(),
         dependabot.to_owned(),
         pnpm.to_owned(),
         package.to_owned(),
         crate::gpu_deny_config(),
+        crate::wgsl_deny_config(),
+        crate::fuzz_deny_config(),
     ]
 }
 
@@ -50,7 +53,7 @@ fn requires_the_supply_chain_configuration_xtask_defines() {
             &[
                 format!(
                     "deny.toml:{}: `ignore = [\"RUSTSEC-2099-0001\"]`, where xtask's \
-                     `DENY_CONFIG` has an empty line: {policy}",
+                     `DENY_CONFIG` has `unused-ignored-advisory = \"deny\"`: {policy}",
                     line_after(crate::DENY_CONFIG, yanked)
                 ),
                 format!(
@@ -617,9 +620,87 @@ fn derives_the_gpu_workspace_policy_from_the_root_one() {
     assert_eq!(
         crate::supply_chain_gate(&texts, &[]),
         failed(
-            "the supply-chain configuration: crates/visual-gpu/deny.toml:50: `# an exception added`, where xtask's `gpu_deny_config` has an empty line: the file is xtask's, so a change of its policy (an exception included) is a change of xtask"
+            "the supply-chain configuration: crates/visual-gpu/deny.toml:56: `# an exception added`, where xtask's `gpu_deny_config` has an empty line: the file is xtask's, so a change of its policy (an exception included) is a change of xtask"
         ),
         "names the GPU workspace's file and what xtask derives"
+    );
+}
+
+#[test]
+fn derives_the_wgsl_tools_policy_from_the_root_one() {
+    let wgsl = crate::wgsl_deny_config();
+    assert!(wgsl.starts_with(crate::WGSL_DENY_HEADER), "its own header");
+    assert!(
+        wgsl.ends_with(crate::WGSL_DENY_EXCEPTIONS),
+        "its exceptions last"
+    );
+    assert!(
+        !wgsl.contains("crate = \"libm\""),
+        "without the root's libm ban"
+    );
+    let body = |text: &str, header: &str| text.strip_prefix(header).map(str::to_owned);
+    assert_eq!(
+        body(&wgsl, crate::WGSL_DENY_HEADER).and_then(|rest| rest
+            .strip_suffix(crate::WGSL_DENY_EXCEPTIONS)
+            .map(str::to_owned)),
+        body(&crate::gpu_deny_config(), crate::GPU_DENY_HEADER).and_then(|rest| rest
+            .strip_suffix(crate::GPU_DENY_EXCEPTIONS)
+            .map(str::to_owned)),
+        "the same root's policy as the GPU workspace's, between its header and exceptions"
+    );
+    let mut texts = supply_texts(crate::DENY_CONFIG, crate::DEPENDABOT_CONFIG, PNPM, PACKAGE);
+    texts[5] = format!("{wgsl}# an exception added\n");
+    assert_eq!(
+        crate::supply_chain_gate(&texts, &[]),
+        Err(Failure {
+            summary: "the supply-chain configuration: tooling/wgsl/deny.toml:55: `# an exception \
+                      added`, where xtask's `wgsl_deny_config` has an empty line: the file is \
+                      xtask's, so a change of its policy (an exception included) is a change of \
+                      xtask"
+                .to_owned(),
+            details: vec![],
+            usage: false,
+        }),
+        "names the WGSL tools' file and what xtask derives"
+    );
+}
+
+#[test]
+fn derives_the_fuzzing_policy_from_the_wgsl_tools_one() {
+    let fuzz = crate::fuzz_deny_config();
+    assert!(fuzz.starts_with(crate::FUZZ_DENY_HEADER), "its own header");
+    assert_eq!(
+        fuzz.strip_prefix(crate::FUZZ_DENY_HEADER)
+            .and_then(|rest| rest.strip_suffix(crate::FUZZ_DENY_EXCEPTIONS))
+            .map(str::to_owned),
+        crate::wgsl_deny_config()
+            .strip_prefix(crate::WGSL_DENY_HEADER)
+            .map(str::to_owned),
+        "the WGSL tools' policy, then libFuzzer's exception"
+    );
+    assert_eq!(
+        crate::FUZZ_DENY_EXCEPTIONS
+            .lines()
+            .filter(|line| line.starts_with("crate = ") || line.starts_with("allow = "))
+            .collect::<Vec<_>>(),
+        ["crate = \"libfuzzer-sys\"", "allow = [\"NCSA\"]"],
+        "NCSA for libFuzzer's crate alone (the maintainer's decision, 2026-11-26)"
+    );
+    let mut texts = supply_texts(crate::DENY_CONFIG, crate::DEPENDABOT_CONFIG, PNPM, PACKAGE);
+    texts[6] = fuzz.replace("crate = \"libfuzzer-sys\"", "crate = \"cc\"");
+    let line = fuzz
+        .lines()
+        .position(|line| line == "crate = \"libfuzzer-sys\"")
+        .expect("its exception")
+        .saturating_add(1);
+    assert_eq!(
+        crate::supply_chain_gate(&texts, &[]),
+        failed(format!(
+            "the supply-chain configuration: tooling/wgsl/fuzz/deny.toml:{line}: `crate = \"cc\"`, \
+             where xtask's `fuzz_deny_config` has `crate = \"libfuzzer-sys\"`: the file is \
+             xtask's, so a change of its policy (an exception included) is a change of xtask"
+        )),
+        "another crate allowed NCSA, refused in the fuzzing workspace's file"
     );
 }
 
@@ -629,7 +710,7 @@ fn proposes_the_updates_of_every_cargo_workspace() {
         .split("  - package-ecosystem: ")
         .find(|entry| entry.starts_with("cargo\n"))
         .expect("a cargo entry");
-    for workspace in crate::CargoWorkspace::ALL {
+    for workspace in crate::Checked::ALL {
         let dir = workspace.dir().trim_start_matches('.');
         assert!(
             cargo.contains(&format!("\n      - /{dir}\n")),
@@ -678,7 +759,8 @@ fn requires_the_gpu_workspace_to_build_the_cpu_reference_as_the_root() {
         );
     }
     assert_eq!(
-        crate::cpu_reference_command(crate::CargoWorkspace::Gpu).line(),
+        crate::cpu_reference_command(crate::CargoWorkspace::Apart(crate::ApartWorkspace::Gpu))
+            .line(),
         "cargo tree --manifest-path crates/visual-gpu/Cargo.toml -e normal,features --locked \
          --prefix none --package visual-core --package visual-boxes",
         "the shipped dependencies and their features, the same in each workspace"

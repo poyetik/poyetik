@@ -1,0 +1,12 @@
+[package]
+name = "wgsl-test"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+# Refused: the WGSL tools depend on no other part of the project.
+[dependencies]
+visual-core = { path = "../../../crates/visual-core" }

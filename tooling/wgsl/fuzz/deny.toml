@@ -1,0 +1,62 @@
+# Supply-chain policy of the WGSL fuzzing workspace (cargo-deny): the root's (deny.toml),
+# without its libm feature ban (no engine crate is built here), with the exceptions of wgpu's
+# tree and of libFuzzer's crate. Exactly what xtask builds from the root's (`fuzz_deny_config`).
+[graph]
+all-features = true
+
+[licenses]
+allow = [
+  "MIT",
+  "Apache-2.0",
+  # unicode-ident (a build-time dependency of serde's derive macros): the permissive
+  # license of the Unicode data tables.
+  "Unicode-3.0",
+]
+confidence-threshold = 0.93
+private = { ignore = true }
+# An allowance no crate uses is refused, in each section with a level for it (cargo-deny 0.20.2
+# has none for a `bans.skip` matching no crate: it only warns of one).
+unused-allowed-license = "deny"
+unused-license-exception = "deny"
+
+[advisories]
+yanked = "deny"
+unused-ignored-advisory = "deny"
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+unused-allowed-source = "deny"
+
+# wgpu's tree: libloading (loads the Vulkan and DirectX libraries) is ISC, foldhash
+# (hashbrown's hasher) Zlib, both permissive; allowed for those crates only.
+[[licenses.exceptions]]
+crate = "libloading"
+allow = ["ISC"]
+
+[[licenses.exceptions]]
+crate = "foldhash"
+allow = ["Zlib"]
+
+# wgpu's tree holds two versions of each, which this workspace cannot choose: gpu-allocator's
+# hashbrown beside naga's, zerocopy-derive's syn beside bytemuck_derive's. The older of each
+# pair is skipped, at its exact version.
+[[bans.skip]]
+crate = "hashbrown@0.16.1"
+
+[[bans.skip]]
+crate = "syn@2.0.119"
+
+# libFuzzer's crate states `(MIT OR Apache-2.0) AND NCSA`, its vendored libFuzzer's license
+# before LLVM's relicensing; the vendored files' own headers say `Apache-2.0 WITH
+# LLVM-exception`, and libfuzzer-sys's issue 130 proposes that string. Allowed for that crate
+# only, until a release states the new one.
+[[licenses.exceptions]]
+crate = "libfuzzer-sys"
+allow = ["NCSA"]
