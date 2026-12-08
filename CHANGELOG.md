@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-08
+
 ### Added
 
 - The render hash's vectors (`spec/render-hash-vectors.json`) gain one at 384 000 Hz, the highest sample rate the engine supports, beside the one at 8 000 Hz, and a list of rates every implementation refuses, one hertz past each bound with the reason it gives, which every suite reads (#24 step 4).
