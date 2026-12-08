@@ -572,7 +572,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-08",
+      "updatedAt": "2026-12-09",
       "tasks": [
         {
           "title": "Patch reading: the format version is read first, so that a patch of another version is refused for its version, never for a field it names otherwise; and audio-cli, visual-cli and the oracle refuse every file of a folder of cases or patches that is not a .json file, but those operating systems write (.DS_Store, ._*, Thumbs.db, desktop.ini), instead of skipping it in silence",
@@ -1051,7 +1051,7 @@
           "done": false
         },
         {
-          "title": "Output stage across engine blocks: no test sets the limiter live, switches the protected mode or crosses a crossfade while a render is split into chunks across engine blocks; test each at every engine block, through the safe engine in every render format at every rate, each command given before a frame that starts a block at every size, the bits equal to those of the largest engine block, with a control that each command changes the render",
+          "title": "Output stage across engine blocks: no test sets the limiter live, switches the protected mode or crosses a crossfade while a render is split into chunks across engine blocks; test each at every engine block the patcher offers and at 1 frame, through the safe engine in every render format at every rate, the bits equal to those of the largest engine block, each command given before a frame that starts a block at every size, since a command of the output stage takes no frame and acts from the next block (a host's own buffers within a block are step 225), with a control that each command changes the render",
           "done": true
         },
         {
@@ -1468,6 +1468,10 @@
         },
         {
           "title": "Find why the GPU benchmark loses the timestamps of some passes at small sizes on Metal (at rest, with and without the vendored wgpu-hal patch: 64x36 measured 15 times in up to 19 renders, 320x180 in up to 17): the benchmark renders again until it holds 15 measured, which is sound, but whether a query is never written, read before it is resolved, or cleared too late is unknown; explain it, then test it or record it as the GPU's",
+          "done": false
+        },
+        {
+          "title": "Live commands through the WebAssembly processor's quanta: the engine processor delivers each engine block of 256 to 1024 frames as several 128-frame quanta and receives setLimiter and setProtected between them, a path no test crosses; test with every engine-block module and every render format that a command received between the quanta of a block acts from the frame the specification decides, the bits equal to the safe engine's render of the same commands given at that frame",
           "done": false
         }
       ]

@@ -47,10 +47,10 @@
 # settling by the start of each shared vector's plan (2026-12-08, the test program, one
 # thread, `/usr/bin/time`, twice, at a 1-minute load of about 11): 15.6 and 12.0 CPU-s, in.
 # And audio-host's live commands across engine blocks (2026-12-08, the same way, at a
-# 1-minute load of 15 to 20): the law 84.5 and 78.1 CPU-s, in, and its control 2.6 and 2.6,
-# in. And the second implementation of the settling vectors' derivation (2026-12-08, the
-# same way, at a 1-minute load of about 15): every vector's plan derived within its bounds
-# 4.5 and 4.1 CPU-s, in; its push of the coefficients 0.21, out.
+# 1-minute load of 11 to 20): the law 94.4 CPU-s with blocks of 1 frame, in, and its
+# control in every format 7.4, in. And the second implementation of the settling vectors'
+# derivation (2026-12-08, the same way, at a 1-minute load of about 15): every vector's plan
+# derived within its bounds 4.5 and 4.1 CPU-s, in; its push of the coefficients 0.21, out.
 
 [[profile.default.overrides]]
 filter = 'binary_id(=audio-boxes) & test(=osc::tests::measures_within_its_derived_thresholds_at_every_rate)'
@@ -253,7 +253,7 @@ filter = 'binary_id(=audio-host) & test(=instance::tests::protects_what_it_is_to
 priority = -1
 
 [[profile.default.overrides]]
-filter = 'binary_id(=audio-host::live_blocks) & test(=tests::each_command_changes_the_render_at_every_rate)'
+filter = 'binary_id(=audio-host::live_blocks) & test(=tests::each_command_changes_the_render_in_every_format_at_every_rate)'
 priority = -1
 
 [[profile.default.overrides]]

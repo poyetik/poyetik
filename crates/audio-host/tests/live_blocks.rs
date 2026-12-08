@@ -1,11 +1,14 @@
 //! The output stage's live commands across engine blocks (#24 step 120): a limiter set
 //! live, a switchable stage switched to protected and back while its crossfade runs, and a
 //! lookahead held pending while the limiter limits then taken at its rest, rendered by the
-//! safe engine at every engine block a build offers, in every render format, at every rate
-//! of the matrix. Each command is given before a frame that starts a block at every engine
-//! block (a multiple of the largest), so that the engine-block law (`spec/engine-design.md`,
-//! decision 2) holds across them: the same bits at every engine block as in the largest,
-//! which no smaller block and no command splits within its blocks.
+//! safe engine at every engine block a build offers and at 1 frame, in every render format,
+//! at every rate of the matrix. A command of the output stage takes no frame: it acts from
+//! the next block the engine processes, so a command given between blocks lands on a frame
+//! that depends on the engine block. Each command is therefore given before a frame that
+//! starts a block at every size (a multiple of the largest), where the engine-block law
+//! (`spec/engine-design.md`, decision 2) holds across them: the same bits at every engine
+//! block as in the largest. A host that splits engine blocks into buffers of its own and
+//! gives commands between them is another path, #24 step 225.
 //!
 //! An integration test, so that no mutant of `audio-core` pays its renders; its cost is
 //! recorded in `crates/xtask/README.md`.
@@ -69,8 +72,9 @@ mod tests {
     const SET: usize = 2 * SPAN;
 
     /// The frame by which the limiter, its ceiling raised a span earlier, is still short of
-    /// the rest it takes at least 71 release time constants to certify (5,680 frames at
-    /// 8 kHz, the fewest).
+    /// the rest it takes at least 71 release time constants to certify: at least `71 /
+    /// x` frames, `x = 1 / (10 ms × rate)` ([`frames`]), 5,680 at 8 kHz, the fewest, more
+    /// than a span.
     const HELD: usize = (LAST + 1) * SPAN;
 
     /// The frames of the control's renders: through the span after the last command's.
@@ -148,8 +152,8 @@ mod tests {
         pending: Vec<(usize, Option<Binary64>)>,
     }
 
-    /// `total` frames of [`sine`] at `rate`, silent from [`SILENCE`] on, in `format`, in engine blocks of `N`
-    /// frames, through [`stage`], given `commands` before the blocks of their spans.
+    /// `total` frames of [`sine`] at `rate`, silent from [`SILENCE`] on, in `format`, in
+    /// engine blocks of `N` frames, through [`stage`], given `commands` before the blocks of their spans.
     fn render<const N: usize>(
         format: RenderFormat,
         rate: u32,
@@ -212,8 +216,21 @@ mod tests {
         );
     }
 
-    /// Every engine block a build offers renders the commands as the largest does, and
-    /// holds the pending trace.
+    /// The frame the pending lookahead is taken at, from a render in blocks of 1 frame: the
+    /// one frame of the first block after [`HELD`] that ends with none pending, the frame
+    /// before that block's end.
+    fn taken_at(rendered: &Rendered) -> usize {
+        rendered
+            .pending
+            .iter()
+            .find(|(end, pending)| *end > HELD && pending.is_none())
+            .and_then(|(end, _)| end.checked_sub(1))
+            .expect("taken by the end")
+    }
+
+    /// Every engine block a build offers, and blocks of 1 frame, render the commands as the
+    /// largest does, and hold the pending trace; the lookahead is taken inside a block of the
+    /// largest size, not at its start.
     fn alike_at_every_engine_block(format: RenderFormat, rate: u32) {
         assert_eq!(
             audio_core::ENGINE_BLOCKS,
@@ -224,7 +241,15 @@ mod tests {
         let largest = render::<1024>(format, rate, &COMMANDS, total);
         let label = format!("{format} at {rate} Hz");
         holds_the_pending_trace(&largest, &label);
+        let single = render::<1>(format, rate, &COMMANDS, total);
+        let taken = taken_at(&single);
+        assert_ne!(
+            taken % SPAN,
+            0,
+            "{label}: taken at frame {taken}, inside a block of {SPAN} frames"
+        );
         let others = [
+            (1_usize, single),
             (16_usize, render::<16>(format, rate, &COMMANDS, total)),
             (32_usize, render::<32>(format, rate, &COMMANDS, total)),
             (64_usize, render::<64>(format, rate, &COMMANDS, total)),
@@ -251,12 +276,17 @@ mod tests {
     }
 
     #[test]
-    fn each_command_changes_the_render_at_every_rate() {
+    fn each_command_changes_the_render_in_every_format_at_every_rate() {
         // The control: a command the engine ignored would leave the law above true. Each one
-        // left out changes the bits, at every rate, in blocks of 1024 frames as computed,
-        // within the span after the last command: none needs the limiter's rest to show.
-        for rate in audio_testkit::matrix::sample_rates() {
-            let all = render::<1024>(RenderFormat::Binary64, rate.hz(), &COMMANDS, CONTROL);
+        // left out changes the bits, in every format at every rate, in blocks of 1024
+        // frames, within the span after the last command: none needs the limiter's rest to
+        // show.
+        for (format, rate) in RenderFormat::ALL.into_iter().flat_map(|format| {
+            audio_testkit::matrix::sample_rates()
+                .into_iter()
+                .map(move |rate| (format, rate))
+        }) {
+            let all = render::<1024>(format, rate.hz(), &COMMANDS, CONTROL);
             for (index, (span, command)) in COMMANDS.iter().enumerate() {
                 let fewer: Vec<(usize, Command)> = COMMANDS
                     .iter()
@@ -264,10 +294,10 @@ mod tests {
                     .filter(|(other, _)| *other != index)
                     .map(|(_, given)| *given)
                     .collect();
-                let without = render::<1024>(RenderFormat::Binary64, rate.hz(), &fewer, CONTROL);
+                let without = render::<1024>(format, rate.hz(), &fewer, CONTROL);
                 assert!(
                     without.bits != all.bits,
-                    "{command:?} at span {span}, {} Hz: changes the render",
+                    "{format}: {command:?} at span {span}, {} Hz: changes the render",
                     rate.hz()
                 );
             }
