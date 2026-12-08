@@ -992,6 +992,14 @@ fn requires_the_exact_cargo_configuration() {
     }
 }
 
+/// The GPU workspace, as the check names it.
+const GPU_WORKSPACE: crate::Checked =
+    crate::Checked::Tested(crate::CargoWorkspace::Apart(crate::ApartWorkspace::Gpu));
+
+/// The WGSL tools workspace, as the check names it.
+const WGSL_WORKSPACE: crate::Checked =
+    crate::Checked::Tested(crate::CargoWorkspace::Apart(crate::ApartWorkspace::Wgsl));
+
 /// A root manifest holding the tables the GPU workspace's shares.
 const ROOT_MANIFEST: &str = "[workspace]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n[workspace.dependencies]\nx = 1\n\n[workspace.lints.rust]\nwarnings = \"deny\"\n\n[workspace.lints.rustdoc]\nbare_urls = \"deny\"\n\n[workspace.lints.clippy]\nall = \"deny\"\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[profile.release]\nlto = true\n";
 
@@ -1015,7 +1023,7 @@ fn requires_the_gpu_workspace_to_share_the_roots_development_profile() {
         ),
     ] {
         assert_eq!(
-            crate::apart_manifest_gate(ROOT_MANIFEST, crate::ApartWorkspace::Gpu, &edited),
+            crate::apart_manifest_gate(ROOT_MANIFEST, GPU_WORKSPACE, &edited),
             crate::steps::verdict(
                 "the GPU workspace shares the root's package fields and lints",
                 vec![lints.to_owned()],
@@ -1035,14 +1043,14 @@ fn requires_the_gpu_workspace_to_share_the_roots_settings() {
         )
     };
     assert_eq!(
-        crate::apart_manifest_gate(root, crate::ApartWorkspace::Gpu, gpu),
+        crate::apart_manifest_gate(root, GPU_WORKSPACE, gpu),
         Ok(()),
         "both tables held, and nothing else but its package and dependencies"
     );
     assert_eq!(
         crate::apart_manifest_gate(
             root,
-            crate::ApartWorkspace::Gpu,
+            GPU_WORKSPACE,
             &gpu.replace("wgpu = \"1\"", "wgpu = \"2\"\nbytes = \"1\"")
         ),
         Ok(()),
@@ -1107,7 +1115,7 @@ fn requires_the_gpu_workspace_to_share_the_roots_settings() {
         ),
     ] {
         assert_eq!(
-            crate::apart_manifest_gate(root, crate::ApartWorkspace::Gpu, &edited),
+            crate::apart_manifest_gate(root, GPU_WORKSPACE, &edited),
             refused(&problems),
             "{what}"
         );
@@ -1115,14 +1123,14 @@ fn requires_the_gpu_workspace_to_share_the_roots_settings() {
     assert_eq!(
         crate::apart_manifest_gate(
             &root.replace("[profile.release]", "[profile.bench]"),
-            crate::ApartWorkspace::Gpu,
+            GPU_WORKSPACE,
             gpu
         ),
         refused(&["Cargo.toml has no [workspace.lints.rust] table followed by [profile.release]"]),
         "a root without the table's end"
     );
     assert_eq!(
-        crate::apart_manifest_gate("", crate::ApartWorkspace::Gpu, gpu),
+        crate::apart_manifest_gate("", GPU_WORKSPACE, gpu),
         refused(&[
             "Cargo.toml has no [workspace.package] table followed by [workspace.dependencies]",
             "Cargo.toml has no [workspace.lints.rust] table followed by [profile.release]",
@@ -1224,7 +1232,7 @@ fn refuses_keys_before_the_gpu_manifests_first_table() {
         assert_eq!(
             crate::apart_manifest_gate(
                 ROOT_MANIFEST,
-                crate::ApartWorkspace::Gpu,
+                GPU_WORKSPACE,
                 &format!("{opening}{GPU_MANIFEST_TEXT}")
             ),
             refused,
@@ -1234,7 +1242,7 @@ fn refuses_keys_before_the_gpu_manifests_first_table() {
     assert_eq!(
         crate::apart_manifest_gate(
             ROOT_MANIFEST,
-            crate::ApartWorkspace::Gpu,
+            GPU_WORKSPACE,
             &format!("  # Indented.\n\n{GPU_MANIFEST_TEXT}")
         ),
         Ok(()),
@@ -2200,6 +2208,22 @@ fn requires_the_fuzzing_workspace_to_share_the_roots_settings() {
 }
 
 #[test]
+fn holds_the_root_manifest_to_nothing_as_the_one_the_others_are_held_to() {
+    // The check runs the gate over every workspace it tests, the root's included, whose
+    // manifest is the reference: any text passes, even one no workspace apart would.
+    let manifest = "[package]\nname = \"x\"\n";
+    assert_eq!(
+        crate::apart_manifest_gate(
+            ROOT_MANIFEST,
+            crate::Checked::Tested(crate::CargoWorkspace::Root),
+            manifest
+        ),
+        Ok(()),
+        "the root's manifest, as the check names it"
+    );
+}
+
+#[test]
 fn requires_the_wgsl_tools_workspace_to_share_the_roots_settings() {
     let refused = |problems: &[&str]| {
         crate::steps::verdict(
@@ -2207,9 +2231,8 @@ fn requires_the_wgsl_tools_workspace_to_share_the_roots_settings() {
             problems.iter().map(|&problem| problem.to_owned()).collect(),
         )
     };
-    let wgsl = crate::ApartWorkspace::Wgsl;
     assert_eq!(
-        crate::apart_manifest_gate(ROOT_MANIFEST, wgsl, WGSL_MANIFEST_TEXT),
+        crate::apart_manifest_gate(ROOT_MANIFEST, WGSL_WORKSPACE, WGSL_MANIFEST_TEXT),
         Ok(()),
         "the root's tables, ending it"
     );
@@ -2260,13 +2283,13 @@ fn requires_the_wgsl_tools_workspace_to_share_the_roots_settings() {
         ),
     ] {
         assert_eq!(
-            crate::apart_manifest_gate(ROOT_MANIFEST, wgsl, &edited),
+            crate::apart_manifest_gate(ROOT_MANIFEST, WGSL_WORKSPACE, &edited),
             refused(problems),
             "{edited}"
         );
     }
     assert_eq!(
-        crate::apart_manifest_gate(ROOT_MANIFEST, wgsl, GPU_MANIFEST_TEXT),
+        crate::apart_manifest_gate(ROOT_MANIFEST, WGSL_WORKSPACE, GPU_MANIFEST_TEXT),
         Err(Failure {
             summary: "the WGSL tools workspace shares the root's package fields and lints: 3 \
                       problems, listed above"
@@ -2286,6 +2309,37 @@ fn requires_the_wgsl_tools_workspace_to_share_the_roots_settings() {
             usage: false,
         }),
         "a manifest of the other workspace's form"
+    );
+}
+
+#[test]
+fn holds_an_empty_table_ending_the_wgsl_tools_manifest_exactly() {
+    let refused = |problems: &[&str]| {
+        crate::steps::verdict(
+            "the WGSL tools workspace shares the root's package fields and lints",
+            problems.iter().map(|&problem| problem.to_owned()).collect(),
+        )
+    };
+    // A root whose lints table and profile, ending the WGSL manifest, are empty: the
+    // manifest ending at that table's header holds it exactly, with no blank line after.
+    let bare = "[workspace]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n\
+                [workspace.dependencies]\nx = 1\n\n[workspace.lints.rust]\n[profile.release]\n";
+    let ending = "[workspace]\nresolver = \"3\"\nmembers = [\"wgsl-test\"]\n\n\
+                  [workspace.package]\nversion = \"1.0.0\"\n\n[workspace.lints.rust]\n";
+    assert_eq!(
+        crate::apart_manifest_gate(bare, WGSL_WORKSPACE, ending),
+        refused(&[
+            "tooling/wgsl/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], in that order",
+        ]),
+        "an empty table ending the manifest, held exactly: its sections alone refused"
+    );
+    assert_eq!(
+        crate::apart_manifest_gate(bare, WGSL_WORKSPACE, &format!("{ending}\n")),
+        refused(&[
+            "tooling/wgsl/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], in that order",
+            "tooling/wgsl/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly",
+        ]),
+        "a blank line after the empty table, trailing the file"
     );
 }
 
@@ -2556,6 +2610,30 @@ fn requires_the_fuzzing_workspace_to_build_the_tools_wgsl_test_and_the_roots_pac
         gate(&[tool, engine]),
         refused(&["tooling/wgsl/fuzz/Cargo.lock: a dependency, `naga`, names no one entry"]),
         "a dependency the fuzzing lock does not hold"
+    );
+}
+
+#[test]
+fn follows_a_package_the_fuzzing_lock_reaches_twice_once() {
+    // A diamond beneath wgsl-test: `half` reached through naga and directly, so the walk meets
+    // it twice and reads it once; a refusal of it is said once, not once a path.
+    let half = locked("half", "2.7.1", "h1", &[]);
+    let naga = locked("naga", "30.0.2", "n1", &["half"]);
+    let tool = locked("wgsl-test", "0.6.0", "", &["half", "naga"]);
+    let wgsl = lock_of(&[half.clone(), naga.clone(), tool.clone()]);
+    let root = lock_of(&[locked("cc", "1.2.0", "c1", &[])]);
+    let gate = |entries: &[String]| crate::fuzz_versions_gate(&root, &wgsl, &lock_of(entries));
+    assert_eq!(
+        gate(&[half, naga.clone(), tool.clone()]),
+        Ok(()),
+        "the diamond, as the tools' lock resolves it"
+    );
+    assert_eq!(
+        gate(&[locked("half", "2.7.1", "h2", &[]), naga, tool]),
+        refused_fuzzing(&[
+            "tooling/wgsl/fuzz/Cargo.lock resolves half 2.7.1 (registry) with another checksum than tooling/wgsl/Cargo.lock"
+        ]),
+        "a package of the diamond refused once"
     );
 }
 

@@ -748,3 +748,19 @@ fn derives_each_workspace_apart_s_label_and_report_from_its_name_and_output() {
         );
     }
 }
+
+#[test]
+fn names_the_directory_of_every_workspace_it_checks() {
+    // Literals, the facts each step works in: the root, the two workspaces apart and the
+    // fuzzing workspace, each as the manifests below them are written.
+    assert_eq!(
+        crate::Checked::ALL.map(crate::Checked::dir),
+        [
+            ".",
+            "crates/visual-gpu",
+            "tooling/wgsl",
+            "tooling/wgsl/fuzz"
+        ],
+        "each workspace's directory, from the root"
+    );
+}

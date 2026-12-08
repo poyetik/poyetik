@@ -166,8 +166,8 @@ const fn apart_manifest(workspace: Checked) -> Option<ApartManifest> {
     })
 }
 
-/// The text of `manifest` from the line `start` to the line `end`, or to its end with no
-/// `end`: `start`'s line included, `end`'s not.
+/// The text of `manifest` between the line `start` and the line `end`, or its end with no
+/// `end`: neither line included, so a table with nothing but its header is empty.
 fn table<'text>(manifest: &'text str, start: &str, end: Option<&str>) -> Option<&'text str> {
     let (_, from) = manifest.split_once(&format!("{start}\n"))?;
     let body = match end {
@@ -196,12 +196,8 @@ fn table<'text>(manifest: &'text str, start: &str, end: Option<&str>) -> Option<
 ///
 /// Returns each table the root does not hold as expected, and each way the manifest
 /// departs from that form.
-pub fn apart_manifest_gate(
-    root: &str,
-    workspace: impl Into<Checked>,
-    text: &str,
-) -> Result<(), Failure> {
-    let Some(expected) = apart_manifest(workspace.into()) else {
+pub fn apart_manifest_gate(root: &str, workspace: Checked, text: &str) -> Result<(), Failure> {
+    let Some(expected) = apart_manifest(workspace) else {
         return Ok(());
     };
     let path = expected.path;

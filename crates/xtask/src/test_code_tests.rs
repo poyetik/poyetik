@@ -1532,6 +1532,35 @@ fn requires_the_escaping_vectors_of_every_tool_or_why_not() {
             .all(|(_, reason)| !reason.trim().is_empty()),
         "each with its reason"
     );
+    // A tool of the WGSL tools reads the vectors through their copy there (`COPIES`), and
+    // through no copy of another file.
+    let copies = parsed(&[
+        source(
+            "tooling/wgsl/vectors/src/a_tests.rs",
+            "const V: &str = include_str!(\"../../wgsl-test/tests/data/safe-message-vectors.json\");",
+        ),
+        source(
+            "tooling/wgsl/matrix/src/a_tests.rs",
+            "const V: &str = include_str!(\"../../wgsl-test/tests/data/test-matrix.json\");",
+        ),
+    ]);
+    assert_eq!(
+        crate::safe_vectors_gate(
+            &copies,
+            &[
+                tool("vectors", "tooling/wgsl/vectors", true),
+                tool("matrix", "tooling/wgsl/matrix", true)
+            ],
+            &[]
+        ),
+        Err(Failure::from(
+            "matrix: a tool whose tests read no spec/safe-message-vectors.json: escape and bound \
+             the untrusted text it prints by the shared rule and test it against the vectors, \
+             or list it in ESCAPED_ELSEWHERE with why (crates/xtask/src/test_code.rs)"
+                .to_owned()
+        )),
+        "the vectors' copy read, the test matrix's not counted"
+    );
 }
 
 #[test]
