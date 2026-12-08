@@ -46,6 +46,7 @@
 extern crate alloc;
 
 mod driven;
+pub mod exact;
 mod laws;
 pub mod measure;
 pub mod runner;

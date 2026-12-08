@@ -1,0 +1,3610 @@
+{
+ "command": "python3 -m venv venv && venv/bin/pip install --only-binary=:all: mpmath==1.4.1 && venv/bin/python -I gen_exp_ln.py > spec/exp-ln-vectors.json, gen_exp_ln.py being the generator below",
+ "mpmath": "1.4.1",
+ "dps": 60,
+ "generator": "# Writes spec/exp-ln-vectors.json: exp and ln at exact inputs, each value given as three\n# binary64 terms whose exact sum is mpmath's value at 60 decimal digits, rounded; exp's input\n# a double-double (x and a second term lo, |lo| at most half an ulp of x), its value scaled by\n# a power of two, given beside it.\nimport json, struct, sys\nimport mpmath\nmpmath.mp.dps = 60\n\ndef bits(x):\n    return \"0x%016x\" % struct.unpack(\"<Q\", struct.pack(\"<d\", x))[0]\n\ndef from_bits(b):\n    return struct.unpack(\"<d\", struct.pack(\"<Q\", b))[0]\n\ndef terms(v):\n    out = []\n    for _ in range(3):\n        t = float(v)  # nearest binary64, ties to even\n        out.append(bits(t))\n        v = v - mpmath.mpf(t)\n    return out\n\ndef splitmix(state):\n    while True:\n        state = (state + 0x9E3779B97F4A7C15) % 2**64\n        z = state\n        z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) % 2**64\n        z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) % 2**64\n        yield z ^ (z >> 31)\n\ndef ulp(x):\n    return from_bits(struct.unpack(\"<Q\", struct.pack(\"<d\", abs(x)))[0] + 1) - abs(x)\n\n# exp: the arguments a ramp reaches, |x| <= 1021 ln 2 (about 707.7), the edges of exp's\n# normal results, and the largest reduced arguments, x = (k + 1/2) ln 2.\nexp_in = [0.0, -0.0, 2.0**-60, -2.0**-60, 2.0**-30, -2.0**-30, 0.5, -0.5, 1.0, -1.0,\n          0.6931471805599453, -0.6931471805599453, 10.0, -10.0, 100.0, -100.0,\n          707.7, -707.7, 708.0, -708.0, 709.0, -708.3964185322641,\n          0.34657359027997264, -0.34657359027997264, 2.4260151319598084, -2.4260151319598084]\nexp_lo = [0.0] * len(exp_in)\ndraws = splitmix(0x0E0E)\nfor _ in range(174):\n    # Every bit pattern from 2^-55 to about 708 equally likely: log-uniform in magnitude.\n    magnitude = from_bits(0x3C80000000000000 + (next(draws) % (0x4086200000000000 - 0x3C80000000000000)))\n    sign = -1.0 if next(draws) & 1 else 1.0\n    # lo: a 53-bit fraction of half an ulp of x, of either sign, exact in binary64.\n    fraction = (next(draws) >> 11) / 2.0**53\n    lo_sign = -1.0 if next(draws) & 1 else 1.0\n    exp_in.append(sign * magnitude)\n    exp_lo.append(lo_sign * fraction * ulp(magnitude) / 2.0)\n\n# ln: every ratio a ramp takes, 2^-1021 to 2^1021, near 1, across the range, and where its\n# terms partly cancel, in [1/2, 3/4).\nln_in = [1.0, 2.0, 0.5, 10.0, 0.1, 1.0 + 2.0**-52, 1.0 - 2.0**-53, 1.0 + 2.0**-30,\n         1.0 - 2.0**-30, 2.0**-1021, 2.0**1021, from_bits(0x7FC0000000000000 - 1),\n         from_bits(0x0020000000000000 + 1), 2.0**-126, 2.0**895, 3.0, 1.5, 0.75,\n         0.6, 0.7, 0.75 - 2.0**-53, 0.5 + 2.0**-53]\ndraws = splitmix(0x1A1A)\nfor _ in range(178):\n    # Every bit pattern from 2^-1021 to 2^1021 equally likely.\n    ln_in.append(from_bits(0x0020000000000000 + (next(draws) % (0x7FC0000000000001 - 0x0020000000000000))))\n\ndoc = {\n    \"command\": \"python3 -m venv venv && venv/bin/pip install --only-binary=:all: mpmath==1.4.1 && venv/bin/python -I gen_exp_ln.py > spec/exp-ln-vectors.json, gen_exp_ln.py being the generator below\",\n    \"mpmath\": mpmath.__version__,\n    \"dps\": mpmath.mp.dps,\n    \"generator\": open(sys.argv[0]).read(),\n    # exp(x + lo) as 2^scale times the terms, scale = round((x + lo) / ln 2), so that the\n    # terms stay normal down to exp's smallest results.\n    \"exp\": [\n        {\n            \"x\": bits(x),\n            \"lo\": bits(lo),\n            \"scale\": int(mpmath.nint((mpmath.mpf(x) + mpmath.mpf(lo)) / mpmath.log(2))),\n            \"value\": terms(mpmath.exp(mpmath.mpf(x) + mpmath.mpf(lo)) / mpmath.mpf(2) ** int(mpmath.nint((mpmath.mpf(x) + mpmath.mpf(lo)) / mpmath.log(2)))),\n        }\n        for x, lo in zip(exp_in, exp_lo)\n    ],\n    \"ln\": [{\"x\": bits(x), \"value\": terms(mpmath.log(mpmath.mpf(x)))} for x in ln_in],\n}\njson.dump(doc, sys.stdout, indent=1)\nsys.stdout.write(\"\\n\")\n",
+ "exp": [
+  {
+   "x": "0x0000000000000000",
+   "lo": "0x0000000000000000",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000000000",
+    "0x0000000000000000",
+    "0x0000000000000000"
+   ]
+  },
+  {
+   "x": "0x8000000000000000",
+   "lo": "0x0000000000000000",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000000000",
+    "0x0000000000000000",
+    "0x0000000000000000"
+   ]
+  },
+  {
+   "x": "0x3c30000000000000",
+   "lo": "0x0000000000000000",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000000000",
+    "0x3c30000000000000",
+    "0x3860000000000000"
+   ]
+  },
+  {
+   "x": "0xbc30000000000000",
+   "lo": "0x0000000000000000",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000000000",
+    "0xbc30000000000000",
+    "0x3860000000000000"
+   ]
+  },
+  {
+   "x": "0x3e10000000000000",
+   "lo": "0x0000000000000000",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000400000",
+    "0x3c20000000155555",
+    "0x38c55aaaaaaaaeef"
+   ]
+  },
+  {
+   "x": "0xbe10000000000000",
+   "lo": "0x0000000000000000",
+   "scale": 0,
+   "value": [
+    "0x3fefffffff800000",
+    "0x3c1fffffffd55555",
+    "0x38b55ffffffff777"
+   ]
+  },
+  {
+   "x": "0x3fe0000000000000",
+   "lo": "0x0000000000000000",
+   "scale": 1,
+   "value": [
+    "0x3fea61298e1e069c",
+    "0xbc7b4690082a4906",
+    "0xb9180c9c135c1d28"
+   ]
+  },
+  {
+   "x": "0xbfe0000000000000",
+   "lo": "0x0000000000000000",
+   "scale": -1,
+   "value": [
+    "0x3ff368b2fc6f960a",
+    "0xbc385314b9559e64",
+    "0xb8d44c0e5c203a98"
+   ]
+  },
+  {
+   "x": "0x3ff0000000000000",
+   "lo": "0x0000000000000000",
+   "scale": 1,
+   "value": [
+    "0x3ff5bf0a8b145769",
+    "0x3c94d57ee2b1013a",
+    "0xb91618713a31d3e2"
+   ]
+  },
+  {
+   "x": "0xbff0000000000000",
+   "lo": "0x0000000000000000",
+   "scale": -1,
+   "value": [
+    "0x3fe78b56362cef38",
+    "0xbc7ca8a4270fadf5",
+    "0xb91837912b3fd2aa"
+   ]
+  },
+  {
+   "x": "0x3fe62e42fefa39ef",
+   "lo": "0x0000000000000000",
+   "scale": 1,
+   "value": [
+    "0x3ff0000000000000",
+    "0xbc7abc9e3b39803f",
+    "0xb8f9141b28b07518"
+   ]
+  },
+  {
+   "x": "0xbfe62e42fefa39ef",
+   "lo": "0x0000000000000000",
+   "scale": -1,
+   "value": [
+    "0x3ff0000000000000",
+    "0x3c7abc9e3b39803f",
+    "0x391170733d6dfbee"
+   ]
+  },
+  {
+   "x": "0x4024000000000000",
+   "lo": "0x0000000000000000",
+   "scale": 14,
+   "value": [
+    "0x3ff5829dcf950560",
+    "0xbc983e055cfea4bb",
+    "0xb9266e8ab3d195ad"
+   ]
+  },
+  {
+   "x": "0xc024000000000000",
+   "lo": "0x0000000000000000",
+   "scale": -14,
+   "value": [
+    "0x3fe7cd79b5647c9b",
+    "0xbc88e936e2abd9de",
+    "0xb91a0d420e2d634d"
+   ]
+  },
+  {
+   "x": "0x4059000000000000",
+   "lo": "0x0000000000000000",
+   "scale": 144,
+   "value": [
+    "0x3ff3494a9b171bf5",
+    "0xbc94cf76bdb3376f",
+    "0xb9379acbba9139ec"
+   ]
+  },
+  {
+   "x": "0xc059000000000000",
+   "lo": "0x0000000000000000",
+   "scale": -144,
+   "value": [
+    "0x3fea8c1f14e2af5d",
+    "0xbc843089bb228e2c",
+    "0xb8fa5193fa343ba0"
+   ]
+  },
+  {
+   "x": "0x40861d999999999a",
+   "lo": "0x0000000000000000",
+   "scale": 1021,
+   "value": [
+    "0x3fefe53eb0062ca2",
+    "0xbc829aa9f6ed6b99",
+    "0x391410fb536a60d3"
+   ]
+  },
+  {
+   "x": "0xc0861d999999999a",
+   "lo": "0x0000000000000000",
+   "scale": -1021,
+   "value": [
+    "0x3ff00d6be0b7ad5b",
+    "0xbc96aca7861c8313",
+    "0x392924e22ca645c9"
+   ]
+  },
+  {
+   "x": "0x4086200000000000",
+   "lo": "0x0000000000000000",
+   "scale": 1021,
+   "value": [
+    "0x3ff586f6bf260cf1",
+    "0xbc926edd2f5049f4",
+    "0x39303d2d58f50fdb"
+   ]
+  },
+  {
+   "x": "0xc086200000000000",
+   "lo": "0x0000000000000000",
+   "scale": -1021,
+   "value": [
+    "0x3fe7c8ab2288c9ab",
+    "0x3c861c08b0160960",
+    "0xb9241b2a7fdcfd53"
+   ]
+  },
+  {
+   "x": "0x4086280000000000",
+   "lo": "0x0000000000000000",
+   "scale": 1023,
+   "value": [
+    "0x3fed422d2be5dc9b",
+    "0xbc7916aa7a2c8d07",
+    "0x38ff400a6188b575"
+   ]
+  },
+  {
+   "x": "0xc086232bdd7abcd2",
+   "lo": "0x0000000000000000",
+   "scale": -1022,
+   "value": [
+    "0x3ff000000000007c",
+    "0xbc90c013e41c0952",
+    "0x3922db604e271b15"
+   ]
+  },
+  {
+   "x": "0x3fd62e42fefa39ef",
+   "lo": "0x0000000000000000",
+   "scale": 0,
+   "value": [
+    "0x3ff6a09e667f3bcc",
+    "0x3c9f68d3de197eea",
+    "0x39358b338cee6a69"
+   ]
+  },
+  {
+   "x": "0xbfd62e42fefa39ef",
+   "lo": "0x0000000000000000",
+   "scale": 0,
+   "value": [
+    "0x3fe6a09e667f3bcd",
+    "0xbc87233c057e4796",
+    "0x39266c0647c4944e"
+   ]
+  },
+  {
+   "x": "0x4003687a9f1af2b1",
+   "lo": "0x0000000000000000",
+   "scale": 3,
+   "value": [
+    "0x3ff6a09e667f3bcc",
+    "0xbc93939add9e6961",
+    "0xb92a447024635933"
+   ]
+  },
+  {
+   "x": "0xc003687a9f1af2b1",
+   "lo": "0x0000000000000000",
+   "scale": -3,
+   "value": [
+    "0x3fe6a09e667f3bcd",
+    "0x3c8bd932b639a0b8",
+    "0x38e4922e244b006a"
+   ]
+  },
+  {
+   "x": "0x3e82ff9ecc8f142d",
+   "lo": "0x3b2f8a6b001fe1e2",
+   "scale": 0,
+   "value": [
+    "0x3ff0000025ff3dc6",
+    "0x3c8e2d677c128e45",
+    "0x391e56e75f82eaed"
+   ]
+  },
+  {
+   "x": "0xbdcc786092ed6d60",
+   "lo": "0x3a53b79dce3d0d02",
+   "scale": 0,
+   "value": [
+    "0x3feffffffff8e1e8",
+    "0xbc725d485a43b7dc",
+    "0xb91b9065cda08f24"
+   ]
+  },
+  {
+   "x": "0x3da135f86ec4ff0e",
+   "lo": "0x39e0dcbfe3428cc0",
+   "scale": 0,
+   "value": [
+    "0x3ff00000000089b0",
+    "0xbc8e44eadb919c44",
+    "0x39246264739c817b"
+   ]
+  },
+  {
+   "x": "0xbcc428002e8f1c56",
+   "lo": "0xb94a0865565035cc",
+   "scale": 0,
+   "value": [
+    "0x3feffffffffffffb",
+    "0xbc540017478e2a42",
+    "0x38def0ff4c7c72b2"
+   ]
+  },
+  {
+   "x": "0x3d31b0ae739aa366",
+   "lo": "0x39b7b1912a067560",
+   "scale": 0,
+   "value": [
+    "0x3ff000000000011b",
+    "0x3c65ce7354805208",
+    "0xb8e2d4c3d39fa395"
+   ]
+  },
+  {
+   "x": "0xbe409e7411f84003",
+   "lo": "0xbad28d43911cdcc8",
+   "scale": 0,
+   "value": [
+    "0x3feffffffbd862fc",
+    "0xbc7c81edaee6f966",
+    "0xb9156f03bf72ccf7"
+   ]
+  },
+  {
+   "x": "0xbd0cb6bca2a02a18",
+   "lo": "0xb99467696986493c",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffffff8d",
+    "0x3c7286babfac36be",
+    "0xb9038d7ec9951b71"
+   ]
+  },
+  {
+   "x": "0xbd7832b49dda43ca",
+   "lo": "0xba1c1ca3c2302644",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffffcf9b",
+    "0xbc8a4eed18bf0897",
+    "0x39242215714bf13b"
+   ]
+  },
+  {
+   "x": "0x3cf1fbedc418b738",
+   "lo": "0xb99be379c8ff7691",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000000012",
+    "0xbc5048ef9d22f951",
+    "0x38fe1a112dee8f4f"
+   ]
+  },
+  {
+   "x": "0x402304edee0405f1",
+   "lo": "0xbc974eb118ca1768",
+   "scale": 14,
+   "value": [
+    "0x3fea587c728cf73d",
+    "0xbc84008c3fb0cc5b",
+    "0x3922f06f8019b92a"
+   ]
+  },
+  {
+   "x": "0xc01a8b53c195f9f6",
+   "lo": "0xbc74987633dc53f0",
+   "scale": -10,
+   "value": [
+    "0x3ff57fb3c65a9692",
+    "0x3c8996237b0f517b",
+    "0x3921166aca96e5e6"
+   ]
+  },
+  {
+   "x": "0x3ed23774d3ef99a9",
+   "lo": "0x3b77182184023863",
+   "scale": 0,
+   "value": [
+    "0x3ff000048ddddae8",
+    "0x3c8761b9e7345074",
+    "0xb9169b865f070c3e"
+   ]
+  },
+  {
+   "x": "0xbfb42c09ba05f684",
+   "lo": "0xbc495f462295e856",
+   "scale": 0,
+   "value": [
+    "0x3fed9345aa1f1d50",
+    "0x3c76fe900b5d4343",
+    "0x390f79a1ea53fd19"
+   ]
+  },
+  {
+   "x": "0xbd0e705aee34fb04",
+   "lo": "0x398de59fdaa3a274",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffffff86",
+    "0x3c7f4a23960a6c0d",
+    "0xb91833e981f7e34b"
+   ]
+  },
+  {
+   "x": "0x406bdb4f1e5ed9a0",
+   "lo": "0x3d096e7f9524af85",
+   "scale": 322,
+   "value": [
+    "0x3fe6c6ea48bfcbdb",
+    "0xbc6781c982c72ba8",
+    "0x38f9ccabb172f556"
+   ]
+  },
+  {
+   "x": "0x3ed6e32886173ff0",
+   "lo": "0xbb6abf7111a9fb62",
+   "scale": 0,
+   "value": [
+    "0x3ff00005b8cb2770",
+    "0x3c89966453e0b377",
+    "0xb921e4c96c47d3fb"
+   ]
+  },
+  {
+   "x": "0xbf2ede9e84091998",
+   "lo": "0xbbc2918cf4cd9362",
+   "scale": 0,
+   "value": [
+    "0x3feffe1224fb2dcd",
+    "0x3c8e3cbe0f04ad6d",
+    "0xb9230510e9124d07"
+   ]
+  },
+  {
+   "x": "0x3caec39f64306b85",
+   "lo": "0xb939cc8bbd23baa6",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000000001",
+    "0xbc63c609bcf947a4",
+    "0xb90bf58637e542d5"
+   ]
+  },
+  {
+   "x": "0xbffaadf55b1b72d3",
+   "lo": "0x3c469a490dd75220",
+   "scale": -2,
+   "value": [
+    "0x3fe8281a98d51863",
+    "0x3c51cf3cefbef863",
+    "0xb8f6d6c77f7b3094"
+   ]
+  },
+  {
+   "x": "0xbee13ca1496c4d7a",
+   "lo": "0xbb8760b20e5bf830",
+   "scale": 0,
+   "value": [
+    "0x3fefffeec3635b02",
+    "0xbc3ed6b33c923a79",
+    "0x38c239848b269d94"
+   ]
+  },
+  {
+   "x": "0x3f5d224fcb51a557",
+   "lo": "0xbbebf88b00383062",
+   "scale": 0,
+   "value": [
+    "0x3ff0074a3c98983d",
+    "0xbc996d1f9476a3ab",
+    "0xb92f1216ff54e470"
+   ]
+  },
+  {
+   "x": "0x3e492c1cf7169fe9",
+   "lo": "0x3ae9eee70efd2ad0",
+   "scale": 0,
+   "value": [
+    "0x3ff000000325839f",
+    "0x3c890452bcbe7274",
+    "0x392d472db54d2fc9"
+   ]
+  },
+  {
+   "x": "0x3ef633b72262e7b4",
+   "lo": "0x3b82770bac6af92e",
+   "scale": 0,
+   "value": [
+    "0x3ff0001633c689d9",
+    "0x3c9ab555de581107",
+    "0x3939e59dcbbe86b6"
+   ]
+  },
+  {
+   "x": "0x3fc8cb85879b59f0",
+   "lo": "0x3c59add2f3a44abe",
+   "scale": 0,
+   "value": [
+    "0x3ff36b805786c9f9",
+    "0x3c94e6c3914de0a0",
+    "0x391a41d68bb0f349"
+   ]
+  },
+  {
+   "x": "0xbe253a75c12f117d",
+   "lo": "0xbacfe77aec7b46ae",
+   "scale": 0,
+   "value": [
+    "0x3feffffffeac58a4",
+    "0xbc57cd0a560a2de5",
+    "0x38fd6c5b02611c05"
+   ]
+  },
+  {
+   "x": "0xbdba0f1a9ce35a9c",
+   "lo": "0x3a4a171cff172068",
+   "scale": 0,
+   "value": [
+    "0x3feffffffffcbe1d",
+    "0xbc84e71038952e91",
+    "0xb91b875f5d6216cd"
+   ]
+  },
+  {
+   "x": "0xbfb69792f2f9e6d7",
+   "lo": "0xbc39f0d8fc4b932c",
+   "scale": 0,
+   "value": [
+    "0x3fed4c090bed826b",
+    "0x3c742d8e4e6d512b",
+    "0x391b572e6aed2dd4"
+   ]
+  },
+  {
+   "x": "0xbe007147989fadac",
+   "lo": "0x3a796e53262ae2e0",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffbe3ae2",
+    "0xbc888ec7fabd88df",
+    "0x38f8df864d263b7d"
+   ]
+  },
+  {
+   "x": "0x3fdc0d694463edbd",
+   "lo": "0x3c7ddbc3c5562c98",
+   "scale": 1,
+   "value": [
+    "0x3fe8cd3435e38b1c",
+    "0x3c7c1396b6397fb4",
+    "0x391296041af1361e"
+   ]
+  },
+  {
+   "x": "0x3ff90e1bcd323527",
+   "lo": "0x3c898e859cf3d39c",
+   "scale": 2,
+   "value": [
+    "0x3ff326163dfaf6bf",
+    "0x3c6262330b7f5cdd",
+    "0xb90f6feba4e6dc5a"
+   ]
+  },
+  {
+   "x": "0x3ede4f988f5ebddd",
+   "lo": "0xbb4cf9c5d97d5578",
+   "scale": 0,
+   "value": [
+    "0x3ff0000793e7ef38",
+    "0x3c8c45c6b7fa2569",
+    "0xb90c56e9420f7139"
+   ]
+  },
+  {
+   "x": "0x3d956703cca51c9c",
+   "lo": "0x3a382870abf5770a",
+   "scale": 0,
+   "value": [
+    "0x3ff000000000559c",
+    "0x3c6e652aaef318b0",
+    "0xb8e55234caa71707"
+   ]
+  },
+  {
+   "x": "0x3e03a81201fd1128",
+   "lo": "0x3a9bd7a9dd5947b2",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000275024",
+    "0x3c50a9b9c3b5d155",
+    "0xb8e452551a3bc6dc"
+   ]
+  },
+  {
+   "x": "0xbf00a82dc0d082ca",
+   "lo": "0xbba61386f19e20b7",
+   "scale": 0,
+   "value": [
+    "0x3fefffbd5f8e599b",
+    "0xbc71aa61f8740c40",
+    "0xb91558ddc392df4c"
+   ]
+  },
+  {
+   "x": "0xbfb6f632742eabcd",
+   "lo": "0x3c4649488e45163e",
+   "scale": 0,
+   "value": [
+    "0x3fed4136dfacd1c7",
+    "0xbc8c7ed2c90df15e",
+    "0xb92c23f508cb9b8f"
+   ]
+  },
+  {
+   "x": "0x3da3c1a2a76ad655",
+   "lo": "0xba4db3e7c9a80bef",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000009e0d",
+    "0x3c753b59bf458086",
+    "0x3915d18f4fffb86c"
+   ]
+  },
+  {
+   "x": "0x3fefe7a503802ee6",
+   "lo": "0xbc4d89656b7f46c0",
+   "scale": 1,
+   "value": [
+    "0x3ff5ae83b920d4c2",
+    "0x3c8da8ec123f68b0",
+    "0xb92fe527cd0b10b8"
+   ]
+  },
+  {
+   "x": "0x3e967705444d537b",
+   "lo": "0xbb3902a21e02ec87",
+   "scale": 0,
+   "value": [
+    "0x3ff0000059dc160e",
+    "0xbc9d245aee20a890",
+    "0xb906c33efc1dee01"
+   ]
+  },
+  {
+   "x": "0xbcac3797b8d69916",
+   "lo": "0x3930b36f5bd0b3cc",
+   "scale": 0,
+   "value": [
+    "0x3feffffffffffffe",
+    "0x3c7e4342394b3757",
+    "0x3910e85eec6771c0"
+   ]
+  },
+  {
+   "x": "0xbdb527a1ee79dbc0",
+   "lo": "0x3a5f221aeee675a8",
+   "scale": 0,
+   "value": [
+    "0x3feffffffffd5b0c",
+    "0xbc7ee78fbfc29891",
+    "0x38b29cd8042c277a"
+   ]
+  },
+  {
+   "x": "0xbe4eca7098289b5e",
+   "lo": "0x3ada2d437cbed524",
+   "scale": 0,
+   "value": [
+    "0x3feffffff84d63db",
+    "0xbc6d223923202f44",
+    "0xb90dcf8314dc2954"
+   ]
+  },
+  {
+   "x": "0xbd47f2cc7e606850",
+   "lo": "0xb9ce1ed441af5b64",
+   "scale": 0,
+   "value": [
+    "0x3feffffffffffa03",
+    "0x3c833819f99ed68e",
+    "0x392c8d6362184128"
+   ]
+  },
+  {
+   "x": "0x3f35dcd109fb5bd5",
+   "lo": "0xbbb27812501f30b8",
+   "scale": 0,
+   "value": [
+    "0x3ff0015ddc00d2af",
+    "0xbc985755a00b093e",
+    "0x3936497f1a273594"
+   ]
+  },
+  {
+   "x": "0x3f0d06c5f5e9b9f1",
+   "lo": "0xbb95791d75b3133e",
+   "scale": 0,
+   "value": [
+    "0x3ff0003a0df53d74",
+    "0xbc8c7c09751606cc",
+    "0x39104544b9c723ca"
+   ]
+  },
+  {
+   "x": "0xbf5cf45109c1917c",
+   "lo": "0xbbeade8b697273e6",
+   "scale": 0,
+   "value": [
+    "0x3feff1891d57a4d8",
+    "0xbc799af8b417cf84",
+    "0x3910829dd73dc0b3"
+   ]
+  },
+  {
+   "x": "0xbff9829bbbbbaf5e",
+   "lo": "0xbc7c7b0475d3a5f4",
+   "scale": -2,
+   "value": [
+    "0x3fe9fcfc2a559d97",
+    "0x3c7a6b7aaa3f71e5",
+    "0xb9186dcfdc8ea9c6"
+   ]
+  },
+  {
+   "x": "0x3cbff09a982af4c4",
+   "lo": "0x391edf552c79c4b0",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000000002",
+    "0xbc2ecacfaa1673f4",
+    "0xb8ca30952bf73ca8"
+   ]
+  },
+  {
+   "x": "0x3f12c9cb164d7344",
+   "lo": "0xbbb42f11eef0f480",
+   "scale": 0,
+   "value": [
+    "0x3ff0004b27dcda1a",
+    "0xbc4b4fe47aa505b3",
+    "0xb8d9c683fbe42dfc"
+   ]
+  },
+  {
+   "x": "0x3ceeed61543ccc4c",
+   "lo": "0xb98a39b8ed893637",
+   "scale": 0,
+   "value": [
+    "0x3ff000000000000f",
+    "0x3c9dac2a87998b51",
+    "0x39214d0aec0c30d3"
+   ]
+  },
+  {
+   "x": "0xbd41776b136fa3e6",
+   "lo": "0xb9eacb9766f20f65",
+   "scale": 0,
+   "value": [
+    "0x3feffffffffffba2",
+    "0x3c729d920ba95518",
+    "0xb900fed0656c6fbc"
+   ]
+  },
+  {
+   "x": "0xbf57adf8a706277c",
+   "lo": "0xbbef4a9263a4de42",
+   "scale": 0,
+   "value": [
+    "0x3feff42b342043ca",
+    "0xbc7acf25110758c3",
+    "0xb8fd62e5db1d590e"
+   ]
+  },
+  {
+   "x": "0xbd16be9a8dcb3951",
+   "lo": "0xb9b919793aa68ab8",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffffff4a",
+    "0x3c5657234c6ef45b",
+    "0xb8fa804f35877d64"
+   ]
+  },
+  {
+   "x": "0xbf13b89f51e6855b",
+   "lo": "0x3bb08698db919474",
+   "scale": 0,
+   "value": [
+    "0x3fefff623c8a5b18",
+    "0x3c7eb2e0a6075ef9",
+    "0xb9011527c69ba09d"
+   ]
+  },
+  {
+   "x": "0xbfe1adec36c42ac2",
+   "lo": "0x3c789258ed5f2a08",
+   "scale": -1,
+   "value": [
+    "0x3ff26aa985939f96",
+    "0x3c93f83e88ef3257",
+    "0x392be6528d1844ef"
+   ]
+  },
+  {
+   "x": "0x3d092006a348fd74",
+   "lo": "0xb9a27c7021c91483",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000000032",
+    "0x3c900351a47ecd95",
+    "0x3928c6133633f20a"
+   ]
+  },
+  {
+   "x": "0xbdcd5240c69af496",
+   "lo": "0xba6beb4c45139083",
+   "scale": 0,
+   "value": [
+    "0x3feffffffff8ab70",
+    "0xbc78d2f31b2aa3d7",
+    "0xb8d1dfd1ecf02549"
+   ]
+  },
+  {
+   "x": "0xbd26c9b505825596",
+   "lo": "0xb9c81c3a3d40ff19",
+   "scale": 0,
+   "value": [
+    "0x3feffffffffffe93",
+    "0x3c892be9f6abadc8",
+    "0x3921c44e84c11194"
+   ]
+  },
+  {
+   "x": "0xbde9e13360019ee3",
+   "lo": "0xba6b9a76ff11c988",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffe61ecd",
+    "0xbc87fdc9f6a2cdef",
+    "0xb8ecadfd83088096"
+   ]
+  },
+  {
+   "x": "0x3d99574c7ab82108",
+   "lo": "0x3a3947b16c7fcfdf",
+   "scale": 0,
+   "value": [
+    "0x3ff000000000655d",
+    "0x3c88f570e29b7780",
+    "0x390ae3946f417be9"
+   ]
+  },
+  {
+   "x": "0x3de041bf93a9e1d8",
+   "lo": "0x3a7de45917cabf14",
+   "scale": 0,
+   "value": [
+    "0x3ff00000000820e0",
+    "0xbc8b147f411bc011",
+    "0x392e5b1da2f71d4b"
+   ]
+  },
+  {
+   "x": "0x3d8d9c53066a9d93",
+   "lo": "0xba241b68fa448e3f",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000003b39",
+    "0xbc967cca95d05611",
+    "0x3922b1d4c6ea592b"
+   ]
+  },
+  {
+   "x": "0x3d15dc18f86ad280",
+   "lo": "0x39b4fcebae6ff9aa",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000000057",
+    "0x3c9c18f86ad2bc0f",
+    "0x391e249775519571"
+   ]
+  },
+  {
+   "x": "0x3f50ebaf788518d8",
+   "lo": "0xbbeeb2a6b231ff84",
+   "scale": 0,
+   "value": [
+    "0x3ff0043b7b123522",
+    "0x3c6a0f99617ab56d",
+    "0x3903f7fb3b12cf9d"
+   ]
+  },
+  {
+   "x": "0xbea5e4083a87a040",
+   "lo": "0x3b3e1f0ba7471da8",
+   "scale": 0,
+   "value": [
+    "0x3feffffea1bf83d4",
+    "0x3c85f06f5aa0d9ec",
+    "0xb905dc43805b2738"
+   ]
+  },
+  {
+   "x": "0xbf496be6b2a53148",
+   "lo": "0xbba3823def3f5440",
+   "scale": 0,
+   "value": [
+    "0x3feff9a5a7d8c782",
+    "0xbc8ebffa977106e9",
+    "0xb9100e0fcfb9eb20"
+   ]
+  },
+  {
+   "x": "0xbf8a21cc0c026920",
+   "lo": "0xbc0e53d01e0922a0",
+   "scale": 0,
+   "value": [
+    "0x3fef9822cefe9e31",
+    "0xbc6bd0f89ba0ea49",
+    "0x38ee911cbf27e501"
+   ]
+  },
+  {
+   "x": "0x3e668f22e7e50460",
+   "lo": "0x3b09ffbbac9588e0",
+   "scale": 0,
+   "value": [
+    "0x3ff000000b479178",
+    "0xbc73a9bf1e704ce0",
+    "0xb9055ccd5bd52984"
+   ]
+  },
+  {
+   "x": "0x3f5212a144968856",
+   "lo": "0x3bd3cca31a113640",
+   "scale": 0,
+   "value": [
+    "0x3ff004854bb08a6d",
+    "0x3c9037434d0f63ae",
+    "0xb9221973503173ba"
+   ]
+  },
+  {
+   "x": "0x405dc88aaf716d71",
+   "lo": "0xbcfe3a72645a1bef",
+   "scale": 172,
+   "value": [
+    "0x3fed4f092094c3d2",
+    "0xbc82db75b0a31889",
+    "0x392d305c7890b2a2"
+   ]
+  },
+  {
+   "x": "0xbe5e3fc78c59d0f7",
+   "lo": "0xbac7c748efcea1a8",
+   "scale": 0,
+   "value": [
+    "0x3feffffff0e01c3d",
+    "0x3c89868b28649fbd",
+    "0xb91f8d6c182733ac"
+   ]
+  },
+  {
+   "x": "0xc0694aa16946efea",
+   "lo": "0x3d0715d88fa426b5",
+   "scale": -292,
+   "value": [
+    "0x3ff11ad74f9ecb60",
+    "0xbc9cc02756856067",
+    "0x392cd4b3db9564e2"
+   ]
+  },
+  {
+   "x": "0x3edba8f94881fa86",
+   "lo": "0x3b517ed976f2c15c",
+   "scale": 0,
+   "value": [
+    "0x3ff00006ea3fd0ab",
+    "0xbc8dc5dc2c5220a8",
+    "0x390fd7a671e8a721"
+   ]
+  },
+  {
+   "x": "0x3ea460aa8583c3b4",
+   "lo": "0x3b4fd7ea9d10c11b",
+   "scale": 0,
+   "value": [
+    "0x3ff00000a305576b",
+    "0xbc98e33cb4cb5028",
+    "0x392b0b2e2c2d25d2"
+   ]
+  },
+  {
+   "x": "0x3ee0839ed6a6eaa5",
+   "lo": "0xbb80ba456fdbf31a",
+   "scale": 0,
+   "value": [
+    "0x3ff0000841d18cc3",
+    "0xbc7f4bb9723746ef",
+    "0x3918906d1c3befe7"
+   ]
+  },
+  {
+   "x": "0xbd7bbf5300e965b4",
+   "lo": "0xba15a10de2848cff",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffffc881",
+    "0x3c867f8b592d7ebb",
+    "0xb92f71ae3119723a"
+   ]
+  },
+  {
+   "x": "0x3c9e4e3ce0e18323",
+   "lo": "0x3928d4ec8a1da10e",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000000000",
+    "0x3c9e4e3ce0e18324",
+    "0xb936e2184c0e3cbd"
+   ]
+  },
+  {
+   "x": "0xbfe6518f99a9392b",
+   "lo": "0xbc7e3fa33b4f28a2",
+   "scale": -1,
+   "value": [
+    "0x3fefdcc6d64f2e0b",
+    "0x3c756d0f9617dd2a",
+    "0x38e553b113cf3185"
+   ]
+  },
+  {
+   "x": "0xbd819a4f7d803412",
+   "lo": "0xba2f9651a653e763",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffffb997",
+    "0xbc7efb0041698a66",
+    "0x39124b1c1fd58872"
+   ]
+  },
+  {
+   "x": "0x3cb819fbc785f0fc",
+   "lo": "0x395275094f8361e3",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000000002",
+    "0xbc9f9810e1e83c0a",
+    "0xb933baee7b175e27"
+   ]
+  },
+  {
+   "x": "0x4067faf227034c3c",
+   "lo": "0xbce1d90784d59450",
+   "scale": 277,
+   "value": [
+    "0x3feb46ca74eb2c59",
+    "0xbc8e61aa9ac1400e",
+    "0x392b57fe285920f4"
+   ]
+  },
+  {
+   "x": "0xbd5ae2339a61db52",
+   "lo": "0xb9e236161b37e86e",
+   "scale": 0,
+   "value": [
+    "0x3feffffffffff28f",
+    "0xbc69cd30ead657dc",
+    "0x390b3025ba4e9b97"
+   ]
+  },
+  {
+   "x": "0x3ff8146a90acabd0",
+   "lo": "0xbc9e93d5b673d10e",
+   "scale": 2,
+   "value": [
+    "0x3ff2042e7a6db30a",
+    "0x3c8b97b67f28ddec",
+    "0xb91181d64ba75738"
+   ]
+  },
+  {
+   "x": "0xbda1bb6aba23f4e5",
+   "lo": "0x3a4a10823cef8ff6",
+   "scale": 0,
+   "value": [
+    "0x3feffffffffee449",
+    "0x3c85177166db02d9",
+    "0x39257a3f067d7faa"
+   ]
+  },
+  {
+   "x": "0x3dfd9b06fe49e2dc",
+   "lo": "0xba9e9ec43d68f85a",
+   "scale": 0,
+   "value": [
+    "0x3ff00000001d9b07",
+    "0xbc39ab938c1c34df",
+    "0x38cb43a481f15a71"
+   ]
+  },
+  {
+   "x": "0x3d7f7ebd643bc4d1",
+   "lo": "0xb9eeab832bee1428",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000001f7f",
+    "0xbc90a6f1070be29b",
+    "0x391222e7a3d873ff"
+   ]
+  },
+  {
+   "x": "0xbf6d9fc551ba1ec3",
+   "lo": "0xbbf6efc54b4c3818",
+   "scale": 0,
+   "value": [
+    "0x3fefe26deccdaffb",
+    "0x3c857cc148b6e140",
+    "0xb921f87cce14842c"
+   ]
+  },
+  {
+   "x": "0xbd5394121309699c",
+   "lo": "0x39fcd6d082f1ebae",
+   "scale": 0,
+   "value": [
+    "0x3feffffffffff636",
+    "0xbc521309669cebfd",
+    "0xb8f22582a771a8df"
+   ]
+  },
+  {
+   "x": "0x3f5a0d569d7d4646",
+   "lo": "0x3bfebc1398fe793e",
+   "scale": 0,
+   "value": [
+    "0x3ff00684a93094e0",
+    "0xbc813434e870ba5a",
+    "0xb917a838fcba08a2"
+   ]
+  },
+  {
+   "x": "0xbcbf1737610278bd",
+   "lo": "0x3956cbe3ba48de83",
+   "scale": 0,
+   "value": [
+    "0x3feffffffffffffc",
+    "0x3c6d1913dfb0e8a8",
+    "0xb8f7faed7db446d5"
+   ]
+  },
+  {
+   "x": "0xbcddd31a6dff9916",
+   "lo": "0x39527549dc548658",
+   "scale": 0,
+   "value": [
+    "0x3feffffffffffff1",
+    "0x3c6672c900337883",
+    "0xb900d26477cc375d"
+   ]
+  },
+  {
+   "x": "0x3f406980fdbc12b5",
+   "lo": "0xbbd0f50c9911fe70",
+   "scale": 0,
+   "value": [
+    "0x3ff0020d51cc9b4c",
+    "0x3c8cfb4d27b9ee3d",
+    "0xb926515e2e22c5ab"
+   ]
+  },
+  {
+   "x": "0x407efeff79465073",
+   "lo": "0xbd18dbaa548084f8",
+   "scale": 715,
+   "value": [
+    "0x3ff66a3736360973",
+    "0x3c99c9e1f95fdc83",
+    "0x393919f755120995"
+   ]
+  },
+  {
+   "x": "0xbcdf5e4df50db244",
+   "lo": "0x397eef8d50a881ba",
+   "scale": 0,
+   "value": [
+    "0x3feffffffffffff0",
+    "0x3c8436415e49b885",
+    "0x392d8b9525592e75"
+   ]
+  },
+  {
+   "x": "0xbf028284d92edcca",
+   "lo": "0xbb408220fb829340",
+   "scale": 0,
+   "value": [
+    "0x3fefffb5f6424251",
+    "0xbc6344d4427db841",
+    "0xb9085dad62d8c185"
+   ]
+  },
+  {
+   "x": "0xbcab3c92a93c1095",
+   "lo": "0x3943da5312ec606f",
+   "scale": 0,
+   "value": [
+    "0x3feffffffffffffe",
+    "0x3c830db55b0fbdb0",
+    "0x3911bd3afa659335"
+   ]
+  },
+  {
+   "x": "0x3cce8e15393991bb",
+   "lo": "0x3965ecd69364a4ec",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000000004",
+    "0xbc871eac6c66e410",
+    "0xb9158685dd87b1a6"
+   ]
+  },
+  {
+   "x": "0xbf4215af22e21c26",
+   "lo": "0x3bce2ddec06f26ac",
+   "scale": 0,
+   "value": [
+    "0x3feffb7ae5f70b99",
+    "0x3c7d25694674808a",
+    "0x391b66a0bb849110"
+   ]
+  },
+  {
+   "x": "0x3d12444cc32d2184",
+   "lo": "0x39b64ab9ea8bc4b6",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000000049",
+    "0x3c71330cb486b83b",
+    "0x3906e397a8a5cded"
+   ]
+  },
+  {
+   "x": "0x3c93422a23328423",
+   "lo": "0xb93fdb45859f2f75",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000000000",
+    "0x3c93422a23328423",
+    "0xb934442aadca85a0"
+   ]
+  },
+  {
+   "x": "0xbe513a217e72e71d",
+   "lo": "0x3aed9ce30fc2f1ae",
+   "scale": 0,
+   "value": [
+    "0x3feffffff762ef42",
+    "0xbc60ade8801331d0",
+    "0xb905fa3b5c2336b0"
+   ]
+  },
+  {
+   "x": "0xbf7f5d5bb1910277",
+   "lo": "0xbc123385b38b7829",
+   "scale": 0,
+   "value": [
+    "0x3fefc1829c67a499",
+    "0xbc8788604b0fe2a1",
+    "0xb91e3cca7d14d0be"
+   ]
+  },
+  {
+   "x": "0x3f346c957a5ce8d6",
+   "lo": "0x3ba850e353fdf0e8",
+   "scale": 0,
+   "value": [
+    "0x3ff00146d66129dd",
+    "0xbc998b12aed16e2e",
+    "0x3914509c85fc16d2"
+   ]
+  },
+  {
+   "x": "0xbced6921823ac0a7",
+   "lo": "0xb98b11bac3d59e52",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffffffe3",
+    "0xbc8a48608eb0267a",
+    "0xb904f6c14ef1fdbc"
+   ]
+  },
+  {
+   "x": "0xbe21dce8a08459e2",
+   "lo": "0x3ab7fa53052e129c",
+   "scale": 0,
+   "value": [
+    "0x3feffffffee23176",
+    "0xbc3a4a40296113e7",
+    "0xb89a02c5a202e87b"
+   ]
+  },
+  {
+   "x": "0xc0101f68d6a7bd04",
+   "lo": "0xbcae6ced8fa93fbc",
+   "scale": -6,
+   "value": [
+    "0x3ff2304c29949635",
+    "0x3c9ec74733b85abe",
+    "0xb92553df3b5a0e98"
+   ]
+  },
+  {
+   "x": "0x3d2d440bd654e0e0",
+   "lo": "0x39a439db87f1e7e8",
+   "scale": 0,
+   "value": [
+    "0x3ff00000000000ea",
+    "0x3c802f595386d8ce",
+    "0xb924ee0effc571bc"
+   ]
+  },
+  {
+   "x": "0xbfb8fe1aa05f49f1",
+   "lo": "0xbc5f6fd80f2e90da",
+   "scale": 0,
+   "value": [
+    "0x3fed06094d25ad2a",
+    "0xbc84a019fec98fae",
+    "0xb8cf6b1e3af47fd2"
+   ]
+  },
+  {
+   "x": "0xbdb869b9e9850f8a",
+   "lo": "0xba3c1fcbd25c65e8",
+   "scale": 0,
+   "value": [
+    "0x3feffffffffcf2c9",
+    "0xbc7e983e58ad9371",
+    "0xb904bb022b08f74f"
+   ]
+  },
+  {
+   "x": "0xbfd0181b99733b30",
+   "lo": "0x3c61613acdbf09c0",
+   "scale": 0,
+   "value": [
+    "0x3fe8e28e29ef18e3",
+    "0x3c8fcfb56e36d27a",
+    "0x392bfc3f6e1e2335"
+   ]
+  },
+  {
+   "x": "0xbdc9dd2dc688320c",
+   "lo": "0xba4743d28032608c",
+   "scale": 0,
+   "value": [
+    "0x3feffffffff988b5",
+    "0xbc8c685951a0e6c7",
+    "0x38f880d4ca966393"
+   ]
+  },
+  {
+   "x": "0x3dca77c1a4f07d17",
+   "lo": "0x3a49fad8ea3dfad4",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000034ef8",
+    "0x3c8a4f339a27515b",
+    "0x3921356bed222a6b"
+   ]
+  },
+  {
+   "x": "0x3dafe8889b3b2acf",
+   "lo": "0x3a22275267997868",
+   "scale": 0,
+   "value": [
+    "0x3ff000000000ff44",
+    "0x3c91367852b04b0c",
+    "0xb8f8a4aa949a1863"
+   ]
+  },
+  {
+   "x": "0x3eac6594c8e35ec1",
+   "lo": "0xbb48e9d054efdbf2",
+   "scale": 0,
+   "value": [
+    "0x3ff00000e32cac94",
+    "0xbc819b6667e9a3cf",
+    "0xb911acdbf34565e6"
+   ]
+  },
+  {
+   "x": "0x3d3bea1ca9fb912d",
+   "lo": "0xb9b452e2a5545e38",
+   "scale": 0,
+   "value": [
+    "0x3ff00000000001bf",
+    "0xbc978d5811b535e1",
+    "0xb8e804467a43a75d"
+   ]
+  },
+  {
+   "x": "0xbe705f827e0bc54a",
+   "lo": "0x3b1662232e1704d1",
+   "scale": 0,
+   "value": [
+    "0x3fefffffdf40fb15",
+    "0xbc8592decadab395",
+    "0xb9207910ff43f107"
+   ]
+  },
+  {
+   "x": "0x40532f4a26320101",
+   "lo": "0x3cddde7224fd2ad0",
+   "scale": 111,
+   "value": [
+    "0x3fea301dd012f0c8",
+    "0xbc6d41746107b1c3",
+    "0xb9077c75919dcf65"
+   ]
+  },
+  {
+   "x": "0xc03c987e7d2bbfab",
+   "lo": "0xbcdc9b516c25f825",
+   "scale": -41,
+   "value": [
+    "0x3fead18635c2bbf8",
+    "0x3c53d60fda06240b",
+    "0x38bf8ce88196269b"
+   ]
+  },
+  {
+   "x": "0x3f254167b2c74cf0",
+   "lo": "0x3bb53eb571e0abd6",
+   "scale": 0,
+   "value": [
+    "0x3ff000aa0ec53a2e",
+    "0xbc7c517c52725b08",
+    "0x38929a71c9b81820"
+   ]
+  },
+  {
+   "x": "0xbf56576f1f7a9d41",
+   "lo": "0xbbc5fb1880502508",
+   "scale": 0,
+   "value": [
+    "0x3feff4d63b5b2904",
+    "0x3c77a08d6529b6c6",
+    "0x38fdaaa98b740484"
+   ]
+  },
+  {
+   "x": "0x3f8f6dd103efa09d",
+   "lo": "0x3c26c81f0f5937e2",
+   "scale": 0,
+   "value": [
+    "0x3ff03f57bd4fb699",
+    "0x3c96947d9d75f389",
+    "0x3904448563918814"
+   ]
+  },
+  {
+   "x": "0xbdc6bb65447c7232",
+   "lo": "0xba6783a44fc24c6e",
+   "scale": 0,
+   "value": [
+    "0x3feffffffffa5127",
+    "0xbc8447a6d73c92f3",
+    "0x38f6bc177085331b"
+   ]
+  },
+  {
+   "x": "0x4001732b777b13b7",
+   "lo": "0xbcaf1420445bbd32",
+   "scale": 3,
+   "value": [
+    "0x3ff1b6e8370a1189",
+    "0x3c9b9221e038e375",
+    "0x391f770dd373b30c"
+   ]
+  },
+  {
+   "x": "0x3d6faadf7569911a",
+   "lo": "0x3a02430767832ea1",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000000fd5",
+    "0x3c9beead3418b338",
+    "0xb93fc102a55ab1c9"
+   ]
+  },
+  {
+   "x": "0xbd5db9d5929baea3",
+   "lo": "0x39f8a11d1172406d",
+   "scale": 0,
+   "value": [
+    "0x3feffffffffff123",
+    "0x3c6536b22c22528c",
+    "0xb8f742e3041603b2"
+   ]
+  },
+  {
+   "x": "0xbd7f7f8700a2a10d",
+   "lo": "0xba170b58e0d30464",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffffc101",
+    "0xbc5c028a08312989",
+    "0xb8f9e7600856cb33"
+   ]
+  },
+  {
+   "x": "0xbd9f4fdc9e61a77b",
+   "lo": "0xba29de3bf0c3fc10",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffff0581",
+    "0x3c6b0cf69896ba60",
+    "0xb90066e01fceab3b"
+   ]
+  },
+  {
+   "x": "0xbe9c40ab3c130f03",
+   "lo": "0x3b33653cbf0a5aa3",
+   "scale": 0,
+   "value": [
+    "0x3fefffff1dfaa93e",
+    "0xbc88ad0e081366ee",
+    "0x392d2b201ae964c2"
+   ]
+  },
+  {
+   "x": "0x3cadea12fbda4159",
+   "lo": "0x39151a5fee1a66e8",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000000001",
+    "0xbc70af68212df531",
+    "0x39148989d0bd7efe"
+   ]
+  },
+  {
+   "x": "0x40408e70d2fcc9b1",
+   "lo": "0x3ce33aaf089491af",
+   "scale": 48,
+   "value": [
+    "0x3feb51035a6f80b7",
+    "0xbc8a6484dec559f8",
+    "0x391b2aad5392cf7a"
+   ]
+  },
+  {
+   "x": "0xbdf4bb60bb8e121f",
+   "lo": "0xba97c5b573086e3f",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffd6893f",
+    "0xbc8dc051cea07b4b",
+    "0xb90b4618c90f5678"
+   ]
+  },
+  {
+   "x": "0xbfc035b820476ba6",
+   "lo": "0xbc6c49e4f57cc046",
+   "scale": 0,
+   "value": [
+    "0x3fec319293e47ad0",
+    "0x3c839ad2b024b8ca",
+    "0x39256b506de8c910"
+   ]
+  },
+  {
+   "x": "0x3e85e00d082a3c08",
+   "lo": "0xbb241f561062d69e",
+   "scale": 0,
+   "value": [
+    "0x3ff000002bc01a4c",
+    "0x3c829fc550273592",
+    "0xb928aef211ff1b25"
+   ]
+  },
+  {
+   "x": "0x3ebeaf6467c0f2a7",
+   "lo": "0xbb23571e09e4b700",
+   "scale": 0,
+   "value": [
+    "0x3ff00001eaf663e9",
+    "0xbc9484a9a1d7d23b",
+    "0x3932e03f4bcd34a3"
+   ]
+  },
+  {
+   "x": "0xbebb2e25da5cfb02",
+   "lo": "0xbb4cb5932561f0d6",
+   "scale": 0,
+   "value": [
+    "0x3feffffc9a3b72e1",
+    "0xbc8709e83755fcc9",
+    "0x39285aee290b6d4f"
+   ]
+  },
+  {
+   "x": "0x3d047e8cac66ef5d",
+   "lo": "0xb9a1fc0f962bb96c",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000000029",
+    "0xbc4735399108907a",
+    "0xb8ee8b9ccb8a015b"
+   ]
+  },
+  {
+   "x": "0x3dbf7b011697a95a",
+   "lo": "0x3a3d6067758161ac",
+   "scale": 0,
+   "value": [
+    "0x3ff000000001f7b0",
+    "0x3c7169998dccc22b",
+    "0x3912f40c80ce0229"
+   ]
+  },
+  {
+   "x": "0xbdf541102f200649",
+   "lo": "0x3a87e0367bb73672",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffd57de0",
+    "0xbc8788f42fa45215",
+    "0x391f4bd38822dad0"
+   ]
+  },
+  {
+   "x": "0xc0538337fb471e00",
+   "lo": "0x3cf9b35d6f364d05",
+   "scale": -113,
+   "value": [
+    "0x3ff512574e41246b",
+    "0x3c98469217eb25c5",
+    "0xb9345f663e536bad"
+   ]
+  },
+  {
+   "x": "0x3ef11af344ee7f27",
+   "lo": "0xbb9a5ac263a1f525",
+   "scale": 0,
+   "value": [
+    "0x3ff000111afc69ab",
+    "0xbc72edf02979888c",
+    "0x3912634869b86ae8"
+   ]
+  },
+  {
+   "x": "0x3f75307f61d8639a",
+   "lo": "0x3c0342c04248c668",
+   "scale": 0,
+   "value": [
+    "0x3ff0153e8d863cf2",
+    "0xbc8b2db5b6e473df",
+    "0xb8c48ff34cf88dc8"
+   ]
+  },
+  {
+   "x": "0xbe42bd53ffd830d9",
+   "lo": "0xbab26295d20d0198",
+   "scale": 0,
+   "value": [
+    "0x3feffffffb50ab00",
+    "0x3c886fafc03677f4",
+    "0xb92129da4913d550"
+   ]
+  },
+  {
+   "x": "0x3f6e057739f4551b",
+   "lo": "0x3c0abc0030d8a7e3",
+   "scale": 0,
+   "value": [
+    "0x3ff00f09c861510e",
+    "0x3c870cd73f82d254",
+    "0xb9262565e59b5341"
+   ]
+  },
+  {
+   "x": "0x3d79c4f269138dfc",
+   "lo": "0x3a1d86fa5de7146a",
+   "scale": 0,
+   "value": [
+    "0x3ff00000000019c5",
+    "0xbc6b2dd8ba8625fe",
+    "0xb90a349c83a37038"
+   ]
+  },
+  {
+   "x": "0xbe5adc622899c805",
+   "lo": "0x3aecb36a89271d78",
+   "scale": 0,
+   "value": [
+    "0x3feffffff291ceef",
+    "0xbc8ed8966b653b35",
+    "0x3908e498d1e003e8"
+   ]
+  },
+  {
+   "x": "0x3dc343f1c22c9483",
+   "lo": "0xba6b43d51c3d2368",
+   "scale": 0,
+   "value": [
+    "0x3ff000000002687e",
+    "0x3c8c22e07aa7e335",
+    "0xb9045a43c8c3c781"
+   ]
+  },
+  {
+   "x": "0xbe137dc24ac993b0",
+   "lo": "0x3a946f8cb6509f30",
+   "scale": 0,
+   "value": [
+    "0x3fefffffff6411ee",
+    "0xbc85342d383d209e",
+    "0x3905fa7187b999f8"
+   ]
+  },
+  {
+   "x": "0xbfec2ede13d4341e",
+   "lo": "0x3c6c8eb392d809dc",
+   "scale": -1,
+   "value": [
+    "0x3fea86e782ce9d76",
+    "0xbc8ea587e006d884",
+    "0xb8d0c2ffbc708dc8"
+   ]
+  },
+  {
+   "x": "0x3eb350b30997ccb4",
+   "lo": "0x3b516562091da375",
+   "scale": 0,
+   "value": [
+    "0x3ff00001350b3c42",
+    "0x3c7d34d286b9edbe",
+    "0xb8eed0bcbab91c20"
+   ]
+  },
+  {
+   "x": "0xc049057042cafae6",
+   "lo": "0x3cc1753fd364cab8",
+   "scale": -72,
+   "value": [
+    "0x3febef1a6adb1ced",
+    "0x3c87b50290d6fc25",
+    "0xb9073eeb31412348"
+   ]
+  },
+  {
+   "x": "0x3e049c68338a246b",
+   "lo": "0x3a977bf3d7dfc100",
+   "scale": 0,
+   "value": [
+    "0x3ff00000002938d0",
+    "0x3c99d258b4513dda",
+    "0x3926ffafef523c25"
+   ]
+  },
+  {
+   "x": "0x3f4a40b48f63f748",
+   "lo": "0x3bc3d4a056f6f984",
+   "scale": 0,
+   "value": [
+    "0x3ff003486cbe7196",
+    "0xbc9542c95b57156f",
+    "0xb8da0b467cbb2395"
+   ]
+  },
+  {
+   "x": "0xbf0b00a1404a77bf",
+   "lo": "0xbba55b6dae25e0f9",
+   "scale": 0,
+   "value": [
+    "0x3fefff93fe31468a",
+    "0x3c514f5ce09b3500",
+    "0xb8f4d704838d040a"
+   ]
+  },
+  {
+   "x": "0xbcc4ddd322c8d205",
+   "lo": "0xb962d7bf7a7e9286",
+   "scale": 0,
+   "value": [
+    "0x3feffffffffffffb",
+    "0xbc7bba64591a4073",
+    "0x38b46b7b2f3a0ad8"
+   ]
+  },
+  {
+   "x": "0xbd17f05132752caa",
+   "lo": "0xb9b165fe42300695",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffffff40",
+    "0x3c8f5d9b15a73ab9",
+    "0xb9120bdb6a5b3a1a"
+   ]
+  },
+  {
+   "x": "0xbf0200abd374e73e",
+   "lo": "0xbb7f6bc4611c2748",
+   "scale": 0,
+   "value": [
+    "0x3fefffb7fda1b7fa",
+    "0x3c7427905b5069a4",
+    "0x3909e3e9c8b344d1"
+   ]
+  },
+  {
+   "x": "0x3cf392d19ce1e0da",
+   "lo": "0xb98ca2f64d317c2c",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000000014",
+    "0xbc9b4b98c787c690",
+    "0xb912d90e63a15b54"
+   ]
+  },
+  {
+   "x": "0xbd75e6b32068fe39",
+   "lo": "0xba0eb7d0f89a380c",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffffd433",
+    "0xbc899034779df991",
+    "0xb90dc931225178d4"
+   ]
+  },
+  {
+   "x": "0x3e1aa40224b49cba",
+   "lo": "0x3ab95ae78d2f11e8",
+   "scale": 0,
+   "value": [
+    "0x3ff00000006a9009",
+    "0xbc9af2ac155357f3",
+    "0x39211e960f0393e8"
+   ]
+  },
+  {
+   "x": "0xbd0c1d046e57a226",
+   "lo": "0x3981f1354d263800",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffffff90",
+    "0xbc8d046e57a1f488",
+    "0xb922aa1bbaab22a1"
+   ]
+  },
+  {
+   "x": "0x3fcc7e91060d88e9",
+   "lo": "0x3c66b1d143aa55dd",
+   "scale": 0,
+   "value": [
+    "0x3ff3fd482110268d",
+    "0x3c8faab21c033ec0",
+    "0xb90a2a9999859d0e"
+   ]
+  },
+  {
+   "x": "0x3ece5586f8bc22db",
+   "lo": "0xbb4b7595eb1d31f8",
+   "scale": 0,
+   "value": [
+    "0x3ff00003cab1521d",
+    "0xbc9afa04972b8fe8",
+    "0x391ab66aa8d8a715"
+   ]
+  },
+  {
+   "x": "0xc042a373bcdb4f2b",
+   "lo": "0x3cc6a1e70b8ec7bc",
+   "scale": -54,
+   "value": [
+    "0x3ff2a5112f9bc388",
+    "0x3c856d6a872698f8",
+    "0x391fac9d498b41ac"
+   ]
+  },
+  {
+   "x": "0xbecef0671c2c5b80",
+   "lo": "0x3b581a6ad4e94e34",
+   "scale": 0,
+   "value": [
+    "0x3feffff843e72843",
+    "0x3c84379297cf5e6a",
+    "0x390d1b14342dc021"
+   ]
+  },
+  {
+   "x": "0xbeceea825cc981d0",
+   "lo": "0x3b1f237381f63a00",
+   "scale": 0,
+   "value": [
+    "0x3feffff8456057c1",
+    "0xbc6b9c1edc82dab7",
+    "0x39083d0a64d90c85"
+   ]
+  },
+  {
+   "x": "0xbeee2effac1e9ce4",
+   "lo": "0xbb65dea414a21988",
+   "scale": 0,
+   "value": [
+    "0x3fefffe1d10e900f",
+    "0x3c6e36b17553ee5c",
+    "0xb9077f840829212e"
+   ]
+  },
+  {
+   "x": "0xbce1e1501c4ada24",
+   "lo": "0x39836a62a5acb546",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffffffee",
+    "0x3c6eafe3b525e14c",
+    "0x390d54526af323b0"
+   ]
+  },
+  {
+   "x": "0x3fd4d2f7979d1ad3",
+   "lo": "0xbc77d1e2ab828266",
+   "scale": 0,
+   "value": [
+    "0x3ff6271fb217dc0f",
+    "0x3c968b44ed26a087",
+    "0x38fb78cdb9a0dec2"
+   ]
+  },
+  {
+   "x": "0x3da20bfd66261aea",
+   "lo": "0x3a2e73455b7db5fc",
+   "scale": 0,
+   "value": [
+    "0x3ff0000000009060",
+    "0xbc74cecc9d4ea828",
+    "0x38fec1c47c6881b5"
+   ]
+  },
+  {
+   "x": "0x403cae0fb7bbe396",
+   "lo": "0xbcd42c2c8d6bb1c8",
+   "scale": 41,
+   "value": [
+    "0x3ff4c4f8a0986d7e",
+    "0xbc98987925763887",
+    "0xb91169f25119a1b5"
+   ]
+  },
+  {
+   "x": "0x3e174c2140ca2b23",
+   "lo": "0xbaa7983f681ba34e",
+   "scale": 0,
+   "value": [
+    "0x3ff00000005d3085",
+    "0x3c50e03b67e36eb3",
+    "0xb8d214c4090a65c7"
+   ]
+  },
+  {
+   "x": "0xbcfe78fb74d16203",
+   "lo": "0x3991b257793812e6",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffffffc3",
+    "0x3c5c122cba78692e",
+    "0xb8f5c16e73637f69"
+   ]
+  },
+  {
+   "x": "0x3e8c4b2b70a21b6b",
+   "lo": "0xbb00d9d7171a548c",
+   "scale": 0,
+   "value": [
+    "0x3ff0000038965745",
+    "0x3c954a6bec29d71d",
+    "0x391310bf9fcbf173"
+   ]
+  },
+  {
+   "x": "0xbca29f96ba32d751",
+   "lo": "0xb91cac3c824561a8",
+   "scale": 0,
+   "value": [
+    "0x3fefffffffffffff",
+    "0xbc74fcb5d196ba86",
+    "0x3910be1adf52b345"
+   ]
+  },
+  {
+   "x": "0xbfbadc44afacae04",
+   "lo": "0xbc51413e0e02f013",
+   "scale": 0,
+   "value": [
+    "0x3fecd005c47e8ff7",
+    "0x3c89ece9becb8aa3",
+    "0x391091f822964a4f"
+   ]
+  }
+ ],
+ "ln": [
+  {
+   "x": "0x3ff0000000000000",
+   "value": [
+    "0x0000000000000000",
+    "0x0000000000000000",
+    "0x0000000000000000"
+   ]
+  },
+  {
+   "x": "0x4000000000000000",
+   "value": [
+    "0x3fe62e42fefa39ef",
+    "0x3c7abc9e3b39803f",
+    "0x3907b57a079a1934"
+   ]
+  },
+  {
+   "x": "0x3fe0000000000000",
+   "value": [
+    "0xbfe62e42fefa39ef",
+    "0xbc7abc9e3b39803f",
+    "0xb907b57a079a1934"
+   ]
+  },
+  {
+   "x": "0x4024000000000000",
+   "value": [
+    "0x40026bb1bbb55516",
+    "0xbcaf48ad494ea3e9",
+    "0xb949ebae3ae0260c"
+   ]
+  },
+  {
+   "x": "0x3fb999999999999a",
+   "value": [
+    "0xc0026bb1bbb55515",
+    "0xbca8b752b6b15c17",
+    "0x3945ebae3ae0260c"
+   ]
+  },
+  {
+   "x": "0x3ff0000000000001",
+   "value": [
+    "0x3cafffffffffffff",
+    "0x3615555555555554",
+    "0x32b5555555555600"
+   ]
+  },
+  {
+   "x": "0x3fefffffffffffff",
+   "value": [
+    "0xbca0000000000000",
+    "0xb940000000000000",
+    "0xb5e5555555555556"
+   ]
+  },
+  {
+   "x": "0x3ff0000000400000",
+   "value": [
+    "0x3e0fffffffc00000",
+    "0x3a35555555155555",
+    "0x36d588888887ddde"
+   ]
+  },
+  {
+   "x": "0x3fefffffff800000",
+   "value": [
+    "0xbe10000000200000",
+    "0xba35555555955555",
+    "0xb6d5888888893333"
+   ]
+  },
+  {
+   "x": "0x0020000000000000",
+   "value": [
+    "0xc0861da04cbafe44",
+    "0x3d1ef76f3b72eae1",
+    "0xb8fd8f60a32d0571"
+   ]
+  },
+  {
+   "x": "0x7fc0000000000000",
+   "value": [
+    "0x40861da04cbafe44",
+    "0xbd1ef76f3b72eae1",
+    "0x38fd8f60a32d0571"
+   ]
+  },
+  {
+   "x": "0x7fbfffffffffffff",
+   "value": [
+    "0x40861da04cbafe44",
+    "0xbd1f176f3b72eae1",
+    "0xb93e2709f5cd2faa"
+   ]
+  },
+  {
+   "x": "0x0020000000000001",
+   "value": [
+    "0xc0861da04cbafe44",
+    "0x3d1f376f3b72eae1",
+    "0xb9603b1ec1465a0a"
+   ]
+  },
+  {
+   "x": "0x3810000000000000",
+   "value": [
+    "0xc055d589f2fe5107",
+    "0xbcfe28d5e1264d1f",
+    "0xb97956a41f7bb0cf"
+   ]
+  },
+  {
+   "x": "0x77e0000000000000",
+   "value": [
+    "0x408362ef0e5b3423",
+    "0xbd1681a4b3bc7e29",
+    "0x39acd8dd6824ef87"
+   ]
+  },
+  {
+   "x": "0x4008000000000000",
+   "value": [
+    "0x3ff193ea7aad030b",
+    "0xbc9a256f99caabeb",
+    "0xb9120d2907aef499"
+   ]
+  },
+  {
+   "x": "0x3ff8000000000000",
+   "value": [
+    "0x3fd9f323ecbf984c",
+    "0xbc4a92e513217f5c",
+    "0x38e0c0cfa41ff669"
+   ]
+  },
+  {
+   "x": "0x3fe8000000000000",
+   "value": [
+    "0xbfd269621134db92",
+    "0xbc7e0efadd9db02b",
+    "0x39163d5cf0b6f233"
+   ]
+  },
+  {
+   "x": "0x3fe3333333333333",
+   "value": [
+    "0xbfe058aefa811452",
+    "0x3c3c19f73d945334",
+    "0x38b1dde68eee8a82"
+   ]
+  },
+  {
+   "x": "0x3fe6666666666666",
+   "value": [
+    "0xbfd6d3c324e13f50",
+    "0x3c5641052af5fd8d",
+    "0xb8f047223ea8cb24"
+   ]
+  },
+  {
+   "x": "0x3fe7ffffffffffff",
+   "value": [
+    "0xbfd269621134db95",
+    "0xbc61734b1090b5b2",
+    "0x390008f2c4fc1d3d"
+   ]
+  },
+  {
+   "x": "0x3fe0000000000001",
+   "value": [
+    "0xbfe62e42fefa39ed",
+    "0xbc7abc9e3b398047",
+    "0xb907b57a079a1909"
+   ]
+  },
+  {
+   "x": "0x4be39adba3716f19",
+   "value": [
+    "0x4060930487bebf9f",
+    "0xbcf83d02307b128c",
+    "0x3991e6530d424d4b"
+   ]
+  },
+  {
+   "x": "0x6fb4b545c73ebb2b",
+   "value": [
+    "0x40808e943cfe2b4e",
+    "0xbd127d7fe9e282e7",
+    "0x39bae6601a784fd8"
+   ]
+  },
+  {
+   "x": "0x10aeef11b6ba780b",
+   "value": [
+    "0xc080606cdb6d4b09",
+    "0xbd143cc58220811d",
+    "0xb99e1f1aaacff070"
+   ]
+  },
+  {
+   "x": "0x6df64911a529868e",
+   "value": [
+    "0x407fe7cd7e150430",
+    "0xbd1414bde6233001",
+    "0x39b19462edfc0f54"
+   ]
+  },
+  {
+   "x": "0x05659ed592fbbb51",
+   "value": [
+    "0xc084496c4086993e",
+    "0xbcfa70c2c14416c5",
+    "0xb99e2a7c68399cfb"
+   ]
+  },
+  {
+   "x": "0x1eb576c67a3785c5",
+   "value": [
+    "0xc077075e43243ac6",
+    "0xbce9d6386a553056",
+    "0x39690243f4f38d48"
+   ]
+  },
+  {
+   "x": "0x2bcaa07335814961",
+   "value": [
+    "0xc06bec121da1a1bb",
+    "0xbd01164db3e02db0",
+    "0xb9acbc79a73c550a"
+   ]
+  },
+  {
+   "x": "0x4c526815feae8448",
+   "value": [
+    "0x40612c43adb62797",
+    "0x3cfb15a6aeec1f46",
+    "0xb99c253911d61be3"
+   ]
+  },
+  {
+   "x": "0x1fffe220cf685d66",
+   "value": [
+    "0xc076233ad4100984",
+    "0xbcf945d4633e6952",
+    "0xb9938619748182b3"
+   ]
+  },
+  {
+   "x": "0x02b6ee2889994a64",
+   "value": [
+    "0xc08537651a1ed16f",
+    "0xbd239f76f4af4057",
+    "0x39ce4fa5799e49c4"
+   ]
+  },
+  {
+   "x": "0x5b891cc39fec854c",
+   "value": [
+    "0x4073220f10b9a597",
+    "0x3cf846c0793598df",
+    "0x399118d32f7e194b"
+   ]
+  },
+  {
+   "x": "0x65841df3825005b5",
+   "value": [
+    "0x407a0cf787685595",
+    "0xbd199b9cdf26621c",
+    "0x39a23330d1f39331"
+   ]
+  },
+  {
+   "x": "0x0285a21701af756c",
+   "value": [
+    "0xc085487f0eaf099f",
+    "0xbd1ade364a3cd059",
+    "0xb9ab04dbf91b54c4"
+   ]
+  },
+  {
+   "x": "0x1fd0b21525bec9d7",
+   "value": [
+    "0xc07643c2f00cdc69",
+    "0xbd1af00b36a0703d",
+    "0x393df7374ebd8200"
+   ]
+  },
+  {
+   "x": "0x3f34fa996dc0468a",
+   "value": [
+    "0xc02017fb17374742",
+    "0x3cbc85ca4c82aea7",
+    "0x39503740cedfcd18"
+   ]
+  },
+  {
+   "x": "0x3cd04ea910e61fef",
+   "value": [
+    "0xc04151b50603d390",
+    "0x3cd0cdc9b051f5b0",
+    "0xb978baa041a6a693"
+   ]
+  },
+  {
+   "x": "0x59146ea624d0529f",
+   "value": [
+    "0x40716e3c2cb138a4",
+    "0x3ce4fbcf03a457d3",
+    "0x398653e62119af47"
+   ]
+  },
+  {
+   "x": "0x262f92009f3066d8",
+   "value": [
+    "0xc071d971483f8400",
+    "0xbd1f179d95d3abd6",
+    "0xb9b5361e1016f627"
+   ]
+  },
+  {
+   "x": "0x5cdd63db2b7e2d5b",
+   "value": [
+    "0x40740d79197c7063",
+    "0x3d1135c4228bff07",
+    "0x39a314a6e7df1af5"
+   ]
+  },
+  {
+   "x": "0x7af39ac89ada49c9",
+   "value": [
+    "0x40847445de2adcdf",
+    "0x3d28d98d604fb1f2",
+    "0x39c87ff90b7e132f"
+   ]
+  },
+  {
+   "x": "0x3bd8118712927a88",
+   "value": [
+    "0xc046ab71761ce237",
+    "0x3ced5c8af7788cfb",
+    "0x3984f0377b01d412"
+   ]
+  },
+  {
+   "x": "0x0e5dc013b643d89b",
+   "value": [
+    "0xc0812de8accd70c3",
+    "0xbd1879e786a714a9",
+    "0xb9aa040af3ec25f1"
+   ]
+  },
+  {
+   "x": "0x31dc08c622d2fab9",
+   "value": [
+    "0xc06382e4c0491a77",
+    "0x3cfe5e48af36f035",
+    "0xb9932c56c5e6a696"
+   ]
+  },
+  {
+   "x": "0x1ee804b9c6039a2a",
+   "value": [
+    "0xc076e44c4941b340",
+    "0xbcff9af1bdcb6d1f",
+    "0x397af7bb2b881b89"
+   ]
+  },
+  {
+   "x": "0x546804911c67949e",
+   "value": [
+    "0x406c62173be44d7a",
+    "0xbcc1eb58834336c3",
+    "0x39587deafce78899"
+   ]
+  },
+  {
+   "x": "0x6139847f6ef3bce1",
+   "value": [
+    "0x4077138989a95107",
+    "0xbd17dd7fa7295993",
+    "0xb9ae7faa3edbc512"
+   ]
+  },
+  {
+   "x": "0x619520f1e3c29477",
+   "value": [
+    "0x4077530f434e0688",
+    "0xbcfe27e95f48cff0",
+    "0xb973c4366b61cdde"
+   ]
+  },
+  {
+   "x": "0x1a43197fbba484d1",
+   "value": [
+    "0xc07a1ca6968f9fbf",
+    "0xbd139729545493d2",
+    "0xb9a60045c2baf987"
+   ]
+  },
+  {
+   "x": "0x14e115a0041eb765",
+   "value": [
+    "0xc07dd83489228470",
+    "0xbd0e283a677e269e",
+    "0x398e60c629731005"
+   ]
+  },
+  {
+   "x": "0x0d4f361371c8bb52",
+   "value": [
+    "0xc0818bcb1bc4747f",
+    "0x3d2721e9c5ba45d8",
+    "0x39c4b157e334e250"
+   ]
+  },
+  {
+   "x": "0x29a964939b70ff36",
+   "value": [
+    "0xc06edfbbb506b0ad",
+    "0xbcf68ba29533591a",
+    "0xb996a98a63adb391"
+   ]
+  },
+  {
+   "x": "0x02ebbc118d33b2ad",
+   "value": [
+    "0xc085253cd453687e",
+    "0xbd264f1b5fea2b8c",
+    "0xb99b821778952ae7"
+   ]
+  },
+  {
+   "x": "0x2014d46eaabfb77c",
+   "value": [
+    "0xc07613dc393643c2",
+    "0x3c76d1afccf7b173",
+    "0xb90f862e7ea7e43f"
+   ]
+  },
+  {
+   "x": "0x6b2d1201b5666990",
+   "value": [
+    "0x407df8fd42eda5db",
+    "0xbd16c1490a47ca69",
+    "0x39bc9c75e861b3f1"
+   ]
+  },
+  {
+   "x": "0x30bdae014bc436b0",
+   "value": [
+    "0xc065105239953d6c",
+    "0xbcd07704a9ce288f",
+    "0xb97dd430e694257b"
+   ]
+  },
+  {
+   "x": "0x235f6cda8b214fe3",
+   "value": [
+    "0xc073cc950a8680a5",
+    "0x3d04becf31b5c56d",
+    "0x396d2c1568c456b2"
+   ]
+  },
+  {
+   "x": "0x68aa9f2f800b583c",
+   "value": [
+    "0x407c3bf7a1b46189",
+    "0x3d00581608b38cb7",
+    "0xb95fe7d05f57aa0a"
+   ]
+  },
+  {
+   "x": "0x22edc61860379962",
+   "value": [
+    "0xc0741b1410815c61",
+    "0x3cebba5970fb6bf5",
+    "0xb9662b535f118f60"
+   ]
+  },
+  {
+   "x": "0x72c8eb54718837ba",
+   "value": [
+    "0x40819fc60fdf4818",
+    "0x3ce33977d4a70770",
+    "0x39827b3051b831cd"
+   ]
+  },
+  {
+   "x": "0x43db7bcee8ce1906",
+   "value": [
+    "0x4045c2107211ab25",
+    "0xbcc417770d7299d2",
+    "0x39692375aa88adae"
+   ]
+  },
+  {
+   "x": "0x73243067c45cd9d4",
+   "value": [
+    "0x4081bf5c5a5750b6",
+    "0x3d2daf1330a1ec10",
+    "0x39c30f900e8243ff"
+   ]
+  },
+  {
+   "x": "0x2fe35ccb041b73f4",
+   "value": [
+    "0xc0663e56a642cc8b",
+    "0x3cf96f766f5b50ab",
+    "0xb98ce73d3f1c15c9"
+   ]
+  },
+  {
+   "x": "0x29b52b0122f21e4d",
+   "value": [
+    "0xc06ecf603728605d",
+    "0xbd0ac34dcb2c50f1",
+    "0xb99126a774137014"
+   ]
+  },
+  {
+   "x": "0x53c1dc706f7d2282",
+   "value": [
+    "0x406b7ace5fc6df8f",
+    "0x3d01c62576976227",
+    "0xb9aebf8045ec055b"
+   ]
+  },
+  {
+   "x": "0x06db7e681aa86fd1",
+   "value": [
+    "0xc083c7f6124e29c9",
+    "0x3d274af38730c670",
+    "0xb9c79ce72e8dfb08"
+   ]
+  },
+  {
+   "x": "0x576f3fe7cb21bb7d",
+   "value": [
+    "0x4070499802464eb2",
+    "0xbcf485fd527cad79",
+    "0xb98b73679a19bde1"
+   ]
+  },
+  {
+   "x": "0x03fe16aeffa6dd23",
+   "value": [
+    "0xc084c65160d05da1",
+    "0xbd23b00d7588e974",
+    "0xb9c218b4c880fc22"
+   ]
+  },
+  {
+   "x": "0x1395c9e3ea11561d",
+   "value": [
+    "0xc07ebd360f97daa8",
+    "0xbd0bf2ff52669e95",
+    "0xb9a947a2fda24c7c"
+   ]
+  },
+  {
+   "x": "0x12a6ef90fedce580",
+   "value": [
+    "0xc07f62bedac3bf29",
+    "0x3d1eb4eb50eeed5b",
+    "0xb99d37607bcefae6"
+   ]
+  },
+  {
+   "x": "0x3739c890e6b5c792",
+   "value": [
+    "0xc058240fbdb8514f",
+    "0x3cfed641dd068a52",
+    "0x399899544bcf36bb"
+   ]
+  },
+  {
+   "x": "0x745feb1d0c192f20",
+   "value": [
+    "0x40822c6229f78dc3",
+    "0x3d07f83ecb1711f8",
+    "0xb9941b77f6981701"
+   ]
+  },
+  {
+   "x": "0x27cc562488c4a86d",
+   "value": [
+    "0xc070bad285b69cf4",
+    "0x3d0916152416b2c3",
+    "0xb9a47d5ae96b993d"
+   ]
+  },
+  {
+   "x": "0x7a5f9455a23e8afd",
+   "value": [
+    "0x408440a2940b1a5e",
+    "0xbcd7c98a29093b41",
+    "0xb970895ffb757e12"
+   ]
+  },
+  {
+   "x": "0x11e029aa223cd7f0",
+   "value": [
+    "0xc07fed6dfbc6fd3c",
+    "0xbceeef3ccd0ae37d",
+    "0xb972f7ca6783a7cb"
+   ]
+  },
+  {
+   "x": "0x731516ef53a39b59",
+   "value": [
+    "0x4081ba2a28349199",
+    "0xbd2d3fda4c3bcbb1",
+    "0x39b38fb22e87df81"
+   ]
+  },
+  {
+   "x": "0x17e849247e68a06b",
+   "value": [
+    "0xc07bbe3d9df6251c",
+    "0xbd0fed67867a1418",
+    "0xb97e0d3daea07c23"
+   ]
+  },
+  {
+   "x": "0x58b777113902d67a",
+   "value": [
+    "0x40712de847fa99ac",
+    "0xbd1f598ca479d251",
+    "0x39a297a1871c9467"
+   ]
+  },
+  {
+   "x": "0x5f7ebc2464d54efa",
+   "value": [
+    "0x4075dffbdd06950b",
+    "0xbcf13ff1236cb314",
+    "0x399c94b1fa98f003"
+   ]
+  },
+  {
+   "x": "0x3f51d8498d86067a",
+   "value": [
+    "0xc01b4a14a17fd1d1",
+    "0xbcb57cd358cd80b1",
+    "0x394238d7d2ea73b0"
+   ]
+  },
+  {
+   "x": "0x4d4f44554be17695",
+   "value": [
+    "0x406289ee27989224",
+    "0xbd07bcfd17dc681e",
+    "0x39664d51dbbf666c"
+   ]
+  },
+  {
+   "x": "0x5664f02d85cfebe2",
+   "value": [
+    "0x406f237b7ca51885",
+    "0xbcd57b24a1b2db8e",
+    "0xb91a776d2bef8f87"
+   ]
+  },
+  {
+   "x": "0x7a927b0096604faf",
+   "value": [
+    "0x408452878a328106",
+    "0x3d12ef116da6beb3",
+    "0xb9a423c336d03669"
+   ]
+  },
+  {
+   "x": "0x5bb2fdd4e6b3a288",
+   "value": [
+    "0x40733edc2b9cc610",
+    "0x3d188b9e4da91664",
+    "0xb9b800c19a543d70"
+   ]
+  },
+  {
+   "x": "0x0d7d5ec76992a549",
+   "value": [
+    "0xc0817ba4ec673c68",
+    "0xbd2d48bd6d4f13a4",
+    "0xb9be877ef534cd17"
+   ]
+  },
+  {
+   "x": "0x0227142272bd5b73",
+   "value": [
+    "0xc085693ffbf94be0",
+    "0x3cf50ff8cf6556a3",
+    "0x3997844718968c4d"
+   ]
+  },
+  {
+   "x": "0x1f3e36e99de3f560",
+   "value": [
+    "0xc076a92c9a47d510",
+    "0xbd1cf5b1ad58ac0a",
+    "0xb9a02b698f2ebb1d"
+   ]
+  },
+  {
+   "x": "0x2143f15a02aec1a6",
+   "value": [
+    "0xc07541d6fcd697d9",
+    "0x3d078ee21b714850",
+    "0xb99cf69df06f828f"
+   ]
+  },
+  {
+   "x": "0x13780e392398d53a",
+   "value": [
+    "0xc07ed1cee8f9e5d5",
+    "0xbceeb2e40b56641e",
+    "0x396cb1bd2356bf34"
+   ]
+  },
+  {
+   "x": "0x70e5105a19926e27",
+   "value": [
+    "0x4080f812de5616ac",
+    "0xbd2fba4b534ef9d8",
+    "0x39c986a3fcd08253"
+   ]
+  },
+  {
+   "x": "0x6b93b8975cf8f65b",
+   "value": [
+    "0x407e4069cd2064b9",
+    "0x3d105fe0e2719792",
+    "0x39af3f5f1b9ef69c"
+   ]
+  },
+  {
+   "x": "0x4d1d5e9cfd1f6d60",
+   "value": [
+    "0x406245628a191628",
+    "0x3cf74c23a049df9c",
+    "0xb980dea915c56e30"
+   ]
+  },
+  {
+   "x": "0x58d66d813f0ffe86",
+   "value": [
+    "0x4071435d5749f538",
+    "0x3d1797c9c66b2c7e",
+    "0x39b7237072c06bcc"
+   ]
+  },
+  {
+   "x": "0x1f1535fc4ed5bb99",
+   "value": [
+    "0xc076c5040f8ab412",
+    "0xbd1aca84246c5ad3",
+    "0xb9746faca296fec5"
+   ]
+  },
+  {
+   "x": "0x428fa7566919a007",
+   "value": [
+    "0x403d19eec42a4d3d",
+    "0xbcd5c5834406020f",
+    "0xb960cd4f6f69d97b"
+   ]
+  },
+  {
+   "x": "0x3f247a477305a101",
+   "value": [
+    "0xc021874103755ff0",
+    "0x3cc9c03ae23acca5",
+    "0x39330cfc4fc76b75"
+   ]
+  },
+  {
+   "x": "0x61632d3bd3e3ea64",
+   "value": [
+    "0x4077303cd1db5bef",
+    "0xbd1ae50cb0e84429",
+    "0x39b584b4e58abfc6"
+   ]
+  },
+  {
+   "x": "0x2c74e8d48afbbd36",
+   "value": [
+    "0xc06affd15a5cce61",
+    "0xbcf5c4d5a48800f6",
+    "0x3985fa7f424fa270"
+   ]
+  },
+  {
+   "x": "0x22ffaa7cd8f9e03d",
+   "value": [
+    "0xc0740f0090ae1460",
+    "0xbcd85c312a6d56bc",
+    "0xb9546955eb17e06c"
+   ]
+  },
+  {
+   "x": "0x28f114cc79085f8f",
+   "value": [
+    "0xc06fe0689cd1d0ea",
+    "0xbcfe5328f6bacf99",
+    "0xb9653cda4343b737"
+   ]
+  },
+  {
+   "x": "0x4ec233b82bfdc16b",
+   "value": [
+    "0x40648cf455f3a950",
+    "0x3ce2d28e6c955f0e",
+    "0xb97a2b26a796e3ca"
+   ]
+  },
+  {
+   "x": "0x244d6157c54eb437",
+   "value": [
+    "0xc073274db08856bc",
+    "0x3cf518bfd54118e4",
+    "0x398719d7ccd51bbd"
+   ]
+  },
+  {
+   "x": "0x2697026c3431a396",
+   "value": [
+    "0xc07190defad73ba8",
+    "0x3cf4df8ecae381fe",
+    "0x39866fbebe84ce9e"
+   ]
+  },
+  {
+   "x": "0x180698377c809fc1",
+   "value": [
+    "0xc07ba936fe813ac8",
+    "0x3d1575ebf572e2e1",
+    "0xb9b4c9f9311ec82f"
+   ]
+  },
+  {
+   "x": "0x1524a2c8577f340f",
+   "value": [
+    "0xc07da8d2704719f3",
+    "0xbd0d1913f90a3f2a",
+    "0xb994aed57ba3f91b"
+   ]
+  },
+  {
+   "x": "0x7de5689585784eeb",
+   "value": [
+    "0x40857999b756fd4c",
+    "0x3d2ca5b0ccd2338c",
+    "0xb990dcb521d950ed"
+   ]
+  },
+  {
+   "x": "0x2d67d48bde1bd756",
+   "value": [
+    "0xc069aeec4cba194f",
+    "0xbcf87fdab440f7bd",
+    "0xb9704b698b7af9dc"
+   ]
+  },
+  {
+   "x": "0x0b626ec420d79f61",
+   "value": [
+    "0xc082365ca80a6ac2",
+    "0x3d2c97d677218c2c",
+    "0xb9b335f3f8c8e1e3"
+   ]
+  },
+  {
+   "x": "0x0afe543c2afc542e",
+   "value": [
+    "0xc0825931c009e29d",
+    "0x3d0f3349c48c143e",
+    "0xb9a968ec4d0b9db9"
+   ]
+  },
+  {
+   "x": "0x5a20f01abe236d62",
+   "value": [
+    "0x407227c528493cba",
+    "0x3d137b1564ab97e2",
+    "0xb9b32ddd9f08025a"
+   ]
+  },
+  {
+   "x": "0x7c2e39c9b429014b",
+   "value": [
+    "0x4084e1183f7c2442",
+    "0x3d22f5baeef3219c",
+    "0xb9cdab2638ce195f"
+   ]
+  },
+  {
+   "x": "0x394265492571915f",
+   "value": [
+    "0xc05281be0560232f",
+    "0xbcbc63f2d0218dbc",
+    "0x393ac94d13604cb3"
+   ]
+  },
+  {
+   "x": "0x742557a440ebe30c",
+   "value": [
+    "0x408218872b390da5",
+    "0x3d2fb8a1c0e1df35",
+    "0x39cf40d99c22c9d8"
+   ]
+  },
+  {
+   "x": "0x230b021ccdceed47",
+   "value": [
+    "0xc07406751bb3c7ce",
+    "0xbd11463af4e9eec7",
+    "0x39b741d06a2741b6"
+   ]
+  },
+  {
+   "x": "0x218e5307aef68cda",
+   "value": [
+    "0xc0750ec5e60d0a17",
+    "0x3d1e65b8c71340be",
+    "0xb990cb180a5543d6"
+   ]
+  },
+  {
+   "x": "0x10f5e9f77d5811f0",
+   "value": [
+    "0xc080477508e584b0",
+    "0x3d238ebe77a00e2a",
+    "0xb9c5028363067b4e"
+   ]
+  },
+  {
+   "x": "0x0044fb7968c0b04c",
+   "value": [
+    "0xc086105df933d263",
+    "0x3d24f0faa3cf0b95",
+    "0x39b98dab45e8a4da"
+   ]
+  },
+  {
+   "x": "0x384ce21f4b4f7de2",
+   "value": [
+    "0xc0552aa6c493ae41",
+    "0xbcf4f5fb13224cc1",
+    "0x394ecfd48d34a998"
+   ]
+  },
+  {
+   "x": "0x31bc6cb3b408dcd5",
+   "value": [
+    "0xc063aecfff5d9a44",
+    "0x3cdd0b4c60066e5f",
+    "0x397867adffed920f"
+   ]
+  },
+  {
+   "x": "0x46ff92b182837561",
+   "value": [
+    "0x405393fb0f639c3f",
+    "0xbcee871bc4a595a8",
+    "0x3979171d142cec2a"
+   ]
+  },
+  {
+   "x": "0x7a3e384da33b8659",
+   "value": [
+    "0x4084353153a984d6",
+    "0xbd2da284bec5b9b2",
+    "0x39bf9286e2b8fc5f"
+   ]
+  },
+  {
+   "x": "0x4d9896dfeb956231",
+   "value": [
+    "0x4062f1255b819541",
+    "0xbd0911e81fe2bb85",
+    "0xb9a4abc8200a4f0c"
+   ]
+  },
+  {
+   "x": "0x64c54a51be855a2d",
+   "value": [
+    "0x407988ca26036d27",
+    "0x3d1f9c6887caaf23",
+    "0x39b0510c8553898b"
+   ]
+  },
+  {
+   "x": "0x44407dfa25af74e7",
+   "value": [
+    "0x4047edc0dc08fdd7",
+    "0xbce961bb496082e5",
+    "0xb978f817f6c9ea13"
+   ]
+  },
+  {
+   "x": "0x7798073fc39ae95e",
+   "value": [
+    "0x40834a760953435f",
+    "0x3ce513b537159309",
+    "0x393d0be06f1e87fe"
+   ]
+  },
+  {
+   "x": "0x728750d5a05197c9",
+   "value": [
+    "0x4081890f95c29dfd",
+    "0x3d0e30591e6b6503",
+    "0xb9a78ba522627b67"
+   ]
+  },
+  {
+   "x": "0x7138c46c4b11ae81",
+   "value": [
+    "0x4081151865c7fb61",
+    "0xbd2491bfafbf57b0",
+    "0x399852de303f3239"
+   ]
+  },
+  {
+   "x": "0x16c31dd7f276921d",
+   "value": [
+    "0xc07c89b247255b07",
+    "0x3d136f7df2c95a1d",
+    "0x39a71bf68dc5193b"
+   ]
+  },
+  {
+   "x": "0x1848292d4ac60de0",
+   "value": [
+    "0xc07b7bc7f22ac06b",
+    "0xbcf51d708d972a1a",
+    "0x39760a5f9c9b4aa5"
+   ]
+  },
+  {
+   "x": "0x2914b2554db075ef",
+   "value": [
+    "0xc06fade750a0f93b",
+    "0x3d0b54d8eebbd3b2",
+    "0x3998caad8e94ff4d"
+   ]
+  },
+  {
+   "x": "0x0aaa46366b0c4afb",
+   "value": [
+    "0xc08276117f5a6afb",
+    "0xbd2d68e768ffdfbe",
+    "0xb9cc164b9be231e4"
+   ]
+  },
+  {
+   "x": "0x2835b490648c41cd",
+   "value": [
+    "0xc07071749203b350",
+    "0x3d1dcc5a52a002ee",
+    "0x3972b9b03ac6d27b"
+   ]
+  },
+  {
+   "x": "0x4adcbe7e1ed9a300",
+   "value": [
+    "0x405e4c618b5fd4f8",
+    "0xbce154b2ff36c23a",
+    "0xb97a3bacdece1fc5"
+   ]
+  },
+  {
+   "x": "0x249a85387f47f60d",
+   "value": [
+    "0xc072f17d802b9b83",
+    "0xbd12ca027750194b",
+    "0x398adad154ff1e47"
+   ]
+  },
+  {
+   "x": "0x3238ff66e21c138e",
+   "value": [
+    "0xc063017a5b3ae169",
+    "0xbd03bcc676264541",
+    "0xb99ea8692a451d72"
+   ]
+  },
+  {
+   "x": "0x3bc1254ed5ed8943",
+   "value": [
+    "0xc0472f93e10deba3",
+    "0x3cafe2a4668cc741",
+    "0x3945f766a5ca68e6"
+   ]
+  },
+  {
+   "x": "0x2452959c7264db4e",
+   "value": [
+    "0xc073238a85cfa07e",
+    "0xbd12fd663af01a1e",
+    "0x39b31b91802aee5c"
+   ]
+  },
+  {
+   "x": "0x34f1c99dcb3546f4",
+   "value": [
+    "0xc05e78d4e056e047",
+    "0xbcfe69bd9a007371",
+    "0xb999925f16897d64"
+   ]
+  },
+  {
+   "x": "0x6c13ed0b8279348f",
+   "value": [
+    "0x407e994d2f5dd4fa",
+    "0x3ceceb11294c1d74",
+    "0x398984a05e94d176"
+   ]
+  },
+  {
+   "x": "0x72c65b5806f0acfc",
+   "value": [
+    "0x40819ee7d5789038",
+    "0xbd28d71fc9c8d690",
+    "0x39b46d10a54fe346"
+   ]
+  },
+  {
+   "x": "0x0653a7ed4a473f51",
+   "value": [
+    "0xc083f701dc3f335a",
+    "0xbd25b764b32eb67c",
+    "0xb9c0329b0b878aba"
+   ]
+  },
+  {
+   "x": "0x31ee80628c1406a8",
+   "value": [
+    "0xc0636a038258160a",
+    "0x3d0df9fe33c75edc",
+    "0xb9aa4001bb00a796"
+   ]
+  },
+  {
+   "x": "0x11f4f258bc5df086",
+   "value": [
+    "0xc07fde30e1ceeaf4",
+    "0xbd00c5849b851a8e",
+    "0xb9a28486ea2a4ade"
+   ]
+  },
+  {
+   "x": "0x4920ff15f80c1c16",
+   "value": [
+    "0x40597cfec5c4cdd5",
+    "0xbcf992a0a1a71233",
+    "0x399f22e901c6e9ea"
+   ]
+  },
+  {
+   "x": "0x757985934bf6445f",
+   "value": [
+    "0x40828e684dfc5c9c",
+    "0x3d06b62dfac5c4f1",
+    "0x39a344329878918e"
+   ]
+  },
+  {
+   "x": "0x3e06d10b1ac8ee15",
+   "value": [
+    "0xc03521f645510120",
+    "0xbcd00f84e8cb14a2",
+    "0xb97424e36faf21ec"
+   ]
+  },
+  {
+   "x": "0x76972767fcff6ba1",
+   "value": [
+    "0x4082f17112cc6e12",
+    "0x3d239f87c45146a0",
+    "0xb9b8d2e87875d462"
+   ]
+  },
+  {
+   "x": "0x1e095ddaa5efbbd7",
+   "value": [
+    "0xc0777eb06e134eaf",
+    "0xbd15eb8c42bec8de",
+    "0x39b805c501beec2f"
+   ]
+  },
+  {
+   "x": "0x3147e6ac8ced7110",
+   "value": [
+    "0xc0644f9fc4906e4c",
+    "0xbd0a3785c967a973",
+    "0x39ad0a4cb0ddba8c"
+   ]
+  },
+  {
+   "x": "0x201fa432a58771c1",
+   "value": [
+    "0xc0760d2bc37f42d3",
+    "0xbd17095ef33c24e6",
+    "0x39bf173aa5c10d21"
+   ]
+  },
+  {
+   "x": "0x1e4c8528f30379db",
+   "value": [
+    "0xc0775073f31059f4",
+    "0x3d1b61a94f5eda5a",
+    "0x3996f1bd372225da"
+   ]
+  },
+  {
+   "x": "0x140b68a7336410b6",
+   "value": [
+    "0xc07e6be8365f9192",
+    "0x3d0003e28ffacdbf",
+    "0x39aa417d16bfa5bf"
+   ]
+  },
+  {
+   "x": "0x6f29ada7a4e90419",
+   "value": [
+    "0x40805e64b8b2a46b",
+    "0xbd1c7029056d7150",
+    "0x39b0ebfdfb00af42"
+   ]
+  },
+  {
+   "x": "0x6c5bfad5ac12e65d",
+   "value": [
+    "0x407ecb182360cf7a",
+    "0xbd0da6c1405e4434",
+    "0x398f5005669139a5"
+   ]
+  },
+  {
+   "x": "0x379d0389af14c22e",
+   "value": [
+    "0xc0571256a64109c4",
+    "0xbcf5fbf056696535",
+    "0x399de347bb2a3455"
+   ]
+  },
+  {
+   "x": "0x20d3ecb4aaae8b7a",
+   "value": [
+    "0xc0758f7ca1f6b4f8",
+    "0x3d04826feb6b7102",
+    "0xb9989f5d81974a13"
+   ]
+  },
+  {
+   "x": "0x2e43e379bc60db17",
+   "value": [
+    "0xc0687e2dd636ea14",
+    "0xbcf1685457650632",
+    "0xb99fb9ba689ba94d"
+   ]
+  },
+  {
+   "x": "0x2d2912183fbef54a",
+   "value": [
+    "0xc06a0605a8fecab3",
+    "0xbd021127a9e6ecbc",
+    "0x39af0b227cbaf517"
+   ]
+  },
+  {
+   "x": "0x5e6bc66971bcd284",
+   "value": [
+    "0x407521d3dedf0781",
+    "0xbd04dac98fa201b5",
+    "0xb95cf5b69bef015d"
+   ]
+  },
+  {
+   "x": "0x08f1da00f3191ae8",
+   "value": [
+    "0xc0830ee14ff1e00a",
+    "0x3cf93ac388440730",
+    "0x3989f7ab39581ebc"
+   ]
+  },
+  {
+   "x": "0x7c862cc90664bc4c",
+   "value": [
+    "0x4084ffe34fdd018c",
+    "0xbd0eff986a82ec1a",
+    "0x39a89bbebbaa24ec"
+   ]
+  },
+  {
+   "x": "0x541552bba53ee976",
+   "value": [
+    "0x406bef610efa5592",
+    "0xbd02f6a448aa9c1d",
+    "0x39a7b4be1faed94b"
+   ]
+  },
+  {
+   "x": "0x15161e60c8bc1d13",
+   "value": [
+    "0xc07db2cd580bcc47",
+    "0xbd1af7df3afd53f1",
+    "0xb9b42750de6ce6e7"
+   ]
+  },
+  {
+   "x": "0x1d8307f635717b43",
+   "value": [
+    "0xc077dc02805c87b3",
+    "0x3cf77804257e80ef",
+    "0xb963f06e2c2e6285"
+   ]
+  },
+  {
+   "x": "0x679b87750af1897d",
+   "value": [
+    "0x407b7ff7adc613f7",
+    "0x3d00b93af510552c",
+    "0x39a35a3b03f95f65"
+   ]
+  },
+  {
+   "x": "0x5c0e15a423b69f73",
+   "value": [
+    "0x40737dac0f248d3f",
+    "0x3cfca1ec99c2c8d6",
+    "0x398e29c8f2f23b59"
+   ]
+  },
+  {
+   "x": "0x4ee2bdb84c49ed01",
+   "value": [
+    "0x4064ba3ff27aecd4",
+    "0xbd086f9c6ced92f3",
+    "0x39a7d28f59afefb6"
+   ]
+  },
+  {
+   "x": "0x68485095900ed1ae",
+   "value": [
+    "0x407bf7f98ed2e9b4",
+    "0xbd16140063cf4530",
+    "0xb9bc7b2b0f5a433f"
+   ]
+  },
+  {
+   "x": "0x06c234b98ea43d9c",
+   "value": [
+    "0xc083d0cdd84004b3",
+    "0x3cf42538cd05625f",
+    "0x39793b59b1328ca7"
+   ]
+  },
+  {
+   "x": "0x46584bfd4fe7c261",
+   "value": [
+    "0x4051c799ec6df790",
+    "0xbcfd623a4a7d2119",
+    "0x39954178899abc96"
+   ]
+  },
+  {
+   "x": "0x183cc9fa856590ff",
+   "value": [
+    "0xc07b841137152d63",
+    "0x3ce5620606899811",
+    "0xb9784739273d062d"
+   ]
+  },
+  {
+   "x": "0x2ba1c9aea190d0f5",
+   "value": [
+    "0xc06c25575048c22f",
+    "0x3cf39520c55e58c9",
+    "0x3975e767c74f2494"
+   ]
+  },
+  {
+   "x": "0x5ac47c607f9620e8",
+   "value": [
+    "0x407299b7718afcc4",
+    "0xbd18e209808c0425",
+    "0x399894baaade68b8"
+   ]
+  },
+  {
+   "x": "0x502f2040df25d508",
+   "value": [
+    "0x406686192f1080a2",
+    "0xbd0feab62b7eeb9f",
+    "0xb9a5d13695cd032d"
+   ]
+  },
+  {
+   "x": "0x7634928d5ff1d933",
+   "value": [
+    "0x4082cf3995ce60fe",
+    "0xbce3d918248cf492",
+    "0x398f2d87701073bb"
+   ]
+  },
+  {
+   "x": "0x49a4e2b399c893d3",
+   "value": [
+    "0x405aed12f48ed7ea",
+    "0x3cab5c4e983305a5",
+    "0x3944dd5d0c753ce2"
+   ]
+  },
+  {
+   "x": "0x7877e59c477f2b15",
+   "value": [
+    "0x4083980cb8d4b6e0",
+    "0xbd27ce0ac7097233",
+    "0xb9cad1c984cccc44"
+   ]
+  },
+  {
+   "x": "0x7bd2b8c8035be9b3",
+   "value": [
+    "0x4084c1896b3084cb",
+    "0xbd2b61a180b5e758",
+    "0x39c3b9da07f7c989"
+   ]
+  },
+  {
+   "x": "0x396cc024f036a1ef",
+   "value": [
+    "0xc0520c70cf1494c8",
+    "0xbcebeb51aa6cea6a",
+    "0xb97f391b8c51acbe"
+   ]
+  },
+  {
+   "x": "0x1da27f385f90edec",
+   "value": [
+    "0xc077c648d8b25ca1",
+    "0xbd033105d1ec3c38",
+    "0x399ebc0f62dcf48a"
+   ]
+  },
+  {
+   "x": "0x5364381b77857f69",
+   "value": [
+    "0x406af9b0aa3db232",
+    "0xbce2788c59a8a9e3",
+    "0xb95e6695902e9401"
+   ]
+  },
+  {
+   "x": "0x4e83ead5b5f60281",
+   "value": [
+    "0x4064371d08c88989",
+    "0xbd0cdd0caad3ff20",
+    "0x39a9610c86dc0dad"
+   ]
+  },
+  {
+   "x": "0x6f8c35003a29dcd0",
+   "value": [
+    "0x4080806a7834f02e",
+    "0x3d2459ed0215158f",
+    "0x39c16eae8a100873"
+   ]
+  },
+  {
+   "x": "0x3c9c13e42a6ec434",
+   "value": [
+    "0xc0426f0c3b6dd152",
+    "0xbcee7231d2b2cc4f",
+    "0xb98642b79f57ba41"
+   ]
+  },
+  {
+   "x": "0x272ccbabad04f115",
+   "value": [
+    "0xc0712978005aa099",
+    "0xbd1eb5eb83dd4e0e",
+    "0x39729c77ba6099b6"
+   ]
+  },
+  {
+   "x": "0x5c84dae540857005",
+   "value": [
+    "0x4073d0884585effb",
+    "0xbd0c3cf478f4f20c",
+    "0xb9a38aec5725d2cf"
+   ]
+  },
+  {
+   "x": "0x7d1d928074dd85ab",
+   "value": [
+    "0x40853418f79f2783",
+    "0xbd2c3b69685d2f29",
+    "0xb9cecfd4c3821dcb"
+   ]
+  },
+  {
+   "x": "0x492b228ef0763de1",
+   "value": [
+    "0x40599aef8ce19089",
+    "0xbcf5158013f46271",
+    "0xb970b8136784ebbf"
+   ]
+  },
+  {
+   "x": "0x44bdb795cf533b72",
+   "value": [
+    "0x404aa62f5ee062d6",
+    "0x3ceb85dc3a4c532c",
+    "0xb98917b18f349f88"
+   ]
+  },
+  {
+   "x": "0x5955880ce61f4bff",
+   "value": [
+    "0x40719b6f55717e41",
+    "0x3d1326054bf5dd37",
+    "0x39a8b720d8ff70a8"
+   ]
+  },
+  {
+   "x": "0x50dbb5603583e953",
+   "value": [
+    "0x4067765d4cf1722c",
+    "0xbd04a0ef1586aa0b",
+    "0xb9aa5b732196409a"
+   ]
+  },
+  {
+   "x": "0x468df2bdec7386bc",
+   "value": [
+    "0x40525a11c605c469",
+    "0xbcd04417734edbb3",
+    "0xb9744076b4bf972d"
+   ]
+  },
+  {
+   "x": "0x2df7c2123a1be187",
+   "value": [
+    "0xc068e764ca8157bd",
+    "0xbd0adfdb04db2fd8",
+    "0x394a8b51aec725d6"
+   ]
+  },
+  {
+   "x": "0x2981f706339ccb58",
+   "value": [
+    "0xc06f172b0b988791",
+    "0x3d0d19a8d5824168",
+    "0x3970e060b5caa2e8"
+   ]
+  },
+  {
+   "x": "0x79c018098d98fc93",
+   "value": [
+    "0x40840956009c2a53",
+    "0x3d2bdd76d2945f5f",
+    "0x39c2f8d2b379c2a4"
+   ]
+  },
+  {
+   "x": "0x572e640700ff71c3",
+   "value": [
+    "0x40701cc9549bd371",
+    "0x3d14893dd0308a51",
+    "0xb9b38f238ab6b2be"
+   ]
+  },
+  {
+   "x": "0x1c60dd22609c78e2",
+   "value": [
+    "0xc078a5921541dd7b",
+    "0x3d194cd64ad5b67e",
+    "0x39abdc156f7eb43d"
+   ]
+  },
+  {
+   "x": "0x5d9b175a13638540",
+   "value": [
+    "0x4074914110177269",
+    "0x3cbd53c93f4d35a2",
+    "0x394a89ff96579486"
+   ]
+  },
+  {
+   "x": "0x1969790061d3c5c6",
+   "value": [
+    "0xc07ab34f0684bc7b",
+    "0x3d10bb610f251067",
+    "0x39b2157f91f6e3dd"
+   ]
+  }
+ ]
+}

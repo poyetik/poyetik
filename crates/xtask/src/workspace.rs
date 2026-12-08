@@ -639,7 +639,11 @@ pub const RUST_CRATES: [RustCrate; 22] = [
         name: "audio-testkit",
         dir: "crates/audio-testkit",
         binary: false,
-        test_data: &["spec/box-contract.md", "spec/measurement-vectors.json"],
+        test_data: &[
+            "spec/box-contract.md",
+            "spec/exp-ln-vectors.json",
+            "spec/measurement-vectors.json",
+        ],
         roles: &[
             CrateRole::LibraryTests,
             CrateRole::Libm,
