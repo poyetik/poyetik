@@ -1196,3 +1196,32 @@ fn refuses_each_way_a_crate_leaves_a_feature_it_relies_on_to_others() {
         "the metadata's error"
     );
 }
+
+#[test]
+fn reviews_a_vendored_crates_build_script_as_third_party_code() {
+    let [vendored] = crate::vendored::VENDORED_CRATES;
+    let package = |dir: &str| {
+        format!(
+            r#"{{"name":"wgpu-hal","version":"30.0.2","source":null,"manifest_path":"/r/{dir}/Cargo.toml","targets":[{{"kind":["custom-build"]}}]}}"#
+        )
+    };
+    let gpu = format!(
+        r#"{{"packages":[{},{},{{"name":"visual-gpu","version":"0.1.0","source":null,"targets":[{{"kind":["custom-build"]}}]}}]}}"#,
+        package(vendored.dir),
+        package(&format!("{}x", vendored.dir)),
+    );
+    let reviewed = "wgpu-hal@30.0.2 (build script) -- emits cfgs\n";
+    assert_eq!(
+        crate::build_time_gate(core::slice::from_ref(&gpu), reviewed),
+        Ok(()),
+        "the copy's reviewed; a path package beside it and one with no manifest are ours"
+    );
+    assert_eq!(
+        crate::build_time_gate(&[gpu], ""),
+        found(
+            "code third-party crates run at build time must be reviewed in build-time-code.txt",
+            &["not reviewed: wgpu-hal@30.0.2 (build script)".to_owned()]
+        ),
+        "the copy's build script unreviewed"
+    );
+}

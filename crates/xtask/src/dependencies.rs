@@ -8,6 +8,7 @@ use crate::{
     math_layer::{cargo_packages, dependencies_of, workspace_dependency, workspace_root},
     reviews::{compare_reviews, count},
     steps::{Cmd, Dir, Failure, step_verdict, verdict},
+    vendored::VENDORED_CRATES,
     workspace::{CargoWorkspace, CrateRole, Extent, LIBRARIES, Library, crates_in},
 };
 
@@ -72,7 +73,9 @@ pub(crate) const MACRO_VERSION_CLAUSES: [&str; 2] = [
 /// procedural macro, is reviewed in `reviewed` ([`BUILD_TIME_REVIEWED`]) at its exact
 /// version, and every review is current: `metadata` holds each
 /// workspace's resolved metadata ([`resolved_metadata_command`]). A crate both workspaces
-/// build is reviewed once; the workspaces' own crates are reviewed as code. The review of
+/// build is reviewed once; the workspaces' own crates are reviewed as code, but a vendored
+/// crate (`VENDORED_CRATES`), a local package of third-party code, is reviewed here as the
+/// published crate it copies. The review of
 /// each procedural macro states one of `MACRO_VERSION_CLAUSES`: the words are checked,
 /// what they say is review.
 ///
@@ -95,6 +98,14 @@ pub fn build_time_gate(metadata: &[String], reviewed: &str) -> Result<(), Failur
                 package
                     .get("source")
                     .is_some_and(|source| !source.is_null())
+                    || package
+                        .get("manifest_path")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|manifest| {
+                            VENDORED_CRATES.iter().any(|vendored| {
+                                manifest.ends_with(&format!("/{}/Cargo.toml", vendored.dir))
+                            })
+                        })
             });
         for package in packages {
             let field = |key: &str| {
@@ -324,7 +335,7 @@ fn version_order(one: &str, other: &str) -> core::cmp::Ordering {
 }
 
 /// The GPU workspace's lock file.
-const GPU_LOCK: &str = concat!(crate::workspace::gpu_workspace!(), "/Cargo.lock");
+pub(crate) const GPU_LOCK: &str = concat!(crate::workspace::gpu_workspace!(), "/Cargo.lock");
 
 /// The command listing the crates of `workspace` and their direct dependencies.
 #[must_use]

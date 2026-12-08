@@ -2,11 +2,11 @@
 # on features of crates the engine shares (libm's `arch`, through naga's `half`), which one
 # workspace would unify into every build of the engine, and holds licenses the root policy
 # does not allow (its own deny.toml). xtask checks this workspace as it checks the root: its
-# package fields and its lints below are exactly the root's (checked).
+# package fields and its lints below are exactly the root's (checked). The vendored crates
+# below vendor/ are dependencies, not members: their own tests and backends stay out.
 [workspace]
 resolver = "3"
 members = ["."]
-# The patched wgpu-hal is a dependency, not a member: its own tests and backends stay out.
 exclude = ["vendor"]
 
 [workspace.package]
@@ -133,9 +133,9 @@ visual-testkit = { path = "../visual-testkit" }
 [lints]
 workspace = true
 
+[patch.crates-io]
 # wgpu-hal 30.0.2 counts a Metal command buffer that ended in error as completed, so work the
 # GPU cut short reads back as a success. The vendored copy carries one patch, aligned with
 # upstream gfx-rs/wgpu PR #10875: such a command buffer loses the device. Dropped when a wgpu
-# release carries the fix.
-[patch.crates-io]
+# release carries the fix (xtask's vendored crates, checked).
 wgpu-hal = { path = "vendor/wgpu-hal" }

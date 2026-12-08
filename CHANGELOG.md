@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `cargo xtask check` holds every vendored crate (`VENDORED_CRATES`, today the patched `wgpu-hal` 30.0.2 of the GPU workspace, until a wgpu release carries upstream gfx-rs/wgpu #10875, roadmap #35 step 20) as third-party code: no gate of our code reads it (`list_tracked` leaves it out; the loaded files, GPU manifest and build-time gates skip it by name), and `vendored_gate` requires it to be its published `.crate` (SHA-256 pinned, unpacked with `tar`) byte for byte but its listed, pinned files, the GPU lock to hold it as the one path package at its version, the root to patch nothing and the GPU manifest's `[patch.crates-io]` to name exactly the vendored crates, and cargo-deny to find no advisory of the published crate at its version; the GPU workspace's tests (default and native checks) also run the vendored crates' own unit tests, those of the patch included. `tar` joins the tools the preflight requires.
 - `cargo xtask check` refuses a tracked file a run writes into the tree, a coverage profile (`OUTPUT_SUFFIXES`), whatever kind of `SOURCE_KINDS` its path would match (`source_kinds_gate`): four such files, left by a coverage run inside a crate's source, had been committed with a vendored copy of it.
 
 ### Fixed

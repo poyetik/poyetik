@@ -1812,7 +1812,7 @@
       "column": "later",
       "milestone": "M3 Visuals",
       "createdAt": "2026-11-09",
-      "updatedAt": "2026-11-30",
+      "updatedAt": "2026-12-07",
       "tasks": [
         {
           "title": "Target matrix for the live show (node-based real-time visuals, lighting previsualization, media servers, LED pixel mapping and lasers, multi-machine shows): for each, the core concepts it needs; a target needing a new core concept is settled before any code",
@@ -1888,6 +1888,10 @@
         },
         {
           "title": "Display encodings beyond 8-bit straight sRGB: deterministic seeded dithering, its banding measured by step 7's measurements; 10- and 12-bit and wide-gamut encodings, with their transfer functions and the color metadata of step 6; and the premultiplied display output step 17 decides; each one exact on every target, in the display corpus with its own pixels, compared natively, in WebAssembly and on the GPUs",
+          "done": false
+        },
+        {
+          "title": "Drop the vendored wgpu-hal of the GPU workspace and move its wgpu pin when a wgpu release carries the upstream Metal command buffer status fix (gfx-rs/wgpu #10875)",
           "done": false
         }
       ]

@@ -36,6 +36,7 @@ const DEFAULT_PIPELINE: &[&str] = &[
     "Root: cargo run --release --package visual-cli --locked --quiet -- check conformance/visual",
     "Root: cargo deny --locked check",
     "Root: cargo deny --manifest-path crates/visual-gpu/Cargo.toml --locked check",
+    "vendored gate",
     "dependency gate",
     "pin gate",
     "build-time code gate",
@@ -74,6 +75,7 @@ const DEFAULT_PIPELINE: &[&str] = &[
     "Root: cargo clippy --manifest-path crates/visual-gpu/Cargo.toml --workspace --all-targets --locked",
     "Root: cargo doc --manifest-path crates/visual-gpu/Cargo.toml --workspace --no-deps --document-private-items --locked",
     "Root: cargo test --manifest-path crates/visual-gpu/Cargo.toml --workspace --locked -- --include-ignored",
+    "Root: cargo test --manifest-path crates/visual-gpu/Cargo.toml --package wgpu-hal --lib --locked",
     "Root: cargo run --manifest-path crates/visual-gpu/Cargo.toml --locked --quiet -- check",
     "doc tests",
     "loaded files gate",
@@ -230,6 +232,7 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Visual conformance (native)",
     "Rust supply chain",
     "Rust supply chain (GPU workspace)",
+    "Every vendored crate is its published crate but its pinned patch",
     "Every direct dependency reviewed",
     "Bit-defining dependencies pinned to one exact version",
     "Every third-party build script and procedural macro reviewed; the crates both lock files share at one version",
@@ -269,6 +272,7 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Rust lints (GPU workspace)",
     "Rust documentation (GPU workspace)",
     "Rust tests (GPU workspace)",
+    "Rust tests of the vendored crates' patches (GPU workspace)",
     "Visual GPU time benchmark, checked only on a GPU the baseline holds (GPU workspace)",
     "Rust doc tests, the error code of each compile_fail checked",
     "Files rustc loads: tracked, in their crate, those of tests alone named as test code",
@@ -707,7 +711,7 @@ fn library_lints_reads() -> usize {
 
 /// The files the conflict marker gate reads in a run of [`passing`]: the attributes file,
 /// then every tracked text file, which is every file of the fake git would track
-/// ([`crate::tests::tracked_in_fake`]) but the new Rust files and those declared binary.
+/// ([`crate::tests::listed_in_fake`]) but the new Rust files and those declared binary.
 fn conflict_gate_reads() -> usize {
     let fake = passing();
     let binary = crate::binary_suffixes(
@@ -724,7 +728,7 @@ fn conflict_gate_reads() -> usize {
     let listed = fake
         .files
         .keys()
-        .filter(|path| crate::tests::tracked_in_fake(path))
+        .filter(|path| crate::tests::listed_in_fake(path))
         .filter(|path| !new.split('\0').any(|file| file == path.as_str()))
         .filter(|path| !binary.iter().any(|suffix| path.ends_with(suffix.as_str())))
         .count();
@@ -760,7 +764,7 @@ fn list_counts_and_kinds_operations() -> usize {
     let read = fake
         .files
         .keys()
-        .filter(|path| crate::tests::tracked_in_fake(path))
+        .filter(|path| crate::tests::listed_in_fake(path))
         .filter(|path| !new.split('\0').any(|file| file == path.as_str()))
         .filter(|path| {
             crate::citation_sources()
@@ -802,7 +806,7 @@ fn readme_reads() -> usize {
     let fake = passing();
     fake.files
         .keys()
-        .filter(|path| crate::tests::tracked_in_fake(path) && path.ends_with("README.md"))
+        .filter(|path| crate::tests::listed_in_fake(path) && path.ends_with("README.md"))
         .count()
 }
 
@@ -820,7 +824,7 @@ fn hint_gate_operations() -> usize {
     let listed = fake
         .files
         .keys()
-        .filter(|path| crate::tests::tracked_in_fake(path))
+        .filter(|path| crate::tests::listed_in_fake(path))
         .filter(|path| !new.split('\0').any(|file| file == path.as_str()))
         .filter(|path| {
             crate::code_sources()
@@ -1000,14 +1004,23 @@ fn runs_every_step_and_reports_success() {
     // The zero tests step captures the IR build of each package that builds a module.
     // The conformance export empties the visual corpus's export directory too.
     let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 80, 4);
+    // The vendored gate reads the root manifest and the GPU lock, then, for each vendored
+    // crate, empties its unpacked tree, writes its package's manifest, library and cargo-deny
+    // configuration, captures cargo's metadata, hashes the published crate and each pinned
+    // file, runs tar and cargo-deny, and walks both trees.
+    let vendored = 2 + crate::vendored::VENDORED_CRATES
+        .iter()
+        .map(|vendored| 1 + 3 + 1 + 1 + vendored.pinned.len() + 2 + 2)
+        .sum::<usize>();
     // Three of the commands are the doc tests' with their error codes checked: the
     // fixture's, then each workspace's; one per package another uses is its build, prepared
     // for them; one is the visual corpus's export; one is the loaded-files gate's optimized
     // build.
     // One more command than the 84: the unoptimized build of visual-cli for the oracle's
     // differential test.
+    // And one more: the unit tests of the vendored crates' patches.
     let commands =
-        84 + 1 + 2 * (visual_crates() + visual_binaries()) + crate::needed_builds().len();
+        84 + 1 + 1 + 2 * (visual_crates() + visual_binaries()) + crate::needed_builds().len();
     let read = counted_reads()
         + tied_reads()
         // It reads the two license statements, README.md and CLAUDE.md, and CLAUDE.md, a
@@ -1093,7 +1106,7 @@ fn runs_every_step_and_reports_success() {
             .count();
     assert_eq!(
         ran,
-        tools + commands + emptied + listed + captured + written + read,
+        tools + commands + emptied + listed + captured + written + read + vendored,
         "every operation of a default run, by kind: the tools the preflight asks, the \
          commands run, the directories emptied, what git lists, what is captured, the files \
          written and the files read, each count derived above from the registries it \
@@ -1483,6 +1496,7 @@ const fn carries_its_problems_alone(action: &Action) -> bool {
         | Action::TreeRecorded
         | Action::TreeUnchanged
         | Action::MutantLeftGate
+        | Action::VendoredGate
         | Action::Preflight(_) => false,
     }
 }
@@ -3149,6 +3163,7 @@ fn runs_the_static_gates_of_the_full_check_alone() {
             "Every function a review or a specification names exists, each review naming its test; each reader of a file only a tool writes is named in the index",
             "Rust supply chain",
             "Rust supply chain (GPU workspace)",
+            "Every vendored crate is its published crate but its pinned patch",
             "Every direct dependency reviewed",
             "Bit-defining dependencies pinned to one exact version",
             "Every third-party build script and procedural macro reviewed; the crates both lock files share at one version",
@@ -3599,6 +3614,7 @@ fn runs_in_each_native_part_what_ci_cannot_prove() {
             vec!["visual-gpu"],
             vec![
                 format!("Root: {} --workspace --locked -- --include-ignored", gpu.replacen("cargo", "cargo test", 1)),
+                format!("Root: {} --package wgpu-hal --lib --locked", gpu.replacen("cargo", "cargo test", 1)),
                 format!("Root: {} --locked --quiet -- check", gpu.replacen("cargo", "cargo run", 1)),
                 "fresh mutants.out".to_owned(),
                 format!("gpu mutants {}", crate::gpu_mutants_command().line()),

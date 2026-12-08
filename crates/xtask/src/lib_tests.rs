@@ -868,6 +868,9 @@ pub(crate) struct Fake {
     /// A command that, when it runs, rewrites a file: (command, file, new text).
     pub(crate) rewrite: Option<(String, String, String)>,
     pub(crate) files: BTreeMap<String, String>,
+    /// The paths [`Runner::files_below`] finds neither a regular file nor a directory (a
+    /// link).
+    pub(crate) not_files: Vec<String>,
     /// What [`Runner::environment`] answers.
     pub(crate) environment: super::Environment,
     /// Its clock: [`FAKE_TICK`] more at each reading.
@@ -1029,6 +1032,46 @@ impl Runner for Fake {
         self.clock
     }
 
+    /// Answers with the file named `sha256 <path>`, else the SHA-256 of the file's text; fails
+    /// when the test breaks `sha256 <path>`.
+    fn sha256(&mut self, path: &str) -> io::Result<String> {
+        let line = format!("sha256 {path}");
+        self.ran.push(line.clone());
+        if self.breaks(line.as_str()) {
+            return Err(io::Error::other("unreadable"));
+        }
+        match self.files.get(&line) {
+            Some(digest) => Ok(digest.clone()),
+            None => self
+                .files
+                .get(path)
+                .map(|text| crate::runner::sha256_hex(text.as_bytes()))
+                .ok_or_else(|| io::Error::other("not found")),
+        }
+    }
+
+    /// The files below `dir`, of its own, sorted; fails on the first of `not_files` below it,
+    /// or when the test breaks `walk <dir>`.
+    fn files_below(&mut self, dir: &str) -> io::Result<Vec<String>> {
+        let line = format!("walk {dir}");
+        self.ran.push(line.clone());
+        if self.breaks(line.as_str()) {
+            return Err(io::Error::other("unreadable"));
+        }
+        let prefix = format!("{dir}/");
+        if let Some(odd) = self.not_files.iter().find(|path| path.starts_with(&prefix)) {
+            return Err(io::Error::other(format!(
+                "{odd}: neither a regular file nor a directory"
+            )));
+        }
+        Ok(self
+            .files
+            .keys()
+            .filter_map(|path| path.strip_prefix(&prefix))
+            .map(str::to_owned)
+            .collect())
+    }
+
     fn fresh_dir(&mut self, path: &str) -> io::Result<()> {
         let line = format!("fresh {path}");
         self.ran.push(line.clone());
@@ -1098,7 +1141,17 @@ impl Runner for Fake {
 
     /// Matches the pathspecs this crate uses, `*<suffix>`, against its files (the answers of
     /// captured commands apart).
-    fn tracked(&mut self, patterns: &[&str]) -> Result<Vec<String>, CommandFailure> {
+    fn tracked(&mut self, pathspecs: &[&str]) -> Result<Vec<String>, CommandFailure> {
+        // The directories `:(exclude,literal)<dir>/` leaves out, as git does; the call is named
+        // by its other pathspecs.
+        let (excluded, patterns): (Vec<&str>, Vec<&str>) = pathspecs
+            .iter()
+            .copied()
+            .partition(|pathspec| pathspec.starts_with(":(exclude,literal)"));
+        let excluded: Vec<&str> = excluded
+            .iter()
+            .filter_map(|pathspec| pathspec.strip_prefix(":(exclude,literal)"))
+            .collect();
         let line = format!("list {}", patterns.join(" "));
         self.ran.push(line.clone());
         if self.breaks(line.as_str()) {
@@ -1129,6 +1182,7 @@ impl Runner for Fake {
                         .filter_map(|pattern| pattern.split_once('*'))
                         .any(|(prefix, suffix)| path.starts_with(prefix) && path.ends_with(suffix))
             })
+            .filter(|path| !excluded.iter().any(|dir| path.starts_with(dir)))
             .cloned()
             .collect())
     }
@@ -1587,8 +1641,60 @@ const REVIEWED: &str = "x: serde_json (normal) -- reads JSON\n\
                         audio-patch: serde_json (normal) -- bit-defining: reads the patches\n\
                         audio-host: serde_json (dev) -- bit-defining: reads the cases\n";
 
+/// Where the fake's cargo home keeps the published `.crate` of the vendored crate.
+pub(crate) const FAKE_CRATE: &str = "/h/registry/cache/i/wgpu-hal-30.0.2.crate";
+
+/// The directory the vendored gate unpacks the fake's published crate into.
+pub(crate) const FAKE_UNPACKED: &str = "target/xtask/vendored/wgpu-hal-30.0.2/unpacked";
+
+/// The summary record cargo-deny ends its JSON report with, on a check that found nothing.
+pub(crate) const DENY_SUMMARY: &str =
+    r#"{"fields":{"advisories":{"errors":0,"helps":0,"notes":0,"warnings":0}},"type":"summary"}"#;
+
+/// The fake's answers to the vendored gate, which passes: the GPU lock holds the copy as a
+/// path package; cargo's metadata finds the published crate in a cargo home, whose digest is
+/// the pin; the crate unpacked holds the removed lock file alone, and the copy the pinned
+/// files alone, each with its pinned digest.
+pub(crate) fn vendored_answers(fake: &mut Fake) {
+    let [vendored] = crate::vendored::VENDORED_CRATES;
+    let mut answers = vec![
+        (
+            crate::dependencies::GPU_LOCK.to_owned(),
+            "version = 4\n\n[[package]]\nname = \"wgpu-hal\"\nversion = \"30.0.2\"\ndependencies = []\n".to_owned(),
+        ),
+        (
+            "capture cargo metadata --format-version 1 --manifest-path target/xtask/vendored/wgpu-hal-30.0.2/Cargo.toml".to_owned(),
+            r#"{"packages":[{"name":"wgpu-hal","source":"registry+https://github.com/rust-lang/crates.io-index","manifest_path":"/h/registry/src/i/wgpu-hal-30.0.2/Cargo.toml"}]}"#.to_owned(),
+        ),
+        (format!("sha256 {FAKE_CRATE}"), vendored.checksum.to_owned()),
+        (format!("{FAKE_UNPACKED}/wgpu-hal-30.0.2/Cargo.lock"), String::new()),
+        (
+            format!(
+                "stderr {}",
+                crate::vendored::deny_command(
+                    "target/xtask/vendored/wgpu-hal-30.0.2/Cargo.toml",
+                    "target/xtask/vendored/wgpu-hal-30.0.2/deny.toml"
+                )
+                .line()
+            ),
+            format!("{DENY_SUMMARY}\n"),
+        ),
+    ];
+    for (path, digest) in vendored.pinned {
+        answers.push((format!("{}/{path}", vendored.dir), String::new()));
+        answers.push((
+            format!("sha256 {}/{path}", vendored.dir),
+            (*digest).to_owned(),
+        ));
+    }
+    for (key, answer) in answers {
+        assert!(fake.files.insert(key, answer).is_none(), "fresh fake");
+    }
+}
+
 pub(crate) fn passing() -> Fake {
     let mut fake = on_linux();
+    vendored_answers(&mut fake);
     doc_codes_answers(&mut fake);
     other_build_answers(&mut fake);
     loaded_answers(&mut fake);
@@ -2054,9 +2160,10 @@ pub(crate) fn expected_checks(full: bool) -> usize {
     // The steps the other addends do not name (the visual corpus's export for the oracle
     // among them), two fewer in the full check.
     let engine: usize = if full { 116 } else { 118 };
-    // The GPU workspace's formatting, lints, documentation, tests, supply chain, CPU reference
-    // and time benchmark, and in the full check its mutation testing.
-    let gpu: usize = if full { 8 } else { 7 };
+    // The GPU workspace's formatting, lints, documentation, tests, its vendored crates' tests,
+    // supply chain, vendored crates, CPU reference and time benchmark, and in the full check its
+    // mutation testing.
+    let gpu: usize = if full { 10 } else { 9 };
     [
         engine,
         visual_steps(),
@@ -2128,7 +2235,7 @@ pub(crate) fn packages_beyond_the_five() -> impl Iterator<Item = &'static crate:
 pub(crate) const CARGO: &str = "[workspace]\nmembers = []\n\n[workspace.package]\nedition = \"2024\"\nversion = \"0.2.0\"\n\n[workspace.dependencies]\n\n[workspace.lints.rust]\nunsafe_code = \"deny\"\n\n[workspace.lints.rustdoc]\n\n[workspace.lints.clippy]\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[profile.release]\n\n[other]\nversion = \"9.9.9\"\n";
 
 /// The manifest of the GPU workspace: the tables it shares with [`CARGO`], then its crate.
-pub(crate) const GPU_CARGO: &str = "[workspace]\nresolver = \"3\"\nmembers = [\".\"]\n\n[workspace.package]\nedition = \"2024\"\nversion = \"0.2.0\"\n\n[workspace.lints.rust]\nunsafe_code = \"deny\"\n\n[workspace.lints.rustdoc]\n\n[workspace.lints.clippy]\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[package]\ndescription = \"The part\"\nversion.workspace = true\nrepository.workspace = true\n\n[dependencies]\n\n[dev-dependencies]\n\n[lints]\nworkspace = true\n";
+pub(crate) const GPU_CARGO: &str = "[workspace]\nresolver = \"3\"\nmembers = [\".\"]\nexclude = [\"vendor\"]\n\n[workspace.package]\nedition = \"2024\"\nversion = \"0.2.0\"\n\n[workspace.lints.rust]\nunsafe_code = \"deny\"\n\n[workspace.lints.rustdoc]\n\n[workspace.lints.clippy]\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[package]\ndescription = \"The part\"\nversion.workspace = true\nrepository.workspace = true\n\n[dependencies]\n\n[dev-dependencies]\n\n[lints]\nworkspace = true\n\n[patch.crates-io]\nwgpu-hal = { path = \"vendor/wgpu-hal\" }\n";
 
 /// What the gates on the workspaces' builds read in a passing run: the CPU reference's tree
 /// at the root (the GPU workspace's is among [`gpu_workspace_files`]), each workspace's
@@ -2323,6 +2430,7 @@ pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
             Action::FloatMethodGate => "float method gate".to_owned(),
             Action::DependencyGate => "dependency gate".to_owned(),
             Action::PinGate => "pin gate".to_owned(),
+            Action::VendoredGate => "vendored gate".to_owned(),
             Action::LibraryGate => "library gate".to_owned(),
             Action::PartLicenseGate => "part license gate".to_owned(),
             Action::CitationGate => "citation gate".to_owned(),
@@ -2601,6 +2709,15 @@ pub(crate) fn problems_anywhere(found: &Result<(), Failure>) -> Vec<String> {
             })
             .collect()
     })
+}
+
+/// Whether the fake lists `key` to a gate ([`crate::actions::list_tracked`]): tracked, and
+/// below no vendored crate, which no gate of our code reads.
+pub(crate) fn listed_in_fake(key: &str) -> bool {
+    tracked_in_fake(key)
+        && !crate::vendored::VENDORED_CRATES
+            .iter()
+            .any(|vendored| key.starts_with(&format!("{}/", vendored.dir)))
 }
 
 /// Whether the fake lists `key`, one of its files, among the files git tracks: never one

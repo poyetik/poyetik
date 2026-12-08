@@ -760,7 +760,7 @@ fn searches_the_breaking_names_against_main() {
     let search = "capture git grep --color=never --no-line-number --no-column --only-matching \
                   -h --text --word-regexp \
                   --extended-regexp -e (Changelog|Gone|Kept) \
-                  fed4560000000000000000000000000000000000 --";
+                  fed4560000000000000000000000000000000000 -- :(exclude,literal)crates/visual-gpu/vendor/wgpu-hal/";
     let mut fake = passing();
     let _log = fake.files.insert(CHANGELOG.to_owned(), breaking);
     let _found = fake
@@ -815,7 +815,7 @@ fn searches_the_breaking_names_against_main() {
     let _unsearched = fake.files.remove(search);
     assert_eq!(
         run_steps(&step, &mut fake, &mut Vec::new()).map_err(|failure| failure.summary),
-        Err("One version everywhere, changelog well formed, released sections as on main: cannot search the names the changelog's entries cite at the merge base fed4560000000000000000000000000000000000: `git grep --color=never --no-line-number --no-column --only-matching -h --text --word-regexp --extended-regexp -e (Changelog|Gone|Kept) fed4560000000000000000000000000000000000 --` exited with code 1: failed".to_owned()),
+        Err("One version everywhere, changelog well formed, released sections as on main: cannot search the names the changelog's entries cite at the merge base fed4560000000000000000000000000000000000: `git grep --color=never --no-line-number --no-column --only-matching -h --text --word-regexp --extended-regexp -e (Changelog|Gone|Kept) fed4560000000000000000000000000000000000 -- :(exclude,literal)crates/visual-gpu/vendor/wgpu-hal/` exited with code 1: failed".to_owned()),
         "git cannot search"
     );
 }
@@ -1711,7 +1711,7 @@ fn searches_the_removed_names_against_main() {
     let search = "capture git grep --color=never --no-line-number --no-column --only-matching \
                   -h --text --word-regexp \
                   --extended-regexp -e (Changelog|Gone|Kept) \
-                  fed4560000000000000000000000000000000000 --";
+                  fed4560000000000000000000000000000000000 -- :(exclude,literal)crates/visual-gpu/vendor/wgpu-hal/";
     let mut fake = passing();
     let _log = fake.files.insert(CHANGELOG.to_owned(), removed);
     let _found = fake

@@ -11,6 +11,7 @@ use crate::{
     runner::CommandFailure,
     steps::{Cmd, Dir, Failure, remedied, verdict},
     supply_chain::ROOT_PACKAGE_JSON,
+    vendored::{VENDORED_CRATES, Vendored},
     workflow::{NIGHTLY_COMPONENTS, NODE_VERSION_FILE},
     workspace::NIGHTLY_TOOLCHAIN,
 };
@@ -50,8 +51,9 @@ pub const SHARED_MANIFEST_TABLES: [(&str, &str); 2] = [
 ];
 
 /// The sections of the GPU workspace's manifest, exactly, in this order: its workspace, the
-/// root's tables ([`SHARED_MANIFEST_TABLES`]), then its one crate.
-pub(crate) const GPU_MANIFEST_SECTIONS: [&str; 10] = [
+/// root's tables ([`SHARED_MANIFEST_TABLES`]), its one crate, then the patch that puts each
+/// vendored crate ([`VENDORED_CRATES`]) in place of the published one.
+pub(crate) const GPU_MANIFEST_SECTIONS: [&str; 11] = [
     "[workspace]",
     "[workspace.package]",
     "[workspace.lints.rust]",
@@ -62,13 +64,30 @@ pub(crate) const GPU_MANIFEST_SECTIONS: [&str; 10] = [
     "[dependencies]",
     "[dev-dependencies]",
     "[lints]",
+    "[patch.crates-io]",
 ];
 
-/// The body of the GPU manifest's `[workspace]` table, exactly: its one crate.
-const GPU_WORKSPACE_TABLE: &str = "resolver = \"3\"\nmembers = [\".\"]\n\n";
+/// The body of the GPU manifest's `[workspace]` table, exactly: its one crate, the vendored
+/// crates below `vendor/` left out of it (each a dependency, not a member).
+const GPU_WORKSPACE_TABLE: &str = "resolver = \"3\"\nmembers = [\".\"]\nexclude = [\"vendor\"]\n\n";
 
 /// The body of the GPU crate's `[lints]` table, exactly: the workspace's.
-const GPU_LINTS_TABLE: &str = "workspace = true\n";
+const GPU_LINTS_TABLE: &str = "workspace = true\n\n";
+
+/// The lines of the GPU manifest's `[patch.crates-io]` table but its comments and blank
+/// lines, exactly: one for each of `vendored` below the GPU workspace, which takes the place
+/// of the published crate of its name, at its path from the workspace.
+fn gpu_patch_lines(vendored: &[Vendored]) -> Vec<String> {
+    vendored
+        .iter()
+        .filter_map(|krate| {
+            krate
+                .dir
+                .strip_prefix(concat!(crate::workspace::gpu_workspace!(), "/"))
+                .map(|path| format!("{} = {{ path = \"{path}\" }}", krate.name))
+        })
+        .collect()
+}
 
 /// The text of `manifest` from the line `start` to the line `end`, or to its end with no
 /// `end`: `start`'s line included, `end`'s not.
@@ -92,14 +111,29 @@ fn table<'text>(manifest: &'text str, start: &str, end: Option<&str>) -> Option<
 /// [`SHARED_MANIFEST_TABLES`] (`root`), so that its crate shares the root's version,
 /// edition, license, lints and development profile (the debug information its tests are
 /// built with), with nothing added after them; and its `[workspace]` and
-/// `[lints]` tables exactly its one crate and the workspace's lints. Its crate's fields
-/// and dependencies are its own.
+/// `[lints]` tables exactly its one crate and the workspace's lints; and its
+/// `[patch.crates-io]` table, but comments and blank lines, exactly one line for each
+/// vendored crate (`VENDORED_CRATES`), so that no patch brings other code. Its crate's
+/// fields and dependencies are its own.
 ///
 /// # Errors
 ///
 /// Returns each table the root does not hold as expected, and each way the GPU manifest
 /// departs from that form.
 pub fn gpu_manifest_gate(root: &str, gpu: &str) -> Result<(), Failure> {
+    gpu_manifest_gate_of(root, gpu, &VENDORED_CRATES)
+}
+
+/// [`gpu_manifest_gate`], the vendored crates being `vendored`.
+///
+/// # Errors
+///
+/// As [`gpu_manifest_gate`].
+pub(crate) fn gpu_manifest_gate_of(
+    root: &str,
+    gpu: &str,
+    vendored: &[Vendored],
+) -> Result<(), Failure> {
     let mut problems: Vec<String> = Vec::new();
     let headers: Vec<&str> = gpu
         .lines()
@@ -142,13 +176,28 @@ pub fn gpu_manifest_gate(root: &str, gpu: &str) -> Result<(), Failure> {
     }
     if table(gpu, "[workspace]", Some("[workspace.package]")) != Some(GPU_WORKSPACE_TABLE) {
         problems.push(format!(
-            "{GPU_MANIFEST}: its [workspace] table is not exactly `resolver = \"3\"` and \
-             `members = [\".\"]`"
+            "{GPU_MANIFEST}: its [workspace] table is not exactly `resolver = \"3\"`, \
+             `members = [\".\"]` and `exclude = [\"vendor\"]`"
         ));
     }
-    if table(gpu, "[lints]", None) != Some(GPU_LINTS_TABLE) {
+    if table(gpu, "[lints]", Some("[patch.crates-io]")) != Some(GPU_LINTS_TABLE) {
         problems.push(format!(
             "{GPU_MANIFEST}: its [lints] table is not exactly `workspace = true`"
+        ));
+    }
+    let expected = gpu_patch_lines(vendored);
+    let patched: Option<Vec<String>> = table(gpu, "[patch.crates-io]", None).map(|body| {
+        body.lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(str::to_owned)
+            .collect()
+    });
+    if patched.as_ref() != Some(&expected) {
+        problems.push(format!(
+            "{GPU_MANIFEST}: its [patch.crates-io] table is not exactly one line for each \
+             vendored crate: {}",
+            expected.join("; ")
         ));
     }
     verdict(
@@ -309,7 +358,7 @@ pub struct Tool {
 }
 
 /// The tools the checks run.
-pub const TOOLS: [Tool; 12] = [
+pub const TOOLS: [Tool; 13] = [
     Tool {
         program: "git",
         args: &["--version"],
@@ -388,6 +437,14 @@ pub const TOOLS: [Tool; 12] = [
         need: Need::Toolchain,
         install: Install::Text(
             "the release of rust-toolchain.toml, which rustup installs: remove what overrides it (`rustup override unset`)",
+        ),
+    },
+    Tool {
+        program: "tar",
+        args: &["--version"],
+        need: Need::Present,
+        install: Install::Text(
+            "install tar, the system package (it unpacks a vendored crate's published release)",
         ),
     },
 ];

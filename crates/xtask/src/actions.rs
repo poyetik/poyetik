@@ -79,6 +79,7 @@ use crate::{
     test_order::{baseline_times, nextest_configs_gate, order_suggestion, slow_group},
     tied::{README, descriptions_gate, tied_versions_gate},
     unsafety::unsafe_gate,
+    vendored::{VENDORED_CRATES, excluded_pathspecs, vendored_gate},
     vocabulary::{VOCABULARY, vocabulary_gate, vocabulary_sources},
     workflow::NODE_VERSION_FILE,
     workspace::{
@@ -233,14 +234,21 @@ pub(crate) fn preflight(runner: &mut dyn Runner, driver: GpuDriver) -> Result<()
 }
 
 /// The files tracked by git matching `patterns`, described as `what` if they cannot be
-/// listed.
+/// listed, but those of the vendored crates ([`VENDORED_CRATES`]), which no gate of our code
+/// reads: every gate lists its files here, so none can forget them.
 pub(crate) fn list_tracked(
     runner: &mut dyn Runner,
     patterns: &[&str],
     what: &str,
 ) -> Result<Vec<String>, Failure> {
+    let excluded = excluded_pathspecs(&VENDORED_CRATES);
+    let pathspecs: Vec<&str> = patterns
+        .iter()
+        .copied()
+        .chain(excluded.iter().map(String::as_str))
+        .collect();
     runner
-        .tracked(patterns)
+        .tracked(&pathspecs)
         .map_err(|failure| Failure::from(format!("cannot list {what}: {failure}")))
 }
 
@@ -1487,6 +1495,7 @@ pub(crate) fn run_action(
         Action::ReadmeGate => readmes(runner),
         Action::CitationGate => citations(runner),
         Action::PinGate => pins(runner),
+        Action::VendoredGate => vendored_gate(runner, &VENDORED_CRATES),
         Action::LibraryGate => crates_metadata(runner)
             .and_then(|metadata| all_of([library_gate(&metadata), shared_tests_gate(&metadata)])),
         Action::PartLicenseGate => part_licenses(runner),

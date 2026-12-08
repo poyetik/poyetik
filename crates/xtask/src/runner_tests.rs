@@ -987,3 +987,65 @@ fn ignores_the_user_s_git_configuration() {
     );
     assert_eq!(probe(true), "", "none read under them");
 }
+
+#[test]
+fn system_runner_hashes_files_with_sha256() {
+    // FIPS 180-4's examples: the empty message and "abc".
+    let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    assert_eq!(crate::runner::sha256_hex(b""), empty, "the empty message");
+    assert_eq!(crate::runner::sha256_hex(b"abc"), abc, "abc");
+    let root = scratch("sha256");
+    let mut runner = system(root.path());
+    std::fs::write(root.join("abc.txt"), b"abc").expect("a file");
+    assert_eq!(
+        runner.sha256("abc.txt").ok(),
+        Some(abc.to_owned()),
+        "a file"
+    );
+    assert_eq!(
+        runner.sha256("missing.txt").map_err(|error| error.kind()),
+        Err(io::ErrorKind::NotFound),
+        "no file"
+    );
+}
+
+#[test]
+fn system_runner_walks_regular_files_and_refuses_links() {
+    let root = scratch("walk");
+    let mut runner = system(root.path());
+    std::fs::create_dir_all(root.join("tree/a/deep")).expect("directories");
+    std::fs::create_dir_all(root.join("tree/empty")).expect("an empty directory");
+    for file in ["tree/c.txt", "tree/a/b.txt", "tree/a/deep/z.txt"] {
+        std::fs::write(root.join(file), b"").expect("a file");
+    }
+    assert_eq!(
+        runner.files_below("tree").ok(),
+        Some(vec![
+            "a/b.txt".to_owned(),
+            "a/deep/z.txt".to_owned(),
+            "c.txt".to_owned()
+        ]),
+        "every regular file, relative, sorted"
+    );
+    for (link, target) in [("tree/a/to-file", "../c.txt"), ("tree/to-dir", "a")] {
+        std::os::unix::fs::symlink(target, root.join(link)).expect("a link");
+        let refused = runner
+            .files_below("tree")
+            .map_err(|error| error.to_string());
+        assert_eq!(
+            refused,
+            Err(format!(
+                "{}: neither a regular file nor a directory, or not named in UTF-8",
+                root.join(link).display()
+            )),
+            "{link}"
+        );
+        std::fs::remove_file(root.join(link)).expect("unlinked");
+    }
+    assert_eq!(
+        runner.files_below("missing").map_err(|error| error.kind()),
+        Err(io::ErrorKind::NotFound),
+        "no directory"
+    );
+}

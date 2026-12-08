@@ -996,7 +996,7 @@ fn requires_the_exact_cargo_configuration() {
 const ROOT_MANIFEST: &str = "[workspace]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n[workspace.dependencies]\nx = 1\n\n[workspace.lints.rust]\nwarnings = \"deny\"\n\n[workspace.lints.rustdoc]\nbare_urls = \"deny\"\n\n[workspace.lints.clippy]\nall = \"deny\"\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[profile.release]\nlto = true\n";
 
 /// A GPU workspace's manifest the gate accepts against [`ROOT_MANIFEST`].
-const GPU_MANIFEST_TEXT: &str = "# Why.\n[workspace]\nresolver = \"3\"\nmembers = [\".\"]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n[workspace.lints.rust]\nwarnings = \"deny\"\n\n[workspace.lints.rustdoc]\nbare_urls = \"deny\"\n\n[workspace.lints.clippy]\nall = \"deny\"\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[package]\nname = \"g\"\n\n[dependencies]\nwgpu = \"1\"\n\n[dev-dependencies]\n\n[lints]\nworkspace = true\n";
+const GPU_MANIFEST_TEXT: &str = "# Why.\n[workspace]\nresolver = \"3\"\nmembers = [\".\"]\nexclude = [\"vendor\"]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n[workspace.lints.rust]\nwarnings = \"deny\"\n\n[workspace.lints.rustdoc]\nbare_urls = \"deny\"\n\n[workspace.lints.clippy]\nall = \"deny\"\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[package]\nname = \"g\"\n\n[dependencies]\nwgpu = \"1\"\n\n[dev-dependencies]\n\n[lints]\nworkspace = true\n\n[patch.crates-io]\n# Why.\nwgpu-hal = { path = \"vendor/wgpu-hal\" }\n";
 
 #[test]
 fn requires_the_gpu_workspace_to_share_the_roots_development_profile() {
@@ -1053,11 +1053,13 @@ fn requires_the_gpu_workspace_to_share_the_roots_settings() {
     let sections = "crates/visual-gpu/Cargo.toml holds other sections than [workspace], \
                     [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], \
                     [workspace.lints.clippy], [profile.dev], [package], [dependencies], \
-                    [dev-dependencies], [lints], in that order";
+                    [dev-dependencies], [lints], [patch.crates-io], in that order";
     let workspace = "crates/visual-gpu/Cargo.toml: its [workspace] table is not exactly \
-                     `resolver = \"3\"` and `members = [\".\"]`";
+                     `resolver = \"3\"`, `members = [\".\"]` and `exclude = [\"vendor\"]`";
     let own_lints =
         "crates/visual-gpu/Cargo.toml: its [lints] table is not exactly `workspace = true`";
+    let patch = "crates/visual-gpu/Cargo.toml: its [patch.crates-io] table is not exactly one \
+                 line for each vendored crate: wgpu-hal = { path = \"vendor/wgpu-hal\" }";
     for (edited, problems, what) in [
         (
             gpu.replace("1.0.0", "1.0.1"),
@@ -1075,20 +1077,20 @@ fn requires_the_gpu_workspace_to_share_the_roots_settings() {
         ),
         (
             format!("{gpu}\n[profile.test]\nopt-level = 3\n"),
-            // Its body read as the crate's lints' too.
-            vec![sections, own_lints],
+            // Its body read as the patch's too.
+            vec![sections, patch],
             "a profile",
         ),
         (
             format!("{gpu}\n[patch.crates-io]\nwgpu = {{ path = \"../w\" }}\n"),
-            // Its body read as the crate's lints' too.
-            vec![sections, own_lints],
-            "a patch",
+            // Its body read as the first patch's too.
+            vec![sections, patch],
+            "a second patch",
         ),
         (
             format!("{gpu}\n  [profile.dev]\ndebug = false\n"),
-            // Its body read as the crate's lints' too.
-            vec![sections, own_lints],
+            // Its body read as the patch's too.
+            vec![sections, patch],
             "an indented header",
         ),
         (
@@ -2096,4 +2098,105 @@ fn names_each_refused_driver_variable_and_library_path_entry() {
             ]
         )
     );
+}
+
+#[test]
+fn patches_in_only_the_vendored_crates_of_the_gpu_workspace() {
+    let [vendored] = crate::vendored::VENDORED_CRATES;
+    let elsewhere = crate::vendored::Vendored {
+        dir: "crates/visual-gpu-other/vendor/x",
+        name: "x",
+        ..vendored
+    };
+    let bare = GPU_MANIFEST_TEXT.replace("wgpu-hal = { path = \"vendor/wgpu-hal\" }\n", "");
+    assert_eq!(
+        crate::preflight::gpu_manifest_gate_of(ROOT_MANIFEST, &bare, &[]),
+        Ok(()),
+        "no vendored crate, no patch line"
+    );
+    assert_eq!(
+        crate::preflight::gpu_manifest_gate_of(ROOT_MANIFEST, &bare, &[elsewhere]),
+        Ok(()),
+        "a vendored crate of another workspace, not patched here"
+    );
+    let second = crate::vendored::Vendored {
+        dir: "crates/visual-gpu/vendor/naga",
+        name: "naga",
+        ..vendored
+    };
+    assert_eq!(
+        crate::preflight::gpu_manifest_gate_of(
+            ROOT_MANIFEST,
+            &GPU_MANIFEST_TEXT.replace(
+                "\"vendor/wgpu-hal\" }\n",
+                "\"vendor/wgpu-hal\" }\nnaga = { path = \"vendor/naga\" }\n"
+            ),
+            &[vendored, elsewhere, second],
+        ),
+        Ok(()),
+        "one line for each of its own, in the list's order"
+    );
+}
+
+#[test]
+fn requires_the_gpu_manifest_to_patch_in_exactly_the_vendored_crates() {
+    let (root, gpu) = (ROOT_MANIFEST, GPU_MANIFEST_TEXT);
+    let sections = "crates/visual-gpu/Cargo.toml holds other sections than [workspace], \
+                    [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], \
+                    [workspace.lints.clippy], [profile.dev], [package], [dependencies], \
+                    [dev-dependencies], [lints], [patch.crates-io], in that order";
+    let workspace = "crates/visual-gpu/Cargo.toml: its [workspace] table is not exactly \
+                     `resolver = \"3\"`, `members = [\".\"]` and `exclude = [\"vendor\"]`";
+    let own_lints =
+        "crates/visual-gpu/Cargo.toml: its [lints] table is not exactly `workspace = true`";
+    let patch = "crates/visual-gpu/Cargo.toml: its [patch.crates-io] table is not exactly one \
+                 line for each vendored crate: wgpu-hal = { path = \"vendor/wgpu-hal\" }";
+    for (edited, problems, what) in [
+        (
+            format!("{gpu}wgpu = {{ path = \"../w\" }}\n"),
+            vec![patch],
+            "a patch of no vendored crate",
+        ),
+        (
+            gpu.replace("vendor/wgpu-hal\"", "vendor/other\""),
+            vec![patch],
+            "the vendored crate patched from elsewhere",
+        ),
+        (
+            gpu.replace("wgpu-hal = { path = \"vendor/wgpu-hal\" }\n", ""),
+            vec![patch],
+            "the vendored crate not patched in",
+        ),
+        (
+            gpu.replace(
+                "[patch.crates-io]\n# Why.\nwgpu-hal = { path = \"vendor/wgpu-hal\" }\n",
+                "",
+            ),
+            // The patch's lines are then read from no table.
+            vec![sections, own_lints, patch],
+            "no patch table",
+        ),
+        (
+            gpu.replace("exclude = [\"vendor\"]\n", ""),
+            vec![workspace],
+            "the vendored crates made members",
+        ),
+        (
+            gpu.replace("# Why.\n", "\n  # Why.\n\n"),
+            Vec::new(),
+            "comments and blank lines in the patch",
+        ),
+    ] {
+        assert_eq!(
+            crate::gpu_manifest_gate(root, &edited),
+            crate::steps::verdict(
+                "the GPU workspace shares the root's package fields and lints",
+                problems
+                    .iter()
+                    .map(|&problem: &&str| problem.to_owned())
+                    .collect(),
+            ),
+            "{what}"
+        );
+    }
 }

@@ -51,6 +51,7 @@ mod test_code;
 mod test_order;
 mod tied;
 mod unsafety;
+mod vendored;
 mod vocabulary;
 mod workflow;
 mod workspace;

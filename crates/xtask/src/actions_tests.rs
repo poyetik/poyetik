@@ -559,6 +559,12 @@ impl Runner for Unreadable {
     fn fresh_dir(&mut self, path: &str) -> io::Result<()> {
         self.0.fresh_dir(path)
     }
+    fn sha256(&mut self, _path: &str) -> io::Result<String> {
+        Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"))
+    }
+    fn files_below(&mut self, _dir: &str) -> io::Result<Vec<String>> {
+        Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"))
+    }
     fn tracked(&mut self, patterns: &[&str]) -> Result<Vec<String>, CommandFailure> {
         self.0.tracked(patterns)
     }
@@ -580,6 +586,25 @@ impl Runner for Unreadable {
     fn clock(&mut self) -> Duration {
         self.0.clock()
     }
+}
+
+#[test]
+fn an_unreadable_runner_hashes_and_walks_nothing() {
+    let mut unreadable = Unreadable(passing());
+    assert_eq!(
+        unreadable
+            .sha256("Cargo.toml")
+            .map_err(|error| (error.kind(), error.to_string())),
+        Err((io::ErrorKind::PermissionDenied, "denied".to_owned())),
+        "no digest"
+    );
+    assert_eq!(
+        unreadable
+            .files_below("crates")
+            .map_err(|error| (error.kind(), error.to_string())),
+        Err((io::ErrorKind::PermissionDenied, "denied".to_owned())),
+        "no walk"
+    );
 }
 
 #[test]
@@ -1827,7 +1852,7 @@ fn build_rules() -> Vec<Rule> {
         (
             "gpu_manifest_gate",
             Action::CargoConfigGate,
-            "crates/visual-gpu/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], [package], [dependencies], [dev-dependencies], [lints], in that order\ncrates/visual-gpu/Cargo.toml: its [lints] table is not exactly `workspace = true`\nstep: the GPU workspace shares the root's package fields and lints: 2 problems, listed above",
+            "crates/visual-gpu/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], [package], [dependencies], [dev-dependencies], [lints], [patch.crates-io], in that order\ncrates/visual-gpu/Cargo.toml: its [patch.crates-io] table is not exactly one line for each vendored crate: wgpu-hal = { path = \"vendor/wgpu-hal\" }\nstep: the GPU workspace shares the root's package fields and lints: 2 problems, listed above",
             |fake| add(fake, crate::GPU_MANIFEST, "[features]\n"),
         ),
     ]
@@ -2170,7 +2195,7 @@ fn changelog_and_machine_rules() -> Vec<Rule> {
                     fake,
                     "capture git grep --color=never --no-line-number --no-column --only-matching -h \
                  --text --word-regexp --extended-regexp -e (Changelog|newer) \
-                 fed4560000000000000000000000000000000000 --",
+                 fed4560000000000000000000000000000000000 -- :(exclude,literal)crates/visual-gpu/vendor/wgpu-hal/",
                     "Changelog\n",
                 );
             },
@@ -2393,6 +2418,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
             "reader_tests_gate",
         ],
         Action::PinGate => &["pin_gate", "features_gate"],
+        Action::VendoredGate => &["vendored_gate"],
         Action::LibraryGate => &["library_gate", "shared_tests_gate"],
         Action::PartLicenseGate => &["part_license_gate"],
         Action::CitationGate => &["citation_gate"],
@@ -2488,7 +2514,11 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
 /// review only (finding MG-3 of the seventh deep review of visual block 2, #34). But the
 /// parts gate's, which shows its function alone: its step reads constants, which no
 /// test edits, so that the arm of `run_action` running it is review only.
-const HELD_ELSEWHERE: [(&str, &[&str]); 32] = [
+const HELD_ELSEWHERE: [(&str, &[&str]); 33] = [
+    (
+        "refuses_a_vendored_crate_through_its_step",
+        &["vendored_gate"],
+    ),
     (
         "names_a_failed_step_once_as_the_user_reads_it",
         &["test_code_gate"],
@@ -2768,10 +2798,11 @@ fn stops_each_gate_at_whichever_read_fails() {
     // of the merge base and of the reviews there, gone with #24 step 166, took four,
     // 2026-11-30). Each source the fake gives a split package beyond its one adds twelve:
     // eleven, and the history gate's read of every tracked text file (counted on a run,
-    // 2026-12-04).
+    // 2026-12-04). The vendored gate's reads of the root manifest and the GPU lock, and its
+    // capture of cargo's metadata, failing two ways, add five more (2026-12-08).
     assert_eq!(
         calls,
-        1575 + 12 * crate::tests::extra_fake_sources(),
+        1580 + 12 * crate::tests::extra_fake_sources(),
         "every way each gate's calls fail"
     );
 }

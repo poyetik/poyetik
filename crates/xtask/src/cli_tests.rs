@@ -634,9 +634,9 @@ fn ignores_a_closed_reader_but_not_other_output_errors() {
     );
 }
 
-/// What the preflight asks and reads in a passing fake: the twelve tools, `.node-version`,
+/// What the preflight asks and reads in a passing fake: the thirteen tools, `.node-version`,
 /// the toolchain file and the root manifest.
-const PREFLIGHT_RAN: [&str; 15] = [
+const PREFLIGHT_RAN: [&str; 16] = [
     "capture git --version",
     "capture cargo --version",
     "capture cargo +nightly-2026-11-01 --version",
@@ -649,6 +649,7 @@ const PREFLIGHT_RAN: [&str; 15] = [
     "capture pnpm --version",
     "capture prlimit --version",
     "capture rustc --version",
+    "capture tar --version",
     "read .node-version",
     "read rust-toolchain.toml",
     "read package.json",
@@ -2461,7 +2462,7 @@ fn runs_the_native_parts_the_changes_since_main_reach() {
     );
     assert_eq!(String::from_utf8(err).expect("UTF-8"), "", "no error");
     let said = String::from_utf8(out).expect("UTF-8");
-    // The parts said in order, then the GPU part's seven steps (its five, framed by the
+    // The parts said in order, then the GPU part's eight steps (its six, framed by the
     // tree recorded and unchanged), 1.5 s each by the fake's clock.
     let (base, head) = (MAIN_BASE.1.trim(), "c".repeat(40));
     assert!(
@@ -2469,8 +2470,8 @@ fn runs_the_native_parts_the_changes_since_main_reach() {
             "  the changes of {head} since {base} (merge base with origin/main)\n  no change \
              reaches the Rust tests part: not run\n  no change reaches the audio part: not run\n  \
              no change reaches the visual part: not run\n  crates/visual-gpu/src/lib.rs changed: \
-             the GPU part runs\n▶ [1/7] "
-        )) && said.ends_with("✔ all 7 checks passed in 10.5 s\n"),
+             the GPU part runs\n▶ [1/8] "
+        )) && said.ends_with("✔ all 8 checks passed in 12.0 s\n"),
         "the parts said, then the GPU part's steps run: {said}"
     );
     let ran = |line: &str| fake.ran.iter().any(|ran| ran == line);

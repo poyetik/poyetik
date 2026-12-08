@@ -10,6 +10,8 @@ use std::process::Stdio;
 use std::sync::OnceLock;
 use std::time::Instant;
 
+use sha2::{Digest, Sha256};
+
 use crate::{
     changes::nul_separated,
     preflight::{
@@ -180,6 +182,24 @@ pub trait Runner {
     /// Returns an error when the directory cannot be removed or created.
     fn fresh_dir(&mut self, path: &str) -> io::Result<()>;
 
+    /// The SHA-256 of a file below the repository root, or at an absolute path, in lowercase
+    /// hexadecimal, as crates.io writes a crate's checksum (`sha256_hex`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file cannot be read.
+    fn sha256(&mut self, path: &str) -> io::Result<String>;
+
+    /// The regular files below a directory under the repository root, each relative to it,
+    /// sorted (the module's `files_below`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a directory cannot be read, or one naming the first entry that is
+    /// neither a regular file nor a directory: a link, which this walk never follows, or
+    /// anything else.
+    fn files_below(&mut self, dir: &str) -> io::Result<Vec<String>>;
+
     /// The files tracked by git matching any of `patterns` (git pathspecs such as
     /// `*.ts`), relative to the root, but those deleted from the work tree and not yet from
     /// the index: no gate can read them, and cargo builds the work tree.
@@ -223,6 +243,52 @@ pub trait Runner {
     /// only the difference of two readings means anything, the time between them. The
     /// checks print it, and never decide anything on it.
     fn clock(&mut self) -> Duration;
+}
+
+/// The SHA-256 of `bytes`, in lowercase hexadecimal.
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .flat_map(|byte| [byte >> 4_u8, byte & 0x0f_u8])
+        .filter_map(|nibble| char::from_digit(u32::from(nibble), 16))
+        .collect()
+}
+
+/// The regular files below `dir`, each relative to it with `/` between its parts, sorted.
+///
+/// A link is refused before its target is asked (`Path::is_symlink`), so none is ever walked
+/// through or read.
+///
+/// # Errors
+///
+/// Returns why a directory cannot be read, or names the first entry that is neither a
+/// regular file nor a directory, or whose name is not UTF-8.
+pub(crate) fn files_below(dir: &Path) -> io::Result<Vec<String>> {
+    let mut found = Vec::new();
+    let mut pending = vec![PathBuf::new()];
+    while let Some(relative) = pending.pop() {
+        for entry in std::fs::read_dir(dir.join(&relative))? {
+            let name = relative.join(entry?.file_name());
+            let path = dir.join(&name);
+            let refused = || {
+                io::Error::other(format!(
+                    "{}: neither a regular file nor a directory, or not named in UTF-8",
+                    path.display()
+                ))
+            };
+            if path.is_symlink() {
+                return Err(refused());
+            } else if path.is_dir() {
+                pending.push(name);
+            } else if path.is_file() {
+                found.push(name.to_str().ok_or_else(refused)?.to_owned());
+            } else {
+                return Err(refused());
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
 }
 
 /// The origin of [`SystemRunner`]'s clock: its first reading in the process.
@@ -653,6 +719,14 @@ impl Runner for SystemRunner {
 
     fn read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>> {
         std::fs::read(self.root.join(path))
+    }
+
+    fn sha256(&mut self, path: &str) -> io::Result<String> {
+        std::fs::read(self.root.join(path)).map(|bytes| sha256_hex(&bytes))
+    }
+
+    fn files_below(&mut self, dir: &str) -> io::Result<Vec<String>> {
+        files_below(&self.root.join(dir))
     }
 
     fn fresh_dir(&mut self, path: &str) -> io::Result<()> {

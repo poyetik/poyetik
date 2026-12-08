@@ -211,6 +211,24 @@ fn refuses_a_cargo_message_it_does_not_read() {
         Err("/r/crates/other/Cargo.toml: a package of no crate of the checks".to_owned()),
         "a local package the checks do not know"
     );
+    let [vendored] = crate::vendored::VENDORED_CRATES;
+    let copy = built.replace(
+        "/r/crates/audio-core/Cargo.toml",
+        &format!("/r/{}/Cargo.toml", vendored.dir),
+    );
+    assert_eq!(read(&copy, true), Ok(None), "a vendored crate, not ours");
+    let beside = built.replace(
+        "/r/crates/audio-core/Cargo.toml",
+        &format!("/r/{}x/Cargo.toml", vendored.dir),
+    );
+    assert_eq!(
+        read(&beside, true),
+        Err(format!(
+            "/r/{}x/Cargo.toml: a package of no crate of the checks",
+            vendored.dir
+        )),
+        "a package beside it"
+    );
 }
 
 #[test]

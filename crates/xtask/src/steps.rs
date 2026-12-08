@@ -267,6 +267,10 @@ pub enum Action {
     /// Require every bit-defining dependency to be pinned to one exact version
     /// ([`pin_gate`](crate::dependencies::pin_gate)).
     PinGate,
+    /// Require every vendored crate to be its published crate but its pinned patch, at its
+    /// locked version, with no known advisory
+    /// (`vendored_gate`).
+    VendoredGate,
     /// Require every third-party build script and procedural macro to be reviewed
     /// ([`build_time_gate`](crate::dependencies::build_time_gate)), and the crates both
     /// Cargo workspaces resolve to be at one version in both lock files
@@ -389,6 +393,7 @@ impl Action {
             | Self::UnviableNamesGate
             | Self::DependencyGate
             | Self::PinGate
+            | Self::VendoredGate
             | Self::BuildTimeGate
             | Self::LibraryGate
             | Self::PartLicenseGate
@@ -507,6 +512,7 @@ impl Action {
             | Self::FloatMethodGate
             | Self::DependencyGate
             | Self::PinGate
+            | Self::VendoredGate
             | Self::BuildTimeGate
             | Self::LibraryGate
             | Self::PartLicenseGate
@@ -922,6 +928,24 @@ pub(crate) fn tests_step(workspace: CargoWorkspace, selection: &[&str]) -> Step 
     )
 }
 
+/// The unit tests of the vendored crates (`VENDORED_CRATES`), run from the GPU workspace
+/// on its lock, as the crate that uses them builds them: the tests of each copy's patch, which
+/// the workspace's own tests never run (cargo tests members only). Third-party tests, outside
+/// the coverage and mutation gates of our code.
+pub(crate) fn vendored_tests_step() -> Step {
+    let packages: Vec<&str> = crate::vendored::VENDORED_CRATES
+        .iter()
+        .flat_map(|vendored| ["--package", vendored.name])
+        .chain(["--lib", "--locked"])
+        .collect();
+    cargo_step(
+        "Rust tests of the vendored crates' patches",
+        CargoWorkspace::Gpu,
+        "test",
+        &packages,
+    )
+}
+
 /// The GPU's time benchmark, its time checked against the baseline only on a GPU the
 /// baseline holds (`visual-gpu check`).
 fn gpu_time_step() -> Step {
@@ -939,6 +963,7 @@ pub(crate) fn static_steps() -> Vec<Step> {
         .into_iter()
         .flat_map(workspace_static_steps)
         .collect();
+    steps.push(vendored_tests_step());
     steps.push(gpu_time_step());
     steps.extend([
         Step {
@@ -1935,6 +1960,10 @@ pub(crate) fn dependency_steps() -> Vec<Step> {
             &["--locked", "check"],
         ),
         Step {
+            name: "Every vendored crate is its published crate but its pinned patch".to_owned(),
+            action: Action::VendoredGate,
+        },
+        Step {
             name: "Every direct dependency reviewed".to_owned(),
             action: Action::DependencyGate,
         },
@@ -2540,6 +2569,7 @@ impl NativePart {
             // run, the root's not run: their unviable ones reviewed, none called stale.
             Self::Gpu => vec![
                 workspace_tests_step(CargoWorkspace::Gpu),
+                vendored_tests_step(),
                 gpu_time_step(),
                 fresh_mutation_report_step(),
                 gpu_mutants_step(),

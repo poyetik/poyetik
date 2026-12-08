@@ -10,6 +10,7 @@ use crate::{
     preflight::NODE_FLOOR,
     runner::Runner,
     steps::{Failure, all_of, verdict},
+    vendored::{VENDORED_CRATES, excluded_pathspecs},
 };
 
 /// The project manifest holding the workspace version.
@@ -1010,6 +1011,12 @@ pub(crate) fn breaking_names(runner: &mut dyn Runner, changelog: &str) -> Result
         base.as_str(),
         "--",
     ];
+    // Not the vendored crates, third-party code: a name found only there is no name of ours.
+    let excluded = excluded_pathspecs(&VENDORED_CRATES);
+    let args: Vec<&str> = args
+        .into_iter()
+        .chain(excluded.iter().map(String::as_str))
+        .collect();
     let words = git_output(
         runner,
         &args,

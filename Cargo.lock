@@ -491,6 +491,7 @@ dependencies = [
  "proc-macro2",
  "rustc-demangle",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

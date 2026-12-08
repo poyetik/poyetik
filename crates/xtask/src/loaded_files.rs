@@ -10,6 +10,7 @@ use crate::{
     rust_source::{RustSource, Token, TokenKind, close_of, quoted},
     steps::{Cmd, Dir, Failure, add_untracked, fused_args, optimized_args, remedied, step_verdict},
     test_code::{VERSION_VARIABLES, under_root},
+    vendored::VENDORED_CRATES,
     workflow::{NODE_VERSION_FILE, WORKFLOW, workflow_gate},
     workspace::{
         CargoWorkspace, NATIVE_PACKAGES, NATIVE_TARGETS, PORTABILITY_PACKAGES, PORTABILITY_TARGETS,
@@ -393,7 +394,8 @@ pub(crate) struct Artifact {
 }
 
 /// What one line of cargo's JSON messages says of a build of a local package, if it reports
-/// one (of tests only, when `tests_only`), its crate among `crates`.
+/// one (of tests only, when `tests_only`), its crate among `crates`; nothing of a vendored
+/// crate ([`VENDORED_CRATES`]), a local package of third-party code.
 ///
 /// # Errors
 ///
@@ -423,6 +425,13 @@ pub(crate) fn built_artifact(
         return Ok(None);
     }
     let manifest = field("/manifest_path").ok_or_else(|| unread("(no manifest_path)"))?;
+    // A vendored crate is third-party code, whose loaded files are not ours to read.
+    if VENDORED_CRATES
+        .iter()
+        .any(|vendored| manifest.ends_with(&format!("/{}/{CARGO_TOML}", vendored.dir)))
+    {
+        return Ok(None);
+    }
     let (krate, root) = crates
         .iter()
         .find_map(|krate| {

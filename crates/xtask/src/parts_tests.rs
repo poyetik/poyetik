@@ -276,7 +276,7 @@ fn the_parts_run_every_step_of_the_full_check_once() {
     assert_eq!(
         steps_run,
         (23 + added_packages()) * 4
-            + (125 + visual_steps() + added_package_steps() - 4 - 8 - 2)
+            + (127 + visual_steps() + added_package_steps() - 4 - 8 - 2)
             // The unoptimized build of visual-cli for the oracle's differential test.
             + 1
             + 12 * 2
@@ -296,7 +296,7 @@ fn the_parts_run_every_step_of_the_full_check_once() {
             + ORACLE.mutation_halves.len() * (4 + 3 + 4)
             + 1
             + 1,
-        "each part's frame (four steps); every other step of the 124 (more with the visual \
+        "each part's frame (four steps); every other step of the 126 (more with the visual \
          library's) once, but the eight preparations (and each build prepared for the packages \
          beyond the engine's, a step and a preparation both), the mutation run and its unviable \
          gate; in each of the twelve shards, the report emptied and the shard's run; the report \
