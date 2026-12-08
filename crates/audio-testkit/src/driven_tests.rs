@@ -7,9 +7,9 @@ use audio_battery::{BLOCKS, splitmix64};
 use audio_core::DrivenValues;
 use audio_core::host::Raw as _;
 use audio_core::{
-    AlgorithmVersion, Binary32, Binary64, Block, BoxInstance, BoxMode, Create, Dispatch, Driven,
-    Driving, Object, ObjectSpec, ParamSpec, ParamValues, PortSpec, Sample, SampleRate, Spec, Typed,
-    Values,
+    AlgorithmVersion, BLOCK_SIZE, Binary32, Binary64, Block, BoxInstance, BoxMode, Create,
+    Dispatch, Driven, Driving, Object, ObjectSpec, ParamSpec, ParamValues, PortSpec, Sample,
+    SampleRate, Spec, Typed, Values,
 };
 
 use super::{DrivenCases, check_driven_laws, check_driven_laws_at, drawn};
@@ -1349,11 +1349,17 @@ fn draws_the_53_high_bits_of_each_number_over_the_range() {
 }
 
 /// The laws render the runs as the engine does at any engine block: a box whose bodies agree
-/// passes at blocks of 1 frame, of 441 (no power of two) and of 128, by either set of cases.
+/// passes at blocks of 1 frame, of 441 (no power of two), of 128 and of the default engine
+/// block, by either set of cases.
 #[test]
 fn accepts_a_box_whose_bodies_agree_at_any_engine_block() {
     for cases in [DrivenCases::Moving, DrivenCases::Held] {
         assert_eq!(laws_at::<RIGHT, 1>(cases), Ok(()), "1 frame, {cases:?}");
+        assert_eq!(
+            laws_at::<RIGHT, BLOCK_SIZE>(cases),
+            Ok(()),
+            "the default engine block, {cases:?}"
+        );
         assert_eq!(
             laws_at::<RIGHT, 441>(cases),
             Ok(()),

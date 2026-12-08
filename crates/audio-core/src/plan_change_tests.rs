@@ -550,6 +550,30 @@ fn takes_the_changes_stamped_before_the_blocks_end_and_counts_its_frames() {
     assert_eq!(channels[0], expected, "each at its frame");
 }
 
+/// An output channel beyond the patch's two is silence while the plan takes changes, as it
+/// is without them; the patch's own channels take their change.
+#[test]
+fn silences_a_channel_beyond_the_patchs_while_it_takes_changes() {
+    let mut plan = probe::<64>("step~");
+    let value = value_of(&plan);
+    let mut out = [[Binary64::new(99.0); 64]; 3];
+    assert_eq!(plan.process_changes(&mut out, &[at(5, value, 2.0)]), 1);
+    let [first, second, beyond] = out.map(|block| block.map(|sample| sample.raw().to_bits()));
+    let mut expected = vec![1.0_f64; 5];
+    expected.extend([2.0_f64; 59]);
+    assert_eq!(first.to_vec(), bits(&expected), "the change at frame 5");
+    assert_eq!(
+        second.to_vec(),
+        bits(&[1.0_f64; 64]),
+        "the driven body's marker"
+    );
+    assert_eq!(
+        beyond.to_vec(),
+        bits(&[0.0_f64; 64]),
+        "silence, +0 every frame"
+    );
+}
+
 #[test]
 fn steps_at_its_frame_by_the_driven_body_then_holds_by_the_steady_one() {
     for kind in ["step~", "trigger~", "still~"] {
