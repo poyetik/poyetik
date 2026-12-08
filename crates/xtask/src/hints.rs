@@ -122,12 +122,14 @@ const GIT_OTHERS: [&str; 6] = [
 ];
 
 /// The commands that write the files only a tool writes, the column "Written by" of
-/// `spec/README.md`'s table, each without its directory (a test holds them equal): a hint
-/// that blesses names one of them, never a tool's own `bless`.
-const BLESS_COMMANDS: [&str; 3] = [
+/// `spec/README.md`'s table, each without its directory (a package's name, `@…/…`, is no
+/// directory; a test holds them equal): a hint that blesses names one of them, never a
+/// tool's own `bless`.
+const BLESS_COMMANDS: [&str; 4] = [
     "cargo xtask bless",
     "cargo xtask bless-benchmarks",
     "cargo run -p visual-cli -- bless",
+    "pnpm --filter @poyetik/oracle settling-vectors",
 ];
 
 /// What follows `form` in `command`, if it starts with those words.

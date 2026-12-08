@@ -1,0 +1,263 @@
+/**
+ * The generator of the shared limited-settling vectors (`spec/limited-settling-vectors.json`,
+ * whose layout and selection `spec/measurements.md` gives under "Limited-settling vectors"):
+ * the cases chosen from the rates of the test matrix, and the oracle's plan of each, written
+ * as the file holds them. `node src/bin.ts settling-vectors <test matrix>` prints the file.
+ */
+
+import { DETECTORS, LOOKAHEAD_MS } from "./inputs.ts";
+import { framesOf, limitedPlan, needMargin, type Detector } from "./limited.ts";
+
+/** The scheme the file names. */
+export const SCHEME = "limited-settling/1";
+
+/** The frames a case renders past its plan's start. */
+export const TAIL = 4096;
+
+/** The frames a case's first plan is derived over, to find its start: more than any start. */
+export const PROBE = 1_000_000;
+
+/** The largest window, in frames, the lowest frequency's case scans a whole period of. */
+export const LOWEST_WINDOW = 256;
+
+/** The lookaheads the cases take in turn, in milliseconds. */
+export const LOOKAHEADS = [LOOKAHEAD_MS.lowest, 1.5, LOOKAHEAD_MS.highest] as const;
+
+/** The amplitudes the lowest frequency's cases take in turn across the rates. */
+export const LOWEST_AMPLITUDES = [0.5, 1, 2] as const;
+
+/** A case: a sine through the limiter, as the file writes its input. */
+export interface SettlingInput {
+  /** The sample rate, in hertz. */
+  readonly rate: number;
+  /** The detector. */
+  readonly detector: Detector;
+  /** The lookahead and its maximum, in milliseconds. */
+  readonly lookahead_ms: number;
+  /** The sine's frequency, in hertz. */
+  readonly frequency: number;
+  /** The sine's amplitude. */
+  readonly amplitude: number;
+  /** The sine's phase at frame 0, in radians. */
+  readonly phase: number;
+  /** The frames rendered. */
+  readonly frames: number;
+}
+
+/** A case chosen: its name, its input but its frames, and its frames when they are fixed (a refusal's). */
+export interface Chosen {
+  /** Its name, unique. */
+  readonly name: string;
+  /** Its input, but its frames. */
+  readonly input: Omit<SettlingInput, "frames">;
+  /** Its frames, fixed; `undefined` for a case rendered past its start ({@link TAIL}). */
+  readonly frames: number | undefined;
+}
+
+/** Each kind of refusal a vector may name, and the words the oracle's refusal of that kind opens with. */
+export const REFUSALS = {
+  "not-between-dc-and-nyquist": "the sine, folded to ",
+  "period-exceeds-window": "a period of the sine (",
+  "release-not-derived": "its onset needs a reduction of ",
+  "not-measurable": "it cannot be measured from frame ",
+  "no-margin": "its range leaves the fundamental no margin to be measured",
+} as const;
+
+/** A kind of refusal. */
+export type RefusalKind = keyof typeof REFUSALS;
+
+/** The kinds of {@link REFUSALS}, typed, in its order. */
+export const REFUSAL_KINDS: readonly RefusalKind[] = ["not-between-dc-and-nyquist", "period-exceeds-window", "release-not-derived", "not-measurable", "no-margin"];
+
+/** A plan as the file writes it: the oracle's plan's fields, or its refusal's kind. */
+export type SettlingPlan =
+  | { readonly refused: RefusalKind }
+  | {
+      readonly start: number;
+      readonly latency: number;
+      readonly frequency: number;
+      readonly within: unknown;
+      readonly onset: number;
+      readonly steady: number;
+      readonly allowances: unknown;
+    };
+
+/** A vector of the file. */
+export interface SettlingVector {
+  /** Its name. */
+  readonly name: string;
+  /** Its input. */
+  readonly input: SettlingInput;
+  /** Its plan. */
+  readonly plan: SettlingPlan;
+}
+
+/**
+ * The kind of the oracle's `refusal` ({@link REFUSALS}).
+ * @throws {TypeError} When it opens with the words of no kind.
+ */
+export function kindOf(refusal: string): RefusalKind {
+  const kind = REFUSAL_KINDS.find((known) => refusal.startsWith(REFUSALS[known]));
+  if (kind === undefined) {
+    throw new TypeError(`a refusal of no known kind: ${refusal}`);
+  }
+  return kind;
+}
+
+/** The oracle's plan of `input`, as the file writes it: the plan's fields, or its refusal's kind. */
+export function planOf(input: SettlingInput): SettlingPlan {
+  const output = { mode: "protected", lookahead: input.lookahead_ms, detector: input.detector } as const;
+  const plan = limitedPlan(output, input.rate, input.frames, { frequency: input.frequency, amplitude: input.amplitude, phase: input.phase }, needMargin(output, input.rate));
+  if (typeof plan === "string") {
+    return { refused: kindOf(plan) };
+  }
+  const { start, latency, frequency, within, onset, steady, allowances } = plan;
+  return { start, latency, frequency, within, onset, steady, allowances };
+}
+
+/** `value` as an object, `undefined` when it is none (a primitive or `null`). */
+export function asRecord(value: unknown): object | undefined {
+  return typeof value === "object" && value !== null ? value : undefined;
+}
+
+/** The `index`-th of `values`, taken in turn. */
+function inTurn<T>(values: readonly [T, ...T[]], index: number): T {
+  const at = index % values.length;
+  return values.reduce((picked, value, place) => (place === at ? value : picked), values[0]);
+}
+
+/**
+ * The cases of the file for `rates`, in its order: at each rate, for each detector, the lowest
+ * whole frequency whose period fits the window (its lookahead held so that the window is at
+ * most {@link LOWEST_WINDOW} frames), one at 0.43 of the rate and an amplitude of 4, and one
+ * at 0.13 of the rate from its peak, at least the lowest that fits its window, the lookaheads
+ * taken in turn ({@link LOOKAHEADS}); then one refusal of each kind, at fixed frames.
+ */
+export function chosen(rates: readonly number[]): readonly Chosen[] {
+  const cases: Chosen[] = [];
+  const window = (lookahead: number, rate: number): number => framesOf(lookahead, rate) + 2;
+  rates.forEach((rate, rateAt) => {
+    DETECTORS.forEach((detector, detectorAt) => {
+      const pick = (offset: number): number => inTurn(LOOKAHEADS, rateAt + detectorAt + offset);
+      const narrower = window(1.5, rate) > LOWEST_WINDOW ? LOOKAHEAD_MS.lowest : 1.5;
+      const low = window(pick(0), rate) > LOWEST_WINDOW ? narrower : pick(0);
+      cases.push({
+        name: `${String(rate)}-${detector}-lowest-${String(low)}ms`,
+        input: { rate, detector, lookahead_ms: low, frequency: Math.ceil(rate / window(low, rate)), amplitude: inTurn(LOWEST_AMPLITUDES, rateAt), phase: 1 },
+        frames: undefined,
+      });
+      const high = pick(1);
+      cases.push({
+        name: `${String(rate)}-${detector}-near-nyquist-${String(high)}ms`,
+        input: { rate, detector, lookahead_ms: high, frequency: Math.round(rate * 0.43), amplitude: 4, phase: 0 },
+        frames: undefined,
+      });
+      const peak = pick(2);
+      cases.push({
+        name: `${String(rate)}-${detector}-from-its-peak-${String(peak)}ms`,
+        input: { rate, detector, lookahead_ms: peak, frequency: Math.max(Math.round(rate * 0.13), Math.ceil(rate / window(peak, rate))), amplitude: 1, phase: Math.PI / 2 },
+        frames: undefined,
+      });
+    });
+  });
+  const refused = (name: string, frequency: number, amplitude: number, phase: number, frames: number): Chosen => ({
+    name,
+    input: { rate: 48_000, detector: "standard", lookahead_ms: 1.5, frequency, amplitude, phase },
+    frames,
+  });
+  cases.push(
+    refused("refused-dc", 48_000, 1, 0, 4000),
+    refused("refused-nyquist", 72_000, 1, 1, 4000),
+    refused("refused-period", 500, 1, 0, 4000),
+    refused("refused-release", 1000, 0.89, Math.PI / 2, 4000),
+    refused("refused-measure", 1000, 1, 0, 156),
+    refused("refused-margin", 1000, 2 ** -126, 0, 4000),
+  );
+  return cases;
+}
+
+/**
+ * The vector of `chosen`, its plan given by `plan`: at its fixed frames, or at its plan's start
+ * plus {@link TAIL} frames, the start found from a plan over {@link PROBE} frames; a case refused
+ * over those keeps them.
+ */
+export function vectorOf(choice: Chosen, plan: (input: SettlingInput) => SettlingPlan): SettlingVector {
+  const at = (frames: number): SettlingVector => {
+    const input = { ...choice.input, frames };
+    return { name: choice.name, input, plan: plan(input) };
+  };
+  if (choice.frames !== undefined) {
+    return at(choice.frames);
+  }
+  const probed = at(PROBE);
+  return "start" in probed.plan ? at(probed.plan.start + TAIL) : probed;
+}
+
+/** The file's text for `vectors`, as it is committed: two-space JSON and a final newline. */
+export function vectorsText(vectors: readonly SettlingVector[]): string {
+  return `${JSON.stringify({ scheme: SCHEME, vectors }, null, 2)}\n`;
+}
+
+/**
+ * The sample rates of the test matrix `matrix` (`conformance/test-matrix.json`'s
+ * `sample_rates`).
+ * @throws {TypeError} When it holds no list of whole positive rates.
+ */
+export function matrixRates(matrix: unknown): readonly number[] {
+  const record = asRecord(matrix);
+  const rates: unknown = record === undefined ? undefined : Reflect.get(record, "sample_rates");
+  if (!Array.isArray(rates) || rates.length === 0) {
+    throw new TypeError("the test matrix holds no list of sample_rates");
+  }
+  return rates.map((rate: unknown) => {
+    if (typeof rate !== "number") {
+      throw new TypeError(`the test matrix holds a sample rate that is not a number: ${typeof rate}`);
+    }
+    if (!Number.isSafeInteger(rate) || rate <= 0) {
+      throw new TypeError(`the test matrix holds a sample rate that is not a whole positive number: ${String(rate)}`);
+    }
+    return rate;
+  });
+}
+
+/** The file's text for the rates of the test matrix `matrix`, each plan the oracle's. */
+export function settlingVectors(matrix: unknown): string {
+  return vectorsText(chosen(matrixRates(matrix)).map((choice) => vectorOf(choice, planOf)));
+}
+
+/** The command that writes the file, as a remedy names it. */
+export const WRITE_COMMAND = "pnpm --filter @poyetik/oracle settling-vectors";
+
+/**
+ * The vectors of the file's `text`, read only exactly as {@link vectorsText} writes them:
+ * of its scheme, a list of vectors, each of a name, an input and a plan, laid out as the
+ * generator lays them out.
+ * @throws {TypeError} When it is not, an emptied file among them, naming the command that
+ * writes it.
+ */
+export function readVectors(text: string): readonly unknown[] {
+  const refused = (why: string): TypeError => new TypeError(`spec/limited-settling-vectors.json ${why}: write it with the generator (see: ${WRITE_COMMAND})`);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw refused("is not JSON");
+  }
+  const record = asRecord(parsed);
+  if (record === undefined || Object.keys(record).join() !== "scheme,vectors") {
+    throw refused(`is not of the scheme ${SCHEME}`);
+  }
+  const scheme: unknown = Reflect.get(record, "scheme");
+  const vectors: unknown = Reflect.get(record, "vectors");
+  if (scheme !== SCHEME || !Array.isArray(vectors)) {
+    throw refused(`is not of the scheme ${SCHEME}`);
+  }
+  const shaped = vectors.filter((vector: unknown) => {
+    const fields = asRecord(vector);
+    return fields !== undefined && Object.keys(fields).join() === "name,input,plan";
+  });
+  if (shaped.length !== vectors.length || `${JSON.stringify({ scheme, vectors }, null, 2)}\n` !== text) {
+    throw refused("is not laid out as the generator writes it");
+  }
+  return vectors;
+}

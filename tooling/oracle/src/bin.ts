@@ -1,6 +1,7 @@
 /**
  * Entry point: `node src/bin.ts <conformance dir> <dir of exported WAV files>`, `node src/bin.ts
- * visual <visual conformance dir> <dir of exported images>`, or `node src/bin.ts help`.
+ * visual <visual conformance dir> <dir of exported images>`, `node src/bin.ts settling-vectors
+ * <test matrix>`, or `node src/bin.ts help`.
  */
 
 import { guardStreams, main } from "./cli.ts";

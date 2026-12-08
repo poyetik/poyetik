@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { settlingVectors } from "../src/settling.ts";
 import { parseVisualCase } from "../src/visual-inputs.ts";
 import { blessedReferences, exportedImages, imageHashOf, renders } from "./fixtures.ts";
 import { upTo } from "./repository.ts";
@@ -204,6 +205,37 @@ test("refuses a case file that is not UTF-8, with one error line naming it", asy
   expect(process.exitCode).toBe(1);
 });
 
+test("prints the settling vectors of a matrix on disk", async () => {
+  const matrix = { sample_rates: [8000] };
+  const file = join(dir, "matrix.json");
+  writeFileSync(file, JSON.stringify(matrix));
+  const { stdout, stderr } = await runBin(["settling-vectors", file]);
+  expect(stdout).toBe(settlingVectors(matrix));
+  expect(stderr).toBe("");
+  expect(process.exitCode).toBe(0);
+});
+
+test("writes the file through the package's settling-vectors script only when the command succeeds, keeping it otherwise", () => {
+  // The script itself, run by a shell from this package's folder, its two paths moved into the
+  // test's directory: a failure must leave the file as it was, never emptied by the redirect.
+  const manifest: unknown = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"));
+  const scripts: unknown = typeof manifest === "object" && manifest !== null ? Reflect.get(manifest, "scripts") : undefined;
+  const script: unknown = typeof scripts === "object" && scripts !== null ? Reflect.get(scripts, "settling-vectors") : undefined;
+  expect(script).toBe("node src/bin.ts settling-vectors ../../conformance/test-matrix.json > ../../spec/limited-settling-vectors.json.new && mv ../../spec/limited-settling-vectors.json.new ../../spec/limited-settling-vectors.json");
+  const matrix = join(dir, "matrix.json");
+  const file = join(dir, "vectors.json");
+  const run = (): ReturnType<typeof spawnSync> =>
+    spawnSync("sh", ["-c", String(script).replaceAll("../../conformance/test-matrix.json", matrix).replaceAll("../../spec/limited-settling-vectors.json", file)], { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8" });
+  writeFileSync(file, "the file as it was\n");
+  writeFileSync(matrix, JSON.stringify({ sample_rates: [0] }));
+  expect(run().status).toBe(1);
+  expect(readFileSync(file, "utf8")).toBe("the file as it was\n");
+  writeFileSync(matrix, JSON.stringify({ sample_rates: [8000] }));
+  expect(run().status).toBe(0);
+  expect(readFileSync(file, "utf8")).toBe(settlingVectors({ sample_rates: [8000] }));
+  expect(readdirSync(dir).sort()).toStrictEqual(["matrix.json", "vectors.json"]);
+});
+
 test("rejects a usage error with one error line and exit code 2", async () => {
   const { stdout, stderr } = await runBin(["conf"]);
   expect(stdout).toBe("");
@@ -217,12 +249,12 @@ test.each(["../", "./"])("names, in a usage error, a command that runs as writte
   expect(hint).toBeDefined();
   const [program = "", ...args] = (hint ?? "").split(" ");
   const ran = spawnSync(program, args, { cwd: fileURLToPath(new URL(directory, import.meta.url)), encoding: "utf8" });
-  expect([ran.status, ran.stdout, ran.stderr]).toStrictEqual([0, "usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts visual <visual conformance dir> <dir of exported images>\n       node src/bin.ts help\n(in tooling/oracle)\n", ""]);
+  expect([ran.status, ran.stdout, ran.stderr]).toStrictEqual([0, "usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts visual <visual conformance dir> <dir of exported images>\n       node src/bin.ts settling-vectors <test matrix>\n       node src/bin.ts help\n(in tooling/oracle)\n", ""]);
 });
 
 test("prints its usage on stdout when asked", async () => {
   const { stdout, stderr } = await runBin(["help"]);
-  expect(stdout).toBe("usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts visual <visual conformance dir> <dir of exported images>\n       node src/bin.ts help\n(in tooling/oracle)\n");
+  expect(stdout).toBe("usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts visual <visual conformance dir> <dir of exported images>\n       node src/bin.ts settling-vectors <test matrix>\n       node src/bin.ts help\n(in tooling/oracle)\n");
   expect(stderr).toBe("");
   expect(process.exitCode).toBe(0);
 });

@@ -3,12 +3,16 @@
 import { join, resolve } from "node:path";
 import { oneLine } from "@poyetik/config/one-line";
 import { judge, type Verdict } from "./oracle.ts";
+import { settlingVectors } from "./settling.ts";
 import { IMAGES_EXTENSION, judgeVisual, type Pieces } from "./visual-oracle.ts";
 import { MAX_VISUAL_CASE_BYTES } from "./visual-inputs.ts";
 
 /** Usage of the command, printed on stdout by `node src/bin.ts help`, run in tooling/oracle. */
 export const USAGE =
-  "usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts visual <visual conformance dir> <dir of exported images>\n       node src/bin.ts help\n(in tooling/oracle)";
+  "usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts visual <visual conformance dir> <dir of exported images>\n       node src/bin.ts settling-vectors <test matrix>\n       node src/bin.ts help\n(in tooling/oracle)";
+
+/** Largest test matrix, in bytes: 64 KiB, far above `conformance/test-matrix.json`. */
+export const MAX_MATRIX_BYTES = 64 * 1024;
 
 /** Largest visual `references.json`, in bytes: 1 MiB, as `visual-cli` reads it (`MAX_REFERENCES_BYTES`). */
 export const MAX_VISUAL_REFERENCES_BYTES = 1024 * 1024;
@@ -157,8 +161,10 @@ function isPair(args: readonly string[]): args is readonly [string, string] {
 }
 
 /**
- * Runs the oracle; returns the exit code: 0 when every case passes (or for `help`), 1
- * when a case fails or an input cannot be read, 2 for a usage error. Every error is one
+ * Runs the oracle, or with `settling-vectors <test matrix>` prints the shared limited-settling
+ * vectors for the matrix's rates (`settling.ts`); returns the exit code: 0 when every case
+ * passes (or for `help`, or the vectors printed), 1 when a case fails or an input cannot be
+ * read, 2 for a usage error. Every error is one
  * `error:` line, naming the file, or for a usage error the reason and where to read the
  * usage. Every verdict and error line is made safe by `oneLine`: what it quotes from the
  * corpus (a case name, a JSON key, a chunk id, the JSON parser's excerpt of a file) can
@@ -170,6 +176,23 @@ export function main(args: readonly string[], io: Io): number {
     return 0;
   }
   const [mode, ...rest] = args;
+  if (mode === "settling-vectors") {
+    const [matrix, ...more] = rest;
+    if (matrix === undefined || more.length > 0) {
+      io.err(`error: settling-vectors expects <test matrix>, got ${String(rest.length)} argument(s) (see: pnpm --filter @poyetik/oracle exec node src/bin.ts help)`);
+      return 2;
+    }
+    try {
+      const text = settlingVectors(readJson(io, matrix, MAX_MATRIX_BYTES));
+      for (const line of text.slice(0, -1).split("\n")) {
+        io.out(line);
+      }
+      return 0;
+    } catch (error) {
+      io.err(`error: ${oneLine(`settling vectors not written from ${matrix}: ${error instanceof Error ? error.message : String(error)}`)}`);
+      return 1;
+    }
+  }
   if (mode === "visual") {
     if (!isPair(rest)) {
       io.err(

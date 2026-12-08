@@ -8,13 +8,14 @@
     "./inputs": "./src/inputs.ts",
     "./visual-inputs": "./src/visual-inputs.ts"
   },
-  "description": "The independent conformance oracle, sharing no code with the engine: rereads the WAV files and images the native renderers wrote, recomputes their hashes and checks each against its mathematical definition; it reads the visual cases as visual-cli does, refusing the shared invalid corpus",
+  "description": "The independent conformance oracle, sharing no code with the engine: rereads the WAV files and images the native renderers wrote, recomputes their hashes and checks each against its definition; reads the visual cases as visual-cli does, refusing the shared invalid corpus; writes the settling vectors",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run --coverage",
     "oracle": "node src/bin.ts ../../conformance ../../target/conformance && node src/bin.ts visual ../../conformance/visual ../../target/visual-conformance",
-    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm oracle"
+    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm oracle",
+    "settling-vectors": "node src/bin.ts settling-vectors ../../conformance/test-matrix.json > ../../spec/limited-settling-vectors.json.new && mv ../../spec/limited-settling-vectors.json.new ../../spec/limited-settling-vectors.json"
   },
   "engines": {
     "node": ">=22.18"

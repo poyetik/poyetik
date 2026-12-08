@@ -5,6 +5,7 @@ import { firstUnsafe } from "@poyetik/config/one-line";
 import { describe, expect, test } from "vitest";
 import { MAX_VISUAL_REFERENCES_BYTES, USAGE, guardStreams, main, readExactText, readJson, shellWord, type Io } from "../src/cli.ts";
 import { RENDER_FORMATS } from "../src/format.ts";
+import { settlingVectors } from "../src/settling.ts";
 import { MAX_VISUAL_CASE_BYTES, parseVisualCase } from "../src/visual-inputs.ts";
 import { blessedReferences, exportedImages, imageHashOf, makeWav, once, renders, sineSamples, type Renders } from "./fixtures.ts";
 
@@ -205,7 +206,7 @@ describe("main", () => {
   });
 
   test("explains its arguments on stdout when asked", () => {
-    expect(USAGE).toBe("usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts visual <visual conformance dir> <dir of exported images>\n       node src/bin.ts help\n(in tooling/oracle)");
+    expect(USAGE).toBe("usage: node src/bin.ts <conformance dir> <dir of exported WAV files>\n       node src/bin.ts visual <visual conformance dir> <dir of exported images>\n       node src/bin.ts settling-vectors <test matrix>\n       node src/bin.ts help\n(in tooling/oracle)");
     const io = memory({});
     expect(main(["help"], io)).toBe(0);
     expect(io.lines).toStrictEqual([USAGE]);
@@ -342,6 +343,50 @@ describe("main, visual", () => {
     expect(main(["visual", "vis", "out"], io)).toBe(1);
     expect(io.lines).toStrictEqual([]);
     expect(io.errors).toStrictEqual(["error: ENOENT: out/b.rgba32f"]);
+  });
+});
+
+describe("main, settling-vectors", () => {
+  test("prints the vectors of the matrix's rates, line by line, the file's final newline the last line's", () => {
+    const matrix = { sample_rates: [8000] };
+    const io = memory({ "matrix.json": JSON.stringify(matrix) });
+    expect(main(["settling-vectors", "matrix.json"], io)).toBe(0);
+    expect(`${io.lines.join("\n")}\n`).toBe(settlingVectors(matrix));
+    expect(io.lines[0]).toBe("{");
+    expect(io.lines.at(-1)).toBe("}");
+    expect(io.errors).toStrictEqual([]);
+    expect(io.limits).toStrictEqual(new Map([["matrix.json", 64 * 1024]]));
+  });
+
+  test("refuses any count of arguments but one, as a usage error", () => {
+    for (const args of [["settling-vectors"], ["settling-vectors", "a.json", "b.json"]]) {
+      const io = memory({});
+      expect(main(args, io)).toBe(2);
+      expect(io.errors).toStrictEqual([`error: settling-vectors expects <test matrix>, got ${String(args.length - 1)} argument(s) (see: pnpm --filter @poyetik/oracle exec node src/bin.ts help)`]);
+      expect(io.lines).toStrictEqual([]);
+    }
+  });
+
+  test("names the matrix it cannot read or whose rates it refuses, printing nothing", () => {
+    const missing = memory({});
+    expect(main(["settling-vectors", "matrix.json"], missing)).toBe(1);
+    expect(missing.errors).toStrictEqual(["error: settling vectors not written from matrix.json: ENOENT: matrix.json"]);
+    const rates = memory({ "matrix.json": JSON.stringify({ sample_rates: [8000, 0.5] }) });
+    expect(main(["settling-vectors", "matrix.json"], rates)).toBe(1);
+    expect(rates.errors).toStrictEqual(["error: settling vectors not written from matrix.json: the test matrix holds a sample rate that is not a whole positive number: 0.5"]);
+    expect(rates.lines).toStrictEqual([]);
+    const thrown = memory({ "m\u001b[2J.json": "{}" });
+    expect(main(["settling-vectors", "m\u001b[2J.json"], thrown)).toBe(1);
+    expect(thrown.errors).toStrictEqual(["error: settling vectors not written from m\\u{1b}[2J.json: the test matrix holds no list of sample_rates"]);
+  });
+
+  test("names what is thrown even when it is not an Error of this realm", () => {
+    const io = { ...memory({}), readBytes: (): Uint8Array => {
+      throw runInNewContext("new Error('no matrix')");
+    } };
+    const errors: string[] = [];
+    expect(main(["settling-vectors", "matrix.json"], { ...io, err: (line) => errors.push(line) })).toBe(1);
+    expect(errors).toStrictEqual(["error: settling vectors not written from matrix.json: Error: no matrix"]);
   });
 });
 

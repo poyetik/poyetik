@@ -197,7 +197,7 @@ A channel rendered through the true-peak limiter (`limited`) is judged by a plan
 
 `limited-settling-vectors.json` holds the oracle's plans of sines through the true-peak limiter (`limitedPlan`, above). Its `scheme` is `limited-settling/1`, and each of its `vectors` has these fields:
 - `name`, unique;
-- `input`: the case. Its fields are `rate` (hertz), `frames`, `detector` (`standard`, `precise` or `mastering`), `lookahead_ms` (the lookahead and its maximum, the other settings the defaults), and the sine's `frequency` (hertz), `amplitude` and `phase` (radians at frame 0), each value exact in binary32 but the phase;
+- `input`: the case. Its fields are `rate` (hertz), `frames`, `detector` (`standard`, `precise` or `mastering`), `lookahead_ms` (the lookahead and its maximum, the other settings the defaults), and the sine's `frequency` (hertz), `amplitude` and `phase` (radians at frame 0), each value exact in binary32 but the phase in every case the engine renders (a refused case is planned only);
 - `plan`: the oracle's plan, given with the engine's margin on every need (`needMargin`). It is one of two forms:
   - a plan accepted: `start`, `latency`, the folded `frequency`, `within` (`lowest`, `highest`), `onset`, `steady`, and `allowances`, one `below` and `above` per render format, its numbers as JSON writes the oracle's binary64 values, the shortest that reads back to the same bits;
   - a plan refused: `refused`, the kind of the refusal. The kinds are `not-between-dc-and-nyquist`, `period-exceeds-window`, `release-not-derived`, `not-measurable` and `no-margin`, each told by the opening words of the oracle's refusal.
@@ -205,16 +205,18 @@ A channel rendered through the true-peak limiter (`limited`) is judged by a plan
 The vectors sweep every rate of the test matrix with every detector, three kinds of sine at each:
 - the lowest whole frequency whose period fits the window, its window held to 256 frames at most;
 - one at 0.43 of the rate and an amplitude of 4;
-- one at 0.13 of the rate starting at its peak (`π/2`), whose onset needs more than the steady sine. That is the case where the fast stage's release decides the start, and which `osc~` cannot render.
+- one starting at its peak (`π/2`), at 0.13 of the rate rounded to a whole frequency, or at the lowest whole frequency whose period fits its window when that is higher (at 8 kHz with a lookahead of 0.5 ms, 1,334 Hz rather than 1,040 Hz), whose onset needs more than the steady sine. That is the case where the fast stage's release decides the start, and which `osc~` cannot render.
 
-The lookahead takes 0.5, 1.5 and 5 ms in turn across them. Each case's frames are its start plus 4,096. One more vector holds each kind of refusal.
+The lookahead takes 0.5, 1.5 and 5 ms in turn across them. Each case's frames are its start plus 4,096 (`TAIL`). One more vector holds each kind of refusal, at fixed frames.
+
+Only the oracle writes the file: `pnpm --filter @poyetik/oracle settling-vectors` chooses the cases from the test matrix's rates (`chosen` in `tooling/oracle/src/settling.ts`, the source of the rules above), plans each and prints the file, `JSON.stringify` indented by two spaces and ended by a newline.
 
 Three suites read them:
-- The oracle's tests (`settling-vectors.test.ts`) hold every vector to `limitedPlan` exactly, and check the sweep's reach.
+- The oracle's tests (`settling-vectors.test.ts`) read the file only as the generator writes it (`readVectors`), hold its cases to the generator's choice for the matrix and every vector to `limitedPlan` exactly, and check the sweep's reach.
 - `audio-testkit`'s `limited_plans`, a second implementation of the derivation in Rust, derives every plan again from its input alone. It catches a mistake of either implementation, not one of the derivation itself, which `limited_settling` and review hold. The kind of a refusal, the start, the latency and the frequency must be exact. Every other number must lie within a bound the test derives from the oracle's own bound of a windowed coefficient, since the two languages' sines may differ by an ulp. Each decision a plan takes must lie farther from its boundary than those bounds. Its controls are sized apart from the bounds: every coefficient pushed by four times the oracle's bound of a windowed one moves the range beyond its bound with every detector, pushed by half of it stays within every bound with each windowed detector, and every bound lies below a cap of its family, so that each bound inflated by 2^10 fails in some vector.
 - `audio-testkit`'s `limited_settling` feeds each accepted vector's sine to the real limiter in each render format. From the plan's start on, every sample must lie within the plan's range and allowance of the limited sine, and every sample before the latency must be silence. This is the check a start derived too early for the engine fails. For every detector, a render must settle after its latency, so that a start at the latency would be refused.
 
-The values are the oracle's, written when the vectors were chosen. A change of the oracle that changes a plan changes its vector in the same commit, and the engine sweep holds the new start.
+A change of the oracle that changes a plan, or of the matrix's rates, writes the file again in the same commit, and the engine sweep holds the new start.
 
 ## Images
 

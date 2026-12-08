@@ -1020,7 +1020,8 @@ pub const PACKAGES: [Package; 8] = [
         // 1216; the first half holds 14 of the 18 mutants that timed out. The visual oracle's
         // sources, which that run did not hold, are split by their length until a run counts
         // them: `square.ts` and `image-hash.ts` in the first half, `visual-oracle.ts` in the
-        // second.
+        // second; the settling vectors' generator, `settling.ts`, in the second, whose sources
+        // timed out less.
         mutation_halves: &[
             &[
                 "src/limited.ts",
@@ -1038,6 +1039,7 @@ pub const PACKAGES: [Package; 8] = [
                 "src/visual-inputs.ts",
                 "src/wav.ts",
                 "src/cli.ts",
+                "src/settling.ts",
                 "src/signal.ts",
                 "src/files.ts",
                 "src/format.ts",

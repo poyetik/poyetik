@@ -1,29 +1,20 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { DETECTORS, LOOKAHEAD_MS } from "../src/inputs.ts";
-import { limitedPlan, needMargin } from "../src/limited.ts";
+import { REFUSALS, TAIL, chosen, matrixRates, planOf, readVectors, type SettlingInput } from "../src/settling.ts";
 import { upTo } from "./repository.ts";
 
 /**
  * The shared limited-settling vectors (`spec/limited-settling-vectors.json`, whose layout
  * `spec/measurements.md` gives under "Limited-settling vectors"): the oracle's plans of sines
- * through the limiter, held here to {@link limitedPlan} exactly, and by
+ * through the limiter, held here to the oracle's `limitedPlan` exactly, and to the cases its generator chooses,, and by
  * `crates/audio-testkit/tests/limited_settling.rs` to the real limiter, sample by sample from
  * each start on.
  */
-const VECTORS: unknown = JSON.parse(readFileSync(upTo("spec/limited-settling-vectors.json"), "utf8"));
+const TEXT = readFileSync(upTo("spec/limited-settling-vectors.json"), "utf8");
 
 /** The shared test matrix, whose rates the vectors sweep. */
 const MATRIX: unknown = JSON.parse(readFileSync(upTo("conformance/test-matrix.json"), "utf8"));
-
-/** Each kind of refusal a vector may name, and the words the oracle's refusal of that kind opens with. */
-const REFUSALS = {
-  "not-between-dc-and-nyquist": "the sine, folded to ",
-  "period-exceeds-window": "a period of the sine (",
-  "release-not-derived": "its onset needs a reduction of ",
-  "not-measurable": "it cannot be measured from frame ",
-  "no-margin": "its range leaves the fundamental no margin to be measured",
-} as const;
 
 /** A field of a JSON object, `undefined` when it is not one. */
 function field(json: unknown, key: string): unknown {
@@ -67,39 +58,63 @@ function detector(json: unknown): (typeof DETECTORS)[number] {
   return found;
 }
 
-/** The kind of the oracle's `refusal` ({@link REFUSALS}). */
-function kindOf(refusal: string): string {
-  const found = Object.entries(REFUSALS).find(([, opening]) => refusal.startsWith(opening));
-  if (found === undefined) {
-    throw new TypeError(`a refusal of no known kind: ${refusal}`);
-  }
-  return found[0];
-}
-
-/** The oracle's plan of a vector's input, as the vectors write it: the plan's fields, or its refusal's kind. */
-function planOf(input: unknown): unknown {
-  const output = { mode: "protected", lookahead: num(input, "lookahead_ms"), detector: detector(input) } as const;
-  const rate = num(input, "rate");
-  const plan = limitedPlan(output, rate, num(input, "frames"), { frequency: num(input, "frequency"), amplitude: num(input, "amplitude"), phase: num(input, "phase") }, needMargin(output, rate));
-  if (typeof plan === "string") {
-    return { refused: kindOf(plan) };
-  }
-  const { start, latency, frequency, within, onset, steady, allowances } = plan;
-  return { start, latency, frequency, within, onset, steady, allowances };
+/** A vector's input, read as the generator writes it. */
+function inputOf(vector: unknown): SettlingInput {
+  const input = field(vector, "input");
+  return { rate: num(input, "rate"), detector: detector(input), lookahead_ms: num(input, "lookahead_ms"), frequency: num(input, "frequency"), amplitude: num(input, "amplitude"), phase: num(input, "phase"), frames: num(input, "frames") };
 }
 
 describe("the shared limited-settling vectors", { timeout: 60_000 }, () => {
-  const vectors = list(VECTORS, "vectors");
+  const vectors = readVectors(TEXT);
 
-  test("are of their scheme, each named once, each of an input and a plan", () => {
-    expect(text(VECTORS, "scheme")).toBe("limited-settling/1");
+  test("are each named once", () => {
     const names = vectors.map((vector) => text(vector, "name"));
     expect(new Set(names).size).toBe(names.length);
-    expect(vectors.filter((vector) => typeof vector !== "object" || vector === null || Object.keys(vector).join() !== "name,input,plan")).toStrictEqual([]);
+  });
+
+  test("reads the vectors only as the oracle's settling-vectors command writes them", () => {
+    const refusal = (why: string): TypeError => new TypeError(`spec/limited-settling-vectors.json ${why}: write it with the generator (see: pnpm --filter @poyetik/oracle settling-vectors)`);
+    expect(() => readVectors("")).toThrow(refusal("is not JSON"));
+    expect(() => readVectors(TEXT.trimEnd())).toThrow(refusal("is not laid out as the generator writes it"));
+    expect(() => readVectors(JSON.stringify(JSON.parse(TEXT)))).toThrow(refusal("is not laid out as the generator writes it"));
+    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/2", vectors: [] }, null, 2)}\n`)).toThrow(refusal("is not of the scheme limited-settling/1"));
+    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/1", vectors: [], more: 1 }, null, 2)}\n`)).toThrow(refusal("is not of the scheme limited-settling/1"));
+    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/1", vectors: {} }, null, 2)}\n`)).toThrow(refusal("is not of the scheme limited-settling/1"));
+    expect(() => readVectors("[]\n")).toThrow(refusal("is not of the scheme limited-settling/1"));
+    expect(() => readVectors("5\n")).toThrow(refusal("is not of the scheme limited-settling/1"));
+    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/1", vectors: [5] }, null, 2)}\n`)).toThrow(refusal("is not laid out as the generator writes it"));
+    expect(() => readVectors("null\n")).toThrow(refusal("is not of the scheme limited-settling/1"));
+    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/1", vectors: [null] }, null, 2)}\n`)).toThrow(refusal("is not laid out as the generator writes it"));
+    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/1", vectors: [{ name: "a", plan: {}, input: {} }] }, null, 2)}\n`)).toThrow(refusal("is not laid out as the generator writes it"));
+    expect(readVectors(`${JSON.stringify({ scheme: "limited-settling/1", vectors: [] }, null, 2)}\n`)).toStrictEqual([]);
+  });
+
+  test("holds the cases the generator chooses for the matrix, each rendered past its start by the tail", () => {
+    const choices = chosen(matrixRates(MATRIX));
+    expect(vectors.map((vector) => text(vector, "name"))).toStrictEqual(choices.map((choice) => choice.name));
+    // Compared as JSON text, so that the order of the fields is the generator's too.
+    expect(
+      vectors.filter((vector, index) => {
+        const choice = choices[index];
+        const start = field(field(vector, "plan"), "start");
+        const frames = choice?.frames ?? (typeof start === "number" ? start + TAIL : undefined);
+        return choice === undefined || frames === undefined || JSON.stringify(field(vector, "input")) !== JSON.stringify({ ...choice.input, frames });
+      }),
+    ).toStrictEqual([]);
+  });
+
+  test("hold each lowest case at the lowest whole frequency whose period fits the window: one hertz less is refused for its period", () => {
+    const lowest = vectors.filter((vector) => text(vector, "name").includes("-lowest-")).map(inputOf);
+    expect(lowest).toHaveLength(list(MATRIX, "sample_rates").length * DETECTORS.length);
+    expect(lowest.filter((input) => !("start" in planOf(input)) || JSON.stringify(planOf({ ...input, frequency: input.frequency - 1 })) !== JSON.stringify({ refused: "period-exceeds-window" }))).toStrictEqual([]);
+  });
+
+  test("give every value of an input the engine renders exactly in binary32, but the phase", () => {
+    expect(vectors.filter((vector) => field(field(vector, "plan"), "refused") === undefined).map(inputOf).filter((input) => [input.rate, input.lookahead_ms, input.frequency, input.amplitude, input.frames].some((value) => Math.fround(value) !== value))).toStrictEqual([]);
   });
 
   test.each(vectors.map((vector) => [text(vector, "name"), vector] as const))("holds %s to the oracle's plan, exactly", (_name, vector) => {
-    expect(planOf(field(vector, "input"))).toStrictEqual(field(vector, "plan"));
+    expect(JSON.stringify(planOf(inputOf(vector)))).toBe(JSON.stringify(field(vector, "plan")));
   });
 
   test("sweep every rate of the matrix with every detector, both ends of the lookahead, a sine from its peak, and every refusal", () => {
@@ -111,13 +126,9 @@ describe("the shared limited-settling vectors", { timeout: 60_000 }, () => {
     // From its peak, the onset needs more than the steady sine: the fast stage's release decides the start.
     const fromPeak = accepted.filter((input) => num(input, "phase") === Math.PI / 2);
     expect(new Set(fromPeak.map(detector))).toStrictEqual(new Set(DETECTORS));
+    // Each from its peak is the case its name keeps for: an onset that needs more than the steady sine.
+    expect(vectors.filter((vector) => text(vector, "name").includes("-from-its-peak-") && !(num(field(vector, "plan"), "onset") > num(field(vector, "plan"), "steady"))).map((vector) => text(vector, "name"))).toStrictEqual([]);
     const refused = vectors.map((vector) => field(field(vector, "plan"), "refused")).filter((kind) => kind !== undefined);
     expect(new Set(refused)).toStrictEqual(new Set(Object.keys(REFUSALS)));
-  });
-
-  test("tells each refusal by its opening words, and no other", () => {
-    expect(kindOf("its range leaves the fundamental no margin to be measured")).toBe("no-margin");
-    expect(kindOf("a period of the sine (96 frames) does not fit the limiter's window (74 frames)")).toBe("period-exceeds-window");
-    expect(() => kindOf("an unknown refusal")).toThrow(new TypeError("a refusal of no known kind: an unknown refusal"));
   });
 });
