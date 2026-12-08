@@ -1,6 +1,6 @@
 import { Server } from "node:net";
 import { afterEach, expect, test, vi } from "vitest";
-import { freePort, inTurn, portIn, systemPort } from "../playwright.ts";
+import { emulation, freePort, inTurn, portIn, SHARED, systemPort, UNEMULATED } from "../playwright.ts";
 
 /** The variable these tests choose a port in: one no real run uses. */
 const VARIABLE = "POYETIK_CONFIG_TEST_PORT";
@@ -156,4 +156,34 @@ test("takes the values in turn", () => {
   const values = ["a", "b", "c"] as const;
   expect([0, 1, 2, 3, 4, 5, 7].map((index) => inTurn(values, index))).toStrictEqual(["a", "b", "c", "a", "b", "c", "b"]);
   expect(inTurn(["only"], 5)).toBe("only");
+});
+
+test("names the unemulated time zone and locale as the CI runner and Playwright have them", () => {
+  expect(UNEMULATED).toStrictEqual({ timezoneId: "UTC", locale: "en-US" });
+});
+
+test("emulates in turn a time zone and a locale of the matrix, never the unemulated ones", () => {
+  const zones = ["UTC", "Pacific/Kiritimati", "America/Adak"];
+  const locales = ["ar-EG", "en-US", "de-DE", "ja-JP"];
+  expect([0, 1, 2, 3, 4].map((index) => emulation(zones, locales, index))).toStrictEqual([
+    { timezoneId: "Pacific/Kiritimati", locale: "ar-EG" },
+    { timezoneId: "America/Adak", locale: "de-DE" },
+    { timezoneId: "Pacific/Kiritimati", locale: "ja-JP" },
+    { timezoneId: "America/Adak", locale: "ar-EG" },
+    { timezoneId: "Pacific/Kiritimati", locale: "de-DE" },
+  ]);
+});
+
+test("refuses a matrix with no time zone or no locale but the unemulated ones", () => {
+  const refusal = new RangeError("the test matrix needs a time zone other than UTC and a locale other than en-US");
+  expect(() => emulation(["UTC"], ["de-DE"], 0)).toThrow(refusal);
+  expect(() => emulation(["America/Adak"], ["en-US"], 0)).toThrow(refusal);
+  expect(() => emulation([], ["de-DE"], 0)).toThrow(refusal);
+  expect(() => emulation(["America/Adak"], [], 0)).toThrow(refusal);
+  // One value besides is enough.
+  expect(emulation(["UTC", "America/Adak"], ["en-US", "de-DE"], 1)).toStrictEqual({ timezoneId: "America/Adak", locale: "de-DE" });
+});
+
+test("shares one browser at a time, no retry, no focused test and one line per test", () => {
+  expect(SHARED).toStrictEqual({ forbidOnly: true, retries: 0, reporter: "list", workers: 1 });
 });

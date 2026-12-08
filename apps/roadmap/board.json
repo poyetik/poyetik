@@ -732,7 +732,7 @@
         },
         {
           "title": "Playwright projects: the WebKit and mobile WebKit projects use default time zone and locale, so their emulation cannot be seen to work; give each a non-default value. The roadmap config does not set workers like the others, and fixed preview ports remain; share the settings",
-          "done": false
+          "done": true
         },
         {
           "title": "Playground failure paths: a failure while playing cuts the sound with no fade; the fade-out starts from a stale gain value read on the main thread; a second refused Resume re-renders nothing; a Resume waiting for an audio clock that is no time shows no change (show a Resuming… state, audited in every state); fix each with a test",

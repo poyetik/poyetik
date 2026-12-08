@@ -1,20 +1,11 @@
 import { defineConfig, devices } from "@playwright/test";
-import { freePort, inTurn } from "@poyetik/config/playwright";
+import { emulation, freePort, SHARED } from "@poyetik/config/playwright";
 import { LOCALES, TIME_ZONES } from "./test/matrix.ts";
 
 /** Port of the preview server for this run, shared by the main process and its workers. */
 const PORT = await freePort("PLAYGROUND_E2E_PORT", "localhost");
 /** Root URL of the preview server, the base of every page the tests open. */
 const URL = `http://localhost:${String(PORT)}/`;
-
-/**
- * The time zone and locale of the `index`-th project, taken in turn from the shared test
- * matrix, so that the projects spread over its values instead of running at the
- * machine's (see the end-to-end test that checks them).
- */
-function environment(index: number): { timezoneId: string; locale: string } {
-  return { timezoneId: inTurn(TIME_ZONES, index), locale: inTurn(LOCALES, index) };
-}
 
 // Chromium has a GPU only with WebGPU enabled ({@link CHROMIUM_GPU}), so that the square's
 // GPU path runs in every check; and runs as the
@@ -43,19 +34,13 @@ const CHROMIUM_GPU: readonly string[] =
 
 export default defineConfig({
   testDir: "e2e",
-  forbidOnly: true,
-  // One browser at a time: on an idle machine, macOS slows down background processes, and
-  // browsers run in parallel then timed out at random (live captures, clicks). Serial runs
-  // passed every time, idle or not, and the whole suite still takes seconds.
-  workers: 1,
-  retries: 0,
-  reporter: "list",
+  ...SHARED,
   use: { baseURL: URL },
   webServer: { command: `pnpm exec vite preview --port ${String(PORT)} --strictPort`, url: URL, reuseExistingServer: false },
   projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"], channel: "chromium", launchOptions: { args: ["--disable-audio-output", ...CHROMIUM_GPU] }, ...environment(0) } },
-    { name: "firefox", use: { ...devices["Desktop Firefox"], ...environment(1) } },
-    { name: "webkit", use: { ...devices["Desktop Safari"], ...environment(2) } },
-    { name: "mobile-webkit", use: { ...devices["iPhone 15"], ...environment(3) } },
+    { name: "chromium", use: { ...devices["Desktop Chrome"], channel: "chromium", launchOptions: { args: ["--disable-audio-output", ...CHROMIUM_GPU] }, ...emulation(TIME_ZONES, LOCALES, 0) } },
+    { name: "firefox", use: { ...devices["Desktop Firefox"], ...emulation(TIME_ZONES, LOCALES, 1) } },
+    { name: "webkit", use: { ...devices["Desktop Safari"], ...emulation(TIME_ZONES, LOCALES, 2) } },
+    { name: "mobile-webkit", use: { ...devices["iPhone 15"], ...emulation(TIME_ZONES, LOCALES, 3) } },
   ],
 });

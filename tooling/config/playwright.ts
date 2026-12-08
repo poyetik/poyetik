@@ -69,3 +69,33 @@ export async function freePort(variable: string, host: string, listen: ListenOnc
 export function inTurn<T>(values: readonly [T, ...T[]], index: number): T {
   return values.reduce((chosen, value, at) => (at === index % values.length ? value : chosen), values[0]);
 }
+
+/**
+ * The time zone and the locale a browser of the end-to-end tests has when no project sets
+ * them: the CI runner's time zone and Playwright's default locale. A project emulating
+ * either could not be seen to take effect there, so no project takes them.
+ */
+export const UNEMULATED = { timezoneId: "UTC", locale: "en-US" } as const;
+
+/**
+ * The time zone and the locale of the `index`-th project of a configuration, each taken in
+ * turn from the test matrix's `timeZones` and `locales` without {@link UNEMULATED}'s, so
+ * that the projects spread over the matrix and every one of them is seen to emulate both.
+ * @throws {RangeError} when either list holds no other value.
+ */
+export function emulation(timeZones: readonly string[], locales: readonly string[], index: number): { timezoneId: string; locale: string } {
+  const [zone, ...zones] = timeZones.filter((value) => value !== UNEMULATED.timezoneId);
+  const [tag, ...tags] = locales.filter((value) => value !== UNEMULATED.locale);
+  if (zone === undefined || tag === undefined) {
+    throw new RangeError(`the test matrix needs a time zone other than ${UNEMULATED.timezoneId} and a locale other than ${UNEMULATED.locale}`);
+  }
+  return { timezoneId: inTurn([zone, ...zones], index), locale: inTurn([tag, ...tags], index) };
+}
+
+/**
+ * The settings every package's Playwright configuration shares: a focused test fails the
+ * run, nothing is retried, one line per test, and one browser at a time. On an idle
+ * machine, macOS slows down background processes, and browsers run in parallel then timed
+ * out at random (live captures, clicks); serial runs passed every time, idle or not.
+ */
+export const SHARED = { forbidOnly: true, retries: 0, reporter: "list", workers: 1 } as const;

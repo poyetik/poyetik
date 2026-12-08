@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page, type PlaywrightWorkerOptions } from "@playwright/test";
+import { UNEMULATED } from "@poyetik/config/playwright";
 import { PageModule } from "@poyetik/web-page/page";
 import { CSP } from "../csp.ts";
 import { type SquareNow, clockSamples, recordRepaints, squareNow as readSquare } from "./audio-clock.ts";
@@ -925,6 +926,8 @@ test("runs in a time zone and a locale of the test matrix, not the machine's", a
   const { timezoneId, locale } = testInfo.project.use;
   expect(TIME_ZONES).toContain(timezoneId);
   expect(LOCALES).toContain(locale);
+  // Neither the time zone nor the locale a browser has unemulated: the emulation can be seen.
+  expect([timezoneId === UNEMULATED.timezoneId, locale === UNEMULATED.locale]).toStrictEqual([false, false]);
   await page.goto("./?muted");
   // The emulation took effect in the page itself.
   expect(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe(timezoneId);
