@@ -224,7 +224,7 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Every root of both libraries denies its lints; every `no_std` crate built for every portability target or listed",
     "Cargo configuration: no build flag, a locked alias, the GPU workspace sharing the root's settings",
     "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an error whole; a crate forcing a host mode runs its laws optimized",
-    "The tests of each crate read only its declared test data; each Rust command-line tool's tests read the shared vectors",
+    "The tests of each crate read only its declared test data; each Rust command-line tool's tests read the shared vectors; every decimal of the JSON files is read exactly",
     "Tests turned off only where no test can hide, doc tests kept, each compile_fail \
              naming its error code",
     "Every function a review or a specification names exists, each review naming its test; each reader of a file only a tool writes is named in the index",
@@ -1036,6 +1036,8 @@ fn runs_every_step_and_reports_success() {
         + library_lints_reads()
         + conflict_gate_reads()
         + text_gate_operations()
+        // The decimals gate's listing of the JSON files and its read of each.
+        + crate::tests::decimals_gate_operations()
         + visual_reads()
         + added_package_operations()
         // Each package's TypeScript sources, read by the shared constants gate, and those a
@@ -3157,7 +3159,7 @@ fn runs_the_static_gates_of_the_full_check_alone() {
             "Every root of both libraries denies its lints; every `no_std` crate built for every portability target or listed",
             "Cargo configuration: no build flag, a locked alias, the GPU workspace sharing the root's settings",
             "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an error whole; a crate forcing a host mode runs its laws optimized",
-            "The tests of each crate read only its declared test data; each Rust command-line tool's tests read the shared vectors",
+            "The tests of each crate read only its declared test data; each Rust command-line tool's tests read the shared vectors; every decimal of the JSON files is read exactly",
             "Tests turned off only where no test can hide, doc tests kept, each compile_fail \
              naming its error code",
             "Every function a review or a specification names exists, each review naming its test; each reader of a file only a tool writes is named in the index",

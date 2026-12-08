@@ -1097,10 +1097,93 @@ fn holds_the_features_crates_rely_on_real_cargo_metadata_lists() {
             "audio-patch: its dependency on serde_json does not request `float_roundtrip`, \
              which it relies on: add `features = [\"float_roundtrip\"]` to it in its Cargo.toml",
             "audio-host: no development dependency on serde_json, whose `float_roundtrip` it \
-             relies on (RELIED_FEATURES)"
+             relies on (RELIED_FEATURES)",
+            &every_dependent("audio-hash", "normal"),
+            &every_dependent("visual-hash", "normal"),
+            &every_dependent("visual-cli", "normal"),
         ]),
-        "audio-cli requests it; audio-patch requests another feature only; audio-host has no \
-         serde_json"
+        "audio-cli requests it; audio-patch requests another feature only, said once, by its \
+         row; audio-host has no serde_json; audio-hash, visual-hash and visual-cli request none"
+    );
+}
+
+/// What the features gate says of `krate`, whose `kind` dependency on `serde_json` requests no
+/// `float_roundtrip` ([`crate::dependencies::EVERY_DEPENDENT_FEATURES`]).
+fn every_dependent(krate: &str, kind: &str) -> String {
+    format!(
+        "{krate}: its {kind} dependency on serde_json does not request `float_roundtrip`, which \
+         every crate depending on serde_json requests itself (EVERY_DEPENDENT_FEATURES): add \
+         `features = [\"float_roundtrip\"]` to it in its Cargo.toml"
+    )
+}
+
+#[test]
+fn refuses_every_dependency_on_serde_json_that_leaves_float_roundtrip_to_others() {
+    // The crates of RELIED_FEATURES, each requesting it, then one more crate.
+    let held = r#"{"name":"audio-cli","dependencies":[{"name":"serde_json","kind":null,"features":["float_roundtrip"]}]},{"name":"audio-patch","dependencies":[{"name":"serde_json","kind":null,"features":["float_roundtrip"]}]},{"name":"audio-host","dependencies":[{"name":"serde_json","kind":"dev","features":["float_roundtrip"]}]}"#;
+    let gate = |dependencies: &str| {
+        crate::features_gate(&format!(
+            r#"{{"packages":[{held},{{"name":"audio-core","dependencies":[{dependencies}]}}]}}"#
+        ))
+    };
+    for (dependencies, what) in [
+        ("", "no dependency"),
+        (
+            r#"{"name":"serde","kind":null,"features":[]}"#,
+            "another dependency, requesting nothing",
+        ),
+        (
+            r#"{"name":"serde_json","kind":"dev","features":["float_roundtrip"]}"#,
+            "its tests' dependency requesting it",
+        ),
+        (
+            r#"{"name":"serde_json","kind":null,"features":["alloc","float_roundtrip"]}"#,
+            "its code's, beside another",
+        ),
+    ] {
+        assert_eq!(gate(dependencies), Ok(()), "{what}");
+    }
+    for (dependencies, kind, what) in [
+        (
+            r#"{"name":"serde_json","kind":"dev"}"#,
+            "dev",
+            "no features listed",
+        ),
+        (
+            r#"{"name":"serde_json","kind":"dev","features":[]}"#,
+            "dev",
+            "its tests', none",
+        ),
+        (
+            r#"{"name":"serde_json","kind":null,"features":["alloc"]}"#,
+            "normal",
+            "its code's, another only",
+        ),
+        (
+            r#"{"name":"serde_json","kind":"build","features":["float"]}"#,
+            "build",
+            "a build dependency, a name like it",
+        ),
+        (
+            r#"{"name":"serde_json","kind":"dev","features":[1]}"#,
+            "dev",
+            "not a name",
+        ),
+    ] {
+        assert_eq!(
+            gate(dependencies),
+            features_failed(&[&every_dependent("audio-core", kind)]),
+            "{what}"
+        );
+    }
+    // Two dependencies of two kinds, each without it: both said.
+    assert_eq!(
+        gate(r#"{"name":"serde_json","kind":null},{"name":"serde_json","kind":"dev"}"#),
+        features_failed(&[
+            &every_dependent("audio-core", "normal"),
+            &every_dependent("audio-core", "dev"),
+        ]),
+        "each kind"
     );
 }
 

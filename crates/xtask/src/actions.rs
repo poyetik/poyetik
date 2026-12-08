@@ -23,6 +23,7 @@ use crate::{
         TreeState, coverage_gate, coverage_locality, measure, tree_gate, tree_state,
         ts_coverage_gate,
     },
+    decimals::decimals_gate,
     dependencies::{
         BUILD_TIME_REVIEWED, DEPENDENCIES_REVIEWED, build_time_gate, dependency_gate,
         features_gate, library_gate, merged_metadata, metadata_command, pin_gate,
@@ -85,7 +86,7 @@ use crate::{
     workspace::{
         CargoWorkspace, EQUIVALENT_REVIEWED, Extent, GPU_MUTANTS_REPORT, GPU_UNVIABLE_REPORT,
         GPU_WORKSPACE, Mode, OnFailure, PACKAGES, Package, RUST_CRATES, UNVIABLE_REPORT,
-        UNVIABLE_REVIEWED, code_sources, library_lints_gate, no_std_portability_gate,
+        UNVIABLE_REVIEWED, code_sources, json_sources, library_lints_gate, no_std_portability_gate,
         package_jsons, source_kinds_gate, stryker_sources, ts_sources,
     },
 };
@@ -331,12 +332,17 @@ fn test_code(runner: &mut dyn Runner) -> Result<(), Failure> {
 
 /// Reads the tracked Rust files, then checks the test data their tests read
 /// ([`test_data_gate`]) and that each tool's read the vectors of escaped messages
-/// ([`safe_vectors_gate`]).
+/// ([`safe_vectors_gate`]); then reads the tracked JSON files ([`json_sources`]), the
+/// shared vectors and cases among them, and checks that their decimals are read exactly
+/// ([`decimals_gate`]).
 fn test_data(runner: &mut dyn Runner) -> Result<(), Failure> {
     let sources = rust_sources(runner)?;
+    let json = list_tracked(runner, &json_sources(), "the JSON files")?;
+    let json = read_all(runner, json)?;
     all_of([
         test_data_gate(&sources),
         safe_vectors_gate(&sources, &RUST_CRATES, &ESCAPED_ELSEWHERE),
+        decimals_gate(&json),
     ])
 }
 

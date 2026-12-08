@@ -216,6 +216,13 @@ pub fn code_sources() -> Vec<&'static str> {
     sources_where(|kind| !matches!(kind.role, SourceRole::Other(_)))
 }
 
+/// The tracked JSON files (git pathspecs), whose decimals [`decimals_gate`](crate::decimals_gate)
+/// reads.
+#[must_use]
+pub fn json_sources() -> Vec<&'static str> {
+    sources_where(|kind| kind.reading == Reading::Json)
+}
+
 /// The tracked TypeScript and JavaScript sources (git pathspecs): every language a
 /// package's coverage and mutation testing could reach.
 #[must_use]

@@ -22,7 +22,7 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 # The patch reader and the real boxes, for the laws of reading patches (tests/parse_laws.rs).
 audio-boxes = { path = "../audio-boxes" }
 audio-patch = { path = "../audio-patch" }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [lints]
 workspace = true

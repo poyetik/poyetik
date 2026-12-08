@@ -19,7 +19,7 @@ audio-testkit = { path = "../audio-testkit" }
 # The exact references of the tests compute their sines directly, not through the math
 # layer of the code under test.
 libm = { workspace = true }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
 # Forces a host that flushes subnormal numbers, to measure the oscillator's output rounded
 # just below the smallest normal under each host's flush mode. fpenv builds on x86_64 and
 # aarch64 only, so this crate's unit tests do too, as audio-core's (#24 step 159); a test run

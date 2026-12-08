@@ -1565,6 +1565,14 @@ fn test_code_rules() -> Vec<Rule> {
             },
         ),
         (
+            "decimals_gate",
+            Action::TestDataGate,
+            "step: every decimal of the tracked JSON files is read exactly, with the digits its value needs: spec/x.json: `1.0000000000000001` has more significant digits than its value needs: write `1e0`",
+            |fake| {
+                put(fake, "spec/x.json", "{\"a\": 1.0000000000000001}\n");
+            },
+        ),
+        (
             "unviable_names_gate",
             Action::UnviableNamesGate,
             "mutants-unviable.txt:1: names `a_test_now_gone`, which no Rust source defines as a function: a review names the test that kills its viable variant as it is now\nmutants-unviable.txt:1: its reason names no test: a review names the test that kills its mutant's viable variant\nstep: 2 gates failed, listed above",
@@ -2407,7 +2415,7 @@ const HISTORY_GATES: &[&str] = &[
 const fn gates_of(action: &Action) -> &'static [&'static str] {
     match action {
         Action::TestCodeGate => &TEST_CODE_GATES,
-        Action::TestDataGate => &["test_data_gate", "safe_vectors_gate"],
+        Action::TestDataGate => &["test_data_gate", "safe_vectors_gate", "decimals_gate"],
         Action::UntestedTargetsGate => &["untested_targets_gate", "compile_fail_codes_gate"],
         Action::UnviableNamesGate => &[
             "unviable_names_gate",
@@ -2799,10 +2807,11 @@ fn stops_each_gate_at_whichever_read_fails() {
     // 2026-11-30). Each source the fake gives a split package beyond its one adds twelve:
     // eleven, and the history gate's read of every tracked text file (counted on a run,
     // 2026-12-04). The vendored gate's reads of the root manifest and the GPU lock, and its
-    // capture of cargo's metadata, failing two ways, add five more (2026-12-08).
+    // capture of cargo's metadata, failing two ways, add five more (2026-12-08). The decimals
+    // gate's listing of the JSON files and its read of each fail one way each.
     assert_eq!(
         calls,
-        1580 + 12 * crate::tests::extra_fake_sources(),
+        1580 + 12 * crate::tests::extra_fake_sources() + crate::tests::decimals_gate_operations(),
         "every way each gate's calls fail"
     );
 }

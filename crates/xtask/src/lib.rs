@@ -24,6 +24,7 @@ mod constructors;
 mod corpus;
 mod counts;
 mod coverage;
+mod decimals;
 mod dependencies;
 mod exact_errors;
 mod float;
@@ -83,6 +84,7 @@ pub use corpus::{
 };
 pub use counts::list_counts_gate;
 pub use coverage::{TreeState, coverage_gate, tree_gate, ts_coverage_gate};
+pub use decimals::decimals_gate;
 pub use dependencies::{
     BIT_DEFINING, BUILD_TIME_REVIEWED, CARGO_CONFIG, DEPENDENCIES_REVIEWED, NPM_FIELDS,
     build_time_gate, dependency_gate, features_gate, library_gate, merged_metadata,
@@ -204,9 +206,9 @@ pub use workspace::{
     PORTABILITY_TARGETS, Package, RUST_CRATES, Reading, RustCrate, SOURCE_KINDS,
     STRYKER_INCREMENTAL, SourceKind, SourceRole, UNVIABLE_REPORT, UNVIABLE_REVIEWED,
     UNVIABLE_UPLOAD, VISUAL_EXPORT, WASM_PACKAGES, WASM_TARGET, build_outputs, code_sources,
-    crates_in, library_lints_gate, mutation_jobs, needed_builds, no_std_portability_gate,
-    package_jsons, reading_of, source_kinds, source_kinds_gate, stryker_sources, ts_sources,
-    typescript_reports,
+    crates_in, json_sources, library_lints_gate, mutation_jobs, needed_builds,
+    no_std_portability_gate, package_jsons, reading_of, source_kinds, source_kinds_gate,
+    stryker_sources, ts_sources, typescript_reports,
 };
 
 #[cfg(test)]

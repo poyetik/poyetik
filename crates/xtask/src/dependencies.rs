@@ -569,7 +569,8 @@ impl DependencyKind {
 /// `audio-cli` (a case's numbers), the patch reader `audio-patch` (a parameter's value) and
 /// the tests of `audio-host`, which read the conformance cases and the live vector's settings
 /// they render. `visual-cli`, the other case reader, reads only integers (a rate, a size, a
-/// count), so it relies on no feature of a number's reading.
+/// count), so it relies on no feature of a number's reading; it requests this one with every
+/// crate depending on `serde_json` ([`EVERY_DEPENDENT_FEATURES`]).
 pub(crate) const RELIED_FEATURES: [ReliedFeature; 3] = [
     ReliedFeature {
         krate: "audio-cli",
@@ -591,10 +592,21 @@ pub(crate) const RELIED_FEATURES: [ReliedFeature; 3] = [
     },
 ];
 
-/// Checks that each crate requests the features it relies on (`RELIED_FEATURES`) itself.
+/// The features every crate depending on a dependency requests itself, of every kind of
+/// dependency ([`features_gate`]): `serde_json`'s `float_roundtrip`, since every reader of the
+/// shared files reads their decimals, and its default parser is not correctly rounded (it
+/// read `1.942890293094024e-14` an ulp off): a crate built alone (`cargo test -p`), where no
+/// other crate unifies the feature in, would read other values than the workspace's build,
+/// the oracle and the browsers.
+pub(crate) const EVERY_DEPENDENT_FEATURES: [(&str, &str); 1] = [("serde_json", "float_roundtrip")];
+
+/// Checks that each crate requests the features it relies on (`RELIED_FEATURES`) itself, and
+/// that every crate depending on one of `EVERY_DEPENDENT_FEATURES` requests its feature.
 ///
 /// In `metadata` (the output of [`metadata_command`]), the crate's dependency of the kind it
-/// relies on the feature through lists the feature among those its manifest requests.
+/// relies on the feature through lists the feature among those its manifest requests; and
+/// every dependency of every crate on a dependency of `EVERY_DEPENDENT_FEATURES`, of any
+/// kind, lists its feature (one a row of `RELIED_FEATURES` holds is reported by it alone).
 ///
 /// # Errors
 ///
@@ -645,6 +657,43 @@ pub fn features_gate(metadata: &str) -> Result<(), Failure> {
                 relied.krate, relied.dependency, relied.feature, relied.feature
             )),
             Some(true) => {}
+        }
+    }
+    for (name, krate) in &packages {
+        let dependencies = krate
+            .get("dependencies")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten();
+        for dependency in dependencies {
+            let text = |key: &str| dependency.get(key).and_then(serde_json::Value::as_str);
+            let Some((wanted, feature)) = EVERY_DEPENDENT_FEATURES
+                .into_iter()
+                .find(|&(wanted, _)| text("name") == Some(wanted))
+            else {
+                continue;
+            };
+            let held = RELIED_FEATURES.iter().any(|relied| {
+                relied.krate == name
+                    && relied.dependency == wanted
+                    && relied.feature == feature
+                    && relied.kind.metadata() == text("kind")
+            });
+            let requested = dependency
+                .get("features")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|requested| requested.as_str() == Some(feature));
+            if !held && !requested {
+                problems.push(format!(
+                    "{name}: its {} dependency on {wanted} does not request `{feature}`, which \
+                     every crate depending on {wanted} requests itself \
+                     (EVERY_DEPENDENT_FEATURES): add `features = [\"{feature}\"]` to it in \
+                     its Cargo.toml",
+                    text("kind").unwrap_or("normal")
+                ));
+            }
         }
     }
     verdict(

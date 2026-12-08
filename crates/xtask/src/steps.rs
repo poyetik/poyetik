@@ -254,7 +254,9 @@ pub enum Action {
     TestCodeGate,
     /// Require the tests of each crate to read only its declared test data
     /// ([`test_data_gate`](crate::test_code::test_data_gate)), and the shared vectors of
-    /// escaped messages to be read by each tool's ([`safe_vectors_gate`](crate::test_code::safe_vectors_gate)).
+    /// escaped messages to be read by each tool's ([`safe_vectors_gate`](crate::test_code::safe_vectors_gate)),
+    /// and every decimal of the tracked JSON files, the shared vectors and cases among them, to
+    /// be read exactly ([`decimals_gate`](crate::decimals::decimals_gate)).
     TestDataGate,
     /// Require every target that turns its tests off to hold no test, and every library to
     /// keep its doc tests ([`untested_targets_gate`](crate::test_code::untested_targets_gate)).
@@ -1891,7 +1893,7 @@ pub(crate) fn proof_steps(mode: Mode) -> Vec<(Role, Step)> {
             action: Action::TestCodeGate,
         },
         Step {
-            name: "The tests of each crate read only its declared test data; each Rust command-line tool's tests read the shared vectors".to_owned(),
+            name: "The tests of each crate read only its declared test data; each Rust command-line tool's tests read the shared vectors; every decimal of the JSON files is read exactly".to_owned(),
             action: Action::TestDataGate,
         },
         Step {
