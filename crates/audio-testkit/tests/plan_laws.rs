@@ -1207,8 +1207,10 @@ mod tests {
                 ],
             };
             // Given as binary32, a binary64 render overflows it in some cases (`huge~`), so
-            // that the engine-block law compares what its stage replaced there; binary32,
-            // given as computed, has no such render.
+            // that the engine-block law compares what its stage replaced there: the positive
+            // control. Binary32, given as computed, has no render given in another format
+            // (`Bits::given_as_binary32` is none for it), so its count is 0 by construction:
+            // that half only pins the type's answer, it controls no regime.
             let narrows = precision == Precision::Binary64;
             assert_eq!(
                 shipped.map(|overflowed| overflowed > 0),
