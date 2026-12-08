@@ -54,6 +54,7 @@ export const WAITING: Readonly<Record<Exclude<PlayerState["kind"], "unsupported"
   starting: " Still until the sound starts.",
   playing: "",
   suspended: " Still while the sound is paused.",
+  resuming: " Still until the sound resumes.",
   stopping: " Still: the sound stops.",
   failed: " Still until the sound plays again.",
 };

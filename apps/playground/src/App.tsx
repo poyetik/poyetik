@@ -13,6 +13,7 @@ const LABELS: Readonly<Record<PlayerState["kind"], string>> = {
   starting: "Starting…",
   playing: "Playing",
   suspended: "Paused by the browser",
+  resuming: "Resuming…",
   stopping: "Stopping…",
   failed: "Failed",
   unsupported: "Not supported",
@@ -21,7 +22,7 @@ const LABELS: Readonly<Record<PlayerState["kind"], string>> = {
 /** Every label of the button: the button is as wide as the widest, so that nothing moves when it changes. */
 export const BUTTON_LABELS = ["Start", "Cancel", "Stop", "Resume"] as const;
 
-/** What the button does in each state, and says; undefined while stopping. A start can be cancelled. */
+/** What the button does in each state, and says; undefined while stopping. A start can be cancelled, a resume stopped. */
 function action(player: Player, state: PlayerState): { readonly label: (typeof BUTTON_LABELS)[number]; readonly run?: () => Promise<void> } {
   switch (state.kind) {
     case "stopped":
@@ -30,6 +31,7 @@ function action(player: Player, state: PlayerState): { readonly label: (typeof B
     case "starting":
       return { label: "Cancel", run: () => player.stop() };
     case "playing":
+    case "resuming":
       return { label: "Stop", run: () => player.stop() };
     case "suspended":
       return { label: "Resume", run: () => player.resume() };
@@ -84,6 +86,7 @@ const LIVE: Readonly<Record<PlayerState["kind"], boolean>> = {
   starting: true,
   playing: true,
   suspended: true,
+  resuming: true,
   stopping: true,
   failed: false,
   unsupported: false,
@@ -123,6 +126,7 @@ function notice(state: PlayerState): string | null {
     case "stopped":
     case "starting":
     case "playing":
+    case "resuming":
     case "stopping":
       return null;
   }

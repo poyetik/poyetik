@@ -665,6 +665,29 @@ test("says, accessibly, when the browser keeps the audio paused after Resume", a
   expect((await new AxeBuilder({ page }).analyze()).violations).toStrictEqual([]);
 });
 
+test("says, accessibly, that it resumes while the browser has not answered Resume, and stops from there", async ({ page }) => {
+  await trackAudio(page);
+  await page.goto("./?muted");
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("status")).toHaveText("Playing");
+  await suspendAudio(page);
+  await expect(page.getByRole("status")).toHaveText("Paused by the browser");
+  // The browser never answers the resume: the context stays suspended, the page resuming.
+  await page.evaluate(() => {
+    Reflect.set(Object(Reflect.get(window, "audio")), "resume", () => new Promise(() => undefined));
+  });
+  await page.getByRole("button", { name: "Resume" }).click();
+  await expect(page.getByRole("status")).toHaveText("Resuming…");
+  const stop = page.getByRole("button", { name: "Stop" });
+  await expect(stop).toHaveAttribute("aria-disabled", "false");
+  expect(await page.evaluate((): unknown => Reflect.get(Object(Reflect.get(window, "audio")), "state"))).toBe("suspended");
+  expect((await new AxeBuilder({ page }).analyze()).violations).toStrictEqual([]);
+  await stop.click();
+  await expect(page.getByRole("status")).toHaveText("Stopped");
+  // Firefox reads "closed" only once the close settles, after the page says it stopped.
+  await expect.poll(() => page.evaluate((): unknown => Reflect.get(Object(Reflect.get(window, "audio")), "state"))).toBe("closed");
+});
+
 /**
  * The layouts the button and the status are checked in: the narrowest width the page
  * supports, also in a font wider than any platform's default (the generic monospace,

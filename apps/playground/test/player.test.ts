@@ -1,7 +1,7 @@
 import { loadPatch } from "@poyetik/audio-wasm/web";
 import { afterEach, assert, beforeEach, describe, expect, test, vi } from "vitest";
 import { SINE_440 } from "../src/sine.ts";
-import { CLOCK_POLL_MS, CLOCK_READS, ENGINE_RATES, EnginePlayer, explain, missing, type Environment, type Failure, type Missing } from "../src/player.ts";
+import { CLOCK_POLL_MS, CLOCK_READS, ENGINE_RATES, EnginePlayer, explain, missing, type Environment, type Failure, type Missing, type PlayerState } from "../src/player.ts";
 import { CAPABLE, FakeContext, READY, WASM, flush, lastContext, log, playerOptions, processor, holdFetch, paramReads, resetFakes, signals, stopPlaying, stubFetch, workletNode } from "./fakes.ts";
 import { SAMPLE_RATES } from "./matrix.ts";
 
@@ -68,15 +68,25 @@ describe("EnginePlayer", () => {
     expect(player.latest()?.samples).toStrictEqual(new Float32Array([2, 3, 4, 5]));
   });
 
-  test("fails, closing the context, on a malformed render quantum from the tap", async () => {
+  test("fails, fading out then closing the context, on a malformed render quantum from the tap", async () => {
     const player = new EnginePlayer(playerOptions());
     await player.start();
+    lastContext()?.advance(0.5);
     log.length = 0;
     workletNode("poyetik-tap")?.port.deliver("garbage");
     await flush();
+    // Failed at once, the tone fading out from its full level on the audio clock.
     expect(player.state()).toStrictEqual({ kind: "failed", cause: "engine", detail: "MessageError: invalid message from the processor: render quantum is not an array" });
-    expect(log).toStrictEqual(["post stop", "disconnect poyetik-engine -> poyetik-tap", "close"]);
     expect(player.latest()).toBeUndefined();
+    expect(log).toStrictEqual(["gain cancel from 1.5", "gain set 0.25 at 1.5", "gain ramp to 0 at 1.52", "connect clock offset 0 -> destination", "clock start", "clock stop at 1.52"]);
+    log.length = 0;
+    // The context closes only once its clock reaches the end of the ramp.
+    lastContext()?.advance(0.01);
+    await flush();
+    expect(log).toStrictEqual([]);
+    lastContext()?.advance(0.01);
+    await flush();
+    expect(log).toStrictEqual(["post stop", "disconnect poyetik-engine -> poyetik-tap", "close"]);
   });
 
   test("fails when the engine processor fails while playing, once", async () => {
@@ -87,6 +97,8 @@ describe("EnginePlayer", () => {
     engine?.onprocessorerror?.();
     await flush();
     expect(player.state()).toStrictEqual({ kind: "failed", cause: "engine", detail: "Error: the engine failed: EngineTrap: trapped" });
+    lastContext()?.advance(1);
+    await flush();
     expect(log.filter((entry) => entry === "close")).toHaveLength(1);
   });
 
@@ -96,6 +108,8 @@ describe("EnginePlayer", () => {
     workletNode("poyetik-engine")?.port.deliver({ type: "refused", detail: Uint8Array.from(new TextEncoder().encode("no such setting")) });
     await flush();
     expect(player.state()).toStrictEqual({ kind: "failed", cause: "engine", detail: "OutputError: the engine refused the output settings, caused by Error: no such setting" });
+    lastContext()?.advance(1);
+    await flush();
     expect(log.at(-1)).toBe("close");
   });
 
@@ -245,9 +259,10 @@ describe("EnginePlayer", () => {
     expect(player.state()).toStrictEqual({ kind: "stopping" });
     lastContext()?.advance(0.01);
     await first;
+    // Stopped as the fade in starts: from silence, its level then.
     expect(log).toStrictEqual([
       "gain cancel from 1",
-      "gain set 0.25 at 1",
+      "gain set 0 at 1",
       "gain ramp to 0 at 1.02",
       "connect clock offset 0 -> destination",
       "clock start",
@@ -273,12 +288,19 @@ describe("EnginePlayer", () => {
     expect(lastContext()?.state).toBe("closed");
   });
 
-  test("fails during the fade out, settles the stop, then starts and stops a new session", async () => {
+  test("fails during the fade out, which goes on to its end, never ramped anew; settles the stop, then starts and stops a new session", async () => {
     const player = new EnginePlayer(playerOptions());
     await player.start();
+    log.length = 0;
     const stopping = player.stop();
     workletNode("poyetik-engine")?.onprocessorerror?.();
+    await flush();
+    expect(player.state()).toStrictEqual({ kind: "failed", cause: "engine", detail: "Error: the engine processor failed" });
+    expect(lastContext()?.state).toBe("running");
+    lastContext()?.advance(1);
     await stopping;
+    await flush();
+    expect(log.filter((entry) => entry.startsWith("gain ") || entry === "close")).toStrictEqual(["gain cancel from 1", "gain set 0 at 1", "gain ramp to 0 at 1.02", "close"]);
     expect(player.state()).toStrictEqual({ kind: "failed", cause: "engine", detail: "Error: the engine processor failed" });
     await player.start();
     expect(player.state()).toStrictEqual({ kind: "playing" });
@@ -288,6 +310,23 @@ describe("EnginePlayer", () => {
     await again;
     expect(player.state()).toStrictEqual({ kind: "stopped" });
     expect(FakeContext.created.map((context) => context.state)).toStrictEqual(["closed", "closed"]);
+  });
+
+  test.each(["stop", "failure"] as const)("goes on fading out through a %s when the browser reports the context running again during the fade", async (by) => {
+    const player = new EnginePlayer(playerOptions());
+    await player.start();
+    if (by === "stop") {
+      void player.stop();
+    } else {
+      workletNode("poyetik-engine")?.onprocessorerror?.();
+    }
+    await flush();
+    lastContext()?.become("running");
+    await flush();
+    expect([lastContext()?.state, log.at(-1)]).toStrictEqual(["running", "clock stop at 1.02"]);
+    lastContext()?.advance(1);
+    await flush();
+    expect(lastContext()?.state).toBe("closed");
   });
 
   test("fails, without closing twice, when the browser closes the context during the fade out", async () => {
@@ -554,7 +593,7 @@ describe("EnginePlayer", () => {
     expect(log.filter((entry) => entry.startsWith("gain "))).toStrictEqual(["gain cancel from 0", "gain value 0", "gain cancel from 2", "gain set 0 at 2", "gain ramp to 0.25 at 2.02"]);
   });
 
-  test.each(["user", "browser"] as const)("stays paused while a context resumed by the %s runs on a clock that is no time, then plays once it fades in", async (by) => {
+  test.each(["user", "browser"] as const)("says it resumes while a context resumed by the %s runs on a clock that is no time, then plays once it fades in", async (by) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const player = new EnginePlayer(playerOptions());
     await player.start();
@@ -570,12 +609,12 @@ describe("EnginePlayer", () => {
       context?.become("running");
     }
     // Waiting for the clock is no refusal of the browser, and no sound.
-    expect(player.state()).toStrictEqual({ kind: "suspended", refused: false });
+    expect(player.state()).toStrictEqual({ kind: "resuming" });
     // A second run of the context reported meanwhile waits on the same reads.
     context?.become("running");
     expect(vi.getTimerCount()).toBe(1);
     await vi.advanceTimersByTimeAsync(20);
-    expect(player.state()).toStrictEqual({ kind: "suspended", refused: false });
+    expect(player.state()).toStrictEqual({ kind: "resuming" });
     if (context !== undefined) {
       context.currentTime = 4;
     }
@@ -585,7 +624,7 @@ describe("EnginePlayer", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  test("leaves a refused resume's state once the browser runs the context waiting for its clock, and says so", async () => {
+  test("leaves a refused resume's state at the next Resume, resuming, once, while the browser runs the context waiting for its clock", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const player = new EnginePlayer(playerOptions());
     await player.start();
@@ -601,9 +640,9 @@ describe("EnginePlayer", () => {
     player.subscribe(() => seen.push(player.state()));
     FakeContext.resumesTo = "running";
     await player.resume();
-    // The browser no longer refuses: the page says so, once, while the tone waits silent.
-    expect(player.state()).toStrictEqual({ kind: "suspended", refused: false });
-    expect(seen).toStrictEqual([{ kind: "suspended", refused: false }]);
+    // The browser no longer refuses: the page says it resumes, once, while the tone waits silent.
+    expect(player.state()).toStrictEqual({ kind: "resuming" });
+    expect(seen).toStrictEqual([{ kind: "resuming" }]);
     if (context !== undefined) {
       context.currentTime = 3;
     }
@@ -623,7 +662,60 @@ describe("EnginePlayer", () => {
     const stopping = player.stop();
     await Promise.all([resuming, stopping]);
     expect(player.state()).toStrictEqual({ kind: "stopped" });
-    expect(seen).toStrictEqual([{ kind: "stopping" }, { kind: "stopped" }]);
+    expect(seen).toStrictEqual([{ kind: "resuming" }, { kind: "stopping" }, { kind: "stopped" }]);
+  });
+
+  test("says each refused resume anew, a state of its own, resuming between them", async () => {
+    FakeContext.resumesTo = "suspended";
+    const player = new EnginePlayer(playerOptions());
+    await player.start();
+    const seen: PlayerState[] = [];
+    player.subscribe(() => seen.push(player.state()));
+    await player.resume();
+    const first = player.state();
+    await player.resume();
+    expect(seen).toStrictEqual([{ kind: "resuming" }, { kind: "suspended", refused: true }, { kind: "resuming" }, { kind: "suspended", refused: true }]);
+    // Two objects: a page keeping the state it renders sees the second refusal as a change.
+    expect(seen[1]).toBe(first);
+    expect(seen[3] === first).toBe(false);
+  });
+
+  test("resumes while the browser has not answered: Stop stops it, the answer then changing nothing, on a context that could not be closed too", async () => {
+    FakeContext.resumesTo = "suspended";
+    const player = new EnginePlayer(playerOptions());
+    await player.start();
+    FakeContext.refuses.add("close");
+    let answer = (): void => undefined;
+    FakeContext.resuming = new Promise((resolve) => {
+      answer = () => {
+        resolve(undefined);
+      };
+    });
+    const resuming = player.resume();
+    expect(player.state()).toStrictEqual({ kind: "resuming" });
+    await player.stop();
+    expect(player.state()).toStrictEqual({ kind: "stopped" });
+    answer();
+    await resuming;
+    expect([player.state(), lastContext()?.state]).toStrictEqual([{ kind: "stopped" }, "suspended"]);
+  });
+
+  test.each(["suspended", "interrupted"] as const)("says a resume refused when the browser makes the context %s before it answers", async (state) => {
+    FakeContext.resumesTo = "suspended";
+    const player = new EnginePlayer(playerOptions());
+    await player.start();
+    let answer = (): void => undefined;
+    FakeContext.resuming = new Promise((resolve) => {
+      answer = () => {
+        resolve(undefined);
+      };
+    });
+    const resuming = player.resume();
+    lastContext()?.become(state);
+    expect(player.state()).toStrictEqual({ kind: "suspended", refused: false });
+    answer();
+    await resuming;
+    expect(player.state()).toStrictEqual({ kind: "suspended", refused: true });
   });
 
   test("says a resume refused while the context waits for its clock is refused, before the next read", async () => {
@@ -644,7 +736,7 @@ describe("EnginePlayer", () => {
     FakeContext.resumesTo = "suspended";
     await player.resume();
     expect(player.state()).toStrictEqual({ kind: "suspended", refused: true });
-    expect(seen).toStrictEqual([{ kind: "suspended", refused: true }]);
+    expect(seen).toStrictEqual([{ kind: "resuming" }, { kind: "suspended", refused: true }]);
     // The read comes due and changes nothing: the context still does not run.
     await vi.advanceTimersByTimeAsync(20);
     expect(player.state()).toStrictEqual({ kind: "suspended", refused: true });
@@ -662,7 +754,7 @@ describe("EnginePlayer", () => {
     context?.become("suspended");
     context?.become("running");
     await vi.advanceTimersByTimeAsync(1000 - 20);
-    expect(player.state()).toStrictEqual({ kind: "suspended", refused: false });
+    expect(player.state()).toStrictEqual({ kind: "resuming" });
     await vi.advanceTimersByTimeAsync(20);
     expect(player.state()).toStrictEqual({ kind: "failed", cause: "device", detail: "Error: the browser's audio clock is not a time" });
   });
@@ -683,12 +775,12 @@ describe("EnginePlayer", () => {
     context?.become("running");
     expect(vi.getTimerCount()).toBe(1);
     await vi.advanceTimersByTimeAsync(20 * 20 - 20);
-    expect(player.state()).toStrictEqual({ kind: "suspended", refused: false });
+    expect(player.state()).toStrictEqual({ kind: "resuming" });
     await vi.advanceTimersByTimeAsync(20);
     expect(player.state()).toStrictEqual({ kind: "failed", cause: "device", detail: "Error: the browser's audio clock is not a time" });
   });
 
-  test("stays paused when the context waiting for its clock is suspended again, and waits anew at its next run", async () => {
+  test("is paused again when the context waiting for its clock is suspended again, and waits anew at its next run", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const player = new EnginePlayer(playerOptions());
     await player.start();
@@ -706,7 +798,7 @@ describe("EnginePlayer", () => {
     // 50 reads again from the next run.
     context?.become("running");
     await vi.advanceTimersByTimeAsync(1000 - 20);
-    expect(player.state()).toStrictEqual({ kind: "suspended", refused: false });
+    expect(player.state()).toStrictEqual({ kind: "resuming" });
     if (context !== undefined) {
       context.currentTime = 5;
     }
@@ -907,17 +999,67 @@ describe("EnginePlayer", () => {
     expect(player.state()).toStrictEqual({ kind: "stopped" });
   });
 
-  // W-1, a "non-finite" error WebKit gave twice and never since: its likely source, a gain
-  // read as no number at the fade out.
-  test("fades out from silence, the fade in's start, when the browser reads the gain as no number", async () => {
+  // The gain's value on the main thread lags the audio thread, and WebKit read it as no number
+  // right after a ramp was scheduled (W-1, a "non-finite" error it gave twice): never read.
+  test.each([
+    // Into the fade in, a fade of 0.5 s to 0.5: times and levels exact in binary.
+    [0.5, 0, 0],
+    [0.5, 0.125, 0.125],
+    [0.5, 0.25, 0.25],
+    [0.5, 0.375, 0.375],
+    [0.5, 0.5, 0.5],
+    [0.5, 2, 0.5],
+    // A fade of no length is at its level at once, at its start.
+    [0, 0, 0.5],
+  ])("fades out with a fade of %s s from the level it scheduled %s s into the fade in, %s, never the gain's value", async (fade, into, level) => {
+    for (const read of [Number.NaN, 0.875]) {
+      resetFakes();
+      paramReads.value = read;
+      const player = new EnginePlayer(playerOptions(SINE_440, CAPABLE, { gain: 0.5, fade }));
+      await player.start();
+      lastContext()?.advance(into);
+      log.length = 0;
+      const stopping = player.stop();
+      lastContext()?.advance(1);
+      await stopping;
+      expect([player.state(), log.slice(0, 3)]).toStrictEqual([{ kind: "stopped" }, [`gain cancel from ${String(1 + into)}`, `gain set ${String(level)} at ${String(1 + into)}`, `gain ramp to 0 at ${String(1 + into + fade)}`]]);
+    }
+  });
+
+  test("silences at once a failure while the clock is no time, and closes", async () => {
     const player = new EnginePlayer(playerOptions());
     await player.start();
+    const context = lastContext();
+    if (context !== undefined) {
+      context.currentTime = Number.NaN;
+    }
     log.length = 0;
-    paramReads.value = Number.NaN;
-    const stopping = player.stop();
-    lastContext()?.advance(0.02);
-    await stopping;
-    expect([player.state(), log.slice(0, 3)]).toStrictEqual([{ kind: "stopped" }, ["gain cancel from 1", "gain set 0 at 1", "gain ramp to 0 at 1.02"]]);
+    workletNode("poyetik-engine")?.onprocessorerror?.();
+    await flush();
+    expect(player.state()).toStrictEqual({ kind: "failed", cause: "engine", detail: "Error: the engine processor failed" });
+    expect(log).toStrictEqual(["gain cancel from 0", "gain value 0", "post stop", "disconnect poyetik-engine -> poyetik-tap", "close"]);
+  });
+
+  test.each(["suspended", "interrupted", "closed"] as const)("ends the fade out of a failure at once when the browser makes the context %s during it", async (state) => {
+    const player = new EnginePlayer(playerOptions());
+    await player.start();
+    workletNode("poyetik-engine")?.onprocessorerror?.();
+    await flush();
+    expect(lastContext()?.state).toBe("running");
+    lastContext()?.become(state);
+    await flush();
+    expect(lastContext()?.state).toBe("closed");
+    expect(player.state()).toStrictEqual({ kind: "failed", cause: "engine", detail: "Error: the engine processor failed" });
+  });
+
+  test("fails on the cause that came first when a failure's fade out cannot be scheduled, closing the context", async () => {
+    const player = new EnginePlayer(playerOptions());
+    await player.start();
+    FakeContext.refuses.add("fade");
+    workletNode("poyetik-engine")?.onprocessorerror?.();
+    await flush();
+    expect(player.state()).toStrictEqual({ kind: "failed", cause: "engine", detail: "Error: the engine processor failed" });
+    expect(lastContext()?.state).toBe("closed");
   });
 
   test("schedules no value that is no number: a fade taken as none, a gain as silence", async () => {

@@ -172,6 +172,7 @@ test.each([
   [{ kind: "playing" }, "Playing", "Stop", "false", "stop", null],
   [{ kind: "suspended", refused: false }, "Paused by the browser", "Resume", "false", "resume", null],
   [{ kind: "suspended", refused: true }, "Paused by the browser", "Resume", "false", "resume", REFUSED],
+  [{ kind: "resuming" }, "Resuming…", "Stop", "false", "stop", null],
   [{ kind: "stopping" }, "Stopping…", "Stop", "true", undefined, null],
   [{ kind: "failed", cause: "device", detail: "NotSupportedError: no device" }, "Failed", "Start", "false", "start", explain("device")],
   [{ kind: "unsupported", lacking: "web-audio" }, "Not supported", "Start", "true", undefined, explain("web-audio")],
@@ -215,6 +216,7 @@ test("keeps the button focused through every transition, into every state", () =
     starting: { kind: "starting" },
     playing: { kind: "playing" },
     suspended: { kind: "suspended", refused: false },
+    resuming: { kind: "resuming" },
     stopping: { kind: "stopping" },
     stopped: { kind: "stopped" },
     failed: { kind: "failed", cause: "engine", detail: "Error: trapped" },
@@ -270,7 +272,15 @@ test("says when the browser kept the audio paused after Resume, and only then", 
   expect(alert.textContent).toBe(REFUSED);
   expect(button().getAttribute("aria-describedby")).toBe(alert.id);
   expect(REFUSED).toBe("The browser kept audio paused. Try again, or check that this tab may play sound.");
-  // Once the browser runs the context, waiting for its clock: the refusal is no longer said.
+  // Resuming again, at the next click: the refusal is no longer said.
+  player.become({ kind: "resuming" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(button().hasAttribute("aria-describedby")).toBe(false);
+  // Refused again: a new alert, which assistive technologies announce as the first.
+  player.become({ kind: "suspended", refused: true });
+  const again = screen.getByRole("alert");
+  expect([again.textContent, alert.isConnected, again.isConnected]).toStrictEqual([REFUSED, false, true]);
+  // Once the browser runs the context, then suspends it: paused, nothing refused.
   player.become({ kind: "suspended", refused: false });
   expect(screen.queryByRole("alert")).toBeNull();
   expect(button().hasAttribute("aria-describedby")).toBe(false);
@@ -422,6 +432,7 @@ const AFTER_PLAYING: readonly (readonly [PlayerState, string])[] = [
   [{ kind: "starting" }, "So far 3 invalid samples (not a number, or infinite), the first on channel 1 (channels counted from 1)."],
   [{ kind: "playing" }, "So far 3 invalid samples (not a number, or infinite), the first on channel 1 (channels counted from 1)."],
   [{ kind: "suspended", refused: false }, "So far 3 invalid samples (not a number, or infinite), the first on channel 1 (channels counted from 1)."],
+  [{ kind: "resuming" }, "So far 3 invalid samples (not a number, or infinite), the first on channel 1 (channels counted from 1)."],
   [{ kind: "stopping" }, "So far 3 invalid samples (not a number, or infinite), the first on channel 1 (channels counted from 1)."],
   [{ kind: "stopped" }, "At least 3 invalid samples (not a number, or infinite), the first on channel 1 (channels counted from 1)."],
   [{ kind: "failed", cause: "engine", detail: "Error: trapped" }, "At least 3 invalid samples (not a number, or infinite), the first on channel 1 (channels counted from 1)."],
@@ -518,6 +529,7 @@ const EVERY_STATE: Readonly<Record<PlayerState["kind"], readonly PlayerState[]>>
     { kind: "suspended", refused: false },
     { kind: "suspended", refused: true },
   ],
+  resuming: [{ kind: "resuming" }],
   stopping: [{ kind: "stopping" }],
   failed: Object.values({
     load: { kind: "failed", cause: "load", detail: "Error: cannot load the engine from engine.wasm (HTTP 404)" },

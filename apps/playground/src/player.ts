@@ -42,9 +42,15 @@ export type PlayerState =
   | { readonly kind: "playing" }
   /**
    * The browser suspended the audio (another tab, a phone call, no user gesture): can
-   * resume. `refused` when the browser kept it suspended after the last resume.
+   * resume. `refused` when the browser kept it suspended after the last resume; each
+   * refusal is a state of its own, so that the page says a second one anew.
    */
   | { readonly kind: "suspended"; readonly refused: boolean }
+  /**
+   * Resuming, asked to: waiting for the browser to answer, then, while the context runs,
+   * for its audio clock to be a time, the tone silent until it fades in. Can stop.
+   */
+  | { readonly kind: "resuming" }
   /** Fading out and releasing the audio device. */
   | { readonly kind: "stopping" }
   /**
@@ -231,6 +237,11 @@ function finiteOr(value: number, fallback: number): number {
   return Number.isFinite(value) ? value : fallback;
 }
 
+/** The failed state of a failure caused by `cause`, `error` its detail. */
+function failed(cause: Failure, error: unknown): PlayerState {
+  return { kind: "failed", cause, detail: failure(error) };
+}
+
 /** Waits `milliseconds` on a timer. */
 function pause(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -238,6 +249,23 @@ function pause(milliseconds: number): Promise<void> {
 
 /** Why a wait of a session stops: the session ended first, so nobody needs its result. */
 class SessionEnded extends Error {}
+
+/**
+ * A fade in of the output stage's gain, as the session scheduled it on the audio clock: from
+ * silence at time `start` to `level` at time `end` (seconds of the context's clock), linear,
+ * then `level` held.
+ */
+interface Rise {
+  /** When the fade in starts, from silence. */
+  readonly start: number;
+  /** When it reaches `level`: `start` or later. */
+  readonly end: number;
+  /** The level it reaches, then holds. */
+  readonly level: number;
+}
+
+/** The gain of a new session, or of one silenced: silent, from the start of its clock. */
+const SILENT: Rise = { start: 0, end: 0, level: 0 };
 
 /**
  * One audio context, from start to close. The session owns its lifetime: every wait on
@@ -276,10 +304,14 @@ class Session {
    * rejection: the start races it as soon as the session exists, and a race keeps its handler.
    */
   readonly #ended: Promise<never>;
+  /** Resolves once the session ends: for a wait whose end is no failure ({@link EnginePlayer.#fadeOut}). */
+  readonly over: Promise<void>;
   /** The tap feeding the history, once connected. */
   #tap: Tap | undefined;
   /** The last frame {@link Session.frame} read of the clock, if it read one. */
   #frame: AudioFrame | undefined;
+  /** The last fade in the session scheduled on its gain, or silence: {@link Session.level}. */
+  #rise: Rise = SILENT;
 
   /**
    * Opens a session on a new context.
@@ -301,6 +333,11 @@ class Session {
     this.#ended = new Promise((_resolve, reject) => {
       signal.addEventListener("abort", () => {
         reject(new SessionEnded());
+      });
+    });
+    this.over = new Promise((resolve) => {
+      signal.addEventListener("abort", () => {
+        resolve();
       });
     });
   }
@@ -331,6 +368,55 @@ class Session {
   silence(): void {
     this.gain.gain.cancelScheduledValues(0);
     this.gain.gain.value = 0;
+    this.#rise = SILENT;
+  }
+
+  /**
+   * Fades the gain in, linearly from silence at `rise.start` (a time the clock has reached)
+   * to `rise.level` at `rise.end`, cancelling what was scheduled from `rise.start` on, and
+   * records it for {@link Session.level}.
+   */
+  fadeIn(rise: Rise): void {
+    const { gain } = this.gain;
+    gain.cancelScheduledValues(rise.start);
+    gain.setValueAtTime(0, rise.start);
+    gain.linearRampToValueAtTime(rise.level, rise.end);
+    this.#rise = rise;
+  }
+
+  /**
+   * Fades the gain out, linearly from its level at `start` (a time the clock has reached,
+   * {@link Session.level}) to silence at `end`, cancelling what was scheduled from `start`
+   * on. The session's last ramp: no fade in is due after it, so that nothing reads its level
+   * again, and it records none.
+   */
+  fadeOut(start: number, end: number): void {
+    const { gain } = this.gain;
+    gain.cancelScheduledValues(start);
+    gain.setValueAtTime(this.level(start), start);
+    gain.linearRampToValueAtTime(0, end);
+  }
+
+  /**
+   * The level of the gain at `time`, a time the clock reached since the last fade in started,
+   * as the session scheduled it: never read from the gain, whose value on the main thread
+   * lags the audio thread (and reads no number in WebKit right after a ramp is scheduled).
+   */
+  level(time: number): number {
+    const { start, end, level } = this.#rise;
+    return time >= end ? level : level * ((time - start) / (end - start));
+  }
+
+  /** Resolves once the context leaves the running state: its clock stops, and no scheduled end comes. */
+  halted(): Promise<void> {
+    const { context } = this;
+    return new Promise((resolve) => {
+      context.addEventListener("statechange", () => {
+        if (context.state !== "running") {
+          resolve();
+        }
+      });
+    });
   }
 
   /**
@@ -390,14 +476,14 @@ const STARTING: PlayerState = { kind: "starting" };
 const PLAYING: PlayerState = { kind: "playing" };
 /** Shared state while the browser keeps the context suspended. */
 const SUSPENDED: PlayerState = { kind: "suspended", refused: false };
-/** Shared state while the browser keeps the context suspended, though asked to resume. */
-const SUSPENDED_REFUSED: PlayerState = { kind: "suspended", refused: true };
+/** Shared state while a resume waits for the browser, then for the clock. */
+const RESUMING: PlayerState = { kind: "resuming" };
 /** Shared state while fading out and closing the context. */
 const STOPPING: PlayerState = { kind: "stopping" };
 
 /** A live state: the player holds a session, from start until the context is released. */
 interface Live {
-  /** What the player shows while this session lives: starting, playing, suspended or stopping. */
+  /** What the player shows while this session lives: starting, playing, suspended, resuming or stopping. */
   readonly state: PlayerState;
   /** The session the state belongs to, ended when the player leaves it. */
   readonly session: Session;
@@ -449,8 +535,15 @@ export class EnginePlayer implements Player {
     };
   }
 
-  /** Moves to the live `state` of `session`, and tells the listeners. */
+  /**
+   * Moves to the live `state` of `session`, and tells the listeners; nothing when it is the
+   * live state already, of the live session: only one session lives at a time, and a new one
+   * goes live only from an idle player.
+   */
   #goLive(state: PlayerState, session: Session): void {
+    if (this.#live?.state === state) {
+      return;
+    }
     this.#live = { state, session };
     this.#notify();
   }
@@ -508,7 +601,7 @@ export class EnginePlayer implements Player {
       session = new Session(this.#options.historySeconds);
     } catch (error) {
       // No context, for instance no audio device: there is no session to end.
-      this.#goIdle({ kind: "failed", cause: "device", detail: failure(error) });
+      this.#goIdle(failed("device", error));
       return Promise.resolve();
     }
     this.#goLive(STARTING, session);
@@ -598,8 +691,7 @@ export class EnginePlayer implements Player {
    * clock is read anew ({@link EnginePlayer.#timed}, or the next run of the context).
    */
   #fadeIn(session: Session): void {
-    const { context, gain } = session;
-    const now = audioTime(context);
+    const now = audioTime(session.context);
     if (now === undefined) {
       if (!session.fadeDue()) {
         session.owesFade(true);
@@ -608,9 +700,7 @@ export class EnginePlayer implements Player {
       return;
     }
     session.owesFade(false);
-    gain.gain.cancelScheduledValues(now);
-    gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(finiteOr(this.#options.gain, 0), finiteOr(now + this.#options.fade, now));
+    session.fadeIn({ start: now, end: finiteOr(now + this.#options.fade, now), level: finiteOr(this.#options.gain, 0) });
   }
 
   /**
@@ -646,8 +736,8 @@ export class EnginePlayer implements Player {
       return;
     }
     // The session is the live one: its wait resolved while it was, and no other session
-    // suspends meanwhile (a start suspends only after awaits); once it is over, the state is idle.
-    if (this.state().kind === "suspended" && !session.fadeDue()) {
+    // resumes meanwhile (a start resumes only after awaits); once it is over, the state is idle.
+    if (this.state().kind === "resuming" && !session.fadeDue()) {
       this.#goLive(PLAYING, session);
     }
   }
@@ -661,15 +751,27 @@ export class EnginePlayer implements Player {
     await session.close();
   }
 
-  /** Ends `session` on a failure caused by `cause`, unless it is no longer live. */
-  #fail(session: Session, cause: Failure, error: unknown): Promise<void> {
-    return this.#end(session, { kind: "failed", cause, detail: failure(error) });
+  /**
+   * Ends `session` on a failure caused by `cause`, unless it is no longer live: the page says
+   * so at once, and the tone fades out before the context closes, as a stop does, so that a
+   * failure while it plays never cuts a wave mid-cycle (a click); during a stop, the stop's
+   * fade out goes on to its end, never ramped anew. A fade that cannot be scheduled is
+   * dropped: the failure it follows is the one reported, and the context closes all the same.
+   */
+  async #fail(session: Session, cause: Failure, error: unknown): Promise<void> {
+    if (!this.#holds(session)) {
+      return;
+    }
+    this.#goIdle(failed(cause, error));
+    await (session.stopping ?? this.#fadeOut(session)).catch((_unfaded: unknown) => undefined);
+    await session.close();
   }
 
   /**
    * Follows the state of the context of `session`, changed by the browser. A suspension
    * while playing arms the fade in for the resume. A context that stops running while
-   * fading out makes no sound: the stop ends at once. While starting, the start decides.
+   * fading out makes no sound: the fade's wait ends ({@link EnginePlayer.#fadeOut}), and the
+   * stop or the failure with it. While starting, the start decides.
    */
   #follow(session: Session): void {
     const live = this.#live;
@@ -684,12 +786,11 @@ export class EnginePlayer implements Player {
       if (session.fadeDue()) {
         this.#fadeIn(session);
       }
-      if (live.state.kind === "suspended") {
+      if (live.state.kind === "suspended" || live.state.kind === "resuming") {
         if (session.fadeDue()) {
-          // Paused until it fades in: its tone is silent meanwhile. The browser runs the
-          // context: a resume it refused before is refused no more, and the page says so
-          // (the same state, already not refused, renders nothing again).
-          this.#goLive(SUSPENDED, session);
+          // Resuming until it fades in: its tone is silent meanwhile. The browser runs the
+          // context: a resume it refused before is refused no more.
+          this.#goLive(RESUMING, session);
           session.timeOnce(() => this.#playTimed(session));
         } else {
           this.#goLive(PLAYING, session);
@@ -698,29 +799,40 @@ export class EnginePlayer implements Player {
     } else if (live.state.kind === "playing") {
       this.#fadeIn(session);
       this.#goLive(SUSPENDED, session);
-    } else if (live.state.kind === "stopping") {
-      void this.#end(session, STOPPED);
+    } else if (live.state.kind === "resuming") {
+      // Its fade in still due: it plays once the context runs again.
+      this.#goLive(SUSPENDED, session);
     }
   }
 
-  /** Resumes a suspended player; when the browser keeps it suspended, says so. */
+  /**
+   * Resumes a suspended player, resuming meanwhile; when the browser keeps it suspended,
+   * says so, a new state for each refusal.
+   */
   async resume(): Promise<void> {
     const live = this.#live;
     if (live?.state.kind !== "suspended") {
       return;
     }
+    const { session } = live;
+    this.#goLive(RESUMING, session);
     try {
-      await live.session.until(live.session.context.resume());
+      await session.until(session.context.resume());
     } catch (error) {
       // A context that cannot resume is closing or broken.
-      await this.#fail(live.session, "device", error);
+      await this.#fail(session, "device", error);
       return;
     }
-    this.#follow(live.session);
+    if (session.context.state === "running") {
+      this.#follow(session);
+      return;
+    }
     // Refused exactly when the browser does not run the context: waiting for the clock while
     // it runs is no refusal, and a wait still in flight once it stopped running is no grant.
-    if (this.state().kind === "suspended" && live.session.context.state !== "running") {
-      this.#goLive(SUSPENDED_REFUSED, live.session);
+    // A context the browser closed meanwhile fails at its state change, which follows.
+    const { kind } = this.state();
+    if (kind === "resuming" || kind === "suspended") {
+      this.#goLive({ kind: "suspended", refused: true }, session);
     }
   }
 
@@ -746,7 +858,8 @@ export class EnginePlayer implements Player {
     try {
       await this.#fadeOut(session);
     } catch (error) {
-      await this.#fail(session, "device", error);
+      // Not faded out again: the fade is what failed.
+      await this.#end(session, failed("device", error));
       return;
     }
     await this.#end(session, STOPPED);
@@ -756,11 +869,12 @@ export class EnginePlayer implements Player {
    * Fades `session` out on the audio clock: the context closes only once the ramp has
    * reached silence, so that stopping never cuts a wave mid-cycle (a click). A suspended
    * context makes no sound and its clock does not run: it closes at once; so does a context
-   * whose clock is no time, silent at once, untimed. The wait ends with the session, if the
-   * browser or a failure ends it first. No fade in is due after it.
+   * whose clock is no time, silent at once, untimed. The ramp starts from the level the
+   * session scheduled ({@link Session.level}). The wait ends with the session, if the browser
+   * or a failure ends it first, or when the context stops running. No fade in is due after it.
    */
   async #fadeOut(session: Session): Promise<void> {
-    const { context, gain } = session;
+    const { context } = session;
     const due = session.fadeDue();
     session.owesFade(false);
     if (context.state !== "running") {
@@ -775,13 +889,7 @@ export class EnginePlayer implements Player {
       return;
     }
     const end = finiteOr(now + this.#options.fade, now);
-    gain.gain.cancelScheduledValues(now);
-    // A browser may read the gain as no number when its ramp was just scheduled (WebKit, by
-    // W-1's likely account, not shown): 0, where the fade in starts it, is its level while
-    // that ramp has not begun, the likely case; later, it steps the tone to silence, no worse
-    // than the throw it replaces.
-    gain.gain.setValueAtTime(finiteOr(gain.gain.value, 0), now);
-    gain.gain.linearRampToValueAtTime(0, end);
+    session.fadeOut(now, end);
     // A silent source (offset 0: never a constant signal to the speakers) whose end
     // marks the end of the ramp on the audio clock.
     const clock = new ConstantSourceNode(context, { offset: 0 });
@@ -793,8 +901,9 @@ export class EnginePlayer implements Player {
     clock.connect(context.destination);
     clock.start();
     clock.stop(end);
-    // Dropped: the session ended first, so nobody waits for the fade's end any more.
-    await session.until(ended).catch((_sessionEnded: unknown) => undefined);
+    // A context that stops running freezes its clock, and the end would never come: silent,
+    // it is over. A session that ends first needs the fade's end no more.
+    await Promise.race([ended, session.halted(), session.over]);
   }
 
   /** The frame of the audio clock now, the session's last while its clock is no time; undefined while no frame was read in a session yet. */

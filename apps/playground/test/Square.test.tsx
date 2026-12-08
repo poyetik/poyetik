@@ -182,6 +182,7 @@ describe("Square", () => {
         starting: " Still until the sound starts.",
         playing: "",
         suspended: " Still while the sound is paused.",
+        resuming: " Still until the sound resumes.",
         stopping: " Still: the sound stops.",
         failed: " Still until the sound plays again.",
       },
@@ -906,6 +907,7 @@ const LINES: Readonly<Record<PlayerState["kind"], string>> = {
   starting: `${SWEEPING} Still until the sound starts.`,
   playing: SWEEPING,
   suspended: `${SWEEPING} Still while the sound is paused.`,
+  resuming: `${SWEEPING} Still until the sound resumes.`,
   stopping: `${SWEEPING} Still: the sound stops.`,
   // Never "cannot play" beside "press Start to try again", nor a sweep the browser cannot show.
   failed: `${SWEEPING} Still until the sound plays again.`,
@@ -948,7 +950,7 @@ const MODULES: Readonly<Record<ViewKey, ModuleView>> = {
 
 test("tells the square from its whole state: sweeping only when ready, without reduced motion, while the sound plays", () => {
   const states = Object.keys(LINES).filter(isPlayerState);
-  expect(states).toHaveLength(7);
+  expect(states).toHaveLength(8);
   for (const [key, view] of Object.entries(MODULES)) {
     for (const still of [false, true]) {
       for (const state of states) {
@@ -977,7 +979,7 @@ test("tells the square from its whole state: sweeping only when ready, without r
 
 test("says in every text of every state the state its name gives: the name, the line and what draws it agree, whatever the module, the motion and the player", () => {
   const told = Object.values(MODULES).flatMap((view) => [false, true].flatMap((still) => Object.keys(LINES).filter(isPlayerState).map((state) => presentation(view, still, state))));
-  expect(told).toHaveLength(Object.keys(MODULES).length * 2 * 7);
+  expect(told).toHaveLength(Object.keys(MODULES).length * 2 * 8);
   expect(contradictions(told)).toStrictEqual([]);
   // What revealed it (the fourth deep review of visual block 2): a canvas named stopped on an
   // error, described as one that cannot be shown.

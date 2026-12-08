@@ -83,7 +83,10 @@ const EVENTS = [
 ] as const;
 
 /** Every kind of state the player may be in. */
-const KINDS: readonly string[] = ["stopped", "starting", "playing", "suspended", "stopping", "failed"];
+const KINDS: readonly string[] = ["stopped", "starting", "playing", "suspended", "resuming", "stopping", "failed"];
+
+/** The kinds of state in which the player holds a session, whose context is open. */
+const LIVE_KINDS: readonly string[] = ["starting", "playing", "suspended", "resuming", "stopping"];
 
 /** Lets `turns` turns of the event loop pass. */
 async function turns(count: number): Promise<void> {
@@ -152,11 +155,16 @@ async function explore(events: readonly Event[], latency: number): Promise<strin
     });
   };
   /**
-   * A context is open exactly while its session is live: only the last one, and only while
-   * the player is not idle; and a resume is said refused exactly while the browser does not
-   * run the context after refusing it: never while it runs, always while a refusal holds.
+   * A live session's context is open; once the world has `drained` (every fade out a failure
+   * began has reached its end), a context is open exactly while its session is live: only the
+   * last one, and only while the player is not idle. Before that, a failed session's context
+   * fades out, open, until the clock reaches the fade's end or the context stops running: a
+   * load failing while the world drains fades out after that round's clock moved, and its
+   * end comes with the next round's. And
+   * a resume is said refused exactly while the browser does not run the context after
+   * refusing it: never while it runs, always while a refusal holds.
    */
-  const check = (): void => {
+  const check = (drained: boolean): void => {
     const current = player.state();
     const { kind } = current;
     expect(KINDS).toContain(kind);
@@ -171,8 +179,12 @@ async function explore(events: readonly Event[], latency: number): Promise<strin
       expect(current.refused).toBe(true);
     }
     const states = FakeContext.created.map((context) => context.state);
-    expect(states.slice(0, -1).filter((state) => state !== "closed")).toStrictEqual([]);
-    expect(states.length === 0 || states.at(-1) === "closed").toBe(kind === "stopped" || kind === "failed");
+    if (drained) {
+      expect(states.slice(0, -1).filter((state) => state !== "closed")).toStrictEqual([]);
+      expect(states.length === 0 || states.at(-1) === "closed").toBe(kind === "stopped" || kind === "failed");
+    } else if (LIVE_KINDS.includes(kind)) {
+      expect(states.at(-1) === "closed").toBe(false);
+    }
     trace.push(`${JSON.stringify(player.state())} ${log.join(", ")}`);
   };
   for (const [step, event] of events.entries()) {
@@ -196,12 +208,13 @@ async function explore(events: readonly Event[], latency: number): Promise<strin
         become("running");
         break;
       case "browser close": {
-        // A session whose context the browser closes fails on the device, at once, at
-        // whatever point of its life: its start included.
+        // A live session whose context the browser closes fails on the device, at once, at
+        // whatever point of its life: its start included. A failed session's context, open
+        // while it fades out, keeps the failure it had.
         const context = lastContext();
-        const open = context !== undefined && context.state !== "closed";
+        const live = LIVE_KINDS.includes(player.state().kind) && context !== undefined && context.state !== "closed";
         become("closed");
-        if (open) {
+        if (live) {
           expect(player.state()).toStrictEqual({ kind: "failed", cause: "device", detail: "Error: the browser closed the audio device" });
         }
         break;
@@ -237,7 +250,7 @@ async function explore(events: readonly Event[], latency: number): Promise<strin
         await flush();
         break;
     }
-    check();
+    check(false);
   }
   // The world drains: every load is answered, the clock is a time and runs, every poll of it
   // comes due and every pending event is delivered, a bounded number of times, after which
@@ -251,7 +264,7 @@ async function explore(events: readonly Event[], latency: number): Promise<strin
     lastContext()?.advance(1);
     await vi.advanceTimersByTimeAsync(CLOCK_POLL_MS);
     await flush();
-    check();
+    check(round > 0);
   }
   expect(promises.filter((promise) => !promise.settled)).toStrictEqual([]);
   expect(FakeContext.reported).toStrictEqual([]);
@@ -316,6 +329,6 @@ describe("EnginePlayer under any interleaving", () => {
     const playing: readonly Event[] = ["start", "flush", "flush", "flush", "loaded", "flush"];
     const trace = await explore([...playing, "no clock", "suspend", "browser resume", "suspend", "refuse resumes", "resume", "flush"], 0);
     // It waits for the clock, running, then its resume is refused: the path is the one it names.
-    expect([trace[8]?.startsWith('{"kind":"suspended","refused":false}'), trace[12]?.startsWith('{"kind":"suspended","refused":true}')]).toStrictEqual([true, true]);
+    expect([trace[8]?.startsWith('{"kind":"resuming"}'), trace[12]?.startsWith('{"kind":"suspended","refused":true}')]).toStrictEqual([true, true]);
   }, 60_000);
 });
