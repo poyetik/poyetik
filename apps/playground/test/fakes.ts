@@ -85,47 +85,88 @@ export class FakeWorkletNode extends FakeNode {
 /** What reading a fake `AudioParam`'s value gives instead of it, when set: WebKit may read a value that is no number. */
 export const paramReads: { value: number | undefined } = { value: undefined };
 
-/** A fake `AudioParam`: logs every scheduled value. */
+/** A value a fake `AudioParam` holds from `time` on, reached by a linear ramp from the event before it when `ramp`. */
+interface ParamEvent {
+  /** When it is reached, in seconds of the context clock. */
+  readonly time: number;
+  /** The value reached. */
+  readonly value: number;
+  /** Whether it is reached by a linear ramp from the event before it, rather than at once. */
+  readonly ramp: boolean;
+}
+
+/**
+ * A fake `AudioParam`: logs every scheduled value, and holds the value its events give at the
+ * time of its context's clock, as a browser's does: a value set at a time holds from it, a
+ * linear ramp runs from the event before it (or from the value at time 0) to its own.
+ */
 class FakeParam {
-  /** The current value of the parameter, updated at the end of a ramp or when set. */
-  #value: number;
+  /** The value before every event, set at once (`value`) or when created. */
+  #base: number;
+  /** The events scheduled, in the order of their times. */
+  #events: ParamEvent[] = [];
   /** The node the parameter belongs to, prefixing its log lines. */
   readonly owner: string;
+  /** The clock of the parameter's context, in seconds. */
+  readonly #clock: () => number;
 
-  constructor(owner: string, value: number) {
+  constructor(owner: string, value: number, clock: () => number) {
     this.owner = owner;
-    this.#value = value;
+    this.#base = value;
+    this.#clock = clock;
   }
 
-  /** The current value, or {@link paramReads}' when set. */
+  /** The value at the clock's time, or {@link paramReads}' when set. */
   get value(): number {
-    return paramReads.value ?? this.#value;
+    return paramReads.value ?? this.at(this.#clock());
   }
 
-  /** Sets the value at once, logged; refuses a non-finite one, as a browser does. */
+  /** Sets the value at once, logged, dropping every event; refuses a non-finite one, as a browser does. */
   set value(value: number) {
     finite(value);
     log.push(`${this.owner} value ${String(value)}`);
-    this.#value = value;
+    this.#base = value;
+    this.#events = [];
   }
 
-  /** Logs `value` scheduled at `time`, in seconds of the context clock. */
+  /** The value the events give at `time`, in seconds of the context clock. */
+  at(time: number): number {
+    let before = { time: 0, value: this.#base };
+    for (const event of this.#events) {
+      if (event.time <= time) {
+        before = event;
+      } else {
+        return event.ramp ? before.value + ((event.value - before.value) * (time - before.time)) / (event.time - before.time) : before.value;
+      }
+    }
+    return before.value;
+  }
+
+  /** Logs `value` scheduled at `time`, in seconds of the context clock, and holds it from then on. */
   setValueAtTime(value: number, time: number): void {
     finite(value, time);
     log.push(`${this.owner} set ${String(value)} at ${String(time)}`);
+    this.#schedule({ time, value, ramp: false });
   }
 
-  /** Logs a ramp to `value` ending at `time`, in seconds, and takes that value at once. */
+  /** Logs a ramp to `value` ending at `time`, in seconds, and holds it: from the event before. */
   linearRampToValueAtTime(value: number, time: number): void {
     finite(value, time);
     log.push(`${this.owner} ramp to ${String(value)} at ${String(time)}`);
-    this.#value = value;
+    this.#schedule({ time, value, ramp: true });
   }
 
-  /** Logs the cancellation of the values scheduled from `time`, in seconds. */
+  /** Logs the cancellation of the values scheduled from `time`, in seconds, and drops them. */
   cancelScheduledValues(time: number): void {
     finite(time);
     log.push(`${this.owner} cancel from ${String(time)}`);
+    this.#events = this.#events.filter((event) => event.time < time);
+  }
+
+  /** Adds `event` among the events, after those of the same time or earlier. */
+  #schedule(event: ParamEvent): void {
+    const later = this.#events.findIndex((each) => each.time > event.time);
+    this.#events.splice(later === -1 ? this.#events.length : later, 0, event);
   }
 }
 
@@ -139,14 +180,17 @@ function finite(...values: readonly number[]): void {
   }
 }
 
-/** Fake `GainNode`, with a recording gain. */
-class FakeGainNode extends FakeNode {
+/** Fake `GainNode`, with a recording gain that follows its context's clock. */
+export class FakeGainNode extends FakeNode {
+  /** Every gain node created, in order; emptied before each test. */
+  static readonly created: FakeGainNode[] = [];
   /** The gain parameter, logged under the name "gain". */
   readonly gain: FakeParam;
 
-  constructor(_context: unknown, options: { gain: number }) {
+  constructor(context: FakeContext, options: { gain: number }) {
     super(`gain ${String(options.gain)}`);
-    this.gain = new FakeParam("gain", options.gain);
+    this.gain = new FakeParam("gain", options.gain, () => context.time());
+    FakeGainNode.created.push(this);
   }
 }
 
@@ -293,6 +337,11 @@ export class FakeContext extends EventTarget {
     }
   }
 
+  /** The time of its clock, which the fake of each of its gains follows: the fake's own field. */
+  time(): number {
+    return this.currentTime;
+  }
+
   /** The browser changes the state; Safari also has "interrupted", which the DOM types do not list. */
   become(state: AudioContextState | "interrupted"): void {
     this.state = state;
@@ -306,7 +355,7 @@ export const CAPABLE: Environment = { isSecureContext: true, AudioContext: FakeC
 
 /** Options of a player; `changes` replace some of them. */
 export function playerOptions(patch = SINE_440, environment = CAPABLE, changes: Partial<PlayerOptions> = {}): PlayerOptions {
-  return { wasm: "engine.wasm", worklet: "processors.js", patch, gain: 0.25, fade: 0.02, historySeconds: 4 / 48_000, environment, ...changes };
+  return { wasm: "engine.wasm", worklet: "processors.js", patch, gain: 0.25, muted: false, fade: 0.02, historySeconds: 4 / 48_000, environment, ...changes };
 }
 
 /** The signals of the requests made, in order: a session aborts its downloads when it ends. */
@@ -375,6 +424,7 @@ export function resetFakes(): void {
   FakeContext.reported.length = 0;
   FakeContext.rate = 48_000;
   FakeWorkletNode.created.length = 0;
+  FakeGainNode.created.length = 0;
   vi.stubGlobal("AudioContext", FakeContext);
   vi.stubGlobal("AudioWorkletNode", FakeWorkletNode);
   vi.stubGlobal("GainNode", FakeGainNode);

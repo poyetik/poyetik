@@ -19,10 +19,13 @@ const root = document.getElementById("root");
 if (root === null) {
   throw new Error("no #root element");
 }
-/** Whether the page was opened with `?muted`: then the gain is 0 and nothing reaches the speakers. */
+/**
+ * Whether the page was opened with `?muted`: then nothing reaches the speakers, through a
+ * stage of gain 0 after the gain stage, whose fades still run.
+ */
 const muted = new URLSearchParams(location.search).has("muted");
 /** The single player of the page, built from the settings; nothing loads before the first start. */
-const player = new EnginePlayer({ wasm, worklet, patch: SINE_440, gain: muted ? 0 : GAIN, fade: FADE, historySeconds: HISTORY_SECONDS, environment: globalThis });
+const player = new EnginePlayer({ wasm, worklet, patch: SINE_440, gain: GAIN, muted, fade: FADE, historySeconds: HISTORY_SECONDS, environment: globalThis });
 createRoot(root).render(
   <StrictMode>
     <App player={player} images={once(() => loadSquare(page))} frequency={SINE_FREQUENCY} />

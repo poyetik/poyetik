@@ -2,7 +2,7 @@ import { loadPatch } from "@poyetik/audio-wasm/web";
 import { afterEach, assert, beforeEach, describe, expect, test, vi } from "vitest";
 import { SINE_440 } from "../src/sine.ts";
 import { CLOCK_POLL_MS, CLOCK_READS, ENGINE_RATES, EnginePlayer, explain, missing, type Environment, type Failure, type Missing, type PlayerState } from "../src/player.ts";
-import { CAPABLE, FakeContext, READY, WASM, flush, lastContext, log, playerOptions, processor, holdFetch, paramReads, resetFakes, signals, stopPlaying, stubFetch, workletNode } from "./fakes.ts";
+import { CAPABLE, FakeContext, FakeGainNode, READY, WASM, flush, lastContext, log, playerOptions, processor, holdFetch, paramReads, resetFakes, signals, stopPlaying, stubFetch, workletNode } from "./fakes.ts";
 import { SAMPLE_RATES } from "./matrix.ts";
 
 /** Whether `text` names a lack or a failure the player explains. */
@@ -43,6 +43,25 @@ describe("EnginePlayer", () => {
     expect(workletNode("poyetik-tap")?.options).toMatchObject({ channelCount: 1 });
     expect(player.state()).toStrictEqual({ kind: "playing" });
     expect(player.latest()).toStrictEqual({ samples: new Float32Array(), rate: 48_000 });
+  });
+
+  test("mutes after the gain stage, which fades as it does unmuted: a stage of gain 0 before the speakers", async () => {
+    const player = new EnginePlayer(playerOptions(SINE_440, CAPABLE, { muted: true, gain: 0.5, fade: 0.5 }));
+    await player.start();
+    expect(log.filter((entry) => entry.startsWith("connect"))).toStrictEqual(["connect poyetik-engine -> poyetik-tap", "connect poyetik-engine -> gain 0", "connect gain 0 -> gain 0", "connect gain 0 -> destination"]);
+    const [stage, mute] = FakeGainNode.created;
+    // The fade in runs on the gain stage, a quarter then half of the way.
+    lastContext()?.advance(0.125);
+    expect([stage?.gain.value, mute?.gain.value]).toStrictEqual([0.125, 0]);
+    lastContext()?.advance(0.125);
+    expect([stage?.gain.value, mute?.gain.value]).toStrictEqual([0.25, 0]);
+    // And the fade out from where it is, to silence.
+    const stopping = player.stop();
+    lastContext()?.advance(0.25);
+    expect([stage?.gain.value, mute?.gain.value]).toStrictEqual([0.125, 0]);
+    lastContext()?.advance(0.25);
+    await stopping;
+    expect([player.state(), stage?.gain.value, FakeGainNode.created.length]).toStrictEqual([{ kind: "stopped" }, 0, 2]);
   });
 
   test("tells its listeners about every change of state, until they unsubscribe", async () => {
@@ -1236,6 +1255,35 @@ describe("missing", () => {
       expect(isProblem(problem) ? explain(problem) : undefined).toBe(text);
     }
     expect(new Set(Object.values(expected)).size).toBe(Object.keys(expected).length);
+  });
+});
+
+describe("the fake gain", () => {
+  test("holds the values its events give at its context's time, ramping linearly from the event before, as a browser's does", () => {
+    const context = new FakeContext();
+    const node = new FakeGainNode(context, { gain: 0.75 });
+    const param = node.gain;
+    expect([param.value, param.at(5)]).toStrictEqual([0.75, 0.75]);
+    node.gain.setValueAtTime(0, 1);
+    node.gain.linearRampToValueAtTime(0.5, 1.5);
+    // Before its first event, the value it had; then each event's, and the ramp between.
+    expect([0.5, 1, 1.25, 1.5, 2].map((time) => param.at(time))).toStrictEqual([0.75, 0, 0.25, 0.5, 0.5]);
+    // A ramp with no event before it runs from the value at time 0.
+    const fresh = new FakeGainNode(context, { gain: 1 });
+    fresh.gain.linearRampToValueAtTime(0, 4);
+    expect([1, 2, 3, 4].map((time) => fresh.gain.at(time))).toStrictEqual([0.75, 0.5, 0.25, 0]);
+    // Cancelled from a time, the events from it on are gone.
+    node.gain.cancelScheduledValues(1.25);
+    expect(param.at(2)).toBe(0);
+    // The value read is the one at the context's time (1 s when created): it follows the clock.
+    node.gain.linearRampToValueAtTime(1, 2);
+    expect(node.gain.value).toBe(0);
+    context.state = "running";
+    context.advance(0.5);
+    expect(node.gain.value).toBe(0.5);
+    // Set at once, every event is dropped.
+    node.gain.value = 0.25;
+    expect([param.at(0), param.at(2)]).toStrictEqual([0.25, 0.25]);
   });
 });
 

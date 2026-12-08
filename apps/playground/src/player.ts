@@ -202,6 +202,12 @@ export interface PlayerOptions {
   readonly patch: Uint8Array;
   /** Gain applied after the engine, before the speakers (0 is silent). The oscilloscope shows the engine output, before it. */
   readonly gain: number;
+  /**
+   * Whether nothing reaches the speakers (the end-to-end tests): a stage of gain 0 after the
+   * gain stage, so that the gain stage, its fades and every state of the player run as they
+   * do when the speakers play.
+   */
+  readonly muted: boolean;
   /** Duration of the fade in and out, in seconds. */
   readonly fade: number;
   /** Duration kept for the oscilloscope, in seconds: as many samples as that at the context rate. */
@@ -304,8 +310,6 @@ class Session {
    * rejection: the start races it as soon as the session exists, and a race keeps its handler.
    */
   readonly #ended: Promise<never>;
-  /** Resolves once the session ends: for a wait whose end is no failure ({@link EnginePlayer.#fadeOut}). */
-  readonly over: Promise<void>;
   /** The tap feeding the history, once connected. */
   #tap: Tap | undefined;
   /** The last frame {@link Session.frame} read of the clock, if it read one. */
@@ -333,11 +337,6 @@ class Session {
     this.#ended = new Promise((_resolve, reject) => {
       signal.addEventListener("abort", () => {
         reject(new SessionEnded());
-      });
-    });
-    this.over = new Promise((resolve) => {
-      signal.addEventListener("abort", () => {
-        resolve();
       });
     });
   }
@@ -662,7 +661,9 @@ export class EnginePlayer implements Player {
           void this.#fail(session, "engine", error);
         }),
       );
-      engine.node.connect(gain).connect(context.destination);
+      engine.node.connect(gain);
+      // Muted after the gain stage, never by it: the fades still run, only the speakers hear nothing.
+      (this.#options.muted ? gain.connect(new GainNode(context, { gain: 0 })) : gain).connect(context.destination);
       // Awaited before resuming: Chromium, Firefox and WebKit all construct the processor,
       // and so settle `ready`, while the context is still suspended, in Playwright's builds of
       // each (the end-to-end test "starts from a context still suspended"; Safari unchecked).
@@ -902,8 +903,9 @@ export class EnginePlayer implements Player {
     clock.start();
     clock.stop(end);
     // A context that stops running freezes its clock, and the end would never come: silent,
-    // it is over. A session that ends first needs the fade's end no more.
-    await Promise.race([ended, session.halted(), session.over]);
+    // it is over. The session itself never ends during the wait: whoever fades it out (a stop,
+    // a failure) closes it only once the fade has ended.
+    await Promise.race([ended, session.halted()]);
   }
 
   /** The frame of the audio clock now, the session's last while its clock is no time; undefined while no frame was read in a session yet. */

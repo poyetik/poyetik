@@ -65,17 +65,17 @@ test("mounts the playground with an audible player", async () => {
   await main();
   expect(document.querySelector("h1")?.textContent).toBe("Playground");
   expect(created).toHaveLength(1);
-  expect(created[0]).toMatchObject({ gain: GAIN, fade: FADE, historySeconds: HISTORY_SECONDS, environment: globalThis });
+  expect(created[0]).toMatchObject({ gain: GAIN, muted: false, fade: FADE, historySeconds: HISTORY_SECONDS, environment: globalThis });
   // The module built for 128 frames at a time, Web Audio's render quantum.
   expect(created[0]?.wasm).toMatch(/engine-128\.wasm$/);
   expect(created[0]?.worklet).toMatch(/processors/);
   expect(created[0]?.patch).toStrictEqual(SINE_440);
 });
 
-test("mutes the speakers with ?muted", async () => {
+test("mutes the speakers with ?muted, after the gain stage, which keeps its gain", async () => {
   history.replaceState(null, "", "/?muted");
   await main();
-  expect(created[0]?.gain).toBe(0);
+  expect(created[0]).toMatchObject({ gain: GAIN, muted: true });
 });
 
 test("needs a #root element", async () => {
