@@ -125,6 +125,25 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_cap_of_its_threads_that_is_no_whole_number_in_one_line() {
+        let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .arg("check")
+            .env("XTASK_JOBS", "0")
+            .output()
+            .expect("the binary runs");
+        assert_eq!(output.status.code(), Some(2_i32), "a usage error");
+        let machine = std::thread::available_parallelism().expect("the machine's threads");
+        assert_eq!(
+            text(&output.stderr),
+            format!(
+                "error: XTASK_JOBS=\"0\" is not a whole number from 1 to {machine}, the machine's threads (see: cargo xtask help)\n"
+            ),
+            "one line on stderr, naming the variable and its value"
+        );
+        assert!(output.stdout.is_empty(), "nothing on stdout");
+    }
+
+    #[test]
     fn refuses_the_record_spent_given_to_bless_before_any_work() {
         let output = xtask(&["bless", "--spent", "x"]);
         assert_eq!(output.status.code(), Some(2_i32), "a usage error");

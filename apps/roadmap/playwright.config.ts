@@ -22,6 +22,10 @@ function environment(index: number): { timezoneId: string; locale: string } {
 export default defineConfig({
   testDir: "e2e",
   forbidOnly: true,
+  // One browser at a time, as the playground's and the engine package's suites run: Playwright
+  // reads no variable for its workers, so a run capped to a number of threads (`XTASK_JOBS`,
+  // which caps every command `cargo xtask` starts) stays within any cap only this way.
+  workers: 1,
   retries: 0,
   reporter: "list",
   use: { baseURL: URL },

@@ -161,6 +161,7 @@ pub(crate) fn system(root: std::path::PathBuf) -> SystemRunner {
     SystemRunner {
         root,
         env: &HERMETIC,
+        jobs: None,
     }
 }
 
@@ -876,6 +877,8 @@ pub(crate) struct Fake {
     pub(crate) environment: super::Environment,
     /// Its clock: [`FAKE_TICK`] more at each reading.
     pub(crate) clock: Duration,
+    /// The value of [`crate::JOBS_VARIABLE`] it is run with, unset when `None`.
+    pub(crate) jobs: Option<String>,
 }
 
 /// How much the fake's clock advances at each reading: every step of its checks takes that
@@ -1019,9 +1022,17 @@ impl Runner for Fake {
         Ok(())
     }
 
-    /// A machine of [`FAKE_PARALLELISM`] threads.
+    /// A machine of [`FAKE_PARALLELISM`] threads, or the cap its [`Fake::jobs`] sets.
     fn parallelism(&mut self) -> NonZeroUsize {
-        FAKE_PARALLELISM
+        self.jobs_cap().ok().flatten().unwrap_or(FAKE_PARALLELISM)
+    }
+
+    /// The cap its [`Fake::jobs`] sets on a machine of [`FAKE_PARALLELISM`] threads.
+    fn jobs_cap(&mut self) -> Result<Option<NonZeroUsize>, String> {
+        crate::jobs_cap(
+            self.jobs.as_deref().map(std::ffi::OsStr::new),
+            FAKE_PARALLELISM,
+        )
     }
 
     fn environment(&mut self) -> super::Environment {

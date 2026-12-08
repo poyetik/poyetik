@@ -376,6 +376,60 @@ fn mutates_every_mutant_of_the_gpu_workspace_for_a_target_in_it() {
 }
 
 #[test]
+fn derives_the_mutation_jobs_from_a_cap_of_the_threads() {
+    let mut fake = Fake {
+        jobs: Some("4".to_owned()),
+        ..passing()
+    };
+    assert_eq!(
+        run_cli(
+            &["mutants".to_owned(), "audio-core".to_owned()],
+            &mut fake,
+            &mut Vec::new(),
+            &mut Vec::new()
+        ),
+        0,
+        "a crate"
+    );
+    assert!(
+        fake.ran.contains(&"cargo mutants --no-config --output=. --cap-lints=true --gitignore=true --cargo-arg=--locked --cargo-arg=--config=profile.test.debug=false --cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \"--as=4294967296\"] --test-tool=nextest --cargo-test-arg=--max-fail=1:immediate --cargo-test-arg=--no-tests=warn --package audio-core --jobs 2 --timeout-multiplier 10 --minimum-test-timeout 40 -- -- --include-ignored".to_owned()),
+        "half the cap's 4 threads, the timeouts derived from them: {:?}",
+        fake.ran
+    );
+}
+
+#[test]
+fn refuses_a_cap_of_the_threads_it_cannot_read_before_any_command() {
+    for (jobs, shown) in [("0", "0"), ("7", "7"), ("2\u{1b}[31m", "2\\u{1b}[31m")] {
+        let mut fake = Fake {
+            jobs: Some(jobs.to_owned()),
+            ..passing()
+        };
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        assert_eq!(
+            run_cli(&["check".to_owned()], &mut fake, &mut out, &mut err),
+            2,
+            "{jobs:?}: a usage error"
+        );
+        assert_eq!(
+            (
+                String::from_utf8(out).expect("UTF-8"),
+                String::from_utf8(err).expect("UTF-8")
+            ),
+            (
+                String::new(),
+                format!(
+                    "error: XTASK_JOBS=\"{shown}\" is not a whole number from 1 to 6, the machine's threads (see: cargo xtask help)\n"
+                )
+            ),
+            "{jobs:?}: one line, the value escaped"
+        );
+        assert_eq!(fake.ran, Vec::<String>::new(), "{jobs:?}: no command");
+    }
+}
+
+#[test]
 fn cli_mutates_one_target() {
     let mut out = Vec::new();
     let mut fake = passing();
@@ -1005,6 +1059,7 @@ fn tells_a_refused_option_of_a_real_bless_as_a_usage_error_with_its_reason() {
     let mut runner = SystemRunner {
         root: root.to_path_buf(),
         env,
+        jobs: None,
     };
     let mut out = Vec::new();
     let failure = run_steps(

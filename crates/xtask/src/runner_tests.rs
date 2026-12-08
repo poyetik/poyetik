@@ -97,6 +97,7 @@ fn finds_npm_s_global_configuration_by_the_node_that_runs() {
     let mut runner = SystemRunner {
         root: dir.path(),
         env: &PROGRAMS_BELOW,
+        jobs: None,
     };
     for (said, found) in [
         (
@@ -132,6 +133,7 @@ fn leads_the_library_paths_into_the_target_directory_and_the_toolchain_it_resolv
     let mut runner = SystemRunner {
         root: dir.path(),
         env: &PROGRAMS_BELOW,
+        jobs: None,
     };
     let resolved = |below: &str| std::fs::canonicalize(dir.join(below)).expect("resolved");
     let fallbacks = |home: &str| {
@@ -1062,5 +1064,217 @@ fn system_runner_walks_regular_files_and_refuses_links() {
         runner.files_below("missing").map_err(|error| error.kind()),
         Err(io::ErrorKind::NotFound),
         "no directory"
+    );
+}
+
+/// A machine of `threads` threads, for [`crate::jobs_cap`].
+fn threads(threads: usize) -> core::num::NonZeroUsize {
+    core::num::NonZeroUsize::new(threads).expect("a test's machine has threads")
+}
+
+#[test]
+fn reads_a_cap_of_the_threads_as_a_whole_number_up_to_the_machine_s_alone() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let cap = |value: &str| crate::jobs_cap(Some(std::ffi::OsStr::new(value)), threads(8));
+    assert_eq!(crate::jobs_cap(None, threads(8)), Ok(None), "unset: no cap");
+    assert_eq!(cap("1"), Ok(Some(threads(1))), "the least");
+    assert_eq!(cap("3"), Ok(Some(threads(3))), "between");
+    assert_eq!(cap("8"), Ok(Some(threads(8))), "the machine's threads");
+    assert_eq!(
+        crate::jobs_cap(Some(std::ffi::OsStr::new("1")), threads(1)),
+        Ok(Some(threads(1))),
+        "a machine of one thread"
+    );
+    for refused in [
+        "9",
+        "0",
+        "",
+        " 3",
+        "3 ",
+        "+3",
+        "-3",
+        "03",
+        "3.0",
+        "3e0",
+        "x",
+        "٣",
+        "18446744073709551616",
+    ] {
+        assert_eq!(
+            cap(refused),
+            Err(format!(
+                "XTASK_JOBS=\"{refused}\" is not a whole number from 1 to 8, the machine's threads"
+            )),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(
+        crate::jobs_cap(Some(std::ffi::OsStr::from_bytes(b"3\xff")), threads(8)),
+        Err(
+            "XTASK_JOBS=\"3\u{fffd}\" is not a whole number from 1 to 8, the machine's threads"
+                .to_owned()
+        ),
+        "not UTF-8"
+    );
+}
+
+#[test]
+fn shares_a_cap_among_the_jobs_of_a_mutation_run_alone() {
+    let cap = threads(6);
+    let width = |cmd: &Cmd| crate::width(cmd, cap).get();
+    assert_eq!(
+        width(&Cmd::new("cargo", &["test", "--jobs", "3"], Dir::Root)),
+        6,
+        "cargo, not mutants"
+    );
+    assert_eq!(
+        width(&Cmd::new("pnpm", &["mutants", "--jobs", "3"], Dir::Root)),
+        6,
+        "another program"
+    );
+    assert_eq!(
+        width(&Cmd::new("cargo", &["mutants", "--list"], Dir::Root)),
+        6,
+        "no jobs"
+    );
+    assert_eq!(
+        width(&Cmd::new("cargo", &["mutants", "--jobs"], Dir::Root)),
+        6,
+        "no count"
+    );
+    assert_eq!(
+        width(&Cmd::new("cargo", &["mutants", "--jobs", "x"], Dir::Root)),
+        6,
+        "no number"
+    );
+    assert_eq!(
+        width(&Cmd::new(
+            "cargo",
+            &["x", "mutants", "--jobs", "3"],
+            Dir::Root
+        )),
+        6,
+        "mutants not first"
+    );
+    for (jobs, share) in [(1, 6), (2, 3), (3, 2), (4, 1), (6, 1), (7, 1)] {
+        assert_eq!(
+            width(&crate::changes_mutants_command(threads(jobs))),
+            share,
+            "the default check's mutants in {jobs} jobs"
+        );
+        assert_eq!(
+            width(&crate::corpus_mutants_command(threads(jobs))),
+            share,
+            "the corpus's mutants in {jobs} jobs"
+        );
+    }
+    assert_eq!(
+        width(&crate::gpu_mutants_command()),
+        6,
+        "the GPU's mutants, one job"
+    );
+}
+
+#[test]
+fn sizes_every_command_it_starts_under_a_cap_and_none_without_one() {
+    let shown = Cmd::new(
+        "sh",
+        &[
+            "-c",
+            "printf '%s %s %s %s' \"${CARGO_BUILD_JOBS-unset}\" \"${RUST_TEST_THREADS-unset}\" \"${NEXTEST_TEST_THREADS-unset}\" \"${VITEST_MAX_WORKERS-unset}\"",
+        ],
+        Dir::Root,
+    );
+    let runner = |jobs: Option<&str>| SystemRunner {
+        jobs: jobs.map(OsString::from),
+        ..system(fixture("coverage-locality"))
+    };
+    assert_eq!(
+        runner(Some("2")).capture(&shown),
+        Ok("2 2 2 2".to_owned()),
+        "each variable at the cap"
+    );
+    assert_eq!(
+        runner(Some("2")).parallelism().get(),
+        2,
+        "the cap is the threads of the checks"
+    );
+    // Without a cap, or with one it cannot read, each variable is whatever this test's own
+    // process holds: a check run under a cap passes them to its tests.
+    let inherited = crate::WIDTH_VARIABLES
+        .map(|name| std::env::var(name).unwrap_or_else(|_| "unset".to_owned()))
+        .join(" ");
+    for jobs in [None, Some("0"), Some("two")] {
+        assert_eq!(
+            runner(jobs).capture(&shown),
+            Ok(inherited.clone()),
+            "{jobs:?}"
+        );
+        assert_eq!(
+            runner(jobs).parallelism(),
+            std::thread::available_parallelism().expect("the machine's threads"),
+            "{jobs:?}: the machine's threads"
+        );
+    }
+    assert_eq!(
+        runner(Some("0")).jobs_cap().map_err(|_| ()),
+        Err(()),
+        "refused, for the cli"
+    );
+}
+
+#[test]
+fn caps_stryker_by_its_concurrency_and_nothing_else_by_an_argument() {
+    let two = threads(2);
+    let args = |cmd: &Cmd| crate::width_args(cmd, two);
+    let concurrency = vec!["--concurrency".to_owned(), "2".to_owned()];
+    for mode in [
+        crate::Mode::Changes { jobs: two },
+        crate::Mode::Full { jobs: two },
+    ] {
+        assert_eq!(
+            args(&crate::stryker_command("apps/roadmap", mode)),
+            concurrency,
+            "{mode:?}"
+        );
+    }
+    assert_eq!(
+        args(&Cmd::new(
+            "pnpm",
+            &[
+                "exec",
+                "stryker",
+                "run",
+                "stryker.config.json",
+                "--mutate",
+                "src/a.ts"
+            ],
+            Dir::Root
+        )),
+        concurrency,
+        "one source"
+    );
+    for other in [
+        Cmd::new("pnpm", &["run", "test"], Dir::Root),
+        Cmd::new("pnpm", &["exec", "stryker"], Dir::Root),
+        Cmd::new("pnpm", &["exec", "vitest", "run"], Dir::Root),
+        Cmd::new("npx", &["exec", "stryker", "run"], Dir::Root),
+        Cmd::new("cargo", &["test"], Dir::Root),
+    ] {
+        assert_eq!(args(&other), Vec::<String>::new(), "{}", other.line());
+    }
+}
+
+#[test]
+fn adds_no_argument_to_a_command_other_than_stryker_under_a_cap() {
+    let shown = Cmd::new("sh", &["-c", "printf '%s|' \"$@\"", "sh", "a"], Dir::Root);
+    let mut capped = SystemRunner {
+        jobs: Some(OsString::from("3")),
+        ..system(fixture("coverage-locality"))
+    };
+    assert_eq!(
+        capped.capture(&shown),
+        Ok("a|".to_owned()),
+        "its own arguments alone"
     );
 }

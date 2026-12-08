@@ -97,7 +97,11 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         for a pull_request, the <parts> given by hand for a
                         workflow_dispatch (empty: every part), those the CI marker
                         of <message> asks for on a push (used by the workflow)
-  help                  show this help";
+  help                  show this help
+                        Every command: XTASK_JOBS=<n>, a whole number from 1 to the
+                        machine's threads, caps the threads of what it runs: the
+                        mutation jobs are half of them, as of the machine's without
+                        it, and each command's builds, tests and workers share them";
 
 /// What `cargo xtask check --native` says when no change reaches any of its parts: that
 /// nothing ran here, never the count of checks its opening gates passed.
@@ -871,6 +875,11 @@ pub fn cli(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
+    // A cap that cannot be read is refused before any command: the checks never run at a
+    // width other than the one asked for.
+    if let Err(reason) = runner.jobs_cap() {
+        return report(&usage_error(reason), out, err);
+    }
     // A file target must exist: cargo-mutants and Stryker would find nothing in a missing
     // one, and pass.
     let checked = task(args, runner).and_then(|task| {

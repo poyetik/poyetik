@@ -233,8 +233,17 @@ pub trait Runner {
     /// Returns an error when the directory or the file cannot be written.
     fn write(&mut self, path: &str, text: &str) -> io::Result<()>;
 
-    /// How many threads the machine can run at once (at least one).
+    /// How many threads the checks may use at once (at least one): the machine's, or the cap
+    /// [`JOBS_VARIABLE`] sets ([`jobs_cap`]).
     fn parallelism(&mut self) -> NonZeroUsize;
+
+    /// The cap [`JOBS_VARIABLE`] sets on the threads of the checks, none when it is unset.
+    ///
+    /// # Errors
+    ///
+    /// The reason [`jobs_cap`] gives when the variable holds anything but a whole number
+    /// from 1 to the machine's threads.
+    fn jobs_cap(&mut self) -> Result<Option<NonZeroUsize>, String>;
 
     /// What the environment holds that could change cargo from outside the repository.
     fn environment(&mut self) -> Environment;
@@ -294,6 +303,106 @@ pub(crate) fn files_below(dir: &Path) -> io::Result<Vec<String>> {
 /// The origin of [`SystemRunner`]'s clock: its first reading in the process.
 pub(crate) static CLOCK_ORIGIN: OnceLock<Instant> = OnceLock::new();
 
+/// The variable that caps the threads of every command the checks start.
+///
+/// Unset, each tool sizes itself as its own default has it (most of them, the whole
+/// machine). Set to a whole number from 1 to the machine's threads ([`jobs_cap`]), it is
+/// what [`Runner::parallelism`] returns, so the mutation jobs are derived from it as they
+/// are from the machine, and every command gets [`WIDTH_VARIABLES`] set to its share
+/// ([`width`]), which xtask sets for its commands alone: the preflight refuses each of
+/// them in xtask's own environment, as it refuses its family.
+pub const JOBS_VARIABLE: &str = "XTASK_JOBS";
+
+/// The variables that size how many threads a tool runs at once, which a cap
+/// ([`JOBS_VARIABLE`]) sets for every command.
+///
+/// Cargo's build jobs, the test threads of libtest and of nextest, and the workers of
+/// Vitest (read by its configuration's defaults, Vitest 5). None changes what a tool computes or checks, only how many of its
+/// units run at once. Stryker reads no such variable: its cap is an argument
+/// ([`stryker_command`](crate::steps::stryker_command)).
+pub const WIDTH_VARIABLES: [&str; 4] = [
+    "CARGO_BUILD_JOBS",
+    "RUST_TEST_THREADS",
+    "NEXTEST_TEST_THREADS",
+    "VITEST_MAX_WORKERS",
+];
+
+/// The cap `value` of [`JOBS_VARIABLE`] sets on a machine of `machine` threads: none when
+/// the variable is unset.
+///
+/// # Errors
+///
+/// A value that is not a whole number from 1 to `machine` written in decimal digits alone,
+/// with no sign, space or leading zero: the reason, the value quoted.
+pub fn jobs_cap(
+    value: Option<&std::ffi::OsStr>,
+    machine: NonZeroUsize,
+) -> Result<Option<NonZeroUsize>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    value
+        .to_str()
+        .filter(|text| {
+            !text.starts_with('0') && !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        .and_then(|text| text.parse::<NonZeroUsize>().ok())
+        .filter(|cap| *cap <= machine)
+        .map(Some)
+        .ok_or_else(|| {
+            format!(
+                "{JOBS_VARIABLE}=\"{}\" is not a whole number from 1 to {machine}, the machine's threads",
+                value.display()
+            )
+        })
+}
+
+/// The threads each process of `cmd` may use under a cap of `cap`.
+///
+/// The cap, or, for a cargo-mutants run of several jobs (`cargo mutants … --jobs <jobs>`),
+/// each job building and testing at once, its share of the cap, at least one, so that the
+/// jobs together stay within it.
+#[must_use]
+pub fn width(cmd: &Cmd, cap: NonZeroUsize) -> NonZeroUsize {
+    let jobs = if cmd.program == "cargo" && cmd.args.first().is_some_and(|arg| arg == "mutants") {
+        cmd.args
+            .iter()
+            .skip_while(|arg| *arg != "--jobs")
+            .nth(1)
+            .and_then(|jobs| jobs.parse::<NonZeroUsize>().ok())
+    } else {
+        None
+    };
+    jobs.map_or(cap, |jobs| {
+        cap.get()
+            .checked_div(jobs.get())
+            .and_then(NonZeroUsize::new)
+            .unwrap_or(NonZeroUsize::MIN)
+    })
+}
+
+/// The arguments a cap adds to `cmd` at its `width`.
+///
+/// Stryker's concurrency for a Stryker run (`pnpm exec stryker run …`, which reads no
+/// variable for it), none for any other command, whose tools read [`WIDTH_VARIABLES`].
+#[must_use]
+pub fn width_args(cmd: &Cmd, width: NonZeroUsize) -> Vec<String> {
+    if cmd.program == "pnpm"
+        && cmd
+            .args
+            .starts_with(&["exec", "stryker", "run"].map(str::to_owned))
+    {
+        vec!["--concurrency".to_owned(), width.to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// The threads of the machine (at least one).
+fn machine_threads() -> NonZeroUsize {
+    std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN)
+}
+
 /// Runs real commands below a repository root.
 #[derive(Debug, Clone)]
 pub struct SystemRunner {
@@ -303,6 +412,10 @@ pub struct SystemRunner {
     /// checks, which keep the user's git configuration (`safe.directory`, for one); a
     /// test's runner sets those that keep git from reading the machine's configuration.
     pub env: &'static [(&'static str, &'static str)],
+    /// The value of [`JOBS_VARIABLE`] it runs under, as `main` reads it from xtask's own
+    /// environment (`None` when unset): read once, so that a test sets it without touching the
+    /// process's environment.
+    pub jobs: Option<std::ffi::OsString>,
 }
 
 /// The variables under which a test runs git without the machine's configuration.
@@ -681,11 +794,22 @@ impl SystemRunner {
 
     /// The process of `cmd`, ready to start: [`command`] in its directory below the root,
     /// with its arguments and its own variables ([`Cmd::env`]).
+    /// The command `cmd` as it starts: its program, arguments and variables, and under a cap
+    /// ([`JOBS_VARIABLE`]) the [`WIDTH_VARIABLES`] at its [`width`] and its [`width_args`];
+    /// a cap that cannot be read sets none, [`cli`](crate::cli::cli) refusing it before any
+    /// command.
     fn started(&self, cmd: &Cmd) -> Command {
         let mut started = command(cmd.program, &cmd.dir.under(&self.root), self.env);
         let _set = started
             .args(&cmd.args)
             .envs(cmd.env.iter().map(|(name, value)| (*name, value.as_str())));
+        if let Ok(Some(cap)) = jobs_cap(self.jobs.as_deref(), machine_threads()) {
+            let width = width(cmd, cap);
+            let shown = width.to_string();
+            let _sized = started
+                .args(width_args(cmd, width))
+                .envs(WIDTH_VARIABLES.map(|name| (name, shown.as_str())));
+        }
         started
     }
 }
@@ -819,7 +943,14 @@ impl Runner for SystemRunner {
     }
 
     fn parallelism(&mut self) -> NonZeroUsize {
-        std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN)
+        self.jobs_cap()
+            .ok()
+            .flatten()
+            .unwrap_or_else(machine_threads)
+    }
+
+    fn jobs_cap(&mut self) -> Result<Option<NonZeroUsize>, String> {
+        jobs_cap(self.jobs.as_deref(), machine_threads())
     }
 
     /// The time since the first reading of the process (`CLOCK_ORIGIN`).
