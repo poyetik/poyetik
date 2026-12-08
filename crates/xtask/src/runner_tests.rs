@@ -1043,6 +1043,21 @@ fn system_runner_walks_regular_files_and_refuses_links() {
         );
         std::fs::remove_file(root.join(link)).expect("unlinked");
     }
+    // A socket: neither a link, a directory nor a regular file.
+    let socket = root.join("tree/a/socket");
+    let listening = std::os::unix::net::UnixListener::bind(&socket).expect("a socket");
+    assert_eq!(
+        runner
+            .files_below("tree")
+            .map_err(|error| error.to_string()),
+        Err(format!(
+            "{}: neither a regular file nor a directory, or not named in UTF-8",
+            socket.display()
+        )),
+        "a socket"
+    );
+    drop(listening);
+    std::fs::remove_file(&socket).expect("removed");
     assert_eq!(
         runner.files_below("missing").map_err(|error| error.kind()),
         Err(io::ErrorKind::NotFound),
