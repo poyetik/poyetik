@@ -1,11 +1,11 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { ESLint, type Linter } from "eslint";
 import jsdoc from "eslint-plugin-jsdoc";
 import ts from "typescript";
 import tseslint from "typescript-eslint";
 import { expect, test } from "vitest";
-import { AUDIO_CLOCK_READERS, JSDOC_CONTEXTS, MANIFEST_READERS, MODULE_DRIVERS, RULES, RUNTIME_MESSAGES, TEST_FILES, TIMED_WAITS, strict } from "../eslint.ts";
+import { AUDIO_CLOCK_READERS, JSDOC_CONTEXTS, MANIFEST_READERS, MODULE_DRIVERS, RAW_HTML_SINKS, RULES, RUNTIME_MESSAGES, TEST_FILES, TIMED_WAITS, strict } from "../eslint.ts";
 
 /** The fixtures of the linting policy: each file but `clean.ts` breaks one rule. */
 const POLICY = path.join(import.meta.dirname, "policy");
@@ -36,11 +36,11 @@ function isOff(entry: Linter.RuleEntry | undefined): boolean {
 
 test("each rule of the policy rejects what it forbids, and only that", async () => {
   const eslint = new ESLint({ cwd: POLICY, overrideConfigFile: true, overrideConfig: strict(POLICY, ["ignored.ts"]) });
-  const results = await eslint.lintFiles(["*.ts", "e2e/*.ts", "e2e/site/*.ts", "src/cli/*.ts", "test/*.ts", "testing/*.ts", "ts/*.ts"]);
+  const results = await eslint.lintFiles(["*.ts", "*.tsx", "e2e/*.ts", "e2e/site/*.ts", "src/cli/*.ts", "test/*.ts", "testing/*.ts", "ts/*.ts"]);
   const reported = Object.fromEntries(
     results.map((result) => [
       // Its path from the fixtures, without `.ts`: files of the same name apart.
-      path.relative(POLICY, result.filePath).replace(/\.ts$/u, ""),
+      path.relative(POLICY, result.filePath).replace(/\.tsx?$/u, ""),
       result.messages.map((message) => message.ruleId ?? "inline").sort(),
     ]),
   );
@@ -149,6 +149,8 @@ test("each rule of the policy rejects what it forbids, and only that", async () 
     "skipped-browser-test": ["no-restricted-syntax", "no-restricted-syntax"],
     // A rejection's reason dropped by a callback that takes none; a leading parameter unused.
     "catch-without-reason": ["no-restricted-syntax"],
+    "raw-html": [...Array<string>(2).fill("@typescript-eslint/no-deprecated"), ...Array<string>(8).fill("no-restricted-syntax")],
+    "raw-html-jsx": Array<string>(2).fill("no-restricted-syntax"),
     // An error class alone, in each matcher of what a call throws, a rejection's included, by
     // its name or a namespace's; `every` asserted true, with a message and without, on an
     // optional chain, two joined (each), and by each matcher of true; none for
@@ -224,6 +226,22 @@ test("each rule of the policy rejects what it forbids, and only that", async () 
     expect(await eslint.isPathIgnored(path.join(POLICY, ignored)), ignored).toBe(true);
   }
   expect(await eslint.isPathIgnored(path.join(POLICY, "clean.ts"))).toBe(false);
+});
+
+test("refuses each member of the raw HTML family in its fixtures, one report each, and only there", async () => {
+  const eslint = new ESLint({ cwd: POLICY, overrideConfigFile: true, overrideConfig: strict(POLICY, ["ignored.ts"]) });
+  const results = await eslint.lintFiles(["raw-html.ts", "raw-html-jsx.tsx"]);
+  // The text each report points at, from its column to its end column, on its line.
+  const reported = results.flatMap((result) => {
+    const lines = readFileSync(result.filePath, "utf8").split("\n");
+    return result.messages
+      .filter((message) => message.message.startsWith("Never parse a string as HTML into the page (RAW_HTML_SINKS)"))
+      .map((message) => (lines[message.line - 1] ?? "").slice(message.column - 1, message.line === message.endLine ? (message.endColumn ?? 0) - 1 : undefined));
+  });
+  // A member's report is the member written (`x.name`, ending with it) or the attribute (`name=…`,
+  // opening with it): one report per member.
+  const unreported = RAW_HTML_SINKS.filter(({ name }) => reported.filter((code) => code.endsWith(`.${name}`) || code.startsWith(`${name}=`)).length !== 1);
+  expect([unreported, reported.length]).toStrictEqual([[], RAW_HTML_SINKS.length]);
 });
 
 test("lets a test match part of an error's text only by a pattern reviewed once, with why", () => {

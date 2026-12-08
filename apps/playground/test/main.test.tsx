@@ -47,7 +47,9 @@ vi.mock("../src/player.ts", () => ({
 beforeEach(() => {
   created.length = 0;
   vi.resetModules();
-  document.body.innerHTML = '<div id="root"></div>';
+  const root = document.createElement("div");
+  root.id = "root";
+  document.body.replaceChildren(root);
 });
 
 afterEach(() => {
@@ -79,6 +81,6 @@ test("mutes the speakers with ?muted, after the gain stage, which keeps its gain
 });
 
 test("needs a #root element", async () => {
-  document.body.innerHTML = "";
+  document.body.replaceChildren();
   await expect(import("../src/main.tsx")).rejects.toThrow(new Error("no #root element"));
 });

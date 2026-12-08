@@ -128,6 +128,53 @@ const THROWN = [
   REVIEWED,
 ].join(", ");
 
+/**
+ * The members of the platform that parse a string as HTML into a live document, one family
+ * (`CLAUDE.md`: neutralize and ban by family): a property assigned (`innerHTML`, `outerHTML`,
+ * an iframe's `srcdoc`), a method called (`insertAdjacentHTML`, `setHTMLUnsafe`, a range's
+ * `createContextualFragment`), a method of the document (`write`, `writeln`), and React's
+ * attributes (`dangerouslySetInnerHTML`, `srcDoc`). Patch text and every other text from data
+ * reaches a page as text (`textContent`, a JSX child) or as elements built one by one, never
+ * through them. Parsing into an inert document (`DOMParser`, `Document.parseHTMLUnsafe`), which
+ * runs no script and shows nothing, is not one of them. A member reached through an alias, a
+ * `Reflect` or `Object.assign` call, or a name computed at run time is beyond a syntax rule, as
+ * a clock reached through one is.
+ */
+export const RAW_HTML_SINKS: readonly { readonly name: string; readonly kind: "property" | "method" | "document method" | "attribute" }[] = [
+  { name: "innerHTML", kind: "property" },
+  { name: "outerHTML", kind: "property" },
+  { name: "srcdoc", kind: "property" },
+  { name: "insertAdjacentHTML", kind: "method" },
+  { name: "setHTMLUnsafe", kind: "method" },
+  { name: "createContextualFragment", kind: "method" },
+  { name: "write", kind: "document method" },
+  { name: "writeln", kind: "document method" },
+  { name: "dangerouslySetInnerHTML", kind: "attribute" },
+  { name: "srcDoc", kind: "attribute" },
+];
+
+/**
+ * A member named `name`, as a selector's attributes: written `.name`, the one form
+ * `@typescript-eslint/dot-notation` leaves a literal name.
+ */
+function named(name: string): string {
+  return `[computed=false][property.name='${name}']`;
+}
+
+/** The selector of each member of {@link RAW_HTML_SINKS}, used as its kind uses it. */
+const RAW_HTML_SELECTORS = RAW_HTML_SINKS.map(({ name, kind }) => {
+  switch (kind) {
+    case "property":
+      return `AssignmentExpression > MemberExpression.left${named(name)}`;
+    case "method":
+      return `CallExpression > MemberExpression.callee${named(name)}`;
+    case "document method":
+      return `CallExpression > MemberExpression.callee${named(name)}:matches([object.name='document'], [object.property.name='document'])`;
+    case "attribute":
+      return `JSXAttribute[name.name='${name}']`;
+  }
+});
+
 /** The restricted syntax that is not a clock read: what a clock reader keeps refusing. */
 const SYNTAX: readonly { readonly selector: string; readonly message: string }[] = [
   { selector: "TSEnumDeclaration", message: "Use a union of string literals or an `as const` object." },
@@ -140,6 +187,12 @@ const SYNTAX: readonly { readonly selector: string; readonly message: string }[]
     message: "Never focus or skip a test: run it, fix it, or discuss it (CLAUDE.md: never work around a test).",
   },
   ...LOCALE_SYNTAX,
+  // HTML parsed from a string into the page runs what the string holds: patch text shown by
+  // the editor, a name from a file, any text from data, is set as text or built as elements.
+  {
+    selector: RAW_HTML_SELECTORS.join(", "),
+    message: "Never parse a string as HTML into the page (RAW_HTML_SINKS): set text as text (`textContent`, a JSX child) or build the elements, so that no text from data can run as markup.",
+  },
   // A test proves presence: a regular expression with an alternation passed to a matcher of
   // text accepts either branch, so that it proves neither (a table of what each case gives,
   // asserted exactly, says which). An escaped bar (`\|`) is a character, not an alternation.

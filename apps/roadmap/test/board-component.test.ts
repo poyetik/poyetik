@@ -32,7 +32,9 @@ async function violations(html: string): Promise<string[]> {
   try {
     document.documentElement.lang = "en";
     document.title = "P · Roadmap";
-    document.body.innerHTML = `<header><h1>P</h1></header><main>${html}</main>`;
+    // Parsed into an inert document, which runs nothing, then moved into the page.
+    const parsed = new DOMParser().parseFromString(`<header><h1>P</h1></header><main>${html}</main>`, "text/html");
+    document.body.replaceChildren(...parsed.body.childNodes);
     const results = await axe.run(document.documentElement, { rules: { "color-contrast": { enabled: false } } });
     return results.violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.html).join(" | ")}`);
   } finally {

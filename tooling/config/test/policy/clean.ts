@@ -47,3 +47,13 @@ export async function closedAnyway(closing: Promise<void>): Promise<void> {
 
 /** A leading parameter unused on purpose, named as such. */
 export const POSITIONS = [3, 4].map((_value, at) => at);
+
+/**
+ * Shows text from data as text, parses it into an inert document and writes it to a stream:
+ * none of them parses HTML into the page (the raw HTML rule).
+ */
+export function inert(element: Element, text: string, stream: { write: (chunk: string) => void }): Document {
+  element.textContent = text;
+  stream.write(text);
+  return new DOMParser().parseFromString(text, "text/html");
+}

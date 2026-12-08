@@ -242,19 +242,30 @@ test("the leak law at every failure names the devices a square that says it fail
   // its later loss then heard (third deep review of visual block 2).
   // A section of its own, outside the page every test's own law watches.
   const root = document.createElement("section");
+  // The square's failure region, holding `said` as a paragraph when it says something.
+  const failure = (said?: string): void => {
+    const region = document.createElement("div");
+    region.setAttribute("data-testid", "square-failure");
+    if (said !== undefined) {
+      const paragraph = document.createElement("p");
+      paragraph.textContent = said;
+      region.append(paragraph);
+    }
+    root.replaceChildren(region);
+  };
   const watched = watchFailures(root, openDevices);
   try {
     const device = new FakeDevice("held");
     await (await fakeGpu(device).requestAdapter())?.requestDevice();
-    root.innerHTML = "<div data-testid='square-failure'></div>";
+    failure();
     await Promise.resolve();
     expect(watched.held(), "no failure said, nothing kept").toStrictEqual([]);
-    root.innerHTML = "<div data-testid='square-failure'><p>The square cannot be shown.</p></div>";
+    failure("The square cannot be shown.");
     await Promise.resolve();
     expect(watched.held(), "said while the device is open").toStrictEqual([["held"]]);
     expect(watched.held(), "forgotten once named").toStrictEqual([]);
     device.destroy();
-    root.innerHTML = "<div data-testid='square-failure'><p>The square cannot be shown again.</p></div>";
+    failure("The square cannot be shown again.");
     await Promise.resolve();
     expect(watched.held(), "said once the device is destroyed").toStrictEqual([]);
   } finally {
