@@ -572,7 +572,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-07",
+      "updatedAt": "2026-12-08",
       "tasks": [
         {
           "title": "Patch reading: the format version is checked after the whole document parses, so a version-2 patch is reported as an unknown field; read format first. audio-cli and the oracle skip non-.json entries of cases/ and patches/ silently; refuse them",
@@ -1452,6 +1452,10 @@
         },
         {
           "title": "Run the full check's final-job gates that need no mutation run at commit time: the halves check of a package whose mutation testing runs in halves (every source Stryker mutates in exactly one half, from the tracked files and mutation_halves alone) as a gate of cargo xtask check --gates, and the unviable reviews of every new or changed Rust function in the default check; today only CI's final job runs them, which let a pull request pass every other part and fail there twice (a visual oracle source in no half, unviable mutants of a new step never reviewed)",
+          "done": false
+        },
+        {
+          "title": "Find why, in one local end-to-end run of the playground on desktop WebKit (macOS, 2026-12-07, the machine under load), the pointer landed on the page's root instead of the Start button (Playwright: \"<html> intercepts pointer events\"): 13 tests timed out on a click on that button (playing the sine, drawing the waveform, the accessibility audits while playing, starting and paused, the keyboard and 320 px layouts, the double click) and the hover test saw no hover, while a rerun of the same tree passed all 90 WebKit tests; reproduce by repeating the WebKit projects under load, then remove the cause, so that the intercept cannot return in CI",
           "done": false
         }
       ]
