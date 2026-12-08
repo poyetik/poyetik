@@ -942,7 +942,7 @@ dependencies = [
 
 [[package]]
 name = "wgsl-test"
-version = "0.32.1"
+version = "0.33.0"
 dependencies = [
  "libc",
  "naga",
@@ -951,7 +951,7 @@ dependencies = [
 
 [[package]]
 name = "wgsl-test-fuzz"
-version = "0.32.1"
+version = "0.33.0"
 dependencies = [
  "libfuzzer-sys",
  "wgsl-test",

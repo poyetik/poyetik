@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-08
+
 ### Added
 
 - xtask's `ApartWorkspace`, the Cargo workspaces apart (the GPU renderer's and the WGSL tools'), each checked as the root: `apart_manifest_gate`, which holds each one's manifest to the root's shared tables; `apart_mutants_command`, `scoped_apart_mutants_command` and `apart_mutants_list_command`, the mutation runs of one; `Action::ApartMutants`, the step that runs them; and `Part::WgslMutation`, the part of the full check that runs the WGSL tools' mutants, named `mutation-wgsl`, beside `mutation-visual`, with `WGSL_UNVIABLE_REPORT`, their unviable mutants in a report of their own, their paths from the root, `apart_mutation`, the part that runs a workspace's mutants, and `apart_unviable_report`, where the final part reads a workspace's report from that part's artifact (the parts gate requires each).
