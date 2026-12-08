@@ -904,3 +904,84 @@ fn says_each_construct_past_its_limit_whole() {
         );
     }
 }
+
+/// Scratch probe (never merged): the VmSize, VmHWM and threads of this process, and its five
+/// largest mappings, from `/proc/self`.
+#[cfg(target_os = "linux")]
+fn probe_memory() -> (u64, u64, u64, Vec<(u64, String)>) {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let field = |key: &str| {
+        status
+            .lines()
+            .find(|line| line.starts_with(key))
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or_default()
+    };
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+    let mut largest: Vec<(u64, String)> = maps
+        .lines()
+        .filter_map(|line| {
+            let (range, rest) = line.split_once(' ')?;
+            let (from, to) = range.split_once('-')?;
+            let size = u64::from_str_radix(to, 16).ok()? - u64::from_str_radix(from, 16).ok()?;
+            Some((size >> 20, rest.to_owned()))
+        })
+        .collect();
+    largest.sort_by(|a, b| b.0.cmp(&a.0));
+    largest.truncate(6);
+    (field("VmSize:") >> 10, field("VmHWM:") >> 10, field("Threads:"), largest)
+}
+
+/// Scratch probe (never merged): runs the at-limit compile test in children, with no cap
+/// and under address-space caps, a sampling thread recording the peak of each.
+#[cfg(target_os = "linux")]
+#[test]
+fn probe_the_address_space_of_the_limits() {
+    if std::env::var("PROBE_MEM").is_ok() {
+        let done = std::sync::Arc::new(core::sync::atomic::AtomicBool::new(false));
+        let seen = done.clone();
+        let sampler = std::thread::spawn(move || {
+            let mut peak = probe_memory();
+            while !seen.load(core::sync::atomic::Ordering::SeqCst) {
+                let now = probe_memory();
+                if now.0 > peak.0 {
+                    peak = now;
+                }
+                std::thread::sleep(core::time::Duration::from_millis(5));
+            }
+            peak
+        });
+        compiles_each_construct_at_its_limit_as_its_backend_does();
+        done.store(true, core::sync::atomic::Ordering::SeqCst);
+        let (size, resident, threads, largest) = sampler.join().expect("the sampler");
+        eprintln!("PEAK vmsize {size} MiB, vmhwm(final) {resident} MiB, threads {threads}");
+        for (mib, what) in largest {
+            eprintln!("PEAK map {mib} MiB {what}");
+        }
+        return;
+    }
+    let exe = std::env::current_exe().expect("the test program");
+    let run = |cap: Option<u64>| {
+        let mut command = match cap {
+            Some(gib) => {
+                let mut command = std::process::Command::new("prlimit");
+                let _ = command.arg(format!("--as={}", gib << 20)).arg(&exe);
+                command
+            }
+            None => std::process::Command::new(&exe),
+        };
+        let _ = command
+            .args(["validation::tests::probe_the_address_space_of_the_limits", "--exact", "--test-threads=1", "--nocapture"])
+            .env("PROBE_MEM", "1");
+        let out = command.output().expect("the child");
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        let peak: Vec<&str> = said.lines().filter(|line| line.starts_with("PEAK")).collect();
+        format!("cap {cap:?} MiB: {:?} {}", out.status, peak.join(" | "))
+    };
+    let mut lines = vec![run(None)];
+    for gib in [9_216, 9_472, 9_728, 10_240, 10_752, 11_264] {
+        lines.push(run(Some(gib)));
+    }
+    panic!("PROBE RESULTS\n{}", lines.join("\n"));
+}
