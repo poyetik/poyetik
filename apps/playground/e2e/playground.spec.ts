@@ -1240,6 +1240,38 @@ test("declares its Content Security Policy and breaks none of it while playing",
   await expect.poll(violations).toStrictEqual(["img-src https://example.invalid/blocked.png"]);
 });
 
+test("refuses a string given to a sink of HTML, under Trusted Types, and lets text through", async ({ page }) => {
+  // The browser reports the refusal on its console, which the probe causes, each in its own
+  // words: Firefox 159 names the injection sink and the directive, and every error Chromium 158
+  // and WebKit 27.2 logged names `TrustedHTML` (seen 2026-12-08, the projects of this suite).
+  expected = /TrustedHTML|injection sink because it violates the following directive: “require-trusted-types-for ’script’“/u;
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    Reflect.set(window, "violations", seen);
+    document.addEventListener("securitypolicyviolation", (event) => {
+      seen.push(`${event.violatedDirective} ${event.sample}`);
+    });
+  });
+  await page.goto("./?muted");
+  await expect(page.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveAttribute("content", CSP);
+  const tried = await page.evaluate(() => {
+    const element = document.createElement("div");
+    // Control: text set as text, which no policy governs, goes through.
+    element.textContent = "<b>text</b>";
+    let markup = "assigned";
+    try {
+      // The sink the shared lint refuses as `.innerHTML =`; reached through `Reflect.set`,
+      // beyond its syntax rule, on purpose: what this probe asks is whether the browser refuses it.
+      Reflect.set(element, "innerHTML", "<b>markup</b>");
+    } catch (error) {
+      markup = error instanceof TypeError ? "TypeError" : String(error);
+    }
+    return { text: element.textContent, markup, children: element.childElementCount };
+  });
+  expect(tried).toStrictEqual({ text: "<b>text</b>", markup: "TypeError", children: 0 });
+  await expect.poll((): Promise<unknown> => page.evaluate((): unknown => Reflect.get(window, "violations"))).toStrictEqual(["require-trusted-types-for Element innerHTML|<b>markup</b>"]);
+});
+
 test("gives the oscilloscope one backing pixel per device pixel", async ({ page }) => {
   await page.goto("./?muted");
   await page.getByRole("button", { name: "Start" }).click();

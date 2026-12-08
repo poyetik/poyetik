@@ -1312,7 +1312,7 @@
         },
         {
           "title": "Raw HTML from data refused by the shared ESLint policy before the editor shows patch text: `dangerouslySetInnerHTML`, assignments to `innerHTML` and `outerHTML`, `insertAdjacentHTML` and `document.write` refused everywhere, each with a policy fixture; and `require-trusted-types-for 'script'` added to the playground's Content Security Policy where the supported browsers enforce it (#17), its end-to-end probe showing it in force",
-          "done": false
+          "done": true
         },
         {
           "title": "Panics at an exported plugin's host entry points counted: every function of the plugin binary reachable from what its host calls (its entry, its state's save and load, activation and processing) that calls a panic or abort path, read from the binary's symbols, measured once on the first exported plugin, then held by a gate with an allowlist that may only shrink, since a panic there aborts the host with the user's project open",

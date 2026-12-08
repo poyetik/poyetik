@@ -2,6 +2,10 @@
  * The Content Security Policy of the built playground: everything comes from the site
  * itself, nothing else runs. `'wasm-unsafe-eval'` lets the page and the AudioWorklet
  * compile the engine module (and allows nothing else: no `eval`, no inline script).
+ * `require-trusted-types-for 'script'` makes a browser that enforces Trusted Types refuse
+ * a string given to a sink that parses HTML or loads a script (`innerHTML`, `document.write`…),
+ * beside the shared lint's refusal of the same sinks (`RAW_HTML_SINKS`): the page creates no
+ * policy, so that no string ever reaches one.
  * `frame-ancestors` cannot be set in a `<meta>` policy: the host sets it in a header.
  */
 export const CSP = [
@@ -12,6 +16,7 @@ export const CSP = [
   "img-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",
+  "require-trusted-types-for 'script'",
 ].join("; ");
 
 /** The `<meta>` element declaring {@link CSP}, first in the `<head>` of the built page. */
