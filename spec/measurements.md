@@ -193,6 +193,28 @@ A channel rendered through the true-peak limiter (`limited`) is judged by a plan
 - `exp`: 200 entries `{x, lo, scale, value}`: `x` a binary64, written as `0x` and its 16 hexadecimal digits, and `lo` a second binary64 written alike, at most half an ulp of `x` in magnitude, the input being the double-double `x + lo`; `scale` the integer nearest to `(x + lo) / ln 2`; `value` three binary64 terms, written as `x` is, whose exact sum is `e^(x + lo) · 2^-scale` (each term the nearest binary64 to what the terms before it leave), so that the terms stay normal down to the smallest normal result. The inputs: zeros, `±2^-60`, `±2^-30`, `±1/2`, `±1`, `±ln 2`, `±10`, `±100`, `±707.7` (the reach of a ramp, `|x| ≤ 1021 ln 2`), `±708`, `709`, `ln 2^-1022`, `±(ln 2)/2` and `±3.5 ln 2` (the largest reduced arguments), each with `lo` zero, and 174 drawn, every bit pattern of a magnitude from `2^-55` to about 708 equally likely (log-uniform in magnitude), each with a `lo` drawn as a 53-bit fraction of half an ulp of `x`, of either sign.
 - `ln`: 200 entries `{x, value}`: `x` a positive normal binary64, `value` `ln x` as three terms as above (unscaled). The inputs: 1, its neighbors and `1 ± 2^-30`, 2, 1/2, 3, 1.5, 0.75, 10, 0.1, `2^-1021` and `2^1021` (a ramp's ratio bound) with their neighbors inside it, `2^-126`, `2^895`, 0.6, 0.7 and the neighbors of 1/2 and 3/4 inside `[1/2, 3/4)` (where `ln`'s terms partly cancel), and 178 drawn, every bit pattern of a normal binary64 from `2^-1021` to `2^1021` equally likely. `spans_the_binades_its_domains_claim` holds the spread: `exp`'s inputs reach `2^-55` and `2^9` with no gap wider than 8 binades, `ln`'s reach `2^-1021` and `2^1021` with none wider than 64, and at least 100 of `exp`'s carry a second term.
 
+## Limited-settling vectors
+
+`limited-settling-vectors.json` holds the oracle's plans of sines through the true-peak limiter (`limitedPlan`, above). Its `scheme` is `limited-settling/1`, and each of its `vectors` has these fields:
+- `name`, unique;
+- `input`: the case. Its fields are `rate` (hertz), `frames`, `detector` (`standard`, `precise` or `mastering`), `lookahead_ms` (the lookahead and its maximum, the other settings the defaults), and the sine's `frequency` (hertz), `amplitude` and `phase` (radians at frame 0), each value exact in binary32 but the phase;
+- `plan`: the oracle's plan, given with the engine's margin on every need (`needMargin`). It is one of two forms:
+  - a plan accepted: `start`, `latency`, the folded `frequency`, `within` (`lowest`, `highest`), `onset`, `steady`, and `allowances`, one `below` and `above` per render format, its numbers as JSON writes the oracle's binary64 values, the shortest that reads back to the same bits;
+  - a plan refused: `refused`, the kind of the refusal. The kinds are `not-between-dc-and-nyquist`, `period-exceeds-window`, `release-not-derived`, `not-measurable` and `no-margin`, each told by the opening words of the oracle's refusal.
+
+The vectors sweep every rate of the test matrix with every detector, three kinds of sine at each:
+- the lowest whole frequency whose period fits the window, its window held to 256 frames at most;
+- one at 0.43 of the rate and an amplitude of 4;
+- one at 0.13 of the rate starting at its peak (`π/2`), whose onset needs more than the steady sine. That is the case where the fast stage's release decides the start, and which `osc~` cannot render.
+
+The lookahead takes 0.5, 1.5 and 5 ms in turn across them. Each case's frames are its start plus 4,096. One more vector holds each kind of refusal.
+
+Two suites read them:
+- The oracle's tests (`settling-vectors.test.ts`) hold every vector to `limitedPlan` exactly, and check the sweep's reach.
+- `audio-testkit`'s `limited_settling` feeds each accepted vector's sine to the real limiter in each render format. From the plan's start on, every sample must lie within the plan's range and allowance of the limited sine, and every sample before the latency must be silence. This is the check a start derived too early for the engine fails. For every detector, a render must settle after its latency, so that a start at the latency would be refused.
+
+The values are the oracle's, written when the vectors were chosen. A change of the oracle that changes a plan changes its vector in the same commit, and the engine sweep holds the new start.
+
 ## Images
 
 The visual library's boxes are measured against the same bar (`spec/visual-design.md`). The square is in the exact tier: its CPU reference renderer computes every pixel in integers, so its measurements are bit equalities, with no tolerance to derive.

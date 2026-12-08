@@ -43,7 +43,9 @@
 # `/usr/bin/time`, three runs each, a 1-minute load of about 2.5): every run rendered at
 # every rate in both precisions in, 1.37 s, what is not finite and the heap refused in, 1.38
 # s, and the heap asked for at most the stated factor of a description's bytes in, 2.7 s; the
-# five others it suggested stay out, under 1 s alone (0.55 to 0.96 s).
+# five others it suggested stay out, under 1 s alone (0.55 to 0.96 s). And the limiter's
+# settling by the start of each shared vector's plan (2026-12-08, the test program, one
+# thread, `/usr/bin/time`, twice, at a 1-minute load of about 11): 15.6 and 12.0 CPU-s, in.
 
 [[profile.default.overrides]]
 filter = 'binary_id(=audio-boxes) & test(=osc::tests::measures_within_its_derived_thresholds_at_every_rate)'
@@ -303,6 +305,10 @@ priority = -1
 
 [[profile.default.overrides]]
 filter = 'binary_id(=audio-testkit::description_memory) & test(=tests::asks_the_heap_for_at_most_the_stated_factor_of_the_bytes)'
+priority = -1
+
+[[profile.default.overrides]]
+filter = 'binary_id(=audio-testkit::limited_settling) & test(=tests::settles_by_the_start_of_each_plan_in_every_format_at_every_rate)'
 priority = -1
 
 [[profile.default.overrides]]
