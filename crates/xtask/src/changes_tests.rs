@@ -4492,6 +4492,68 @@ fn file_fake(path: &str, before: &str, now: &str) -> Fake {
 }
 
 #[test]
+fn leaves_out_a_version_commit_read_through_real_git_and_keeps_any_other_change() {
+    let dir = scratch("version-commit-git");
+    let write = |manifest: &str, lock: &str| {
+        std::fs::write(dir.join("Cargo.toml"), manifest).expect("the manifest");
+        std::fs::write(dir.join("Cargo.lock"), lock).expect("the lock file");
+    };
+    write(
+        &manifest_at("0.15.0", SERDE_TABLE),
+        &lock_at("0.15.0", &LOCKED_REGISTRY),
+    );
+    let _init = hermetic_git(&dir, &["init", "--quiet", "--initial-branch=main"]);
+    let _add = hermetic_git(&dir, &["add", "."]);
+    let _commit = hermetic_git(&dir, &["commit", "--quiet", "-m", "base"]);
+    let mut version = LOCKED_REGISTRY.to_vec();
+    version[4] = ("itoa", "1.0.1", "c5", &[]);
+    for (manifest, lock, reaching, why) in [
+        (
+            manifest_at("0.16.0", SERDE_TABLE),
+            lock_at("0.16.0", &LOCKED_REGISTRY),
+            "",
+            "a version commit",
+        ),
+        (
+            manifest_at("0.16.0", &SERDE_TABLE.replace("1.0.0", "1.0.1")),
+            lock_at("0.16.0", &LOCKED_REGISTRY),
+            "Cargo.toml",
+            "a dependency bumped in the manifest too",
+        ),
+        (
+            manifest_at("0.16.0", SERDE_TABLE),
+            lock_at("0.16.0", &version),
+            "Cargo.lock",
+            "a dependency bumped in the lock file too",
+        ),
+    ] {
+        write(&manifest, &lock);
+        let mut runner = SystemRunner {
+            root: dir.to_path_buf(),
+            env: &HERMETIC,
+        };
+        let changed = crate::changes::changed_since(&mut runner, "HEAD").expect("the changes");
+        assert_eq!(
+            changed,
+            ["Cargo.lock", "Cargo.toml"],
+            "{why}: git's changes"
+        );
+        let (widening, versions) =
+            crate::changes::widening_paths(&mut runner, "HEAD", changed.iter().map(String::as_str));
+        let left_out: Vec<&str> = changed
+            .iter()
+            .map(String::as_str)
+            .filter(|path| *path != reaching)
+            .collect();
+        assert_eq!(
+            (widening.join("|"), versions),
+            (reaching.to_owned(), left_out),
+            "{why}"
+        );
+    }
+}
+
+#[test]
 fn reads_the_versions_alone_in_the_cargo_files_of_a_workspace_and_its_crates() {
     let base = MERGE_BASE.1.trim();
     let manifests = [

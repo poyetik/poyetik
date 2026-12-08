@@ -15,7 +15,9 @@
 //!
 //! It selects crates by `--package`, so cargo unifies their features over the selection,
 //! neither over the workspace (the full check's tests) nor over each crate alone (its
-//! coverage). What a change reaches follows
+//! coverage). A Cargo file changed in the versions of the workspaces' own crates alone, as a
+//! version commit changes it, reaches no crate, for the reason it widens no mutation testing
+//! ([`version_change`](crate::changes::version_change)). What a change reaches follows
 //! paths, so two changes reach less than they affect, both left to CI: a change of the
 //! workspace's lint table reaches no crate (`reach`), and Clippy builds no doc test, so the
 //! doc tests of a crate otherwise unchanged do not run under the new lints; and a change of
@@ -31,7 +33,10 @@ use std::io::Write;
 
 use crate::{
     actions::{crates_metadata, read_file, say},
-    changes::{Closures, Reach, changed_since, crate_builds, inputs_changed, main_base, reach},
+    changes::{
+        Closures, Reach, changed_since, crate_builds, inputs_changed, main_base, reach,
+        say_versions_alone, widening_paths,
+    },
     dependencies::{NPM_FIELDS, WORKSPACE_SCOPE},
     parts::{Part, Role, Setup},
     runner::Runner,
@@ -287,12 +292,18 @@ pub(crate) fn light_selection(
     let (base, against) = main_base(runner, "the changes of the light check")?;
     let changed = changed_since(runner, &base)?;
     let builds = crate_builds(&crates_metadata(runner)?)?;
-    let reach = reach(runner, &base, changed.iter().map(String::as_str), &builds);
+    // A Cargo file changed in the versions of the workspaces' own crates alone reaches no
+    // crate, as it widens no mutation testing: no code a test runs reads the version
+    // (`version_change`).
+    let (reaching, versions) = widening_paths(runner, &base, changed.iter().map(String::as_str));
+    let reach = reach(runner, &base, reaching.iter().copied(), &builds);
     say(
         out,
         &format!("  the changes since {base} (merge base with {against})"),
     )?;
-    let crates = reached_crates(&changed, &reach, &builds.closures);
+    say_versions_alone(out, &versions)?;
+    let reaching: Vec<String> = reaching.into_iter().map(str::to_owned).collect();
+    let crates = reached_crates(&reaching, &reach, &builds.closures);
     for (name, path) in &crates {
         say(
             out,

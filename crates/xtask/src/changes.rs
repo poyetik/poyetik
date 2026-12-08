@@ -575,6 +575,26 @@ pub(crate) fn widening_paths<'path>(
         .partition(|path| !version_change(runner, since, path))
 }
 
+/// Says, for each Cargo file of `versions` ([`widening_paths`]' second list), that it
+/// changed in the versions of the workspaces' own crates alone and so widens to no crate:
+/// the one wording of the default check's mutation testing and of the light check.
+///
+/// # Errors
+///
+/// A failure to write to `out`.
+pub(crate) fn say_versions_alone(out: &mut dyn Write, versions: &[&str]) -> Result<(), Failure> {
+    for path in versions {
+        say(
+            out,
+            &format!(
+                "  {path} changed in the versions of the workspaces' own crates alone: it \
+                 widens to no crate"
+            ),
+        )?;
+    }
+    Ok(())
+}
+
 /// Whether `value`, what follows `=` on the line of an entry, holds one whole value on that
 /// line, before an optional comment: its basic strings (`"…"`) closed, every inline table
 /// and array it opens closed in order. A backslash (an escape) or an apostrophe outside a
@@ -1458,15 +1478,7 @@ pub(crate) fn rust_mutants_of_changes(
     }
     say(out, &format!("  the changes since {measured}"))?;
     let (widening, versions) = widening_paths(runner, &base, changed.iter().map(String::as_str));
-    for path in versions {
-        say(
-            out,
-            &format!(
-                "  {path} changed in the versions of the workspaces' own crates alone: it \
-                 widens to no crate"
-            ),
-        )?;
-    }
+    say_versions_alone(out, &versions)?;
     // What every crate builds, read once, for the run and the record alike.
     let builds = if proof.is_some() || needs_closures(widening.iter().copied()) {
         crate_builds(&crates_metadata(runner)?)?

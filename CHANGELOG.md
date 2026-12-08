@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The light check (`cargo xtask check --light`, the pre-push hook's) reaches no crate through a Cargo file changed in the versions of the workspaces' own crates alone (`light_selection`, through `widening_paths`), as the default check's mutation testing widens to none for it (`version_change`), and says so in the same words (`say_versions_alone`): a version commit, which every push to `main` carries, reached every crate, so that every hook ran the tests and coverage of the whole workspace.
+
 ## [0.32.0] - 2026-12-08
 
 ### Added
