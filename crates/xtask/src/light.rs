@@ -15,8 +15,9 @@
 //!
 //! It selects crates by `--package`, so cargo unifies their features over the selection,
 //! neither over the workspace (the full check's tests) nor over each crate alone (its
-//! coverage). A Cargo file changed in the versions of the workspaces' own crates alone, as a
-//! version commit changes it, reaches no crate, for the reason it widens no mutation testing
+//! coverage). A Cargo file or a `package.json` changed in the versions of the workspaces' own
+//! crates and packages alone, as a version commit changes it, reaches no crate or package, for
+//! the reason it widens no mutation testing
 //! ([`version_change`](crate::changes::version_change)). What a change reaches follows
 //! paths, so two changes reach less than they affect, both left to CI: a change of the
 //! workspace's lint table reaches no crate (`reach`), and Clippy builds no doc test, so the
@@ -292,9 +293,9 @@ pub(crate) fn light_selection(
     let (base, against) = main_base(runner, "the changes of the light check")?;
     let changed = changed_since(runner, &base)?;
     let builds = crate_builds(&crates_metadata(runner)?)?;
-    // A Cargo file changed in the versions of the workspaces' own crates alone reaches no
-    // crate, as it widens no mutation testing: no code a test runs reads the version
-    // (`version_change`).
+    // A Cargo file or a `package.json` changed in the versions of the workspaces' own crates
+    // and packages alone reaches no crate or package, as it widens no mutation testing: no
+    // code a test runs reads the version (`version_change`).
     let (reaching, versions) = widening_paths(runner, &base, changed.iter().map(String::as_str));
     let reach = reach(runner, &base, reaching.iter().copied(), &builds);
     say(
@@ -316,7 +317,7 @@ pub(crate) fn light_selection(
             read_file(runner, &format!("{}/package.json", package.dir)).map(|text| (*package, text))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let packages = reached_packages(&changed, &crates, &package_uses(&manifests)?);
+    let packages = reached_packages(&reaching, &crates, &package_uses(&manifests)?);
     for (package, why) in &packages {
         say(out, &safe_message(&format!("  {}: {why}", package.dir)))?;
     }

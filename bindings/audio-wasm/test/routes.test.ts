@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { MANIFEST } from "@poyetik/config/manifest";
 import { describe, expect, test } from "vitest";
 import { answer, contentType, parsePort, route } from "../e2e/routes.ts";
 
@@ -20,7 +21,8 @@ describe("route", () => {
 
   test.each([
     "/",
-    "/package.json",
+    // The package's manifest: no page reads its version through the server.
+    `/${MANIFEST}`,
     "/e2e/serve.ts",
     "/conformance/expectations.json",
     "/conformance//etc/hosts",

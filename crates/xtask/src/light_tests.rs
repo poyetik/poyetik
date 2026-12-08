@@ -901,6 +901,15 @@ fn lock_at(version: &str, libm: &str) -> String {
 /// What the light check selects and says when each Cargo file of `files` changed since the
 /// merge base with `main` from its first text to its second.
 fn selected_cargo(files: &[(&str, String, String)]) -> (BTreeSet<&'static str>, String) {
+    let (crates, _packages, said) = selected_files(files);
+    (crates, said)
+}
+
+/// What the light check selects, crates and the directories of packages, and says when each
+/// file of `files` changed since the merge base with `main` from its first text to its second.
+fn selected_files(
+    files: &[(&str, String, String)],
+) -> (BTreeSet<&'static str>, Vec<&'static str>, String) {
     let base = crate::tests::MAIN_BASE.1.trim();
     let mut fake = crate::tests::passing();
     let diff: String = files
@@ -921,16 +930,20 @@ fn selected_cargo(files: &[(&str, String, String)]) -> (BTreeSet<&'static str>, 
         }
     }
     let mut out = Vec::new();
-    let (crates, _packages) = super::light_selection(&mut fake, &mut out).expect("selected");
-    (crates, String::from_utf8(out).expect("UTF-8"))
+    let (crates, packages) = super::light_selection(&mut fake, &mut out).expect("selected");
+    (
+        crates,
+        packages.iter().map(|package| package.dir).collect(),
+        String::from_utf8(out).expect("UTF-8"),
+    )
 }
 
-/// The line the light check says for a Cargo file changed in versions alone, the default
-/// check's mutation testing's words.
+/// The line the light check says for a Cargo file or a `package.json` changed in versions
+/// alone, the default check's mutation testing's words.
 fn versions_line(path: &str) -> String {
     format!(
-        "  {path} changed in the versions of the workspaces' own crates alone: it widens to no \
-         crate\n"
+        "  {path} changed in the versions of the workspaces' own crates and packages alone: it \
+         widens to no crate or package\n"
     )
 }
 
@@ -1018,6 +1031,116 @@ fn reaches_as_before_when_a_version_commit_changes_anything_else() {
         assert!(
             !crates.is_empty(),
             "{path}: a dependency bumped reaches: {said}"
+        );
+        assert!(
+            !said.contains("versions of the workspaces"),
+            "{path}: {said}"
+        );
+    }
+}
+
+/// The `package.json` at `path` at `version`, as every one of the workspace writes it: one key
+/// a line, the version the second, named after its directory as the fakes' are, with `test`
+/// its script.
+fn package_at(path: &str, version: &str, test: &str) -> String {
+    let name = path
+        .strip_suffix("/package.json")
+        .and_then(|dir| dir.rsplit('/').next())
+        .unwrap_or("poyetik");
+    format!(
+        "{{\n  \"name\": \"@poyetik/{name}\",\n  \"version\": \"{version}\",\n  \"scripts\": \
+         {{\n    \"test\": \"{test}\"\n  }}\n}}\n"
+    )
+}
+
+#[test]
+fn reaches_no_package_nor_crate_through_a_package_version_commit_and_says_so() {
+    let base = crate::tests::MAIN_BASE.1.trim();
+    let manifests = |path: &str| {
+        (
+            package_at(path, "0.15.0", "vitest run"),
+            package_at(path, "0.16.0", "vitest run"),
+        )
+    };
+    // The root's, which every package's checks read; an app's; a binding's, whose crate builds
+    // its module.
+    for path in [
+        "package.json",
+        "apps/roadmap/package.json",
+        "bindings/audio-wasm/package.json",
+    ] {
+        let (before, now) = manifests(path);
+        let (crates, packages, said) = selected_files(&[(path, before, now)]);
+        assert_eq!(
+            (crates, packages),
+            (BTreeSet::new(), vec![]),
+            "{path}: {said}"
+        );
+        assert_eq!(
+            said,
+            format!(
+                "  the changes since {base} (merge base with origin/main)\n{}  no change reaches \
+                 a crate or a package: the gates, formatting and lints only\n",
+                versions_line(path)
+            ),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn reaches_as_before_when_a_package_version_commit_changes_anything_else() {
+    for (path, now, crate_reached, package_reached) in [
+        (
+            "package.json",
+            package_at("package.json", "0.16.0", "vitest run --coverage"),
+            None,
+            "tooling/config",
+        ),
+        (
+            "apps/roadmap/package.json",
+            package_at(
+                "apps/roadmap/package.json",
+                "0.16.0",
+                "vitest run --coverage",
+            ),
+            None,
+            "apps/roadmap",
+        ),
+        (
+            "bindings/audio-wasm/package.json",
+            package_at(
+                "bindings/audio-wasm/package.json",
+                "0.16.0",
+                "vitest run --coverage",
+            ),
+            Some("audio-wasm"),
+            "bindings/audio-wasm",
+        ),
+        // A version not as every package.json writes it is no version commit.
+        (
+            "apps/roadmap/package.json",
+            package_at("apps/roadmap/package.json", "0.16", "vitest run"),
+            None,
+            "apps/roadmap",
+        ),
+        (
+            "apps/roadmap/package.json",
+            package_at("apps/roadmap/package.json", "0.16.0", "vitest run")
+                .replace("  \"version\": ", "  \"version\":"),
+            None,
+            "apps/roadmap",
+        ),
+    ] {
+        let old = package_at(path, "0.15.0", "vitest run");
+        let (crates, packages, said) = selected_files(&[(path, old, now)]);
+        assert_eq!(
+            (
+                crate_reached.is_none_or(|name| crates.contains(name)),
+                packages.contains(&package_reached)
+            ),
+            (true, true),
+            "{path}: {said}"
         );
         assert!(
             !said.contains("versions of the workspaces"),

@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { manifestScripts } from "@poyetik/config/manifest";
 import { describe, expect, test } from "vitest";
 import { BASELINE_FILE, benchMain, BUILD_SCRIPT, MODULE_FILE, SUITE, THRESHOLDS_FILE, USAGE, type BenchIo, type Profiler, type Suite } from "../../benchmarks/cli.ts";
 import type { Profile } from "@poyetik/wasm-build/profile";
@@ -249,7 +250,7 @@ describe("benchMain", () => {
   test("runs the whole suite by default, as the paths of the repository say", () => {
     expect(SUITE).toStrictEqual({ boxes: BOX_BENCHMARKS, mixes: MIX_BENCHMARKS, patches: PATCH_BENCHMARKS, sizes: PLAN_SIZES });
     expect([BASELINE_FILE, THRESHOLDS_FILE, MODULE_FILE]).toStrictEqual(["spec/benchmark-baseline.json", "spec/benchmark-thresholds.json", "bindings/audio-wasm/dist/engine.wasm"]);
-    expect(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).toMatch(/"benchmarks:check": "[a-z]+ scripts\/benchmarks\.ts check"/);
+    expect(manifestScripts(new URL("../../", import.meta.url))["benchmarks:check"]).toMatch(/^[a-z]+ scripts\/benchmarks\.ts check$/);
   });
 
   test("names, when the module is missing, the package script that writes it", () => {
@@ -257,7 +258,7 @@ describe("benchMain", () => {
     // script exists, runs the build command, and that command writes dist/engine.wasm of
     // this package (tested in `@poyetik/wasm-build`, its test/build-scripts.test.ts), which is MODULE_FILE.
     expect(BUILD_SCRIPT).toBe("build:wasm");
-    expect(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).toMatch(/"build:wasm": "[a-z]+ scripts\/build-wasm\.ts"/);
+    expect(manifestScripts(new URL("../../", import.meta.url))["build:wasm"]).toMatch(/^[a-z]+ scripts\/build-wasm\.ts$/);
     expect(readFileSync(new URL("../../scripts/build-wasm.ts", import.meta.url), "utf8")).toContain('buildMain(PROCESS_IO, process.argv.slice(2), fileURLToPath(new URL("../dist/", import.meta.url)), ENGINE_MODULES)');
     expect(MODULE_FILE).toBe("bindings/audio-wasm/dist/engine.wasm");
   });

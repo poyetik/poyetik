@@ -5,7 +5,7 @@ import jsdoc from "eslint-plugin-jsdoc";
 import ts from "typescript";
 import tseslint from "typescript-eslint";
 import { expect, test } from "vitest";
-import { AUDIO_CLOCK_READERS, JSDOC_CONTEXTS, MODULE_DRIVERS, RULES, RUNTIME_MESSAGES, TEST_FILES, TIMED_WAITS, strict } from "../eslint.ts";
+import { AUDIO_CLOCK_READERS, JSDOC_CONTEXTS, MANIFEST_READERS, MODULE_DRIVERS, RULES, RUNTIME_MESSAGES, TEST_FILES, TIMED_WAITS, strict } from "../eslint.ts";
 
 /** The fixtures of the linting policy: each file but `clean.ts` breaks one rule. */
 const POLICY = path.join(import.meta.dirname, "policy");
@@ -173,6 +173,14 @@ test("each rule of the policy rejects what it forbids, and only that", async () 
     "ts/export-call": ["no-restricted-syntax"],
     "ts/exported": [],
     "reflect-apply": [],
+    // A package's manifest named in a static and a dynamic import, a URL, a template and a path
+    // joined, npm's variables from it by a string, a template and a name, and a bundler's define
+    // of the version; none for a name that only resembles one, nor in the one reader
+    // (MANIFEST_READERS), nor in the declaration of JSON modules.
+    "manifest-reads": Array<string>(9).fill("no-restricted-syntax"),
+    "manifest-free": [],
+    manifest: [],
+    "manifest-json.d": [],
   });
   const severities = results.flatMap((result) => result.messages.filter((message) => message.ruleId !== null).map((message) => message.severity));
   expect(new Set(severities)).toStrictEqual(new Set([ERROR]));
@@ -195,6 +203,9 @@ test("each rule of the policy rejects what it forbids, and only that", async () 
     "'Promise.withResolvers' is restricted from being used. It is missing from browsers the friendly checks still explain (Safari before 17.4, Firefox before 121): use `new Promise`.",
   );
   expect(messages).toContain(`Unexpected use of 'fetch'. ${FETCH}`);
+  expect(messages).toContain(
+    "Read a package.json only through @poyetik/config/manifest, which hands out named fields and never the version: a version commit, which changes that field alone, then reaches no package of the light check (xtask's version_change).",
+  );
   for (const timer of ["setTimeout", "setInterval"]) {
     expect(messages).toContain(`Unexpected use of '${timer}'. ${SLEEP}`);
   }
@@ -282,6 +293,19 @@ test("an audio clock reader keeps exactly the general restrictions but the reads
   }
   const syntax = RULES["no-restricted-syntax"];
   expect(Array.isArray(syntax) ? syntax.filter((entry: unknown) => JSON.stringify(entry).includes(audioClockMessage)).length : 0).toBe(2);
+});
+
+test("the manifest reader keeps exactly the general restrictions but the names of a package's manifest", () => {
+  const manifestMessage = "Read a package.json only through @poyetik/config/manifest";
+  expect(MANIFEST_READERS).toStrictEqual(["manifest.ts"]);
+  const readers = strict(POLICY, []).find((config) => config.files?.includes("manifest.ts") === true);
+  const general = RULES["no-restricted-syntax"];
+  const kept = readers?.rules?.["no-restricted-syntax"];
+  expect(Array.isArray(general) && Array.isArray(kept)).toBe(true);
+  const unnamed = Array.isArray(general) ? general.filter((entry: unknown) => !JSON.stringify(entry).includes(manifestMessage)) : [];
+  expect(kept).toStrictEqual(unnamed);
+  expect(readers?.rules?.["no-restricted-properties"]).toStrictEqual(RULES["no-restricted-properties"]);
+  expect(Array.isArray(general) ? general.filter((entry: unknown) => JSON.stringify(entry).includes(manifestMessage)).length : 0).toBe(5);
 });
 
 test("a module driver keeps every general restriction and adds only the calls of an export", () => {

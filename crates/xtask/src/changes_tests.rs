@@ -4647,8 +4647,8 @@ fn widens_no_crate_for_a_version_commit_and_says_so() {
     for path in ["Cargo.lock", "Cargo.toml"] {
         assert!(
             said.contains(&format!(
-                "  {path} changed in the versions of the workspaces' own crates alone: it widens \
-                 to no crate\n"
+                "  {path} changed in the versions of the workspaces' own crates and packages \
+                 alone: it widens to no crate or package\n"
             )),
             "{path}: {said}"
         );
@@ -4672,7 +4672,8 @@ fn widens_no_crate_for_a_version_commit_and_says_so() {
     assert!(
         widened.contains("  Cargo.lock changed: every mutant of xtask\n")
             && widened.contains(
-                "  Cargo.toml changed in the versions of the workspaces' own crates alone"
+                "  Cargo.toml changed in the versions of the workspaces' own crates and \
+                 packages alone"
             ),
         "a version commit with a dependency changed widens as that change does: {widened}"
     );
@@ -4704,4 +4705,178 @@ fn keeps_every_crate_a_record_proves_across_a_version_commit() {
             && !said.contains("ignored the mutation proof record"),
         "the record still proves every crate a version alone reaches: {said}"
     );
+}
+
+/// A `package.json` at `version`, as every one of the pnpm workspace writes it: one key a
+/// line, the version the second, `test` its script.
+fn package_at(version: &str, test: &str) -> String {
+    format!(
+        "{{\n  \"name\": \"x\",\n  \"version\": \"{version}\",\n  \"scripts\": {{\n    \"test\": \"{test}\"\n  }}\n}}\n"
+    )
+}
+
+#[test]
+fn reads_a_package_version_in_the_one_spelling_every_package_json_uses() {
+    use crate::changes::package_version;
+    assert_eq!(
+        package_version("  \"version\": \"0.32.1\","),
+        Some("0.32.1")
+    );
+    assert_eq!(
+        package_version("  \"version\": \"10.0.255\","),
+        Some("10.0.255")
+    );
+    for line in [
+        "  \"version\":\"0.32.1\",",
+        "  \"version\" : \"0.32.1\",",
+        "    \"version\": \"0.32.1\",",
+        "\t\"version\": \"0.32.1\",",
+        "  \"version\": \"0.32.1\"",
+        "  \"version\": \"0.32.1\", ",
+        "  \"version\": \"0.32\",",
+        "  \"version\": \"0.32.1.0\",",
+        "  \"version\": \"0.32.1-rc.1\",",
+        "  \"version\": \"v0.32.1\",",
+        "  \"version\": \"0..1\",",
+        "  \"version\": \"0.32.x\",",
+        "  \"version\": \"\",",
+        "  \"Version\": \"0.32.1\",",
+        "  \"name\": \"0.32.1\",",
+        "  'version': '0.32.1',",
+    ] {
+        assert_eq!(package_version(line), None, "{line}");
+    }
+}
+
+#[test]
+fn tells_a_package_json_changed_in_its_version_alone() {
+    use crate::changes::versions_alone;
+    let base = package_at("0.15.0", "vitest run");
+    assert!(
+        versions_alone("package.json", &base, &package_at("0.16.0", "vitest run")),
+        "its version, as a version commit writes it"
+    );
+    for (now, why) in [
+        (base.clone(), "no change"),
+        (
+            package_at("0.15.0", "vitest run --coverage"),
+            "a script alone",
+        ),
+        (
+            package_at("0.16.0", "vitest run --coverage"),
+            "a script with the version",
+        ),
+        (base.replace("\"x\"", "\"y\""), "its name"),
+        (package_at("0.16", "vitest run"), "a version not as written"),
+        (
+            package_at("0.16.0", "vitest run").replace("  \"version\": ", "  \"version\":"),
+            "a version line written otherwise",
+        ),
+        (
+            package_at("0.16.0", "vitest run").replace("\n}\n", ",\n  \"private\": true\n}\n"),
+            "a field added",
+        ),
+        (
+            package_at("0.16.0", "vitest run").replace("{\n  \"name\"", "{\n\n  \"name\""),
+            "a line added",
+        ),
+        (
+            package_at("0.16.0", "vitest run").replace("\"test\": ", "\"test\":  "),
+            "spacing changed elsewhere",
+        ),
+    ] {
+        assert!(!versions_alone("package.json", &base, &now), "{why}");
+    }
+    assert!(
+        !versions_alone("Cargo.toml", &base, &package_at("0.16.0", "vitest run")),
+        "read as a manifest of Cargo, it is none"
+    );
+}
+
+#[test]
+fn reads_the_version_alone_in_every_package_json_of_the_workspace_and_no_other_file() {
+    let base = MERGE_BASE.1.trim();
+    let manifests = [
+        package_at("0.15.0", "vitest run"),
+        package_at("0.16.0", "vitest run"),
+    ];
+    for (path, expected) in [
+        ("package.json", true),
+        ("apps/roadmap/package.json", true),
+        ("bindings/audio-wasm/package.json", true),
+        ("tooling/config/package.json", true),
+        ("tooling/config/test/policy/package.json", false),
+        ("apps/roadmap/tsconfig.json", false),
+        ("apps/package.json", false),
+    ] {
+        let mut fake = file_fake(path, &manifests[0], &manifests[1]);
+        assert_eq!(
+            crate::changes::version_change(&mut fake, base, path),
+            expected,
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn leaves_out_a_package_version_commit_read_through_real_git_and_keeps_any_other_change() {
+    let dir = scratch("package-version-commit-git");
+    let roadmap = dir.join("apps/roadmap");
+    std::fs::create_dir_all(&roadmap).expect("the package's directory");
+    let write = |root: &str, package: &str| {
+        std::fs::write(dir.join("package.json"), root).expect("the root's manifest");
+        std::fs::write(roadmap.join("package.json"), package).expect("the package's manifest");
+    };
+    write(
+        &package_at("0.15.0", "pnpm -r test"),
+        &package_at("0.15.0", "vitest run"),
+    );
+    let _init = hermetic_git(&dir, &["init", "--quiet", "--initial-branch=main"]);
+    let _add = hermetic_git(&dir, &["add", "."]);
+    let _commit = hermetic_git(&dir, &["commit", "--quiet", "-m", "base"]);
+    for (root, package, reaching, why) in [
+        (
+            package_at("0.16.0", "pnpm -r test"),
+            package_at("0.16.0", "vitest run"),
+            "",
+            "a version commit",
+        ),
+        (
+            package_at("0.16.0", "pnpm -r test --bail"),
+            package_at("0.16.0", "vitest run"),
+            "package.json",
+            "a script of the root changed too",
+        ),
+        (
+            package_at("0.16.0", "pnpm -r test"),
+            package_at("0.16.0", "vitest run --coverage"),
+            "apps/roadmap/package.json",
+            "a script of the package changed too",
+        ),
+    ] {
+        write(&root, &package);
+        let mut runner = SystemRunner {
+            root: dir.to_path_buf(),
+            env: &HERMETIC,
+            jobs: None,
+        };
+        let changed = crate::changes::changed_since(&mut runner, "HEAD").expect("the changes");
+        assert_eq!(
+            changed,
+            ["apps/roadmap/package.json", "package.json"],
+            "{why}: git's changes"
+        );
+        let (widening, versions) =
+            crate::changes::widening_paths(&mut runner, "HEAD", changed.iter().map(String::as_str));
+        let left_out: Vec<&str> = changed
+            .iter()
+            .map(String::as_str)
+            .filter(|path| *path != reaching)
+            .collect();
+        assert_eq!(
+            (widening.join("|"), versions),
+            (reaching.to_owned(), left_out),
+            "{why}"
+        );
+    }
 }

@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { manifestScripts } from "@poyetik/config/manifest";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { settlingVectors } from "../src/settling.ts";
 import { parseVisualCase } from "../src/visual-inputs.ts";
@@ -218,9 +219,7 @@ test("prints the settling vectors of a matrix on disk", async () => {
 test("writes the file through the package's settling-vectors script only when the command succeeds, keeping it otherwise", () => {
   // The script itself, run by a shell from this package's folder, its two paths moved into the
   // test's directory: a failure must leave the file as it was, never emptied by the redirect.
-  const manifest: unknown = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"));
-  const scripts: unknown = typeof manifest === "object" && manifest !== null ? Reflect.get(manifest, "scripts") : undefined;
-  const script: unknown = typeof scripts === "object" && scripts !== null ? Reflect.get(scripts, "settling-vectors") : undefined;
+  const script = manifestScripts(new URL("..", import.meta.url))["settling-vectors"];
   expect(script).toBe("node src/bin.ts settling-vectors ../../conformance/test-matrix.json > ../../spec/limited-settling-vectors.json.new && mv ../../spec/limited-settling-vectors.json.new ../../spec/limited-settling-vectors.json");
   const matrix = join(dir, "matrix.json");
   const file = join(dir, "vectors.json");

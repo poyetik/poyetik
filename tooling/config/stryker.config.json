@@ -8,6 +8,7 @@
     "eslint.ts",
     "gates.ts",
     "inferred.ts",
+    "manifest.ts",
     "one-line.ts",
     "playwright.ts"
   ],

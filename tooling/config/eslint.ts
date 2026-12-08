@@ -217,6 +217,26 @@ const AUDIO_CLOCK_SYNTAX: readonly { readonly selector: string; readonly message
   { selector: "ObjectPattern > Property[key.name='currentTime']", message: AUDIO_CLOCK_MESSAGE },
 ];
 
+/** Why naming a package's manifest, or a variable npm sets from it, is refused outside {@link MANIFEST_READERS}. */
+const MANIFEST_MESSAGE =
+  "Read a package.json only through @poyetik/config/manifest, which hands out named fields and never the version: a version commit, which changes that field alone, then reaches no package of the light check (xtask's version_change).";
+
+/**
+ * The names of a package's manifest and of the variables npm sets from it, by which code
+ * reads them: a string or a part of a template that is `package.json` or ends with
+ * `/package.json` (a file read, an import, a URL, a path joined), and every
+ * `npm_package_` variable (`npm_package_version` above all), as a name or a string, and so in
+ * a `define` of a bundler too. A path to the file computed otherwise, or a dependency
+ * reading its consumer's manifest at run time, is beyond this rule.
+ */
+const MANIFEST_SYNTAX: readonly { readonly selector: string; readonly message: string }[] = [
+  { selector: "Literal[value=/(^|\\u002f)package\\.json$/]", message: MANIFEST_MESSAGE },
+  { selector: "TemplateElement[value.cooked=/(^|\\u002f)package\\.json$/]", message: MANIFEST_MESSAGE },
+  { selector: "Identifier[name=/^npm_package_/]", message: MANIFEST_MESSAGE },
+  { selector: "Literal[value=/^npm_package_/]", message: MANIFEST_MESSAGE },
+  { selector: "TemplateElement[value.cooked=/^npm_package_/]", message: MANIFEST_MESSAGE },
+];
+
 /**
  * Why calling a function by `Reflect.apply` is refused in a module driver's code
  * ({@link MODULE_DRIVERS}) outside its boundary helper.
@@ -261,20 +281,21 @@ const CLOCK_PROPERTIES: readonly { readonly object: string; readonly property: s
 
 /**
  * What the restriction rules change of a file ({@link restrictions}): a clock reader reads a
- * clock, an audio clock reader an audio clock, and a module driver calls a module's export only
- * through its boundary helper.
+ * clock, an audio clock reader an audio clock, a manifest reader a package's manifest, and a
+ * module driver calls a module's export only through its boundary helper.
  */
-type Restricted = "clock reader" | "audio clock reader" | "module driver";
+type Restricted = "clock reader" | "audio clock reader" | "module driver" | "manifest reader";
 
 /**
  * The two restriction rules of a file that is `restricted`: the one source of the general rules,
- * of the exemptions of {@link CLOCK_READERS} and {@link AUDIO_CLOCK_READERS}, which can therefore
+ * of the exemptions of {@link CLOCK_READERS}, {@link AUDIO_CLOCK_READERS} and
+ * {@link MANIFEST_READERS}, which can therefore
  * drop only their own reads, and of the drivers' rule ({@link MODULE_DRIVERS}), which adds
  * only its own, every other restriction staying.
  */
 function restrictions(...restricted: readonly Restricted[]): Linter.RulesRecord {
   return {
-    "no-restricted-syntax": ["error", ...SYNTAX, ...(restricted.includes("clock reader") ? [] : CLOCK_SYNTAX), ...(restricted.includes("audio clock reader") ? [] : AUDIO_CLOCK_SYNTAX), ...(restricted.includes("module driver") ? EXPORT_CALL_SYNTAX : [])],
+    "no-restricted-syntax": ["error", ...SYNTAX, ...(restricted.includes("clock reader") ? [] : CLOCK_SYNTAX), ...(restricted.includes("audio clock reader") ? [] : AUDIO_CLOCK_SYNTAX), ...(restricted.includes("manifest reader") ? [] : MANIFEST_SYNTAX), ...(restricted.includes("module driver") ? EXPORT_CALL_SYNTAX : [])],
     "no-restricted-properties": ["error", ...PROPERTIES, ...(restricted.includes("clock reader") ? [] : CLOCK_PROPERTIES)],
   };
 }
@@ -427,6 +448,13 @@ export const CLOCK_READERS: readonly string[] = ["**/e2e/site/timing.ts", "**/sr
 export const AUDIO_CLOCK_READERS: readonly string[] = ["**/audio-clock.ts"];
 
 /**
+ * The files allowed to name a package's manifest ({@link MANIFEST_SYNTAX}): the one reader,
+ * `@poyetik/config`'s `manifest.ts`, which hands out named fields and never the version.
+ * Nowhere else.
+ */
+export const MANIFEST_READERS: readonly string[] = ["manifest.ts"];
+
+/**
  * The code of the packages that drive a WebAssembly module (each binding's `ts/`, what it
  * ships): a call into the module by `Reflect.apply` stays inside the driver's boundary
  * helper (`exported…`), which checks the export and runs the call through the driver's
@@ -472,6 +500,8 @@ export function strict(directory: string, ignores: readonly string[], ...extra: 
     { files: [...CLOCK_READERS], rules: restrictions("clock reader") },
     // An audio clock reader may read an audio clock: every other restriction stays.
     { files: [...AUDIO_CLOCK_READERS], rules: restrictions("audio clock reader") },
+    // The manifest reader may name a package's manifest: every other restriction stays.
+    { files: [...MANIFEST_READERS], rules: restrictions("manifest reader") },
     // A module driver's code calls a module's export only through its boundary helper.
     { files: [...MODULE_DRIVERS], rules: restrictions("module driver") },
     ...extra,

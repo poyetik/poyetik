@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { manifestScripts } from "@poyetik/config/manifest";
 import { expect, test } from "vitest";
 import { TESTS } from "../vitest.config.ts";
 
@@ -11,7 +12,8 @@ test("refuses a focused test, locally as in CI", () => {
 // Astro's command-line tool sends telemetry and writes in the user's home unless told
 // not to: a check must neither reach the network nor write outside the repository.
 test("runs every Astro command with its telemetry disabled", () => {
-  const sources = ["../package.json", "../playwright.config.ts"].map((path) => readFileSync(new URL(path, import.meta.url), "utf8"));
+  // The package's scripts, through the one reader of its manifest, and the Playwright configuration.
+  const sources = [Object.values(manifestScripts(new URL("../", import.meta.url))).join("\n"), readFileSync(new URL("../playwright.config.ts", import.meta.url), "utf8")];
   const commands = /\bastro (?:add|build|check|dev|preview|sync|telemetry)\b/g;
   const disabled = /ASTRO_TELEMETRY_DISABLED=1 astro (?:add|build|check|dev|preview|sync|telemetry)\b/g;
   // The package runs check, dev, build and preview, and Playwright builds the fixture page

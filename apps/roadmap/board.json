@@ -1464,7 +1464,7 @@
         },
         {
           "title": "The light check reaches no TypeScript package through a package.json changed in its `version` field alone, as it reaches no crate through a Cargo file changed in the workspaces' own versions alone: a gate reading the TypeScript syntax tree refuses every read of a package's package.json in its code (a file read, an import, a URL, `process.env.npm_package_version`, a define of the version), a fixture of each form refused, but through one reviewed reader that hands out named keys other than `version` (the tests that read a package.json whole, the roadmap's runner test and the audio-wasm benchmark command's test, moved onto it); the audio-wasm page's served route for /package.json looked at, since a served package.json lets a page read the version; a reader of package.json that accepts only a change of `version` as written, every other field and a version not as written refused by fixtures; and `reached_packages` routed through the same split as the crates, the line said once from one source, tested with fake and real git; a dependency that reads its consumer's package.json at run time stays review only.",
-          "done": false
+          "done": true
         },
         {
           "title": "Find why the GPU benchmark loses the timestamps of some passes at small sizes on Metal (at rest, with and without the vendored wgpu-hal patch: 64x36 measured 15 times in up to 19 renders, 320x180 in up to 17): the benchmark renders again until it holds 15 measured, which is sound, but whether a query is never written, read before it is resolved, or cleared too late is unknown; explain it, then test it or record it as the GPU's",

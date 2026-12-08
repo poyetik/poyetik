@@ -27,11 +27,12 @@ use crate::{
     },
     supply_chain::PNPM_SETTINGS_FILES,
     supply_chain::PNPM_WORKSPACE,
+    supply_chain::ROOT_PACKAGE_JSON,
     test_code::{in_crate, under_root},
     unsafety::test_declarations,
     workspace::{
         CHANGES_DIFF, CargoWorkspace, CrateRole, GPU_WORKSPACE, MAIN_BASES, MUTATION_BASES,
-        RUST_CRATES, RustCrate, code_sources,
+        RUST_CRATES, RustCrate, code_sources, package_jsons,
     },
 };
 
@@ -492,10 +493,29 @@ pub(crate) fn lock_changes(
 /// ([`versions_alone`]): a workspace's shared package fields, and a package's.
 pub(crate) const VERSION_TABLES: [&str; 2] = ["[workspace.package]", "[package]"];
 
+/// The line of a `package.json` ([`package_jsons`]) that holds its version, as every one
+/// writes it: `  "version": "X.Y.Z",`, at the top level of the object (two spaces), the
+/// version three whole numbers; the version it writes, or none for any other line, a version
+/// written otherwise included.
+pub(crate) fn package_version(line: &str) -> Option<&str> {
+    let version = line
+        .strip_prefix("  \"version\": \"")?
+        .strip_suffix("\",")?;
+    let parts: Vec<&str> = version.split('.').collect();
+    (parts.len() == 3
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())))
+    .then_some(version)
+}
+
 /// Whether `now` differs from `before`, two versions of the Cargo file named `name` (a
-/// manifest, [`CARGO_TOML`], or a lock file, [`LOCK_FILE`]), in the versions of the
-/// workspaces' own crates alone: what a version commit changes.
+/// manifest, [`CARGO_TOML`], or a lock file, [`LOCK_FILE`]), or of a package's manifest
+/// ([`ROOT_PACKAGE_JSON`], the name of every `package.json`), in the versions of the
+/// workspaces' own crates and packages alone: what a version commit changes.
 ///
+/// A `package.json`: every line that differs is its version's ([`package_version`]), the
+/// lines otherwise the same, one for one.
 /// A manifest: every line that differs is a line `version = "…"` of a table of
 /// [`VERSION_TABLES`], the lines otherwise the same, one for one. A lock file: both are read
 /// entry by entry ([`lock_entries`]), and their entries are the same once an entry with no
@@ -505,6 +525,14 @@ pub(crate) const VERSION_TABLES: [&str; 2] = ["[workspace.package]", "[package]"
 pub(crate) fn versions_alone(name: &str, before: &str, now: &str) -> bool {
     if before == now {
         return false;
+    }
+    if name == ROOT_PACKAGE_JSON {
+        let (old, new): (Vec<&str>, Vec<&str>) =
+            (before.split('\n').collect(), now.split('\n').collect());
+        return old.len() == new.len()
+            && old.iter().zip(&new).all(|(was, is)| {
+                was == is || (package_version(was).is_some() && package_version(is).is_some())
+            });
     }
     if name == CARGO_TOML {
         let (old, new): (Vec<&str>, Vec<&str>) =
@@ -540,21 +568,30 @@ pub(crate) fn versions_alone(name: &str, before: &str, now: &str) -> bool {
     name == LOCK_FILE && unversioned(before).is_some_and(|old| unversioned(now) == Some(old))
 }
 
-/// Whether `path` is a Cargo file of a workspace, its manifest or its lock file, or the
-/// manifest of a crate of [`RUST_CRATES`], whose change since `since` is in the versions of
-/// the workspaces' own crates alone ([`versions_alone`]).
+/// Whether `path` is a Cargo file of a workspace, its manifest or its lock file, the
+/// manifest of a crate of [`RUST_CRATES`], or a `package.json` of the pnpm workspace
+/// ([`package_jsons`]), whose change since `since` is in the versions of the workspaces' own
+/// crates and packages alone ([`versions_alone`]).
 ///
-/// So a version commit widens no mutation testing ([`reach`]): the version is read by no
-/// code a test runs, held by the gates on what rustc records a build read
+/// So a version commit widens no mutation testing ([`reach`]) and reaches no crate or
+/// package of the light check: the version is read by no code a test runs. In Rust, held by
+/// the gates on what rustc records a build read
 /// ([`loaded_files_gate`](crate::loaded_files::loaded_files_gate)) and on what the
 /// sources read ([`test_data_gate`](crate::test_code::test_data_gate)), and, for a
 /// third-party procedural macro, which expands with the environment of the crate it expands
 /// in and leaves no record, by review ([`BUILD_TIME_REVIEWED`](crate::BUILD_TIME_REVIEWED)).
-/// The bytes of a build still change (the version enters the hash of each crate's
-/// symbols): every step comparing built artefacts runs whole, and the crates the file belongs to stay in scope for its
-/// lines ([`in_scope`]). A file that cannot be read here or at `since` is not.
+/// In TypeScript, held by the shared policy (`@poyetik/config`'s `MANIFEST_READERS`), which
+/// refuses every name of a `package.json` and every `npm_package_` variable in the code of
+/// every package, but in the one reviewed reader, which hands out no version, and in the test
+/// of a served route that refuses `/package.json`; a tool or a dependency that reads its
+/// consumer's `package.json` at run time (Vite, Astro, Vitest, Playwright, Stryker) is
+/// review only. The bytes of a build still change (the version enters the hash of each
+/// crate's symbols): every step comparing built artefacts runs whole, and the crates the file
+/// belongs to stay in scope for its lines ([`in_scope`]). A file that cannot be read here or
+/// at `since` is not.
 pub(crate) fn version_change(runner: &mut dyn Runner, since: &str, path: &str) -> bool {
     let name = match in_crate(path) {
+        _ if package_jsons().iter().any(|manifest| manifest == path) => ROOT_PACKAGE_JSON,
         None if path == CARGO_TOML || path == LOCK_FILE => path,
         Some((_, CARGO_TOML)) => CARGO_TOML,
         Some((krate, LOCK_FILE)) if krate.dir == krate.workspace.dir() => LOCK_FILE,
@@ -564,7 +601,8 @@ pub(crate) fn version_change(runner: &mut dyn Runner, since: &str, path: &str) -
 }
 
 /// The paths of `changed` that may widen the mutation testing ([`reach`]), then those left
-/// out: the Cargo files changed since `since` in versions alone ([`version_change`]).
+/// out: the Cargo files and the `package.json` files changed since `since` in versions alone
+/// ([`version_change`]).
 pub(crate) fn widening_paths<'path>(
     runner: &mut dyn Runner,
     since: &str,
@@ -575,9 +613,9 @@ pub(crate) fn widening_paths<'path>(
         .partition(|path| !version_change(runner, since, path))
 }
 
-/// Says, for each Cargo file of `versions` ([`widening_paths`]' second list), that it
-/// changed in the versions of the workspaces' own crates alone and so widens to no crate:
-/// the one wording of the default check's mutation testing and of the light check.
+/// Says, for each file of `versions` ([`widening_paths`]' second list), that it changed in
+/// the versions of the workspaces' own crates and packages alone and so widens to no crate or
+/// package: the one wording of the default check's mutation testing and of the light check.
 ///
 /// # Errors
 ///
@@ -587,8 +625,8 @@ pub(crate) fn say_versions_alone(out: &mut dyn Write, versions: &[&str]) -> Resu
         say(
             out,
             &format!(
-                "  {path} changed in the versions of the workspaces' own crates alone: it \
-                 widens to no crate"
+                "  {path} changed in the versions of the workspaces' own crates and packages \
+                 alone: it widens to no crate or package"
             ),
         )?;
     }
