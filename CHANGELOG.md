@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The engine-block law over random patches (`audio-testkit`'s plan laws) also renders every binary64 patch given as binary32, raw and limited, and compares its bits and what its output stage replaced at every engine block of the matrix but the largest; a test box outputs binary64 values that overflow binary32 once given as it, `2^128 - 2^103` among them, the least that does, and the largest that rounds to `f32::MAX` beside it, so that the replacement as given is compared, the law counting the patches that reach it (#24 step 140).
+
 ## [0.34.0] - 2026-12-09
 
 ### Added

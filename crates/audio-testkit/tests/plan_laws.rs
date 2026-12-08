@@ -7,8 +7,10 @@
 //! says), bit for bit: a plan that routes, sums or hands boxes the rate wrongly fails,
 //! not only one that disagrees with itself. Renders are also checked for independence
 //! from the document order and from how the render is split (at a random point, and in
-//! host buffers of every size of the matrix) and from the engine block, the output stage's
-//! limiter included (with every detector, protected and switchable, past its latency),
+//! host buffers of every size of the matrix) and from the engine block, in every render
+//! format (binary64 given as binary32 too, what the output stage replaced compared with
+//! the samples), the output stage's limiter included (with every detector, protected and
+//! switchable, past its latency),
 //! finiteness, and for making no heap operation (allocation, reallocation or release) from
 //! the first call on a fresh plan.
 
@@ -27,7 +29,7 @@ mod tests {
     use alloc::collections::{BTreeMap, BTreeSet};
 
     use audio_boxes::BuiltIn;
-    use audio_core::host::{ParamBounds, Raw};
+    use audio_core::host::{Delivered, ParamBounds, Raw};
     use audio_core::{
         AlgorithmVersion, AsComputed, BLOCK_SIZE, Binary32, Binary64, Block, BoxInstance,
         Capability, Change, Connection, CoreError, Create, Detector, Dispatch, Driven,
@@ -56,10 +58,61 @@ mod tests {
     type Virtual<S> = Box<dyn BoxInstance<S>>;
 
     /// The samples whose renders these laws compare, in either precision: rendered as their
-    /// own floats, read back bit for bit.
-    trait Bits: Raw<Float: AsComputed<Self>> {}
-    impl Bits for Binary64 {}
-    impl Bits for Binary32 {}
+    /// own floats, read back bit for bit, and, for binary64, given as binary32 too.
+    trait Bits: Raw<Float: AsComputed<Self>> {
+        /// `frames` frames of the plans `build` makes, given as binary32 where that is a
+        /// render format of its own (binary64 given as binary32): raw, then through the
+        /// limiter of `limiting` at `rate`; none for binary32, given as computed.
+        ///
+        /// # Errors
+        ///
+        /// What building a plan, its stage or its render returns, as text.
+        fn given_as_binary32<I: Dispatch<Self, N>, const N: usize>(
+            build: impl Fn() -> Result<Plan<Self, I, N>, String>,
+            rate: SampleRate,
+            frames: usize,
+            limiting: Limiting,
+        ) -> Result<Option<Narrowed>, String>;
+    }
+    impl Bits for Binary64 {
+        fn given_as_binary32<I: Dispatch<Self, N>, const N: usize>(
+            build: impl Fn() -> Result<Plan<Self, I, N>, String>,
+            rate: SampleRate,
+            frames: usize,
+            limiting: Limiting,
+        ) -> Result<Option<Narrowed>, String> {
+            let ([raw, protected], replaced) =
+                renders::<Self, I, f32, N>(build, rate, frames, limiting)?;
+            let bits = |given: &[f32]| given.iter().map(|sample| sample.to_bits()).collect();
+            Ok(Some(Narrowed {
+                raw: bits(&raw),
+                protected: bits(&protected),
+                replaced,
+            }))
+        }
+    }
+    impl Bits for Binary32 {
+        fn given_as_binary32<I: Dispatch<Self, N>, const N: usize>(
+            _build: impl Fn() -> Result<Plan<Self, I, N>, String>,
+            _rate: SampleRate,
+            _frames: usize,
+            _limiting: Limiting,
+        ) -> Result<Option<Narrowed>, String> {
+            Ok(None)
+        }
+    }
+
+    /// A binary64 render given as binary32: the bits of its raw and limited samples, and
+    /// what each stage replaced in the frames rendered, raw then protected.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct Narrowed {
+        /// The raw samples' bits.
+        raw: Vec<u32>,
+        /// The limited samples' bits.
+        protected: Vec<u32>,
+        /// What each stage replaced, raw then protected.
+        replaced: [Replaced; 2],
+    }
 
     /// A rendered buffer of `S`'s floats, read back as samples.
     fn read_back<S: Bits>(floats: &[S::Float]) -> Vec<S> {
@@ -275,6 +328,69 @@ mod tests {
         ))
     });
 
+    /// Outputs its input plus, frame by frame from frame 0 whatever the engine block (its
+    /// place in the cycle kept across blocks): [`OVERFLOW`], then [`KEPT_AS_MAX`] negated,
+    /// then 1e300, then 0.25. Unfed, finite in binary64, the first and the third overflow binary32 once given
+    /// as it, the output stage replacing them by zero there (decision 12), while the second,
+    /// the largest binary64 value that rounds to a finite binary32 one, is given as
+    /// `-f32::MAX`. Computed in binary32, the first and third are infinite from the start.
+    #[derive(Debug)]
+    struct Huge(usize);
+    impl<S: Sample, const N: usize> Object<S, N> for Huge {
+        #[expect(
+            clippy::arithmetic_side_effects,
+            reason = "S is f32 or f64: IEEE 754 arithmetic, which neither overflows nor panics"
+        )]
+        fn process(&mut self, inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
+            let fed = inputs.first().copied().unwrap_or([S::ZERO; N]);
+            for output in outputs {
+                let cycle = HUGE_CYCLE.iter().cycle().skip(self.0);
+                for ((sample, value), input) in output.iter_mut().zip(cycle).zip(fed) {
+                    // Every box flushes its outputs (decision 11), as `mix~` does.
+                    *sample = (of::<S>(*value) + input).flush();
+                }
+            }
+            self.0 = self
+                .0
+                .wrapping_add(N)
+                .checked_rem(HUGE_CYCLE.len())
+                .unwrap_or(0);
+        }
+    }
+    impl Create<0> for Huge {
+        const BOX_MODE: audio_core::BoxMode = audio_core::BoxMode::LiveCapable;
+        const PARAMS: &'static [ParamSpec; 0] = &[];
+
+        fn create<S: Sample, const N: usize>(
+            _rate: SampleRate,
+            _: Values<0>,
+        ) -> impl Driven<S, N, 0> + 'static {
+            Self(0)
+        }
+    }
+    static HUGE: LazyLock<Spec> = LazyLock::new(|| {
+        Spec::new(ObjectSpec::new::<Huge, 0>(
+            "huge~",
+            "beyond binary32",
+            &[PORT],
+            &[PORT],
+            &[],
+            AlgorithmVersion::FIRST,
+        ))
+    });
+
+    /// `2^128 - 2^103`: halfway between `f32::MAX` and the next power of two, which rounds to
+    /// nearest, ties to even, away from `f32::MAX` (its significand odd): the least binary64
+    /// value that overflows binary32.
+    const OVERFLOW: f64 = f64::from_bits(0x47ef_ffff_f000_0000);
+
+    /// The binary64 value just below [`OVERFLOW`], `2^128 - 2^103 - 2^75`: the largest that
+    /// rounds to `f32::MAX`.
+    const KEPT_AS_MAX: f64 = f64::from_bits(0x47ef_ffff_efff_ffff);
+
+    /// The values [`Huge`] outputs in turn.
+    const HUGE_CYCLE: [f64; 4] = [OVERFLOW, -KEPT_AS_MAX, 1.0e300_f64, 0.25_f64];
+
     static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         Vec::from([
             Spec::clone(&CONST),
@@ -282,6 +398,7 @@ mod tests {
             Spec::clone(&OUT),
             Spec::clone(&RATE),
             Spec::clone(&NON_FINITE),
+            Spec::clone(&HUGE),
         ])
     });
 
@@ -291,10 +408,10 @@ mod tests {
     /// A random patch: box kinds and values, cables as index pairs (may form cycles).
     type Shape = (Vec<(u8, f32)>, Vec<(u8, u8, u8, u8)>);
 
-    /// Random shapes: up to 11 boxes of the five kinds, up to 31 cables.
+    /// Random shapes: up to 11 boxes of the six kinds, up to 31 cables.
     fn shapes() -> impl Strategy<Value = Shape> {
         (
-            vec((0_u8..5, -1.0_f32..=1.0), 1..12),
+            vec((0_u8..6, -1.0_f32..=1.0), 1..12),
             vec((0_u8..12, 0_u8..2, 0_u8..12, 0_u8..2), 0..32),
         )
     }
@@ -320,7 +437,8 @@ mod tests {
                     1 => ("mix~", BTreeMap::new()),
                     2 => ("out~", BTreeMap::new()),
                     3 => ("rate~", BTreeMap::new()),
-                    _ => ("nonfinite~", BTreeMap::new()),
+                    4 => ("nonfinite~", BTreeMap::new()),
+                    _ => ("huge~", BTreeMap::new()),
                 };
                 Node {
                     id: NodeId(index.wrapping_mul(5).checked_rem(13).expect("13")),
@@ -330,12 +448,13 @@ mod tests {
             })
             .collect();
         let outlets = |node: &Node| match node.kind.as_str() {
-            "const~" | "rate~" | "nonfinite~" => 1,
+            "const~" | "rate~" | "nonfinite~" | "huge~" => 1,
             "mix~" => 2,
             _ => 0,
         };
         let inlets = |node: &Node| match node.kind.as_str() {
             "mix~" | "out~" => 2,
+            "huge~" => 1,
             _ => 0,
         };
         let connections: BTreeSet<Connection> = cables
@@ -581,13 +700,15 @@ mod tests {
     }
 
     /// Every law, for one shape at one rate, rendering `frames` split at `split`, the plan
-    /// holding its box instances as `I`.
+    /// holding its box instances as `I`: whether, given as binary32, the raw stage replaced
+    /// more samples than as computed, a sample finite in binary64 overflowing binary32 (the
+    /// regime the engine-block law's renders given as binary32 are there for).
     fn check<S: Bits, I: Dispatch<S>>(
         shape: &Shape,
         rate: SampleRate,
         frames: usize,
         split: usize,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let (nodes, connections) = patch_parts(shape);
         let patch =
             Patch::new(nodes.clone(), connections.clone()).map_err(|error| error.to_string())?;
@@ -595,7 +716,7 @@ mod tests {
             Plan::<S, I>::build(&patch, &REGISTRY, rate, audio_core::ExecutionMode::Offline);
         let expected = reference_order(&nodes, &connections);
         let plan = match (built, expected) {
-            (Err(error), Err(reference)) if error == reference => return Ok(()),
+            (Err(error), Err(reference)) if error == reference => return Ok(false),
             (Ok(plan), Ok(order)) => {
                 let actual: Vec<NodeId> = plan.execution_order().collect();
                 if actual != order {
@@ -646,10 +767,12 @@ mod tests {
         // Rendered at every engine block of the matrix but the largest, raw and through a
         // limiter: the same samples (the engine-block law, decision 2), those of the default
         // size the plan's.
-        let default_size =
-            engine_block_law::<S>(&patch, &REGISTRY, rate, frames, Limiting::RANDOM_PATCHES)?
-                .samples;
-        if bits(&default_size) != bits(&whole) {
+        let law = engine_block_law::<S>(&patch, &REGISTRY, rate, frames, Limiting::RANDOM_PATCHES)?;
+        let overflowed = law
+            .narrowed
+            .as_ref()
+            .is_some_and(|given| given.replaced[0].count() > law.replaced[0].count());
+        if bits(&law.samples) != bits(&whole) {
             return Err("the engine's instance type differs from the plan's".to_owned());
         }
 
@@ -695,7 +818,7 @@ mod tests {
                 "render split at {split_at} or document order changes the samples"
             ));
         }
-        Ok(())
+        Ok(overflowed)
     }
 
     /// The live-host law (decision 20): a live plan of `patch` at `rate`, rendered in Web
@@ -729,6 +852,10 @@ mod tests {
         samples: Vec<S>,
         /// The samples through the limiter.
         protected: Vec<S>,
+        /// What each stage replaced, raw then protected.
+        replaced: [Replaced; 2],
+        /// The same renders given as binary32, where that is a format of its own.
+        narrowed: Option<Narrowed>,
         /// The engine blocks rendered on the engine's instance type ([`BuiltIn`]), in order.
         built_in: Vec<usize>,
         /// Those rendered on [`Direct`], in order.
@@ -801,10 +928,39 @@ mod tests {
                     rendered.replaced, default.replaced
                 ));
             }
+            let pairs = rendered.narrowed.as_ref().zip(default.narrowed.as_ref());
+            if rendered.narrowed.is_some() != default.narrowed.is_some() {
+                return Err(format!(
+                    "an engine block of {size} frames gives binary32 where the default does not, \
+                     or the reverse"
+                ));
+            }
+            if let Some((given, expected)) = pairs {
+                if given.raw != expected.raw {
+                    return Err(format!(
+                        "an engine block of {size} frames changes the samples given as binary32"
+                    ));
+                }
+                if given.protected != expected.protected {
+                    return Err(format!(
+                        "an engine block of {size} frames changes the limited samples given as \
+                         binary32"
+                    ));
+                }
+                if given.replaced != expected.replaced {
+                    return Err(format!(
+                        "an engine block of {size} frames changes what the output stage reports \
+                         given as binary32: {:?} for {:?}",
+                        given.replaced, expected.replaced
+                    ));
+                }
+            }
         }
         Ok(Compared {
             samples: default.raw.clone(),
             protected: default.protected.clone(),
+            replaced: default.replaced,
+            narrowed: default.narrowed.clone(),
             built_in: built_in.iter().map(|rendered| rendered.frames).collect(),
             direct: direct.iter().map(|rendered| rendered.frames).collect(),
         })
@@ -835,7 +991,7 @@ mod tests {
 
         /// A stage limited by its limiter at `rate` for `channels` channels, protected from
         /// its first frame, or switchable, switched to protected before it.
-        fn stage<S: Sample, D: AsComputed<S>, const N: usize>(
+        fn stage<S: Sample, D: Delivered<S>, const N: usize>(
             self,
             rate: SampleRate,
             channels: u16,
@@ -872,11 +1028,14 @@ mod tests {
         protected: Vec<S>,
         /// What each stage replaced in the frames rendered, raw then protected.
         replaced: [Replaced; 2],
+        /// The same renders given as binary32, where that is a format of its own.
+        narrowed: Option<Narrowed>,
     }
 
     /// `frames` frames of `patch` at `rate` in an engine block of `N` frames, the plan
     /// holding its box instances as `I`, with the box types of `registry`: raw, then through
-    /// the limiter of `limiting`.
+    /// the limiter of `limiting`, as computed, and given as binary32 where that is a format
+    /// of its own ([`Bits::given_as_binary32`]).
     fn at_block<S: Bits, I: Dispatch<S, N>, const N: usize>(
         patch: &Patch,
         registry: &[Spec],
@@ -888,6 +1047,26 @@ mod tests {
             Plan::<S, I, N>::build(patch, registry, rate, audio_core::ExecutionMode::Offline)
                 .map_err(|error| error.to_string())
         };
+        let ([raw, protected], replaced) =
+            renders::<S, I, S::Float, N>(build, rate, frames, limiting)?;
+        Ok(Rendered {
+            frames: N,
+            raw: read_back::<S>(&raw),
+            protected: read_back::<S>(&protected),
+            replaced,
+            narrowed: S::given_as_binary32::<I, N>(build, rate, frames, limiting)?,
+        })
+    }
+
+    /// `frames` frames of the plans `build` makes, given as `D`, in an engine block of `N`
+    /// frames: raw, then through the limiter of `limiting` at `rate`, and what each stage
+    /// replaced in the frames rendered, raw then protected.
+    fn renders<S: Sample, I: Dispatch<S, N>, D: Delivered<S>, const N: usize>(
+        build: impl Fn() -> Result<Plan<S, I, N>, String>,
+        rate: SampleRate,
+        frames: usize,
+        limiting: Limiting,
+    ) -> Result<([Vec<D>; 2], [Replaced; 2]), String> {
         // Each stage reports on the frames rendered only, as a render of a known length does:
         // what the last block computes past them is never delivered.
         let until = u64::try_from(frames).map_err(|error| error.to_string())?;
@@ -895,7 +1074,7 @@ mod tests {
         let channels = raw_plan.channels();
         let mut raw_renderer = Renderer::lasting(raw_plan, OutputStage::new(channels), until)
             .map_err(|error| error.to_string())?;
-        let unlimited: Vec<S::Float> = raw_renderer
+        let unlimited: Vec<D> = raw_renderer
             .render(frames)
             .map_err(|error| error.to_string())?;
         let plan = build()?;
@@ -905,15 +1084,13 @@ mod tests {
         )?;
         let mut protected_renderer =
             Renderer::lasting(plan, stage, until).map_err(|error| error.to_string())?;
-        let protected: Vec<S::Float> = protected_renderer
+        let protected: Vec<D> = protected_renderer
             .render(frames)
             .map_err(|error| error.to_string())?;
-        Ok(Rendered {
-            frames: N,
-            raw: read_back::<S>(&unlimited),
-            protected: read_back::<S>(&protected),
-            replaced: [raw_renderer.replaced(), protected_renderer.replaced()],
-        })
+        Ok((
+            [unlimited, protected],
+            [raw_renderer.replaced(), protected_renderer.replaced()],
+        ))
     }
 
     /// Every box type of these laws, [`BLOCKY`] included, created directly by its own
@@ -968,6 +1145,8 @@ mod tests {
                 held::<S, N, Rate, 0>(rate, params)
             } else if Spec::ptr_eq(spec, &NON_FINITE) {
                 held::<S, N, NonFinite, 0>(rate, params)
+            } else if Spec::ptr_eq(spec, &HUGE) {
+                held::<S, N, Huge, 0>(rate, params)
             } else if Spec::ptr_eq(spec, &BLOCKY) {
                 held::<S, N, Blocky, 0>(rate, params)
             } else {
@@ -992,18 +1171,26 @@ mod tests {
     }
 
     /// Every law over random patches at every rate, computing in `S`, the plans holding
-    /// their box instances as `I`.
-    fn obeys_the_laws_in<S: Bits, I: Dispatch<S>>() -> Result<(), String> {
+    /// their box instances as `I`: how many cases, given as binary32, overflowed it
+    /// ([`check`]), the positive control of the engine-block law's renders in that format.
+    fn obeys_the_laws_in<S: Bits, I: Dispatch<S>>() -> Result<u32, String> {
+        let overflowed = core::cell::Cell::new(0_u32);
         at_every_rate(|runner, rate| {
             runner
                 .run(
                     &(shapes(), 0_usize..300, 0_usize..300),
                     |(shape, frames, split)| {
-                        check::<S, I>(&shape, rate, frames, split).map_err(TestCaseError::fail)
+                        if check::<S, I>(&shape, rate, frames, split)
+                            .map_err(TestCaseError::fail)?
+                        {
+                            overflowed.set(overflowed.get().saturating_add(1));
+                        }
+                        Ok(())
                     },
                 )
                 .map_err(|error| error.to_string())
-        })
+        })?;
+        Ok(overflowed.get())
     }
 
     #[test]
@@ -1019,15 +1206,19 @@ mod tests {
                     obeys_the_laws_in::<Binary32, Virtual<Binary32>>(),
                 ],
             };
+            // Given as binary32, a binary64 render overflows it in some cases (`huge~`), so
+            // that the engine-block law compares what its stage replaced there; binary32,
+            // given as computed, has no such render.
+            let narrows = precision == Precision::Binary64;
             assert_eq!(
-                shipped,
-                Ok(()),
+                shipped.map(|overflowed| overflowed > 0),
+                Ok(narrows),
                 "plan laws in binary{}, the engine's plan",
                 precision.bits()
             );
             assert_eq!(
-                virtual_table,
-                Ok(()),
+                virtual_table.map(|overflowed| overflowed > 0),
+                Ok(narrows),
                 "plan laws in binary{}, every box through its virtual table",
                 precision.bits()
             );
@@ -1138,6 +1329,156 @@ mod tests {
             *largest,
             audio_core::MAX_ENGINE_BLOCK,
             "the largest left out"
+        );
+    }
+
+    /// A `huge~` into the first inlet of an `out~`, at 48 kHz: the patch whose binary64
+    /// renders overflow binary32 once given as it.
+    fn huge_patch() -> (Patch, [Spec; 2], SampleRate) {
+        let node = |id: u32, kind: &str| Node {
+            id: NodeId(id),
+            kind: String::from(kind),
+            params: BTreeMap::new(),
+        };
+        let cable = Connection {
+            from: NodeId(1),
+            outlet: 0,
+            to: NodeId(2),
+            inlet: 0,
+        };
+        (
+            Patch::new(vec![node(1, "huge~"), node(2, "out~")], vec![cable])
+                .expect("a valid patch"),
+            [Spec::clone(&HUGE), Spec::clone(&OUT)],
+            SampleRate::new(48_000).expect("valid rate"),
+        )
+    }
+
+    #[test]
+    fn gives_a_binary64_render_as_binary32_alike_at_every_engine_block() {
+        // Decision 2 in the third render format: `huge~`'s 200 frames, finite in binary64,
+        // given as binary32 at every engine block of the matrix but the largest. The raw
+        // samples are those rounding gives, written apart: the overflowing two of each four
+        // frames replaced by +0, the largest that rounds kept as -f32::MAX, 0.25 as it is,
+        // and the second channel silent; the raw stage reports those 100 samples, the first
+        // at frame 0, where as computed it replaces nothing.
+        let (patch, registry, rate) = huge_patch();
+        let compared =
+            engine_block_law::<Binary64>(&patch, &registry, rate, 200, Limiting::RANDOM_PATCHES)
+                .expect("alike at every engine block");
+        let given = compared
+            .narrowed
+            .expect("binary64 is given as binary32 too");
+        let cycle = [0_u32, 0xff7f_ffff, 0, 0x3e80_0000];
+        let expected: Vec<u32> = (0..200_usize)
+            .flat_map(|frame| [cycle[frame % 4], 0])
+            .collect();
+        assert_eq!(given.raw, expected, "the raw samples given as binary32");
+        assert_eq!(
+            given.replaced[0],
+            Replaced::new(
+                100,
+                Some(audio_core::FirstReplaced {
+                    frame: 0,
+                    channel: 0
+                })
+            )
+            .expect("a count and a first sample that agree"),
+            "the overflowing samples replaced as given"
+        );
+        assert_eq!(
+            compared.replaced[0],
+            Replaced::default(),
+            "none replaced as computed"
+        );
+        let infinite: Vec<u32> = given
+            .protected
+            .iter()
+            .copied()
+            .filter(|&bits| !f32::from_bits(bits).is_finite())
+            .collect();
+        assert_eq!(infinite, Vec::<u32>::new(), "limited, then given finite");
+        assert_ne!(given.protected, expected, "limited, not as given raw");
+        // Binary32 has no render given as binary32 of its own: as computed, it is that.
+        let computed =
+            engine_block_law::<Binary32>(&patch, &registry, rate, 200, Limiting::RANDOM_PATCHES)
+                .expect("alike at every engine block");
+        assert_eq!(computed.narrowed, None, "none for binary32");
+    }
+
+    #[test]
+    fn the_engine_block_law_refuses_a_render_given_as_binary32_that_sees_its_block() {
+        // Renders of `huge~` at 64 and 16 frames pass; one at 16 frames changed in each part
+        // of what it gives as binary32, or giving none, is refused, each with its own reason.
+        let (patch, registry, rate) = huge_patch();
+        let render = || {
+            [
+                at_block::<Binary64, BuiltIn<Binary64, 64>, 64>(
+                    &patch,
+                    &registry,
+                    rate,
+                    200,
+                    Limiting::RANDOM_PATCHES,
+                )
+                .expect("rendered"),
+                at_block::<Binary64, BuiltIn<Binary64, 16>, 16>(
+                    &patch,
+                    &registry,
+                    rate,
+                    200,
+                    Limiting::RANDOM_PATCHES,
+                )
+                .expect("rendered"),
+            ]
+        };
+        assert!(
+            compared(&render(), &[]).is_ok(),
+            "the honest renders accepted"
+        );
+        let cheat = |change: &dyn Fn(&mut Narrowed)| {
+            let [at_64, mut at_16] = render();
+            if let Some(given) = at_16.narrowed.as_mut() {
+                change(given);
+            }
+            compared(&[at_64, at_16], &[]).map(|_| ())
+        };
+        assert_eq!(
+            cheat(&|given| given.raw[1] = 0x3f80_0000),
+            Err("an engine block of 16 frames changes the samples given as binary32".to_owned()),
+            "a raw sample"
+        );
+        assert_eq!(
+            cheat(&|given| given.protected[1] = 0x3f80_0000),
+            Err(
+                "an engine block of 16 frames changes the limited samples given as binary32"
+                    .to_owned()
+            ),
+            "a limited sample"
+        );
+        let [reporting, mut lost] = render();
+        let reported = lost.narrowed.as_ref().expect("given as binary32").replaced;
+        if let Some(given) = lost.narrowed.as_mut() {
+            given.replaced[0] = Replaced::default();
+        }
+        assert_eq!(
+            compared(&[reporting, lost], &[]).map(|_| ()),
+            Err(format!(
+                "an engine block of 16 frames changes what the output stage reports given as \
+                 binary32: {:?} for {reported:?}",
+                [Replaced::default(), reported[1]]
+            )),
+            "a report"
+        );
+        let [giving, mut none] = render();
+        none.narrowed = None;
+        assert_eq!(
+            compared(&[giving, none], &[]).map(|_| ()),
+            Err(
+                "an engine block of 16 frames gives binary32 where the default does not, or \
+                 the reverse"
+                    .to_owned()
+            ),
+            "no render given as binary32"
         );
     }
 
@@ -1383,6 +1724,7 @@ mod tests {
             )
             .expect("rendered"),
             raw: honest.raw.clone(),
+            narrowed: honest.narrowed.clone(),
             ..honest
         };
         let fair = compared(&[default, honest], &[]).expect("the honest renders accepted");
