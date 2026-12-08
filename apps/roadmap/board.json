@@ -992,7 +992,7 @@
         },
         {
           "title": "Invalid case corpus: audio-cli's test only checks a case error or a file too large, and the oracle's only that it throws, so a file can be refused for the wrong reason; pin each file's refusal with a name to expected message table per language, its names equal to the directory's",
-          "done": false
+          "done": true
         },
         {
           "title": "Render-hash vectors: none holds a signaling NaN or a negative NaN, although the hash keeps every payload; add both in each format, their digests computed independently in Python",

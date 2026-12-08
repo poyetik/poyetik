@@ -601,24 +601,189 @@ fn accepts_durations_from_one_frame_to_the_limit_only() {
     assert_eq!(super::MAX_FRAMES, 1 << 29_u32, "2^29 frames");
 }
 
+/// How `audio-cli` refuses a file of the shared invalid corpus.
+#[derive(Debug, Clone, Copy)]
+enum Refusal {
+    /// Its size, above [`super::MAX_CASE_BYTES`], before it is read.
+    TooLarge,
+    /// The case error, whole, in every render format.
+    Case(&'static str),
+}
+
+/// Each file of the shared invalid corpus (`conformance/invalid/cases`), by name, with the
+/// refusal it holds for it, so that a file refused for another reason than its own fault
+/// fails: its names are exactly the directory's.
+const INVALID_CASES: &[(&str, Refusal)] = &[
+    ("case-above-64-kib", Refusal::TooLarge),
+    (
+        "case-as-an-array",
+        Refusal::Case(
+            "invalid case: invalid type: sequence, expected a case: a JSON object with sample_rate, frames and optionally output at line 1 column 0",
+        ),
+    ),
+    (
+        "frames-0",
+        Refusal::Case("invalid case: frames must be between 1 and 536870912, got 0"),
+    ),
+    (
+        "frames-above-the-limit",
+        Refusal::Case("invalid case: frames must be between 1 and 536870912, got 536870913"),
+    ),
+    (
+        "frames-not-an-integer",
+        Refusal::Case(
+            "invalid case: invalid type: floating point `100.0`, expected usize at line 1 column 35",
+        ),
+    ),
+    (
+        "frames-repeated",
+        Refusal::Case("invalid case: duplicate field `frames` at line 1 column 42"),
+    ),
+    (
+        "output-as-an-array",
+        Refusal::Case(
+            "invalid case: invalid type: sequence, expected an output stage: a JSON object with mode, and lookahead and detector when protected at line 1 column 41",
+        ),
+    ),
+    (
+        "output-detector-as-object",
+        Refusal::Case("invalid case: invalid type: map, expected a string at line 1 column 90"),
+    ),
+    (
+        "output-detector-repeated",
+        Refusal::Case("invalid case: duplicate field `detector` at line 1 column 111"),
+    ),
+    (
+        "output-detector-unknown",
+        Refusal::Case(
+            "invalid case: unknown variant `exact`, expected one of `standard`, `precise`, `mastering` at line 1 column 98",
+        ),
+    ),
+    (
+        "output-lookahead-out-of-range",
+        Refusal::Case("invalid case: limiter lookahead 0.25 ms is out of range (0.5 to 5 ms)"),
+    ),
+    (
+        "output-lookahead-repeated",
+        Refusal::Case("invalid case: duplicate field `lookahead` at line 1 column 90"),
+    ),
+    (
+        "output-mode-as-object",
+        Refusal::Case("invalid case: invalid type: map, expected a string at line 1 column 51"),
+    ),
+    (
+        "output-mode-repeated",
+        Refusal::Case("invalid case: duplicate field `mode` at line 1 column 69"),
+    ),
+    (
+        "output-mode-unknown",
+        Refusal::Case(
+            "invalid case: unknown variant `loud`, expected `raw` or `protected` at line 1 column 57",
+        ),
+    ),
+    (
+        "output-null",
+        Refusal::Case(
+            "invalid case: invalid type: null, expected an output stage: a JSON object with mode, and lookahead and detector when protected at line 1 column 47",
+        ),
+    ),
+    (
+        "output-protected-without-detector",
+        Refusal::Case("invalid case: missing field `detector` at line 1 column 79"),
+    ),
+    (
+        "output-protected-without-lookahead",
+        Refusal::Case("invalid case: missing field `lookahead` at line 1 column 85"),
+    ),
+    (
+        "output-raw-with-detector",
+        Refusal::Case("invalid case: a raw output stage takes no detector at line 1 column 79"),
+    ),
+    (
+        "output-raw-with-lookahead",
+        Refusal::Case("invalid case: a raw output stage takes no lookahead at line 1 column 73"),
+    ),
+    (
+        "output-raw-with-settings",
+        Refusal::Case("invalid case: a raw output stage takes no lookahead at line 1 column 95"),
+    ),
+    (
+        "output-unknown-field",
+        Refusal::Case(
+            "invalid case: unknown field `gain`, expected one of `mode`, `lookahead`, `detector` at line 1 column 107",
+        ),
+    ),
+    (
+        "rate-above-u32",
+        Refusal::Case(
+            "invalid case: invalid value: integer `4294967296`, expected u32 at line 1 column 25",
+        ),
+    ),
+    (
+        "rate-as-a-string",
+        Refusal::Case(
+            "invalid case: invalid type: string \"48000\", expected u32 at line 1 column 22",
+        ),
+    ),
+    (
+        "rate-below-the-minimum",
+        Refusal::Case("invalid sample rate: 7999 Hz (supported: 8000 to 384000 Hz)"),
+    ),
+    (
+        "unknown-field",
+        Refusal::Case(
+            "invalid case: unknown field `note`, expected one of `sample_rate`, `frames`, `output` at line 1 column 40",
+        ),
+    ),
+];
+
 #[test]
-fn rejects_every_case_of_the_shared_invalid_corpus() {
+fn rejects_every_case_of_the_shared_invalid_corpus_for_its_own_reason() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/invalid/cases");
-    let mut count = 0_u32;
-    for entry in std::fs::read_dir(&dir).expect("the invalid corpus") {
-        let path = entry.expect("an entry").path();
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .expect("the invalid corpus")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    let table: Vec<String> = INVALID_CASES
+        .iter()
+        .map(|(name, _)| format!("{name}.json"))
+        .collect();
+    assert_eq!(
+        names, table,
+        "the table names every file of the corpus, in order"
+    );
+    for (name, refusal) in INVALID_CASES {
         // Read as the commands read it, through the size limit: the corpus holds a file
         // above it.
-        let refused = match Disk.read(&path, super::MAX_CASE_BYTES) {
-            Err(error) => error.kind() == io::ErrorKind::FileTooLarge,
-            Ok(case) => RenderFormat::ALL
-                .into_iter()
-                .all(|format| matches!(prepare(&case, PATCH, format), Err(CaseError::Case(_)))),
-        };
-        assert!(refused, "{} is rejected", path.display());
-        count += 1;
+        let read = Disk.read(&dir.join(format!("{name}.json")), super::MAX_CASE_BYTES);
+        match (refusal, read) {
+            (Refusal::TooLarge, Err(error)) => assert_eq!(
+                (error.kind(), error.to_string()),
+                (
+                    io::ErrorKind::FileTooLarge,
+                    "larger than 65536 bytes".to_owned()
+                ),
+                "{name}"
+            ),
+            (Refusal::Case(message), Ok(case)) => {
+                for format in RenderFormat::ALL {
+                    assert_eq!(
+                        prepare(&case, PATCH, format).err(),
+                        Some(CaseError::Case((*message).to_owned())),
+                        "{name} in {format:?}"
+                    );
+                }
+            }
+            (refusal, read) => panic!("{name}: expected {refusal:?}, read {read:?}"),
+        }
     }
-    assert!(count >= 8, "{count} invalid cases");
 }
 
 #[test]

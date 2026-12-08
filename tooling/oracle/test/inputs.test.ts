@@ -1,7 +1,10 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
+import { MAX_CASE_BYTES } from "../src/cli.ts";
 import { InputError, MAX_RATE, MIN_RATE, parseCase, parseExpectations, parseReferences } from "../src/inputs.ts";
 import { sineErrorBound, type Sine } from "../src/signal.ts";
 import type { ChannelExpectation } from "../src/inputs.ts";
+import { upTo } from "./repository.ts";
 
 /** The sine of a channel expectation that holds one. */
 function sineOf(expectation: ChannelExpectation | undefined): Sine | undefined {
@@ -110,6 +113,55 @@ describe("parseCase", () => {
   test("states the engine's range of rates", () => {
     expect([MIN_RATE, MAX_RATE]).toStrictEqual([8000, 384_000]);
   });
+});
+
+/**
+ * Each file of the shared invalid corpus (`conformance/invalid/cases`), by name, with the
+ * refusal the oracle holds for it: `parseCase`'s message, or "too large" for a file the
+ * reader refuses by its size before parsing it (above {@link MAX_CASE_BYTES}), so that a
+ * file refused for another reason than its own fault fails. Its names are exactly the
+ * directory's.
+ */
+const INVALID_CASES: readonly (readonly [string, string])[] = [
+  ["case-above-64-kib", "too large"],
+  ["case-as-an-array", "case-as-an-array is not an object"],
+  ["frames-0", "frames-0: frames is not a positive whole number"],
+  ["frames-above-the-limit", "frames-above-the-limit: frames is above 536870912, the longest case with an exact reference"],
+  ["frames-not-an-integer", "frames-not-an-integer: frames is not a whole number written without fraction or exponent"],
+  ["frames-repeated", "frames-repeated: frames is written twice"],
+  ["output-as-an-array", "output-as-an-array: output is not an object"],
+  ["output-detector-as-object", "output-detector-as-object: output: detector is not one of standard, precise, mastering"],
+  ["output-detector-repeated", "output-detector-repeated: output: detector is written twice"],
+  ["output-detector-unknown", "output-detector-unknown: output: detector is not one of standard, precise, mastering"],
+  ["output-lookahead-out-of-range", "output-lookahead-out-of-range: output: lookahead is not a number of milliseconds from 0.5 to 5"],
+  ["output-lookahead-repeated", "output-lookahead-repeated: output: lookahead is written twice"],
+  ["output-mode-as-object", "output-mode-as-object: output: mode is not one of raw, protected"],
+  ["output-mode-repeated", "output-mode-repeated: output: mode is written twice"],
+  ["output-mode-unknown", "output-mode-unknown: output: mode is not one of raw, protected"],
+  ["output-null", "output-null: output is not an object"],
+  ["output-protected-without-detector", "output-protected-without-detector: output: detector is not one of standard, precise, mastering"],
+  ["output-protected-without-lookahead", "output-protected-without-lookahead: output: lookahead is not a number of milliseconds from 0.5 to 5"],
+  ["output-raw-with-detector", "output-raw-with-detector: output: a raw output stage takes no detector"],
+  ["output-raw-with-lookahead", "output-raw-with-lookahead: output: a raw output stage takes no lookahead"],
+  ["output-raw-with-settings", "output-raw-with-settings: output: a raw output stage takes no lookahead"],
+  ["output-unknown-field", "output-unknown-field: output: unknown field gain"],
+  ["rate-above-u32", "rate-above-u32: sample_rate is not a supported sample rate (8000 to 384000 Hz)"],
+  ["rate-as-a-string", "rate-as-a-string: sample_rate is not a finite number"],
+  ["rate-below-the-minimum", "rate-below-the-minimum: sample_rate is not a supported sample rate (8000 to 384000 Hz)"],
+  ["unknown-field", "unknown-field: unknown field note"],
+];
+
+test("refuses every case of the shared invalid corpus for its own reason", () => {
+  const dir = upTo("conformance/invalid/cases/");
+  expect(readdirSync(dir).sort()).toStrictEqual(INVALID_CASES.map(([name]) => `${name}.json`));
+  for (const [name, refusal] of INVALID_CASES) {
+    const text = readFileSync(new URL(`${name}.json`, dir), "utf8");
+    if (refusal === "too large") {
+      expect(new TextEncoder().encode(text).length, name).toBeGreaterThan(MAX_CASE_BYTES);
+    } else {
+      expect(() => parseCase(text, name), name).toThrow(new InputError(refusal));
+    }
+  }
 });
 
 describe("parseReferences", () => {
