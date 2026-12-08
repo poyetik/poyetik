@@ -373,7 +373,7 @@ describe("WasmEngine", () => {
     expect(long).toMatch(/^box 1: unknown box type "y+…$/u);
   });
 
-  test("refuses a patch longer than the engine reads, as the engine words it", () => {
+  test("refuses a patch longer than the engine reads, as the patch reader words it", () => {
     const exports = new WebAssembly.Instance(module, {}).exports;
     const call = (name: string, ...args: number[]): number => {
       const exported = exports[name];
@@ -382,13 +382,16 @@ describe("WasmEngine", () => {
     // The limit of the patch format (spec/patch-format.md), as the module reports it.
     const max = call("engine_max_patch_bytes");
     expect(max).toBe(16 * 1024 * 1024);
-    // What the engine itself says of one byte more, read through the raw interface.
-    call("engine_input", max + 1);
+    // One byte more, refused by the raw interface itself (null), the input buffer left as it
+    // was: empty, which the load then reads (not JSON).
+    expect(call("engine_input", max + 1)).toBe(0);
     expect(call("engine_load", RATE, 1)).toBe(0);
     const memory = exports["memory"];
     const said = memory instanceof WebAssembly.Memory ? new Uint8Array(memory.buffer, call("engine_message_ptr"), call("engine_message_len")) : new Uint8Array();
-    const engineSays = new TextDecoder().decode(said);
-    expect(engineSays).toBe(`patch too large: ${String(max + 1)} bytes (at most ${String(max)})`);
+    expect(new TextDecoder().decode(said)).toBe("invalid patch: EOF while parsing a value at line 1 column 0");
+    // The patch reader's words for a patch too long (audio-patch's own test of its refusal holds
+    // the same text), which the module no longer reaches: the caller says them first.
+    const engineSays = `patch too large: ${String(max + 1)} bytes (at most ${String(max)})`;
     const refusal = (patch: Uint8Array): string => {
       try {
         WasmEngine.create(module, patch, RATE, "binary64-as-binary32");

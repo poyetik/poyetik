@@ -612,7 +612,7 @@
         },
         {
           "title": "engine_input trusts its caller for the patch size, so memory grows to any length; return null above the patch-size limit",
-          "done": false
+          "done": true
         },
         {
           "title": "safe_message escapes neither the backslash nor invisible format characters, and allocates a String per character; escape them and write in place",

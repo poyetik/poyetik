@@ -2,9 +2,10 @@
 //!
 //! Protocol, for one module instance (one engine):
 //!
-//! 1. `engine_input(len)` ([`engine_input`]) returns where to write the `len` bytes of a patch;
-//!    the caller first refuses a patch longer than [`engine_max_patch_bytes`], so that the
-//!    module memory never grows for a patch the engine would refuse anyway.
+//! 1. `engine_input(len)` ([`engine_input`]) returns where to write the `len` bytes of a patch,
+//!    or null for a patch longer than [`engine_max_patch_bytes`], so that the module memory
+//!    never grows for a patch the engine would refuse anyway; the caller refuses such a patch
+//!    first.
 //! 2. Optionally, before the load, [`engine_output`] sets the output stage every later load
 //!    builds (raw by default), with its limiter's settings; on failure, the message functions
 //!    explain it.
@@ -26,8 +27,9 @@
 //!
 //! What invalidates each address returned (each function's doc says it too):
 //!
-//! - [`engine_input`]'s, the input buffer: the next [`engine_input`], which may move it;
-//!   [`engine_load`] reads the buffer and leaves it in place.
+//! - [`engine_input`]'s, the input buffer: the next [`engine_input`] that returns an address,
+//!   which may move it; one that returns null and [`engine_load`], which reads the buffer,
+//!   leave it in place.
 //! - [`engine_message_ptr`]'s, with [`engine_message_len`]: the next call that records an
 //!   outcome, [`engine_load`], [`engine_output`], [`engine_limiter`] or [`engine_protect`],
 //!   which empties the message or writes a new one, which may move it.
@@ -116,21 +118,24 @@ fn instance() -> MutexGuard<'static, Instance> {
 /// Largest patch the engine reads, in bytes.
 ///
 /// It is [`audio_patch::MAX_PATCH_BYTES`], the limit of the patch format. The caller refuses a
-/// longer patch before calling [`engine_input`], which would grow the module memory (never given
-/// back) to hold it.
+/// longer patch before calling [`engine_input`], which refuses it too (null), so that the module
+/// memory (never given back) never grows to hold it.
 #[unsafe(no_mangle)]
 pub const extern "C" fn engine_max_patch_bytes() -> usize {
     audio_patch::MAX_PATCH_BYTES
 }
 
 /// Makes the input buffer `len` bytes long and returns its address, for the caller to
-/// write a patch into.
+/// write a patch into; null for a length above [`engine_max_patch_bytes`], the buffer then
+/// left as it was.
 ///
-/// The address is valid until the next `engine_input`, which may move the buffer;
-/// [`engine_load`] reads the buffer and leaves it in place.
+/// The address is valid until the next `engine_input` that returns one, which may move the
+/// buffer; [`engine_load`] reads the buffer and leaves it in place.
 #[unsafe(no_mangle)]
 pub extern "C" fn engine_input(len: usize) -> *mut u8 {
-    instance().input(len).as_mut_ptr()
+    instance()
+        .input(len)
+        .map_or(core::ptr::null_mut(), <[u8]>::as_mut_ptr)
 }
 
 /// Loads the patch in the input buffer at `rate` hertz, rendering in the render format of

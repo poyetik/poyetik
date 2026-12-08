@@ -135,11 +135,17 @@ impl Instance {
     }
 
     /// Makes the input buffer exactly `len` zero bytes long and returns it, for the
-    /// caller to fill.
-    pub fn input(&mut self, len: usize) -> &mut [u8] {
+    /// caller to fill; `None` for a length above [`audio_patch::MAX_PATCH_BYTES`], the
+    /// longest patch the reader takes, the buffer then left as it was, so that no caller can
+    /// grow the memory (which a WebAssembly module never gives back) for a patch that the
+    /// load would refuse anyway.
+    pub fn input(&mut self, len: usize) -> Option<&mut [u8]> {
+        if len > audio_patch::MAX_PATCH_BYTES {
+            return None;
+        }
         self.input.clear();
         self.input.resize(len, 0);
-        &mut self.input
+        Some(&mut self.input)
     }
 
     /// Loads the patch in the input buffer at `rate` hertz, rendering in the format of code

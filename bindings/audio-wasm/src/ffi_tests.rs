@@ -164,6 +164,14 @@ fn first_channels(
     )
 }
 
+/// An input above the limit, refused (null) with the buffer left as written: the load that
+/// follows reads the patch written before, as its explanation shows.
+fn refuses_an_input_above_the_limit() {
+    for len in [engine_max_patch_bytes().saturating_add(1), usize::MAX] {
+        assert!(engine_input(len).is_null(), "{len} bytes refused");
+    }
+}
+
 /// The whole protocol, in one test: the state is global to the module.
 #[test]
 fn follows_the_protocol() {
@@ -178,6 +186,7 @@ fn follows_the_protocol() {
     );
 
     write(b"not a patch");
+    refuses_an_input_above_the_limit();
     assert_eq!(engine_load(48_000, 1), 0, "rejected");
     assert_eq!(engine_channels(), 0, "nothing loaded");
     assert_eq!(replaced(), [0, 0, 0, 0], "nothing loaded, nothing replaced");

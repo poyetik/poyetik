@@ -34,7 +34,10 @@ const MONO: &[u8] =
 
 fn loaded() -> Instance {
     let mut instance = Instance::new();
-    instance.input(MONO.len()).copy_from_slice(MONO);
+    instance
+        .input(MONO.len())
+        .expect("within the patch limit")
+        .copy_from_slice(MONO);
     assert!(instance.load(48_000, 1), "{}", instance.message());
     instance
 }
@@ -92,7 +95,10 @@ fn starts_empty() {
 fn loads_in_the_format_of_its_code() {
     for (code, format) in (0_u32..).zip(RenderFormat::ALL) {
         let mut instance = Instance::new();
-        instance.input(MONO.len()).copy_from_slice(MONO);
+        instance
+            .input(MONO.len())
+            .expect("within the patch limit")
+            .copy_from_slice(MONO);
         assert!(instance.load(8_000, code), "{}", instance.message());
         let mut engine =
             crate::Engine::<ENGINE_BLOCK>::new(MONO, 8_000, format, crate::Output::Raw)
@@ -105,7 +111,10 @@ fn loads_in_the_format_of_its_code() {
     }
     for code in [3_u32, u32::MAX] {
         let mut instance = Instance::new();
-        instance.input(MONO.len()).copy_from_slice(MONO);
+        instance
+            .input(MONO.len())
+            .expect("within the patch limit")
+            .copy_from_slice(MONO);
         assert!(!instance.load(48_000, code), "{code} is no format");
         assert_eq!(
             instance.message(),
@@ -121,9 +130,47 @@ fn loads_in_the_format_of_its_code() {
 #[test]
 fn input_is_exactly_the_requested_zeroed_length() {
     let mut instance = Instance::new();
-    instance.input(4).copy_from_slice(b"abcd");
-    assert_eq!(instance.input(2), &[0, 0], "shrunk and zeroed");
-    assert_eq!(instance.input(3), &[0, 0, 0], "grown and zeroed");
+    instance
+        .input(4)
+        .expect("within the patch limit")
+        .copy_from_slice(b"abcd");
+    assert_eq!(
+        instance.input(2).as_deref(),
+        Some(&[0, 0][..]),
+        "shrunk and zeroed"
+    );
+    assert_eq!(
+        instance.input(3).as_deref(),
+        Some(&[0, 0, 0][..]),
+        "grown and zeroed"
+    );
+}
+
+#[test]
+fn refuses_an_input_above_the_patch_limit_keeping_the_buffer_as_it_was() {
+    let mut instance = Instance::new();
+    // At the limit: the whole buffer, zeroed.
+    let longest = instance
+        .input(audio_patch::MAX_PATCH_BYTES)
+        .expect("at the patch limit");
+    assert_eq!(
+        longest,
+        alloc::vec![0_u8; 16 * 1024 * 1024].as_slice(),
+        "the patch format's limit, 16 MiB, zeroed"
+    );
+    // One past it and beyond, refused, the patch written before still the one loaded.
+    instance
+        .input(MONO.len())
+        .expect("within the patch limit")
+        .copy_from_slice(MONO);
+    for len in [audio_patch::MAX_PATCH_BYTES + 1, usize::MAX] {
+        assert_eq!(instance.input(len), None, "{len} bytes refused");
+    }
+    assert!(
+        instance.load(48_000, 0),
+        "the patch written before the refusals, loaded"
+    );
+    assert_eq!(instance.channels(), 2, "dac~ has two inlets");
 }
 
 #[test]
@@ -132,7 +179,9 @@ fn loads_and_renders() {
     assert_eq!(instance.channels(), 2, "dac~ has two inlets");
     assert_eq!(instance.message(), "", "no error");
     let mut wide = Instance::new();
-    wide.input(MONO.len()).copy_from_slice(MONO);
+    wide.input(MONO.len())
+        .expect("within the patch limit")
+        .copy_from_slice(MONO);
     assert!(wide.load(48_000, 0), "{}", wide.message());
     assert_eq!(narrow(wide.process()), None, "binary64 blocks");
     let blocks = narrow(instance.process()).expect("binary32 blocks");
@@ -153,7 +202,10 @@ fn loads_at_the_requested_rate() {
         audio_patch::parse_patch(core::str::from_utf8(MONO).expect("UTF-8")).expect("valid patch");
     for rate in audio_testkit::matrix::sample_rates() {
         let mut instance = Instance::new();
-        instance.input(MONO.len()).copy_from_slice(MONO);
+        instance
+            .input(MONO.len())
+            .expect("within the patch limit")
+            .copy_from_slice(MONO);
         assert!(instance.load(rate.hz(), 0), "{}", instance.message());
         let expected = audio_core::Renderer::<_, _, f64>::new(
             audio_core::Plan::<
@@ -187,7 +239,10 @@ fn loads_at_the_requested_rate() {
 fn renders_without_a_heap_operation() {
     for code in 0_u32..3 {
         let mut instance = Instance::new();
-        instance.input(MONO.len()).copy_from_slice(MONO);
+        instance
+            .input(MONO.len())
+            .expect("within the patch limit")
+            .copy_from_slice(MONO);
         assert!(instance.load(48_000, code), "{}", instance.message());
         let operations = audio_testkit::heap_operations_during(|| {
             for _ in 0_u16..100_u16 {
@@ -263,7 +318,10 @@ fn gives_what_the_output_stage_replaced_as_four_words() {
 #[test]
 fn a_failed_load_unloads_and_explains() {
     let mut instance = loaded();
-    instance.input(1).copy_from_slice(b"x");
+    instance
+        .input(1)
+        .expect("within the patch limit")
+        .copy_from_slice(b"x");
     assert!(!instance.load(48_000, 1), "invalid patch");
     assert_eq!(instance.channels(), 0, "unloaded");
     assert!(
@@ -282,7 +340,10 @@ fn explains_in_one_escaped_bounded_line() {
     let mut instance = Instance::new();
     let hostile =
         br#"{"format":1,"nodes":[{"id":1,"box":"x\u001b[31m\nsecond\u202e"}],"connections":[]}"#;
-    instance.input(hostile.len()).copy_from_slice(hostile);
+    instance
+        .input(hostile.len())
+        .expect("within the patch limit")
+        .copy_from_slice(hostile);
     assert!(!instance.load(48_000, 1), "unknown box");
     assert_eq!(
         instance.message(),
@@ -290,7 +351,10 @@ fn explains_in_one_escaped_bounded_line() {
         "a box type from the patch, escaped"
     );
     let field = br#"{"format":1,"nodes":[],"connections":[],"a\u001b\n":1}"#;
-    instance.input(field.len()).copy_from_slice(field);
+    instance
+        .input(field.len())
+        .expect("within the patch limit")
+        .copy_from_slice(field);
     assert!(!instance.load(48_000, 1), "unknown field");
     assert!(
         instance
@@ -303,7 +367,10 @@ fn explains_in_one_escaped_bounded_line() {
         r#"{{"format":1,"nodes":[{{"id":1,"box":"{}"}}],"connections":[]}}"#,
         "y".repeat(5_000)
     );
-    instance.input(long.len()).copy_from_slice(long.as_bytes());
+    instance
+        .input(long.len())
+        .expect("within the patch limit")
+        .copy_from_slice(long.as_bytes());
     assert!(!instance.load(48_000, 1), "unknown box");
     assert_eq!(
         instance.message().chars().count(),
@@ -318,14 +385,20 @@ fn explains_in_one_escaped_bounded_line() {
 fn a_successful_load_clears_the_previous_error() {
     let mut instance = Instance::new();
     assert!(!instance.load(48_000, 1), "empty input");
-    instance.input(MONO.len()).copy_from_slice(MONO);
+    instance
+        .input(MONO.len())
+        .expect("within the patch limit")
+        .copy_from_slice(MONO);
     assert!(instance.load(48_000, 1), "valid");
     assert_eq!(instance.message(), "", "cleared");
 }
 
 /// Loads `MONO` at 48 kHz in binary32, returning whether it succeeded.
 fn load_mono(instance: &mut Instance) -> bool {
-    instance.input(MONO.len()).copy_from_slice(MONO);
+    instance
+        .input(MONO.len())
+        .expect("within the patch limit")
+        .copy_from_slice(MONO);
     instance.load(48_000, 2)
 }
 
@@ -814,7 +887,10 @@ fn tells_a_lookahead_pending_while_it_limits_then_taken_at_the_rest_after() {
         ),
         "a protected stage"
     );
-    instance.input(BEATING.len()).copy_from_slice(BEATING);
+    instance
+        .input(BEATING.len())
+        .expect("within the patch limit")
+        .copy_from_slice(BEATING);
     assert!(instance.load(8_000, 0), "{}", instance.message());
     let set = 320_usize.div_ceil(ENGINE_BLOCK);
     let raised = 1_280_usize.div_ceil(ENGINE_BLOCK);
@@ -883,7 +959,10 @@ fn tells_whether_the_loaded_engines_lookahead_is_pending() {
 
 /// Writes `name` into the input buffer of `instance` and resolves it for the box `node`.
 fn param(instance: &mut Instance, node: u32, name: &[u8]) -> u32 {
-    instance.input(name.len()).copy_from_slice(name);
+    instance
+        .input(name.len())
+        .expect("within the patch limit")
+        .copy_from_slice(name);
     instance.param(node)
 }
 
@@ -944,6 +1023,7 @@ fn voids_every_handle_at_each_load_and_never_gives_one_twice() {
     let mut instance = Instance::new();
     instance
         .input(OSCILLATORS.len())
+        .expect("within the patch limit")
         .copy_from_slice(OSCILLATORS);
     assert!(instance.load(48_000, 0), "{}", instance.message());
     assert_eq!(param(&mut instance, 2, b"frequency"), 0);
@@ -951,6 +1031,7 @@ fn voids_every_handle_at_each_load_and_never_gives_one_twice() {
     assert!(instance.change(1, 0, 300.0, 0, 0), "{}", instance.message());
     instance
         .input(OSCILLATORS.len())
+        .expect("within the patch limit")
         .copy_from_slice(OSCILLATORS);
     assert!(instance.load(48_000, 0), "{}", instance.message());
     for void in [0, 1] {
@@ -976,10 +1057,14 @@ fn voids_every_handle_at_each_load_and_never_gives_one_twice() {
         instance.message(),
         "unknown parameter handle 3: not given for the loaded patch"
     );
-    instance.input(3).copy_from_slice(b"{}x");
+    instance
+        .input(3)
+        .expect("within the patch limit")
+        .copy_from_slice(b"{}x");
     assert!(!instance.load(48_000, 0), "a failed load");
     instance
         .input(OSCILLATORS.len())
+        .expect("within the patch limit")
         .copy_from_slice(OSCILLATORS);
     assert!(instance.load(48_000, 0), "{}", instance.message());
     assert_eq!(
@@ -994,6 +1079,7 @@ fn refuses_a_parameter_once_every_handle_is_given() {
     let mut instance = Instance::new();
     instance
         .input(OSCILLATORS.len())
+        .expect("within the patch limit")
         .copy_from_slice(OSCILLATORS);
     assert!(instance.load(48_000, 0), "{}", instance.message());
     instance.first = NO_HANDLE - 2;
@@ -1028,6 +1114,7 @@ fn refuses_a_parameter_once_every_handle_is_given() {
     );
     instance
         .input(OSCILLATORS.len())
+        .expect("within the patch limit")
         .copy_from_slice(OSCILLATORS);
     assert!(instance.load(48_000, 0), "{}", instance.message());
     assert_eq!(

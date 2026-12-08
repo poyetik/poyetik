@@ -30,7 +30,7 @@ type Exported7 = (first: number, second: number, third: number, fourth: number, 
 export interface Exports {
   /** The module memory: every address the functions return points into it, and it may grow at any call. */
   readonly memory: WebAssembly.Memory;
-  /** `engine_input(len)`: makes the input buffer `len` bytes long and returns its address. */
+  /** `engine_input(len)`: makes the input buffer `len` bytes long and returns its address; 0 (null) above `engine_max_patch_bytes()`, which the caller refuses first. */
   readonly input: Exported1;
   /** `engine_load(rate, format)`: loads the patch in the input buffer at `rate` hertz, rendering in the format of code `format` (its index in `RENDER_FORMATS` of `engine.ts`); 1 on success, 0 on failure. */
   readonly load: Exported2;
