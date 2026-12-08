@@ -972,7 +972,7 @@
         },
         {
           "title": "Command line: the engine's build:wasm entry points run through runEntryPoint (@poyetik/wasm-build), so that its help piped to a closed reader exits 0, with a closed-stdout process test per entry point, as the visual library's have",
-          "done": false
+          "done": true
         },
         {
           "title": "Pin gate: audio-cli holds CrateRole::CaseReader like visual-cli, so that a new dependency of its case reader must be reviewed bit-defining and pinned, and so must every crate a case reader reaches through normal or build dependencies; and the features a crate relies on (serde_json's float_roundtrip in audio-cli, a case's decimals, in audio-patch, a parameter's value, and in audio-host's tests, the cases they read) are held by a gate on the manifests",

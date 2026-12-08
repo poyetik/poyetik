@@ -79,7 +79,7 @@ pub const PROCESS_STARTS: [(&str, &str, StartKind, &str); 8] = [
 
 /// The TypeScript and JavaScript files that start a process, each with what it may start
 /// and why.
-pub const SCRIPT_STARTS: [(&str, StartKind, &str); 11] = [
+pub const SCRIPT_STARTS: [(&str, StartKind, &str); 10] = [
     (
         "apps/roadmap/test/bin.test.ts",
         StartKind::NotGit,
@@ -89,11 +89,6 @@ pub const SCRIPT_STARTS: [(&str, StartKind, &str); 11] = [
         "bindings/audio-wasm/test/benchmarks/cli.test.ts",
         StartKind::NotGit,
         "the benchmarks' command",
-    ),
-    (
-        "bindings/audio-wasm/test/scripts.test.ts",
-        StartKind::NotGit,
-        "the package's scripts",
     ),
     (
         "bindings/visual-wasm/test/scripts.test.ts",
