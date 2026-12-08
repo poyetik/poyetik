@@ -282,6 +282,7 @@ fn follows_the_protocol() {
         }
     }
 
+    keeps_its_addresses(sine);
     follows_the_output_protocol(sine);
     follows_the_param_protocol(sine);
 }
@@ -387,6 +388,69 @@ fn follows_the_param_protocol(sine: &[u8]) {
         1,
         "a new handle, never one given before"
     );
+}
+
+/// The addresses the C interface's docs promise to keep (`ffi.rs`, its module doc): the
+/// input buffer through a load, the block across calls that do not load, and the replaced
+/// words for the instance's life. Each is compared across the calls the doc names, and read
+/// after them, so that Miri sees a read of memory those calls freed.
+fn keeps_its_addresses(sine: &[u8]) {
+    // The input buffer: `engine_load` reads it and leaves it in place, its bytes as written.
+    let input = engine_input(sine.len());
+    // SAFETY: `engine_input` returned a buffer of exactly `sine.len()` writable bytes,
+    // which cannot overlap `sine`, and nothing else runs until the load.
+    unsafe { core::ptr::copy_nonoverlapping(sine.as_ptr(), input, sine.len()) };
+    assert_eq!(engine_load(48_000, 1), 1, "loaded");
+    // SAFETY: the buffer stays valid until the next `engine_input` (the protocol, `ffi.rs`),
+    // and none came since: a load leaves it in place.
+    let kept = unsafe { core::slice::from_raw_parts(input, sine.len()) };
+    assert_eq!(kept, sine, "the input buffer, as written, after the load");
+
+    // The block: the same address from one `engine_process` to the next, whatever comes
+    // between that does not load (a refused live command, a read of the message, of the
+    // channels, of the replaced words).
+    let first = engine_process();
+    assert_eq!(engine_protect(1), 0, "a raw stage has no limiter");
+    assert_eq!(
+        message(),
+        b"the output stage is raw: it has no limiter to set",
+        "explained"
+    );
+    let _: usize = engine_channels();
+    let _: [u32; 4] = replaced();
+    let len = engine_channels()
+        .checked_mul(engine_block_size())
+        .and_then(|samples| samples.checked_mul(4))
+        .expect("small block");
+    // SAFETY: the block is valid until the next `engine_process` or `engine_load` (the
+    // protocol, `ffi.rs`), and neither came since it was rendered.
+    let before = unsafe { core::slice::from_raw_parts(first, len) }.to_vec();
+    let second = engine_process();
+    assert_eq!(
+        second, first,
+        "the next block, written where the last one was"
+    );
+    // SAFETY: as above, for the block `second` rendered.
+    let after = unsafe { core::slice::from_raw_parts(second, len) };
+    assert_ne!(
+        after,
+        before.as_slice(),
+        "the next block of the sine, not the last one"
+    );
+
+    // The replaced words: the same address at every call, through a refused load and a
+    // load, which free and make an engine.
+    let words = engine_replaced();
+    write(b"not a patch");
+    assert_eq!(engine_load(48_000, 1), 0, "rejected");
+    assert_eq!(engine_replaced(), words, "through a refused load");
+    write(sine);
+    assert_eq!(engine_load(48_000, 1), 1, "loaded again");
+    assert_eq!(engine_replaced(), words, "through a load");
+    // SAFETY: the words are a field of the module's one instance, valid for its life (the
+    // protocol, `ffi.rs`), rewritten by the call above.
+    let read = unsafe { core::slice::from_raw_parts(words, 4) };
+    assert_eq!(read, [0, 0, 0, 0], "a fresh engine has replaced nothing");
 }
 
 /// The heap operations of `call`, a live command of the C interface, which the audio thread
