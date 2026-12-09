@@ -1,0 +1,269 @@
+//! Tests of `time.rs`: instants are exact, reduced and bounded, every image of every rate is one,
+//! and they order by value; shutters are exact fractions of [0, 1]; a render context holds its rate
+//! and shutter; a box's temporal support is a point by default.
+
+extern crate alloc;
+
+use alloc::format;
+use alloc::string::ToString as _;
+
+use super::{Instant, RenderContext, Shutter, TemporalSupport, gcd_wide};
+use crate::{ImageIndex, ImageRate, VisualError};
+use visual_testkit::proptest::prelude::{prop_assert, prop_assert_eq};
+
+/// The largest numerator an instant accepts: 2⁹⁶ − 1.
+const LARGEST: u128 = (1 << 96) - 1;
+
+#[test]
+fn an_instant_is_an_exact_reduced_fraction_of_seconds() {
+    for (numerator, denominator) in [
+        (0, 1),
+        (1, 1),
+        (1001, 30_000),
+        (7, 3),
+        (LARGEST, 1),
+        (1, u32::MAX),
+    ] {
+        let at = Instant::new(numerator, denominator).expect("a valid instant");
+        assert_eq!(
+            (at.numerator(), at.denominator()),
+            (numerator, denominator),
+            "{numerator}/{denominator}"
+        );
+        assert_eq!(
+            at.nonzero_denominator().get(),
+            denominator,
+            "its divisor needs no check"
+        );
+    }
+}
+
+#[test]
+fn an_instant_that_is_not_reduced_bounded_or_whole_is_refused() {
+    for (numerator, denominator) in [
+        (0, 0),
+        (1, 0),
+        (0, 2),
+        (2, 4),
+        (3003, 30_000),
+        (1_u128 << 96_u32, 1),
+        (u128::MAX, 1),
+        (LARGEST + 1, 3),
+    ] {
+        assert_eq!(
+            Instant::new(numerator, denominator),
+            Err(VisualError::InvalidInstant {
+                numerator,
+                denominator
+            }),
+            "{numerator}/{denominator}"
+        );
+    }
+}
+
+#[test]
+fn an_invalid_instant_says_why_on_one_line() {
+    let error = Instant::new(2, 4).expect_err("not reduced");
+    assert_eq!(
+        error.to_string(),
+        "invalid instant 2/4 seconds: the fraction must be reduced, its denominator nonzero and its numerator below 2^96",
+        "its line"
+    );
+}
+
+#[test]
+fn zero_is_the_first_instant() {
+    assert_eq!(Instant::ZERO, Instant::new(0, 1).expect("zero"), "0/1");
+    assert_eq!(
+        Instant::of_image(rate(24_000, 1001), ImageIndex(0)),
+        Instant::ZERO,
+        "image 0 of any rate"
+    );
+}
+
+/// The rate `numerator / denominator`.
+fn rate(numerator: u32, denominator: u32) -> ImageRate {
+    ImageRate::new(numerator, denominator).expect("a valid rate")
+}
+
+#[test]
+fn image_n_is_the_instant_n_times_its_period_exactly() {
+    let cases = [
+        ((30_000, 1001), 3, (1001, 10_000)),
+        ((24, 1), 48, (2, 1)),
+        ((1000, 1), 1, (1, 1000)),
+        ((60, 1), 7, (7, 60)),
+        ((1, 1), u64::MAX, (u128::from(u64::MAX), 1)),
+        (
+            (u32::MAX, u32::MAX - 1),
+            1,
+            (u128::from(u32::MAX - 1), u32::MAX),
+        ),
+    ];
+    for ((top, bottom), index, (numerator, denominator)) in cases {
+        let at = Instant::of_image(rate(top, bottom), ImageIndex(index));
+        assert_eq!(
+            (at.numerator(), at.denominator()),
+            (numerator, denominator),
+            "image {index} at {top}/{bottom}"
+        );
+    }
+}
+
+#[test]
+fn every_image_of_every_rate_is_an_instant_the_last_one_included() {
+    // The largest numerator of any image: the last index times the largest period's numerator.
+    for (top, bottom) in [
+        (u32::MAX, u32::MAX - 1),
+        (4_294_967_295, 4_294_967_294),
+        (1, 1),
+    ] {
+        let at = Instant::of_image(rate(top, bottom), ImageIndex(u64::MAX));
+        assert!(
+            at.numerator() <= LARGEST,
+            "{top}/{bottom}: {}",
+            at.numerator()
+        );
+        assert_eq!(
+            Instant::new(at.numerator(), at.denominator()),
+            Ok(at),
+            "a valid instant"
+        );
+    }
+}
+
+#[test]
+fn instants_of_any_images_and_rates_are_exact_and_order_by_value() {
+    let mut runner = visual_testkit::runner::runner(512);
+    let rates = (1_u32..=u32::MAX, 1_u32..=u32::MAX);
+    let found = runner.run(
+        &(rates, 0_u64..=u64::MAX, 0_u64..=u64::MAX),
+        |((top, bottom), first, second)| {
+            // Random terms, reduced; a pair that is not a supported rate (below one image a second, or
+            // above a thousand) is skipped: the extremes have tests of their own above.
+            let common = u32::try_from(gcd_wide(u128::from(top), u128::from(bottom)))
+                .expect("a u32's divisor");
+            let Ok(at_rate) = ImageRate::new(top / common, bottom / common) else {
+                return Ok(());
+            };
+            let one = Instant::of_image(at_rate, ImageIndex(first));
+            let other = Instant::of_image(at_rate, ImageIndex(second));
+            // The exact value: index × denominator / numerator, compared by cross-multiplication.
+            let exact = u128::from(first) * u128::from(at_rate.denominator());
+            prop_assert_eq!(
+                one.numerator() * u128::from(at_rate.numerator()),
+                exact * u128::from(one.denominator())
+            );
+            prop_assert_eq!(gcd_wide(one.numerator(), u128::from(one.denominator())), 1);
+            prop_assert_eq!(one.cmp(&other), first.cmp(&second));
+            prop_assert!(one.numerator() <= LARGEST);
+            Ok(())
+        },
+    );
+    assert_eq!(
+        found.map_err(|error| format!("{error}")),
+        Ok(()),
+        "exact instants"
+    );
+}
+
+#[test]
+fn instants_order_by_value_across_denominators() {
+    let at = |numerator, denominator| Instant::new(numerator, denominator).expect("an instant");
+    assert!(at(1, 3) < at(1, 2), "a third before a half");
+    assert!(at(2, 3) > at(1, 2), "two thirds after a half");
+    assert!(
+        at(LARGEST, 1) > at(LARGEST, 2),
+        "the largest, whole against halved"
+    );
+    assert!(at(1, u32::MAX) > Instant::ZERO, "the smallest after zero");
+    assert_eq!(
+        at(7, 3).cmp(&at(7, 3)),
+        core::cmp::Ordering::Equal,
+        "itself"
+    );
+    assert_eq!(
+        at(7, 3).partial_cmp(&at(5, 3)),
+        Some(core::cmp::Ordering::Greater),
+        "partial"
+    );
+}
+
+#[test]
+fn computes_the_greatest_common_divisor_of_wide_numbers() {
+    for (first, second, divisor) in [
+        (12, 18, 6),
+        (0, 7, 7),
+        (7, 0, 7),
+        (1_u128 << 95_u32, 1_u128 << 31_u32, 1_u128 << 31_u32),
+        (LARGEST, 3, 3),
+    ] {
+        assert_eq!(gcd_wide(first, second), divisor, "gcd({first}, {second})");
+    }
+}
+
+#[test]
+fn a_shutter_is_an_exact_fraction_of_the_period_from_closed_to_open() {
+    for (numerator, denominator) in [(0, 1), (1, 2), (1, 1), (1, 3), (2, 3), (999, 1000)] {
+        let shutter = Shutter::new(numerator, denominator).expect("a valid shutter");
+        assert_eq!(
+            (shutter.numerator(), shutter.denominator()),
+            (numerator, denominator),
+            "{numerator}/{denominator}"
+        );
+    }
+    assert_eq!(
+        Shutter::CLOSED,
+        Shutter::new(0, 1).expect("closed"),
+        "closed is 0"
+    );
+    assert_eq!(
+        Shutter::HALF,
+        Shutter::new(1, 2).expect("half"),
+        "half is ½"
+    );
+    assert!(
+        Shutter::CLOSED.is_closed() && !Shutter::HALF.is_closed(),
+        "closed or not"
+    );
+    for (numerator, denominator) in [(0, 0), (1, 0), (2, 1), (3, 2), (2, 4), (0, 2)] {
+        assert_eq!(
+            Shutter::new(numerator, denominator),
+            Err(VisualError::InvalidShutter {
+                numerator,
+                denominator
+            }),
+            "{numerator}/{denominator}"
+        );
+    }
+    assert_eq!(
+        Shutter::new(3, 2).expect_err("past open").to_string(),
+        "invalid shutter 3/2: a reduced fraction of the image period from 0 to 1",
+        "its line"
+    );
+}
+
+#[test]
+fn a_render_context_holds_its_rate_and_shutter() {
+    let context = RenderContext::new(rate(30_000, 1001), Shutter::HALF);
+    assert_eq!(
+        (context.rate(), context.shutter()),
+        (rate(30_000, 1001), Shutter::HALF),
+        "as given"
+    );
+    let live = RenderContext::live(rate(60, 1));
+    assert_eq!(
+        (live.rate(), live.shutter()),
+        (rate(60, 1), Shutter::CLOSED),
+        "closed for live work"
+    );
+}
+
+#[test]
+fn a_box_s_temporal_support_is_a_point_by_default() {
+    assert_eq!(
+        TemporalSupport::default(),
+        TemporalSupport::Point,
+        "a point"
+    );
+}

@@ -29,6 +29,7 @@ mod error;
 mod image;
 mod rate;
 mod render;
+mod time;
 
 pub use contract::{SubpixelPoint, Trace, VisualBox};
 pub use coverage::{SUBPIXELS, coverage_to_intensity};
@@ -40,3 +41,4 @@ pub use error::{Holding, VisualError};
 pub use image::{ColorEncoding, Image, ImageSize};
 pub use rate::{ImageIndex, ImageRange, ImageRate, Seconds};
 pub use render::render_sequence;
+pub use time::{Instant, RenderContext, Shutter, TemporalSupport};

@@ -84,6 +84,21 @@ pub enum VisualError {
         /// The divisor: the duration is `numerator / denominator` seconds.
         denominator: u32,
     },
+    /// An instant is not a reduced fraction of seconds with a nonzero denominator and a numerator
+    /// below 2⁹⁶ (`Instant::NUMERATOR_BOUND`).
+    InvalidInstant {
+        /// Seconds, times `denominator`.
+        numerator: u128,
+        /// The divisor: the instant is `numerator / denominator` seconds.
+        denominator: u32,
+    },
+    /// A shutter is not a reduced fraction of the image period from 0 to 1.
+    InvalidShutter {
+        /// The share of the period, times `denominator`.
+        numerator: u32,
+        /// The divisor.
+        denominator: u32,
+    },
 }
 
 impl fmt::Display for VisualError {
@@ -131,6 +146,20 @@ impl fmt::Display for VisualError {
             } => write!(
                 f,
                 "invalid duration {numerator}/{denominator} s: a reduced, nonzero fraction is required"
+            ),
+            Self::InvalidInstant {
+                numerator,
+                denominator,
+            } => write!(
+                f,
+                "invalid instant {numerator}/{denominator} seconds: the fraction must be reduced, its denominator nonzero and its numerator below 2^96"
+            ),
+            Self::InvalidShutter {
+                numerator,
+                denominator,
+            } => write!(
+                f,
+                "invalid shutter {numerator}/{denominator}: a reduced fraction of the image period from 0 to 1"
             ),
         }
     }
