@@ -22,7 +22,8 @@ use core::fmt;
 
 use sha2::{Digest, Sha256};
 use visual_core::{
-    ColorEncoding, Image, ImageRange, ImageRate, ImageSize, VisualBox, render_sequence,
+    ColorEncoding, Image, ImageRange, ImageRate, ImageSize, RenderContext, VisualBox, VisualError,
+    render_sequence,
 };
 
 /// The values laid out per update of the hasher: 4 KiB on the stack, never the heap.
@@ -164,30 +165,33 @@ impl ImageHasher {
     }
 }
 
-/// Renders the images of `range` of `visual` into `image` and returns the image hash of the
-/// sequence (`spec/image-hash.md`), whose header records `rate`.
+/// Renders the images of `range` of `visual` into `image` and returns their image hash
+/// (`spec/image-hash.md`).
 ///
-/// The box renders at the rate it was made for: `rate` is only what the hash records, and
-/// the caller passes that same rate (a hash of images recorded at another rate than they
-/// were rendered at is a hash of other images). The rate moves into the render context, where
-/// a box no longer holds one, with roadmap #35 step 21 (`spec/visual-design.md`, section 11).
+/// Each image is rendered at its instant in `context`, and the header records `context`'s rate:
+/// the one rate the images are rendered at, so that no hash records a rate its images were not
+/// rendered at.
 ///
 /// Every image of the sequence is `image` itself, rendered again, so each has the size and
 /// encoding the hash starts with: no image can be refused, by construction, where
 /// [`ImageHasher::add`] must check images that come from elsewhere. The same hash as
 /// rendering each image and adding it in order.
-#[must_use]
+///
+/// # Errors
+///
+/// As [`render_sequence`]: [`VisualError::PointUnderOpenShutter`], before any image, when the
+/// box renders its instant alone and the context's shutter is open.
 pub fn hash_sequence(
     visual: &mut dyn VisualBox,
-    rate: ImageRate,
+    context: &RenderContext,
     range: ImageRange,
     image: &mut Image,
-) -> ImageHash {
-    let mut hasher = ImageHasher::new(rate, image.size(), image.encoding());
-    render_sequence(visual, range, image, |_, rendered| {
+) -> Result<ImageHash, VisualError> {
+    let mut hasher = ImageHasher::new(context.rate(), image.size(), image.encoding());
+    render_sequence(visual, context, range, image, |_, rendered| {
         hasher.update(rendered);
-    });
-    hasher.finish()
+    })?;
+    Ok(hasher.finish())
 }
 
 #[cfg(test)]

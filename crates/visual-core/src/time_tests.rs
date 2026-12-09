@@ -7,7 +7,7 @@ extern crate alloc;
 use alloc::format;
 use alloc::string::ToString as _;
 
-use super::{Instant, RenderContext, Shutter, TemporalSupport, gcd_wide};
+use super::{Instant, RenderContext, Shutter, TemporalSupport, gcd_narrow, gcd_wide};
 use crate::{ImageIndex, ImageRate, VisualError};
 use visual_testkit::proptest::prelude::{prop_assert, prop_assert_eq};
 
@@ -187,6 +187,58 @@ fn instants_order_by_value_across_denominators() {
         Some(core::cmp::Ordering::Greater),
         "partial"
     );
+}
+
+#[test]
+fn reduces_an_image_s_instant_as_the_wide_reduction_does() {
+    // The oracle: `n × q` and `p` reduced by their common divisor computed on 128 bits, the
+    // definition, against `of_image`'s 32-bit reduction, at any valid rate and any index.
+    let mut runner = visual_testkit::runner::runner(2048);
+    let found = runner.run(
+        &(
+            visual_testkit::generate::rate_terms(),
+            visual_testkit::generate::u64_edges(),
+        ),
+        |((top, bottom), index)| {
+            let at_rate = ImageRate::new(top, bottom).expect("a valid rate");
+            let whole = u128::from(index) * u128::from(bottom);
+            let common = gcd_wide(whole, u128::from(top));
+            let at = Instant::of_image(at_rate, ImageIndex(index));
+            prop_assert_eq!(
+                (at.numerator(), u128::from(at.denominator())),
+                (whole / common, u128::from(top) / common),
+                "image {} at {}/{}",
+                index,
+                top,
+                bottom
+            );
+            Ok(())
+        },
+    );
+    assert_eq!(found, Ok(()), "{found:?}");
+}
+
+#[test]
+fn computes_the_greatest_common_divisor_of_narrow_numbers() {
+    let nonzero = |value| core::num::NonZeroU32::new(value).expect("nonzero");
+    for (first, second, divisor) in [
+        (12, 18, 6),
+        (18, 12, 6),
+        (0, 7, 7),
+        (7, 1, 1),
+        (1, 7, 1),
+        (u32::MAX, u32::MAX, u32::MAX),
+        (u32::MAX - 1, u32::MAX, 1),
+        (1 << 31_u32, 1 << 20_u32, 1 << 20_u32),
+        (1_000_000, 1001, 1),
+        (24_000, 30_000, 6000),
+    ] {
+        assert_eq!(
+            gcd_narrow(first, nonzero(second)),
+            nonzero(divisor),
+            "gcd({first}, {second})"
+        );
+    }
 }
 
 #[test]

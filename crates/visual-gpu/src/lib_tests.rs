@@ -11,8 +11,8 @@ use core::task::{Context, Poll};
 
 use visual_boxes::Square;
 use visual_core::{
-    ALPHA8_THRESHOLDS, DisplayImage, Image, ImageIndex, ImageRate, ImageSize, SRGB8_THRESHOLDS,
-    Seconds, VisualBox,
+    ALPHA8_THRESHOLDS, DisplayImage, Image, ImageIndex, ImageRate, ImageSize, Instant,
+    RenderContext, SRGB8_THRESHOLDS, Seconds, VisualBox,
 };
 use visual_testkit::generate::{rate_terms, seconds_terms, side, small_size, u64_edges, wide_size};
 use visual_testkit::matrix::{image_indices, image_rates, image_sizes};
@@ -32,14 +32,36 @@ fn gpu() -> GpuSquare {
     GpuSquare::new(wgpu::Backends::all()).expect("a GPU (a software one in CI)")
 }
 
-/// The square of these terms.
-fn square(rate: ImageRate, side: u32, cycle: (u32, u32)) -> Square {
-    Square::new(
+/// A square driven at a rate, as an output drives it: image `n` is the instant of image `n` at
+/// that rate (`spec/visual-design.md`, section 11).
+#[derive(Debug, Clone, Copy)]
+struct Rated {
+    /// The square.
+    square: Square,
+    /// The rate it is driven at.
+    rate: ImageRate,
+}
+
+impl Rated {
+    /// The instant of image `index`.
+    fn at(&self, index: ImageIndex) -> Instant {
+        Instant::of_image(self.rate, index)
+    }
+
+    /// Renders image `index` on the CPU, the reference, into `output`.
+    fn cpu(&self, index: ImageIndex, output: &mut Image) {
+        let mut square = self.square;
+        square.render(self.at(index), &RenderContext::live(self.rate), output);
+    }
+}
+
+/// The square of these terms, driven at `rate`.
+fn square(rate: ImageRate, side: u32, cycle: (u32, u32)) -> Rated {
+    Rated {
+        square: Square::new(side, Seconds::new(cycle.0, cycle.1).expect("a valid cycle"))
+            .expect("a valid side"),
         rate,
-        side,
-        Seconds::new(cycle.0, cycle.1).expect("a valid cycle"),
-    )
-    .expect("a valid side")
+    }
 }
 
 /// The first value whose bits differ between `gpu` and the CPU reference `cpu`, if any.
@@ -55,17 +77,17 @@ fn first_difference(gpu: &Image, cpu: &Image) -> Option<(usize, f32, f32)> {
 /// differ.
 fn compare(
     gpu: &GpuSquare,
-    visual: &Square,
+    visual: &Rated,
     index: ImageIndex,
     size: ImageSize,
 ) -> Result<(), String> {
     let mut ours = Image::try_new(size)?;
     // Not the value any pixel renders: a band left unwritten shows.
     ours.rows_mut().flatten().for_each(|value| *value = -1.0);
-    gpu.render(visual, index, &mut ours)
+    gpu.render(&visual.square, visual.at(index), &mut ours)
         .map_err(|error| error.to_string())?;
     let mut theirs = Image::try_new(size)?;
-    visual.clone().render(index, &mut theirs);
+    visual.cpu(index, &mut theirs);
     match first_difference(&ours, &theirs) {
         None => Ok(()),
         Some((at, gpu_value, cpu_value)) => Err(format!(
@@ -144,9 +166,12 @@ fn keeps_a_band_and_its_timestamps_within_the_largest_buffer() {
         (1001, 1000),
     );
     let mut image = Image::try_new(size).expect("room for the image");
-    assert_eq!(gpu.render(&visual, ImageIndex(7), &mut image), Ok(()));
+    assert_eq!(
+        gpu.render(&visual.square, visual.at(ImageIndex(7)), &mut image),
+        Ok(())
+    );
     let mut reference = Image::try_new(size).expect("room for the image");
-    visual.clone().render(ImageIndex(7), &mut reference);
+    visual.cpu(ImageIndex(7), &mut reference);
     assert_eq!(first_difference(&image, &reference), None);
 }
 
@@ -179,7 +204,7 @@ fn times_every_band_of_an_image_beyond_one_binding() {
         (1001, 1000),
     );
     let mut reference = Image::try_new(size).expect("room for the image");
-    visual.clone().render(ImageIndex(7), &mut reference);
+    visual.cpu(ImageIndex(7), &mut reference);
     let mut expected = DisplayImage::try_new(size).expect("room");
     expected.encode(&reference).expect("the same size");
     let work = |took: Option<f64>| {
@@ -191,7 +216,7 @@ fn times_every_band_of_an_image_beyond_one_binding() {
     for _ in 0_u32..16 {
         let mut image = Image::try_new(size).expect("room for the image");
         let rendering = gpu
-            .timed_render(&visual, ImageIndex(7), &mut image)
+            .timed_render(&visual.square, visual.at(ImageIndex(7)), &mut image)
             .expect("rendered");
         assert!(work(rendering), "rendered in bands: {rendering:?}");
         assert_eq!(
@@ -480,7 +505,7 @@ fn says_when_the_device_is_lost() {
     let mut image =
         Image::try_new(ImageSize::new(4, 2).expect("a valid size")).expect("room for it");
     let visual = square(ImageRate::new(1, 1).expect("a valid rate"), 1, (1, 1));
-    let lost = gpu.render(&visual, ImageIndex(0), &mut image);
+    let lost = gpu.render(&visual.square, visual.at(ImageIndex(0)), &mut image);
     assert!(matches!(lost, Err(GpuError::Lost(_))), "{lost:?}");
 }
 
@@ -500,7 +525,7 @@ fn says_when_the_device_is_lost_while_its_work_is_read() {
     let mut image =
         Image::try_new(ImageSize::new(4, 2).expect("a valid size")).expect("room for it");
     let visual = square(ImageRate::new(1, 1).expect("a valid rate"), 1, (1, 1));
-    let lost = gpu.render(&visual, ImageIndex(0), &mut image);
+    let lost = gpu.render(&visual.square, visual.at(ImageIndex(0)), &mut image);
     // wgpu-core's own words, the same on every back end: the view refused by its validation.
     assert_eq!(
         lost,
@@ -524,7 +549,7 @@ fn says_when_the_wait_for_the_work_runs_out() {
     let mut image =
         Image::try_new(ImageSize::new(4, 2).expect("a valid size")).expect("room for it");
     let visual = square(ImageRate::new(1, 1).expect("a valid rate"), 1, (1, 1));
-    let outcome = gpu.render(&visual, ImageIndex(0), &mut image);
+    let outcome = gpu.render(&visual.square, visual.at(ImageIndex(0)), &mut image);
     assert_eq!(
         outcome,
         Err(GpuError::NotRead(
@@ -757,7 +782,7 @@ fn times_its_work_by_the_gpus_clock_when_it_has_one() {
     let mut image = Image::try_new(size).expect("room for the image");
     let timed = gpu();
     let took = timed
-        .timed_render(&visual, ImageIndex(7), &mut image)
+        .timed_render(&visual.square, visual.at(ImageIndex(7)), &mut image)
         .expect("rendered");
     assert!(
         took.is_none_or(|nanoseconds| nanoseconds > 0.0_f64 && nanoseconds < 1e9_f64),
@@ -802,7 +827,7 @@ fn times_its_work_by_the_gpus_clock_when_it_has_one() {
         assert_eq!(super::pass_ticks(&stamps(start, end)), None, "{why}");
     }
     let mut reference = Image::try_new(size).expect("room for the image");
-    visual.clone().render(ImageIndex(7), &mut reference);
+    visual.cpu(ImageIndex(7), &mut reference);
     assert_eq!(
         first_difference(&image, &reference),
         None,
@@ -811,7 +836,7 @@ fn times_its_work_by_the_gpus_clock_when_it_has_one() {
     let untimed = GpuSquare::open(wgpu::Backends::all(), |limits| limits, false)
         .expect("a GPU (a software one in CI)");
     assert_eq!(
-        untimed.timed_render(&visual, ImageIndex(7), &mut image),
+        untimed.timed_render(&visual.square, visual.at(ImageIndex(7)), &mut image),
         Ok(None),
         "no time without its clock"
     );
@@ -962,7 +987,8 @@ fn encodes_the_square_it_renders_as_the_cpu_across_the_matrix() {
         );
         for index in image_indices() {
             let mut image = Image::try_new(size).expect("room");
-            gpu.render(&visual, index, &mut image).expect("rendered");
+            gpu.render(&visual.square, visual.at(index), &mut image)
+                .expect("rendered");
             assert_eq!(
                 first_encoding_difference(&gpu, &image),
                 None,
@@ -1138,7 +1164,7 @@ fn times_its_encoding_by_the_gpus_clock_when_it_has_one() {
         (1001, 1000),
     );
     let mut image = Image::try_new(size).expect("room for the image");
-    visual.clone().render(ImageIndex(7), &mut image);
+    visual.cpu(ImageIndex(7), &mut image);
     let gpu = gpu();
     let mut display = DisplayImage::try_new(size).expect("room for it");
     let took = gpu.timed_encode(&image, &mut display).expect("encoded");
@@ -1386,7 +1412,7 @@ fn says_when_the_gpu_refuses_a_pass_on_an_intact_device() {
     );
     let mut rendered = Image::try_new(size).expect("room");
     assert_eq!(
-        over.render(&square, ImageIndex(0), &mut rendered),
+        over.render(&square.square, square.at(ImageIndex(0)), &mut rendered),
         refused,
         "render"
     );
@@ -1477,7 +1503,7 @@ fn draws_on_a_given_device_as_on_its_own() {
     );
     assert_eq!(compare(&given, &visual, ImageIndex(7), size), Ok(()));
     let mut image = Image::try_new(size).expect("room for the image");
-    visual.clone().render(ImageIndex(7), &mut image);
+    visual.cpu(ImageIndex(7), &mut image);
     let mut ours = DisplayImage::try_new(size).expect("room for the display image");
     let mut theirs = DisplayImage::try_new(size).expect("room for the display image");
     assert_eq!(given.encode(&image, &mut ours), Ok(()));
@@ -1557,13 +1583,13 @@ fn leaves_a_given_devices_loss_to_its_caller() {
     let mut image =
         Image::try_new(ImageSize::new(4, 2).expect("a valid size")).expect("room for it");
     let visual = square(ImageRate::new(1, 1).expect("a valid rate"), 1, (1, 1));
-    let unsaid = given.render(&visual, ImageIndex(0), &mut image);
+    let unsaid = given.render(&visual.square, visual.at(ImageIndex(0)), &mut image);
     assert!(
         matches!(unsaid, Err(GpuError::Refused(_) | GpuError::NotRead(_))),
         "{unsaid:?}"
     );
     loss.signal();
-    let said = given.render(&visual, ImageIndex(0), &mut image);
+    let said = given.render(&visual.square, visual.at(ImageIndex(0)), &mut image);
     assert!(matches!(said, Err(GpuError::Lost(_))), "{said:?}");
 }
 
@@ -1578,7 +1604,7 @@ fn hears_a_given_devices_loss_through_the_callers_callback() {
     let mut image =
         Image::try_new(ImageSize::new(4, 2).expect("a valid size")).expect("room for it");
     let visual = square(ImageRate::new(1, 1).expect("a valid rate"), 1, (1, 1));
-    let outcome = given.render(&visual, ImageIndex(0), &mut image);
+    let outcome = given.render(&visual.square, visual.at(ImageIndex(0)), &mut image);
     assert!(matches!(outcome, Err(GpuError::Lost(_))), "{outcome:?}");
 }
 

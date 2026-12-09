@@ -3,7 +3,7 @@
 //! (`spec/visual-design.md`, section 11).
 
 use core::cmp::Ordering;
-use core::num::NonZeroU32;
+use core::num::{NonZeroU32, NonZeroU64};
 
 use crate::{ImageIndex, ImageRate, VisualError};
 
@@ -15,6 +15,18 @@ pub(crate) const fn gcd_wide(mut first: u128, mut second: u128) -> u128 {
         second = rest;
     }
     first
+}
+
+/// The greatest common divisor of `first` and `divisor`, nonzero since `divisor` is: Euclid's
+/// algorithm on 32-bit numbers, native operations in WebAssembly, where [`gcd_wide`]'s
+/// remainders are calls to a software division.
+pub(crate) fn gcd_narrow(mut first: u32, mut divisor: NonZeroU32) -> NonZeroU32 {
+    // The remainder is 0 exactly when `divisor` divides `first`, which ends the algorithm.
+    while let Some(rest) = NonZeroU32::new(first % divisor) {
+        first = divisor.get();
+        divisor = rest;
+    }
+    divisor
 }
 
 /// An instant: `numerator / denominator` seconds, an exact, reduced, non-negative fraction, its
@@ -82,19 +94,21 @@ impl Instant {
     /// 2³² keep the numerator below 2⁹⁶.
     #[must_use]
     pub fn of_image(rate: ImageRate, index: ImageIndex) -> Self {
-        let whole = u128::from(index.0).saturating_mul(u128::from(rate.denominator()));
+        // Image `n` of a rate `p / q` is `n × q / p`. The rate is reduced, so `q` shares no
+        // divisor with `p`, and the common divisor of `n × q` and `p` is that of `n` and `p`,
+        // that is of `n mod p` and `p`: a 64-bit remainder and 32-bit steps, never the 128-bit
+        // reduction of `n × q`, which costs a WebAssembly module a software division per step.
         let period = rate.nonzero_numerator();
-        let common = gcd_wide(whole, u128::from(period.get()));
-        // `common` divides the rate's numerator, a nonzero `u32`: it is a nonzero `u32` itself,
-        // and the quotient is one too.
-        let divisor = u32::try_from(common).unwrap_or(1);
+        let within = index.0 % NonZeroU64::from(period);
+        // Below the rate's numerator, a `u32`: the fallback is never taken.
+        let common = gcd_narrow(u32::try_from(within).unwrap_or(0), period);
+        let reduced = index.0 / NonZeroU64::from(common);
         Self {
-            numerator: whole.checked_div(common).unwrap_or(whole),
-            denominator: period
-                .get()
-                .checked_div(divisor)
-                .and_then(NonZeroU32::new)
-                .unwrap_or(period),
+            // Below 2⁶⁴ × 2³²: never saturates.
+            numerator: u128::from(reduced).saturating_mul(u128::from(rate.denominator())),
+            // `common` divides `period`: the quotient is a nonzero `u32`, the fallback never
+            // taken.
+            denominator: NonZeroU32::new(period.get() / common).unwrap_or(period),
         }
     }
 
@@ -225,6 +239,12 @@ impl RenderContext {
     /// The context of `rate` and `shutter`.
     #[must_use]
     pub const fn new(rate: ImageRate, shutter: Shutter) -> Self {
+        Self::of(rate, shutter)
+    }
+
+    /// [`RenderContext::new`]'s body, a function of its own so that mutation testing reaches
+    /// it: cargo-mutants never mutates a function named `new`.
+    const fn of(rate: ImageRate, shutter: Shutter) -> Self {
         Self { rate, shutter }
     }
 

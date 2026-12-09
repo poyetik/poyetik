@@ -1,7 +1,8 @@
 //! The laws every visual box must respect.
 
 use visual_core::{
-    Image, ImageIndex, ImageRate, ImageSize, SubpixelPoint, Trace, VisualBox, VisualError,
+    Image, ImageIndex, ImageRate, ImageSize, Instant, RenderContext, SubpixelPoint, Trace,
+    VisualBox, VisualError,
 };
 
 use proptest::collection::vec;
@@ -17,8 +18,9 @@ use crate::runner::runner;
 /// eight indices drawn at random, their edges often.
 const RANDOM_CASES: u32 = 64;
 
-/// Creates a fresh instance of the box under test for images at a rate.
-pub type Factory<'make> = dyn Fn(ImageRate) -> Box<dyn VisualBox> + 'make;
+/// Creates a fresh instance of the box under test: a box holds no rate, its context does
+/// (`spec/visual-design.md`, section 11).
+pub type Factory<'make> = dyn Fn() -> Box<dyn VisualBox> + 'make;
 
 /// What the laws allocate their images with and count heap operations with: the machine's
 /// ([`Seams::REAL`]), or a test's, through which it refuses an allocation or a count where
@@ -76,13 +78,16 @@ fn same_bits(left: &Image, right: &Image) -> bool {
 /// pass renders, after "while rendering" (empty for the first pass).
 fn render_into(
     seams: Seams,
+    rate: ImageRate,
     visual: &mut dyn VisualBox,
     image: &mut Image,
     index: ImageIndex,
     at: &str,
     how: &str,
 ) -> Result<(), String> {
-    let operations = (seams.count)(&mut || visual.render(index, image))
+    let context = RenderContext::live(rate);
+    let instant = Instant::of_image(rate, index);
+    let operations = (seams.count)(&mut || visual.render(instant, &context, image))
         .map_err(|error| format!("{error} while rendering{how} at {at}"))?;
     if operations == 0 {
         Ok(())
@@ -93,9 +98,25 @@ fn render_into(
     }
 }
 
+/// What `visual` traces at `point` of image `index` at `rate`: the trace at the image's instant in
+/// the rate's live context, the one way the laws ask a box for its trace.
+fn trace_at_image(
+    visual: &dyn VisualBox,
+    rate: ImageRate,
+    index: ImageIndex,
+    point: SubpixelPoint,
+) -> Trace {
+    visual.trace(
+        Instant::of_image(rate, index),
+        &RenderContext::live(rate),
+        point,
+    )
+}
+
 /// Renders image `index` of `visual` into a fresh image of `size` ([`render_into`]).
 fn render(
     seams: Seams,
+    rate: ImageRate,
     visual: &mut dyn VisualBox,
     size: ImageSize,
     index: ImageIndex,
@@ -103,7 +124,7 @@ fn render(
     how: &str,
 ) -> Result<Image, String> {
     let mut image = allocated(seams, size, at, how)?;
-    render_into(seams, visual, &mut image, index, at, how)?;
+    render_into(seams, rate, visual, &mut image, index, at, how)?;
     Ok(image)
 }
 
@@ -276,20 +297,21 @@ fn check_sizes(
     indices: &[ImageIndex],
     references: &[Vec<(ImageSize, Image)>],
 ) -> Result<(), String> {
-    let mut switching = make(rate);
+    let mut switching = make();
     for (&index, at_sizes) in indices.iter().zip(references) {
         for (size, reference) in at_sizes {
             let size = *size;
             let at = place(rate, size, index);
             let image = render(
                 seams,
+                rate,
                 switching.as_mut(),
                 size,
                 index,
                 &at,
                 ", after another size,",
             )?;
-            let fresh = make(rate);
+            let fresh = make();
             if !same_bits(&image, reference) {
                 return Err(format!(
                     "size change: rendering at another size first changes the bits at {at}"
@@ -299,7 +321,9 @@ fn check_sizes(
             // of the image it rendered last is caught too.
             for &traced in sizes {
                 for point in points(traced) {
-                    if switching.trace(index, point) != fresh.trace(index, point) {
+                    if trace_at_image(switching.as_ref(), rate, index, point)
+                        != trace_at_image(fresh.as_ref(), rate, index, point)
+                    {
                         return Err(format!(
                             "size change: ({}, {}) of size {}x{} traces differently after size {}x{} at {at}",
                             point.x(),
@@ -328,18 +352,19 @@ fn check_at(
     size: ImageSize,
     indices: &[ImageIndex],
 ) -> Result<Vec<Image>, String> {
-    let mut first = make(rate);
-    let mut second = make(rate);
+    let mut first = make();
+    let mut second = make();
     // Renders the same images in the same order as `first`, each into an image filled with
     // NaN first: only what rendering leaves unwritten can differ.
-    let mut third = make(rate);
+    let mut third = make();
     let mut references = Vec::new();
     for &index in indices {
         let at = place(rate, size, index);
-        let image = render(seams, first.as_mut(), size, index, &at, "")?;
+        let image = render(seams, rate, first.as_mut(), size, index, &at, "")?;
         check_values(&image, &at)?;
         let again = render(
             seams,
+            rate,
             second.as_mut(),
             size,
             index,
@@ -352,6 +377,7 @@ fn check_at(
         let mut over = dirty(seams, size, &at, " over other values")?;
         render_into(
             seams,
+            rate,
             third.as_mut(),
             &mut over,
             index,
@@ -365,11 +391,12 @@ fn check_at(
         }
         references.push((index, image));
     }
-    let mut shuffled = make(rate);
+    let mut shuffled = make();
     for (index, reference) in references.iter().rev() {
         let at = place(rate, size, *index);
         let image = render(
             seams,
+            rate,
             shuffled.as_mut(),
             size,
             *index,
@@ -382,11 +409,11 @@ fn check_at(
             ));
         }
         for point in points(size) {
-            let fresh = make(rate);
-            let traced: Trace = fresh.trace(*index, point);
-            if fresh.trace(*index, point) != traced
-                || shuffled.trace(*index, point) != traced
-                || first.trace(*index, point) != traced
+            let fresh = make();
+            let expected: Trace = trace_at_image(fresh.as_ref(), rate, *index, point);
+            if trace_at_image(fresh.as_ref(), rate, *index, point) != expected
+                || trace_at_image(shuffled.as_ref(), rate, *index, point) != expected
+                || trace_at_image(first.as_ref(), rate, *index, point) != expected
             {
                 return Err(format!(
                     "pure trace: ({}, {}) traces differently at {at}",
@@ -399,11 +426,12 @@ fn check_at(
     // Every image again, jumping between both ends of the matrix, each twice in a row,
     // the second time over other values: random access in any direction, and a box that
     // skips an image it rendered last.
-    let mut jumping = make(rate);
+    let mut jumping = make();
     for (index, reference) in from_both_ends(&references.iter().collect::<Vec<_>>()) {
         let at = place(rate, size, *index);
         let once = render(
             seams,
+            rate,
             jumping.as_mut(),
             size,
             *index,
@@ -413,6 +441,7 @@ fn check_at(
         let mut twice = dirty(seams, size, &at, ", the same image again,")?;
         render_into(
             seams,
+            rate,
             jumping.as_mut(),
             &mut twice,
             *index,
@@ -443,8 +472,8 @@ fn check_alone(
 ) -> Result<(), String> {
     for (index, reference) in references {
         let at = place(rate, size, *index);
-        let mut alone = make(rate);
-        let image = render(seams, alone.as_mut(), size, *index, &at, ", alone,")?;
+        let mut alone = make();
+        let image = render(seams, rate, alone.as_mut(), size, *index, &at, ", alone,")?;
         if !same_bits(&image, reference) {
             return Err(format!(
                 "history: rendering the images before it changes the bits at {at}"

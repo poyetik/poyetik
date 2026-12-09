@@ -7,7 +7,10 @@ use alloc::vec::Vec;
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use visual_core::{ColorEncoding, Image, ImageIndex, ImageRange, ImageRate, ImageSize, VisualBox};
+use visual_core::{
+    ColorEncoding, Image, ImageIndex, ImageRange, ImageRate, ImageSize, Instant, RenderContext,
+    Shutter, VisualBox, VisualError,
+};
 
 use super::{ImageHash, ImageHasher, Mismatch, SCHEME, hash_sequence};
 
@@ -218,9 +221,21 @@ fn names_the_mismatched_image() {
 #[derive(Debug)]
 struct Ramp(f32);
 
+/// The image index `at` is at `context`'s rate: exact for the instants of the rate's images.
+fn index_of(at: Instant, context: &RenderContext) -> u64 {
+    let rate = context.rate();
+    let seconds_times_rate = at.numerator().saturating_mul(u128::from(rate.numerator()));
+    let divisor = u128::from(at.denominator()).saturating_mul(u128::from(rate.denominator()));
+    let images = seconds_times_rate
+        .checked_div(divisor)
+        .expect("a nonzero divisor");
+    u64::try_from(images).expect("an index")
+}
+
 impl VisualBox for Ramp {
-    fn render(&mut self, index: ImageIndex, output: &mut Image) {
-        let level = f32::from(u16::try_from(index.0).expect("a small index")) * 0.25 + self.0;
+    fn render(&mut self, at: Instant, context: &RenderContext, output: &mut Image) {
+        let index = index_of(at, context);
+        let level = f32::from(u16::try_from(index).expect("a small index")) * 0.25 + self.0;
         for row in output.rows_mut() {
             row.fill(level);
         }
@@ -234,18 +249,19 @@ fn hashes_a_rendered_sequence_as_adding_each_image() {
         let mut separately = ImageHasher::new(sixty(), size, ENCODING);
         for offset in 0..count {
             let mut one = Image::try_new(size).expect("room for the image");
-            Ramp(0.5).render(ImageIndex(first + offset), &mut one);
+            let index = ImageIndex(first + offset);
+            Ramp(0.5).render(Instant::of_image(sixty(), index), &live(sixty()), &mut one);
             separately.add(&one).expect("same size");
         }
         let mut image = Image::try_new(size).expect("room for the image");
         assert_eq!(
             hash_sequence(
                 &mut Ramp(0.5),
-                sixty(),
+                &live(sixty()),
                 ImageRange::new(ImageIndex(first), count).expect("a valid range"),
                 &mut image
             ),
-            separately.finish(),
+            Ok(separately.finish()),
             "{count} images from {first}"
         );
     }
@@ -253,7 +269,7 @@ fn hashes_a_rendered_sequence_as_adding_each_image() {
     let at = |visual: &mut Ramp, into: &mut Image, first: u64| {
         hash_sequence(
             visual,
-            sixty(),
+            &live(sixty()),
             ImageRange::new(ImageIndex(first), 2).expect("a valid range"),
             into,
         )
@@ -269,11 +285,34 @@ fn hashes_a_rendered_sequence_as_adding_each_image() {
         base,
         hash_sequence(
             &mut Ramp(0.5),
-            ImageRate::new(30, 1).expect("a valid rate"),
+            &live(ImageRate::new(30, 1).expect("a valid rate")),
             ImageRange::new(ImageIndex(1), 2).expect("a valid range"),
             &mut image
         ),
         "another rate"
+    );
+}
+
+/// The live context of `rate`: its shutter closed.
+fn live(rate: ImageRate) -> RenderContext {
+    RenderContext::live(rate)
+}
+
+#[test]
+fn refuses_an_open_shutter_for_a_box_that_renders_its_instant_alone() {
+    let mut image = Image::try_new(size(1, 1)).expect("room for the image");
+    assert_eq!(
+        hash_sequence(
+            &mut Ramp(0.5),
+            &RenderContext::new(sixty(), Shutter::HALF),
+            ImageRange::new(ImageIndex(0), 2).expect("a valid range"),
+            &mut image
+        ),
+        Err(VisualError::PointUnderOpenShutter {
+            numerator: 1,
+            denominator: 2
+        }),
+        "before any image"
     );
 }
 

@@ -4,8 +4,8 @@
 use core::num::NonZeroU128;
 
 use visual_core::{
-    Image, ImageIndex, ImageRate, ImageSize, Instant, SUBPIXELS, Seconds, SubpixelPoint, Trace,
-    VisualBox, coverage::overlap, coverage_to_intensity,
+    Image, ImageSize, Instant, RenderContext, SUBPIXELS, Seconds, SubpixelPoint, Trace, VisualBox,
+    coverage::overlap, coverage_to_intensity,
 };
 
 use crate::BoxError;
@@ -13,7 +13,7 @@ use crate::BoxError;
 /// The WGSL source of the square on a GPU (`square.wgsl`).
 ///
 /// Given with the box so that every GPU interface (wgpu natively, WebGPU in browsers) runs
-/// this one: the CPU reference's bits, the square placed by [`Square::placement`].
+/// this one: the CPU reference's bits, the square placed by [`Square::placement_at`].
 pub const SQUARE_WGSL: &str = include_str!("square.wgsl");
 
 /// Where the square is in one image, in subpixel units.
@@ -71,11 +71,10 @@ impl Placement {
 ///
 /// Every edge falls on a subpixel unit, and each pixel's value is the exact area of the
 /// pixel the square covers: antialiasing with no approximation. A pure function of the
-/// image index, so any image can be rendered first.
+/// instant, so any image can be rendered first; it renders the instant alone (a point
+/// temporal support, the default), so a context with an open shutter refuses it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Square {
-    /// The image rate, which ties image indices to seconds.
-    rate: ImageRate,
     /// The side, in 65 536ths of the image height.
     side: u32,
     /// The duration of one sweep.
@@ -87,13 +86,14 @@ impl Square {
     pub const FULL_SIDE: u32 = 65_536;
 
     /// Creates a square of side `side` / 65 536 of the image height, sweeping once per
-    /// `cycle`, for images at `rate`.
+    /// `cycle`. It holds no image rate: the context it renders in does
+    /// (`spec/visual-design.md`, section 11), so one square serves outputs of any rate.
     ///
     /// # Errors
     ///
     /// Returns [`BoxError::InvalidSide`] when `side` is above [`Square::FULL_SIDE`].
-    pub const fn new(rate: ImageRate, side: u32, cycle: Seconds) -> Result<Self, BoxError> {
-        Self::checked(rate, side, cycle)
+    pub const fn new(side: u32, cycle: Seconds) -> Result<Self, BoxError> {
+        Self::checked(side, cycle)
     }
 
     /// [`Square::new`]'s body, a function of its own so that mutation testing reaches it:
@@ -102,19 +102,12 @@ impl Square {
     /// # Errors
     ///
     /// As [`Square::new`].
-    const fn checked(rate: ImageRate, side: u32, cycle: Seconds) -> Result<Self, BoxError> {
+    const fn checked(side: u32, cycle: Seconds) -> Result<Self, BoxError> {
         if side > Self::FULL_SIDE {
             Err(BoxError::InvalidSide(side))
         } else {
-            Ok(Self { rate, side, cycle })
+            Ok(Self { side, cycle })
         }
-    }
-
-    /// The image rate the square is made for: the rate its images are rendered and hashed
-    /// at, held once, by the square.
-    #[must_use]
-    pub const fn rate(&self) -> ImageRate {
-        self.rate
     }
 
     /// The side, in 65 536ths of the image height, as given: at most [`Square::FULL_SIDE`].
@@ -129,8 +122,8 @@ impl Square {
         self.cycle
     }
 
-    /// Where the square is at instant `at` in an image of `size`: the placement image `index`
-    /// gets today when `at` is its instant, whatever the rate (#35 step 21).
+    /// Where the square is at instant `at` in an image of `size`, exactly as it renders and
+    /// traces it: the same at an instant whatever the rate it is reached at.
     #[must_use]
     pub fn placement_at(&self, at: Instant, size: ImageSize) -> Placement {
         // Elapsed cycles: the instant's numerator × the cycle's denominator / (the instant's
@@ -146,27 +139,11 @@ impl Square {
         self.placed(elapsed, period, size)
     }
 
-    /// Where the square is in image `index` of `size`, exactly as it renders and traces it.
-    #[must_use]
-    pub fn placement(&self, index: ImageIndex, size: ImageSize) -> Placement {
-        // Elapsed cycles: index × rate denominator × cycle denominator
-        // / (rate numerator × cycle numerator); only its fractional part matters. The
-        // product is at most (2⁶⁴ − 1)(2³² − 1)² < 2¹²⁸ by the widths of its terms: it never
-        // saturates (reached by the extreme-terms test).
-        let elapsed = u128::from(index.0)
-            .saturating_mul(u128::from(self.rate.denominator()))
-            .saturating_mul(u128::from(self.cycle.denominator()));
-        // Nonzero by construction: both numerators are, and their product, below 2⁶⁴, never
-        // saturates.
-        let period = NonZeroU128::from(self.rate.nonzero_numerator())
-            .saturating_mul(NonZeroU128::from(self.cycle.nonzero_numerator()));
-        self.placed(elapsed, period, size)
-    }
-
     /// The square's placement in an image of `size` when `elapsed / period` cycles have passed:
-    /// the one body of [`Square::placement`] and [`Square::placement_at`]. Over the instant of image
-    /// `n`, `elapsed` and `period` are the index's own divided by their common divisor, so the
-    /// remainder's share of the period, and the placement, are the same.
+    /// [`Square::placement_at`]'s body, which its tests also run with the elapsed cycles and the
+    /// period of the index formula the instant replaced (#35 step 21): over the instant of image
+    /// `n`, those are the index's own divided by their common divisor, so the remainder's share
+    /// of the period, and the placement, are the same.
     fn placed(&self, elapsed: u128, period: NonZeroU128, size: ImageSize) -> Placement {
         let unit = SUBPIXELS;
         // At most 16 384 × 4096 = 2²⁶ (ImageSize::MAX_SIDE): never saturates.
@@ -196,9 +173,9 @@ impl Square {
 }
 
 impl VisualBox for Square {
-    fn render(&mut self, index: ImageIndex, output: &mut Image) {
+    fn render(&mut self, at: Instant, _context: &RenderContext, output: &mut Image) {
         let size = output.size();
-        let placed = self.placement(index, size);
+        let placed = self.placement_at(at, size);
         let unit = u64::from(SUBPIXELS);
         let mut row_start = 0_u64;
         for row in output.rows_mut() {
@@ -218,9 +195,9 @@ impl VisualBox for Square {
         }
     }
 
-    fn trace(&self, index: ImageIndex, point: SubpixelPoint) -> Trace {
+    fn trace(&self, at: Instant, _context: &RenderContext, point: SubpixelPoint) -> Trace {
         let size = point.size();
-        let placed = self.placement(index, size);
+        let placed = self.placement_at(at, size);
         if (u64::from(placed.left)..u64::from(placed.right)).contains(&point.x())
             && (u64::from(placed.top)..u64::from(placed.bottom)).contains(&point.y())
         {

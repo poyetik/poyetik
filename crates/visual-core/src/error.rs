@@ -92,6 +92,13 @@ pub enum VisualError {
         /// The divisor: the instant is `numerator / denominator` seconds.
         denominator: u32,
     },
+    /// A box that renders its instant alone was given a context whose shutter is open.
+    PointUnderOpenShutter {
+        /// The shutter's share of the period, times `denominator`.
+        numerator: u32,
+        /// The divisor.
+        denominator: u32,
+    },
     /// A shutter is not a reduced fraction of the image period from 0 to 1.
     InvalidShutter {
         /// The share of the period, times `denominator`.
@@ -152,7 +159,15 @@ impl fmt::Display for VisualError {
                 denominator,
             } => write!(
                 f,
-                "invalid instant {numerator}/{denominator} seconds: the fraction must be reduced, its denominator nonzero and its numerator below 2^96"
+                "invalid instant {}/{denominator} seconds: the fraction must be reduced, its denominator nonzero and its numerator below 2^96",
+                Wide(numerator)
+            ),
+            Self::PointUnderOpenShutter {
+                numerator,
+                denominator,
+            } => write!(
+                f,
+                "a box that renders an instant alone refused by its context's open shutter {numerator}/{denominator}: its blur would be dropped"
             ),
             Self::InvalidShutter {
                 numerator,
@@ -161,6 +176,27 @@ impl fmt::Display for VisualError {
                 f,
                 "invalid shutter {numerator}/{denominator}: a reduced fraction of the image period from 0 to 1"
             ),
+        }
+    }
+}
+
+/// A `u128` written in decimal, as its own `Display` writes it, from at most three `u64`
+/// chunks of 19 digits: the visual WebAssembly module, which holds 64-bit formatting already,
+/// is 1,288 bytes smaller with it than with core's 128-bit formatting (`spec/benchmarks.md`).
+struct Wide(u128);
+
+impl fmt::Display for Wide {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        /// 10¹⁹, the largest power of ten below 2⁶⁴: a chunk's digits.
+        const CHUNK: u128 = 10_000_000_000_000_000_000;
+        // Each chunk is below 10¹⁹, and the highest below 10²: none falls back.
+        let chunk = |value: u128| u64::try_from(value % CHUNK).unwrap_or(0);
+        let (low, rest) = (chunk(self.0), self.0 / CHUNK);
+        let (middle, high) = (chunk(rest), rest / CHUNK);
+        match (high, middle) {
+            (0, 0) => write!(f, "{low}"),
+            (0, _) => write!(f, "{middle}{low:019}"),
+            _ => write!(f, "{}{middle:019}{low:019}", chunk(high)),
         }
     }
 }

@@ -2,8 +2,8 @@ use core::error::Error as _;
 
 use visual_boxes::{BoxError, Square};
 use visual_core::{
-    Holding, Image, ImageIndex, ImageRange, ImageRate, ImageSize, Seconds, VisualError,
-    render_sequence,
+    Holding, Image, ImageIndex, ImageRange, ImageRate, ImageSize, RenderContext, Seconds,
+    VisualError, render_sequence,
 };
 use visual_hash::ImageHasher;
 
@@ -26,7 +26,11 @@ fn replaced(from: &str, to: &str) -> String {
 fn reads_every_value_of_a_valid_case() {
     let case = parse_case(SMALL).expect("a valid case");
     let rate = ImageRate::new(24_000, 1001).expect("a valid rate");
-    assert_eq!(case.square.rate(), rate, "rate");
+    assert_eq!(case.context.rate(), rate, "rate");
+    assert!(
+        case.context.shutter().is_closed(),
+        "a case renders with its shutter closed"
+    );
     assert_eq!(
         case.size,
         ImageSize::new(17, 9).expect("a valid size"),
@@ -40,7 +44,7 @@ fn reads_every_value_of_a_valid_case() {
     let cycle = Seconds::new(1001, 1000).expect("a valid cycle");
     assert_eq!(
         case.square,
-        Square::new(rate, 40_000, cycle).expect("a valid square"),
+        Square::new(40_000, cycle).expect("a valid square"),
         "square"
     );
 }
@@ -64,13 +68,13 @@ fn prepared_case_exposes_what_it_read() {
     );
     assert_eq!(
         case.square(),
-        Square::new(
-            ImageRate::new(30_000, 1001).expect("a valid rate"),
-            20_000,
-            Seconds::new(7, 4).expect("a valid cycle")
-        )
-        .expect("a valid square"),
-        "its square, at its rate"
+        Square::new(20_000, Seconds::new(7, 4).expect("a valid cycle")).expect("a valid square"),
+        "its square"
+    );
+    assert_eq!(
+        case.context(),
+        RenderContext::live(ImageRate::new(30_000, 1001).expect("a valid rate")),
+        "its context: its rate, the shutter closed"
     );
 }
 
@@ -80,17 +84,19 @@ fn renders_the_hash_of_its_images() {
     let rate = ImageRate::new(24_000, 1001).expect("a valid rate");
     let size = ImageSize::new(17, 9).expect("a valid size");
     let cycle = Seconds::new(1001, 1000).expect("a valid cycle");
-    let mut square = Square::new(rate, 40_000, cycle).expect("a valid square");
+    let mut square = Square::new(40_000, cycle).expect("a valid square");
     let mut image = Image::try_new(size).expect("room for the image");
     let mut hasher = ImageHasher::new(rate, size, image.encoding());
     render_sequence(
         &mut square,
+        &RenderContext::live(rate),
         ImageRange::new(ImageIndex(3), 5).expect("a valid range"),
         &mut image,
         |_, rendered| {
             hasher.add(rendered).expect("same size");
         },
-    );
+    )
+    .expect("a closed shutter");
     let expected = hasher.finish();
     assert_eq!(
         parse_case(SMALL).map(|case| case.hash().expect("room for the image")),

@@ -1,6 +1,6 @@
 //! The contract every visual box implements.
 
-use crate::{Image, ImageIndex, ImageSize};
+use crate::{Image, ImageSize, Instant, RenderContext, TemporalSupport};
 
 /// A point of an image of a given size, in subpixel units from its top left corner, always
 /// inside it: built by [`ImageSize::point`] only.
@@ -53,14 +53,15 @@ pub enum Trace {
 
 /// A visual box: renders one image at a time.
 ///
-/// This first version covers boxes with no image input (generators): an instant in place of
-/// the index is roadmap #35 step 21, and inputs #35 step 26 (`spec/visual-design.md`, sections
-/// 11 and 13).
+/// It renders an instant, in the context of the output that pulls it (its image rate and
+/// shutter: `spec/visual-design.md`, section 11). This first version covers boxes with no image
+/// input (generators); inputs are #35 step 26 (section 13).
 pub trait VisualBox: Send + core::fmt::Debug {
-    /// Renders image `index` into `output`, overwriting every value.
+    /// Renders the image at instant `at` into `output`, overwriting every value, in `context`
+    /// (the image rate and shutter of the output that pulls it).
     ///
-    /// The result depends only on `index`, the box's parameters and the size of
-    /// `output`: any image can be rendered first (random access), and rendering it twice
+    /// The result depends only on `at`, `context`, the box's parameters and the size of
+    /// `output`: any instant can be rendered first (random access), and rendering it twice
     /// gives the same bits. Must not allocate or free memory, lock or block.
     ///
     /// Every value written is finite, never subnormal and never -0 (0 is written instead,
@@ -68,17 +69,25 @@ pub trait VisualBox: Send + core::fmt::Debug {
     /// every alpha lies within `[0, 1]`, the colors premultiplied by it
     /// (`spec/visual-design.md`, sections 3 and 4): `visual-testkit`'s law of finite values
     /// checks every box against it.
-    fn render(&mut self, index: ImageIndex, output: &mut Image);
+    fn render(&mut self, at: Instant, context: &RenderContext, output: &mut Image);
 
-    /// What produced `point` of image `index`, for an output of the point's size: the
+    /// What produced `point` of the image at instant `at` in `context`, for an output of the
+    /// point's size: the
     /// optional mapping from output points back to what produced them. Exact, computed
     /// on the CPU only when a gesture asks, so it costs nothing otherwise, and needing no
     /// image: only its size, which the point carries. A point is always inside its image
     /// ([`ImageSize::point`]).
     ///
     /// A box that does not implement it answers [`Trace::NotDeclared`].
-    fn trace(&self, _index: ImageIndex, _point: SubpixelPoint) -> Trace {
+    fn trace(&self, _at: Instant, _context: &RenderContext, _point: SubpixelPoint) -> Trace {
         Trace::NotDeclared
+    }
+
+    /// How the box integrates over an open shutter: [`TemporalSupport::Point`] by default, a box
+    /// that renders its instant alone, which a context whose shutter is open refuses
+    /// ([`crate::render_sequence`]).
+    fn temporal_support(&self) -> TemporalSupport {
+        TemporalSupport::Point
     }
 }
 

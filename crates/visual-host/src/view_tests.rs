@@ -11,8 +11,8 @@ use alloc::vec::Vec;
 
 use visual_boxes::{BoxError, Square};
 use visual_core::{
-    DisplayImage, Holding, Image, ImageIndex, ImageRange, ImageRate, ImageSize, Seconds, VisualBox,
-    VisualError,
+    DisplayImage, Holding, Image, ImageIndex, ImageRange, ImageRate, ImageSize, Instant,
+    RenderContext, Seconds, VisualBox, VisualError,
 };
 use visual_hash::{ImageHasher, hash_sequence};
 use visual_testkit::heap_operations_during;
@@ -26,11 +26,26 @@ fn set_up(view: &mut View) -> bool {
         .is_ok()
 }
 
+/// Renders image `index` of `square` driven at `rate`: at its instant, in the rate's live
+/// context, as a view renders it.
+fn render_at(square: &mut Square, rate: ImageRate, index: ImageIndex, image: &mut Image) {
+    square.render(
+        Instant::of_image(rate, index),
+        &RenderContext::live(rate),
+        image,
+    );
+}
+
+/// The live context of `rate`, the one a view's square renders in.
+fn live(rate: ImageRate) -> RenderContext {
+    RenderContext::live(rate)
+}
+
 /// The same square built directly, and an image of its size.
 fn direct() -> (Square, Image, ImageRate) {
     let rate = ImageRate::new(24_000, 1001).expect("a valid rate");
     let cycle = Seconds::new(1001, 1000).expect("a valid cycle");
-    let square = Square::new(rate, 39_322, cycle).expect("a valid square");
+    let square = Square::new(39_322, cycle).expect("a valid square");
     (
         square,
         Image::try_new(ImageSize::new(7, 5).expect("a valid size")).expect("room for the image"),
@@ -70,7 +85,7 @@ fn renders_the_square_it_was_given() {
     assert_eq!(view.render_len(), 7 * 5 * 4, "four values per pixel");
     let (mut square, mut image, _) = direct();
     for index in [0, 1, 23, u64::from(u32::MAX) + 5, u64::MAX] {
-        square.render(ImageIndex(index), &mut image);
+        render_at(&mut square, direct().2, ImageIndex(index), &mut image);
         let expected: Vec<u32> = image.values().iter().map(|value| value.to_bits()).collect();
         let shown: Vec<u32> = view
             .render(index)
@@ -82,8 +97,8 @@ fn renders_the_square_it_was_given() {
 }
 
 /// Image `index` of `square` rendered into `image`, then encoded for display.
-fn displayed(square: &mut Square, image: &mut Image, index: u64) -> Vec<u8> {
-    square.render(ImageIndex(index), image);
+fn displayed(square: &mut Square, rate: ImageRate, image: &mut Image, index: u64) -> Vec<u8> {
+    render_at(square, rate, ImageIndex(index), image);
     let mut display = DisplayImage::try_new(image.size()).expect("room for the image");
     display.encode(image).expect("the same size");
     display.bytes().to_vec()
@@ -98,12 +113,12 @@ fn displays_the_square_it_was_given() {
     for index in [0, 1, 23, u64::from(u32::MAX) + 5, u64::MAX] {
         assert_eq!(
             view.display(index),
-            displayed(&mut square, &mut image, index),
+            displayed(&mut square, direct().2, &mut image, index),
             "image {index}"
         );
     }
     // Rendering after displaying gives the linear-light image of the same index.
-    square.render(ImageIndex(23), &mut image);
+    render_at(&mut square, direct().2, ImageIndex(23), &mut image);
     let _: usize = view.display(23).len();
     let shown: Vec<u32> = view
         .render(23)
@@ -121,7 +136,8 @@ fn hashes_the_images_it_renders() {
     let (mut square, mut image, rate) = direct();
     for (first, count) in [(0, 0), (0, 1), (24, 30), (u64::from(u32::MAX), 3)] {
         let range = ImageRange::new(ImageIndex(first), count).expect("a valid range");
-        let expected = hash_sequence(&mut square, rate, range, &mut image);
+        let expected =
+            hash_sequence(&mut square, &live(rate), range, &mut image).expect("a closed shutter");
         assert_eq!(
             view.hash(first, count),
             Some(&expected.bytes()),
@@ -129,7 +145,7 @@ fn hashes_the_images_it_renders() {
         );
     }
     let mut one = ImageHasher::new(rate, image.size(), image.encoding());
-    square.render(ImageIndex(9), &mut image);
+    render_at(&mut square, direct().2, ImageIndex(9), &mut image);
     one.add(&image).expect("same size");
     assert_eq!(
         view.hash(9, 1),
@@ -157,10 +173,10 @@ fn renders_displays_and_hashes_across_the_visual_matrix() {
                 Ok(()),
                 "{rate:?} {size:?}"
             );
-            let mut square = Square::new(rate, 39_322, cycle).expect("a valid square");
+            let mut square = Square::new(39_322, cycle).expect("a valid square");
             let mut image = Image::try_new(size).expect("room for the image");
             for index in visual_testkit::matrix::image_indices() {
-                square.render(index, &mut image);
+                render_at(&mut square, rate, index, &mut image);
                 let expected: Vec<u32> =
                     image.values().iter().map(|value| value.to_bits()).collect();
                 let shown: Vec<u32> = view
@@ -171,13 +187,17 @@ fn renders_displays_and_hashes_across_the_visual_matrix() {
                 assert_eq!(shown, expected, "{rate:?} {size:?} image {index:?}");
                 assert_eq!(
                     view.display(index.0),
-                    displayed(&mut square, &mut image, index.0),
+                    displayed(&mut square, rate, &mut image, index.0),
                     "{rate:?} {size:?} image {index:?} for display"
                 );
                 let range = ImageRange::new(index, 1).expect("one image");
                 assert_eq!(
                     view.hash(index.0, 1),
-                    Some(&hash_sequence(&mut square, rate, range, &mut image).bytes()),
+                    Some(
+                        &hash_sequence(&mut square, &live(rate), range, &mut image)
+                            .expect("a closed shutter")
+                            .bytes()
+                    ),
                     "{rate:?} {size:?} image {index:?}"
                 );
             }
@@ -195,7 +215,8 @@ fn refuses_images_past_the_largest_index() {
     let (mut square, mut image, rate) = direct();
     for (first, count) in [(u64::MAX, 1), (u64::MAX - 4, 5)] {
         let range = ImageRange::new(ImageIndex(first), count).expect("a valid range");
-        let expected = hash_sequence(&mut square, rate, range, &mut image);
+        let expected =
+            hash_sequence(&mut square, &live(rate), range, &mut image).expect("a closed shutter");
         assert_eq!(
             view.hash(first, count),
             Some(&expected.bytes()),
@@ -426,7 +447,10 @@ fn places_the_square_as_it_renders_it() {
     assert!(set_up(&mut view), "valid values");
     let (square, image, _) = direct();
     for index in [0, 1, 23, u64::from(u32::MAX) + 5, u64::MAX] {
-        let placed = square.placement(ImageIndex(index), image.size());
+        let placed = square.placement_at(
+            Instant::of_image(direct().2, ImageIndex(index)),
+            image.size(),
+        );
         assert_eq!(
             view.placement(index),
             Some(&[placed.left(), placed.right(), placed.top(), placed.bottom()]),
@@ -459,7 +483,11 @@ fn gives_each_shader_of_the_library_by_its_kind() {
 }
 
 /// An allocation that refuses every size, as a memory that holds nothing more would.
-fn no_memory(_square: Square, size: ImageSize) -> Result<super::Shown, VisualError> {
+fn no_memory(
+    _square: Square,
+    _context: RenderContext,
+    size: ImageSize,
+) -> Result<super::Shown, VisualError> {
     Err(VisualError::OutOfMemory {
         width: size.width(),
         height: size.height(),
@@ -470,7 +498,11 @@ fn no_memory(_square: Square, size: ImageSize) -> Result<super::Shown, VisualErr
 /// An allocation that holds sizes up to 3 × 2 pixels (six) and refuses any larger, the
 /// display encoding's memory the one short, as a memory that holds the previous square
 /// again but not the next would.
-fn six_pixels(square: Square, size: ImageSize) -> Result<super::Shown, VisualError> {
+fn six_pixels(
+    square: Square,
+    context: RenderContext,
+    size: ImageSize,
+) -> Result<super::Shown, VisualError> {
     if size.pixels() > 6 {
         return Err(VisualError::OutOfMemory {
             width: size.width(),
@@ -478,7 +510,7 @@ fn six_pixels(square: Square, size: ImageSize) -> Result<super::Shown, VisualErr
             of: Holding::DisplayEncoding,
         });
     }
-    super::Shown::try_new(square, size)
+    super::Shown::try_new(square, context, size)
 }
 
 /// What a view shows of its square at image 1: its placement, the hash of that image and
@@ -590,18 +622,26 @@ fn sets_up_a_square_only_when_both_its_images_are_allocated() {
     let no_image = |asked| Err(refused(asked, Holding::Image));
     let no_display = |asked| Err(refused(asked, Holding::DisplayEncoding));
     assert_eq!(
-        super::Shown::try_new_with(square(), size, no_image, no_display).map(|_| ()),
+        super::Shown::try_new_with(square(), live(direct().2), size, no_image, no_display)
+            .map(|_| ()),
         Err(refused(size, Holding::Image)),
         "the image first"
     );
     assert_eq!(
-        super::Shown::try_new_with(square(), size, Image::try_new, no_display).map(|_| ()),
+        super::Shown::try_new_with(square(), live(direct().2), size, Image::try_new, no_display)
+            .map(|_| ()),
         Err(refused(size, Holding::DisplayEncoding)),
         "then its display encoding"
     );
     assert_eq!(
-        super::Shown::try_new_with(square(), size, Image::try_new, DisplayImage::try_new)
-            .map(|shown| (shown.image.size(), shown.display.size())),
+        super::Shown::try_new_with(
+            square(),
+            live(direct().2),
+            size,
+            Image::try_new,
+            DisplayImage::try_new
+        )
+        .map(|shown| (shown.image.size(), shown.display.size())),
         Ok((size, size)),
         "both, of its size"
     );

@@ -1902,7 +1902,7 @@ fn hash_of_export(text: &str, bytes: &[u8]) -> String {
     let case = parse_case(text).expect("a valid case");
     let size = case.size();
     let mut image = Image::try_new(size).expect("room for it");
-    let mut hasher = visual_hash::ImageHasher::new(case.square().rate(), size, image.encoding());
+    let mut hasher = visual_hash::ImageHasher::new(case.context().rate(), size, image.encoding());
     let per_image = image.values().len().checked_mul(4).expect("a small image");
     let images = usize::try_from(case.range().count()).expect("a small count");
     assert_eq!(

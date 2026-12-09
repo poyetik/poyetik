@@ -3,7 +3,7 @@
 //! reference renderer, and any image encoded for display by the library's display shader
 //! ([`DISPLAY_WGSL`]), byte for byte the CPU's display encoding.
 //!
-//! Where the square is comes from the CPU ([`Square::placement`], exact, 32-bit edges); the
+//! Where the square is comes from the CPU ([`Square::placement_at`], exact, 32-bit edges); the
 //! shader only fills the pixels, in integers, then converts each coverage to a float without
 //! rounding, so that every GPU following WGSL's rules gives the CPU reference's bits. The
 //! same shader runs in browsers through WebGPU. An image larger than the GPU's buffers is
@@ -46,9 +46,7 @@ use std::sync::mpsc;
 
 use visual_boxes::SQUARE_WGSL;
 use visual_boxes::Square;
-use visual_core::{
-    DISPLAY_THRESHOLD_BITS, DISPLAY_WGSL, DisplayImage, Image, ImageIndex, ImageSize,
-};
+use visual_core::{DISPLAY_THRESHOLD_BITS, DISPLAY_WGSL, DisplayImage, Image, ImageSize, Instant};
 
 pub mod bench;
 mod safe;
@@ -1020,7 +1018,7 @@ impl GpuSquare {
         &self.driver
     }
 
-    /// Renders image `index` of `square` into `output` on the GPU: exactly the values the
+    /// Renders `square` at instant `at` into `output` on the GPU: exactly the values the
     /// CPU reference renders ([`visual_core::VisualBox::render`]), at `output`'s size.
     ///
     /// # Errors
@@ -1031,13 +1029,8 @@ impl GpuSquare {
     /// does not give the pixels back, or an error was caught on it, and
     /// [`GpuError::NotRead`] when an intact one does not; `output` then holds the bands
     /// rendered before, possibly all.
-    pub fn render(
-        &self,
-        square: &Square,
-        index: ImageIndex,
-        output: &mut Image,
-    ) -> Result<(), GpuError> {
-        self.timed_render(square, index, output).map(drop)
+    pub fn render(&self, square: &Square, at: Instant, output: &mut Image) -> Result<(), GpuError> {
+        self.timed_render(square, at, output).map(drop)
     }
 
     /// [`GpuSquare::render`], and the time the GPU's work took by its own clock, in
@@ -1053,12 +1046,12 @@ impl GpuSquare {
     pub fn timed_render(
         &self,
         square: &Square,
-        index: ImageIndex,
+        at: Instant,
         output: &mut Image,
     ) -> Result<Option<f64>, GpuError> {
         let mut rendered = Ok(None);
         let refused = scoped(&self.device, &mut || {
-            rendered = self.render_bands(square, index, output);
+            rendered = self.render_bands(square, at, output);
         });
         let ticks = classified(rendered, refused, self.lost.load(Ordering::SeqCst))?;
         Ok(self.elapsed(ticks))
@@ -1068,11 +1061,11 @@ impl GpuSquare {
     fn render_bands(
         &self,
         square: &Square,
-        index: ImageIndex,
+        at: Instant,
         output: &mut Image,
     ) -> Result<Option<u64>, GpuError> {
         let size = output.size();
-        let placed = square.placement(index, size);
+        let placed = square.placement_at(at, size);
         let row_bytes = u64::from(size.width()).saturating_mul(Image::PIXEL_BYTES);
         let band_rows = band_rows(size, self.band_bytes);
         let band_bytes = render_band_bytes(size, self.band_bytes);

@@ -131,7 +131,7 @@ fn case_at(files: &mut dyn Files, path: &Path) -> Result<PreparedCase, CliError>
 fn read_case(files: &mut dyn Files, path: &Path) -> Result<String, CliError> {
     let case = case_at(files, path)?;
     let square = case.square();
-    let (rate, cycle) = (square.rate(), square.cycle());
+    let (rate, cycle) = (case.context().rate(), square.cycle());
     Ok(format!(
         r#"{{"rate":[{},{}],"width":{},"height":{},"first":{},"images":{},"square":{{"side":{},"cycle":[{},{}]}}}}"#,
         rate.numerator(),

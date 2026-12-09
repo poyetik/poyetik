@@ -1,21 +1,33 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use visual_core::{Image, ImageIndex, ImageRate, SubpixelPoint, Trace, VisualBox};
+use visual_core::{
+    Image, ImageIndex, ImageRate, Instant, RenderContext, SubpixelPoint, Trace, VisualBox,
+};
 
 use super::{check_laws, from_both_ends};
 use crate::matrix::{IMAGE_INDICES, IMAGE_RATES, IMAGE_SIZES};
 
-/// A correct box: every value derived from the image index and the rate, alpha 1.
-#[derive(Debug)]
-struct Good {
-    /// The rate, which the value depends on.
-    rate: ImageRate,
+/// The image index an instant is at the rate of `context`: exact for the instants of the
+/// rate's own images, the only ones the laws render (the numerator, below 2⁹⁶, times the
+/// rate's numerator, below 2³², fits 128 bits).
+fn index_of(at: Instant, context: &RenderContext) -> ImageIndex {
+    let rate = context.rate();
+    let seconds_times_rate = at.numerator().saturating_mul(u128::from(rate.numerator()));
+    let divisor = u128::from(at.denominator()).saturating_mul(u128::from(rate.denominator()));
+    let images = seconds_times_rate.checked_div(divisor).unwrap_or(0);
+    ImageIndex(u64::try_from(images).unwrap_or(u64::MAX))
 }
 
+/// A correct box: every value derived from the image's instant and its context's rate, alpha
+/// 1.
+#[derive(Debug)]
+struct Good;
+
 impl VisualBox for Good {
-    fn render(&mut self, index: ImageIndex, output: &mut Image) {
+    fn render(&mut self, at: Instant, context: &RenderContext, output: &mut Image) {
+        let index = index_of(at, context);
         let value = f32::from(u8::try_from(index.0 % 7).unwrap_or(0)) / 8.0
-            + f32::from(u8::try_from(self.rate.denominator() % 3).unwrap_or(0)) / 32.0;
+            + f32::from(u8::try_from(context.rate().denominator() % 3).unwrap_or(0)) / 32.0;
         for row in output.rows_mut() {
             for pixel in row.as_chunks_mut::<{ Image::CHANNELS }>().0 {
                 *pixel = [value, value, value, 1.0];
@@ -23,7 +35,8 @@ impl VisualBox for Good {
         }
     }
 
-    fn trace(&self, index: ImageIndex, point: SubpixelPoint) -> Trace {
+    fn trace(&self, at: Instant, context: &RenderContext, point: SubpixelPoint) -> Trace {
+        let index = index_of(at, context);
         if point.x() > point.y() {
             Trace::Shape(u32::try_from(index.0 % 5).unwrap_or(0))
         } else {
@@ -33,8 +46,8 @@ impl VisualBox for Good {
 }
 
 /// Creates a [`Good`] box.
-fn good(rate: ImageRate) -> Box<dyn VisualBox> {
-    Box::new(Good { rate })
+fn good() -> Box<dyn VisualBox> {
+    Box::new(Good)
 }
 
 /// What a faulty box gets wrong.
@@ -137,9 +150,9 @@ struct Faulty {
 }
 
 impl Faulty {
-    /// What its fault does before rendering image `index` into `output`: `None` when it
+    /// What its fault does before rendering image `index` at `rate` into `output`: `None` when it
     /// writes nothing at all, else whether it then writes a NaN.
-    fn before(&mut self, index: ImageIndex, output: &Image) -> Option<bool> {
+    fn before(&mut self, index: ImageIndex, rate: ImageRate, output: &Image) -> Option<bool> {
         let last = self.last.replace(index);
         let forward = last.is_some_and(|before| index > before);
         let came_back = self.went_back;
@@ -193,11 +206,11 @@ impl Faulty {
         }
         self.last_size = Some((size.width(), size.height()));
         let odd = match self.fault {
-            Fault::NotANumberAtTheHighestRate => self.good.rate.numerator() == 1000,
+            Fault::NotANumberAtTheHighestRate => rate.numerator() == 1000,
             Fault::NotANumberWhenWidest => size.width() == visual_core::ImageSize::MAX_SIDE,
             Fault::NotANumberWhenTallest => size.height() == visual_core::ImageSize::MAX_SIDE,
             Fault::NotANumberOffTheMatrixRates => {
-                !IMAGE_RATES.contains(&(self.good.rate.numerator(), self.good.rate.denominator()))
+                !IMAGE_RATES.contains(&(rate.numerator(), rate.denominator()))
             }
             Fault::NotANumberOffTheMatrixSizes => {
                 !IMAGE_SIZES.contains(&(size.width(), size.height()))
@@ -277,12 +290,13 @@ impl Faulty {
 }
 
 impl VisualBox for Faulty {
-    fn render(&mut self, index: ImageIndex, output: &mut Image) {
-        let Some(odd) = self.before(index, output) else {
+    fn render(&mut self, at: Instant, context: &RenderContext, output: &mut Image) {
+        let index = index_of(at, context);
+        let Some(odd) = self.before(index, context.rate(), output) else {
             return;
         };
         let kept = output.values().first().copied();
-        self.good.render(index, output);
+        self.good.render(at, context, output);
         if odd && let Some(slot) = output.rows_mut().next().and_then(|row| row.first_mut()) {
             *slot = f32::NAN;
         }
@@ -351,7 +365,7 @@ impl VisualBox for Faulty {
         }
     }
 
-    fn trace(&self, index: ImageIndex, point: SubpixelPoint) -> Trace {
+    fn trace(&self, at: Instant, context: &RenderContext, point: SubpixelPoint) -> Trace {
         let count = self.traced.fetch_add(1, Ordering::Relaxed);
         match self.fault {
             Fault::ImpureTrace => Trace::Shape(count),
@@ -365,7 +379,7 @@ impl VisualBox for Faulty {
                 if Some(point) == center {
                     Trace::Shape(count)
                 } else {
-                    self.good.trace(index, point)
+                    self.good.trace(at, context, point)
                 }
             }
             Fault::ImpureTraceAtTheLastSubpixel => {
@@ -376,7 +390,7 @@ impl VisualBox for Faulty {
                 if Some(point) == size.point(right.saturating_sub(1), bottom.saturating_sub(1)) {
                     Trace::Shape(count)
                 } else {
-                    self.good.trace(index, point)
+                    self.good.trace(at, context, point)
                 }
             }
             Fault::TraceAfterRendering => Trace::Shape(u32::from(self.rendered > 0)),
@@ -389,7 +403,7 @@ impl VisualBox for Faulty {
                 {
                     Trace::Shape(9)
                 } else {
-                    self.good.trace(index, point)
+                    self.good.trace(at, context, point)
                 }
             }
             Fault::TraceAfterAnotherSize => {
@@ -400,7 +414,7 @@ impl VisualBox for Faulty {
                 {
                     Trace::Shape(9)
                 } else {
-                    self.good.trace(index, point)
+                    self.good.trace(at, context, point)
                 }
             }
             Fault::Stateful
@@ -428,7 +442,7 @@ impl VisualBox for Faulty {
             | Fault::NotANumberAfterAnotherSize
             | Fault::Subnormal
             | Fault::NegativeZero
-            | Fault::ChangesInTheMiddleAfterRendering => self.good.trace(index, point),
+            | Fault::ChangesInTheMiddleAfterRendering => self.good.trace(at, context, point),
         }
     }
 }
@@ -438,10 +452,10 @@ fn verdict(fault: Fault) -> Result<(), String> {
     // The instances of this verdict's factory, numbered from 0 in the order the laws make
     // them.
     let made = AtomicU32::new(0);
-    check_laws(&|rate| -> Box<dyn VisualBox> {
+    check_laws(&|| -> Box<dyn VisualBox> {
         Box::new(Faulty {
             fault,
-            good: Good { rate },
+            good: Good,
             rendered: 0,
             instance: made.fetch_add(1, Ordering::Relaxed),
             traced: AtomicU32::new(0),
@@ -595,19 +609,19 @@ fn catches_each_broken_law() {
 }
 
 /// The inputs the visual box contract makes an image and a trace depend on
-/// (`VisualBox::render` and `VisualBox::trace`, in `visual-core`'s contract): the index of the
-/// image, the rate the box is made for, the size of its output and the size a traced point
-/// belongs to, each with a fault the laws must refuse: a box keeping state across a change of
-/// index or of size, or right only at some rates. A new input of the contract comes with its
+/// (`VisualBox::render` and `VisualBox::trace`, in `visual-core`'s contract): the instant of the
+/// image, the rate of its context, the size of its output and the size a traced point belongs
+/// to, each with a fault the laws must refuse: a box keeping state across a change of instant
+/// or of size, or right only at some rates. A new input of the contract comes with its
 /// fault here (a convention, reviewed: no tool lists the contract's inputs).
 const CONTRACT_INPUTS: [(&str, Fault, &str); 4] = [
     (
-        "index",
+        "instant",
         Fault::NotANumberForwardAfterGoingBack,
         "random access: ",
     ),
     (
-        "rate",
+        "context's rate",
         Fault::NotANumberOffTheMatrixRates,
         "Test failed: finite values: ",
     ),

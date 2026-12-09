@@ -11,10 +11,10 @@ use visual_core::{ImageRate, Seconds};
 
 use super::{
     BASELINE, BLESS_CONDITION, BLESS_RUNS, BOUND_PERCENT, BenchError, BenchIo, CHECKED, Failure,
-    Gpu, Held, IDLE, IMAGE, MEASURED_SQUARE, POWER_CONDITION, REPEATS, RUNS, Runs, SAFETY, SHOWN,
-    SQUARE_CYCLE, SQUARE_RATE, SQUARE_SIDE, System, TRIES, Times, Timing, VERSION, Version,
-    bound_percent, format_baseline, measure, median_of, median_of_runs, one_line, parse_baseline,
-    root_from, run, usage, whole_nanoseconds, within,
+    Gpu, Held, IDLE, IMAGE, MEASURED_RATE, MEASURED_SQUARE, POWER_CONDITION, REPEATS, RUNS, Runs,
+    SAFETY, SHOWN, SQUARE_CYCLE, SQUARE_RATE, SQUARE_SIDE, System, TRIES, Times, Timing, VERSION,
+    Version, bound_percent, format_baseline, measure, median_of, median_of_runs, one_line,
+    parse_baseline, root_from, run, usage, whole_nanoseconds, within,
 };
 use crate::GpuSquare;
 
@@ -2460,13 +2460,14 @@ fn measures_the_square_image_and_sizes_of_the_cost_benchmarks() {
     assert_eq!(suite_sizes(SUITE), Some(sizes), "the sizes, smallest first");
     // The square measured is built of those values, and of nothing else: written out here
     // as the suite writes them, so that a body building another square fails.
-    let suites = Square::new(
-        ImageRate::new(60, 1).expect("a valid rate"),
-        39_322,
-        Seconds::new(1001, 1000).expect("a valid cycle"),
-    )
-    .expect("a square");
+    let suites =
+        Square::new(39_322, Seconds::new(1001, 1000).expect("a valid cycle")).expect("a square");
     assert_eq!(MEASURED_SQUARE, suites, "the square measured");
+    assert_eq!(
+        MEASURED_RATE,
+        ImageRate::new(60, 1).expect("a valid rate"),
+        "the rate it is driven at"
+    );
 }
 
 #[test]
@@ -2578,7 +2579,7 @@ impl super::TimedGpu for Refusing {
     fn timed_render(
         &self,
         _square: &Square,
-        _index: visual_core::ImageIndex,
+        _at: visual_core::Instant,
         _output: &mut visual_core::Image,
     ) -> Result<Option<f64>, crate::GpuError> {
         self.timed()

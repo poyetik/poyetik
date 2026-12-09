@@ -5,7 +5,8 @@ use alloc::string::ToString as _;
 use alloc::vec::Vec;
 
 use visual_core::{
-    Image, ImageIndex, ImageRate, ImageSize, Instant, SUBPIXELS, Seconds, Trace, VisualBox,
+    Image, ImageIndex, ImageRate, ImageSize, Instant, RenderContext, SUBPIXELS, Seconds,
+    SubpixelPoint, Trace, VisualBox,
 };
 use visual_testkit::generate::{
     rate_terms, seconds_terms, side, small_size, tall_size, u64_edges, wide_size,
@@ -15,13 +16,85 @@ use visual_testkit::proptest::prelude::{Strategy, prop_oneof};
 use visual_testkit::proptest::test_runner::TestCaseError;
 use visual_testkit::runner::runner;
 
-use super::Square;
+use super::{Placement, Square};
 use crate::BoxError;
 
-/// A square of `side` 65 536ths of the height, at `rate`, sweeping once per `seconds`.
-fn square(rate: ImageRate, side: u32, seconds: (u32, u32)) -> Square {
+/// A square of `side` 65 536ths of the height, sweeping once per `seconds`.
+fn bare(side: u32, seconds: (u32, u32)) -> Square {
     let cycle = Seconds::new(seconds.0, seconds.1).expect("a valid cycle");
-    Square::new(rate, side, cycle).expect("a valid square")
+    Square::new(side, cycle).expect("a valid square")
+}
+
+/// A square driven at a rate, as an output drives it: image `n` is the instant of image `n` at
+/// that rate, rendered and traced in the rate's live context.
+#[derive(Debug, Clone, Copy)]
+struct Rated {
+    /// The square.
+    square: Square,
+    /// The rate it is driven at.
+    rate: ImageRate,
+}
+
+impl Rated {
+    /// The instant of image `index`.
+    fn at(&self, index: ImageIndex) -> Instant {
+        Instant::of_image(self.rate, index)
+    }
+
+    /// Where the square is in image `index` of `size`.
+    fn placement(&self, index: ImageIndex, size: ImageSize) -> Placement {
+        self.square.placement_at(self.at(index), size)
+    }
+
+    /// Renders image `index` into `output`.
+    fn render(&mut self, index: ImageIndex, output: &mut Image) {
+        let at = self.at(index);
+        self.square
+            .render(at, &RenderContext::live(self.rate), output);
+    }
+
+    /// What the square traces at `point` of image `index`.
+    fn trace(&self, index: ImageIndex, point: SubpixelPoint) -> Trace {
+        self.square
+            .trace(self.at(index), &RenderContext::live(self.rate), point)
+    }
+
+    /// The square's side.
+    const fn side(&self) -> u32 {
+        self.square.side()
+    }
+
+    /// The square's cycle.
+    const fn cycle(&self) -> Seconds {
+        self.square.cycle()
+    }
+}
+
+/// A square of `side` 65 536ths of the height, driven at `rate`, sweeping once per `seconds`.
+fn square(rate: ImageRate, side: u32, seconds: (u32, u32)) -> Rated {
+    Rated {
+        square: bare(side, seconds),
+        rate,
+    }
+}
+
+/// Where the index formula the instant replaced (#35 step 21) placed the square in image
+/// `index` at `rate`: index × rate denominator × cycle denominator over rate numerator × cycle
+/// numerator, through the square's own body. The oracle of the equality law, kept until the
+/// contract has moved everywhere.
+fn placed_by_index(
+    visual: &Square,
+    rate: ImageRate,
+    index: ImageIndex,
+    size: ImageSize,
+) -> Placement {
+    let elapsed = u128::from(index.0)
+        .saturating_mul(u128::from(rate.denominator()))
+        .saturating_mul(u128::from(visual.cycle().denominator()));
+    let period = core::num::NonZeroU128::from(rate.nonzero_numerator()).saturating_mul(
+        core::num::NonZeroU128::from(visual.cycle().nonzero_numerator()),
+    );
+    visual.placed(elapsed, period, size)
 }
 
 /// 60 images per second.
@@ -64,14 +137,19 @@ fn says_where_it_is_as_it_renders_and_traces_it() {
 }
 
 #[test]
-fn keeps_the_rate_it_is_made_for() {
-    let rate = ImageRate::new(24_000, 1001).expect("a valid rate");
-    assert_eq!(square(rate, 1, (3, 2)).rate(), rate, "the rate given");
-    assert_eq!(
-        square(per_second(), 1, (3, 2)).rate(),
-        per_second(),
-        "another one"
-    );
+fn holds_no_rate_one_instant_placing_it_alike_whatever_rate_reaches_it() {
+    // A tenth of a second: image 3 at 30 images a second, image 6 at 60, image 1 at 10.
+    let visual = bare(30_000, (1001, 1000));
+    let size = ImageSize::new(17, 9).expect("a valid size");
+    let tenth = Instant::new(1, 10).expect("an instant");
+    for (top, index) in [(30, 3), (60, 6), (10, 1)] {
+        let rate = ImageRate::new(top, 1).expect("a valid rate");
+        assert_eq!(
+            visual.placement_at(Instant::of_image(rate, ImageIndex(index)), size),
+            visual.placement_at(tenth, size),
+            "image {index} at {top} a second"
+        );
+    }
 }
 
 #[test]
@@ -93,7 +171,7 @@ fn keeps_the_side_and_the_cycle_it_is_made_with() {
 }
 
 /// Renders image `index` of `visual` at `width` × `height`.
-fn rendered(visual: &mut Square, index: u64, width: u32, height: u32) -> Image {
+fn rendered(visual: &mut Rated, index: u64, width: u32, height: u32) -> Image {
     let mut image = Image::try_new(ImageSize::new(width, height).expect("a valid size"))
         .expect("room for the image");
     visual.render(ImageIndex(index), &mut image);
@@ -402,17 +480,17 @@ fn traces_what_it_draws() {
 fn rejects_a_side_taller_than_the_image() {
     let cycle = Seconds::new(1, 1).expect("a valid cycle");
     assert_eq!(
-        Square::new(per_second(), Square::FULL_SIDE + 1, cycle),
+        Square::new(Square::FULL_SIDE + 1, cycle),
         Err(BoxError::InvalidSide(65_537)),
         "too tall"
     );
     assert_eq!(
-        Square::new(per_second(), u32::MAX, cycle),
+        Square::new(u32::MAX, cycle),
         Err(BoxError::InvalidSide(u32::MAX)),
         "largest"
     );
     assert_eq!(
-        Square::new(per_second(), Square::FULL_SIDE, cycle).map(|tall| tall.side),
+        Square::new(Square::FULL_SIDE, cycle).map(|tall| tall.side),
         Ok(Square::FULL_SIDE),
         "as tall as the image"
     );
@@ -609,8 +687,8 @@ fn respects_every_visual_box_law() {
     // not whole numbers of images, at every rate, size and index of the shared matrix.
     for side in [0, 1, 30_000, Square::FULL_SIDE] {
         for cycle in [(1, 1), (1001, 1000), (1, 1000), (3600, 1)] {
-            let laws = visual_testkit::check_laws(&|rate| -> alloc::boxed::Box<dyn VisualBox> {
-                alloc::boxed::Box::new(square(rate, side, cycle))
+            let laws = visual_testkit::check_laws(&|| -> alloc::boxed::Box<dyn VisualBox> {
+                alloc::boxed::Box::new(bare(side, cycle))
             });
             assert_eq!(laws, Ok(()), "side {side}, cycle {cycle:?}");
         }
@@ -723,9 +801,10 @@ fn placed_alike((rate, side, cycle, index, (width, height)): Drawn) -> Result<()
     let image_rate = ImageRate::new(rate.0, rate.1).map_err(|_| fail("an invalid rate drawn"))?;
     let image_size = ImageSize::new(width, height).map_err(|_| fail("an invalid size drawn"))?;
     let visual = square(image_rate, side, cycle);
-    let by_index = visual.placement(ImageIndex(index), image_size);
-    let by_instant =
-        visual.placement_at(Instant::of_image(image_rate, ImageIndex(index)), image_size);
+    let by_index = placed_by_index(&visual.square, image_rate, ImageIndex(index), image_size);
+    let by_instant = visual
+        .square
+        .placement_at(Instant::of_image(image_rate, ImageIndex(index)), image_size);
     if by_instant == by_index {
         Ok(())
     } else {

@@ -8,7 +8,8 @@ use serde::Deserialize;
 use serde::de::{Deserializer, Error as _, MapAccess, Visitor, value::MapAccessDeserializer};
 use visual_boxes::{BoxError, Square};
 use visual_core::{
-    Image, ImageIndex, ImageRange, ImageRate, ImageSize, Seconds, VisualBox as _, VisualError,
+    Image, ImageIndex, ImageRange, ImageRate, ImageSize, Instant, RenderContext, Seconds,
+    VisualBox as _, VisualError,
 };
 use visual_hash::{ImageHash, hash_sequence};
 
@@ -184,8 +185,10 @@ pub struct PreparedCase {
     range: ImageRange,
     /// The image size.
     size: ImageSize,
-    /// The square, which holds the image rate.
+    /// The square.
     square: Square,
+    /// The context it renders in: the case's image rate, its shutter closed.
+    context: RenderContext,
 }
 
 impl PreparedCase {
@@ -201,10 +204,16 @@ impl PreparedCase {
         self.size
     }
 
-    /// The square rendered, which holds the image rate.
+    /// The square rendered.
     #[must_use]
     pub const fn square(&self) -> Square {
         self.square
+    }
+
+    /// The context the square renders in: the case's image rate, its shutter closed.
+    #[must_use]
+    pub const fn context(&self) -> RenderContext {
+        self.context
     }
 
     /// Renders the case with the exact CPU reference renderer and returns the image hash
@@ -230,8 +239,7 @@ impl PreparedCase {
     ) -> Result<ImageHash, VisualError> {
         let mut square = self.square;
         let mut image = make(self.size)?;
-        let rate = square.rate();
-        Ok(hash_sequence(&mut square, rate, self.range, &mut image))
+        hash_sequence(&mut square, &self.context, self.range, &mut image)
     }
 
     /// Renders the case with the exact CPU reference renderer, its image allocated by `make`
@@ -250,8 +258,9 @@ impl PreparedCase {
     ) -> Result<std::io::Result<()>, VisualError> {
         let mut square = self.square;
         let mut image = make(self.size)?;
+        let rate = self.context.rate();
         for index in self.range.indices() {
-            square.render(index, &mut image);
+            square.render(Instant::of_image(rate, index), &self.context, &mut image);
             for values in image.rows() {
                 if let Err(error) = row(values) {
                     return Ok(Err(error));
@@ -291,11 +300,12 @@ pub fn parse_case(text: &str) -> Result<PreparedCase, CaseError> {
     }
     let [seconds, divisor] = file.square.cycle;
     let cycle = Seconds::new(seconds, divisor).map_err(CaseError::Cycle)?;
-    let square = Square::new(rate, file.square.side, cycle).map_err(CaseError::Side)?;
+    let square = Square::new(file.square.side, cycle).map_err(CaseError::Side)?;
     Ok(PreparedCase {
         range,
         size,
         square,
+        context: RenderContext::live(rate),
     })
 }
 

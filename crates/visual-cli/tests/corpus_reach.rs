@@ -16,7 +16,7 @@ mod tests {
 
     use visual_boxes::Placement;
     use visual_cli::{PreparedCase, parse_case};
-    use visual_core::{ImageSize, SUBPIXELS};
+    use visual_core::{ImageSize, Instant, SUBPIXELS};
 
     /// The largest coverage of a pixel, a whole one: [`SUBPIXELS`] squared, 2²⁴ subpixel
     /// units of area.
@@ -135,7 +135,11 @@ mod tests {
         for (name, case) in corpus {
             assert!(case.range().count() > 0, "{name} renders images");
             for index in case.range().indices() {
-                reach.add(case.square().placement(index, case.size()), case.size());
+                reach.add(
+                    case.square()
+                        .placement_at(Instant::of_image(case.context().rate(), index), case.size()),
+                    case.size(),
+                );
             }
         }
         reach

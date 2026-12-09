@@ -4,7 +4,45 @@ extern crate alloc;
 
 use alloc::string::{String, ToString};
 
-use super::{Holding, VisualError};
+use super::{Holding, VisualError, Wide};
+
+#[test]
+fn writes_a_wide_number_as_its_own_formatting_does() {
+    // Every chunk boundary on both sides, the bounds of an instant and of the type.
+    let chunk = 10_u128.pow(19);
+    let edges = [
+        0,
+        1,
+        9,
+        10,
+        chunk - 1,
+        chunk,
+        chunk + 1,
+        chunk * 10,
+        chunk * chunk - 1,
+        chunk * chunk,
+        chunk * chunk + 1,
+        chunk * chunk + chunk,
+        (1 << 64_u32) - 1,
+        1 << 64_u32,
+        (1 << 96_u32) - 1,
+        1 << 96_u32,
+        u128::MAX - 1,
+        u128::MAX,
+    ];
+    for value in edges {
+        assert_eq!(Wide(value).to_string(), value.to_string(), "{value}");
+    }
+    let mut runner = visual_testkit::runner::runner(4096);
+    let found = runner.run(&visual_testkit::proptest::prelude::any::<u128>(), |value| {
+        visual_testkit::proptest::prelude::prop_assert_eq!(
+            Wide(value).to_string(),
+            value.to_string()
+        );
+        Ok(())
+    });
+    assert_eq!(found, Ok(()), "{found:?}");
+}
 
 #[test]
 fn names_the_rejected_values() {
@@ -67,6 +105,27 @@ fn names_the_rejected_values() {
                 denominator: 3,
             },
             "invalid duration 0/3 s: a reduced, nonzero fraction is required",
+        ),
+        (
+            VisualError::InvalidInstant {
+                numerator: 2,
+                denominator: 4,
+            },
+            "invalid instant 2/4 seconds: the fraction must be reduced, its denominator nonzero and its numerator below 2^96",
+        ),
+        (
+            VisualError::InvalidShutter {
+                numerator: 3,
+                denominator: 2,
+            },
+            "invalid shutter 3/2: a reduced fraction of the image period from 0 to 1",
+        ),
+        (
+            VisualError::PointUnderOpenShutter {
+                numerator: 1,
+                denominator: 2,
+            },
+            "a box that renders an instant alone refused by its context's open shutter 1/2: its blur would be dropped",
         ),
     ];
     for (error, message) in cases {

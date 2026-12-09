@@ -5,23 +5,31 @@ extern crate alloc;
 use alloc::vec::Vec;
 
 use super::render_sequence;
-use crate::{Image, ImageIndex, ImageRange, ImageSize, VisualBox};
+use crate::{
+    Image, ImageIndex, ImageRange, ImageRate, ImageSize, Instant, RenderContext, Shutter,
+    VisualBox, VisualError,
+};
 
-/// Writes its image index in every value, to show which image was rendered.
+/// Writes its instant's numerator in every value, to show which instant was rendered.
 #[derive(Debug)]
 struct Counter;
 
 impl VisualBox for Counter {
-    fn render(&mut self, index: ImageIndex, output: &mut Image) {
-        let value = f32::from(u16::try_from(index.0).unwrap_or(u16::MAX));
+    fn render(&mut self, at: Instant, _context: &RenderContext, output: &mut Image) {
+        let value = f32::from(u16::try_from(at.numerator()).unwrap_or(u16::MAX));
         for row in output.rows_mut() {
             row.fill(value);
         }
     }
 }
 
+/// The context of one image a second, its shutter closed: image `n` is the instant `n`.
+fn per_second() -> RenderContext {
+    RenderContext::live(ImageRate::new(1, 1).expect("a valid rate"))
+}
+
 #[test]
-fn renders_each_image_in_order_from_the_first() {
+fn renders_each_image_at_its_instant_in_order_from_the_first() {
     let mut image =
         Image::try_new(ImageSize::new(2, 1).expect("a valid size")).expect("room for the image");
     let three: Vec<(u64, Option<u32>)> = [5_u16, 6, 7]
@@ -30,8 +38,9 @@ fn renders_each_image_in_order_from_the_first() {
         .collect();
     for (count, expected) in [(3, three), (0, Vec::new())] {
         let mut seen = Vec::new();
-        render_sequence(
+        let rendered = render_sequence(
             &mut Counter,
+            &per_second(),
             ImageRange::new(ImageIndex(5), count).expect("a valid range"),
             &mut image,
             |index, rendered| {
@@ -41,11 +50,36 @@ fn renders_each_image_in_order_from_the_first() {
                 ));
             },
         );
+        assert_eq!(rendered, Ok(()), "rendered");
         assert_eq!(
             seen, expected,
-            "{count} images from 5, each rendered before it is handed"
+            "{count} images from 5, each rendered at its instant before it is handed"
         );
     }
+}
+
+#[test]
+fn renders_each_image_at_its_rate_s_instant() {
+    let mut image =
+        Image::try_new(ImageSize::new(1, 1).expect("a valid size")).expect("room for the image");
+    let context = RenderContext::live(ImageRate::new(30_000, 1001).expect("a valid rate"));
+    let mut seen = Vec::new();
+    let rendered = render_sequence(
+        &mut Counter,
+        &context,
+        ImageRange::new(ImageIndex(0), 4).expect("a valid range"),
+        &mut image,
+        |_, rendered| {
+            seen.push(rendered.values().first().map(|value| value.to_bits()));
+        },
+    );
+    assert_eq!(rendered, Ok(()), "rendered");
+    // Instants 0, 1001/30000, 1001/15000 and 1001/10000: their numerators.
+    let expected: Vec<Option<u32>> = [0_u16, 1001, 1001, 1001]
+        .iter()
+        .map(|&value| Some(f32::from(value).to_bits()))
+        .collect();
+    assert_eq!(seen, expected, "each image's own instant");
 }
 
 #[test]
@@ -53,17 +87,46 @@ fn renders_the_last_index_once() {
     let mut image =
         Image::try_new(ImageSize::new(1, 1).expect("a valid size")).expect("room for the image");
     let mut seen = Vec::new();
-    render_sequence(
+    let rendered = render_sequence(
         &mut Counter,
+        &per_second(),
         ImageRange::new(ImageIndex(u64::MAX - 1), 2).expect("a valid range"),
         &mut image,
         |index, _| {
             seen.push(index.0);
         },
     );
+    assert_eq!(rendered, Ok(()), "rendered");
     assert_eq!(
         seen,
         [u64::MAX - 1, u64::MAX],
         "each index once, the last included"
     );
+}
+
+#[test]
+fn an_open_shutter_refuses_a_box_that_renders_its_instant_alone_before_any_image() {
+    let mut image =
+        Image::try_new(ImageSize::new(1, 1).expect("a valid size")).expect("room for the image");
+    for (numerator, denominator) in [(1, 2), (1, 1), (1, 1000)] {
+        let shutter = Shutter::new(numerator, denominator).expect("a valid shutter");
+        let context = RenderContext::new(ImageRate::new(24, 1).expect("a valid rate"), shutter);
+        let mut seen = 0_u32;
+        let rendered = render_sequence(
+            &mut Counter,
+            &context,
+            ImageRange::new(ImageIndex(0), 3).expect("a valid range"),
+            &mut image,
+            |_, _| seen = seen.saturating_add(1),
+        );
+        assert_eq!(
+            rendered,
+            Err(VisualError::PointUnderOpenShutter {
+                numerator,
+                denominator
+            }),
+            "{numerator}/{denominator}"
+        );
+        assert_eq!(seen, 0, "no image rendered: {numerator}/{denominator}");
+    }
 }

@@ -6,7 +6,8 @@
 
 use visual_boxes::Square;
 use visual_core::{
-    DisplayImage, Image, ImageIndex, ImageRange, ImageRate, ImageSize, Seconds, VisualBox,
+    DisplayImage, Image, ImageIndex, ImageRange, ImageRate, ImageSize, Instant, RenderContext,
+    Seconds, VisualBox,
 };
 use visual_hash::hash_sequence;
 
@@ -142,14 +143,19 @@ fn follows_the_protocol() {
     assert_eq!(message(), "", "no message after a valid setup");
     let rate = ImageRate::new(30_000, 1001).expect("a valid rate");
     let cycle = Seconds::new(3, 2).expect("a valid cycle");
-    let mut square = Square::new(rate, 50_000, cycle).expect("a valid square");
+    let mut square = Square::new(50_000, cycle).expect("a valid square");
+    let context = RenderContext::live(rate);
     let mut image =
         Image::try_new(ImageSize::new(9, 4).expect("a valid size")).expect("room for the image");
     assert_eq!(visual_values_len(), 9 * 4 * 4, "four values per pixel");
     assert_eq!(visual_display_len(), 9 * 4 * 4, "four bytes per pixel");
     let mut display = DisplayImage::try_new(image.size()).expect("room for the image");
     for index in [0, 17, u64::from(u32::MAX) + 1, (7_u64 << 32_u32) + 11] {
-        square.render(ImageIndex(index), &mut image);
+        square.render(
+            Instant::of_image(rate, ImageIndex(index)),
+            &context,
+            &mut image,
+        );
         let expected: Vec<u32> = image.values().iter().map(|value| value.to_bits()).collect();
         assert_eq!(
             rendered(index),
@@ -157,7 +163,7 @@ fn follows_the_protocol() {
             "image {index}, both halves of the index"
         );
         display.encode(&image).expect("the same size");
-        let edges = square.placement(ImageIndex(index), image.size());
+        let edges = square.placement_at(Instant::of_image(rate, ImageIndex(index)), image.size());
         assert_eq!(
             placed(index),
             Some([edges.left(), edges.right(), edges.top(), edges.bottom()]),
@@ -171,7 +177,8 @@ fn follows_the_protocol() {
     }
     for (first, count) in [(5_u64, 3_u32), ((2_u64 << 32_u32) + 1, 2)] {
         let range = ImageRange::new(ImageIndex(first), u64::from(count)).expect("a valid range");
-        let expected = hash_sequence(&mut square, rate, range, &mut image);
+        let expected =
+            hash_sequence(&mut square, &context, range, &mut image).expect("a closed shutter");
         assert_eq!(
             hashed(first, count),
             expected.bytes(),
