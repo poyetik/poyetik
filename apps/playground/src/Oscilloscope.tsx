@@ -21,7 +21,7 @@ export const WIDTH = 900;
 /** Height of the canvas, in pixels. */
 export const HEIGHT = 300;
 
-/** Duration shown across the canvas, in seconds: four periods and part of a fifth of the played sine (`SINE_FREQUENCY` of sine.ts; its test computes it). */
+/** Duration shown across the canvas, in seconds: four periods and part of a fifth of the played sine (`sineFrequency` of sine.ts; its test computes it). */
 export const WINDOW_SECONDS = 0.01;
 
 /** What the page says once a repaint failed, a defect of the page's own: the sound plays on. */

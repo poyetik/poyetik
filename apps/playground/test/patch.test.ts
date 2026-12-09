@@ -2,7 +2,7 @@ import { loadPatch } from "@poyetik/audio-wasm/web";
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { oscillatorFrequency } from "../src/patch.ts";
-import { SINE_440, SINE_FREQUENCY } from "../src/sine.ts";
+import { SINE_440, sineFrequency } from "../src/sine.ts";
 import { findUp } from "./repository.ts";
 
 test("is the sine-440 patch of the conformance corpus, whose render has a reference hash, byte for byte", () => {
@@ -11,7 +11,7 @@ test("is the sine-440 patch of the conformance corpus, whose render has a refere
 });
 
 test("plays a sine of 440 Hz, read from its patch", () => {
-  expect(SINE_FREQUENCY).toBe(440);
+  expect(sineFrequency()).toBe(440);
 });
 
 test("reads the frequency of the first osc~ box that gives a number, past every other box", () => {
