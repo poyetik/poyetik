@@ -154,6 +154,8 @@ jobs:
         with:
           path: /var/cache/poyetik-apt
           key: ${{ steps.apt-key.outputs.key }}
+          # A new image restores the newest copy of an earlier one, and fetches only what it lacks.
+          restore-keys: apt-20261115T000000Z-pulseaudio=1:16.1+dfsg1-2ubuntu10.1-mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.4-
       - name: Install the system packages from the copy of the snapshot
         run: |
           echo 'deb [arch=amd64 target=Packages signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] file:/var/cache/poyetik-apt noble-updates main universe' | sudo tee /etc/apt/sources.list.d/snapshot.list >/dev/null

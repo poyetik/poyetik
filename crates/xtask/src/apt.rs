@@ -35,9 +35,10 @@
 //! - from GitHub's cache documentation (not observed): a cache unused for 7 days is evicted,
 //!   and one saved by a pull request's run is visible to that pull request only;
 //! - the key holds the runner's image, which GitHub renews about weekly: the first run on a
-//!   new image misses the cache and fills it, which needs the snapshot to serve its indexes,
-//!   so an outage of the snapshot that falls on a change of image still fails every job
-//!   until the snapshot answers again.
+//!   new image restores the copy of an earlier image (`restore-keys`) and fetches only what
+//!   it lacks, which needs the snapshot only for files no earlier copy holds; with no copy at
+//!   all (evicted, or never saved), a fill needs the snapshot for every file, so an outage of
+//!   the snapshot that falls then still fails every job until the snapshot answers again.
 
 use crate::{
     runner::Runner,
