@@ -4,8 +4,8 @@
 use core::num::NonZeroU128;
 
 use visual_core::{
-    Image, ImageIndex, ImageRate, ImageSize, SUBPIXELS, Seconds, SubpixelPoint, Trace, VisualBox,
-    coverage::overlap, coverage_to_intensity,
+    Image, ImageIndex, ImageRate, ImageSize, Instant, SUBPIXELS, Seconds, SubpixelPoint, Trace,
+    VisualBox, coverage::overlap, coverage_to_intensity,
 };
 
 use crate::BoxError;
@@ -129,19 +129,26 @@ impl Square {
         self.cycle
     }
 
+    /// Where the square is at instant `at` in an image of `size`: the placement image `index`
+    /// gets today when `at` is its instant, whatever the rate (#35 step 21).
+    #[must_use]
+    pub fn placement_at(&self, at: Instant, size: ImageSize) -> Placement {
+        // Elapsed cycles: the instant's numerator × the cycle's denominator / (the instant's
+        // denominator × the cycle's numerator); only its fractional part matters. The numerator is
+        // below 2⁹⁶ and the cycle's denominator below 2³², so the product is below 2¹²⁸: it never
+        // saturates (reached by the extreme-terms tests).
+        let elapsed = at
+            .numerator()
+            .saturating_mul(u128::from(self.cycle.denominator()));
+        // Nonzero by construction, below 2⁶⁴: never saturates.
+        let period = NonZeroU128::from(at.nonzero_denominator())
+            .saturating_mul(NonZeroU128::from(self.cycle.nonzero_numerator()));
+        self.placed(elapsed, period, size)
+    }
+
     /// Where the square is in image `index` of `size`, exactly as it renders and traces it.
     #[must_use]
     pub fn placement(&self, index: ImageIndex, size: ImageSize) -> Placement {
-        let unit = SUBPIXELS;
-        // At most 16 384 × 4096 = 2²⁶ (ImageSize::MAX_SIDE): never saturates.
-        let image_width = size.width().saturating_mul(unit);
-        let image_height = size.height().saturating_mul(unit);
-        // At most `image_height`, since `self.side` is at most 2¹⁶: the fallback is never
-        // taken.
-        let length =
-            u32::try_from(u64::from(image_height).saturating_mul(u64::from(self.side)) >> 16_u32)
-                .unwrap_or(image_height);
-        let travel = image_width.saturating_sub(length);
         // Elapsed cycles: index × rate denominator × cycle denominator
         // / (rate numerator × cycle numerator); only its fractional part matters. The
         // product is at most (2⁶⁴ − 1)(2³² − 1)² < 2¹²⁸ by the widths of its terms: it never
@@ -153,6 +160,24 @@ impl Square {
         // saturates.
         let period = NonZeroU128::from(self.rate.nonzero_numerator())
             .saturating_mul(NonZeroU128::from(self.cycle.nonzero_numerator()));
+        self.placed(elapsed, period, size)
+    }
+
+    /// The square's placement in an image of `size` when `elapsed / period` cycles have passed:
+    /// the one body of [`Square::placement`] and [`Square::placement_at`]. Over the instant of image
+    /// `n`, `elapsed` and `period` are the index's own divided by their common divisor, so the
+    /// remainder's share of the period, and the placement, are the same.
+    fn placed(&self, elapsed: u128, period: NonZeroU128, size: ImageSize) -> Placement {
+        let unit = SUBPIXELS;
+        // At most 16 384 × 4096 = 2²⁶ (ImageSize::MAX_SIDE): never saturates.
+        let image_width = size.width().saturating_mul(unit);
+        let image_height = size.height().saturating_mul(unit);
+        // At most `image_height`, since `self.side` is at most 2¹⁶: the fallback is never
+        // taken.
+        let length =
+            u32::try_from(u64::from(image_height).saturating_mul(u64::from(self.side)) >> 16_u32)
+                .unwrap_or(image_height);
+        let travel = image_width.saturating_sub(length);
         let within = elapsed % period;
         // `within × travel` stays below 2⁶⁴ × 2²⁶ (a travel of 16 384 × 4096 subpixels at
         // most): it never saturates either.

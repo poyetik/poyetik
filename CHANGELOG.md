@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Exact time for rendering in `visual-core` (`spec/visual-design.md`, section 11): `Instant`, an exact, reduced, non-negative fraction of seconds, its numerator below 2⁹⁶ and its denominator a nonzero 32-bit number, so that every image of every rate is one (`Instant::of_image`, the last index included) and the arithmetic on it stays exact in 128-bit integers, an instant reaching at least just over 2⁶⁴ seconds, about 585 billion years; instants ordered by value across denominators; `Shutter`, an exact fraction of the image period from 0 to 1 (`Shutter::CLOSED`, `Shutter::HALF`); `RenderContext`, an output's rate and shutter (`RenderContext::live`, its shutter closed); `TemporalSupport`, a box's, a point by default; each refused value named (`VisualError::InvalidInstant`, `VisualError::InvalidShutter`). Not yet used by the visual box contract (#35 step 21).
+- The square placed by an instant (`Square::placement_at`, `visual-boxes`): where the instant of image `n` places it is where its index does, at every rate, side, cycle, size and index of the visual test matrix (the cycles at both ends of their terms included) and in 2048 random cases, the two placements one body, so that moving the visual box contract to instants (#35 step 21) changes no bit.
 
 ## [0.41.0] - 2026-12-18
 

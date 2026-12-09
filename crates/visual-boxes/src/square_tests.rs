@@ -4,10 +4,13 @@ use alloc::format;
 use alloc::string::ToString as _;
 use alloc::vec::Vec;
 
-use visual_core::{Image, ImageIndex, ImageRate, ImageSize, SUBPIXELS, Seconds, Trace, VisualBox};
+use visual_core::{
+    Image, ImageIndex, ImageRate, ImageSize, Instant, SUBPIXELS, Seconds, Trace, VisualBox,
+};
 use visual_testkit::generate::{
     rate_terms, seconds_terms, side, small_size, tall_size, u64_edges, wide_size,
 };
+use visual_testkit::matrix::{image_indices, image_rates, image_sizes};
 use visual_testkit::proptest::prelude::{Strategy, prop_oneof};
 use visual_testkit::proptest::test_runner::TestCaseError;
 use visual_testkit::runner::runner;
@@ -706,5 +709,74 @@ fn holds_its_properties_at_random_terms_sizes_and_indices() {
         long.map_err(|error| error.to_string()),
         Ok(()),
         "wide and tall images"
+    );
+}
+
+/// Whether the square placed by the instant of image `index` is where its index places it: the
+/// two formulas of #35 step 21, the index one kept as the oracle until the contract moves.
+fn placed_alike((rate, side, cycle, index, (width, height)): Drawn) -> Result<(), TestCaseError> {
+    let fail = |what: &str| {
+        TestCaseError::fail(format!(
+            "{rate:?} side {side} cycle {cycle:?} image {index} {width}x{height}: {what}"
+        ))
+    };
+    let image_rate = ImageRate::new(rate.0, rate.1).map_err(|_| fail("an invalid rate drawn"))?;
+    let image_size = ImageSize::new(width, height).map_err(|_| fail("an invalid size drawn"))?;
+    let visual = square(image_rate, side, cycle);
+    let by_index = visual.placement(ImageIndex(index), image_size);
+    let by_instant =
+        visual.placement_at(Instant::of_image(image_rate, ImageIndex(index)), image_size);
+    if by_instant == by_index {
+        Ok(())
+    } else {
+        Err(fail(&format!(
+            "{by_instant:?} by its instant, {by_index:?} by its index"
+        )))
+    }
+}
+
+#[test]
+fn is_placed_by_its_instant_where_its_index_places_it_across_the_matrix() {
+    let cycles = [
+        (1, 1),
+        (1001, 1000),
+        (1, 1000),
+        (3600, 1),
+        (u32::MAX, 1),
+        (1, u32::MAX),
+    ];
+    for rate in image_rates() {
+        for side in [0, 1, 30_000, Square::FULL_SIDE] {
+            for cycle in cycles {
+                for size in image_sizes() {
+                    for index in image_indices() {
+                        let drawn = (
+                            (rate.numerator(), rate.denominator()),
+                            side,
+                            cycle,
+                            index.0,
+                            (size.width(), size.height()),
+                        );
+                        assert_eq!(
+                            placed_alike(drawn).map_err(|error| error.to_string()),
+                            Ok(()),
+                            "the matrix"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn is_placed_by_its_instant_where_its_index_places_it_at_random() {
+    let draw = |sizes| (rate_terms(), side(), seconds_terms(), u64_edges(), sizes);
+    let sizes = prop_oneof![small_size(), wide_size(), tall_size()].boxed();
+    let found = runner(2048).run(&draw(sizes), placed_alike);
+    assert_eq!(
+        found.map_err(|error| error.to_string()),
+        Ok(()),
+        "random terms"
     );
 }
