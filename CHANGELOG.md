@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The oracle checks the measurements' fit levels by another algorithm (`measure-spectral.test.ts`): at coherent sampling, the fundamental's amplitude, THD+N, THD and SNR read from a direct Fourier transform agree with the fits within derived bounds, and `spec/measurements.md`, "Independence of the checks", says what each kind of check proves.
 - The test code step holds two classes of defect: `float_equality_gate` refuses a type of the workspace's code that derives `PartialEq` over raw floats (an IEEE equality the `float_cmp` lint cannot see) unless reviewed in `float-equality-reviewed.txt`, and `exported_names_gate` refuses one name exported at the roots of two crates of the audio library unless reviewed in `SHARED_NAMES_REVIEWED`.
 - The math layer step holds what reaches `libm` beyond a direct dependency: `indirect_math_gate` walks the resolved dependency graph and refuses a crate that reaches `libm` through a crate of another project (`num-traits`, a feature of another dependency) rather than through the math layer's crates, naming the shortest path; `box_dependencies_gate` holds each box crate (`BOX_CRATES`) to its library's core alone as a normal or build dependency, `audio-testkit` among what it refuses.
 
