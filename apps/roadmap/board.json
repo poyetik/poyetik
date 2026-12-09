@@ -893,7 +893,7 @@
         },
         {
           "title": "Oracle measurements: measure.ts follows the Rust algorithm almost line for line, so it proves an independent implementation, not an independent algorithm; add a cross-check that computes the levels another way (for example from the windowed spectrum) and say which kind of independence each check gives",
-          "done": false
+          "done": true
         },
         {
           "title": "Browser tests on the developer's machine: the Firefox and WebKit end-to-end tests open the real sound card and disturb audio playing in other browsers; give them a silent output or a fake audio device locally, with a test that proves the emulation is in force",
