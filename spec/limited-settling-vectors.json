@@ -2666,6 +2666,43 @@
       }
     },
     {
+      "name": "48000-standard-slow-release-from-its-peak-1.5ms",
+      "input": {
+        "rate": 48000,
+        "detector": "standard",
+        "lookahead_ms": 1.5,
+        "frequency": 1000,
+        "amplitude": 0.875,
+        "phase": 1.5707963267948966,
+        "frames": 79955
+      },
+      "plan": {
+        "start": 75859,
+        "latency": 78,
+        "frequency": 1000,
+        "within": {
+          "lowest": 0.875,
+          "highest": 0.875
+        },
+        "onset": 0.09070750389433084,
+        "steady": 0,
+        "allowances": {
+          "binary64": {
+            "below": 2.931992065044098e-10,
+            "above": 2.9275127314733695e-10
+          },
+          "binary64-as-binary32": {
+            "below": 1.5675539154761577e-7,
+            "above": 5.2446815451614135e-8
+          },
+          "binary32": {
+            "below": 0.0000016725866125384847,
+            "above": 0.0000015161239723611608
+          }
+        }
+      }
+    },
+    {
       "name": "refused-dc",
       "input": {
         "rate": 48000,
@@ -2708,21 +2745,6 @@
       },
       "plan": {
         "refused": "period-exceeds-window"
-      }
-    },
-    {
-      "name": "refused-release",
-      "input": {
-        "rate": 48000,
-        "detector": "standard",
-        "lookahead_ms": 1.5,
-        "frequency": 1000,
-        "amplitude": 0.89,
-        "phase": 1.5707963267948966,
-        "frames": 4000
-      },
-      "plan": {
-        "refused": "release-not-derived"
       }
     },
     {

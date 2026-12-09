@@ -22,19 +22,21 @@ function input48k(frequency: number, amplitude: number, phase: number, frames: n
 }
 
 describe("the limited-settling vectors' generator", () => {
-  test("chooses three sines per rate and detector, then one refusal of each kind, each named once", () => {
+  test("chooses three sines per rate and detector, the slow release, then one refusal of each kind, each named once", () => {
     const all = chosen(RATES);
-    expect(all).toHaveLength(RATES.length * 3 * 3 + 6);
+    expect(all).toHaveLength(RATES.length * 3 * 3 + 1 + 5);
     expect(BY_NAME.size).toBe(all.length);
     expect(all.slice(-6).map((choice) => [choice.name, choice.frames])).toStrictEqual([
+      ["48000-standard-slow-release-from-its-peak-1.5ms", undefined],
       ["refused-dc", 4000],
       ["refused-nyquist", 4000],
       ["refused-period", 4000],
-      ["refused-release", 4000],
       ["refused-measure", 156],
       ["refused-margin", 4000],
     ]);
-    expect(all.slice(0, -6).filter((choice) => choice.frames !== undefined)).toStrictEqual([]);
+    expect(all.slice(0, -5).filter((choice) => choice.frames !== undefined)).toStrictEqual([]);
+    // 0.875 is exact in binary32, as every rendered input is.
+    expect(named("48000-standard-slow-release-from-its-peak-1.5ms").input).toStrictEqual({ rate: 48_000, detector: "standard", lookahead_ms: 1.5, frequency: 1000, amplitude: 0.875, phase: Math.PI / 2 });
   });
 
   test.each([
@@ -60,16 +62,46 @@ describe("the limited-settling vectors' generator", () => {
     expect([...BY_NAME.keys()].filter((name) => /^(96000|384000)-.*-lowest-5ms$/u.test(name))).toStrictEqual([]);
   });
 
+  /** A plan that starts at `startOf(frames)`, every other field fixed. */
+  const startingAt =
+    (startOf: (frames: number) => number, seen: number[]) =>
+    (input: SettlingInput): SettlingPlan => {
+      seen.push(input.frames);
+      return { start: startOf(input.frames), latency: 7, frequency: input.frequency, within: { lowest: 0.5, highest: 0.5 }, onset: 0, steady: 0, allowances: {} };
+    };
+
   test("renders a case past its start by the tail, found from a plan over the probe's frames", () => {
     const seen: number[] = [];
-    const plan = (input: SettlingInput): SettlingPlan => {
-      seen.push(input.frames);
-      return { start: 123, latency: 7, frequency: input.frequency, within: { lowest: 0.5, highest: 0.5 }, onset: 0, steady: 0, allowances: {} };
-    };
-    const vector = vectorOf(named("8000-standard-lowest-0.5ms"), plan);
-    expect(seen).toStrictEqual([PROBE, 123 + TAIL]);
+    const vector = vectorOf(named("8000-standard-lowest-0.5ms"), startingAt(() => 123, seen));
+    // A start that does not move: the start plus the tail, the fewest frames that hold it.
     expect(vector.input.frames).toBe(123 + TAIL);
     expect(vector.name).toBe("8000-standard-lowest-0.5ms");
+    expect(seen).toStrictEqual([PROBE, 123 + TAIL]);
+  });
+
+  test("finds the fewest frames holding a start that moves later with fewer frames", () => {
+    // A start that falls as the frames grow, as a plan's does: the fewest frames holding it, by
+    // a scan apart.
+    const startOf = (frames: number): number => 30_000 + Math.floor(2e9 / frames);
+    const seen: number[] = [];
+    const vector = vectorOf(named("8000-standard-lowest-0.5ms"), startingAt(startOf, seen));
+    let fewest = startOf(PROBE) + TAIL;
+    while (startOf(fewest) + TAIL > fewest) {
+      fewest += 1;
+    }
+    expect(vector.input.frames).toBe(fewest);
+    expect(vector.plan).toStrictEqual(startingAt(startOf, [])({ ...vector.input }));
+    // The probe, the start plus the tail, then one plan a halving of the interval between
+    // that count and the probe, 20 at most (2^20 > PROBE).
+    expect(seen.slice(0, 2)).toStrictEqual([PROBE, startOf(PROBE) + TAIL]);
+    expect(seen.length).toBeLessThanOrEqual(2 + 20);
+    expect(2 ** 20).toBeGreaterThan(PROBE);
+  });
+
+  test("refuses a case whose probe does not hold its start plus the tail", () => {
+    expect(() => vectorOf(named("8000-standard-lowest-0.5ms"), startingAt(() => PROBE, []))).toThrow(
+      new RangeError(`8000-standard-lowest-0.5ms: ${String(PROBE)} frames do not hold its start plus ${String(TAIL)}`),
+    );
   });
 
   test("keeps a refusal over the probe's frames, and a fixed case's frames", () => {
@@ -87,17 +119,16 @@ describe("the limited-settling vectors' generator", () => {
     expect([
       planOf(input48k(48_000, 1, 0, 4000)),
       planOf(input48k(500, 1, 0, 4000)),
-      planOf(input48k(1000, 0.89, Math.PI / 2, 4000)),
       planOf(input48k(1000, 1, 0, 156)),
       planOf(input48k(1000, 2 ** -126, 0, 4000)),
-    ]).toStrictEqual([{ refused: "not-between-dc-and-nyquist" }, { refused: "period-exceeds-window" }, { refused: "release-not-derived" }, { refused: "not-measurable" }, { refused: "no-margin" }]);
+    ]).toStrictEqual([{ refused: "not-between-dc-and-nyquist" }, { refused: "period-exceeds-window" }, { refused: "not-measurable" }, { refused: "no-margin" }]);
   });
 
   test("tells each refusal by its opening words, and no other", () => {
     expect(REFUSAL_KINDS).toStrictEqual(Object.keys(REFUSALS));
-    expect(REFUSAL_KINDS).toStrictEqual(["not-between-dc-and-nyquist", "period-exceeds-window", "release-not-derived", "not-measurable", "no-margin"]);
+    expect(REFUSAL_KINDS).toStrictEqual(["not-between-dc-and-nyquist", "period-exceeds-window", "not-measurable", "no-margin"]);
     expect(kindOf("the sine, folded to 0 Hz, is not between DC and Nyquist")).toBe("not-between-dc-and-nyquist");
-    expect(kindOf("its onset needs a reduction of 2")).toBe("release-not-derived");
+    expect(() => kindOf("its onset needs a reduction of 2")).toThrow(new TypeError("a refusal of no known kind: its onset needs a reduction of 2"));
     expect(kindOf("it cannot be measured from frame 3")).toBe("not-measurable");
     expect(kindOf("its range leaves the fundamental no margin to be measured")).toBe("no-margin");
     expect(kindOf("a period of the sine (96 frames) does not fit the limiter's window (74 frames)")).toBe("period-exceeds-window");
@@ -143,7 +174,7 @@ describe("the limited-settling vectors' generator", () => {
     expect(lowest(169_667)).toStrictEqual(["169667-standard-lowest-0.5ms", "169667-precise-lowest-0.5ms", "169667-mastering-lowest-0.5ms"]);
   });
 
-  test("writes, for one rate, its nine cases and the six refusals, each planned by the oracle and read back as written", () => {
+  test("writes, for one rate, its nine cases, the slow release and the five refusals, each planned by the oracle and read back as written", () => {
     const vectors = readVectors(settlingVectors({ sample_rates: [8000] }));
     const names = vectors.map((vector): unknown => (typeof vector === "object" && vector !== null ? Reflect.get(vector, "name") : undefined));
     expect(names).toStrictEqual([
@@ -156,10 +187,10 @@ describe("the limited-settling vectors' generator", () => {
       "8000-mastering-lowest-5ms",
       "8000-mastering-near-nyquist-0.5ms",
       "8000-mastering-from-its-peak-1.5ms",
+      "48000-standard-slow-release-from-its-peak-1.5ms",
       "refused-dc",
       "refused-nyquist",
       "refused-period",
-      "refused-release",
       "refused-measure",
       "refused-margin",
     ]);

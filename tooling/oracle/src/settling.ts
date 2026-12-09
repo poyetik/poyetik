@@ -58,7 +58,6 @@ export interface Chosen {
 export const REFUSALS = {
   "not-between-dc-and-nyquist": "the sine, folded to ",
   "period-exceeds-window": "a period of the sine (",
-  "release-not-derived": "its onset needs a reduction of ",
   "not-measurable": "it cannot be measured from frame ",
   "no-margin": "its range leaves the fundamental no margin to be measured",
 } as const;
@@ -67,7 +66,7 @@ export const REFUSALS = {
 export type RefusalKind = keyof typeof REFUSALS;
 
 /** The kinds of {@link REFUSALS}, typed, in its order. */
-export const REFUSAL_KINDS: readonly RefusalKind[] = ["not-between-dc-and-nyquist", "period-exceeds-window", "release-not-derived", "not-measurable", "no-margin"];
+export const REFUSAL_KINDS: readonly RefusalKind[] = ["not-between-dc-and-nyquist", "period-exceeds-window", "not-measurable", "no-margin"];
 
 /** A plan as the file writes it: the oracle's plan's fields, or its refusal's kind. */
 export type SettlingPlan =
@@ -131,7 +130,9 @@ function inTurn<T>(values: readonly [T, ...T[]], index: number): T {
  * whole frequency whose period fits the window (its lookahead held so that the window is at
  * most {@link LOWEST_WINDOW} frames), one at 0.43 of the rate and an amplitude of 4, and one
  * at 0.13 of the rate from its peak, at least the lowest that fits its window, the lookaheads
- * taken in turn ({@link LOOKAHEADS}); then one refusal of each kind, at fixed frames.
+ * taken in turn ({@link LOOKAHEADS}); then a sine whose slow stage decides its start (1 kHz
+ * from its peak at an amplitude of 0.875, at 48 kHz: its onset needs a reduction while the
+ * steady sine needs none); then one refusal of each kind, at fixed frames.
  */
 export function chosen(rates: readonly number[]): readonly Chosen[] {
   const cases: Chosen[] = [];
@@ -166,10 +167,14 @@ export function chosen(rates: readonly number[]): readonly Chosen[] {
     frames,
   });
   cases.push(
+    {
+      name: "48000-standard-slow-release-from-its-peak-1.5ms",
+      input: { rate: 48_000, detector: "standard", lookahead_ms: 1.5, frequency: 1000, amplitude: 0.875, phase: Math.PI / 2 },
+      frames: undefined,
+    },
     refused("refused-dc", 48_000, 1, 0, 4000),
     refused("refused-nyquist", 72_000, 1, 1, 4000),
     refused("refused-period", 500, 1, 0, 4000),
-    refused("refused-release", 1000, 0.89, Math.PI / 2, 4000),
     refused("refused-measure", 1000, 1, 0, 156),
     refused("refused-margin", 1000, 2 ** -126, 0, 4000),
   );
@@ -177,9 +182,15 @@ export function chosen(rates: readonly number[]): readonly Chosen[] {
 }
 
 /**
- * The vector of `chosen`, its plan given by `plan`: at its fixed frames, or at its plan's start
- * plus {@link TAIL} frames, the start found from a plan over {@link PROBE} frames; a case refused
- * over those keeps them.
+ * The vector of `chosen`, its plan given by `plan`: at its fixed frames, a case refused over
+ * {@link PROBE} frames keeping them; otherwise at the fewest frames that hold its plan's start
+ * plus {@link TAIL}. A plan's start depends on the case's frames (the errors it allows grow with
+ * them, and a later start follows from smaller ones): with more frames it starts no later, so a
+ * case's frames hold its start plus the tail from some count on: the start over {@link PROBE}
+ * frames plus the tail when that holds it (a count below it never does, as no plan of fewer
+ * frames starts earlier), else a bisection between that count and {@link PROBE}, whose interval
+ * halves each round, so that it ends within `log2 PROBE` rounds (20).
+ * @throws {RangeError} When {@link PROBE} frames do not hold the start plus the tail.
  */
 export function vectorOf(choice: Chosen, plan: (input: SettlingInput) => SettlingPlan): SettlingVector {
   const at = (frames: number): SettlingVector => {
@@ -190,7 +201,28 @@ export function vectorOf(choice: Chosen, plan: (input: SettlingInput) => Settlin
     return at(choice.frames);
   }
   const probed = at(PROBE);
-  return "start" in probed.plan ? at(probed.plan.start + TAIL) : probed;
+  if (!("start" in probed.plan)) {
+    return probed;
+  }
+  const holds = (vector: SettlingVector): boolean => "start" in vector.plan && vector.plan.start + TAIL <= vector.input.frames;
+  if (!holds(probed)) {
+    throw new RangeError(`${choice.name}: ${String(PROBE)} frames do not hold its start plus ${String(TAIL)}`);
+  }
+  // Most starts do not move: their start plus the tail holds them, one plan more.
+  const first = at(probed.plan.start + TAIL);
+  if (holds(first)) {
+    return first;
+  }
+  let [below, held] = [first.input.frames, probed];
+  while (held.input.frames - below > 1) {
+    const middle = at(Math.floor((below + held.input.frames) / 2));
+    if (holds(middle)) {
+      held = middle;
+    } else {
+      below = middle.input.frames;
+    }
+  }
+  return held;
 }
 
 /** The file's text for `vectors`, as it is committed: two-space JSON and a final newline. */

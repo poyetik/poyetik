@@ -287,22 +287,38 @@ export function slowKeep(rate: number): number {
   return keep(RELEASE_MS, rate) - 4 * UNIT;
 }
 
+/** The slow stage's keep at `rate`, raised by `4u` for the engine's own roundings: the slowest it can fall. */
+export function slowFallKeep(rate: number): number {
+  return keep(RELEASE_MS, rate) + 4 * UNIT;
+}
+
 /**
- * The frames after `settled - 1` from which the fast stage releases to at most
- * `steady + error`, its largest need in the onset `onset` (steps 4 and 5 of
- * {@link limitedPlan}): 0 when the onset needs no more than the steady sine; null when the
- * slow stage's return is not derived (the steady sine needs nothing while its onset does, or
- * the slow stage rises above `steady + error` by frame `settled`).
+ * The most the slow stage's one-pole can stall above a falling held need at `rate`: its two
+ * roundings a frame, contracted by its keep, `2u·(τ + 1)`, `τ` the release in frames.
  */
-export function released(onset: number, steady: number, error: number, rate: number, settled: number): number | null {
+export function slowStall(rate: number): number {
+  return 2 * UNIT * ((RELEASE_MS * rate) / 1000 + 1);
+}
+
+/**
+ * The frames after `settled - 1` from which both release stages are at most
+ * `steady + error`, after an onset whose largest need is `onset` (steps 4 and 5 of
+ * {@link limitedPlan}); 0 when the onset needs no more than the steady sine. The fast stage
+ * decays from at most `onset + error` by `k_f` a frame; the slow stage rises toward the onset
+ * to at most `(onset + error)·(1 - k_s^settled)` by frame `settled - 1`, then falls toward a
+ * held need of at most `steady`, its excess above `steady` contracted by its keep a frame
+ * ({@link slowFallKeep}), less the stall its roundings can leave ({@link slowStall}, part of
+ * `error`); each takes the fewest whole frames that bring it within `steady + error`.
+ */
+export function released(onset: number, steady: number, error: number, rate: number, settled: number): number {
   if (!(onset > steady)) {
     return 0;
   }
-  const slow = (onset + error) * (1 - slowKeep(rate) ** settled);
-  if (steady === 0 || slow > steady + error) {
-    return null;
-  }
-  return Math.ceil(Math.log((onset + error) / (steady + error)) / -Math.log(fastKeep(rate)));
+  const fast = Math.ceil(Math.log((onset + error) / (steady + error)) / -Math.log(fastKeep(rate)));
+  const above = (onset + error) * (1 - slowKeep(rate) ** settled) - steady;
+  const room = error - slowStall(rate);
+  const slow = above > room ? Math.ceil(Math.log(above / room) / -Math.log(slowFallKeep(rate))) : 0;
+  return Math.max(fast, slow);
 }
 
 /**
@@ -422,7 +438,7 @@ export function controlRounding(lookahead: number): number {
  *   step, `2u·(τ + 1)` with `τ` the release in frames.
  */
 export function controlError(interpolator: Interpolator, amplitude: number, frames: number, format: RenderFormat, lookahead: number, rate: number): number {
-  return estimateError(interpolator, amplitude, frames, format) / ceiling() + controlRounding(lookahead) + 2 * UNIT * ((RELEASE_MS * rate) / 1000 + 1);
+  return estimateError(interpolator, amplitude, frames, format) / ceiling() + controlRounding(lookahead) + slowStall(rate);
 }
 
 /**
@@ -482,13 +498,16 @@ export function limitedError(within: Range, allowed: Allowance): number {
  * 3. from `T1 = T - 2 + W` on, the window holds no onset need: the held need lies between
  *    `need(A·R)` and `steady`;
  * 4. the fast stage keeps the largest of the held need and its own decay, `k_f` per frame:
- *    it is at most `steady + ε` from `T1 - 1 + j` on, `j` the fewest frames with
- *    `(onset + ε)·k_f^j ≤ steady + ε` (0 when the onset needs no more than the steady sine),
+ *    it is at most `steady + ε` from `T1 - 1 + j_f` on, `j_f` the fewest frames with
+ *    `(onset + ε)·k_f^j_f ≤ steady + ε` (0 when the onset needs no more than the steady sine),
  *    `k_f` raised by `4u` for its own rounding;
  * 5. the slow stage, a one-pole of the release toward the held need, reaches at most
- *    `(onset + ε)·(1 - k_s^T1)` by `T1` (`k_s` lowered by `4u`), and never rises above the
- *    held need after it: when that exceeds `steady + ε`, or the steady sine needs nothing
- *    while its onset does, its slow return is not derived and the plan is refused;
+ *    `(onset + ε)·(1 - k_s^T1)` by `T1 - 1` (`k_s` lowered by `4u`), then falls toward a held
+ *    need of at most `steady`: its excess `a` above `steady` contracts by `k_s` raised by `4u`
+ *    a frame, and its roundings can stall it `2u·(τ + 1)` above (part of `ε`), so it is at
+ *    most `steady + ε` from `T1 - 1 + j_s` on, `j_s` the fewest frames with
+ *    `a·k_s^j_s ≤ ε - 2u·(τ + 1)`; the released reduction, the larger of both stages, from
+ *    `T1 - 1 + j` on, `j = max(j_f, j_s)` ({@link released});
  * 6. the Hann smoothing averages the last `L` released reductions: the gain is within its
  *    range from `T1 - 1 + j + L - 1` on, and the output holds the sine from the latency on:
  *    the measurement starts at the later of both;
@@ -517,9 +536,6 @@ export function limitedPlan(output: ProtectedOutput, rate: number, frames: numbe
   // The smallest error: the fast stage released to within it is released to within every
   // larger one, so the start holds for every format (step 4).
   const decayed = released(onset, steady, Math.min(...RENDER_FORMATS.map(errorOf)) + margin, rate, settled);
-  if (decayed === null) {
-    return `its onset needs a reduction of ${String(onset)}, the steady sine ${String(steady)}: the slow stage's return is not derived`;
-  }
   const delay = lookahead + delayOf(interpolator);
   const start = Math.max(delay, settled - 1 + decayed + lookahead - 1);
   const measured = Math.min(frames - start, MAX_FRAMES);

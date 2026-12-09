@@ -1142,7 +1142,7 @@
         },
         {
           "title": "Bound the slow stage's return after an onset that needs more than the steady sine, so that the oracle accepts such limited expectations (it refuses them today, e.g. 1 kHz from its peak at amplitude 0.89 or 0.8906)",
-          "done": false
+          "done": true
         },
         {
           "title": "Limiter lookahead set live without a step: held pending while the limiter limits, the last one set counting, and taken at its next rest (its whole control state zero, as in a limiter always at the new lookahead, through a count of the frames since its last need and its last release change, after which every window's release stages are zero), from where it renders bit for bit what a limiter always at it renders, with no click; under continuous limiting it waits (decided 2026-11-19, replacing a second control path started warm, removed); tested against limiters always at each lookahead over seeded sequences of every live setting at every rate, maxima of 0.5, 1 and 5 ms, in both precisions",
