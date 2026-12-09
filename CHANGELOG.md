@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-09
+
 ### Added
 
 - The engine module exports `engine_param` and `engine_change`, which stamp parameter changes at absolute frames in the browser as `audio_host::Engine` does natively (`spec/engine-design.md`, decision 4; #12 step 41): `engine_param` resolves a parameter by its box and its name (UTF-8) into a handle, and `engine_change` stamps a value for one at a frame, with a ramp in microseconds or its parameter's own, the value taken at the parameter's boundary (decision 5) and a ramp beyond the engine's longest taken as the longest. The package's own `WasmEngine.param` and `WasmEngine.change` drive them, not exported until the control boundary carries parameter changes to the worklet (#12 step 17): a name longer than the longest patch a `RangeError` before it is written, a frame or a ramp beyond 64 bits (`MAX_STAMP`) a `RangeError`, and a refusal a `ParamError` carrying the engine's explanation, nothing queued.
