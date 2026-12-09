@@ -1,0 +1,50 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Origin: Ubuntu
+Label: Ubuntu
+Suite: noble-updates
+Version: 24.04
+Codename: noble
+Date: Sat, 14 Nov 2026 19:24:48 UTC
+Architectures: amd64 arm64 armhf i386 ppc64el riscv64 s390x
+Components: main restricted universe multiverse
+Description: Ubuntu Noble Updates
+MD5Sum:
+ d3e75f6fcb0cd1179854d3df6a665bc3          7846364 main/binary-amd64/Packages
+ a847e255cb6e2a18684045a9d95d8067          1791932 main/binary-amd64/Packages.gz
+ e31ed4f22a0b26e5646e47726161486f          1449768 main/binary-amd64/Packages.xz
+ 62ac7cdeeb2d3eacb0017c80bc164697         10671258 universe/binary-amd64/Packages
+ 0de836974416c1a6bea849a2da158765          2178787 universe/binary-amd64/Packages.gz
+ a7cacd1d91a5ae32fe2540cca518f7ec          1712568 universe/binary-amd64/Packages.xz
+SHA1:
+ ee57d4d1a018b8432b411cbc3be9911da6a163b6          7846364 main/binary-amd64/Packages
+ 9a629258cd7b169ce98e4bfe574529b090052b8b          1791932 main/binary-amd64/Packages.gz
+ cccb72726a5dd89e7b98cad9dafd05cd0bc6432f          1449768 main/binary-amd64/Packages.xz
+ 72b6a80de0e19008d9601612edf2ad0f86ff83e2         10671258 universe/binary-amd64/Packages
+ 3ec6e74b7023ded5f74dd52b2f2e2f564576edf9          2178787 universe/binary-amd64/Packages.gz
+ 934974d3807228b5afcbf9a39ce8905acb5fdef7          1712568 universe/binary-amd64/Packages.xz
+SHA256:
+ 813fdadd9b9d8e0e8ff68fa6a7322afe0de115cc19838f89bd94678ff6390b73          7846364 main/binary-amd64/Packages
+ e1e0f535c34472b256112515578148225e5020c08cd771087a8eb11fdddc69d3          1791932 main/binary-amd64/Packages.gz
+ dacadafcd277ddc605dd1763129bc4a3fb3ca44540fb3c2aa84031780d2f4c7b          1449768 main/binary-amd64/Packages.xz
+ a77aeba7445b055b8c953601d9bfbc0db9cd4fbe6b5979e5b4981b757e41e1ed         10671258 universe/binary-amd64/Packages
+ 71ba85634fcf374c2269694bdf01cff094744f239614436a8d9814ba540869d3          2178787 universe/binary-amd64/Packages.gz
+ 1d8859a62d8079f464e13720bb6debbce577ea2bb0542a4483ed28e4ed83c3b6          1712568 universe/binary-amd64/Packages.xz
+Acquire-By-Hash: yes
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCgAdFiEE9uyzdiR07anSG3Aihxkg0ZkbyTwFAmr4tawACgkQhxkg0Zkb
+yTwBgg//RReUJ7sgac3LWvGLWiBCSbRZ/7sVEyf4S+kHP8gnw1RJvs+5unj/7Uhk
+OKxSCgkFjSPjADPjfg6aFtoBVBpYge5a5hXbuCGCkLS9EH3E9dZiiZIR/xlAh4SM
+KHIle4+I9YSGSHEOdhBQJhjkJv2G7HQSngUs/hacvd+rJZveTzkJ5EQ22ydBOtsX
+LNlr3DoCEukSIElTn5w25+qS6jCSqXx9nCkZJm4t42ClOOb73rr5+K+4vhAve6QS
+v1g/uZAbQ8CZcCCgLHr4zZ1az+g4nRs8TqDb95xWdXcA3bzzmPzR1FlEtUMQa79z
+9Xh+yku/K8AieZTNtAS2QASsXH0PDYxYU+bwgTBk3uh4Xm2rMGGgW3yq6tnEdOh7
+Mn94BNVmsblwrDj9fMjotatWt3D7lNjUwZIeKscSagGjwiX+iRsT6w2vDJ/Hhz3b
+UxjOBdXZVT/hKVlji6ZrVeiWPRVtCUkFhV9hvv5+1ta5/7VfeNkV90HghlO1qfKD
+Tsr08h6YcfU80OI4QqpmTEzckvGGUIJl39UZmy+66czpj/TxPMRrWKNeD0MS2kI+
+RJSbxt9qDaVVWLqr9gnuhhAfuLLjs/PQk3zgqMRp7oumrpzPXolvQ9U9RMzt29a8
+ICCjsi30pV+Tp2HW+JRL+p+9mk6O9YisFYQO7fUN9Sdj+MhluS4=
+=HOra
+-----END PGP SIGNATURE-----

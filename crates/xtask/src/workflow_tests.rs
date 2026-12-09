@@ -22,7 +22,7 @@ const MIRI_TIMEOUT_LINE: &str = "    timeout-minutes: ${{ matrix.part == 'miri' 
 /// Workflows that differ from [`QUALITY`] in one way each, with what differs: the forms a
 /// list of refused forms let pass, and more.
 fn workflow_probes() -> Vec<(&'static str, String)> {
-    let sink = "      - name: Start an audio server with a null sink\n        run: |\n          echo 'deb https://snapshot.ubuntu.com/ubuntu/20261115T000000Z noble-updates main universe' | sudo tee /etc/apt/sources.list.d/snapshot.list >/dev/null\n          printf 'Package: *\\nPin: origin \"snapshot.ubuntu.com\"\\nPin-Priority: 1001\\n' | sudo tee /etc/apt/preferences.d/snapshot >/dev/null\n          sudo apt-get update\n          sudo apt-get install --yes --no-install-recommends --allow-downgrades pulseaudio=1:16.1+dfsg1-2ubuntu10.1\n          pulseaudio --start --exit-idle-time=-1\n          pactl load-module module-null-sink sink_name=null\n          pactl set-default-sink null\n          pactl get-default-sink | grep --quiet --line-regexp null || { echo \"::error::no audio sink: Firefox cannot play live (the runner has no sound card)\"; exit 1; }\n";
+    let sink = "      - name: Start an audio server with a null sink\n        run: |\n          pulseaudio --start --exit-idle-time=-1\n          pactl load-module module-null-sink sink_name=null\n          pactl set-default-sink null\n          pactl get-default-sink | grep --quiet --line-regexp null || { echo \"::error::no audio sink: Firefox cannot play live (the runner has no sound card)\"; exit 1; }\n";
     let check = "      - name: cargo xtask check --full --part ${{ matrix.part }}\n        run: cargo xtask check --full --part ${{ matrix.part }}\n";
     let final_check = "      - name: cargo xtask check --full --part final\n";
     vec![
@@ -547,50 +547,59 @@ fn finds_every_spelling_of_an_apt_install() {
 }
 
 #[test]
-fn installs_every_system_package_at_its_version_from_a_fixed_snapshot() {
-    let lines: Vec<&str> = crate::AUDIO_SINK
-        .iter()
-        .chain(crate::SOFTWARE_GPU.iter())
-        .copied()
-        .collect();
-    let source = "https://snapshot.ubuntu.com/ubuntu/20261115T000000Z noble-updates main universe";
-    let added = lines.iter().position(|line| line.contains(source));
-    // Every package the installs bring in, their exact-version dependencies included
-    // (pulseaudio's `libpulse0 (= …)`), taken from the snapshot over a newer one of the
-    // live archive or the runner's image: a pinned package is not a pinned closure.
-    let preferred = lines.iter().position(|line| {
-        line.contains("Pin: origin \"snapshot.ubuntu.com\"")
-            && line.contains("Pin-Priority: 1001")
-            && line.contains("Package: *")
-            && line.contains("/etc/apt/preferences.d/")
-    });
-    let updated = lines.iter().position(|line| *line == "sudo apt-get update");
-    assert!(
-        matches!((added, preferred, updated), (Some(added), Some(preferred), Some(updated)) if added < updated && preferred < updated),
-        "the snapshot is a package source, preferred above every other (a priority above \
-         1000, which also downgrades), before the package lists are updated: {lines:?}"
+fn installs_every_system_package_from_the_cached_copy_of_the_snapshot() {
+    let text = crate::workflow_text();
+    let lines: Vec<&str> = text.iter().map(|line| line.trim()).collect();
+    assert_eq!(
+        install_lines(&lines),
+        Vec::<(&str, Vec<&str>)>::new(),
+        "the workflow installs nothing itself: apt-install does, at the exact versions"
     );
-    let installs = install_lines(&lines);
-    assert_eq!(installs.len(), 2, "pulseaudio and lavapipe: {installs:?}");
-    for (line, words) in installs {
+    for package in crate::asked_packages() {
         assert!(
-            words.contains(&"--allow-downgrades"),
-            "a dependency the image holds newer goes back to the snapshot's: {line}"
+            package
+                .split_once('=')
+                .is_some_and(|(name, version)| !name.is_empty() && !version.is_empty()),
+            "every package installed at an exact version: {package}"
         );
-        let packages: Vec<&str> = words
-            .into_iter()
-            .filter(|word| !word.starts_with('-'))
-            .collect();
-        assert!(!packages.is_empty(), "{line}");
-        for package in packages {
-            assert!(
-                package
-                    .split_once('=')
-                    .is_some_and(|(name, version)| !name.is_empty() && !version.is_empty()),
-                "every package installed at an exact version: {package} in {line}"
-            );
-        }
     }
+    let at = |wanted: &str| lines.iter().position(|line| *line == wanted);
+    let key = concat!(
+        "echo \"key=apt-20261115T000000Z-pulseaudio=1:16.1+dfsg1-2ubuntu10.1-",
+        "mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.4-${",
+        "ImageOS:?}-${",
+        "ImageVersion:?}\" >> \"$GITHUB_OUTPUT\""
+    );
+    let order = [
+        at(key),
+        at("- uses: actions/cache/restore@"),
+        at("echo 'deb [arch=amd64 target=Packages \
+            signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] file:/var/cache/poyetik-apt \
+            noble-updates main universe' | sudo tee /etc/apt/sources.list.d/snapshot.list \
+            >/dev/null"),
+        // Every package the copy holds, the closure's exact-version dependencies included
+        // (pulseaudio's `libpulse0 (= …)`), taken from it over a newer one of the live
+        // archive or the runner's image (a priority above 1000, which also downgrades): a
+        // pinned package is not a pinned closure.
+        at(
+            "printf 'Package: *\\nPin: origin \"\"\\nPin-Priority: 1001\\n' | sudo tee \
+            /etc/apt/preferences.d/snapshot >/dev/null",
+        ),
+        at("cargo xtask apt-install"),
+        at("- uses: actions/cache/save@"),
+        at("- name: Start an audio server with a null sink"),
+    ];
+    assert!(
+        order.iter().all(Option::is_some) && order.is_sorted(),
+        "the key, the restore, the source and its preference, the install, the save, then the \
+         audio server: {order:?}"
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("snapshot.ubuntu.com")),
+        "the snapshot's host is no source of apt: only apt-install fetches from it"
+    );
 }
 
 #[test]
@@ -652,7 +661,7 @@ fn uploads_the_module_of_every_package_that_builds_one() {
 }
 
 #[test]
-fn each_job_installs_the_gpu_driver_exactly_when_one_of_its_parts_requires_it() {
+fn each_job_checks_the_gpu_driver_exactly_when_one_of_its_parts_requires_it() {
     let text = crate::workflow_text();
     let start = |job: &str| {
         text.iter()
@@ -660,10 +669,10 @@ fn each_job_installs_the_gpu_driver_exactly_when_one_of_its_parts_requires_it() 
             .expect("the job is in the workflow")
     };
     let (check, last) = (start("  check:"), start("  final:"));
-    let installs = |lines: &[String]| {
+    let checks = |lines: &[String]| {
         lines
             .iter()
-            .any(|line| line.trim() == crate::SOFTWARE_GPU[0])
+            .any(|line| crate::SOFTWARE_GPU.contains(&line.trim()))
     };
     let requires = |parts: &[crate::Part]| {
         parts.iter().any(|part| {
@@ -686,9 +695,9 @@ fn each_job_installs_the_gpu_driver_exactly_when_one_of_its_parts_requires_it() 
     ];
     for (job, lines, parts) in jobs {
         assert_eq!(
-            installs(lines),
+            checks(lines),
             requires(&parts),
-            "{job}: installs the software GPU exactly when one of its parts requires a driver"
+            "{job}: checks the software GPU exactly when one of its parts requires a driver"
         );
     }
     assert!(

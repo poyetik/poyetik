@@ -1,0 +1,402 @@
+Package: gsettings-desktop-schemas
+Priority: optional
+Section: libs
+Installed-Size: 308
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: all
+Version: 46.1-0ubuntu1
+Depends: dconf-gsettings-backend | gsettings-backend, session-migration
+Breaks: gnome-panel (<< 3.49), gnome-shell (<< 44), libmutter-11-0, metacity (<< 1:3.49)
+Filename: pool/main/g/gsettings-desktop-schemas/gsettings-desktop-schemas_46.1-0ubuntu1_all.deb
+Size: 35644
+MD5sum: 8166799398dce9531e22b132dc43e389
+SHA1: 36b3228c2cae0f8082a0e902d992350fea953693
+SHA256: 4d15441e9197f95b29c0d2845d8fcdbf63fa4ac0c68fb221820ccd24131e3436
+SHA512: 8ea009c1cc5f71e06c774fdf71c27422d155d0cb7bc71267e98f19d3aef2bc63f9471e8acbc01f24a93525b3f1139f67ca2642537387667f3d5ae5d4b050cb70
+Homepage: https://www.gnome.org/
+Description: GSettings desktop-wide schemas
+Description-md5: 97f1d5003d2c7b91b06ad6146ef3c5d4
+Multi-Arch: foreign
+Original-Maintainer: Debian GNOME Maintainers <pkg-gnome-maintainers@lists.alioth.debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Task: ubuntu-desktop-minimal, ubuntu-desktop, ubuntu-wsl, print-server, ubuntu-desktop-raspi, kubuntu-desktop, xubuntu-minimal, xubuntu-desktop, lubuntu-desktop, ubuntustudio-desktop-core, ubuntustudio-desktop, ubuntukylin-desktop, ubuntukylin-desktop-minimal, ubuntu-mate-core, ubuntu-mate-desktop, ubuntu-budgie-desktop-minimal, ubuntu-budgie-desktop, ubuntu-budgie-desktop-raspi, ubuntu-unity-desktop, edubuntu-desktop-gnome-minimal, edubuntu-desktop-gnome-raspi, ubuntucinnamon-desktop-minimal, ubuntucinnamon-desktop-raspi
+
+Package: libmpg123-0t64
+Source: mpg123
+Priority: optional
+Section: libs
+Installed-Size: 391
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 1.32.5-1ubuntu1.1
+Replaces: libmpg123-0
+Provides: libmpg123-0 (= 1.32.5-1ubuntu1.1)
+Depends: libc6 (>= 2.29)
+Breaks: libmpg123-0 (<< 1.32.5-1ubuntu1.1)
+Filename: pool/main/m/mpg123/libmpg123-0t64_1.32.5-1ubuntu1.1_amd64.deb
+Size: 169494
+MD5sum: c989dc23caaf696d2cfeebd8506adc2d
+SHA1: f070cdf3d1f11ce4b3c9f702fb466bcc116eed1b
+SHA256: bbe32128e3358f141f9f58ef6e76a7bef3e07d09165203665d30fdc27372b418
+SHA512: 5b4cbf02717fbd4d332cc99a93b2f033771a0ad65a0d13388fe3cd5d6ddfb6c295f8939c0245c58a3722ff67b4bcfbddf58bfd1b29b495fd84b130c3624cf60e
+Homepage: http://mpg123.org/
+Description: MPEG layer 1/2/3 audio decoder (shared library)
+Description-md5: 1276b7844767994704f7fabf86811e9b
+Multi-Arch: same
+Original-Maintainer: Debian Multimedia Maintainers <debian-multimedia@lists.debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Task: ubuntu-desktop-minimal, ubuntu-desktop, ubuntu-desktop-raspi, kubuntu-desktop, xubuntu-minimal, xubuntu-desktop, lubuntu-desktop, ubuntustudio-desktop-core, ubuntustudio-desktop, ubuntukylin-desktop, ubuntukylin-desktop-minimal, ubuntu-mate-core, ubuntu-mate-desktop, ubuntu-budgie-desktop-minimal, ubuntu-budgie-desktop, ubuntu-budgie-desktop-raspi, ubuntu-unity-desktop, edubuntu-desktop-gnome-minimal, edubuntu-desktop-gnome-raspi, ubuntucinnamon-desktop-minimal, ubuntucinnamon-desktop-raspi
+
+Package: liborc-0.4-0t64
+Source: orc
+Priority: optional
+Section: libs
+Installed-Size: 787
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 1:0.4.38-1ubuntu0.1
+Replaces: liborc-0.4-0
+Provides: liborc-0.4-0 (= 1:0.4.38-1ubuntu0.1)
+Depends: libc6 (>= 2.38)
+Breaks: liborc-0.4-0 (<< 1:0.4.38-1ubuntu0.1)
+Filename: pool/main/o/orc/liborc-0.4-0t64_0.4.38-1ubuntu0.1_amd64.deb
+Size: 207380
+MD5sum: e3c035edc1b80991606f663892d730c8
+SHA1: a9830dba0c23c503ad93567ce5a0d23c688b9b3b
+SHA256: a546ca6e237748693596ba469e84a2e0581bc39113abc62b718931df00a4c682
+SHA512: f60c25a3f82b07f8b1a7cd01fe8883323fea7e52bc84c1be762704846775b5017d92f69fa209f998db9233aeafa4bac51d88487145f3136b2a61cb7d2a7e1e02
+Homepage: https://cgit.freedesktop.org/gstreamer/orc
+Description: Library of Optimized Inner Loops Runtime Compiler
+Description-md5: 9d0d502b84711965362c2261cc943821
+Multi-Arch: same
+Original-Maintainer: Maintainers of GStreamer packages <orc@packages.debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Task: ubuntu-desktop-minimal, ubuntu-desktop, ubuntu-desktop-raspi, kubuntu-desktop, xubuntu-minimal, xubuntu-desktop, lubuntu-desktop, ubuntustudio-desktop-core, ubuntustudio-desktop, ubuntukylin-desktop, ubuntukylin-desktop-minimal, ubuntu-mate-core, ubuntu-mate-desktop, ubuntu-budgie-desktop-minimal, ubuntu-budgie-desktop, ubuntu-budgie-desktop-raspi, ubuntu-unity-desktop, edubuntu-desktop-gnome-minimal, edubuntu-desktop-gnome-raspi, ubuntucinnamon-desktop-minimal, ubuntucinnamon-desktop-raspi
+
+Package: libpulse0
+Source: pulseaudio
+Priority: optional
+Section: libs
+Installed-Size: 923
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 1:16.1+dfsg1-2ubuntu10.1
+Suggests: pulseaudio
+Depends: libapparmor1 (>= 2.7.0~beta1+bzr1772), libasyncns0 (>= 0.3), libc6 (>= 2.38), libdbus-1-3 (>= 1.9.14), libsndfile1 (>= 1.0.20), libsystemd0, libx11-6, libx11-xcb1 (>= 2:1.8.7), libxcb1
+Filename: pool/main/p/pulseaudio/libpulse0_16.1+dfsg1-2ubuntu10.1_amd64.deb
+Size: 292098
+MD5sum: b2e6a8403f1098f5840db2bd1f3cf269
+SHA1: f926652c492799d025647edc718753ddbeda56df
+SHA256: b8d52aa6c2f74ae99e749c9f98d6ad2dbf924fd422371ac469725245cdd919fc
+SHA512: 9a9a2151dbcc56bec6428cc88ea52a03d64374f8fb8bf89a1492b3a041fbc35253569ee057c75513d7f05cd5282bde860d795d21e3f5cd0d8c29388df3fb1896
+Homepage: https://www.pulseaudio.org
+Description: PulseAudio client libraries
+Description-md5: 35e72b270b48ab0d62d3de88ca26f71b
+Multi-Arch: same
+Original-Maintainer: Pulseaudio maintenance team <pkg-pulseaudio-devel@lists.alioth.debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Task: ubuntu-desktop-minimal, ubuntu-desktop, ubuntu-desktop-raspi, kubuntu-desktop, xubuntu-minimal, xubuntu-desktop, lubuntu-desktop, ubuntustudio-desktop-core, ubuntustudio-desktop, ubuntukylin-desktop, ubuntukylin-desktop-minimal, ubuntu-mate-core, ubuntu-mate-desktop, ubuntu-budgie-desktop-minimal, ubuntu-budgie-desktop, ubuntu-budgie-desktop-raspi, ubuntu-unity-desktop, edubuntu-desktop-gnome-minimal, edubuntu-desktop-gnome-raspi, ubuntucinnamon-desktop-minimal, ubuntucinnamon-desktop-raspi
+
+Package: librsvg2-2
+Source: librsvg
+Priority: optional
+Section: libs
+Installed-Size: 6631
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 2.58.0+dfsg-1ubuntu0.1
+Recommends: librsvg2-common
+Suggests: librsvg2-bin
+Depends: libc6 (>= 2.38), libcairo-gobject2 (>= 1.10.0), libcairo2 (>= 1.15.8), libgcc-s1 (>= 4.2), libgdk-pixbuf-2.0-0 (>= 2.25.2), libglib2.0-0t64 (>= 2.54.0), libpango-1.0-0 (>= 1.48.11), libpangocairo-1.0-0 (>= 1.48.11), libxml2 (>= 2.9.0)
+Filename: pool/main/libr/librsvg/librsvg2-2_2.58.0+dfsg-1ubuntu0.1_amd64.deb
+Size: 2140940
+MD5sum: 4dbd0a243f7cfe428d0f647aa133d76c
+SHA1: a7141b16e0fc2b5a272db20b1cb6bd6d77db9318
+SHA256: 47aa51a12ecc102b6dc867fe34319fcf6fa590c44bd8a3e22a2c473f3b8dd875
+SHA512: f7f65810be3a4c094fe760001831526292d2b1dc4f0d972da5dca07cae97e6286afcaabc9f3765f5cc8fbb30f296fb5f1aa007a9f6aef0c34d3cf3c5feb1fa1a
+Homepage: https://wiki.gnome.org/Projects/LibRsvg
+Description: SAX-based renderer library for SVG files (runtime)
+Description-md5: 5955c666a37a7cde845fec0579db4217
+Multi-Arch: same
+Original-Maintainer: Debian GNOME Maintainers <pkg-gnome-maintainers@lists.alioth.debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Task: ubuntu-desktop-minimal, ubuntu-desktop, ubuntu-wsl, ubuntu-desktop-raspi, kubuntu-desktop, xubuntu-minimal, xubuntu-desktop, lubuntu-desktop, ubuntustudio-desktop-core, ubuntustudio-desktop, ubuntukylin-desktop, ubuntukylin-desktop-minimal, ubuntu-mate-core, ubuntu-mate-desktop, ubuntu-budgie-desktop-minimal, ubuntu-budgie-desktop, ubuntu-budgie-desktop-raspi, ubuntu-unity-desktop, edubuntu-desktop-gnome-minimal, edubuntu-desktop-gnome-raspi, ubuntucinnamon-desktop-minimal, ubuntucinnamon-desktop-raspi
+
+Package: libsoup-3.0-0
+Source: libsoup3
+Priority: optional
+Section: libs
+Installed-Size: 711
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 3.4.4-5ubuntu0.11
+Depends: glib-networking, libsoup-3.0-common, libbrotli1 (>= 0.6.0), libc6 (>= 2.38), libglib2.0-0t64 (>= 2.79.0), libgssapi-krb5-2 (>= 1.17), libnghttp2-14 (>= 1.50.0), libpsl5t64 (>= 0.16.0), libsqlite3-0 (>= 3.5.9), zlib1g (>= 1:1.2.0)
+Filename: pool/main/libs/libsoup3/libsoup-3.0-0_3.4.4-5ubuntu0.11_amd64.deb
+Size: 292296
+MD5sum: 8b213bc20fd1f6970490d465d93a2fd6
+SHA1: 92e2e2646f89be08fe30a6f20b6e9ac9236c249e
+SHA256: 9064c04e9cf76539b8d9e47a06ef0c7cdbed201e83c9d2f8a390498e07115a84
+SHA512: 5470e9e0f9b57504d951670c73778c25b60900676c1edf9bd704feaa383e6daa6c007eed6b4baf5882a392566f7770ab107ce64ccc7eb035983d1d56796cbc7a
+Homepage: https://wiki.gnome.org/Projects/libsoup
+Description: HTTP library implementation in C -- Shared library
+Description-md5: 02967e35400889649f0f7276362c0c3f
+Multi-Arch: same
+Original-Maintainer: Debian GNOME Maintainers <pkg-gnome-maintainers@lists.alioth.debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Task: ubuntu-desktop-minimal, ubuntu-desktop, print-server, ubuntu-desktop-raspi, kubuntu-desktop, xubuntu-minimal, xubuntu-desktop, lubuntu-desktop, ubuntustudio-desktop-core, ubuntustudio-desktop, ubuntukylin-desktop, ubuntukylin-desktop-minimal, ubuntu-mate-core, ubuntu-mate-desktop, ubuntu-budgie-desktop-minimal, ubuntu-budgie-desktop, ubuntu-budgie-desktop-raspi, ubuntu-unity-desktop, edubuntu-desktop-gnome-minimal, edubuntu-desktop-gnome-raspi, ubuntucinnamon-desktop-minimal, ubuntucinnamon-desktop-raspi
+
+Package: libsoup-3.0-common
+Source: libsoup3
+Priority: optional
+Section: devel
+Installed-Size: 48
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: all
+Version: 3.4.4-5ubuntu0.11
+Filename: pool/main/libs/libsoup3/libsoup-3.0-common_3.4.4-5ubuntu0.11_all.deb
+Size: 12970
+MD5sum: f99ae68300c689ef762117678b9adf3e
+SHA1: 5397fe84b29448d9cb24cb9b14c8c374e2fd4e60
+SHA256: 69a9d7f10bfb61dbb1e8a299b77d9a3a5cff90d71dcad313b764e56efea1278f
+SHA512: 55e60e10bd655019533749dbf81d94af4acc2368f12eb207f2cf3a044449df093172636d2842654dbd7b622422b0f00ad9501cbf395853a1856aac5ef3d18c46
+Homepage: https://wiki.gnome.org/Projects/libsoup
+Description: HTTP library implementation in C -- Common files
+Description-md5: 80441f36737c543d3dd4298839031883
+Multi-Arch: foreign
+Original-Maintainer: Debian GNOME Maintainers <pkg-gnome-maintainers@lists.alioth.debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Task: ubuntu-desktop-minimal, ubuntu-desktop, print-server, ubuntu-desktop-raspi, kubuntu-desktop, xubuntu-minimal, xubuntu-desktop, lubuntu-desktop, ubuntustudio-desktop-core, ubuntustudio-desktop, ubuntukylin-desktop, ubuntukylin-desktop-minimal, ubuntu-mate-core, ubuntu-mate-desktop, ubuntu-budgie-desktop-minimal, ubuntu-budgie-desktop, ubuntu-budgie-desktop-raspi, ubuntu-unity-desktop, edubuntu-desktop-gnome-minimal, edubuntu-desktop-gnome-raspi, ubuntucinnamon-desktop-minimal, ubuntucinnamon-desktop-raspi
+
+Package: libvpx9
+Source: libvpx
+Priority: optional
+Section: libs
+Installed-Size: 3349
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 1.14.0-1ubuntu2.3
+Depends: libc6 (>= 2.34)
+Filename: pool/main/libv/libvpx/libvpx9_1.14.0-1ubuntu2.3_amd64.deb
+Size: 1143252
+MD5sum: ff5a4bdc9f3f5f29baa4637322825fad
+SHA1: 0dc99884a0396fef0a734bf84900350d0277a59e
+SHA256: a8555944c01f7308f3436b6f109328ebe680969e72066eab0a1f4c82a95e1740
+SHA512: 80ea9b31d3ac6f2cb867297e86a8957c0b906e1f4360fa582e6cc4dfd366af1e9d928d5f3c40f2fec34abd1cd4ddfef2c0d04bcc0f439c2e839dbfef1c1a8917
+Homepage: https://www.webmproject.org
+Description: VP8 and VP9 video codec (shared library)
+Description-md5: 9cee3076e27a3ba8414aeb5e611c4e9f
+Multi-Arch: same
+Original-Maintainer: Debian Multimedia Maintainers <debian-multimedia@lists.debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Task: ubuntu-desktop-minimal, ubuntu-desktop, ubuntu-desktop-raspi, kubuntu-desktop, xubuntu-minimal, xubuntu-desktop, lubuntu-desktop, ubuntustudio-desktop-core, ubuntustudio-desktop, ubuntukylin-desktop, ubuntukylin-desktop, ubuntukylin-desktop-minimal, ubuntu-mate-core, ubuntu-mate-desktop, ubuntu-budgie-desktop-minimal, ubuntu-budgie-desktop, ubuntu-budgie-desktop-raspi, ubuntu-unity-desktop, edubuntu-desktop-gnome-minimal, edubuntu-desktop-gnome-raspi, ubuntucinnamon-desktop-minimal, ubuntucinnamon-desktop-raspi
+
+Package: mesa-vulkan-drivers
+Source: mesa
+Priority: optional
+Section: libs
+Installed-Size: 96231
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 25.2.8-0ubuntu0.24.04.4
+Provides: vulkan-icd
+Depends: libvulkan1, libc6 (>= 2.38), libdrm-amdgpu1 (>= 2.4.125-1), libdrm2 (>= 2.4.125-1), libelf1t64 (>= 0.142), libexpat1 (>= 2.0.1), libgcc-s1 (>= 4.2), libllvm20, libstdc++6 (>= 13.1), libwayland-client0 (>= 1.20.0), libx11-xcb1 (>= 2:1.8.7), libxcb-dri3-0 (>= 1.13), libxcb-present0, libxcb-randr0 (>= 1.13), libxcb-shm0, libxcb-sync1, libxcb-xfixes0, libxcb1 (>= 1.9.2), libxshmfence1, libzstd1 (>= 1.5.5), zlib1g (>= 1:1.1.4)
+Filename: pool/main/m/mesa/mesa-vulkan-drivers_25.2.8-0ubuntu0.24.04.4_amd64.deb
+Size: 17496794
+MD5sum: 5e700ff7187a164e7ae2350f8270f1b6
+SHA1: f735ff0057ec64546eec3080e2ffcd5ea7fefd45
+SHA256: a4ec58cb952b4e2a8b7c7a9b4ea80fa3d2914e347ad13b11dfb67518b409fb57
+SHA512: 24ec69f993e024a57ec5fe9497a7838f7aad52bbfe65f1f07e72146d8003e5854b6b5aff1f2b4c2edb8d2b672a928ccc9790ec92a3f947715e6d0c1b7cd9c80e
+Homepage: https://mesa3d.org/
+Description: Mesa Vulkan graphics drivers
+Description-md5: de68f7559174261711b175701783338c
+Multi-Arch: same
+Original-Maintainer: Debian X Strike Force <debian-x@lists.debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Task: ubuntu-desktop-minimal, ubuntu-desktop, ubuntu-wsl, ubuntu-desktop-raspi, kubuntu-desktop, xubuntu-minimal, xubuntu-desktop, lubuntu-desktop, ubuntustudio-desktop-core, ubuntustudio-desktop, ubuntukylin-desktop, ubuntukylin-desktop-minimal, ubuntu-mate-core, ubuntu-mate-desktop, ubuntu-budgie-desktop-minimal, ubuntu-budgie-desktop, ubuntu-budgie-desktop-raspi, ubuntu-unity-desktop, edubuntu-desktop-gnome-minimal, edubuntu-desktop-gnome-raspi, ubuntucinnamon-desktop-minimal, ubuntucinnamon-desktop-raspi
+
+Package: ocl-icd-libopencl1
+Source: ocl-icd
+Priority: extra
+Section: libs
+Installed-Size: 140
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 2.3.2-1build1
+Replaces: amd-app, libopencl1, nvidia-libopencl1-dev
+Suggests: opencl-icd
+Provides: libopencl-1.1-1, libopencl-1.2-1, libopencl-2.0-1, libopencl-2.1-1, libopencl-2.2-1, libopencl-3.0-1, libopencl1
+Depends: libc6 (>= 2.34)
+Conflicts: amd-app, libopencl1, nvidia-libopencl1-dev
+Filename: pool/main/o/ocl-icd/ocl-icd-libopencl1_2.3.2-1build1_amd64.deb
+Size: 38530
+MD5sum: f77cac02a9cce384e1929e1fc52feebe
+SHA1: d3aa58461413c80c788075966a9f35dc6eca9b4f
+SHA256: 6d98029b06335bc23166834719ac5e697bcb4a136b40eebc263dfe481e05839b
+SHA512: f7652715779541bb781d267b7d29aa842fc21e13658208d5fb8a96faff8f399ca3ce957188400d83b452cff5f159ce6c9487633656bcc2a3e859ea5f98cc5fd5
+Homepage: https://github.com/OCL-dev/ocl-icd
+Description: Generic OpenCL ICD Loader
+Description-md5: 252e69db51366c895c699908fd2561ed
+Multi-Arch: same
+Original-Maintainer: Debian OpenCL Maintainers <pkg-opencl-devel@lists.alioth.debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Task: kubuntu-desktop, xubuntu-minimal, xubuntu-desktop, lubuntu-desktop, ubuntustudio-desktop-core, ubuntustudio-desktop, ubuntukylin-desktop, ubuntukylin-desktop-minimal, ubuntu-mate-core, ubuntu-mate-desktop, ubuntu-budgie-desktop-minimal, ubuntu-budgie-desktop, ubuntu-budgie-desktop-raspi, ubuntu-unity-desktop, edubuntu-desktop-gnome, edubuntu-desktop-gnome-raspi, ubuntucinnamon-desktop-minimal, ubuntucinnamon-desktop
+
+Package: libjxl0.7
+Source: jpeg-xl
+Priority: optional
+Section: universe/libs
+Installed-Size: 3596
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 0.7.0-10.2ubuntu6.1
+Depends: libbrotli1 (>= 0.6.0), libc6 (>= 2.38), libgcc-s1 (>= 3.4), libhwy1t64 (>= 0.16.0), liblcms2-2 (>= 2.13), libstdc++6 (>= 12)
+Filename: pool/universe/j/jpeg-xl/libjxl0.7_0.7.0-10.2ubuntu6.1_amd64.deb
+Size: 1001370
+MD5sum: fc7f390b8fd86a738789851017e84c6d
+SHA1: f5ad85a19508b0ca5c92cf19d69a98263888b13d
+SHA256: dc4a6436f7ab5e887c157d70a2784494be0db43b55fbb3a00d87d6385057f51d
+SHA512: 796029bae95c0d57ced6c34290d69ca1a166c004c9258a00346f3aa0b6cb9b2b28bf01a3a99742115455f0cb1a013e43a1a6c2ac1b07a09d17f303147c7f8d90
+Homepage: https://github.com/libjxl/libjxl
+Description: JPEG XL Image Coding System - "JXL" (shared libraries)
+Description-md5: 944b209f63240a6ed87a3f696edc166e
+Multi-Arch: same
+Original-Maintainer: Debian PhotoTools Maintainers <pkg-phototools-devel@lists.alioth.debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Task: kubuntu-desktop, xubuntu-desktop, lubuntu-desktop, ubuntustudio-desktop, ubuntukylin-desktop, ubuntukylin-desktop, ubuntukylin-desktop-minimal, ubuntu-mate-core, ubuntu-mate-desktop, ubuntu-budgie-desktop, ubuntu-budgie-desktop-raspi, edubuntu-desktop-gnome-minimal, edubuntu-desktop-gnome, edubuntu-desktop-gnome-raspi, ubuntucinnamon-desktop-minimal, ubuntucinnamon-desktop, ubuntucinnamon-desktop, ubuntucinnamon-desktop-raspi
+
+Package: libva-drm2
+Source: libva
+Priority: optional
+Section: universe/libs
+Installed-Size: 45
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 2.20.0-2ubuntu0.2
+Depends: libc6 (>= 2.34), libdrm2 (>= 2.4.60), libva2 (>= 2.20.0), libva2 (<< 2.20.0.1)
+Filename: pool/universe/libv/libva/libva-drm2_2.20.0-2ubuntu0.2_amd64.deb
+Size: 7124
+MD5sum: 1dad0d6c6009c328a1544e513a0e28a4
+SHA1: e6ea043cc6fa99455d4569f6237b6872a89ca390
+SHA256: 7919c889e0bc8221dcfb595bc0707959354a5404cc1d9b818f85fc43914ca0d4
+SHA512: ca0359c96533c84e59046a6665718db749152e9ee76123bf91b343dc28f9761b8b1e54cd8b30714db2e8b8025f91bb3dd4a3fcedf897cf00447a6f3d71c2e32b
+Homepage: https://github.com/intel/libva
+Description: Video Acceleration (VA) API for Linux -- DRM runtime
+Description-md5: d5921cff6033884644f622b92b9c0ea8
+Multi-Arch: same
+Original-Maintainer: Debian Multimedia Maintainers <debian-multimedia@lists.debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Task: kubuntu-desktop, xubuntu-minimal, xubuntu-desktop, lubuntu-desktop, ubuntustudio-desktop-core, ubuntustudio-desktop, ubuntukylin-desktop, ubuntukylin-desktop, ubuntukylin-desktop-minimal, ubuntu-mate-core, ubuntu-mate-desktop, ubuntu-budgie-desktop-minimal, ubuntu-budgie-desktop, ubuntu-budgie-desktop-raspi, ubuntu-unity-desktop, edubuntu-desktop-gnome, edubuntu-desktop-gnome-raspi, ubuntucinnamon-desktop-minimal, ubuntucinnamon-desktop
+
+Package: libva-x11-2
+Source: libva
+Priority: optional
+Section: universe/libs
+Installed-Size: 57
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 2.20.0-2ubuntu0.2
+Depends: libc6 (>= 2.33), libdrm2 (>= 2.4.60), libva2 (>= 2.20.0), libva2 (<< 2.20.0.1), libx11-6 (>= 2:1.4.99.1), libx11-xcb1 (>= 2:1.8.7), libxcb-dri3-0, libxcb1, libxext6, libxfixes3
+Filename: pool/universe/libv/libva/libva-x11-2_2.20.0-2ubuntu0.2_amd64.deb
+Size: 12028
+MD5sum: 42df1dcf4fa7b4d9be7e7d0c033c7090
+SHA1: a28b5a0946084f6fd6be1df96bcaecf099fa0de9
+SHA256: 9b13aaf035c6b607885ffaa6688866cf3cb720637909c7c0c9d3bedcd1d723cf
+SHA512: 70a12f301cf358fecb701dba0ccbb88e620bcbc5bde682e9909f419672bb1dbc20d249f862eaabf7166a5f94c3adf3df00cafbdf86e2e168035865d91eec95da
+Homepage: https://github.com/intel/libva
+Description: Video Acceleration (VA) API for Linux -- X11 runtime
+Description-md5: fc57e085827316d46f6af4246a506efa
+Multi-Arch: same
+Original-Maintainer: Debian Multimedia Maintainers <debian-multimedia@lists.debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Task: kubuntu-desktop, xubuntu-minimal, xubuntu-desktop, lubuntu-desktop, ubuntustudio-desktop-core, ubuntustudio-desktop, ubuntukylin-desktop, ubuntukylin-desktop, ubuntukylin-desktop-minimal, ubuntu-mate-core, ubuntu-mate-desktop, ubuntu-budgie-desktop-minimal, ubuntu-budgie-desktop, ubuntu-budgie-desktop-raspi, ubuntu-unity-desktop, edubuntu-desktop-gnome, edubuntu-desktop-gnome-raspi, ubuntucinnamon-desktop-minimal, ubuntucinnamon-desktop
+
+Package: libva2
+Source: libva
+Priority: optional
+Section: universe/libs
+Installed-Size: 219
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 2.20.0-2ubuntu0.2
+Recommends: va-driver-all | va-driver
+Provides: libva-driver-abi-1.0, libva-driver-abi-1.17, libva-driver-abi-1.18, libva-driver-abi-1.19, libva-driver-abi-1.20, libva-driver-abi-1.8
+Depends: libc6 (>= 2.38)
+Filename: pool/universe/libv/libva/libva2_2.20.0-2ubuntu0.2_amd64.deb
+Size: 66362
+MD5sum: 1284b7fdaaad55d3feea0abd8e9cc570
+SHA1: 1f29b71ee37f13ad727132755c22628860ab4bb0
+SHA256: a8ff8d3d16dba715cd24d67c0f8787016194fcee0dee20344a92d057577c0b40
+SHA512: 18667d4e463fbce2511b223926ff1a74a528866afca174af316a1b9d993de64e1829c94ce5f60964ff91f06d6a76453e51d376a749fb1e559044eb2156963be3
+Homepage: https://github.com/intel/libva
+Description: Video Acceleration (VA) API for Linux -- runtime
+Description-md5: 20074d33b9248804eb2fa6108a8c34c8
+Multi-Arch: same
+Original-Maintainer: Debian Multimedia Maintainers <debian-multimedia@lists.debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Task: kubuntu-desktop, xubuntu-minimal, xubuntu-desktop, lubuntu-desktop, ubuntustudio-desktop-core, ubuntustudio-desktop, ubuntukylin-desktop, ubuntukylin-desktop, ubuntukylin-desktop-minimal, ubuntu-mate-core, ubuntu-mate-desktop, ubuntu-budgie-desktop-minimal, ubuntu-budgie-desktop, ubuntu-budgie-desktop-raspi, ubuntu-unity-desktop, edubuntu-desktop-gnome, edubuntu-desktop-gnome-raspi, ubuntucinnamon-desktop-minimal, ubuntucinnamon-desktop
+
+Package: pulseaudio
+Priority: optional
+Section: universe/sound
+Installed-Size: 4416
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 1:16.1+dfsg1-2ubuntu10.1
+Recommends: rtkit, default-logind | logind, dbus-user-session
+Suggests: udev, pavumeter, pavucontrol, paprefs
+Depends: libapparmor1 (>= 2.6~devel), libasound2t64 (>= 1.2.1.1), libc6 (>= 2.38), libcap2 (>= 1:2.10), libdbus-1-3 (>= 1.9.14), libfftw3-single3 (>= 3.3.10), libgcc-s1 (>= 3.3.1), libglib2.0-0t64 (>= 2.32.0), libgstreamer-plugins-base1.0-0 (>= 1.10.0), libgstreamer1.0-0 (>= 1.14.0), libice6 (>= 1:1.0.0), libltdl7 (>= 2.4.7), liborc-0.4-0t64 (>= 1:0.4.34), libpulse0 (= 1:16.1+dfsg1-2ubuntu10.1), libsm6, libsnapd-glib-2-1 (>= 1.49), libsndfile1 (>= 1.0.20), libsoxr0 (>= 0.1.1), libspeexdsp1 (>= 1.2.1), libstdc++6 (>= 11), libsystemd0, libtdb1 (>= 1.2.7+git20101214), libudev1 (>= 183), libwebrtc-audio-processing1, libwrap0 (>= 7.6-4~), libx11-6 (>= 2:1.7.0), libx11-xcb1 (>= 2:1.8.7), libxcb1, libxtst6, adduser, lsb-base (>= 3.2-13), libasound2-plugins, pulseaudio-utils
+Pre-Depends: init-system-helpers (>= 1.54~)
+Filename: pool/universe/p/pulseaudio/pulseaudio_16.1+dfsg1-2ubuntu10.1_amd64.deb
+Size: 884262
+MD5sum: a420a06dd9410292712909d0da192061
+SHA1: 662d69427e7fcaefec88881cd426dbcb08355237
+SHA256: d26b78e296e1efab12e35a2674b8e698966efd9c194cf840f7b00f8eb64e38c1
+SHA512: ff8689c53a6b81defaf91b402a99a0f3a09438809ce8786b8710844776e6b89cb5ecef95772b65674b7cdb72de61992caf82b28acacf1a8cfd8744deb49222f8
+Homepage: https://www.pulseaudio.org
+Description: PulseAudio sound server
+Description-md5: a2ee3fee2e11cc71ad79be77e61157b3
+Multi-Arch: foreign
+Original-Maintainer: Pulseaudio maintenance team <pkg-pulseaudio-devel@lists.alioth.debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Task: xubuntu-minimal, xubuntu-desktop, ubuntukylin-desktop, ubuntukylin-desktop, ubuntukylin-desktop-minimal, ubuntu-unity-desktop
+
+Package: pulseaudio-utils
+Source: pulseaudio
+Priority: optional
+Section: universe/sound
+Installed-Size: 332
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 1:16.1+dfsg1-2ubuntu10.1
+Replaces: pulseaudio (<< 14.2-3~)
+Suggests: avahi-daemon, pulseaudio
+Depends: libc6 (>= 2.38), libpulse0 (= 1:16.1+dfsg1-2ubuntu10.1), libsndfile1 (>= 1.0.20), libx11-6, libx11-xcb1 (>= 2:1.8.7), libxcb1
+Breaks: pulseaudio (<< 14.2-3~)
+Filename: pool/universe/p/pulseaudio/pulseaudio-utils_16.1+dfsg1-2ubuntu10.1_amd64.deb
+Size: 73494
+MD5sum: 94a90d94af8929d3886aa330fe6d4cc2
+SHA1: 001ee6a02b1566bb583bf03a40c4eff995b242e5
+SHA256: 3a6ade107e69849d3d98c592c8d16844fae449aa29cfc98c7b64c7dbe36a6d29
+SHA512: 8f35bfcf8ae4fc3df6659b5da71df62e9a91345ba55ce6ea2d0151784ce90a27c5825fc4ab0d9b740389fce2a5185b659d53abf6fc767dbf2a777892ad659a46
+Homepage: https://www.pulseaudio.org
+Description: Command line tools for the PulseAudio sound server
+Description-md5: 529bcaa1577180df5c1fd86082900a06
+Original-Maintainer: Pulseaudio maintenance team <pkg-pulseaudio-devel@lists.alioth.debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Task: xubuntu-minimal, xubuntu-desktop, ubuntustudio-desktop, ubuntukylin-desktop, ubuntukylin-desktop, ubuntukylin-desktop-minimal, ubuntu-unity-desktop

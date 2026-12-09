@@ -8,6 +8,7 @@ use std::path::Path;
 
 use crate::{
     actions::{committed, git_output, pre_push, read_file, run_steps, run_steps_then, say},
+    apt::apt_install,
     changes::{native_parts, rust_test_code, spent_base},
     commits::{ci_outputs, ci_parts, commit_msg_gate},
     corpus::corpus_steps,
@@ -27,7 +28,7 @@ use crate::{
 
 /// Usage of the `xtask` command, in the order of its first line.
 pub const USAGE: &str = "\
-usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list [--full [--parts]]|mutants <target>|bless [<option>...]|bless-benchmarks|commit-msg <file>|pre-push [pair...]|ci-parts <event> <message> <parts>|help>
+usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list [--full [--parts]]|mutants <target>|bless [<option>...]|bless-benchmarks|commit-msg <file>|pre-push [pair...]|ci-parts <event> <message> <parts>|apt-install|help>
   check [--full]        run every quality check, stopping at the first failure;
                         mutation testing covers the changes. Rust: the changes since
                         the merge base with the upstream, origin/main or main; the
@@ -97,6 +98,10 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         for a pull_request, the <parts> given by hand for a
                         workflow_dispatch (empty: every part), those the CI marker
                         of <message> asks for on a push (used by the workflow)
+  apt-install           fill the copy of Ubuntu's archive snapshot at
+                        /var/cache/poyetik-apt with what it lacks, install the
+                        system packages of CI from it, and prove that each package
+                        came from it (used by the workflow, on its Linux runner)
   help                  show this help
                         Every command: XTASK_JOBS=<n>, a whole number from 1 to the
                         machine's threads, caps the threads of what it runs: the
@@ -724,6 +729,8 @@ pub(crate) enum Task {
     /// The parts a run of the workflow checks: its event, the last commit's message and
     /// the parts given by hand.
     CiParts(String, String, String),
+    /// The system packages of CI, from the copy of the snapshot ([`apt_install`]).
+    AptInstall,
     /// The usage.
     Help,
 }
@@ -815,6 +822,10 @@ fn command(args: &[String], runner: &mut dyn Runner) -> Result<Task, Failure> {
         }
         [command] if command == "bless-benchmarks" => Ok(Task::BlessBenchmarks),
         [command] if command == "help" => Ok(Task::Help),
+        [command] if command == "apt-install" => Ok(Task::AptInstall),
+        [command, ..] if command == "apt-install" => {
+            Err("`apt-install` takes no argument".to_owned())
+        }
         [command, file] if command == "commit-msg" => Ok(Task::CommitMsg(file.clone())),
         [command, event, message, parts] if command == "ci-parts" => {
             Ok(Task::CiParts(event.clone(), message.clone(), parts.clone()))
@@ -966,6 +977,9 @@ pub fn cli(
                     .iter()
                     .try_for_each(|line| say(out, line))
             }),
+        Task::AptInstall => {
+            apt_install(runner).and_then(|lines| lines.iter().try_for_each(|line| say(out, line)))
+        }
         Task::Help => say(out, USAGE),
         Task::List(full) => {
             check_steps(mode(full))

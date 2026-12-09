@@ -14,6 +14,7 @@
 extern crate alloc;
 
 mod actions;
+mod apt;
 mod changes;
 mod citations;
 mod cli;
@@ -58,6 +59,10 @@ mod workflow;
 mod workspace;
 
 pub use actions::{duration_text, readme_gate, run_steps, run_steps_then};
+pub use apt::{
+    PARTIAL, PREFERENCE, SNAPSHOT, SNAPSHOT_PACKAGES, SOURCE_FILE, TREE, UPDATE, apt_install,
+    asked_packages, snapshot_url, source_line,
+};
 pub use changes::{LOCK_FILE, MUTATE_EVERYTHING_WHEN, WORKSPACE_DEPENDENCIES, new_file_diff};
 pub use citations::{ROADMAP_BOARD, citation_gate, citation_sources};
 pub use cli::{
@@ -194,8 +199,8 @@ pub use vocabulary::{VOCABULARY, vocabulary_gate, vocabulary_sources};
 pub use workflow::{
     APT_SETUP, AUDIO_SINK, JOB_TIMEOUTS, MIRI_TIMEOUT, NIGHTLY_COMPONENTS, NODE_VERSION_FILE,
     PLAYWRIGHT_OUTPUTS, RUNNER, SOFTWARE_GPU, WASM_MODULES, WORKFLOW, WORKFLOW_CONDITIONS,
-    WORKFLOW_PERMISSIONS, WORKFLOW_TRIGGERS, failure_uploads, workflow_concurrency, workflow_gate,
-    workflow_text,
+    WORKFLOW_PERMISSIONS, WORKFLOW_TRIGGERS, apt_source, failure_uploads, system_packages,
+    workflow_concurrency, workflow_gate, workflow_text,
 };
 pub use workspace::{
     CHANGES_DIFF, CONFORMANCE_EXPORT, COVERAGE_DIR, COVERAGE_LOCALITY, CargoWorkspace, Coverage,

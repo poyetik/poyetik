@@ -680,7 +680,8 @@ pub(crate) const UNTRACKED_CODE: (&str, &str) = (
      conformance/visual/test-matrix.json conformance/visual/ bindings/visual-wasm/benchmarks/suite.ts \
      conformance/visual/display.json spec/benchmarks.md spec/gpu-time-baseline.txt spec/gpu-time-runs.txt \
      spec/exp-ln-vectors.json spec/limited-settling-vectors.json conformance/ \
-     bindings/audio-wasm/ts/blocks.ts .githooks/ .github/workflows/quality.yml spec/README.md \
+     bindings/audio-wasm/ts/blocks.ts .githooks/ .github/workflows/quality.yml \
+     crates/xtask/tests/fixtures/apt/ spec/README.md \
      *.npmrc *.pnpmfile.cjs *.pnpmfile.mjs",
     "",
 );

@@ -700,7 +700,8 @@ pub const RUST_CRATES: [RustCrate; 22] = [
         dir: "crates/xtask",
         binary: true,
         // Its tests read fixtures of their own, under its directory, the repository's
-        // hooks, which they run, the workflow, the one file whose whole text a gate decides,
+        // hooks, which they run, the workflow, apt's outputs and the snapshot's indexes a probe
+        // recorded, the one file whose whole text a gate decides,
         // the vectors of the escaping it shares with every tool, the table of the files only a
         // tool writes, whose commands the hints gate holds, and where a hint runs; the gates that read the rest of the repository are steps of every
         // check, not tests that kill its mutants.
@@ -708,6 +709,7 @@ pub const RUST_CRATES: [RustCrate; 22] = [
             ".githooks/",
             ".github/workflows/quality.yml",
             "conformance/test-matrix.json",
+            "crates/xtask/tests/fixtures/apt/",
             "spec/README.md",
             "spec/safe-message-vectors.json",
         ],

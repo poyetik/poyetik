@@ -1336,7 +1336,7 @@ fn every_command_that_starts_tools_runs_the_preflight_first() {
     // A law over the closed set of commands: the match below names every `Task`, so a
     // command added does not compile here until it is classed, and the count of the
     // commands met holds every class to a command line of its own.
-    let commands: [&[&str]; 18] = [
+    let commands: [&[&str]; 19] = [
         &["check"],
         &["check", "--gates"],
         &["check", "--native"],
@@ -1354,6 +1354,7 @@ fn every_command_that_starts_tools_runs_the_preflight_first() {
         &["list", "--full", "--parts"],
         &["commit-msg", "message.txt"],
         &["ci-parts", "push", "a", ""],
+        &["apt-install"],
         &["help"],
     ];
     let mut met = Vec::new();
@@ -1377,11 +1378,12 @@ fn every_command_that_starts_tools_runs_the_preflight_first() {
             | super::Task::BlessBenchmarks
             | super::Task::PrePush(_) => true,
             // They start no tool of the checks: they list, read a message or the event of
-            // CI, or print the usage.
+            // CI, install CI's system packages, or print the usage.
             super::Task::List(_)
             | super::Task::ListParts
             | super::Task::CommitMsg(_)
             | super::Task::CiParts(..)
+            | super::Task::AptInstall
             | super::Task::Help => false,
         };
         let discriminant = core::mem::discriminant(&task);
@@ -1436,7 +1438,7 @@ fn every_command_that_starts_tools_runs_the_preflight_first() {
             drifted.ran
         );
     }
-    assert_eq!(met.len(), 14, "every command met");
+    assert_eq!(met.len(), 15, "every command met");
 }
 
 #[test]

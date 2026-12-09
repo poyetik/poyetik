@@ -16,16 +16,6 @@ pub const WORKFLOW: &str = ".github/workflows/quality.yml";
 /// The Node.js release CI uses, pinned.
 pub const NODE_VERSION_FILE: &str = ".node-version";
 
-/// The snapshot of Ubuntu's archive the CI jobs install their system packages from, a
-/// timestamp of <https://snapshot.ubuntu.com>: a macro, so that the source line of
-/// [`AUDIO_SINK`] is one constant built from it. Moving it to a later instant is how a
-/// pinned package moves to a newer version.
-macro_rules! apt_snapshot {
-    () => {
-        "20261115T000000Z"
-    };
-}
-
 /// The WebAssembly modules the packages build, uploaded by a failed CI run.
 ///
 /// One glob over every package's `dist/` ([`WASM_PACKAGES`](crate::WASM_PACKAGES)), so
@@ -98,33 +88,101 @@ pub const WORKFLOW_PERMISSIONS: [&str; 2] = ["permissions:", "  contents: read"]
 /// (Chromium runs with its audio output disabled, and Playwright's `WebKit` on Linux plays
 /// without one): without it, every live test of the engine package and of the playground
 /// fails in Firefox alone. The `pulseaudio` server, which the runner's image does not
-/// hold, is installed at an exact version without its recommended packages, from the
-/// fixed snapshot of the OS release's updates the first line adds to the package sources
-/// (`apt_snapshot!`): the updates pocket keeps only its newest version, so a version
-/// pinned there alone stops installing at the next Ubuntu update, while the snapshot keeps
-/// it. A package pinned is not its closure: pulseaudio depends on `libpulse0` at its own
-/// exact version, which apt would take newer from the live archive, or keep newer from the
-/// image. So the second line prefers the snapshot over every other source (an apt
-/// preference of priority 1001, above which apt also downgrades), and each install allows
-/// the downgrade: every package an install brings in comes from the snapshot. Playwright's
-/// `--with-deps`, run before, installs the browsers' system libraries from the live
-/// archive, on which no bit-exact output depends. The server is then started for the
-/// whole job with a null sink as the default output, and the last line fails the step,
-/// with one line naming the cause, unless that sink is the default.
-pub const AUDIO_SINK: [&str; 8] = [
-    concat!(
-        "echo 'deb https://snapshot.ubuntu.com/ubuntu/",
-        apt_snapshot!(),
-        " noble-updates main universe' | sudo tee /etc/apt/sources.list.d/snapshot.list >/dev/null"
-    ),
-    "printf 'Package: *\\nPin: origin \"snapshot.ubuntu.com\"\\nPin-Priority: 1001\\n' | sudo tee /etc/apt/preferences.d/snapshot >/dev/null",
-    "sudo apt-get update",
-    "sudo apt-get install --yes --no-install-recommends --allow-downgrades pulseaudio=1:16.1+dfsg1-2ubuntu10.1",
+/// hold, is installed before, at an exact version, from the copy of a snapshot of the
+/// archive ([`system_packages`]). Playwright's `--with-deps`, run before, installs the
+/// browsers' system libraries from the live archive, on which no bit-exact output depends.
+/// The server is started for the whole job with a null sink as the default output, and the
+/// last line fails the step, with one line naming the cause, unless that sink is the
+/// default.
+pub const AUDIO_SINK: [&str; 4] = [
     "pulseaudio --start --exit-idle-time=-1",
     "pactl load-module module-null-sink sink_name=null",
     "pactl set-default-sink null",
     "pactl get-default-sink | grep --quiet --line-regexp null || { echo \"::error::no audio sink: Firefox cannot play live (the runner has no sound card)\"; exit 1; }",
 ];
+
+/// The step that installs the browsers of the check's matrix: apt prepared first
+/// ([`APT_SETUP`]), then the JavaScript install, then Playwright's browsers with their
+/// system libraries (`--with-deps`, which also updates apt's lists of the image's sources).
+fn browsers_step() -> Vec<String> {
+    let mut lines = vec![
+        "      - name: Install Playwright browsers".to_owned(),
+        "        run: |".to_owned(),
+    ];
+    lines.extend(APT_SETUP.map(|line| format!("          {line}")));
+    lines.extend([
+        "          pnpm install --frozen-lockfile".to_owned(),
+        "          pnpm --dir apps/roadmap exec playwright install --with-deps chromium firefox \
+         webkit"
+            .to_owned(),
+    ]);
+    lines
+}
+
+/// The steps of the cache of the copy of the snapshot's packages ([`TREE`](crate::TREE)).
+///
+/// Its key is one per snapshot, set of packages and image of the runner (`ImageOS`,
+/// `ImageVersion`, which the runner's environment holds), so that a change of any of them
+/// never reuses another copy; its steps restore the copy, install from it, and save it.
+///
+/// The save runs whatever the restore found: saving a key that exists changes nothing (the
+/// cache action warns and goes on), so that no condition but [`WORKFLOW_CONDITIONS`] is
+/// needed. Every run installs from the copy, so the path an outage of the snapshot takes is
+/// proven on every run; what the copy cannot cover is in the doc of
+/// [`apt_install`](crate::apt_install).
+#[must_use]
+pub fn system_packages() -> Vec<String> {
+    let tree = crate::TREE;
+    let key = "${{ steps.apt-key.outputs.key }}";
+    let mut lines = vec![
+        "      - name: Name the copy of the snapshot's packages".to_owned(),
+        "        id: apt-key".to_owned(),
+        "        run: |".to_owned(),
+        format!("          sudo mkdir -p {tree} {}", crate::PARTIAL),
+        format!("          sudo chown \"$USER\" {tree} {}", crate::PARTIAL),
+        format!(
+            "          echo \"key=apt-{}-{}-${{ImageOS:?}}-${{ImageVersion:?}}\" >> \"$GITHUB_OUTPUT\"",
+            crate::SNAPSHOT,
+            crate::asked_packages().join("-")
+        ),
+        "      - uses: actions/cache/restore@".to_owned(),
+        "        with:".to_owned(),
+        format!("          path: {tree}"),
+        format!("          key: {key}"),
+        "      - name: Install the system packages from the copy of the snapshot".to_owned(),
+        "        run: |".to_owned(),
+    ];
+    lines.extend(apt_source().map(|line| format!("          {line}")));
+    lines.extend([
+        "      - uses: actions/cache/save@".to_owned(),
+        "        with:".to_owned(),
+        format!("          path: {tree}"),
+        format!("          key: {key}"),
+    ]);
+    lines
+}
+
+/// The commands that install the system packages from the copy of the snapshot.
+///
+/// They write the copy's line of apt's sources ([`source_line`](crate::source_line)) and the
+/// preference that takes every package it holds from it ([`PREFERENCE`](crate::PREFERENCE)),
+/// then run `cargo xtask apt-install`, which fills the copy, installs, and proves where each
+/// package came from. The image's own sources keep their default priority.
+#[must_use]
+pub fn apt_source() -> [String; 3] {
+    [
+        format!(
+            "echo '{}' | sudo tee {} >/dev/null",
+            crate::source_line(),
+            crate::SOURCE_FILE
+        ),
+        format!(
+            "printf '{}' | sudo tee /etc/apt/preferences.d/snapshot >/dev/null",
+            crate::PREFERENCE
+        ),
+        "cargo xtask apt-install".to_owned(),
+    ]
+}
 
 /// The commands that prepare apt for every install of a job of the check's matrix, run first,
 /// before Playwright's `--with-deps` (the job's first use of apt) and every install after it.
@@ -142,21 +200,17 @@ pub const APT_SETUP: [&str; 2] = [
     "printf 'Acquire::Retries \"10\";\\n' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null",
 ];
 
-/// The commands that give each job of the check's matrix a software GPU, in this order.
+/// The command that checks each job of the check's matrix has a software GPU.
 ///
 /// The final job's part runs no code of the GPU workspace, so its preflight requires no
 /// driver ([`preflighted`](crate::steps::preflighted)), and it installs none.
 ///
 /// Lavapipe, Mesa's Vulkan driver on the CPU, which the GPU workspace's tests,
-/// coverage and mutants render on (the runner has no GPU).
-///
-/// Installed at an exact version without its recommended packages, from the snapshot
-/// [`AUDIO_SINK`] adds to the package sources and prefers over every other, its
-/// dependencies with it (downgrades allowed), after the package lists it updates; the
-/// last line fails the step, with one line naming the cause, unless lavapipe's Vulkan
-/// driver is declared to the loader.
-pub const SOFTWARE_GPU: [&str; 2] = [
-    "sudo apt-get install --yes --no-install-recommends --allow-downgrades mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.4",
+/// coverage and mutants render on (the runner has no GPU), is installed at an exact
+/// version from the copy of a snapshot of the archive ([`system_packages`]); the line
+/// fails the step, with one line naming the cause, unless lavapipe's Vulkan driver is
+/// declared to the loader.
+pub const SOFTWARE_GPU: [&str; 1] = [
     "ls /usr/share/vulkan/icd.d/lvp_icd*.json >/dev/null || { echo \"::error::no software GPU: lavapipe's Vulkan driver is not declared (the GPU workspace's tests need it)\"; exit 1; }",
 ];
 
@@ -353,22 +407,15 @@ pub fn workflow_text() -> Vec<String> {
         "    steps:".to_owned(),
     ]);
     lines.extend(tool_steps(true));
+    lines.extend(browsers_step());
+    lines.extend(system_packages());
     lines.extend([
-        "      - name: Install Playwright browsers".to_owned(),
-        "        run: |".to_owned(),
-    ]);
-    lines.extend(APT_SETUP.map(|line| format!("          {line}")));
-    lines.extend([
-        "          pnpm install --frozen-lockfile".to_owned(),
-        "          pnpm --dir apps/roadmap exec playwright install --with-deps chromium firefox \
-         webkit"
-            .to_owned(),
         "      - name: Start an audio server with a null sink".to_owned(),
         "        run: |".to_owned(),
     ]);
     lines.extend(AUDIO_SINK.map(|line| format!("          {line}")));
     lines.extend([
-        "      - name: Install a software GPU (lavapipe)".to_owned(),
+        "      - name: Check the software GPU (lavapipe)".to_owned(),
         "        run: |".to_owned(),
     ]);
     lines.extend(SOFTWARE_GPU.map(|line| format!("          {line}")));
