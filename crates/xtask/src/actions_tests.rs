@@ -2264,6 +2264,7 @@ fn rules() -> Vec<Rule> {
         description_rules(),
         test_code_rules(),
         math_layer_rules(),
+        equality_rules(),
         register_and_list_rules(),
         constructor_rules(),
         hint_rules(),
@@ -2271,6 +2272,33 @@ fn rules() -> Vec<Rule> {
         history_rules(),
     ]
     .concat()
+}
+
+/// The rules of the gates of equality over raw floats and of names two crates export.
+fn equality_rules() -> Vec<Rule> {
+    vec![
+        (
+            "float_equality_gate",
+            Action::TestCodeGate,
+            "step: no type derives an equality over raw floats unless reviewed: crates/audio-core/src/f.rs:2: A derives PartialEq over raw floats, an IEEE equality (-0 equal to +0, a NaN unequal to itself) the float_cmp lint cannot see: compare its floats by their bits, or review it in float-equality-reviewed.txt with why",
+            |fake| {
+                put(
+                    fake,
+                    "crates/audio-core/src/f.rs",
+                    "#[derive(PartialEq)]\nstruct A { x: f64 }\n",
+                );
+            },
+        ),
+        (
+            "exported_names_gate",
+            Action::TestCodeGate,
+            "step: no two crates of the audio library export one name: `Twin` is exported by audio-core and audio-hash: one name, two meanings in a user's code; rename one, or review it in SHARED_NAMES_REVIEWED with why",
+            |fake| {
+                add(fake, "crates/audio-core/src/lib.rs", "pub struct Twin;\n");
+                add(fake, "crates/audio-hash/src/lib.rs", "pub struct Twin;\n");
+            },
+        ),
+    ]
 }
 
 /// The rules of the math layer step's gates.
@@ -2434,11 +2462,13 @@ const MATH_LAYER_GATES: [&str; 4] = [
     "indirect_math_gate",
 ];
 
-/// The gates of the test code step, which reads every Rust source once for the three.
-const TEST_CODE_GATES: [&str; 3] = [
+/// The gates of the test code step, which reads every Rust source once for all of them.
+const TEST_CODE_GATES: [&str; 5] = [
     "test_code_gate",
     "exact_errors_gate",
     "host_mode_crates_gate",
+    "float_equality_gate",
+    "exported_names_gate",
 ];
 
 /// The gates of the history step, which reads the history once for all of them; a list of
@@ -2856,10 +2886,12 @@ fn stops_each_gate_at_whichever_read_fails() {
     // 2026-12-04). The vendored gate's reads of the root manifest and the GPU lock, and its
     // capture of cargo's metadata, failing two ways, add five more (2026-12-08). The decimals
     // gate's listing of the JSON files and its read of each fail one way each. The math layer
-    // step's capture of the root's resolved metadata fails two ways.
+    // step's capture of the root's resolved metadata fails two ways. The register of float
+    // equality, read by the test code step and by each gate reading every tracked text file,
+    // adds six (counted on a run, 2026-12-09).
     assert_eq!(
         calls,
-        1582 + 12 * crate::tests::extra_fake_sources() + crate::tests::decimals_gate_operations(),
+        1588 + 12 * crate::tests::extra_fake_sources() + crate::tests::decimals_gate_operations(),
         "every way each gate's calls fail"
     );
 }

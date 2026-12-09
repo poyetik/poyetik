@@ -1778,6 +1778,7 @@ pub(crate) fn passing() -> Fake {
         .insert(EQUIVALENT_REVIEWED.to_owned(), equivalent.to_owned());
     assert!(third.is_none() && fourth.is_none(), "fresh fake");
     for (path, text) in [
+        (super::FLOAT_EQUALITY_REVIEWED.to_owned(), FLOATS_REVIEWED),
         (CARGO_TOML.to_owned(), CARGO),
         (CHANGELOG.to_owned(), LOG),
         (
@@ -2299,6 +2300,9 @@ fn build_answers() -> [(String, &'static str); 4] {
         ),
     ]
 }
+
+/// The register of float equality of a passing run: the fake's code derives none.
+const FLOATS_REVIEWED: &str = "# The fake's code derives no equality over raw floats.\n";
 
 /// The resolved metadata of either workspace of a passing run: one third-party crate with a
 /// build script, reviewed in the fake's register, which the math layer's crate (`audio-core`)

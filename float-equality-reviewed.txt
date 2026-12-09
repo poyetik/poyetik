@@ -1,0 +1,17 @@
+# Types of the workspace's code that derive PartialEq over raw floats, each reviewed: its IEEE
+# equality (-0 equal to +0, a NaN unequal to itself) is right where it is used. Read by xtask's
+# float_equality_gate, which refuses every other such type and every stale review.
+# One line per type: `path: Type -- reason`.
+crates/audio-core/src/math.rs: Binary64 -- the engine's binary64 sample type: its equality is the math layer's IEEE comparison, the same on every target (spec/engine-design.md, decision 10); a render's bits are compared through host::Raw, never through it
+crates/audio-core/src/math.rs: Binary32 -- the engine's binary32 sample type, as Binary64: the math layer's IEEE comparison (decision 10); bits are compared through host::Raw
+crates/audio-testkit/src/measure/mod.rs: MeasureError -- a refusal of a measurement, compared only by tests; the floats it carries are the values it names in its message, never rendered
+crates/audio-testkit/src/measure/mod.rs: Unknown -- an unknown of a fit (a component and its weight), compared only by tests; never rendered
+crates/audio-testkit/src/measure/mod.rs: Fit -- a fit's result, compared only by tests; a level measured, never a rendered sample, whose bits the render hashes hold
+crates/audio-testkit/src/measure/mod.rs: Measurements -- the levels a measurement gives, compared only by tests; measured values within their floor, never rendered bits
+crates/audio-testkit/src/measure/mod.rs: Quality -- a fit's conditioning and floor, compared only by tests; never rendered
+crates/audio-testkit/src/measure/mod.rs: Harmonics -- the harmonic levels of a measurement, compared only by tests; never rendered
+crates/audio-testkit/src/measure/mod.rs: Bounds -- the bounds a sine meets, compared only by tests against the shared vectors; never rendered
+crates/audio-testkit/src/measure/mod.rs: HarmonicBounds -- the bounds of the harmonic fit, compared only by tests; never rendered
+crates/audio-testkit/src/measure/spectrum.rs: Complex -- a value of the transform, compared only by tests; never rendered
+crates/audio-testkit/src/measure/spectrum.rs: Spectrum -- an amplitude spectrum, compared only by tests; never rendered
+crates/visual-host/src/encoding.rs: Encoding -- the values of an image beside the bytes encoded from them, compared only by tests; an image's identity is its bytes, which the visual hashes hold

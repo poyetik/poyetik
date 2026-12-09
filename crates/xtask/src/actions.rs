@@ -29,6 +29,9 @@ use crate::{
         features_gate, library_gate, merged_metadata, metadata_command, pin_gate,
         resolved_metadata_command, shared_tests_gate, shared_versions_gate,
     },
+    equality::{
+        FLOAT_EQUALITY_REVIEWED, SHARED_NAMES_REVIEWED, exported_names_gate, float_equality_gate,
+    },
     exact_errors::exact_errors_gate,
     float::float_methods,
     hermetic::hermetic_git_gate,
@@ -322,14 +325,20 @@ fn retired_patterns(runner: &mut dyn Runner) -> Result<(), Failure> {
 }
 
 /// Reads the tracked Rust files, then checks where their test code stands
-/// ([`test_code_gate`]), that it asserts errors whole ([`exact_errors_gate`]), and that each
-/// crate whose tests force a host mode runs them optimized too ([`host_mode_crates_gate`]).
+/// ([`test_code_gate`]), that it asserts errors whole ([`exact_errors_gate`]), that each
+/// crate whose tests force a host mode runs them optimized too ([`host_mode_crates_gate`]),
+/// that no type derives an equality over raw floats unless reviewed in its register
+/// ([`float_equality_gate`]), and that no two crates of the audio library export one name
+/// ([`exported_names_gate`]).
 fn test_code(runner: &mut dyn Runner) -> Result<(), Failure> {
     let sources = rust_sources(runner)?;
+    let reviewed = read_file(runner, FLOAT_EQUALITY_REVIEWED)?;
     all_of([
         test_code_gate(&sources),
         exact_errors_gate(&sources),
         host_mode_crates_gate(&sources),
+        float_equality_gate(&sources, &reviewed),
+        exported_names_gate(&sources, &SHARED_NAMES_REVIEWED),
     ])
 }
 

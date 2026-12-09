@@ -1889,7 +1889,7 @@ pub(crate) fn proof_steps(mode: Mode) -> Vec<(Role, Step)> {
             action: Action::CargoConfigGate,
         },
         Step {
-            name: "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an error whole; a crate forcing a host mode runs its laws optimized".to_owned(),
+            name: "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an error whole; a crate forcing a host mode runs its laws optimized; no equality over raw floats unless reviewed; no name two audio crates export".to_owned(),
             action: Action::TestCodeGate,
         },
         Step {

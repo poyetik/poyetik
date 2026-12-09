@@ -223,7 +223,7 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Unsafe code confined to the audited files",
     "Every root of both libraries denies its lints; every `no_std` crate built for every portability target or listed",
     "Cargo configuration: no build flag, a locked alias, the GPU workspace sharing the root's settings",
-    "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an error whole; a crate forcing a host mode runs its laws optimized",
+    "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an error whole; a crate forcing a host mode runs its laws optimized; no equality over raw floats unless reviewed; no name two audio crates export",
     "The tests of each crate read only its declared test data; each Rust command-line tool's tests read the shared vectors; every decimal of the JSON files is read exactly",
     "Tests turned off only where no test can hide, doc tests kept, each compile_fail \
              naming its error code",
@@ -1039,6 +1039,10 @@ fn runs_every_step_and_reports_success() {
         + text_gate_operations()
         // The decimals gate's listing of the JSON files and its read of each.
         + crate::tests::decimals_gate_operations()
+        // The register of float equality, read by the test code step, and by one gate reading
+        // every tracked text file that the count of the fake's files above does not follow
+        // (counted on a run, 2026-12-09).
+        + 2
         + visual_reads()
         + added_package_operations()
         // Each package's TypeScript sources, read by the shared constants gate, and those a
@@ -2511,7 +2515,8 @@ fn refuses_a_crate_forcing_a_host_mode_unlisted() {
         run_steps(&steps, &mut unlisted, &mut Vec::new()).map_err(|refused| refused.summary),
         Err(
             "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an \
-             error whole; a crate forcing a host mode runs its laws optimized: every crate whose \
+             error whole; a crate forcing a host mode runs its laws optimized; no equality over \
+             raw floats unless reviewed; no name two audio crates export: every crate whose \
              code forces a host mode (names `as_host`) must be in HOST_MODE_PACKAGES, so that \
              its laws run optimized too: audio-host is not"
                 .to_owned()
@@ -3159,7 +3164,7 @@ fn runs_the_static_gates_of_the_full_check_alone() {
             "Unsafe code confined to the audited files",
             "Every root of both libraries denies its lints; every `no_std` crate built for every portability target or listed",
             "Cargo configuration: no build flag, a locked alias, the GPU workspace sharing the root's settings",
-            "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an error whole; a crate forcing a host mode runs its laws optimized",
+            "Test code only in tests/ and declared *_tests.rs files; a Rust test compares an error whole; a crate forcing a host mode runs its laws optimized; no equality over raw floats unless reviewed; no name two audio crates export",
             "The tests of each crate read only its declared test data; each Rust command-line tool's tests read the shared vectors; every decimal of the JSON files is read exactly",
             "Tests turned off only where no test can hide, doc tests kept, each compile_fail \
              naming its error code",
