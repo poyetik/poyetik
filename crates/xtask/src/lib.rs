@@ -27,6 +27,7 @@ mod counts;
 mod coverage;
 mod decimals;
 mod dependencies;
+mod equality;
 mod exact_errors;
 mod float;
 mod float_zero;
@@ -94,6 +95,9 @@ pub use dependencies::{
     BIT_DEFINING, BUILD_TIME_REVIEWED, CARGO_CONFIG, DEPENDENCIES_REVIEWED, NPM_FIELDS,
     build_time_gate, dependency_gate, features_gate, library_gate, merged_metadata,
     metadata_command, pin_gate, resolved_metadata_command, shared_tests_gate, shared_versions_gate,
+};
+pub use equality::{
+    FLOAT_EQUALITY_REVIEWED, SHARED_NAMES_REVIEWED, exported_names_gate, float_equality_gate,
 };
 pub use exact_errors::{INEXACT_ERRORS, exact_errors_gate};
 pub use float::{
