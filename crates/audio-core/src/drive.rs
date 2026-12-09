@@ -84,7 +84,7 @@ impl Default for EventQuantum {
 /// A value given to a parameter at an absolute frame (decisions 4 and 5 of
 /// `spec/engine-design.md`): a message, which a plan applies at its frame
 /// ([`crate::Plan::process_changes`]).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 pub struct Change {
     /// The absolute frame it acts at, counted from the start of the render.
     pub(crate) frame: u64,
@@ -94,6 +94,23 @@ pub struct Change {
     pub(crate) value: f64,
     /// The duration of its ramp, in microseconds, or none for its parameter's.
     pub(crate) ramp: Option<u64>,
+}
+
+/// Two changes are equal when every field is, a float by its bits: so that two equal values render
+/// the same bits (a zero's sign included, which a product carries to the samples), the
+/// project's identity rule.
+impl PartialEq for Change {
+    fn eq(&self, other: &Self) -> bool {
+        let key = |change: &Self| {
+            (
+                change.frame,
+                change.param,
+                change.value.to_bits(),
+                change.ramp,
+            )
+        };
+        key(self) == key(other)
+    }
 }
 
 impl Change {

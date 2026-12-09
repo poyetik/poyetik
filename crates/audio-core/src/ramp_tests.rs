@@ -5,7 +5,7 @@ extern crate alloc;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
-use super::{MAX_RAMP_FRAMES, Ramp, RampError, ramp_frames};
+use super::{MAX_RAMP_FRAMES, Ramp, RampError, Shape, ramp_frames};
 use crate::SampleRate;
 
 /// A frame of a ramp and its value.
@@ -629,5 +629,88 @@ fn takes_a_ratio_from_its_least_to_its_largest_alike_on_every_host() {
                 "{start:?} to {target:?}, floor {floor:?}"
             );
         }
+    }
+}
+
+#[test]
+fn tells_ramps_apart_by_every_field_a_float_by_its_bits() {
+    let linear = |start, target, frames| Ramp::linear(start, target, frames).expect("a ramp");
+    let one = linear(0.0_f64, 1.0_f64, 4);
+    assert_eq!(one, linear(0.0_f64, 1.0_f64, 4), "the same");
+    for (changed, what) in [
+        (linear(-0.0_f64, 1.0_f64, 4), "a start of the other sign"),
+        (linear(0.0_f64, 1.0_f64, 5), "more frames"),
+    ] {
+        assert_ne!(one, changed, "{what}");
+    }
+    // Ends of one sign, neither zero: the same ends and frames, another shape alone.
+    assert_ne!(
+        linear(1.0_f64, 2.0_f64, 4),
+        Ramp::exponential(1.0_f64, 2.0_f64, 4, None).expect("a ramp"),
+        "another shape"
+    );
+    assert_ne!(
+        linear(1.0_f64, 0.0_f64, 4),
+        linear(1.0_f64, -0.0_f64, 4),
+        "a target of the other sign"
+    );
+}
+
+#[test]
+fn tells_shapes_apart_by_kind_and_every_field_a_float_by_its_bits() {
+    let line = Shape::Linear {
+        width: 0.0_f64,
+        length: 4.0_f64,
+    };
+    assert_eq!(line, line.clone(), "the same line");
+    for (changed, what) in [
+        (
+            Shape::Linear {
+                width: -0.0_f64,
+                length: 4.0_f64,
+            },
+            "a width of the other sign",
+        ),
+        (
+            Shape::Linear {
+                width: 0.0_f64,
+                length: 5.0_f64,
+            },
+            "another length",
+        ),
+    ] {
+        assert_ne!(line, changed, "{what}");
+    }
+    let curve = |values: [f64; 6], span: u64, offset: u64| {
+        let [base, end, log_ratio, length, low, high] = values;
+        Shape::Exponential {
+            base,
+            end,
+            span,
+            log_ratio,
+            length,
+            offset,
+            low,
+            high,
+        }
+    };
+    let values = [1.0_f64, 2.0_f64, 0.5_f64, 4.0_f64, 1.0_f64, 2.0_f64];
+    let one = curve(values, 4, 0);
+    assert_eq!(one, curve(values, 4, 0), "the same curve");
+    assert_ne!(one, line, "another kind");
+    assert_ne!(line, one, "another kind, the other way");
+    for index in 0..values.len() {
+        let mut changed = values;
+        changed[index] = -changed[index];
+        assert_ne!(one, curve(changed, 4, 0), "the float {index}");
+    }
+    assert_ne!(one, curve(values, 5, 0), "another span");
+    assert_ne!(one, curve(values, 4, 1), "another offset");
+    // The sign of a zero alone.
+    let zero = [0.0_f64; 6];
+    for index in 0..zero.len() {
+        let mut changed = zero;
+        changed[index] = -0.0_f64;
+        assert_ne!(curve(zero, 4, 0), curve(changed, 4, 0), "the zero {index}");
     }
 }

@@ -300,3 +300,70 @@ pub(crate) fn list(items: &[Vec<u8>]) -> Vec<u8> {
     let count = u32::try_from(items.len()).expect("a list of a description");
     [count.to_le_bytes().to_vec(), items.concat()].concat()
 }
+
+#[test]
+fn tells_changes_apart_by_every_field_a_value_by_its_bits() {
+    let param = crate::ParamRef {
+        node: crate::NodeId(1),
+        instance: 0,
+        param: 0,
+    };
+    let change = crate::Change::at(64, param, 0.0_f64, Some(20));
+    assert_eq!(
+        change,
+        crate::Change::at(64, param, 0.0_f64, Some(20)),
+        "the same"
+    );
+    let other = crate::ParamRef { param: 1, ..param };
+    for (changed, what) in [
+        (
+            crate::Change::at(64, param, -0.0_f64, Some(20)),
+            "a zero of the other sign",
+        ),
+        (
+            crate::Change::at(65, param, 0.0_f64, Some(20)),
+            "another frame",
+        ),
+        (
+            crate::Change::at(64, other, 0.0_f64, Some(20)),
+            "another parameter",
+        ),
+        (crate::Change::at(64, param, 0.0_f64, None), "another ramp"),
+    ] {
+        assert_ne!(change, changed, "{what}");
+    }
+}
+
+#[test]
+fn tells_boxes_apart_by_every_field_a_value_by_its_bits() {
+    let node = |id: u32, kind: &str, params: &[(&str, f32)]| crate::Node {
+        id: crate::NodeId(id),
+        kind: kind.into(),
+        params: params
+            .iter()
+            .map(|&(name, value)| (name.into(), value))
+            .collect(),
+    };
+    let one = node(1, "osc~", &[("frequency", 0.0_f32)]);
+    assert_eq!(one, node(1, "osc~", &[("frequency", 0.0_f32)]), "the same");
+    for (changed, what) in [
+        (
+            node(1, "osc~", &[("frequency", -0.0_f32)]),
+            "a zero of the other sign",
+        ),
+        (node(2, "osc~", &[("frequency", 0.0_f32)]), "another id"),
+        (
+            node(1, "dac~", &[("frequency", 0.0_f32)]),
+            "another box type",
+        ),
+        (node(1, "osc~", &[("phase", 0.0_f32)]), "another parameter"),
+        (node(1, "osc~", &[]), "a parameter fewer"),
+        (
+            node(1, "osc~", &[("frequency", 0.0_f32), ("phase", 0.0_f32)]),
+            "a parameter more",
+        ),
+    ] {
+        assert_ne!(one, changed, "{what}");
+        assert_ne!(changed, one, "{what}, the other way");
+    }
+}

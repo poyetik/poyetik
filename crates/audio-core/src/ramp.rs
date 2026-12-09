@@ -72,7 +72,7 @@ impl fmt::Display for RampError {
 impl core::error::Error for RampError {}
 
 /// How the frames between a ramp's ends are computed.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 enum Shape {
     /// `start + width · (k / length)`; every frame before the last the start when the
     /// width is a zero, so that no frame between two zeros of one sign takes the other sign.
@@ -122,7 +122,7 @@ enum Shape {
 /// and one from zero mirrors it, from `f` (of the target's sign) at its frame 1 to its target
 /// at frame `n`. A ramp with a zero end and no floor, or with ends of opposite signs, is
 /// linear.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 pub struct Ramp {
     /// The value before the ramp, flushed: frame 0.
     start: f64,
@@ -132,6 +132,66 @@ pub struct Ramp {
     frames: u64,
     /// The frames between.
     shape: Shape,
+}
+
+/// Two shapes are equal when of one kind and when every field is, a float by its bits: so that two equal values render
+/// the same bits (a zero's sign included, which a product carries to the samples), the
+/// project's identity rule.
+impl PartialEq for Shape {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Shape {
+    /// Its kind and every field, each float by its bits, the others as they are: what
+    /// [`Shape`]'s equality compares.
+    const fn key(&self) -> (bool, [u64; 8]) {
+        match *self {
+            Self::Linear { width, length } => {
+                (false, [width.to_bits(), length.to_bits(), 0, 0, 0, 0, 0, 0])
+            }
+            Self::Exponential {
+                base,
+                end,
+                span,
+                log_ratio,
+                length,
+                offset,
+                low,
+                high,
+            } => (
+                true,
+                [
+                    base.to_bits(),
+                    end.to_bits(),
+                    span,
+                    log_ratio.to_bits(),
+                    length.to_bits(),
+                    offset,
+                    low.to_bits(),
+                    high.to_bits(),
+                ],
+            ),
+        }
+    }
+}
+
+/// Two ramps are equal when every field is, a float by its bits: so that two equal values render
+/// the same bits (a zero's sign included, which a product carries to the samples), the
+/// project's identity rule.
+impl PartialEq for Ramp {
+    fn eq(&self, other: &Self) -> bool {
+        let key = |ramp: &Self| {
+            (
+                ramp.start.to_bits(),
+                ramp.target.to_bits(),
+                ramp.frames,
+                ramp.shape,
+            )
+        };
+        key(self) == key(other)
+    }
 }
 
 impl Ramp {
