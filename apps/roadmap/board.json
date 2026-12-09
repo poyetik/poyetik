@@ -949,7 +949,7 @@
         },
         {
           "title": "Math layer gate: it sees only a direct libm dependency of a box crate; also refuse audio-testkit as a normal dependency of a box crate, and math reached through other crates (num-traits, a libm feature of another dependency)",
-          "done": false
+          "done": true
         },
         {
           "title": "Box laws: parameters are tried only at binary32-representable values; extend them to binary64 values with patch format version 2",

@@ -1675,18 +1675,6 @@ fn rust_rules() -> Vec<Rule> {
             |fake| swap(fake, crate::CLIPPY_TOML, "f64::sin", "f64::tan"),
         ),
         (
-            "named_sources_gate",
-            Action::MathLayerGate,
-            "step: crates/audio-core/src/math.rs: the math layer gate names it but does not read it: moved or removed, its rule would hold for nothing; name the file where it is",
-            |fake| drop(fake.files.remove(crate::MATH_LAYER_FILE)),
-        ),
-        (
-            "math_layer_gate",
-            Action::MathLayerGate,
-            "step: box arithmetic only through the math layer (audio-core, audio-testkit only may depend on libm; box code names no raw float, libm, host or delivery, and computes no float; no iterator reduction outside the math layer; code comes in by `mod` alone): x depends on libm: its arithmetic must go through the math layer of audio-core",
-            |fake| swap(fake, &metadata(), "serde_json", "libm"),
-        ),
-        (
             "loaded_files_gate",
             Action::LoadedFilesGate,
             "step: a.txt: read by the build of `fpenv` (fpenv), outside its crate",
@@ -2275,6 +2263,7 @@ fn rules() -> Vec<Rule> {
         package_rules(),
         description_rules(),
         test_code_rules(),
+        math_layer_rules(),
         register_and_list_rules(),
         constructor_rules(),
         hint_rules(),
@@ -2282,6 +2271,52 @@ fn rules() -> Vec<Rule> {
         history_rules(),
     ]
     .concat()
+}
+
+/// The rules of the math layer step's gates.
+fn math_layer_rules() -> Vec<Rule> {
+    vec![
+        (
+            "named_sources_gate",
+            Action::MathLayerGate,
+            "step: crates/audio-core/src/math.rs: the math layer gate names it but does not read it: moved or removed, its rule would hold for nothing; name the file where it is",
+            |fake| drop(fake.files.remove(crate::MATH_LAYER_FILE)),
+        ),
+        (
+            "math_layer_gate",
+            Action::MathLayerGate,
+            "step: box arithmetic only through the math layer (audio-core, audio-testkit only may depend on libm; box code names no raw float, libm, host or delivery, and computes no float; no iterator reduction outside the math layer; code comes in by `mod` alone): x depends on libm: its arithmetic must go through the math layer of audio-core",
+            |fake| swap(fake, &metadata(), "serde_json", "libm"),
+        ),
+        (
+            "box_dependencies_gate",
+            Action::MathLayerGate,
+            "step: each box crate depends on its library's core alone: audio-boxes: a normal dependency on audio-testkit: a box crate depends on audio-core alone, through which all its arithmetic goes (BOX_CRATES)",
+            |fake| {
+                swap(
+                    fake,
+                    &metadata(),
+                    r#"{"name":"audio-testkit","kind":"dev""#,
+                    r#"{"name":"audio-testkit","kind":null"#,
+                );
+            },
+        ),
+        (
+            "indirect_math_gate",
+            Action::MathLayerGate,
+            "step: no crate reaches libm but through the math layer's crates: audio-boxes reaches libm through audio-boxes -> num-traits -> libm: its arithmetic must go through the math layer of audio-core",
+            |fake| {
+                swap(
+                    fake,
+                    &captured(&crate::resolved_metadata_command(
+                        crate::CargoWorkspace::Root,
+                    )),
+                    r#"{"id":"b","deps":[{"pkg":"c""#,
+                    r#"{"id":"b","deps":[{"pkg":"n""#,
+                );
+            },
+        ),
+    ]
 }
 
 /// The rules of the gates over what the history and the tree cite (#24 step 147).
@@ -2390,6 +2425,15 @@ fn each_gate_refuses_through_the_step_that_runs_it() {
 /// The gates of a step on a package's coverage and mutation reports, whole or over its halves.
 const REPORTS_GATES: [&str; 2] = ["ts_coverage_gate", "ts_mutation_gate"];
 
+/// The gates of the math layer step, which reads the box and engine sources and the crates'
+/// metadata once for the four.
+const MATH_LAYER_GATES: [&str; 4] = [
+    "named_sources_gate",
+    "math_layer_gate",
+    "box_dependencies_gate",
+    "indirect_math_gate",
+];
+
 /// The gates of the test code step, which reads every Rust source once for the three.
 const TEST_CODE_GATES: [&str; 3] = [
     "test_code_gate",
@@ -2453,7 +2497,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::FloatMethodGate => &["float_gate"],
         Action::HistoryGate => HISTORY_GATES,
         Action::LicenseGate => &["license_gate", "shipped_exceptions_gate"],
-        Action::MathLayerGate => &["named_sources_gate", "math_layer_gate"],
+        Action::MathLayerGate => &MATH_LAYER_GATES,
         Action::MembershipGate => &["membership_gate"],
         Action::PartsGate => &["parts_gate"],
         Action::ReadmeGate => &[
@@ -2811,10 +2855,11 @@ fn stops_each_gate_at_whichever_read_fails() {
     // eleven, and the history gate's read of every tracked text file (counted on a run,
     // 2026-12-04). The vendored gate's reads of the root manifest and the GPU lock, and its
     // capture of cargo's metadata, failing two ways, add five more (2026-12-08). The decimals
-    // gate's listing of the JSON files and its read of each fail one way each.
+    // gate's listing of the JSON files and its read of each fail one way each. The math layer
+    // step's capture of the root's resolved metadata fails two ways.
     assert_eq!(
         calls,
-        1580 + 12 * crate::tests::extra_fake_sources() + crate::tests::decimals_gate_operations(),
+        1582 + 12 * crate::tests::extra_fake_sources() + crate::tests::decimals_gate_operations(),
         "every way each gate's calls fail"
     );
 }

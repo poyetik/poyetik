@@ -1002,8 +1002,9 @@ fn runs_every_step_and_reports_success() {
     // and settings. Each of the three readings of the tree's state (before the checks, after them,
     // and the proof record's) captures the tracked files with their tags.
     // The zero tests step captures the IR build of each package that builds a module.
-    // The conformance export empties the visual corpus's export directory too.
-    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 80, 4);
+    // The conformance export empties the visual corpus's export directory too. The math layer
+    // step captures the root's resolved metadata, for the walk of its graph.
+    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 81, 4);
     // The vendored gate reads the root manifest and the GPU lock, then, for each vendored
     // crate, empties its unpacked tree, writes its package's manifest, library and cargo-deny
     // configuration, captures cargo's metadata, hashes the published crate and each pinned
