@@ -7,8 +7,8 @@ use std::io::Write;
 
 use crate::{
     actions::{
-        crates_metadata, git_output, gpu_mutants, list_tracked, mutants_with_doc_tests, read_file,
-        say,
+        apart_mutants, crates_metadata, git_output, list_tracked, mutants_with_doc_tests,
+        read_file, say,
     },
     cli::{Revision, file_at},
     licenses::{license_commands, license_gate, shipped_exceptions_gate},
@@ -31,7 +31,7 @@ use crate::{
     test_code::{in_crate, under_root},
     unsafety::test_declarations,
     workspace::{
-        CHANGES_DIFF, CargoWorkspace, CrateRole, GPU_WORKSPACE, MAIN_BASES, MUTATION_BASES,
+        ApartWorkspace, CHANGES_DIFF, CargoWorkspace, CrateRole, MAIN_BASES, MUTATION_BASES,
         RUST_CRATES, RustCrate, code_sources, package_jsons,
     },
 };
@@ -248,9 +248,24 @@ pub(crate) fn widening(path: &str) -> Option<Widening> {
 pub(crate) struct LockEntry {
     /// The lines of its entry, after its name, version and source.
     lines: Vec<String>,
+    /// Its checksum, empty when it has none (a crate of the workspace, a path or a git
+    /// dependency).
+    checksum: String,
     /// Its dependencies as the lock names them: a name, then a version and a source only
     /// when the name alone is ambiguous.
     dependencies: Vec<String>,
+}
+
+impl LockEntry {
+    /// Its checksum, empty when it has none.
+    pub(crate) fn checksum(&self) -> &str {
+        &self.checksum
+    }
+
+    /// Its dependencies as the lock names them ([`lock_dependency`] finds each).
+    pub(crate) fn dependencies(&self) -> &[String] {
+        &self.dependencies
+    }
 }
 
 /// The key of a lock entry: name, version, source.
@@ -318,15 +333,15 @@ pub(crate) fn lock_entries(lock: &str) -> Result<BTreeMap<LockKey, LockEntry>, S
         };
         let mut entry = LockEntry {
             lines: Vec::new(),
+            checksum: String::new(),
             dependencies: Vec::new(),
         };
         if lines
             .peek()
             .is_some_and(|(field, _)| field.starts_with("checksum = "))
         {
-            entry
-                .lines
-                .push(lock_field(&mut lines, "checksum")?.to_owned());
+            lock_field(&mut lines, "checksum")?.clone_into(&mut entry.checksum);
+            entry.lines.push(entry.checksum.clone());
         }
         if lines
             .next_if(|(field, _)| *field == "dependencies = [")
@@ -980,19 +995,68 @@ pub(crate) fn new_rust_files(runner: &mut dyn Runner) -> Result<Vec<String>, Fai
 ///
 /// Returns why git cannot list them.
 pub(crate) fn untracked_read(runner: &mut dyn Runner) -> Result<Vec<String>, Failure> {
-    let mut args = [&UNTRACKED_LISTING[..], &["--"], &code_sources()].concat();
+    let mut data: Vec<&str> = Vec::new();
     for root in RUST_CRATES.iter().flat_map(|krate| krate.test_data) {
-        if !args.contains(root) {
-            args.push(root);
+        if !data.contains(root) {
+            data.push(root);
         }
     }
-    args.extend(PNPM_SETTINGS_FILES);
-    let listed = git_output(
-        runner,
-        &args,
-        "list the untracked code, test data and settings",
-    )?;
-    Ok(nul_separated(&listed))
+    data.extend(PNPM_SETTINGS_FILES);
+    let mut listed = Vec::new();
+    for (paths, doing) in [
+        (code_sources(), "list the untracked code"),
+        (data, "list the untracked test data and settings"),
+    ] {
+        for batch in listing_batches(&paths) {
+            let found = git_output(
+                runner,
+                &[&UNTRACKED_LISTING[..], &["--"], &batch].concat(),
+                doing,
+            )?;
+            // A path two batches match (`conformance/visual/` and `conformance/`) is listed
+            // once, as one command lists it.
+            for path in nul_separated(&found) {
+                if !listed.contains(&path) {
+                    listed.push(path);
+                }
+            }
+        }
+    }
+    Ok(listed)
+}
+
+/// The longest command, in characters, one listing of [`untracked_read`] runs: half the
+/// bound of a message ([`MAX_MESSAGE_CHARS`](crate::MAX_MESSAGE_CHARS)), so that a failure,
+/// which quotes the command whole with what it was doing and why it failed, stays within
+/// it however many paths the checks read.
+pub(crate) const LISTING_CHARS: usize = crate::MAX_MESSAGE_CHARS / 2;
+
+/// `paths` in batches, in their order, each listed by one command of [`UNTRACKED_LISTING`]
+/// of at most [`LISTING_CHARS`] characters, as `git` and its arguments are written separated
+/// by spaces; a path too long for any batch is listed alone.
+pub(crate) fn listing_batches<'path>(paths: &[&'path str]) -> Vec<Vec<&'path str>> {
+    let opening = UNTRACKED_LISTING
+        .iter()
+        .chain(&["--"])
+        .fold("git".len(), |chars, arg| {
+            chars.saturating_add(1).saturating_add(arg.len())
+        });
+    let mut batches: Vec<Vec<&str>> = Vec::new();
+    let mut chars = opening;
+    for &path in paths {
+        let added = chars.saturating_add(1).saturating_add(path.len());
+        match batches.last_mut() {
+            Some(batch) if added <= LISTING_CHARS => {
+                batch.push(path);
+                chars = added;
+            }
+            _ => {
+                batches.push(vec![path]);
+                chars = opening.saturating_add(1).saturating_add(path.len());
+            }
+        }
+    }
+    batches
 }
 
 /// The untracked files a change is read from: those neither the repository nor the user
@@ -1558,11 +1622,16 @@ pub(crate) fn rust_mutants_of_changes(
             )?;
         }
     }
-    // The GPU workspace is tested whole when the changes reach its crate: cargo-mutants of
-    // the root's workspace neither sees it nor takes its files.
-    let gpu = scoped
-        .iter()
-        .any(|(krate, _)| krate.workspace == CargoWorkspace::Gpu && !proven.contains(krate));
+    // A workspace apart is tested whole when the changes reach one of its crates:
+    // cargo-mutants of the root's workspace neither sees it nor takes its files.
+    let apart: Vec<ApartWorkspace> = ApartWorkspace::ALL
+        .into_iter()
+        .filter(|&workspace| {
+            scoped.iter().any(|(krate, _)| {
+                krate.workspace == CargoWorkspace::Apart(workspace) && !proven.contains(krate)
+            })
+        })
+        .collect();
     let root_scoped: Vec<(RustCrate, MutatedPart)> = scoped
         .into_iter()
         .filter(|(krate, _)| krate.workspace == CargoWorkspace::Root)
@@ -1574,12 +1643,16 @@ pub(crate) fn rust_mutants_of_changes(
         proven: &proven,
     };
     root_mutants(runner, out, jobs, &root_changes, root_scoped)?;
-    if gpu {
+    for workspace in apart {
         say(
             out,
-            &format!("  {GPU_WORKSPACE} reached: every mutant of the GPU workspace"),
+            &format!(
+                "  {} reached: every mutant of the {}",
+                workspace.dir(),
+                workspace.name()
+            ),
         )?;
-        gpu_mutants(runner, out)?;
+        apart_mutants(runner, out, workspace, &[])?;
     }
     Ok(())
 }
@@ -1667,10 +1740,10 @@ fn root_mutants(
 /// only ([`Action::RustMutantsOfChangedLines`](crate::steps::Action::RustMutantsOfChangedLines)):
 /// the changes of the tracked files, committed or not, and every new Rust file git does not
 /// ignore, the root's lines never widened, and with no proof record; nothing when no Rust
-/// line changed. The root's cargo-mutants does not see the GPU workspace: a change there is
-/// widened to every mutant of that workspace, run after the root's lines (its lines never
-/// mutated alone), and adds its
-/// unviable mutants to the root's report for the review gate ([`gpu_mutants`]).
+/// line changed. The root's cargo-mutants does not see the workspaces apart: a change in one
+/// is widened to every mutant of that workspace, run after the root's lines (its lines never
+/// mutated alone), and writes its unviable mutants to a report of its own, which the review
+/// gate reads beside the root's ([`apart_mutants`]).
 /// Before the run, it says the merge base (its short hash and subject) and how many mutants
 /// cargo-mutants will test ([`changes_list_command`]).
 ///
@@ -1710,17 +1783,22 @@ pub(crate) fn rust_mutants_of_changed_lines(
     let new = new_rust_files(runner)?;
     let tracked = changed_since(runner, &base)?;
     // The root's cargo-mutants does not see the other workspaces' crates: git leaves them
-    // out of its diff, and a change of the GPU workspace mutates that workspace whole.
+    // out of its diff, and a change of a workspace apart mutates that workspace whole.
     let others = other_workspaces_crates();
-    let gpu = others
-        .iter()
-        .filter(|krate| krate.workspace == CargoWorkspace::Gpu)
-        .any(|krate| {
-            tracked
+    let apart: Vec<ApartWorkspace> = ApartWorkspace::ALL
+        .into_iter()
+        .filter(|&workspace| {
+            others
                 .iter()
-                .chain(&new)
-                .any(|path| krate.holds(path).is_some())
-        });
+                .filter(|krate| krate.workspace == CargoWorkspace::Apart(workspace))
+                .any(|krate| {
+                    tracked
+                        .iter()
+                        .chain(&new)
+                        .any(|path| krate.holds(path).is_some())
+                })
+        })
+        .collect();
     let diff = mutated_diff(
         runner,
         out,
@@ -1731,7 +1809,7 @@ pub(crate) fn rust_mutants_of_changed_lines(
         &others,
     )?;
     if diff.is_empty() {
-        if !gpu {
+        if apart.is_empty() {
             return say(
                 out,
                 &format!("  no Rust line changed since {measured}: no mutant to test"),
@@ -1764,15 +1842,16 @@ pub(crate) fn rust_mutants_of_changed_lines(
             CargoWorkspace::Root,
         )?;
     }
-    if gpu {
+    for workspace in apart {
         say(
             out,
             &format!(
-                "  {GPU_WORKSPACE} changed: every mutant of the GPU workspace, its lines not \
-                 mutated alone"
+                "  {} changed: every mutant of the {}, its lines not mutated alone",
+                workspace.dir(),
+                workspace.name()
             ),
         )?;
-        gpu_mutants(runner, out)?;
+        apart_mutants(runner, out, workspace, &[])?;
     }
     Ok(())
 }

@@ -13,9 +13,14 @@ allow = [
 ]
 confidence-threshold = 0.93
 private = { ignore = true }
+# An allowance no crate uses is refused, in each section with a level for it (cargo-deny 0.20.2
+# has none for a `bans.skip` matching no crate: it only warns of one).
+unused-allowed-license = "deny"
+unused-license-exception = "deny"
 
 [advisories]
 yanked = "deny"
+unused-ignored-advisory = "deny"
 
 [bans]
 multiple-versions = "deny"
@@ -34,3 +39,4 @@ allow = []
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+unused-allowed-source = "deny"

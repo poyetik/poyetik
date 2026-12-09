@@ -1019,8 +1019,12 @@ fn follows_both_update_hints_from_every_directory() {
         for (root_at, gpu_at) in [("1.0.0", "1.1.0"), ("1.1.0", "1.0.0")] {
             std::fs::write(root.join("Cargo.lock"), lock("a", root_at)).expect("the root's lock");
             std::fs::write(gpu.join("Cargo.lock"), lock("g", gpu_at)).expect("the GPU's lock");
-            let refused = crate::shared_versions_gate(&metadata(root_at), &metadata(gpu_at))
-                .expect_err("two versions");
+            let refused = crate::shared_versions_gate(
+                (crate::CargoWorkspace::Root, &metadata(root_at)),
+                crate::ApartWorkspace::Gpu,
+                &metadata(gpu_at),
+            )
+            .expect_err("two versions");
             let hints = hints_of(&refused);
             assert_eq!(hints.len(), 1, "{directory}: {refused:?}");
             for hint in &hints {

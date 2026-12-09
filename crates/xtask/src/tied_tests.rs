@@ -4,15 +4,15 @@ use super::{install_command, node_types_line, tied_versions_gate, toolchain_targ
 use crate::tests::found;
 
 /// The toolchain line of the pins as written out, apart from the code that derives it.
-const TARGETS: &str = "targets = [\"aarch64-apple-darwin\", \"x86_64-unknown-linux-gnu\", \"wasm32-unknown-unknown\", \"thumbv7em-none-eabihf\"]";
+const TARGETS: &str = "targets = [\"aarch64-apple-darwin\", \"x86_64-unknown-linux-gnu\", \"wasm32-unknown-unknown\", \"thumbv7em-none-eabihf\", \"x86_64-pc-windows-msvc\"]";
 
 /// The catalog line of the Node.js types, written out.
 const TYPES: &str = "  \"@types/node\": \"~22.18.0\"";
 
 /// The install command of the Cargo tools, written out.
-const COMMAND: &str = "cargo install --locked cargo-llvm-cov@0.9.1 cargo-mutants@27.1.0 cargo-deny@0.20.2 cargo-nextest@0.9.152";
+const COMMAND: &str = "cargo install --locked cargo-llvm-cov@0.9.1 cargo-mutants@27.1.0 cargo-deny@0.20.2 cargo-nextest@0.9.152 cargo-fuzz@0.13.2";
 
-/// A toolchain file installing the portability targets.
+/// A toolchain file installing the portability targets and the Windows target.
 fn toolchain() -> String {
     format!("[toolchain]\nchannel = \"1.99.1\"\n{TARGETS}\n")
 }
@@ -42,7 +42,10 @@ fn packages() -> Vec<(String, String)> {
 
 /// The toolchain's problem, as the gate words it.
 fn toolchain_problem() -> String {
-    format!("rust-toolchain.toml must install exactly PORTABILITY_TARGETS, on one line: {TARGETS}")
+    format!(
+        "rust-toolchain.toml must install exactly PORTABILITY_TARGETS and WINDOWS_TARGET, on one \
+         line: {TARGETS}"
+    )
 }
 
 /// The catalog's problem, as the gate words it.
@@ -69,7 +72,11 @@ fn one(problem: String) -> Result<(), crate::steps::Failure> {
 
 #[test]
 fn derives_each_pin_as_written_out() {
-    assert_eq!(toolchain_targets_line(), TARGETS, "the portability targets");
+    assert_eq!(
+        toolchain_targets_line(),
+        TARGETS,
+        "the portability targets, then Windows"
+    );
     assert_eq!(node_types_line(), TYPES, "the types of the Node.js floor");
     assert_eq!(install_command(), COMMAND, "the pinned Cargo tools");
 }
@@ -85,14 +92,19 @@ fn accepts_each_pin_at_its_source() {
 
 #[test]
 fn refuses_a_toolchain_installing_other_targets_or_in_another_form() {
-    let other_order = "targets = [\"x86_64-unknown-linux-gnu\", \"aarch64-apple-darwin\", \"wasm32-unknown-unknown\", \"thumbv7em-none-eabihf\"]";
-    let fewer = "targets = [\"aarch64-apple-darwin\", \"x86_64-unknown-linux-gnu\", \"wasm32-unknown-unknown\"]";
-    let commented = format!("{TARGETS} # the four");
+    let other_order = "targets = [\"x86_64-unknown-linux-gnu\", \"aarch64-apple-darwin\", \"wasm32-unknown-unknown\", \"thumbv7em-none-eabihf\", \"x86_64-pc-windows-msvc\"]";
+    let without_windows = "targets = [\"aarch64-apple-darwin\", \"x86_64-unknown-linux-gnu\", \"wasm32-unknown-unknown\", \"thumbv7em-none-eabihf\"]";
+    let fewer = "targets = [\"aarch64-apple-darwin\", \"x86_64-unknown-linux-gnu\", \"wasm32-unknown-unknown\", \"x86_64-pc-windows-msvc\"]";
+    let commented = format!("{TARGETS} # the five");
     let indented = format!("  {TARGETS}");
     for (case, toolchain) in [
         ("none", "[toolchain]\nchannel = \"1.99.1\"\n".to_owned()),
         ("another order", toolchain().replace(TARGETS, other_order)),
         ("one fewer", toolchain().replace(TARGETS, fewer)),
+        (
+            "without the Windows target",
+            toolchain().replace(TARGETS, without_windows),
+        ),
         (
             "a comment after it",
             toolchain().replace(TARGETS, &commented),

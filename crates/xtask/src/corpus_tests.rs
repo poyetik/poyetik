@@ -140,6 +140,9 @@ fn runs_in_the_default_check_only_when_a_change_reaches_it() {
             "capture git diff --no-color --name-only -z --no-renames abc1230000000000000000000000000000000000",
             UNTRACKED,
             &format!("capture {}", crate::tests::UNTRACKED_CODE.0),
+            &format!("capture {}", crate::tests::UNTRACKED_DATA[0].0),
+            &format!("capture {}", crate::tests::UNTRACKED_DATA[1].0),
+            &format!("capture {}", crate::tests::UNTRACKED_DATA[2].0),
         ],
         "the sources, the changes and the untracked files listed, nothing run"
     );
@@ -163,7 +166,7 @@ fn runs_in_the_default_check_only_when_a_change_reaches_it() {
         Ok(())
     );
     assert_eq!(
-        reached.ran.get(5..),
+        reached.ran.get(8..),
         Some(
             &[
                 BASELINE.to_owned(),
@@ -208,7 +211,19 @@ fn fails_in_the_default_check_when_the_changes_cannot_be_listed() {
         ),
         (
             crate::tests::UNTRACKED_CODE.0,
-            "cannot list the untracked code, test data and settings",
+            "cannot list the untracked code",
+        ),
+        (
+            crate::tests::UNTRACKED_DATA[0].0,
+            "cannot list the untracked test data and settings",
+        ),
+        (
+            crate::tests::UNTRACKED_DATA[1].0,
+            "cannot list the untracked test data and settings",
+        ),
+        (
+            crate::tests::UNTRACKED_DATA[2].0,
+            "cannot list the untracked test data and settings",
         ),
     ] {
         let mut fake = passing();

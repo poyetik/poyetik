@@ -59,7 +59,7 @@ fn reads_the_files_a_dep_info_file_lists() {
 fn names_each_file_a_build_of_another_workspace_reads_from_the_root() {
     // rustc names a file relative to the root of the workspace it builds, the GPU
     // workspace's own for its builds; the gates name every file from the repository's root.
-    let gpu = crate::CargoWorkspace::Gpu;
+    let gpu = crate::CargoWorkspace::Apart(crate::ApartWorkspace::Gpu);
     for (file, expected) in [
         ("src/lib.rs", "crates/visual-gpu/src/lib.rs"),
         ("tests/shaders.rs", "crates/visual-gpu/tests/shaders.rs"),

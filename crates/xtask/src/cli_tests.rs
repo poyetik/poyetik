@@ -348,7 +348,10 @@ fn mutates_every_mutant_of_the_gpu_workspace_for_a_target_in_it() {
         "preflight".to_owned(),
         "mutant left gate".to_owned(),
         "fresh mutants.out".to_owned(),
-        format!("gpu mutants {}", crate::gpu_mutants_command().line()),
+        format!(
+            "gpu mutants {}",
+            crate::apart_mutants_command(crate::ApartWorkspace::Gpu).line()
+        ),
         "unviable gate (Partial)".to_owned(),
     ];
     assert_eq!(lines("visual-gpu"), gpu, "the GPU workspace's crate");
@@ -495,6 +498,7 @@ fn cli_mutates_one_target() {
                 "read mutants.out/log/baseline.log",
                 "read mutants.out/unviable.txt",
                 "read mutants.out/unviable-gpu.txt",
+                "read mutants.out/unviable-wgsl.txt",
                 "read mutants-unviable.txt",
             ]
         ]
@@ -729,9 +733,9 @@ fn ignores_a_closed_reader_but_not_other_output_errors() {
     );
 }
 
-/// What the preflight asks and reads in a passing fake: the thirteen tools, `.node-version`,
-/// the toolchain file and the root manifest.
-const PREFLIGHT_RAN: [&str; 16] = [
+/// What the preflight asks and reads in a passing fake: the tools, `.node-version`, the
+/// toolchain file and the root manifest.
+const PREFLIGHT_RAN: [&str; 17] = [
     "capture git --version",
     "capture cargo --version",
     "capture cargo +nightly-2026-11-01 --version",
@@ -740,6 +744,7 @@ const PREFLIGHT_RAN: [&str; 16] = [
     "capture cargo mutants --version",
     "capture cargo deny --version",
     "capture cargo nextest --version",
+    "capture cargo fuzz --version",
     "capture node --version",
     "capture pnpm --version",
     "capture prlimit --version",
@@ -1484,6 +1489,7 @@ fn refuses_a_shared_target_to_the_native_check_before_its_gpu_mutants() {
          no change reaches the Rust tests part: not run\n  \
          no change reaches the audio part: not run\n  \
          no change reaches the visual part: not run\n  \
+         no change reaches the WGSL part: not run\n  \
          crates/visual-gpu/src/lib.rs changed: the GPU part runs\n"
     );
     assert_eq!(
@@ -2174,6 +2180,28 @@ fn says_in_the_usage_how_the_jobs_follow_the_cap_and_the_machine() {
     }
 }
 
+#[test]
+fn names_every_native_part_in_the_usage() {
+    // Finding A6-3 of the second deep review of WGSL block 1 (#46): the WGSL part was not in
+    // the usage when it was added. xtask's README lists them too, held by review: reading it
+    // here would make it test data, every edit of it mutating the whole crate.
+    let words = USAGE.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (_, native) = words
+        .split_once("check --native ")
+        .expect("the native check in the usage");
+    let (native, _) = native
+        .split_once(" list [--full] ")
+        .expect("the command after the native check");
+    assert!(!crate::NativePart::ALL.is_empty(), "parts to name");
+    for part in crate::NativePart::ALL {
+        let name = part.name();
+        assert!(
+            native.contains(&format!("{name}: ")),
+            "{name} in the usage: {native}"
+        );
+    }
+}
+
 /// The usage error of `check` with other arguments than it takes.
 const CHECK_USAGE: &str = "`check` takes `--full` (optionally then `--part <part>`), or one of `--gates`, `--native`, `--light`";
 
@@ -2389,6 +2417,7 @@ fn cli_mutates_the_lines_changed_since_a_revision() {
         changed.ran.ends_with(&[
             "read mutants.out/unviable.txt".to_owned(),
             "read mutants.out/unviable-gpu.txt".to_owned(),
+            "read mutants.out/unviable-wgsl.txt".to_owned(),
             "read mutants-unviable.txt".to_owned()
         ]),
         "its unviable mutants gated: {:?}",
@@ -2878,14 +2907,14 @@ fn runs_the_native_parts_the_changes_since_main_reach() {
         said.contains(&format!(
             "  the changes of {head} since {base} (merge base with origin/main), on aarch64-apple-darwin\n  no change \
              reaches the Rust tests part: not run\n  no change reaches the audio part: not run\n  \
-             no change reaches the visual part: not run\n  crates/visual-gpu/src/lib.rs changed: \
-             the GPU part runs\n▶ [1/8] "
+             no change reaches the visual part: not run\n  no change reaches the WGSL part: not \
+             run\n  crates/visual-gpu/src/lib.rs changed: the GPU part runs\n▶ [1/8] "
         )) && said.ends_with("✔ all 8 checks passed in 12.0 s\n"),
         "the parts said, then the GPU part's steps run: {said}"
     );
     let ran = |line: &str| fake.ran.iter().any(|ran| ran == line);
     assert!(
-        ran(&crate::gpu_mutants_command().line())
+        ran(&crate::apart_mutants_command(crate::ApartWorkspace::Gpu).line())
             && !ran("cargo test --workspace --locked -- --include-ignored"),
         "the GPU workspace's mutants, not the root's tests: {:?}",
         fake.ran
@@ -3044,7 +3073,8 @@ fn says_when_no_native_part_is_reached() {
              GPU workspace\n  done in 1.5 s\n✔ all 2 checks passed in 3.0 s\n  the changes of \
              {head} since {base} (merge base with origin/main), on aarch64-apple-darwin\n  no change reaches the Rust \
              tests part: not run\n  no change reaches the audio part: not run\n  no change \
-             reaches the visual part: not run\n  no change reaches the GPU part: not run\n✔ no \
+             reaches the visual part: not run\n  no change reaches the WGSL part: not run\n  no \
+             change reaches the GPU part: not run\n✔ no \
              change since the merge base reaches a native part: \
              nothing to check on this machine\n"
         ),
@@ -3138,5 +3168,81 @@ fn stops_each_command_at_whichever_call_fails() {
         unnamed,
         Vec::<String>::new(),
         "each broken call refused or said"
+    );
+}
+
+#[test]
+fn mutates_a_crate_or_a_file_of_a_workspace_in_copies_alone() {
+    use crate::{Action, ApartWorkspace, Target};
+    let krate = |name: &str| {
+        *crate::RUST_CRATES
+            .iter()
+            .find(|krate| krate.name == name)
+            .expect("a crate")
+    };
+    // Finding A6-5 of the second deep review of WGSL block 1 (#46): a file of wgsl-test
+    // mutated the whole WGSL tools workspace, about 480 mutants for one file.
+    let mutation = |target: &Target| -> Vec<(String, Action)> {
+        crate::mutants_steps(target, NonZeroUsize::MIN)
+            .into_iter()
+            .filter(|step| matches!(step.action, Action::ApartMutants(..)))
+            .map(|step| (step.name, step.action))
+            .collect()
+    };
+    let scoped = |scope: &[&str]| {
+        Action::ApartMutants(
+            ApartWorkspace::Wgsl,
+            scope.iter().map(|&arg| arg.to_owned()).collect(),
+        )
+    };
+    let file = "tooling/wgsl/wgsl-test/src/depth.rs";
+    assert_eq!(
+        mutation(&Target::RustFile {
+            krate: krate("wgsl-test"),
+            path: file.to_owned()
+        }),
+        vec![(
+            format!("Rust mutation testing of {file} (WGSL tools workspace)"),
+            scoped(&["--package", "wgsl-test", "--file", "wgsl-test/src/depth.rs"])
+        )],
+        "a file of the WGSL tools, alone, its path from their workspace's root"
+    );
+    assert_eq!(
+        mutation(&Target::Crate(krate("wgsl-test"))),
+        vec![(
+            "Rust mutation testing of wgsl-test (WGSL tools workspace)".to_owned(),
+            scoped(&["--package", "wgsl-test"])
+        )],
+        "a crate of the WGSL tools, alone"
+    );
+    for target in [
+        Target::RustFile {
+            krate: krate("visual-gpu"),
+            path: "crates/visual-gpu/src/lib.rs".to_owned(),
+        },
+        Target::Crate(krate("visual-gpu")),
+    ] {
+        let what = target.file().unwrap_or_else(|| "visual-gpu".to_owned());
+        assert_eq!(
+            mutation(&target),
+            vec![(
+                format!("Rust mutation testing of {what}: every mutant (GPU workspace)"),
+                Action::ApartMutants(ApartWorkspace::Gpu, Vec::new())
+            )],
+            "{what}: the GPU workspace, mutated in place, whole"
+        );
+    }
+    let whole = crate::apart_mutants_command(ApartWorkspace::Wgsl).line();
+    let (before, after) = whole
+        .split_once(" -- -- ")
+        .expect("the test runner's arguments after the separators");
+    assert_eq!(
+        crate::scoped_apart_mutants_command(
+            ApartWorkspace::Wgsl,
+            &["--package".to_owned(), "wgsl-test".to_owned()]
+        )
+        .line(),
+        format!("{before} --package wgsl-test -- -- {after}"),
+        "the scope after the workspace's manifest, before the test runner's arguments"
     );
 }

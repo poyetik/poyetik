@@ -1232,11 +1232,19 @@ fn shares_a_cap_among_the_jobs_of_a_mutation_run_alone() {
             "the full check's mutants in {jobs} jobs"
         );
     }
-    assert_eq!(
-        width(&crate::gpu_mutants_command()),
-        6,
-        "the GPU's mutants, one job"
-    );
+}
+
+#[test]
+fn gives_each_workspace_apart_s_mutants_the_whole_cap_as_one_job() {
+    let width = |cmd: &Cmd| crate::width(cmd, threads(6)).get();
+    for workspace in crate::ApartWorkspace::ALL {
+        assert_eq!(
+            width(&crate::apart_mutants_command(workspace)),
+            6,
+            "the mutants of {}, one job",
+            workspace.name()
+        );
+    }
 }
 
 #[test]
@@ -1424,11 +1432,18 @@ fn gives_every_cargo_mutants_run_its_pool_as_its_jobserver_s_tasks_before_its_fi
     );
     // Every cargo-mutants command the checks build, each with its own arguments kept in
     // order around the two it gains, right before its first separator if it has one: three
-    // tasks for 3 jobs, five for the GPU's one job.
+    // tasks for 3 jobs, five for each workspace apart's one job.
     for (cmd, tasks) in [
         (crate::changes_mutants_command(threads(3)), "3"),
         (crate::workspace_mutants_command(threads(3), None), "3"),
-        (crate::gpu_mutants_command(), "5"),
+        (
+            crate::apart_mutants_command(crate::ApartWorkspace::Gpu),
+            "5",
+        ),
+        (
+            crate::apart_mutants_command(crate::ApartWorkspace::Wgsl),
+            "5",
+        ),
         (crate::corpus_mutants_command(threads(3)), "3"),
     ] {
         let capped = crate::capped_args(&cmd, six);

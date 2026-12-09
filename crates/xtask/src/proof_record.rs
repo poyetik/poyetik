@@ -65,7 +65,11 @@ pub(crate) fn mutation_rule(path: &str) -> bool {
 /// else but what every test depends on, the mutation rules and the tools it names, a change
 /// to which voids the record. The shell xtask's tests run (`sh`), which has no portable
 /// version to name, is not: an update of it that changed a test's outcome would fail that
-/// test unmutated too (reviewed). Every other crate is mutated exactly as without a record, so the
+/// test unmutated too (reviewed). Nor are the GPU's adapter and its driver, which the tests
+/// of the workspaces apart run their kernels on (the machine's GPU, or a software one, as the
+/// system's driver and wgpu's `WGPU_BACKEND` choose): another adapter, or an update of the
+/// driver, that changed a test's outcome would fail that test unmutated too, every default
+/// check running the tests of every workspace (reviewed). Every other crate is mutated exactly as without a record, so the
 /// record never changes what the default check proves. `cargo xtask check --full` and CI
 /// never read a record.
 #[derive(Debug, Clone, PartialEq, Eq)]

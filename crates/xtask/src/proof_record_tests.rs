@@ -4,10 +4,10 @@
 use crate::proof_record::{Recordable, tree_state};
 use crate::tests::{
     COMMON_DIR, Fake, HIDDEN, HIDINGS, HOST, MERGE_BASE, PROVEN, PUSH_STATUS, TRACKED, TREE_HEAD,
-    UNTRACKED, UNTRACKED_CODE, cleared, commit_to_hide, diff_since, end_hiding, failed, fake_tools,
-    hermetic_git, hidden_reason, hide, hiding_reason, mutate_changes, passing, proof_record,
-    record_path, rust_mutation_of_changes, scratch, since_base, system, unshown_reason,
-    untracked_reason,
+    UNTRACKED, UNTRACKED_CODE, UNTRACKED_DATA, cleared, commit_to_hide, diff_since, end_hiding,
+    failed, fake_tools, hermetic_git, hidden_reason, hide, hiding_reason, mutate_changes, passing,
+    proof_record, record_path, rust_mutation_of_changes, scratch, since_base, system,
+    unshown_reason, untracked_reason,
 };
 use crate::{Action, Cmd, Dir, Runner, Step, SystemRunner, run_steps};
 
@@ -1230,8 +1230,22 @@ fn records_nothing_when_it_cannot_read_or_write() {
         (
             UNTRACKED_CODE.0.to_owned(),
             format!(
-                "cannot list the untracked code, test data and settings: cannot run `{}`: not found",
+                "cannot list the untracked code: cannot run `{}`: not found",
                 UNTRACKED_CODE.0
+            ),
+        ),
+        (
+            UNTRACKED_DATA[0].0.to_owned(),
+            format!(
+                "cannot list the untracked test data and settings: cannot run `{}`: not found",
+                UNTRACKED_DATA[0].0
+            ),
+        ),
+        (
+            UNTRACKED_DATA[2].0.to_owned(),
+            format!(
+                "cannot list the untracked test data and settings: cannot run `{}`: not found",
+                UNTRACKED_DATA[2].0
             ),
         ),
         (

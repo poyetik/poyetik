@@ -17,7 +17,7 @@ A monorepo of separate parts:
 | `bindings/` | Developer SDKs around the libraries: `audio-wasm/`, the engine in browsers and Node; `visual-wasm/`, the visual library alone, tested in Node (in browsers, each thread of the product loads one module linking what it needs); `web-page/`, the page module |
 | `apps/` | Applications: the playground and the public roadmap |
 | `conformance/` | Reference cases and expected hashes, of sound and of images, checked on every target |
-| `tooling/` | Shared development tooling: the strict TypeScript policy (`@poyetik/config`), the independent conformance oracle and the reproducible WebAssembly build (`@poyetik/wasm-build`) |
+| `tooling/` | Shared development tooling: the strict TypeScript policy (`@poyetik/config`), the independent conformance oracle, the reproducible WebAssembly build (`@poyetik/wasm-build`) and the WGSL proof suite (`tooling/wgsl/`: `wgsl-test`) |
 | `GLOSSARY.md` | The words of the project, and the name each takes in the patch format and the code |
 | `CLAUDE.md` | Project rules: language, proof, typing, testing, documentation, versioning |
 | `CHANGELOG.md` | Notable changes, per version |
@@ -30,8 +30,8 @@ macOS or Linux (on Windows, use WSL2). `cargo xtask check` checks every tool fir
 
 - A C toolchain, which Rust links through (`cc`): the Command Line Tools on macOS, `build-essential` or an equivalent on Linux.
 - [rustup](https://rustup.rs): the pinned toolchain (`rust-toolchain.toml`) installs itself. The checks also need the nightly xtask pins (`NIGHTLY_TOOLCHAIN`, with the components of `NIGHTLY_COMPONENTS`) for branch coverage, Miri, and the float-method audit, which reads its `rust-src`; `cargo xtask check` names it and how to install it when it is missing.
-- On Linux, a Vulkan driver, which the GPU workspace's tests render on (on Ubuntu, `mesa-vulkan-drivers`); on macOS, Metal is built in.
-- `cargo install --locked cargo-llvm-cov@0.9.1 cargo-mutants@27.1.0 cargo-deny@0.20.2 cargo-nextest@0.9.152` (the exact versions the checks require: xtask's `PINNED_TOOLS`, which its tied versions gate holds this line to).
+- On Linux, a Vulkan driver, which the tests of the workspaces apart render on (on Ubuntu, `mesa-vulkan-drivers`); on macOS, Metal is built in.
+- `cargo install --locked cargo-llvm-cov@0.9.1 cargo-mutants@27.1.0 cargo-deny@0.20.2 cargo-nextest@0.9.152 cargo-fuzz@0.13.2` (the exact versions the checks require: xtask's `PINNED_TOOLS`, which its tied versions gate holds this line to).
 - Node.js, exactly the release in `.node-version` (the one CI installs; the preflight refuses any other, though the packages' `engines` accept every release from xtask's `NODE_FLOOR` on) and pnpm, exactly the release `packageManager` names in `package.json` (`corepack enable` gives it; CI installs it, and the preflight refuses any other), then `pnpm install` at the root, and `pnpm exec playwright install` in each package with end-to-end tests (`bindings/audio-wasm`, `apps/playground`, `apps/roadmap`).
 
 ## Checking

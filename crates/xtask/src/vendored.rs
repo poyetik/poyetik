@@ -42,7 +42,7 @@ use std::io;
 
 use crate::{
     actions::read_file,
-    dependencies::GPU_LOCK,
+    preflight::GPU_LOCK,
     release::CARGO_TOML,
     runner::{CommandFailure, Failed, Ran, Runner},
     steps::{Cmd, Dir, Failure, verdict},
@@ -140,7 +140,7 @@ pub(crate) const SCRATCH_DENY: &str = "[advisories]\nyanked = \"deny\"\n";
 /// locked version, with no known advisory.
 ///
 /// - The root manifest patches nothing: a vendored crate is patched where it is used, which
-///   [`gpu_manifest_gate`](crate::preflight::gpu_manifest_gate) holds to exactly the list.
+///   [`apart_manifest_gate`](crate::preflight::apart_manifest_gate) holds to exactly the list.
 /// - The GPU workspace's lock holds each as one path package (no `source`) at its version, so
 ///   that cargo has not dropped the patch (an unused patch is only a warning).
 /// - Its published `.crate`, which cargo fetches for a package of its own (again when cargo's

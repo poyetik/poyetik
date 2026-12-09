@@ -1869,6 +1869,22 @@
         {
           "title": "poyetik/inferred-type-parameters reads the type parameters of a callable it must resolve by name: a variable whose declared type is a named type (export const load: Loader = …), a call signature of an interface or alias it names, and a local alias of an imported function, so that each such form names its type parameters as the rule requires, beside #24 steps 208 to 210.",
           "done": false
+        },
+        {
+          "title": "xtask's SystemRunner forwards a command's stdout to xtask's stderr, as the command-line contract says: a test of xtask's binary runs a step whose command writes to stdout and finds that line on xtask's stderr",
+          "done": false
+        },
+        {
+          "title": "cargo xtask mutants --changed passes cargo-mutants' --in-diff for a workspace apart mutated in copies (the WGSL tools'), its diff's paths from that workspace's root, as for the root, where it mutates that whole workspace; the GPU workspace, mutated in place, keeps its whole run; a test asserts the command line",
+          "done": false
+        },
+        {
+          "title": "The light check runs the WGSL gate (wgsl-test validate over every tracked shader) when a .wgsl file changes, so that the pre-push hook refuses a shader naga does not validate, where today only the next full CI run does: the light check keeps only the static gates, and the WGSL gate, which runs a built binary, is not one",
+          "done": false
+        },
+        {
+          "title": "visual-gpu's usage hint followed by a binary test from a subdirectory of a repository whose path holds a space and a quote, as its check hints are",
+          "done": false
         }
       ]
     },
@@ -2644,19 +2660,19 @@
       "tasks": [
         {
           "title": "The suite's Cargo workspace, tooling/wgsl/: its own lockfile and supply-chain policy, package fields and lints identical to the root's, wgpu and naga pinned to the GPU renderer's versions, all checked; known to xtask as a third workspace (lints, tests, coverage, mutants, supply chain)",
-          "done": false
+          "done": true
         },
         {
           "title": "The validation gate: every .wgsl file of the repository validates with naga, the version wgpu uses, and a loop with no way out is refused, as WGSL refuses it and naga does not, in cargo xtask check, each error one line naming the file and the position; the invalid fixtures of its tests are each required refused, where they say; with its command line, `wgsl-test validate`, under the project's contract",
-          "done": false
+          "done": true
         },
         {
           "title": "Run a compute shader from a test: a shader, typed input buffers, one dispatch, output buffers read back, every failure (no adapter, invalid shader, bad layout, read-back error) a typed error, never a panic",
-          "done": false
+          "done": true
         },
         {
           "title": "Compare with a reference, bit for bit or within a stated tolerance carried with its derivation, and report the first difference: index, inputs, expected and actual values",
-          "done": false
+          "done": true
         },
         {
           "title": "Headless on CI's runner: a software GPU in CI (lavapipe), the adapter recorded in every report, the same tests passing on every adapter; Windows in #53 step 2",

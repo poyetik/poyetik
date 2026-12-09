@@ -792,7 +792,8 @@ fn a_change_to_a_copy_reaches_the_gpu_workspace() {
         "mutated"
     );
     assert!(
-        fake.ran.contains(&crate::gpu_mutants_command().line()),
+        fake.ran
+            .contains(&crate::apart_mutants_command(crate::ApartWorkspace::Gpu).line()),
         "every mutant of the GPU workspace: {:?}",
         fake.ran
     );
