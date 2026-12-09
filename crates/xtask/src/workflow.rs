@@ -122,8 +122,13 @@ fn browsers_step() -> Vec<String> {
 /// The steps of the cache of the copy of the snapshot's packages ([`TREE`](crate::TREE)).
 ///
 /// Its key is one per snapshot, set of packages and image of the runner (`ImageOS`,
-/// `ImageVersion`, which the runner's environment holds), so that a change of any of them
-/// never reuses another copy; its steps restore the copy, install from it, and save it.
+/// `ImageVersion`, which the runner's environment holds), so that each image saves the copy
+/// it completed; its steps restore the copy, install from it, and save it. A new image finds
+/// no copy of its own, and restores the newest copy of the same snapshot and packages
+/// (`restore-keys`, the key without the image): the copy holds the snapshot's files by their
+/// listed hashes, whatever image read them, so `apt-install` fetches only the files it lacks
+/// (usually none: the signed `InRelease` and the indexes are the same for every image). A
+/// change of snapshot or of packages never reuses another copy.
 ///
 /// The save runs whatever the restore found: saving a key that exists changes nothing (the
 /// cache action warns and goes on), so that no condition but [`WORKFLOW_CONDITIONS`] is
@@ -134,6 +139,11 @@ fn browsers_step() -> Vec<String> {
 pub fn system_packages() -> Vec<String> {
     let tree = crate::TREE;
     let key = "${{ steps.apt-key.outputs.key }}";
+    let prefix = format!(
+        "apt-{}-{}-",
+        crate::SNAPSHOT,
+        crate::asked_packages().join("-")
+    );
     let mut lines = vec![
         "      - name: Name the copy of the snapshot's packages".to_owned(),
         "        id: apt-key".to_owned(),
@@ -141,14 +151,13 @@ pub fn system_packages() -> Vec<String> {
         format!("          sudo mkdir -p {tree} {}", crate::PARTIAL),
         format!("          sudo chown \"$USER\" {tree} {}", crate::PARTIAL),
         format!(
-            "          echo \"key=apt-{}-{}-${{ImageOS:?}}-${{ImageVersion:?}}\" >> \"$GITHUB_OUTPUT\"",
-            crate::SNAPSHOT,
-            crate::asked_packages().join("-")
+            "          echo \"key={prefix}${{ImageOS:?}}-${{ImageVersion:?}}\" >> \"$GITHUB_OUTPUT\""
         ),
         "      - uses: actions/cache/restore@".to_owned(),
         "        with:".to_owned(),
         format!("          path: {tree}"),
         format!("          key: {key}"),
+        format!("          restore-keys: {prefix}"),
         "      - name: Install the system packages from the copy of the snapshot".to_owned(),
         "        run: |".to_owned(),
     ];

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The cache of CI's copy of the snapshot's packages (`system_packages`) restores, on a runner image that has no copy of its own, the newest copy of an earlier image of the same snapshot and packages (`restore-keys`, the key without the image), and `apt-install` fetches only the files it lacks. So the weekly change of image no longer needs snapshot.ubuntu.com; only a cache evicted or never saved does.
+
 ## [0.36.2] - 2026-12-10
 
 ## [0.36.1] - 2026-12-10

@@ -573,6 +573,11 @@ fn installs_every_system_package_from_the_cached_copy_of_the_snapshot() {
     let order = [
         at(key),
         at("- uses: actions/cache/restore@"),
+        // A new image restores the copy of an earlier one: the key without the image.
+        at(concat!(
+            "restore-keys: apt-20261115T000000Z-pulseaudio=1:16.1+dfsg1-2ubuntu10.1-",
+            "mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.4-"
+        )),
         at("echo 'deb [arch=amd64 target=Packages \
             signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] file:/var/cache/poyetik-apt \
             noble-updates main universe' | sudo tee /etc/apt/sources.list.d/snapshot.list \
@@ -591,8 +596,8 @@ fn installs_every_system_package_from_the_cached_copy_of_the_snapshot() {
     ];
     assert!(
         order.iter().all(Option::is_some) && order.is_sorted(),
-        "the key, the restore, the source and its preference, the install, the save, then the \
-         audio server: {order:?}"
+        "the key, the restore and its fallback key, the source and its preference, the install, \
+         the save, then the audio server: {order:?}"
     );
     assert!(
         !lines
