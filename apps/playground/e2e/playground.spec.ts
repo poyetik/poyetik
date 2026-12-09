@@ -6,10 +6,11 @@ import { PageModule } from "@poyetik/web-page/page";
 import { CSP } from "../csp.ts";
 import { type SquareNow, clockSamples, recordRepaints, squareNow as readSquare } from "./audio-clock.ts";
 import { displayCorpus } from "@poyetik/visual-wasm/testing/display-corpus";
+import { engineFunctions, handMadeBytes, REPORT_ADDRESS } from "@poyetik/audio-wasm/testing/hand-made";
 import { encodeOnGpu } from "./display-encoding.ts";
 import { BUFFER, BYTES, DISPLAY_BINDINGS, ERROR_FILTERS, WORKGROUPS, displayGroups, displayParams } from "../src/gpu-square.ts";
 import { keepGpuCanvases } from "./gpu-canvas.ts";
-import { BUTTON_LABELS, FAILURE_DETAILS as SOUND_DETAILS, REFUSED } from "../src/App.tsx";
+import { BUTTON_LABELS, FAILURE_DETAILS as SOUND_DETAILS, REFUSED, REPLACED } from "../src/App.tsx";
 import { DASH_MEANS } from "../src/Oscilloscope.tsx";
 import { explain } from "../src/player.ts";
 import { MAX_FREQUENCY_RATIO } from "../src/scope.ts";
@@ -1662,4 +1663,100 @@ test("encodes the display corpus on the browser's GPU to the native bytes, every
   const first = encoded.findIndex((byte, at) => byte !== bytes[at]);
   const pixel = Math.floor(first / 4);
   expect(first, `pixel ${String(pixel)}: values ${bits.slice(pixel * 4, pixel * 4 + 4).map((word) => word.toString(16)).join(" ")}, bytes ${encoded.slice(pixel * 4, pixel * 4 + 4).join(" ")} for ${bytes.slice(pixel * 4, pixel * 4 + 4).join(" ")}`).toBe(-1);
+});
+
+/**
+ * Where the hand-made engine of {@link replacingEngine} says it rendered: just past the
+ * four words of its report, the last of the words its bodies keep, aligned as they are, and
+ * so for a binary32 sample too; its memory there is zeros, silence.
+ */
+const SILENT_BLOCK = REPORT_ADDRESS + 16;
+
+/**
+ * A hand-made engine module (`@poyetik/audio-wasm/testing/hand-made`) that loads any patch
+ * and renders silence, one channel one frame at a time at {@link SILENT_BLOCK}, while its
+ * output stage reports one more replaced sample at each read of its report, on channel
+ * `channel` (counted from 0): what no real box makes the engine do yet, a defect of a box.
+ */
+function replacingEngine(channel: number): Buffer {
+  const functions = engineFunctions().map((func) =>
+    func.name === "engine_process"
+      ? { ...func, body: { i32: SILENT_BLOCK } }
+      : func.name === "engine_replaced"
+        ? { ...func, body: { report: [0, 7, 0, channel] as const, counting: true as const } }
+        : func.name === "engine_channels"
+          ? { ...func, body: { i32: channel + 1 } }
+          : func,
+  );
+  return Buffer.from(handMadeBytes({ memory: true, functions }));
+}
+
+/**
+ * Records in the page each text the live region of replaced samples (`data-testid=replaced`)
+ * comes to hold, an empty one included, in order: what a screen reader is given to announce.
+ */
+async function recordTheLiveRegion(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const said: string[] = [];
+    Reflect.set(window, "said", said);
+    new MutationObserver(() => {
+      const region = document.querySelector("[data-testid=replaced]");
+      const text = region?.textContent;
+      if (text !== undefined && said.at(-1) !== text) {
+        said.push(text);
+      }
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
+}
+
+/** The texts {@link recordTheLiveRegion} recorded, in order. */
+async function liveTexts(page: Page): Promise<readonly unknown[]> {
+  const value = await page.evaluate((): unknown => Reflect.get(window, "said"));
+  if (!Array.isArray(value)) {
+    throw new Error("the live region is not recorded");
+  }
+  const texts: readonly unknown[] = value;
+  return texts;
+}
+
+/** The count of replaced samples the notice beside the live region says, or NaN while it says none. */
+async function saidCount(page: Page): Promise<number> {
+  const text = (await page.getByText(/invalid samples? \(not a number, or infinite\)/u).textContent()) ?? "";
+  return Number((/^(?:So far|At least) ([\d,]+) /u.exec(text)?.[1] ?? "").replaceAll(",", ""));
+}
+
+test("says once per start that the engine replaced invalid samples, the count beside it growing unannounced", async ({ page }) => {
+  await page.route("**/engine-128*.wasm", (route) => route.fulfill({ status: 200, contentType: "application/wasm", body: replacingEngine(1) }));
+  await recordTheLiveRegion(page);
+  await page.goto("./?muted");
+  // The emulation took effect: the region is there, empty, before the start.
+  await expect(page.getByTestId("replaced")).toHaveText("");
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("status")).toHaveText("Playing");
+  await expect(page.getByTestId("replaced")).toHaveText(REPLACED);
+  // The count beside it, outside the live region, grows while the tone plays.
+  const notice = page.getByText(/^So far [\d,]+ invalid samples \(not a number, or infinite\), the first on channel 2 \(channels counted from 1\)\.$/u);
+  await expect(notice).toHaveCount(1);
+  await expect(page.getByTestId("replaced").getByText(/So far/u)).toHaveCount(0);
+  const first = await saidCount(page);
+  expect(first).toBeGreaterThan(1);
+  await expect.poll(() => saidCount(page)).toBeGreaterThan(first);
+  // Its text against the page: at least 4.5:1 (WCAG 1.4.3), as each paragraph of the region.
+  for (const shown of [notice, page.getByTestId("replaced").getByText(REPLACED)]) {
+    const colors = await shown.evaluate((element) => ({ text: getComputedStyle(element).color, page: getComputedStyle(document.documentElement).backgroundColor }));
+    expect(contrast(colors.text, colors.page)).toBeGreaterThanOrEqual(4.5);
+  }
+  expect((await new AxeBuilder({ page }).analyze()).violations).toStrictEqual([]);
+  // Announced once: the region took its one sentence and kept it while the count grew.
+  expect(await liveTexts(page)).toStrictEqual(["", REPLACED]);
+  // Stopped, the count is a lower bound, and nothing more is announced.
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect(page.getByRole("status")).toHaveText("Stopped");
+  await expect(page.getByText(/^At least [\d,]+ invalid samples \(not a number, or infinite\), the first on channel 2 \(channels counted from 1\)\.$/u)).toHaveCount(1);
+  expect(await liveTexts(page)).toStrictEqual(["", REPLACED]);
+  // Started again: the last start's report forgotten, the sentence announced once more.
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("status")).toHaveText("Playing");
+  await expect(page.getByTestId("replaced")).toHaveText(REPLACED);
+  await expect.poll(() => liveTexts(page)).toStrictEqual(["", REPLACED, "", REPLACED]);
 });
