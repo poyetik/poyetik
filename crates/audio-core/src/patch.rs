@@ -27,7 +27,7 @@ impl fmt::Display for NodeId {
 }
 
 /// A box placed in a patch.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 #[expect(
     clippy::exhaustive_structs,
     reason = "a box of the patch format: a new field is a new format version, which every reader must revisit"
@@ -39,6 +39,25 @@ pub struct Node {
     pub kind: String,
     /// Parameter values set by the patch; unset parameters use their default.
     pub params: BTreeMap<String, f32>,
+}
+
+/// Two boxes are equal when every field is, a float by its bits: so that two equal values render
+/// the same bits (a zero's sign included, which a product carries to the samples), the
+/// project's identity rule.
+impl PartialEq for Node {
+    fn eq(&self, other: &Self) -> bool {
+        /// A parameter's name, and its value's bits.
+        const fn bits<'a>((name, value): (&'a String, &f32)) -> (&'a str, u32) {
+            (name.as_str(), value.to_bits())
+        }
+        self.id == other.id
+            && self.kind == other.kind
+            && self
+                .params
+                .iter()
+                .map(bits)
+                .eq(other.params.iter().map(bits))
+    }
 }
 
 /// A cable from an outlet to an inlet.

@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The math layer step holds what reaches `libm` beyond a direct dependency: `indirect_math_gate` walks the resolved dependency graph and refuses a crate that reaches `libm` through a crate of another project (`num-traits`, a feature of another dependency) rather than through the math layer's crates, naming the shortest path; `box_dependencies_gate` holds each box crate (`BOX_CRATES`) to its library's core alone as a normal or build dependency, `audio-testkit` among what it refuses.
 
+### Changed
+
+- **Breaking (`audio-core`):** `Change`, `ParamSpec`, `Node` and `Ramp` compare their float fields by their bits, where their derived equality compared them as IEEE numbers: two of them are equal exactly when they render the same bits, so a zero of either sign is no longer equal to the other (a product carries the sign to the samples).
+
 ## [0.36.3] - 2026-12-10
 
 ### Changed

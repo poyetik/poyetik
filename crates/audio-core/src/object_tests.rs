@@ -2065,3 +2065,57 @@ fn compares_curves_by_the_bits_of_their_floors() {
     assert_ne!(Curve::Linear, exponential(None));
     assert_ne!(exponential(None), Curve::Linear);
 }
+
+#[test]
+fn tells_parameters_apart_by_every_field_a_float_by_its_bits() {
+    let spec = |name, description, default, minimum, maximum| {
+        ParamSpec::new(name, description, default, minimum, maximum).expect("a valid range")
+    };
+    let one = spec("gain", "Gain", 0.0_f64, -1.0_f64, 1.0_f64);
+    assert_eq!(
+        one,
+        spec("gain", "Gain", 0.0_f64, -1.0_f64, 1.0_f64),
+        "the same"
+    );
+    for (changed, what) in [
+        (
+            spec("gain", "Gain", -0.0_f64, -1.0_f64, 1.0_f64),
+            "a default of the other sign",
+        ),
+        (
+            spec("gain", "Gain", 0.0_f64, -0.0_f64, 1.0_f64),
+            "a minimum of the other sign",
+        ),
+        (
+            spec("level", "Gain", 0.0_f64, -1.0_f64, 1.0_f64),
+            "another name",
+        ),
+        (
+            spec("gain", "Level", 0.0_f64, -1.0_f64, 1.0_f64),
+            "another description",
+        ),
+        (
+            spec("gain", "Gain", 0.5_f64, -1.0_f64, 1.0_f64),
+            "another default",
+        ),
+    ] {
+        assert_ne!(one, changed, "{what}");
+    }
+    let stepped = ParamSpec::of_kind(
+        "gain",
+        "Gain",
+        0.0_f64,
+        -1.0_f64,
+        1.0_f64,
+        ParamKind::Stepped,
+    )
+    .expect("a valid range");
+    assert_ne!(one, stepped, "another kind");
+    // The maximum alone: -0 against +0, the rest equal.
+    let upper = spec("gain", "Gain", -0.5_f64, -1.0_f64, 0.0_f64);
+    assert_ne!(
+        upper,
+        spec("gain", "Gain", -0.5_f64, -1.0_f64, -0.0_f64),
+        "the maximum alone"
+    );
+}

@@ -78,7 +78,7 @@ pub struct PortSpec {
 ///     param.default_value()
 /// }
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 pub struct ParamSpec {
     /// Name used in patches.
     pub(crate) name: &'static str,
@@ -92,6 +92,23 @@ pub struct ParamSpec {
     pub(crate) maximum: f64,
     /// How it takes a message change.
     pub(crate) kind: ParamKind,
+}
+
+/// Two parameter specifications are equal when every field is, a float by its bits: so that two equal values render
+/// the same bits (a zero's sign included, which a product carries to the samples), the
+/// project's identity rule.
+impl PartialEq for ParamSpec {
+    fn eq(&self, other: &Self) -> bool {
+        let key = |spec: &Self| {
+            (
+                spec.name,
+                spec.description,
+                [spec.default_value, spec.minimum, spec.maximum].map(f64::to_bits),
+                spec.kind,
+            )
+        };
+        key(self) == key(other)
+    }
 }
 
 /// How a parameter takes a message change (`spec/engine-design.md`, decision 5).
