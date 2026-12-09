@@ -349,7 +349,8 @@ export function parseReferences(value: unknown): Map<string, ReadonlyMap<RenderF
  * Reads one channel expectation: an object with exactly one of a `sine`, a `limited` sine
  * or an `unmeasured` signal. A sine has exactly a frequency, an amplitude and a phase, its
  * frequency lying in [0, 4 × `rate`) and its amplitude exact in binary32, the domain
- * `sineErrorBound` is derived for; an unmeasured signal is the reason the oracle derives no
+ * `sineErrorBound` is derived for, and may say how many cables it is summed from
+ * ({@link parseSine}); an unmeasured signal is the reason the oracle derives no
  * bound for it, in words (a string holding more than white space).
  */
 function parseChannel(value: unknown, rate: number, where: string): ChannelExpectation {
@@ -369,18 +370,38 @@ function parseChannel(value: unknown, rate: number, where: string): ChannelExpec
   return kind === "limited" ? { limited: parsed } : { sine: parsed };
 }
 
-/** Reads the sine of a channel expectation, named `where`. */
+/** The most cables a sine of an expectation may be summed from ({@link parseSine}): the additions' rounding grows with the square of their count. */
+export const MAX_CABLES = 64;
+
+/**
+ * Reads the sine of a channel expectation, named `where`: its frequency, amplitude and phase,
+ * and optionally `cables`, how many full-scale sines of that frequency and phase the engine
+ * sums into it, a whole number from 2 to {@link MAX_CABLES}, the amplitude then equal to it
+ * (`summedSineErrorBound`).
+ */
 function parseSine(value: unknown, rate: number, where: string): Sine {
-  const sine = onlyKeys(value, ["frequency", "amplitude", "phase"], where);
+  const sine = onlyKeys(value, ["frequency", "amplitude", "phase", "cables"], where);
   const frequency = binary32(field(sine, "frequency"), `${where}.frequency`, "parameters are binary32: give the value the engine plays");
   if (!(frequency >= 0 && frequency < 4 * rate)) {
     throw new InputError(`${where}.frequency is not in [0, 4 × sample_rate)`);
   }
-  return {
+  const read = {
     frequency,
     amplitude: binary32(field(sine, "amplitude"), `${where}.amplitude`, "the error bound of a binary32 render counts a gain only when it is exact in binary32"),
     phase: phase(field(sine, "phase"), `${where}.phase`),
   };
+  if (!Object.hasOwn(sine, "cables")) {
+    return read;
+  }
+  const cables = field(sine, "cables");
+  const whole = (candidate: unknown): candidate is number => Number.isInteger(candidate);
+  if (!whole(cables) || cables < 2 || cables > MAX_CABLES) {
+    throw new InputError(`${where}.cables is not a whole number from 2 to ${String(MAX_CABLES)}`);
+  }
+  if (read.amplitude !== cables) {
+    throw new InputError(`${where}.amplitude is not its cables' count, ${String(cables)}: each cable is a full-scale sine`);
+  }
+  return { ...read, cables };
 }
 
 /**

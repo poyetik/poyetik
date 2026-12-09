@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { channel, ideal, MAX_EXACT_FRAMES, sineError, sineErrorBound } from "../src/signal.ts";
+import { channel, ideal, inputErrorBound, MAX_EXACT_FRAMES, sineError, sineErrorBound, summedSineErrorBound } from "../src/signal.ts";
+import { splitMix } from "./split-mix.ts";
 import { parseWav } from "../src/wav.ts";
 import { makeWav, sineSamples } from "./fixtures.ts";
 
@@ -296,4 +297,48 @@ test.each([...EXACT_NEAR_FOUR_PI])("computes the exact sine near 4π at %d Hz, a
   expect(Math.abs(sineNearFourPi(rate, below(2 * Math.PI)) - value)).toBeLessThan(2 ** -60);
   const plain = Math.sin(below(2 * Math.PI) - (2 * Math.PI * (rate + 1)) / rate);
   expect(Math.abs(plain - value)).toBeGreaterThan(2 ** -60);
+});
+
+test("rounds the sum of cables within its term", () => {
+  // Binary32 sines summed in the engine's order, the first cable's sample then each other
+  // added, each sum rounded to binary32; k·s is exact in binary64 (24 bits and at most 6 more),
+  // so each distance is exact. The additions' term, `2^-24·(3 + … + k)` of a full-scale sine,
+  // holds every one, and the sum of three already rounds (a control that the sums are read).
+  const draw = splitMix(0x5eedn);
+  const samples = Array.from({ length: 4096 }, () => Math.fround(2 * draw() - 1));
+  let rounded = false;
+  for (let cables = 2; cables <= 64; cables++) {
+    const term = 2 ** -24 * ((cables * (cables + 1)) / 2 - 3);
+    for (const sample of samples) {
+      let sum = sample;
+      for (let added = 1; added < cables; added++) {
+        sum = Math.fround(sum + sample);
+      }
+      const distance = Math.abs(sum - cables * sample);
+      expect(distance).toBeLessThanOrEqual(term * Math.abs(sample));
+      rounded ||= cables === 3 && distance > 0;
+    }
+  }
+  expect(rounded).toBe(true);
+});
+
+test("bounds a sum of cables term by term, and one cable as a sine", () => {
+  // Four cables over 4,096 frames, computed apart: acc = 2π·4096·2^-52 + 2^-48.
+  const acc = 2 * Math.PI * 4096 * 2 ** -52 + 2 ** -48;
+  const cable32 = 2 ** -22 + 2 ** -33 + 2 ** -25 + acc;
+  expect(summedSineErrorBound(4, 4096, "binary32")).toBe(4 * cable32 + 2 ** -24 * (1 + cable32) * 7);
+  const cable64 = 2 ** -54 + acc;
+  expect(summedSineErrorBound(4, 4096, "binary64")).toBe(4 * cable64 + 2 ** -53 * (1 + cable64) * 7);
+  expect(summedSineErrorBound(4, 4096, "binary64-as-binary32")).toBe(4 * cable64 + 2 ** -53 * (1 + cable64) * 7 + 2 ** -23);
+  // The flush, below the smallest normal, lies within each absolute term: a cable's is above it.
+  expect(cable64).toBeGreaterThan(2 ** -126);
+  // Two cables: one exact addition, no rounded sum.
+  expect(summedSineErrorBound(2, 4096, "binary32")).toBe(2 * cable32);
+  // The sum's bound exceeds a single sine of the same amplitude's, a gain's in binary32: the
+  // additions round more than one product.
+  expect(summedSineErrorBound(4, 4096, "binary32")).toBeGreaterThan(sineErrorBound(4, 4096, "binary32"));
+  // One cable is a sine; more, a sum.
+  expect(inputErrorBound({ amplitude: 0.5 }, 4096, "binary32")).toBe(sineErrorBound(0.5, 4096, "binary32"));
+  expect(inputErrorBound({ amplitude: 0.5, cables: 1 }, 4096, "binary32")).toBe(sineErrorBound(0.5, 4096, "binary32"));
+  expect(inputErrorBound({ amplitude: 4, cables: 4 }, 4096, "binary64")).toBe(summedSineErrorBound(4, 4096, "binary64"));
 });

@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { MAX_CASE_BYTES } from "../src/cli.ts";
-import { InputError, MAX_RATE, MIN_RATE, parseCase, parseExpectations, parseReferences } from "../src/inputs.ts";
+import { InputError, MAX_CABLES, MAX_RATE, MIN_RATE, parseCase, parseExpectations, parseReferences } from "../src/inputs.ts";
 import { sineErrorBound, type Sine } from "../src/signal.ts";
 import type { ChannelExpectation } from "../src/inputs.ts";
 import { upTo } from "./repository.ts";
@@ -224,6 +224,27 @@ describe("parseReferences", () => {
 });
 
 describe("parseExpectations", () => {
+  test("reads a sine summed from cables, from two to the most, its amplitude their count", () => {
+    for (const cables of [2, 4, MAX_CABLES]) {
+      const limited = { frequency: 1000, amplitude: cables, phase: 0, cables };
+      expect(parseExpectations({ a: { sample_rate: 48_000, frames: 4000, channels: [{ limited }] } })).toStrictEqual(new Map([["a", { rate: 48_000, frames: 4000, channels: [{ limited }] }]]));
+    }
+    expect(MAX_CABLES).toBe(64);
+  });
+
+  test.each([
+    [1, 1, "cables is not a whole number from 2 to 64"],
+    [65, 65, "cables is not a whole number from 2 to 64"],
+    [2.5, 2.5, "cables is not a whole number from 2 to 64"],
+    ["4", 4, "cables is not a whole number from 2 to 64"],
+    [0, 1, "cables is not a whole number from 2 to 64"],
+    [4, 3, "amplitude is not its cables' count, 4: each cable is a full-scale sine"],
+    [4, 1, "amplitude is not its cables' count, 4: each cable is a full-scale sine"],
+  ])("refuses %o cables of amplitude %o", (cables, amplitude, detail) => {
+    const sine = { frequency: 1000, amplitude, phase: 0, cables };
+    expect(() => parseExpectations({ a: { sample_rate: 48_000, frames: 4000, channels: [{ sine }] } })).toThrow(new InputError(`expectations.json: a: channel 0: sine.${detail}`));
+  });
+
   test("reads every case's rate, duration and channels", () => {
     expect(parseExpectations({ a: { sample_rate: 8000, frames: 4000, channels: [CHANNEL] } })).toStrictEqual(
       new Map([["a", { rate: 8000, frames: 4000, channels: [{ sine: { frequency: 440, amplitude: 1, phase: 0.5 } }] }]]),

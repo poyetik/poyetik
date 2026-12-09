@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "nodes": [
+    { "id": 1, "box": "osc~", "params": { "frequency": 1000 } },
+    { "id": 2, "box": "osc~", "params": { "frequency": 1000 } },
+    { "id": 3, "box": "osc~", "params": { "frequency": 1000 } },
+    { "id": 4, "box": "osc~", "params": { "frequency": 1000 } },
+    { "id": 5, "box": "dac~" }
+  ],
+  "connections": [
+    { "from": [1, 0], "to": [5, 0] },
+    { "from": [1, 0], "to": [5, 1] },
+    { "from": [2, 0], "to": [5, 0] },
+    { "from": [2, 0], "to": [5, 1] },
+    { "from": [3, 0], "to": [5, 0] },
+    { "from": [3, 0], "to": [5, 1] },
+    { "from": [4, 0], "to": [5, 0] },
+    { "from": [4, 0], "to": [5, 1] }
+  ]
+}

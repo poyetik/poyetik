@@ -17,7 +17,7 @@ import { RENDER_FORMATS, type RenderFormat } from "./format.ts";
 import type { DETECTORS, ProtectedOutput } from "./inputs.ts";
 import { MAX_FRAMES, MeasureError, hasMargin, measure, sineBounds, sineFitConditioning, type Measurements } from "./measure.ts";
 import { fold } from "./quality.ts";
-import { ideal, sineErrorBound, type Sine } from "./signal.ts";
+import { ideal, inputErrorBound, type Sine } from "./signal.ts";
 
 /** The interpolator of ITU-R BS.1770-4, Annex 2, as the standard prints it: twelve rows of the four phases. */
 export const BS1770: readonly (readonly [number, number, number, number])[] = [
@@ -387,7 +387,7 @@ export interface LimitedPlan {
  * with the precision it runs in (`spec/engine-design.md`, decision 12: the estimate in the
  * computing precision `S` of unit `u_S`, 2^-24 for a binary32 render and 2^-53 otherwise;
  * `u = 2^-53`), with `H` the {@link spread}, `T` the taps and `A` the amplitude:
- * - the input sine, off its ideal by at most `ε_S = sineErrorBound` in the computing
+ * - the input sine, off its ideal by at most `ε_S = inputErrorBound` (one cable or a sum) in the computing
  *   precision (the sine the limiter receives; a binary64 render's rounding at delivery comes
  *   after the limiter, in {@link allowance}): `H·ε_S`;
  * - the engine's sum of `T` products in `S`, in decision 28's order: each term meets `k_T`
@@ -404,14 +404,14 @@ export interface LimitedPlan {
  * - each coefficient within `(T + 14)·u` of exact, the engine's as the oracle's
  *   ({@link kaiser}): `2·T·(T + 14)·u·A`.
  */
-export function estimateError(interpolator: Interpolator, amplitude: number, frames: number, format: RenderFormat): number {
+export function estimateError(interpolator: Interpolator, amplitude: number, frames: number, format: RenderFormat, cables = 1): number {
   const taps = interpolator.taps;
   const spreading = spread(interpolator);
   const magnitude = Math.abs(amplitude);
   const narrowed = format === "binary32" && interpolator.phases.some((phase) => phase.some((coefficient) => Math.fround(coefficient) !== coefficient)) ? BINARY32_UNIT : 0;
   const smallest = computing(format) === "binary32" ? 2 ** -126 : 2 ** -1022;
   const summed = ((reductionRoundings(taps) + 1) * computingUnit(format) + narrowed + (taps + 1) * UNIT) * spreading + 2 * taps * (taps + 14) * UNIT;
-  return spreading * sineErrorBound(magnitude, frames, computing(format)) + summed * magnitude + 2 * taps * smallest;
+  return spreading * inputErrorBound({ amplitude: magnitude, cables }, frames, computing(format)) + summed * magnitude + 2 * taps * smallest;
 }
 
 /**
@@ -437,8 +437,8 @@ export function controlRounding(lookahead: number): number {
  * - the slow stage's one-pole, two roundings a frame contracted by its keep, `2u` over its
  *   step, `2u·(τ + 1)` with `τ` the release in frames.
  */
-export function controlError(interpolator: Interpolator, amplitude: number, frames: number, format: RenderFormat, lookahead: number, rate: number): number {
-  return estimateError(interpolator, amplitude, frames, format) / ceiling() + controlRounding(lookahead) + slowStall(rate);
+export function controlError(interpolator: Interpolator, amplitude: number, frames: number, format: RenderFormat, lookahead: number, rate: number, cables = 1): number {
+  return estimateError(interpolator, amplitude, frames, format, cables) / ceiling() + controlRounding(lookahead) + slowStall(rate);
 }
 
 /**
@@ -447,7 +447,7 @@ export function controlError(interpolator: Interpolator, amplitude: number, fram
  * roundoff of the precision that computes it (`2^-24` for a binary32 render, `2^-53`
  * otherwise), `u_C` that of the format it is given in (`2^-53` for binary64, `2^-24` for the
  * two formats given in binary32):
- * - the input sine, off its ideal by `ε_S = sineErrorBound` in the computing precision,
+ * - the input sine, off its ideal by `ε_S = inputErrorBound` (one cable or a sum) in the computing precision,
  *   passed through a gain of at most 1: `ε_S` both ways;
  * - the need's error and the engine's margin on every need (`margin`, {@link needMargin}),
  *   scaled by `A`: the reduction lies within `error` of the exact one, plus the margin, so
@@ -463,13 +463,13 @@ export function controlError(interpolator: Interpolator, amplitude: number, fram
  * - a sample flushed to zero below the smallest normal number, `2^-1022` given in binary64,
  *   `2^-126` in binary32, either way.
  */
-export function allowance(within: Range, amplitude: number, error: number, margin: number, frames: number, format: RenderFormat): Allowance {
+export function allowance(within: Range, amplitude: number, error: number, margin: number, frames: number, format: RenderFormat, cables = 1): Allowance {
   const sample = computingUnit(format);
   const given = format === "binary64" ? UNIT : BINARY32_UNIT;
   const delivered = format === "binary64-as-binary32" ? BINARY32_UNIT : 0;
   const flushed = format === "binary64" ? 2 ** -1022 : 2 ** -126;
   const magnitude = Math.abs(amplitude);
-  const input = sineErrorBound(magnitude, frames, computing(format));
+  const input = inputErrorBound({ amplitude: magnitude, cables }, frames, computing(format));
   return {
     below: input + magnitude * (error + margin) + within.lowest * (5 * UNIT + 2 * given) + within.highest * (3 * sample + delivered) + flushed,
     above: input + magnitude * error + within.highest * (5 * UNIT + 2 * sample + delivered) + flushed,
@@ -531,7 +531,7 @@ export function limitedPlan(output: ProtectedOutput, rate: number, frames: numbe
   const taps = interpolator.taps;
   const onset = Math.max(...Array.from({ length: taps - 1 }, (_frame, frame) => need(estimate(interpolator, signal, frame))));
   const steady = need(Math.abs(sine.amplitude) * read.high);
-  const errorOf = (format: RenderFormat): number => controlError(interpolator, sine.amplitude, frames, format, lookahead, rate);
+  const errorOf = (format: RenderFormat): number => controlError(interpolator, sine.amplitude, frames, format, lookahead, rate, sine.cables ?? 1);
   const settled = taps - 2 + span;
   // The smallest error: the fast stage released to within it is released to within every
   // larger one, so the start holds for every format (step 4).
@@ -543,7 +543,7 @@ export function limitedPlan(output: ProtectedOutput, rate: number, frames: numbe
   if (conditioning instanceof MeasureError) {
     return `it cannot be measured from frame ${String(start)}, where the limiter has settled: ${conditioning.message}`;
   }
-  const allowed = (format: RenderFormat): Allowance => allowance(within, sine.amplitude, errorOf(format), margin, frames, format);
+  const allowed = (format: RenderFormat): Allowance => allowance(within, sine.amplitude, errorOf(format), margin, frames, format, sine.cables ?? 1);
   const allowances = { binary64: allowed("binary64"), "binary64-as-binary32": allowed("binary64-as-binary32"), binary32: allowed("binary32") };
   if (!RENDER_FORMATS.every((format) => hasMargin((within.lowest + within.highest) / 2, limitedError(within, allowances[format]), conditioning))) {
     return "its range leaves the fundamental no margin to be measured";

@@ -31,6 +31,14 @@
       { "sine": { "frequency": 1000, "amplitude": 1, "phase": 0 } }
     ]
   },
+  "sine-1000-from-4-cables-limited-precise-at-48k": {
+    "sample_rate": 48000,
+    "frames": 4800,
+    "channels": [
+      { "limited": { "frequency": 1000, "amplitude": 4, "phase": 0, "cables": 4 } },
+      { "limited": { "frequency": 1000, "amplitude": 4, "phase": 0, "cables": 4 } }
+    ]
+  },
   "sine-1000-limited-at-48k": {
     "sample_rate": 48000,
     "frames": 48000,
@@ -77,6 +85,14 @@
     "channels": [
       { "limited": { "frequency": 15005, "amplitude": 1, "phase": 0 } },
       { "limited": { "frequency": 15005, "amplitude": 1, "phase": 0 } }
+    ]
+  },
+  "sine-19845-limited-at-44k1": {
+    "sample_rate": 44100,
+    "frames": 4410,
+    "channels": [
+      { "limited": { "frequency": 19845, "amplitude": 1, "phase": 0 } },
+      { "limited": { "frequency": 19845, "amplitude": 1, "phase": 0 } }
     ]
   },
   "sine-19984-at-8k": {

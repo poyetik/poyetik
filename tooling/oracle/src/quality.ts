@@ -1,13 +1,13 @@
 /**
  * The measured quality of a channel that must hold a sine: its levels (`measure.ts`), held
- * to the bounds a sine within its derived error per sample meets (`sineErrorBound`, then
+ * to the bounds a sine within its derived error per sample meets (`inputErrorBound`, then
  * `sineBounds`): the thresholds of `spec/measurements.md`, "Thresholds of `osc~`", derived
  * from the expectation alone, never declared.
  */
 
 import { MAX_FRAMES, MeasureError, hasMargin, measure, sineBounds, sineFitConditioning, sineFitRefusal, type Bounds, type Measurements } from "./measure.ts";
 import { RENDER_FORMATS, type RenderFormat } from "./format.ts";
-import { ideal, sineErrorBound, type Sine } from "./signal.ts";
+import { ideal, inputErrorBound, type Sine } from "./signal.ts";
 
 /** The levels of a channel, in dB relative to its fundamental. */
 export interface Levels {
@@ -60,7 +60,7 @@ function db(value: number): string {
 export function judgeQuality(samples: readonly number[], rate: number, sine: Sine, format: RenderFormat): Quality {
   const fundamental = fold(sine.frequency, rate);
   const frames = Math.min(samples.length, MAX_FRAMES);
-  const bound = sineErrorBound(sine.amplitude, frames, format);
+  const bound = inputErrorBound(sine, frames, format);
   if (!isMeasured(sine, rate, frames, bound)) {
     return { kind: "unmeasured" };
   }
@@ -118,7 +118,7 @@ function isMeasured(sine: Sine, rate: number, frames: number, bound: number): bo
  */
 export function unmeasurable(sine: Sine, rate: number, frames: number): string | null {
   const counted = Math.min(frames, MAX_FRAMES);
-  if (!RENDER_FORMATS.some((format) => isMeasured(sine, rate, counted, sineErrorBound(sine.amplitude, counted, format)))) {
+  if (!RENDER_FORMATS.some((format) => isMeasured(sine, rate, counted, inputErrorBound(sine, counted, format)))) {
     return null;
   }
   return sineFitRefusal(fold(sine.frequency, rate), rate, counted)?.message ?? null;

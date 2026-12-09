@@ -434,6 +434,24 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
     expect(typeof short === "string" && short.startsWith("it cannot be measured from frame ")).toBe(true);
   });
 
+  test("bounds a sine summed from cables by the sum's error, in its start and its allowances", () => {
+    // Four full-scale cables at 1 kHz through the precise detector: the plan's allowances are
+    // those of the sum's error, each assembled here from the exported bounds with the cables.
+    const output: ProtectedOutput = { ...OUTPUT, detector: "precise" };
+    const margin = needMargin(output, 48_000);
+    const summed = limitedPlan(output, 48_000, 4800, { frequency: 1000, amplitude: 4, phase: 0, cables: 4 }, margin);
+    const single = limitedPlan(output, 48_000, 4800, { frequency: 1000, amplitude: 4, phase: 0 }, margin);
+    if (typeof summed === "string" || typeof single === "string") {
+      throw new Error("refused");
+    }
+    const interpolator = interpolatorOf("precise");
+    for (const format of RENDER_FORMATS) {
+      const error = controlError(interpolator, 4, 4800, format, 72, 48_000, 4);
+      expect(summed.allowances[format]).toStrictEqual(allowance(summed.within, 4, error, margin, 4800, format, 4));
+      expect(summed.allowances[format].above).toBeGreaterThan(single.allowances[format].above);
+    }
+  });
+
   test("accepts a period exactly as long as the window", () => {
     // 1.625 ms at 48 kHz: 78 frames of lookahead, a window of 80, a period of 80 at 600 Hz.
     const plan = planOf(600, 1, 0, 4000, { ...OUTPUT, lookahead: 1.625 });
