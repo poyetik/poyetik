@@ -89,21 +89,21 @@ fn significant(number: &str) -> Option<(String, i64)> {
 /// value needs.
 ///
 /// A decimal is a number with a fraction or an exponent, in `sources` (each path with its
-/// text). The gate checks that it is a JSON number, that it lies in the range of binary64, that
-/// `serde_json`, as every crate reads it (`float_roundtrip`, `EVERY_DEPENDENT_FEATURES` of the
-/// features gate), reads it as its correctly rounded value (Rust's `str::parse`), and that it
-/// has no more significant digits than the shortest form of that value (zeros at either end are
+/// text). The gate checks that it is a JSON number, that it lies in the range of binary64, and
+/// that it has no more significant digits than the shortest form of its correctly rounded value
+/// (Rust's `str::parse`) (zeros at either end are
 /// no significant digits; where two forms of that length read alike, at a tie of their last
 /// digit as `2^-25`, `2.9802322387695312e-8` or `…313e-8`, either is), so that every correctly
-/// rounding reader, in Rust, TypeScript or Python, reads the same bits from the same digits
-/// (`serde_json`'s default parser read `1.942890293094024e-14` an ulp off). An integer is left
-/// to its readers, which read it exactly below 2^53.
+/// rounding reader, in Rust, TypeScript or Python, reads the same bits from the same digits.
+/// `serde_json` rounds correctly in every crate, each requesting `float_roundtrip`
+/// (`EVERY_DEPENDENT_FEATURES` of the features gate; its default parser read
+/// `1.942890293094024e-14` an ulp off). An integer is left to its readers, which read it
+/// exactly below 2^53.
 ///
 /// # Errors
 ///
 /// Returns every token in a number's place that is no JSON number, every decimal beyond the
-/// range of binary64, read otherwise than correctly rounded, or with more significant digits
-/// than its value needs.
+/// range of binary64, or with more significant digits than its value needs.
 pub fn decimals_gate(sources: &[(String, String)]) -> Result<(), Failure> {
     let mut problems = Vec::new();
     for (path, text) in sources {
@@ -123,16 +123,6 @@ pub fn decimals_gate(sources: &[(String, String)]) -> Result<(), Failure> {
                     "{path}: `{token}` lies beyond the range of binary64"
                 ));
                 continue;
-            }
-            let read = serde_json::from_str::<f64>(token).unwrap_or(f64::NAN);
-            if read.to_bits() != exact.to_bits() {
-                problems.push(format!(
-                    "{path}: serde_json reads `{token}` as {read:e} ({:#018x}), not its correctly \
-                     rounded value {exact:e} ({:#018x}): it must request `float_roundtrip` \
-                     (EVERY_DEPENDENT_FEATURES)",
-                    read.to_bits(),
-                    exact.to_bits()
-                ));
             }
             let shortest = format!("{exact:e}");
             let count = |number: &str| significant(number).map_or(0, |(digits, _)| digits.len());

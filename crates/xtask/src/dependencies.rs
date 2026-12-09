@@ -673,11 +673,14 @@ pub fn features_gate(metadata: &str) -> Result<(), Failure> {
             else {
                 continue;
             };
+            // One row reviewing this crate's dependency of this kind on it, for this feature.
             let held = RELIED_FEATURES.iter().any(|relied| {
-                relied.krate == name
-                    && relied.dependency == wanted
-                    && relied.feature == feature
-                    && relied.kind.metadata() == text("kind")
+                (
+                    relied.krate,
+                    relied.dependency,
+                    relied.feature,
+                    relied.kind.metadata(),
+                ) == (name.as_str(), wanted, feature, text("kind"))
             });
             let requested = dependency
                 .get("features")

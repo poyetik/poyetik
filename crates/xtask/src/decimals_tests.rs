@@ -82,9 +82,16 @@ fn accepts_every_decimal_read_exactly_in_its_shortest_form() {
 
 #[test]
 fn refuses_each_decimal_not_read_exactly_in_its_shortest_form() {
-    // The literal serde_json's default parser read an ulp off is read exactly: the gate's
-    // own build requests `float_roundtrip`.
-    assert_eq!(gate("1.942890293094024e-14"), Ok(()), "read exactly");
+    // The literal serde_json's default parser read an ulp off: this crate's serde_json reads it
+    // as Rust's correctly rounded parse, its `float_roundtrip` requested, and the gate accepts it.
+    let literal = "1.942890293094024e-14";
+    let read: f64 = serde_json::from_str(literal).expect("a number");
+    assert_eq!(
+        read.to_bits(),
+        literal.parse::<f64>().expect("a number").to_bits(),
+        "read exactly"
+    );
+    assert_eq!(gate(literal), Ok(()), "accepted");
     for (text, problem) in [
         (
             "[0.1000000000000000055511151231257827]",
