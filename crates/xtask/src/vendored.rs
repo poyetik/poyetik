@@ -42,7 +42,7 @@ use std::io;
 
 use crate::{
     actions::read_file,
-    preflight::GPU_LOCK,
+    preflight::{GPU_LOCK, WGSL_LOCK},
     release::CARGO_TOML,
     runner::{CommandFailure, Failed, Ran, Runner},
     steps::{Cmd, Dir, Failure, verdict},
@@ -53,6 +53,9 @@ use crate::{
 pub(crate) struct Vendored {
     /// Its directory, relative to the root, without a trailing `/`.
     pub(crate) dir: &'static str,
+    /// The lock file of the workspace whose manifest patches it in, which must hold it as one
+    /// path package.
+    pub(crate) lock: &'static str,
     /// The published crate's name.
     pub(crate) name: &'static str,
     /// The published crate's version.
@@ -70,40 +73,57 @@ pub(crate) struct Vendored {
     pub(crate) removal: (u32, u32),
 }
 
+/// The files the copies of wgpu-hal 30.0.2 change or add, with the SHA-256 of each patched
+/// file: one list for every copy, so that the copies are the same bytes.
+const WGPU_HAL_PINNED: [(&str, &str); 4] = [
+    (
+        "Cargo.toml",
+        "17a0c08b084eb97ad87cf833d53c3447b0c3525a702881c5f557b147f0ad9b85",
+    ),
+    (
+        "src/metal/device.rs",
+        "20487f0f5bbce5f46af8621857721cc5809e85bff5beca6034b1442445c7b680",
+    ),
+    (
+        "src/metal/fence_tests.rs",
+        "1cb2a2e358ce5acca80f5799deaea70a49bb391f35f738e4c4da571b6d41f557",
+    ),
+    (
+        "src/metal/mod.rs",
+        "c5544915528f99d976d2dca6f1c13591baae00af5ec43151fb65d9a43bf05d86",
+    ),
+];
+
+/// A copy of wgpu-hal 30.0.2 in `dir`, patched in by the workspace whose lock is `lock`.
+const fn wgpu_hal(dir: &'static str, lock: &'static str) -> Vendored {
+    Vendored {
+        dir,
+        lock,
+        name: "wgpu-hal",
+        version: "30.0.2",
+        checksum: "a57452fe453658e141aafdb09de1028afa498805fab518238ddf372a518813ff",
+        pinned: &WGPU_HAL_PINNED,
+        removed: &["Cargo.lock"],
+        reason: "the Metal command buffer status fix (gfx-rs/wgpu #10875)",
+        removal: (35, 20),
+    }
+}
+
 /// The vendored crates of the repository.
 ///
 /// wgpu-hal 30.0.2 reads a Metal command buffer that ended in error as completed
 /// (gfx-rs/wgpu issue #9545), so work the GPU cut short reads back as a success. The copy
 /// carries the fix of gfx-rs/wgpu PR #10875 until a wgpu release carries it, with its unit
 /// tests over every command buffer status; its normalized `Cargo.toml` drops its
-/// `[dev-dependencies]` so that they build as a dependency of the GPU workspace.
-pub(crate) const VENDORED_CRATES: [Vendored; 1] = [Vendored {
-    dir: "crates/visual-gpu/vendor/wgpu-hal",
-    name: "wgpu-hal",
-    version: "30.0.2",
-    checksum: "a57452fe453658e141aafdb09de1028afa498805fab518238ddf372a518813ff",
-    pinned: &[
-        (
-            "Cargo.toml",
-            "17a0c08b084eb97ad87cf833d53c3447b0c3525a702881c5f557b147f0ad9b85",
-        ),
-        (
-            "src/metal/device.rs",
-            "20487f0f5bbce5f46af8621857721cc5809e85bff5beca6034b1442445c7b680",
-        ),
-        (
-            "src/metal/fence_tests.rs",
-            "1cb2a2e358ce5acca80f5799deaea70a49bb391f35f738e4c4da571b6d41f557",
-        ),
-        (
-            "src/metal/mod.rs",
-            "c5544915528f99d976d2dca6f1c13591baae00af5ec43151fb65d9a43bf05d86",
-        ),
-    ],
-    removed: &["Cargo.lock"],
-    reason: "the Metal command buffer status fix (gfx-rs/wgpu #10875)",
-    removal: (35, 20),
-}];
+/// `[dev-dependencies]` so that they build as a dependency of the GPU workspace. The WGSL
+/// tools carry a copy of their own, the same bytes (each copy the published crate and the
+/// same pinned files, [`WGPU_HAL_PINNED`]), so that their harness compiles and reads back
+/// as the GPU renderer does while their workspace depends on no other part; their fuzzing
+/// workspace patches in the same copy.
+pub(crate) const VENDORED_CRATES: [Vendored; 2] = [
+    wgpu_hal("crates/visual-gpu/vendor/wgpu-hal", GPU_LOCK),
+    wgpu_hal("tooling/wgsl/vendor/wgpu-hal", WGSL_LOCK),
+];
 
 /// The git pathspecs that leave out every vendored directory of `vendored`, literal so that
 /// git reads no character of a path as a pattern.
@@ -157,7 +177,6 @@ pub(crate) const SCRATCH_DENY: &str = "[advisories]\nyanked = \"deny\"\n";
 /// Returns every way a vendored crate departs from that, or why a file, cargo or tar fails.
 pub(crate) fn vendored_gate(runner: &mut dyn Runner, vendored: &[Vendored]) -> Result<(), Failure> {
     let root = read_file(runner, CARGO_TOML)?;
-    let lock = read_file(runner, GPU_LOCK)?;
     let mut problems: Vec<String> = root
         .lines()
         .map(str::trim)
@@ -170,8 +189,18 @@ pub(crate) fn vendored_gate(runner: &mut dyn Runner, vendored: &[Vendored]) -> R
         })
         .collect();
     for krate in vendored {
+        let lock = read_file(runner, krate.lock)?;
         problems.extend(lock_problems(&lock, krate));
-        problems.extend(copy_problems(runner, krate)?);
+    }
+    // The published crate once for every copy of it, the copies of one release each held
+    // to it.
+    for (index, krate) in vendored.iter().enumerate() {
+        let release =
+            |other: &&Vendored| (other.name, other.version) == (krate.name, krate.version);
+        if !vendored.iter().take(index).any(|other| release(&other)) {
+            let copies: Vec<&Vendored> = vendored.iter().filter(release).collect();
+            problems.extend(copy_problems(runner, krate, &copies)?);
+        }
     }
     verdict(
         "every vendored crate is its published crate but its pinned patch, with no advisory",
@@ -179,7 +208,8 @@ pub(crate) fn vendored_gate(runner: &mut dyn Runner, vendored: &[Vendored]) -> R
     )
 }
 
-/// Why the GPU workspace's `lock` does not hold `krate` as one path package at its version.
+/// Why `lock`, the text of `krate`'s lock file, does not hold it as one path package at its
+/// version.
 pub(crate) fn lock_problems(lock: &str, krate: &Vendored) -> Vec<String> {
     let named = format!("name = \"{}\"", krate.name);
     let packages: Vec<&str> = lock
@@ -189,7 +219,8 @@ pub(crate) fn lock_problems(lock: &str, krate: &Vendored) -> Vec<String> {
         .collect();
     let [package] = packages.as_slice() else {
         return vec![format!(
-            "{GPU_LOCK} holds {} packages named {}, not one: the vendored copy alone",
+            "{} holds {} packages named {}, not one: the vendored copy alone",
+            krate.lock,
             packages.len(),
             krate.name
         )];
@@ -200,14 +231,14 @@ pub(crate) fn lock_problems(lock: &str, krate: &Vendored) -> Vec<String> {
         .any(|line| line == format!("version = \"{}\"", krate.version))
     {
         problems.push(format!(
-            "{GPU_LOCK}: {} is not at the vendored version {}",
-            krate.name, krate.version
+            "{}: {} is not at the vendored version {}",
+            krate.lock, krate.name, krate.version
         ));
     }
     if package.lines().any(|line| line.starts_with("source = ")) {
         problems.push(format!(
-            "{GPU_LOCK}: {} comes from a registry, not the vendored copy: cargo dropped the patch",
-            krate.name
+            "{}: {} comes from a registry, not the vendored copy: cargo dropped the patch",
+            krate.lock, krate.name
         ));
     }
     problems
@@ -264,14 +295,18 @@ pub(crate) fn unpack_command(archive: &str, dir: &str) -> Cmd {
     cmd
 }
 
-/// Why the copy of `krate` is not its published crate but its pinned patch, or why it has an
-/// advisory.
+/// Why `krate`'s published crate has an advisory or is not the pinned one, or why one of
+/// `copies`, the copies of its release, is not that crate but its pinned patch.
 ///
 /// # Errors
 ///
 /// Returns why the scratch package cannot be written, cargo cannot resolve it, the crate
 /// cannot be read or unpacked, or a tree cannot be walked or read.
-fn copy_problems(runner: &mut dyn Runner, krate: &Vendored) -> Result<Vec<String>, Failure> {
+fn copy_problems(
+    runner: &mut dyn Runner,
+    krate: &Vendored,
+    copies: &[&Vendored],
+) -> Result<Vec<String>, Failure> {
     let scratch = format!("{VENDORED_SCRATCH}/{}-{}", krate.name, krate.version);
     let manifest = format!("{scratch}/Cargo.toml");
     let deny = format!("{scratch}/deny.toml");
@@ -332,11 +367,13 @@ fn copy_problems(runner: &mut dyn Runner, krate: &Vendored) -> Result<Vec<String
             None => problems.push(format!("{archive} holds {path}, outside {top}")),
         }
     }
-    let copied = runner
-        .files_below(krate.dir)
-        .map_err(|error| failed(&format!("walk {}", krate.dir), &error))?;
     let from = format!("{unpacked}/{top}");
-    problems.extend(differences(runner, krate, (&from, &published), &copied)?);
+    for copy in copies {
+        let held = runner
+            .files_below(copy.dir)
+            .map_err(|error| failed(&format!("walk {}", copy.dir), &error))?;
+        problems.extend(differences(runner, copy, (&from, &published), &held)?);
+    }
     problems.extend(advisory_problems(
         &runner.run_for_stdout(&deny_command(&manifest, &deny)),
         krate,

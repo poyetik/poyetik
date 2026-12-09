@@ -1113,10 +1113,13 @@ pub(crate) fn tests_step(workspace: CargoWorkspace, selection: &[&str]) -> Step 
 /// The unit tests of the vendored crates (`VENDORED_CRATES`), run from the GPU workspace
 /// on its lock, as the crate that uses them builds them: the tests of each copy's patch, which
 /// the workspace's own tests never run (cargo tests members only). Third-party tests, outside
-/// the coverage and mutation gates of our code.
+/// the coverage and mutation gates of our code. The WGSL tools' copy, the same bytes (the
+/// vendored gate proves each copy the published crate and the same pinned files), is not
+/// tested again.
 pub(crate) fn vendored_tests_step() -> Step {
     let packages: Vec<&str> = crate::vendored::VENDORED_CRATES
         .iter()
+        .filter(|vendored| vendored.lock == crate::preflight::GPU_LOCK)
         .flat_map(|vendored| ["--package", vendored.name])
         .chain(["--lib", "--locked"])
         .collect();

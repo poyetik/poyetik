@@ -2475,7 +2475,7 @@ fn names_each_refused_driver_variable_and_library_path_entry() {
 
 #[test]
 fn patches_in_only_the_vendored_crates_of_the_gpu_workspace() {
-    let [vendored] = crate::vendored::VENDORED_CRATES;
+    let [vendored, _] = crate::vendored::VENDORED_CRATES;
     let elsewhere = crate::vendored::Vendored {
         dir: "crates/visual-gpu-other/vendor/x",
         name: "x",
@@ -2587,11 +2587,11 @@ fn requires_the_gpu_manifest_to_patch_in_exactly_the_vendored_crates() {
 
 /// A WGSL tools workspace's manifest the gate accepts against [`ROOT_MANIFEST`]: the root's
 /// tables, its crates below it.
-const WGSL_MANIFEST_TEXT: &str = "# Why.\n[workspace]\nresolver = \"3\"\nmembers = [\"wgsl-test\"]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n[workspace.lints.rust]\nwarnings = \"deny\"\n\n[workspace.lints.rustdoc]\nbare_urls = \"deny\"\n\n[workspace.lints.clippy]\nall = \"deny\"\n\n[profile.dev]\ndebug = \"line-tables-only\"\n";
+const WGSL_MANIFEST_TEXT: &str = "# Why.\n[workspace]\nresolver = \"3\"\nmembers = [\"wgsl-test\"]\nexclude = [\"vendor\"]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n[workspace.lints.rust]\nwarnings = \"deny\"\n\n[workspace.lints.rustdoc]\nbare_urls = \"deny\"\n\n[workspace.lints.clippy]\nall = \"deny\"\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[patch.crates-io]\n# Why.\nwgpu-hal = { path = \"vendor/wgpu-hal\" }\n";
 
 /// A fuzzing workspace's manifest the gate accepts against [`ROOT_MANIFEST`]: the root's
 /// tables, then its one crate and its two fuzz targets.
-const FUZZ_MANIFEST_TEXT: &str = "# Why.\n[workspace]\nresolver = \"3\"\nmembers = [\".\"]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n[workspace.lints.rust]\nwarnings = \"deny\"\n\n[workspace.lints.rustdoc]\nbare_urls = \"deny\"\n\n[workspace.lints.clippy]\nall = \"deny\"\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[package]\nname = \"f\"\n\n[package.metadata]\ncargo-fuzz = true\n\n[dependencies]\n\n[lints]\nworkspace = true\n\n[[bin]]\nname = \"validate\"\n\n[[bin]]\nname = \"kernel\"\n";
+const FUZZ_MANIFEST_TEXT: &str = "# Why.\n[workspace]\nresolver = \"3\"\nmembers = [\".\"]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n[workspace.lints.rust]\nwarnings = \"deny\"\n\n[workspace.lints.rustdoc]\nbare_urls = \"deny\"\n\n[workspace.lints.clippy]\nall = \"deny\"\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[package]\nname = \"f\"\n\n[package.metadata]\ncargo-fuzz = true\n\n[dependencies]\n\n[lints]\nworkspace = true\n\n[[bin]]\nname = \"validate\"\n\n[[bin]]\nname = \"kernel\"\n\n[patch.crates-io]\n# Why.\nwgpu-hal = { path = \"../vendor/wgpu-hal\" }\n";
 
 #[test]
 fn requires_the_fuzzing_workspace_to_share_the_roots_settings() {
@@ -2636,9 +2636,12 @@ fn requires_the_fuzzing_workspace_to_share_the_roots_settings() {
             ],
         ),
         (
-            format!("{FUZZ_MANIFEST_TEXT}\n[[bin]]\nname = \"third\"\n"),
+            FUZZ_MANIFEST_TEXT.replace(
+                "\n[patch.crates-io]",
+                "\n[[bin]]\nname = \"third\"\n\n[patch.crates-io]",
+            ),
             &[
-                "tooling/wgsl/fuzz/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], [package], [package.metadata], [dependencies], [lints], [[bin]], [[bin]], in that order",
+                "tooling/wgsl/fuzz/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], [package], [package.metadata], [dependencies], [lints], [[bin]], [[bin]], [patch.crates-io], in that order",
             ],
         ),
     ] {
@@ -2681,11 +2684,23 @@ fn requires_the_wgsl_tools_workspace_to_share_the_roots_settings() {
     );
     for (edited, problems) in [
         (
-            // The blank line that parts the root's table from its next one, trailing the
-            // file, where git's whitespace check refuses it.
-            format!("{WGSL_MANIFEST_TEXT}\n"),
+            // The blank line that parts the root's table from its patch, missing.
+            WGSL_MANIFEST_TEXT.replace("\n\n[patch.crates-io]", "\n[patch.crates-io]"),
             &[
                 "tooling/wgsl/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly",
+            ][..],
+        ),
+        (
+            // The patch of another crate, and none of the copy.
+            WGSL_MANIFEST_TEXT.replace("wgpu-hal = { path", "naga = { path"),
+            &[
+                "tooling/wgsl/Cargo.toml: its [patch.crates-io] table is not exactly one line for each vendored crate: wgpu-hal = { path = \"vendor/wgpu-hal\" }",
+            ][..],
+        ),
+        (
+            WGSL_MANIFEST_TEXT.replace("exclude = [\"vendor\"]\n", ""),
+            &[
+                "tooling/wgsl/Cargo.toml: its [workspace] table is not exactly `resolver = \"3\"`, `members = [\"wgsl-test\"]` and `exclude = [\"vendor\"]`",
             ][..],
         ),
         (
@@ -2708,13 +2723,16 @@ fn requires_the_wgsl_tools_workspace_to_share_the_roots_settings() {
         (
             WGSL_MANIFEST_TEXT.replace("[\"wgsl-test\"]", "[\"wgsl-test\", \"other\"]"),
             &[
-                "tooling/wgsl/Cargo.toml: its [workspace] table is not exactly `resolver = \"3\"` and `members = [\"wgsl-test\"]`",
+                "tooling/wgsl/Cargo.toml: its [workspace] table is not exactly `resolver = \"3\"`, `members = [\"wgsl-test\"]` and `exclude = [\"vendor\"]`",
             ],
         ),
         (
-            format!("{WGSL_MANIFEST_TEXT}\n[package]\nname = \"w\"\n"),
+            WGSL_MANIFEST_TEXT.replace(
+                "\n[patch.crates-io]",
+                "\n[package]\nname = \"w\"\n\n[patch.crates-io]",
+            ),
             &[
-                "tooling/wgsl/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], in that order",
+                "tooling/wgsl/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], [patch.crates-io], in that order",
                 "tooling/wgsl/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly",
             ],
         ),
@@ -2740,49 +2758,18 @@ fn requires_the_wgsl_tools_workspace_to_share_the_roots_settings() {
             details: vec![
                 "tooling/wgsl/Cargo.toml holds other sections than [workspace], \
                  [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], \
-                 [workspace.lints.clippy], [profile.dev], in that order"
+                 [workspace.lints.clippy], [profile.dev], [patch.crates-io], in that order"
                     .to_owned(),
                 "tooling/wgsl/Cargo.toml does not hold the root's [workspace.lints.rust] table \
                  exactly"
                     .to_owned(),
-                "tooling/wgsl/Cargo.toml: its [workspace] table is not exactly `resolver = \"3\"` \
-                 and `members = [\"wgsl-test\"]`"
+                "tooling/wgsl/Cargo.toml: its [workspace] table is not exactly `resolver = \"3\"`, \
+                 `members = [\"wgsl-test\"]` and `exclude = [\"vendor\"]`"
                     .to_owned(),
             ],
             usage: false,
         }),
         "a manifest of the other workspace's form"
-    );
-}
-
-#[test]
-fn holds_an_empty_table_ending_the_wgsl_tools_manifest_exactly() {
-    let refused = |problems: &[&str]| {
-        crate::steps::verdict(
-            "the WGSL tools workspace shares the root's package fields and lints",
-            problems.iter().map(|&problem| problem.to_owned()).collect(),
-        )
-    };
-    // A root whose lints table and profile, ending the WGSL manifest, are empty: the
-    // manifest ending at that table's header holds it exactly, with no blank line after.
-    let bare = "[workspace]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n\
-                [workspace.dependencies]\nx = 1\n\n[workspace.lints.rust]\n[profile.release]\n";
-    let ending = "[workspace]\nresolver = \"3\"\nmembers = [\"wgsl-test\"]\n\n\
-                  [workspace.package]\nversion = \"1.0.0\"\n\n[workspace.lints.rust]\n";
-    assert_eq!(
-        crate::apart_manifest_gate(bare, WGSL_WORKSPACE, ending),
-        refused(&[
-            "tooling/wgsl/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], in that order",
-        ]),
-        "an empty table ending the manifest, held exactly: its sections alone refused"
-    );
-    assert_eq!(
-        crate::apart_manifest_gate(bare, WGSL_WORKSPACE, &format!("{ending}\n")),
-        refused(&[
-            "tooling/wgsl/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], in that order",
-            "tooling/wgsl/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly",
-        ]),
-        "a blank line after the empty table, trailing the file"
     );
 }
 

@@ -2411,7 +2411,7 @@ fn changelog_and_machine_rules() -> Vec<Rule> {
                     fake,
                     "capture git grep --color=never --no-line-number --no-column --only-matching -h \
                  --text --word-regexp --extended-regexp -e (Changelog|newer) \
-                 fed4560000000000000000000000000000000000 -- :(exclude,literal)crates/visual-gpu/vendor/wgpu-hal/",
+                 fed4560000000000000000000000000000000000 -- :(exclude,literal)crates/visual-gpu/vendor/wgpu-hal/ :(exclude,literal)tooling/wgsl/vendor/wgpu-hal/",
                     "Changelog\n",
                 );
             },

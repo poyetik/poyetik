@@ -1842,12 +1842,12 @@ pub(crate) const FAKE_UNPACKED: &str = "target/xtask/vendored/wgpu-hal-30.0.2/un
 pub(crate) const DENY_SUMMARY: &str =
     r#"{"fields":{"advisories":{"errors":0,"helps":0,"notes":0,"warnings":0}},"type":"summary"}"#;
 
-/// The fake's answers to the vendored gate, which passes: the GPU lock, [`GPU_LOCKED`], holds
-/// the copy as a path package; cargo's metadata finds the published crate in a cargo home, whose digest is
-/// the pin; the crate unpacked holds the removed lock file alone, and the copy the pinned
+/// The fake's answers to the vendored gate, which passes: the GPU lock, [`GPU_LOCKED`], and
+/// the WGSL tools' lock, [`WGSL_LOCKED`], each hold its copy as a path package; cargo's metadata finds the published crate in a cargo home, whose digest is
+/// the pin; the crate unpacked holds the removed lock file alone, and each copy the pinned
 /// files alone, each with its pinned digest.
 pub(crate) fn vendored_answers(fake: &mut Fake) {
-    let [vendored] = crate::vendored::VENDORED_CRATES;
+    let [vendored, _] = crate::vendored::VENDORED_CRATES;
     let mut answers = vec![
         (
             "capture cargo metadata --format-version 1 --manifest-path target/xtask/vendored/wgpu-hal-30.0.2/Cargo.toml".to_owned(),
@@ -1867,12 +1867,11 @@ pub(crate) fn vendored_answers(fake: &mut Fake) {
             format!("{DENY_SUMMARY}\n"),
         ),
     ];
-    for (path, digest) in vendored.pinned {
-        answers.push((format!("{}/{path}", vendored.dir), String::new()));
-        answers.push((
-            format!("sha256 {}/{path}", vendored.dir),
-            (*digest).to_owned(),
-        ));
+    for copy in crate::vendored::VENDORED_CRATES {
+        for (path, digest) in copy.pinned {
+            answers.push((format!("{}/{path}", copy.dir), String::new()));
+            answers.push((format!("sha256 {}/{path}", copy.dir), (*digest).to_owned()));
+        }
     }
     for (key, answer) in answers {
         assert!(fake.files.insert(key, answer).is_none(), "fresh fake");
@@ -2613,7 +2612,7 @@ fn fuzz_workspace_files() -> [(String, &'static str); 6] {
 
 /// The manifest of the WGSL fuzzing workspace: the tables it shares with [`CARGO`], then its
 /// crate and its two fuzz targets.
-pub(crate) const FUZZ_CARGO: &str = "[workspace]\nresolver = \"3\"\nmembers = [\".\"]\n\n[workspace.package]\nedition = \"2024\"\nversion = \"0.2.0\"\n\n[workspace.lints.rust]\nunsafe_code = \"deny\"\n\n[workspace.lints.rustdoc]\n\n[workspace.lints.clippy]\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[package]\nversion.workspace = true\nrepository.workspace = true\n\n[package.metadata]\ncargo-fuzz = true\n\n[dependencies]\n\n[lints]\nworkspace = true\n\n[[bin]]\nname = \"validate\"\n\n[[bin]]\nname = \"kernel\"\n";
+pub(crate) const FUZZ_CARGO: &str = "[workspace]\nresolver = \"3\"\nmembers = [\".\"]\n\n[workspace.package]\nedition = \"2024\"\nversion = \"0.2.0\"\n\n[workspace.lints.rust]\nunsafe_code = \"deny\"\n\n[workspace.lints.rustdoc]\n\n[workspace.lints.clippy]\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[package]\nversion.workspace = true\nrepository.workspace = true\n\n[package.metadata]\ncargo-fuzz = true\n\n[dependencies]\n\n[lints]\nworkspace = true\n\n[[bin]]\nname = \"validate\"\n\n[[bin]]\nname = \"kernel\"\n\n[patch.crates-io]\nwgpu-hal = { path = \"../vendor/wgpu-hal\" }\n";
 
 /// A lock file of the fuzzing workspace resolving the WGSL tools' wgsl-test, and the root's
 /// libm.
@@ -2689,14 +2688,14 @@ pub(crate) fn wgsl_files() -> [(String, &'static str); 14] {
 
 /// The manifest of the WGSL tools workspace: a virtual manifest holding the tables it shares
 /// with [`CARGO`].
-pub(crate) const WGSL_CARGO: &str = "[workspace]\nresolver = \"3\"\nmembers = [\"wgsl-test\"]\n\n[workspace.package]\nedition = \"2024\"\nversion = \"0.2.0\"\n\n[workspace.lints.rust]\nunsafe_code = \"deny\"\n\n[workspace.lints.rustdoc]\n\n[workspace.lints.clippy]\n\n[profile.dev]\ndebug = \"line-tables-only\"\n";
+pub(crate) const WGSL_CARGO: &str = "[workspace]\nresolver = \"3\"\nmembers = [\"wgsl-test\"]\nexclude = [\"vendor\"]\n\n[workspace.package]\nedition = \"2024\"\nversion = \"0.2.0\"\n\n[workspace.lints.rust]\nunsafe_code = \"deny\"\n\n[workspace.lints.rustdoc]\n\n[workspace.lints.clippy]\n\n[profile.dev]\ndebug = \"line-tables-only\"\n\n[patch.crates-io]\nwgpu-hal = { path = \"vendor/wgpu-hal\" }\n";
 
 /// A lock file of the GPU workspace resolving naga and wgpu, and its vendored wgpu-hal as a
 /// path package, as the vendored gate requires, in Cargo's shape.
 pub(crate) const GPU_LOCKED: &str = "version = 4\n\n[[package]]\nname = \"naga\"\nversion = \"30.0.2\"\nsource = \"registry\"\n\n[[package]]\nname = \"visual-gpu\"\nversion = \"0.2.0\"\n\n[[package]]\nname = \"wgpu\"\nversion = \"30.0.2\"\nsource = \"registry\"\n\n[[package]]\nname = \"wgpu-hal\"\nversion = \"30.0.2\"\n";
 
 /// A lock file of the WGSL tools workspace resolving the GPU workspace's naga and wgpu.
-pub(crate) const WGSL_LOCKED: &str = "version = 4\n\n[[package]]\nname = \"naga\"\nversion = \"30.0.2\"\nsource = \"registry\"\n\n[[package]]\nname = \"wgsl-test\"\nversion = \"0.2.0\"\n\n[[package]]\nname = \"wgpu\"\nversion = \"30.0.2\"\nsource = \"registry\"\n";
+pub(crate) const WGSL_LOCKED: &str = "version = 4\n\n[[package]]\nname = \"naga\"\nversion = \"30.0.2\"\nsource = \"registry\"\n\n[[package]]\nname = \"wgsl-test\"\nversion = \"0.2.0\"\n\n[[package]]\nname = \"wgpu\"\nversion = \"30.0.2\"\nsource = \"registry\"\n\n[[package]]\nname = \"wgpu-hal\"\nversion = \"30.0.2\"\n";
 
 /// What `cargo metadata` says of the WGSL tools workspace: its one crate, on naga alone.
 pub(crate) const WGSL_METADATA: &str = r#"{"workspace_root":"/r/tooling/wgsl","packages":[{"license":"MIT OR Apache-2.0","name":"wgsl-test","manifest_path":"/r/tooling/wgsl/wgsl-test/Cargo.toml","dependencies":[],"targets":[{"kind":["test"],"src_path":"/r/tooling/wgsl/wgsl-test/tests/data.rs","test":true,"doctest":false}]}]}"#;

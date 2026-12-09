@@ -12,6 +12,7 @@ use crate::{Action, Runner, Step, run_steps};
 /// A vendored crate of the tests, under a directory whose name a sibling extends.
 const FIXTURE: Vendored = Vendored {
     dir: "crates/a/vendor/b",
+    lock: "crates/a/Cargo.lock",
     name: "b",
     version: "1.2.3",
     checksum: "00",
@@ -46,7 +47,7 @@ fn no_gate_reads_a_vendored_file() {
             action: Action::UnsafeGate,
         }]
     };
-    let [vendored] = VENDORED_CRATES;
+    let [vendored, _] = VENDORED_CRATES;
     let raw_source = "/// A raw read.\npub unsafe fn read() {}\n".to_owned();
 
     let mut inside = passing();
@@ -78,15 +79,21 @@ fn no_gate_reads_a_vendored_file() {
 }
 
 #[test]
-fn every_copy_lies_in_the_gpu_workspace() {
-    // So the root's mutation diff, which leaves that whole workspace out, never holds a line
-    // of a copy, and a change to a copy reaches the GPU workspace that builds it.
+fn every_copy_lies_in_the_workspace_apart_whose_lock_holds_it() {
+    // So the root's mutation diff, which leaves the workspaces apart out, never holds a line
+    // of a copy, and a change to a copy reaches the workspace that builds it.
     for vendored in VENDORED_CRATES {
+        let Some(workspace) = vendored.lock.strip_suffix("/Cargo.lock") else {
+            panic!("{} is a lock file", vendored.lock);
+        };
         assert!(
-            vendored
-                .dir
-                .starts_with(concat!(crate::workspace::gpu_workspace!(), "/vendor/")),
-            "{} lies in the GPU workspace's vendor/",
+            [
+                crate::workspace::gpu_workspace!(),
+                crate::workspace::wgsl_workspace!()
+            ]
+            .contains(&workspace)
+                && vendored.dir.starts_with(&format!("{workspace}/vendor/")),
+            "{} lies in the vendor/ of {workspace}, a workspace apart",
             vendored.dir
         );
     }
@@ -153,7 +160,7 @@ fn passes_a_copy_that_is_its_published_crate_but_its_pins() {
         Ok(()),
         "the copy as published, but its pins"
     );
-    let [vendored] = VENDORED_CRATES;
+    let [vendored, _] = VENDORED_CRATES;
     assert_eq!(
         fake.files.get(&format!("{SCRATCH}/Cargo.toml")),
         Some(&scratch_manifest(&vendored)),
@@ -202,7 +209,7 @@ fn refuses_a_patch_in_the_root_manifest() {
 
 #[test]
 fn requires_the_lock_to_hold_the_copy_at_its_version() {
-    let [vendored] = VENDORED_CRATES;
+    let [vendored, _] = VENDORED_CRATES;
     let path = "[[package]]\nname = \"wgpu-hal\"\nversion = \"30.0.2\"\n";
     let registry =
         "[[package]]\nname = \"wgpu-hal\"\nversion = \"30.0.2\"\nsource = \"registry+x\"\n";
@@ -242,24 +249,63 @@ fn requires_the_lock_to_hold_the_copy_at_its_version() {
         ],
         "another version"
     );
+    // Each copy's own lock, the GPU renderer's and the WGSL tools'.
+    for file in ["crates/visual-gpu/Cargo.lock", "tooling/wgsl/Cargo.lock"] {
+        let mut fake = passing();
+        let _lock = fake.files.insert(file.to_owned(), lock(&[registry]));
+        assert_eq!(
+            gate(&mut fake),
+            refused(&[format!(
+                "{file}: wgpu-hal comes from a registry, not the vendored copy: cargo dropped \
+                 the patch"
+            )]),
+            "through the gate: {file}"
+        );
+    }
+}
+
+#[test]
+fn holds_the_wgsl_tools_to_the_gpu_renderers_copy_byte_for_byte() {
+    let [gpu, wgsl] = VENDORED_CRATES;
+    assert_eq!(
+        (gpu.dir, gpu.lock, wgsl.dir, wgsl.lock),
+        (
+            "crates/visual-gpu/vendor/wgpu-hal",
+            "crates/visual-gpu/Cargo.lock",
+            "tooling/wgsl/vendor/wgpu-hal",
+            "tooling/wgsl/Cargo.lock"
+        ),
+        "each copy in its workspace, held by its lock"
+    );
+    assert_eq!(
+        Vendored {
+            dir: gpu.dir,
+            lock: gpu.lock,
+            ..wgsl
+        },
+        gpu,
+        "the same published crate, the same pinned files"
+    );
+    // A pinned file of the WGSL tools' copy alone changed is refused there.
     let mut fake = passing();
-    let _lock = fake
+    let Some((path, pin)) = wgsl.pinned.first() else {
+        panic!("the copies pin their patched files");
+    };
+    let _digest = fake
         .files
-        .insert("crates/visual-gpu/Cargo.lock".to_owned(), lock(&[registry]));
+        .insert(format!("sha256 {}/{path}", wgsl.dir), "00".to_owned());
     assert_eq!(
         gate(&mut fake),
-        refused(&[
-            "crates/visual-gpu/Cargo.lock: wgpu-hal comes from a registry, not the \
-                   vendored copy: cargo dropped the patch"
-                .to_owned()
-        ]),
-        "through the gate"
+        refused(&[format!(
+            "tooling/wgsl/vendor/wgpu-hal/{path}: SHA-256 00, not its pinned {pin}"
+        )]),
+        "a copy that drifts from the other"
     );
 }
 
 #[test]
 fn finds_the_published_crate_beside_the_sources_cargo_unpacked() {
-    let [vendored] = VENDORED_CRATES;
+    let [vendored, _] = VENDORED_CRATES;
     let package = |source: &str, manifest: &str| {
         format!(r#"{{"source":"{source}","manifest_path":"{manifest}"}}"#)
     };
@@ -310,7 +356,7 @@ fn refuses_a_published_crate_of_another_digest() {
     let _digest = fake
         .files
         .insert(format!("sha256 {FAKE_CRATE}"), "00".to_owned());
-    let [vendored] = VENDORED_CRATES;
+    let [vendored, _] = VENDORED_CRATES;
     assert_eq!(
         gate(&mut fake),
         refused(&[format!(
@@ -327,7 +373,7 @@ fn refuses_a_published_crate_of_another_digest() {
 
 #[test]
 fn refuses_every_file_the_copy_holds_otherwise() {
-    let [vendored] = VENDORED_CRATES;
+    let [vendored, _] = VENDORED_CRATES;
     let published = format!("{FAKE_UNPACKED}/wgpu-hal-30.0.2");
     let mod_rs = format!("{COPY}/src/metal/mod.rs");
     let mod_pin = vendored
@@ -352,27 +398,27 @@ fn refuses_every_file_the_copy_holds_otherwise() {
             "a file on disk git does not track",
         ),
         (
-            put(format!("{published}/README.md"), ""),
+            // The WGSL tools' copy holding it, the GPU renderer's alone without it.
+            {
+                let published = published.clone();
+                Box::new(move |fake: &mut Fake| {
+                    for path in [
+                        format!("{published}/README.md"),
+                        "tooling/wgsl/vendor/wgpu-hal/README.md".to_owned(),
+                    ] {
+                        let _file = fake.files.insert(path, String::new());
+                    }
+                })
+            },
             format!(
                 "{COPY}/README.md: missing, a file of the published crate not listed as removed"
             ),
-            "a file of the crate left out",
+            "a file of the crate left out of one copy",
         ),
         (
             put(format!("{COPY}/Cargo.lock"), ""),
             format!("{COPY}/Cargo.lock: listed as removed, yet in the copy"),
             "a removed file kept",
-        ),
-        (
-            Box::new(move |fake: &mut Fake| {
-                let _gone = fake
-                    .files
-                    .remove(&format!("{FAKE_UNPACKED}/wgpu-hal-30.0.2/Cargo.lock"));
-            }),
-            format!(
-                "{COPY}/Cargo.lock: listed as removed, but the published crate holds no such file"
-            ),
-            "a removal of no file",
         ),
         (
             {
@@ -407,11 +453,27 @@ fn refuses_every_file_the_copy_holds_otherwise() {
         edit(&mut fake);
         assert_eq!(gate(&mut fake), refused(&[problem]), "{what}");
     }
-    // A file of both, as published, then changed.
+    // A removal of no file, which both copies list.
+    let mut fake = passing();
+    let _gone = fake.files.remove(&format!("{published}/Cargo.lock"));
+    assert_eq!(
+        gate(&mut fake),
+        refused(&[COPY, "tooling/wgsl/vendor/wgpu-hal"].map(|copy| format!(
+            "{copy}/Cargo.lock: listed as removed, but the published crate holds no such file"
+        ))),
+        "a removal of no file"
+    );
+}
+
+#[test]
+fn holds_a_file_as_published_in_each_copy() {
+    let published = format!("{FAKE_UNPACKED}/wgpu-hal-30.0.2");
+    // A file of the published crate and of each copy, as published, then changed in one.
     let mut same = passing();
     for path in [
         format!("{published}/README.md"),
         format!("{COPY}/README.md"),
+        "tooling/wgsl/vendor/wgpu-hal/README.md".to_owned(),
     ] {
         let _file = same.files.insert(path, "# wgpu-hal\n".to_owned());
     }
@@ -460,7 +522,7 @@ fn diagnostic(severity: &str, name: &str, version: &str) -> String {
 
 #[test]
 fn reads_only_the_vendored_crates_advisories_in_a_whole_report() {
-    let [vendored] = VENDORED_CRATES;
+    let [vendored, _] = VENDORED_CRATES;
     let (own, other, older) = (
         diagnostic("error", "wgpu-hal", "30.0.2"),
         diagnostic("error", "naga", "30.0.0"),
@@ -550,7 +612,7 @@ fn reads_only_the_vendored_crates_advisories_in_a_whole_report() {
 
 #[test]
 fn reads_the_report_whatever_cargo_deny_exits() {
-    let [vendored] = VENDORED_CRATES;
+    let [vendored, _] = VENDORED_CRATES;
     let other = diagnostic("error", "naga", "30.0.0");
     // Its exit says nothing: another crate's advisory fails it.
     let mut failed = report(&[other.as_str(), DENY_SUMMARY]);
@@ -667,7 +729,7 @@ fn says_why_it_cannot_check_a_copy() {
 
 #[test]
 fn refuses_a_vendored_crate_through_its_step() {
-    let [vendored] = VENDORED_CRATES;
+    let [vendored, _] = VENDORED_CRATES;
     let mut fake = passing();
     let _digest = fake
         .files

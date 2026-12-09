@@ -215,6 +215,10 @@ pub(crate) enum Widening {
     Manifest(&'static str),
     /// Every crate whose tests use this crate of shared test code ([`CrateRole::SharedTests`]).
     SharedTests(&'static str),
+    /// Every crate of this workspace apart, whose manifest patches in the vendored copy
+    /// ([`VENDORED_CRATES`](crate::vendored::VENDORED_CRATES)) that holds the file, below no
+    /// crate's directory: the code of a dependency its crates build.
+    Vendored(ApartWorkspace),
 }
 
 /// What a change to `path` widens the mutation testing to, if anything: [`Widening`].
@@ -232,6 +236,11 @@ pub(crate) fn widening(path: &str) -> Option<Widening> {
         return Some(Widening::Workspace);
     }
     let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
+    if in_crate(path).is_none()
+        && let Some(workspace) = vendored_workspace(path)
+    {
+        return Some(Widening::Vendored(workspace));
+    }
     match in_crate(path) {
         Some((krate, CARGO_TOML)) => Some(Widening::Manifest(krate.name)),
         Some((krate, _)) => krate
@@ -240,6 +249,16 @@ pub(crate) fn widening(path: &str) -> Option<Widening> {
             .then_some(Widening::SharedTests(krate.name)),
         None => CARGO_FILES.contains(&name).then_some(Widening::Everything),
     }
+}
+
+/// The workspace apart whose lock holds the vendored copy that holds `path`, if one does.
+fn vendored_workspace(path: &str) -> Option<ApartWorkspace> {
+    let copy = crate::vendored::VENDORED_CRATES
+        .iter()
+        .find(|copy| crate::workspace::below(copy.dir, path).is_some())?;
+    ApartWorkspace::ALL
+        .into_iter()
+        .find(|workspace| crate::workspace::below(workspace.dir(), copy.lock) == Some(LOCK_FILE))
 }
 
 /// One package of a lock file, by its name, version and source (empty for a crate of the
@@ -909,6 +928,11 @@ pub(crate) fn reach<'path>(
             Some(Widening::Manifest(name) | Widening::SharedTests(name)) => {
                 Ok(crates_building(&builds.closures, name))
             }
+            Some(Widening::Vendored(workspace)) => Ok(RUST_CRATES
+                .iter()
+                .filter(|krate| krate.workspace == CargoWorkspace::Apart(workspace))
+                .map(|krate| krate.name)
+                .collect()),
         };
         let crates = match narrowed {
             Ok(crates) => crates,

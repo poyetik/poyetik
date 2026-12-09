@@ -2115,6 +2115,21 @@ fn widens_each_kind_of_shared_input_as_far_as_it_reaches() {
             "tooling/wgsl/wgsl-test/Cargo.toml",
             Some(Widening::Manifest("wgsl-test")),
         ),
+        // The WGSL tools' vendored copy, below none of their crates, its manifest and its
+        // code alike: the crates of the workspace that patches it in.
+        (
+            "tooling/wgsl/vendor/wgpu-hal/src/metal/mod.rs",
+            Some(Widening::Vendored(crate::ApartWorkspace::Wgsl)),
+        ),
+        (
+            "tooling/wgsl/vendor/wgpu-hal/Cargo.toml",
+            Some(Widening::Vendored(crate::ApartWorkspace::Wgsl)),
+        ),
+        // A file beside it, of no copy, a sibling its name extends, and the GPU renderer's
+        // copy, a file of its crate.
+        ("tooling/wgsl/vendor/README.md", None),
+        ("tooling/wgsl/vendor/wgpu-hal-x/src/lib.rs", None),
+        ("crates/visual-gpu/vendor/wgpu-hal/src/metal/mod.rs", None),
         ("apps/a/rust-toolchain.toml", Some(Widening::Everything)),
         ("crates/xtask/tests/fixtures/workspace/Cargo.toml", None),
         (
@@ -2129,6 +2144,22 @@ fn widens_each_kind_of_shared_input_as_far_as_it_reaches() {
     ] {
         assert_eq!(crate::changes::widening(path), expected, "{path}");
     }
+}
+
+#[test]
+fn reaches_the_crates_of_the_workspace_whose_vendored_copy_changed() {
+    let builds = crate::changes::crate_builds(DECLARING_METADATA).expect("valid metadata");
+    let path = "tooling/wgsl/vendor/wgpu-hal/src/metal/mod.rs";
+    // A widening of this kind reads nothing: a runner that answers nothing.
+    let mut fake = Fake::default();
+    assert_eq!(
+        crate::changes::reach(&mut fake, "base", [path], &builds),
+        crate::changes::Reach::Crates(alloc::collections::BTreeMap::from([(
+            "wgsl-test",
+            path.to_owned()
+        )])),
+        "the WGSL tools' crates, and none of another workspace"
+    );
 }
 
 /// A registry package of a lock file: name, version, checksum, dependencies.

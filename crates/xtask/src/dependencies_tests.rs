@@ -1294,7 +1294,7 @@ fn refuses_each_way_a_crate_leaves_a_feature_it_relies_on_to_others() {
 
 #[test]
 fn reviews_a_vendored_crates_build_script_as_third_party_code() {
-    let [vendored] = crate::vendored::VENDORED_CRATES;
+    let [vendored, _] = crate::vendored::VENDORED_CRATES;
     let package = |dir: &str| {
         format!(
             r#"{{"name":"wgpu-hal","version":"30.0.2","source":null,"manifest_path":"/r/{dir}/Cargo.toml","targets":[{{"kind":["custom-build"]}}]}}"#

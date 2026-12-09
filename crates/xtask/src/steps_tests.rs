@@ -1086,6 +1086,27 @@ fn audio_roots_reads() -> usize {
         .expect("a small count")
 }
 
+/// The operations of the vendored gate: it reads the root manifest; for each copy, it reads
+/// its lock, walks it and hashes each pinned file; and for each release the copies hold,
+/// once, it empties its unpacked tree, writes its package's manifest, library and
+/// cargo-deny configuration, captures cargo's metadata, hashes the published crate, runs tar
+/// and cargo-deny, and walks the unpacked tree.
+fn vendored_operations() -> usize {
+    let copies = crate::vendored::VENDORED_CRATES;
+    let releases: alloc::collections::BTreeSet<_> = copies
+        .iter()
+        .map(|copy| (copy.name, copy.version))
+        .collect();
+    let per_release = 1 + 3 + 1 + 1 + 2 + 1;
+    copies
+        .iter()
+        .try_fold(1_usize, |count, copy| {
+            count.checked_add(2)?.checked_add(copy.pinned.len())
+        })
+        .and_then(|count| count.checked_add(releases.len().checked_mul(per_release)?))
+        .expect("a small count")
+}
+
 #[test]
 fn runs_every_step_and_reports_success() {
     let mut fake = passing();
@@ -1119,14 +1140,7 @@ fn runs_every_step_and_reports_success() {
     // The conformance export empties the visual corpus's export directory too. The math layer
     // step captures the root's resolved metadata, for the walk of its graph.
     let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 88, 4);
-    // The vendored gate reads the root manifest and the GPU lock, then, for each vendored
-    // crate, empties its unpacked tree, writes its package's manifest, library and cargo-deny
-    // configuration, captures cargo's metadata, hashes the published crate and each pinned
-    // file, runs tar and cargo-deny, and walks both trees.
-    let vendored = 2 + crate::vendored::VENDORED_CRATES
-        .iter()
-        .map(|vendored| 1 + 3 + 1 + 1 + vendored.pinned.len() + 2 + 2)
-        .sum::<usize>();
+    let vendored = vendored_operations();
     // Three of the commands are the doc tests' with their error codes checked: the
     // fixture's, then each workspace's; one per package another uses is its build, prepared
     // for them; one is the visual corpus's export; one is the loaded-files gate's optimized

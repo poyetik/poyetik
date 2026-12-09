@@ -144,3 +144,11 @@ path = "fuzz_targets/kernel.rs"
 test = false
 doc = false
 bench = false
+
+[patch.crates-io]
+# wgpu-hal 30.0.2 counts a Metal command buffer that ended in error as completed, so work the
+# GPU cut short reads back as a success. The vendored copy, the GPU renderer's own byte for
+# byte, carries one patch, aligned with upstream gfx-rs/wgpu PR #10875, so that the WGSL
+# tools compile and read back kernels as the renderer does. Dropped when a wgpu release
+# carries the fix (xtask's vendored crates, checked).
+wgpu-hal = { path = "../vendor/wgpu-hal" }

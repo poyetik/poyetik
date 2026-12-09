@@ -69,15 +69,17 @@ pub(crate) const GPU_MANIFEST_SECTIONS: [&str; 11] = [
 ];
 
 /// The sections of the WGSL tools workspace's manifest, exactly, in this order: its
-/// workspace, then the root's tables ([`SHARED_MANIFEST_TABLES`]); its crates have their
-/// own manifests below it.
-pub(crate) const WGSL_MANIFEST_SECTIONS: [&str; 6] = [
+/// workspace, the root's tables ([`SHARED_MANIFEST_TABLES`]), then the patch that puts its
+/// vendored crates ([`VENDORED_CRATES`]) in place of the published ones; its crates have
+/// their own manifests below it.
+pub(crate) const WGSL_MANIFEST_SECTIONS: [&str; 7] = [
     "[workspace]",
     "[workspace.package]",
     "[workspace.lints.rust]",
     "[workspace.lints.rustdoc]",
     "[workspace.lints.clippy]",
     "[profile.dev]",
+    "[patch.crates-io]",
 ];
 
 /// The body of the GPU manifest's `[workspace]` table, exactly: its one crate, the vendored
@@ -87,31 +89,35 @@ const GPU_WORKSPACE_TABLE: &str = "resolver = \"3\"\nmembers = [\".\"]\nexclude 
 /// The body of the WGSL fuzzing manifest's `[workspace]` table, exactly: its one crate.
 const FUZZ_WORKSPACE_TABLE: &str = "resolver = \"3\"\nmembers = [\".\"]\n\n";
 
-/// The body of the WGSL tools manifest's `[workspace]` table, exactly: its crates.
-const WGSL_WORKSPACE_TABLE: &str = "resolver = \"3\"\nmembers = [\"wgsl-test\"]\n\n";
+/// The body of the WGSL tools manifest's `[workspace]` table, exactly: its crates, the
+/// vendored crates below `vendor/` left out of it.
+const WGSL_WORKSPACE_TABLE: &str =
+    "resolver = \"3\"\nmembers = [\"wgsl-test\"]\nexclude = [\"vendor\"]\n\n";
 
 /// The body of the GPU crate's `[lints]` table, exactly: the workspace's.
 const GPU_LINTS_TABLE: &str = "workspace = true\n\n";
 
-/// The lines of the GPU manifest's `[patch.crates-io]` table but its comments and blank
-/// lines, exactly: one for each of `vendored` below the GPU workspace, which takes the place
-/// of the published crate of its name, at its path from the workspace.
-fn gpu_patch_lines(vendored: &[Vendored]) -> Vec<String> {
+/// The lines of a manifest's `[patch.crates-io]` table but its comments and blank lines,
+/// exactly: one for each of `vendored` below `owner` (a part's directory, ending in `/`),
+/// which takes the place of the published crate of its name, at its path from the
+/// manifest, `prefix` then its path below `owner`.
+fn patch_lines(vendored: &[Vendored], owner: &str, prefix: &str) -> Vec<String> {
     vendored
         .iter()
         .filter_map(|krate| {
             krate
                 .dir
-                .strip_prefix(concat!(crate::workspace::gpu_workspace!(), "/"))
-                .map(|path| format!("{} = {{ path = \"{path}\" }}", krate.name))
+                .strip_prefix(owner)
+                .map(|path| format!("{} = {{ path = \"{prefix}{path}\" }}", krate.name))
         })
         .collect()
 }
 
 /// The sections of the WGSL fuzzing workspace's manifest, exactly, in this order: its
 /// workspace, the root's tables ([`SHARED_MANIFEST_TABLES`]), then its one crate and its
-/// fuzz targets, the programs cargo-fuzz builds.
-pub(crate) const FUZZ_MANIFEST_SECTIONS: [&str; 12] = [
+/// fuzz targets, the programs cargo-fuzz builds, and the patch that puts the WGSL tools'
+/// vendored crates in place of the published ones.
+pub(crate) const FUZZ_MANIFEST_SECTIONS: [&str; 13] = [
     "[workspace]",
     "[workspace.package]",
     "[workspace.lints.rust]",
@@ -124,6 +130,7 @@ pub(crate) const FUZZ_MANIFEST_SECTIONS: [&str; 12] = [
     "[lints]",
     "[[bin]]",
     "[[bin]]",
+    "[patch.crates-io]",
 ];
 
 /// The body of the fuzzing crate's `[lints]` table, exactly: the workspace's, then the line
@@ -140,15 +147,16 @@ struct ApartManifest {
     workspace: &'static str,
     /// What its `[workspace]` table holds after `resolver = "3"`, as its refusal names it.
     members: &'static str,
-    /// The section after the root's lints: its crate's, or none when they end it.
-    after_lints: Option<&'static str>,
+    /// The section after the root's tables: its crate's, or its patch.
+    after_lints: &'static str,
     /// The body of its `[lints]` table, when it is a crate too, and the section after it.
-    lints: Option<(&'static str, Option<&'static str>)>,
+    lints: Option<(&'static str, &'static str)>,
     /// What it is called in what the checks say.
     name: &'static str,
-    /// Whether its `[patch.crates-io]` table puts the vendored crates in place of the
-    /// published ones: the GPU workspace's alone.
-    patched: bool,
+    /// The vendored crates its `[patch.crates-io]` table puts in place of the published
+    /// ones: those below a part's directory (ending in `/`), at the path prefix its
+    /// manifest writes before their path below it.
+    patched: (&'static str, &'static str),
 }
 
 /// What the manifest of `workspace` holds exactly: nothing for the root's, which the others
@@ -163,10 +171,10 @@ const fn apart_manifest(workspace: Checked) -> Option<ApartManifest> {
                 sections: &FUZZ_MANIFEST_SECTIONS,
                 workspace: FUZZ_WORKSPACE_TABLE,
                 members: " and `members = [\".\"]`",
-                after_lints: Some("[package]"),
-                lints: Some((FUZZ_LINTS_TABLE, Some("[[bin]]"))),
+                after_lints: "[package]",
+                lints: Some((FUZZ_LINTS_TABLE, "[[bin]]")),
                 name: "WGSL fuzzing workspace",
-                patched: false,
+                patched: (concat!(crate::workspace::wgsl_workspace!(), "/"), "../"),
             });
         }
     };
@@ -176,20 +184,20 @@ const fn apart_manifest(workspace: Checked) -> Option<ApartManifest> {
             sections: &GPU_MANIFEST_SECTIONS,
             workspace: GPU_WORKSPACE_TABLE,
             members: ", `members = [\".\"]` and `exclude = [\"vendor\"]`",
-            after_lints: Some("[package]"),
-            lints: Some((GPU_LINTS_TABLE, Some("[patch.crates-io]"))),
+            after_lints: "[package]",
+            lints: Some((GPU_LINTS_TABLE, "[patch.crates-io]")),
             name: apart.name(),
-            patched: true,
+            patched: (concat!(crate::workspace::gpu_workspace!(), "/"), ""),
         },
         ApartWorkspace::Wgsl => ApartManifest {
             path: WGSL_MANIFEST,
             sections: &WGSL_MANIFEST_SECTIONS,
             workspace: WGSL_WORKSPACE_TABLE,
-            members: " and `members = [\"wgsl-test\"]`",
-            after_lints: None,
+            members: ", `members = [\"wgsl-test\"]` and `exclude = [\"vendor\"]`",
+            after_lints: "[patch.crates-io]",
             lints: None,
             name: apart.name(),
-            patched: false,
+            patched: (concat!(crate::workspace::wgsl_workspace!(), "/"), ""),
         },
     })
 }
@@ -217,8 +225,8 @@ fn table<'text>(manifest: &'text str, start: &str, end: Option<&str>) -> Option<
 /// the root's version, edition, license, lints and development profile (the debug
 /// information their tests are built with), with nothing added after them; its `[workspace]`
 /// table, and the `[lints]` of the GPU crate and of the fuzzing crate, exactly its crates and
-/// the workspace's lints; and the GPU workspace's `[patch.crates-io]` table, but comments
-/// and blank lines, exactly one line for each vendored crate (`VENDORED_CRATES`), so that no
+/// the workspace's lints; and its `[patch.crates-io]` table, but comments and blank lines,
+/// exactly one line for each vendored crate of its part (`VENDORED_CRATES`), so that no
 /// patch brings other code. Its crates' fields and dependencies are their own.
 ///
 /// # Errors
@@ -272,20 +280,11 @@ pub(crate) fn apart_manifest_gate_of(
     }
     for (&(start, end), next) in SHARED_MANIFEST_TABLES
         .iter()
-        .zip([Some("[workspace.lints.rust]"), expected.after_lints])
+        .zip(["[workspace.lints.rust]", expected.after_lints])
     {
-        // A table that ends the manifest ends at its last line: the blank lines that part
-        // it from the root's next table would trail the file.
-        let held = |shared: &str| match next {
-            Some(_) => shared.to_owned(),
-            None => match shared.trim_end_matches('\n') {
-                "" => String::new(),
-                lines => format!("{lines}\n"),
-            },
-        };
         match table(root, start, Some(end)) {
             None => problems.push(format!("Cargo.toml has no {start} table followed by {end}")),
-            Some(shared) if table(text, start, next) == Some(held(shared).as_str()) => {}
+            Some(shared) if table(text, start, Some(next)) == Some(shared) => {}
             Some(_) => problems.push(format!(
                 "{path} does not hold the root's {start} table exactly"
             )),
@@ -298,14 +297,15 @@ pub(crate) fn apart_manifest_gate_of(
         ));
     }
     if let Some((lints, next)) = expected.lints
-        && table(text, "[lints]", next) != Some(lints)
+        && table(text, "[lints]", Some(next)) != Some(lints)
     {
         problems.push(format!(
             "{path}: its [lints] table is not exactly `workspace = true`"
         ));
     }
-    if expected.patched {
-        let lines = gpu_patch_lines(vendored);
+    {
+        let (owner, prefix) = expected.patched;
+        let lines = patch_lines(vendored, owner, prefix);
         let patched: Option<Vec<String>> = table(text, "[patch.crates-io]", None).map(|body| {
             body.lines()
                 .map(str::trim)
