@@ -19,6 +19,11 @@
     "binary64": "e15594718ed852ff024e916c2ac5510a0e5f016edfa546889557411ea9acd7a8",
     "binary64-as-binary32": "0ad3341e954835b2f42ad26f10d7f267a217d1dde85124a0e37b479f8890c689"
   },
+  "sine-1000-from-4-cables-limited-precise-at-48k": {
+    "binary32": "dfae5aef21843b191990ad8cd6ed7cc4790388b9e22281ac4b7f153993ce0df6",
+    "binary64": "832a0b436fe98f8dc84d1e0ff0a45365640cd93a53f41c9e6de8dcc1a718d8fa",
+    "binary64-as-binary32": "7efa1b61ba8a84eab772b40e4b76f4a3e3ce65d675811c02218899ab8d9c1e88"
+  },
   "sine-1000-limited-at-48k": {
     "binary32": "2892c76290acda97937a21b29a0d64e5cf411f3ad199c77df912b0d2d9a82711",
     "binary64": "69b6e61c12f70d2fb43213f140c07bba331aac08b7f0f658c109f187c3182ee9",
@@ -48,6 +53,11 @@
     "binary32": "583172dddf1c508e4fa9c960f7336095b4b7646fdda03ec313e125632c6c49f4",
     "binary64": "1ba00b1f7275a13620d5c49a1898845d089387ef0b9e3d1ab02c446bdd52b5ce",
     "binary64-as-binary32": "4d1f298f2b1f5e45fb73157e7cd1e21d7d11a5a42e05890e9a3d966d8046a6ab"
+  },
+  "sine-19845-limited-at-44k1": {
+    "binary32": "5038530b39dc93f37db84290de769c7db38e90a152f616f37f19d68898b185c8",
+    "binary64": "8b31246fc8a8a94c3aeac123f430c04cebbe57b4c0d3a72cd899e2a8ea1b46e4",
+    "binary64-as-binary32": "ad6fa3be09cff02a5cc3b506899e0c172feab7d93e64b6ee73cf65c5a09d9255"
   },
   "sine-19984-at-8k": {
     "binary32": "62038221b48d58e5a138f95ed9e13b0030d6d34d6fcf3ec0c3b6b6019ebb3137",

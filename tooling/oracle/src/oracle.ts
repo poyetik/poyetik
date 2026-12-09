@@ -10,7 +10,7 @@ import { renderHash, STRICT } from "./hash.ts";
 import { InputError, parseCase, parseExpectations, parseReferences, type Case, type Expectation } from "./inputs.ts";
 import { describe, judgeQuality, UNMEASURED, worst, type Levels } from "./quality.ts";
 import { aboveCeiling, judgeLimited, latency, limitedPlan, needMargin, unsilenced, type LimitedPlan } from "./limited.ts";
-import { channel, sineError, sineErrorBound, type Sine } from "./signal.ts";
+import { channel, inputErrorBound, sineError, type Sine } from "./signal.ts";
 import { Lines, notBlessed, type Verdict } from "./verdict.ts";
 import { WavError, parseWav, type Wav } from "./wav.ts";
 
@@ -202,7 +202,7 @@ function judgeSines(wav: Wav, sines: readonly Sine[], format: RenderFormat, prob
   sines.forEach((sine, index) => {
     const samples = channel(wav, index);
     const error = sineError(samples, wav.rate, sine);
-    const bound = sineErrorBound(sine.amplitude, wav.frames, format);
+    const bound = inputErrorBound(sine, wav.frames, format);
     largest = Math.max(largest, error);
     if (!(error <= bound)) {
       problems.push(`channel ${String(index)}: off the expected sine by ${error.toExponential(2)} (at most ${bound.toExponential(2)})`);

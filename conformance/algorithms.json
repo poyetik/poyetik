@@ -16,6 +16,10 @@
       "dac~": 1,
       "osc~": 1
     },
+    "sine-1000-from-4-cables-limited-precise-at-48k": {
+      "dac~": 1,
+      "osc~": 1
+    },
     "sine-1000-limited-at-48k": {
       "dac~": 1,
       "osc~": 1
@@ -37,6 +41,10 @@
       "osc~": 1
     },
     "sine-15005-limited-mastering-at-48k": {
+      "dac~": 1,
+      "osc~": 1
+    },
+    "sine-19845-limited-at-44k1": {
       "dac~": 1,
       "osc~": 1
     },

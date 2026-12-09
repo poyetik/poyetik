@@ -11,6 +11,11 @@ export interface Sine {
   readonly amplitude: number;
   /** In radians, at the first sample. */
   readonly phase: number;
+  /**
+   * How many full-scale sines of this frequency and phase the engine sums into it, one per
+   * cable, its amplitude their count ({@link summedSineErrorBound}); one when absent.
+   */
+  readonly cables?: number;
 }
 
 /** The samples of one channel, as numbers (binary32 samples exactly, as binary64 ones). */
@@ -133,4 +138,47 @@ export function sineErrorBound(amplitude: number, frames: number, format: Render
     case "binary32":
       return 2 ** (Math.max(exponent, -101) - 25) + magnitude * (2 ** -22 + 2 ** -25 + 2 ** -33 + accumulated);
   }
+}
+
+/**
+ * The largest distance from the ideal sine of a sum of `cables` full-scale sines of one
+ * frequency and phase, each from its own sine box, summed in the engine's order (the first
+ * cable's samples, then each other added, `spec/engine-design.md`, decision 28), over `frames`
+ * samples of a render of `format`. Derived, with `k = cables ≥ 2`, `u_c` the unit roundoff of the
+ * precision the render computes in (2^-53 in binary64, also when given as binary32; 2^-24 in
+ * binary32), and `acc` the accumulation and evaluation term of {@link sineErrorBound}:
+ *
+ * - each cable: a sine box at full scale, no gain: binary64, 2^-54 + `acc`; binary32, the
+ *   angle, `sinf` and its rounding, 2^-22 + 2^-33 + 2^-25 + `acc` (the gain's rounding of
+ *   {@link sineErrorBound} does not apply); `k` of them, each counted whole;
+ * - the additions: the first two cables sum exactly (a doubling), and the sum of the first `j`,
+ *   `j` from 3 to `k`, at most `j·(1 + e)` in magnitude (`e` a cable's error), rounds by at
+ *   most `u_c` of it: `u_c·(1 + e)·(3 + 4 + … + k)`;
+ * - given as binary32: the sum rounded to binary32 at delivery, half an ulp of `k`'s power of
+ *   two, `2^(⌈log2 k⌉ − 25)`;
+ * - a value flushed to zero below the smallest normal of its format errs by less than that
+ *   normal (2^-1022 in binary64, 2^-126 in binary32), within each absolute term above (each
+ *   cable's, at least 2^-54, and the delivery's): no term of its own.
+ *
+ * `signal.test.ts`, "rounds the sum of cables within its term", sums binary32 sines in the
+ * engine's order and holds every sum's distance from `k` times the sine within the additions'
+ * term.
+ */
+export function summedSineErrorBound(cables: number, frames: number, format: RenderFormat): number {
+  const accumulated = 2 * Math.PI * frames * 2 ** -52 + 2 ** -48;
+  const cable = format === "binary32" ? 2 ** -22 + 2 ** -33 + 2 ** -25 + accumulated : 2 ** -54 + accumulated;
+  const unit = format === "binary32" ? 2 ** -24 : 2 ** -53;
+  // 3 + 4 + … + k: the sums of k(k + 1)/2 less 1 + 2.
+  const partials = (cables * (cables + 1)) / 2 - 3;
+  const delivered = format === "binary64-as-binary32" ? 2 ** (Math.ceil(Math.log2(cables)) - 25) : 0;
+  return cables * cable + unit * (1 + cable) * partials + delivered;
+}
+
+/**
+ * The largest distance from the ideal of `sine` over `frames` samples of a render of `format`:
+ * {@link sineErrorBound} of its amplitude for one cable, {@link summedSineErrorBound} for more.
+ */
+export function inputErrorBound(sine: Pick<Sine, "amplitude" | "cables">, frames: number, format: RenderFormat): number {
+  const cables = sine.cables ?? 1;
+  return cables === 1 ? sineErrorBound(sine.amplitude, frames, format) : summedSineErrorBound(cables, frames, format);
 }

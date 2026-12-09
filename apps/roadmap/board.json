@@ -1174,7 +1174,7 @@
         },
         {
           "title": "Limiter corpus limited heavily and in the roll-off band: a sine at amplitude 4 through the precise detector and one at 0.45 of the rate through the standard detector, each judged by the oracle's derived plan in every render format",
-          "done": false
+          "done": true
         },
         {
           "title": "The limiter's phasor premise proven: libm's cos and sin within an ulp at every turn 2πk/(L+1) for every L up to 1,920, against a double-double reference, exhaustively, so that the premise the limiter's proof rests on is checked at every update of libm",
