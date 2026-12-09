@@ -8,7 +8,7 @@
  */
 
 import { addProcessors, createEngineNode, loadPatch, tap, type Replaced, type SubnormalArithmetic, type Tap } from "@poyetik/audio-wasm/web";
-import { audioTime, frameAt } from "./audio-clock.ts";
+import { RENDER_QUANTUM, audioTime, frameAt } from "./audio-clock.ts";
 import type { Cause } from "./cause.ts";
 import { failure } from "./failure.ts";
 import { fetchBytes } from "./fetch.ts";
@@ -891,8 +891,11 @@ export class EnginePlayer implements Player {
     }
     const end = finiteOr(now + this.#options.fade, now);
     session.fadeOut(now, end);
-    // A silent source (offset 0: never a constant signal to the speakers) whose end
-    // marks the end of the ramp on the audio clock.
+    // A silent source (offset 0: never a constant signal to the speakers) whose end marks
+    // the end of the ramp on the audio clock: stopped one render quantum past it, since a
+    // browser may tell the end of a source while its clock reads the start of the quantum
+    // that holds the stop time (Playwright's WebKit, `spec/limitations.md`), which a stop at
+    // the ramp's end would let close the context before the ramp's last frames.
     const clock = new ConstantSourceNode(context, { offset: 0 });
     const ended = new Promise<void>((resolve) => {
       clock.onended = () => {
@@ -901,7 +904,7 @@ export class EnginePlayer implements Player {
     });
     clock.connect(context.destination);
     clock.start();
-    clock.stop(end);
+    clock.stop(end + RENDER_QUANTUM / context.sampleRate);
     // A context that stops running freezes its clock, and the end would never come: silent,
     // it is over. The session itself never ends during the wait: whoever fades it out (a stop,
     // a failure) closes it only once the fade has ended.

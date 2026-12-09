@@ -5,6 +5,12 @@ import { CLOCK_POLL_MS, CLOCK_READS, ENGINE_RATES, EnginePlayer, explain, missin
 import { CAPABLE, FakeContext, FakeGainNode, READY, WASM, flush, lastContext, log, playerOptions, processor, holdFetch, paramReads, resetFakes, signals, stopPlaying, stubFetch, workletNode } from "./fakes.ts";
 import { SAMPLE_RATES } from "./matrix.ts";
 
+/**
+ * One render quantum of Web Audio (128 frames, the specification's) at the fakes' 48 kHz, in
+ * seconds: how long past a fade's end the player stops the source that marks it.
+ */
+const QUANTUM = 128 / 48_000;
+
 /** Whether `text` names a lack or a failure the player explains. */
 function isProblem(text: string): text is Missing | Failure {
   return ["secure-context", "web-audio", "audio-worklet", "webassembly", "load", "module", "engine", "device"].includes(text);
@@ -60,6 +66,9 @@ describe("EnginePlayer", () => {
     lastContext()?.advance(0.25);
     expect([stage?.gain.value, mute?.gain.value]).toStrictEqual([0.125, 0]);
     lastContext()?.advance(0.25);
+    // Silent at the fade's end, closed a render quantum later.
+    expect(stage?.gain.value).toBe(0);
+    lastContext()?.advance(QUANTUM);
     await stopping;
     expect([player.state(), stage?.gain.value, FakeGainNode.created.length]).toStrictEqual([{ kind: "stopped" }, 0, 2]);
   });
@@ -97,13 +106,17 @@ describe("EnginePlayer", () => {
     // Failed at once, the tone fading out from its full level on the audio clock.
     expect(player.state()).toStrictEqual({ kind: "failed", cause: "engine", detail: "MessageError: invalid message from the processor: render quantum is not an array" });
     expect(player.latest()).toBeUndefined();
-    expect(log).toStrictEqual(["gain cancel from 1.5", "gain set 0.25 at 1.5", "gain ramp to 0 at 1.52", "connect clock offset 0 -> destination", "clock start", "clock stop at 1.52"]);
+    expect(log).toStrictEqual(["gain cancel from 1.5", "gain set 0.25 at 1.5", "gain ramp to 0 at 1.52", "connect clock offset 0 -> destination", "clock start", `clock stop at ${String(1.52 + QUANTUM)}`]);
     log.length = 0;
-    // The context closes only once its clock reaches the end of the ramp.
+    // The context closes only once its clock is past the end of the ramp, a render quantum
+    // past it, however early in that quantum a browser tells the source's end.
     lastContext()?.advance(0.01);
     await flush();
     expect(log).toStrictEqual([]);
     lastContext()?.advance(0.01);
+    await flush();
+    expect(log).toStrictEqual([]);
+    lastContext()?.advance(QUANTUM);
     await flush();
     expect(log).toStrictEqual(["post stop", "disconnect poyetik-engine -> poyetik-tap", "close"]);
   });
@@ -272,11 +285,19 @@ describe("EnginePlayer", () => {
     const first = player.stop();
     expect(player.stop()).toBe(first);
     expect(player.state()).toStrictEqual({ kind: "stopping" });
-    // The context closes only once its clock reaches the end of the ramp.
+    // The context closes only once its clock is past the end of the ramp: not within the
+    // render quantum that holds it (from 1.018666…, where a browser may tell a source stopped
+    // at the ramp's end ended), nor at its end, but a quantum past it.
     lastContext()?.advance(0.01);
     await flush();
     expect(player.state()).toStrictEqual({ kind: "stopping" });
-    lastContext()?.advance(0.01);
+    lastContext()?.advance(0.009);
+    await flush();
+    expect(player.state()).toStrictEqual({ kind: "stopping" });
+    lastContext()?.advance(0.001);
+    await flush();
+    expect(player.state()).toStrictEqual({ kind: "stopping" });
+    lastContext()?.advance(QUANTUM);
     await first;
     // Stopped as the fade in starts: from silence, its level then.
     expect(log).toStrictEqual([
@@ -285,7 +306,7 @@ describe("EnginePlayer", () => {
       "gain ramp to 0 at 1.02",
       "connect clock offset 0 -> destination",
       "clock start",
-      "clock stop at 1.02",
+      `clock stop at ${String(1.02 + QUANTUM)}`,
       "post stop",
       "disconnect poyetik-engine -> poyetik-tap",
       "close",
@@ -342,7 +363,7 @@ describe("EnginePlayer", () => {
     await flush();
     lastContext()?.become("running");
     await flush();
-    expect([lastContext()?.state, log.at(-1)]).toStrictEqual(["running", "clock stop at 1.02"]);
+    expect([lastContext()?.state, log.at(-1)]).toStrictEqual(["running", `clock stop at ${String(1.02 + QUANTUM)}`]);
     lastContext()?.advance(1);
     await flush();
     expect(lastContext()?.state).toBe("closed");
@@ -1085,11 +1106,11 @@ describe("EnginePlayer", () => {
     const player = new EnginePlayer(playerOptions(SINE_440, CAPABLE, { gain: Number.NaN, fade: Number.NaN }));
     await player.start();
     const stopping = player.stop();
-    lastContext()?.advance(0);
+    lastContext()?.advance(QUANTUM);
     await stopping;
     expect([player.state(), log.filter((line) => line.startsWith("gain ") || line.startsWith("clock stop"))]).toStrictEqual([
       { kind: "stopped" },
-      ["gain cancel from 1", "gain set 0 at 1", "gain ramp to 0 at 1", "gain cancel from 1", "gain set 0 at 1", "gain ramp to 0 at 1", "clock stop at 1"],
+      ["gain cancel from 1", "gain set 0 at 1", "gain ramp to 0 at 1", "gain cancel from 1", "gain set 0 at 1", "gain ramp to 0 at 1", `clock stop at ${String(1 + QUANTUM)}`],
     ]);
   });
 

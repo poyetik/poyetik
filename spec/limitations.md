@@ -57,6 +57,10 @@ What the project does not prove, or proves only in part, and the trade-offs it a
 
 - **A known length on a 32-bit target.** A render of a known length (`Renderer::lasting`) holds what is left of its samples as one value, so that it can render it at once: at most `isize::MAX` bytes, 2^31 - 1 on a 32-bit target such as WebAssembly, 2^28 - 1 frames of stereo binary32 (about 1 h 33 min at 48 kHz; `render.rs`'s `fits`, tested at both widths), where a 64-bit target holds far more; a longer render there is refused when it is built, though rendering it in parts would work (#24 step 156). No 32-bit host renders a known length today.
 
+## The playground's audio contexts
+
+- **The end of a source, a render quantum early, in WebKit.** Playwright's WebKit may tell the end of a scheduled source (`ended`) while its context's clock reads the start of the render quantum that holds the source's stop time, up to 127 frames before it: seen on CI's x86_64 Linux on 2026-12-09 (run 48299307125, the playground's end-to-end test "fails while playing by fading out, then closing the context, saying so at once", a close at frame 7424 of a stop at frame 7538, at 44.1 kHz), once in four browser projects; Safari is unchecked. The playground's player stops the source that marks the end of a fade one render quantum past the fade's end, so that it closes its context only after the fade's last frame however early a browser tells it (`EnginePlayer`'s fade out), and its unit tests' fake source ends at that earliest point.
+
 ## What CI runs on
 
 - **One CI platform.** CI runs on x86_64 Linux. On aarch64 (macOS on Apple silicon), the tests of the root workspace (the native floating-point mode's included), native conformance and the GPU workspace are proven only by `cargo xtask check --native` on the maintainer's Mac, for the changes that reach them; Miri, the coverage, the TypeScript packages and the browsers are proven on x86_64 Linux only; until an aarch64 job in CI (#20 step 1).

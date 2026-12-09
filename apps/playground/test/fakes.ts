@@ -2,6 +2,7 @@
 // test/player.property.test.ts: a context with a clock that runs only while it runs,
 // worklet nodes, gains, constant sources and a fetch, every action logged in order.
 import { readFileSync } from "node:fs";
+import { RENDER_QUANTUM } from "@poyetik/audio-wasm/web";
 import { vi } from "vitest";
 import { SINE_440 } from "../src/sine.ts";
 import type { Environment, EnginePlayer, PlayerOptions } from "../src/player.ts";
@@ -194,7 +195,16 @@ export class FakeGainNode extends FakeNode {
   }
 }
 
-/** Fake `ConstantSourceNode`: ends when the clock of its context reaches its stop time, as in browsers. */
+/** The time of the start of the render quantum that holds `time` at `rate`: whole quanta of frames from 0. */
+function quantumStart(time: number, rate: number): number {
+  return (Math.floor(Math.round(time * rate) / RENDER_QUANTUM) * RENDER_QUANTUM) / rate;
+}
+
+/**
+ * Fake `ConstantSourceNode`: ends once the clock of its context reaches the start of the
+ * render quantum that holds its stop time, the earliest a browser tells it (Playwright's
+ * WebKit, `spec/limitations.md`), where the specification ends it at the stop time.
+ */
 class FakeConstantSource extends FakeNode {
   /** The handler the player sets for the end of the source, called by {@link FakeContext.advance}. */
   onended: (() => void) | null = null;
@@ -330,7 +340,7 @@ export class FakeContext extends EventTarget {
     }
     this.currentTime += seconds;
     for (const source of this.sources) {
-      if (source.end !== undefined && source.end <= this.currentTime) {
+      if (source.end !== undefined && quantumStart(source.end, this.sampleRate) <= this.currentTime) {
         source.end = undefined;
         queueMicrotask(() => source.onended?.());
       }
