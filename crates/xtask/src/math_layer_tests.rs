@@ -670,3 +670,263 @@ fn the_math_layer_step_refuses_a_named_file_it_does_not_find() {
         "every named file there"
     );
 }
+
+/// What [`crate::box_dependencies_gate`] says of `problems`.
+fn box_refused(problems: &[&str]) -> Result<(), Failure> {
+    crate::steps::verdict(
+        "each box crate depends on its library's core alone",
+        problems.iter().map(|&problem| problem.to_owned()).collect(),
+    )
+}
+
+#[test]
+fn holds_each_box_crate_to_its_core_alone() {
+    let gate = |audio: &str, visual: &str| {
+        crate::box_dependencies_gate(&format!(
+            r#"{{"packages":[{{"name":"audio-boxes","dependencies":[{audio}]}},{{"name":"visual-boxes","dependencies":[{visual}]}}]}}"#
+        ))
+    };
+    let core = r#"{"name":"audio-core","kind":null}"#;
+    let visual = r#"{"name":"visual-core","kind":null},{"name":"visual-testkit","kind":"dev"}"#;
+    assert_eq!(gate(core, visual), Ok(()), "each its core, tests apart");
+    assert_eq!(
+        gate(
+            r#"{"name":"audio-core","kind":null},{"name":"audio-testkit","kind":"dev"},{"name":"libm","kind":"dev"}"#,
+            visual
+        ),
+        Ok(()),
+        "the tests' dependencies, a reference's libm among them"
+    );
+    assert_eq!(gate("", visual), Ok(()), "no dependency at all");
+    let refusal = |krate: &str, kind: &str, name: &str, its: &str| {
+        format!(
+            "{krate}: a {kind} dependency on {name}: a box crate depends on {its} alone, \
+             through which all its arithmetic goes (BOX_CRATES)"
+        )
+    };
+    for (audio, kind, name, what) in [
+        (
+            r#"{"name":"audio-testkit","kind":null}"#,
+            "normal",
+            "audio-testkit",
+            "the test kit",
+        ),
+        (
+            r#"{"name":"num-traits"}"#,
+            "normal",
+            "num-traits",
+            "math through another crate",
+        ),
+        (
+            r#"{"name":"cc","kind":"build"}"#,
+            "build",
+            "cc",
+            "a build dependency",
+        ),
+        (
+            r#"{"name":"visual-core","kind":null}"#,
+            "normal",
+            "visual-core",
+            "the other library's core",
+        ),
+    ] {
+        assert_eq!(
+            gate(&format!("{core},{audio}"), visual),
+            box_refused(&[&refusal("audio-boxes", kind, name, "audio-core")]),
+            "{what}"
+        );
+    }
+    assert_eq!(
+        gate(core, r#"{"name":"audio-core","kind":null}"#),
+        box_refused(&[&refusal(
+            "visual-boxes",
+            "normal",
+            "audio-core",
+            "visual-core"
+        )]),
+        "the visual boxes alike"
+    );
+    assert_eq!(
+        crate::box_dependencies_gate(r#"{"packages":[{"name":"audio-boxes","dependencies":[]}]}"#),
+        box_refused(&[
+            "visual-boxes: not in the cargo metadata, so its dependencies cannot be checked"
+        ]),
+        "a box crate the metadata does not list"
+    );
+    assert_eq!(
+        crate::box_dependencies_gate("[").map_err(|failure| failure.summary),
+        Err("invalid cargo metadata: EOF while parsing a list at line 1 column 1".to_owned()),
+        "unreadable metadata"
+    );
+    assert_eq!(
+        crate::BOX_CRATES,
+        [
+            ("audio-boxes", "audio-core"),
+            ("visual-boxes", "visual-core")
+        ],
+        "both libraries' box crates, each with its core"
+    );
+}
+
+#[test]
+fn reads_what_real_cargo_metadata_says_of_the_box_crates() {
+    let (metadata, _) = fixture_metadata();
+    let listed = |name: &str| metadata.contains(&format!("\"name\":\"{name}\""));
+    assert!(
+        listed("audio-boxes") && listed("visual-boxes"),
+        "the fixture lists both"
+    );
+    // The fixture's audio-boxes depends on audio-cli, which the library gate's tests refuse
+    // too; its visual-boxes on visual-core alone.
+    assert_eq!(
+        crate::box_dependencies_gate(&metadata),
+        box_refused(&[
+            "audio-boxes: a normal dependency on audio-cli: a box crate depends on audio-core \
+             alone, through which all its arithmetic goes (BOX_CRATES)"
+        ]),
+        "the fixture's crates as cargo lists them"
+    );
+}
+
+/// What [`crate::indirect_math_gate`] says of `problems`.
+fn indirect_refused(problems: &[&str]) -> Result<(), Failure> {
+    crate::steps::verdict(
+        "no crate reaches libm but through the math layer's crates",
+        problems.iter().map(|&problem| problem.to_owned()).collect(),
+    )
+}
+
+/// Resolved metadata of `packages` (`id:name` pairs), `members` among them, and `edges`
+/// (`from>to:kind`, `kind` `n` for normal, `b` for build, `d` for a test's).
+fn resolved(packages: &[&str], members: &[&str], edges: &[&str]) -> String {
+    let packages: Vec<String> = packages
+        .iter()
+        .map(|pair| {
+            let (id, name) = pair.split_once(':').expect("id:name");
+            format!(r#"{{"id":"{id}","name":"{name}"}}"#)
+        })
+        .collect();
+    let members: Vec<String> = members.iter().map(|id| format!("\"{id}\"")).collect();
+    let mut nodes: Vec<String> = Vec::new();
+    for pair in packages
+        .iter()
+        .map(|text| text.split('"').nth(3).expect("an id").to_owned())
+    {
+        let deps: Vec<String> = edges
+            .iter()
+            .filter_map(|edge| {
+                let (from, rest) = edge.split_once('>')?;
+                let (to, kind) = rest.split_once(':')?;
+                (from == pair).then(|| {
+                    let kind = match kind {
+                        "b" => "\"build\"",
+                        "d" => "\"dev\"",
+                        _ => "null",
+                    };
+                    format!(r#"{{"pkg":"{to}","dep_kinds":[{{"kind":{kind}}}]}}"#)
+                })
+            })
+            .collect();
+        nodes.push(format!(r#"{{"id":"{pair}","deps":[{}]}}"#, deps.join(",")));
+    }
+    format!(
+        r#"{{"packages":[{}],"workspace_members":[{}],"resolve":{{"nodes":[{}]}}}}"#,
+        packages.join(","),
+        members.join(","),
+        nodes.join(",")
+    )
+}
+
+#[test]
+fn refuses_libm_reached_through_another_crate() {
+    let packages = [
+        "m:libm",
+        "n:num-traits",
+        "c:audio-core",
+        "b:audio-boxes",
+        "x:xtask",
+    ];
+    let members = ["c", "b", "x"];
+    let gate = |edges: &[&str]| crate::indirect_math_gate(&resolved(&packages, &members, edges));
+    let through = |start: &str, path: &str| {
+        format!(
+            "{start} reaches libm through {path}: its arithmetic must go through the math layer \
+             of audio-core"
+        )
+    };
+    assert_eq!(
+        gate(&["c>m:n", "b>c:n"]),
+        Ok(()),
+        "through the math layer's crate"
+    );
+    assert_eq!(
+        gate(&["b>m:n"]),
+        Ok(()),
+        "a direct dependency, the math layer gate's"
+    );
+    assert_eq!(gate(&["b>n:d", "n>m:n"]), Ok(()), "a test's dependency");
+    assert_eq!(
+        gate(&["c>n:n", "n>m:n"]),
+        Ok(()),
+        "the math layer's crate itself"
+    );
+    assert_eq!(
+        gate(&["b>n:n", "n>m:n"]),
+        indirect_refused(&[&through("audio-boxes", "audio-boxes -> num-traits -> libm")]),
+        "through num-traits"
+    );
+    assert_eq!(
+        gate(&["b>n:b", "n>m:b"]),
+        indirect_refused(&[&through("audio-boxes", "audio-boxes -> num-traits -> libm")]),
+        "as build dependencies"
+    );
+    assert_eq!(
+        gate(&["x>c:n", "c>m:n", "x>n:n", "n>m:n", "b>n:n"]),
+        indirect_refused(&[
+            &through("audio-boxes", "audio-boxes -> num-traits -> libm"),
+            &through("xtask", "xtask -> num-traits -> libm"),
+        ]),
+        "every crate, the math layer's crate not entered"
+    );
+    // A crate named as the math layer's but of another project is entered.
+    let impostor = resolved(
+        &["m:libm", "i:audio-core", "b:audio-boxes"],
+        &["b"],
+        &["b>i:n", "i>m:n"],
+    );
+    assert_eq!(
+        crate::indirect_math_gate(&impostor),
+        indirect_refused(&[&through("audio-boxes", "audio-boxes -> audio-core -> libm")]),
+        "a crate of another project named as the math layer's"
+    );
+    // The shortest path, where two reach it.
+    let long = resolved(
+        &["m:libm", "n:num-traits", "p:p", "q:q", "b:audio-boxes"],
+        &["b"],
+        &["b>p:n", "p>q:n", "q>m:n", "b>n:n", "n>m:n"],
+    );
+    assert_eq!(
+        crate::indirect_math_gate(&long),
+        indirect_refused(&[&through("audio-boxes", "audio-boxes -> num-traits -> libm")]),
+        "the shortest path"
+    );
+    for (metadata, what) in [
+        (
+            r#"{"workspace_members":[],"resolve":{"nodes":[]}}"#,
+            "no packages",
+        ),
+        (r#"{"packages":[],"resolve":{"nodes":[]}}"#, "no members"),
+        (r#"{"packages":[],"workspace_members":[]}"#, "no graph"),
+    ] {
+        assert_eq!(
+            crate::indirect_math_gate(metadata),
+            failed("cargo metadata resolves no dependency graph"),
+            "{what}"
+        );
+    }
+    assert_eq!(
+        crate::indirect_math_gate("[").map_err(|failure| failure.summary),
+        Err("invalid cargo metadata: EOF while parsing a list at line 1 column 1".to_owned()),
+        "unreadable metadata"
+    );
+}

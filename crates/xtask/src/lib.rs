@@ -114,9 +114,10 @@ pub use licenses::{
 };
 pub use loaded_files::{Loaded, LoadedCommand, loaded_files_commands, loaded_files_gate};
 pub use math_layer::{
-    BOX_CODE, BOX_FLOAT_FORBID, BOX_FORBIDDEN_NAMES, BOX_ROOT, ENGINE_ARITHMETIC_FORBID,
-    ENGINE_CODE, ENGINE_FORBIDDEN_NAMES, ENGINE_ROOT, MATH_LAYER_FILE, MATH_LAYER_NAMED,
-    MATH_LAYER_SOURCES, REDUCTION_NAMES, VISUAL_BOX_ROOT, math_layer_gate, named_sources_gate,
+    BOX_CODE, BOX_CRATES, BOX_FLOAT_FORBID, BOX_FORBIDDEN_NAMES, BOX_ROOT,
+    ENGINE_ARITHMETIC_FORBID, ENGINE_CODE, ENGINE_FORBIDDEN_NAMES, ENGINE_ROOT, MATH_LAYER_FILE,
+    MATH_LAYER_NAMED, MATH_LAYER_SOURCES, REDUCTION_NAMES, VISUAL_BOX_ROOT, box_dependencies_gate,
+    indirect_math_gate, math_layer_gate, named_sources_gate,
 };
 pub use parts::{
     MUTATION_SHARDS, Part, SHARD_REPORTS, STRYKER_ARTIFACT, Setup, Shard, UNVIABLE_ARTIFACT,

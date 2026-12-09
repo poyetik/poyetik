@@ -1,5 +1,7 @@
 //! The math layer gate: which crates may compute in floating point, and how.
 
+use alloc::collections::{BTreeMap, BTreeSet};
+
 use crate::{
     changes::unit_test_file,
     rust_source::{RustSource, TokenKind},
@@ -227,6 +229,174 @@ pub(crate) fn math_layer_crates(metadata: &str) -> Result<Vec<String>, Failure> 
         }
     }
     Ok(problems)
+}
+
+/// The box crates, each with its library's core, the one crate it may depend on.
+///
+/// A normal or a build dependency, through which all its arithmetic goes
+/// ([`box_dependencies_gate`]); a box crate's tests may depend on more (the test kits, `libm`
+/// for their references).
+pub const BOX_CRATES: [(&str, &str); 2] = [
+    ("audio-boxes", "audio-core"),
+    ("visual-boxes", "visual-core"),
+];
+
+/// Checks that each box crate of [`BOX_CRATES`] depends, as a normal or a build dependency,
+/// on its library's core alone (`metadata`, the output of
+/// [`metadata_command`](crate::dependencies::metadata_command)).
+///
+/// `audio-testkit` among the dependencies it refuses: it reaches `libm` as a crate of
+/// [`CrateRole::Libm`], so the walk of [`indirect_math_gate`] lets it through.
+///
+/// # Errors
+///
+/// Returns every other normal or build dependency of a box crate, every box crate the
+/// metadata does not list, or why the metadata cannot be read.
+pub fn box_dependencies_gate(metadata: &str) -> Result<(), Failure> {
+    let packages = cargo_packages(metadata)?;
+    let mut problems = Vec::new();
+    for (krate, core) in BOX_CRATES {
+        let Some((_, package)) = packages.iter().find(|(name, _)| name == krate) else {
+            problems.push(format!(
+                "{krate}: not in the cargo metadata, so its dependencies cannot be checked"
+            ));
+            continue;
+        };
+        for dependency in dependencies_of(package) {
+            let text = |key: &str| dependency.get(key).and_then(serde_json::Value::as_str);
+            let kind = text("kind").unwrap_or("normal");
+            let name = text("name").unwrap_or_default();
+            if kind != "dev" && name != core {
+                problems.push(format!(
+                    "{krate}: a {kind} dependency on {name}: a box crate depends on {core} \
+                     alone, through which all its arithmetic goes (BOX_CRATES)"
+                ));
+            }
+        }
+    }
+    verdict(
+        "each box crate depends on its library's core alone",
+        problems,
+    )
+}
+
+/// Checks that no crate of the workspace outside [`CrateRole::Libm`] reaches `libm` through
+/// a crate of another project.
+///
+/// It walks the resolved dependency graph (`resolved`, the output of
+/// [`resolved_metadata_command`](crate::dependencies::resolved_metadata_command)) along
+/// normal and build dependencies, as resolved with their features, never entering a crate of
+/// [`CrateRole::Libm`], whose arithmetic is the math layer's. So `libm` reached through
+/// `num-traits`, or turned on by a feature of another dependency, is refused, with the
+/// shortest path that reaches it; a direct dependency is [`math_layer_gate`]'s.
+///
+/// # Errors
+///
+/// Returns every crate that reaches `libm` so, or why the metadata cannot be read or holds no
+/// resolved graph.
+pub fn indirect_math_gate(resolved: &str) -> Result<(), Failure> {
+    /// The name of the package `id`, or the id itself when the metadata names none.
+    fn named<'a>(names: &'a BTreeMap<String, String>, id: &'a str) -> &'a str {
+        names.get(id).map_or(id, String::as_str)
+    }
+    let json: serde_json::Value = serde_json::from_str(resolved)
+        .map_err(|error| Failure::from(format!("invalid cargo metadata: {error}")))?;
+    let unresolved = || Failure::from("cargo metadata resolves no dependency graph".to_owned());
+    let text = |value: &serde_json::Value, key: &str| {
+        value
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
+    let names: BTreeMap<String, String> = json
+        .get("packages")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(unresolved)?
+        .iter()
+        .filter_map(|package| Some((text(package, "id")?, text(package, "name")?)))
+        .collect();
+    let members: Vec<String> = json
+        .get("workspace_members")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(unresolved)?
+        .iter()
+        .filter_map(|member| member.as_str().map(str::to_owned))
+        .collect();
+    let edges: BTreeMap<String, Vec<String>> = json
+        .get("resolve")
+        .and_then(|resolve| resolve.get("nodes"))
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(unresolved)?
+        .iter()
+        .filter_map(|node| {
+            let deps = node
+                .get("deps")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|dep| {
+                    dep.get("dep_kinds")
+                        .and_then(serde_json::Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .any(|kind| {
+                            kind.get("kind").and_then(serde_json::Value::as_str) != Some("dev")
+                        })
+                })
+                .filter_map(|dep| text(dep, "pkg"))
+                .collect();
+            Some((text(node, "id")?, deps))
+        })
+        .collect();
+    let layer = crates_in(CrateRole::Libm);
+    let mut problems = Vec::new();
+    for member in &members {
+        let start = named(&names, member);
+        if layer.contains(&start) {
+            continue;
+        }
+        // Breadth first, so that the path named is a shortest one, one step a round: a
+        // shortest path takes at most as many steps as the graph has crates, so the rounds are
+        // bounded by that count, and a found path is kept, never replaced by a longer one.
+        let mut paths: Vec<Vec<&str>> = vec![vec![member.as_str()]];
+        let mut seen: BTreeSet<&str> = BTreeSet::from([member.as_str()]);
+        let mut found = None;
+        for _round in 0..edges.len() {
+            let mut next = Vec::new();
+            for path in &paths {
+                let last = path.last().copied().unwrap_or_default();
+                for dep in edges.get(last).into_iter().flatten() {
+                    let dep = dep.as_str();
+                    let entered = members.iter().any(|other| other == dep)
+                        && layer.contains(&named(&names, dep));
+                    if named(&names, dep) == "libm" && path.len() > 1 {
+                        if found.is_none() {
+                            let mut whole = path.clone();
+                            whole.push(dep);
+                            found = Some(whole);
+                        }
+                    } else if !entered && named(&names, dep) != "libm" && seen.insert(dep) {
+                        let mut longer = path.clone();
+                        longer.push(dep);
+                        next.push(longer);
+                    }
+                }
+            }
+            paths = next;
+        }
+        if let Some(path) = found {
+            let shown: Vec<&str> = path.iter().map(|id| named(&names, id)).collect();
+            problems.push(format!(
+                "{start} reaches libm through {}: its arithmetic must go through the math layer \
+                 of audio-core",
+                shown.join(" -> ")
+            ));
+        }
+    }
+    verdict(
+        "no crate reaches libm but through the math layer's crates",
+        problems,
+    )
 }
 
 /// Checks that every file of [`MATH_LAYER_NAMED`] is among `sources`, the files

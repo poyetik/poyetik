@@ -2301,8 +2301,10 @@ fn build_answers() -> [(String, &'static str); 4] {
 }
 
 /// The resolved metadata of either workspace of a passing run: one third-party crate with a
-/// build script, reviewed in the fake's register.
-const RESOLVED_METADATA: &str = r#"{"packages":[{"name":"libm","version":"0.2.16","source":"registry+x","targets":[{"kind":["custom-build"]}]}]}"#;
+/// build script, reviewed in the fake's register, which the math layer's crate (`audio-core`)
+/// depends on, and a box crate depending on that crate alone; `num-traits`, which depends on
+/// `libm`, beside them, unused.
+pub(crate) const RESOLVED_METADATA: &str = r#"{"packages":[{"id":"m","name":"libm","version":"0.2.16","source":"registry+x","targets":[{"kind":["custom-build"]}]},{"id":"n","name":"num-traits","version":"0.2.19","source":"registry+x","targets":[]},{"id":"c","name":"audio-core","version":"0.1.0","source":null,"targets":[]},{"id":"b","name":"audio-boxes","version":"0.1.0","source":null,"targets":[]}],"workspace_members":["c","b"],"resolve":{"nodes":[{"id":"m","deps":[]},{"id":"n","deps":[{"pkg":"m","dep_kinds":[{"kind":null}]}]},{"id":"c","deps":[{"pkg":"m","dep_kinds":[{"kind":null}]}]},{"id":"b","deps":[{"pkg":"c","dep_kinds":[{"kind":null}]}]}]}}"#;
 
 /// The tree of the CPU reference in either workspace of a passing run: the same.
 const CPU_REFERENCE_TREE: &str = "visual-core v0.2.0 (/r/crates/visual-core)\n";

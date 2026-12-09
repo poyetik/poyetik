@@ -39,7 +39,10 @@ use crate::{
     },
     licenses::{LICENSE_FILES, LICENSE_STATEMENTS, part_license_gate},
     loaded_files::{loaded_files_of_the_workspace, workflows},
-    math_layer::{MATH_LAYER_SOURCES, math_layer_gate, named_sources_gate},
+    math_layer::{
+        MATH_LAYER_SOURCES, box_dependencies_gate, indirect_math_gate, math_layer_gate,
+        named_sources_gate,
+    },
     parts::{Part, full_parts, part_steps, parts_gate, preparation_steps},
     preflight::{
         CARGO_CONFIG_FILE, GPU_MANIFEST, GpuDriver, RUST_TOOLCHAIN_FILE, TOOLS, cargo_config_gate,
@@ -1392,14 +1395,25 @@ pub(crate) fn doc_codes_checked(runner: &mut dyn Runner) -> Result<(), Failure> 
 }
 
 /// Reads what the math layer gate checks, and runs it ([`math_layer_gate`]), after checking
-/// that every file it names is among them ([`named_sources_gate`]).
+/// that every file it names is among them ([`named_sources_gate`]); then the gates of the box
+/// crates' dependencies ([`box_dependencies_gate`]) and of `libm` reached through other
+/// crates ([`indirect_math_gate`]), on the root workspace's resolved metadata.
 pub(crate) fn math_layer(runner: &mut dyn Runner) -> Result<(), Failure> {
     let metadata = crates_metadata(runner)?;
+    let resolved = runner
+        .capture(&resolved_metadata_command(CargoWorkspace::Root))
+        .map_err(|failure| {
+            Failure::from(format!("cannot list the crates the builds use: {failure}"))
+        })?;
     let paths = list_tracked(runner, &MATH_LAYER_SOURCES, "the box and engine sources")?;
     let sources = parse_all(read_all(runner, paths)?)?;
     // A precondition: the math layer gate reads every file it names among these.
     named_sources_gate(&sources)?;
-    math_layer_gate(&metadata, &sources)
+    all_of([
+        math_layer_gate(&metadata, &sources),
+        box_dependencies_gate(&metadata),
+        indirect_math_gate(&resolved),
+    ])
 }
 
 /// Reads the coverage and mutation reports of `package`, then checks both: 100% coverage,
