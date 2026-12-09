@@ -47,8 +47,8 @@ export function loadProcessors(rate: number): Promise<ReadonlyMap<string, Proces
   loading ??= (async () => {
     const registered = new Map<string, ProcessorClass>();
     vi.stubGlobal("AudioWorkletProcessor", FakeProcessor);
-    vi.stubGlobal("registerProcessor", (name: string, constructor: ProcessorClass) => {
-      registered.set(name, constructor);
+    vi.stubGlobal("registerProcessor", (name: string, processor: ProcessorClass) => {
+      registered.set(name, processor);
     });
     await import("#worklet/processors");
     return registered;

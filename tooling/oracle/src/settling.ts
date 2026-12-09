@@ -135,15 +135,15 @@ function inTurn<T>(values: readonly [T, ...T[]], index: number): T {
  */
 export function chosen(rates: readonly number[]): readonly Chosen[] {
   const cases: Chosen[] = [];
-  const window = (lookahead: number, rate: number): number => framesOf(lookahead, rate) + 2;
+  const spanOf = (lookahead: number, rate: number): number => framesOf(lookahead, rate) + 2;
   rates.forEach((rate, rateAt) => {
     DETECTORS.forEach((detector, detectorAt) => {
       const pick = (offset: number): number => inTurn(LOOKAHEADS, rateAt + detectorAt + offset);
-      const narrower = window(1.5, rate) > LOWEST_WINDOW ? LOOKAHEAD_MS.lowest : 1.5;
-      const low = window(pick(0), rate) > LOWEST_WINDOW ? narrower : pick(0);
+      const narrower = spanOf(1.5, rate) > LOWEST_WINDOW ? LOOKAHEAD_MS.lowest : 1.5;
+      const low = spanOf(pick(0), rate) > LOWEST_WINDOW ? narrower : pick(0);
       cases.push({
         name: `${String(rate)}-${detector}-lowest-${String(low)}ms`,
-        input: { rate, detector, lookahead_ms: low, frequency: Math.ceil(rate / window(low, rate)), amplitude: inTurn(LOWEST_AMPLITUDES, rateAt), phase: 1 },
+        input: { rate, detector, lookahead_ms: low, frequency: Math.ceil(rate / spanOf(low, rate)), amplitude: inTurn(LOWEST_AMPLITUDES, rateAt), phase: 1 },
         frames: undefined,
       });
       const high = pick(1);
@@ -155,7 +155,7 @@ export function chosen(rates: readonly number[]): readonly Chosen[] {
       const peak = pick(2);
       cases.push({
         name: `${String(rate)}-${detector}-from-its-peak-${String(peak)}ms`,
-        input: { rate, detector, lookahead_ms: peak, frequency: Math.max(Math.round(rate * 0.13), Math.ceil(rate / window(peak, rate))), amplitude: 1, phase: Math.PI / 2 },
+        input: { rate, detector, lookahead_ms: peak, frequency: Math.max(Math.round(rate * 0.13), Math.ceil(rate / spanOf(peak, rate))), amplitude: 1, phase: Math.PI / 2 },
         frames: undefined,
       });
     });

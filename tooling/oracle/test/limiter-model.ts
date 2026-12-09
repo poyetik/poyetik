@@ -122,7 +122,7 @@ export function limit(input: (frame: number) => number, frames: number, rate: nu
   const needs: number[] = [];
   const released: number[] = [];
   // The Hann window's factors, the same expression for every frame, computed once.
-  const window = Array.from({ length }, (_value, back) => 1 - Math.cos((2 * Math.PI * (back + 1)) / (length + 1)));
+  const hann = Array.from({ length }, (_value, back) => 1 - Math.cos((2 * Math.PI * (back + 1)) / (length + 1)));
   let fastStage = 0;
   let slowStage = 0;
   /** The estimate of one phase at `frame`. */
@@ -152,7 +152,7 @@ export function limit(input: (frame: number) => number, frames: number, rate: nu
     released.push(Math.max(fastStage, slowStage));
     let smoothed = 0;
     for (let back = 0; back < length; back++) {
-      smoothed += ((released[frame - back] ?? 0) * (window[back] ?? 0)) / (length + 1);
+      smoothed += ((released[frame - back] ?? 0) * (hann[back] ?? 0)) / (length + 1);
     }
     const sample = received(frame - delay);
     if (smoothed === 0) {

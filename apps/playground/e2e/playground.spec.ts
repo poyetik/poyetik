@@ -786,8 +786,8 @@ async function recordTheGain(page: Page): Promise<void> {
       ["setValueAtTime", "set"],
       ["linearRampToValueAtTime", "ramp"],
     ] as const) {
-      recording(AudioParam.prototype, name, (self, args) => {
-        if (self instanceof AudioParam && stages.has(self)) {
+      recording(AudioParam.prototype, name, (receiver, args) => {
+        if (receiver instanceof AudioParam && stages.has(receiver)) {
           const [first = Number.NaN, second = Number.NaN] = args;
           scheduled.push(call === "cancel" ? { call, value: 0, time: first } : { call, value: first, time: second });
         }
@@ -808,10 +808,10 @@ async function recordTheGain(page: Page): Promise<void> {
         Reflect.apply(set, this, [at]);
       },
     });
-    recording(AudioContext.prototype, "close", (self) => {
-      if (self instanceof AudioContext) {
+    recording(AudioContext.prototype, "close", (receiver) => {
+      if (receiver instanceof AudioContext) {
         // A test's read of the clock, compared, never scheduled on: no time reads as NaN, and fails.
-        closedAt.push(Reflect.get(self, "currentTime"));
+        closedAt.push(Reflect.get(receiver, "currentTime"));
       }
     });
     new MutationObserver(() => {
@@ -1368,13 +1368,13 @@ async function squareNow(page: Page, name: string): Promise<SquareNow> {
 }
 
 /**
- * The image of the square the canvas shows, searched among the `window` images up to
- * `latest` (the images repeat every sweep, two seconds: a window shorter than a sweep finds
+ * The image of the square the canvas shows, searched among the `span` images up to
+ * `latest` (the images repeat every sweep, two seconds: a span shorter than a sweep finds
  * one at most); undefined when none matches.
  */
-function shownImage(reference: PageModule, pixels: string, latest: bigint, window: number): bigint | undefined {
+function shownImage(reference: PageModule, pixels: string, latest: bigint, span: number): bigint | undefined {
   const shown = Buffer.from(pixels, "base64");
-  for (let index = latest; index > latest - BigInt(window) && index >= 0n; index -= 1n) {
+  for (let index = latest; index > latest - BigInt(span) && index >= 0n; index -= 1n) {
     const bytes = reference.display(index);
     if (shown.equals(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length))) {
       return index;

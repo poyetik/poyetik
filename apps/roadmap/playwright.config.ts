@@ -5,7 +5,7 @@ import { LOCALES, TIME_ZONES } from "./test/matrix.ts";
 /** Port of the preview server for this run, shared by the main process and the workers through `ROADMAP_E2E_PORT`. */
 const PORT = await freePort("ROADMAP_E2E_PORT", "localhost");
 /** Root URL of the preview server: the base URL of every test and the address Playwright waits on before starting. */
-const URL = `http://localhost:${String(PORT)}/`;
+const BASE_URL = `http://localhost:${String(PORT)}/`;
 /** Port of the preview of the page built from the fixture board (e2e/fixture.spec.ts reads it through `ROADMAP_E2E_FIXTURE_PORT`). */
 const FIXTURE_PORT = await freePort("ROADMAP_E2E_FIXTURE_PORT", "localhost");
 
@@ -18,13 +18,13 @@ export default defineConfig({
   // threads (`XTASK_JOBS`, which caps every command `cargo xtask` starts) stays within any cap
   // only this way.
   ...SHARED,
-  use: { baseURL: URL },
+  use: { baseURL: BASE_URL },
   // Started in order: the first builds the page and the fixture page, then serves the page; the
   // second serves the fixture page, built by then.
   webServer: [
     {
       command: `pnpm build && ASTRO_TELEMETRY_DISABLED=1 astro build --config astro.fixture.config.mjs && ASTRO_TELEMETRY_DISABLED=1 astro preview --port ${String(PORT)} --ignore-lock`,
-      url: URL,
+      url: BASE_URL,
       reuseExistingServer: false,
     },
     {

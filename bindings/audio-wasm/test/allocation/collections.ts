@@ -1,6 +1,6 @@
 // Counting garbage collections, for the allocation tests: run without the coverage or
 // mutation instrumentation, which allocates by itself and would hide or fake the result.
-import { PerformanceObserver } from "node:perf_hooks";
+import { PerformanceObserver as NodeObserver } from "node:perf_hooks";
 
 /**
  * Counts the garbage collections that `action` causes. Collections are reported after
@@ -18,7 +18,7 @@ export async function collections(action: () => void): Promise<number> {
     await new Promise((resolve) => setImmediate(resolve));
   }
   let count = 0;
-  const observer = new PerformanceObserver((list) => {
+  const observer = new NodeObserver((list) => {
     count += list.getEntries().length;
   });
   observer.observe({ entryTypes: ["gc"] });

@@ -436,7 +436,7 @@ export const RULES: Linter.RulesRecord = {
   "id-length": ["error", { min: 2, exceptions: ["i", "j", "x", "y"], properties: "never" }],
   // A name means one thing in a scope: an inner declaration never hides an outer one.
   "no-shadow": "off",
-  "@typescript-eslint/no-shadow": ["error", { hoist: "all" }], // even a name declared further down
+  "@typescript-eslint/no-shadow": ["error", { hoist: "all", builtinGlobals: true }], // even a name declared further down
   // Parameters are never reassigned nor mutated, except the mutable-by-design objects
   // received to be drawn on or written into: canvas contexts and DOM elements.
   "no-param-reassign": ["error", { props: true, ignorePropertyModificationsFor: ["canvas", "element"] }],

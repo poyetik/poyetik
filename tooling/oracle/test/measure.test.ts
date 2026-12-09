@@ -25,7 +25,7 @@ import {
   unknowns,
   wholeTurns,
   WINDOW,
-  window,
+  blackmanHarris,
   windowSum,
   type Measurements,
   type Quality,
@@ -573,7 +573,7 @@ describe("the spectrum", () => {
   test("sums the window within an ulp where a plain sum does not", () => {
     // At the longest signal, the exact sum of the weights, in integers: every weight is at
     // least a0 - a1 + a2 - a3 > 2^-15, so its bits lie at or above 2^-67.
-    const weights = window(MAX_FRAMES);
+    const weights = blackmanHarris(MAX_FRAMES);
     const exact = Array.from(weights).reduce((total, weight) => total + fixed(weight), 0n);
     const off = (sum: number): bigint => {
       const difference = fixed(sum) - exact;
@@ -608,10 +608,10 @@ describe("the spectrum", () => {
   test("has the window's closed-form values", () => {
     expect(WINDOW).toStrictEqual([0.35875, 0.48829, 0.14128, 0.01168]);
     [6e-5, 0.21747, 1, 0.21747].forEach((wanted, index) => {
-      expect(at(window(4), index)).toBeCloseTo(wanted, 15);
+      expect(at(blackmanHarris(4), index)).toBeCloseTo(wanted, 15);
     });
     for (const frames of [1, 2, 3, 7, 64, 1000]) {
-      const weights = window(frames);
+      const weights = blackmanHarris(frames);
       expect(weights).toHaveLength(frames);
       reference(frames).forEach((wanted, index) => {
         expect(at(weights, index)).toBeCloseTo(wanted, 15);
@@ -621,7 +621,7 @@ describe("the spectrum", () => {
   });
 
   test("keeps the window's sidelobes 92 dB down", () => {
-    const weights = Array.from(window(256));
+    const weights = Array.from(blackmanHarris(256));
     let highest = 0;
     for (let step = 0; step <= 62_000; step++) {
       highest = Math.max(highest, transform(weights, (4 + (124 * step) / 62_000) / 256));

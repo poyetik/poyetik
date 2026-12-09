@@ -320,14 +320,14 @@ describe("scopeScene", () => {
     // samples (2^-24): never the whole sample of jitter of an integer trigger.
     for (const rate of SAMPLE_RATES) {
       const count = Math.round(HISTORY_SECONDS * rate);
-      const window = Math.round(WINDOW_SECONDS * rate);
-      const step = 900 / (window - 1);
+      const shown = Math.round(WINDOW_SECONDS * rate);
+      const step = 900 / (shown - 1);
       for (const hertz of [13.4, 440, 5000].filter((candidate) => candidate <= rate / 4)) {
         const radiansPerSample = (2 * Math.PI * hertz) / rate;
         const bound = 135 * (radiansPerSample ** 3 / 8 + 2 ** -24);
         for (const phase of [0, 1, 2.5, 4, 5.5]) {
-          const { trace } = scopeScene(sine(hertz, rate, count, phase), window, 900, 300);
-          expect(trace).toHaveLength(window);
+          const { trace } = scopeScene(sine(hertz, rate, count, phase), shown, 900, 300);
+          expect(trace).toHaveLength(shown);
           for (const point of trace) {
             const ideal = 150 - 135 * Math.sin((2 * Math.PI * hertz * (point.x / step)) / rate);
             expect(Math.abs(point.y - ideal), `${String(hertz)} Hz at ${String(rate)} Hz, phase ${String(phase)}`).toBeLessThanOrEqual(bound);

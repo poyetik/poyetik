@@ -5,7 +5,7 @@ import { LOCALES, TIME_ZONES } from "./test/matrix.ts";
 /** Port of the preview server for this run, shared by the main process and its workers. */
 const PORT = await freePort("PLAYGROUND_E2E_PORT", "localhost");
 /** Root URL of the preview server, the base of every page the tests open. */
-const URL = `http://localhost:${String(PORT)}/`;
+const BASE_URL = `http://localhost:${String(PORT)}/`;
 
 // Chromium has a GPU only with WebGPU enabled ({@link CHROMIUM_GPU}), so that the square's
 // GPU path runs in every check; and runs as the
@@ -35,8 +35,8 @@ const CHROMIUM_GPU: readonly string[] =
 export default defineConfig({
   testDir: "e2e",
   ...SHARED,
-  use: { baseURL: URL },
-  webServer: { command: `pnpm exec vite preview --port ${String(PORT)} --strictPort`, url: URL, reuseExistingServer: false },
+  use: { baseURL: BASE_URL },
+  webServer: { command: `pnpm exec vite preview --port ${String(PORT)} --strictPort`, url: BASE_URL, reuseExistingServer: false },
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"], channel: "chromium", launchOptions: { args: ["--disable-audio-output", ...CHROMIUM_GPU] }, ...emulation(TIME_ZONES, LOCALES, 0) } },
     { name: "firefox", use: { ...devices["Desktop Firefox"], ...emulation(TIME_ZONES, LOCALES, 1) } },

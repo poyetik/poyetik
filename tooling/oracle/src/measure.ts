@@ -374,7 +374,7 @@ export function windowSum(weights: Float64Array): number {
 }
 
 /** The four-term Blackman-Harris window over `frames` samples, periodic. */
-export function window(frames: number): Float64Array {
+export function blackmanHarris(frames: number): Float64Array {
   const [a0, a1, a2, a3] = WINDOW;
   return Float64Array.from({ length: frames }, (_empty, index) => {
     const angle = (2 * Math.PI * index) / frames;
@@ -425,7 +425,7 @@ export function spectrum(samples: Float64Array): Spectrum {
   while (points < PADDING * frames) {
     points *= 2;
   }
-  const weights = window(frames);
+  const weights = blackmanHarris(frames);
   const sum = windowSum(weights);
   const squares = weights.reduce((total, weight) => total + weight * weight, 0);
   const moment = weights.reduce((total, weight, index) => total + weight * (index - frames / 2) * (index - frames / 2), 0);

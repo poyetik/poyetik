@@ -499,12 +499,12 @@ export function limitedPlan(output: ProtectedOutput, rate: number, frames: numbe
   const interpolator = interpolatorOf(output.detector);
   const frequency = fold(sine.frequency, rate);
   const lookahead = framesOf(output.lookahead, rate);
-  const window = lookahead + 2;
+  const span = lookahead + 2;
   if (!(frequency > 0 && frequency < rate / 2)) {
     return `the sine, folded to ${String(frequency)} Hz, is not strictly between DC and Nyquist`;
   }
-  if (rate / frequency > window) {
-    return `a period of the sine (${String(rate / frequency)} frames) does not fit the limiter's window (${String(window)} frames)`;
+  if (rate / frequency > span) {
+    return `a period of the sine (${String(rate / frequency)} frames) does not fit the limiter's window (${String(span)} frames)`;
   }
   const read = underRead((2 * Math.PI * frequency) / rate, interpolator);
   const within = range(read, sine.amplitude);
@@ -513,7 +513,7 @@ export function limitedPlan(output: ProtectedOutput, rate: number, frames: numbe
   const onset = Math.max(...Array.from({ length: taps - 1 }, (_frame, frame) => need(estimate(interpolator, signal, frame))));
   const steady = need(Math.abs(sine.amplitude) * read.high);
   const errorOf = (format: RenderFormat): number => controlError(interpolator, sine.amplitude, frames, format, lookahead, rate);
-  const settled = taps - 2 + window;
+  const settled = taps - 2 + span;
   // The smallest error: the fast stage released to within it is released to within every
   // larger one, so the start holds for every format (step 4).
   const decayed = released(onset, steady, Math.min(...RENDER_FORMATS.map(errorOf)) + margin, rate, settled);

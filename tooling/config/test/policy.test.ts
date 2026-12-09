@@ -98,6 +98,8 @@ test("each rule of the policy rejects what it forbids, and only that", async () 
     "short-name": ["id-length"],
     uninferred: ["poyetik/inferred-type-parameters"],
     shadow: ["@typescript-eslint/no-shadow"],
+    // A local and a parameter named as a global, URL and window (builtinGlobals).
+    "shadow-global": Array<string>(2).fill("@typescript-eslint/no-shadow"),
     var: ["no-var"],
     "with-resolvers": ["no-restricted-properties"],
     // The global, then through globalThis, window and self; the checked helper (fetch.ts) may call it.
