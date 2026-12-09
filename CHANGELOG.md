@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `@poyetik/audio-wasm` exports the hand-made engine modules of its tests (`./testing/hand-made`, `ts/testing/hand-made.ts`, built into `dist/` and measured and mutated as the package's sources are): small modules encoded byte by byte, exporting the engine's functions (`FUNCTIONS`, a name outside them refused by its type) with the bodies a test chooses (a trap, a block that moves, a report of replaced samples that counts on), the interface version taken from `ABI_VERSION`. Its tests import it through `test/fixtures.ts`, unchanged; no other source of `ts/` imports a testing entry, and the manifest exports exactly the testing entries the package's testing gate lists (`gates/testing.ts`, which reads the imports from TypeScript's syntax tree, its fixtures refusing each form), read through `@poyetik/config`'s `manifest.ts`, which hands out the names of a package's exports too (`manifestExports`), never its version.
+
 ## [0.40.4] - 2026-12-17
 
 ### Changed

@@ -101,7 +101,7 @@ bindings/audio-wasm: @types/audioworklet (devDependencies) -- types of the Audio
 bindings/audio-wasm: @types/node (devDependencies) -- types of the Node.js APIs of the scripts and the tests
 bindings/audio-wasm: @vitest/coverage-v8 (devDependencies) -- coverage of the unit tests
 bindings/audio-wasm: eslint (devDependencies) -- runs the shared lint policy
-bindings/audio-wasm: typescript (devDependencies) -- type checking and the build of the glue
+bindings/audio-wasm: typescript (devDependencies) -- type checking, the build of the glue, and the syntax trees the testing gate reads
 bindings/audio-wasm: vitest (devDependencies) -- unit tests in Node
 tooling/config: @eslint/js (dependencies) -- the recommended JavaScript rules the policy starts from
 tooling/config: eslint-plugin-jsdoc (dependencies) -- requires the documentation of every named item

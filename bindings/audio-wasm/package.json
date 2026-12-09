@@ -15,6 +15,10 @@
       "default": "./dist/hash.js"
     },
     "./worklet": "./dist/worklet/processors.js",
+    "./testing/hand-made": {
+      "types": "./dist/testing/hand-made.d.ts",
+      "default": "./dist/testing/hand-made.js"
+    },
     "./engine.wasm": "./dist/engine.wasm",
     "./engine-*.wasm": "./dist/engine-*.wasm"
   },

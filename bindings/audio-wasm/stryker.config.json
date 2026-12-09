@@ -6,6 +6,7 @@
   },
   "mutate": [
     "ts/**/*.ts",
+    "gates/**/*.ts",
     "benchmarks/**/*.ts",
     "e2e/routes.ts",
     "e2e/site/case.ts",
