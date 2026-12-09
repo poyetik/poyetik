@@ -317,7 +317,8 @@ export function released(onset: number, steady: number, error: number, rate: num
   const fast = Math.ceil(Math.log((onset + error) / (steady + error)) / -Math.log(fastKeep(rate)));
   const above = (onset + error) * (1 - slowKeep(rate) ** settled) - steady;
   const room = error - slowStall(rate);
-  const slow = above > room ? Math.ceil(Math.log(above / room) / -Math.log(slowFallKeep(rate))) : 0;
+  // An excess at or below its room (even below zero) takes no frame: the logarithm of 1.
+  const slow = Math.ceil(Math.log(Math.max(above, room) / room) / -Math.log(slowFallKeep(rate)));
   return Math.max(fast, slow);
 }
 

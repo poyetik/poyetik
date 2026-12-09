@@ -347,6 +347,8 @@ describe("main, visual", () => {
 });
 
 describe("main, settling-vectors", () => {
+  // Each plan scans the under-read and conditions a fit, the bisection of a slow release up to
+  // twenty of them: slow under Stryker's instrumentation, given its time.
   test("prints the vectors of the matrix's rates, line by line, the file's final newline the last line's", () => {
     // One generation only, read back as the file is read: the layout the generator writes, the
     // cases chosen for the rate in their order (each plan held to the oracle's by the vectors'
@@ -360,7 +362,7 @@ describe("main, settling-vectors", () => {
     expect(io.lines.at(-1)).toBe("}");
     expect(io.errors).toStrictEqual([]);
     expect(io.limits).toStrictEqual(new Map([["matrix.json", 64 * 1024]]));
-  });
+  }, 60_000);
 
   test("refuses any count of arguments but one, as a usage error", () => {
     for (const args of [["settling-vectors"], ["settling-vectors", "a.json", "b.json"]]) {

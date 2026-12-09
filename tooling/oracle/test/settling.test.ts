@@ -96,6 +96,12 @@ describe("the limited-settling vectors' generator", () => {
     expect(seen.slice(0, 2)).toStrictEqual([PROBE, startOf(PROBE) + TAIL]);
     expect(seen.length).toBeLessThanOrEqual(2 + 20);
     expect(2 ** 20).toBeGreaterThan(PROBE);
+    // Every plan after the probe fits a short signal: none asks more than twice the fewest
+    // frames, as an upward search by doubling gaps does, where a bisection from the probe would
+    // ask hundreds of thousands.
+    expect(seen.slice(1).filter((frames) => frames > 2 * fewest)).toStrictEqual([]);
+    // And every count after the start plus the tail lies above it: the search only goes up.
+    expect(seen.slice(2).filter((frames) => frames <= startOf(PROBE) + TAIL)).toStrictEqual([]);
   });
 
   test("refuses a case whose probe does not hold its start plus the tail", () => {
