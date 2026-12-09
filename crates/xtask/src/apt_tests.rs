@@ -672,3 +672,100 @@ fn cli_installs_or_says_each_package_that_came_from_elsewhere() {
         )
     );
 }
+
+#[test]
+fn says_each_command_of_the_install_that_failed_and_installs_nothing_after_it() {
+    let xz = format!("xz --decompress --stdout {MAIN_PATH}");
+    for (line, said) in [
+        (
+            xz.clone(),
+            format!("cannot decompress {MAIN_PATH}: `{xz}` exited with code 3"),
+        ),
+        (
+            PRINT_URIS_LINE.to_owned(),
+            format!("cannot list the closure: `{PRINT_URIS_LINE}` exited with code 3"),
+        ),
+        (
+            INSTALL_LINE.to_owned(),
+            format!(
+                "cannot install pulseaudio=1:16.1+dfsg1-2ubuntu10.1 \
+                 mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.4: `{INSTALL_LINE}` exited with code 3"
+            ),
+        ),
+    ] {
+        let mut fake = hit();
+        fake.fail = Some(line.clone());
+        assert_eq!(apt_install(&mut fake), Err(Failure::from(said)), "{line}");
+        let at = fake
+            .ran
+            .iter()
+            .position(|ran| ran.ends_with(line.as_str()))
+            .expect("the failed command ran");
+        assert_eq!(
+            fake.ran.get(at.saturating_add(1)..),
+            Some(&[][..]),
+            "{line}: nothing ran after it"
+        );
+    }
+}
+
+#[test]
+fn says_why_a_fetched_file_cannot_be_read() {
+    // A downloaded index whose partial file cannot be hashed.
+    let mut fake = miss();
+    let partial = format!("{PARTIAL}/{MAIN_INDEX}");
+    fake.broken = Some(format!("sha256 {partial}"));
+    assert_eq!(
+        apt_install(&mut fake),
+        Err(Failure::from(format!("cannot read {partial}: unreadable")))
+    );
+    // `InRelease` fetched, then not found where its move left it.
+    let mut unmoved = miss();
+    unmoved.rewrite = None;
+    assert_eq!(
+        apt_install(&mut unmoved),
+        Err(Failure::from(
+            "cannot read /var/cache/poyetik-apt/dists/noble-updates/InRelease: missing".to_owned()
+        ))
+    );
+}
+
+#[test]
+fn passes_over_the_lines_that_name_no_source_of_a_package() {
+    // A continuation line of a stanza, apt's lines of fewer than two words, and a file another
+    // source ignored.
+    let stanza = PACKAGES.split("\n\n").next().expect("a stanza").to_owned();
+    let path = stanza
+        .lines()
+        .find_map(|line| line.strip_prefix("Filename: "))
+        .expect("its file")
+        .to_owned();
+    let continued = format!("{stanza}\n a continuation line without a field");
+    assert_eq!(
+        listed_files(&continued, &[path.as_str()]),
+        listed_files(&stanza, &[path.as_str()])
+    );
+    assert_eq!(listed_files(&stanza, &[path.as_str()]).len(), 1);
+    let closure = [("libpulse0", "1:16.1+dfsg1-2ubuntu10.1")];
+    assert_eq!(
+        source_problems(&format!("\nDone\n{FROM_TREE}"), &closure),
+        Vec::<String>::new()
+    );
+    // A file another source ignored was taken from nowhere: only a fetch from elsewhere counts.
+    let ignored_elsewhere = "Ign:3 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 \
+                             libpulse0 amd64 1:16.1+dfsg1-2ubuntu10.1\n";
+    assert_eq!(
+        source_problems(&format!("{ignored_elsewhere}{FROM_TREE}"), &closure),
+        Vec::<String>::new()
+    );
+    let fetched_elsewhere = ignored_elsewhere.replace("Ign:3", "Get:3");
+    assert_eq!(
+        source_problems(&format!("{fetched_elsewhere}{FROM_TREE}"), &closure),
+        vec![
+            "libpulse0 1:16.1+dfsg1-2ubuntu10.1: not fetched from the tree (fetched from \
+             http://archive.ubuntu.com/ubuntu)"
+                .to_owned()
+        ],
+        "the control: the same line as a fetch is refused"
+    );
+}
