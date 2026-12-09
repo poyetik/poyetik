@@ -10,7 +10,7 @@
       "column": "next",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-07",
-      "updatedAt": "2026-11-30",
+      "updatedAt": "2026-12-09",
       "tasks": [
         {
           "title": "Version 1: boxes, parameters and cables (spec/patch-format.md, read by audio-patch)",
@@ -62,6 +62,10 @@
         },
         {
           "title": "The patch reader's heap bounded by its input's length: what it reserves while reading, measured by alloc_counter::heap_reserved_during over the fuzz corpus and over generated inputs, stays within a factor of the input's bytes derived from the reader's structures, with a cheating reader that reserves what a count announces",
+          "done": false
+        },
+        {
+          "title": "Version 1's reader refuses a parameter value that rounds to infinity in binary32, naming its box and parameter, so that a file is never read as something it does not say; tested at both signs on the exact edge: 3.4028235677973366e38 and 340282356779733661637539395458142568447.0 read as f32::MAX, 340282356779733661637539395458142568448.0 (the midpoint 2^128 - 2^103, a tie rounded to even, so to infinity), 3.4028235677973367e38 and 3.5e38 refused, each negated alike; the oracle's reader refuses the same values, from the same vectors",
           "done": false
         }
       ]
@@ -156,7 +160,7 @@
       "column": "next",
       "milestone": "M2 Editor",
       "createdAt": "2026-11-09",
-      "updatedAt": "2026-11-30",
+      "updatedAt": "2026-12-09",
       "tasks": [
         {
           "title": "Patch model and command layer: every edit a command (add, remove, move, connect, disconnect, set parameter), an operation naming the objects it touches by their identifiers, its inverse computed when it is applied, undo and redo kept per author; each tested for success, rejection and undo/redo round trip, with property tests over random command sequences and a property test that commands on disjoint objects commute",
@@ -167,7 +171,7 @@
           "done": false
         },
         {
-          "title": "Canvas: boxes and cables drawn, selected, moved and connected with mouse, touch and keyboard; zoom and pan; the name of a box type, a port or a parameter isolated from the text around it wherever it is shown, since it may be written from right to left (spec/box-contract.md, section 4); a box in fault drawn in its own static style (an outline pattern and a badge, never color alone), its reason in its accessible name, as an overlay never baked into a cached tile",
+          "title": "Canvas: boxes and cables drawn, selected, moved and connected with mouse, touch and keyboard; zoom and pan; the name of a box type, a port or a parameter isolated from the text around it wherever it is shown, since it may be written from right to left (spec/box-contract.md, section 4); a box in fault drawn in its own static style (an outline pattern and a badge, never color alone), its reason in its accessible name, as an overlay never baked into a cached tile; an undo or a redo refused while another author's later edit stands shown with what blocks it and the author to wait for, the command layer's refusals naming that author",
           "done": false
         },
         {
@@ -1215,7 +1219,7 @@
           "done": false
         },
         {
-          "title": "Bound audio-core's coverage run: measure its instrumented unit tests per test (cargo llvm-cov, locally, on an idle machine), record them in crates/xtask/README.md, and run the heavy limiter laws that reach no line a lighter test does not in a release-built or uninstrumented target, coverage shown unchanged without them and the coverage job's time compared on one processor model",
+          "title": "Bound the coverage run of each crate whose instrumented unit tests dominate it, audio-core first, then audio-host and the other crates the light check reaches: measure their instrumented unit tests per test (cargo llvm-cov, locally, on an idle machine), record them in crates/xtask/README.md, and run the heavy tests that reach no line a lighter test does not (the limiter laws in audio-core) in a release-built or uninstrumented target, the coverage job's time compared on one processor model; the tests left out of the instrumented run are one list in xtask; the coverage gate, unchanged at 100%, refuses a crate whose listed test was the only one reaching some code, naming the list, and a listed name that leaves out no test is refused from the coverage run's own count of tests filtered out",
           "done": false
         },
         {
@@ -1473,6 +1477,46 @@
         {
           "title": "Live commands through the WebAssembly processor's quanta: the engine processor delivers each engine block of 256 to 1024 frames as several 128-frame quanta and receives setLimiter and setProtected between them, a path no test crosses; test with every engine-block module and every render format that a command received between the quanta of a block acts from the frame the specification decides, the bits equal to the safe engine's render of the same commands given at that frame",
           "done": false
+        },
+        {
+          "title": "The exact errors gate reads an error judged by `matches!` on its variant (`matches!(outcome, Err(Kind(_)))`, with a wildcard or a guard on the text), as it reads `is_err` and `contains`: each such use asserts the error whole or is reviewed in `INEXACT_ERRORS` with why its text cannot be known (another program's words, such as wgpu's in `crates/visual-gpu/src/lib_tests.rs`), with a fixture of each form the macro allows (a single pattern, alternatives, a guard, a reference)",
+          "done": false
+        },
+        {
+          "title": "Locals that shadow a global: the shared ESLint policy runs @typescript-eslint/no-shadow without builtinGlobals, so a local named window, URL or constructor shadows the global unseen (the playground's scope.ts and Oscilloscope.tsx did; step 44 renamed them). Turn builtinGlobals on in @poyetik/config's policy, with a policy fixture it refuses, and rename what it finds: window in tooling/oracle (limited.ts, measure.ts, test/limiter-model.ts, test/measure.test.ts), the playground's e2e/playground.spec.ts and test/scope.test.ts; URL in the three playwright.config.ts; PerformanceObserver imported in bindings/audio-wasm/test/allocation/collections.ts; constructor in bindings/audio-wasm/test/worklet.ts",
+          "done": false
+        },
+        {
+          "title": "The playground's end-to-end tests wait for a start to reach Playing under Playwright's default expect timeout of 5 s, a bound no measurement derives: on 2026-12-08, under a machine load of about 10, Firefox stayed at Starting… past it once at 128 kHz (reads the audio clock at 128000 Hz as documented, and the square follows it), while 15 runs of the clock tests passed under a load of up to 27. Make every wait for a start in apps/playground/e2e follow the start itself (the context's own signal that it runs, the status the page announces) with a bound derived from measured start times, idle and under a concurrent check's load, in every browser project and at every rate of the matrix, recorded with their dates and conditions, or remove the bound where the wait can be raced against the page's own failure state instead",
+          "done": false
+        },
+        {
+          "title": "Let every `cargo xtask` command be capped to a number of cores by one variable xtask owns, `XTASK_JOBS`, read once into the parallelism it already derives its mutation jobs from, which the pre-push hook and any caller can set: every command it starts takes its job argument from that one value (cargo's build jobs, the test threads of libtest and nextest, cargo-mutants' jobs with the timeouts derived from them as now, Stryker's concurrency, Playwright's workers, the corpus export's jobs), an unset variable leaving every command as it is now; a test shows that the steps selected and every command but its job arguments are the same with and without the cap, a test per tool shows the cap reaches its command line, and a value that is not a whole number from 1 to the machine's parallelism is a usage error naming the variable.",
+          "done": true
+        },
+        {
+          "title": "Give every roadmap step a stable key that the roadmap command assigns when it adds the step and never changes, and cite steps by that key, so that two branches adding steps to one card no longer race for the same position number: the key unique across the board and kept through a move or a removal of other steps, the citation forms the roadmap gate reads (`#N step M`, a spec's **Step.** line, a commit body) accepting the key, a migration that keys every existing step and rewrites every citation in one pass, and the gate refusing a key that names no step; until then, a new step's number is allocated before any branch cites it.",
+          "done": false
+        },
+        {
+          "title": "Playground: in Playwright's WebKit, an AudioContext closed while its clock is still at 0 (a start cancelled before it rendered) stays running, its close() pending, for at least 30 s (seen 2026-12-08 on macOS); the player's stop() awaits that close, so it can wait as long. Bound the player's wait on closing a context, so that stop() and cancel always settle while the page already says Stopped, with a unit test whose fake context never settles its close (the state, the next start and every promise of the player still right), and record the behaviour in spec/limitations.md with its date and the runs that showed it.",
+          "done": false
+        },
+        {
+          "title": "Parse every shared vector exactly in Rust: a test that every float of the shared vector files under spec/ and conformance/ parses through serde_json to the bits of its shortest round-trip form (serde_json's default parser read 1.942890293094024e-14 one ulp off), plus serde_json's float_roundtrip feature on the test readers if cheap",
+          "done": true
+        },
+        {
+          "title": "Upload cargo-mutants' outcomes.json from each mutation part of CI as an artifact, the first step of balancing the mutation shards by their measured time rather than their count: the workflow runs more jobs than GitHub runs at once (20 concurrent jobs on this plan), so overlapping pull-request runs wait for each other, by up to an hour on 2026-12-08, and shards of even time shorten each run's longest job.",
+          "done": false
+        },
+        {
+          "title": "Derive the full-scale peak thresholds of the engine's sine tests: bindings/audio-wasm's engine.test.ts and processors.test.ts and audio-host's instance_tests.rs assert a peak above 0.999 with no derivation; derive each from the step between frames at its frequency and rate and from the oscillator's error bound, as osc~'s has_a_full_scale_amplitude does",
+          "done": true
+        },
+        {
+          "title": "Keep CI running when the package snapshot is unreachable: the jobs install PulseAudio and lavapipe from one dated snapshot of snapshot.ubuntu.com, and when that host refuses connections for the whole step, ten download retries fail every job that installs them (seen three times, each for hours); give the install a fallback (the pinned packages kept in a CI cache keyed on the snapshot date and the package list, or a second mirror serving the same snapshot), proven to install the same bytes: every package's SHA-256 checked against the snapshot's signed index before it is installed, the job failing on a mismatch, and a test of xtask's workflow text holding the fallback to the snapshot date of `apt_snapshot!`",
+          "done": false
         }
       ]
     },
@@ -1514,7 +1558,7 @@
       "column": "doing",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-07",
-      "updatedAt": "2026-12-08",
+      "updatedAt": "2026-12-09",
       "tasks": [
         {
           "title": "Engine design decisions, recorded before any code that depends on them: messages, event scheduling, feedback, polyphony, multichannel, rates, parallelism, hot swap, latency, state; including the Nyquist policy of oscillators, an exact integer phase accumulator, the output stage (headroom, non-finite samples), the input domain of boxes, and compiling, instantiating, parsing and building plans off the audio thread, or bounding and measuring what must stay there (the construction of the engine processor), hot swap included",
@@ -1637,7 +1681,7 @@
           "block": 7
         },
         {
-          "title": "Subpatches with their own block size and resampling, a block of 1 frame included, and each its own event quantum (decision 4: 1 frame by default, on a grid of absolute frames at the rate it runs at), the patch's own being step 41's; feedback cycles through an explicit delay, single-sample feedback included; delay-free loops resolved per sample (linear exactly, non-linear until a deterministic convergence test holds, at most a cap that is reported when reached), after an in-depth study of the solvers that keeps every option open; a built-in box type's instantaneous response declared as a module's is, with a delay that lets a loop through the box declared per path from an inlet to an outlet, in the box contract too; Plan::build refusing a patch past each size limit of the format with its code, so that a build's time is bounded, tested at the limit and one past it; a plan's build and its render bounded in stack, the build's large buffers allocated on the heap at construction, its depth independent of the patch's size (no recursion over boxes or subpatches), tested on a thread of the smallest stack a supported host gives, named with its source; physical cables (spec/engine-design.md, decision 3): port kind 4 defined, an effort and a flow or waves in a typed domain, a response to several inputs declared, and the study covering a star of N branches in O(N) per frame, a constant dense or low-rank block factorised when the plan is built or on a declared change, in a fixed order, and substituted per frame, wave digital trees, and Newton solves of one unknown alternating under the cap rule",
+          "title": "Subpatches with their own block size and resampling, a block of 1 frame included, and each its own event quantum (decision 4: 1 frame by default, on a grid of absolute frames at the rate it runs at), the patch's own being step 41's; feedback cycles through an explicit delay, single-sample feedback included; delay-free loops resolved per sample (linear exactly, non-linear until a deterministic convergence test holds, at most a cap that is reported when reached), after an in-depth study of the solvers that keeps every option open; a built-in box type's instantaneous response declared as a module's is, with a delay that lets a loop through the box declared per path from an inlet to an outlet, in the box contract too; Plan::build refusing a patch past each size limit of the format with its code, so that a build's time is bounded, tested at the limit and one past it; a plan's build and its render bounded in stack, the build's large buffers allocated on the heap at construction, its depth independent of the patch's size (no recursion over boxes or subpatches), tested on a thread of the smallest stack a supported host gives, named with its source; physical cables (spec/engine-design.md, decision 3): port kind 4 defined, an effort and a flow or waves in a typed domain, a response to several inputs declared, and the study covering a star of N branches in O(N) per frame, a constant dense or low-rank block factorised when the plan is built or on a declared change, in a fixed order, and substituted per frame, wave digital trees, and Newton solves of one unknown alternating under the cap rule; the ladder's −3 dB corner measured at small signal against its cutoff law, in half-octave steps from 606 Hz to just under Nyquist at every rate of the test matrix, each step within a tolerance derived for it, since a ladder of TPT stages prewarped at the stage pole puts its corner above the cutoff asked (+0.39 octave at 9.7 kHz, +0.73 at 13.7 kHz at 48 kHz, k = 0.21), an error oversampling only moves up; the prewarp's place, the integrator box's cutoff input or the patch, decided with it; the ladder's self-oscillation frequency at a high loop gain (deep saturation, well past onset) over its small-signal corner, measured at corners up to the top of the range at every rate of the test matrix and in each precision the engine ships, against a converged solver of the same circuit in binary64, the ratio not depending on the cutoff (a continuous-time ladder is scale-invariant in it), since a one-step zero-delay-feedback ladder linearised at the previous sample runs sharp as the saturation deepens and the cutoff rises (+3.7 % at a 528 Hz corner, +9.2 % at 4 kHz, at 48 kHz, k ≈ 7.7), an error a check near onset misses",
           "done": false,
           "block": 7
         },
