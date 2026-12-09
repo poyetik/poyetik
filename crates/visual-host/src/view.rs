@@ -158,8 +158,9 @@ impl fmt::Write for Message {
 /// and reads neither: 20 bytes a pixel (16 for the image's four 32-bit values, 4 for its
 /// display bytes), 640 MiB at the largest size ([`ImageSize::MAX_PIXELS`]). They are what
 /// the host draws with when no GPU draws for it, and allocating them at setup is what lets the
-/// setup, not a later render, refuse a size the memory cannot hold. Whether a GPU host should
-/// hold them is the resources and GPU memory decision of roadmap #35 step 2.
+/// setup, not a later render, refuse a size the memory cannot hold. A GPU host keeps no CPU
+/// image ready on the side: its fallback renders into the output's own image
+/// (`spec/visual-design.md`, section 16; roadmap #35 step 28).
 #[derive(Debug)]
 struct Shown {
     /// The square, which holds the image rate.

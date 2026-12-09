@@ -11,8 +11,9 @@
 //! encoded in bands of pixels.
 //!
 //! It creates its buffers and bind groups for every image, where a live host keeps them
-//! from one image to the next: whether a GPU renderer keeps them is the resources and GPU
-//! memory decision of roadmap #35 step 2, and its measured time includes that work.
+//! from one image to the next, and its measured time includes that work: it stays the
+//! square's test renderer, and the boxes' renderers keep their resources per image size
+//! (`spec/visual-design.md`, section 16; roadmap #35 step 28).
 //!
 //! The crate is not published: a tool of the repository, which its binary runs as a step of
 //! every check. [`bench`](mod@bench) is that command, public for its binary and documented as
@@ -553,7 +554,8 @@ pub(crate) fn exact_f64(ticks: u64) -> f64 {
 }
 
 /// The library's two shaders, the square's and the display encoding's, compiled for one
-/// GPU (named after the square, its first: its name beyond it is roadmap #35 step 2's).
+/// GPU (named after the square, its first: the boxes' renderers have their own interface,
+/// roadmap #35 step 28).
 #[derive(Debug)]
 pub struct GpuSquare {
     /// The device.

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The visual engine's design decisions (`spec/visual-design.md`, sections 11 to 18), taken before any code that depends on them: a box renders an exact instant, its image rate and its shutter (configurable per output, closed by default for live work, half open as the editing and offline preset) in the render context, each box declaring its temporal support; live instants and events logged, so that a live session replays bit for bit; a rate per output, rate boundaries that hold the image, blending a box; one pull scheduler whose demand each output's clock or an event triggers, any point of the graph an output, results cached by instant within a memory budget; a closed first set of cable types (images with an exact pixel aspect, vector paths, channels, values with units, events), inputs read at declared instants through explicit sampling rules, and the trace through boxes for picking; stateless boxes by default, stateful ones with a state version, checkpoints for random access; live edits as events at an instant, state moved by box identity, the old plan shown until the new one is ready; latency per output; algorithm versions with a refusing bless, GPU renderers versioned with their box, a registry of the visual boxes; GPU renderers that keep their resources per image size within a counted budget and rebuild them ahead of the next image after a lost device; gestures mapped to the image shown, at exact positions; and what an output shows on a fault (its last image or nothing, never a partial one), a failed box stopping alone, a gone input held by default. Each section names the roadmap step that builds it (#35 steps 21 to 29, with #35 steps 8, 15 and 16).
+
 ## [0.35.0] - 2026-12-10
 
 ### Added

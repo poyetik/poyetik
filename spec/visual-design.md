@@ -1,6 +1,6 @@
-# Visual library design decisions (first image)
+# Visual library design decisions
 
-The decisions the first version of the visual library is built on (roadmap #34 steps 1 to 9). They are the minimum the first image needs, and **provisional**: the full design decisions of the visual engine come with roadmap #35 step 2, which confirms, extends or replaces each one before more visual boxes are written. Each one gives the decision, why, the alternatives rejected and its consequences.
+The decisions the visual library is built on. Sections 1 to 10 are those of its first version (roadmap #34 steps 1 to 9), the minimum the first image needed. Sections 11 to 18 are the visual engine's design decisions (roadmap #35 step 2), taken before any code that depends on them: they extend sections 1 to 10, and where one replaces part of an earlier section, that section says so. Each gives the decision, why, the alternatives rejected and its consequences; each of sections 11 to 18 also says the roadmap step that builds it (its **Status.**), until which the library does what sections 1 to 10 say.
 
 The visual library mirrors the audio library's design principles (`engine-design.md`): a contract every box implements, exact and deterministic rendering, laws checked on every box, proof across targets. It shares no code with the audio library.
 
@@ -28,7 +28,9 @@ The words of the visual library (image, image rate, image index, visual box, sub
 
 Durations (a cycle, later a cue) are exact reduced fractions of seconds too (`Seconds`).
 
-**Point sampling.** Image `n` samples what it shows at the instant `n × denominator / numerator` alone, as a shutter open for no time would: no motion blur, so a fast motion strobes and can alias in time (a wheel turning backwards; a motion whose cycle is one image never moves). Whether a box integrates over the interval to the next image instead is decided with the visual engine's design (#35 step 2); if that changes what the square renders by default, its commit blesses the visual references again with `visual-cli bless`, saying why.
+**Point sampling.** Image `n` samples what it shows at the instant `n × denominator / numerator` alone, as a shutter open for no time would: no motion blur, so a fast motion strobes and can alias in time (a wheel turning backwards; a motion whose cycle is one image never moves). A shutter that opens over part of the interval to the next image, configurable per output and closed (point sampling) by default for live work, is section 11's; the square's images at the default shutter keep their bits.
+
+A box renders an exact instant, its image rate in the render context, from section 11 on (#35 step 21).
 
 **Consequences.** The square computes its position from the image index in 128-bit integer arithmetic: exact for every index up to 2⁶⁴ − 1. Boxes with state (feedback, particles) will need checkpoints to keep random access (#35 step 8).
 
@@ -41,6 +43,8 @@ Durations (a cycle, later a cue) are exact reduced fractions of seconds too (`Se
 **Rejected.** 8-bit sRGB images: blending in a non-linear encoding is wrong, and moving to linear later is costly.
 
 Whether a color value may exceed its alpha (emission, high dynamic range) is decided with the color pipeline (#35 step 6): the laws check only that alpha is within [0, 1].
+
+An image gains its pixel aspect, an exact rational, 1/1 by default, part of its hash (section 13; #35 step 22).
 
 ## 4. Subpixel geometry and exact coverage
 
@@ -58,7 +62,7 @@ Whether a color value may exceed its alpha (emission, high dynamic range) is dec
 - `render(index, output)`: renders image `index` into `output`, overwriting every value; a pure function of the index, the box's parameters and the output size; never allocates, frees, locks or blocks;
 - `trace(index, point)`: optional, what produced a point of the output: nothing declared (the default), the background, or a shape numbered by the box. Exact, computed on the CPU only when a gesture asks, so it costs nothing otherwise, and needing no image: the point carries the size of its image, and is always inside it (`ImageSize::point` builds it, refusing a point outside), so no box has to answer for one.
 
-This first version covers boxes with no image input (generators). Inputs, and tracing through boxes that transform their input (mapping an output point back to input points, zero, one or several), come with #35 step 2.
+This first version covers boxes with no image input (generators). Section 11 gives `render` an instant in place of an index (#35 step 21); section 13 gives a box typed inputs and the trace through boxes that transform their input (mapping an output point back to input points, zero, one or several; #35 step 26).
 
 **Why.** Interaction with the output (picking, touch screens, interactive pages as a build target) is decided from the first box, since adding it to every box later would be costly.
 
@@ -76,7 +80,7 @@ Within a cycle the left edge advances by `⌊max(W − s, 0) × q b / (p a)⌋` 
 
 ## 7. Structure and laws, as for sound
 
-**Decision.** The visual library is split like the audio library: `visual-core` (the contract, images, exact time, the reference renderer), `visual-boxes` (the boxes), `visual-hash` (the image hash), `visual-host` (the safe square a host shows, which a C interface forwards to) and `visual-testkit` (the laws). Every visual box passes the **visual box laws** of `visual-testkit` at every image rate, size and index of the shared visual test matrix (`conformance/visual/test-matrix.json`), then at 64 random cases from a fixed seed (a rate of any terms, a size up to 64 pixels a side, two to eight indices, their edges often), so that a box right only at the values of the matrix is caught: determinism (two fresh instances give the same bits), random access (an instance that rendered the other images first, in reverse order or jumping between both ends of the matrix, each twice in a row, gives the same bits), size change (an instance that rendered every other size of the matrix first gives the same bits, and traces the points of every size the same way), overwrite (rendering overwrites every value), finite values (no NaN or infinity, no subnormal value and no -0, alpha within [0, 1]), no heap operation while rendering (in every pass), and a pure trace. Each law is proven to catch a box that breaks it, and each dimension of the matrix to matter (a box broken only at its last rate, width or height is caught), as the random cases are (a box broken only at a rate, a size or an index the matrix does not hold is caught). Every box calls the laws in its own tests: a convention, reviewed, until a registry lists the visual boxes, as the audio boxes' does (#35 step 2).
+**Decision.** The visual library is split like the audio library: `visual-core` (the contract, images, exact time, the reference renderer), `visual-boxes` (the boxes), `visual-hash` (the image hash), `visual-host` (the safe square a host shows, which a C interface forwards to) and `visual-testkit` (the laws). Every visual box passes the **visual box laws** of `visual-testkit` at every image rate, size and index of the shared visual test matrix (`conformance/visual/test-matrix.json`), then at 64 random cases from a fixed seed (a rate of any terms, a size up to 64 pixels a side, two to eight indices, their edges often), so that a box right only at the values of the matrix is caught: determinism (two fresh instances give the same bits), random access (an instance that rendered the other images first, in reverse order or jumping between both ends of the matrix, each twice in a row, gives the same bits), size change (an instance that rendered every other size of the matrix first gives the same bits, and traces the points of every size the same way), overwrite (rendering overwrites every value), finite values (no NaN or infinity, no subnormal value and no -0, alpha within [0, 1]), no heap operation while rendering (in every pass), and a pure trace. Each law is proven to catch a box that breaks it, and each dimension of the matrix to matter (a box broken only at its last rate, width or height is caught), as the random cases are (a box broken only at a rate, a size or an index the matrix does not hold is caught). Every box calls the laws in its own tests: a convention, reviewed, until the registry of section 15 lists the visual boxes, as the audio boxes' does (#35 step 23).
 
 **Why.** Every box is held to the same bar, and a law that cannot fail proves nothing.
 
@@ -98,8 +102,138 @@ Within a cycle the left edge advances by `⌊max(W − s, 0) × q b / (p a)⌋` 
 
 What the first version of the visual library does not have, each deferred to the step that brings it (`spec/limitations.md` lists what it costs meanwhile):
 
-- **Algorithm versions and a spent record** (the visual counterpart of `engine-design.md`, decision 29): a visual box has no algorithm version, and `visual-cli bless` rewrites `conformance/visual/references.json` from the current renders. A reference changes only through that command, in a commit that says why; refusing a changed bit at an unchanged version comes with the visual engine's design (#35 step 2), before a visual patch format can save one.
-- **A registry of the visual boxes**, through which every box is held to the laws, as the audio boxes' is: until then each box calls the laws in its own tests (#35 step 2).
+- **Algorithm versions and a spent record** (the visual counterpart of `engine-design.md`, decision 29): a visual box has no algorithm version, and `visual-cli bless` rewrites `conformance/visual/references.json` from the current renders. A reference changes only through that command, in a commit that says why; refusing a changed bit at an unchanged version is section 15's (#35 step 24), before a visual patch format can save one.
+- **A registry of the visual boxes**, through which every box is held to the laws, as the audio boxes' is: until then each box calls the laws in its own tests (section 15; #35 step 23).
 - **Measurements beyond exactness** (aliasing of moving edges, flicker, the banding of the 8-bit display encoding; #35 step 7) and **benchmarks** per visual box (#35 step 12): today's count the square's render, its hash and its display encoding in WebAssembly, and time the GPU's render (`spec/benchmarks.md`, "Visual library").
 - **Display encodings beyond 8-bit straight sRGB**: no dithering, so a smooth gradient bands at 8 bits; no 10- or 12-bit or wide-gamut encoding; no premultiplied display output for a WebGPU canvas, which takes premultiplied alpha (shown opaque only meanwhile; how is decided by #35 step 17). All of them are #35 step 19, each exact on every target and in the display corpus.
-- **No promise of a stable interface** before 1.0: the error types and enums of the visual library may gain variants (#35 step 2).
+- **No promise of a stable interface** before 1.0: the error types and enums of the visual library may gain variants; section 15 says how each says so.
+- **Sections 11 to 18**, decided before their code: each names, in its **Status.**, the step that builds it.
+
+---
+
+## 11. Time: instants, the shutter and live time
+
+**Decision.** A visual box renders an **instant**, an exact rational number of seconds, not an image index: `render(at, …)`. The image rate is not the box's: it lives in the **render context**, which each output gives the boxes it pulls, so that one box serves outputs of different rates and a box made for one rate cannot be asked another's. Image `n` of an output at rate `p / q` is the instant `n × q / p`, as section 2 says.
+
+The context also carries the output's **shutter**, the share `s` of the interval to the next image over which an image integrates, an exact rational from 0 (point sampling, section 2) to 1. It is configurable per output: 0 by default for live work, ½ as the editing and offline preset (film's 180°). Each box declares its **temporal support**: `Point` (it renders the instant alone, whatever the shutter; the default) or `Interval` (it integrates over `[at, at + s × q / p)`, by a rule it declares: an exact closed form, or `K` sub-instants accumulated in linear light with exact rational weights, `K` its parameter).
+
+Time is the host's in live work and exact offline: a live host maps its clock to instants and **logs the instant of every image it shows and of every event it applies** (section 17), so that an offline render of a live session gives the same images, bit for bit; offline, instants come from the timeline alone.
+
+**Why.**
+- An instant serves every rate at once, and the audio library's seek law (`engine-design.md`, decision 24) is stated in time, not in blocks.
+- A shutter that is the context's, not the box's, lets one patch render sharp for a live show and blurred for a film, without editing a box.
+- Logging live instants is what makes a show replayable: the host's clock drifts, the log does not.
+
+**Rejected.** A rate held by each box (two outputs at two rates would need two boxes). Floating-point instants (section 2). A shutter fixed for the whole library.
+
+**Laws.** A box at shutter 0 gives the bits it gives as `Point`; an `Interval` box's accumulation is exact on the CPU reference; two renders of one instant give the same bits, at every rate of the test matrix.
+
+**Status.** Built by #35 step 21: the square, its laws, the corpus format and `visual-gpu`'s call move in one step, with no reference blessed again, which proves that the move changes no bit.
+
+## 12. Rates and pull
+
+**Decision.**
+- **Rates per output.** Each output has its rate; a box computes at the rate of the output that pulls it. A value crossing from one rate to another goes through an explicit **rate boundary**, which **holds** the image at or before the instant asked. Blending two images across a boundary is a box, written as any other, not a mode of the boundary.
+- **Pull.** Computation is pulled: each output asks for the instant it needs, each box computes when an output (through the graph) asks for it, at most once per instant and parameter state, and nothing computes for an output that no one shows. One scheduler: an output's demand is triggered by its own clock (the default) or by an **event** (a camera's image arriving, a trigger, a metronome), which gives what a push would without a second scheduler; several outputs may share an event, and any point of the graph can be made an output. An event-triggered demand asks for the event's own instant, which a live session logs (section 11), so that a replay pulls the same instants.
+- **The cache.** Results are cached by box, instant, parameter version and output size, within a memory budget (section 16); a cached result equals a fresh render, bit for bit, whatever the budget.
+- Live inputs (a camera, a network stream) enter as sources whose images carry their instants; a pull takes the image at or before the instant asked, the same hold.
+
+**Why.** Random access and seeking need pull: a pushed graph cannot be asked an arbitrary instant. Caching by instant is what lets two outputs at different rates share work. Triggering by events covers what pushing was for (a device that drives its own pace, a camera's arrivals) inside the one model.
+
+**Rejected.** Push as a second mode, with its equality to pull proven: two schedulers, and two sets of bugs. Push for live and pull for offline: two semantics.
+
+**Laws.** A cached result equals a fresh render; a boundary holds exactly the image at or before the instant; an event-triggered output's images equal those of a clock-triggered one asked the same instants.
+
+**Status.** Built by #35 step 25.
+
+## 13. Cable types, inputs, the trace and units
+
+**Decision.**
+- **Cable types**, a closed first set, each with its exact or measured tier: **image** (section 3, with its **pixel aspect**, an exact rational, 1/1 by default, read by any box that cares about geometry and part of the image hash), **path** (vector paths of lines and quadratic and cubic Béziers, open or closed, their control points in subpixel units, section 4, with a fill or stroke tag; exact), **channels** (a fixed-length vector of 8- or 16-bit values with a declared layout, as DMX universes and fixture parameters hold), **values** (scalars and vectors with a unit) and **events** (timestamped values at an instant). A cable connects only equal types; a conversion is a box. Buffers and textures are not cable types: they are a GPU renderer's resources (section 16).
+- **Inputs.** A box declares its inputs' types and whether it reads each at its own instant only or at others too (a delay, a feedback, a time effect); an input read at another instant is pulled at that instant (section 12). A box reads an input of another size through a sampling rule that is its parameter: nearest or box filter over subpixel areas (exact), or bilinear (measured).
+- **The trace through boxes.** A box with inputs answers `trace(at, point)` with one of: **through** (the point shows input `i` at a point mapped back exactly), **own** (a shape the box drew, as a generator's trace), **blend** (several inputs contribute, with exact rational weights in a fixed order, at most a declared number of them) or **none**. Computed on the CPU, exactly, only when asked. A picking query follows `through` and `blend` back to the generators and returns the chain of boxes and points.
+- **Units.** A scalar value carries its unit (none, seconds, hertz, degrees, pixels, subpixel units; others as targets need them); conversions are exact where rational, and a cable or a parameter link refuses a unit mismatch as it refuses a type mismatch.
+
+**Why.** Open types begin as a closed set, each proven; adding one later is additive. Keeping buffers off cables leaves where a value lives to the engine, so that a CPU and a GPU path give the same patch. Declaring the instants a box reads is what lets the scheduler pull exactly what is needed, and checkpoints (section 14) know what to keep. Interaction (section 17) needs a gesture mapped back through the render chain, exactly, and the trace is that mapping.
+
+**Rejected.** Untyped cables checked at run time (a wrong connection fails in a show). Inputs pushed into a box's state before it renders (random access breaks). Picking by reading an identifier buffer back from the GPU as the reference (approximate at edges, an image late, different per GPU; allowed later as an accelerator checked against the CPU's trace).
+
+**Laws.** A box never changes its inputs' bits; a chain of boxes rendered in any order gives the same bits; a point traced `through` an input and traced again in that input gives the shape of the composed chain.
+
+**Status.** The pixel aspect, a change of the image hash with its format version: #35 step 22. Paths, channels, values and events, inputs, sampling rules, the trace through boxes and units: #35 step 26.
+
+## 14. State, random access, live edits and latency
+
+**Decision.**
+- **State.** A box is stateless by default: its image is a pure function of its instant, inputs and parameters. A box whose image depends on its past (a feedback, particles, a simulation) declares itself stateful, with a state version and a maximum state size, as the audio library's boxes do (`engine-design.md`, decision 14); it saves and restores its state in a canonical binary form (little-endian, floats by their bits), and advances one image of its output's rate at a time, never by a free instant. A feedback is a one-image delay on that grid.
+- **Random access.** Rendering any image directly gives the bits of rendering every image up to it (the seek law, `engine-design.md`, decision 24). A stateful box reaches an instant from its nearest checkpoint, taken every `C` images, `C` per box, chosen by measuring its memory against its seek time.
+- **Live edits.** An edit of a patch while it shows is an event at an instant (so an offline render with the same edits gives the same images); the new plan is built off the rendering thread, its GPU pipelines included, and the old one keeps showing until it is ready, so that no image is black or half built; state moves by box identity (the same identity and type keep their state, migrated across state versions); a changed parameter takes effect at the edit's instant, or ramps over a declared duration where the parameter allows it; an optional crossfade mixes both plans in linear light with exact rational weights. A plan whose pipelines miss their bound is refused with its cause, the old one still showing.
+- **Latency** is stated per output: the time its render takes, plus its sink's own queue; an output renders ahead by a fixed number of images, a host parameter, one by default. For an output that an event triggers (section 12), latency counts from the event's arrival.
+
+**Why.** A stateless box keeps random access for free; making state a declaration tells the engine exactly which boxes need checkpoints. Live patching must never show a black or half-built image; moving state by identity is what the audio library already proved (`engine-design.md`, decision 15).
+
+**Rejected.** Hidden state in any box (random access would need a replay from the start). Rebuilding with a gap. State moved by position.
+
+**Status.** State and random access: #35 step 8. Live edits and latency: #35 step 27.
+
+## 15. Versions, the registry and interface stability
+
+**Decision.**
+- **Versions.** A visual box has an **algorithm version**, raised whenever a change can alter any bit of its output, and the render rules have a version of their own, as the audio library's (`engine-design.md`, decision 29). A GPU renderer is versioned with its box: a change to its shader that can alter a bit raises the box's version. `visual-cli bless` refuses a changed bit at an unchanged version, and a spent record holds every version `main` has carried.
+- **The registry.** Every visual box is listed in one registry, by name, with its parameters and their declared domains; it is the only way to make a box from a name, so a box outside it cannot be used in a patch. The visual box laws run over every entry, at the edges of every parameter's domain (each end, its neighbors inside and its middle), each value just outside a domain is refused naming its parameter, and a wrong number of values is refused.
+- **Stability.** For each public type, whether it may gain a variant is decided and written beside it: a type that may grows without breaking its callers (`#[non_exhaustive]`), a type closed on purpose says why. Strict semantic versioning starts at 1.0.
+
+**Why.** A visual patch format can save a box only when a saved patch can name the bits it expects. A registry holds every box to the laws by construction, not by a convention reviewed. Deciding each type's openness once prevents a variant added in a hurry from breaking every caller.
+
+**Rejected.** Versions kept by convention; laws called by each box's own tests only.
+
+**Status.** The registry: #35 step 23. Versions and the refusing bless: #35 step 24. Stability holds now in `visual-core`, `visual-boxes`, `visual-hash`, `visual-host` and `visual-gpu`, whose lints refuse an exhaustive public enum or struct; `visual-testkit` and `visual-cli`, the library's tools, are held to it when their types become an interface others build on.
+
+## 16. GPU renderers and memory
+
+**Decision.**
+- **Kept resources.** A box's GPU renderer declares its resources (its buffers and pipelines), makes them once for an image size and keeps them from one image to the next: a steady image makes no GPU resource, and allocates nothing of its own on the CPU, only what the GPU interface does for the work itself. It never owns the device it draws on: one device serves every renderer of a process, and the renderer is told when it changes.
+- **Values reach the GPU in one write per band**, from the image's own slice, with no copy kept on the side; an image larger than a buffer the GPU allows is drawn in bands, each the same pixels as the whole image would hold.
+- **Each GPU function returns its own error type**, which names only what can happen there (a lost device, a refused budget, the box's own refusal), so that a caller's `match` covers exactly what can happen.
+- **Memory.** Every resource is counted in the process's GPU memory budget; an image that cannot be prepared for want of memory is refused with its cause (section 18). The pull cache (section 12) is counted the same way and evicts by age, any budget giving the same bits. A box with an `Interval` temporal support (section 11) declares its accumulation slot.
+- **Recovery.** After a lost device, a renderer's resources are made again on the new device, from what the CPU holds, ahead of its next image rather than inside it, so that the first image after the loss only draws. When the GPU path ends, the box renders on the CPU reference into the output's own image: no CPU image is kept ready on the side.
+
+**Why.** A renderer that makes its buffers for every image pays for them at every image: measured on a prototype of the square's renderer that keeps them, an image of 1920×1080 took about a fifth of the time (2.0 ms against 10.4, medians, in release) and less than half the heap operations (79 against 183), every image's bits unchanged. Counting every resource is what lets a process refuse what it cannot hold, rather than fail on the GPU.
+
+**Rejected.** Renderers allocating freely, with a global estimate: no refusal path to test. A CPU copy of every image kept ready for a fallback: twice the memory for a rare event.
+
+**Status.** #35 step 28. The square's renderer (`visual-gpu`) stays as it is: a test renderer, which makes its buffers every image.
+
+## 17. Interaction
+
+**Decision.**
+- An output that is shown may be an **input source**: it gives events (pointer down, move, up and cancel with a pointer identity, wheel, pen pressure and tilt, keys for the boxes that ask for them) as an events cable.
+- Each event carries the instant of **the image shown** when it happened, the image the user saw (not an image rendered ahead and not yet shown), and takes effect at the first instant not yet started; every live event is logged with both instants, so that an offline render of the log gives the same images.
+- An event's position is exact, in the output's subpixel units (section 4), the device scale and pixel aspect applied by the host at the boundary, and rounded there once, to the nearest unit, a tie to the even one; a position outside the image is kept and flagged; a position that is not a finite number, or farther than 2³¹ pixels from the image's corner, is refused at the boundary.
+- **Picking** follows the trace (section 13) at the image shown; an interactive element (a handle, a slider's thumb) answers with its identity; in a `blend`, the heaviest weight wins, ties in input order.
+- **Pointer capture** belongs to the output, and is logged; an element's value, and its hover and pressed states, are the state of the box that draws it (section 14), folded from the events applied up to an instant, saved, restored and replayed with it.
+- The latency from an event to the image showing its effect is bounded per output (the time to the next instant not yet started, the render ahead and the sink's queue) and measured on each target against a criterion written before the measure; rendering ahead again on an input is an option, offered only if measured worth its cost.
+
+**Why.** Mapping a gesture to the image the user saw is what makes a click land where it was aimed while the image moves. Exact positions make picking and replay the same on every target and density. Interaction state as box state needs no separate layer that a replay or an export could miss.
+
+**Rejected.** An event applied to whatever image renders when it arrives (it lands differently under load, and no replay reproduces it). Positions carried as floats in CSS pixels. Widget state held by the host outside the patch.
+
+Focus, keyboard navigation, text entry and the accessibility tree are the interface runtime's, which consumes these events. Camera navigation and three-dimensional handles come with the scene: a camera is a value a box produces from events, 3D picking is exact on the CPU, and a handle is an element with an identity.
+
+**Status.** #35 step 15 builds the events, positions, picking, capture and their state; the scene's navigation, #35 step 16.
+
+## 18. Faults
+
+**Decision.**
+- **What an output shows when an image cannot be made**, whatever the cause (memory, a device being recovered, a refused pipeline, a failed box): its **last image** (the default) or **nothing** (transparent black), as its host sets per output; never a partial image, never a placeholder put on a live output. Its status names the fault, the instant its run began and how many images it has cost.
+- **A box's own failure** (its code panics or refuses) stops that box alone until its plan is rebuilt: the outputs that depend on it follow the rule above, every other output keeps drawing its own images, unchanged; it is never taken for a lost device.
+- **A refused pipeline**: when the plan is built, the box fails the build with its cause, and the outputs that depend on it show nothing; during a live edit, the edit is refused with its cause and the old plan keeps showing. A user's shader is checked on the CPU before any GPU call, so that most refusals are the library's own, the same on every target; what only a driver refuses keeps the driver's text, made safe to print on one line.
+- **An external input gone** (a camera unplugged, a stream cut): its going and its return are events at instants, logged; meanwhile the input holds its last value (the default) or gives nothing, as set per input.
+- **The fault log** extends the closed set of a GPU process's causes with the engine's (a failed box, a refused pipeline, an input gone and back, a move to the CPU reference with its tier: exact, or within the box's measured bound); each event records the instant, the output and the box; each output counts the images made and not made.
+- **Laws**, on fake devices, inputs and clocks: a fault injected at every stage of an image leaves each output with a whole image; the first image after a recovery equals a fresh render of its instant; a failed box changes no other output; a refused edit leaves the images as they were; replaying a session's log gives the same images and the same fault events.
+
+**Why.** A fault is never a crash, never a partial image, never silent, and never different between a live run and its replay. A frozen image is gentler on stage than black; a preview or a test sets nothing, so that the failure shows.
+
+**Rejected.** A placeholder image on a live output. Retrying a failed box at every image. Falling back to a previous version of a shader that the patch does not name.
+
+**Status.** #35 step 29.

@@ -3,7 +3,7 @@
 //! [`check_laws`] renders a visual box in isolation and checks the laws every visual box
 //! must respect. Box crates call it on every box they define, with parameters across
 //! their range: a convention, reviewed, until a registry lists the visual boxes as the
-//! audio boxes' does (#35 step 2), for nothing yet checks that a new box is listed.
+//! audio boxes' does (#35 step 23), for nothing yet checks that a new box is listed.
 //!
 //! Every law is checked at every image rate, image size and image index of the shared
 //! visual [`matrix`] (`conformance/visual/test-matrix.json`).

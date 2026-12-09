@@ -1872,7 +1872,7 @@
       "column": "later",
       "milestone": "M3 Visuals",
       "createdAt": "2026-11-09",
-      "updatedAt": "2026-12-07",
+      "updatedAt": "2026-12-09",
       "tasks": [
         {
           "title": "Target matrix for the live show (node-based real-time visuals, lighting previsualization, media servers, LED pixel mapping and lasers, multi-machine shows): for each, the core concepts it needs; a target needing a new core concept is settled before any code",
@@ -1880,7 +1880,7 @@
         },
         {
           "title": "Engine design decisions, recorded before any code that depends on them: time and rates (the image rate carried by the render context; an image a point in time or an interval, motion blur), push and pull computation, resources and GPU memory (and what the engine shows when it cannot prepare an image for want of memory: the last image, as the visual library keeps it since #34, or none, a parameter of the host; whether a GPU renderer keeps its buffers and bind groups across images, where the GPU benchmark's renderer creates them for every image, how an image's values reach the GPU without an intermediate copy (one staging write per band, where the renderer copies them into a vector first), the GPU renderer's name and interface beyond the square (`GpuSquare` today, which also encodes images for display; per-function error types, so that each signature names exactly the errors it returns, where one `GpuError` serves opening, rendering and encoding), and whether a GPU host holds the CPU images it falls back to), data types (textures, buffers, geometry including vector paths, channels, pixel aspect), color pipeline, outputs, execution modes, random access, hot swap, latency, state, algorithm versions and a spent record (the visual counterpart of spec/engine-design.md decision 29), a registry of the visual boxes, interface stability; and interaction: the input event model (the image a gesture applies to), a scene queryable on the CPU for picking, the visual box contract mapping output coordinates back to input coordinates, gesture-to-image latency, the state of interactive elements, 3D camera navigation and manipulators; what the engine does on a lost device, a refused shader or an input gone: the image it shows (the last image, none, or the CPU reference's, the same bits for an exact-tier box, within its measured bound otherwise), each event logged with its image index and the box's tier, so that an offline render given that log reproduces the images shown; an input gone read as transparent black, or as its last image, a host parameter, both logged",
-          "done": false
+          "done": true
         },
         {
           "title": "The coordinating layer above the two standalone libraries (clock choice, audio and video alignment, transport controls, a scene and cues spanning both; exact musical time from the time crate, #37, sampled at every image), off the audio thread, grown from coordinator, the crate #34 step 6 created in a first form; the modules a product loads (the page's built by bindings/web-page): natively one binary specialized at build, in the browser one module per thread holding what that thread runs (the audio worklet the audio library's audio-thread side, never the drawing code nor this layer's asynchronous work); what this layer carries across the control boundary to align audio and video (the audio clock to the page, with the output latency, and the judder of a clock that steps by large host callbacks, measured) decided here; the page interface's refusals keeping their cause across the C interface (which input was refused, and why), one answer per cause, where one sentinel answers both a refused sample rate and a refused image rate today; the page's per-repaint call (page_image_at) counted at the edges of its frames, sample rates and image rates, with a regression threshold; the page's repaint allocating nothing per image on the main thread (the placement written into a buffer the caller holds, where the driver's placement and the playground's GPU drawing build arrays and objects for every new image today), measured by the browser's allocation sampling before and after; using each library only through its public interface; any hook it needs from the audio library checked against the audio engine's decisions; the architecture proven to cost nothing: benchmarks comparing work done through the public interfaces with the same work done directly, with regression thresholds",
@@ -1952,6 +1952,42 @@
         },
         {
           "title": "Drop the vendored wgpu-hal of the GPU workspace and move its wgpu pin when a wgpu release carries the upstream Metal command buffer status fix (gfx-rs/wgpu #10875)",
+          "done": false
+        },
+        {
+          "title": "Instants: the visual box contract takes an instant, not an index; the image rate and the shutter (configurable per output) in the render context, each box's temporal support declared; live instants logged. The square, its laws, the corpus format and visual-gpu's call move in one step, no reference blessed again",
+          "done": false
+        },
+        {
+          "title": "The image's pixel aspect, an exact rational, part of the image hash, with its format version",
+          "done": false
+        },
+        {
+          "title": "A registry of the visual boxes: the laws run over every entry at the edges of its parameters' domains; a box outside it cannot be made from a name",
+          "done": false
+        },
+        {
+          "title": "Visual algorithm versions and a refusing bless: a changed bit at an unchanged version refused; GPU renderers versioned with their box",
+          "done": false
+        },
+        {
+          "title": "Rates and pull: a rate per output, rate boundaries that hold the image, one pull scheduler whose demand each output's clock or an event triggers, the cache by instant within a memory budget",
+          "done": false
+        },
+        {
+          "title": "Typed inputs and the trace through boxes: the cable types (paths, channels, values, events), each box's declared read instants and sampling rules, the trace through, own, blend or none, and units on values",
+          "done": false
+        },
+        {
+          "title": "Live edits and latency: an edit is an event at an instant, state moves by identity, the old plan keeps showing until the new one is ready; latency stated per output",
+          "done": false
+        },
+        {
+          "title": "The boxes' GPU renderers: resources kept per image size within a counted budget, one write per band, an error type per function, accumulation slots, the CPU reference as fallback, and the rebuild ahead of the next image after a lost device",
+          "done": false
+        },
+        {
+          "title": "Faults: last image or nothing per output, a failed box stopping alone, a refused pipeline, a gone input held by default, and the fault log with its laws",
           "done": false
         }
       ]

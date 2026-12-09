@@ -169,9 +169,8 @@ impl ImageHasher {
 ///
 /// The box renders at the rate it was made for: `rate` is only what the hash records, and
 /// the caller passes that same rate (a hash of images recorded at another rate than they
-/// were rendered at is a hash of other images). Whether the box's own rate can be read
-/// back, making this argument unnecessary, is a question of the visual engine's design
-/// (#35 step 2).
+/// were rendered at is a hash of other images). The rate moves into the render context, where
+/// a box no longer holds one, with roadmap #35 step 21 (`spec/visual-design.md`, section 11).
 ///
 /// Every image of the sequence is `image` itself, rendered again, so each has the size and
 /// encoding the hash starts with: no image can be refused, by construction, where

@@ -53,8 +53,9 @@ pub enum Trace {
 
 /// A visual box: renders one image at a time.
 ///
-/// This first version covers boxes with no image input (generators); inputs come with
-/// the design decisions of the visual engine (roadmap #35 step 2).
+/// This first version covers boxes with no image input (generators): an instant in place of
+/// the index is roadmap #35 step 21, and inputs #35 step 26 (`spec/visual-design.md`, sections
+/// 11 and 13).
 pub trait VisualBox: Send + core::fmt::Debug {
     /// Renders image `index` into `output`, overwriting every value.
     ///
