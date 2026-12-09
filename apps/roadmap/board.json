@@ -1516,7 +1516,7 @@
         },
         {
           "title": "Keep CI running when the package snapshot is unreachable: the jobs install PulseAudio and lavapipe from one dated snapshot of snapshot.ubuntu.com, and when that host refuses connections for the whole step, ten download retries fail every job that installs them (seen three times, each for hours); give the install a fallback (the pinned packages kept in a CI cache keyed on the snapshot date and the package list, or a second mirror serving the same snapshot), proven to install the same bytes: every package's SHA-256 checked against the snapshot's signed index before it is installed, the job failing on a mismatch, and a test of xtask's workflow text holding the fallback's cache key to the snapshot date (`SNAPSHOT`)",
-          "done": false
+          "done": true
         }
       ]
     },
