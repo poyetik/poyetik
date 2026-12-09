@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { manifestScripts } from "@poyetik/config/manifest";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { settlingVectors } from "../src/settling.ts";
+import { chosen, readVectors } from "../src/settling.ts";
 import { parseVisualCase } from "../src/visual-inputs.ts";
 import { blessedReferences, exportedImages, imageHashOf, renders } from "./fixtures.ts";
 import { upTo } from "./repository.ts";
@@ -206,12 +206,24 @@ test("refuses a case file that is not UTF-8, with one error line naming it", asy
   expect(process.exitCode).toBe(1);
 });
 
+/**
+ * The names of the vectors of `text`, read as the file is read: one generation per test, its
+ * output read back rather than generated again to compare (each plan is held to the oracle's by
+ * the vectors' own test), so that a test's work is that of one rate's vectors, once.
+ */
+function vectorNames(text: string): unknown[] {
+  return readVectors(text).map((vector): unknown => (typeof vector === "object" && vector !== null ? Reflect.get(vector, "name") : undefined));
+}
+
+/** The names of the cases chosen for 8 kHz, in their order. */
+const NAMES_8K = chosen([8000]).map((choice) => choice.name);
+
 test("prints the settling vectors of a matrix on disk", async () => {
   const matrix = { sample_rates: [8000] };
   const file = join(dir, "matrix.json");
   writeFileSync(file, JSON.stringify(matrix));
   const { stdout, stderr } = await runBin(["settling-vectors", file]);
-  expect(stdout).toBe(settlingVectors(matrix));
+  expect(vectorNames(stdout)).toStrictEqual(NAMES_8K);
   expect(stderr).toBe("");
   expect(process.exitCode).toBe(0);
 });
@@ -231,7 +243,7 @@ test("writes the file through the package's settling-vectors script only when th
   expect(readFileSync(file, "utf8")).toBe("the file as it was\n");
   writeFileSync(matrix, JSON.stringify({ sample_rates: [8000] }));
   expect(run().status).toBe(0);
-  expect(readFileSync(file, "utf8")).toBe(settlingVectors({ sample_rates: [8000] }));
+  expect(vectorNames(readFileSync(file, "utf8"))).toStrictEqual(NAMES_8K);
   expect(readdirSync(dir).sort()).toStrictEqual(["matrix.json", "vectors.json"]);
 });
 
