@@ -16,6 +16,35 @@ const TEXT = readFileSync(upTo("spec/limited-settling-vectors.json"), "utf8");
 /** The shared test matrix, whose rates the vectors sweep. */
 const MATRIX: unknown = JSON.parse(readFileSync(upTo("conformance/test-matrix.json"), "utf8"));
 
+/**
+ * The relative spread allowed between a float of a plan and the vector's: V8's own sine,
+ * cosine and exponential differ by an ulp between processor architectures (fused
+ * multiply-adds in its C++ on aarch64), which a plan's floats carry; measured at 1.9e-15 at
+ * most, the vectors written on the maintainer's Mac (aarch64) against CI's x86_64 Linux, run
+ * 48299307125 of 2026-12-09 (2 of 78 vectors differing, every integer equal). 2^-40 is 480 times
+ * that, until the oracle computes its own correctly rounded sine, cosine and exponential
+ * (#24 step 236). The integers (starts, latencies, frequencies) are compared exactly: audio-testkit's
+ * plans derived apart (`limited_plans`) hold each vector's every float within its derived bound
+ * and every rounding decision clear of its boundary, on both architectures.
+ */
+const SPREAD = 2 ** -40;
+
+/** Where `actual` differs from `expected`, each as `path: actual, not expected`: the same keys and strings, integers equal, other numbers within {@link SPREAD} of each other. */
+function differences(actual: unknown, expected: unknown, path: string): string[] {
+  if (typeof actual === "number" && typeof expected === "number") {
+    const close = Number.isInteger(actual) && Number.isInteger(expected) ? actual === expected : Math.abs(actual - expected) <= SPREAD * Math.max(Math.abs(actual), Math.abs(expected));
+    return close ? [] : [`${path}: ${String(actual)}, not ${String(expected)}`];
+  }
+  if (typeof actual === "object" && actual !== null && typeof expected === "object" && expected !== null) {
+    const [have, want] = [Object.keys(actual), Object.keys(expected)];
+    if (have.join() !== want.join()) {
+      return [`${path}: its keys ${have.join()}, not ${want.join()}`];
+    }
+    return have.flatMap((key) => differences(Reflect.get(actual, key), Reflect.get(expected, key), `${path}.${key}`));
+  }
+  return actual === expected ? [] : [`${path}: ${String(actual)}, not ${String(expected)}`];
+}
+
 /** A field of a JSON object, `undefined` when it is not one. */
 function field(json: unknown, key: string): unknown {
   return typeof json === "object" && json !== null ? Reflect.get(json, key) : undefined;
@@ -113,8 +142,17 @@ describe("the shared limited-settling vectors", { timeout: 60_000 }, () => {
     expect(vectors.filter((vector) => field(field(vector, "plan"), "refused") === undefined).map(inputOf).filter((input) => [input.rate, input.lookahead_ms, input.frequency, input.amplitude, input.frames].some((value) => Math.fround(value) !== value))).toStrictEqual([]);
   });
 
-  test.each(vectors.map((vector) => [text(vector, "name"), vector] as const))("holds %s to the oracle's plan, exactly", (_name, vector) => {
-    expect(JSON.stringify(planOf(inputOf(vector)))).toBe(JSON.stringify(field(vector, "plan")));
+  test.each(vectors.map((vector) => [text(vector, "name"), vector] as const))("holds %s to the oracle's plan, its integers exactly", (_name, vector) => {
+    expect(differences(planOf(inputOf(vector)), field(vector, "plan"), "plan")).toStrictEqual([]);
+  });
+
+  test("compares a plan's integers exactly, and its other numbers within the platforms' spread", () => {
+    expect(differences({ start: 162, onset: 0.15358889127217665 }, { start: 162, onset: 0.15358889127217684 }, "plan")).toStrictEqual([]);
+    expect(differences({ start: 162 }, { start: 163 }, "plan")).toStrictEqual(["plan.start: 162, not 163"]);
+    expect(differences({ onset: 0.1536 }, { onset: 0.1536 * (1 + 2 ** -39) }, "plan")).toStrictEqual([`plan.onset: 0.1536, not ${String(0.1536 * (1 + 2 ** -39))}`]);
+    expect(differences({ a: { b: 1 } }, { a: { c: 1 } }, "plan")).toStrictEqual(["plan.a: its keys b, not c"]);
+    expect(differences({ refused: "no-margin" }, { refused: "not-measurable" }, "plan")).toStrictEqual(["plan.refused: no-margin, not not-measurable"]);
+    expect(SPREAD).toBe(2 ** -40);
   });
 
   test("sweep every rate of the matrix with every detector, both ends of the lookahead, a sine from its peak, and every refusal", () => {
