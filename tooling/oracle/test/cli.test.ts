@@ -5,7 +5,7 @@ import { firstUnsafe } from "@poyetik/config/one-line";
 import { describe, expect, test } from "vitest";
 import { MAX_VISUAL_REFERENCES_BYTES, USAGE, guardStreams, main, readExactText, readJson, shellWord, type Io } from "../src/cli.ts";
 import { RENDER_FORMATS } from "../src/format.ts";
-import { settlingVectors } from "../src/settling.ts";
+import { chosen, readVectors } from "../src/settling.ts";
 import { MAX_VISUAL_CASE_BYTES, parseVisualCase } from "../src/visual-inputs.ts";
 import { blessedReferences, exportedImages, imageHashOf, makeWav, once, renders, sineSamples, type Renders } from "./fixtures.ts";
 
@@ -348,10 +348,14 @@ describe("main, visual", () => {
 
 describe("main, settling-vectors", () => {
   test("prints the vectors of the matrix's rates, line by line, the file's final newline the last line's", () => {
+    // One generation only, read back as the file is read: the layout the generator writes, the
+    // cases chosen for the rate in their order (each plan held to the oracle's by the vectors'
+    // own test), so that its work is that of one rate's vectors, once.
     const matrix = { sample_rates: [8000] };
     const io = memory({ "matrix.json": JSON.stringify(matrix) });
     expect(main(["settling-vectors", "matrix.json"], io)).toBe(0);
-    expect(`${io.lines.join("\n")}\n`).toBe(settlingVectors(matrix));
+    const vectors = readVectors(`${io.lines.join("\n")}\n`);
+    expect(vectors.map((vector): unknown => (typeof vector === "object" && vector !== null ? Reflect.get(vector, "name") : undefined))).toStrictEqual(chosen([8000]).map((choice) => choice.name));
     expect(io.lines[0]).toBe("{");
     expect(io.lines.at(-1)).toBe("}");
     expect(io.errors).toStrictEqual([]);
