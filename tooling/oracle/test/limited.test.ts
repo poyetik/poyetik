@@ -29,7 +29,9 @@ import {
   range,
   reductionRoundings,
   released,
+  slowFallKeep,
   slowKeep,
+  slowStall,
   spread,
   towardZero32,
   TREE_LEVELS,
@@ -322,6 +324,9 @@ describe("the release from the onset", () => {
     expect(keep(100, 48_000)).toBe(Math.exp(-1 / 4800));
     expect(fastKeep(48_000)).toBe(Math.exp(-1 / 2640) + 4 * 2 ** -53);
     expect(slowKeep(48_000)).toBe(Math.exp(-1 / 4800) - 4 * 2 ** -53);
+    expect(slowFallKeep(48_000)).toBe(Math.exp(-1 / 4800) + 4 * 2 ** -53);
+    // 2u·(τ + 1), τ = 4,800 frames: 9,602 units of 2^-53.
+    expect(slowStall(48_000)).toBe(9602 * 2 ** -53);
     expect(RELEASE_MS).toBe(100);
   });
 
@@ -334,21 +339,35 @@ describe("the release from the onset", () => {
     expect(released(1, 0.5, 0.25, 48_000, 84)).toBe(Math.ceil(Math.log(1.25 / 0.75) / -Math.log(fastKeep(48_000))));
   });
 
-  test("refuses an onset the steady sine does not need, however small", () => {
-    // The slow stage rises far below the error: only the steady sine's zero refuses it.
-    expect(released(1e-3, 0, 1, 48_000, 84)).toBeNull();
+  /** The slow stage's frames to fall within the room, written from the derivation apart: its excess by frame `settled - 1` over the steady need, shrunk by its slowest keep. */
+  const slowFrames = (onset: number, steady: number, error: number, settled: number): number => {
+    const above = (onset + error) * (1 - (Math.exp(-1 / 4800) - 4 * 2 ** -53) ** settled) - steady;
+    const room = error - 9602 * 2 ** -53;
+    return above > room ? Math.ceil(Math.log(above / room) / -Math.log(Math.exp(-1 / 4800) + 4 * 2 ** -53)) : 0;
+  };
+  /** The fast stage's frames, written apart. */
+  const fastFrames = (onset: number, steady: number, error: number): number => Math.ceil(Math.log((onset + error) / (steady + error)) / -Math.log(Math.exp(-1 / 2640) + 4 * 2 ** -53));
+
+  test("waits for the slow stage where the steady sine needs nothing, however small its onset", () => {
+    // An onset of 1e-3 and an error of 1e-9: the slow stage, risen to about 1.7e-5 by frame 83,
+    // falls to the error's room far later than the fast stage.
+    const [onset, error] = [1e-3, 1e-9];
+    expect(slowFrames(onset, 0, error, 84)).toBeGreaterThan(fastFrames(onset, 0, error));
+    expect(released(onset, 0, error, 48_000, 84)).toBe(slowFrames(onset, 0, error, 84));
   });
 
-  test("refuses a slow stage above the steady need and the error, and only above", () => {
-    const slow = (onset: number, error: number, settled: number): number => (onset + error) * (1 - slowKeep(48_000) ** settled);
-    // Exactly at it, accepted.
-    expect(released(1, slow(1, 0, 84), 0, 48_000, 84)).not.toBeNull();
-    expect(released(1, slow(1, 0, 84) - 0.005, 0.01, 48_000, 84)).not.toBeNull();
-    expect(released(1, slow(1, 0, 84) * (1 + 1e-12), 0, 48_000, 84)).not.toBeNull();
-    expect(released(1, slow(1, 0, 84) * (1 - 1e-12), 0, 48_000, 84)).toBeNull();
-    // The error raises the onset too: a long settling brings the slow stage to 1.5.
-    expect(slow(1, 0.5, 100_000)).toBeCloseTo(1.5, 6);
-    expect(released(1, 0.6, 0.5, 48_000, 100_000)).toBeNull();
+  test("lets the fast stage decide where the slow stage is within its room already, and only there", () => {
+    // A large error: the slow stage never leaves the room, the fast stage's frames decide.
+    expect(slowFrames(1, 0.5, 0.25, 84)).toBe(0);
+    expect(released(1, 0.5, 0.25, 48_000, 84)).toBe(fastFrames(1, 0.5, 0.25));
+    // The slow stage's excess a hair within its room needs no frame; a hair beyond, some.
+    const rise = (1 - (Math.exp(-1 / 4800) - 4 * 2 ** -53) ** 84);
+    const room = 1e-3 - 9602 * 2 ** -53;
+    const steadyAt = (1 + 1e-3) * rise - room;
+    expect(slowFrames(1, steadyAt * (1 + 1e-9), 1e-3, 84)).toBe(0);
+    expect(released(1, steadyAt * (1 + 1e-9), 1e-3, 48_000, 84)).toBe(fastFrames(1, steadyAt * (1 + 1e-9), 1e-3));
+    expect(slowFrames(1, steadyAt * (1 - 1e-9), 1e-3, 84)).toBeGreaterThan(0);
+    expect(released(1, steadyAt * (1 - 1e-9), 1e-3, 48_000, 84)).toBe(Math.max(fastFrames(1, steadyAt * (1 - 1e-9), 1e-3), slowFrames(1, steadyAt * (1 - 1e-9), 1e-3, 84)));
   });
 });
 
@@ -394,13 +413,25 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
     ["DC once folded", 48_000, 1, 0, 4000, "the sine, folded to 0 Hz, is not strictly between DC and Nyquist"],
     ["Nyquist once folded", 72_000, 1, 1, 4000, "the sine, folded to 24000 Hz, is not strictly between DC and Nyquist"],
     ["a period longer than the window", 500, 1, 0, 4000, "a period of the sine (96 frames) does not fit the limiter's window (74 frames)"],
-    ["an onset needing more where the steady sine needs nothing", 1000, 0.89, Math.PI / 2, 4000, "its onset needs a reduction of 0.10603265832307807, the steady sine 0: the slow stage's return is not derived"],
-    ["an onset raising the slow stage above the steady need", 1000, 0.8906, Math.PI / 2, 4000, "its onset needs a reduction of 0.10663492691167697, the steady sine 0.00028478914232836386: the slow stage's return is not derived"],
     ["a case ending where it settles", 1000, 1, 0, 154, "it cannot be measured from frame 154, where the limiter has settled: the signal has 0 frames, fewer than the 3 unknowns of the fit"],
     ["a case ending two frames later", 1000, 1, 0, 156, "it cannot be measured from frame 154, where the limiter has settled: the signal has 2 frames, fewer than the 3 unknowns of the fit"],
     ["an amplitude below its error", 1000, 2 ** -125, 0, 4000, "its range leaves the fundamental no margin to be measured"],
   ])("refuses %s", (_case, frequency, amplitude, phase, frames, refusal) => {
     expect(planOf(frequency, amplitude, phase, frames)).toBe(refusal);
+  });
+
+  test("waits for the slow stage where the onset needs more and the steady sine nothing", () => {
+    // 1 kHz from its peak at 0.875: the onset needs a reduction, the steady sine none, so the
+    // slow stage's fall decides the start, far past the fast stage's; 4,000 frames are too few.
+    const plan = planOf(1000, 0.875, Math.PI / 2, 100_000);
+    if (typeof plan === "string") {
+      throw new Error(plan);
+    }
+    expect(plan.steady).toBe(0);
+    expect(plan.onset).toBeGreaterThan(0);
+    expect(plan.start).toBeGreaterThan(50_000);
+    const short = planOf(1000, 0.875, Math.PI / 2, 4000);
+    expect(typeof short === "string" && short.startsWith("it cannot be measured from frame ")).toBe(true);
   });
 
   test("accepts a period exactly as long as the window", () => {
@@ -443,7 +474,7 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
         throw new Error(plan);
       }
       const own = RENDER_FORMATS.map((format) => {
-        const decayed = released(plan.onset, plan.steady, controlError(interpolatorOf("standard"), amplitude, 20_000, format, 72, 48_000) + margin, 48_000, 84) ?? Number.NaN;
+        const decayed = released(plan.onset, plan.steady, controlError(interpolatorOf("standard"), amplitude, 20_000, format, 72, 48_000) + margin, 48_000, 84);
         return Math.max(plan.latency, 83 + decayed + 71);
       });
       expect(plan.start, String(amplitude)).toBe(Math.max(...own));

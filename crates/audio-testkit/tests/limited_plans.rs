@@ -569,7 +569,12 @@ mod tests {
     ) -> f64 {
         estimate_error(interpolator, input, format) / ceiling()
             + (43.0_f64 * lookahead + 3.0_f64) * UNIT
-            + 2.0_f64 * UNIT * ((RELEASE_MS * input.rate) / 1000.0_f64 + 1.0_f64)
+            + slow_stall(input.rate)
+    }
+
+    /// The most the slow stage can stall above a falling held need: `2u·(τ + 1)`.
+    fn slow_stall(rate: f64) -> f64 {
+        2.0_f64 * UNIT * ((RELEASE_MS * rate) / 1000.0_f64 + 1.0_f64)
     }
 
     /// The share a one-pole of `milliseconds` keeps per frame at `rate`.
@@ -577,23 +582,41 @@ mod tests {
         libm::exp(-1000.0_f64 / (milliseconds * rate))
     }
 
-    /// The frames after `settled - 1` from which the fast stage releases to the steady need,
-    /// or `None` when the slow stage's return is not derived.
-    fn released(onset: f64, steady: f64, error: f64, rate: f64, settled: f64) -> Option<f64> {
+    /// The slow stage's excess above the steady need by frame `settled - 1`, the room it must
+    /// fall within (the error less its stall), and the frames it takes to (unrounded, 0 when
+    /// it is within already).
+    fn slow_return(
+        onset: f64,
+        steady: f64,
+        error: f64,
+        rate: f64,
+        settled: f64,
+    ) -> (f64, f64, f64) {
+        let rise = keep(RELEASE_MS, rate) - 4.0_f64 * UNIT;
+        let fall = keep(RELEASE_MS, rate) + 4.0_f64 * UNIT;
+        let above = (onset + error) * (1.0_f64 - libm::pow(rise, settled)) - steady;
+        let room = error - slow_stall(rate);
+        let frames = if above > room {
+            libm::log(above / room) / -libm::log(fall)
+        } else {
+            0.0_f64
+        };
+        (above, room, frames)
+    }
+
+    /// The frames after `settled - 1` from which both release stages are within the steady
+    /// need, the larger of the fast stage's and the slow stage's ([`slow_return`]).
+    fn released(onset: f64, steady: f64, error: f64, rate: f64, settled: f64) -> f64 {
         if onset <= steady {
-            return Some(0.0_f64);
+            return 0.0_f64;
         }
         let fast_release =
             RELEASE_MS * (1.0_f64 - ADAPTIVITY) + (RELEASE_MS / FAST_RELEASE_DIVISOR) * ADAPTIVITY;
         let fast = keep(fast_release, rate) + 4.0_f64 * UNIT;
-        let slow_keep = keep(RELEASE_MS, rate) - 4.0_f64 * UNIT;
-        let slow = (onset + error) * (1.0_f64 - libm::pow(slow_keep, settled));
-        if steady == 0.0_f64 || slow > steady + error {
-            return None;
-        }
-        Some(libm::ceil(
-            libm::log((onset + error) / (steady + error)) / -libm::log(fast),
-        ))
+        let fast_frames =
+            libm::ceil(libm::log((onset + error) / (steady + error)) / -libm::log(fast));
+        let (_, _, slow_frames) = slow_return(onset, steady, error, rate, settled);
+        fast_frames.larger(libm::ceil(slow_frames))
     }
 
     /// The allowance of `format`: `(below, above)`.
@@ -884,18 +907,30 @@ mod tests {
                     magnitude * high
                 ));
             }
-            let slow_keep = keep(RELEASE_MS, input.rate) - 4.0_f64 * UNIT;
-            let slow = (onset + smallest) * (1.0_f64 - libm::pow(slow_keep, settled));
-            let slow_bound =
-                onset_bound + largest_error_bound + 8.0_f64 * UNIT * (onset + smallest);
-            if (slow - (steady + smallest)).abs() <= slow_bound + steady_bound + largest_error_bound
-            {
-                unsound.push(format!("the slow stage {slow} against the steady need"));
+            // The slow stage's excess against its room, and its frames rounded up: each
+            // clear of its boundary by more than the bounds of its inputs.
+            let (above, room, slow_frames) =
+                slow_return(onset, steady, smallest, input.rate, settled);
+            let above_bound = onset_bound
+                + largest_error_bound
+                + 8.0_f64 * UNIT * (onset + smallest)
+                + steady_bound;
+            if (above - room).abs() <= above_bound + largest_error_bound {
+                unsound.push(format!(
+                    "the slow stage's excess {above} against its room {room}"
+                ));
+            }
+            if slow_frames > 0.0_f64 {
+                let fall = -libm::log(keep(RELEASE_MS, input.rate) + 4.0_f64 * UNIT);
+                let relative = (above_bound / above + largest_error_bound / room + 4.0_f64 * UNIT)
+                    / fall
+                    + slow_frames * (8.0_f64 * UNIT / fall + 4.0_f64 * UNIT);
+                if !clear_of_whole(slow_frames, relative) {
+                    unsound.push(format!("the slow stage's frames {slow_frames}, rounded up"));
+                }
             }
         }
-        let Some(decayed) = released(onset, steady, smallest, input.rate, settled) else {
-            return (Derived::Refused("release-not-derived"), unsound);
-        };
+        let decayed = released(onset, steady, smallest, input.rate, settled);
         // The frames the fast stage takes, rounded up, when it has any to take.
         if onset > steady {
             let fast_release = RELEASE_MS * (1.0_f64 - ADAPTIVITY)
@@ -1217,7 +1252,6 @@ mod tests {
                 "not-between-dc-and-nyquist",
                 "not-measurable",
                 "period-exceeds-window",
-                "release-not-derived",
             ],
             "every kind of refusal derived"
         );
