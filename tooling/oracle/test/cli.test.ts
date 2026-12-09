@@ -328,7 +328,7 @@ describe("main, visual", () => {
     });
     expect(main(["visual", "vis", "out"], io)).toBe(1);
     expect(io.lines).toStrictEqual([
-      `FAIL     bad: ${parseError("{}", "bad")} (see: cargo run -p visual-cli -- read ${resolve("vis/cases/bad.json")})`,
+      `FAIL     bad: ${parseError("{}", "bad")}: fix the case file as visual-cli reads it (see: cargo run -p visual-cli -- read ${resolve("vis/cases/bad.json")})`,
       `FAIL     fresh: missing reference hash, exported images: a new case: review its images, then write its reference (see: cargo run -p visual-cli -- bless ${resolve("vis")})`,
       `FAIL     gone: missing case file, exported images: restore the case file, or remove what names it (see: git checkout HEAD -- ${resolve("vis/cases/gone.json")})`,
       `FAIL     late: missing exported images: export them (see: cargo run -p visual-cli -- export ${resolve("vis")} ${resolve("out")})`,
@@ -403,7 +403,8 @@ describe("untrusted text in its output", () => {
     const io = memory(corpus({ tone: hashes(), "\u001b[2J\nFAIL     forged": hashes() }));
     expect(main(["conf", "wav"], io)).toBe(1);
     expect(io.lines).toStrictEqual([
-      "FAIL     \\u{1b}[2J\\u{a}FAIL     forged: missing case file, expectations",
+      // The name escaped in the hint too, quoted as one word of a shell.
+      `FAIL     \\u{1b}[2J\\u{a}FAIL     forged: missing case file, expectations: restore the case file, or remove what names it (see: git checkout HEAD -- '${resolve("conf/cases")}/\\u{1b}[2J\\u{a}FAIL     forged.json')`,
       expect.stringMatching(/^ok {7}tone binary64 /),
       expect.stringMatching(/^ok {7}tone binary64-as-binary32 /),
       expect.stringMatching(/^ok {7}tone binary32 /),
@@ -435,7 +436,9 @@ describe("untrusted text in its output", () => {
     const wav = makeWav({ rate: 8000, channels: 1, samples: sineSamples(1, 32, 8000, 1000), trailer: [0x1b, 0x5b, 0x32, 0x4a, 0xff, 0xff, 0, 0] });
     const io = memory({ ...corpus({ tone: hashes() }), "wav/tone.binary32.wav": wav });
     expect(main(["conf", "wav"], io)).toBe(1);
-    expect(io.lines[2]).toBe('FAIL     tone binary32: invalid WAV file: chunk "\\u{1b}[2J" extends past the end of the file');
+    expect(io.lines[2]).toBe(
+      `FAIL     tone binary32: invalid WAV file: chunk "\\u{1b}[2J" extends past the end of the file: export it again (see: cargo run -p audio-cli -- export ${resolve("conf")} ${resolve("wav")})`,
+    );
   });
 });
 

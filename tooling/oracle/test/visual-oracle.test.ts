@@ -202,7 +202,7 @@ describe("judgeVisual", () => {
     );
     expect(verdict).toStrictEqual({
       lines: [
-        "FAIL     alone: missing case file, reference hash: restore the case file, or remove what names it (see: git checkout HEAD -- /repo/vis/cases/alone.json)",
+        "FAIL     alone: missing case file, reference hash: not a case of the corpus: remove its images, then export again (see: cargo run -p visual-cli -- export /repo/vis /repo/out)",
         `ok       full ${hash}`,
         "FAIL     no-case: missing case file, exported images: restore the case file, or remove what names it (see: git checkout HEAD -- /repo/vis/cases/no-case.json)",
         "FAIL     no-file: missing exported images: export them (see: cargo run -p visual-cli -- export /repo/vis /repo/out)",
@@ -219,7 +219,7 @@ describe("judgeVisual", () => {
     const verdict = judgeVisual(corpus({ bad: "{}", wrong: caseText(2, 1, 1, 0) }, { bad: hash, wrong: "0".repeat(64) }, { bad: smallBytes, wrong: smallBytes }));
     expect(verdict.failures).toBe(2);
     expect(verdict.lines).toStrictEqual([
-      `FAIL     bad: ${errorOf(() => parseVisualCase("{}", "bad"))} (see: cargo run -p visual-cli -- read /repo/vis/cases/bad.json)`,
+      `FAIL     bad: ${errorOf(() => parseVisualCase("{}", "bad"))}: fix the case file as visual-cli reads it (see: cargo run -p visual-cli -- read /repo/vis/cases/bad.json)`,
       `FAIL     wrong.rgba32f: image hash ${hash}, not the reference ${"0".repeat(64)}: a defect of the renderer or of the oracle: fix it, never bless the reference to hide it`,
     ]);
   });

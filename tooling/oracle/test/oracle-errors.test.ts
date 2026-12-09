@@ -18,6 +18,8 @@ test("lets an error of the case reader that is not an input error through", () =
       references: { sine: { binary64: "0".repeat(64), "binary64-as-binary32": "0".repeat(64), binary32: "0".repeat(64) } },
       expectations: { sine: { sample_rate: 8000, frames: 64, channels: [sine] } },
       wavs: new Map(),
+      dir: "/repo/conf",
+      commands: { export: "", bless: "", restore: () => "" },
     }),
   ).toThrow(new RangeError("boom"));
 });

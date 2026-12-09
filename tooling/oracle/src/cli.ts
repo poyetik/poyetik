@@ -2,8 +2,9 @@
 
 import { join, resolve } from "node:path";
 import { oneLine } from "@poyetik/config/one-line";
-import { judge, type Verdict } from "./oracle.ts";
+import { judge } from "./oracle.ts";
 import { settlingVectors } from "./settling.ts";
+import type { Verdict } from "./verdict.ts";
 import { IMAGES_EXTENSION, judgeVisual, type Pieces } from "./visual-oracle.ts";
 import { MAX_VISUAL_CASE_BYTES } from "./visual-inputs.ts";
 
@@ -230,6 +231,12 @@ export function main(args: readonly string[], io: Io): number {
       references: readJson(io, join(conformance, "references.json"), MAX_REFERENCES_BYTES),
       expectations: readJson(io, join(conformance, "expectations.json"), MAX_EXPECTATIONS_BYTES),
       wavs: byName(io, wavs, ".wav", (path) => io.readBytes(path, MAX_WAV_BYTES)),
+      dir: conformance,
+      commands: {
+        export: `cargo run -p audio-cli -- export ${shellWord(conformance)} ${shellWord(wavs)}`,
+        bless: "cargo xtask bless",
+        restore: (...paths) => `git checkout HEAD -- ${paths.map(shellWord).join(" ")}`,
+      },
     }),
   );
 }

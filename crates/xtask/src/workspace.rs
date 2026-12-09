@@ -1032,7 +1032,8 @@ pub const PACKAGES: [Package; 8] = [
         // sources, which that run did not hold, are split by their length until a run counts
         // them: `square.ts` and `image-hash.ts` in the first half, `visual-oracle.ts` in the
         // second; the settling vectors' generator, `settling.ts`, in the second, whose sources
-        // timed out less.
+        // timed out less; `verdict.ts`, the judges' shared frame, which no run has counted yet
+        // either, in the first.
         mutation_halves: &[
             &[
                 "src/limited.ts",
@@ -1042,6 +1043,7 @@ pub const PACKAGES: [Package; 8] = [
                 "src/bin.ts",
                 "src/square.ts",
                 "src/image-hash.ts",
+                "src/verdict.ts",
             ],
             &[
                 "src/inputs.ts",

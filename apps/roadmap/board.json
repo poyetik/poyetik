@@ -1332,7 +1332,7 @@
         },
         {
           "title": "Give every FAIL line of the audio conformance oracle the remedy for its kind of problem, as the visual judge's lines do: a missing or short exported WAV file names the export command to rerun as a `(see: ...)` hint; a wrong sample, level or hash says it is a defect of the engine or of the oracle and never a reason to bless the reference; one table test asserts every line exactly and follows each hint; and both judges, audio and visual, share one verdict frame (the FAIL and ok lines, the empty-corpus line, the SHA-256 form)",
-          "done": false
+          "done": true
         },
         {
           "title": "A gate holds every command-line tool's descriptions to its usage: each command its USAGE lists appears, backquoted, in its crate or package doc and in its row of its folder's README, so that a command added to a tool cannot leave its descriptions behind",

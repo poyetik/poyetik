@@ -51,6 +51,15 @@ test("bounds a line to the documented length", () => {
   expect(MAX_LINE_CHARS).toBe(1000);
 });
 
+test("bounds a line to a smaller length when given one, the mark and whole escapes counted in it", () => {
+  // At the bound, kept whole; one past it, cut to the bound with its mark.
+  expect([oneLine("abcde", 5), oneLine("abcdef", 5)]).toStrictEqual(["abcde", "abcd…"]);
+  // An escape (`\u{a}`, 5 characters) never split: it fits or goes whole.
+  expect([oneLine("ab\ncd", 7), oneLine("ab\ncd", 6), oneLine("ab\nc", 8)]).toStrictEqual(["ab…", "ab…", "ab\\u{a}c"]);
+  // A bound no character fits leaves the mark alone.
+  expect([oneLine("abc", 1), oneLine("abc", 0)]).toStrictEqual(["…", "…"]);
+});
+
 test("finds the first character a line must not hold", () => {
   expect(firstUnsafe("plain é 音 𝄞  ")).toBeUndefined();
   expect(firstUnsafe("")).toBeUndefined();

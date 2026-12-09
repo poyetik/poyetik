@@ -11,6 +11,7 @@ import { InputError, parseCase, parseExpectations, parseReferences, type Case, t
 import { describe, judgeQuality, UNMEASURED, worst, type Levels } from "./quality.ts";
 import { aboveCeiling, judgeLimited, latency, limitedPlan, needMargin, unsilenced, type LimitedPlan } from "./limited.ts";
 import { channel, sineError, sineErrorBound, type Sine } from "./signal.ts";
+import { Lines, notBlessed, type Verdict } from "./verdict.ts";
 import { WavError, parseWav, type Wav } from "./wav.ts";
 
 /** Everything the oracle reads, as found on disk. */
@@ -23,18 +24,38 @@ export interface Corpus {
   readonly expectations: unknown;
   /** `<case>.<format>` (the file name without `.wav`) → the bytes of that WAV file. */
   readonly wavs: ReadonlyMap<string, Uint8Array>;
+  /** The conformance directory, as a remedy names a file in it. */
+  readonly dir: string;
+  /** The commands a remedy names, runnable from where the oracle runs. */
+  readonly commands: AudioCommands;
 }
 
-/** What the oracle found: one line per case and format or problem, and the number of problems. */
-export interface Verdict {
-  /** What to print on stdout, in order: one line per case and format, or per problem. */
-  readonly lines: readonly string[];
-  /** Number of problems found: 0 when every case passes, the exit code then being 0. */
-  readonly failures: number;
+/** The commands the audio verdict's remedies name, for the directories the oracle judges. */
+export interface AudioCommands {
+  /** Exports the WAV files of every case again (`audio-cli export`). */
+  readonly export: string;
+  /** Rewrites the references (`cargo xtask bless`), for a new case only. */
+  readonly bless: string;
+  /** Restores the files at the paths given from the last commit. */
+  readonly restore: (...paths: readonly string[]) => string;
+}
+
+/**
+ * A problem of one render, and its kind, which decides its remedy: a `stale` WAV file,
+ * unreadable or not of the case's or the format's shape, which an earlier or interrupted export
+ * leaves, and an export again remedies; one not of the shape the case's `expected`ations say,
+ * which an export again remedies too, unless the expectations disagree with the case; any other
+ * problem (a hash, a level, a sample) a `defect`, which no export or bless remedies.
+ */
+interface Problem {
+  /** The problem, as its line says it. */
+  readonly text: string;
+  /** What remedies it. */
+  readonly kind: "stale" | "expected" | "defect";
 }
 
 /** The result of judging one render: its summary when it passes, else its problems. */
-type Judgement = { readonly ok: string } | { readonly problems: readonly string[] };
+type Judgement = { readonly ok: string } | { readonly problems: readonly Problem[] };
 
 /** One render of a case to judge: its format, its WAV file and its reference hash. */
 interface Render {
@@ -102,42 +123,42 @@ function judgeRender(declared: Case, expectation: Expectation, joined: Joined, r
     wav = parseWav(render.bytes);
   } catch (error) {
     if (error instanceof WavError) {
-      return { problems: [error.message] };
+      return { problems: [{ text: error.message, kind: "stale" }] };
     }
     throw error;
   }
-  const problems: string[] = [];
-  const shape = (what: string, actual: number, expected: number): void => {
+  const shapes: Problem[] = [];
+  const shape = (what: string, kind: Problem["kind"], actual: number, expected: number): void => {
     if (actual !== expected) {
-      problems.push(`${what}: the WAV file has ${String(actual)}, expected ${String(expected)}`);
+      shapes.push({ text: `${what}: the WAV file has ${String(actual)}, expected ${String(expected)}`, kind });
     }
   };
-  shape("sample rate (case)", wav.rate, declared.rate);
-  shape("sample rate (expectations)", wav.rate, expectation.rate);
-  shape("frames (case)", wav.frames, declared.frames);
-  shape("frames (expectations)", wav.frames, expectation.frames);
-  shape("channels (expectations)", wav.channels, expectation.channels.length);
-  shape("bits per sample (format)", wav.bits, sampleBits(render.format));
-  if (wav.bits !== sampleBits(render.format)) {
-    // Neither its hash nor its signal can be read in this format.
-    return { problems };
+  shape("sample rate (case)", "stale", wav.rate, declared.rate);
+  shape("sample rate (expectations)", "expected", wav.rate, expectation.rate);
+  shape("frames (case)", "stale", wav.frames, declared.frames);
+  shape("frames (expectations)", "expected", wav.frames, expectation.frames);
+  shape("channels (expectations)", "expected", wav.channels, expectation.channels.length);
+  shape("bits per sample (format)", "stale", wav.bits, sampleBits(render.format));
+  if (shapes.length > 0) {
+    // A file not of its case's shape says nothing of the engine: its hash cannot be the
+    // reference's, which hashes the case's shape (the render hash refuses a rate the engine
+    // does not run at, and a sample width not its format's), and its signal is not the case's,
+    // so that a problem of either would name a defect where an export again is the remedy.
+    // Past it, the file has one channel per expected channel, each judged by its own.
+    return { problems: shapes };
   }
-  if (wav.rate !== declared.rate) {
-    // Its hash cannot be the reference's, which hashes the case's rate, and the render hash
-    // refuses a rate the engine does not run at; its signal is not the case's either.
-    return { problems };
-  }
+  const problems: string[] = [];
   const hash = renderHash(wav, render.format, STRICT);
   if (hash !== render.reference) {
     problems.push(`hash: the WAV file hashes to ${hash}, the reference is ${render.reference}`);
   }
   const said =
     "plans" in joined
-      ? judgeLimitedChannels(wav, joined.plans.slice(0, wav.channels), render.format, problems)
+      ? judgeLimitedChannels(wav, joined.plans, render.format, problems)
       : "sines" in joined
-        ? judgeSines(wav, joined.sines.slice(0, wav.channels), render.format, problems)
+        ? judgeSines(wav, joined.sines, render.format, problems)
         : judgeUnmeasured(wav, joined.silent, declared.output.mode === "protected" ? render.format : null, problems);
-  return problems.length > 0 ? { problems } : { ok: `${hash} (${String(wav.channels)} channel(s), ${said})` };
+  return problems.length > 0 ? { problems: problems.map((text) => ({ text, kind: "defect" })) } : { ok: `${hash} (${String(wav.channels)} channel(s), ${said})` };
 }
 
 /** Judges each channel of `wav` limited by its plan of `plans`, adding their problems to `problems`; says each passing channel's fundamental and THD+N. */
@@ -206,38 +227,59 @@ function wavName(key: string): { readonly name: string; readonly format: RenderF
   return format === undefined ? null : { name: key.slice(0, -format.length - 1), format };
 }
 
-/** Judges every case of the corpus, sorted by name, each in every render format. */
+/**
+ * The remedy of a case that lacks a piece: when only WAV files name it, those files, which no
+ * export of the corpus writes, removed; else by the first piece it lacks: its case file restored
+ * (or what names it removed); its expectations, written by hand, written or restored; a new
+ * case's references written once its renders are reviewed.
+ */
+function missingRemedy(hasCase: boolean, hasExpectation: boolean, hasReferences: boolean, casePath: string, expectationsPath: string, commands: AudioCommands): string {
+  if (!hasCase && !hasExpectation && !hasReferences) {
+    return `not a case of the corpus: remove its WAV files, then export again (see: ${commands.export})`;
+  }
+  if (!hasCase) {
+    return `restore the case file, or remove what names it (see: ${commands.restore(casePath)})`;
+  }
+  if (!hasExpectation) {
+    return `write its expectations, or restore them (see: ${commands.restore(expectationsPath)})`;
+  }
+  return `a new case: review its renders, then write its references (see: ${commands.bless})`;
+}
+
+/**
+ * Judges every case of the corpus, sorted by name, each in every render format: each line names
+ * the case and, on a problem, its remedy.
+ */
 export function judge(corpus: Corpus): Verdict {
   const references = parseReferences(corpus.references);
   const expectations = parseExpectations(corpus.expectations);
-  const lines: string[] = [];
-  let failures = 0;
-  const fail = (line: string): void => {
-    lines.push(`FAIL     ${line}`);
-    failures += 1;
+  const lines = new Lines();
+  const { commands } = corpus;
+  const remedies: Readonly<Record<Problem["kind"], string>> = {
+    stale: `export it again (see: ${commands.export})`,
+    expected: `export it again; if this stays, make the case's expectations agree with it (see: ${commands.export})`,
+    defect: notBlessed("engine"),
   };
+  const expectationsPath = `${corpus.dir}/expectations.json`;
   const named = [...corpus.wavs.keys()].map((key) => ({ key, parsed: wavName(key) }));
   const names = [
     ...new Set([...corpus.cases.keys(), ...references.keys(), ...expectations.keys(), ...named.flatMap(({ parsed }) => (parsed === null ? [] : [parsed.name]))]),
   ].sort();
-  if (names.length === 0 && named.length === 0) {
-    // A corpus judged empty proves nothing: it is a failure, not a pass.
-    return { lines: ["FAIL     the corpus has no case"], failures: 1 };
-  }
   for (const { key, parsed } of named) {
     if (parsed === null) {
-      fail(`${key}.wav: named after no render format (${RENDER_FORMATS.join(", ")})`);
+      lines.fail(`${key}.wav`, `named after no render format (${RENDER_FORMATS.join(", ")})`, `no file the export writes: remove it, then export again (see: ${commands.export})`);
     }
   }
   for (const name of names) {
     const raw = corpus.cases.get(name);
     const hashes = references.get(name);
     const expectation = expectations.get(name);
+    const casePath = `${corpus.dir}/cases/${name}.json`;
     const missing = [raw === undefined ? "case file" : undefined, hashes === undefined ? "reference hashes" : undefined, expectation === undefined ? "expectations" : undefined].filter(
       (piece) => piece !== undefined,
     );
     if (raw === undefined || hashes === undefined || expectation === undefined) {
-      fail(`${name}: missing ${missing.join(", ")}`);
+      lines.fail(name, `missing ${missing.join(", ")}`, missingRemedy(raw !== undefined, expectation !== undefined, hashes !== undefined, casePath, expectationsPath, commands));
       continue;
     }
     let joined;
@@ -247,26 +289,30 @@ export function judge(corpus: Corpus): Verdict {
       joined = join(declared, expectation);
     } catch (error) {
       if (error instanceof InputError) {
-        fail(`${name}: ${error.message}`);
+        lines.fail(name, error.message, `fix the case file as conformance/README.md specifies, or restore it (see: ${commands.restore(casePath)})`);
         continue;
       }
       throw error;
     }
     if (typeof joined === "string") {
-      fail(`${name}: invalid conformance input: ${joined}`);
+      lines.fail(name, `invalid conformance input: ${joined}`, `make the case and its expectations agree, or restore both (see: ${commands.restore(casePath, expectationsPath)})`);
       continue;
     }
     for (const [format, reference] of hashes) {
       const bytes = corpus.wavs.get(`${name}.${format}`);
-      const judgement: Judgement = bytes === undefined ? { problems: ["missing WAV file"] } : judgeRender(declared, expectation, joined, { format, bytes, reference });
+      if (bytes === undefined) {
+        lines.fail(`${name} ${format}`, "missing WAV file", `export it (see: ${commands.export})`);
+        continue;
+      }
+      const judgement = judgeRender(declared, expectation, joined, { format, bytes, reference });
       if ("ok" in judgement) {
-        lines.push(`ok       ${name} ${format} ${judgement.ok}`);
+        lines.ok(`${name} ${format}`, judgement.ok);
       } else {
-        judgement.problems.forEach((problem) => {
-          fail(`${name} ${format}: ${problem}`);
+        judgement.problems.forEach(({ text, kind }) => {
+          lines.fail(`${name} ${format}`, text, remedies[kind]);
         });
       }
     }
   }
-  return { lines, failures };
+  return lines.verdict(`restore the corpus (see: ${commands.restore(corpus.dir)})`);
 }

@@ -50,10 +50,12 @@ export function firstUnsafe(text: string): string | undefined {
 /**
  * `text` made safe to print as one line, and bounded: every character that could break
  * the line or drive a terminal is escaped as `\u{..}` (lowercase hexadecimal, as Rust's
- * `char::escape_unicode` writes it); past {@link MAX_LINE_CHARS} characters (an escape
- * counted whole, never split) the text is cut and marked with `…`.
+ * `char::escape_unicode` writes it); past `max` characters, {@link MAX_LINE_CHARS} unless
+ * given (an escape counted whole, never split), the text is cut and marked with `…`, which
+ * counts in `max`. A smaller `max` bounds a reason before a remedy is added to it, so that
+ * the line stays within {@link MAX_LINE_CHARS} with its remedy whole.
  */
-export function oneLine(text: string): string {
+export function oneLine(text: string, max: number = MAX_LINE_CHARS): string {
   let safe = "";
   // Where to cut if the text is too long: after the last whole character (or escape)
   // that leaves room for the `…`.
@@ -65,11 +67,11 @@ export function oneLine(text: string): string {
     const escaped = isUnsafe(character);
     const piece = escaped ? `\\u{${codeOf(character).toString(16)}}` : character;
     used += escaped ? piece.length : 1;
-    if (used > MAX_LINE_CHARS) {
+    if (used > max) {
       return `${safe.slice(0, cut)}…`;
     }
     safe += piece;
-    if (used < MAX_LINE_CHARS) {
+    if (used < max) {
       cut = safe.length;
     }
   }

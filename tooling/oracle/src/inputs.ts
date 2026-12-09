@@ -6,6 +6,7 @@
 import { RENDER_FORMATS, type RenderFormat } from "./format.ts";
 import { unmeasurable } from "./quality.ts";
 import { MAX_EXACT_FRAMES, type Sine } from "./signal.ts";
+import { isSha256 } from "./verdict.ts";
 
 /** Thrown when a conformance file does not have the expected shape. */
 export class InputError extends Error {
@@ -333,7 +334,7 @@ export function parseReferences(value: unknown): Map<string, ReadonlyMap<RenderF
         new Map(
           RENDER_FORMATS.map((format) => {
             const hash = field(checked, format);
-            if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) {
+            if (!isSha256(hash)) {
               throw new InputError(`${where}: ${format} is not a SHA-256 hash`);
             }
             return [format, hash];

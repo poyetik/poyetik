@@ -79,7 +79,7 @@ pub const PROCESS_STARTS: [(&str, &str, StartKind, &str); 8] = [
 
 /// The TypeScript and JavaScript files that start a process, each with what it may start
 /// and why.
-pub const SCRIPT_STARTS: [(&str, StartKind, &str); 11] = [
+pub const SCRIPT_STARTS: [(&str, StartKind, &str); 12] = [
     (
         "apps/roadmap/test/bin.test.ts",
         StartKind::NotGit,
@@ -114,6 +114,11 @@ pub const SCRIPT_STARTS: [(&str, StartKind, &str); 11] = [
         "tooling/oracle/test/files.test.ts",
         StartKind::NotGit,
         "mkfifo, making the FIFO both readers must refuse, since Node.js makes none",
+    ),
+    (
+        "tooling/oracle/test/remedies.test.ts",
+        StartKind::HermeticGit,
+        "cargo, building audio-cli and naming it; that audio-cli, exporting and blessing a scratch corpus; and the shell and the git that follow the audio judge's hints",
     ),
     (
         "tooling/oracle/test/visual-differential.test.ts",

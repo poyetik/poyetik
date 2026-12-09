@@ -2,7 +2,8 @@ import { describe, expect, test } from "vitest";
 import { RENDER_FORMATS, type RenderFormat } from "../src/format.ts";
 import { renderHash, STRICT } from "../src/hash.ts";
 import { InputError } from "../src/inputs.ts";
-import { judge, type Corpus, type Verdict } from "../src/oracle.ts";
+import { judge, type AudioCommands, type Corpus } from "../src/oracle.ts";
+import type { Verdict } from "../src/verdict.ts";
 import { parseWav } from "../src/wav.ts";
 import { makeWav, once, renders, sineSamples } from "./fixtures.ts";
 
@@ -29,6 +30,25 @@ function wavsOf(name: string, files: ReadonlyMap<RenderFormat, Uint8Array> = sin
   return new Map([...files].map(([format, bytes]) => [`${name}.${format}`, bytes]));
 }
 
+/** The commands the remedies name in these tests, for a conformance directory `/repo/conf` and WAV files in `/repo/out`. */
+const COMMANDS: AudioCommands = {
+  export: "cargo run -p audio-cli -- export /repo/conf /repo/out",
+  bless: "cargo xtask bless",
+  restore: (...paths) => `git checkout HEAD -- ${paths.join(" ")}`,
+};
+
+/** Where the corpus of these tests is, as its remedies name it. */
+const WHERE = { dir: "/repo/conf", commands: COMMANDS };
+
+/** The remedy of a stale WAV file. */
+const EXPORT_AGAIN = "export it again (see: cargo run -p audio-cli -- export /repo/conf /repo/out)";
+
+/** The remedy of a WAV file not of the shape its case's expectations say. */
+const EXPECTED_AGAIN = "export it again; if this stays, make the case's expectations agree with it (see: cargo run -p audio-cli -- export /repo/conf /repo/out)";
+
+/** The remedy of a defect: never a bless. */
+const DEFECT = "a defect of the engine or of the oracle: fix it, never bless the reference to hide it";
+
 /** A corpus with one passing case, `sine`, changed by `change`. */
 function corpus(change: Partial<Corpus> = {}): Corpus {
   return {
@@ -36,6 +56,7 @@ function corpus(change: Partial<Corpus> = {}): Corpus {
     references: { sine: sine().hashes },
     expectations: { sine: { sample_rate: RATE, frames: FRAMES, channels: [CHANNEL, CHANNEL] } },
     wavs: wavsOf("sine"),
+    ...WHERE,
     ...change,
   };
 }
@@ -72,7 +93,7 @@ describe("judge", () => {
     wavs.set("sine.binary64", makeWav({ rate: RATE, channels: 2, samples: sineSamples(2, FRAMES, RATE, 1000), bits: 64 }));
     const bytes = wavs.get("sine.binary64") ?? new Uint8Array();
     const verdict = judge(corpus({ wavs, references: { sine: { ...sine().hashes, binary64: renderHash(parseWav(bytes), "binary64", STRICT) } } }));
-    expect(verdict.lines[0]).toMatch(/^FAIL {5}sine binary64: channel 0: off the expected sine by \d\.\d{2}e-8 \(at most 9\.29e-14\)$/);
+    expect(verdict.lines[0]).toMatch(/^FAIL {5}sine binary64: channel 0: off the expected sine by \d\.\d{2}e-8 \(at most 9\.29e-14\): a defect of the engine or of the oracle: fix it, never bless the reference to hide it$/);
     expect(verdict.lines.filter((line) => line.startsWith("ok "))).toHaveLength(2);
   });
 
@@ -88,7 +109,7 @@ describe("judge", () => {
 
   test("reports a wrong hash", () => {
     const verdict = judge(corpus({ references: { sine: { ...sine().hashes, binary32: "0".repeat(64) } } }));
-    expect(verdict.lines[2]).toBe(`FAIL     sine binary32: hash: the WAV file hashes to ${sine().hashes.binary32}, the reference is ${"0".repeat(64)}`);
+    expect(verdict.lines[2]).toBe(`FAIL     sine binary32: hash: the WAV file hashes to ${sine().hashes.binary32}, the reference is ${"0".repeat(64)}: ${DEFECT}`);
     expect(verdict.failures).toBe(1);
   });
 
@@ -105,8 +126,8 @@ describe("judge", () => {
     // Off by a hertz over 64 samples: off the sine, and its levels far out of their bounds
     // (the fundamental's fit leaves most of the signal).
     const lines = given(verdict);
-    expect(lines[0]).toMatch(/^FAIL {5}sine binary64-as-binary32: channel 1: off the expected sine by \d\.\d{2}e-\d+ \(at most 2\.98e-8\)$/);
-    expect(lines[1]).toMatch(/^FAIL {5}sine binary64-as-binary32: channel 1: THD\+N -\d+\.\d dB, above its bound -\d+\.\d dB$/);
+    expect(lines[0]).toMatch(/^FAIL {5}sine binary64-as-binary32: channel 1: off the expected sine by \d\.\d{2}e-\d+ \(at most 2\.98e-8\): a defect of the engine or of the oracle: fix it, never bless the reference to hide it$/);
+    expect(lines[1]).toMatch(/^FAIL {5}sine binary64-as-binary32: channel 1: THD\+N -\d+\.\d dB, above its bound -\d+\.\d dB: a defect of the engine or of the oracle: fix it, never bless the reference to hide it$/);
     expect(verdict.lines.filter((line) => !line.includes(" channel 1: "))).toStrictEqual([]);
     expect(verdict.failures).toBe(verdict.lines.length);
   });
@@ -115,8 +136,8 @@ describe("judge", () => {
     const verdict = judge(corpus(withRender(makeWav({ rate: RATE, channels: 2, samples: [Number.NaN, ...sineSamples(2, FRAMES, RATE, 1000).slice(1)] }))));
     expect(verdict.lines).toStrictEqual([
       expect.stringMatching(/^ok {7}sine binary64 /),
-      "FAIL     sine binary64-as-binary32: channel 0: off the expected sine by Infinity (at most 2.98e-8)",
-      "FAIL     sine binary64-as-binary32: channel 0: cannot be measured: sample 0 is not finite",
+      `FAIL     sine binary64-as-binary32: channel 0: off the expected sine by Infinity (at most 2.98e-8): ${DEFECT}`,
+      `FAIL     sine binary64-as-binary32: channel 0: cannot be measured: sample 0 is not finite: ${DEFECT}`,
       expect.stringMatching(/^ok {7}sine binary32 /),
     ]);
   });
@@ -129,38 +150,29 @@ describe("judge", () => {
       }),
     );
     expect(given(verdict)).toStrictEqual([
-      "FAIL     sine binary64-as-binary32: sample rate (case): the WAV file has 8000, expected 16000",
-      "FAIL     sine binary64-as-binary32: sample rate (expectations): the WAV file has 8000, expected 8001",
-      "FAIL     sine binary64-as-binary32: frames (case): the WAV file has 64, expected 65",
-      "FAIL     sine binary64-as-binary32: frames (expectations): the WAV file has 64, expected 63",
-      "FAIL     sine binary64-as-binary32: channels (expectations): the WAV file has 2, expected 3",
+      `FAIL     sine binary64-as-binary32: sample rate (case): the WAV file has 8000, expected 16000: ${EXPORT_AGAIN}`,
+      `FAIL     sine binary64-as-binary32: sample rate (expectations): the WAV file has 8000, expected 8001: ${EXPECTED_AGAIN}`,
+      `FAIL     sine binary64-as-binary32: frames (case): the WAV file has 64, expected 65: ${EXPORT_AGAIN}`,
+      `FAIL     sine binary64-as-binary32: frames (expectations): the WAV file has 64, expected 63: ${EXPECTED_AGAIN}`,
+      `FAIL     sine binary64-as-binary32: channels (expectations): the WAV file has 2, expected 3: ${EXPECTED_AGAIN}`,
     ]);
     expect(verdict.failures).toBe(15);
   });
 
-  test("judges the sines of the channels the WAV file has, when its expectations declare more", () => {
-    // At the case's rate, so that the render reaches its sines: the expectations declare a
-    // third channel the WAV file lacks, a sine of another frequency, and a second channel
-    // off by 1 Hz. The channels' line is the only shape problem; the sines are judged on
-    // the two channels the file has, the second failing, and the third never.
-    const off = { ...CHANNEL, sine: { ...CHANNEL.sine, frequency: 1001 } };
-    const absent = { ...CHANNEL, sine: { ...CHANNEL.sine, frequency: 1500 } };
-    const verdict = judge(corpus({ expectations: { sine: { sample_rate: RATE, frames: FRAMES, channels: [CHANNEL, off, absent] } } }));
-    // Each render's bounds, as the sibling test above reads them: the measured figures by
-    // their form, the bounds exactly.
-    const lines = (
-      [
-        ["binary64", "9.29e-14", "-207.6", "201.5"],
-        ["binary64-as-binary32", "2.98e-8", "-147.5", "141.5"],
-        ["binary32", "2.98e-7", "-127.5", "121.5"],
-      ] as const
-    ).flatMap(([format, distance, thd, sfdr]): unknown[] => [
-      `FAIL     sine ${format}: channels (expectations): the WAV file has 2, expected 3`,
-      expect.stringMatching(new RegExp(`^FAIL {5}sine ${format}: channel 1: off the expected sine by \\d\\.\\d{2}e-\\d+ \\(at most ${distance.replace(".", "\\.")}\\)$`)),
-      expect.stringMatching(new RegExp(`^FAIL {5}sine ${format}: channel 1: THD\\+N -\\d+\\.\\d dB, above its bound ${thd.replace(".", "\\.")} dB$`)),
-      expect.stringMatching(new RegExp(`^FAIL {5}sine ${format}: channel 1: SFDR \\d+\\.\\d dB, below its bound ${sfdr.replace(".", "\\.")} dB$`)),
-    ]);
-    expect(verdict).toStrictEqual({ lines, failures: 12 });
+  test.each<[string, Uint8Array, readonly string[]]>([
+    [
+      "a frame more",
+      makeWav({ rate: RATE, channels: 2, samples: sineSamples(2, FRAMES + 1, RATE, 1000) }),
+      [`frames (case): the WAV file has 65, expected 64: ${EXPORT_AGAIN}`, `frames (expectations): the WAV file has 65, expected 64: ${EXPECTED_AGAIN}`],
+    ],
+    ["a channel less", makeWav({ rate: RATE, channels: 1, samples: sineSamples(1, FRAMES, RATE, 1000) }), [`channels (expectations): the WAV file has 1, expected 2: ${EXPECTED_AGAIN}`]],
+    ["a channel more", makeWav({ rate: RATE, channels: 3, samples: sineSamples(3, FRAMES, RATE, 1000) }), [`channels (expectations): the WAV file has 3, expected 2: ${EXPECTED_AGAIN}`]],
+  ])("stops at a WAV file of %s than its case, naming no defect of its hash or its signal", (_change, wav, lines) => {
+    // Its hash differs from the reference and its signal from the case's: neither is a
+    // defect of the engine, and a line saying so would forbid the export that remedies it.
+    const wavs = wavsOf("sine");
+    wavs.set("sine.binary64-as-binary32", wav);
+    expect(judge(corpus({ wavs })).lines.filter((text) => text.startsWith("FAIL"))).toStrictEqual(lines.map((line) => `FAIL     sine binary64-as-binary32: ${line}`));
   });
 
   test.each([4000, 384_001])("judges a WAV file at %d Hz, a rate the engine does not run at, without hashing it", (rate) => {
@@ -171,8 +183,8 @@ describe("judge", () => {
     const verdict = judge(corpus({ wavs }));
     expect(verdict.lines).toStrictEqual([
       expect.stringMatching(/^ok {7}sine binary64 /),
-      `FAIL     sine binary64-as-binary32: sample rate (case): the WAV file has ${String(rate)}, expected 8000`,
-      `FAIL     sine binary64-as-binary32: sample rate (expectations): the WAV file has ${String(rate)}, expected 8000`,
+      `FAIL     sine binary64-as-binary32: sample rate (case): the WAV file has ${String(rate)}, expected 8000: ${EXPORT_AGAIN}`,
+      `FAIL     sine binary64-as-binary32: sample rate (expectations): the WAV file has ${String(rate)}, expected 8000: ${EXPECTED_AGAIN}`,
       expect.stringMatching(/^ok {7}sine binary32 /),
     ]);
     expect(verdict.failures).toBe(2);
@@ -184,9 +196,9 @@ describe("judge", () => {
     wavs.set("sine.binary32", sine().wavs.get("binary64") ?? new Uint8Array());
     expect(judge(corpus({ wavs }))).toStrictEqual({
       lines: [
-        "FAIL     sine binary64: bits per sample (format): the WAV file has 32, expected 64",
+        `FAIL     sine binary64: bits per sample (format): the WAV file has 32, expected 64: ${EXPORT_AGAIN}`,
         expect.stringMatching(/^ok {7}sine binary64-as-binary32 /),
-        "FAIL     sine binary32: bits per sample (format): the WAV file has 64, expected 32",
+        `FAIL     sine binary32: bits per sample (format): the WAV file has 64, expected 32: ${EXPORT_AGAIN}`,
       ],
       failures: 2,
     });
@@ -205,29 +217,31 @@ describe("judge", () => {
       );
     };
     expect(given(judged(0))[0]).toContain("sine error 0.00e+0; levels not measured: no fundamental strictly between DC and Nyquist with a margin above its error bound)");
-    expect(given(judged(2 ** -149))).toStrictEqual(["FAIL     sine binary64-as-binary32: channel 0: off the expected sine by 1.40e-45 (at most 0.00e+0)"]);
+    expect(given(judged(2 ** -149))).toStrictEqual([`FAIL     sine binary64-as-binary32: channel 0: off the expected sine by 1.40e-45 (at most 0.00e+0): ${DEFECT}`]);
   });
 
   test.each([
-    ["case file", { cases: new Map() }],
-    ["reference hashes", { references: {} }],
-    ["expectations", { expectations: {} }],
-  ])("reports a missing %s alone", (piece, change) => {
-    expect(judge(corpus(change))).toStrictEqual({ lines: [`FAIL     sine: missing ${piece}`], failures: 1 });
+    ["case file", { cases: new Map() }, "restore the case file, or remove what names it (see: git checkout HEAD -- /repo/conf/cases/sine.json)"],
+    ["reference hashes", { references: {} }, "a new case: review its renders, then write its references (see: cargo xtask bless)"],
+    ["expectations", { expectations: {} }, "write its expectations, or restore them (see: git checkout HEAD -- /repo/conf/expectations.json)"],
+  ])("reports a missing %s alone, with its remedy", (piece, change, remedy) => {
+    expect(judge(corpus(change))).toStrictEqual({ lines: [`FAIL     sine: missing ${piece}: ${remedy}`], failures: 1 });
   });
 
   test("reports the missing WAV file of each format", () => {
     const wavs = wavsOf("sine");
     wavs.delete("sine.binary32");
-    expect(judge(corpus({ wavs })).lines[2]).toBe("FAIL     sine binary32: missing WAV file");
+    const remedy = "export it (see: cargo run -p audio-cli -- export /repo/conf /repo/out)";
+    expect(judge(corpus({ wavs })).lines[2]).toBe(`FAIL     sine binary32: missing WAV file: ${remedy}`);
     expect(judge(corpus({ wavs: new Map() }))).toStrictEqual({
-      lines: RENDER_FORMATS.map((format) => `FAIL     sine ${format}: missing WAV file`),
+      lines: RENDER_FORMATS.map((format) => `FAIL     sine ${format}: missing WAV file: ${remedy}`),
       failures: 3,
     });
   });
 
   test("reports what is missing for each case, sorted by name", () => {
     const verdict = judge({
+      ...WHERE,
       cases: new Map([["b", "{}"]]),
       references: { c: sine().hashes },
       expectations: { a: { sample_rate: RATE, frames: FRAMES, channels: [CHANNEL] } },
@@ -235,18 +249,22 @@ describe("judge", () => {
     });
     expect(verdict).toStrictEqual({
       lines: [
-        "FAIL     a: missing case file, reference hashes",
-        "FAIL     b: missing reference hashes, expectations",
-        "FAIL     c: missing case file, expectations",
-        "FAIL     d: missing case file, reference hashes, expectations",
+        // The first piece lacking decides: the case file, then the expectations, then the
+        // references; a case only WAV files name is none of the corpus.
+        "FAIL     a: missing case file, reference hashes: restore the case file, or remove what names it (see: git checkout HEAD -- /repo/conf/cases/a.json)",
+        "FAIL     b: missing reference hashes, expectations: write its expectations, or restore them (see: git checkout HEAD -- /repo/conf/expectations.json)",
+        "FAIL     c: missing case file, expectations: restore the case file, or remove what names it (see: git checkout HEAD -- /repo/conf/cases/c.json)",
+        "FAIL     d: missing case file, reference hashes, expectations: not a case of the corpus: remove its WAV files, then export again (see: cargo run -p audio-cli -- export /repo/conf /repo/out)",
       ],
       failures: 4,
     });
   });
 
   test("names a case by its WAV files, its name holding dots", () => {
-    const verdict = judge({ cases: new Map(), references: {}, expectations: {}, wavs: wavsOf("sine-440.25-at-96k") });
-    expect(verdict.lines).toStrictEqual(["FAIL     sine-440.25-at-96k: missing case file, reference hashes, expectations"]);
+    const verdict = judge({ ...WHERE, cases: new Map(), references: {}, expectations: {}, wavs: wavsOf("sine-440.25-at-96k") });
+    expect(verdict.lines).toStrictEqual([
+      "FAIL     sine-440.25-at-96k: missing case file, reference hashes, expectations: not a case of the corpus: remove its WAV files, then export again (see: cargo run -p audio-cli -- export /repo/conf /repo/out)",
+    ]);
   });
 
   test("reports a WAV file named after no render format", () => {
@@ -255,24 +273,27 @@ describe("judge", () => {
     wavs.set("sine.binary16", given32());
     expect(judge(corpus({ wavs }))).toMatchObject({
       lines: [
-        "FAIL     sine.wav: named after no render format (binary64, binary64-as-binary32, binary32)",
-        "FAIL     sine.binary16.wav: named after no render format (binary64, binary64-as-binary32, binary32)",
+        "FAIL     sine.wav: named after no render format (binary64, binary64-as-binary32, binary32): no file the export writes: remove it, then export again (see: cargo run -p audio-cli -- export /repo/conf /repo/out)",
+        "FAIL     sine.binary16.wav: named after no render format (binary64, binary64-as-binary32, binary32): no file the export writes: remove it, then export again (see: cargo run -p audio-cli -- export /repo/conf /repo/out)",
         expect.stringMatching(/^ok /),
         expect.stringMatching(/^ok /),
         expect.stringMatching(/^ok /),
       ],
       failures: 2,
     });
-    expect(judge({ cases: new Map(), references: {}, expectations: {}, wavs: new Map([["x", given32()]]) })).toStrictEqual({
-      lines: ["FAIL     x.wav: named after no render format (binary64, binary64-as-binary32, binary32)"],
+    expect(judge({ ...WHERE, cases: new Map(), references: {}, expectations: {}, wavs: new Map([["x", given32()]]) })).toStrictEqual({
+      lines: ["FAIL     x.wav: named after no render format (binary64, binary64-as-binary32, binary32): no file the export writes: remove it, then export again (see: cargo run -p audio-cli -- export /repo/conf /repo/out)"],
       failures: 1,
     });
   });
 
   test("reports an invalid case file once, as a fault of the corpus, and an invalid WAV file as a problem of that render", () => {
-    expect(judge(corpus({ cases: new Map([["sine", "{}"]]) }))).toStrictEqual({ lines: ["FAIL     sine: invalid conformance input: sine: sample_rate is not a finite number"], failures: 1 });
+    expect(judge(corpus({ cases: new Map([["sine", "{}"]]) }))).toStrictEqual({
+      lines: ["FAIL     sine: invalid conformance input: sine: sample_rate is not a finite number: fix the case file as conformance/README.md specifies, or restore it (see: git checkout HEAD -- /repo/conf/cases/sine.json)"],
+      failures: 1,
+    });
     expect(given(judge(corpus({ ...withRender(given32()), wavs: new Map([...wavsOf("sine"), ["sine.binary64-as-binary32", new Uint8Array(3)]]) })))).toStrictEqual([
-      "FAIL     sine binary64-as-binary32: invalid WAV file: not a RIFF WAVE file",
+      `FAIL     sine binary64-as-binary32: invalid WAV file: not a RIFF WAVE file: ${EXPORT_AGAIN}`,
     ]);
   });
 
@@ -295,8 +316,8 @@ describe("judge", () => {
 
 describe("an empty corpus", () => {
   test("fails: judging nothing proves nothing", () => {
-    expect(judge({ cases: new Map(), references: {}, expectations: {}, wavs: new Map() })).toStrictEqual({
-      lines: ["FAIL     the corpus has no case"],
+    expect(judge({ ...WHERE, cases: new Map(), references: {}, expectations: {}, wavs: new Map() })).toStrictEqual({
+      lines: ["FAIL     the corpus has no case: restore the corpus (see: git checkout HEAD -- /repo/conf)"],
       failures: 1,
     });
   });
@@ -327,6 +348,7 @@ describe("judge, a limited case", () => {
       references: { limited: references },
       expectations: { limited: { sample_rate: 48_000, frames: LIMITED_FRAMES, channels: [{ limited: { frequency: 1000, amplitude: 1, phase: 0 } }, { limited: { frequency: 1000, amplitude: 1, phase: 0 } }] } },
       wavs,
+      ...WHERE,
     };
   };
 
@@ -339,7 +361,7 @@ describe("judge, a limited case", () => {
     // Each channel of each format, above the ceiling and its fundamental above the range:
     // four problems per render.
     expect(above.failures).toBe(12);
-    expect(above.lines[0]).toMatch(/channel 0: sample \d+ \(-?0\.9\d+\) above the ceiling, at most 0\.8912509381337461$/);
+    expect(above.lines[0]).toMatch(/channel 0: sample \d+ \(-?0\.9\d+\) above the ceiling, at most 0\.8912509381337461: a defect of the engine or of the oracle: fix it, never bless the reference to hide it$/);
     expect(above.lines[1]).toMatch(/channel 0: fundamental 0\.9[45]\d*, not between/);
     // Every channel of every format judged twice: slow under Stryker's instrumentation, given its time.
   }, 60_000);
@@ -366,12 +388,15 @@ describe("judge, a limited case", () => {
     ["two limited sines of another amplitude", [LIMITED, { limited: { ...LIMITED.limited, amplitude: 2 } }], undefined, "a protected output links its channels: every channel must be the same limited sine"],
     ["two limited sines of another phase", [LIMITED, { limited: { ...LIMITED.limited, phase: 1 } }], undefined, "a protected output links its channels: every channel must be the same limited sine"],
   ])("refuses %s once, as a fault of the corpus", (_case, channels, output, refusal) => {
-    expect(joined(channels, output)).toStrictEqual({ lines: [`FAIL     limited: invalid conformance input: ${refusal}`], failures: 1 });
+    expect(joined(channels, output)).toStrictEqual({
+      lines: [`FAIL     limited: invalid conformance input: ${refusal}: make the case and its expectations agree, or restore both (see: git checkout HEAD -- /repo/conf/cases/limited.json /repo/conf/expectations.json)`],
+      failures: 1,
+    });
   });
 
   test("judges a limited case with fewer channels than its expectation, the ones it has", () => {
     const verdict = joined([LIMITED, LIMITED, LIMITED]);
-    expect(verdict.lines[0]).toBe("FAIL     limited binary64: channels (expectations): the WAV file has 2, expected 3");
+    expect(verdict.lines[0]).toBe(`FAIL     limited binary64: channels (expectations): the WAV file has 2, expected 3: ${EXPECTED_AGAIN}`);
     expect(verdict.failures).toBe(3);
   });
 });
@@ -401,6 +426,7 @@ describe("judge, an unmeasured case", () => {
       references[format] = renderHash(parseWav(wav), format, STRICT);
     }
     return {
+      ...WHERE,
       cases: new Map([["beating", JSON.stringify({ sample_rate: 48_000, frames: UNMEASURED_FRAMES, output })]]),
       references: { beating: references },
       expectations: { beating: { sample_rate: 48_000, frames: UNMEASURED_FRAMES, channels } },
@@ -420,10 +446,10 @@ describe("judge, an unmeasured case", () => {
   test("holds each channel to the latency of its detector, to the frame, +0 only", () => {
     // The last frame of the latency, on channel 1 only: a sample, then -0.
     const late = (value: number) => (samples: number[]): number[] => samples.map((sample, index) => (index === 2 * 77 + 1 ? value : sample));
-    expect(judge(unmeasuredCorpus(beating(78, late(1e-30)))).lines).toStrictEqual(RENDER_FORMATS.map((format) => `FAIL     beating ${format}: channel 1: not silent over its latency, 78 frames`));
+    expect(judge(unmeasuredCorpus(beating(78, late(1e-30)))).lines).toStrictEqual(RENDER_FORMATS.map((format) => `FAIL     beating ${format}: channel 1: not silent over its latency, 78 frames: ${DEFECT}`));
     expect(judge(unmeasuredCorpus(beating(78, late(-0)))).failures).toBe(3);
     // The precise detector's latency is 88 frames: a render from frame 78 on is not silent over it.
-    expect(judge(unmeasuredCorpus(beating(78), { ...PROTECTED, detector: "precise" })).lines[0]).toBe("FAIL     beating binary64: channel 0: not silent over its latency, 88 frames");
+    expect(judge(unmeasuredCorpus(beating(78), { ...PROTECTED, detector: "precise" })).lines[0]).toBe(`FAIL     beating binary64: channel 0: not silent over its latency, 88 frames: ${DEFECT}`);
     expect(judge(unmeasuredCorpus(beating(88), { ...PROTECTED, detector: "precise" })).failures).toBe(0);
   });
 
@@ -436,9 +462,9 @@ describe("judge, an unmeasured case", () => {
     expect(judge(unmeasuredCorpus(beating(78, at(0.891_250_908_374_786_4)))).failures).toBe(0);
     expect(judge(unmeasuredCorpus(beating(78, at(-0.891_250_908_374_786_4)))).failures).toBe(0);
     expect(judge(unmeasuredCorpus(beating(78, at(0.891_250_967_979_431_2)))).lines).toStrictEqual([
-      "FAIL     beating binary64: channel 1: sample 150 (0.8912509679794312) above the ceiling, at most 0.8912509381337461",
-      "FAIL     beating binary64-as-binary32: channel 1: sample 150 (0.8912509679794312) above the ceiling, at most 0.8912509083747864",
-      "FAIL     beating binary32: channel 1: sample 150 (0.8912509679794312) above the ceiling, at most 0.8912509083747864",
+      `FAIL     beating binary64: channel 1: sample 150 (0.8912509679794312) above the ceiling, at most 0.8912509381337461: ${DEFECT}`,
+      `FAIL     beating binary64-as-binary32: channel 1: sample 150 (0.8912509679794312) above the ceiling, at most 0.8912509083747864: ${DEFECT}`,
+      `FAIL     beating binary32: channel 1: sample 150 (0.8912509679794312) above the ceiling, at most 0.8912509083747864: ${DEFECT}`,
     ]);
     // Through a raw stage, no ceiling holds.
     expect(judge(unmeasuredCorpus(beating(0, at(2)), { mode: "raw" })).failures).toBe(0);
@@ -454,6 +480,11 @@ describe("judge, an unmeasured case", () => {
     ["an unmeasured channel beside a limited one", [UNMEASURED, { limited: { frequency: 1000, amplitude: 1, phase: 0 } }]],
     ["an unmeasured channel beside a sine", [{ sine: { frequency: 1000, amplitude: 1, phase: 0 } }, UNMEASURED]],
   ])("refuses %s once, as a fault of the corpus", (_case, channels) => {
-    expect(judge(unmeasuredCorpus(beating(78), PROTECTED, channels))).toStrictEqual({ lines: ["FAIL     beating: invalid conformance input: an unmeasured case is unmeasured on every channel"], failures: 1 });
+    expect(judge(unmeasuredCorpus(beating(78), PROTECTED, channels))).toStrictEqual({
+      lines: [
+        "FAIL     beating: invalid conformance input: an unmeasured case is unmeasured on every channel: make the case and its expectations agree, or restore both (see: git checkout HEAD -- /repo/conf/cases/beating.json /repo/conf/expectations.json)",
+      ],
+      failures: 1,
+    });
   });
 });
