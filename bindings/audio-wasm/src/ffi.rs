@@ -36,8 +36,11 @@
 //! - [`engine_process`]'s, the block rendered: the next [`engine_process`], which writes
 //!   the next block there, and the next [`engine_load`], which frees the loaded engine and
 //!   its blocks, whether it loads another or fails.
-//! - [`engine_replaced`]'s: never, for the instance's life (the words are a field of the
-//!   module's one instance, which never moves); the next [`engine_replaced`] rewrites them.
+//! - [`engine_replaced`]'s words: the next call into the module, whichever it is. The words
+//!   are a field of the module's one instance, which every call takes exclusively, so that in
+//!   Rust's model no address into it an earlier call returned survives a call (Miri holds the
+//!   tests to it); the address itself is the same at every call, since the instance never
+//!   moves, and the next [`engine_replaced`] rewrites the words there.
 //!
 //! An address stays valid when the memory grows, but a view of the memory does not: a
 //! call that may allocate (a load, a refusal's message, the input buffer) may grow it, which
@@ -317,9 +320,10 @@ pub extern "C" fn engine_subnormals() -> u32 {
 /// 32 bits of the frame of the first, and its channel; four zeros when none was, or none is
 /// loaded.
 ///
-/// The address is the same at every call, valid for the instance's life: the words are a
-/// field of the module's one instance, which never moves. Only the next `engine_replaced`
-/// rewrites them, with what was replaced by then.
+/// The address is the same at every call, since the words are a field of the module's one
+/// instance, which never moves; the words are valid until the next call into the module,
+/// whichever it is, which takes the instance exclusively: read them before any other call.
+/// Only the next `engine_replaced` rewrites them, with what was replaced by then.
 #[unsafe(no_mangle)]
 pub extern "C" fn engine_replaced() -> *const u32 {
     instance().replaced_report()

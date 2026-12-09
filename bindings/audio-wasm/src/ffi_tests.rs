@@ -392,8 +392,10 @@ fn follows_the_param_protocol(sine: &[u8]) {
 
 /// The addresses the C interface's docs promise to keep (`ffi.rs`, its module doc): the
 /// input buffer through a load, the block across calls that do not load, and the replaced
-/// words for the instance's life. Each is compared across the calls the doc names, and read
-/// after them, so that Miri sees a read of memory those calls freed.
+/// words' address at every call, the words read through the last call's only, before any
+/// other call. Each is compared across the calls the doc names, and read after them, so that
+/// Miri sees a read of memory those calls freed, or a read through an address a later call
+/// ended.
 fn keeps_its_addresses(sine: &[u8]) {
     // The input buffer: `engine_load` reads it and leaves it in place, its bytes as written.
     let input = engine_input(sine.len());
@@ -446,10 +448,12 @@ fn keeps_its_addresses(sine: &[u8]) {
     assert_eq!(engine_replaced(), words, "through a refused load");
     write(sine);
     assert_eq!(engine_load(48_000, 1), 1, "loaded again");
-    assert_eq!(engine_replaced(), words, "through a load");
-    // SAFETY: the words are a field of the module's one instance, valid for its life (the
-    // protocol, `ffi.rs`), rewritten by the call above.
-    let read = unsafe { core::slice::from_raw_parts(words, 4) };
+    let last = engine_replaced();
+    assert_eq!(last, words, "through a load");
+    // SAFETY: the words `last` locates are valid until the next call into the module (the
+    // protocol, `ffi.rs`), and none came since; an earlier call's address, though equal, is
+    // not: the calls since took the instance exclusively.
+    let read = unsafe { core::slice::from_raw_parts(last, 4) };
     assert_eq!(read, [0, 0, 0, 0], "a fresh engine has replaced nothing");
 }
 
