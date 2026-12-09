@@ -188,8 +188,10 @@ export function chosen(rates: readonly number[]): readonly Chosen[] {
  * them, and a later start follows from smaller ones): with more frames it starts no later, so a
  * case's frames hold its start plus the tail from some count on: the start over {@link PROBE}
  * frames plus the tail when that holds it (a count below it never does, as no plan of fewer
- * frames starts earlier), else a bisection between that count and {@link PROBE}, whose interval
- * halves each round, so that it ends within `log2 PROBE` rounds (20).
+ * frames starts earlier); else the first count above it, by gaps of {@link TAIL} doubled each
+ * step, that holds it (at the latest past {@link PROBE}, whose start no longer count starts
+ * after), then a bisection of the last gap: each plan asked fits a short signal, where a
+ * bisection from {@link PROBE} would fit long ones.
  * @throws {RangeError} When {@link PROBE} frames do not hold the start plus the tail.
  */
 export function vectorOf(choice: Chosen, plan: (input: SettlingInput) => SettlingPlan): SettlingVector {
@@ -213,7 +215,15 @@ export function vectorOf(choice: Chosen, plan: (input: SettlingInput) => Settlin
   if (holds(first)) {
     return first;
   }
-  let [below, held] = [first.input.frames, probed];
+  // Upward from that count, by gaps of the tail doubled each step, so that each plan's fit
+  // stays short, until one holds, at the latest past the probe (more frames start no later
+  // than the probe's, which holds); then a bisection of the last gap.
+  let [below, gap] = [first.input.frames, TAIL];
+  let held = at(below + gap);
+  while (!holds(held)) {
+    [below, gap] = [held.input.frames, gap * 2];
+    held = at(below + gap);
+  }
   while (held.input.frames - below > 1) {
     const middle = at(Math.floor((below + held.input.frames) / 2));
     if (holds(middle)) {

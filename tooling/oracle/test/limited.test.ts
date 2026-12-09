@@ -333,6 +333,10 @@ describe("the release from the onset", () => {
   test("needs no release when the onset needs no more than the steady sine", () => {
     expect(released(0.5, 0.5, 0.1, 48_000, 84)).toBe(0);
     expect(released(0, 0, 0.1, 48_000, 84)).toBe(0);
+    // Even where a long settling would bring the slow stage to the onset and its error, the
+    // stall's width above its room: an onset needing no more is no return to wait for.
+    expect(slowFrames(0.5, 0.5, 0.1, 10_000_000)).toBe(1);
+    expect(released(0.5, 0.5, 0.1, 48_000, 10_000_000)).toBe(0);
   });
 
   test("releases the fast stage to the steady need, with the error on both", () => {
@@ -354,6 +358,17 @@ describe("the release from the onset", () => {
     const [onset, error] = [1e-3, 1e-9];
     expect(slowFrames(onset, 0, error, 84)).toBeGreaterThan(fastFrames(onset, 0, error));
     expect(released(onset, 0, error, 48_000, 84)).toBe(slowFrames(onset, 0, error, 84));
+  });
+
+  test("counts the error on the onset the slow stage rises toward, to the frame", () => {
+    // An onset of 0.0010251088069542845 and an error of 1e-9: the slow stage decides at
+    // 46,978.009 frames, rounded up to 46,979; the onset less the error would give 46,977.9999,
+    // 46,978: the sign of the error shows in the frame.
+    const onset = 0.0010251088069542845;
+    expect(slowFrames(onset, 0, 1e-9, 84)).toBe(46_979);
+    expect(fastFrames(onset, 0, 1e-9)).toBeLessThan(46_979);
+    expect(released(onset, 0, 1e-9, 48_000, 84)).toBe(46_979);
+    expect(slowFrames(onset - 2e-9, 0, 1e-9, 84)).toBe(46_978);
   });
 
   test("lets the fast stage decide where the slow stage is within its room already, and only there", () => {
