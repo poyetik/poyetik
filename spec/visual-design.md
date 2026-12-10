@@ -132,7 +132,7 @@ Time is the host's in live work and exact offline: a live host maps its clock to
 
 **Laws.** At shutter 0, every box gives its point bits; a point box is refused by a context with a shutter above 0; a sampled box gives the same bits on every target; two renders of one instant give the same bits, at every rate of the test matrix.
 
-**Status.** Built by #35 step 21: the square, its laws, the corpus format and `visual-gpu`'s call move in one step, with no reference blessed again, which proves that the move changes no bit.
+**Status.** Built by #35 step 21: the square, its laws, the corpus format and `visual-gpu`'s call move in one step, with no reference blessed again, which proves that the move changes no bit; the host's log of the images shown, with their instants (`visual-host`'s `ShownLog`), and the law that replays a live session from it bit for bit. The C interface, the drivers and the page call that log with the events, #35 step 15 (section 17).
 
 ## 12. Rates and pull
 
@@ -232,7 +232,7 @@ Time is the host's in live work and exact offline: a live host maps its clock to
 
 Focus, keyboard navigation, text entry and the accessibility tree are the interface runtime's, which consumes these events. Camera navigation and three-dimensional handles come with the scene: a camera is a value a box produces from events, never stored in the shared document; 3D picking runs on the CPU at the scene's numeric tier (exact where integer, measured where float); a handle is an element with an identity.
 
-**Status.** #35 step 15 builds the events, positions, picking, capture and their state; the scene's navigation, #35 step 16.
+**Status.** #35 step 15 builds the events, positions, picking, capture and their state, and has the C interface, the drivers and the page log each image shown and each event with its instant, through the host's log of the images shown that #35 step 21 builds (section 11); the scene's navigation, #35 step 16.
 
 ## 18. Faults
 

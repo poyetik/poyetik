@@ -4,7 +4,9 @@
 //! as a sequence, without the heap once set up; apart from the square, [`Encoding`] encodes
 //! any values for display, into buffers it reserves on the heap, fallibly, at each
 //! [`Encoding::values`], never while it encodes; and [`shader`] gives the library's WGSL
-//! shaders by their kind ([`ShaderKind`]), for a GPU drawing the square or encoding for display.
+//! shaders by their kind ([`ShaderKind`]), for a GPU drawing the square or encoding for display;
+//! and [`ShownLog`] logs the images a host says it showed ([`View::shown`]), with their
+//! instants, so that an offline render gives them again, bit for bit.
 //!
 //! A C interface only forwards to it (`visual-wasm`'s, the one place `unsafe` code drives
 //! it), so that all the logic is tested natively and only the boundary runs under Miri.
@@ -20,9 +22,11 @@
 extern crate alloc;
 
 mod encoding;
+mod log;
 mod view;
 
 pub use encoding::Encoding;
+pub use log::{Run, ShownLog};
 pub use view::{SetupError, ShaderKind, View, image_index, shader};
 
 #[cfg(test)]

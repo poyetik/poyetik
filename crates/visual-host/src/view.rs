@@ -10,6 +10,8 @@ use visual_core::{
 };
 use visual_hash::hash_sequence;
 
+use crate::log::ShownLog;
+
 /// A WGSL shader of the library, which a GPU host compiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -222,6 +224,8 @@ pub struct View {
     placed: [u32; 4],
     /// Why the last setup was refused; empty after a setup that succeeded.
     message: Message,
+    /// The images the host said it showed, with their instants.
+    log: ShownLog,
 }
 
 impl Default for View {
@@ -245,6 +249,7 @@ impl View {
             hash: [0; 32],
             placed: [0; 4],
             message: Message::EMPTY,
+            log: ShownLog::new(),
         }
     }
 
@@ -395,6 +400,22 @@ impl View {
         let placed = shown.square.placement_at(at, shown.image.size());
         self.placed = [placed.left(), placed.right(), placed.top(), placed.bottom()];
         Some(&self.placed)
+    }
+
+    /// Logs image `index` as shown, in the context of the square set up
+    /// (`spec/visual-design.md`, section 11): a host calls it when the image reaches the screen,
+    /// so that an offline render of the log gives the images shown, bit for bit. Nothing is
+    /// logged when no square is set up, since nothing is shown.
+    pub fn shown(&mut self, index: u64) {
+        if let Some(shown) = &self.shown {
+            self.log.record(shown.context, ImageIndex(index));
+        }
+    }
+
+    /// The images logged as shown ([`View::shown`]), in order.
+    #[must_use]
+    pub const fn log(&self) -> &ShownLog {
+        &self.log
     }
 
     /// Renders `count` images from image `first` and returns their image hash

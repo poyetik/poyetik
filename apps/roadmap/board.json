@@ -2206,7 +2206,7 @@
       "column": "later",
       "milestone": "M3 Visuals",
       "createdAt": "2026-11-09",
-      "updatedAt": "2026-12-09",
+      "updatedAt": "2026-12-10",
       "tasks": [
         {
           "title": "Target matrix for the live show (node-based real-time visuals, lighting previsualization, media servers, LED pixel mapping and lasers, multi-machine shows): for each, the core concepts it needs; a target needing a new core concept is settled before any code",
@@ -2265,7 +2265,7 @@
           "done": false
         },
         {
-          "title": "Interaction with the output: pointer, multi-touch, pen, keyboard and gamepad inputs of every output window as timestamped events (recorded in the event log); coordinates converted through the render chain, projection-mapping warps inverted; exact picking (CPU ray casting in 3D, point-in-shape in 2D and vector); gesture-to-image latency measured; the base for interactive web pages and creative apps as build targets, and for the interface runtime of exported apps",
+          "title": "Interaction with the output: pointer, multi-touch, pen, keyboard and gamepad inputs of every output window as timestamped events (recorded in the event log); the host's log of the images shown (step 21) called by the C interface, the drivers and the page at each image shown, each event logged with the instant of that image; coordinates converted through the render chain, projection-mapping warps inverted; exact picking (CPU ray casting in 3D, point-in-shape in 2D and vector); gesture-to-image latency measured; the base for interactive web pages and creative apps as build targets, and for the interface runtime of exported apps",
           "done": false
         },
         {
@@ -2289,7 +2289,7 @@
           "done": false
         },
         {
-          "title": "Instants: the visual box contract takes an instant, not an index; the image rate and the shutter (configurable per output) in the render context, each box's temporal support declared; live instants logged. The square, its laws, the corpus format and visual-gpu's call move in one step, no reference blessed again",
+          "title": "Instants: the visual box contract takes an instant, not an index; the image rate and the shutter (configurable per output) in the render context, each box's temporal support declared; the host's log of the images shown, with their instants, and the law that replays it bit for bit (the C interface and the page call it with step 15). The square, its laws, the corpus format and visual-gpu's call move in one step, no reference blessed again",
           "done": false
         },
         {

@@ -646,3 +646,96 @@ fn sets_up_a_square_only_when_both_its_images_are_allocated() {
         "both, of its size"
     );
 }
+
+/// Shows each of `indices` live on `view` (rendered, then logged as shown) and returns the bits
+/// of each image shown, in order.
+fn show_live(view: &mut View, indices: &[u64]) -> Vec<Vec<u32>> {
+    indices
+        .iter()
+        .map(|&index| {
+            let bits = view
+                .render(index)
+                .iter()
+                .map(|value| value.to_bits())
+                .collect();
+            view.shown(index);
+            bits
+        })
+        .collect()
+}
+
+/// Renders every image of `view`'s log offline, with a fresh square of the terms every test
+/// sets up ([`set_up`]) at `size`, and returns the bits of each, in order.
+fn replay(view: &View, size: ImageSize) -> Vec<Vec<u32>> {
+    let mut square = Square::new(39_322, Seconds::new(1001, 1000).expect("a valid cycle"))
+        .expect("a valid side");
+    let mut image = Image::try_new(size).expect("room for the image");
+    view.log()
+        .shown()
+        .map(|(context, at)| {
+            square.render(at, &context, &mut image);
+            image.values().iter().map(|value| value.to_bits()).collect()
+        })
+        .collect()
+}
+
+#[test]
+fn replays_a_live_session_from_its_log_bit_for_bit() {
+    let mut view = View::new();
+    let size = ImageSize::new(7, 5).expect("a valid size");
+    // Nothing is shown, so nothing is logged, before a square is set up.
+    view.shown(3);
+    assert_eq!(view.log().runs().len(), 0, "no square, no log");
+    assert!(set_up(&mut view), "valid values");
+    // A stretch, a dropped image, a held one, a seek back, the last index.
+    let mut live = show_live(&mut view, &[10, 11, 12, 14, 14, 2, u64::MAX]);
+    // The same square at another rate: its images are other instants.
+    assert_eq!(
+        view.setup(7, 5, (60, 1), 39_322, (1001, 1000)),
+        Ok(()),
+        "valid values"
+    );
+    live.extend(show_live(&mut view, &[13, 14, 0]));
+    assert_eq!(view.log().runs().len(), 7, "a run per stretch and per rate");
+    assert_eq!(view.log().lost(), 0, "nothing lost");
+    assert_eq!(replay(&view, size), live, "the images shown, again");
+}
+
+#[test]
+fn replays_any_session_from_its_log_bit_for_bit() {
+    let size = ImageSize::new(7, 5).expect("a valid size");
+    // Stretches of consecutive images from any start, the edges of the index range often.
+    let stretches = visual_testkit::proptest::collection::vec(
+        (visual_testkit::generate::u64_edges(), 1_u64..=6),
+        1..=8,
+    );
+    let found = visual_testkit::runner::runner(256).run(&stretches, |drawn| {
+        let indices: Vec<u64> = drawn
+            .iter()
+            .flat_map(|&(start, length)| {
+                (0..length).filter_map(move |step| start.checked_add(step))
+            })
+            .collect();
+        let mut view = View::new();
+        visual_testkit::proptest::prop_assert!(set_up(&mut view), "valid values");
+        let live = show_live(&mut view, &indices);
+        visual_testkit::proptest::prop_assert_eq!(view.log().shown().count(), indices.len());
+        visual_testkit::proptest::prop_assert_eq!(replay(&view, size), live);
+        Ok(())
+    });
+    assert_eq!(found, Ok(()), "{found:?}");
+}
+
+#[test]
+fn logs_a_shown_image_without_the_heap_while_it_follows_the_last() {
+    let mut view = View::new();
+    assert!(set_up(&mut view), "valid values");
+    view.shown(40);
+    let ((), operations) = heap_operations_during(|| {
+        for index in 41..=100 {
+            view.shown(index);
+        }
+    })
+    .expect("the counting allocator is installed");
+    assert_eq!(operations, 0, "sixty images shown in turn");
+}
