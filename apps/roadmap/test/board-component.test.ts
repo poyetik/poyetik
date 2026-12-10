@@ -145,6 +145,12 @@ describe("Board.astro", () => {
       inner.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim(),
     );
     expect(tallies).toStrictEqual(["0 Later", "· 1 Next", "· 1 In progress", "· 1 Done"]);
+    // Each tally links to its column's heading, by an id the page holds once.
+    const links = [...html.matchAll(/<span class="tally"[^>]*>[\s\S]*?<a href="#([^"]+)">/g)].map(([, target = ""]) => target);
+    expect(links).toStrictEqual(["col-later", "col-next", "col-doing", "col-done"]);
+    for (const target of links) {
+      expect(html.split(`id="${target}"`)).toHaveLength(2);
+    }
     expect(html).not.toContain(" / ");
     expect(html).toContain('datetime="2026-11-07"');
     for (const title of ["In progress", "Next", "Later", "Done"]) {

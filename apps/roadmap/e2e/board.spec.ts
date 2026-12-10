@@ -206,6 +206,43 @@ test("sums up the board with the number of cards of each column", async ({ page 
   await expect(page.getByRole("region", { name: "Progress", exact: true })).not.toContainText(" / ");
 });
 
+test("links each tally to its column, which a phone reaches past the stacked backlog without scrolling", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("./");
+  for (const column of view.columns) {
+    await expect(page.locator(`[data-tally="${column.id}"] a`)).toHaveAttribute("href", `#col-${column.id}`);
+  }
+  const heading = page.locator("#col-doing");
+  // The positive control: below the backlog, the In progress heading is not in view at first.
+  await expect(heading).not.toBeInViewport();
+  await page.locator('[data-tally="doing"] a').click();
+  await expect(page).toHaveURL(/#col-doing$/u);
+  await expect(heading).toBeInViewport();
+  await expect(page.locator('[data-column="doing"] h2')).toHaveText(/^In progress /u);
+  // The columns keep their order: following a link moves the view, never a column.
+  const tops = [];
+  for (const id of ["later", "next", "doing", "done"]) {
+    tops.push((await page.locator(`[data-column="${id}"]`).boundingBox())?.y ?? Number.NaN);
+  }
+  expect(tops).toStrictEqual([...tops].sort((top, bottom) => top - bottom));
+  expect((await new AxeBuilder({ page }).analyze()).violations).toStrictEqual([]);
+});
+
+test("draws a visible focus ring on a tally's link", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("./");
+  const link = page.locator('[data-tally="doing"] a');
+  await tabTo(page, link);
+  const ring = await link.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { style: style.outlineStyle, width: style.outlineWidth, color: style.outlineColor, background: getComputedStyle(document.body).backgroundColor };
+  });
+  expect(ring.style).toBe("solid");
+  expect(Number.parseFloat(ring.width)).toBeGreaterThanOrEqual(2);
+  // WCAG 2.4.13 and 1.4.11: at least 3:1 against what surrounds it.
+  expect(contrast(channels(ring.color), channels(ring.background))).toBeGreaterThanOrEqual(3);
+});
+
 // A desktop's width, and the narrowest of the four-column layout, one pixel past the width
 // below which the columns stack (index.astro's `max-width: 900px`): the edge of its domain.
 for (const width of [1280, 901]) {
