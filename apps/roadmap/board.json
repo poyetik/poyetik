@@ -582,7 +582,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-07",
+      "updatedAt": "2026-12-10",
       "tasks": [
         {
           "title": "Run the full workflow once and record its duration, the number of mutants tested and whether the caches were reused",
@@ -609,7 +609,7 @@
           "done": true
         },
         {
-          "title": "Measure the peak address space of the test programs of each workspace apart (the GPU renderer's and the WGSL tools') under lavapipe on the CI runner, and confirm each mutation baseline runs under the mutants' 4 GiB limit; if one does not fit, bound data instead of address space (prlimit --data), measured again on the root workspace",
+          "title": "Measure the peak address space of the test programs of each workspace apart (the GPU renderer's and the WGSL tools') under lavapipe on the CI runner, and confirm each mutation baseline runs under its mutants' limit (4 GiB for the GPU workspace, WGSL_MUTANT_MEMORY_LIMIT for the WGSL tools); if one does not fit, bound data instead of address space (prlimit --data), measured again on the root workspace",
           "done": false
         },
         {
@@ -1884,6 +1884,10 @@
         },
         {
           "title": "visual-gpu's usage hint followed by a binary test from a subdirectory of a repository whose path holds a space and a quote, as its check hints are",
+          "done": false
+        },
+        {
+          "title": "Derive WGSL_MUTANT_MEMORY_LIMIT's margin from measurements: the address space of the WGSL tools' tests at the depth limit under lavapipe on CI's Linux runner over several runs of the probe (its run-to-run spread), and the peak when nextest runs them beside each other in one mutant's tests (each process now allowed the limit), then bound it (a margin from the spread, and the deep-stack tests kept from overlapping, which the nextest configuration gate does not allow today)",
           "done": false
         }
       ]
@@ -3298,7 +3302,7 @@
           "done": false
         },
         {
-          "title": "Drop the vendored wgpu-hal of the GPU workspace and move its wgpu pin when a wgpu release carries the upstream Metal command buffer status fix (gfx-rs/wgpu #10875)",
+          "title": "Drop both vendored copies of wgpu-hal, the GPU workspace's (crates/visual-gpu/vendor) and the WGSL tools' (tooling/wgsl/vendor, with the patch of their manifest and their fuzzing workspace's), and move the wgpu pin, when a wgpu release carries the upstream Metal command buffer status fix (gfx-rs/wgpu #10875)",
           "done": false
         },
         {
