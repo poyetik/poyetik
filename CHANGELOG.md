@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The roadmap CLI writes a board named through a symbolic link into the file it links to, its temporary file beside that file, where it replaced the link itself with a regular file, so that the board it linked to stopped changing; and when removing its temporary file fails after a failed write or rename (a directory left at its path), it reports the write's or the rename's own error, the removal's as its cause, where the removal's replaced it (`replaceFile`, whose doc states what it does not cover: the old file's mode, a temporary file a killed process leaves, a power loss).
+
 ## [0.36.3] - 2026-12-10
 
 ### Changed
