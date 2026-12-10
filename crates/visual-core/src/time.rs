@@ -35,8 +35,9 @@ pub(crate) fn gcd_narrow(mut first: u32, mut divisor: NonZeroU32) -> NonZeroU32 
 /// Why these bounds: image `n` of a rate `p / q` is `n × q / p`, so with `n` up to 2⁶⁴ − 1 and
 /// `q` up to 2³² − 1 every image of every rate is an instant; and a box's arithmetic on an instant
 /// (the square's, a remainder of `numerator × b` over `denominator × a` for a cycle of `a / b`
-/// seconds) stays exact in 128-bit integers. An instant reaches at least (2⁹⁶ − 1) / (2³² − 1)
-/// seconds, just over 2⁶⁴ seconds, about 5.85 × 10¹¹ years.
+/// seconds) stays exact in 128-bit integers. At every denominator, an instant reaches at least
+/// (2⁹⁶ − 1) / (2³² − 1) seconds, just over 2⁶⁴ seconds, about 5.85 × 10¹¹ years; the largest
+/// is 2⁹⁶ − 1 seconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Instant {
     /// Seconds, times `denominator`: below 2⁹⁶.

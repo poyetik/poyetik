@@ -6,7 +6,7 @@ The visual library mirrors the audio library's design principles (`engine-design
 
 ## Words
 
-The words of the visual library (image, image rate, image index, visual box, subpixel unit, coverage, image hash, visual box laws, trace, placement, display encoding, display corpus, page module) are those of `GLOSSARY.md`, section Visuals, defined there once.
+The words of the visual library (image, image rate, image index, instant, render context, shutter, temporal support, shown log, visual box, subpixel unit, coverage, image hash, visual box laws, trace, placement, display encoding, display corpus, page module) are those of `GLOSSARY.md`, section Visuals, defined there once.
 
 ---
 
@@ -91,7 +91,7 @@ Within a cycle the left edge advances by `⌊max(W − s, 0) × q b / (p a)⌋` 
 
 **Decision.** The visual library's core is `no_std` and forbids `unsafe`, like the audio library's: it cannot reach the OS, the clock, threads or the GPU, and it builds for every portability target (`cargo xtask check`), a microcontroller included. It renders sequences of images exactly (`render_sequence`); every other renderer, the GPU one included, is measured against it.
 
-**Why.** The proof tiers of visuals: the CPU reference and the logic are exact, the same bits on every target; a GPU renderer either gives the reference's bits or is measured within a derived threshold of it. The square's GPU renderer (`visual-gpu`, wgpu natively, one WGSL shader) gives them exactly: the CPU places the square (`Square::placement`, 32-bit edges), the shader computes each coverage in 32-bit integers and converts it without rounding, and its tests compare every value's bits with the CPU reference at every point of the visual test matrix, at random squares and in bands of any height (an image larger than the GPU's buffers is rendered band by band); CI renders them on a software GPU (lavapipe). It lives in a Cargo workspace of its own: wgpu's tree turns on features of crates the engine shares, which one workspace would unify into the engine's builds (`crates/visual-gpu/Cargo.toml`).
+**Why.** The proof tiers of visuals: the CPU reference and the logic are exact, the same bits on every target; a GPU renderer either gives the reference's bits or is measured within a derived threshold of it. The square's GPU renderer (`visual-gpu`, wgpu natively, one WGSL shader) gives them exactly: the CPU places the square (`Square::placement_at`, 32-bit edges), the shader computes each coverage in 32-bit integers and converts it without rounding, and its tests compare every value's bits with the CPU reference at every point of the visual test matrix, at random squares and in bands of any height (an image larger than the GPU's buffers is rendered band by band); CI renders them on a software GPU (lavapipe). It lives in a Cargo workspace of its own: wgpu's tree turns on features of crates the engine shares, which one workspace would unify into the engine's builds (`crates/visual-gpu/Cargo.toml`).
 
 ## 9. Display encoding
 
@@ -110,7 +110,7 @@ What the first version of the visual library does not have, each deferred to the
 - **Measurements beyond exactness** (aliasing of moving edges, flicker, the banding of the 8-bit display encoding; #35 step 7) and **benchmarks** per visual box (#35 step 12): today's count the square's render, its hash and its display encoding in WebAssembly, and time the GPU's render (`spec/benchmarks.md`, "Visual library").
 - **Display encodings beyond 8-bit straight sRGB**: no dithering, so a smooth gradient bands at 8 bits; no 10- or 12-bit or wide-gamut encoding; no premultiplied display output for a WebGPU canvas, which takes premultiplied alpha (shown opaque only meanwhile; how is decided by #35 step 17). All of them are #35 step 19, each exact on every target and in the display corpus.
 - **No promise of a stable interface** before 1.0: the error types and enums of the visual library may gain variants; section 15 says how each says so.
-- **Sections 11 to 18**, decided before their code: each names, in its **Status.**, the step that builds it.
+- **Sections 11 to 18**, decided before their code: each names, in its **Status.**, the step that builds it; section 11 is built in part (its status says which).
 
 ---
 
@@ -135,7 +135,7 @@ Time is the host's in live work and exact offline: a live host maps its clock to
 
 **Laws.** At shutter 0, every box gives its point bits; a point box is refused by a context with a shutter above 0; a sampled box gives the same bits on every target; two renders of one instant give the same bits, at every rate of the test matrix.
 
-**Status.** Built by #35 step 21: the square, its laws and `visual-gpu`'s call move in one step, the corpus keeping its format and its references, none blessed again, which proves that the move changes no bit; the host's log of the images shown, with their instants (`visual-host`'s `ShownLog`), and the law that replays a live session from it bit for bit. The C interface, the drivers and the page call that log with the events, #35 step 15 (section 17).
+**Status.** Built in part by #35 step 21: the instant, the render context and its shutter, each box's declared temporal support (a point for every box so far) and the refusal of a point box under an open shutter; the square, its laws and `visual-gpu`'s call move in one step, the corpus keeping its format and its references, none blessed again, which proves that the move changes no bit; the host's log of the images shown, each under the setup that rendered it (`visual-host`'s `ShownLog`), and the law that replays a live session from it bit for bit. Every output still renders with its shutter closed. The interval supports (exact and sampled), the shutter configurable per output with its ½ editing and offline preset, and an instant wide enough to hold a sampled box's sub-instants (an `Instant`'s denominator is 32 bits, and a sub-instant's can reach 2 × `K` × the shutter's denominator × the rate's numerator): #35 step 30, built after step 28. The C interface, the drivers and the page call the log with the events, #35 step 15 (section 17).
 
 ## 12. Rates and pull
 

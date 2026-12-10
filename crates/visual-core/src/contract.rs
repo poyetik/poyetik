@@ -60,9 +60,12 @@ pub trait VisualBox: Send + core::fmt::Debug {
     /// Renders the image at instant `at` into `output`, overwriting every value, in `context`
     /// (the image rate and shutter of the output that pulls it).
     ///
-    /// The result depends only on `at`, `context`, the box's parameters and the size of
-    /// `output`: any instant can be rendered first (random access), and rendering it twice
-    /// gives the same bits. Must not allocate or free memory, lock or block.
+    /// The result depends only on `at`, the box's parameters, the size of `output` and what
+    /// of `context` its temporal support declares it reads ([`VisualBox::temporal_support`]):
+    /// a [`TemporalSupport::Point`] box reads none of it, neither the rate nor the shutter
+    /// (`spec/visual-design.md`, section 5), as `visual-testkit`'s law of temporal support
+    /// checks. Any instant can be rendered first (random access), and rendering it twice gives
+    /// the same bits. Must not allocate or free memory, lock or block.
     ///
     /// Every value written is finite, never subnormal and never -0 (0 is written instead,
     /// so that a target flushing subnormals to zero, as GPUs do, cannot change a bit), and
@@ -72,8 +75,8 @@ pub trait VisualBox: Send + core::fmt::Debug {
     fn render(&mut self, at: Instant, context: &RenderContext, output: &mut Image);
 
     /// What produced `point` of the image at instant `at` in `context`, for an output of the
-    /// point's size: the
-    /// optional mapping from output points back to what produced them. Exact, computed
+    /// point's size, reading of `context` only what [`VisualBox::render`] may: the optional
+    /// mapping from output points back to what produced them. Exact, computed
     /// on the CPU only when a gesture asks, so it costs nothing otherwise, and needing no
     /// image: only its size, which the point carries. A point is always inside its image
     /// ([`ImageSize::point`]).

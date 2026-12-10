@@ -2289,7 +2289,7 @@
           "done": false
         },
         {
-          "title": "Instants: the visual box contract takes an instant, not an index; the image rate and the shutter (configurable per output) in the render context, each box's temporal support declared; the host's log of the images shown, with their instants, and the law that replays it bit for bit (the C interface and the page call it with step 15). The square, its laws and visual-gpu's call move in one step, the corpus keeping its format and references, none blessed again",
+          "title": "Instants: the visual box contract takes an instant, not an index; the image rate and the shutter in the render context, each box's temporal support declared (a point for every box so far, refused under an open shutter); the images a live host shows logged, each under the setup that rendered it. The square, its laws, the corpus format and visual-gpu's call move in one step, no reference blessed again",
           "done": false
         },
         {
@@ -2322,6 +2322,10 @@
         },
         {
           "title": "Faults: last image or nothing per output, a failed box stopping alone, a refused pipeline, a gone input held by default, and the fault log with its laws",
+          "done": false
+        },
+        {
+          "title": "Interval temporal supports: boxes that integrate over the shutter (an exact interval, K sampled sub-instants in linear light), the shutter configurable per output with its ½ editing and offline preset, an instant wide enough for the sub-instants, and the open-shutter refusal then tested through every wrapper (host, command line, WebAssembly)",
           "done": false
         }
       ]
