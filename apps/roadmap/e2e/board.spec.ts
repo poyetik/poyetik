@@ -206,20 +206,25 @@ test("sums up the board with the number of cards of each column", async ({ page 
   await expect(page.getByRole("region", { name: "Progress", exact: true })).not.toContainText(" / ");
 });
 
-test("shows the columns in classic kanban order from left to right", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("./");
-  const lefts = [];
-  for (const id of ["later", "next", "doing", "done"]) {
-    const box = await page.locator(`[data-column="${id}"]`).boundingBox();
-    lefts.push(box?.x ?? Number.NaN);
-  }
-  expect(lefts).toStrictEqual([...lefts].sort((left, right) => left - right));
-  expect(new Set(lefts).size).toBe(4);
-});
+// A desktop's width, and the narrowest of the four-column layout, one pixel past the width
+// below which the columns stack (index.astro's `max-width: 900px`): the edge of its domain.
+for (const width of [1280, 901]) {
+  test(`shows the columns in classic kanban order from left to right at ${String(width)} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("./");
+    const lefts = [];
+    for (const id of ["later", "next", "doing", "done"]) {
+      const box = await page.locator(`[data-column="${id}"]`).boundingBox();
+      lefts.push(box?.x ?? Number.NaN);
+    }
+    expect(lefts).toStrictEqual([...lefts].sort((left, right) => left - right));
+    expect(new Set(lefts).size).toBe(4);
+  });
+}
 
-// The widths of a phone and of a narrow window, each below the four-column layout.
-for (const width of [390, 700]) {
+// The widths of a phone and of a narrow window, and the widest at which the columns stack,
+// the edge of the four-column layout's domain: each below the four-column layout.
+for (const width of [390, 700, 900]) {
   test(`stacks the columns in kanban order at ${String(width)} px, one under the other`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto("./");
