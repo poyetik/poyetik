@@ -221,7 +221,7 @@ pub const RESERVED_RESPONSES: &[u8] = &[3, 4];
 /// The codes of a parameter kind reserved for a later minor version of the box contract.
 ///
 /// 3 for a parameter fixed when the plan is built, which only a plan swap changes (decision
-/// 15), so that a box and a compiled patch may size and fold by it, defined by #12 step 40.
+/// 15), so that a box and a compiled patch may size and fold by it, defined by #12 step 49.
 pub const RESERVED_PARAM_KINDS: &[u8] = &[3];
 
 /// How a box's outputs depend on its inputs of the same frame, for delay-free loops

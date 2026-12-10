@@ -654,7 +654,7 @@ fn check_precision<S: LawSample, const N: usize, const R: usize>(
 /// - **a box type known only by its spec** (its factory): its smallest engine block is the
 ///   first of [`audio_core::ENGINE_BLOCKS`], so with `R` at that one the values change
 ///   every `R` frames only, and a body wrong inside them passes (any box type loaded at run
-///   time: roadmap #12 step 40);
+///   time: roadmap #12 step 48);
 /// - **a box with parameters and no outlet**: its bits are read by the plan, so there is
 ///   nothing to compare: it is refused, until what it answers with can be read (roadmap #12
 ///   step 15);

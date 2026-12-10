@@ -315,7 +315,7 @@ fn refuses_the_responses_a_later_version_defines_as_reserved() {
 
 /// The parameter kinds reserved, as the box contract names them (section 4), refused as
 /// reserved, not as unknown (decided 2026-12-09: code 3, a parameter fixed when the plan is
-/// built, waits for #12 step 40).
+/// built, waits for #12 step 49).
 #[test]
 fn refuses_the_parameter_kinds_a_later_version_defines_as_reserved() {
     assert_eq!(RESERVED_PARAM_KINDS, [3], "fixed when the plan is built");
