@@ -154,7 +154,7 @@ jobs:
         with:
           path: /var/cache/poyetik-apt
           key: ${{ steps.apt-key.outputs.key }}
-          # A new image restores the newest copy of an earlier one, and fetches only what it lacks.
+          # A new image restores the most recent copy of an earlier one, and fetches only the files it lacks.
           restore-keys: apt-20261115T000000Z-pulseaudio=1:16.1+dfsg1-2ubuntu10.1-mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.4-
       - name: Install the system packages from the copy of the snapshot
         run: |

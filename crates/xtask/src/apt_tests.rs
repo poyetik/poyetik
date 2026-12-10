@@ -224,6 +224,51 @@ fn fills_an_empty_tree_then_installs_from_it() {
     }
 }
 
+/// A tree restored from an earlier image's copy (`restore-keys`) holds most files right, but
+/// may hold others with other bytes or not at all: only those are fetched, each moved into the
+/// tree once its hash matched, and the right ones are left as they are.
+#[test]
+fn fetches_only_the_wrong_and_missing_files_of_a_restored_tree() {
+    let mut fake = hit();
+    let listed = listed_hashes();
+    let (wrong, wrong_hash) = listed.first().cloned().unwrap_or_default();
+    let (missing, missing_hash) = listed.get(1).cloned().unwrap_or_default();
+    let other = "0".repeat(64);
+    let _other_bytes = fake
+        .files
+        .insert(format!("sha256 {TREE}/{wrong}"), other.clone());
+    let _gone = fake.files.remove(&format!("sha256 {TREE}/{missing}"));
+    let _other_index = fake.files.insert(format!("sha256 {UNIVERSE_PATH}"), other);
+    for hash in [&wrong_hash, &missing_hash, &UNIVERSE_INDEX.to_owned()] {
+        let _download = fake
+            .files
+            .insert(format!("sha256 {PARTIAL}/{hash}"), hash.clone());
+    }
+    assert_eq!(
+        apt_install(&mut fake),
+        Ok(said(3)),
+        "one index and two files fetched"
+    );
+    // The files come in the order of apt's closure, which this test does not hold.
+    let mut moved: Vec<&String> = fake
+        .ran
+        .iter()
+        .filter(|line| line.starts_with("mv "))
+        .collect();
+    moved.sort();
+    let mut expected = [
+        format!("mv -f {PARTIAL}/{UNIVERSE_INDEX} {UNIVERSE_PATH}"),
+        format!("mv -f {PARTIAL}/{wrong_hash} {TREE}/{wrong}"),
+        format!("mv -f {PARTIAL}/{missing_hash} {TREE}/{missing}"),
+    ];
+    expected.sort();
+    assert_eq!(
+        moved,
+        expected.iter().collect::<Vec<_>>(),
+        "each wrong or missing file moved in once its hash matched, and nothing else"
+    );
+}
+
 #[test]
 fn takes_a_file_from_the_snapshot_when_the_live_archive_fails_it() {
     let mut fake = hit();

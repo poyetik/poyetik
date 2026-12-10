@@ -578,6 +578,8 @@ fn installs_every_system_package_from_the_cached_copy_of_the_snapshot() {
             "restore-keys: apt-20261115T000000Z-pulseaudio=1:16.1+dfsg1-2ubuntu10.1-",
             "mesa-vulkan-drivers=25.2.8-0ubuntu0.24.04.4-"
         )),
+        // The fallback key belongs to the restore's `with:`, never to the install's `run:`.
+        at("- name: Install the system packages from the copy of the snapshot"),
         at("echo 'deb [arch=amd64 target=Packages \
             signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] file:/var/cache/poyetik-apt \
             noble-updates main universe' | sudo tee /etc/apt/sources.list.d/snapshot.list \
@@ -596,8 +598,8 @@ fn installs_every_system_package_from_the_cached_copy_of_the_snapshot() {
     ];
     assert!(
         order.iter().all(Option::is_some) && order.is_sorted(),
-        "the key, the restore and its fallback key, the source and its preference, the install, \
-         the save, then the audio server: {order:?}"
+        "the key, the restore and its fallback key, the install's step, its source and its \
+         preference, the install, the save, then the audio server: {order:?}"
     );
     assert!(
         !lines
