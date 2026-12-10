@@ -6,7 +6,9 @@ import {
   aboveCeiling,
   afterStages,
   ceiling,
+  heldExcessOf,
   heldIsZero,
+  largestEstimateError,
   BS1770,
   CEILING_DBTP,
   interpolatorOf,
@@ -401,6 +403,54 @@ describe("the release from the onset", () => {
     const above = edge * (1 + 2 ** -52);
     expect(released(1, 0, above, 48_000, 84, LOOKAHEAD, 0)).toBe(Math.max(fastFrames(1, 0, above), slowFrames(1, 0, above, 84, 0)));
     expect(released(1, 0.5, 1e-3, 48_000, 84, LOOKAHEAD, 1e-3 - edge)).toBe(Math.max(fastFrames(1, 0.5, 1e-3), slowFrames(1, 0.5, 1e-3, 84, 1e-3 - edge)));
+  });
+
+  test("leaves ρ' to the Hann mean and the gain where the fast stage decides, to the frame", () => {
+    // An onset of 1e-7 over a steady need of 1e-10, an error of 2e-12, one frame settled: the
+    // slow stage rises to about 2e-11, below steady, and takes no frame; the fast stage's target,
+    // about 1e-10, moves by ρ' by about 18 of its frames.
+    const [onset, steady, error] = [1e-7, 1e-10, 2e-12];
+    expect(slowFrames(onset, steady, error, 1, 0)).toBe(0);
+    expect(released(onset, steady, error, 48_000, 1, LOOKAHEAD, 0)).toBe(fastFrames(onset, steady, error));
+    const without = Math.ceil(Math.log((onset + error) / (steady + error + AFTER)) / -Math.log(Math.exp(-1 / 2640) + 4 * 2 ** -53));
+    expect(fastFrames(onset, steady, error) - without).toBeGreaterThan(10);
+  });
+
+  test("measures the slow stage's excess above the held need, not above steady", () => {
+    // An excess of 1.5·D_b above steady at frame 83, the held need at steady + D_b: the slow
+    // stage decides, its excess 0.5·D_b over the held need (2.5·D_b, measured above steady plus
+    // D_b's opposite, would take thousands of frames more).
+    const error = 1e-9;
+    const largest = error - (AFTER + STALL + REMAINDER);
+    const onset = 1e-3;
+    const rise = (onset + error) * (1 - (Math.exp(-1 / 4800) - 4 * 2 ** -53) ** 84);
+    const steady = rise - 1.5 * largest;
+    expect(slowFrames(onset, steady, error, 84, largest)).toBeGreaterThan(fastFrames(onset, steady, error));
+    expect(released(onset, steady, error, 48_000, 84, LOOKAHEAD, largest)).toBe(slowFrames(onset, steady, error, 84, largest));
+  });
+
+  test("takes the held need's excess as zero only where it is provably zero, else all the need's own error", () => {
+    // D_b at 48 kHz and 72 frames: the error less (3,096 + 9,602 + 3,099)·u, written apart.
+    const error = 1e-9;
+    const largest = error - 15_797 * 2 ** -53;
+    // A steady need above zero: D_b, whatever the peak.
+    expect(heldExcessOf(1e-4, 0.5, 1e-9, error, 48_000, LOOKAHEAD)).toBe(largest);
+    // A steady need of zero, the peak and the error well below the ceiling: zero.
+    expect(heldExcessOf(0, 0.5, 1e-9, error, 48_000, LOOKAHEAD)).toBe(0);
+    // A steady need of zero but the largest error crossing the ceiling: D_b.
+    const edge = ceiling() * (1 - 4 * 2 ** -53);
+    expect(heldExcessOf(0, edge - 1e-12, 1e-9, error, 48_000, LOOKAHEAD)).toBe(largest);
+  });
+
+  test("takes the largest estimate error over the formats, a sum's cables counted", () => {
+    const interpolator = interpolatorOf("standard");
+    const one = { frequency: 1000, amplitude: 1, phase: 0 };
+    const summed = { frequency: 1000, amplitude: 4, phase: 0, cables: 4 };
+    // Binary32's error is the largest; a sum of four cables is bounded as four.
+    expect(largestEstimateError(interpolator, one, 4000)).toBe(estimateError(interpolator, 1, 4000, "binary32"));
+    expect(largestEstimateError(interpolator, one, 4000)).toBeGreaterThan(estimateError(interpolator, 1, 4000, "binary64"));
+    expect(largestEstimateError(interpolator, summed, 4000)).toBe(estimateError(interpolator, 4, 4000, "binary32", 4));
+    expect(largestEstimateError(interpolator, summed, 4000)).not.toBe(estimateError(interpolator, 4, 4000, "binary32", 1));
   });
 
   test("lets the fast stage decide where the slow stage is within its room already, and only there", () => {
