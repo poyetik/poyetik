@@ -912,7 +912,7 @@ fn git_answers(
     let mut runner = SystemRunner {
         root: dir.to_path_buf(),
         env,
-        jobs: None,
+        jobs: Ok(None),
     };
     let changed = crate::changes::changed_since(&mut runner, "HEAD").expect("the changes");
     let new = crate::changes::new_rust_files(&mut runner).expect("the new files");
@@ -4532,7 +4532,7 @@ fn leaves_out_a_version_commit_read_through_real_git_and_keeps_any_other_change(
         let mut runner = SystemRunner {
             root: dir.to_path_buf(),
             env: &HERMETIC,
-            jobs: None,
+            jobs: Ok(None),
         };
         let changed = crate::changes::changed_since(&mut runner, "HEAD").expect("the changes");
         assert_eq!(
@@ -4858,7 +4858,7 @@ fn leaves_out_a_package_version_commit_read_through_real_git_and_keeps_any_other
         let mut runner = SystemRunner {
             root: dir.to_path_buf(),
             env: &HERMETIC,
-            jobs: None,
+            jobs: Ok(None),
         };
         let changed = crate::changes::changed_since(&mut runner, "HEAD").expect("the changes");
         assert_eq!(

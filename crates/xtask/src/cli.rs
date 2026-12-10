@@ -735,6 +735,33 @@ pub(crate) enum Task {
     Help,
 }
 
+impl Task {
+    /// Whether the command starts a tool of the checks, so that a cap of their threads
+    /// ([`JOBS_VARIABLE`](crate::JOBS_VARIABLE)) it cannot read is refused before it runs:
+    /// the checks, mutation testing, the blessing and the pre-push hook's check. Listing the
+    /// checks or the parts, reading a commit message or CI's event, installing CI's system
+    /// packages and printing the usage start none.
+    pub(crate) const fn starts_tools(&self) -> bool {
+        match self {
+            Self::Check(_)
+            | Self::CheckGates
+            | Self::CheckNative
+            | Self::CheckLight
+            | Self::CheckPart(_)
+            | Self::Mutants(_)
+            | Self::Bless(_)
+            | Self::BlessBenchmarks
+            | Self::PrePush(_) => true,
+            Self::List(_)
+            | Self::ListParts
+            | Self::CommitMsg(_)
+            | Self::CiParts(..)
+            | Self::AptInstall
+            | Self::Help => false,
+        }
+    }
+}
+
 /// The light check: the opening gates, then what the changes reach ([`light_selection`]),
 /// then its steps for them ([`light_steps`]), stopping at the first failure.
 ///
@@ -886,14 +913,16 @@ pub fn cli(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
-    // A cap that cannot be read is refused before any command: the checks never run at a
-    // width other than the one asked for.
-    if let Err(reason) = runner.jobs_cap() {
-        return report(&usage_error(reason), out, err);
-    }
-    // A file target must exist: cargo-mutants and Stryker would find nothing in a missing
-    // one, and pass.
+    // A cap that cannot be read is refused by every command that starts a tool, before it
+    // starts one: the checks never run at a width other than the one asked for. The others
+    // (the usage, the commit-msg hook) start none, so they run, and the usage the refusal's
+    // hint names can be read.
     let checked = task(args, runner).and_then(|task| {
+        if task.starts_tools() {
+            runner.jobs_cap().map(drop).map_err(usage_error)?;
+        }
+        // A file target must exist: cargo-mutants and Stryker would find nothing in a
+        // missing one, and pass.
         if let Task::Mutants(target) = &task
             && let Some(path) = target.file()
         {
