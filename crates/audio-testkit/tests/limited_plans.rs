@@ -570,6 +570,25 @@ mod tests {
         estimate_error(interpolator, input, format) / ceiling()
             + (43.0_f64 * lookahead + 3.0_f64) * UNIT
             + slow_stall(input.rate)
+            + release_remainder(lookahead)
+    }
+
+    /// The share of the control error the engine spends after the release stages: the Hann
+    /// mean's and the gain's roundings, `43·L·u`.
+    fn after_stages(lookahead: f64) -> f64 {
+        43.0_f64 * lookahead * UNIT
+    }
+
+    /// The remainder `t` the control error holds for the release stages to end within,
+    /// chosen as `ρ = (43L + 3)·u` (catch-up run 10, analysis N01, C02).
+    fn release_remainder(lookahead: f64) -> f64 {
+        (43.0_f64 * lookahead + 3.0_f64) * UNIT
+    }
+
+    /// The most the held need can exceed the steady need, `D_b`: the error but what the
+    /// stages leave after them (`ρ'`), the slow stage's stall and the remainder.
+    fn held_excess_bound(error: f64, rate: f64, lookahead: f64) -> f64 {
+        error - after_stages(lookahead) - slow_stall(rate) - release_remainder(lookahead)
     }
 
     /// The most the slow stage can stall above a falling held need: `2u·(τ + 1)`.
@@ -582,20 +601,21 @@ mod tests {
         libm::exp(-1000.0_f64 / (milliseconds * rate))
     }
 
-    /// The slow stage's excess above the steady need by frame `settled - 1`, the room it must
-    /// fall within (the error less its stall), and the frames it takes to (unrounded, 0 when
-    /// it is within already).
+    /// The slow stage's excess above the held need it falls toward, `steady + excess`, by
+    /// frame `settled - 1`, the room it must fall within, `D_b - excess + t`, and the frames it
+    /// takes to (unrounded, 0 when it is within already).
     fn slow_return(
         onset: f64,
         steady: f64,
         error: f64,
-        rate: f64,
-        settled: f64,
+        (rate, settled, lookahead): (f64, f64, f64),
+        excess: f64,
     ) -> (f64, f64, f64) {
         let rise = keep(RELEASE_MS, rate) - 4.0_f64 * UNIT;
         let fall = keep(RELEASE_MS, rate) + 4.0_f64 * UNIT;
-        let above = (onset + error) * (1.0_f64 - libm::pow(rise, settled)) - steady;
-        let room = error - slow_stall(rate);
+        let above = (onset + error) * (1.0_f64 - libm::pow(rise, settled)) - steady - excess;
+        let room =
+            held_excess_bound(error, rate, lookahead) - excess + release_remainder(lookahead);
         let frames = if above > room {
             libm::log(above / room) / -libm::log(fall)
         } else {
@@ -605,17 +625,27 @@ mod tests {
     }
 
     /// The frames after `settled - 1` from which both release stages are within the steady
-    /// need, the larger of the fast stage's and the slow stage's ([`slow_return`]).
-    fn released(onset: f64, steady: f64, error: f64, rate: f64, settled: f64) -> f64 {
+    /// need plus the error less `ρ'`, the larger of the fast stage's and the slow stage's
+    /// ([`slow_return`]).
+    fn released(
+        onset: f64,
+        steady: f64,
+        error: f64,
+        (rate, settled, lookahead): (f64, f64, f64),
+        excess: f64,
+    ) -> f64 {
         if onset <= steady {
             return 0.0_f64;
         }
         let fast_release =
             RELEASE_MS * (1.0_f64 - ADAPTIVITY) + (RELEASE_MS / FAST_RELEASE_DIVISOR) * ADAPTIVITY;
         let fast = keep(fast_release, rate) + 4.0_f64 * UNIT;
-        let fast_frames =
-            libm::ceil(libm::log((onset + error) / (steady + error)) / -libm::log(fast));
-        let (_, _, slow_frames) = slow_return(onset, steady, error, rate, settled);
+        let fast_frames = libm::ceil(
+            libm::log((onset + error) / (steady + error - after_stages(lookahead)))
+                / -libm::log(fast),
+        );
+        let (_, _, slow_frames) =
+            slow_return(onset, steady, error, (rate, settled, lookahead), excess);
         fast_frames.larger(libm::ceil(slow_frames))
     }
 
@@ -885,6 +915,20 @@ mod tests {
             .into_iter()
             .fold(f64::INFINITY, |min, format| min.smaller(error(format)))
             + margin;
+        // The held need is zero only where even the largest estimate error over the formats
+        // leaves the steady peak at or below the engine's ceiling (the oracle's `heldIsZero`);
+        // otherwise it may exceed steady by D_b, from the smallest error, where every condition
+        // of the release is hardest.
+        let largest_estimate = Format::ALL.into_iter().fold(0.0_f64, |max, format| {
+            max.larger(estimate_error(&interpolator, input, format))
+        });
+        let excess = if steady == 0.0_f64
+            && magnitude * high + largest_estimate <= ceiling() * (1.0_f64 - 4.0_f64 * UNIT)
+        {
+            0.0_f64
+        } else {
+            held_excess_bound(smallest, input.rate, lookahead)
+        };
         // Both needs are exactly 0 on either side when both peaks lie below the ceiling by
         // more than their bounds; otherwise they must lie apart by more than theirs.
         let unlimited = |peak: f64, moved: f64| peak + moved + bounds.ceiling < limit;
@@ -907,10 +951,29 @@ mod tests {
                     magnitude * high
                 ));
             }
+            // The held need is zero only where even the largest estimate error leaves the steady
+            // peak at or below the engine's ceiling: a decision clear of its boundary by more
+            // than the bounds of the peak and the ceiling.
+            if steady == 0.0_f64 {
+                let margin_to_ceiling =
+                    magnitude * high + largest_estimate - ceiling() * (1.0_f64 - 4.0_f64 * UNIT);
+                if margin_to_ceiling.abs()
+                    <= magnitude * bounds.gain + bounds.ceiling + 2.0_f64 * UNIT * magnitude * high
+                {
+                    unsound.push(format!(
+                        "the held need's zero, {margin_to_ceiling} from the ceiling"
+                    ));
+                }
+            }
             // The slow stage's excess against its room, and its frames rounded up: each
             // clear of its boundary by more than the bounds of its inputs.
-            let (above, room, slow_frames) =
-                slow_return(onset, steady, smallest, input.rate, settled);
+            let (above, room, slow_frames) = slow_return(
+                onset,
+                steady,
+                smallest,
+                (input.rate, settled, lookahead),
+                excess,
+            );
             let above_bound = onset_bound
                 + largest_error_bound
                 + 8.0_f64 * UNIT * (onset + smallest)
@@ -930,15 +993,22 @@ mod tests {
                 }
             }
         }
-        let decayed = released(onset, steady, smallest, input.rate, settled);
+        let decayed = released(
+            onset,
+            steady,
+            smallest,
+            (input.rate, settled, lookahead),
+            excess,
+        );
         // The frames the fast stage takes, rounded up, when it has any to take.
         if onset > steady {
             let fast_release = RELEASE_MS * (1.0_f64 - ADAPTIVITY)
                 + (RELEASE_MS / FAST_RELEASE_DIVISOR) * ADAPTIVITY;
             let falling = -libm::log(keep(fast_release, input.rate) + 4.0_f64 * UNIT);
-            let ratio = libm::log((onset + smallest) / (steady + smallest));
+            let target = steady + smallest - after_stages(lookahead);
+            let ratio = libm::log((onset + smallest) / target);
             let ratio_bound = (onset_bound + largest_error_bound) / (onset + smallest)
-                + (steady_bound + largest_error_bound) / (steady + smallest)
+                + (steady_bound + largest_error_bound) / target
                 + 4.0_f64 * UNIT
                 + 4.0_f64 * UNIT * ratio.abs();
             let value = ratio / falling;

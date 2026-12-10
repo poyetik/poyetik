@@ -1,8 +1,12 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { RENDER_FORMATS, type RenderFormat } from "../src/format.ts";
 import type { ProtectedOutput } from "../src/inputs.ts";
 import {
   aboveCeiling,
+  afterStages,
+  ceiling,
+  heldIsZero,
   BS1770,
   CEILING_DBTP,
   interpolatorOf,
@@ -28,6 +32,7 @@ import {
   LANES,
   range,
   reductionRoundings,
+  releaseRemainder,
   released,
   slowFallKeep,
   slowKeep,
@@ -41,6 +46,8 @@ import {
 import { MAX_FRAMES, measure, sineBounds } from "../src/measure.ts";
 import { ideal, type Sine } from "../src/signal.ts";
 import { limit } from "./limiter-model.ts";
+import { matrixRates } from "../src/settling.ts";
+import { upTo } from "./repository.ts";
 
 /** The protected output of the oracle's cases: the standard detector, 1.5 ms. */
 const OUTPUT = { mode: "protected", lookahead: 1.5, detector: "standard" } as const;
@@ -301,19 +308,21 @@ describe("the allowance of each render format", () => {
   ])("pins the need's error through the %s detector at %i Hz per format", (detector, rate, amplitude, lookahead, expected) => {
     const interpolator = detector === "standard" ? interpolatorOf("standard") : detector === "precise" ? interpolatorOf("precise") : interpolatorOf("mastering");
     RENDER_FORMATS.forEach((format, index) => {
-      expect(controlError(interpolator, amplitude, 4000, format, lookahead, rate) / (expected[index] ?? 0)).toBeCloseTo(1, 12);
+      // The literals predate the release's remainder t = (43L + 3)u (catch-up run 10, C02),
+      // written apart here and taken off.
+      expect((controlError(interpolator, amplitude, 4000, format, lookahead, rate) - (43 * lookahead + 3) * 2 ** -53) / (expected[index] ?? 0)).toBeCloseTo(1, 12);
     });
   });
 
   test("grows the control path's rounding by 43u a frame of the window, from its shortest to its longest", () => {
-    // ρ = (43L + 3)u at L = 1 and L = 1,920 (the longest window, 5 ms at 384 kHz): the need's
-    // error differs between them by 43·1,919 = 82,517 units of 2^-53 in every format, the
-    // estimate and the slow stage the same at both (written apart: a literal, not the
-    // oracle's expression).
+    // ρ = (43L + 3)u, and the release's remainder t = ρ, at L = 1 and L = 1,920 (the longest
+    // window, 5 ms at 384 kHz): the need's error differs between them by 2·43·1,919 = 165,034
+    // units of 2^-53 in every format, the estimate and the slow stage the same at both
+    // (written apart: a literal, not the oracle's expression).
     RENDER_FORMATS.forEach((format) => {
       const shortest = controlError(interpolatorOf("precise"), 1, 4000, format, 1, 384_000);
       const longest = controlError(interpolatorOf("precise"), 1, 4000, format, 1920, 384_000);
-      expect((longest - shortest) / (82_517 * 2 ** -53)).toBeCloseTo(1, 6);
+      expect((longest - shortest) / (165_034 * 2 ** -53)).toBeCloseTo(1, 6);
     });
   });
 });
@@ -331,58 +340,63 @@ describe("the release from the onset", () => {
   });
 
   test("needs no release when the onset needs no more than the steady sine", () => {
-    expect(released(0.5, 0.5, 0.1, 48_000, 84)).toBe(0);
-    expect(released(0, 0, 0.1, 48_000, 84)).toBe(0);
+    expect(released(0.5, 0.5, 0.1, 48_000, 84, LOOKAHEAD, 0)).toBe(0);
+    expect(released(0, 0, 0.1, 48_000, 84, LOOKAHEAD, 0)).toBe(0);
     // Even where a long settling would bring the slow stage to the onset and its error, the
     // stall's width above its room: an onset needing no more is no return to wait for.
-    expect(slowFrames(0.5, 0.5, 0.1, 10_000_000)).toBe(1);
-    expect(released(0.5, 0.5, 0.1, 48_000, 10_000_000)).toBe(0);
+    expect(slowFrames(0.5, 0.5, 0.1, 10_000_000, 0)).toBe(1);
+    expect(released(0.5, 0.5, 0.1, 48_000, 10_000_000, LOOKAHEAD, 0)).toBe(0);
   });
 
   test("releases the fast stage to the steady need, with the error on both", () => {
-    expect(released(1, 0.5, 0.25, 48_000, 84)).toBe(Math.ceil(Math.log(1.25 / 0.75) / -Math.log(fastKeep(48_000))));
+    // To steady + ε - ρ': (1 + 0.25) over (0.5 + 0.25 - ρ').
+    expect(released(1, 0.5, 0.25, 48_000, 84, LOOKAHEAD, 0)).toBe(Math.ceil(Math.log(1.25 / (0.75 - 43 * 72 * 2 ** -53)) / -Math.log(fastKeep(48_000))));
   });
 
-  /** The slow stage's frames to fall within the room, written from the derivation apart: its excess by frame `settled - 1` over the steady need, shrunk by its slowest keep. */
-  const slowFrames = (onset: number, steady: number, error: number, settled: number): number => {
-    const above = (onset + error) * (1 - (Math.exp(-1 / 4800) - 4 * 2 ** -53) ** settled) - steady;
-    const room = error - 9602 * 2 ** -53;
+  /** The lookahead of these tests: 1.5 ms at 48 kHz, 72 frames. */
+  const LOOKAHEAD = 72;
+  /** ρ', t and σ at 48 kHz and L, written apart: 43·L·u, (43·L + 3)·u and 2u·(4,800 + 1). */
+  const [AFTER, REMAINDER, STALL] = [43 * LOOKAHEAD * 2 ** -53, (43 * LOOKAHEAD + 3) * 2 ** -53, 9602 * 2 ** -53];
+  /** The slow stage's frames to fall within its room, written from the derivation apart: its excess by frame `settled - 1` over the held need, steady + D, shrunk by its slowest keep, within D_b - D + t. */
+  const slowFrames = (onset: number, steady: number, error: number, settled: number, excess: number): number => {
+    const above = (onset + error) * (1 - (Math.exp(-1 / 4800) - 4 * 2 ** -53) ** settled) - steady - excess;
+    const room = error - AFTER - STALL - REMAINDER - excess + REMAINDER;
     return above > room ? Math.ceil(Math.log(above / room) / -Math.log(Math.exp(-1 / 4800) + 4 * 2 ** -53)) : 0;
   };
-  /** The fast stage's frames, written apart. */
-  const fastFrames = (onset: number, steady: number, error: number): number => Math.ceil(Math.log((onset + error) / (steady + error)) / -Math.log(Math.exp(-1 / 2640) + 4 * 2 ** -53));
+  /** The fast stage's frames, to steady + ε - ρ', written apart. */
+  const fastFrames = (onset: number, steady: number, error: number): number => Math.ceil(Math.log((onset + error) / (steady + error - AFTER)) / -Math.log(Math.exp(-1 / 2640) + 4 * 2 ** -53));
 
   test("waits for the slow stage where the steady sine needs nothing, however small its onset", () => {
     // An onset of 1e-3 and an error of 1e-9: the slow stage, risen to about 1.7e-5 by frame 83,
     // falls to the error's room far later than the fast stage.
     const [onset, error] = [1e-3, 1e-9];
-    expect(slowFrames(onset, 0, error, 84)).toBeGreaterThan(fastFrames(onset, 0, error));
-    expect(released(onset, 0, error, 48_000, 84)).toBe(slowFrames(onset, 0, error, 84));
+    expect(slowFrames(onset, 0, error, 84, 0)).toBeGreaterThan(fastFrames(onset, 0, error));
+    expect(released(onset, 0, error, 48_000, 84, LOOKAHEAD, 0)).toBe(slowFrames(onset, 0, error, 84, 0));
   });
 
   test("counts the error on the onset the slow stage rises toward, to the frame", () => {
-    // An onset of 0.0010251088069542845 and an error of 1e-9: the slow stage decides at
-    // 46,978.009 frames, rounded up to 46,979; the onset less the error would give 46,977.9999,
-    // 46,978: the sign of the error shows in the frame.
-    const onset = 0.0010251088069542845;
-    expect(slowFrames(onset, 0, 1e-9, 84)).toBe(46_979);
-    expect(fastFrames(onset, 0, 1e-9)).toBeLessThan(46_979);
-    expect(released(onset, 0, 1e-9, 48_000, 84)).toBe(46_979);
-    expect(slowFrames(onset - 2e-9, 0, 1e-9, 84)).toBe(46_978);
+    // An onset of 0.001001120621827989 and an error of 1e-9: the slow stage decides at
+    // 46,866.003 frames, rounded up to 46,867; the onset less the error would give 46,865.994,
+    // 46,866: the sign of the error shows in the frame.
+    const onset = 0.001001120621827989;
+    expect(slowFrames(onset, 0, 1e-9, 84, 0)).toBe(46_867);
+    expect(fastFrames(onset, 0, 1e-9)).toBeLessThan(46_867);
+    expect(released(onset, 0, 1e-9, 48_000, 84, LOOKAHEAD, 0)).toBe(46_867);
+    expect(slowFrames(onset - 2e-9, 0, 1e-9, 84, 0)).toBe(46_866);
   });
 
   test("lets the fast stage decide where the slow stage is within its room already, and only there", () => {
     // A large error: the slow stage never leaves the room, the fast stage's frames decide.
-    expect(slowFrames(1, 0.5, 0.25, 84)).toBe(0);
-    expect(released(1, 0.5, 0.25, 48_000, 84)).toBe(fastFrames(1, 0.5, 0.25));
+    expect(slowFrames(1, 0.5, 0.25, 84, 0)).toBe(0);
+    expect(released(1, 0.5, 0.25, 48_000, 84, LOOKAHEAD, 0)).toBe(fastFrames(1, 0.5, 0.25));
     // The slow stage's excess a hair within its room needs no frame; a hair beyond, some.
     const rise = (1 - (Math.exp(-1 / 4800) - 4 * 2 ** -53) ** 84);
-    const room = 1e-3 - 9602 * 2 ** -53;
+    const room = 1e-3 - AFTER - STALL;
     const steadyAt = (1 + 1e-3) * rise - room;
-    expect(slowFrames(1, steadyAt * (1 + 1e-9), 1e-3, 84)).toBe(0);
-    expect(released(1, steadyAt * (1 + 1e-9), 1e-3, 48_000, 84)).toBe(fastFrames(1, steadyAt * (1 + 1e-9), 1e-3));
-    expect(slowFrames(1, steadyAt * (1 - 1e-9), 1e-3, 84)).toBeGreaterThan(0);
-    expect(released(1, steadyAt * (1 - 1e-9), 1e-3, 48_000, 84)).toBe(Math.max(fastFrames(1, steadyAt * (1 - 1e-9), 1e-3), slowFrames(1, steadyAt * (1 - 1e-9), 1e-3, 84)));
+    expect(slowFrames(1, steadyAt * (1 + 1e-9), 1e-3, 84, 0)).toBe(0);
+    expect(released(1, steadyAt * (1 + 1e-9), 1e-3, 48_000, 84, LOOKAHEAD, 0)).toBe(fastFrames(1, steadyAt * (1 + 1e-9), 1e-3));
+    expect(slowFrames(1, steadyAt * (1 - 1e-9), 1e-3, 84, 0)).toBeGreaterThan(0);
+    expect(released(1, steadyAt * (1 - 1e-9), 1e-3, 48_000, 84, LOOKAHEAD, 0)).toBe(Math.max(fastFrames(1, steadyAt * (1 - 1e-9), 1e-3), slowFrames(1, steadyAt * (1 - 1e-9), 1e-3, 84, 0)));
   });
 });
 
@@ -507,7 +521,9 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
         throw new Error(plan);
       }
       const own = RENDER_FORMATS.map((format) => {
-        const decayed = released(plan.onset, plan.steady, controlError(interpolatorOf("standard"), amplitude, 20_000, format, 72, 48_000) + margin, 48_000, 84);
+        const error = controlError(interpolatorOf("standard"), amplitude, 20_000, format, 72, 48_000) + margin;
+        const excess = error - afterStages(72) - slowStall(48_000) - releaseRemainder(72);
+        const decayed = released(plan.onset, plan.steady, error, 48_000, 84, 72, excess);
         return Math.max(plan.latency, 83 + decayed + 71);
       });
       expect(plan.start, String(amplitude)).toBe(Math.max(...own));
@@ -529,8 +545,11 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
       ["binary64-as-binary32", 1.601_387_502_498_968_7e-7, 5.389_284_741_940_907_1e-8],
       ["binary32", 2.054_395_187_312_361_81e-6, 1.894_272_046_875_616_97e-6],
     ] as const) {
-      expect(plan.allowances[format].below / below, format).toBeCloseTo(1, 12);
-      expect(plan.allowances[format].above / above, format).toBeCloseTo(1, 12);
+      // The literals predate the release's remainder t = (43·72 + 3)u (catch-up run 10, C02),
+      // which widens both sides by A·t, A = 1: written apart here and taken off.
+      const remainder = 3099 * 2 ** -53;
+      expect((plan.allowances[format].below - remainder) / below, format).toBeCloseTo(1, 12);
+      expect((plan.allowances[format].above - remainder) / above, format).toBeCloseTo(1, 12);
     }
   });
 });
@@ -667,4 +686,123 @@ describe("judgeLimited", { timeout: 60_000 }, () => {
       expect(judgeLimited(early, plan, "binary64")).toStrictEqual({ problems: [`not silent over its latency, ${String(delay)} frames`] });
     }
   });
+});
+
+/** A case of the planted stages: its rate, lookahead and held need, and what the plan derives for it. */
+interface Planted {
+  /** The sample rate, in hertz. */
+  readonly rate: number;
+  /** The lookahead, in frames. */
+  readonly lookahead: number;
+  /** The control error ε, the margin included. */
+  readonly error: number;
+  /** The frame from which the window holds no onset need, T1. */
+  readonly settled: number;
+  /** The onset's largest need. */
+  readonly onset: number;
+  /** The steady sine's need. */
+  readonly steady: number;
+  /** The held need's excess over steady planted, D: 0 or D_b. */
+  readonly excess: number;
+  /** D_b, the most the held need can exceed steady. */
+  readonly largest: number;
+  /** Whether the released reduction plus ρ' is within steady + ε at each frame after settled - 1. */
+  readonly within: readonly boolean[];
+}
+
+/**
+ * Both release stages planted at their worst held need at `rate`, with a lookahead of `ms`, the
+ * held need zero or `D_b` above steady: a literal model of the engine's stages (`decayed`,
+ * `approached`), in binary64, from the worst each can hold at frame `settled - 1`.
+ */
+function planted(rate: number, ms: number, zero: boolean): Planted {
+  const lookahead = Math.round((ms * rate) / 1000);
+  const output: ProtectedOutput = { ...OUTPUT, lookahead: ms };
+  const interpolator = interpolatorOf(output.detector);
+  const settled = interpolator.taps - 2 + lookahead + 2;
+  const error = controlError(interpolator, 1, 48_000, "binary64", lookahead, rate) + needMargin(output, rate);
+  // The held need's excess over steady: at most D_b, what ε holds but the rounding after the
+  // stages (ρ'), the slow stage's stall and the remainder t.
+  const largest = error - afterStages(lookahead) - slowStall(rate) - releaseRemainder(lookahead);
+  // The slow stage rises above steady in both: N01's regime (0.8906: onset 0.107, steady 0.0003).
+  const [onset, steady] = zero ? [0.2, 0] : [0.2, 1e-4];
+  const excess = zero ? 0 : largest;
+  const held = steady + excess;
+  const kFast = keep(fastRelease(), rate);
+  const step = 1 - keep(RELEASE_MS, rate);
+  let fast = onset + error;
+  let slow = (onset + error) * (1 - (keep(RELEASE_MS, rate) - 4 * 2 ** -53) ** settled);
+  const bound = steady + error - afterStages(lookahead);
+  const within: boolean[] = [];
+  // Sized by the release, never by released's answer: the return takes at most τ·ln(a/t),
+  // a ≤ 1 + ε and t ≥ 3u, below 36τ: 40 time constants and one.
+  for (let frame = 0; frame <= (40 * RELEASE_MS * rate) / 1000 + 1; frame++) {
+    // The slow stage held by its worst stall, σ above its exact path (its roundings' most).
+    within.push(Math.max(fast, slow + slowStall(rate)) <= bound);
+    fast = Math.max(held, fast * kFast);
+    slow = (held - slow) * step + slow;
+  }
+  return { rate, lookahead, error, settled, onset, steady, excess, largest, within };
+}
+
+describe("the zero held need", () => {
+  test("is zero exactly while the steady peak plus the error stays at or below the ceiling less 4u, a tie included", () => {
+    const at = ceiling() * (1 - 4 * 2 ** -53);
+    expect(heldIsZero(at - 1e-3, 1e-3)).toBe(true);
+    expect(heldIsZero(at, 0)).toBe(true);
+    // One ulp either side of the tie.
+    const view = new DataView(new ArrayBuffer(8));
+    view.setFloat64(0, at);
+    view.setBigUint64(0, view.getBigUint64(0) + 1n);
+    expect(heldIsZero(view.getFloat64(0), 0)).toBe(false);
+    view.setFloat64(0, at);
+    view.setBigUint64(0, view.getBigUint64(0) - 1n);
+    expect(heldIsZero(view.getFloat64(0), 0)).toBe(true);
+    // The error counts: the same peak, with an error that crosses the ceiling, is not zero.
+    expect(heldIsZero(at - 1e-3, 2e-3)).toBe(false);
+  });
+});
+
+describe("both release stages, planted at their worst held need", () => {
+  /** The rates of the test matrix. */
+  const RATES = matrixRates(JSON.parse(readFileSync(upTo("conformance/test-matrix.json"), "utf8")));
+
+  test.each(RATES.flatMap((rate) => [0.5, 1.5, 5].flatMap((ms) => [true, false].map((zero) => [rate, ms, zero] as const))))(
+    "at %i Hz and %f ms, the held need zero: %s, hold the released reduction within the steady need and the error from released's frame, and 2 frames at most after the first that holds",
+    (rate, ms, zero) => {
+      const { lookahead, error, settled, onset, steady, excess, within } = planted(rate, ms, zero);
+      const frames = released(onset, steady, error, rate, settled, lookahead, excess);
+      expect(within.slice(frames).filter((ok) => !ok)).toStrictEqual([]);
+      // It bites: the model's own first frame within lies at most 2 before, the rounding up and
+      // the keeps' 4u (a fraction of a frame) apart.
+      const first = within.indexOf(true);
+      expect(first).toBeGreaterThan(0);
+      expect(frames - first).toBeLessThanOrEqual(2);
+    },
+    60_000,
+  );
+
+  test("refuses the conditions it replaces: the slow stage falling toward steady, the fast toward steady + ε, and ρ' spent twice", () => {
+    // Each cheat's frames, from released's formulas before catch-up run 10 (C02) and option A.
+    const cheats: Record<string, (chosen: Planted) => number> = {
+      "toward steady": (chosen) => {
+        const fast = Math.ceil(Math.log((chosen.onset + chosen.error) / (chosen.steady + chosen.error)) / -Math.log(fastKeep(chosen.rate)));
+        const above = (chosen.onset + chosen.error) * (1 - slowKeep(chosen.rate) ** chosen.settled) - chosen.steady;
+        const room = chosen.error - slowStall(chosen.rate);
+        return Math.max(fast, Math.ceil(Math.log(Math.max(above, room) / room) / -Math.log(slowFallKeep(chosen.rate))));
+      },
+      // The stages ending at steady + ε, as if the Hann mean and the gain rounded nothing after
+      // them: ρ' spent by the stages and again after.
+      "ρ' twice": (chosen) => {
+        const fast = Math.ceil(Math.log((chosen.onset + chosen.error) / (chosen.steady + chosen.error)) / -Math.log(fastKeep(chosen.rate)));
+        const above = (chosen.onset + chosen.error) * (1 - slowKeep(chosen.rate) ** chosen.settled) - chosen.steady - chosen.excess;
+        const room = chosen.largest - chosen.excess + releaseRemainder(chosen.lookahead) + afterStages(chosen.lookahead);
+        return Math.max(fast, Math.ceil(Math.log(Math.max(above, room) / room) / -Math.log(slowFallKeep(chosen.rate))));
+      },
+    };
+    const cases = [8000, 48_000, 384_000].flatMap((rate) => [0.5, 5].flatMap((ms) => [true, false].map((zero) => planted(rate, ms, zero))));
+    for (const [name, frames] of Object.entries(cheats)) {
+      expect(cases.some((chosen) => chosen.within.slice(frames(chosen)).includes(false)), name).toBe(true);
+    }
+  }, 60_000);
 });
