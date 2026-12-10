@@ -161,7 +161,7 @@ pub(crate) fn system(root: std::path::PathBuf) -> SystemRunner {
     SystemRunner {
         root,
         env: &HERMETIC,
-        jobs: None,
+        jobs: Ok(None),
     }
 }
 

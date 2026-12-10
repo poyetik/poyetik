@@ -399,7 +399,7 @@ fn derives_the_mutation_jobs_from_a_cap_of_the_threads() {
 }
 
 #[test]
-fn refuses_a_cap_of_the_threads_it_cannot_read_before_any_command() {
+fn refuses_a_cap_of_the_threads_it_cannot_read_before_any_command_that_starts_a_tool() {
     for (jobs, shown) in [("0", "0"), ("7", "7"), ("2\u{1b}[31m", "2\\u{1b}[31m")] {
         let mut fake = Fake {
             jobs: Some(jobs.to_owned()),
@@ -420,12 +420,53 @@ fn refuses_a_cap_of_the_threads_it_cannot_read_before_any_command() {
             (
                 String::new(),
                 format!(
-                    "error: XTASK_JOBS=\"{shown}\" is not a whole number from 1 to 6, the machine's threads (see: cargo xtask help)\n"
+                    "error: XTASK_JOBS=\"{shown}\" is not a whole number from 1 to 6 (the machine's threads) written in decimal digits alone, with no sign, space or leading zero (see: cargo xtask help)\n"
                 )
             ),
             "{jobs:?}: one line, the value escaped"
         );
         assert_eq!(fake.ran, Vec::<String>::new(), "{jobs:?}: no command");
+        // The refusal's hint runs in the state that gives it: the usage prints, whole.
+        let mut usage = Fake {
+            jobs: Some(jobs.to_owned()),
+            ..passing()
+        };
+        let (mut usage_out, mut usage_err) = (Vec::new(), Vec::new());
+        assert_eq!(
+            run_cli(
+                &["help".to_owned()],
+                &mut usage,
+                &mut usage_out,
+                &mut usage_err
+            ),
+            0,
+            "{jobs:?}: the hint's command"
+        );
+        assert_eq!(
+            (
+                String::from_utf8(usage_out).expect("UTF-8"),
+                String::from_utf8(usage_err).expect("UTF-8")
+            ),
+            (format!("{USAGE}\n"), String::new()),
+            "{jobs:?}: the usage, whole"
+        );
+        // The commit-msg hook starts no tool: a commit is never refused for the cap.
+        let mut message = Fake {
+            jobs: Some(jobs.to_owned()),
+            ..passing()
+        };
+        let (mut message_out, mut message_err) = (Vec::new(), Vec::new());
+        assert_eq!(
+            run_cli(
+                &["commit-msg".to_owned(), "COMMIT_EDITMSG".to_owned()],
+                &mut message,
+                &mut message_out,
+                &mut message_err
+            ),
+            0,
+            "{jobs:?}: a valid message accepted: {}",
+            String::from_utf8_lossy(&message_err)
+        );
     }
 }
 
@@ -1059,7 +1100,7 @@ fn tells_a_refused_option_of_a_real_bless_as_a_usage_error_with_its_reason() {
     let mut runner = SystemRunner {
         root: root.to_path_buf(),
         env,
-        jobs: None,
+        jobs: Ok(None),
     };
     let mut out = Vec::new();
     let failure = run_steps(
@@ -1331,10 +1372,35 @@ fn checks_the_conformance_against_the_record_on_main() {
     );
 }
 
+/// Whether a command starts a tool of the checks, written apart from
+/// `Task::starts_tools`: the match names every `Task`, so a command added does not
+/// compile here until it is classed.
+const fn starts_tools_by_class(task: &super::Task) -> bool {
+    match task {
+        super::Task::Check(_)
+        | super::Task::CheckGates
+        | super::Task::CheckNative
+        | super::Task::CheckLight
+        | super::Task::CheckPart(_)
+        | super::Task::Mutants(_)
+        | super::Task::Bless(_)
+        | super::Task::BlessBenchmarks
+        | super::Task::PrePush(_) => true,
+        // They start no tool of the checks: they list, read a message or the event of
+        // CI, install CI's system packages, or print the usage.
+        super::Task::List(_)
+        | super::Task::ListParts
+        | super::Task::CommitMsg(_)
+        | super::Task::CiParts(..)
+        | super::Task::AptInstall
+        | super::Task::Help => false,
+    }
+}
+
 #[test]
 fn every_command_that_starts_tools_runs_the_preflight_first() {
-    // A law over the closed set of commands: the match below names every `Task`, so a
-    // command added does not compile here until it is classed, and the count of the
+    // A law over the closed set of commands: `starts_tools_by_class` names every `Task`,
+    // so a command added does not compile here until it is classed, and the count of the
     // commands met holds every class to a command line of its own.
     let commands: [&[&str]; 19] = [
         &["check"],
@@ -1367,25 +1433,12 @@ fn every_command_that_starts_tools_runs_the_preflight_first() {
             .insert("crates/xtask/src/lib.rs".to_owned(), String::new());
         let os: Vec<OsString> = args.iter().map(OsString::from).collect();
         let task = super::task(&os, &mut fake).expect("a command");
-        let starts_tools = match task {
-            super::Task::Check(_)
-            | super::Task::CheckGates
-            | super::Task::CheckNative
-            | super::Task::CheckLight
-            | super::Task::CheckPart(_)
-            | super::Task::Mutants(_)
-            | super::Task::Bless(_)
-            | super::Task::BlessBenchmarks
-            | super::Task::PrePush(_) => true,
-            // They start no tool of the checks: they list, read a message or the event of
-            // CI, install CI's system packages, or print the usage.
-            super::Task::List(_)
-            | super::Task::ListParts
-            | super::Task::CommitMsg(_)
-            | super::Task::CiParts(..)
-            | super::Task::AptInstall
-            | super::Task::Help => false,
-        };
+        let starts_tools = starts_tools_by_class(&task);
+        assert_eq!(
+            task.starts_tools(),
+            starts_tools,
+            "{command:?}: a cap it cannot read is refused for it alone"
+        );
         let discriminant = core::mem::discriminant(&task);
         if !met.contains(&discriminant) {
             met.push(discriminant);

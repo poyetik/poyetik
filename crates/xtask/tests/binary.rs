@@ -136,11 +136,28 @@ mod tests {
         assert_eq!(
             text(&output.stderr),
             format!(
-                "error: XTASK_JOBS=\"0\" is not a whole number from 1 to {machine}, the machine's threads (see: cargo xtask help)\n"
+                "error: XTASK_JOBS=\"0\" is not a whole number from 1 to {machine} (the machine's threads) written in decimal digits alone, with no sign, space or leading zero (see: cargo xtask help)\n"
             ),
             "one line on stderr, naming the variable and its value"
         );
         assert!(output.stdout.is_empty(), "nothing on stdout");
+    }
+
+    #[test]
+    fn prints_its_usage_under_a_cap_of_its_threads_it_cannot_read() {
+        // The refusal's hint, `cargo xtask help`, runs in the state that gives the refusal.
+        let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .arg("help")
+            .env("XTASK_JOBS", "0")
+            .output()
+            .expect("the binary runs");
+        assert_eq!(output.status.code(), Some(0_i32), "the usage prints");
+        assert_eq!(
+            text(&output.stdout),
+            format!("{}\n", xtask::USAGE),
+            "the usage, whole"
+        );
+        assert!(output.stderr.is_empty(), "nothing on stderr");
     }
 
     #[test]

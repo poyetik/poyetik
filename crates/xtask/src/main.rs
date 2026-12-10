@@ -16,7 +16,7 @@ fn main() -> ExitCode {
     let mut runner = xtask::SystemRunner {
         root,
         env: &[],
-        jobs: std::env::var_os(xtask::JOBS_VARIABLE),
+        jobs: xtask::read_jobs_cap(std::env::var_os(xtask::JOBS_VARIABLE).as_deref()),
     };
     ExitCode::from(xtask::cli(
         &args,

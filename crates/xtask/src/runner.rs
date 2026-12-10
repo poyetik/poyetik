@@ -242,7 +242,8 @@ pub trait Runner {
     /// # Errors
     ///
     /// The reason [`jobs_cap`] gives when the variable holds anything but a whole number
-    /// from 1 to the machine's threads.
+    /// from 1 to the machine's threads written in decimal digits alone, with no sign, space
+    /// or leading zero.
     fn jobs_cap(&mut self) -> Result<Option<NonZeroUsize>, String>;
 
     /// What the environment holds that could change cargo from outside the repository.
@@ -344,14 +345,17 @@ pub fn jobs_cap(
     value
         .to_str()
         .filter(|text| {
-            !text.starts_with('0') && !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+            !text.starts_with('0')
+                && !text.is_empty()
+                && text.bytes().all(|byte| byte.is_ascii_digit())
         })
         .and_then(|text| text.parse::<NonZeroUsize>().ok())
         .filter(|cap| *cap <= machine)
         .map(Some)
         .ok_or_else(|| {
             format!(
-                "{JOBS_VARIABLE}=\"{}\" is not a whole number from 1 to {machine}, the machine's threads",
+                "{JOBS_VARIABLE}=\"{}\" is not a whole number from 1 to {machine} (the machine's \
+                 threads) written in decimal digits alone, with no sign, space or leading zero",
                 value.display()
             )
         })
@@ -398,6 +402,16 @@ pub fn width_args(cmd: &Cmd, width: NonZeroUsize) -> Vec<String> {
     }
 }
 
+/// The cap `value` of [`JOBS_VARIABLE`] sets on this machine ([`jobs_cap`] at its threads),
+/// read once, as `main` reads it from xtask's own environment for [`SystemRunner::jobs`].
+///
+/// # Errors
+///
+/// The reason [`jobs_cap`] gives.
+pub fn read_jobs_cap(value: Option<&std::ffi::OsStr>) -> Result<Option<NonZeroUsize>, String> {
+    jobs_cap(value, machine_threads())
+}
+
 /// The threads of the machine (at least one).
 fn machine_threads() -> NonZeroUsize {
     std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN)
@@ -412,10 +426,12 @@ pub struct SystemRunner {
     /// checks, which keep the user's git configuration (`safe.directory`, for one); a
     /// test's runner sets those that keep git from reading the machine's configuration.
     pub env: &'static [(&'static str, &'static str)],
-    /// The value of [`JOBS_VARIABLE`] it runs under, as `main` reads it from xtask's own
-    /// environment (`None` when unset): read once, so that a test sets it without touching the
-    /// process's environment.
-    pub jobs: Option<std::ffi::OsString>,
+    /// The cap of [`JOBS_VARIABLE`] it runs under ([`read_jobs_cap`]), read once from xtask's
+    /// own environment by `main`, so that a test sets it without touching the process's
+    /// environment: none when unset, and the reason when it cannot be read, which
+    /// [`cli`](crate::cli::cli) refuses for every command that starts a tool of the checks,
+    /// so that only a command that starts none runs under it, uncapped.
+    pub jobs: Result<Option<NonZeroUsize>, String>,
 }
 
 /// The variables under which a test runs git without the machine's configuration.
@@ -792,18 +808,16 @@ impl SystemRunner {
             .map(|named| PathBuf::from(named.trim()))
     }
 
-    /// The process of `cmd`, ready to start: [`command`] in its directory below the root,
-    /// with its arguments and its own variables ([`Cmd::env`]).
     /// The command `cmd` as it starts: its program, arguments and variables, and under a cap
     /// ([`JOBS_VARIABLE`]) the [`WIDTH_VARIABLES`] at its [`width`] and its [`width_args`];
-    /// a cap that cannot be read sets none, [`cli`](crate::cli::cli) refusing it before any
-    /// command.
+    /// a cap that could not be read sets none, since only a command that starts no tool of the
+    /// checks runs under one ([`SystemRunner::jobs`]).
     fn started(&self, cmd: &Cmd) -> Command {
         let mut started = command(cmd.program, &cmd.dir.under(&self.root), self.env);
         let _set = started
             .args(&cmd.args)
             .envs(cmd.env.iter().map(|(name, value)| (*name, value.as_str())));
-        if let Ok(Some(cap)) = jobs_cap(self.jobs.as_deref(), machine_threads()) {
+        if let Ok(Some(cap)) = self.jobs {
             let width = width(cmd, cap);
             let shown = width.to_string();
             let _sized = started
@@ -943,14 +957,16 @@ impl Runner for SystemRunner {
     }
 
     fn parallelism(&mut self) -> NonZeroUsize {
-        self.jobs_cap()
+        self.jobs
+            .as_ref()
             .ok()
+            .copied()
             .flatten()
             .unwrap_or_else(machine_threads)
     }
 
     fn jobs_cap(&mut self) -> Result<Option<NonZeroUsize>, String> {
-        jobs_cap(self.jobs.as_deref(), machine_threads())
+        self.jobs.clone()
     }
 
     /// The time since the first reading of the process (`CLOCK_ORIGIN`).

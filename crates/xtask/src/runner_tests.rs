@@ -97,7 +97,7 @@ fn finds_npm_s_global_configuration_by_the_node_that_runs() {
     let mut runner = SystemRunner {
         root: dir.path(),
         env: &PROGRAMS_BELOW,
-        jobs: None,
+        jobs: Ok(None),
     };
     for (said, found) in [
         (
@@ -133,7 +133,7 @@ fn leads_the_library_paths_into_the_target_directory_and_the_toolchain_it_resolv
     let mut runner = SystemRunner {
         root: dir.path(),
         env: &PROGRAMS_BELOW,
-        jobs: None,
+        jobs: Ok(None),
     };
     let resolved = |below: &str| std::fs::canonicalize(dir.join(below)).expect("resolved");
     let fallbacks = |home: &str| {
@@ -1103,7 +1103,8 @@ fn reads_a_cap_of_the_threads_as_a_whole_number_up_to_the_machine_s_alone() {
         assert_eq!(
             cap(refused),
             Err(format!(
-                "XTASK_JOBS=\"{refused}\" is not a whole number from 1 to 8, the machine's threads"
+                "XTASK_JOBS=\"{refused}\" is not a whole number from 1 to 8 (the machine's threads) \
+                 written in decimal digits alone, with no sign, space or leading zero"
             )),
             "{refused:?}"
         );
@@ -1111,7 +1112,8 @@ fn reads_a_cap_of_the_threads_as_a_whole_number_up_to_the_machine_s_alone() {
     assert_eq!(
         crate::jobs_cap(Some(std::ffi::OsStr::from_bytes(b"3\xff")), threads(8)),
         Err(
-            "XTASK_JOBS=\"3\u{fffd}\" is not a whole number from 1 to 8, the machine's threads"
+            "XTASK_JOBS=\"3\u{fffd}\" is not a whole number from 1 to 8 (the machine's threads) \
+             written in decimal digits alone, with no sign, space or leading zero"
                 .to_owned()
         ),
         "not UTF-8"
@@ -1185,42 +1187,63 @@ fn sizes_every_command_it_starts_under_a_cap_and_none_without_one() {
         ],
         Dir::Root,
     );
-    let runner = |jobs: Option<&str>| SystemRunner {
-        jobs: jobs.map(OsString::from),
+    let runner = |jobs: Result<Option<core::num::NonZeroUsize>, String>| SystemRunner {
+        jobs,
         ..system(fixture("coverage-locality"))
     };
+    // The cap is held as read, so any width holds on any machine, one of one thread too.
     assert_eq!(
-        runner(Some("2")).capture(&shown),
+        runner(Ok(Some(threads(2)))).capture(&shown),
         Ok("2 2 2 2".to_owned()),
         "each variable at the cap"
     );
     assert_eq!(
-        runner(Some("2")).parallelism().get(),
+        runner(Ok(Some(threads(2)))).parallelism().get(),
         2,
         "the cap is the threads of the checks"
     );
-    // Without a cap, or with one it cannot read, each variable is whatever this test's own
-    // process holds: a check run under a cap passes them to its tests.
+    // Without a cap, or with one it could not read (under which only a command that starts
+    // no tool of the checks runs), each variable is whatever this test's own process holds:
+    // a check run under a cap passes them to its tests.
     let inherited = crate::WIDTH_VARIABLES
         .map(|name| std::env::var(name).unwrap_or_else(|_| "unset".to_owned()))
         .join(" ");
-    for jobs in [None, Some("0"), Some("two")] {
+    for jobs in [Ok(None), Err("refused".to_owned())] {
         assert_eq!(
-            runner(jobs).capture(&shown),
+            runner(jobs.clone()).capture(&shown),
             Ok(inherited.clone()),
             "{jobs:?}"
         );
         assert_eq!(
-            runner(jobs).parallelism(),
+            runner(jobs.clone()).parallelism(),
             std::thread::available_parallelism().expect("the machine's threads"),
             "{jobs:?}: the machine's threads"
         );
+        assert_eq!(
+            runner(jobs.clone()).jobs_cap(),
+            jobs,
+            "as read, for the cli"
+        );
     }
+}
+
+#[test]
+fn reads_a_cap_at_the_machine_s_threads() {
+    let machine = std::thread::available_parallelism().expect("the machine's threads");
     assert_eq!(
-        runner(Some("0")).jobs_cap().map_err(|_| ()),
-        Err(()),
-        "refused, for the cli"
+        crate::read_jobs_cap(Some(std::ffi::OsStr::new("0"))),
+        Err(format!(
+            "XTASK_JOBS=\"0\" is not a whole number from 1 to {machine} (the machine's threads) \
+             written in decimal digits alone, with no sign, space or leading zero"
+        )),
+        "the machine's threads in the reason"
     );
+    assert_eq!(
+        crate::read_jobs_cap(Some(std::ffi::OsStr::new("1"))),
+        Ok(Some(core::num::NonZeroUsize::MIN)),
+        "one thread, on any machine"
+    );
+    assert_eq!(crate::read_jobs_cap(None), Ok(None), "unset");
 }
 
 #[test]
@@ -1269,7 +1292,7 @@ fn caps_stryker_by_its_concurrency_and_nothing_else_by_an_argument() {
 fn adds_no_argument_to_a_command_other_than_stryker_under_a_cap() {
     let shown = Cmd::new("sh", &["-c", "printf '%s|' \"$@\"", "sh", "a"], Dir::Root);
     let mut capped = SystemRunner {
-        jobs: Some(OsString::from("3")),
+        jobs: Ok(Some(threads(3))),
         ..system(fixture("coverage-locality"))
     };
     assert_eq!(
