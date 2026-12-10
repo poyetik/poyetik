@@ -11,7 +11,7 @@ use proptest::test_runner::{TestCaseError, TestError};
 
 use crate::generate::{rate_terms, small_size, u64_edges};
 use crate::heap_operations_during;
-use crate::matrix::{image_indices, image_rates, image_sizes};
+use crate::matrix::{image_indices, image_rates, image_sizes, shutters};
 use crate::runner::runner;
 
 /// The random cases of [`check_laws`] beyond the matrix: each a rate, a size and up to
@@ -85,9 +85,29 @@ fn render_into(
     at: &str,
     how: &str,
 ) -> Result<(), String> {
-    let context = RenderContext::live(rate);
-    let instant = Instant::of_image(rate, index);
-    let operations = (seams.count)(&mut || visual.render(instant, &context, image))
+    render_in(
+        seams,
+        &RenderContext::live(rate),
+        visual,
+        image,
+        index,
+        at,
+        how,
+    )
+}
+
+/// [`render_into`] in `context`: image `index` of its rate, under its shutter.
+fn render_in(
+    seams: Seams,
+    context: &RenderContext,
+    visual: &mut dyn VisualBox,
+    image: &mut Image,
+    index: ImageIndex,
+    at: &str,
+    how: &str,
+) -> Result<(), String> {
+    let instant = Instant::of_image(context.rate(), index);
+    let operations = (seams.count)(&mut || visual.render(instant, context, image))
         .map_err(|error| format!("{error} while rendering{how} at {at}"))?;
     if operations == 0 {
         Ok(())
@@ -455,7 +475,46 @@ fn check_at(
         }
     }
     check_alone(make, seams, rate, size, &references)?;
+    // Last, so that a box breaking another law is refused by that law's name first.
+    check_shutters(make, seams, rate, size, &references)?;
     Ok(references.into_iter().map(|(_, image)| image).collect())
+}
+
+/// Checks the temporal support law at one rate and size: every box renders its instant alone
+/// (the only temporal support there is, `spec/visual-design.md`, section 11), so one instance's
+/// bits under every shutter of the matrix are `references`' bits, rendered under a closed one,
+/// and a box reading the shutter is refused.
+fn check_shutters(
+    make: &Factory<'_>,
+    seams: Seams,
+    rate: ImageRate,
+    size: ImageSize,
+    references: &[(ImageIndex, Image)],
+) -> Result<(), String> {
+    let mut shuttered = make();
+    for (index, reference) in references {
+        let at = place(rate, size, *index);
+        for shutter in shutters() {
+            let (open, period) = (shutter.numerator(), shutter.denominator());
+            let how = format!(", its shutter {open}/{period},");
+            let mut image = allocated(seams, size, &at, &how)?;
+            render_in(
+                seams,
+                &RenderContext::new(rate, shutter),
+                shuttered.as_mut(),
+                &mut image,
+                *index,
+                &at,
+                &how,
+            )?;
+            if !same_bits(&image, reference) {
+                return Err(format!(
+                    "temporal support: a box that renders its instant alone renders other bits under the shutter {open}/{period} at {at}"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Checks the history law at one rate and size: every image of `references`, each rendered

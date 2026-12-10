@@ -4,7 +4,7 @@
 //! `conformance/visual/test-matrix.json` holds the same values for every other reader, and
 //! `conformance/test-matrix.json` those of a hint's tests; a test checks that they stay equal.
 
-use visual_core::{ImageIndex, ImageRate, ImageSize};
+use visual_core::{ImageIndex, ImageRate, ImageSize, Shutter};
 
 /// Image rates, as reduced fractions.
 ///
@@ -35,6 +35,19 @@ pub const IMAGE_SIZES: [(u32, u32); 6] = [
 /// Image indices: the first images, the end of a second at 60 images per second, a long
 /// run, and the last index.
 pub const IMAGE_INDICES: [u64; 6] = [0, 1, 2, 59, 1_000_000, u64::MAX];
+
+/// Shutters, as shares of the image period: closed, half open, fully open, and a third, a share
+/// no binary fraction holds (`spec/visual-design.md`, section 11).
+pub const SHUTTERS: [(u32, u32); 4] = [(0, 1), (1, 2), (1, 1), (1, 3)];
+
+/// [`SHUTTERS`] as checked shutters.
+#[must_use]
+pub fn shutters() -> Vec<Shutter> {
+    SHUTTERS
+        .iter()
+        .filter_map(|&(numerator, denominator)| Shutter::new(numerator, denominator).ok())
+        .collect()
+}
 
 /// [`IMAGE_RATES`] as checked image rates.
 #[must_use]

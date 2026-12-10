@@ -124,6 +124,8 @@ enum Fault {
     /// Its first value is 1 once it has rendered an image, at an index of the matrix neither
     /// its first nor its last: only an instance rendering such an image alone shows it.
     ChangesInTheMiddleAfterRendering,
+    /// It reads its context's shutter: one value changes when the shutter is open.
+    ReadsTheShutter,
 }
 
 /// A box with one fault, otherwise like [`Good`].
@@ -199,7 +201,8 @@ impl Faulty {
             | Fault::TraceFromTheLastSize
             | Fault::Subnormal
             | Fault::NegativeZero
-            | Fault::ChangesInTheMiddleAfterRendering => false,
+            | Fault::ChangesInTheMiddleAfterRendering
+            | Fault::ReadsTheShutter => false,
         };
         if allocates {
             drop(core::hint::black_box(vec![0_u8; 16]));
@@ -242,7 +245,8 @@ impl Faulty {
             | Fault::TraceFromTheLastSize
             | Fault::Subnormal
             | Fault::NegativeZero
-            | Fault::ChangesInTheMiddleAfterRendering => false,
+            | Fault::ChangesInTheMiddleAfterRendering
+            | Fault::ReadsTheShutter => false,
         };
         Some(odd)
     }
@@ -284,7 +288,8 @@ impl Faulty {
             | Fault::TraceFromTheLastSize
             | Fault::Subnormal
             | Fault::NegativeZero
-            | Fault::ChangesInTheMiddleAfterRendering => None,
+            | Fault::ChangesInTheMiddleAfterRendering
+            | Fault::ReadsTheShutter => None,
         }
     }
 }
@@ -349,6 +354,7 @@ impl VisualBox for Faulty {
             | Fault::NotANumberAfterAnotherSize
             | Fault::TraceAfterAnotherSize
             | Fault::TraceFromTheLastSize => None,
+            Fault::ReadsTheShutter => (!context.shutter().is_closed()).then_some(0.75),
             Fault::ChangesInTheMiddleAfterRendering => (self.rendered > 1
                 && IMAGE_INDICES.first() != Some(&index.0)
                 && IMAGE_INDICES.last() != Some(&index.0))
@@ -442,7 +448,8 @@ impl VisualBox for Faulty {
             | Fault::NotANumberAfterAnotherSize
             | Fault::Subnormal
             | Fault::NegativeZero
-            | Fault::ChangesInTheMiddleAfterRendering => self.good.trace(at, context, point),
+            | Fault::ChangesInTheMiddleAfterRendering
+            | Fault::ReadsTheShutter => self.good.trace(at, context, point),
         }
     }
 }
@@ -501,6 +508,19 @@ fn catches_a_box_whose_bits_change_once_it_has_rendered() {
             "history: rendering the images before it changes the bits at rate 1/1, size 1x1, image 1"
                 .to_owned()
         )
+    );
+}
+
+#[test]
+fn catches_a_box_that_reads_the_shutter() {
+    // Refused at the first open shutter of the matrix, at its first image.
+    assert_eq!(
+        verdict(Fault::ReadsTheShutter),
+        Err(
+            "temporal support: a box that renders its instant alone renders other bits under the shutter 1/2 at rate 1/1, size 1x1, image 0"
+                .to_owned()
+        ),
+        "the shutter read"
     );
 }
 
@@ -614,7 +634,12 @@ fn catches_each_broken_law() {
 /// to, each with a fault the laws must refuse: a box keeping state across a change of instant
 /// or of size, or right only at some rates. A new input of the contract comes with its
 /// fault here (a convention, reviewed: no tool lists the contract's inputs).
-const CONTRACT_INPUTS: [(&str, Fault, &str); 4] = [
+const CONTRACT_INPUTS: [(&str, Fault, &str); 5] = [
+    (
+        "context's shutter",
+        Fault::ReadsTheShutter,
+        "temporal support: ",
+    ),
     (
         "instant",
         Fault::NotANumberForwardAfterGoingBack,
