@@ -31,6 +31,23 @@ export interface BoxBenchmark {
   readonly patch: Patch;
   /** The same patch without it. */
   readonly without: Patch;
+  /** A ramp of one of its parameters stamped at frame 0, so that it renders by its driven body; none for its steady body. */
+  readonly driven?: Ramp;
+}
+
+/**
+ * A parameter's ramp stamped at frame 0 of a benchmark's render, before its counted blocks:
+ * a ramp longer than {@link BLOCKS} blocks drives the box in every one of them.
+ */
+export interface Ramp {
+  /** The box, by its id in the patch. */
+  readonly box: number;
+  /** The parameter, by its name. */
+  readonly name: string;
+  /** The value it ramps to. */
+  readonly value: number;
+  /** Its duration, in microseconds. */
+  readonly ramp: bigint;
 }
 
 /** Blocks rendered per box benchmark: enough for every phase of a slow sine to vary its cost. */
@@ -38,7 +55,8 @@ export const BLOCKS = 64;
 
 /**
  * Every box benchmark: each box type of the engine at representative settings (low and
- * high rates and frequencies, a constant sine; an output fed or not). Adding a box type
+ * high rates and frequencies, a constant sine; an output fed or not), and each box type with
+ * parameters by its driven body too, a parameter ramped across every block. Adding a box type
  * adds its benchmarks here (spec/benchmarks.md, "Adding a benchmark"). The patches are
  * written out whole, so that each is read as it is.
  */
@@ -70,6 +88,24 @@ export const BOX_BENCHMARKS: readonly BoxBenchmark[] = [
     rate: 44_100,
     patch: { format: 1, nodes: [{ id: 1, box: "osc~", params: { frequency: 0 } }], connections: [] },
     without: { format: 1, nodes: [], connections: [] },
+  },
+  {
+    box: "osc~",
+    setting: "440 Hz ramped to 880 Hz over its blocks at 48 kHz",
+    rate: 48_000,
+    patch: { format: 1, nodes: [{ id: 1, box: "osc~", params: { frequency: 440 } }], connections: [] },
+    without: { format: 1, nodes: [], connections: [] },
+    // 100 ms, past the 4096 frames (85.3 ms) of its blocks.
+    driven: { box: 1, name: "frequency", value: 880, ramp: 100_000n },
+  },
+  {
+    box: "osc~",
+    setting: "1000 Hz ramped to 3000 Hz over its blocks at 8 kHz",
+    rate: 8000,
+    patch: { format: 1, nodes: [{ id: 1, box: "osc~", params: { frequency: 1000 } }], connections: [] },
+    without: { format: 1, nodes: [], connections: [] },
+    // 600 ms, past the 4096 frames (512 ms) of its blocks.
+    driven: { box: 1, name: "frequency", value: 3000, ramp: 600_000n },
   },
   {
     box: "dac~",
@@ -287,11 +323,15 @@ export function forBenchmark<T>(name: string, work: () => T): T {
 
 /**
  * The instructions of {@link BLOCKS} blocks of `patch` computed in `precision` and given as
- * binary32, as the `AudioWorklet` renders it, in a fresh instance.
+ * binary32, as the `AudioWorklet` renders it, in a fresh instance, `driven` stamped first,
+ * uncounted, when there is one.
  */
-function blocksOf(module: WebAssembly.Module, patch: Patch, rate: number, precision: Precision): bigint {
+function blocksOf(module: WebAssembly.Module, patch: Patch, rate: number, precision: Precision, driven?: Ramp): bigint {
   const instance = new CountedInstance(module);
   instance.load(patchBytes(patch), rate, givenAsBinary32(precision));
+  if (driven !== undefined) {
+    instance.ramp(driven.box, driven.name, driven.value, driven.ramp);
+  }
   return instance.process(BLOCKS);
 }
 
@@ -301,8 +341,8 @@ function blocksOf(module: WebAssembly.Module, patch: Patch, rate: number, precis
  * @throws {CountError} naming it when the engine refuses a patch.
  * @throws {RangeError} naming it when the patch without it costs more than the patch holding it.
  */
-function difference(module: WebAssembly.Module, benchmark: { readonly patch: Patch; readonly without: Patch; readonly rate: number }, precision: Precision, name: string): number {
-  const [holding, without] = forBenchmark(name, () => [blocksOf(module, benchmark.patch, benchmark.rate, precision), blocksOf(module, benchmark.without, benchmark.rate, precision)]);
+function difference(module: WebAssembly.Module, benchmark: { readonly patch: Patch; readonly without: Patch; readonly rate: number; readonly driven?: Ramp }, precision: Precision, name: string): number {
+  const [holding, without] = forBenchmark(name, () => [blocksOf(module, benchmark.patch, benchmark.rate, precision, benchmark.driven), blocksOf(module, benchmark.without, benchmark.rate, precision)]);
   const cost = holding - without;
   if (cost < 0n) {
     throw new RangeError(`${name}: the patch without it costs ${String(-cost)} instructions more than the patch holding it`);
@@ -390,10 +430,12 @@ export interface Runs {
 export function runsOf(name: string, boxes: readonly BoxBenchmark[], mixes: readonly MixBenchmark[], patches: readonly PatchBenchmark[], sizes: readonly number[]): Runs | undefined {
   for (const precision of PRECISIONS) {
     const box = boxes.find((benchmark) => boxName({ box: benchmark.box, precision, setting: benchmark.setting }) === name);
+    if (box !== undefined) {
+      return { counted: (module) => blocksOf(module, box.patch, box.rate, precision, box.driven), subtracted: (module) => blocksOf(module, box.without, box.rate, precision) };
+    }
     const mix = mixes.find((benchmark) => mixName({ precision, setting: benchmark.setting }) === name);
-    const differenced = box ?? mix;
-    if (differenced !== undefined) {
-      return { counted: (module) => blocksOf(module, differenced.patch, differenced.rate, precision), subtracted: (module) => blocksOf(module, differenced.without, differenced.rate, precision) };
+    if (mix !== undefined) {
+      return { counted: (module) => blocksOf(module, mix.patch, mix.rate, precision), subtracted: (module) => blocksOf(module, mix.without, mix.rate, precision) };
     }
     const patch = patches.find((benchmark) => patchName({ precision, setting: benchmark.setting }) === name);
     if (patch !== undefined) {

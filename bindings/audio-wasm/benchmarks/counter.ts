@@ -4,6 +4,9 @@
 // renders every conformance case through both): only the counter is added.
 import { explanation, readExports, succeeded, type Exports } from "../ts/abi.ts";
 import { RENDER_FORMATS, type RenderFormat } from "../ts/engine.ts";
+
+/** What `engine_param` returns when it refuses a parameter (`u32::MAX`). */
+const NO_HANDLE = 0xff_ff_ff_ff;
 import { COUNTER, instrument } from "@poyetik/wasm-build/instrument";
 
 /** Thrown when the instrumented module has no counter, or refuses a patch. */
@@ -78,6 +81,26 @@ export class CountedInstance {
       throw new CountError(`the engine refused the patch: ${new TextDecoder().decode(explanation(this.#exports))}`);
     }
     return instructions;
+  }
+
+  /**
+   * Stamps, at frame 0 of the loaded render, the parameter `name` of the box `box` ramping to
+   * `value` over `ramp` microseconds (`engine_param`, `engine_change`), uncounted: what a
+   * block of a box driven by the ramp costs is counted by the blocks rendered after it.
+   * @throws {CountError} with the engine's explanation when it refuses the parameter, or
+   * naming the change when it refuses the change.
+   */
+  ramp(box: number, name: string, value: number, ramp: bigint): void {
+    const bytes = new TextEncoder().encode(name);
+    const address = this.#exports.input(bytes.length);
+    new Uint8Array(this.#exports.memory.buffer, address, bytes.length).set(bytes);
+    const handle = this.#exports.param(box);
+    if (handle === NO_HANDLE) {
+      throw new CountError(`the engine refused the parameter: ${new TextDecoder().decode(explanation(this.#exports))}`);
+    }
+    if (!succeeded("engine_change", this.#exports.change(handle, 0n, value, 1, ramp))) {
+      throw new CountError(`the engine refused the change of ${name} of box ${String(box)} to ${String(value)}`);
+    }
   }
 
   /** Renders `blocks` blocks and returns the instructions they executed. */

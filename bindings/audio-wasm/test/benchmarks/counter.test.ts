@@ -3,7 +3,7 @@ import { CountedInstance, CountError, countedEngine, countedModule } from "../..
 import { instrument } from "@poyetik/wasm-build/instrument";
 import { ModuleError, RENDER_FORMATS, WasmEngine } from "../../ts/engine.ts";
 import { interleave, interleave64, renderHash, STRICT } from "../../ts/hash.ts";
-import { CORPUS, SINE_PATCH, UNKNOWN_BOX, reference, wasmBytes } from "../fixtures.ts";
+import { CORPUS, SINE_PATCH, UNKNOWN_BOX, engineFunctions, handMadeBytes, reference, wasmBytes } from "../fixtures.ts";
 import { assemble, I32_GLOBAL } from "@poyetik/wasm-build/testing/assemble";
 
 /** The built engine module, instrumented and compiled at the first use (a mutant that breaks it fails a test, not the file). */
@@ -77,6 +77,43 @@ describe("CountedInstance", () => {
   test("counts a load that grows with the patch", () => {
     const small = new CountedInstance(counted()).load(EMPTY, 48_000, "binary64-as-binary32");
     expect(new CountedInstance(counted()).load(SINE_PATCH, 48_000, "binary64-as-binary32")).toBeGreaterThan(small);
+  });
+
+  test("stamps a ramp uncounted, which drives the box in the blocks counted after it", () => {
+    const steady = new CountedInstance(counted());
+    steady.load(SINE_PATCH, 48_000, "binary64-as-binary32");
+    const ramped = new CountedInstance(counted());
+    ramped.load(SINE_PATCH, 48_000, "binary64-as-binary32");
+    ramped.ramp(1, "frequency", 880, 1_000_000n);
+    expect(ramped.process(0)).toBe(0n);
+    // A frame tuned at each of the 4 · 64 frames: dearer by more than one instruction each.
+    expect(ramped.process(4)).toBeGreaterThan(steady.process(4) + 4n * 64n);
+  });
+
+  test("refuses a parameter with the engine's words, and a change the engine refuses", () => {
+    const instance = new CountedInstance(counted());
+    instance.load(SINE_PATCH, 48_000, "binary64-as-binary32");
+    expect(() => {
+      instance.ramp(1, "pitch", 880, 1000n);
+    }).toThrow(new CountError('the engine refused the parameter: box 1 of the loaded patch has no parameter "pitch"'));
+    expect(() => {
+      instance.ramp(9, "frequency", 880, 1000n);
+    }).toThrow(new CountError('the engine refused the parameter: box 9 of the loaded patch has no parameter "frequency"'));
+    for (let change = 0; change < 1024; change += 1) {
+      instance.ramp(1, "frequency", 880, 1000n);
+    }
+    expect(() => {
+      instance.ramp(1, "frequency", 660, 1000n);
+    }).toThrow(new CountError("the engine refused the change of frequency of box 1 to 660"));
+  });
+
+  test("dies on an answer of engine_change neither 1 nor 0, naming it", () => {
+    const functions = engineFunctions().map((func) => (func.name === "engine_change" ? { ...func, body: { i32: 2 } } : func.name === "engine_param" ? { ...func, body: { i32: 7 } } : func));
+    const instance = new CountedInstance(countedModule(handMadeBytes({ memory: true, functions })));
+    instance.load(SINE_PATCH, 48_000, "binary64-as-binary32");
+    expect(() => {
+      instance.ramp(1, "frequency", 880, 1000n);
+    }).toThrow(new ModuleError("engine_change returned 2, not 1 (succeeded) or 0 (refused)"));
   });
 
   test("refuses a patch with the engine's words", () => {

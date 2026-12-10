@@ -51,6 +51,8 @@ describe("the benchmarks", () => {
       ["osc~", "1000 Hz at 8 kHz", 8000],
       ["osc~", "19999 Hz at 384 kHz", 384_000],
       ["osc~", "0 Hz at 44.1 kHz", 44_100],
+      ["osc~", "440 Hz ramped to 880 Hz over its blocks at 48 kHz", 48_000],
+      ["osc~", "1000 Hz ramped to 3000 Hz over its blocks at 8 kHz", 8000],
       ["dac~", "two inlets fed at 48 kHz", 48_000],
       ["dac~", "unconnected at 48 kHz", 48_000],
     ]);
@@ -64,12 +66,53 @@ describe("the benchmarks", () => {
       ['{"format":1,"nodes":[{"id":1,"box":"osc~","params":{"frequency":1000}}],"connections":[]}', '{"format":1,"nodes":[],"connections":[]}'],
       ['{"format":1,"nodes":[{"id":1,"box":"osc~","params":{"frequency":19999}}],"connections":[]}', '{"format":1,"nodes":[],"connections":[]}'],
       ['{"format":1,"nodes":[{"id":1,"box":"osc~","params":{"frequency":0}}],"connections":[]}', '{"format":1,"nodes":[],"connections":[]}'],
+      ['{"format":1,"nodes":[{"id":1,"box":"osc~","params":{"frequency":440}}],"connections":[]}', '{"format":1,"nodes":[],"connections":[]}'],
+      ['{"format":1,"nodes":[{"id":1,"box":"osc~","params":{"frequency":1000}}],"connections":[]}', '{"format":1,"nodes":[],"connections":[]}'],
       [
         '{"format":1,"nodes":[{"id":1,"box":"osc~","params":{"frequency":440}},{"id":2,"box":"dac~"}],"connections":[{"from":[1,0],"to":[2,0]},{"from":[1,0],"to":[2,1]}]}',
         '{"format":1,"nodes":[{"id":1,"box":"osc~","params":{"frequency":440}}],"connections":[]}',
       ],
       ['{"format":1,"nodes":[{"id":1,"box":"dac~"}],"connections":[]}', '{"format":1,"nodes":[],"connections":[]}'],
     ]);
+  });
+
+  test("drive a box by its driven body: a ramp stamped at frame 0 past every block counted, dearer than its steady body at the same setting", () => {
+    // Each ramp, of the 64-frame engine block, lasts past the BLOCKS blocks it counts
+    // (frames = microseconds · rate / 10^6), so that the box is driven in every one.
+    expect(BOX_BENCHMARKS.filter(({ driven }) => driven !== undefined).map(({ setting, driven }) => [setting, driven])).toStrictEqual([
+      ["440 Hz ramped to 880 Hz over its blocks at 48 kHz", { box: 1, name: "frequency", value: 880, ramp: 100_000n }],
+      ["1000 Hz ramped to 3000 Hz over its blocks at 8 kHz", { box: 1, name: "frequency", value: 3000, ramp: 600_000n }],
+    ]);
+    for (const { rate, driven } of BOX_BENCHMARKS) {
+      if (driven !== undefined) {
+        expect(driven.ramp * BigInt(rate)).toBeGreaterThan(64n * 64n * 1_000_000n);
+      }
+    }
+    const count = (setting: string): number => {
+      const [entry] = measure(counted(), BOX_BENCHMARKS.filter((benchmark) => benchmark.setting === setting), [], [], []).boxes;
+      return entry?.instructions ?? 0;
+    };
+    // The steady body at the ramp's start, against the same box ramped: the driven body
+    // tunes every frame, so each block costs more.
+    expect(count("440 Hz ramped to 880 Hz over its blocks at 48 kHz")).toBeGreaterThan(count("440 Hz at 48 kHz") + 64 * 64);
+    expect(count("1000 Hz ramped to 3000 Hz over its blocks at 8 kHz")).toBeGreaterThan(count("1000 Hz at 8 kHz") + 64 * 64);
+    // Its count, exactly: the ramped patch's blocks minus the empty patch's, each in a fresh
+    // instance, the ramp stamped before the blocks and only where the box is.
+    const blocks = (patch: Uint8Array, ramped: boolean): bigint => {
+      const instance = new CountedInstance(counted().module);
+      instance.load(patch, 8000, "binary64-as-binary32");
+      if (ramped) {
+        instance.ramp(1, "frequency", 3000, 600_000n);
+      }
+      return instance.process(64);
+    };
+    const encoded = (text: string): Uint8Array => new TextEncoder().encode(text);
+    expect(count("1000 Hz ramped to 3000 Hz over its blocks at 8 kHz")).toBe(
+      Number(blocks(encoded('{"format":1,"nodes":[{"id":1,"box":"osc~","params":{"frequency":1000}}],"connections":[]}'), true) - blocks(encoded('{"format":1,"nodes":[],"connections":[]}'), false)),
+    );
+    // Its runs are the ones measured: the ramp stamped in the patch holding the box only.
+    const runs = runsOf("osc~ 1000 Hz ramped to 3000 Hz over its blocks at 8 kHz in binary64", BOX_BENCHMARKS, MIX_BENCHMARKS, PATCH_BENCHMARKS, PLAN_SIZES);
+    expect(runs === undefined ? undefined : Number(runs.counted(counted().module) - (runs.subtracted?.(counted().module) ?? 0n))).toBe(count("1000 Hz ramped to 3000 Hz over its blocks at 8 kHz"));
   });
 
   test("measure the plan's sums: cables into one inlet (one addition, partial and full trees, a lane of two terms) and output boxes on one channel", () => {
@@ -328,7 +371,11 @@ function standIn(fixed: number): CountedEngine {
 }
 
 test("the whole-patch benchmarks see a cost every patch pays each block, which every difference cancels", () => {
-  const suite = [BOX_BENCHMARKS, MIX_BENCHMARKS, PATCH_BENCHMARKS, [2, 4]] as const;
+  // The steady boxes only: the stand-in's `engine_change` has no 64-bit arguments, and a
+  // driven box's difference is counted by the same subtraction, against the real module
+  // ("drive a box by its driven body").
+  const steady = BOX_BENCHMARKS.filter(({ driven }) => driven === undefined);
+  const suite = [steady, MIX_BENCHMARKS, PATCH_BENCHMARKS, [2, 4]] as const;
   const without = measure(standIn(0), ...suite);
   const fixed = measure(standIn(5), ...suite);
   // The positive control: the patches' counts differ by the 5 instructions of each block.
@@ -357,7 +404,7 @@ function countsOf(box: number, plan: number, mix = 100, moduleBytes = 300_000, p
 
 describe("runsOf", () => {
   /** One benchmark of each kind, and two plans, as the command's tests measure them. */
-  const boxes = BOX_BENCHMARKS.slice(4, 5);
+  const boxes = BOX_BENCHMARKS.filter(({ setting }) => setting === "two inlets fed at 48 kHz");
   const mixes = MIX_BENCHMARKS.slice(0, 1);
   const patches = PATCH_BENCHMARKS.slice(0, 1);
   const sizes = [3, 5];

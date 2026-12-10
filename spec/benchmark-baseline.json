@@ -49,6 +49,30 @@
       "instructions": 400192
     },
     {
+      "box": "osc~",
+      "precision": "binary64",
+      "setting": "440 Hz ramped to 880 Hz over its blocks at 48 kHz",
+      "instructions": 1833007
+    },
+    {
+      "box": "osc~",
+      "precision": "binary32",
+      "setting": "440 Hz ramped to 880 Hz over its blocks at 48 kHz",
+      "instructions": 1581326
+    },
+    {
+      "box": "osc~",
+      "precision": "binary64",
+      "setting": "1000 Hz ramped to 3000 Hz over its blocks at 8 kHz",
+      "instructions": 1859520
+    },
+    {
+      "box": "osc~",
+      "precision": "binary32",
+      "setting": "1000 Hz ramped to 3000 Hz over its blocks at 8 kHz",
+      "instructions": 1608699
+    },
+    {
       "box": "dac~",
       "precision": "binary64",
       "setting": "two inlets fed at 48 kHz",
@@ -150,20 +174,20 @@
   "plans": [
     {
       "oscillators": 256,
-      "instructions": 3854908
+      "instructions": 3854912
     },
     {
       "oscillators": 1024,
-      "instructions": 16579726
+      "instructions": 16579730
     },
     {
       "oscillators": 4096,
-      "instructions": 71606602
+      "instructions": 71606606
     },
     {
       "oscillators": 16384,
-      "instructions": 304049551
+      "instructions": 304049555
     }
   ],
-  "module_bytes": 423170
+  "module_bytes": 423380
 }
