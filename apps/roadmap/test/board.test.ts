@@ -23,6 +23,7 @@ import {
   isColumnId,
   moveCard,
   parseBoard,
+  parseBoardBytes,
   parseBoardText,
   UnwrittenBoardError,
   parseId,
@@ -430,6 +431,51 @@ describe("parseBoardText", () => {
 
   it("refuses an emptied file as empty, never as a board holding nothing", () => {
     expectUnwritten("", "the file is empty");
+    expect(() => parseBoardBytes(new Uint8Array())).toThrow(new UnwrittenBoardError("the file is empty"));
+  });
+
+  it("reads the bytes of a board only as the roadmap CLI writes them, UTF-8 text", () => {
+    // A title outside ASCII, so that a decoder other than UTF-8's would read other characters.
+    const text = WRITTEN.replace('"title": "A"', '"title": "Été ✓"');
+    expect(parseBoardBytes(new TextEncoder().encode(text))).toStrictEqual(parseBoardText(text));
+    expect(parseBoardText(text).cards[0]?.steps[0]?.title).toBe("Été ✓");
+  });
+
+  it("refuses a byte order mark, which an editor may add and no command writes, as text and as bytes", () => {
+    // The mark's bytes, then a board as written: refused before the parser, which would refuse the mark as a token.
+    const bytes = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(WRITTEN)]);
+    const refusal = new UnwrittenBoardError("it opens with a byte order mark, which the roadmap CLI never writes");
+    expect(() => parseBoardBytes(bytes)).toThrow(refusal);
+    expect(() => parseBoardText(`\u{feff}${WRITTEN}`)).toThrow(refusal);
+    // Anywhere else, a mark is a character of the text, here inside a title (at its ends, a
+    // title refuses it as a blank, as it does every blank there), written back as it is.
+    const inside = WRITTEN.replace('"title": "A"', '"title": "A\u{feff}B"');
+    expect(parseBoardText(inside).cards[0]?.steps[0]?.title).toBe("A\u{feff}B");
+  });
+
+  it.each([
+    ["a byte no UTF-8 text holds", [0xff]],
+    ["a sequence cut short", [0xc3]],
+    ["a surrogate written in UTF-8", [0xed, 0xa0, 0x80]],
+  ])("refuses bytes that are not UTF-8 text, never replacing them: %s", (_kind, bad) => {
+    const written = new TextEncoder().encode(WRITTEN);
+    // In place of the "A" of the step's title, inside a string, where any character would parse.
+    const at = WRITTEN.indexOf('"A"') + 1;
+    const bytes = new Uint8Array([...written.subarray(0, at), ...bad, ...written.subarray(at + 1)]);
+    expect(() => parseBoardBytes(bytes)).toThrow(new UnwrittenBoardError("not UTF-8 text"));
+  });
+
+  it("passes parseBoardText's other refusals through from bytes", () => {
+    // JSON.parse's own message, which V8 words: read from it, never retyped.
+    let message = "";
+    try {
+      JSON.parse("{");
+    } catch (error: unknown) {
+      message = error instanceof SyntaxError ? error.message : "";
+    }
+    expect(message).not.toBe("");
+    expect(() => parseBoardBytes(new TextEncoder().encode("{"))).toThrow(new SyntaxError(message));
+    expectBoardError(() => parseBoardBytes(new TextEncoder().encode(WRITTEN.replace('"version": 1', '"version": 2'))), "unsupported version: 2");
   });
 
   it("passes JSON.parse's error through for a text that is not JSON", () => {

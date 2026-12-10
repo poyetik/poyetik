@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The roadmap's page build reads `board.json` as the CLI does, through one reader of the file's bytes (`parseBoardBytes`), which its end-to-end tests run too: a board that opens with a byte order mark, which an editor may add, is refused by every command and by the build alike, with the command that restores it, where `validate` accepted it and the build failed; a byte that is not UTF-8 is refused by the build too, where the page showed U+FFFD in its place. The page reads the bytes from a module the Astro configuration's plugin serves (`boardFile`). The citation gate of `cargo xtask check` refuses a board step whose `done` is not `true` or `false`, which it counted as not done, and its hints run the roadmap's CLI as the roadmap's own hints do (`pnpm -w roadmap …`).
 - The roadmap CLI writes a board named through a symbolic link into the file it links to, its temporary file beside that file, where it replaced the link itself with a regular file, so that the board it linked to stopped changing; and when removing its temporary file fails after a failed write or rename (a directory left at its path), it reports the write's or the rename's own error, the removal's as its cause, where the removal's replaced it (`replaceFile`, whose doc states what it does not cover: the old file's mode, a temporary file a killed process leaves, a power loss).
 
 ## [0.36.3] - 2026-12-10

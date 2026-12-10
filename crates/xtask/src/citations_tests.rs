@@ -37,7 +37,7 @@ fn refuses_a_step_the_board_does_not_have() {
     let past = |step: u64| {
         format!(
             "x.md:1: cites \u{23}12 step {step}, but \u{23}12 has 3 steps: cite one of them, \
-             or add it (see: pnpm --filter @poyetik/roadmap roadmap help)"
+             or add it (see: pnpm -w roadmap help)"
         )
     };
     for (text, problems) in [
@@ -155,7 +155,9 @@ fn reads_the_board_as_the_roadmap_writes_it() {
     for board in ["{}", r#"{"cards":{}}"#] {
         assert_eq!(
             gate(board),
-            Err("apps/roadmap/board.json lists no cards (see: pnpm --filter @poyetik/roadmap roadmap validate)".to_owned()),
+            Err(
+                "apps/roadmap/board.json lists no cards (see: pnpm -w roadmap validate)".to_owned()
+            ),
             "{board}"
         );
     }
@@ -169,7 +171,7 @@ fn reads_the_board_as_the_roadmap_writes_it() {
             gate(board),
             Err(
                 "apps/roadmap/board.json holds a card without its number or its steps (see: \
-                 pnpm --filter @poyetik/roadmap roadmap validate)"
+                 pnpm -w roadmap validate)"
                     .to_owned()
             ),
             "{board}"
@@ -185,6 +187,33 @@ fn reads_the_board_as_the_roadmap_writes_it() {
         gate(r#"{"cards":[{"id":12,"tasks":[]}]}"#),
         Ok(()),
         "a card without steps"
+    );
+    for board in [
+        r#"{"cards":[{"id":12,"tasks":[{"title":"a","done":"true"}]}]}"#,
+        r#"{"cards":[{"id":12,"tasks":[{"title":"a","done":1}]}]}"#,
+        r#"{"cards":[{"id":12,"tasks":[{"title":"a","done":null}]}]}"#,
+        r#"{"cards":[{"id":12,"tasks":[{"title":"a","done":true},{"title":"b"}]}]}"#,
+    ] {
+        assert_eq!(
+            gate(board),
+            Err(
+                "apps/roadmap/board.json holds a step of \u{23}12 whose done is not true or \
+                 false (see: pnpm -w roadmap validate)"
+                    .to_owned()
+            ),
+            "{board}"
+        );
+    }
+}
+
+#[test]
+fn reads_each_step_done_or_not_as_the_board_says() {
+    let board = r#"{"cards":[{"id":12,"tasks":[{"done":true},{"done":false},{"done":true}]},{"id":3,"tasks":[]}]}"#;
+    assert_eq!(
+        crate::citations::board_steps(board),
+        Ok([(12, vec![true, false, true]), (3, vec![])]
+            .into_iter()
+            .collect())
     );
 }
 
@@ -240,7 +269,7 @@ fn refuses_a_card_named_as_roadmap_work_without_its_step() {
         ),
         step_found(&[
             "CHANGELOG.md:10: cites \u{23}12 step 9, but \u{23}12 has 3 steps: cite one of them, \
-             or add it (see: pnpm --filter @poyetik/roadmap roadmap help)"
+             or add it (see: pnpm -w roadmap help)"
                 .to_owned()
         ]),
         "a released section is as it was released, its steps still read"
@@ -269,7 +298,8 @@ fn cite_with_done(text: &str) -> Result<(), crate::Failure> {
     crate::citation_gate(&[
         (
             crate::ROADMAP_BOARD.to_owned(),
-            r#"{"cards":[{"id":12,"tasks":[{"done":true},{"done":false},{}]}]}"#.to_owned(),
+            r#"{"cards":[{"id":12,"tasks":[{"done":true},{"done":false},{"done":false}]}]}"#
+                .to_owned(),
         ),
         ("x.md".to_owned(), text.to_owned()),
     ])
@@ -329,7 +359,7 @@ fn cite_in(path: &str, text: &str) -> Result<(), crate::Failure> {
 fn cite_among(files: &[(&str, &str)]) -> Result<(), crate::Failure> {
     let mut sources = vec![(
         crate::ROADMAP_BOARD.to_owned(),
-        r#"{"cards":[{"id":12,"tasks":[{"done":true},{"done":false},{}]}]}"#.to_owned(),
+        r#"{"cards":[{"id":12,"tasks":[{"done":true},{"done":false},{"done":false}]}]}"#.to_owned(),
     )];
     sources.extend(crate::tests::sectioned_sources());
     sources.extend(
@@ -469,7 +499,7 @@ fn reads_a_citation_wrapped_over_the_lines_of_its_paragraph_or_comment() {
             "x.rs",
             "/// Measured at \u{23}12\n/// step 9.\n",
             "x.rs:1: cites \u{23}12 step 9, but \u{23}12 has 3 steps: cite one of them, or add \
-             it (see: pnpm --filter @poyetik/roadmap roadmap help)",
+             it (see: pnpm -w roadmap help)",
         ),
         (
             "x.md",
@@ -485,7 +515,7 @@ fn reads_a_citation_wrapped_over_the_lines_of_its_paragraph_or_comment() {
             "x.rs",
             "/// A note.\n\nlet a = \"\u{23}12 step 9\"; // code\n",
             "x.rs:3: cites \u{23}12 step 9, but \u{23}12 has 3 steps: cite one of them, or add \
-             it (see: pnpm --filter @poyetik/roadmap roadmap help)",
+             it (see: pnpm -w roadmap help)",
         ),
     ] {
         assert_eq!(cite_in(path, text), crate::tests::failed(problem), "{text}");

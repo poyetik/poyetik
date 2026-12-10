@@ -1,15 +1,16 @@
 ---
-// The file's text, read as the CLI reads it, never through a JSON plugin, which reads what
-// JSON.parse reads and more.
-import boardText from "../../board.json?raw";
+// The file's bytes (the `boardFile` plugin of the Astro configuration), read by the one reader
+// the CLI runs, never through a JSON plugin, which reads what JSON.parse reads and more, nor as
+// a text decoded otherwise.
+import boardBytes from "virtual:roadmap-board";
 import Board from "../components/Board.astro";
-import { parseBoardText } from "../lib/board.ts";
+import { parseBoardBytes } from "../lib/board.ts";
 import { toView } from "../lib/view.ts";
 import { pagePolicy } from "../lib/csp.ts";
 
 // Validated at build time, only as the CLI writes it: a board.json that no command wrote fails
 // the build, as it fails every command.
-const view = toView(parseBoardText(boardText));
+const view = toView(parseBoardBytes(boardBytes));
 // No policy on the dev server only, which injects inline styles and scripts (see pagePolicy).
 const policy = pagePolicy(import.meta.env.MODE);
 ---

@@ -22,11 +22,16 @@ pub fn citation_sources() -> Vec<&'static str> {
 }
 
 /// Whether each step of each card of `board` ([`ROADMAP_BOARD`]) is done, in order, by card
-/// number: a step without `"done": true` is not.
+/// number, read from each step's `done`, `true` or `false`.
+///
+/// It reads only what it needs, in any layout, extra keys passed over: the roadmap's own
+/// reader, which its build and every command run, refuses any other layout.
 ///
 /// # Errors
 ///
-/// Returns why the board cannot be read.
+/// Returns why the board cannot be read: not JSON, no list of cards, a card without its
+/// number or its list of steps, a step whose `done` is not `true` or `false` (missing, or
+/// `"true"`), each with the command that checks the board.
 pub(crate) fn board_steps(board: &str) -> Result<BTreeMap<u64, Vec<bool>>, Failure> {
     let json: serde_json::Value = serde_json::from_str(board).map_err(|error| {
         Failure::from(format!(
@@ -37,28 +42,30 @@ pub(crate) fn board_steps(board: &str) -> Result<BTreeMap<u64, Vec<bool>>, Failu
         .and_then(serde_json::Value::as_array)
         .ok_or_else(|| {
             Failure::from(format!(
-                "{ROADMAP_BOARD} lists no cards (see: pnpm --filter @poyetik/roadmap roadmap \
-                 validate)"
+                "{ROADMAP_BOARD} lists no cards (see: pnpm -w roadmap validate)"
             ))
         })?
         .iter()
         .map(|card| {
             let id = card.get("id").and_then(serde_json::Value::as_u64);
-            let steps = card
-                .get("tasks")
-                .and_then(serde_json::Value::as_array)
-                .map(|steps| {
-                    steps
-                        .iter()
-                        .map(|step| step.get("done") == Some(&serde_json::Value::Bool(true)))
-                        .collect::<Vec<bool>>()
-                });
-            id.zip(steps).ok_or_else(|| {
-                Failure::from(format!(
-                    "{ROADMAP_BOARD} holds a card without its number or its steps (see: pnpm \
-                     --filter @poyetik/roadmap roadmap validate)"
-                ))
-            })
+            let steps = card.get("tasks").and_then(serde_json::Value::as_array);
+            let (Some(id), Some(steps)) = (id, steps) else {
+                return Err(Failure::from(format!(
+                    "{ROADMAP_BOARD} holds a card without its number or its steps (see: pnpm -w \
+                     roadmap validate)"
+                )));
+            };
+            steps
+                .iter()
+                .map(|step| step.get("done").and_then(serde_json::Value::as_bool))
+                .collect::<Option<Vec<bool>>>()
+                .map(|done| (id, done))
+                .ok_or_else(|| {
+                    Failure::from(format!(
+                        "{ROADMAP_BOARD} holds a step of \u{23}{id} whose done is not true or \
+                         false (see: pnpm -w roadmap validate)"
+                    ))
+                })
         })
         .collect()
 }
@@ -474,8 +481,7 @@ pub fn citation_gate(sources: &[(String, String)]) -> Result<(), Failure> {
                     {
                         problems.push(format!(
                             "{at}: cites #{card} step {step}, but #{card} has {} steps: \
-                             cite one of them, or add it (see: pnpm --filter @poyetik/roadmap \
-                             roadmap help)",
+                             cite one of them, or add it (see: pnpm -w roadmap help)",
                             done.len()
                         ));
                     }
