@@ -57,6 +57,7 @@ const DEFAULT_PIPELINE: &[&str] = &[
     "hermetic git gate",
     "delegating new gate",
     "register names gate",
+    "corpus sources gate",
     "version gate",
     "history gate",
     "workflow gate",
@@ -253,6 +254,7 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Every place that starts a process is listed; every copy of git's variables is xtask's",
     "Every new of a crate is one call to a function mutation testing reaches",
     "Every reason of the registers of proof bypasses and equivalent mutants names what exists",
+    "Every source of the CPU reference mutated against the visual corpus or left out with its reason",
     "One version everywhere, changelog well formed, released sections as on main",
     "Commit messages, and a changelog entry for each change of behavior",
     "CI runs exactly the workflow xtask defines",
@@ -1000,11 +1002,12 @@ fn runs_every_step_and_reports_success() {
     // settings), which reach none of its inputs. The mutation step and the proof record each
     // capture the index for the bytes git shows, and the proof record the untracked code, test data
     // and settings. Each of the three readings of the tree's state (before the checks, after them,
-    // and the proof record's) captures the tracked files with their tags.
+    // and the proof record's) captures the tracked files with their tags. The corpus sources
+    // gate, among the static gates, captures those sources once more.
     // The zero tests step captures the IR build of each package that builds a module.
     // The conformance export empties the visual corpus's export directory too. The math layer
     // step captures the root's resolved metadata, for the walk of its graph.
-    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 81, 4);
+    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 82, 4);
     // The vendored gate reads the root manifest and the GPU lock, then, for each vendored
     // crate, empties its unpacked tree, writes its package's manifest, library and cargo-deny
     // configuration, captures cargo's metadata, hashes the published crate and each pinned
@@ -1506,6 +1509,7 @@ const fn carries_its_problems_alone(action: &Action) -> bool {
         | Action::TreeUnchanged
         | Action::MutantLeftGate
         | Action::VendoredGate
+        | Action::CorpusSourcesGate
         | Action::Preflight(..) => false,
     }
 }
@@ -3202,6 +3206,7 @@ fn runs_the_static_gates_of_the_full_check_alone() {
             "Every place that starts a process is listed; every copy of git's variables is xtask's",
             "Every new of a crate is one call to a function mutation testing reaches",
             "Every reason of the registers of proof bypasses and equivalent mutants names what exists",
+            "Every source of the CPU reference mutated against the visual corpus or left out with its reason",
             "One version everywhere, changelog well formed, released sections as on main",
             "Commit messages, and a changelog entry for each change of behavior",
             "CI runs exactly the workflow xtask defines",

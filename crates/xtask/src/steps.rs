@@ -247,6 +247,11 @@ pub enum Action {
     /// Require the reasons of the registers of proof bypasses and equivalent mutants to name
     /// what exists ([`register_names_gate`](crate::reviews::register_names_gate)).
     RegisterNamesGate,
+    /// Require every source of the CPU reference's crates to be mutated against the visual
+    /// corpus or left out with its reason
+    /// ([`corpus_sources_gate`](crate::corpus::corpus_sources_gate)): a reading of the tree,
+    /// so that every check runs it, not only the corpus's mutation step.
+    CorpusSourcesGate,
     /// Require no tracked text file to hold a conflict marker git left
     /// ([`conflict_marker_gate`](crate::conflicts::conflict_marker_gate)).
     ConflictMarkerGate,
@@ -440,6 +445,7 @@ impl Action {
             | Self::HermeticGitGate
             | Self::DelegatingNewGate
             | Self::RegisterNamesGate
+            | Self::CorpusSourcesGate
             | Self::VersionGate
             | Self::HistoryGate
             | Self::WorkflowGate
@@ -527,6 +533,7 @@ impl Action {
             | Self::HermeticGitGate
             | Self::DelegatingNewGate
             | Self::RegisterNamesGate
+            | Self::CorpusSourcesGate
             | Self::ConflictMarkerGate
             | Self::SourceKindsGate
             | Self::ListCountsGate
@@ -622,6 +629,7 @@ impl Action {
             | Self::DependencyGate
             | Self::PinGate
             | Self::VendoredGate
+            | Self::CorpusSourcesGate
             | Self::BuildTimeGate
             | Self::LibraryGate
             | Self::PartLicenseGate
@@ -2163,8 +2171,9 @@ fn visual_conformance_step() -> Step {
 }
 
 /// The gates over the tracked text files: citations, counts, words, conflict markers,
-/// kinds, retired patterns, hints, the git a test starts and the reasons of the registers.
-fn text_steps() -> [Step; 10] {
+/// kinds, retired patterns, hints, the git a test starts, the reasons of the registers and
+/// the sources the visual corpus's mutation reads.
+fn text_steps() -> [Step; 11] {
     [
         Step {
             name: "Every roadmap step cited exists on the board, and the implementation order places each step of #12 once, in its review block's place".to_owned(),
@@ -2207,6 +2216,11 @@ fn text_steps() -> [Step; 10] {
         Step {
             name: "Every reason of the registers of proof bypasses and equivalent mutants names what exists".to_owned(),
             action: Action::RegisterNamesGate,
+        },
+        Step {
+            name: "Every source of the CPU reference mutated against the visual corpus or left out with its reason"
+                .to_owned(),
+            action: Action::CorpusSourcesGate,
         },
     ]
 }

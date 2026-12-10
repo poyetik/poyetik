@@ -19,7 +19,7 @@ const LISTED: &str = "capture git ls-files -z --others --exclude-per-directory=.
 const BASELINE: &str = "cargo nextest run --package=visual-cli --test=binary -E test(=tests::checks_the_repository_corpus) --locked --config=profile.test.debug=false";
 
 /// The step's cargo-mutants command in the fake's three jobs: a timeout of 3 × 60 s.
-const MUTANTS: &str = "cargo mutants --no-config --output=mutants.out-corpus --cap-lints=true --gitignore=true --cargo-arg=--locked --cargo-arg=--config=profile.test.debug=false --cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \"--as=4294967296\"] --test-tool=nextest --cargo-test-arg=--max-fail=1:immediate --cargo-test-arg=--no-tests=warn --file crates/visual-boxes/src/square.rs --file crates/visual-core/src/coverage.rs --file crates/visual-core/src/image.rs --file crates/visual-core/src/render.rs --file crates/visual-core/src/display.rs --file crates/visual-core/src/rate.rs --test-package=visual-cli --baseline=skip --timeout 180 --jobs 3 --cargo-test-arg=--test=binary --cargo-test-arg=-E --cargo-test-arg=test(=tests::checks_the_repository_corpus)";
+const MUTANTS: &str = "cargo mutants --no-config --output=mutants.out-corpus --cap-lints=true --gitignore=true --cargo-arg=--locked --cargo-arg=--config=profile.test.debug=false --cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \"--as=4294967296\"] --test-tool=nextest --cargo-test-arg=--max-fail=1:immediate --cargo-test-arg=--no-tests=warn --file crates/visual-boxes/src/square.rs --file crates/visual-core/src/coverage.rs --file crates/visual-core/src/image.rs --file crates/visual-core/src/render.rs --file crates/visual-core/src/display.rs --file crates/visual-core/src/rate.rs --file crates/visual-core/src/time.rs --test-package=visual-cli --baseline=skip --timeout 180 --jobs 3 --cargo-test-arg=--test=binary --cargo-test-arg=-E --cargo-test-arg=test(=tests::checks_the_repository_corpus)";
 
 /// A mutant the corpus missed, as cargo-mutants writes it.
 const MISSED: &str = "crates/visual-core/src/image.rs:76:9: replace ImageSize::point -> Option<SubpixelPoint> with None";
@@ -331,15 +331,17 @@ fn requires_every_source_of_the_cpu_reference_mutated_or_left_out_with_a_reason(
             .collect()
     };
     assert!(super::CORPUS_MUTATED.contains(&"crates/visual-core/src/rate.rs"));
+    // The instant of each image, which places the square since #35 step 21.
+    assert!(super::CORPUS_MUTATED.contains(&"crates/visual-core/src/time.rs"));
     assert_eq!(super::corpus_sources_gate(&listed(&[])), Ok(()));
     assert_eq!(
         super::corpus_sources_gate(&listed(&[
-            "crates/visual-core/src/time.rs",
+            "crates/visual-core/src/clock.rs",
             "crates/visual-hash/src/lib.rs",
             "crates/visual-boxes/README.md",
         ])),
         failed(
-            "crates/visual-core/src/time.rs: a source of the CPU reference's crates the \
+            "crates/visual-core/src/clock.rs: a source of the CPU reference's crates the \
              visual corpus's mutation neither mutates nor leaves out with a reason: add it to \
              CORPUS_MUTATED, or to CORPUS_NOT_MUTATED with why no image byte depends on it \
              (crates/xtask/src/corpus.rs)"

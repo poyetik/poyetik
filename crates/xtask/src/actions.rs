@@ -1548,10 +1548,7 @@ pub(crate) fn run_action(
 ) -> Result<(), Failure> {
     unshared_target(action, runner)?;
     match action {
-        Action::TreeRecorded => {
-            *tree = Some(tree_state(runner)?);
-            Ok(())
-        }
+        Action::TreeRecorded => tree_state(runner).map(|state| *tree = Some(state)),
         Action::TreeUnchanged => tree_gate(tree.as_ref(), &tree_state(runner)?),
         Action::Run(cmd) | Action::ToolGate(cmd) => runner
             .run(cmd)
@@ -1577,6 +1574,7 @@ pub(crate) fn run_action(
         Action::HermeticGitGate => hermetic_git(runner),
         Action::DelegatingNewGate => delegating_new(runner),
         Action::RegisterNamesGate => register_names(runner),
+        Action::CorpusSourcesGate => crate::corpus::corpus_sources_listed(runner),
         Action::Preflight(driver, mutation) => preflight(runner, *driver, *mutation),
         Action::MutantLeftGate => mutant_left(runner),
         Action::HistoryGate => history(runner),

@@ -2560,6 +2560,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::MathLayerGate => &MATH_LAYER_GATES,
         Action::MembershipGate => &["membership_gate"],
         Action::PartsGate => &["parts_gate"],
+        Action::CorpusSourcesGate => &["corpus_sources_gate"],
         Action::ReadmeGate => &[
             "readme_gate",
             "descriptions_gate",

@@ -39,18 +39,20 @@ use crate::{
 /// The square's placement and coverage, and its per-pixel writes (`visual-boxes`); exact
 /// coverage, the image and its rows, the renderer's sequence, the display encoding, whose
 /// bytes the corpus's `display.json` holds, and exact time (`visual-core`: an image rate's
-/// terms place the square, a run of images is the sequence rendered). The image hash
+/// terms and the instant of each image, which place the square, a run of images is the
+/// sequence rendered). The image hash
 /// (`visual-hash`) is proven by its own vectors, and the case reader (`visual-cli`) by the
 /// rejection corpus and its tests: neither writes an image byte. Every other source of the
 /// crates of [`CORPUS_CRATES`] is in [`CORPUS_NOT_MUTATED`] with its reason
 /// ([`corpus_sources_gate`]).
-pub const CORPUS_MUTATED: [&str; 6] = [
+pub const CORPUS_MUTATED: [&str; 7] = [
     "crates/visual-boxes/src/square.rs",
     "crates/visual-core/src/coverage.rs",
     "crates/visual-core/src/image.rs",
     "crates/visual-core/src/render.rs",
     "crates/visual-core/src/display.rs",
     "crates/visual-core/src/rate.rs",
+    "crates/visual-core/src/time.rs",
 ];
 
 /// The sources of the crates whose code writes image bytes: each of their Rust sources but
@@ -306,6 +308,29 @@ pub fn corpus_reached(changed: &[String]) -> Option<&str> {
     })
 }
 
+/// Lists the sources of the CPU reference's crates and checks each is mutated or left out with
+/// its reason ([`corpus_sources_gate`]): the static gate every check runs, and the corpus's
+/// mutation step's first check.
+///
+/// # Errors
+///
+/// Returns why the sources cannot be listed, or the gate's refusal.
+pub(crate) fn corpus_sources_listed(runner: &mut dyn Runner) -> Result<(), Failure> {
+    // Tracked or not, as the mutation step's change detection reads them: an untracked source
+    // a mutation run would mutate is classified too.
+    let sources = nul_separated(&git_output(
+        runner,
+        &[
+            &UNTRACKED_LISTING[..],
+            &["--cached", "--"],
+            &CORPUS_CRATES[..],
+        ]
+        .concat(),
+        "list the sources of the CPU reference's crates",
+    )?);
+    corpus_sources_gate(&sources)
+}
+
 /// Runs the step in `mode`, after checking that every source of the CPU reference's crates
 /// is mutated or left out with its reason ([`corpus_sources_gate`]), in both modes: in the
 /// default check only when a change since the merge base reaches it ([`corpus_reached`], the untracked files included), in the full check always;
@@ -323,19 +348,7 @@ pub(crate) fn corpus_mutants(
     out: &mut dyn Write,
     mode: Mode,
 ) -> Result<(), Failure> {
-    // Tracked or not, as the change detection below reads them: an untracked source a
-    // mutation run would mutate is classified too.
-    let sources = nul_separated(&git_output(
-        runner,
-        &[
-            &UNTRACKED_LISTING[..],
-            &["--cached", "--"],
-            &CORPUS_CRATES[..],
-        ]
-        .concat(),
-        "list the sources of the CPU reference's crates",
-    )?);
-    corpus_sources_gate(&sources)?;
+    corpus_sources_listed(runner)?;
     let jobs = match mode {
         Mode::Changes { jobs } => {
             let (base, against) = mutation_base(runner)?;
