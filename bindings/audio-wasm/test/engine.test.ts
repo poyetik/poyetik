@@ -456,6 +456,13 @@ describe("WasmEngine", () => {
     expect(() => WasmEngine.create(small, new Uint8Array(4), RATE, "binary64-as-binary32")).toThrow(new EngineTrap());
   });
 
+  test("refuses a patch the hand-made module's layout cannot hold, and loads one at its limit, its report untouched", () => {
+    const handMade = handMadeModule({ memory: true, functions: engineFunctions() });
+    expect(() => WasmEngine.create(handMade, new Uint8Array(1024), RATE, "binary64-as-binary32")).toThrow(new PatchError(new TextEncoder().encode("patch too large: 1024 bytes (at most 1023)")));
+    const engine = WasmEngine.create(handMade, new Uint8Array(1023).fill(0xff), RATE, "binary64-as-binary32");
+    expect(engine.replacedCount).toBe(0);
+  });
+
   test("rejects an unsupported sample rate", () => {
     expect(() => WasmEngine.create(module, SINE_PATCH, 0, "binary64-as-binary32")).toThrow(new PatchError(new TextEncoder().encode("invalid sample rate: 0 Hz (supported: 8000 to 384000 Hz)")));
   });

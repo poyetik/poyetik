@@ -12,12 +12,27 @@ import { ABI_VERSION, FUNCTIONS, PARAMS, type EngineFunction, type ValueType } f
 
 export { FUNCTIONS, type EngineFunction, type ValueType };
 
+/** Where a hand-made module's engine reads its input (`engine_input`'s answer): the patch is copied from there. */
+export const INPUT_ADDRESS = 1;
+
+/** Where an `alternate` body keeps the block address it returned last, the lowest word a body keeps. */
+export const ALTERNATE_SLOT = 1024;
+
+/** Where a `counting` body keeps its count. */
+export const COUNT_SLOT = 1032;
+
 /**
- * Where a hand-made module keeps the report of its output stage: four aligned words, away
- * from the patch copied from address 1 and from the words its other bodies keep (1024 and
- * 1032), zero until a `report` body writes them.
+ * Where a hand-made module keeps the report of its output stage: four aligned words, after
+ * the words its other bodies keep ({@link ALTERNATE_SLOT}, {@link COUNT_SLOT}), zero until a
+ * `report` body writes them.
  */
 export const REPORT_ADDRESS = 1040;
+
+/** The first address no body of a hand-made module writes or keeps: the end of its report, where a test may place its own blocks. */
+export const FREE_ADDRESS = REPORT_ADDRESS + 16;
+
+/** The two block addresses an `alternate` body returns in turn, the first also where it writes its sample. */
+const ALTERNATE_BLOCKS = [2048, 4096] as const;
 
 /** Encodes a WebAssembly name. */
 function encodedName(text: string): number[] {
@@ -53,11 +68,11 @@ export interface HandMadeFunction {
   /**
    * An `i32` result (a JavaScript number), an `i64` one (a BigInt), a trap (typed `i32`),
    * `grow`: grows the memory by one page, writes 0.5 (f32) at address 0, returns 0; or
-   * `alternate`: writes 0.25 (f32) at address 2048, then returns 4096 and 2048 in turn
-   * (which one is kept at address 1024, away from the patch copied from address 1): a
-   * block that moves without the memory growing; or `nan`: writes the binary32 NaN of
+   * `alternate`: writes 0.25 (f32) at the first of its two block addresses, then returns
+   * the second and the first in turn (which one is kept at {@link ALTERNATE_SLOT}, above the
+   * patch copied from {@link INPUT_ADDRESS}): a block that moves without the memory growing; or `nan`: writes the binary32 NaN of
    * payload `NAN_BITS` at addresses 0 and 4, then returns 0; or `counting`: returns 1, 2,
-   * 3… on successive calls (the count kept at address 1032); or `report`: writes its four
+   * 3… on successive calls (the count kept at {@link COUNT_SLOT}); or `report`: writes its four
    * words at {@link REPORT_ADDRESS}, the first counting on (1, 2, 3… on successive calls,
    * from the word kept there) when `counting`, then returns that address.
    */
@@ -76,8 +91,9 @@ export interface HandMadeFunction {
 const ANSWERS: Readonly<Partial<Record<EngineFunction, number>>> = {
   // The interface this package drives.
   engine_abi_version: ABI_VERSION,
-  // Any patch of the tests fits.
-  engine_max_patch_bytes: 0x10_00_00,
+  // The input, and the room it has below the lowest word a body keeps.
+  engine_input: INPUT_ADDRESS,
+  engine_max_patch_bytes: ALTERNATE_SLOT - INPUT_ADDRESS,
   // Every subnormal kept: IEEE arithmetic.
   engine_subnormals: 0b1111,
   // The output stage's report, all zeros (nothing replaced) unless a body writes it.
@@ -88,8 +104,8 @@ const ANSWERS: Readonly<Partial<Record<EngineFunction, number>>> = {
 
 /**
  * The engine functions with their parameters, each returning `i32` 1 (or `body`), except the
- * interface version, which gives the expected one, the largest patch, a mebibyte, and the
- * subnormal arithmetic, IEEE (15), and the output stage's report, at
+ * interface version, which gives the expected one, the input, at {@link INPUT_ADDRESS},
+ * the largest patch, the room from there to {@link ALTERNATE_SLOT}, and the subnormal arithmetic, IEEE (15), and the output stage's report, at
  * {@link REPORT_ADDRESS}, which holds nothing replaced, unless `body` is given.
  */
 export function engineFunctions(body?: HandMadeFunction["body"]): HandMadeFunction[] {
@@ -140,13 +156,17 @@ export function handMadeBytes(options: HandMade): Uint8Array<ArrayBuffer> {
   const types = options.functions.map((func) => [0x60, func.params.length, ...func.params.map((type) => VALUE_CODES[type]), 0x01, func.body === "i64" ? 0x7e : 0x7f]);
   const bodies = options.functions.map((func) => {
     const grow = [0x41, 0x01, 0x40, 0x00, 0x1a, 0x41, 0x00, 0x43, 0x00, 0x00, 0x00, 0x3f, 0x38, 0x02, 0x00, 0x41, 0x00];
+    const [first, second] = ALTERNATE_BLOCKS;
+    const load = (address: number): number[] => [0x41, ...sleb128(address), 0x28, 0x02, 0x00];
+    // 0.25 (f32) at the first block; the kept address replaced by first + second minus itself;
+    // then the kept address plus the first: second and first in turn.
     const alternate = [
-      ...[0x41, 0x80, 0x10, 0x43, 0x00, 0x00, 0x80, 0x3e, 0x38, 0x02, 0x00],
-      ...[0x41, 0x80, 0x08, 0x41, 0x80, 0x10, 0x41, 0x80, 0x08, 0x28, 0x02, 0x00, 0x6b, 0x36, 0x02, 0x00],
-      ...[0x41, 0x80, 0x08, 0x28, 0x02, 0x00, 0x41, 0x80, 0x10, 0x6a],
+      ...[0x41, ...sleb128(first), 0x43, 0x00, 0x00, 0x80, 0x3e, 0x38, 0x02, 0x00],
+      ...[0x41, ...sleb128(ALTERNATE_SLOT), 0x41, ...sleb128(second - first), ...load(ALTERNATE_SLOT), 0x6b, 0x36, 0x02, 0x00],
+      ...[...load(ALTERNATE_SLOT), 0x41, ...sleb128(first), 0x6a],
     ];
-    // i32.const 1032, then the count at 1032 plus 1, stored there; then read back.
-    const counting = [0x41, 0x88, 0x08, 0x41, 0x88, 0x08, 0x28, 0x02, 0x00, 0x41, 0x01, 0x6a, 0x36, 0x02, 0x00, 0x41, 0x88, 0x08, 0x28, 0x02, 0x00];
+    // The count at COUNT_SLOT plus 1, stored there; then read back.
+    const counting = [0x41, ...sleb128(COUNT_SLOT), ...load(COUNT_SLOT), 0x41, 0x01, 0x6a, 0x36, 0x02, 0x00, ...load(COUNT_SLOT)];
     const nan = [...[0x41, 0x00, 0x41, ...sleb128(NAN_BITS), 0x36, 0x02, 0x00], ...[0x41, 0x04, 0x41, ...sleb128(NAN_BITS), 0x36, 0x02, 0x00], 0x41, 0x00];
     const store = (address: number, value: readonly number[]): number[] => [0x41, ...sleb128(address), ...value, 0x36, 0x02, 0x00];
     const report = (body: { readonly report: readonly [number, number, number, number]; readonly counting?: true }): number[] => [

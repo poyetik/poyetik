@@ -469,7 +469,7 @@ export const SILENT_PATCH = new TextEncoder().encode('{"format":1,"nodes":[{"id"
  * The hand-made modules, shared with the packages that drive this one through
  * `./testing/hand-made`: re-exported here, where every test of this package imports its data.
  */
-export { engineFunctions, FUNCTIONS, handMadeBytes, handMadeModule, NAN_BITS, REPORT_ADDRESS, type EngineFunction, type HandMade, type HandMadeFunction, type ValueType } from "../ts/testing/hand-made.ts";
+export { ALTERNATE_SLOT, COUNT_SLOT, engineFunctions, FREE_ADDRESS, FUNCTIONS, handMadeBytes, handMadeModule, INPUT_ADDRESS, NAN_BITS, REPORT_ADDRESS, type EngineFunction, type HandMade, type HandMadeFunction, type ValueType } from "../ts/testing/hand-made.ts";
 
 /** Builds a patch: one oscillator per frequency, each into its own inlet of one output. */
 export function oscillators(frequencies: readonly number[]): Uint8Array {

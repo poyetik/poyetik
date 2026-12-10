@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { ABI_VERSION } from "../ts/abi.ts";
-import { engineFunctions, handMadeModule } from "./fixtures.ts";
+import { ALTERNATE_SLOT, COUNT_SLOT, engineFunctions, FREE_ADDRESS, handMadeBytes, handMadeModule, INPUT_ADDRESS, REPORT_ADDRESS, type HandMadeFunction } from "./fixtures.ts";
 
 /** Calls the export `name` of `instance` with no argument, as JavaScript receives its answer. */
 function answer(instance: WebAssembly.Instance, name: string): unknown {
@@ -33,4 +33,58 @@ test("imports nothing unless asked, said or not", () => {
     const instance = new WebAssembly.Instance(module, {});
     expect([answer(instance, "engine_abi_version"), answer(instance, "engine_lookahead_pending")], String(imports)).toStrictEqual([ABI_VERSION, 0]);
   }
+});
+
+/** The bytes of a module of one function, `engine_process(i32)`, with `body`. */
+function oneFunction(body: HandMadeFunction["body"]): Uint8Array {
+  return handMadeBytes({ memory: true, functions: [{ name: "engine_process", params: ["i32"], body }] });
+}
+
+test("encodes the bodies that keep words in the bytes they had before their addresses were named", () => {
+  // The code section's bodies (their count, then each body's size, locals and code), captured
+  // from the encoder before its addresses were named: the kept words at 1032 and 1024, the
+  // sample at 2048 and the block addresses 2048 and 4096, the report from 1040.
+  const code = (bytes: Uint8Array): number[] => [...bytes.slice(59)];
+  expect(code(oneFunction("counting"))).toStrictEqual([0x01, 0x17, 0x00, 0x41, 0x88, 0x08, 0x41, 0x88, 0x08, 0x28, 0x02, 0x00, 0x41, 0x01, 0x6a, 0x36, 0x02, 0x00, 0x41, 0x88, 0x08, 0x28, 0x02, 0x00, 0x0b]);
+  expect(code(oneFunction("alternate"))).toStrictEqual([
+    0x01, 0x27, 0x00, 0x41, 0x80, 0x10, 0x43, 0x00, 0x00, 0x80, 0x3e, 0x38, 0x02, 0x00, 0x41, 0x80, 0x08, 0x41, 0x80, 0x10, 0x41, 0x80, 0x08, 0x28, 0x02, 0x00, 0x6b, 0x36, 0x02, 0x00, 0x41, 0x80, 0x08, 0x28, 0x02, 0x00,
+    0x41, 0x80, 0x10, 0x6a, 0x0b,
+  ]);
+  expect(code(oneFunction({ report: [0, 5, 1, 2], counting: true }))).toStrictEqual([
+    0x01, 0x2c, 0x00, 0x41, 0x90, 0x08, 0x41, 0x90, 0x08, 0x28, 0x02, 0x00, 0x41, 0x01, 0x6a, 0x36, 0x02, 0x00, 0x41, 0x94, 0x08, 0x41, 0x05, 0x36, 0x02, 0x00, 0x41, 0x98, 0x08, 0x41, 0x01, 0x36, 0x02, 0x00, 0x41, 0x9c,
+    0x08, 0x41, 0x02, 0x36, 0x02, 0x00, 0x41, 0x90, 0x08, 0x0b,
+  ]);
+});
+
+test("names the first address no body keeps, 1056, past the report's four words", () => {
+  expect(FREE_ADDRESS).toBe(1056);
+  expect(REPORT_ADDRESS).toBe(1040);
+});
+
+test("answers as its largest patch the room between the input and the lowest kept word", () => {
+  const instance = new WebAssembly.Instance(handMadeModule({ memory: true, functions: engineFunctions() }), {});
+  expect(answer(instance, "engine_input")).toBe(INPUT_ADDRESS);
+  expect(answer(instance, "engine_max_patch_bytes")).toBe(Math.min(ALTERNATE_SLOT, COUNT_SLOT, REPORT_ADDRESS) - INPUT_ADDRESS);
+});
+
+/** The addresses in [from, 2048) of `instance`'s memory whose byte is not zero; 2048 is below `alternate`'s sample. */
+function written(instance: WebAssembly.Instance, from: number): number[] {
+  const memory = instance.exports["memory"];
+  const bytes = memory instanceof WebAssembly.Memory ? new Uint8Array(memory.buffer, 0, 2048) : new Uint8Array(2048).fill(1);
+  return [...bytes.keys()].filter((address) => address >= from && bytes[address] !== 0);
+}
+
+test("keeps no word at or past the free address, in any body that keeps or writes one", () => {
+  const bodies: readonly HandMadeFunction["body"][] = ["counting", "alternate", "nan", { report: [7, 5, 1, 2], counting: true }, { report: [7, 5, 1, 2] }];
+  for (const body of bodies) {
+    const instance = new WebAssembly.Instance(handMadeModule({ memory: true, functions: [{ name: "engine_process", params: ["i32"], body }] }), {});
+    for (let call = 0; call !== 3; call += 1) {
+      answer(instance, "engine_process");
+    }
+    expect(written(instance, FREE_ADDRESS), JSON.stringify(body)).toStrictEqual([]);
+  }
+  // The control: the same scan from the report's address sees the words a report body wrote.
+  const reporting = new WebAssembly.Instance(handMadeModule({ memory: true, functions: [{ name: "engine_process", params: ["i32"], body: { report: [7, 5, 1, 2] } }] }), {});
+  answer(reporting, "engine_process");
+  expect(written(reporting, REPORT_ADDRESS)).toStrictEqual([1040, 1044, 1048, 1052]);
 });

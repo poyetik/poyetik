@@ -6,7 +6,7 @@ import { PageModule } from "@poyetik/web-page/page";
 import { CSP } from "../csp.ts";
 import { type SquareNow, clockSamples, recordRepaints, squareNow as readSquare } from "./audio-clock.ts";
 import { displayCorpus } from "@poyetik/visual-wasm/testing/display-corpus";
-import { engineFunctions, handMadeBytes, REPORT_ADDRESS } from "@poyetik/audio-wasm/testing/hand-made";
+import { engineFunctions, FREE_ADDRESS, handMadeBytes } from "@poyetik/audio-wasm/testing/hand-made";
 import { encodeOnGpu } from "./display-encoding.ts";
 import { BUFFER, BYTES, DISPLAY_BINDINGS, ERROR_FILTERS, WORKGROUPS, displayGroups, displayParams } from "../src/gpu-square.ts";
 import { keepGpuCanvases } from "./gpu-canvas.ts";
@@ -1666,11 +1666,11 @@ test("encodes the display corpus on the browser's GPU to the native bytes, every
 });
 
 /**
- * Where the hand-made engine of {@link replacingEngine} says it rendered: just past the
- * four words of its report, the last of the words its bodies keep, aligned as they are, and
- * so for a binary32 sample too; its memory there is zeros, silence.
+ * Where the hand-made engine of {@link replacingEngine} says it rendered: the first address
+ * no body of a hand-made module writes or keeps (`FREE_ADDRESS`), whose memory is zeros,
+ * silence.
  */
-const SILENT_BLOCK = REPORT_ADDRESS + 16;
+const SILENT_BLOCK = FREE_ADDRESS;
 
 /**
  * A hand-made engine module (`@poyetik/audio-wasm/testing/hand-made`) that loads any patch
