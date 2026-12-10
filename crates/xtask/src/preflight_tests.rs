@@ -1374,7 +1374,21 @@ fn accepts_the_reviewed_gpu_exceptions_and_what_cargo_sets() {
 fn every_refusal_description_is_named_and_distinct() {
     // Each row of every table of refusals and exceptions says what its own variable changes:
     // no empty text, and no text two rows share (a reader could not tell them apart).
-    let tables: [(&str, Vec<&str>); 7] = [
+    let tables: [(&str, Vec<&str>); 9] = [
+        (
+            "tool variables",
+            crate::REFUSED_TOOL_VARIABLES
+                .iter()
+                .map(|(_, _, what)| *what)
+                .collect(),
+        ),
+        (
+            "tool prefixes",
+            crate::REFUSED_TOOL_PREFIXES
+                .iter()
+                .map(|(_, _, what)| *what)
+                .collect(),
+        ),
         (
             "gpu prefixes",
             crate::REFUSED_GPU_PREFIXES
@@ -1630,6 +1644,122 @@ fn refuses_what_changes_how_a_runtime_runs_the_checks() {
              preloaded module, an inspector, another flag): unset it"
         ),
         "the check reads the environment of its runner"
+    );
+}
+
+#[test]
+fn refuses_the_settings_of_the_checks_other_tools() {
+    // Finding B36 of catch-up run 5 and C58 of catch-up run 6 (xtask and CI, apps and
+    // tooling): the preflight let through what changes how cargo-mutants, Miri,
+    // cargo-llvm-cov and Playwright run their part of the checks.
+    for name in [
+        "CARGO_MUTANTS_JOBS",
+        "CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT",
+        "CARGO_MUTANTS_OUTPUT",
+        "MIRIFLAGS",
+        "MIRI_SYSROOT",
+        "CARGO_LLVM_COV_TARGET_DIR",
+        "LLVM_COV",
+        "LLVM_COV_FLAGS",
+        "LLVM_PROFDATA",
+        "LLVM_PROFDATA_FLAGS",
+        "PWDEBUG",
+        "PLAYWRIGHT_BROWSERS_PATH",
+    ] {
+        assert!(crate::refused_variable(name), "{name}");
+    }
+    for name in [
+        "CARGO_MUTANTS",
+        "MIRI",
+        "XMIRIFLAGS",
+        "miriflags",
+        "XLLVM_COV",
+        "PLAYWRIGHT",
+        "pwdebug",
+        "PWDEBUGGER_X",
+    ] {
+        assert!(!crate::refused_variable(name), "{name}");
+    }
+    let answers: Vec<Result<String, CommandFailure>> = crate::TOOLS
+        .iter()
+        .map(|tool| Ok(tool_answer(tool.program, tool.args.first().copied())))
+        .collect();
+    let environment = crate::Environment {
+        variables: vec![
+            "CARGO_MUTANTS_JOBS".to_owned(),
+            "MIRIFLAGS".to_owned(),
+            "MIRI_SYSROOT".to_owned(),
+            "CARGO_LLVM_COV_TARGET_DIR".to_owned(),
+            "LLVM_COV".to_owned(),
+            "LLVM_PROFDATA_FLAGS".to_owned(),
+            "PWDEBUG".to_owned(),
+            "PLAYWRIGHT_BROWSERS_PATH".to_owned(),
+        ],
+        ..CLEAN
+    };
+    assert_eq!(
+        preflight_gate(
+            &answers,
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &environment,
+            REQUIRED
+        ),
+        found(
+            "the checks cannot run here",
+            &[
+                "CARGO_MUTANTS_JOBS is set, which changes how cargo-mutants runs its part of the \
+                 checks (its options read from variables: its jobs, its timeouts, where it \
+                 writes its results): unset it"
+                    .to_owned(),
+                "MIRIFLAGS is set, which changes how Miri runs its part of the checks (the flags \
+                 of every program it runs, which can turn its checks off): unset it"
+                    .to_owned(),
+                "MIRI_SYSROOT is set, which changes how Miri runs its part of the checks (its \
+                 sysroot, the library source it builds and its other settings): unset it"
+                    .to_owned(),
+                "CARGO_LLVM_COV_TARGET_DIR is set, which changes how cargo-llvm-cov runs its \
+                 part of the checks (its own settings, its target directory among them): unset \
+                 it"
+                .to_owned(),
+                "LLVM_COV is set, which changes how cargo-llvm-cov runs its part of the checks \
+                 (the llvm-cov program that reports the coverage, and its flags): unset it"
+                    .to_owned(),
+                "LLVM_PROFDATA_FLAGS is set, which changes how cargo-llvm-cov runs its part of \
+                 the checks (the llvm-profdata program that merges the profiles, and its \
+                 flags): unset it"
+                    .to_owned(),
+                "PWDEBUG is set, which changes how Playwright runs its part of the checks (its \
+                 inspector, which runs the browsers headed and pauses each test): unset it"
+                    .to_owned(),
+                "PLAYWRIGHT_BROWSERS_PATH is set, which changes how Playwright runs its part of \
+                 the checks (its settings: the browsers it runs and where it finds them, its \
+                 reports): unset it"
+                    .to_owned(),
+            ]
+        )
+    );
+}
+
+#[test]
+fn accepts_the_width_variables_but_those_of_a_refused_family() {
+    // Decided 2026-12-10 (catch-up run 5's B4, run 6's X1): a run may set its own test
+    // threads, which change how many tests run at once, never what they check; those of a
+    // family the preflight refuses (Cargo's build settings, nextest's) stay refused with it.
+    for name in crate::WIDTH_VARIABLES {
+        let in_refused_family = crate::REFUSED_VARIABLE_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix));
+        assert_eq!(crate::refused_variable(name), in_refused_family, "{name}");
+    }
+    assert!(
+        !crate::refused_variable("RUST_TEST_THREADS"),
+        "the test threads a run sets"
+    );
+    assert!(
+        crate::refused_variable("CARGO_BUILD_JOBS"),
+        "Cargo's build settings"
     );
 }
 

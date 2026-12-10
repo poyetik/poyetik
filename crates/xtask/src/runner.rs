@@ -310,8 +310,7 @@ pub(crate) static CLOCK_ORIGIN: OnceLock<Instant> = OnceLock::new();
 /// machine). Set to a whole number from 1 to the machine's threads ([`jobs_cap`]), it is
 /// what [`Runner::parallelism`] returns, so the mutation jobs are derived from it as they
 /// are from the machine, and every command gets [`WIDTH_VARIABLES`] set to its share
-/// ([`width`]), which xtask sets for its commands alone: the preflight refuses each of
-/// them in xtask's own environment, as it refuses its family.
+/// ([`width`]), which xtask sets for its commands alone.
 pub const JOBS_VARIABLE: &str = "XTASK_JOBS";
 
 /// The variables that size how many threads a tool runs at once, which a cap
@@ -321,6 +320,11 @@ pub const JOBS_VARIABLE: &str = "XTASK_JOBS";
 /// Vitest (read by its configuration's defaults, Vitest 5). None changes what a tool computes or checks, only how many of its
 /// units run at once. Stryker reads no such variable: its cap is an argument
 /// ([`stryker_command`](crate::steps::stryker_command)).
+///
+/// In xtask's own environment, the preflight refuses those of a family it refuses
+/// ([`REFUSED_VARIABLE_PREFIXES`](crate::REFUSED_VARIABLE_PREFIXES): Cargo's build settings,
+/// nextest's) and accepts the others, which change only how many units of a tool run at once
+/// (decided 2026-12-10: a run may set its own test threads).
 pub const WIDTH_VARIABLES: [&str; 4] = [
     "CARGO_BUILD_JOBS",
     "RUST_TEST_THREADS",
