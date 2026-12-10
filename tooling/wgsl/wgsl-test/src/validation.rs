@@ -82,7 +82,9 @@ pub enum Stage {
     /// the message of its panic rather than unwound through the caller.
     Panic,
     /// The file declares no proof tier, or declares one otherwise than as written
-    /// ([`Tier::of`](crate::Tier::of)): refused by the command line before naga reads it.
+    /// ([`Tier::of`](crate::Tier::of)): refused by the command line before naga reads it, and
+    /// by [`Kernel::new`](crate::Kernel::new), where a source may declare none, after its depth
+    /// and breadth are scanned.
     Tier,
 }
 

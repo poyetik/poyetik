@@ -67,6 +67,25 @@ fn reads_prose_about_tiers_as_no_declaration() {
 }
 
 #[test]
+fn reads_near_declarations_without_the_key_and_colon_as_prose() {
+    // Finding A7 of the deep review of the WGSL proof suite's third block, decided: only
+    // `tier`, first in a comment, then a colon names a tier, so these near wordings declare
+    // nothing, beside a valid line or alone; a gate cannot read every prose's intent.
+    for near in ["// tier = exact", "// tier exact", "// Proof tier: exact"] {
+        assert_eq!(
+            read(&format!("// tier: measured\n{near}\n")),
+            Ok(Tier::Measured),
+            "{near:?} beside a declaration"
+        );
+        assert_eq!(
+            read(&format!("{near}\n")),
+            Err(format!("tier: no tier declared: {FORMS}")),
+            "{near:?} alone"
+        );
+    }
+}
+
+#[test]
 fn refuses_a_source_that_declares_no_tier() {
     for source in ["", "fn f() {}\n", "// A shader.\nfn f() {}\n"] {
         assert_eq!(
@@ -104,7 +123,7 @@ fn refuses_each_malformed_declaration_at_its_line() {
 
 #[test]
 fn refuses_a_tier_in_any_other_form_of_comment_at_its_column() {
-    // Finding T1 of the review of the tier (F1): another form beside a valid line was
+    // Finding T1 of the review of the proof tier in the WGSL proof suite's third block: another form beside a valid line was
     // skipped. Each is refused where its comment starts, before or after the valid line,
     // and alone, naming the one form; WGSL has no strings, so a marker always opens a comment.
     for (written, line, column) in [
@@ -133,8 +152,75 @@ fn refuses_a_tier_in_any_other_form_of_comment_at_its_column() {
 }
 
 #[test]
+fn refuses_a_tier_inside_any_comment_of_any_line() {
+    // Finding A1 of the deep review of the WGSL proof suite's third block: the reader read only a
+    // line's first comment, and no line inside a block comment, so these were skipped
+    // beside a valid declaration. Each is refused where its piece starts.
+    for (source, at, written) in [
+        (
+            "// tier: measured\n/**\n * tier: exact\n */\nfn f() {}\n",
+            "3:2",
+            "* tier: exact",
+        ),
+        (
+            "// tier: measured\n/* x */ /* tier: exact */\n",
+            "2:9",
+            "/* tier: exact */",
+        ),
+        (
+            "// tier: measured\n/* see // tier: exact */\n",
+            "2:8",
+            "// tier: exact */",
+        ),
+        (
+            "// tier: measured\n/* a */ // tier: exact\n",
+            "2:9",
+            "// tier: exact",
+        ),
+        (
+            "// tier: measured\n/* outer /* inner */\ntier: exact */\n",
+            "3:1",
+            "tier: exact */",
+        ),
+        (
+            "// tier: measured\n// see // tier: exact\n",
+            "2:8",
+            "// tier: exact",
+        ),
+    ] {
+        assert_eq!(
+            read(source),
+            Err(format!(
+                "{at}: tier: \"{written}\" declares no tier: {FORMS}"
+            )),
+            "{source:?}"
+        );
+    }
+    // Prose inside a block comment names no tier, and a block closed on its line leaves
+    // the next line's `//` comment its own.
+    assert_eq!(
+        read("// tier: exact\n/* tiers of proof\n   and more */\nfn f() {}\n"),
+        Ok(Tier::Exact),
+        "prose in a block"
+    );
+}
+
+#[test]
+fn counts_a_first_line_byte_order_mark_in_the_column() {
+    // Finding A5 of the deep review of the WGSL proof suite's third block: naga counts the mark's
+    // three bytes on the first line as on any other.
+    assert_eq!(
+        read("\u{feff}/// tier: exact\n"),
+        Err(format!(
+            "1:4: tier: \"/// tier: exact\" declares no tier: {FORMS}"
+        )),
+        "past the mark"
+    );
+}
+
+#[test]
 fn refuses_a_malformed_declaration_at_its_column() {
-    // Finding T6 of the review of the tier (F1): an indented line is refused where its
+    // Finding T6 of the review of the proof tier in the WGSL proof suite's third block: an indented line is refused where its
     // comment starts, and a plural key is read as a malformed declaration, not as prose.
     assert_eq!(
         read("// tier: exact\n   // tier:exact\n"),

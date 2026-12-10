@@ -1,6 +1,8 @@
 //! The proof tier a shader declares: one line of its file's leading comments,
-//! `// tier: <name>`, read by every tool from the file itself, so that the declaration
-//! travels with the source to every host and no list kept elsewhere can disagree with it.
+//! `// tier: <name>`, read from the file itself, so that the declaration travels with the
+//! source to every host and no list kept elsewhere can disagree with it. The command line's
+//! `validate` and [`Kernel::new`](crate::Kernel::new) read it; the GPU renderer's own tests
+//! of the library's shaders do not yet (roadmap #46 step 46).
 //!
 //! The names are written once, in [`Tier::name`]; every reading and every message takes
 //! them from there.
@@ -44,29 +46,101 @@ fn names_a_tier(text: &str) -> bool {
         })
 }
 
-/// The first comment of `line`, if it holds one: the byte where its marker (`//` or `/*`)
-/// starts, its text after the marker (and, for another form than the declaration's, any
-/// further `/`, `!` or `*`, and a block comment's `*/`), trimmed, and whether it is the declaration's own form, a `//` comment
-/// opening the line that is neither `///`, `//!` nor `//*`. WGSL has no string literals, so these
-/// markers always open a comment.
-fn comment(line: &str) -> Option<(usize, &str, bool)> {
-    let at = [line.find("//"), line.find("/*")]
+/// A comment of a line: a `//` comment, a block comment, or the part of a block comment a
+/// line holds when the comment spans lines.
+struct Comment<'line> {
+    /// The byte of the line where it starts: its marker, or the line's first byte when the
+    /// line continues a block comment.
+    start: usize,
+    /// The comment as the line writes it, from its start to its end or the line's.
+    written: &'line str,
+    /// Whether it is the declaration's own form: a `//` comment opening the line outside any
+    /// block comment, neither `///`, `//!` nor `//*`.
+    own: bool,
+}
+
+/// The comments of `line`, in order; `open` is the nesting of block comments the line starts
+/// in (WGSL's block comments nest), left as the nesting it ends in. WGSL has no string
+/// literals, so `//` and `/*` outside a comment always open one, and a `//` inside a block
+/// comment is its text.
+fn comments<'line>(line: &'line str, open: &mut u32) -> Vec<Comment<'line>> {
+    let mut found = Vec::new();
+    let mut block = (*open > 0).then_some(0);
+    let mut at = 0;
+    while let Some(rest) = line.get(at..).filter(|rest| !rest.is_empty()) {
+        if *open > 0 && rest.starts_with("*/") {
+            *open = open.saturating_sub(1);
+            at = at.saturating_add(2);
+            if *open == 0
+                && let Some(start) = block.take()
+            {
+                found.push(Comment {
+                    start,
+                    written: line.get(start..at).unwrap_or_default(),
+                    own: false,
+                });
+            }
+        } else if rest.starts_with("/*") {
+            if *open == 0 {
+                block = Some(at);
+            }
+            *open = open.saturating_add(1);
+            at = at.saturating_add(2);
+        } else if *open == 0 && rest.starts_with("//") {
+            let opening = line
+                .get(..at)
+                .is_some_and(|before| before.trim().is_empty());
+            let marked = rest
+                .get(2..)
+                .is_some_and(|after| after.starts_with(['/', '!', '*']));
+            found.push(Comment {
+                start: at,
+                written: rest,
+                own: opening && !marked,
+            });
+            return found;
+        } else {
+            at = at.saturating_add(rest.chars().next().map_or(1, char::len_utf8));
+        }
+    }
+    if let Some(start) = block {
+        found.push(Comment {
+            start,
+            written: line.get(start..).unwrap_or_default(),
+            own: false,
+        });
+    }
+    found
+}
+
+/// The pieces of the comment `written` that may name a tier, each with the byte it starts
+/// at: the comment from its first character that is not a blank, then from each `//` or `/*`
+/// inside it, so that `/* see // tier: exact */` names one. Each piece's text drops its
+/// leading markers (`/`, `*`, `!`) and blanks, as a doc comment's ` * ` would.
+fn pieces(written: &str) -> Vec<(usize, &str)> {
+    let first = written.len().saturating_sub(written.trim_start().len());
+    let mut starts = vec![first];
+    starts.extend(
+        written
+            .match_indices("//")
+            .chain(written.match_indices("/*"))
+            .map(|(at, _)| at)
+            .filter(|&at| at > first),
+    );
+    starts.sort_unstable();
+    starts.dedup();
+    starts
         .into_iter()
-        .flatten()
-        .min()?;
-    let (before, from) = line.split_at(at);
-    let line_comment = from.starts_with("//");
-    let rest = from.get(2..).unwrap_or_default();
-    let own = line_comment && before.trim().is_empty() && !rest.starts_with(['/', '!', '*']);
-    let text = if own {
-        rest.trim()
-    } else if line_comment {
-        rest.trim_start_matches(['/', '!', '*']).trim()
-    } else {
-        let text = rest.trim_start_matches('*').trim();
-        text.strip_suffix("*/").map_or(text, str::trim_end)
-    };
-    Some((at, text, own))
+        .map(|at| {
+            let text = written.get(at..).unwrap_or_default();
+            (
+                at,
+                text.trim_start_matches(|mark: char| {
+                    matches!(mark, '/' | '*' | '!') || mark.is_whitespace()
+                }),
+            )
+        })
+        .collect()
 }
 
 impl Tier {
@@ -132,51 +206,58 @@ impl Tier {
     pub(crate) fn declared(source: &str) -> Result<Option<Self>, Invalid> {
         let mut declared = None;
         let mut in_header = true;
+        let mut open = 0_u32;
         for (index, line) in source.split('\n').enumerate() {
             let number = u32::try_from(index.saturating_add(1)).unwrap_or(u32::MAX);
-            // A byte order mark opens no line of code: naga refuses it on its own terms.
-            let line = if index == 0 {
-                line.strip_prefix('\u{feff}').unwrap_or(line)
+            // A byte order mark opens no line of code: naga refuses it on its own terms, and
+            // counts its three bytes in the line's columns.
+            let (line, mark) = if index == 0
+                && let Some(rest) = line.strip_prefix('\u{feff}')
+            {
+                (rest, '\u{feff}'.len_utf8())
             } else {
-                line
+                (line, 0)
             };
-            let found = comment(line);
-            // Any `//` comment opening the line keeps the header open, as before the tier.
-            if !line.trim_start().starts_with("//") && !line.trim().is_empty() {
+            // Any `//` comment opening the line, outside a block comment, keeps the header
+            // open, as before the tier.
+            if (open != 0 || !line.trim_start().starts_with("//")) && !line.trim().is_empty() {
                 in_header = false;
             }
-            let Some((start, text, own)) = found else {
-                continue;
-            };
-            if !names_a_tier(text) {
-                continue;
+            for comment in comments(line, &mut open) {
+                for (offset, text) in pieces(comment.written) {
+                    if !names_a_tier(text) {
+                        continue;
+                    }
+                    // Where the piece starts, in bytes as naga counts them.
+                    let byte = comment.start.saturating_add(offset).saturating_add(mark);
+                    let column = u32::try_from(byte.saturating_add(1)).unwrap_or(u32::MAX);
+                    let at = Some(Location::at(number, column));
+                    if !comment.own || offset > 0 {
+                        let written = comment.written.get(offset..).unwrap_or_default().trim_end();
+                        return Err(tier_refused(
+                            at,
+                            &format!("\"{written}\" declares no tier: {}", expected()),
+                        ));
+                    }
+                    if !in_header {
+                        return Err(tier_refused(
+                            at,
+                            "a tier declared after the file's first line that is neither blank nor \
+                             a `//` comment: declare it in the `//` comments that open the file",
+                        ));
+                    }
+                    let own = comment.written.get(2..).unwrap_or_default().trim();
+                    let tier = own
+                        .strip_prefix(KEY)
+                        .and_then(|rest| rest.strip_prefix(": "))
+                        .and_then(Self::named)
+                        .ok_or_else(|| tier_refused(at, &malformed(own)))?;
+                    if declared.is_some() {
+                        return Err(tier_refused(at, "a second tier declared: declare one"));
+                    }
+                    declared = Some(tier);
+                }
             }
-            // Where the comment starts: the line's own column, in bytes as naga counts.
-            let column = u32::try_from(start.saturating_add(1)).unwrap_or(u32::MAX);
-            let at = Some(Location::at(number, column));
-            if !own {
-                let written = line.get(start..).unwrap_or_default().trim_end();
-                return Err(tier_refused(
-                    at,
-                    &format!("\"{written}\" declares no tier: {}", expected()),
-                ));
-            }
-            if !in_header {
-                return Err(tier_refused(
-                    at,
-                    "a tier declared after the file's first line that is neither blank nor a `//` \
-                     comment: declare it in the `//` comments that open the file",
-                ));
-            }
-            let tier = text
-                .strip_prefix(KEY)
-                .and_then(|rest| rest.strip_prefix(": "))
-                .and_then(Self::named)
-                .ok_or_else(|| tier_refused(at, &malformed(text)))?;
-            if declared.is_some() {
-                return Err(tier_refused(at, "a second tier declared: declare one"));
-            }
-            declared = Some(tier);
         }
         Ok(declared)
     }

@@ -225,6 +225,16 @@ fn refused_for_its_tier(shader: &str, stdout: &str) -> bool {
     else {
         return false;
     };
-    let rest = rest.trim_start_matches(|place: char| place.is_ascii_digit() || place == ':');
-    rest.starts_with(" tier: ")
+    // Either no place, or `<line>:<column>:`, each a number of digits.
+    let number = |text: &str| -> Option<usize> {
+        let digits = text.len().saturating_sub(
+            text.trim_start_matches(|digit: char| digit.is_ascii_digit())
+                .len(),
+        );
+        (digits > 0).then_some(digits)
+    };
+    let after_place = number(rest)
+        .and_then(|line| rest.get(line..)?.strip_prefix(':'))
+        .and_then(|rest| rest.get(number(rest)?..)?.strip_prefix(':'));
+    after_place.unwrap_or(rest).starts_with(" tier: ")
 }

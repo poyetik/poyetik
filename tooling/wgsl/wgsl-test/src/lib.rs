@@ -25,6 +25,12 @@
 //! and its longest chain of `else if`) is measured after, without recursion, so that the
 //! scan's bound can be held to it.
 //!
+//! Every shader declares how far its results are proven, in its own file ([`Tier`]: one line
+//! of its opening comments, `// tier: exact`, `measured` or `not-guaranteed`): the command
+//! line's `validate` refuses a file that declares none, two, or one otherwise than as written,
+//! and a kernel whose shader declares the exact tier has its outputs compared bit for bit,
+//! a tolerance refused on values proven exact.
+//!
 //! Its harness runs a compute kernel from a test ([`Kernel`], roadmap #46 step 3): the
 //! buffers the kernel binds are read from its shader ([`Binding`]), each buffer a test gives
 //! ([`Data`]) is checked against its binding before anything reaches the GPU, one dispatch

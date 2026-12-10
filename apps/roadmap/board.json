@@ -2857,6 +2857,10 @@
         {
           "title": "The stack a level of short-circuit && and || measured, which naga lowers to nested if statements: a right-nested chain of each at rising depth, Kernel::new and validate, in the depth tests' table, its weight derived and the scan's count of it checked against what it costs",
           "done": false
+        },
+        {
+          "title": "The tier reader splits lines as WGSL does: a line feed, a lone carriage return, CR LF, and WGSL's other line breaks (U+000B, U+000C, U+0085, U+2028, U+2029), so that the first line of code and every position are the ones naga sees, a fixture for each break",
+          "done": false
         }
       ]
     },

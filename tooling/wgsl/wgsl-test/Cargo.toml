@@ -1,6 +1,6 @@
 [package]
 name = "wgsl-test"
-description = "Test WGSL shaders from Rust: validate them with wgpu's naga, refusing sources too deep or too broad for it, run compute kernels on wgpu, alone or chained on buffers that stay on the GPU, and compare their buffers with a reference, bit for bit or within a stated tolerance"
+description = "Test WGSL shaders from Rust: validate them with wgpu's naga, refusing sources too deep or too broad for it and holding each to its file's proof tier, run compute kernels on wgpu, alone or chained on buffers kept on the GPU, and compare their buffers to a reference, bit for bit or within a tolerance"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

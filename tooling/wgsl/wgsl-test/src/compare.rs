@@ -384,8 +384,10 @@ pub enum Mismatch {
         /// What the reference is.
         expected: &'static str,
     },
-    /// The tolerance cannot apply: on values other than `f32`, or made with no derivation or
-    /// with a bound that is not finite or is negative.
+    /// The tolerance cannot apply: on values other than `f32`, on values proven exact
+    /// ([`Tier::Exact`](crate::Tier::Exact): put by the test, or computed from such values by
+    /// kernels whose shaders all declare that tier), which are compared bit for bit, or made
+    /// with no derivation or with a bound that is not finite or is negative.
     BadTolerance(String),
     /// Not as many values as the reference.
     Lengths {
@@ -539,7 +541,8 @@ fn paired<'values, T: Copy>(
 /// Values given here carry no proof: a tolerance is taken whatever computed them, a shader
 /// declaring the exact tier included. Only [`Outputs::check`](crate::Outputs::check) and
 /// [`Buffers::check`](crate::Buffers::check), which know what computed the values, hold
-/// values proven exact to bit for bit.
+/// values proven exact to bit for bit; carrying a proof to bare values is roadmap #46
+/// step 38.
 ///
 /// # Errors
 ///

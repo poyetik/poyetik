@@ -21,7 +21,7 @@ does (the choice tested on Windows is roadmap #53 step 3).
 
 | Crate | Contents |
 |---|---|
-| `wgsl-test` | Test WGSL shaders from Rust: validate them with wgpu's naga, refusing sources too deep or too broad for it, run compute kernels on wgpu, alone or chained on buffers that stay on the GPU, and compare their buffers with a reference, bit for bit or within a stated tolerance (the detail in its crate doc) |
+| `wgsl-test` | Test WGSL shaders from Rust: validate them with wgpu's naga, refusing sources too deep or too broad for it and holding each to its file's proof tier, run compute kernels on wgpu, alone or chained on buffers kept on the GPU, and compare their buffers to a reference, bit for bit or within a tolerance (the detail in its crate doc) |
 
 ## Fuzzing
 
