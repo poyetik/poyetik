@@ -557,11 +557,10 @@ pub struct TruePeakLimiter<S: Sample> {
     /// The step of the last set (0 when built): a set at another step is the first since a
     /// frame ran.
     set_at: u64,
-    /// The pace the last frame ran with, as the first set since a frame found it: the fast
-    /// stage's keep, the slow stage's share, `released`, `decaying` and `loud`, so that a set
-    /// returning to that pace before the next frame counts nothing again, as if neither it
-    /// nor the sets before it since that frame had changed it ([`Self::set`]).
-    ran_with: (Binary64, Binary64, u64, u64, u64),
+    /// The pace the last frame ran with, as the first set since a frame found it, so that a
+    /// set returning to that pace before the next frame counts nothing again, as if neither
+    /// it nor the sets before it since that frame had changed it ([`Self::set`]).
+    ran_with: Pace,
     /// The share of the limiter's reduction applied: 1 protected, 0 raw, between them while
     /// crossfading.
     applied: Share,
@@ -666,7 +665,13 @@ impl<S: Sample> TruePeakLimiter<S> {
             released: 0,
             decaying: 0,
             set_at: 0,
-            ran_with: (Binary64::ZERO, Binary64::ZERO, 0, 0, 0),
+            ran_with: Pace {
+                keep_fast: Binary64::ZERO,
+                slow_attack: Binary64::ZERO,
+                released: 0,
+                decaying: 0,
+                loud: 0,
+            },
             applied,
             mode,
             protected,
@@ -748,16 +753,22 @@ impl<S: Sample> TruePeakLimiter<S> {
         let slow_attack = step(keep(settings.release, self.rate));
         if self.set_at != self.step {
             self.set_at = self.step;
-            self.ran_with = (
-                self.keep_fast,
-                self.slow_attack,
-                self.released,
-                self.decaying,
-                self.loud,
-            );
+            self.ran_with = Pace {
+                keep_fast: self.keep_fast,
+                slow_attack: self.slow_attack,
+                released: self.released,
+                decaying: self.decaying,
+                loud: self.loud,
+            };
         }
         // Compared with the pace the last frame ran with, not with an earlier set's since.
-        let (ran_fast, ran_slow, ran_released, ran_decaying, ran_loud) = self.ran_with;
+        let Pace {
+            keep_fast: ran_fast,
+            slow_attack: ran_slow,
+            released: ran_released,
+            decaying: ran_decaying,
+            loud: ran_loud,
+        } = self.ran_with;
         (self.keep_fast, self.slow_attack) = (keep_fast, slow_attack);
         if keep_fast == ran_fast && slow_attack == ran_slow {
             (self.released, self.decaying, self.loud) = (ran_released, ran_decaying, ran_loud);
@@ -949,6 +960,23 @@ impl<S: Sample> TruePeakLimiter<S> {
             self.remaining
         };
     }
+}
+
+/// The pace a frame of a [`TruePeakLimiter`] ran with, kept by the first set after it
+/// ([`TruePeakLimiter::set`]): named fields, so that two values of one type cannot be swapped
+/// where it is built or read.
+#[derive(Debug, Clone, Copy)]
+struct Pace {
+    /// The limiter's `keep_fast` as that frame left it: the fast stage's keep.
+    keep_fast: Binary64,
+    /// The limiter's `slow_attack` as that frame left it: the slow stage's share.
+    slow_attack: Binary64,
+    /// The limiter's `released` as that frame left it.
+    released: u64,
+    /// The limiter's `decaying` as that frame left it.
+    decaying: u64,
+    /// The limiter's `loud` as that frame left it.
+    loud: u64,
 }
 
 /// The control path of the limiter, over a window of `lookahead` frames: the largest need

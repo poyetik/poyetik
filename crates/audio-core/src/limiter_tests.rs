@@ -1818,10 +1818,24 @@ fn each_stored<'a, S: Sample>(limiter: &'a TruePeakLimiter<S>, visit: &mut impl 
         visit(Stored::Count(u64::from(flag)));
     }
     visit(Stored::Count(u64::from(*channels)));
-    visit(Stored::Derived(ran_with.0));
-    visit(Stored::Derived(ran_with.1));
+    let super::Pace {
+        keep_fast: ran_fast,
+        slow_attack: ran_slow,
+        released: ran_released,
+        decaying: ran_decaying,
+        loud: ran_loud,
+    } = ran_with;
+    visit(Stored::Derived(*ran_fast));
+    visit(Stored::Derived(*ran_slow));
     for value in [
-        *step, *loud, *released, *decaying, *set_at, ran_with.2, ran_with.3, ran_with.4,
+        *step,
+        *loud,
+        *released,
+        *decaying,
+        *set_at,
+        *ran_released,
+        *ran_decaying,
+        *ran_loud,
     ] {
         visit(Stored::Count(value));
     }
@@ -3542,9 +3556,19 @@ fn moves_its_gain_without_a_click_when_a_setting_changes_live() {
     }
 }
 
-/// What [`Rest`] keeps of the last frame for the sets after it: its pace, its `decay`, its
-/// `since_release` and its `never`.
-type Ran = (Option<(u64, u64)>, usize, usize, bool);
+/// What [`Rest`] keeps of the last frame for the sets after it, its fields named so that two
+/// of one type cannot be swapped.
+#[derive(Clone, Copy)]
+struct Ran {
+    /// Its pace: the release and the adaptivity in force, by their bits.
+    pace: Option<(u64, u64)>,
+    /// Its `decay`.
+    decay: usize,
+    /// Its `since_release`.
+    since_release: usize,
+    /// Its `never`.
+    never: bool,
+}
 
 /// The test's own account of when a lookahead set takes effect, written from its rule
 /// (`spec/measurements.md`, "The true-peak limiter", step 6) in frames counted since what
@@ -3601,10 +3625,17 @@ impl Rest {
     /// not; set when the limiter is at rest under that frame's pace, every state is zero and
     /// stays so: that of a limiter that never needed a reduction.
     fn released(&mut self, release: f64, adaptivity: f64, slow_attack: Binary64) {
-        let (pace, decay, since_release, never) =
-            *self
-                .ran_with
-                .get_or_insert((self.pace, self.decay, self.since_release, self.never));
+        let Ran {
+            pace,
+            decay,
+            since_release,
+            never,
+        } = *self.ran_with.get_or_insert(Ran {
+            pace: self.pace,
+            decay: self.decay,
+            since_release: self.since_release,
+            never: self.never,
+        });
         self.pace = Some((release.to_bits(), adaptivity.to_bits()));
         if self.pace == pace {
             (self.decay, self.since_release, self.never) = (decay, since_release, never);
