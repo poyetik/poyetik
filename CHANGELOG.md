@@ -50,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The C interface of `audio-wasm` (`ffi.rs`) says that `engine_replaced`'s words, at the same address at every call, are valid until the next call into the module, whichever it is, where it said valid for the instance's life: every call takes the instance exclusively, which in Rust's model ends every address into it an earlier call returned (Miri refused a test reading through one); `WasmEngine` reads them right after each call.
 - The playground's player (`EnginePlayer`) closes its audio context only after the last frame of its fade out, in a browser that tells the end of a source up to a render quantum early (Playwright's WebKit, `spec/limitations.md`), where it could close it within the fade's last quantum: it stops the silent source that marks the fade's end one render quantum past it, and its unit tests' fake source ends at the earliest point a browser tells it.
 
+### Security
+
+- The development tools no longer install `css-what` before 8.1.0 (GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff: CSS injection through re-emitted delimiters, and stack overflows on deeply nested selectors when parsing and when serializing), which the roadmap's Astro reaches through svgo and css-select: an override of `pnpm-workspace.yaml` forces `^8.1.0` until they depend on a fixed release.
+
 ## [0.34.0] - 2026-12-09
 
 ### Added

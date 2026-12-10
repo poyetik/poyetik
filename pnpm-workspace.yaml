@@ -41,6 +41,9 @@ overrides:
   # GHSA-ghv9-86vm-4v8m: cross-spawn before 7.1.0; pinned to one version while it is
   # excluded from the release age above.
   "cross-spawn": "7.1.2"
+  # GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff: css-what before 8.1.0,
+  # reached through astro's svgo and css-select, which ask for ^7.0.0.
+  "css-what": "^8.1.0"
 
 # The register of the advisories `pnpm audit` ignores, each a traced exception decided by the
 # maintainer: an advisory with no fixed release, reached only by development tools. Each id
