@@ -265,6 +265,10 @@ impl View {
     /// is set up again (at its size; its images rendered again by the next call), or none
     /// if the memory cannot even hold it again, every call then refused until a setup
     /// succeeds.
+    ///
+    /// Each setup that succeeds is logged ([`ShownLog::set_up`]) and numbered, 1 for the first:
+    /// the number [`ShownLog::setups`] gives a host for the images it renders until the next.
+    /// A refused setup is not numbered: the square set up again keeps the number it had.
     pub fn setup(
         &mut self,
         width: u32,
@@ -307,10 +311,11 @@ impl View {
         );
         match checked {
             Ok(shown) => {
+                // Another square or size from here on: the log numbers this setup, and no run
+                // spans it.
+                self.log.set_up(shown.context);
                 self.shown = Some(shown);
                 self.message = Message::EMPTY;
-                // Another square or size from here on: no run of the log spans it.
-                self.log.restart();
                 Ok(())
             }
             Err(error) => {
@@ -404,14 +409,14 @@ impl View {
         Some(&self.placed)
     }
 
-    /// Logs image `index` as shown, in the context of the square set up
-    /// (`spec/visual-design.md`, section 11): a host calls it when the image reaches the screen,
-    /// so that an offline render of the log gives the images shown, bit for bit. Nothing is
-    /// logged when no square is set up, since nothing is shown.
-    pub fn shown(&mut self, index: u64) {
-        if let Some(shown) = &self.shown {
-            self.log.record(shown.context, ImageIndex(index));
-        }
+    /// Logs image `index` as shown, rendered under setup `setup` (`spec/visual-design.md`,
+    /// section 11): a host reads the setup's number ([`ShownLog::setups`]) when it renders an
+    /// image, and calls this when the image reaches the screen, so that an offline render of
+    /// the log gives the images shown, bit for bit, an image rendered ahead of a setup included.
+    /// An image of a setup the log does not hold (0, before any, or one the memory could not
+    /// log) is counted lost ([`ShownLog::lost`]).
+    pub fn shown(&mut self, setup: u64, index: u64) {
+        self.log.record(setup, ImageIndex(index));
     }
 
     /// The images logged as shown ([`View::shown`]), in order.

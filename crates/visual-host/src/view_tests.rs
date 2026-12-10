@@ -648,37 +648,55 @@ fn sets_up_a_square_only_when_both_its_images_are_allocated() {
     );
 }
 
-/// Shows each of `indices` live on `view` (rendered, then logged as shown) and returns the bits
-/// of each image shown, in order.
+/// The terms of a setup, as [`View::setup`] takes them: width and height, rate, side, cycle.
+type Terms = ((u32, u32), (u32, u32), u32, (u32, u32));
+
+/// Sets `view` up with `terms`, whether the setup succeeds.
+fn set_up_with(view: &mut View, terms: Terms) -> bool {
+    let ((width, height), rate, side, cycle) = terms;
+    view.setup(width, height, rate, side, cycle).is_ok()
+}
+
+/// Renders image `index` live on `view`, under its current setup, and returns the setup's
+/// number and the bits rendered: what a host holds until the image reaches the screen.
+fn render_live(view: &mut View, index: u64) -> (u64, Vec<u32>) {
+    let setup = view.log().setups();
+    let bits = view
+        .render(index)
+        .iter()
+        .map(|value| value.to_bits())
+        .collect();
+    (setup, bits)
+}
+
+/// Shows each of `indices` live on `view` (rendered, then logged as shown, under the setup
+/// current when it was rendered) and returns the bits of each image shown, in order.
 fn show_live(view: &mut View, indices: &[u64]) -> Vec<Vec<u32>> {
     indices
         .iter()
         .map(|&index| {
-            let bits = view
-                .render(index)
-                .iter()
-                .map(|value| value.to_bits())
-                .collect();
-            view.shown(index);
+            let (setup, bits) = render_live(view, index);
+            view.shown(setup, index);
             bits
         })
         .collect()
 }
 
 /// Renders every image of `view`'s log offline, each with a fresh square of the terms of its
-/// setup, `setups[n - 1]` for setup `n` (its image size and side; the cycle every test sets up,
-/// 1001/1000 s), and returns the bits of each, in order.
-fn replay(view: &View, setups: &[(ImageSize, u32)]) -> Vec<Vec<u32>> {
-    let cycle = Seconds::new(1001, 1000).expect("a valid cycle");
+/// setup, `setups[n - 1]` for setup `n` (rate aside, which the log's context gives), and returns
+/// the bits of each, in order.
+fn replay(view: &View, setups: &[Terms]) -> Vec<Vec<u32>> {
     view.log()
         .shown()
         .map(|(setup, context, at)| {
-            let (image_size, square_side) = *usize::try_from(setup)
+            let ((width, height), _, side, cycle) = *usize::try_from(setup)
                 .ok()
                 .and_then(|after| after.checked_sub(1))
                 .and_then(|slot| setups.get(slot))
                 .expect("a setup logged");
-            let mut square = Square::new(square_side, cycle).expect("a valid side");
+            let cycle = Seconds::new(cycle.0, cycle.1).expect("a valid cycle");
+            let mut square = Square::new(side, cycle).expect("a valid side");
+            let image_size = ImageSize::new(width, height).expect("a valid size");
             let mut image = Image::try_new(image_size).expect("room for the image");
             square.render(at, &context, &mut image);
             image.values().iter().map(|value| value.to_bits()).collect()
@@ -686,34 +704,58 @@ fn replay(view: &View, setups: &[(ImageSize, u32)]) -> Vec<Vec<u32>> {
         .collect()
 }
 
+/// What the log of a session must give back, computed from the session alone, not from the
+/// log: for each image shown, its setup's number, that setup's live context and the image's
+/// instant at that setup's rate.
+fn expected_shown(setups: &[Terms], shown: &[(u64, u64)]) -> Vec<(u64, RenderContext, Instant)> {
+    shown
+        .iter()
+        .map(|&(setup, index)| {
+            let (_, (numerator, denominator), _, _) = *usize::try_from(setup)
+                .ok()
+                .and_then(|after| after.checked_sub(1))
+                .and_then(|slot| setups.get(slot))
+                .expect("a setup made");
+            let rate = ImageRate::new(numerator, denominator).expect("a valid rate");
+            (
+                setup,
+                live(rate),
+                Instant::of_image(rate, ImageIndex(index)),
+            )
+        })
+        .collect()
+}
+
 #[test]
 fn replays_a_live_session_from_its_log_bit_for_bit() {
     let mut view = View::new();
-    let first = ImageSize::new(7, 5).expect("a valid size");
-    let other = ImageSize::new(9, 4).expect("a valid size");
-    // Nothing is shown, so nothing is logged, before a square is set up.
-    view.shown(3);
-    assert_eq!(view.log().runs().len(), 0, "no square, no log");
-    assert!(set_up(&mut view), "valid values");
+    let first: Terms = ((7, 5), (24_000, 1001), 39_322, (1001, 1000));
+    let faster: Terms = ((7, 5), (60, 1), 39_322, (1001, 1000));
+    let other: Terms = ((9, 4), (60, 1), 1000, (7, 3));
+    // Before any setup, an image shown is of no setup the log holds: counted lost.
+    view.shown(view.log().setups(), 3);
+    assert_eq!(
+        (view.log().runs().len(), view.log().lost()),
+        (0, 1),
+        "no setup, nothing logged"
+    );
+    assert!(set_up_with(&mut view, first), "valid values");
     // A stretch, a dropped image, a held one, a seek back, the last index.
     let mut live = show_live(&mut view, &[10, 11, 12, 14, 14, 2, u64::MAX]);
-    // The same square at another rate: its images are other instants.
-    assert_eq!(
-        view.setup(7, 5, (60, 1), 39_322, (1001, 1000)),
-        Ok(()),
-        "valid values"
-    );
+    // The same square at another rate: its images are other instants. Image 15 is rendered
+    // before the setup and reaches the screen after it, under the setup that rendered it.
+    let (ahead, bits) = render_live(&mut view, 15);
+    assert!(set_up_with(&mut view, faster), "valid values");
+    view.shown(ahead, 15);
+    live.push(bits);
     live.extend(show_live(&mut view, &[13, 14, 0]));
-    // Another side and size at the same rate, from the image that follows: a run of its own.
-    assert_eq!(
-        view.setup(9, 4, (60, 1), 1000, (1001, 1000)),
-        Ok(()),
-        "valid values"
-    );
+    // Another side, size and cycle at the same rate, from the image that follows: a run of
+    // its own.
+    assert!(set_up_with(&mut view, other), "valid values");
     live.extend(show_live(&mut view, &[1, 2]));
-    // A refused setup keeps the square and the setup shown.
+    // A refused setup keeps the square and its setup's number.
     assert_eq!(
-        view.setup(0, 4, (60, 1), 1000, (1001, 1000)),
+        view.setup(0, 4, (60, 1), 1000, (7, 3)),
         Err(SetupError::Size(VisualError::InvalidImageSize {
             width: 0,
             height: 4
@@ -735,37 +777,89 @@ fn replays_a_live_session_from_its_log_bit_for_bit() {
             (1, 14, 14),
             (1, 2, 2),
             (1, u64::MAX, u64::MAX),
+            (1, 15, 15),
             (2, 13, 14),
             (2, 0, 0),
             (3, 1, 3)
         ],
-        "a run per stretch and per setup"
+        "a run per stretch and per setup, the image rendered ahead under its own"
     );
-    assert_eq!(view.log().lost(), 0, "nothing lost");
-    let setups = [(first, 39_322), (first, 39_322), (other, 1000)];
+    let shown = [
+        (1, 10),
+        (1, 11),
+        (1, 12),
+        (1, 14),
+        (1, 14),
+        (1, 2),
+        (1, u64::MAX),
+        (1, 15),
+        (2, 13),
+        (2, 14),
+        (2, 0),
+        (3, 1),
+        (3, 2),
+        (3, 3),
+    ];
+    let setups = [first, faster, other];
+    assert_eq!(
+        view.log().shown().collect::<Vec<_>>(),
+        expected_shown(&setups, &shown),
+        "each image's setup, context and instant"
+    );
+    assert_eq!(view.log().lost(), 1, "only the image of no setup lost");
     assert_eq!(replay(&view, &setups), live, "the images shown, again");
 }
 
+/// One setup of a drawn session and what it shows: its terms, whether an image of the setup
+/// before it is rendered ahead and shown after it (and which), then stretches of consecutive
+/// images, each from its start, its length, and how many times its last image is held.
+type Segment = (Terms, Option<u64>, Vec<(u64, u64, u64)>);
+
 #[test]
 fn replays_any_session_from_its_log_bit_for_bit() {
-    let size = ImageSize::new(7, 5).expect("a valid size");
-    // Stretches of consecutive images from any start, the edges of the index range often.
-    let stretches = visual_testkit::proptest::collection::vec(
-        (visual_testkit::generate::u64_edges(), 1_u64..=6),
-        1..=8,
+    use visual_testkit::generate::{rate_terms, seconds_terms, side, small_size, u64_edges};
+    use visual_testkit::proptest::collection::vec as drawn_vec;
+    use visual_testkit::proptest::option::of;
+    // Setups of any small size, rate, side and cycle (a cycle that is no whole number of
+    // images, so that no two images of a stretch are the same bits by construction), each
+    // showing stretches from any start, the edges of the index range often, with holds.
+    let segment = (
+        (small_size(), rate_terms(), side(), seconds_terms()),
+        of(u64_edges()),
+        drawn_vec((u64_edges(), 1_u64..=6, 0_u64..=2), 1..=4),
     );
-    let found = visual_testkit::runner::runner(256).run(&stretches, |drawn| {
-        let indices: Vec<u64> = drawn
-            .iter()
-            .flat_map(|&(start, length)| {
-                (0..length).filter_map(move |step| start.checked_add(step))
-            })
-            .collect();
+    let session = drawn_vec(segment, 1..=4);
+    let found = visual_testkit::runner::runner(256).run(&session, |segments: Vec<Segment>| {
         let mut view = View::new();
-        visual_testkit::proptest::prop_assert!(set_up(&mut view), "valid values");
-        let live = show_live(&mut view, &indices);
-        visual_testkit::proptest::prop_assert_eq!(view.log().shown().count(), indices.len());
-        visual_testkit::proptest::prop_assert_eq!(replay(&view, &[(size, 39_322)]), live);
+        let mut setups: Vec<Terms> = Vec::new();
+        let mut live: Vec<Vec<u32>> = Vec::new();
+        let mut shown: Vec<(u64, u64)> = Vec::new();
+        for (terms, ahead, stretches) in segments {
+            let before = view.log().setups();
+            let rendered_ahead = ahead
+                .filter(|_| before > 0)
+                .map(|index| (index, render_live(&mut view, index)));
+            visual_testkit::proptest::prop_assert!(set_up_with(&mut view, terms), "valid values");
+            setups.push(terms);
+            if let Some((index, (setup, bits))) = rendered_ahead {
+                view.shown(setup, index);
+                live.push(bits);
+                shown.push((setup, index));
+            }
+            let setup = view.log().setups();
+            for (start, length, holds) in stretches {
+                let last = start.saturating_add(length.saturating_sub(1));
+                let indices: Vec<u64> = (start..=last).chain((0..holds).map(|_| last)).collect();
+                live.extend(show_live(&mut view, &indices));
+                shown.extend(indices.iter().map(|&index| (setup, index)));
+            }
+        }
+        visual_testkit::proptest::prop_assert_eq!(
+            view.log().shown().collect::<Vec<_>>(),
+            expected_shown(&setups, &shown)
+        );
+        visual_testkit::proptest::prop_assert_eq!(view.log().lost(), 0);
+        visual_testkit::proptest::prop_assert_eq!(replay(&view, &setups), live);
         Ok(())
     });
     assert_eq!(found, Ok(()), "{found:?}");
@@ -775,10 +869,10 @@ fn replays_any_session_from_its_log_bit_for_bit() {
 fn logs_a_shown_image_without_the_heap_while_it_follows_the_last() {
     let mut view = View::new();
     assert!(set_up(&mut view), "valid values");
-    view.shown(40);
+    view.shown(1, 40);
     let ((), operations) = heap_operations_during(|| {
         for index in 41..=100 {
-            view.shown(index);
+            view.shown(1, index);
         }
     })
     .expect("the counting allocator is installed");

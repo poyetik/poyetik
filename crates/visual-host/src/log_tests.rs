@@ -1,6 +1,7 @@
 //! Tests of the log of shown images: one run per stretch of consecutive images, a run started
-//! at each drop, repeat, seek or change of context, every instant given back in order, and an
-//! image the memory cannot log counted, never a panic.
+//! at each drop, hold, seek or setup, each image under the setup that rendered it, every
+//! instant given back in order, the runs drained, and an image or setup the memory cannot log
+//! counted, never a panic, and never spanned by a run.
 
 extern crate alloc;
 
@@ -31,55 +32,57 @@ fn refuse(_: &mut Vec<Run>) -> Result<(), TryReserveError> {
     Vec::<u8>::new().try_reserve(usize::MAX)
 }
 
+/// Refuses a setup's room, as a full memory would.
+fn refuse_setup(_: &mut Vec<(u64, RenderContext)>) -> Result<(), TryReserveError> {
+    Vec::<u8>::new().try_reserve(usize::MAX)
+}
+
+/// A log with one setup made, in `context`.
+fn set_up_in(context: RenderContext) -> ShownLog {
+    let mut log = ShownLog::new();
+    log.set_up(context);
+    log
+}
+
 #[test]
 fn holds_nothing_when_new() {
     let log = ShownLog::new();
     assert_eq!(log, ShownLog::default(), "the default");
-    assert_eq!((log.runs(), log.lost()), (&[][..], 0), "nothing logged");
+    assert_eq!(
+        (log.runs(), log.lost(), log.setups()),
+        (&[][..], 0, 0),
+        "nothing logged"
+    );
     assert_eq!(log.shown().count(), 0, "nothing shown");
 }
 
 #[test]
 fn keeps_one_run_per_stretch_of_consecutive_images() {
     let ntsc = live(24_000, 1001);
-    let mut log = ShownLog::new();
-    // A stretch, a dropped image, a repeated one, a seek back, then another context at the
-    // image that would have followed.
+    let mut log = set_up_in(ntsc);
+    // A stretch, a dropped image, a held one, a seek back.
     for index in [5, 6, 7, 9, 9, 3, 4] {
-        log.record(ntsc, ImageIndex(index));
+        log.record(1, ImageIndex(index));
     }
-    log.record(live(60, 1), ImageIndex(5));
-    log.record(
-        RenderContext::new(ntsc.rate(), Shutter::HALF),
-        ImageIndex(6),
-    );
     assert_eq!(
         spans(&log),
-        vec![(5, 7), (9, 9), (9, 9), (3, 4), (5, 5), (6, 6)],
+        vec![(5, 7), (9, 9), (9, 9), (3, 4)],
         "a run per stretch"
     );
-    let contexts: Vec<RenderContext> = log.runs().iter().map(Run::context).collect();
-    assert_eq!(
-        contexts,
-        vec![
-            ntsc,
-            ntsc,
-            ntsc,
-            ntsc,
-            live(60, 1),
-            RenderContext::new(ntsc.rate(), Shutter::HALF)
-        ],
-        "each run's context"
+    assert!(
+        log.runs()
+            .iter()
+            .all(|run| (run.setup(), run.context()) == (1, ntsc)),
+        "each run's setup and context"
     );
     assert_eq!(log.lost(), 0, "nothing lost");
 }
 
 #[test]
 fn starts_a_run_after_the_last_index() {
-    let context = live(1, 1);
-    let mut log = ShownLog::new();
+    let mut log = set_up_in(live(1, 1));
     for index in [u64::MAX - 1, u64::MAX, 0, 1] {
-        log.record(context, ImageIndex(index));
+        log.record(1, ImageIndex(index));
     }
     assert_eq!(
         spans(&log),
@@ -89,26 +92,24 @@ fn starts_a_run_after_the_last_index() {
 }
 
 #[test]
-fn gives_each_image_shown_its_context_and_instant_in_order() {
+fn gives_each_image_shown_its_setup_context_and_instant_in_order() {
     let ntsc = live(24_000, 1001);
-    let fast = live(1000, 1);
-    let mut log = ShownLog::new();
-    let shown = [
-        (ntsc, 2),
-        (ntsc, 3),
-        (ntsc, 3),
-        (fast, 999),
-        (fast, 1000),
-        (ntsc, 0),
-    ];
-    for (context, index) in shown {
-        log.record(context, ImageIndex(index));
+    let fast = RenderContext::new(
+        ImageRate::new(1000, 1).expect("a valid rate"),
+        Shutter::HALF,
+    );
+    let mut log = set_up_in(ntsc);
+    log.set_up(fast);
+    let shown = [(1, 2), (1, 3), (1, 3), (2, 999), (2, 1000), (1, 4), (1, 0)];
+    for (setup, index) in shown {
+        log.record(setup, ImageIndex(index));
     }
     let expected: Vec<(u64, RenderContext, Instant)> = shown
         .iter()
-        .map(|&(context, index)| {
+        .map(|&(setup, index)| {
+            let context = if setup == 1 { ntsc } else { fast };
             (
-                0,
+                setup,
                 context,
                 Instant::of_image(context.rate(), ImageIndex(index)),
             )
@@ -127,46 +128,138 @@ fn gives_each_image_shown_its_context_and_instant_in_order() {
 }
 
 #[test]
-fn starts_a_run_at_each_setup_whatever_the_context() {
-    let context = live(60, 1);
-    let mut log = ShownLog::new();
-    log.record(context, ImageIndex(4));
-    log.restart();
-    log.record(context, ImageIndex(5));
-    log.record(context, ImageIndex(6));
-    log.restart();
-    log.restart();
-    log.record(context, ImageIndex(7));
-    assert_eq!(spans(&log), vec![(4, 4), (5, 6), (7, 7)], "a run per setup");
-    let setups: Vec<u64> = log.runs().iter().map(Run::setup).collect();
-    assert_eq!(setups, vec![0, 1, 3], "each run's setup");
-    let shown: Vec<u64> = log.shown().map(|(setup, _, _)| setup).collect();
-    assert_eq!(shown, vec![0, 1, 1, 3], "each image's setup");
+fn logs_an_image_rendered_before_a_setup_under_its_own_setup() {
+    let first = live(60, 1);
+    let second = live(24_000, 1001);
+    let mut log = set_up_in(first);
+    log.record(1, ImageIndex(4));
+    log.set_up(second);
+    // Image 5, rendered under the first setup, reaches the screen after the second.
+    log.record(1, ImageIndex(5));
+    log.record(2, ImageIndex(6));
+    log.record(2, ImageIndex(7));
+    let runs: Vec<(u64, RenderContext, u64, u64)> = log
+        .runs()
+        .iter()
+        .map(|run| (run.setup(), run.context(), run.first().0, run.last().0))
+        .collect();
+    assert_eq!(
+        runs,
+        vec![(1, first, 4, 5), (2, second, 6, 7)],
+        "each image under the setup that rendered it"
+    );
+    assert_eq!(log.setups(), 2, "two setups");
 }
 
 #[test]
-fn counts_an_image_the_memory_cannot_log() {
-    let context = live(30, 1);
+fn starts_a_run_at_each_setup() {
+    let context = live(60, 1);
+    let mut log = set_up_in(context);
+    log.record(1, ImageIndex(4));
+    log.set_up(context);
+    log.record(2, ImageIndex(5));
+    log.record(2, ImageIndex(6));
+    log.set_up(context);
+    log.set_up(context);
+    log.record(4, ImageIndex(7));
+    assert_eq!(spans(&log), vec![(4, 4), (5, 6), (7, 7)], "a run per setup");
+    let setups: Vec<u64> = log.runs().iter().map(Run::setup).collect();
+    assert_eq!(setups, vec![1, 2, 4], "each run's setup");
+    let shown: Vec<u64> = log.shown().map(|(setup, _, _)| setup).collect();
+    assert_eq!(shown, vec![1, 2, 2, 4], "each image's setup");
+}
+
+#[test]
+fn counts_an_image_of_a_setup_it_does_not_hold() {
     let mut log = ShownLog::new();
-    log.record(context, ImageIndex(1));
+    log.record(0, ImageIndex(1));
+    assert_eq!((spans(&log), log.lost()), (vec![], 1), "before any setup");
+    log.set_up(live(30, 1));
+    log.record(1, ImageIndex(2));
+    log.record(2, ImageIndex(3));
+    assert_eq!(
+        (spans(&log), log.lost()),
+        (vec![(2, 2)], 2),
+        "a setup not made"
+    );
+    // Lost in between: image 3 of setup 1 starts a run rather than claim it followed image 2.
+    log.record(1, ImageIndex(3));
+    assert_eq!(spans(&log), vec![(2, 2), (3, 3)], "no run across a loss");
+}
+
+#[test]
+fn counts_an_image_the_memory_cannot_log_and_spans_no_gap() {
+    let mut log = set_up_in(live(30, 1));
+    log.record(1, ImageIndex(1));
     // A run that grows needs no room; one that starts does.
-    log.record_with(context, ImageIndex(2), refuse);
-    log.record_with(context, ImageIndex(7), refuse);
-    log.record_with(context, ImageIndex(9), refuse);
+    log.record_with(1, ImageIndex(2), refuse);
+    log.record_with(1, ImageIndex(7), refuse);
+    log.record_with(1, ImageIndex(9), refuse);
     assert_eq!(spans(&log), vec![(1, 2)], "the runs logged");
     assert_eq!(log.lost(), 2, "the images lost");
-    log.record(context, ImageIndex(10));
-    assert_eq!(spans(&log), vec![(1, 2), (10, 10)], "logging goes on");
+    // Image 3 follows image 2, but images were lost in between: it starts a run.
+    log.record(1, ImageIndex(3));
+    log.record(1, ImageIndex(4));
+    assert_eq!(spans(&log), vec![(1, 2), (3, 4)], "no run across a loss");
+}
+
+#[test]
+fn counts_a_setup_the_memory_cannot_log_and_its_images() {
+    let context = live(30, 1);
+    let mut log = set_up_in(context);
+    log.record(1, ImageIndex(1));
+    log.set_up_with(context, refuse_setup);
+    assert_eq!(
+        (log.setups(), log.lost()),
+        (2, 1),
+        "the setup numbered, lost"
+    );
+    log.record(2, ImageIndex(2));
+    assert_eq!(
+        (spans(&log), log.lost()),
+        (vec![(1, 1)], 2),
+        "its image lost"
+    );
+    log.set_up(context);
+    log.record(3, ImageIndex(3));
+    assert_eq!(spans(&log), vec![(1, 1), (3, 3)], "logging goes on");
+}
+
+#[test]
+fn drains_the_runs_in_order_and_logs_the_next_without_the_heap() {
+    let context = live(60, 1);
+    let mut log = set_up_in(context);
+    for index in [0, 1, 5, 9, 9, 2] {
+        log.record(1, ImageIndex(index));
+    }
+    let drained: Vec<(u64, u64)> = log
+        .drain()
+        .map(|run| (run.first().0, run.last().0))
+        .collect();
+    assert_eq!(
+        drained,
+        vec![(0, 1), (5, 5), (9, 9), (9, 9), (2, 2)],
+        "in order"
+    );
+    assert_eq!(spans(&log), vec![], "none left");
+    // Image 3 follows image 2, drained: it starts a run, in the room the drained runs left.
+    let ((), operations) = heap_operations_during(|| {
+        for index in [3, 4, 8, 8, 1] {
+            log.record(1, ImageIndex(index));
+        }
+    })
+    .expect("the counting allocator is installed");
+    assert_eq!(operations, 0, "five runs started in reserved room");
+    assert_eq!(spans(&log), vec![(3, 4), (8, 8), (8, 8), (1, 1)], "logged");
 }
 
 #[test]
 fn grows_a_run_without_the_heap() {
-    let context = live(60, 1);
-    let mut log = ShownLog::new();
-    log.record(context, ImageIndex(0));
+    let mut log = set_up_in(live(60, 1));
+    log.record(1, ImageIndex(0));
     let ((), operations) = heap_operations_during(|| {
         for index in 1..=1000 {
-            log.record(context, ImageIndex(index));
+            log.record(1, ImageIndex(index));
         }
     })
     .expect("the counting allocator is installed");
