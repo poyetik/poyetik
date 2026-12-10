@@ -124,11 +124,15 @@ fn browsers_step() -> Vec<String> {
 /// Its key is one per snapshot, set of packages and image of the runner (`ImageOS`,
 /// `ImageVersion`, which the runner's environment holds), so that each image saves the copy
 /// it completed; its steps restore the copy, install from it, and save it. A new image finds
-/// no copy of its own, and restores the newest copy of the same snapshot and packages
-/// (`restore-keys`, the key without the image): the copy holds the snapshot's files by their
-/// listed hashes, whatever image read them, so `apt-install` fetches only the files it lacks
-/// (usually none: the signed `InRelease` and the indexes are the same for every image). A
-/// change of snapshot or of packages never reuses another copy.
+/// no copy of its own, and restores the most recent copy whose key starts with the key
+/// without the image (`restore-keys`; GitHub's cache documentation, not observed): the copy
+/// holds the snapshot's files by their listed hashes, whatever image read them, so
+/// `apt-install` fetches only the files it lacks, each checked against the snapshot's index
+/// (the signed `InRelease` and the indexes are the same for every image; the `.deb` files a
+/// new image's closure needs may not be). A change of snapshot never reuses another copy;
+/// since the key without the image is a prefix, another package list's copy may serve when
+/// its key extends it (a list that drops its last package, or a last version that extends
+/// this one), checked the same way.
 ///
 /// The save runs whatever the restore found: saving a key that exists changes nothing (the
 /// cache action warns and goes on), so that no condition but [`WORKFLOW_CONDITIONS`] is
