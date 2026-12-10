@@ -18,6 +18,19 @@ function thrown(call: () => unknown): string {
   return "nothing thrown";
 }
 
+/**
+ * The restore hint of `file`, its path absolute (from where the tests run) as one word of a
+ * shell, written apart from the CLI's quoting: as it is when it holds only `[A-Za-z0-9_./-]`,
+ * else between single quotes, each quote closed, escaped and opened again.
+ */
+function restoreOf(file: string): string {
+  const path = resolve(file);
+  return ` (see: git checkout HEAD -- ${/^[A-Za-z0-9_./-]+$/u.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`})`;
+}
+
+/** The hint of a damage the user mends by hand, then checks again. */
+const CHECK_AGAIN = "then check again (see: pnpm -w roadmap validate)";
+
 /** Today's date as the fake clock gives it. */
 const DAY = "2026-11-07";
 
@@ -374,30 +387,59 @@ describe("validate", () => {
     expect(cli.writes).toBe(0);
   });
 
-  it("reports unreadable JSON", () => {
-    const cli = fake("{oops");
-    expect(run(["validate"], cli.io)).toBe(1);
-    expect(cli.err).toHaveLength(1);
-    expect(cli.err[0]).toMatch(/^error: unreadable board\.json: .+/);
-  });
-
-  it("includes the JSON error in the message", () => {
+  it("reports text that is not JSON as such, with the command that restores it", () => {
     // Blank, so that the parser reaches its end: an empty file is refused as empty instead.
     const cli = fake(" ");
     expect(run(["validate"], cli.io)).toBe(1);
-    expect(cli.err).toEqual(["error: unreadable board.json: SyntaxError: Unexpected end of JSON input"]);
+    expect(cli.err).toEqual([`error: invalid board.json: not JSON: Unexpected end of JSON input${restoreOf("board.json")}`]);
   });
 
-  it("lets disk read failures propagate", () => {
+  /** A system error as Node reports it: its message, and its stable code. */
+  function systemError(code: string): Error {
+    return Object.assign(new Error(`${code}: as the system says it`), { code });
+  }
+
+  it.each([
+    ["missing", systemError("ENOENT"), `cannot read board.json: ENOENT${restoreOf("board.json")}`],
+    ["a directory in its place", systemError("EISDIR"), `cannot read board.json: EISDIR: a directory stands in its place: move it away, ${CHECK_AGAIN}`],
+    ["denied", systemError("EACCES"), `cannot read board.json: EACCES: make it readable, ${CHECK_AGAIN}`],
+    ["not permitted", systemError("EPERM"), `cannot read board.json: EPERM: make it readable, ${CHECK_AGAIN}`],
+    ["a disk's failure, which no command mends", systemError("EIO"), "cannot read board.json: EIO"],
+    ["an error without a code", new Error("disk missing"), "cannot read board.json: disk missing"],
+    ["a code that is no string", Object.assign(new Error("odd"), { code: 2 }), "cannot read board.json: odd"],
+    ["a code named like a member of every object", systemError("constructor"), "cannot read board.json: constructor"],
+  ])("gives a read that fails, %s, the remedy of its kind", (_kind, error, line) => {
     const cli = fake();
     const io: Io = {
       ...cli.io,
       read: () => {
-        throw new Error("disk missing");
+        throw error;
       },
     };
-    expect(() => run(["validate"], io)).toThrow(new Error("disk missing"));
-    expect(cli.err).toEqual([]);
+    expect(run(["add", "Engine"], io)).toBe(1);
+    expect([cli.err, cli.out, cli.writes]).toStrictEqual([[`error: ${line}`], [], 0]);
+  });
+
+  it.each([
+    ["at the start", ["<<<<<<< HEAD", serializeBoard(EMPTY), "=======", serializeBoard(EMPTY), ">>>>>>> other", ""].join("\n"), 1],
+    ["after a line, with a merge base", [serializeBoard(EMPTY).slice(0, 2), "||||||| base", "=======", ">>>>>>>", ""].join("\n"), 3],
+    ["alone, the separator", ['{"a":', "=======", "1}"].join("\n"), 2],
+  ])("asks for a merge's conflict to be resolved, never restored, which would lose a side: markers %s", (_where, text, line) => {
+    const cli = fake(text);
+    expect(run(["validate"], cli.io)).toBe(1);
+    expect(cli.err).toEqual([`error: invalid board.json: it holds a merge's conflict markers, from line ${String(line)}: resolve the conflict, ${CHECK_AGAIN}`]);
+  });
+
+  it.each([
+    ["seven characters then text", "<<<<<<<HEAD"],
+    ["six characters", "<<<<<< HEAD"],
+    ["indented", " ======="],
+    ["inside a line", '{"a": "=======" '],
+  ])("reads no conflict in a line not marked as a merge marks it, %s: not JSON, restored", (_kind, text) => {
+    const cli = fake(text);
+    expect(run(["validate"], cli.io)).toBe(1);
+    expect(cli.err[0]).toMatch(/^error: invalid board\.json: not JSON: /u);
+    expect(cli.err[0]?.endsWith(restoreOf("board.json"))).toBe(true);
   });
 
   it("reports every gap in a card's block numbers, one per line, and fails", () => {
@@ -536,7 +578,7 @@ describe("validate", () => {
   it("reports an invalid board, naming its file", () => {
     const cli = fake('{"version": 2}');
     expect(run(["validate"], cli.io)).toBe(1);
-    expect(cli.err).toEqual(["error: invalid board.json: board: expected fields cards, nextId, title, version, got version"]);
+    expect(cli.err).toEqual([`error: invalid board.json: board: expected fields cards, nextId, title, version, got version${restoreOf("board.json")}`]);
   });
 
   it("refuses a board no command wrote, changing nothing, with the command that restores it", () => {
@@ -545,7 +587,7 @@ describe("validate", () => {
     for (const args of [["validate"], ["add", "Engine"], ["title", "Other"]]) {
       const cli = fake(text);
       expect(run(args, cli.io)).toBe(1);
-      expect(cli.err).toEqual([`error: invalid board.json: not as the roadmap CLI writes it, from line 2 (see: git checkout HEAD -- "${resolve("board.json")}")`]);
+      expect(cli.err).toEqual([`error: invalid board.json: not as the roadmap CLI writes it, from line 2${restoreOf("board.json")}`]);
       expect([cli.file, cli.writes]).toStrictEqual([text, 0]);
     }
   });
@@ -553,20 +595,22 @@ describe("validate", () => {
   it("refuses an emptied board file as empty, with the command that restores it", () => {
     const cli = fake("");
     expect(run(["list"], cli.io)).toBe(1);
-    expect(cli.err).toEqual([`error: invalid board.json: the file is empty (see: git checkout HEAD -- "${resolve("board.json")}")`]);
+    expect(cli.err).toEqual([`error: invalid board.json: the file is empty${restoreOf("board.json")}`]);
     expect(cli.out).toEqual([]);
   });
 
   it.each([
-    ["/work/it's here/board.json", "/work/it's here/board.json"],
-    ['/work/a "b"/board.json', '/work/a \\"b\\"/board.json'],
-    ["/work/$HOME/board.json", "/work/\\$HOME/board.json"],
-    ["/work/`id`/board.json", "/work/\\`id\\`/board.json"],
-    ["/work/a\\b/board.json", "/work/a\\\\b/board.json"],
-  ])("quotes the file to restore for a shell, between double quotes: %j", (file, quoted) => {
+    ["/work/plain_1-2.x/board.json", "/work/plain_1-2.x/board.json"],
+    ["/work/it's here/board.json", "'/work/it'\\''s here/board.json'"],
+    ['/work/a "b"/board.json', `'/work/a "b"/board.json'`],
+    ["/work/$HOME/board.json", "'/work/$HOME/board.json'"],
+    ["/work/`id`/board.json", "'/work/`id`/board.json'"],
+    ["/work/a\\b/board.json", "'/work/a\\b/board.json'"],
+    ["/work/x!!/board.json", "'/work/x!!/board.json'"],
+  ])("quotes the file to restore as one word of a shell, between single quotes, which even history expansion leaves alone: %j", (file, word) => {
     const cli = fake("");
     expect(run(["validate"], { ...cli.io, file })).toBe(1);
-    expect(cli.err).toEqual([`error: invalid ${file}: the file is empty (see: git checkout HEAD -- "${quoted}")`]);
+    expect(cli.err).toEqual([`error: invalid ${file}: the file is empty (see: git checkout HEAD -- ${word})`]);
   });
 
   it("gives no restore for a path a terminal would not show as written, which it escapes", () => {
@@ -708,16 +752,16 @@ describe("untrusted text in errors", () => {
     const board: unknown = JSON.parse(serializeBoard(EMPTY));
     const column = fake(JSON.stringify({ ...Object(board), cards: [{ id: 1, title: "T", description: "", column: "\u001b[2J", milestone: "", createdAt: DAY, updatedAt: DAY, tasks: [] }], nextId: 2 }));
     expect(run(["list"], column.io)).toBe(1);
-    expect(column.err).toEqual(["error: invalid board.json: unknown column: \\u{1b}[2J (expected: later, next, doing, done)"]);
+    expect(column.err).toEqual([`error: invalid board.json: unknown column: \\u{1b}[2J (expected: later, next, doing, done)${restoreOf("board.json")}`]);
     const title = fake(JSON.stringify({ ...Object(board), title: "a\u202eb" }));
     expect(run(["validate"], title.io)).toBe(1);
-    expect(title.err).toEqual(["error: invalid board.json: title must not hold the control or formatting character \\u{202e}"]);
+    expect(title.err).toEqual([`error: invalid board.json: title must not hold the control or formatting character \\u{202e}${restoreOf("board.json")}`]);
     // The JSON parser quotes the text it could not read: raw bytes of the file.
     for (const text of ["[1,\u001b[31m\u202e]", `\u001b${"x".repeat(100_000)}`]) {
       expect(thrown(() => JSON.parse(text))).toContain("\u001b");
       const syntax = fake(text);
       expect(run(["validate"], syntax.io)).toBe(1);
-      expect(syntax.err[0]).toMatch(/^error: unreadable board\.json: SyntaxError: /);
+      expect(syntax.err[0]).toMatch(/^error: invalid board\.json: not JSON: /u);
       expectOneSafeLine(syntax);
     }
   });

@@ -6,7 +6,7 @@
 |---|---|
 | `tsconfig.base.json` | The strictest compiler settings, extended by every package |
 | `eslint.ts` | `strict(directory, ignores, ...extra)`: the shared ESLint configuration (no casts, no `any`, no inline disabling, strict booleans, exhaustive switches, every item documented …) |
-| `one-line.ts` | `oneLine(text)`: untrusted text escaped and bounded for one line of a command-line tool, as `audio_patch::safe_message` does in Rust (tested on `spec/safe-message-vectors.json`); `firstUnsafe(text)` for the readers that refuse such text |
+| `one-line.ts` | `oneLine(text)`: untrusted text escaped and bounded for one line of a command-line tool, as `audio_patch::safe_message` does in Rust (tested on `spec/safe-message-vectors.json`); `firstUnsafe(text)` for the readers that refuse such text; `shellWord(path)`, a path absolute as one word of a shell, for the hints that name it |
 | `playwright.ts` | `freePort(variable, host)`, `emulation(timeZones, locales, index)` and `SHARED`: what the Playwright configurations of the packages compute and share (a free port per run, the test matrix spread over the browser projects, each emulating a time zone and a locale other than `UNEMULATED`'s, and the settings every configuration runs with), measured and mutated here |
 | `manifest.ts` | `manifestScripts(directory)`: the scripts of a package's manifest, the one reader of a `package.json` in the TypeScript of the repository (`MANIFEST_READERS`), which hands out no version |
 | `inferred.ts` | `inferredRule`, the policy's own rule `poyetik/inferred-type-parameters`: a type parameter of an exported function, or of a public method of an exported class, is carried by a required argument, read on the TypeScript compiler's syntax tree |

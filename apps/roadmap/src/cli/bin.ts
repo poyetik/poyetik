@@ -31,7 +31,8 @@ if (configured === "") {
   process.exitCode = run(process.argv.slice(2), {
     file,
     // The bytes as they are: the CLI decodes them (`parseBoardBytes`), as the page does.
-    read: () => onFile("read", () => readFileSync(file)),
+    // The system's own error, which the CLI turns into its remedy by the error's kind.
+    read: () => readFileSync(file),
     write: (text) => {
       onFile("write", () => {
         // Its temporary file beside the board, so that the rename stays on its file system,
