@@ -56,6 +56,10 @@ pub enum Trace {
 /// It renders an instant, in the context of the output that pulls it (its image rate and
 /// shutter: `spec/visual-design.md`, section 11). This first version covers boxes with no image
 /// input (generators); inputs are #35 step 26 (section 13).
+///
+/// The context is taken by reference although it is `Copy` today, while an instant is taken by
+/// value: the context is the output's, and may come to hold more than a few `Copy` values; a
+/// reference lets it do so without changing the signature of any box.
 pub trait VisualBox: Send + core::fmt::Debug {
     /// Renders the image at instant `at` into `output`, overwriting every value, in `context`
     /// (the image rate and shutter of the output that pulls it).

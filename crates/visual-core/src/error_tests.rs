@@ -2,6 +2,7 @@
 
 extern crate alloc;
 
+use alloc::format;
 use alloc::string::{String, ToString};
 
 use super::{Holding, VisualError, Wide};
@@ -42,6 +43,45 @@ fn writes_a_wide_number_as_its_own_formatting_does() {
         Ok(())
     });
     assert_eq!(found, Ok(()), "{found:?}");
+}
+
+#[test]
+fn ignores_the_formatter_s_width_fill_and_alignment() {
+    // Its one use is a bare `{}`: a width, a fill, an alignment, a sign or zero padding is
+    // dropped, where core's formatting honours it, in each chunk's form (one, two and three).
+    let chunk = 10_u128.pow(19);
+    for value in [7, chunk, chunk * chunk] {
+        let bare = value.to_string();
+        for (spec, wide, core) in [
+            (
+                "right-aligned in 45",
+                format!("{:>45}", Wide(value)),
+                format!("{value:>45}"),
+            ),
+            (
+                "filled with * in 45",
+                format!("{:*<45}", Wide(value)),
+                format!("{value:*<45}"),
+            ),
+            (
+                "centered in 45",
+                format!("{:^45}", Wide(value)),
+                format!("{value:^45}"),
+            ),
+            ("signed", format!("{:+}", Wide(value)), format!("{value:+}")),
+            (
+                "zero-padded to 45",
+                format!("{:045}", Wide(value)),
+                format!("{value:045}"),
+            ),
+        ] {
+            assert_eq!(wide, bare, "{spec}: dropped for {value}");
+            assert_ne!(
+                core, bare,
+                "{spec}: honoured by core's formatting for {value}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -118,14 +158,15 @@ fn names_the_rejected_values() {
                 numerator: 3,
                 denominator: 2,
             },
-            "invalid shutter 3/2: a reduced fraction of the image period from 0 to 1",
+            "invalid shutter 3/2: a reduced fraction of the image period from 0 to 1 is required",
         ),
         (
             VisualError::PointUnderOpenShutter {
                 numerator: 1,
                 denominator: 2,
             },
-            "a box that renders its instant alone is refused by its context's open shutter 1/2: its blur would be dropped",
+            "a box that renders its instant alone is refused under the open shutter 1/2, whose blur it would drop: \
+             a closed shutter or a box that integrates over it is required",
         ),
     ];
     for (error, message) in cases {

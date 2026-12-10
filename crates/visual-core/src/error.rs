@@ -92,7 +92,9 @@ pub enum VisualError {
         /// The divisor: the instant is `numerator / denominator` seconds.
         denominator: u32,
     },
-    /// A box that renders its instant alone was given a context whose shutter is open.
+    /// A render under an open shutter was asked of a box that renders its instant alone, whose
+    /// blur it would drop: refused before any image. The fault does not name the box yet: the
+    /// fault log that names it is #35 step 29.
     PointUnderOpenShutter {
         /// The shutter's share of the period, times `denominator`.
         numerator: u32,
@@ -159,30 +161,35 @@ impl fmt::Display for VisualError {
                 denominator,
             } => write!(
                 f,
-                "invalid instant {}/{denominator} s: the fraction must be reduced, its denominator nonzero and its numerator below 2^96",
-                Wide(numerator)
+                "invalid instant {}/{denominator} s: the fraction must be reduced, its denominator nonzero and its numerator below 2^{}",
+                Wide(numerator),
+                // A power of two (`time.rs` guards it at compile time): its exponent is its bound.
+                crate::Instant::NUMERATOR_BOUND.trailing_zeros()
             ),
             Self::PointUnderOpenShutter {
                 numerator,
                 denominator,
             } => write!(
                 f,
-                "a box that renders its instant alone is refused by its context's open shutter {numerator}/{denominator}: its blur would be dropped"
+                "a box that renders its instant alone is refused under the open shutter {numerator}/{denominator}, whose blur it would drop: a closed shutter or a box that integrates over it is required"
             ),
             Self::InvalidShutter {
                 numerator,
                 denominator,
             } => write!(
                 f,
-                "invalid shutter {numerator}/{denominator}: a reduced fraction of the image period from 0 to 1"
+                "invalid shutter {numerator}/{denominator}: a reduced fraction of the image period from 0 to 1 is required"
             ),
         }
     }
 }
 
-/// A `u128` written in decimal, as its own `Display` writes it, from at most three `u64`
-/// chunks of 19 digits: the visual WebAssembly module, which holds 64-bit formatting already,
-/// is 1,288 bytes smaller with it than with core's 128-bit formatting (`spec/benchmarks.md`).
+/// A `u128` written in decimal as its own `Display` writes it under a bare `{}` (it ignores
+/// width, fill, alignment and sign, which its one use does not set), from at most three `u64`
+/// chunks of 19 digits. Gain: the visual WebAssembly module, which holds 64-bit formatting
+/// already, is smaller than with core's 128-bit formatting. Cost: a second decimal writer, held
+/// equal to core's by `writes_a_wide_number_as_its_own_formatting_does`. The dated record:
+/// `spec/benchmarks.md`, "The square placed at an instant".
 struct Wide(u128);
 
 impl fmt::Display for Wide {

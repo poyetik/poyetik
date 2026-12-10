@@ -95,7 +95,7 @@ impl ImageSize {
 
 /// How the values of an image encode light.
 ///
-/// One encoding for now (provisional, `spec/visual-design.md`): linear light (no transfer
+/// One encoding for now (`spec/visual-design.md`, section 3): linear light (no transfer
 /// function), the primaries and white point of ITU-R BT.709 (those of sRGB), full range,
 /// red, green, blue and alpha as 32-bit floats, alpha premultiplied. The image hash gives
 /// each encoding its code (`spec/image-hash.md`).

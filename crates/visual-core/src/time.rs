@@ -30,14 +30,15 @@ pub(crate) fn gcd_narrow(mut first: u32, mut divisor: NonZeroU32) -> NonZeroU32 
 }
 
 /// An instant: `numerator / denominator` seconds, an exact, reduced, non-negative fraction, its
-/// numerator below 2⁹⁶ and its denominator a nonzero 32-bit number.
+/// numerator below 2⁹⁶ ([`Instant::NUMERATOR_BOUND`]) and its denominator a nonzero 32-bit number.
 ///
 /// Why these bounds: image `n` of a rate `p / q` is `n × q / p`, so with `n` up to 2⁶⁴ − 1 and
 /// `q` up to 2³² − 1 every image of every rate is an instant; and a box's arithmetic on an instant
 /// (the square's, a remainder of `numerator × b` over `denominator × a` for a cycle of `a / b`
-/// seconds) stays exact in 128-bit integers. At every denominator, an instant reaches at least
-/// (2⁹⁶ − 1) / (2³² − 1) seconds, just over 2⁶⁴ seconds, about 5.85 × 10¹¹ years; the largest
-/// is 2⁹⁶ − 1 seconds.
+/// seconds) stays exact in 128-bit integers. The largest instant is
+/// [`Instant::NUMERATOR_BOUND`] − 1 seconds, over 1; at any denominator, every reduced fraction
+/// of seconds up to 2⁶⁴ + 2³² + 1 seconds, ([`Instant::NUMERATOR_BOUND`] − 1) / (2³² − 1), is an
+/// instant (computed by `the_reach_common_to_every_denominator_is_computed_from_the_bounds`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Instant {
     /// Seconds, times `denominator`: below 2⁹⁶.
@@ -131,6 +132,13 @@ impl Instant {
         self.denominator
     }
 }
+
+// A power of two, so that its exponent, which `VisualError::InvalidInstant`'s message writes,
+// is the bound itself.
+const _: () = assert!(
+    Instant::NUMERATOR_BOUND.is_power_of_two(),
+    "the bound on an instant's numerator is a power of two"
+);
 
 impl Ord for Instant {
     fn cmp(&self, other: &Self) -> Ordering {
@@ -274,7 +282,9 @@ impl RenderContext {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TemporalSupport {
-    /// It renders an instant only: a context whose shutter is open refuses it, with a cause.
+    /// It renders an instant only, reading none of its context, neither the rate nor the shutter
+    /// (`spec/visual-design.md`, section 5): a context whose shutter is open refuses it, with a
+    /// cause.
     Point,
 }
 

@@ -61,7 +61,7 @@ An image gains its pixel aspect, an exact rational, 1/1 by default, part of its 
 **Decision.** A visual box implements `VisualBox`:
 - `render(at, context, output)`: renders the instant `at` (section 11) into `output`, overwriting every value; a pure function of the instant, the box's parameters and the output size, and of the context only as its temporal support declares (a `Point` box, the only kind so far, reads none of it); never allocates, frees, locks or blocks;
 - `temporal_support()`: what of time the box reads (section 11), `Point` by default;
-- `trace(at, context, point)`: optional, what produced a point of the output: nothing declared (the default), the background, or a shape numbered by the box. Exact, computed on the CPU only when a gesture asks, so it costs nothing otherwise, and needing no image: the point carries the size of its image, and is always inside it (`ImageSize::point` builds it, refusing a point outside), so no box has to answer for one.
+- `trace(at, context, point)`: optional, what produced a point of the output, reading of the context only what `render` may: nothing declared (the default), the background, or a shape numbered by the box. Exact, computed on the CPU only when a gesture asks, so it costs nothing otherwise, and needing no image: the point carries the size of its image, and is always inside it (`ImageSize::point` builds it, refusing a point outside), so no box has to answer for one.
 
 This first version covers boxes with no image input (generators). Section 13 gives a box typed inputs and the trace through boxes that transform their input (mapping an output point back to input points, zero, one or several; #35 step 26).
 

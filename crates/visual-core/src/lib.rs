@@ -9,8 +9,7 @@
 //! by construction, and it is the exact reference every other renderer (the GPU one
 //! included) is measured against.
 //!
-//! The design decisions of this first version are provisional and listed in
-//! `spec/visual-design.md`.
+//! The design decisions are listed in `spec/visual-design.md`.
 
 #![no_std]
 #![forbid(unsafe_code)]

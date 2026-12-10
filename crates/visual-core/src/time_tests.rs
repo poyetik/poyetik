@@ -62,6 +62,33 @@ fn an_instant_that_is_not_reduced_bounded_or_whole_is_refused() {
 }
 
 #[test]
+fn the_reach_common_to_every_denominator_is_computed_from_the_bounds() {
+    // `Instant`'s doc: at every denominator, every reduced fraction of seconds up to
+    // (`NUMERATOR_BOUND` − 1) / (2³² − 1) is an instant, and that quotient is exact,
+    // 2⁶⁴ + 2³² + 1 (2⁹⁶ − 1 = (2³² − 1)(2⁶⁴ + 2³² + 1)), the right side typed apart.
+    let largest = Instant::NUMERATOR_BOUND - 1;
+    let widest = u128::from(u32::MAX);
+    let reach = (1_u128 << 64_u32) + (1_u128 << 32_u32) + 1;
+    assert_eq!(largest % widest, 0, "the quotient is exact");
+    assert_eq!(largest / widest, reach, "the reach");
+    // Its edges: the reach itself is an instant; the largest instant over the widest
+    // denominator lies just below it, and the next numerator over it is refused.
+    assert!(Instant::new(reach, 1).is_ok(), "the reach, over 1");
+    assert!(
+        Instant::new(largest - 1, u32::MAX).is_ok(),
+        "the largest instant over 2³² − 1"
+    );
+    assert_eq!(
+        Instant::new(largest + 1, u32::MAX),
+        Err(VisualError::InvalidInstant {
+            numerator: largest + 1,
+            denominator: u32::MAX,
+        }),
+        "past the bound over 2³² − 1"
+    );
+}
+
+#[test]
 fn an_invalid_instant_says_why_on_one_line() {
     let error = Instant::new(2, 4).expect_err("not reduced");
     assert_eq!(
@@ -332,7 +359,7 @@ fn a_shutter_is_an_exact_fraction_of_the_period_from_closed_to_open() {
     }
     assert_eq!(
         Shutter::new(3, 2).expect_err("past open").to_string(),
-        "invalid shutter 3/2: a reduced fraction of the image period from 0 to 1",
+        "invalid shutter 3/2: a reduced fraction of the image period from 0 to 1 is required",
         "its line"
     );
 }
