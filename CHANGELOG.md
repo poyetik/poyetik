@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking:** the visual box contract renders an instant (`spec/visual-design.md`, section 11): `VisualBox::render(at, context, output)` and `VisualBox::trace(at, context, point)` take an exact `Instant` and the `RenderContext` it is rendered in, and `VisualBox::temporal_support` says what of time a box reads (a point by default). `render_sequence` and `visual_hash::hash_sequence` render image `n` of a range at its instant in the context they are given, and refuse, before any image, a box that renders its instant alone under an open shutter (`VisualError::PointUnderOpenShutter`), whose blur would otherwise be dropped unsaid. The square holds no rate any more (`Square::new(side, cycle)`; `Square::rate` and `Square::placement` removed): the rate reaches it through the context, a visual case's rate builds that context, and the GPU renderer, its benchmark (image 7 at 60 images a second, as before), the host view and the WebAssembly module render at an instant. No image changes: every visual conformance case and the display corpus keep their references, and the GPU renders the CPU reference's bits across the visual test matrix (#35 step 21).
 
+### Fixed
+
+- `visual-core`'s message of a box refused under an open shutter (`VisualError::PointUnderOpenShutter`) says what refuses it, and an invalid instant's (`VisualError::InvalidInstant`) writes its unit as `s`.
+
 ## [0.41.0] - 2026-12-18
 
 ### Added

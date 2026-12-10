@@ -111,7 +111,7 @@ fn names_the_rejected_values() {
                 numerator: 2,
                 denominator: 4,
             },
-            "invalid instant 2/4 seconds: the fraction must be reduced, its denominator nonzero and its numerator below 2^96",
+            "invalid instant 2/4 s: the fraction must be reduced, its denominator nonzero and its numerator below 2^96",
         ),
         (
             VisualError::InvalidShutter {
@@ -125,7 +125,7 @@ fn names_the_rejected_values() {
                 numerator: 1,
                 denominator: 2,
             },
-            "a box that renders an instant alone refused by its context's open shutter 1/2: its blur would be dropped",
+            "a box that renders its instant alone is refused by its context's open shutter 1/2: its blur would be dropped",
         ),
     ];
     for (error, message) in cases {

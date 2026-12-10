@@ -159,7 +159,7 @@ impl fmt::Display for VisualError {
                 denominator,
             } => write!(
                 f,
-                "invalid instant {}/{denominator} seconds: the fraction must be reduced, its denominator nonzero and its numerator below 2^96",
+                "invalid instant {}/{denominator} s: the fraction must be reduced, its denominator nonzero and its numerator below 2^96",
                 Wide(numerator)
             ),
             Self::PointUnderOpenShutter {
@@ -167,7 +167,7 @@ impl fmt::Display for VisualError {
                 denominator,
             } => write!(
                 f,
-                "a box that renders an instant alone refused by its context's open shutter {numerator}/{denominator}: its blur would be dropped"
+                "a box that renders its instant alone is refused by its context's open shutter {numerator}/{denominator}: its blur would be dropped"
             ),
             Self::InvalidShutter {
                 numerator,
