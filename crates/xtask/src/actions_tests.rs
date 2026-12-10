@@ -3136,8 +3136,9 @@ fn stops_each_gate_at_whichever_read_fails() {
     // step, whose first row the crate kinds gate of the modules gives, adds its 26 calls, each
     // a read or a listing refused (counted on a run, 2026-12-18).
     // The WGSL tools' and their fuzzing workspace's gates, steps and reads added 187 (counted
-    // gate by gate on a run, 2026-12-09, on main at 0.34.0 with them and without, unitemized;
-    // roadmap #24 step 107 derives each count from the registries). The crate kinds gate of
+    // gate by gate on a run, 2026-12-09, on main at 0.34.0 with them and without, unitemized,
+    // the same on main at 0.36.0, whose calls of its own are counted beside; roadmap #24 step
+    // 107 derives each count from the registries). The crate kinds gate of
     // the modules reads their three manifests, adding three (counted on a run, 2026-12-19).
     assert_eq!(
         calls,

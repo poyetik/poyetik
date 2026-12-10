@@ -10,19 +10,21 @@
 //!
 //! # Where the copy is read, and where it is not
 //!
-//! Only the gates leave the copy out. Every reader of what changed keeps it, so that a change
-//! to the copy reaches the GPU workspace that builds it, its tests and its mutants. Every git
-//! call of xtask, with what it does with the copy:
+//! Only the gates leave a copy out. Every reader of what changed keeps it, so that a change
+//! to a copy reaches the workspace that builds it, its tests and its mutants: the GPU
+//! renderer's copy as a file of its crate, the WGSL tools' through
+//! [`Widening::Vendored`](crate::changes::Widening::Vendored). Every git call of xtask, with
+//! what it does with a copy:
 //!
 //! - `ls-files --cached` and `--deleted` ([`Runner::tracked`],
 //!   through `list_tracked`): every gate's list of files. Left out.
 //! - `grep` at the merge base (the names the changelog cites, in `release`): a gate. Left out:
 //!   a name found only in the copy is no name of ours.
-//! - `diff -- *.rs` (`diff_since`, the lines the root's cargo-mutants mutates): left out
-//!   already, with the whole GPU workspace each copy lies in (a test checks every copy lies
-//!   there), whose mutants run apart, in place.
+//! - `diff -- *.rs` (`diff_since`, the lines the root's cargo-mutants mutates): left out,
+//!   every copy's directory excluded by name, wherever it lies; each copy lies in a workspace
+//!   apart, whose mutants run apart (a test checks both).
 //! - `grep -rnF` on the GPU workspace's files (a mutant's marker left behind, in
-//!   `preflight`): kept, so that a marker left in the copy is still found.
+//!   `preflight`): kept, so that a marker left in the GPU renderer's copy is still found.
 //! - `diff --name-only`, `ls-files --others` (the changes, in `changes`): kept.
 //! - `ls-files -v`, `status`, `diff HEAD` (a proof record's inputs, a clean tree, in
 //!   `coverage` and `proof_record`): kept.
@@ -35,7 +37,8 @@
 //! not a `[patch]`, so it never reads the copy; clippy lints only members; cargo-mutants mutates
 //! only members; `cargo llvm-cov` reports only the workspace's crates; the copy builds with no
 //! warning. The patch's own unit tests run from the GPU workspace (`cargo test -p <name>`), on
-//! its lock.
+//! its lock; the WGSL tools' copy, which the gate proves the same published crate and the same
+//! pinned files, is not tested again.
 
 use alloc::collections::BTreeSet;
 use std::io;
@@ -161,8 +164,15 @@ pub(crate) const SCRATCH_DENY: &str = "[advisories]\nyanked = \"deny\"\n";
 ///
 /// - The root manifest patches nothing: a vendored crate is patched where it is used, which
 ///   [`apart_manifest_gate`](crate::preflight::apart_manifest_gate) holds to exactly the list.
-/// - The GPU workspace's lock holds each as one path package (no `source`) at its version, so
-///   that cargo has not dropped the patch (an unused patch is only a warning).
+/// - The lock of the workspace that patches each in ([`Vendored::lock`]) holds it as one path
+///   package (no `source`) at its version, so that cargo has not dropped the patch (an unused
+///   patch is only a warning). The WGSL fuzzing workspace, which patches in the WGSL tools'
+///   copy and has no entry of its own, is held by
+///   [`fuzz_versions_gate`](crate::preflight::fuzz_versions_gate), which holds every package
+///   its lock reaches from `wgsl-test`, `wgpu-hal` among them, to the WGSL tools' lock, from
+///   the same source.
+/// - The copies of one release pin one checksum, and the release is fetched and checked once
+///   for all of them.
 /// - Its published `.crate`, which cargo fetches for a package of its own (again when cargo's
 ///   cache lost it, its unpacked sources kept: checked), has the pinned SHA-256; unpacked by
 ///   `tar` (its variables emptied), every file of the copy on disk (what cargo builds, a file
@@ -199,6 +209,24 @@ pub(crate) fn vendored_gate(runner: &mut dyn Runner, vendored: &[Vendored]) -> R
             |other: &&Vendored| (other.name, other.version) == (krate.name, krate.version);
         if !vendored.iter().take(index).any(|other| release(&other)) {
             let copies: Vec<&Vendored> = vendored.iter().filter(release).collect();
+            // One release has one archive: a copy pinning another checksum is refused, not
+            // checked against the first copy's.
+            problems.extend(
+                copies
+                    .iter()
+                    .filter(|copy| copy.checksum != krate.checksum)
+                    .map(|copy| {
+                        format!(
+                            "{}: pins the checksum {} of {}@{}, where {} pins {}",
+                            copy.dir,
+                            copy.checksum,
+                            krate.name,
+                            krate.version,
+                            krate.dir,
+                            krate.checksum
+                        )
+                    }),
+            );
             problems.extend(copy_problems(runner, krate, &copies)?);
         }
     }

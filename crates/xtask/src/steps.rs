@@ -1731,13 +1731,21 @@ pub const MUTANT_TEST_RUNNER: &str = "--cargo-arg=--config=target.'cfg(target_os
 /// bytes: 10 GiB, where [`MUTANT_MEMORY_LIMIT`] gives the root's 4.
 ///
 /// Measured on CI's Linux runner (2026-12-08, runs 48163840126 and 48173936599, a probe
-/// running `compiles_each_construct_at_its_limit_as_its_backend_does` alone in a process):
-/// the test, which compiles each construct at the default depth's limit as a kernel through
-/// lavapipe, peaks at 9,477 MiB of address space in both runs, about 7 to 8 GiB of it
-/// resident (LLVM compiling the deepest shaders), so it is memory used, not only reserved;
-/// it fails at 9,216 MiB and passes at 9,472 and above. The limit is that peak and 8% more
-/// (763 MiB), at whole GiB, so that the baseline fits and a mutant inflating a size still
-/// fails its allocation within the 16 GB runner, as the root's limit makes it fail.
+/// running `compiles_each_construct_at_its_limit_as_its_backend_does` alone in a process,
+/// under `prlimit` at each limit of a bisection): the test, which compiles each construct at
+/// the default depth's limit as a kernel through lavapipe, fails at 9,216 MiB and passes at
+/// 9,472 MiB, so it needs at most 9,472. Unlimited, its address space peaks at 9,477 MiB
+/// (`VmPeak`, sampled from `/proc/self/status`), more than it needs: what it reserves beyond
+/// a limit it does without. Of it, 6.8 to 8.0 GiB are resident (LLVM compiling the deepest
+/// shaders): memory used, not only reserved.
+///
+/// The limit is the smallest whole GiB at least 5% above that passing edge (9,472 MiB and
+/// 5% are 9,946 MiB: 10 GiB). The 5% is chosen, not derived: the two runs gave one figure,
+/// and its spread from run to run is roadmap #24 step 311. A mutant inflating a size within
+/// one test program still fails its allocation, as the root's limit makes it fail. The limit
+/// is each program's: nextest runs several at once in one mutant's tests, so that two of the
+/// deep-stack tests beside each other may together exceed the 16 GB runner, which the same
+/// step measures and bounds.
 pub const WGSL_MUTANT_MEMORY_LIMIT: u64 = 10 << 30;
 
 /// The test runner of the WGSL tools' mutant builds on Linux: [`WGSL_MUTANT_MEMORY_LIMIT`],

@@ -142,7 +142,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --dir apps/roadmap exec playwright install --with-deps chromium firefox webkit
 
-      # The system packages (PulseAudio, and lavapipe for the GPU workspace), at exact
+      # The system packages (PulseAudio, and lavapipe for the workspaces apart), at exact
       # versions, from a copy of one snapshot of Ubuntu's archive kept in the Actions cache
       # (xtask's apt module): keyed on the snapshot, the packages and the runner's image.
       # Every run installs from the copy, as the only source apt prefers; apt checks its
@@ -257,8 +257,7 @@ jobs:
         run: lscpu
 
       # The tools its preflight checks, as every part's (not the browsers, which it does not
-      # check, nor a GPU driver, which it does not require: it runs no code of the GPU
-      # workspace).
+      # check, nor a GPU driver, which it does not require: it runs no code on a GPU).
       - name: Install Rust toolchains
         run: |
           rustup toolchain install

@@ -202,7 +202,8 @@ pub(crate) const CARGO_FILES: [&str; 3] = [CARGO_TOML, LOCK_FILE, RUST_TOOLCHAIN
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Widening {
     /// Every crate: a file of [`MUTATE_EVERYTHING_WHEN`], or a Cargo file ([`CARGO_FILES`])
-    /// of no crate of [`RUST_CRATES`].
+    /// of no crate of [`RUST_CRATES`] and of no vendored copy (whose files are
+    /// [`Widening::Vendored`]).
     Everything,
     /// The crates whose build reaches a changed entry of [`LOCK_FILE`].
     Lock,
@@ -1049,7 +1050,8 @@ pub(crate) fn untracked_read(runner: &mut dyn Runner) -> Result<Vec<String>, Fai
     Ok(listed)
 }
 
-/// The longest command, in characters, one listing of [`untracked_read`] runs: half the
+/// The longest command, in bytes (at least its characters), one listing of
+/// [`untracked_read`] runs: half the
 /// bound of a message ([`MAX_MESSAGE_CHARS`](crate::MAX_MESSAGE_CHARS)), so that a failure,
 /// which quotes the command whole with what it was doing and why it failed, stays within
 /// it however many paths the checks read.
@@ -1102,11 +1104,13 @@ pub(crate) fn untracked_changes(runner: &mut dyn Runner) -> Result<Vec<String>, 
 }
 
 /// The diff of the tracked Rust files (`*.rs`, the only files cargo-mutants mutates) since
-/// `since`, committed or not, but those below the directories of `left_out` and the files
-/// `whole`, which git leaves out (`:(exclude)` pathspecs, literal for the files, whose names
-/// git would otherwise read as patterns): so that the diff holds no section of a crate or a
-/// file tested whole or of a crate proven, rather than a second one, and none of a file that
-/// is not Rust, whose bytes may not be text. Every file is shown as text (`--text`),
+/// `since`, committed or not, but those below the directories of `left_out`, of every
+/// vendored copy ([`VENDORED_CRATES`](crate::vendored::VENDORED_CRATES), third-party code no
+/// crate of the root builds, wherever it lies) and the files `whole`, which git leaves out
+/// (`:(exclude)` pathspecs, literal for the files, whose names git would otherwise read as
+/// patterns): so that the diff holds no section of a crate or a file tested whole or of a
+/// crate proven, rather than a second one, none of a copy, and none of a file that is not
+/// Rust, whose bytes may not be text. Every file is shown as text (`--text`),
 /// whatever its `diff` or `binary` attribute says, which no gate reads ([`incomplete_diff`]), and every option of
 /// git's that changes which lines it writes or how is given, whatever the user's
 /// configuration or environment says (the context, the algorithm, the prefixes, an empty
@@ -1124,6 +1128,11 @@ pub(crate) fn diff_since(
     let excluded: Vec<String> = left_out
         .iter()
         .map(|krate| format!(":(exclude){}/", krate.dir))
+        .chain(
+            crate::vendored::VENDORED_CRATES
+                .iter()
+                .map(|copy| format!(":(exclude){}/", copy.dir)),
+        )
         .chain(whole.iter().map(|path| format!(":(exclude,literal){path}")))
         .collect();
     let mut args = vec![
@@ -1517,7 +1526,11 @@ pub(crate) fn mutated_diff(
         .map(|(source, _)| source.as_str())
         .collect();
     let outside = |path: &str| {
-        !left_out.iter().any(|krate| krate.holds(path).is_some()) && !whole.contains(&path)
+        !left_out.iter().any(|krate| krate.holds(path).is_some())
+            && !whole.contains(&path)
+            && !crate::vendored::VENDORED_CRATES
+                .iter()
+                .any(|copy| crate::workspace::below(copy.dir, path).is_some())
     };
     let mut diff = diff_since(runner, base, &left_out, &whole)?;
     let expected: BTreeSet<&str> = changed

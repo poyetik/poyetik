@@ -80,8 +80,9 @@ fn no_gate_reads_a_vendored_file() {
 
 #[test]
 fn every_copy_lies_in_the_workspace_apart_whose_lock_holds_it() {
-    // So the root's mutation diff, which leaves the workspaces apart out, never holds a line
-    // of a copy, and a change to a copy reaches the workspace that builds it.
+    // So that a change to a copy reaches the workspace that builds it, whose mutants run
+    // apart; the root's mutation diff leaves every copy out by name, whatever its place
+    // (`a_change_to_the_wgsl_tools_copy_reaches_their_workspace_alone`).
     for vendored in VENDORED_CRATES {
         let Some(workspace) = vendored.lock.strip_suffix("/Cargo.lock") else {
             panic!("{} is a lock file", vendored.lock);
@@ -858,5 +859,92 @@ fn a_change_to_a_copy_reaches_the_gpu_workspace() {
             .contains(&crate::apart_mutants_command(crate::ApartWorkspace::Gpu).line()),
         "every mutant of the GPU workspace: {:?}",
         fake.ran
+    );
+}
+
+#[test]
+fn a_change_to_the_wgsl_tools_copy_reaches_their_workspace_alone() {
+    let changed = "tooling/wgsl/vendor/wgpu-hal/src/metal/mod.rs";
+    // The native check's WGSL part, which runs the WGSL tools' tests, and not the GPU's.
+    let mut native = crate::tests::native_fake(&[changed]);
+    let mut said = Vec::new();
+    let parts = crate::changes::native_parts(
+        &mut native,
+        &mut said,
+        "c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffe",
+        "aarch64-apple-darwin",
+    )
+    .map_err(|failure| failure.summary);
+    assert!(
+        parts.as_ref().is_ok_and(|parts| {
+            parts.contains(&crate::NativePart::Wgsl) && !parts.contains(&crate::NativePart::Gpu)
+        }),
+        "the WGSL part runs, the GPU's not: {parts:?}, {}",
+        String::from_utf8_lossy(&said)
+    );
+    // Its mutants: the WGSL tools' workspace's, whole, and none of the root's: the fake
+    // answers the root's diff as git does, the copies' directories left out.
+    let mut fake = passing();
+    let _change = fake.files.insert(
+        format!("capture {}", crate::tests::CHANGES.0),
+        crate::tests::one_line_change(changed),
+    );
+    let _report = fake.files.insert(
+        format!("{}/mutants.out/unviable.txt", crate::WGSL_MUTANTS_OUT),
+        String::new(),
+    );
+    let _none = fake.files.remove(crate::UNVIABLE_REPORT);
+    let mutation: Vec<Step> = crate::tests::rust_mutation_of_changes()
+        .into_iter()
+        .take(1)
+        .collect();
+    assert_eq!(
+        run_steps(&mutation, &mut fake, &mut Vec::new()),
+        Ok(()),
+        "mutated"
+    );
+    let wgsl = crate::apart_mutants_command(crate::ApartWorkspace::Wgsl).line();
+    let gpu = crate::apart_mutants_command(crate::ApartWorkspace::Gpu).line();
+    assert_eq!(
+        (fake.ran.contains(&wgsl), fake.ran.contains(&gpu)),
+        (true, false),
+        "every mutant of the WGSL tools' workspace, none of the GPU's: {:?}",
+        fake.ran
+    );
+}
+
+#[test]
+fn checks_each_release_the_copies_hold_once_and_each_copy_against_it() {
+    let [gpu, wgsl] = VENDORED_CRATES;
+    // The cheat: copies grouped by name alone, or every copy held to the first one's
+    // release. A copy of another version is a release of its own, fetched for itself.
+    let other = Vendored {
+        version: "30.0.3",
+        ..wgsl
+    };
+    let mut fake = passing();
+    let _lock = fake.files.insert(
+        "tooling/wgsl/Cargo.lock".to_owned(),
+        "version = 4\n\n[[package]]\nname = \"wgpu-hal\"\nversion = \"30.0.3\"\n".to_owned(),
+    );
+    assert_eq!(
+        vendored_gate(&mut fake, &[gpu, other])
+            .map_err(|failure| failure.summary)
+            .map_err(|summary| summary.contains("wgpu-hal@30.0.3")),
+        Err(true),
+        "the second release fetched for itself, which the fake does not answer"
+    );
+    // Two copies of one release pinning two archives: one of them is wrong.
+    let drifted = Vendored {
+        checksum: "00",
+        ..wgsl
+    };
+    assert_eq!(
+        vendored_gate(&mut passing(), &[gpu, drifted]),
+        refused(&[format!(
+            "tooling/wgsl/vendor/wgpu-hal: pins the checksum 00 of wgpu-hal@30.0.2, where \
+             crates/visual-gpu/vendor/wgpu-hal pins {}",
+            gpu.checksum
+        )])
     );
 }

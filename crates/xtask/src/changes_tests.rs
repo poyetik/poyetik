@@ -36,7 +36,7 @@ fn mutates_the_changes_since_the_merge_base_with_the_upstream() {
             "read .git/poyetik/rust-mutants-proven/abc1230000000000000000000000000000000000",
             "capture git ls-files -z --others --exclude-per-directory=.gitignore -- *.rs",
             "capture git diff --no-color --name-only -z --no-renames abc1230000000000000000000000000000000000",
-            "capture git -c diff.suppressBlankEmpty=false diff --no-color --no-ext-diff --no-textconv --text --no-renames --unified=3 --inter-hunk-context=0 --diff-algorithm=myers --indent-heuristic --src-prefix=a/ --dst-prefix=b/ abc1230000000000000000000000000000000000 -- *.rs :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/",
+            "capture git -c diff.suppressBlankEmpty=false diff --no-color --no-ext-diff --no-textconv --text --no-renames --unified=3 --inter-hunk-context=0 --diff-algorithm=myers --indent-heuristic --src-prefix=a/ --dst-prefix=b/ abc1230000000000000000000000000000000000 -- *.rs :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/ :(exclude)crates/visual-gpu/vendor/wgpu-hal/ :(exclude)tooling/wgsl/vendor/wgpu-hal/",
             "write target/xtask/changes.diff",
             "cargo mutants --no-config --output=. --cap-lints=true --gitignore=true --cargo-arg=--locked --cargo-arg=--config=profile.test.debug=false --cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \"--as=4294967296\"] --test-tool=nextest --cargo-test-arg=--max-fail=1:immediate --cargo-test-arg=--no-tests=warn --workspace --in-diff target/xtask/changes.diff --jobs 3 --timeout-multiplier 15 --minimum-test-timeout 60 -- -- --include-ignored",
             "read mutants.out/log/baseline.log",
@@ -159,7 +159,7 @@ fn mutates_a_whole_crate_whose_integration_tests_changed() {
     );
     assert!(
         fake.ran.contains(&format!(
-            "{} :(exclude)crates/audio-core/ :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/",
+            "{} :(exclude)crates/audio-core/ :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/ :(exclude)crates/visual-gpu/vendor/wgpu-hal/ :(exclude)tooling/wgsl/vendor/wgpu-hal/",
             diff_since(MERGE_BASE.1.trim())
         )),
         "git leaves the crate out of the diff"
@@ -247,7 +247,7 @@ fn mutates_the_source_declaring_the_unit_tests_changed_and_no_other() {
         );
         assert!(
             ran.contains(&format!(
-                "{} :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/ :(exclude,literal){source}",
+                "{} :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/ :(exclude)crates/visual-gpu/vendor/wgpu-hal/ :(exclude)tooling/wgsl/vendor/wgpu-hal/ :(exclude,literal){source}",
                 diff_since(MERGE_BASE.1.trim())
             )),
             "{test}: git leaves the source out of the diff, literally: {ran:?}"
@@ -599,7 +599,7 @@ fn gives_each_changed_file_one_section_when_its_crate_is_tested_whole() {
     );
     let _ignored = careless.files.insert(
         format!(
-            "{} :(exclude)crates/audio-core/ :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/",
+            "{} :(exclude)crates/audio-core/ :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/ :(exclude)crates/visual-gpu/vendor/wgpu-hal/ :(exclude)tooling/wgsl/vendor/wgpu-hal/",
             diff_since(MERGE_BASE.1.trim())
         ),
         one_line_change("crates/audio-core/src/lib.rs"),
@@ -641,7 +641,7 @@ fn refuses_a_diff_git_left_a_change_out_of() {
     );
     let _lost = lossy.files.insert(
         format!(
-            "{} :(exclude)crates/audio-core/ :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/",
+            "{} :(exclude)crates/audio-core/ :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/ :(exclude)crates/visual-gpu/vendor/wgpu-hal/ :(exclude)tooling/wgsl/vendor/wgpu-hal/",
             diff_since(MERGE_BASE.1.trim())
         ),
         String::new(),
@@ -1318,7 +1318,7 @@ fn mutates_new_rust_files_whole() {
 fn reports_why_the_changes_cannot_be_mutated() {
     // The changes of the root's workspace: git leaves the GPU workspace out.
     let root_changes = format!(
-        "{} :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/",
+        "{} :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/ :(exclude)crates/visual-gpu/vendor/wgpu-hal/ :(exclude)tooling/wgsl/vendor/wgpu-hal/",
         CHANGES.0
     );
     for (broken, expected) in [
@@ -3469,7 +3469,7 @@ fn mutates_nothing_when_no_rust_line_changed() {
 #[test]
 fn reports_why_the_lines_changed_cannot_be_mutated() {
     let changes = format!(
-        "{} :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/",
+        "{} :(exclude)crates/visual-gpu/ :(exclude)tooling/wgsl/wgsl-test/ :(exclude)crates/visual-gpu/vendor/wgpu-hal/ :(exclude)tooling/wgsl/vendor/wgpu-hal/",
         CHANGES.0
     );
     for (broken, expected) in [
@@ -5106,4 +5106,39 @@ fn lists_the_untracked_files_in_batches_under_half_a_message() {
         vec![vec!["a"], vec![long.as_str()], vec!["b"]],
         "a path too long for any batch, alone, the order kept"
     );
+}
+
+#[test]
+fn runs_every_untracked_listing_within_half_a_message() {
+    // The listings as `untracked_read` runs them, read from what the fake ran, not from the
+    // batching: each fits the bound the batching keeps, as the message quotes it.
+    let mut fake = passing();
+    assert_eq!(
+        crate::changes::untracked_read(&mut fake),
+        Ok(Vec::new()),
+        "nothing untracked"
+    );
+    let listings: Vec<&str> = fake
+        .ran
+        .iter()
+        .filter_map(|line| line.strip_prefix("capture "))
+        .filter(|line| line.starts_with("git ls-files -z --others --exclude-per-directory="))
+        .collect();
+    // The code, then the test data and settings in their batches: a control that the search
+    // sees every listing.
+    assert_eq!(
+        listings,
+        [
+            crate::tests::UNTRACKED_CODE.0,
+            crate::tests::UNTRACKED_DATA[0].0,
+            crate::tests::UNTRACKED_DATA[1].0,
+            crate::tests::UNTRACKED_DATA[2].0,
+        ],
+        "the listings run"
+    );
+    let over: Vec<&&str> = listings
+        .iter()
+        .filter(|line| line.len() > crate::changes::LISTING_CHARS)
+        .collect();
+    assert_eq!(over, Vec::<&&str>::new(), "every listing within the bound");
 }

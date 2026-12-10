@@ -3100,14 +3100,21 @@ fn shows_untrusted_text_on_one_bounded_line() {
 
 #[test]
 fn gives_the_wgsl_tools_mutants_the_memory_measured_for_them() {
-    // The WGSL tools' tests at the depth limit peak at 9,477 MiB of address space under
-    // lavapipe (CI runs 48163840126 and 48173936599): their mutants run under 10 GiB, the
-    // GPU workspace's and the root's under 4.
+    // The WGSL tools' test at the depth limit passes under lavapipe at 9,472 MiB of address
+    // space and fails at 9,216 (CI runs 48163840126 and 48173936599): their mutants run under
+    // the smallest whole GiB at least 5% above that edge, the GPU workspace's and the root's
+    // under 4 GiB.
     assert_eq!(crate::WGSL_MUTANT_MEMORY_LIMIT, 10_737_418_240, "10 GiB");
+    let (edge, gib) = (9_472_u64, 1_024_u64);
+    let limit = crate::WGSL_MUTANT_MEMORY_LIMIT >> 20_u32;
     assert_eq!(
-        crate::WGSL_MUTANT_MEMORY_LIMIT,
-        (9_477_u64 * 108 / 100).div_ceil(1_024) << 30_u32,
-        "the measured peak of 9,477 MiB and 8% more, rounded up to whole GiB"
+        (
+            limit % gib,
+            limit * 100 >= edge * 105,
+            (limit - gib) * 100 < edge * 105
+        ),
+        (0, true, true),
+        "whole GiB; at least 5% above the passing edge; the smallest such (9 GiB is not)"
     );
     assert_eq!(
         crate::WGSL_MUTANT_TEST_RUNNER,

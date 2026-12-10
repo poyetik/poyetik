@@ -2608,6 +2608,25 @@ fn requires_the_fuzzing_workspace_to_share_the_roots_settings() {
     );
     for (edited, problems) in [
         (
+            // The WGSL tools' copy at the path of the WGSL tools' own manifest, which is not
+            // the fuzzing workspace's.
+            FUZZ_MANIFEST_TEXT.replace("\"../vendor/wgpu-hal\"", "\"vendor/wgpu-hal\""),
+            &[
+                "tooling/wgsl/fuzz/Cargo.toml: its [patch.crates-io] table is not exactly one line for each vendored crate: wgpu-hal = { path = \"../vendor/wgpu-hal\" }",
+            ][..],
+        ),
+        (
+            // No patch at all: the published crate in place of the renderer's copy.
+            FUZZ_MANIFEST_TEXT.replace(
+                "\n[patch.crates-io]\n# Why.\nwgpu-hal = { path = \"../vendor/wgpu-hal\" }\n",
+                "",
+            ),
+            &[
+                "tooling/wgsl/fuzz/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], [package], [package.metadata], [dependencies], [lints], [[bin]], [[bin]], [patch.crates-io], in that order",
+                "tooling/wgsl/fuzz/Cargo.toml: its [patch.crates-io] table is not exactly one line for each vendored crate: wgpu-hal = { path = \"../vendor/wgpu-hal\" }",
+            ][..],
+        ),
+        (
             // The development profile its fuzz targets are built with.
             FUZZ_MANIFEST_TEXT.replace("debug = \"line-tables-only\"", "debug = \"full\""),
             &[
