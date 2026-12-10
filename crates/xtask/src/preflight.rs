@@ -550,6 +550,85 @@ pub const REFUSED_RUNTIME_PREFIXES: [(&str, &str, &str); 2] = [
     ),
 ];
 
+/// The variables of the checks' other tools, refused by the preflight, each with its tool and
+/// what it changes.
+///
+/// Set outside the repository, each would change how its tool runs its part of the checks,
+/// so that a local check would differ from CI: Miri's flags, which can turn its checks off,
+/// and Playwright's inspector, which runs the browsers headed and pauses each test. Their
+/// families are [`REFUSED_TOOL_PREFIXES`].
+pub const REFUSED_TOOL_VARIABLES: [(&str, &str, &str); 2] = [
+    (
+        "MIRIFLAGS",
+        "Miri",
+        "the flags of every program it runs, which can turn its checks off",
+    ),
+    (
+        "PWDEBUG",
+        "Playwright",
+        "its inspector, which runs the browsers headed and pauses each test",
+    ),
+];
+
+/// The prefixes of the variables the checks' other tools read their settings from, refused
+/// by the preflight, each with its tool and what it changes.
+///
+/// Refused by family, as Node.js's are, so that a setting a new release adds is refused before
+/// anyone has heard of it. From each tool's documentation: cargo-mutants' options
+/// (`CARGO_MUTANTS_JOBS`, `CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT`, `CARGO_MUTANTS_OUTPUT` and
+/// `CARGO_MUTANTS_TRACE_LEVEL`, as `cargo mutants --help` of release 27.1.0 names them); Miri's
+/// settings (`MIRI_SYSROOT`, `MIRI_LIB_SRC`); cargo-llvm-cov's own settings and the programs
+/// it reports and merges the coverage with, and their flags (`LLVM_COV`, `LLVM_COV_FLAGS`,
+/// `LLVM_PROFDATA`, `LLVM_PROFDATA_FLAGS`); and Playwright's (`PLAYWRIGHT_BROWSERS_PATH`,
+/// where it finds its browsers). Not observed on a run: a variable of these tools outside these
+/// prefixes is out of their reach.
+pub const REFUSED_TOOL_PREFIXES: [(&str, &str, &str); 6] = [
+    (
+        "CARGO_MUTANTS_",
+        "cargo-mutants",
+        "its options read from variables: its jobs, its timeouts, where it writes its results",
+    ),
+    (
+        "MIRI_",
+        "Miri",
+        "its sysroot, the library source it builds and its other settings",
+    ),
+    (
+        "CARGO_LLVM_COV",
+        "cargo-llvm-cov",
+        "its own settings, its target directory among them",
+    ),
+    (
+        "LLVM_COV",
+        "cargo-llvm-cov",
+        "the llvm-cov program that reports the coverage, and its flags",
+    ),
+    (
+        "LLVM_PROFDATA",
+        "cargo-llvm-cov",
+        "the llvm-profdata program that merges the profiles, and its flags",
+    ),
+    (
+        "PLAYWRIGHT_",
+        "Playwright",
+        "its settings: the browsers it runs and where it finds them, its reports",
+    ),
+];
+
+/// The tool of `name` among [`REFUSED_TOOL_VARIABLES`] and [`REFUSED_TOOL_PREFIXES`], with
+/// what it changes: none for any other name.
+fn refused_tool(name: &str) -> Option<(&'static str, &'static str)> {
+    REFUSED_TOOL_VARIABLES
+        .iter()
+        .find(|(variable, ..)| *variable == name)
+        .or_else(|| {
+            REFUSED_TOOL_PREFIXES
+                .iter()
+                .find(|(prefix, ..)| name.starts_with(prefix))
+        })
+        .map(|(_, tool, what)| (*tool, *what))
+}
+
 /// The prefixes of the GPU drivers' families, refused by the preflight.
 ///
 /// Each with what its variables change: the Vulkan loader; Mesa, its software renderer
@@ -836,7 +915,8 @@ fn refused_runtime(
 /// with one of [`REFUSED_RUNTIME_PREFIXES`] in any case, or with `NODE_` in that case but the
 /// reviewed `NODE_VARIABLE_EXCEPTIONS`, a variable a crate reads at build time
 /// (`BUILD_VARIABLES`: the engine block a build names, where the checks build every engine
-/// block), a name starting with one of [`REFUSED_VARIABLE_PREFIXES`] other than
+/// block), a setting of another tool of the checks ([`REFUSED_TOOL_VARIABLES`],
+/// [`REFUSED_TOOL_PREFIXES`]), a name starting with one of [`REFUSED_VARIABLE_PREFIXES`] other than
 /// `CARGO_TARGET_DIR`, a GPU variable ([`REFUSED_GPU_PREFIXES`], [`REFUSED_GPU_VARIABLES`],
 /// but the reviewed `GPU_VARIABLE_EXCEPTIONS`), or a dynamic linker's
 /// ([`REFUSED_LOADER_PREFIXES`], [`REFUSED_LOADER_VARIABLES`], but the library paths cargo sets,
@@ -847,6 +927,7 @@ pub fn refused_variable(name: &str) -> bool {
         || refused_gpu(name).is_some()
         || refused_loader(name).is_some()
         || refused_runtime(name, &NODE_VARIABLE_EXCEPTIONS).is_some()
+        || refused_tool(name).is_some()
         || crate::test_code::BUILD_VARIABLES.contains(&name)
         || (name != "CARGO_TARGET_DIR"
             && REFUSED_VARIABLE_PREFIXES
@@ -1160,7 +1241,8 @@ pub(crate) fn supported(release: Version) -> bool {
 pub const NODE_FLOOR: (u64, u64) = (22, 18);
 
 /// Why the refused variable `name` stops the checks, and that it is to be unset: what it
-/// changes, by the kind of variable it is (a GPU one, a runtime's, else cargo's).
+/// changes, by the kind of variable it is (a GPU one, a loader's, another tool's, a
+/// runtime's, else cargo's).
 fn refusal(name: &str) -> String {
     if let Some(what) = refused_gpu(name) {
         return format!(
@@ -1171,6 +1253,12 @@ fn refusal(name: &str) -> String {
     if let Some(what) = refused_loader(name) {
         return format!(
             "{name} is set, which changes the code every program of the checks loads ({what}): \
+             unset it"
+        );
+    }
+    if let Some((tool, what)) = refused_tool(name) {
+        return format!(
+            "{name} is set, which changes how {tool} runs its part of the checks ({what}): \
              unset it"
         );
     }
