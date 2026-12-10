@@ -235,7 +235,9 @@ fn states_the_floor_s_margin_over_linux_as_the_record_and_the_constant_give_it()
     let floor = u64::try_from(super::FLOOR.bytes()).expect("a size");
     assert_eq!(floor / (133 * 1_024), 15, "15 times");
     assert!(
-        include_str!("depth.rs").contains("/// and 15 times, rounded down, the most an ordinary"),
+        include_str!("depth.rs").contains(
+            "/// and 15 times, rounded down, the most an ordinary source's parse and validation"
+        ),
         "the doc states the ratio"
     );
 }
@@ -380,13 +382,14 @@ const MEASURED: [(&str, u64); 5] = [
     ("depth 0", 118_039),
 ];
 
-/// The most an ordinary source took on CI's `x86_64` Linux runner, in bytes (2026-12-08, run
-/// 48022898963, by 1 KiB: two `else if` links; the README's "Stack of a source's base").
+/// The most an ordinary source's parse and validation by naga took on a raw thread of CI's
+/// `x86_64` Linux runner, in bytes (2026-12-08, run 48022898963, by 1 KiB: two `else if`
+/// links; the README's "Stack of a source's base"); not `Kernel::new`'s fixed cost there.
 const LINUX_FIXED: u64 = 133 * 1_024;
 
 #[test]
 fn derives_each_weight_and_the_floor_from_the_measured_table() {
-    // Finding S3 of the review of the stack's sizing (F2): a construct counts as many levels
+    // Finding S3 of the review of the stack's sizing in the WGSL proof suite's third block: a construct counts as many levels
     // as keep it within half of each, ⌈2·bytes / 64 KiB⌉, a link's per one of its four
     // levels; the floor is at least twice the most fixed cost measured, on the Mac and on
     // Linux.
@@ -417,16 +420,29 @@ fn derives_each_weight_and_the_floor_from_the_measured_table() {
     );
     // Finding S4: the mixes' margins under the code's sizing, a brace at two levels, from
     // their measured stacks (6.43 and 1.75 MB), in tenths rounded down.
+    // Finding B5 of the deep review of the WGSL proof suite's third block: every margin the docs state, each in
+    // hundredths rounded down: on the sum with a brace at one level, with a brace at the
+    // code's two, and on the largest construct alone.
     let mixes = [((125, 127, 31), 6_430_000_u64), ((32, 32, 8), 1_750_000)];
+    let margin = |levels: u64, read: u64| levels * level * 100 / read;
     let margins = mixes.map(
         |((braces, operators, links), read): ((u64, u64, u64), u64)| {
-            let levels = braces * u64::from(super::WEIGHT_BRACE) + operators + links * 4;
-            levels * level * 10 / read
+            [
+                margin(braces + operators + links * 4, read),
+                margin(
+                    braces * u64::from(super::WEIGHT_BRACE) + operators + links * 4,
+                    read,
+                ),
+                margin(operators.max(braces).max(links * 4), read),
+            ]
         },
     );
-    assert_eq!(margins, [51, 47], "5.1 and 4.7");
+    assert_eq!(margins, [[383, 510, 129], [359, 479, 119]], "the margins");
+    let doc_text = include_str!("depth.rs");
     assert!(
-        include_str!("depth.rs").contains("5.1 and 4.7 under"),
+        doc_text.contains(
+            "(margins of 3.8 and 3.5 measured with a brace counting one level, 5.1 and 4.7 under"
+        ) && doc_text.contains("1.29 and\n/// 1.19, each rounded down"),
         "the doc states them"
     );
     let floor = u64::try_from(super::FLOOR.bytes()).expect("a size");
@@ -445,8 +461,52 @@ fn derives_each_weight_and_the_floor_from_the_measured_table() {
 }
 
 #[test]
+fn gives_no_accepted_source_more_than_its_depth_s_ceiling() {
+    // Finding B3 of the deep review of the WGSL proof suite's third block: `Depth::stack`
+    // promises the most a source within the depth is given. Sources mixing declarations,
+    // braces, a chain of `else if` and an expression, each at random up to the depth, are
+    // scanned at it, and every one accepted reaches at most `Stack::ceiling`; the control
+    // counts those accepted and those reaching above twice the depth, the regime of mixes.
+    let mut choices = Choices(0x5eed_ce11_ab0e_d2d2);
+    let (mut accepted, mut mixed) = (0_u32, 0_u32);
+    for _ in 0..400_u32 {
+        let depth = 4 + choices.below(60);
+        let functions = choices.below(depth);
+        let braces = choices.below(depth.min(40));
+        let links = choices.below(depth / 4 + 1);
+        let operators = choices.below(depth);
+        let mut source = String::new();
+        for index in 0..functions {
+            writeln!(source, "fn g{index}() -> u32 {{ return 1u; }}").expect("written");
+        }
+        source.push_str("fn f(x: u32) -> u32 { var y = x; ");
+        source.push_str(&"{ ".repeat(braces));
+        source.push_str("if y == 0u { y = 1u; }");
+        for link in 0..links {
+            write!(source, " else if y == {link}u {{ y = 2u; }}").expect("written");
+        }
+        write!(source, " y = y{};", " + y".repeat(operators)).expect("written");
+        source.push_str(&" }".repeat(braces));
+        source.push_str(" return y; }\n");
+        let depth = u32::try_from(depth).expect("a depth");
+        if let Ok(levels) = scan(&source, depth, Breadth::MOST) {
+            accepted += 1;
+            if levels > 2 * depth {
+                mixed += 1;
+            }
+            assert!(
+                levels <= super::Stack::ceiling(depth).0,
+                "{levels} levels at depth {depth}, above its ceiling: {source:?}"
+            );
+        }
+    }
+    assert!(accepted >= 100, "{accepted} sources accepted, of 400");
+    assert!(mixed >= 20, "{mixed} reached above twice their depth");
+}
+
+#[test]
 fn gives_a_depth_the_stack_of_every_limit_at_once() {
-    // Findings S1 and S2 of the review of the stack's sizing (F2): the ceiling computed here
+    // Findings S1 and S2 of the review of the stack's sizing in the WGSL proof suite's third block: the ceiling computed here
     // from the limits and the weights, apart from `Stack::ceiling`, and the figures the docs
     // state. An expression and declarations at the depth, a chain of a quarter of it at four
     // levels a link, and naga's 127 braces at two levels each.

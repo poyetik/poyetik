@@ -217,9 +217,10 @@ fn addressable(bytes: u64) -> Result<(), Invalid> {
 /// does not check: "Some obviously infinite loops have an empty behavior set, and are
 /// therefore invalid" (the WGSL specification, "Statements Behavior Analysis").
 ///
-/// naga reads it on a thread of its own, whose stack is the one the deepest source
-/// accepted may need ([`Stage::Depth`]; a margin over the stack measured a level), so that
-/// no source within the depth exhausts the caller's: each source that once did is validated
+/// naga reads it on a thread of its own, whose stack is sized from the levels the source
+/// reaches, at least 2 MiB ([`Depth::stack`] gives the most a source within the depth is
+/// given; each level at least twice the stack measured for it), so that no source within the
+/// depth exhausts the caller's: each source that once did is validated
 /// in a process of its own by the crate's tests (`tests/depth.rs`), beside a control that
 /// aborts without the scan. The depth bounds the stack, and [`Breadth::DEFAULT`] the time:
 /// naga's parse grows with the square of a source's functions and of a function's

@@ -162,9 +162,9 @@ impl Default for Breadth {
 /// "Stack a level": the figures, their date and machine, and what was not measured, among
 /// them `x86_64`, Windows and the coverage build). A source is given the stack of the levels
 /// its constructs reach, added ([`scan`]): sources mixing them read on less than half of it
-/// (margins of 3.6 and 3.8 measured with a brace counting one level, 5.1 and 4.7 under
-/// [`WEIGHT_BRACE`], rounded down), where the stack of their largest construct alone would
-/// leave 1.2 and 1.3.
+/// (margins of 3.8 and 3.5 measured with a brace counting one level, 5.1 and 4.7 under
+/// [`WEIGHT_BRACE`]), where the stack of their largest construct alone would leave 1.29 and
+/// 1.19, each rounded down.
 pub(crate) const STACK_PER_LEVEL: usize = 64 * 1024;
 
 /// The levels of [`STACK_PER_LEVEL`] one level of an expression counts for: one, its
@@ -188,9 +188,11 @@ pub(crate) const WEIGHT_DECLARATION: u32 = 1;
 /// gave it a thread of its own, every shader of the project's tests included. More than
 /// twice the largest stack measured at depth 0 rounded up to whole levels (118,039 bytes,
 /// `Kernel::new` before a chain of `else if`: 4 levels), so that it bounds the fixed cost;
-/// and 15 times, rounded down, the most an ordinary source took on CI's `x86_64` Linux
-/// runner, 133 KiB for two `else if` links, where the Mac's took 113 (the WGSL tools
-/// workspace's README, "Measurements", "Stack of a source's base").
+/// and 15 times, rounded down, the most an ordinary source's parse and validation by naga
+/// took on CI's `x86_64` Linux runner, 133 KiB for two `else if` links, where the Mac's took
+/// 113 (the WGSL tools workspace's README, "Measurements", "Stack of a source's base").
+/// `Kernel::new`'s own fixed cost on Linux, wgpu's writer and lavapipe's compile on this
+/// thread included, is not measured.
 pub(crate) const FLOOR: Stack = Stack(32);
 
 /// The stack naga's thread is given, in levels of [`STACK_PER_LEVEL`]: those a source

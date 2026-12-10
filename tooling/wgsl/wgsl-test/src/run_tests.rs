@@ -2116,7 +2116,7 @@ fn holds_a_kernel_s_exact_outputs_to_bit_for_bit() {
 
 #[test]
 fn refuses_a_kernel_whose_tier_is_malformed() {
-    // Finding T5 of the review of the tier (F1): the refusal asserted whole, its message
+    // Finding T5 of the review of the proof tier in the WGSL proof suite's third block: the refusal asserted whole, its message
     // included, as the validation gives it.
     let source = format!("// tier: exactly\n{ADD}");
     assert_eq!(
@@ -2137,7 +2137,7 @@ fn refuses_a_kernel_whose_tier_is_malformed() {
 fn compiles_a_mixed_kernel_on_the_sum_of_its_constructs_levels() {
     // #46 step 35: a kernel nesting an expression and a chain of `else if` in braces is given
     // the levels of all of them added, never the largest alone (on which the mixes measured
-    // kept a margin of 1.2 to 1.3, against 3.6 to 3.8 on the sum with a brace at one level
+    // kept a margin of 1.19 to 1.29, against 3.5 to 3.8 on the sum with a brace at one level
     // and 4.7 to 5.1 under the code's sizing: the WGSL tools' README, "Stack a level, by
     // construct"); within the bracket nesting Metal's compiler takes.
     let links = (1..=8_u32)
@@ -2163,4 +2163,87 @@ fn compiles_a_mixed_kernel_on_the_sum_of_its_constructs_levels() {
         Kernel::new(gpu(), &source, "main").is_ok(),
         "compiled on that stack"
     );
+}
+
+/// The stack the test below gives naga's thread in its child, in bytes: set by the child
+/// before it starts the kernel.
+static UNDER: AtomicU64 = AtomicU64::new(0);
+
+/// Starts naga's thread on [`UNDER`]'s stack, whatever the source reaches: the seam through
+/// which the test below gives a kernel less than its measured need.
+fn spawned_under<'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    builder: std::thread::Builder,
+    work: &'scope mut (dyn FnMut() + Send),
+) -> std::io::Result<std::thread::ScopedJoinHandle<'scope, ()>> {
+    let bytes = usize::try_from(UNDER.load(Ordering::SeqCst)).unwrap_or(usize::MAX);
+    builder.stack_size(bytes).spawn_scoped(scope, work)
+}
+
+/// The variable that makes the test below the child doing one of its two runs.
+const STACK_CHILD: &str = "WGSL_TEST_STACK_CHILD";
+
+#[test]
+fn holds_a_planted_kernel_on_its_stack_and_overflows_under_its_measured_need() {
+    // #46 step 35's failing version (finding C9 of the deep review of the WGSL proof suite's
+    // third block): a kernel of one expression of 250 operators, under Metal's bracket
+    // nesting of 256, compiles on the stack its levels give it, and on 90% of the stack the
+    // record measured for it (25,693 bytes a level of an expression and 118,039 fixed, the
+    // depth tests' `MEASURED`) naga's thread overflows: the need is real, and the bound,
+    // at least twice it a construct, is not loose past what the record says. Each run in a
+    // child of its own, since an overflow aborts the process.
+    let levels = 250_u64;
+    let source = format!(
+        "@group(0) @binding(0) var<storage, read_write> o: array<u32>;\n\
+         @compute @workgroup_size(1) fn main() {{ var x = o[0]; x = x{}; o[0] = x; }}\n",
+        " + x".repeat(250)
+    );
+    match std::env::var(STACK_CHILD).as_deref() {
+        Ok("bound") => {
+            assert!(
+                Kernel::new(gpu(), &source, "main").is_ok(),
+                "compiled on its bound"
+            );
+            return;
+        }
+        Ok("under") => {
+            UNDER.store((25_693 * levels + 118_039) * 9 / 10, Ordering::SeqCst);
+            drop(Kernel::new_spawned(gpu(), &source, "main", spawned_under));
+            return;
+        }
+        _ => {}
+    }
+    let child = |run: &str| {
+        std::process::Command::new(std::env::current_exe().expect("the test program"))
+            .args([
+                "run::tests::holds_a_planted_kernel_on_its_stack_and_overflows_under_its_measured_need",
+                "--exact",
+                "--test-threads=1",
+            ])
+            .env(STACK_CHILD, run)
+            .output()
+            .expect("the child runs")
+    };
+    let bound = child("bound");
+    assert!(
+        bound.status.success(),
+        "on its bound: {}",
+        String::from_utf8_lossy(&bound.stderr)
+    );
+    // The record was measured on an Apple M2 Pro through Metal: the run under it holds
+    // there only; on Linux and Windows, #46 step 48 measures it.
+    if gpu().adapter().ends_with("(metal)") && cfg!(target_arch = "aarch64") {
+        let under = child("under");
+        let said = String::from_utf8_lossy(&under.stderr);
+        assert!(!under.status.success(), "under its need: {said}");
+        assert!(
+            said.contains("thread 'wgsl-test naga'") && said.contains("has overflowed its stack"),
+            "a stack overflow of naga's thread, not another failure: {said}"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt as _;
+            assert_eq!(under.status.signal(), Some(6_i32), "aborted (SIGABRT)");
+        }
+    }
 }

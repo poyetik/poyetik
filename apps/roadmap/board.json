@@ -2799,7 +2799,7 @@
           "done": false
         },
         {
-          "title": "Size naga's thread from the depth a source reaches: measure the stack a brace and a declaration take per level and the fixed stack naga and wgpu take at depth 0, by a probe running validate and Kernel::new on sources of rising depth in a debug build; reserve the sum of the levels each construct reaches, a construct costing more than half a level counted as the levels it needs, uncapped by the depth (at most about three times the depth's stack, stated in Depth's doc; a reservation the system refuses is a refused thread, never an abort, tested), and never below a floor derived from that fixed stack; run mixed sources whole within half the summed stack, and record each one's margin against the stack the largest of its constructs alone would give, so that a system that commits a thread's stack validates an ordinary shader",
+          "title": "Size naga's thread from the depth a source reaches: measure the stack each construct takes per level (an expression, a link of else if, a brace, a declaration) and the fixed stack naga and wgpu take at depth 0, by a probe running validate and Kernel::new on sources of rising depth in a debug build, in one dated table the tests read; reserve exactly max(FLOOR, the sum over the constructs of weight times the levels each reaches) × 64 KiB, each weight ⌈2 × measured bytes / 64 KiB⌉ so that every level has at least twice its need, uncapped by the depth (Depth::stack giving that ceiling, about three times the depth's levels and 254 for braces; a reservation the system refuses is a refused thread, never an abort on a 64-bit host, tested), and FLOOR at least twice the fixed stack measured; run mixed sources whole within half the summed stack, record each one's margin against the stack the largest of its constructs alone would give, and prove the bound by a failing version: a planted kernel compiles on its stack and overflows on 90% of its measured need, the overflow shown to be naga's thread's, where the record was measured (aarch64, Metal), so that a system that commits a thread's stack validates an ordinary shader",
           "done": true
         },
         {
@@ -2848,6 +2848,14 @@
         },
         {
           "title": "wgsl-test's exact tier closed on its last path: values read bare from an exact kernel (Outputs::f32s, Outputs::bytes, Buffers::bytes) carry its proof, or compare refuses a tolerance on them, as decided with #35 step 4's tiers, so that Outputs::check and Buffers::check are no longer the only places that enforce it; a fixture compares an exact kernel's bare values within a tolerance and is refused",
+          "done": false
+        },
+        {
+          "title": "The stack measured on Linux and Windows: Kernel::new's fixed cost and its stack a level, with lavapipe's compile on naga's thread (the Linux job) and DirectX 12's with FXC on WARP (the Windows job), recorded with their runs; the failing version of #46 step 35 (a planted kernel overflowing on 90% of its measured need, the overflow naga's thread's) run on each, FLOOR's margin over Kernel::new's fixed cost stated per platform",
+          "done": false
+        },
+        {
+          "title": "The stack a level of short-circuit && and || measured, which naga lowers to nested if statements: a right-nested chain of each at rising depth, Kernel::new and validate, in the depth tests' table, its weight derived and the scan's count of it checked against what it costs",
           "done": false
         }
       ]

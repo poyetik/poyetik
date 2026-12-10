@@ -20,10 +20,10 @@
 //! [`Stage::Breadth`]): at most [`Depth::DEFAULT`] and [`Breadth::DEFAULT`] by default, up to
 //! [`Depth::MOST`] and [`Breadth::MOST`] where a test asks ([`validate_within`], and
 //! [`Gpu::reading_at_most`] and [`Gpu::reading_broad_at_most`] for a device's kernels), naga
-//! then reading it on a stack sized for the levels it reaches. How tall naga's own tree of
-//! a valid shader is ([`naga_height`]: its tallest expression, and its longest chain of
-//! `else if`) is measured after, without recursion, so that the scan's bound can be held to
-//! it.
+//! then reading it on a stack sized from the levels the source reaches, at least 2 MiB.
+//! How tall naga's own tree of a valid shader is ([`naga_height`]: its tallest expression,
+//! and its longest chain of `else if`) is measured after, without recursion, so that the
+//! scan's bound can be held to it.
 //!
 //! Its harness runs a compute kernel from a test ([`Kernel`], roadmap #46 step 3): the
 //! buffers the kernel binds are read from its shader ([`Binding`]), each buffer a test gives
