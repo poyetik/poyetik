@@ -438,8 +438,13 @@
       "column": "later",
       "milestone": "M2 Editor",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-11-08",
-      "tasks": []
+      "updatedAt": "2026-12-10",
+      "tasks": [
+        {
+          "title": "The playground's performance budgets in CI: the allocations and redraws each repaint of the oscilloscope and the square makes, counted deterministically, and the time to render and show one image against a repaint, held as an upper bound with a derived margin read through the bench page's timing module (spec/benchmarks.md); a regression beyond its budget fails the check",
+          "done": false
+        }
+      ]
     },
     {
       "id": 15,
