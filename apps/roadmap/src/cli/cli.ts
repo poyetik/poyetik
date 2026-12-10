@@ -77,7 +77,17 @@ const OPTIONS = {
 /** The name of an option, without its `--`. */
 type OptionName = keyof typeof OPTIONS;
 
-/** The options each command accepts; its keys are also the list of commands. Any other option is a usage error, never silently ignored. */
+/**
+ * The commands but `step`, in the order the help lists them: the source of the list of
+ * commands ({@link Command}), so that a command cannot exist without being in the help, and
+ * every table keyed by command is a record over it, which does not compile without each.
+ */
+const HELP_ORDER = ["list", "show", "add", "move", "edit", "rm", "title", "validate", "help"] as const;
+
+/** A command name: one of {@link HELP_ORDER}, or `step`, which the help lists by its actions. */
+type Command = (typeof HELP_ORDER)[number] | "step";
+
+/** The options each command accepts, one entry per command. Any other option is a usage error, never silently ignored. */
 const COMMAND_OPTIONS = {
   help: [],
   list: ["column"],
@@ -89,7 +99,7 @@ const COMMAND_OPTIONS = {
   title: [],
   step: [],
   validate: [],
-} as const satisfies Record<string, readonly OptionName[]>;
+} as const satisfies Record<Command, readonly OptionName[]>;
 
 /** What follows each option's name in the usage, the value it takes. */
 const OPTION_VALUES = {
@@ -101,8 +111,7 @@ const OPTION_VALUES = {
 } as const satisfies Record<OptionName, string>;
 
 /**
- * The command and its arguments, then what it does, of each command but `step`; its keys
- * are also the list of commands. The options are added from `COMMAND_OPTIONS` ({@link commandUsage}),
+ * The command and its arguments, then what it does, of each command but `step`. The options are added from `COMMAND_OPTIONS` ({@link commandUsage}),
  * so that the usage never names an option the command refuses, nor leaves one out.
  */
 const COMMAND_USAGE = {
@@ -126,9 +135,6 @@ const STEP_USAGE = {
   rm: ["step rm <id> <n>", "Remove step n"],
   block: ["step block <id> <n> <block|none>", "Put step n in a review block (a number from 1), or in none"],
 } as const satisfies Record<string, readonly [string, string]>;
-
-/** The commands but `step`, in the order the help lists them (each is checked to be listed). */
-const HELP_ORDER = ["list", "show", "add", "move", "edit", "rm", "title", "validate", "help"] as const satisfies readonly Exclude<Command, "step">[];
 
 /** The usage of `command`: its arguments, then each option it accepts with the value it takes. */
 function commandUsage(command: Exclude<Command, "step">): string {
@@ -162,9 +168,6 @@ export const HELP = [
   `Blocks: a block ends with ${BLOCK_END}; it is done when all its steps are.`,
 ].join("\n");
 
-/** A command name. */
-type Command = keyof typeof COMMAND_OPTIONS;
-
 /** Whether `value` names a command; `Object.hasOwn` so that inherited names like `toString` are refused. */
 function isCommand(value: string): value is Command {
   return Object.hasOwn(COMMAND_OPTIONS, value);
@@ -196,11 +199,15 @@ export function localDate(date: Date): string {
 /** Suffix printed after a step for each status; a step still to do gets none, so only Done and In progress stand out. */
 const TAGS = { done: "  [Done]", doing: "  [In progress]", todo: "" } as const;
 
-/** One-line summary of a card: id, column, title, milestone in brackets when set, and `done/total` steps when it has any. */
+/**
+ * One-line summary of a card: id, column, title, milestone in brackets when set, and
+ * `steps <done> of <total>` when it has any, worded as the page words it, never as a
+ * fraction, which reads as one or as a date.
+ */
 function formatCard(card: Card): string {
   const milestone = card.milestone === "" ? "" : ` [${card.milestone}]`;
   const done = card.steps.filter((step) => step.done).length;
-  const progress = card.steps.length === 0 ? "" : `  ${String(done)}/${String(card.steps.length)}`;
+  const progress = card.steps.length === 0 ? "" : `  steps ${String(done)} of ${String(card.steps.length)}`;
   return `${formatId(card.id)}  ${card.column.padEnd(5)}  ${card.title}${milestone}${progress}`;
 }
 
