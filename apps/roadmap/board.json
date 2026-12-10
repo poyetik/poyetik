@@ -10,7 +10,7 @@
       "column": "next",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-07",
-      "updatedAt": "2026-12-09",
+      "updatedAt": "2026-12-10",
       "tasks": [
         {
           "title": "Version 1: boxes, parameters and cables (spec/patch-format.md, read by audio-patch)",
@@ -49,7 +49,7 @@
           "done": false
         },
         {
-          "title": "The saved document in canonical text: each layer written in a fixed order (semantics, then views, then metadata), its boxes, cables and entries sorted by identifier, one per line, so that a change of one cable is a one-line diff; a law that writing a document read gives back its bytes, and a test merging two branches' edits through git's text merge",
+          "title": "The saved document in canonical text: each layer written in a fixed order (semantics, then views, then metadata), its boxes, cables and entries sorted by identifier, one per line, so that a change of one cable is a one-line diff; a law that writing a document read gives back its bytes, and a test merging two branches' edits through git's text merge; the editor's size bound counts the document's shortest spelling, and the format's size limit on the canonical text is 16 MiB plus an allowance for its line breaks and indentation, derived from the box and cable limits of #3 step 11, so that every valid file opens in the editor and every document the editor holds is saved within the limit (spec/patch-format.md)",
           "done": false
         },
         {
@@ -160,10 +160,10 @@
       "column": "next",
       "milestone": "M2 Editor",
       "createdAt": "2026-11-09",
-      "updatedAt": "2026-12-09",
+      "updatedAt": "2026-12-10",
       "tasks": [
         {
-          "title": "Patch model and command layer: every edit a command (add, remove, move, connect, disconnect, set parameter), an operation naming the objects it touches by their identifiers, its inverse computed when it is applied, undo and redo kept per author; each tested for success, rejection and undo/redo round trip, with property tests over random command sequences and a property test that commands on disjoint objects commute",
+          "title": "Patch model and command layer: every edit a command (add, remove, connect, disconnect, set parameter), an operation naming the objects it touches by their identifiers, its inverse computed when it is applied, undo and redo kept per author; each tested for success, rejection and undo/redo round trip, with property tests over random command sequences and a property test that commands on disjoint objects commute",
           "done": false
         },
         {
@@ -183,7 +183,7 @@
           "done": false
         },
         {
-          "title": "Play and stop the patch with the engine in the browser, a running patch updated live as it is edited",
+          "title": "Play and stop the patch with the engine in the browser, a running patch updated live as it is edited, once step 12 keeps a box's identity across a hot swap",
           "done": false
         },
         {
@@ -192,6 +192,46 @@
         },
         {
           "title": "Accessibility audited in every state, end-to-end tests on Chromium, Firefox and WebKit, visual regression (#14)",
+          "done": false
+        },
+        {
+          "title": "Move: a box's position as a command of the editor's view layer, once the format holds positions (#3 step 9), with its inverse, undo per author and the overlap rule; laws that a move never changes the render identity and never reorders an outlet's cables (#3 step 6)",
+          "done": false
+        },
+        {
+          "title": "The editor's history is bounded in memory: an entry, a gesture and the whole history each have a weight bound derived from the format's limits, a transaction past it refused with a typed refusal naming the bound, a gesture past it split, and the oldest entries evicted by weight as well as by count, each bound tested at the limit and one past it; the per-author bound fixed before any remote author reaches the editor",
+          "done": false
+        },
+        {
+          "title": "Multi-author undo as the interface shows it: decide and build what an author's undo does when another author's later entry blocks it (wait, skip to an older unblocked entry, or retire an absent author), with the laws re-proven over two and three authors",
+          "done": false
+        },
+        {
+          "title": "Before step 6 is built, live updates keep the identity of spec/engine-design.md decision 15: a box removed and a new box added under the same identifier and type in one swap batch, or across a stale build replaced, starts fresh; the editor gives a new box an identifier no plan of the session has held (format version 2's generated identities, #3 step 5, or an allocator that never reuses one), held by a law over random edit sequences swapped in random batches, with the fixture of an allocator that reuses a freed id, which the law refuses",
+          "done": false
+        },
+        {
+          "title": "Before two authors edit one document live, the multi-author bookkeeping (the overlap check, the gestures a meeting closes, the room kept for later undos) is measured at the format's limits by the editor's benchmark, and indexed where it exceeds its budget",
+          "done": false
+        },
+        {
+          "title": "Editor model benchmarks with derived thresholds, counted in the model's WebAssembly module as the engine's are: one command and its undo at the format's limits, a 3,600-frame gesture, a 1,000-box paste, an undo behind 1,000 later entries, and the history's peak memory at its bound",
+          "done": false
+        },
+        {
+          "title": "The editor's document follows patch format version 2 (#3 step 7): parameter values held as the format's binary64, `Value`'s public constructor and accessors changed with it, and version 1 documents migrated as #3 step 7 documents",
+          "done": false
+        },
+        {
+          "title": "The exhaustive check of every finite binary32 value's spelling, read back through the format's reader, runs as sharded parts of the full check once the editor's command layer is in the public workspace, its run time recorded",
+          "done": false
+        },
+        {
+          "title": "Once the editor's command layer is in the public workspace, its shell checks become xtask code held by `hermetic_git_gate`",
+          "done": false
+        },
+        {
+          "title": "The interface shows the editor's load diagnostics: a document holding boxes in fault opens, with an alert listing each warning and error the editor returns (severity, kind, box, message from the catalog), and each such box drawn in its fault style (step 3); held by end-to-end tests on every renderer and an accessibility audit of the alert.",
           "done": false
         }
       ]
@@ -576,7 +616,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-09",
+      "updatedAt": "2026-12-10",
       "tasks": [
         {
           "title": "Patch reading: the format version is read first, so that a patch of another version is refused for its version, never for a field it names otherwise; and audio-cli, visual-cli and the oracle refuse every file of a folder of cases or patches that is not a .json file, but those operating systems write (.DS_Store, ._*, Thumbs.db, desktop.ini), instead of skipping it in silence",
@@ -1520,6 +1560,18 @@
         },
         {
           "title": "Make the oracle's limited plans identical on every architecture: its own correctly rounded sine, cosine and exponential on the plan's path, so that the limited-settling vectors compare exactly again on aarch64 and x86_64",
+          "done": false
+        },
+        {
+          "title": "Widen the default check's mutation of a changed unit test file declared by a crate root to its whole crate, so that a changed shared test file or law reruns the mutants of the code it tests (the editor's command layer's laws, audio-core's shared test helpers)",
+          "done": false
+        },
+        {
+          "title": "xtask's hermetic git removes `GIT_TEMPLATE_DIR` and runs no hook (`core.hooksPath=/dev/null`) in its tests' repositories, with a fixture whose template holds a hook that must not run",
+          "done": false
+        },
+        {
+          "title": "A patch's text embedded in a page is either loaded as a separate resource or escaped for its context (in a `<script>` element: `<` as `\\u003c`, U+2028 and U+2029 as `\\u2028` and `\\u2029`), with a test whose box type and parameter names hold `</script>`, U+2028 and U+2029, read back by the page as the same document",
           "done": false
         }
       ]
