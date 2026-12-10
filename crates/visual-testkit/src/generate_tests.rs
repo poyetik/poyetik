@@ -4,9 +4,11 @@ use core::num::NonZeroU32;
 
 use proptest::strategy::{Strategy, ValueTree};
 
+use visual_core::{Instant, Shutter};
+
 use super::{
-    NTSC, PER_SECOND, gcd, rate_terms, reduced, seconds_terms, side, small_size, tall_size,
-    u32_edges, u64_edges, wide_size,
+    LARGEST_INSTANT, NTSC, PER_SECOND, gcd, instant_terms, rate_terms, reduced, seconds_terms,
+    shutter_terms, side, small_size, tall_size, u32_edges, u64_edges, wide_size,
 };
 use crate::runner::runner;
 
@@ -150,6 +152,55 @@ fn draws_valid_reduced_durations_with_32_bit_terms() {
     ] {
         assert!(durations.contains(&duration), "{duration:?}");
     }
+}
+
+#[test]
+fn draws_valid_shutters_from_closed_to_open_with_32_bit_terms() {
+    let shutters = drawn(&shutter_terms(), 2000);
+    for &(numerator, denominator) in &shutters {
+        assert!(
+            Shutter::new(numerator, denominator).is_ok(),
+            "{numerator}/{denominator}"
+        );
+    }
+    for shutter in [(0, 1), (1, 1), (1, u32::MAX), (u32::MAX - 1, u32::MAX)] {
+        assert!(shutters.contains(&shutter), "{shutter:?}");
+    }
+    assert!(
+        shutters.iter().any(|&(_, denominator)| denominator > 3),
+        "a shutter the matrix does not hold"
+    );
+}
+
+#[test]
+fn draws_valid_instants_up_to_the_largest_numerator() {
+    assert_eq!(
+        LARGEST_INSTANT,
+        (1_u128 << 96_u32) - 1,
+        "visual-core's bound"
+    );
+    let instants = drawn(&instant_terms(), 2000);
+    for &(numerator, denominator) in &instants {
+        assert!(
+            Instant::new(numerator, denominator).is_ok(),
+            "{numerator}/{denominator}"
+        );
+    }
+    for instant in [
+        (0, 1),
+        (1, 1),
+        (LARGEST_INSTANT, 1),
+        (1, u32::MAX),
+        ((1_u128 << 64_u32) + 1, 1),
+    ] {
+        assert!(instants.contains(&instant), "{instant:?}");
+    }
+    assert!(
+        instants
+            .iter()
+            .any(|&(numerator, denominator)| numerator > u128::from(u64::MAX) && denominator > 1),
+        "a large instant between whole seconds"
+    );
 }
 
 #[test]

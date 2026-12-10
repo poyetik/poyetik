@@ -5,7 +5,7 @@ use visual_core::{
 };
 
 use super::{check_laws, from_both_ends};
-use crate::matrix::{IMAGE_INDICES, IMAGE_RATES, IMAGE_SIZES};
+use crate::matrix::{IMAGE_INDICES, IMAGE_RATES, IMAGE_SIZES, INSTANTS};
 
 /// The image index an instant is at the rate of `context`, rounded down: exact for the instants of
 /// the rate's own images; the laws also render instants of another rate's images and instants on
@@ -93,8 +93,9 @@ enum Fault {
     NotANumberOffTheMatrixRates,
     /// It renders a NaN in images of a size the matrix does not hold only.
     NotANumberOffTheMatrixSizes,
-    /// It renders a NaN at an image's instant of a rate of the matrix whose index the matrix
-    /// does not hold, at no rate.
+    /// It renders a NaN at the instant of an image of the rate it renders at, at an instant
+    /// no image index of the matrix gives at any rate of the matrix: random indices find it,
+    /// an instant off its own rate's images never does.
     NotANumberOffTheMatrixIndices,
     /// It renders a NaN when it moves forward after having moved back: only the pass
     /// jumping between both ends of the indices does, in its first rendering of an image.
@@ -140,6 +141,17 @@ enum Fault {
     TracesPerInstanceOffTheGrid,
     /// Its trace counts its calls at an instant no rate of the matrix reaches.
     ImpureTraceOffTheGrid,
+    /// Its images depend on how many it rendered before, at an instant no rate of the matrix
+    /// reaches only.
+    StatefulOffTheGrid,
+    /// It reads its context's shutter at an instant no rate of the matrix reaches only.
+    ReadsTheShutterOffTheGrid,
+    /// It reads its context's shutter when its denominator is above 3, which no shutter of the
+    /// matrix has.
+    ReadsTheShutterOffTheMatrix,
+    /// A NaN at an instant on no image grid of the matrix that the matrix's instants do not
+    /// hold.
+    NotANumberOffTheMatrixInstants,
 }
 
 /// Whether no rate of the matrix reaches `at`.
@@ -255,7 +267,11 @@ impl Faulty {
             | Fault::NotANumberOffTheGrid
             | Fault::PerInstanceOffTheGrid
             | Fault::TracesPerInstanceOffTheGrid
-            | Fault::ImpureTraceOffTheGrid => false,
+            | Fault::ImpureTraceOffTheGrid
+            | Fault::StatefulOffTheGrid
+            | Fault::ReadsTheShutterOffTheGrid
+            | Fault::ReadsTheShutterOffTheMatrix
+            | Fault::NotANumberOffTheMatrixInstants => false,
         };
         if allocates {
             drop(core::hint::black_box(vec![0_u8; 16]));
@@ -291,7 +307,7 @@ impl Faulty {
                 !IMAGE_SIZES.contains(&(size.width(), size.height()))
             }
             Fault::NotANumberOffTheMatrixIndices => {
-                IMAGE_RATES.iter().any(|&held| on_grid(at, held)) && !of_the_matrix(at)
+                on_grid(at, (rate.numerator(), rate.denominator())) && !of_the_matrix(at)
             }
             Fault::NotANumberForwardAfterGoingBack => after_going_back,
             Fault::NotANumberAfterAnotherSize => first_size != (size.width(), size.height()),
@@ -327,7 +343,11 @@ impl Faulty {
             | Fault::NotANumberOffTheGrid
             | Fault::PerInstanceOffTheGrid
             | Fault::TracesPerInstanceOffTheGrid
-            | Fault::ImpureTraceOffTheGrid => false,
+            | Fault::ImpureTraceOffTheGrid
+            | Fault::StatefulOffTheGrid
+            | Fault::ReadsTheShutterOffTheGrid
+            | Fault::ReadsTheShutterOffTheMatrix
+            | Fault::NotANumberOffTheMatrixInstants => false,
         }
     }
 }
@@ -376,7 +396,11 @@ impl Faulty {
             | Fault::NotANumberOffTheGrid
             | Fault::PerInstanceOffTheGrid
             | Fault::TracesPerInstanceOffTheGrid
-            | Fault::ImpureTraceOffTheGrid => None,
+            | Fault::ImpureTraceOffTheGrid
+            | Fault::StatefulOffTheGrid
+            | Fault::ReadsTheShutterOffTheGrid
+            | Fault::ReadsTheShutterOffTheMatrix
+            | Fault::NotANumberOffTheMatrixInstants => None,
         }
     }
 }
@@ -448,6 +472,18 @@ impl VisualBox for Faulty {
             | Fault::TraceReadsTheShutter
             | Fault::TracesPerInstanceOffTheGrid
             | Fault::ImpureTraceOffTheGrid => None,
+            Fault::StatefulOffTheGrid => {
+                off_the_grid(at).then(|| f32::from(u16::try_from(self.rendered).unwrap_or(0)))
+            }
+            Fault::ReadsTheShutterOffTheGrid => {
+                (off_the_grid(at) && !context.shutter().is_closed()).then_some(0.75)
+            }
+            Fault::ReadsTheShutterOffTheMatrix => {
+                (context.shutter().denominator() > 3).then_some(0.75)
+            }
+            Fault::NotANumberOffTheMatrixInstants => (off_the_grid(at)
+                && !INSTANTS.contains(&(at.numerator(), at.denominator())))
+            .then_some(f32::NAN),
             Fault::ReadsTheShutter => (!context.shutter().is_closed()).then_some(0.75),
             Fault::ReadsTheRate => (context.rate().denominator() == 1001).then_some(0.75),
             Fault::NotANumberOffTheGrid => off_the_grid(at).then_some(f32::NAN),
@@ -558,6 +594,10 @@ impl VisualBox for Faulty {
             | Fault::PerInstanceOffTheGrid
             | Fault::TracesPerInstanceOffTheGrid
             | Fault::ImpureTraceOffTheGrid
+            | Fault::StatefulOffTheGrid
+            | Fault::ReadsTheShutterOffTheGrid
+            | Fault::ReadsTheShutterOffTheMatrix
+            | Fault::NotANumberOffTheMatrixInstants
             | Fault::TraceReadsTheShutter => self.good.trace(at, context, point),
         }
     }
@@ -652,6 +692,14 @@ fn catches_a_box_that_reads_its_context_or_fails_off_the_grid() {
         (
             Fault::ImpureTraceOffTheGrid,
             "pure trace: (0, 0) traces differently at rate 1/1, size 1x1, instant 1/7",
+        ),
+        (
+            Fault::StatefulOffTheGrid,
+            "random access: rendering other instants first changes the bits at rate 1/1, size 1x1, instant 18446744073709551617/999983",
+        ),
+        (
+            Fault::ReadsTheShutterOffTheGrid,
+            "temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, instant 1/7",
         ),
     ] {
         assert_eq!(verdict(fault), Err(law.to_owned()), "{fault:?}");
@@ -764,11 +812,12 @@ fn catches_each_broken_law() {
 
 /// The inputs the visual box contract makes an image and a trace depend on
 /// (`VisualBox::render` and `VisualBox::trace`, in `visual-core`'s contract): the instant of the
-/// image, the rate of its context, the size of its output and the size a traced point belongs
-/// to, each with a fault the laws must refuse: a box keeping state across a change of instant
-/// or of size, or right only at some rates. A new input of the contract comes with its
+/// image, on a grid or not, the rate and the shutter of its context, the size of its output and
+/// the size a traced point belongs to, each with a fault the laws must refuse: a box keeping
+/// state across a change of instant or of size, reading its context, or right only at some
+/// values of the matrix. A new input of the contract comes with its
 /// fault here (a convention, reviewed: no tool lists the contract's inputs).
-const CONTRACT_INPUTS: [(&str, Fault, &str); 6] = [
+const CONTRACT_INPUTS: [(&str, Fault, &str); 8] = [
     (
         "instant on no image grid",
         Fault::NotANumberOffTheGrid,
@@ -784,9 +833,15 @@ const CONTRACT_INPUTS: [(&str, Fault, &str); 6] = [
         Fault::NotANumberForwardAfterGoingBack,
         "random access: ",
     ),
+    ("context's rate", Fault::ReadsTheRate, "temporal support: "),
     (
-        "context's rate",
-        Fault::NotANumberOffTheMatrixRates,
+        "context's shutter, off the matrix",
+        Fault::ReadsTheShutterOffTheMatrix,
+        "Test failed: temporal support: ",
+    ),
+    (
+        "instant, off the matrix",
+        Fault::NotANumberOffTheMatrixInstants,
         "Test failed: finite values: ",
     ),
     (
@@ -824,6 +879,14 @@ fn catches_a_box_right_only_at_the_values_of_the_matrix() {
         (
             Fault::NotANumberOffTheMatrixSizes,
             "Test failed: finite values: a value is NaN or infinite at rate 1/1, size 1x2, image 0, images drawn [0, 0].",
+        ),
+        (
+            Fault::ReadsTheShutterOffTheMatrix,
+            "Test failed: temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/4294967295 at rate 1/1, size 1x1, instant 0/1, images drawn [0, 0].",
+        ),
+        (
+            Fault::NotANumberOffTheMatrixInstants,
+            "Test failed: finite values: a value is NaN or infinite at rate 1/1, size 1x1, instant 1/4294967294, images drawn [0, 0].",
         ),
         (
             Fault::NotANumberOffTheMatrixIndices,

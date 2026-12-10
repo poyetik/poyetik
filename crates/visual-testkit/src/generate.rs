@@ -7,7 +7,7 @@
 //! Each draws its domain's extremes far more often than a uniform draw would, so that a
 //! few hundred cases reach them: a property that holds only away from the edges fails here.
 
-use core::num::NonZeroU32;
+use core::num::{NonZeroU32, NonZeroU128};
 
 use proptest::prelude::{Just, Strategy, any, prop_oneof};
 use visual_core::{ImageRate, ImageSize};
@@ -117,6 +117,62 @@ pub fn rate_terms() -> impl Strategy<Value = (u32, u32)> {
 pub fn seconds_terms() -> impl Strategy<Value = (u32, u32)> {
     (nonzero_edges(), nonzero_edges())
         .prop_map(|(numerator, denominator)| reduced(numerator.get(), denominator))
+}
+
+/// The terms of a valid shutter, a reduced fraction of the image period from 0 to 1.
+///
+/// Any `u32` denominator, its edges often, and a numerator from 0 to it, both ends and their
+/// neighbors often, so that shares no binary fraction holds, and the matrix's shutters do not,
+/// are drawn.
+pub fn shutter_terms() -> impl Strategy<Value = (u32, u32)> {
+    nonzero_edges()
+        .prop_flat_map(|denominator| {
+            let whole = denominator.get();
+            (
+                prop_oneof![
+                    Just(0_u32),
+                    Just(1_u32),
+                    Just(whole.saturating_sub(1)),
+                    Just(whole),
+                    0_u32..=whole,
+                ],
+                Just(denominator),
+            )
+        })
+        .prop_map(|(numerator, denominator)| reduced(numerator, denominator))
+}
+
+/// The largest numerator of an instant, 2⁹⁶ − 1 (`visual-core`'s bound).
+const LARGEST_INSTANT: u128 = (1_u128 << 96_u32) - 1;
+
+/// The terms of a valid instant, reduced: a numerator below 2⁹⁶ (0, 1, the largest, just past
+/// 2⁶⁴, small ones and any, often) over any `u32` denominator, its edges often.
+pub fn instant_terms() -> impl Strategy<Value = (u128, u32)> {
+    (
+        prop_oneof![
+            Just(0_u128),
+            Just(1_u128),
+            Just(LARGEST_INSTANT),
+            Just((1_u128 << 64_u32) + 1),
+            0_u128..=100,
+            0_u128..=LARGEST_INSTANT,
+        ],
+        nonzero_edges(),
+    )
+        .prop_map(|(numerator, denominator)| {
+            // The remainder below the denominator, a `u32`: the fallback is never taken.
+            let within = numerator.checked_rem(u128::from(denominator.get()));
+            let common = gcd(
+                within
+                    .and_then(|rest| u32::try_from(rest).ok())
+                    .unwrap_or(0),
+                denominator,
+            );
+            (
+                numerator / NonZeroU128::from(common),
+                denominator.get() / common,
+            )
+        })
 }
 
 /// A square as tall as the image, in 65 536ths of its height.
