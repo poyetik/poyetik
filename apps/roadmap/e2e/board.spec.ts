@@ -2,15 +2,15 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { UNEMULATED } from "@poyetik/config/playwright";
 import { readFileSync } from "node:fs";
-import { parseBoard } from "../src/lib/board.ts";
+import { parseBoardBytes } from "../src/lib/board.ts";
 import { toView } from "../src/lib/view.ts";
 import { CSP } from "../src/lib/csp.ts";
 import { LOCALES, TIME_ZONES } from "../test/matrix.ts";
 import { channels, contrast } from "./contrast.ts";
 import { tabTo } from "./keyboard.ts";
 
-/** The expected display, computed from the real board.json with the same code as the page, so the tests follow the data instead of hard-coding cards. */
-const view = toView(parseBoard(JSON.parse(readFileSync(new URL("../board.json", import.meta.url), "utf8"))));
+/** The expected display, computed from the real board.json's bytes with the same code as the page, its reader included, so the tests follow the data instead of hard-coding cards. */
+const view = toView(parseBoardBytes(readFileSync(new URL("../board.json", import.meta.url))));
 
 /** Opens card `id` with clicks, as a user would: its column's "Show all" first when the card is behind it, then the card itself. */
 async function openCard(page: Page, id: number): Promise<void> {

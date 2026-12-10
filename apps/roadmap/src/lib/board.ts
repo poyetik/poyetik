@@ -328,16 +328,42 @@ export class UnwrittenBoardError extends BoardError {
 }
 
 /**
+ * Reads the bytes of a board file, accepting them only exactly as `serializeBoard` writes
+ * them, as UTF-8 text with no byte order mark ({@link parseBoardText}): the one reader of the
+ * file's bytes, which the CLI, the page's build and its end-to-end tests run alike, so that
+ * none of them accepts a file another refuses.
+ * @throws {UnwrittenBoardError} when the bytes are not UTF-8 text, which no command writes.
+ * @throws {SyntaxError} {@link parseBoardText}'s.
+ * @throws {BoardError} {@link parseBoardText}'s.
+ */
+export function parseBoardBytes(bytes: Uint8Array): Board {
+  let text: string;
+  try {
+    // Fatal: a byte that is not UTF-8 is refused, never replaced by U+FFFD and written back by
+    // the next command; a byte order mark kept in the text, so that it is refused, never dropped.
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new UnwrittenBoardError("not UTF-8 text");
+  }
+  return parseBoardText(text);
+}
+
+/**
  * Parses the text of a board file, accepting it only exactly as `serializeBoard` writes it,
  * so that the CLI and the page read one board, the one the next command would write back.
  * @throws {SyntaxError} when the text is not JSON (`JSON.parse`'s own error).
- * @throws {UnwrittenBoardError} when the text is empty, or a valid board written otherwise
- *   than `serializeBoard` writes it, naming the first line that differs.
+ * @throws {UnwrittenBoardError} when the text is empty, opens with a byte order mark, or is
+ *   a valid board written otherwise than `serializeBoard` writes it, naming the first line
+ *   that differs.
  * @throws {BoardError} when the JSON is not a valid board (`parseBoard`).
  */
 export function parseBoardText(text: string): Board {
   if (text === "") {
     throw new UnwrittenBoardError("the file is empty");
+  }
+  // Before the parser, which refuses it as a token: an editor's mark, which no command writes.
+  if (text.startsWith("\u{feff}")) {
+    throw new UnwrittenBoardError("it opens with a byte order mark, which the roadmap CLI never writes");
   }
   const board = parseBoard(JSON.parse(text));
   const written = serializeBoard(board);

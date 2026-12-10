@@ -44,7 +44,7 @@ function fake(initial: string = serializeBoard(EMPTY)): Fake {
     writes: 0,
     io: {
       file: "board.json",
-      read: () => state.file,
+      read: () => new TextEncoder().encode(state.file),
       write: (text) => {
         state.file = text;
         state.writes += 1;

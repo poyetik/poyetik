@@ -19,7 +19,7 @@ import {
   formatId,
   isColumnId,
   moveCard,
-  parseBoardText,
+  parseBoardBytes,
   parseId,
   parseStepNumber,
   removeCard,
@@ -41,8 +41,8 @@ import {
 export interface Io {
   /** The board file, as named in messages. */
   readonly file: string;
-  /** The text of the board file; throws a `BoardError` naming it when it cannot be read. */
-  readonly read: () => string;
+  /** The bytes of the board file; throws a `BoardError` naming it when it cannot be read. */
+  readonly read: () => Uint8Array;
   /** Replaces the board file with `text`; throws a `BoardError` naming it when it cannot be written. */
   readonly write: (text: string) => void;
   /** Prints one line on stdout: a listing, a card, a confirmation or the help. */
@@ -373,13 +373,14 @@ class RestoreError extends BoardError {
 
 /**
  * Reads and validates the board file, accepting it only exactly as the CLI writes it
- * (`parseBoardText`): malformed JSON, an invalid board or a file no command wrote is a
- * `BoardError` naming the file (exit code 1), the last one a `RestoreError`.
+ * (`parseBoardBytes`): malformed JSON, an invalid board or a file no command wrote (not
+ * UTF-8, a byte order mark) is a `BoardError` naming the file (exit code 1), the last one a
+ * `RestoreError`.
  */
 function load(io: Io): Board {
-  const text = io.read();
+  const bytes = io.read();
   try {
-    return parseBoardText(text);
+    return parseBoardBytes(bytes);
   } catch (error: unknown) {
     // The file is named here, so the model stays free of any file context.
     if (error instanceof SyntaxError) {

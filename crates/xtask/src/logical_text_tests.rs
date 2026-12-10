@@ -323,7 +323,7 @@ fn citation_fixtures() -> Vec<(&'static str, &'static str)> {
 fn citation_text_gate(path: &str, text: &str) -> Result<(), crate::Failure> {
     let mut sources = vec![(
         crate::ROADMAP_BOARD.to_owned(),
-        r#"{"cards":[{"id":12,"tasks":[{"done":true},{"done":false},{}]}]}"#.to_owned(),
+        r#"{"cards":[{"id":12,"tasks":[{"done":true},{"done":false},{"done":false}]}]}"#.to_owned(),
     )];
     sources.extend(crate::tests::sectioned_sources());
     sources.push((path.to_owned(), text.to_owned()));

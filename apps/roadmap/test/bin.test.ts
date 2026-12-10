@@ -154,7 +154,7 @@ describe("bin", () => {
     expect(parseBoard(JSON.parse(readFileSync(file, "utf8"))).cards).toEqual([]);
   });
 
-  it("refuses a board that is not valid UTF-8 instead of replacing the bytes", async () => {
+  it("refuses a board that is not valid UTF-8 instead of replacing the bytes, with the command that restores it", async () => {
     const file = join(dir, "board.json");
     const text = Buffer.from(serializeBoard(EMPTY));
     // One byte of the title replaced by 0xFF, which no UTF-8 text contains.
@@ -163,8 +163,26 @@ describe("bin", () => {
     process.env["ROADMAP_FILE"] = file;
     const { stdout, stderr } = await runBin(["validate"]);
     expect(stdout).toBe("");
-    expect(stderr).toBe(`error: cannot read ${file}: ERR_ENCODING_INVALID_ENCODED_DATA\n`);
+    expect(stderr).toBe(`error: invalid ${file}: not UTF-8 text (see: git checkout HEAD -- "${file}")\n`);
     expect(process.exitCode).toBe(1);
+  });
+
+  it("refuses a board that opens with a byte order mark, as the page's build does, writing nothing", async () => {
+    const file = join(dir, "board.json");
+    const bytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(serializeBoard(EMPTY))]);
+    writeFileSync(file, bytes);
+    process.env["ROADMAP_FILE"] = file;
+    for (const args of [["validate"], ["add", "Engine"]]) {
+      vi.resetModules();
+      const { stdout, stderr } = await runBin(args);
+      expect([stdout, stderr]).toStrictEqual(["", `error: invalid ${file}: it opens with a byte order mark, which the roadmap CLI never writes (see: git checkout HEAD -- "${file}")\n`]);
+      expect(process.exitCode).toBe(1);
+      vi.restoreAllMocks();
+      for (const stream of STREAMS) {
+        stream.removeAllListeners("error");
+      }
+    }
+    expect(readFileSync(file)).toStrictEqual(bytes);
   });
 
   it("exits with 2 on a usage error", async () => {

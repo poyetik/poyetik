@@ -2777,8 +2777,7 @@ pub(crate) fn sectioned_sources() -> [(String, String); 2] {
 }
 
 /// A board of two cards: #12 of three steps, #3 of one.
-pub(crate) const BOARD: &str =
-    r#"{"version":1,"cards":[{"id":12,"tasks":[{},{},{}]},{"id":3,"tasks":[{"title":"x"}]}]}"#;
+pub(crate) const BOARD: &str = r#"{"version":1,"cards":[{"id":12,"tasks":[{"done":false},{"done":false},{"done":false}]},{"id":3,"tasks":[{"title":"x","done":false}]}]}"#;
 
 /// The citation gate on the board [`BOARD`] and one file, `x.md`, holding `text`. A card is
 /// written `\u{23}N` in this file, so that the gate, reading it, sees no citation here.
