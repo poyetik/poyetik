@@ -8,10 +8,13 @@ const { view } = Astro.props;
 <section class="summary" aria-label="Progress">
   <p>
     {
+      // Each tally links to its column's heading: where the columns stack (a phone), In progress
+      // comes after the whole backlog, which a link reaches without scrolling past it. No script,
+      // and the order of the columns, the order a keyboard and a screen reader follow, is kept.
       view.columns.map((column, index) => (
         <span class="tally" data-tally={column.id}>
           {index > 0 && <span class="muted"> · </span>}
-          <strong>{column.cards.length}</strong> {column.title}
+          <a href={`#col-${column.id}`}><strong>{column.cards.length}</strong> {column.title}</a>
         </span>
       ))
     }

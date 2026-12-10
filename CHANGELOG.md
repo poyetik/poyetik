@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The roadmap page's tallies (Later, Next, In progress, Done) link to their columns, so that on a phone, where the columns stack, In progress is reached past the whole backlog without scrolling; no script, and the columns keep their order, the one a keyboard and a screen reader follow. Each link has the focus ring of the page's toggles.
+
 ### Fixed
 
 - The roadmap CLI tells a board it cannot read by the kind of failure, each with its own remedy: a missing board gives the command that restores it, a directory in its place asks for it to be moved away and a denied read for it to be made readable, then the check again (`pnpm -w roadmap validate`), and a board holding a merge's conflict markers asks for the conflict to be resolved, which a restore would lose a side of, where every read and parse failure was `unreadable` with no remedy, or the restore; text that is not JSON is `invalid <file>: not JSON: …`. Its restore hints quote the path between single quotes, as one word of a shell (`shellWord`, moved to `@poyetik/config/one-line` from the oracle's CLI, which uses it from there), which an interactive shell's history expansion leaves alone, where double quotes let a `!` in the path expand, and name the board absolute, from where the CLI ran, when `ROADMAP_FILE` gives it relative.

@@ -44,6 +44,9 @@ const policy = pagePolicy(import.meta.env.MODE);
       h1 { margin: 0 0 0.25rem; font-size: 1.6rem; }
       .muted, .empty { color: var(--muted); }
       .summary p { margin: 0 0 1rem; }
+      /* The tallies' links to their columns: the accent, and the same focus ring as the toggles. */
+      .summary a { color: var(--accent); }
+      .summary a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
       .board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; align-items: start; }
       /* Too narrow for four columns, they stack in the order of the markup, the kanban order, so
          that what is seen first is what Tab and a screen reader reach first. */
