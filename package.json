@@ -2,7 +2,7 @@
   "name": "poyetik",
   "private": true,
   "license": "MIT OR Apache-2.0",
-  "version": "0.36.1",
+  "version": "0.36.2",
   "description": "Poyetik monorepo root: pnpm workspace for every TypeScript package.",
   "scripts": {
     "roadmap": "node apps/roadmap/src/cli/bin.ts",
