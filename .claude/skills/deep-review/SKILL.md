@@ -2,7 +2,6 @@
 name: deep-review
 description: Exhaustive multi-agent review of a change, a ticket or the whole repository, along every quality axis of the project (correctness, determinism, performance, security, tests, global coherence, consistency, UX/UI, accessibility, documentation, portability, simplicity, error handling, public API, audio DSP quality, scientific rigor and edge cases, dependencies and CI). Every finding is verified adversarially before it is reported. Use at the end of a review block (before its pull request), before closing a roadmap ticket or a release, or when the maintainer asks for a deep or full review.
 argument-hint: "[scope: empty = changes since the last review point | a git range | a ticket like #1 | a path | all]"
-disable-model-invocation: true
 ---
 
 # Deep review
@@ -34,7 +33,9 @@ Build the **review packet** once, and give it to every reviewer:
 
 Launch every axis below as its own subagent, **all in a single message** so they run concurrently. Each one gets the review packet, its axis brief, and these common instructions:
 
-> You review one axis only, with the project's maximum quality bar (`CLAUDE.md`). Read the code itself; do not trust comments, names or commit messages. Do not edit any file. You may run read-only commands (`git`, `rg`, `cargo test`, `pnpm test`, building in a temporary directory) to prove a point. For every finding give: file and line, severity (critical, major, minor, nit), the concrete failure scenario (inputs or actions → wrong result), the evidence (code quoted, command output), and a suggested fix. Report only what you can defend; say explicitly "nothing found" for an area you checked and found clean, and list what you checked, so that silence is never ambiguous. Findings about other axes are welcome at the end, marked as such, each with an id of its own, `D<axis>-n<k>` (your axis, then `n` and its number), so that none is lost before the register.
+> You review one axis only, with the project's maximum quality bar (`CLAUDE.md`). Read the code itself; do not trust comments, names or commit messages. Do not edit any file. Read files with the Read tool and search with single `grep`, `rg` or `sed` commands; no shell loops and no long shell calls. Anything that must be built or run to prove a point (`cargo test`, `pnpm test`, a build in a temporary directory) is marked PENDING PROBE with its exact command and what each outcome would show; the session running the review runs it, as the project's rules for runs require, and the finding's verdict waits for it. For every finding give: file and line, severity (critical, major, minor, nit), the concrete failure scenario (inputs or actions → wrong result), the evidence (code quoted, command output), and a suggested fix. Report only what you can defend; say explicitly "nothing found" for an area you checked and found clean, and list what you checked, so that silence is never ambiguous. Findings about other axes are welcome at the end, marked as such, each with an id of its own, `D<axis>-n<k>` (your axis, then `n` and its number), so that none is lost before the register.
+
+While agents run, the session checks that each one's transcript keeps growing. An agent whose transcript has not grown for 10 minutes is stopped and relaunched with the same brief, its predecessor's partial output given as evidence. The session runs the PENDING PROBE commands itself and adds each result to the finding's verification before the analysis that depends on it.
 
 Axis briefs:
 
@@ -104,7 +105,7 @@ Defect classes earlier reviews found, which only a review sees. Give each review
 1. Merge the reports, and deduplicate findings that describe the same defect (keep the clearest scenario, note every axis that found it).
 2. For each remaining finding (batch small ones by file), launch a **verifier** subagent, all in a single message, with the finding and the code, and this brief:
 
-> Try to prove this finding wrong. Read the code and its tests, and run what you need (read-only). Answer CONFIRMED with the evidence that it is real, PLAUSIBLE when it is real only under conditions you can state, or REFUTED with the evidence that it is not. Do not soften a real problem; do not keep a wrong one.
+> Try to prove this finding wrong. Read the code and its tests (the Read tool, single `grep`, `rg` or `sed` commands; no shell loops and no long shell calls). A run you need is marked PENDING PROBE with its exact command and what each outcome would show, for the session to run; your verdict on that point waits for it. Answer CONFIRMED with the evidence that it is real, PLAUSIBLE when it is real only under conditions you can state, or REFUTED with the evidence that it is not. Do not soften a real problem; do not keep a wrong one.
 
 3. Drop refuted findings, but list them briefly at the end with the reason, so that the maintainer can disagree.
 
@@ -117,7 +118,7 @@ A confirmed defect is not automatically worth fixing as suggested. For every CON
 > - **Impact**: who or what is affected (the sound, the user, a contributor, CI, security), how likely, how severe, and what happens if it is left as is.
 > - **Options**: at least two ways to address it (including the suggested fix, and doing nothing or deferring), each with what it changes, what it costs (code, tests, complexity, performance, dependencies) and what it risks breaking elsewhere in the system.
 > - **Trade-offs**: what each option gives up. Name the tension explicitly (for example proof versus simplicity, performance versus readability, scope of the ticket versus the cleanest fix).
-> - **Proof**: for the recommended option, the failing test that will prove the problem and then its fix, and the checks that will show nothing else broke.
+> - **Proof**: for the recommended option, the failing test that will prove the problem and then its fix, and the checks that will show nothing else broke. Read and search as the reviewers do; a run that standing check 10 calls for is marked PENDING PROBE with its exact command, for the session to run before the fix is endorsed.
 > - **Recommendation**: apply as suggested, apply differently (say how), defer (say to which ticket or condition), or reject (say why), with a confidence level.
 
 ## 5. Lessons: turn classes of defects into rules
