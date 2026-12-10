@@ -15,7 +15,7 @@ use visual_core::{
     RenderContext, SRGB8_THRESHOLDS, Seconds, VisualBox,
 };
 use visual_testkit::generate::{rate_terms, seconds_terms, side, small_size, u64_edges, wide_size};
-use visual_testkit::matrix::{image_indices, image_rates, image_sizes};
+use visual_testkit::matrix::{image_indices, image_rates, image_sizes, instants};
 use visual_testkit::proptest::prelude::Rng as _;
 use visual_testkit::proptest::prelude::prop_oneof;
 use visual_testkit::proptest::test_runner::{RngAlgorithm, TestCaseError, TestRng};
@@ -123,6 +123,46 @@ fn gives_the_cpu_references_bits_across_the_matrix() {
         }
     }
     assert_eq!(images, 7 * 5 * 3 * 6 * 6, "every image of the matrix");
+}
+
+#[test]
+fn gives_the_cpu_references_bits_at_the_matrix_instants_on_no_image_grid() {
+    // The instants no image of the matrix is at, up to the largest numerator, for the sides
+    // and cycles of the matrix test above, at every size of the matrix.
+    let gpu = gpu();
+    let context = RenderContext::live(ImageRate::new(60, 1).expect("a valid rate"));
+    let mut images = 0_u32;
+    for at in instants() {
+        for side in [0, 1, 39_322, Square::FULL_SIDE - 1, Square::FULL_SIDE] {
+            for cycle in [(1, 100), (1001, 1000), (7919, 3)] {
+                let mut visual =
+                    Square::new(side, Seconds::new(cycle.0, cycle.1).expect("a valid cycle"))
+                        .expect("a valid side");
+                for size in image_sizes() {
+                    let mut ours = Image::try_new(size).expect("room for the image");
+                    // Not the value any pixel renders: a band left unwritten shows.
+                    ours.rows_mut().flatten().for_each(|value| *value = -1.0);
+                    assert_eq!(
+                        gpu.render(&visual, at, &mut ours)
+                            .map_err(|error| error.to_string()),
+                        Ok(()),
+                        "rendered"
+                    );
+                    let mut theirs = Image::try_new(size).expect("room for the image");
+                    visual.render(at, &context, &mut theirs);
+                    assert_eq!(
+                        first_difference(&ours, &theirs),
+                        None,
+                        "{}/{} s, side {side}, cycle {cycle:?}, {size:?}",
+                        at.numerator(),
+                        at.denominator()
+                    );
+                    images += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(images, 5 * 5 * 3 * 6, "every instant of the matrix");
 }
 
 #[test]

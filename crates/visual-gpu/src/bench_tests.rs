@@ -13,8 +13,8 @@ use super::{
     BASELINE, BLESS_CONDITION, BLESS_RUNS, BOUND_PERCENT, BenchError, BenchIo, CHECKED, Failure,
     Gpu, Held, IDLE, IMAGE, MEASURED_RATE, MEASURED_SQUARE, POWER_CONDITION, REPEATS, RUNS, Runs,
     SAFETY, SHOWN, SQUARE_CYCLE, SQUARE_RATE, SQUARE_SIDE, System, TRIES, Times, Timing, VERSION,
-    Version, bound_percent, format_baseline, measure, median_of, median_of_runs, one_line,
-    parse_baseline, root_from, run, usage, whole_nanoseconds, within,
+    Version, bound_percent, format_baseline, measure, measured_instant, median_of, median_of_runs,
+    one_line, parse_baseline, root_from, run, usage, whole_nanoseconds, within,
 };
 use crate::GpuSquare;
 
@@ -2467,6 +2467,15 @@ fn measures_the_square_image_and_sizes_of_the_cost_benchmarks() {
         MEASURED_RATE,
         ImageRate::new(60, 1).expect("a valid rate"),
         "the rate it is driven at"
+    );
+    // Image 7 at 60 images a second, written out as its two terms: 7/60 s.
+    assert_eq!(
+        (
+            measured_instant().numerator(),
+            measured_instant().denominator()
+        ),
+        (7, 60),
+        "the instant measured"
     );
 }
 

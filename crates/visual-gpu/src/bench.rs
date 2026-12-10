@@ -295,9 +295,9 @@ const SQUARE_CYCLE: (u32, u32) = (1001, 1000);
 /// The image measured: the cost benchmarks' (`IMAGE`, which a test holds).
 const IMAGE: ImageIndex = ImageIndex(7);
 
-/// The square measured: the cost benchmarks' ([`SQUARE_RATE`], [`SQUARE_SIDE`],
-/// [`SQUARE_CYCLE`]), built at compile time, so that constants the library refuses fail the
-/// build rather than every measurement.
+/// The square measured: the cost benchmarks' ([`SQUARE_SIDE`], [`SQUARE_CYCLE`]; their rate,
+/// [`SQUARE_RATE`], drives it, [`MEASURED_RATE`]), built at compile time, so that constants
+/// the library refuses fail the build rather than every measurement.
 const MEASURED_SQUARE: Square = {
     let Ok(cycle) = Seconds::new(SQUARE_CYCLE.0, SQUARE_CYCLE.1) else {
         panic!("the measured square's cycle is refused by the library")
