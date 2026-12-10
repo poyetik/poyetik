@@ -66,7 +66,8 @@ export interface HandMadeFunction {
   /** The types of its parameters, in order. */
   readonly params: readonly ValueType[];
   /**
-   * An `i32` result (a JavaScript number), an `i64` one (a BigInt), a trap (typed `i32`),
+   * An `i32` result (a JavaScript number, an integer in [-2^31, 2^32), taken modulo 2^32 as
+   * the i32's bits, so that -1 and 0xFFFF_FFFF are the same answer, and -0 is 0), an `i64` one (a BigInt), a trap (typed `i32`),
    * `grow`: grows the memory by one page, writes 0.5 (f32) at address 0, returns 0; or
    * `alternate`: writes 0.25 (f32) at the first of its two block addresses, then returns
    * the second and the first in turn (which one is kept at {@link ALTERNATE_SLOT}, above the
@@ -149,8 +150,22 @@ export interface HandMade {
 }
 
 /**
+ * `value`, an i32 a body answers or writes, checked to be an integer in [-2^31, 2^32), the
+ * i32's bits read signed or unsigned.
+ * @throws {RangeError} saying `refused` (which names the function and the word), then the
+ * value, for any other number.
+ */
+function word(value: number, refused: string): number {
+  if (!(Number.isInteger(value) && value >= -(2 ** 31) && value < 2 ** 32)) {
+    throw new RangeError(`${refused} ${String(value)}, not an integer in [-2^31, 2^32)`);
+  }
+  return value;
+}
+
+/**
  * Encodes a small module by hand: optionally a memory, an imported function (which no
  * engine module has), and `functions`, each with its own type and body.
+ * @throws {RangeError} when an `i32` answer or a report word is not an integer in [-2^31, 2^32).
  */
 export function handMadeBytes(options: HandMade): Uint8Array<ArrayBuffer> {
   const types = options.functions.map((func) => [0x60, func.params.length, ...func.params.map((type) => VALUE_CODES[type]), 0x01, func.body === "i64" ? 0x7e : 0x7f]);
@@ -170,10 +185,10 @@ export function handMadeBytes(options: HandMade): Uint8Array<ArrayBuffer> {
     const nan = [...[0x41, 0x00, 0x41, ...sleb128(NAN_BITS), 0x36, 0x02, 0x00], ...[0x41, 0x04, 0x41, ...sleb128(NAN_BITS), 0x36, 0x02, 0x00], 0x41, 0x00];
     const store = (address: number, value: readonly number[]): number[] => [0x41, ...sleb128(address), ...value, 0x36, 0x02, 0x00];
     const report = (body: { readonly report: readonly [number, number, number, number]; readonly counting?: true }): number[] => [
-      ...body.report.flatMap((word, index) =>
+      ...body.report.flatMap((value, index) =>
         index === 0 && body.counting === true
           ? store(REPORT_ADDRESS, [0x41, ...sleb128(REPORT_ADDRESS), 0x28, 0x02, 0x00, 0x41, 0x01, 0x6a])
-          : store(REPORT_ADDRESS + 4 * index, [0x41, ...sleb128(word)]),
+          : store(REPORT_ADDRESS + 4 * index, [0x41, ...sleb128(word(value, `${func.name}'s report word ${String(index)} is`))]),
       ),
       0x41,
       ...sleb128(REPORT_ADDRESS),
@@ -193,7 +208,7 @@ export function handMadeBytes(options: HandMade): Uint8Array<ArrayBuffer> {
             ? grow
             : func.body === "alternate"
               ? alternate
-              : [0x41, ...sleb128(func.body.i32)];
+              : [0x41, ...sleb128(word(func.body.i32, `${func.name} answers`))];
     return [code.length + 2, 0x00, ...code, 0x0b];
   });
   const imported = options.imports === true ? 1 : 0;
@@ -218,7 +233,10 @@ export function handMadeBytes(options: HandMade): Uint8Array<ArrayBuffer> {
   return new Uint8Array(bytes);
 }
 
-/** Compiles the module {@link handMadeBytes} encodes. */
+/**
+ * Compiles the module {@link handMadeBytes} encodes.
+ * @throws {RangeError} when an `i32` answer or a report word is not an integer in [-2^31, 2^32).
+ */
 export function handMadeModule(options: HandMade): WebAssembly.Module {
   return new WebAssembly.Module(handMadeBytes(options));
 }
