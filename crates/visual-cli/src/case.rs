@@ -8,8 +8,8 @@ use serde::Deserialize;
 use serde::de::{Deserializer, Error as _, MapAccess, Visitor, value::MapAccessDeserializer};
 use visual_boxes::{BoxError, Square};
 use visual_core::{
-    Image, ImageIndex, ImageRange, ImageRate, ImageSize, Instant, RenderContext, Seconds,
-    VisualBox as _, VisualError,
+    Image, ImageIndex, ImageRange, ImageRate, ImageSize, RenderContext, Seconds, VisualError,
+    render_sequence,
 };
 use visual_hash::{ImageHash, hash_sequence};
 
@@ -221,7 +221,10 @@ impl PreparedCase {
     ///
     /// # Errors
     ///
-    /// Returns [`VisualError::OutOfMemory`] when the machine cannot hold its image.
+    /// Returns [`VisualError::OutOfMemory`] when the machine cannot hold its image, or
+    /// [`VisualError::PointUnderOpenShutter`] for a context whose shutter is open
+    /// ([`visual_core::render_sequence`]), which no case has yet: a case's context is its rate's
+    /// live one, its shutter closed.
     pub fn hash(&self) -> Result<ImageHash, VisualError> {
         self.hash_with(Image::try_new)
     }
@@ -245,12 +248,15 @@ impl PreparedCase {
     /// Renders the case with the exact CPU reference renderer, its image allocated by `make`
     /// ([`Image::try_new`]), and hands each row of each image to `row` in order: four 32-bit
     /// floats a pixel, the rows of an image from the top, image after image, so that a case
-    /// is written without being held whole.
+    /// is written without being held whole. The images are rendered as [`PreparedCase::hash`]
+    /// renders them ([`render_sequence`]), so that the case's export and its hash follow one
+    /// rule, the box's temporal support checked against the case's context.
     ///
     /// # Errors
     ///
-    /// Returns what `make` refuses; inside, the first error `row` returns, after which nothing
-    /// more is rendered.
+    /// Returns what `make` refuses, or what [`render_sequence`] does (as
+    /// [`PreparedCase::hash`]); inside, the first error `row` returns, after which no row is
+    /// handed on.
     pub(crate) fn rows_with(
         &self,
         make: MakeImage,
@@ -258,16 +264,19 @@ impl PreparedCase {
     ) -> Result<std::io::Result<()>, VisualError> {
         let mut square = self.square;
         let mut image = make(self.size)?;
-        let rate = self.context.rate();
-        for index in self.range.indices() {
-            square.render(Instant::of_image(rate, index), &self.context, &mut image);
-            for values in image.rows() {
-                if let Err(error) = row(values) {
-                    return Ok(Err(error));
+        let mut written = Ok(());
+        render_sequence(
+            &mut square,
+            &self.context,
+            self.range,
+            &mut image,
+            |_, image| {
+                if written.is_ok() {
+                    written = image.rows().try_for_each(&mut *row);
                 }
-            }
-        }
-        Ok(Ok(()))
+            },
+        )
+        .map(|()| written)
     }
 }
 

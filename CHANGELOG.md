@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `visual-core`'s message of a box refused under an open shutter (`VisualError::PointUnderOpenShutter`) says what refuses it, and an invalid instant's (`VisualError::InvalidInstant`) writes its unit as `s`.
+- `visual-cli`'s export of a case renders through the check of each box's temporal support, as its hash does, so a box its context's shutter refuses is refused by both (`PreparedCase::rows_with`).
 
 ## [0.41.0] - 2026-12-18
 

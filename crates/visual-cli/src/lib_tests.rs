@@ -1980,8 +1980,9 @@ fn appends_a_case_in_pieces_of_whole_rows_of_at_least_a_mib_then_what_is_left() 
 #[test]
 fn stops_a_case_at_its_first_piece_refused() {
     // Nine rows of 256 KiB make two full pieces then a last one: the first refused stops the
-    // export there, its error named, with no other append tried and the file left empty.
-    let text = r#"{"rate": [60, 1], "width": 16384, "height": 9, "first": 0, "images": 1, "square": {"side": 32768, "cycle": [1, 1]}}"#;
+    // export there, its error named, with no other append tried, not even for the second
+    // image, and the file left empty.
+    let text = r#"{"rate": [60, 1], "width": 16384, "height": 9, "first": 0, "images": 2, "square": {"side": 32768, "cycle": [1, 1]}}"#;
     let mut memory = Memory::with(&[("d/cases/wide.json", text)]);
     memory.unappendable = Some(PathBuf::from("o/wide.rgba32f"));
     assert_eq!(
