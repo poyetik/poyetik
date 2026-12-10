@@ -35,8 +35,9 @@ if (configured === "") {
     read: () => onFile("read", () => new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(file))),
     write: (text) => {
       onFile("write", () => {
-        // Beside the board, so that the rename stays on its file system; named by this process.
-        replaceFile(file, `${file}.${String(process.pid)}.tmp`, text);
+        // Its temporary file beside the board, so that the rename stays on its file system,
+        // tagged by this process.
+        replaceFile(file, String(process.pid), text);
       });
     },
     out: (line) => {
