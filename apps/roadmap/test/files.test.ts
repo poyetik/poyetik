@@ -162,8 +162,8 @@ describe("replaceFile", () => {
       replaceFile("board.json", "7", "new\n", operations({ write: failure, remove: cleanup }, calls));
     })).toBe(failure);
     expect(failure.cause).toBe(cleanup);
-    // Held as a cause is: not enumerated, as Node's own causes are not.
-    expect(Object.keys(failure)).toStrictEqual([]);
+    // Held as Node holds a cause it is given: writable and configurable, never enumerated.
+    expect(Object.getOwnPropertyDescriptor(failure, "cause")).toStrictEqual({ value: cleanup, writable: true, enumerable: false, configurable: true });
     expect(calls).toStrictEqual(["realpath board.json", "write /real/board.json.7.tmp", "remove /real/board.json.7.tmp"]);
   });
 
@@ -173,6 +173,8 @@ describe("replaceFile", () => {
       replaceFile("board.json", "7", "new\n", operations({ rename: failure, remove: cleanup }, []));
     })).toBe(failure);
     expect(failure.cause).toBe(cleanup);
+    // Held as Node holds a cause it is given: writable and configurable, never enumerated.
+    expect(Object.getOwnPropertyDescriptor(failure, "cause")).toStrictEqual({ value: cleanup, writable: true, enumerable: false, configurable: true });
   });
 
   it("keeps a cause the failure already has, and a frozen failure as it is, when the cleanup fails too", () => {
