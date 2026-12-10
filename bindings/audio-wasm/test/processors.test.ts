@@ -199,7 +199,7 @@ describe("engine processor reports of replaced samples", () => {
    * frame 2^32 + 5 of channel 2; or, with `count` 0, nothing replaced.
    */
   function replacing(count: "counting" | 0): ArrayBuffer {
-    const report = count === 0 ? { report: [0, 5, 1, 2] as const } : { report: [0, 5, 1, 2] as const, counting: true as const };
+    const report = count === 0 ? { report: [0, 5, 1, 2] as const } : { countingReport: [5, 1, 2] as const };
     const answers: Readonly<Record<string, HandMadeFunction["body"]>> = { engine_process: { i32: 0 }, engine_replaced: report };
     return handMadeBytes({ memory: true, functions: engineFunctions().map((func) => ({ ...func, body: answers[func.name] ?? func.body })) }).buffer;
   }

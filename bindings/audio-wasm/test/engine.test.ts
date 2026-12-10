@@ -3,7 +3,7 @@ import { ABI_VERSION, DEFAULT_LIMITER, DETECTORS, EngineTrap, MAX_LOOKAHEAD, MAX
 import { DEFAULT_ENGINE_BLOCK, ENGINE_BLOCKS } from "../ts/blocks.ts";
 import { interleave, interleave64, renderHash, STRICT } from "../ts/hash.ts";
 import { Counted, created } from "./counted.ts";
-import { CORPUS, FULL_SCALE_PEAK, IEEE_SUBNORMALS, INVALID_LIVE, type InvalidLive, LIVE_TEXT, LIVE_VECTOR, liveRefusal, readInvalidLive, engineFunctions, HOST_BUFFER_SIZES, FUNCTIONS, oscillators, PATCH_NAMES, PRECISION_NAMES, REFERENCES, SAMPLE_RATES, SILENT_PATCH, SINE_PATCH, UNKNOWN_BOX, handMadeModule, NAN_BITS, REPORT_ADDRESS, type HandMadeFunction, type LiveStamp, reference, wasmBytes, wasmBytesOf, type CorpusCase } from "./fixtures.ts";
+import { CORPUS, FULL_SCALE_PEAK, IEEE_SUBNORMALS, INVALID_LIVE, type InvalidLive, LIVE_TEXT, LIVE_VECTOR, liveRefusal, readInvalidLive, engineFunctions, HOST_BUFFER_SIZES, FUNCTIONS, oscillators, PATCH_NAMES, PRECISION_NAMES, REFERENCES, SAMPLE_RATES, SILENT_PATCH, SINE_PATCH, UNKNOWN_BOX, handMadeModule, NAN_BITS, REPORT_ADDRESS, sameBody, type HandMadeFunction, type LiveStamp, reference, wasmBytes, wasmBytesOf, type CorpusCase } from "./fixtures.ts";
 
 /** The built engine module, compiled once and instantiated afresh by every test. */
 const module = new WebAssembly.Module(wasmBytes());
@@ -485,7 +485,7 @@ describe("WasmEngine", () => {
   });
 
   test("rejects a module whose functions do not return numbers", () => {
-    const bigints = handMadeModule({ memory: true, functions: engineFunctions("i64") });
+    const bigints = handMadeModule({ memory: true, functions: sameBody("i64") });
     expect(() => WasmEngine.create(bigints, SINE_PATCH, RATE, "binary64-as-binary32")).toThrow(new ModuleError("engine_abi_version did not return a number"));
   });
 
@@ -501,7 +501,7 @@ describe("WasmEngine", () => {
       [0x505a_0006, "0x505a0006"],
       [0x5058_0006, "0x50580006"],
     ] as const) {
-      const other = handMadeModule({ memory: true, functions: engineFunctions({ i32: answer }) });
+      const other = handMadeModule({ memory: true, functions: sameBody({ i32: answer }) });
       expect(() => WasmEngine.create(other, SINE_PATCH, RATE, "binary64-as-binary32")).toThrow(new ModuleError(`interface ${shown}, expected 0x50590006`));
     }
   });

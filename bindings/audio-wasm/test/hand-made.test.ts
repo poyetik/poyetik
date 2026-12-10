@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { ABI_VERSION } from "../ts/abi.ts";
-import { ALTERNATE_SLOT, COUNT_SLOT, engineFunctions, FREE_ADDRESS, handMadeBytes, handMadeModule, INPUT_ADDRESS, REPORT_ADDRESS, type HandMadeFunction } from "./fixtures.ts";
+import { ALTERNATE_SLOT, COUNT_SLOT, engineFunctions, FREE_ADDRESS, handMadeBytes, handMadeModule, INPUT_ADDRESS, REPORT_ADDRESS, sameBody, type HandMadeBody } from "./fixtures.ts";
 
 /** Calls the export `name` of `instance` with no argument, as JavaScript receives its answer. */
 function answer(instance: WebAssembly.Instance, name: string): unknown {
@@ -47,17 +47,39 @@ test("imports one function from env, f, and exports each of its own after it", (
   expect([answer(instance, "engine_abi_version"), answer(instance, "engine_lookahead_pending")]).toStrictEqual([ABI_VERSION, 0]);
 });
 
-test("imports nothing unless asked, said or not", () => {
-  for (const imports of [false, undefined]) {
-    const module = handMadeModule(imports === undefined ? { memory: true, functions: engineFunctions() } : { memory: true, imports, functions: engineFunctions() });
-    expect(WebAssembly.Module.imports(module), String(imports)).toStrictEqual([]);
-    const instance = new WebAssembly.Instance(module, {});
-    expect([answer(instance, "engine_abi_version"), answer(instance, "engine_lookahead_pending")], String(imports)).toStrictEqual([ABI_VERSION, 0]);
-  }
+test("imports nothing unless asked (imports: false does not compile, test/types/hand-made-imports.ts)", () => {
+  const module = handMadeModule({ memory: true, functions: engineFunctions() });
+  expect(WebAssembly.Module.imports(module)).toStrictEqual([]);
+  const instance = new WebAssembly.Instance(module, {});
+  expect([answer(instance, "engine_abi_version"), answer(instance, "engine_lookahead_pending")]).toStrictEqual([ABI_VERSION, 0]);
+});
+
+test("gives each function the body named for it, and every other its default answer", () => {
+  const instance = new WebAssembly.Instance(handMadeModule({ memory: true, functions: engineFunctions({ engine_channels: { i32: 5 }, engine_process: "counting" }) }), {});
+  expect([answer(instance, "engine_channels"), answer(instance, "engine_process"), answer(instance, "engine_process"), answer(instance, "engine_lookahead_pending"), answer(instance, "engine_load")]).toStrictEqual([5, 1, 2, 0, 1]);
+});
+
+test("gives every function the same body with sameBody", () => {
+  const instance = new WebAssembly.Instance(handMadeModule({ memory: true, functions: sameBody({ i32: 9 }) }), {});
+  expect([answer(instance, "engine_abi_version"), answer(instance, "engine_lookahead_pending"), answer(instance, "engine_channels")]).toStrictEqual([9, 9, 9]);
+});
+
+test("refuses a function exported twice, naming it", () => {
+  expect(() => handMadeBytes({ memory: true, functions: [...engineFunctions(), ...engineFunctions().slice(0, 1)] })).toThrow(new RangeError("hand-made module: engine_abi_version exported twice"));
+});
+
+test("shares one count between every counting body of a module, and keeps the counting report's own", () => {
+  const instance = new WebAssembly.Instance(handMadeModule({ memory: true, functions: engineFunctions({ engine_process: "counting", engine_channels: "counting", engine_replaced: { countingReport: [5, 1, 2] } }) }), {});
+  expect([answer(instance, "engine_process"), answer(instance, "engine_channels"), answer(instance, "engine_process")]).toStrictEqual([1, 2, 3]);
+  const memory = instance.exports["memory"];
+  const words = (): number[] => (memory instanceof WebAssembly.Memory ? [...new Uint32Array(memory.buffer, REPORT_ADDRESS, 4)] : []);
+  answer(instance, "engine_replaced");
+  answer(instance, "engine_replaced");
+  expect(words()).toStrictEqual([2, 5, 1, 2]);
 });
 
 /** The bytes of a module of one function, `engine_process(i32)`, with `body`. */
-function oneFunction(body: HandMadeFunction["body"]): Uint8Array {
+function oneFunction(body: HandMadeBody): Uint8Array {
   return handMadeBytes({ memory: true, functions: [{ name: "engine_process", params: ["i32"], body }] });
 }
 
@@ -71,7 +93,7 @@ test("encodes the bodies that keep words in the bytes they had before their addr
     0x01, 0x27, 0x00, 0x41, 0x80, 0x10, 0x43, 0x00, 0x00, 0x80, 0x3e, 0x38, 0x02, 0x00, 0x41, 0x80, 0x08, 0x41, 0x80, 0x10, 0x41, 0x80, 0x08, 0x28, 0x02, 0x00, 0x6b, 0x36, 0x02, 0x00, 0x41, 0x80, 0x08, 0x28, 0x02, 0x00,
     0x41, 0x80, 0x10, 0x6a, 0x0b,
   ]);
-  expect(code(oneFunction({ report: [0, 5, 1, 2], counting: true }))).toStrictEqual([
+  expect(code(oneFunction({ countingReport: [5, 1, 2] }))).toStrictEqual([
     0x01, 0x2c, 0x00, 0x41, 0x90, 0x08, 0x41, 0x90, 0x08, 0x28, 0x02, 0x00, 0x41, 0x01, 0x6a, 0x36, 0x02, 0x00, 0x41, 0x94, 0x08, 0x41, 0x05, 0x36, 0x02, 0x00, 0x41, 0x98, 0x08, 0x41, 0x01, 0x36, 0x02, 0x00, 0x41, 0x9c,
     0x08, 0x41, 0x02, 0x36, 0x02, 0x00, 0x41, 0x90, 0x08, 0x0b,
   ]);
@@ -96,7 +118,7 @@ function written(instance: WebAssembly.Instance, from: number): number[] {
 }
 
 test("keeps no word at or past the free address, in any body that keeps or writes one", () => {
-  const bodies: readonly HandMadeFunction["body"][] = ["counting", "alternate", "nan", { report: [7, 5, 1, 2], counting: true }, { report: [7, 5, 1, 2] }];
+  const bodies: readonly HandMadeBody[] = ["counting", "alternate", "nan", { countingReport: [5, 1, 2] }, { report: [7, 5, 1, 2] }];
   for (const body of bodies) {
     const instance = new WebAssembly.Instance(handMadeModule({ memory: true, functions: [{ name: "engine_process", params: ["i32"], body }] }), {});
     for (let call = 0; call !== 3; call += 1) {

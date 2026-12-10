@@ -13,7 +13,7 @@ const FIXTURES = fileURLToPath(new URL("types/", import.meta.url));
 // which took 0.6 to 1.5 s plain on a loaded 10-core Mac, alone or beside the package's
 // other files, and more on a loaded machine (Vitest's default is 5 s). 60 s leaves a
 // margin of 40 times the slowest plain run.
-test("only a node created with the marker channel can be captured from the start of its engine, a node offers what its stage's mode sets live, its refusals heard, a loaded patch's stage is the copy of its mode, a render quantum is no literal, and a box benchmark's drive is given for its driven kind as well as its steady one", () => {
+test("only a node created with the marker channel can be captured from the start of its engine, a node offers what its stage's mode sets live, its refusals heard, a loaded patch's stage is the copy of its mode, a render quantum is no literal, a box benchmark's drive is given for its driven kind as well as its steady one, and a hand-made module takes only the engine's names and the forms it means", () => {
   const config = ts.getParsedCommandLineOfConfigFile(fileURLToPath(new URL("../tsconfig.json", import.meta.url)), {}, {
     ...ts.sys,
     onUnRecoverableConfigFileDiagnostic: () => undefined,
@@ -35,6 +35,9 @@ test("only a node created with the marker channel can be captured from the start
     "benchmark-steady-only.ts": [2366],
     "explicit-mode-without-output.ts": [2554, 2554],
     "extra-field.ts": [2339, 2339],
+    "hand-made-forms.ts": [2322, 2322],
+    "hand-made-misspelt.ts": [2561, 2561],
+    "hand-made-name.ts": [2820, 2820],
     "look-alike.ts": [2345],
     "marked.ts": [],
     "protected-switches-nothing.ts": [2339],

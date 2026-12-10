@@ -1683,7 +1683,7 @@ function replacingEngine(channel: number): Buffer {
     func.name === "engine_process"
       ? { ...func, body: { i32: SILENT_BLOCK } }
       : func.name === "engine_replaced"
-        ? { ...func, body: { report: [0, 7, 0, channel] as const, counting: true as const } }
+        ? { ...func, body: { countingReport: [7, 0, channel] as const } }
         : func.name === "engine_channels"
           ? { ...func, body: { i32: channel + 1 } }
           : func,

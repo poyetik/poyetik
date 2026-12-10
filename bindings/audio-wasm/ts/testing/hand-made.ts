@@ -59,33 +59,38 @@ function section(id: number, contents: number[]): number[] {
 /** The code of each value type in a module's type section. */
 const VALUE_CODES: Readonly<Record<ValueType, number>> = { i32: 0x7f, i64: 0x7e, f64: 0x7c };
 
+/**
+ * The report a `report` body writes at {@link REPORT_ADDRESS}, then returns that address:
+ * its four words as given (`report`); or, counting (`countingReport`), the replaced count
+ * kept there counting on (1, 2, 3… on successive calls, each counting report of the module
+ * counting on the same word; it wraps modulo 2^32, where the real engine saturates at
+ * `MAX_REPLACED_COUNT`, which no test reaches), then the three words after it as given.
+ */
+export type ReportBody = { readonly report: readonly [number, number, number, number] } | { readonly countingReport: readonly [number, number, number] };
+
+/**
+ * What a function of a hand-made module does. An `i32` result (a JavaScript number, an
+ * integer in [-2^31, 2^32), taken modulo 2^32 as the i32's bits, so that -1 and 0xFFFF_FFFF
+ * are the same answer, and -0 is 0), an `i64` one (a BigInt), a trap (typed `i32`), `grow`:
+ * grows the memory by one page, writes 0.5 (f32) at address 0, returns 0; or `alternate`:
+ * writes 0.25 (f32) at the first of its two block addresses, then returns the second and the
+ * first in turn (which one is kept at {@link ALTERNATE_SLOT}, above the patch copied from
+ * {@link INPUT_ADDRESS}): a block that moves without the memory growing; or `nan`: writes
+ * the binary32 NaN of payload `NAN_BITS` at addresses 0 and 4, then returns 0; or
+ * `counting`: returns 1, 2, 3… on successive calls (one count per module, kept at
+ * {@link COUNT_SLOT}, shared by every `counting` body of the module); or a report
+ * ({@link ReportBody}).
+ */
+export type HandMadeBody = { readonly i32: number } | ReportBody | "i64" | "trap" | "grow" | "alternate" | "nan" | "counting";
+
 /** A function of a hand-made module. */
 export interface HandMadeFunction {
   /** Export name of the function, such as `engine_load`. */
   readonly name: EngineFunction;
   /** The types of its parameters, in order. */
   readonly params: readonly ValueType[];
-  /**
-   * An `i32` result (a JavaScript number, an integer in [-2^31, 2^32), taken modulo 2^32 as
-   * the i32's bits, so that -1 and 0xFFFF_FFFF are the same answer, and -0 is 0), an `i64` one (a BigInt), a trap (typed `i32`),
-   * `grow`: grows the memory by one page, writes 0.5 (f32) at address 0, returns 0; or
-   * `alternate`: writes 0.25 (f32) at the first of its two block addresses, then returns
-   * the second and the first in turn (which one is kept at {@link ALTERNATE_SLOT}, above the
-   * patch copied from {@link INPUT_ADDRESS}): a block that moves without the memory growing; or `nan`: writes the binary32 NaN of
-   * payload `NAN_BITS` at addresses 0 and 4, then returns 0; or `counting`: returns 1, 2,
-   * 3… on successive calls (the count kept at {@link COUNT_SLOT}); or `report`: writes its four
-   * words at {@link REPORT_ADDRESS}, the first counting on (1, 2, 3… on successive calls,
-   * from the word kept there) when `counting`, then returns that address.
-   */
-  readonly body:
-    | { readonly i32: number }
-    | { readonly report: readonly [number, number, number, number]; readonly counting?: true }
-    | "i64"
-    | "trap"
-    | "grow"
-    | "alternate"
-    | "nan"
-    | "counting";
+  /** What it does. */
+  readonly body: HandMadeBody;
 }
 
 /** What each engine export returns when no `body` is given: 1, except these. */
@@ -104,17 +109,18 @@ const ANSWERS: Readonly<Partial<Record<EngineFunction, number>>> = {
 };
 
 /**
- * The engine functions with their parameters, each returning `i32` 1 (or `body`), except the
- * interface version, which gives the expected one, the input, at {@link INPUT_ADDRESS},
- * the largest patch, the room from there to {@link ALTERNATE_SLOT}, and the subnormal arithmetic, IEEE (15), and the output stage's report, at
- * {@link REPORT_ADDRESS}, which holds nothing replaced, unless `body` is given.
+ * The engine functions with their parameters, each doing what `bodies` names for it, or
+ * else answering its default `i32`: the one the table of default answers gives it
+ * (`ANSWERS`), 1 when it names none. A name of `bodies` outside the engine's functions does
+ * not compile in an object literal (`test/types/hand-made-misspelt.ts`).
  */
-export function engineFunctions(body?: HandMadeFunction["body"]): HandMadeFunction[] {
-  return FUNCTIONS.map((name) => ({
-    name,
-    params: PARAMS[name],
-    body: body ?? { i32: ANSWERS[name] ?? 1 },
-  }));
+export function engineFunctions(bodies: Readonly<Partial<Record<EngineFunction, HandMadeBody>>> = {}): HandMadeFunction[] {
+  return FUNCTIONS.map((name) => ({ name, params: PARAMS[name], body: bodies[name] ?? { i32: ANSWERS[name] ?? 1 } }));
+}
+
+/** The engine functions with their parameters, every one doing `body`. */
+export function sameBody(body: HandMadeBody): HandMadeFunction[] {
+  return FUNCTIONS.map((name) => ({ name, params: PARAMS[name], body }));
 }
 
 /** Encodes a signed integer in LEB128. */
@@ -143,8 +149,8 @@ export const NAN_BITS = 0x7f_80_00_01;
 export interface HandMade {
   /** Whether the module exports a memory, as every engine module does. */
   readonly memory: boolean;
-  /** Whether the module imports a function, which no engine module does: it then cannot be instantiated without imports. */
-  readonly imports?: boolean;
+  /** Present when the module imports a function, which no engine module does: it then cannot be instantiated without imports. */
+  readonly imports?: true;
   /** The exported functions, in order. */
   readonly functions: readonly HandMadeFunction[];
 }
@@ -165,9 +171,14 @@ function word(value: number, refused: string): number {
 /**
  * Encodes a small module by hand: optionally a memory, an imported function (which no
  * engine module has), and `functions`, each with its own type and body.
- * @throws {RangeError} when an `i32` answer or a report word is not an integer in [-2^31, 2^32).
+ * @throws {RangeError} when an `i32` answer or a report word is not an integer in [-2^31,
+ * 2^32), or when a function is exported twice.
  */
 export function handMadeBytes(options: HandMade): Uint8Array<ArrayBuffer> {
+  const twice = options.functions.find((func, index) => options.functions.findIndex((other) => other.name === func.name) !== index);
+  if (twice !== undefined) {
+    throw new RangeError(`hand-made module: ${twice.name} exported twice`);
+  }
   const types = options.functions.map((func) => [0x60, func.params.length, ...func.params.map((type) => VALUE_CODES[type]), 0x01, func.body === "i64" ? 0x7e : 0x7f]);
   const bodies = options.functions.map((func) => {
     const grow = [0x41, 0x01, 0x40, 0x00, 0x1a, 0x41, 0x00, 0x43, 0x00, 0x00, 0x00, 0x3f, 0x38, 0x02, 0x00, 0x41, 0x00];
@@ -184,32 +195,34 @@ export function handMadeBytes(options: HandMade): Uint8Array<ArrayBuffer> {
     const counting = [0x41, ...sleb128(COUNT_SLOT), ...load(COUNT_SLOT), 0x41, 0x01, 0x6a, 0x36, 0x02, 0x00, ...load(COUNT_SLOT)];
     const nan = [...[0x41, 0x00, 0x41, ...sleb128(NAN_BITS), 0x36, 0x02, 0x00], ...[0x41, 0x04, 0x41, ...sleb128(NAN_BITS), 0x36, 0x02, 0x00], 0x41, 0x00];
     const store = (address: number, value: readonly number[]): number[] => [0x41, ...sleb128(address), ...value, 0x36, 0x02, 0x00];
-    const report = (body: { readonly report: readonly [number, number, number, number]; readonly counting?: true }): number[] => [
-      ...body.report.flatMap((value, index) =>
-        index === 0 && body.counting === true
-          ? store(REPORT_ADDRESS, [0x41, ...sleb128(REPORT_ADDRESS), 0x28, 0x02, 0x00, 0x41, 0x01, 0x6a])
-          : store(REPORT_ADDRESS + 4 * index, [0x41, ...sleb128(word(value, `${func.name}'s report word ${String(index)} is`))]),
-      ),
+    const words = (from: number, values: readonly number[]): number[] =>
+      values.flatMap((value, index) => store(REPORT_ADDRESS + 4 * (from + index), [0x41, ...sleb128(word(value, `${func.name}'s report word ${String(from + index)} is`))]));
+    const report = (body: ReportBody): number[] => [
+      ...("report" in body ? words(0, body.report) : [...store(REPORT_ADDRESS, [...load(REPORT_ADDRESS), 0x41, 0x01, 0x6a]), ...words(1, body.countingReport)]),
       0x41,
       ...sleb128(REPORT_ADDRESS),
     ];
-    const code =
-      typeof func.body === "object" && "report" in func.body
-        ? report(func.body)
-        : func.body === "counting"
-        ? counting
-        : func.body === "nan"
-        ? nan
-        : func.body === "trap"
-        ? [0x00]
-        : func.body === "i64"
-          ? [0x42, 0x00]
-          : func.body === "grow"
-            ? grow
-            : func.body === "alternate"
-              ? alternate
-              : [0x41, ...sleb128(word(func.body.i32, `${func.name} answers`))];
-    return [code.length + 2, 0x00, ...code, 0x0b];
+    const code = (body: HandMadeBody): number[] => {
+      if (typeof body === "object") {
+        return "i32" in body ? [0x41, ...sleb128(word(body.i32, `${func.name} answers`))] : report(body);
+      }
+      switch (body) {
+        case "counting":
+          return counting;
+        case "nan":
+          return nan;
+        case "trap":
+          return [0x00];
+        case "i64":
+          return [0x42, 0x00];
+        case "grow":
+          return grow;
+        case "alternate":
+          return alternate;
+      }
+    };
+    const encoded = code(func.body);
+    return [encoded.length + 2, 0x00, ...encoded, 0x0b];
   });
   const imported = options.imports === true ? 1 : 0;
   const exports: number[][] = [];
@@ -235,7 +248,7 @@ export function handMadeBytes(options: HandMade): Uint8Array<ArrayBuffer> {
 
 /**
  * Compiles the module {@link handMadeBytes} encodes.
- * @throws {RangeError} when an `i32` answer or a report word is not an integer in [-2^31, 2^32).
+ * @throws {RangeError} when {@link handMadeBytes} refuses `options`.
  */
 export function handMadeModule(options: HandMade): WebAssembly.Module {
   return new WebAssembly.Module(handMadeBytes(options));
