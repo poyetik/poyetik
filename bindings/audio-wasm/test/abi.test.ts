@@ -1,5 +1,74 @@
+// The engine interface's one table (`abi.ts`'s `FUNCTIONS` and `PARAMS`) against both of
+// its readers: `readExports` reads exactly its names, and each signature it gives is the
+// built engine's own, linked by the WebAssembly JS API, which refuses an import whose type
+// differs from the function given to it (a control shows it refuses a mismatch); and the
+// shared rules of the C interface.
 import { describe, expect, test } from "vitest";
-import { MAX_STAMP, NO_HANDLE, RAMP_GIVEN, RAMP_OWN, boxId, nameFits, patchTooLarge, sampleRate, stamp } from "../ts/abi.ts";
+import { leb, name, section } from "@poyetik/wasm-build/testing/assemble";
+import { FUNCTIONS, MAX_STAMP, NO_HANDLE, PARAMS, RAMP_GIVEN, RAMP_OWN, boxId, nameFits, patchTooLarge, readExports, sampleRate, stamp, type ValueType } from "../ts/abi.ts";
+import { engineFunctions, handMadeModule, wasmBytes } from "./fixtures.ts";
+
+/** The code of each value type in a module's type section (the WebAssembly specification). */
+const CODES: Readonly<Record<ValueType, number>> = { i32: 0x7f, i64: 0x7e, f64: 0x7c };
+
+/** A module importing one function `env.f` of `params` returning an `i32`, encoded with wasm-build's encoder, apart from the hand-made one. */
+function importing(params: readonly ValueType[]): WebAssembly.Module {
+  const type = [0x60, ...leb(params.length), ...params.map((each) => CODES[each]), 0x01, 0x7f];
+  return new WebAssembly.Module(
+    new Uint8Array([...[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00], ...section(0x01, [0x01, ...type]), ...section(0x02, [0x01, ...name("env"), ...name("f"), 0x00, 0x00])]),
+  );
+}
+
+/** Instantiates `importing(params)` with `given` as its import: the error the link raises, or null when it links. */
+function link(params: readonly ValueType[], given: WebAssembly.ImportValue): unknown {
+  try {
+    new WebAssembly.Instance(importing(params), { env: { f: given } });
+    return null;
+  } catch (error: unknown) {
+    return error;
+  }
+}
+
+/**
+ * What the pinned Node.js's V8 (`.node-version`) throws when a module's import `env.f` is given
+ * a function of another type: the same at every run, so asserted whole.
+ */
+const MISMATCH = new WebAssembly.LinkError('WebAssembly.Instance(): Import #0 module="env" function="f": imported function does not match the expected type');
+
+/** The built engine's exports. */
+const engine = new WebAssembly.Instance(new WebAssembly.Module(wasmBytes())).exports;
+
+/** The built engine's export `each`, which must be there. */
+function exported(each: string): WebAssembly.ExportValue {
+  const value = engine[each];
+  if (value === undefined) {
+    throw new Error(`the built engine exports no ${each}`);
+  }
+  return value;
+}
+
+test("readExports reads exactly the functions FUNCTIONS names, and the memory", () => {
+  const instance = new WebAssembly.Instance(handMadeModule({ memory: true, functions: engineFunctions() }));
+  const read = new Set<string>();
+  const recording = new Proxy(instance.exports, {
+    get(target, key, receiver): unknown {
+      if (typeof key === "string") {
+        read.add(key);
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  readExports(recording);
+  expect([...read].sort()).toStrictEqual(["memory", ...FUNCTIONS].sort());
+});
+
+test.each(FUNCTIONS)("%s has the parameters PARAMS gives it, as the built engine exports it", (each) => {
+  expect(link(PARAMS[each], exported(each))).toBeNull();
+});
+
+test.each(FUNCTIONS)("%s refuses to link with one parameter more, so the link sees a mismatch", (each) => {
+  expect(link([...PARAMS[each], "i32"], exported(each))).toStrictEqual(MISMATCH);
+});
 
 describe("the shared rules of the C interface", () => {
   test("hold the protocol's constants: the refused handle, the ramp flags, the largest stamp", () => {

@@ -38,6 +38,8 @@ import {
 } from "../../benchmarks/suite.ts";
 import { rethrow, SPEC, wasmBytes } from "../fixtures.ts";
 import { assemble, I32_GLOBAL } from "@poyetik/wasm-build/testing/assemble";
+import { signedLeb } from "@poyetik/wasm-build/instrument";
+import { ABI_VERSION, FUNCTIONS, PARAMS, type EngineFunction } from "../../ts/abi.ts";
 
 /** The built engine module, instrumented and compiled at the first use (a mutant that breaks it fails a test, not the file). */
 let compiled: CountedEngine | undefined;
@@ -385,34 +387,37 @@ describe("the benchmarks", () => {
  */
 function standIn(fixed: number): CountedEngine {
   const constant = (bytes: readonly number[]): readonly number[] => [0x41, ...bytes, 0x0b];
-  const func = (exported: string, params: number, code: readonly number[], locals: readonly number[] = [0x00]): Parameters<typeof assemble>[0]["functions"][number] => ({ params, result: true, locals, code, exported });
   const pass = [0x03, 0x40, 0x20, 0x00, 0x45, 0x0d, 0x01, 0x20, 0x00, 0x41, 0x01, 0x6b, 0x21, 0x00, 0x0c, 0x00, 0x0b];
+  // Every function's body and its locals, by name: a function of the engine missing here does not compile. Each takes
+  // as many parameters as PARAMS gives it, typed i32: the readers check counts only, and the benchmarks never call
+  // output, limiter or change with values other than i32s.
+  const bodies: Readonly<Record<EngineFunction, { readonly code: readonly number[]; readonly locals?: readonly number[] }>> = {
+    // The interface's identity and version.
+    engine_abi_version: { code: constant(signedLeb(ABI_VERSION)) },
+    engine_input: { code: [0x20, 0x00, 0x24, 0x00, ...constant([0x00])] },
+    engine_load: { code: constant([0x01]) },
+    engine_message_ptr: { code: constant([0x00]) },
+    engine_message_len: { code: constant([0x00]) },
+    engine_channels: { code: constant([0x02]) },
+    engine_block_size: { code: constant([0x10]) },
+    engine_process: { code: [...Array<number>(fixed).fill(0x01), 0x23, 0x00, 0x21, 0x00, 0x02, 0x40, ...pass, 0x0b, ...constant([0x00])], locals: [0x01, 0x01, 0x7f] },
+    // 16 MiB, 2^24, in signed LEB128: every patch of the benchmarks fits, as in the engine.
+    engine_max_patch_bytes: { code: constant([0x80, 0x80, 0x80, 0x08]) },
+    engine_subnormals: { code: constant([0x0f]) },
+    // Its report at address 0, never read by the benchmarks.
+    engine_replaced: { code: constant([0x00]) },
+    // A raw output stage: every setting accepted, no latency.
+    engine_output: { code: constant([0x01]) },
+    engine_limiter: { code: constant([0x01]) },
+    engine_protect: { code: constant([0x01]) },
+    engine_latency: { code: constant([0x00]) },
+    engine_lookahead_pending: { code: constant([0x00]) },
+    // No parameter to resolve or change: the benchmarks never stamp one.
+    engine_param: { code: constant([0x00]) },
+    engine_change: { code: constant([0x00]) },
+  };
   const wasm = assemble({
-    functions: [
-      // 0x5059_0006 in signed LEB128: the interface's identity and version.
-      func("engine_abi_version", 0, constant([0x86, 0x80, 0xe4, 0x82, 0x05])),
-      func("engine_input", 1, [0x20, 0x00, 0x24, 0x00, ...constant([0x00])]),
-      func("engine_load", 2, constant([0x01])),
-      func("engine_message_ptr", 0, constant([0x00])),
-      func("engine_message_len", 0, constant([0x00])),
-      func("engine_channels", 0, constant([0x02])),
-      func("engine_block_size", 0, constant([0x10])),
-      func("engine_process", 0, [...Array<number>(fixed).fill(0x01), 0x23, 0x00, 0x21, 0x00, 0x02, 0x40, ...pass, 0x0b, ...constant([0x00])], [0x01, 0x01, 0x7f]),
-      // 16 MiB, 2^24, in signed LEB128: every patch of the benchmarks fits, as in the engine.
-      func("engine_max_patch_bytes", 0, constant([0x80, 0x80, 0x80, 0x08])),
-      func("engine_subnormals", 0, constant([0x0f])),
-      // Its report at address 0, never read by the benchmarks.
-      func("engine_replaced", 0, constant([0x00])),
-      // A raw output stage: every setting accepted, no latency.
-      func("engine_output", 7, constant([0x01])),
-      func("engine_limiter", 4, constant([0x01])),
-      func("engine_protect", 1, constant([0x01])),
-      func("engine_latency", 0, constant([0x00])),
-      func("engine_lookahead_pending", 0, constant([0x00])),
-      // No parameter to resolve or change: the benchmarks never stamp one.
-      func("engine_param", 1, constant([0x00])),
-      func("engine_change", 5, constant([0x00])),
-    ],
+    functions: FUNCTIONS.map((exported) => ({ params: PARAMS[exported].length, result: true, locals: bodies[exported].locals ?? [0x00], code: bodies[exported].code, exported })),
     globals: [I32_GLOBAL],
     exports: [["memory", 0x02, 0]],
   });

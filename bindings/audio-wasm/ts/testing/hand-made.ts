@@ -1,36 +1,16 @@
 // Hand-made engine modules, for the tests of this package and of the packages that drive
 // it (the playground's end-to-end tests): small WebAssembly modules encoded byte by byte,
-// each exporting the engine's functions (`FUNCTIONS`, the names `readExports` reads) with
-// bodies chosen by the test, so that a test can make the module do what the real engine
-// never does on purpose (trap, move its block, report replaced samples). Exported as
-// `./testing/hand-made`, the package's one testing entry, which no other source of `ts/`
-// imports (the testing gate, `gates/testing.ts`).
-import { ABI_VERSION } from "../abi.ts";
+// each exporting the engine's functions (`FUNCTIONS` and `PARAMS`, `abi.ts`'s one table of
+// the interface) with bodies chosen by the test, so that a test can make the module do what
+// the real engine never does on purpose (trap, move its block, report replaced samples).
+// Exported as `./testing/hand-made`, the package's one testing entry, which no other source
+// of `ts/` imports (the testing gate, `gates/testing.ts`). It has its own encoder, beside
+// `@poyetik/wasm-build/testing/assemble`, because that one types every parameter `i32` and
+// every result `i32` or none, while the engine's interface takes `f64` and `i64` and a body
+// may return an `i64`.
+import { ABI_VERSION, FUNCTIONS, PARAMS, type EngineFunction, type ValueType } from "../abi.ts";
 
-/** The names of every function the engine module exports. */
-export const FUNCTIONS = [
-  "engine_abi_version",
-  "engine_input",
-  "engine_load",
-  "engine_message_ptr",
-  "engine_message_len",
-  "engine_channels",
-  "engine_block_size",
-  "engine_process",
-  "engine_max_patch_bytes",
-  "engine_subnormals",
-  "engine_replaced",
-  "engine_output",
-  "engine_limiter",
-  "engine_protect",
-  "engine_latency",
-  "engine_lookahead_pending",
-  "engine_param",
-  "engine_change",
-] as const;
-
-/** The name of a function the engine module exports, one of {@link FUNCTIONS}. */
-export type EngineFunction = (typeof FUNCTIONS)[number];
+export { FUNCTIONS, type EngineFunction, type ValueType };
 
 /**
  * Where a hand-made module keeps the report of its output stage: four aligned words, away
@@ -60,9 +40,6 @@ function leb128(value: number): number[] {
 function section(id: number, contents: number[]): number[] {
   return [id, ...leb128(contents.length), ...contents];
 }
-
-/** A value type of a hand-made function's parameter: `i32` (a JavaScript number), `i64` (a BigInt) or `f64` (a number). */
-export type ValueType = "i32" | "i64" | "f64";
 
 /** The code of each value type in a module's type section. */
 const VALUE_CODES: Readonly<Record<ValueType, number>> = { i32: 0x7f, i64: 0x7e, f64: 0x7c };
@@ -95,17 +72,6 @@ export interface HandMadeFunction {
     | "counting";
 }
 
-/** The parameters of each engine export, as the C interface types them; none when not listed. */
-const PARAMS: Readonly<Partial<Record<EngineFunction, readonly ValueType[]>>> = {
-  engine_input: ["i32"],
-  engine_load: ["i32", "i32"],
-  engine_output: ["i32", "f64", "i32", "f64", "f64", "f64", "f64"],
-  engine_limiter: ["f64", "f64", "f64", "f64"],
-  engine_protect: ["i32"],
-  engine_param: ["i32"],
-  engine_change: ["i32", "i64", "f64", "i32", "i64"],
-};
-
 /** What each engine export returns when no `body` is given: 1, except these. */
 const ANSWERS: Readonly<Partial<Record<EngineFunction, number>>> = {
   // The interface this package drives.
@@ -129,7 +95,7 @@ const ANSWERS: Readonly<Partial<Record<EngineFunction, number>>> = {
 export function engineFunctions(body?: HandMadeFunction["body"]): HandMadeFunction[] {
   return FUNCTIONS.map((name) => ({
     name,
-    params: PARAMS[name] ?? [],
+    params: PARAMS[name],
     body: body ?? { i32: ANSWERS[name] ?? 1 },
   }));
 }

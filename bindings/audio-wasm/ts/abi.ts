@@ -157,6 +157,64 @@ export interface Exports {
  */
 export const ABI_VERSION = 0x5059_0006;
 
+/** The names of every function the engine module exports, in the order `ffi.rs` declares them. */
+export const FUNCTIONS = [
+  "engine_abi_version",
+  "engine_input",
+  "engine_load",
+  "engine_message_ptr",
+  "engine_message_len",
+  "engine_channels",
+  "engine_block_size",
+  "engine_process",
+  "engine_max_patch_bytes",
+  "engine_subnormals",
+  "engine_replaced",
+  "engine_output",
+  "engine_limiter",
+  "engine_protect",
+  "engine_latency",
+  "engine_lookahead_pending",
+  "engine_param",
+  "engine_change",
+] as const;
+
+/** The name of a function the engine module exports, one of {@link FUNCTIONS}. */
+export type EngineFunction = (typeof FUNCTIONS)[number];
+
+/** A value type of an engine function's parameter: `i32` (a JavaScript number), `i64` (a BigInt) or `f64` (a number). */
+export type ValueType = "i32" | "i64" | "f64";
+
+/**
+ * The parameters of every engine function, as the C interface types them (`ffi.rs`); each
+ * returns an `i32`. Complete by its type: a name of {@link FUNCTIONS} missing here, or one
+ * not among them, does not compile. Its types are linked against the built engine's own
+ * exports by `abi.test.ts`.
+ */
+export const PARAMS = {
+  engine_abi_version: [],
+  engine_input: ["i32"],
+  engine_load: ["i32", "i32"],
+  engine_message_ptr: [],
+  engine_message_len: [],
+  engine_channels: [],
+  engine_block_size: [],
+  engine_process: [],
+  engine_max_patch_bytes: [],
+  engine_subnormals: [],
+  engine_replaced: [],
+  engine_output: ["i32", "f64", "i32", "f64", "f64", "f64", "f64"],
+  engine_limiter: ["f64", "f64", "f64", "f64"],
+  engine_protect: ["i32"],
+  engine_latency: [],
+  engine_lookahead_pending: [],
+  engine_param: ["i32"],
+  engine_change: ["i32", "i64", "f64", "i32", "i64"],
+} as const satisfies Readonly<Record<EngineFunction, readonly ValueType[]>>;
+
+/** The engine functions taking `N` parameters: a reader of arity `N` takes no other name, so a name read with the wrong arity does not compile. */
+type NamesOfArity<N extends number> = { [K in EngineFunction]: (typeof PARAMS)[K]["length"] extends N ? K : never }[EngineFunction];
+
 /** Thrown when the module does not have the expected interface. */
 export class ModuleError extends Error {
   /**
@@ -199,19 +257,19 @@ function exportedFunction(exports: WebAssembly.Exports, name: string, arity: num
 }
 
 /** Reads one exported function without arguments. Calling it does not allocate. */
-function exported0(exports: WebAssembly.Exports, name: string): Exported0 {
+function exported0(exports: WebAssembly.Exports, name: NamesOfArity<0>): Exported0 {
   const call = exportedFunction(exports, name, 0);
   return () => call(NO_ARGUMENTS);
 }
 
 /** Reads one exported function with one argument. */
-function exported1(exports: WebAssembly.Exports, name: string): Exported1 {
+function exported1(exports: WebAssembly.Exports, name: NamesOfArity<1>): Exported1 {
   const call = exportedFunction(exports, name, 1);
   return (argument) => call([argument]);
 }
 
 /** Reads one exported function with two arguments. */
-function exported2(exports: WebAssembly.Exports, name: string): Exported2 {
+function exported2(exports: WebAssembly.Exports, name: NamesOfArity<2>): Exported2 {
   const call = exportedFunction(exports, name, 2);
   return (first, second) => call([first, second]);
 }
@@ -251,19 +309,19 @@ export function explanation(exports: Exports): Uint8Array {
 }
 
 /** Reads one exported function with four arguments. */
-function exported4(exports: WebAssembly.Exports, name: string): Exported4 {
+function exported4(exports: WebAssembly.Exports, name: NamesOfArity<4>): Exported4 {
   const call = exportedFunction(exports, name, 4);
   return (first, second, third, fourth) => call([first, second, third, fourth]);
 }
 
 /** Reads the exported function that stamps a change, with its five arguments. */
-function exportedChange(exports: WebAssembly.Exports, name: string): ExportedChange {
+function exportedChange(exports: WebAssembly.Exports, name: NamesOfArity<5>): ExportedChange {
   const call = exportedFunction(exports, name, 5);
   return (handle, frame, value, ramped, ramp) => call([handle, frame, value, ramped, ramp]);
 }
 
 /** Reads one exported function with seven arguments. */
-function exported7(exports: WebAssembly.Exports, name: string): Exported7 {
+function exported7(exports: WebAssembly.Exports, name: NamesOfArity<7>): Exported7 {
   const call = exportedFunction(exports, name, 7);
   return (first, second, third, fourth, fifth, sixth, seventh) => call([first, second, third, fourth, fifth, sixth, seventh]);
 }

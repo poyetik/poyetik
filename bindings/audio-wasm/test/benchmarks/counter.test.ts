@@ -3,6 +3,7 @@ import { CountedInstance, CountError, countedEngine, countedModule } from "../..
 import { DRIVEN_FRAME_FLOOR } from "../../benchmarks/suite.ts";
 import { instrument } from "@poyetik/wasm-build/instrument";
 import { ModuleError, RENDER_FORMATS, WasmEngine } from "../../ts/engine.ts";
+import { FUNCTIONS, PARAMS } from "../../ts/abi.ts";
 import { interleave, interleave64, renderHash, STRICT } from "../../ts/hash.ts";
 import { CORPUS, SINE_PATCH, UNKNOWN_BOX, engineFunctions, handMadeBytes, reference, wasmBytes } from "../fixtures.ts";
 import { assemble, I32_GLOBAL } from "@poyetik/wasm-build/testing/assemble";
@@ -231,25 +232,8 @@ describe("CountedInstance", () => {
     expect(() => new CountedInstance(module([version], [i64], [["instructions", 0x03, 0]]))).toThrow(new ModuleError("no memory"));
     expect(() => new CountedInstance(module([other], [i64], counter([0x03])))).toThrow(new ModuleError("interface 0x50590007, expected 0x50590006"));
     expect(() => new CountedInstance(module([version], [i64], counter([0x03])))).toThrow(new ModuleError("no function engine_input"));
-    const arities: Readonly<Record<string, number>> = {
-      engine_input: 1,
-      engine_load: 2,
-      engine_message_ptr: 0,
-      engine_message_len: 0,
-      engine_channels: 0,
-      engine_block_size: 0,
-      engine_process: 0,
-      engine_max_patch_bytes: 0,
-      engine_subnormals: 0,
-      engine_replaced: 0,
-      engine_output: 7,
-      engine_limiter: 4,
-      engine_protect: 1,
-      engine_latency: 0,
-      engine_lookahead_pending: 0,
-      engine_param: 1,
-      engine_change: 5,
-    };
+    // The engine's functions but the version, each with its count of parameters, from the interface's one table.
+    const arities: Readonly<Record<string, number>> = Object.fromEntries(FUNCTIONS.filter((each) => each !== "engine_abi_version").map((each) => [each, PARAMS[each].length]));
     const stubbed = (arity: (name: string, expected: number) => number): (typeof version)[] =>
       Object.entries(arities).map(([name, expected]) => ({ params: arity(name, expected), result: true, locals: [0x00], code: [0x41, 0x01, 0x0b], exported: name }));
     const stubs = stubbed((_name, expected) => expected);
