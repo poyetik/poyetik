@@ -103,7 +103,7 @@ describe("bin", () => {
     writeFileSync(file, "{}");
     process.env["ROADMAP_FILE"] = file;
     const { stderr } = await runBin(["validate"]);
-    expect(stderr).toBe(`error: invalid ${file}: board: expected fields cards, nextId, title, version, got \n`);
+    expect(stderr).toBe(`error: invalid ${file}: board: expected fields cards, nextId, title, version, got  (see: git checkout HEAD -- ${file})\n`);
     expect(process.exitCode).toBe(1);
   });
 
@@ -127,7 +127,9 @@ describe("bin", () => {
     const file = join(dir, "missing.json");
     process.env["ROADMAP_FILE"] = file;
     const { stderr } = await runBin(["list"]);
-    expect(stderr).toBe(`error: cannot read ${file}: ENOENT\n`);
+    // A path a shell reads as one word as it is, which the hint then gives unquoted.
+    expect(file).toMatch(/^[\w./-]+$/u);
+    expect(stderr).toBe(`error: cannot read ${file}: ENOENT (see: git checkout HEAD -- ${file})\n`);
     expect(process.exitCode).toBe(1);
   });
 
@@ -163,7 +165,7 @@ describe("bin", () => {
     process.env["ROADMAP_FILE"] = file;
     const { stdout, stderr } = await runBin(["validate"]);
     expect(stdout).toBe("");
-    expect(stderr).toBe(`error: invalid ${file}: not UTF-8 text (see: git checkout HEAD -- "${file}")\n`);
+    expect(stderr).toBe(`error: invalid ${file}: not UTF-8 text (see: git checkout HEAD -- ${file})\n`);
     expect(process.exitCode).toBe(1);
   });
 
@@ -175,7 +177,7 @@ describe("bin", () => {
     for (const args of [["validate"], ["add", "Engine"]]) {
       vi.resetModules();
       const { stdout, stderr } = await runBin(args);
-      expect([stdout, stderr]).toStrictEqual(["", `error: invalid ${file}: it opens with a byte order mark, which the roadmap CLI never writes (see: git checkout HEAD -- "${file}")\n`]);
+      expect([stdout, stderr]).toStrictEqual(["", `error: invalid ${file}: it opens with a byte order mark, which the roadmap CLI never writes (see: git checkout HEAD -- ${file})\n`]);
       expect(process.exitCode).toBe(1);
       vi.restoreAllMocks();
       for (const stream of STREAMS) {

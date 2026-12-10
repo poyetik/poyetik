@@ -1,7 +1,7 @@
 /** The `oracle` command, with its file access injected. */
 
-import { join, resolve } from "node:path";
-import { oneLine } from "@poyetik/config/one-line";
+import { join } from "node:path";
+import { oneLine, shellWord } from "@poyetik/config/one-line";
 import { judge } from "./oracle.ts";
 import { settlingVectors } from "./settling.ts";
 import type { Verdict } from "./verdict.ts";
@@ -144,16 +144,6 @@ export function readJson(io: Io, path: string, limit: number): unknown {
   } catch (error) {
     throw new Error(`${path}: ${String(error)}`, { cause: error });
   }
-}
-
-/**
- * `path` from the root of the file system, as one word of a shell: as it is when it holds only
- * letters, digits and `_./-`, else between single quotes, each quote of it escaped; so that a
- * hint naming it runs from any directory, as visual-cli's hints do.
- */
-export function shellWord(path: string): string {
-  const absolute = resolve(path);
-  return /^[A-Za-z0-9_./-]+$/u.test(absolute) ? absolute : `'${absolute.replaceAll("'", "'\\''")}'`;
 }
 
 /** Whether there are exactly two arguments. */

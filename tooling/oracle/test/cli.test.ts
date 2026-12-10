@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { firstUnsafe } from "@poyetik/config/one-line";
 import { describe, expect, test } from "vitest";
-import { MAX_VISUAL_REFERENCES_BYTES, USAGE, guardStreams, main, readExactText, readJson, shellWord, type Io } from "../src/cli.ts";
+import { MAX_VISUAL_REFERENCES_BYTES, USAGE, guardStreams, main, readExactText, readJson, type Io } from "../src/cli.ts";
 import { RENDER_FORMATS } from "../src/format.ts";
 import { chosen, readVectors } from "../src/settling.ts";
 import { MAX_VISUAL_CASE_BYTES, parseVisualCase } from "../src/visual-inputs.ts";
@@ -554,10 +554,3 @@ describe("guardStreams", () => {
   });
 });
 
-test("writes a path a hint names as one shell word, absolute, quoted when it must be", () => {
-  expect(shellWord("/a/b-c_d.e")).toBe("/a/b-c_d.e");
-  expect(shellWord("/a b")).toBe("'/a b'");
-  expect(shellWord("/it's")).toBe("'/it'\\''s'");
-  expect(shellWord("rel")).toBe(resolve("rel"));
-  expect(shellWord("/a$b")).toBe("'/a$b'");
-});
