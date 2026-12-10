@@ -5,28 +5,18 @@
 use core::cmp::Ordering;
 use core::num::{NonZeroU32, NonZeroU64};
 
+use crate::rate::gcd;
 use crate::{ImageIndex, ImageRate, VisualError};
 
-/// Greatest common divisor of two wide numbers, by Euclid's algorithm.
-pub(crate) const fn gcd_wide(mut first: u128, mut second: u128) -> u128 {
+/// Greatest common divisor of two wide numbers, by Euclid's algorithm: an instant's reduction,
+/// whose numerator is wider than 32 bits ([`gcd`] is the 32-bit one).
+const fn gcd_wide(mut first: u128, mut second: u128) -> u128 {
     // `checked_rem` is `None` exactly when `second` is 0, which ends the algorithm.
     while let Some(rest) = first.checked_rem(second) {
         first = second;
         second = rest;
     }
     first
-}
-
-/// The greatest common divisor of `first` and `divisor`, nonzero since `divisor` is: Euclid's
-/// algorithm on 32-bit numbers, native operations in WebAssembly, where [`gcd_wide`]'s
-/// remainders are calls to a software division.
-pub(crate) fn gcd_narrow(mut first: u32, mut divisor: NonZeroU32) -> NonZeroU32 {
-    // The remainder is 0 exactly when `divisor` divides `first`, which ends the algorithm.
-    while let Some(rest) = NonZeroU32::new(first % divisor) {
-        first = divisor.get();
-        divisor = rest;
-    }
-    divisor
 }
 
 /// An instant: `numerator / denominator` seconds, an exact, reduced, non-negative fraction, its
@@ -103,7 +93,9 @@ impl Instant {
         let period = rate.nonzero_numerator();
         let within = index.0 % NonZeroU64::from(period);
         // Below the rate's numerator, a `u32`: the fallback is never taken.
-        let common = gcd_narrow(u32::try_from(within).unwrap_or(0), period);
+        let common = gcd(u32::try_from(within).unwrap_or(0), period.get());
+        // The divisor of a nonzero `period`: nonzero, the fallback never taken.
+        let common = NonZeroU32::new(common).unwrap_or(period);
         let reduced = index.0 / NonZeroU64::from(common);
         Self {
             // Below 2⁶⁴ × 2³²: never saturates.
@@ -189,7 +181,7 @@ impl Shutter {
     ///
     /// Returns [`VisualError::InvalidShutter`] unless the fraction is reduced, its denominator
     /// nonzero, and it is at most 1.
-    pub fn new(numerator: u32, denominator: u32) -> Result<Self, VisualError> {
+    pub const fn new(numerator: u32, denominator: u32) -> Result<Self, VisualError> {
         Self::checked(numerator, denominator)
     }
 
@@ -198,12 +190,9 @@ impl Shutter {
     /// # Errors
     ///
     /// As [`Shutter::new`].
-    fn checked(numerator: u32, denominator: u32) -> Result<Self, VisualError> {
+    const fn checked(numerator: u32, denominator: u32) -> Result<Self, VisualError> {
         match NonZeroU32::new(denominator) {
-            Some(bottom)
-                if numerator <= denominator
-                    && gcd_wide(u128::from(numerator), u128::from(denominator)) == 1 =>
-            {
+            Some(bottom) if numerator <= denominator && gcd(numerator, denominator) == 1 => {
                 Ok(Self {
                     numerator,
                     denominator: bottom,
@@ -279,8 +268,29 @@ impl RenderContext {
 /// How a box integrates over a shutter that is not closed (`spec/visual-design.md`, section 11).
 ///
 /// No `Default`: a box's default support is stated once, by [`crate::VisualBox::temporal_support`].
+///
+/// A closed set: a support added later must break every match, so that each renderer, law and
+/// registry decides it rather than letting it through a wildcard. A match outside this crate
+/// names every support and needs no wildcard:
+///
+/// ```
+/// use visual_core::TemporalSupport;
+///
+/// // Every support named, none by a wildcard.
+/// fn renders_its_instant_alone(support: TemporalSupport) -> bool {
+///     match support {
+///         TemporalSupport::Point => true,
+///     }
+/// }
+/// assert!(renders_its_instant_alone(TemporalSupport::Point));
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the closed set of temporal supports (spec/visual-design.md, sections 11 and 15): \
+              every renderer, law and registry decides each one, so a new support must break \
+              every match rather than fall into a wildcard"
+)]
 pub enum TemporalSupport {
     /// It renders an instant only, reading none of its context, neither the rate nor the shutter
     /// (`spec/visual-design.md`, section 5): a context whose shutter is open refuses it, with a

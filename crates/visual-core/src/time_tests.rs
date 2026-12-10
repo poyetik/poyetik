@@ -7,7 +7,7 @@ extern crate alloc;
 use alloc::format;
 use alloc::string::ToString as _;
 
-use super::{Instant, RenderContext, Shutter, gcd_narrow, gcd_wide};
+use super::{Instant, RenderContext, Shutter, gcd_wide};
 use crate::{ImageIndex, ImageRate, VisualError};
 use visual_testkit::proptest::prelude::{prop_assert, prop_assert_eq};
 
@@ -266,29 +266,6 @@ fn reduces_an_image_s_instant_as_the_wide_reduction_does() {
         },
     );
     assert_eq!(found, Ok(()), "{found:?}");
-}
-
-#[test]
-fn computes_the_greatest_common_divisor_of_narrow_numbers() {
-    let nonzero = |value| core::num::NonZeroU32::new(value).expect("nonzero");
-    for (first, second, divisor) in [
-        (12, 18, 6),
-        (18, 12, 6),
-        (0, 7, 7),
-        (7, 1, 1),
-        (1, 7, 1),
-        (u32::MAX, u32::MAX, u32::MAX),
-        (u32::MAX - 1, u32::MAX, 1),
-        (1 << 31_u32, 1 << 20_u32, 1 << 20_u32),
-        (1_000_000, 1001, 1),
-        (24_000, 30_000, 6000),
-    ] {
-        assert_eq!(
-            gcd_narrow(first, nonzero(second)),
-            nonzero(divisor),
-            "gcd({first}, {second})"
-        );
-    }
 }
 
 #[test]

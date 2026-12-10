@@ -39,6 +39,9 @@ impl SubpixelPoint {
 
 /// What produced a point of a box's output: the answer of [`VisualBox::trace`], with
 /// which a gesture on the output finds what it touched (picking).
+///
+/// Open (`#[non_exhaustive]`): the answers grow with what boxes draw, and a caller that meets one
+/// it does not know can still report it; a match outside this crate needs a wildcard arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Trace {

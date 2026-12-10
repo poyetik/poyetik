@@ -1,8 +1,8 @@
 //! The laws every visual box must respect.
 
 use visual_core::{
-    Image, ImageIndex, ImageRate, ImageSize, Instant, RenderContext, Shutter, SubpixelPoint, Trace,
-    VisualBox, VisualError,
+    Image, ImageIndex, ImageRate, ImageSize, Instant, RenderContext, Shutter, SubpixelPoint,
+    TemporalSupport, Trace, VisualBox, VisualError,
 };
 
 use proptest::collection::vec;
@@ -543,6 +543,12 @@ fn check_contexts(
         let named = describe(&context);
         let how = format!(", in the context of {named},");
         let mut elsewhere = make();
+        // The law below is the point support's, the only one there is: a support added later
+        // breaks this match, so that it is not checked against the point's law until its own is
+        // written.
+        match elsewhere.temporal_support() {
+            TemporalSupport::Point => {}
+        }
         for (index, reference) in references {
             let at = place(rate, size, *index);
             let instant = Instant::of_image(rate, *index);

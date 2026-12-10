@@ -21,9 +21,21 @@ fn computes_the_greatest_common_divisor() {
     for (first, second, divisor) in [
         (12, 18, 6),
         (18, 12, 6),
-        (7, 0, 7),
         (0, 7, 7),
+        (7, 0, 7),
+        (7, 7, 7),
+        (7, 1, 1),
+        (1, 7, 1),
+        // A remainder written `/` never reaches 0 here: the case a hanging mutant would loop on.
+        (1, 1, 1),
+        (u32::MAX, u32::MAX, u32::MAX),
+        (u32::MAX - 1, u32::MAX, 1),
+        (u32::MAX, u32::MAX - 1, 1),
+        (1 << 31_u32, 1 << 20_u32, 1 << 20_u32),
+        (3 << 29_u32, 5 << 29_u32, 1 << 29_u32),
+        (1_000_000, 1001, 1),
         (24_000, 1001, 1),
+        (24_000, 30_000, 6000),
     ] {
         assert_eq!(gcd(first, second), divisor, "gcd({first}, {second})");
     }

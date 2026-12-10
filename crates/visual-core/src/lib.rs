@@ -14,8 +14,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 #![doc(test(attr(forbid(unsafe_code))))]
-// A public enum that may gain a variant is `#[non_exhaustive]`, so that adding one breaks no
-// caller; one that is closed by its decision says why where it is declared.
+// Every public enum says beside it why it is open or closed (`spec/visual-design.md`, section
+// 15): an open one (`#[non_exhaustive]`) may gain a variant that breaks no caller; a closed one
+// gives its reason in its `exhaustive_enums` expectation, so that a new variant breaks every match.
 #![deny(clippy::exhaustive_enums)]
 #![deny(clippy::exhaustive_structs)]
 

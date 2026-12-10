@@ -4,8 +4,14 @@ use core::num::NonZeroU32;
 
 use crate::VisualError;
 
-/// Greatest common divisor, by Euclid's algorithm.
-const fn gcd(mut first: u32, mut second: u32) -> u32 {
+/// The greatest common divisor of `first` and `second`, by Euclid's algorithm on 32-bit numbers:
+/// the one that reduces the crate's 32-bit terms (rates, durations, shutters) and an image's
+/// instant, in native operations in WebAssembly, where a 128-bit remainder is a call to a
+/// software division.
+///
+/// The remainder is a method call, not the `%` operator: a mutant turning `%` into `/` never
+/// reaches 0 and would hang every test instead of failing one.
+pub(crate) const fn gcd(mut first: u32, mut second: u32) -> u32 {
     // `checked_rem` is `None` exactly when `second` is 0, which ends the algorithm.
     while let Some(rest) = first.checked_rem(second) {
         first = second;

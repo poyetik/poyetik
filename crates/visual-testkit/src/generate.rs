@@ -35,6 +35,9 @@ const LARGEST_DENOMINATOR: NonZeroU32 = match NonZeroU32::new(u32::MAX - 1) {
 
 /// The greatest common divisor of `left` and `right`, never 0 since `right` is not.
 ///
+/// The tests' own, on purpose, not `visual-core`'s: the values drawn here are what the code
+/// under test is checked against, so they never learn their answer from it.
+///
 /// The remainder is a method call, as in `visual-core`'s own gcd, not the `%` operator: a
 /// mutant turning `%` into `/` never reaches 0 and would hang every test instead of failing one.
 fn gcd(mut left: u32, mut right: NonZeroU32) -> NonZeroU32 {

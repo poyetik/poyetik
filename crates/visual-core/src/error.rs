@@ -4,6 +4,9 @@ use alloc::string::String;
 use core::fmt;
 
 /// What a refused allocation was to hold ([`VisualError::OutOfMemory`]).
+///
+/// Open (`#[non_exhaustive]`): each new kind of buffer the library allocates adds one, which must
+/// not break a caller that reports the error; a match outside this crate needs a wildcard arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Holding {
@@ -28,6 +31,9 @@ impl Holding {
 }
 
 /// Why a value given to the visual library was rejected.
+///
+/// Open (`#[non_exhaustive]`): each new value the library checks adds a cause, which must not
+/// break a caller that reports errors; a match outside this crate needs a wildcard arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum VisualError {

@@ -197,7 +197,7 @@ Time is the host's in live work and exact offline: a live host maps its clock to
 
 **Rejected.** Versions kept by convention; laws called by each box's own tests only.
 
-**Status.** The registry: #35 step 23. Versions and the refusing bless: #35 step 24. The stability rule holds now in `visual-core`, `visual-boxes`, `visual-hash`, `visual-host` and `visual-gpu`, whose lints require each public enum or struct to be `#[non_exhaustive]` or to carry its reason for being closed; `visual-testkit` and `visual-cli`, the library's tools, are held to it when their types become an interface others build on.
+**Status.** The registry: #35 step 23. Versions and the refusing bless: #35 step 24. The stability rule holds now in `visual-core`, `visual-boxes`, `visual-hash`, `visual-host` and `visual-gpu`, whose lints require each public enum or struct to be `#[non_exhaustive]` or to carry its reason for being closed, and in `visual-core` each open enum also says why beside it; `visual-testkit` and `visual-cli`, the library's tools, are held to it when their types become an interface others build on.
 
 ## 16. GPU renderers and memory
 
