@@ -80,8 +80,8 @@ fn square(rate: ImageRate, side: u32, seconds: (u32, u32)) -> Rated {
 
 /// Where the index formula the instant replaced (#35 step 21) placed the square in image
 /// `index` at `rate`: index × rate denominator × cycle denominator over rate numerator × cycle
-/// numerator, through the square's own body. The oracle of the equality law, kept until the
-/// contract has moved everywhere.
+/// numerator, through the square's own body: the oracle of the equality law, which holds that
+/// moving the contract to instants changed no bit.
 fn placed_by_index(
     visual: &Square,
     rate: ImageRate,
@@ -653,14 +653,12 @@ fn renders_every_pixel_as_its_exact_reference_at_extreme_instants() {
     // its reference, in a live context (the laws hold its bits alike across the matrix's
     // contexts).
     let scale = f64::from(1_u32 << 24_u32).recip();
-    for (numerator, denominator) in [
-        (0, 1),
-        (1, 7),
-        (1, u32::MAX),
-        ((1_u128 << 96_u32) - 2, 7),
-        ((1_u128 << 96_u32) - 1, 1),
-        ((1_u128 << 96_u32) - 1, u32::MAX - 1),
-    ] {
+    // The matrix's instants on no image grid, never retyped, then zero and the largest
+    // numerator over 1, which it does not hold.
+    let extremes = visual_testkit::matrix::INSTANTS
+        .into_iter()
+        .chain([(0, 1), ((1_u128 << 96_u32) - 1, 1)]);
+    for (numerator, denominator) in extremes {
         let at = Instant::new(numerator, denominator).expect("a valid instant");
         for cycle in [
             (4_294_967_295, 1),

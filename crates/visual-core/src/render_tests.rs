@@ -127,10 +127,19 @@ fn renders_the_last_index_once() {
 #[test]
 fn an_open_shutter_refuses_a_box_that_renders_its_instant_alone_before_any_image() {
     let mut image =
-        Image::try_new(ImageSize::new(1, 1).expect("a valid size")).expect("room for the image");
-    for (numerator, denominator) in [(1, 2), (1, 1), (1, 1000)] {
+        Image::try_new(ImageSize::new(2, 1).expect("a valid size")).expect("room for the image");
+    // Every open shutter of the matrix, and the smallest open one, 1/(2³² − 1).
+    let open = visual_testkit::matrix::shutters()
+        .into_iter()
+        .filter(|shutter| !shutter.is_closed())
+        .map(|shutter| (shutter.numerator(), shutter.denominator()))
+        .chain([(1, u32::MAX)]);
+    for (numerator, denominator) in open {
         let shutter = Shutter::new(numerator, denominator).expect("a valid shutter");
         let context = RenderContext::new(ImageRate::new(24, 1).expect("a valid rate"), shutter);
+        for row in image.rows_mut() {
+            row.fill(0.25);
+        }
         let mut seen = 0_u32;
         let rendered = render_sequence(
             &mut Counter,
@@ -148,5 +157,12 @@ fn an_open_shutter_refuses_a_box_that_renders_its_instant_alone_before_any_image
             "{numerator}/{denominator}"
         );
         assert_eq!(seen, 0, "no image rendered: {numerator}/{denominator}");
+        assert!(
+            image
+                .values()
+                .iter()
+                .all(|&value| value.to_bits() == 0.25_f32.to_bits()),
+            "the image untouched: {numerator}/{denominator}"
+        );
     }
 }

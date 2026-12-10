@@ -66,7 +66,7 @@ fn an_invalid_instant_says_why_on_one_line() {
     let error = Instant::new(2, 4).expect_err("not reduced");
     assert_eq!(
         error.to_string(),
-        "invalid instant 2/4 seconds: the fraction must be reduced, its denominator nonzero and its numerator below 2^96",
+        "invalid instant 2/4 s: the fraction must be reduced, its denominator nonzero and its numerator below 2^96",
         "its line"
     );
 }
@@ -112,7 +112,24 @@ fn image_n_is_the_instant_n_times_its_period_exactly() {
 
 #[test]
 fn every_image_of_every_rate_is_an_instant_the_last_one_included() {
-    // The largest numerator of any image: the last index times the largest period's numerator.
+    // The largest numerator of any image: index 2⁶⁴ − 2 at the rate (2³² − 1)/(2³² − 2), the
+    // index and the rate's numerator sharing no factor (the last index, 2⁶⁴ − 1, shares
+    // 2³² − 1 with it, and reduces to a 64-bit numerator): (2⁶⁴ − 2)(2³² − 2), above 2⁹⁵, over
+    // 2³² − 1, computed apart.
+    let largest = Instant::of_image(rate(u32::MAX, u32::MAX - 1), ImageIndex(u64::MAX - 1));
+    let expected = u128::from(u64::MAX - 1) * u128::from(u32::MAX - 1);
+    assert_eq!(
+        (largest.numerator(), largest.denominator()),
+        (expected, u32::MAX),
+        "the largest numerator of an image"
+    );
+    assert!(expected > 1_u128 << 95_u32, "above 2⁹⁵: {expected}");
+    assert_eq!(
+        Instant::new(expected, u32::MAX),
+        Ok(largest),
+        "a valid instant"
+    );
+    // The last index at the largest rate period, the fastest rate and the slowest.
     for (top, bottom) in [(u32::MAX, u32::MAX - 1), (1000, 1), (1, 1)] {
         let at = Instant::of_image(rate(top, bottom), ImageIndex(u64::MAX));
         assert!(
@@ -173,6 +190,16 @@ fn instants_order_by_value_across_denominators() {
         "the largest, whole against halved"
     );
     assert!(at(1, u32::MAX) > Instant::ZERO, "the smallest after zero");
+    // Where the cross products come closest to 2¹²⁸: the largest numerators over the two
+    // largest denominators (2⁹⁶ − 1 over 2³² − 1 is not reduced; 2⁹⁶ − 2 is).
+    assert!(
+        at(LARGEST, u32::MAX - 1) > at(LARGEST - 1, u32::MAX),
+        "the largest numerators over the two largest denominators"
+    );
+    assert!(
+        at(1, u32::MAX) < at(1, u32::MAX - 1),
+        "the two smallest instants after zero"
+    );
     assert_eq!(
         at(7, 3).cmp(&at(7, 3)),
         core::cmp::Ordering::Equal,
@@ -252,7 +279,16 @@ fn computes_the_greatest_common_divisor_of_wide_numbers() {
 
 #[test]
 fn a_shutter_is_an_exact_fraction_of_the_period_from_closed_to_open() {
-    for (numerator, denominator) in [(0, 1), (1, 2), (1, 1), (1, 3), (2, 3), (999, 1000)] {
+    for (numerator, denominator) in [
+        (0, 1),
+        (1, 2),
+        (1, 1),
+        (1, 3),
+        (2, 3),
+        (999, 1000),
+        (1, u32::MAX),
+        (u32::MAX - 1, u32::MAX),
+    ] {
         let shutter = Shutter::new(numerator, denominator).expect("a valid shutter");
         assert_eq!(
             (shutter.numerator(), shutter.denominator()),
@@ -274,7 +310,17 @@ fn a_shutter_is_an_exact_fraction_of_the_period_from_closed_to_open() {
         Shutter::CLOSED.is_closed() && !Shutter::HALF.is_closed(),
         "closed or not"
     );
-    for (numerator, denominator) in [(0, 0), (1, 0), (2, 1), (3, 2), (2, 4), (0, 2)] {
+    for (numerator, denominator) in [
+        (0, 0),
+        (1, 0),
+        (2, 1),
+        (3, 2),
+        (2, 4),
+        (0, 2),
+        (u32::MAX, u32::MAX),
+        (u32::MAX, u32::MAX - 1),
+        (0, u32::MAX),
+    ] {
         assert_eq!(
             Shutter::new(numerator, denominator),
             Err(VisualError::InvalidShutter {
