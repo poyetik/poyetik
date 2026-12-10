@@ -7,7 +7,7 @@ extern crate alloc;
 use alloc::format;
 use alloc::string::ToString as _;
 
-use super::{Instant, RenderContext, Shutter, TemporalSupport, gcd_narrow, gcd_wide};
+use super::{Instant, RenderContext, Shutter, gcd_narrow, gcd_wide};
 use crate::{ImageIndex, ImageRate, VisualError};
 use visual_testkit::proptest::prelude::{prop_assert, prop_assert_eq};
 
@@ -304,14 +304,5 @@ fn a_render_context_holds_its_rate_and_shutter() {
         (live.rate(), live.shutter()),
         (rate(60, 1), Shutter::CLOSED),
         "closed for live work"
-    );
-}
-
-#[test]
-fn a_box_s_temporal_support_is_a_point_by_default() {
-    assert_eq!(
-        TemporalSupport::default(),
-        TemporalSupport::Point,
-        "a point"
     );
 }

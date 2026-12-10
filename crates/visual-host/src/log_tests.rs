@@ -32,7 +32,7 @@ fn refuse(_: &mut Vec<Run>) -> Result<(), TryReserveError> {
 }
 
 #[test]
-fn starts_empty() {
+fn holds_nothing_when_new() {
     let log = ShownLog::new();
     assert_eq!(log, ShownLog::default(), "the default");
     assert_eq!((log.runs(), log.lost()), (&[][..], 0), "nothing logged");

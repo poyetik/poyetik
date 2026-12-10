@@ -268,11 +268,12 @@ impl RenderContext {
 }
 
 /// How a box integrates over a shutter that is not closed (`spec/visual-design.md`, section 11).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+///
+/// No `Default`: a box's default support is stated once, by [`crate::VisualBox::temporal_support`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TemporalSupport {
     /// It renders an instant only: a context whose shutter is open refuses it, with a cause.
-    #[default]
     Point,
 }
 
