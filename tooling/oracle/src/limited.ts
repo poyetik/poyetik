@@ -313,8 +313,18 @@ export function slowStall(rate: number): number {
  * ({@link slowFallKeep}) and its roundings able to hold it `σ` above ({@link slowStall}): it is
  * within once `(a - D)⁺·k^j ≤ D_b - D + t`, `t` the remainder the error holds for it
  * ({@link releaseRemainder}). Each takes the fewest whole frames; the later decides.
+ * @throws {RangeError} When `error` is not above `ρ' + σ + t`, or `heldExcess` is outside
+ * `[0, D_b]`: whatever the onset, the targets and the room would not be positive.
  */
 export function released(onset: number, steady: number, error: number, rate: number, settled: number, lookahead: number, heldExcess: number): number {
+  // What the error holds beyond the need's own: ρ', the stall and the remainder. Below it the
+  // stages' targets and the slow stage's room are no longer positive, and the frames NaN,
+  // infinite or 0 as if settled: refused, whatever the onset.
+  const edge = afterStages(lookahead) + slowStall(rate) + releaseRemainder(lookahead);
+  const largest = error - edge;
+  if (!(error > edge && heldExcess >= 0 && heldExcess <= largest)) {
+    throw new RangeError(`the release takes an error above ${String(edge)}, its stall and what the stages leave after them, and a held excess from 0 to ${String(largest)}: got ${String(error)} and ${String(heldExcess)}`);
+  }
   if (!(onset > steady)) {
     return 0;
   }
@@ -324,10 +334,9 @@ export function released(onset: number, steady: number, error: number, rate: num
   const fast = Math.ceil(Math.log((onset + error) / target) / -Math.log(fastKeep(rate)));
   // The slow stage's excess above the held need it falls toward, steady + D, and the room it
   // must fall within: D_b - D + t, D_b the most the held need can exceed steady.
-  const largest = error - afterStages(lookahead) - slowStall(rate) - releaseRemainder(lookahead);
   const above = (onset + error) * (1 - slowKeep(rate) ** settled) - steady - heldExcess;
   const room = largest - heldExcess + releaseRemainder(lookahead);
-  // An excess at or below its room (even below zero) takes no frame: the logarithm of 1.
+  // An excess at or below its room takes no frame: the logarithm of 1, the room positive.
   const slow = Math.ceil(Math.log(Math.max(above, room) / room) / -Math.log(slowFallKeep(rate)));
   return Math.max(fast, slow);
 }

@@ -385,6 +385,24 @@ describe("the release from the onset", () => {
     expect(slowFrames(onset - 2e-9, 0, 1e-9, 84, 0)).toBe(46_866);
   });
 
+  test("refuses an error not above what the stages leave after them, its stall and the remainder, and an excess outside its range, whatever the onset", () => {
+    // ρ' + σ + t at 48 kHz and 72 frames, written apart: 43·72, 9,602 and 43·72 + 3 units.
+    const edge = (3096 + 9602 + 3099) * 2 ** -53;
+    const refusal = (error: number, excess: number): RangeError =>
+      new RangeError(`the release takes an error above ${String(edge)}, its stall and what the stages leave after them, and a held excess from 0 to ${String(error - edge)}: got ${String(error)} and ${String(excess)}`);
+    for (const [onset, steady] of [[1, 0], [0.5, 0.5]] as const) {
+      expect(() => released(onset, steady, edge, 48_000, 84, LOOKAHEAD, 0)).toThrow(refusal(edge, 0));
+      expect(() => released(onset, steady, edge / 2, 48_000, 84, LOOKAHEAD, 0)).toThrow(refusal(edge / 2, 0));
+      expect(() => released(onset, steady, Number.NaN, 48_000, 84, LOOKAHEAD, 0)).toThrow(refusal(Number.NaN, 0));
+      expect(() => released(onset, steady, 1e-3, 48_000, 84, LOOKAHEAD, -1e-12)).toThrow(refusal(1e-3, -1e-12));
+      expect(() => released(onset, steady, 1e-3, 48_000, 84, LOOKAHEAD, 1e-3)).toThrow(refusal(1e-3, 1e-3));
+    }
+    // An error an ulp above the edge, and an excess at its largest, are taken.
+    const above = edge * (1 + 2 ** -52);
+    expect(released(1, 0, above, 48_000, 84, LOOKAHEAD, 0)).toBe(Math.max(fastFrames(1, 0, above), slowFrames(1, 0, above, 84, 0)));
+    expect(released(1, 0.5, 1e-3, 48_000, 84, LOOKAHEAD, 1e-3 - edge)).toBe(Math.max(fastFrames(1, 0.5, 1e-3), slowFrames(1, 0.5, 1e-3, 84, 1e-3 - edge)));
+  });
+
   test("lets the fast stage decide where the slow stage is within its room already, and only there", () => {
     // A large error: the slow stage never leaves the room, the fast stage's frames decide.
     expect(slowFrames(1, 0.5, 0.25, 84, 0)).toBe(0);
