@@ -10,15 +10,19 @@ use crate::{
     VisualBox, VisualError,
 };
 
-/// Writes its instant's numerator in every value, to show which instant was rendered.
+/// Writes its instant's numerator in the first channel of every pixel and its denominator in the
+/// others, to show which instant was rendered, both terms of it.
 #[derive(Debug)]
 struct Counter;
 
 impl VisualBox for Counter {
     fn render(&mut self, at: Instant, _context: &RenderContext, output: &mut Image) {
-        let value = f32::from(u16::try_from(at.numerator()).unwrap_or(u16::MAX));
+        let numerator = f32::from(u16::try_from(at.numerator()).unwrap_or(u16::MAX));
+        let denominator = f32::from(u16::try_from(at.denominator()).unwrap_or(u16::MAX));
         for row in output.rows_mut() {
-            row.fill(value);
+            for pixel in row.as_chunks_mut::<{ Image::CHANNELS }>().0 {
+                *pixel = [numerator, denominator, denominator, denominator];
+            }
         }
     }
 }
@@ -70,15 +74,31 @@ fn renders_each_image_at_its_rate_s_instant() {
         ImageRange::new(ImageIndex(0), 4).expect("a valid range"),
         &mut image,
         |_, rendered| {
-            seen.push(rendered.values().first().map(|value| value.to_bits()));
+            let terms = rendered.values().get(..2).map(|terms| {
+                terms
+                    .iter()
+                    .map(|value| value.to_bits())
+                    .collect::<Vec<u32>>()
+            });
+            seen.push(terms);
         },
     );
     assert_eq!(rendered, Ok(()), "rendered");
-    // Instants 0, 1001/30000, 1001/15000 and 1001/10000: their numerators.
-    let expected: Vec<Option<u32>> = [0_u16, 1001, 1001, 1001]
-        .iter()
-        .map(|&value| Some(f32::from(value).to_bits()))
-        .collect();
+    // Instants 0, 1001/30000, 1001/15000 and 1001/10000, reduced: both terms of each.
+    let expected: Vec<Option<Vec<u32>>> = [
+        (0_u16, 1_u16),
+        (1001, 30_000),
+        (1001, 15_000),
+        (1001, 10_000),
+    ]
+    .iter()
+    .map(|&(numerator, denominator)| {
+        Some(alloc::vec![
+            f32::from(numerator).to_bits(),
+            f32::from(denominator).to_bits()
+        ])
+    })
+    .collect();
     assert_eq!(seen, expected, "each image's own instant");
 }
 

@@ -7,9 +7,10 @@ use visual_core::{
 use super::{check_laws, from_both_ends};
 use crate::matrix::{IMAGE_INDICES, IMAGE_RATES, IMAGE_SIZES};
 
-/// The image index an instant is at the rate of `context`: exact for the instants of the
-/// rate's own images, the only ones the laws render (the numerator, below 2⁹⁶, times the
-/// rate's numerator, below 2³², fits 128 bits).
+/// The image index an instant is at the rate of `context`, rounded down: exact for the instants of
+/// the rate's own images; the laws also render instants of another rate's images and instants on
+/// no grid, where the planted faults keyed on an index read this floor (the numerator, below 2⁹⁶,
+/// times the rate's numerator, below 2³², fits 128 bits).
 fn index_of(at: Instant, context: &RenderContext) -> ImageIndex {
     let rate = context.rate();
     let seconds_times_rate = at.numerator().saturating_mul(u128::from(rate.numerator()));
@@ -18,16 +19,15 @@ fn index_of(at: Instant, context: &RenderContext) -> ImageIndex {
     ImageIndex(u64::try_from(images).unwrap_or(u64::MAX))
 }
 
-/// A correct box: every value derived from the image's instant and its context's rate, alpha
-/// 1.
+/// A correct box: every value derived from its instant alone (both of its terms), alpha 1, as a
+/// box that renders its instant alone must, whatever its context.
 #[derive(Debug)]
 struct Good;
 
 impl VisualBox for Good {
-    fn render(&mut self, at: Instant, context: &RenderContext, output: &mut Image) {
-        let index = index_of(at, context);
-        let value = f32::from(u8::try_from(index.0 % 7).unwrap_or(0)) / 8.0
-            + f32::from(u8::try_from(context.rate().denominator() % 3).unwrap_or(0)) / 32.0;
+    fn render(&mut self, at: Instant, _context: &RenderContext, output: &mut Image) {
+        let value = f32::from(u8::try_from(at.numerator() % 7).unwrap_or(0)) / 8.0
+            + f32::from(u8::try_from(at.denominator() % 3).unwrap_or(0)) / 32.0;
         for row in output.rows_mut() {
             for pixel in row.as_chunks_mut::<{ Image::CHANNELS }>().0 {
                 *pixel = [value, value, value, 1.0];
@@ -35,10 +35,9 @@ impl VisualBox for Good {
         }
     }
 
-    fn trace(&self, at: Instant, context: &RenderContext, point: SubpixelPoint) -> Trace {
-        let index = index_of(at, context);
+    fn trace(&self, at: Instant, _context: &RenderContext, point: SubpixelPoint) -> Trace {
         if point.x() > point.y() {
-            Trace::Shape(u32::try_from(index.0 % 5).unwrap_or(0))
+            Trace::Shape(u32::try_from(at.numerator() % 5).unwrap_or(0))
         } else {
             Trace::Background
         }
@@ -82,7 +81,7 @@ enum Fault {
     AllocatesSeekingBack,
     /// It writes nothing when asked for the image it rendered last.
     SkipsARepeat,
-    /// It renders a NaN at the highest rate of the matrix only.
+    /// It renders a NaN at the instants only the highest rate of the matrix reaches.
     NotANumberAtTheHighestRate,
     /// It renders a NaN in the widest images only.
     NotANumberWhenWidest,
@@ -94,7 +93,8 @@ enum Fault {
     NotANumberOffTheMatrixRates,
     /// It renders a NaN in images of a size the matrix does not hold only.
     NotANumberOffTheMatrixSizes,
-    /// It renders a NaN at an index the matrix does not hold only.
+    /// It renders a NaN at an image's instant of a rate of the matrix whose index the matrix
+    /// does not hold, at no rate.
     NotANumberOffTheMatrixIndices,
     /// It renders a NaN when it moves forward after having moved back: only the pass
     /// jumping between both ends of the indices does, in its first rendering of an image.
@@ -126,6 +126,46 @@ enum Fault {
     ChangesInTheMiddleAfterRendering,
     /// It reads its context's shutter: one value changes when the shutter is open.
     ReadsTheShutter,
+    /// It allocates while rendering under an open shutter.
+    AllocatesUnderAnOpenShutter,
+    /// Its trace reads its context's shutter: a shape when the shutter is open.
+    TraceReadsTheShutter,
+    /// It reads its context's rate: one value changes at the rates of 1001 in their denominator.
+    ReadsTheRate,
+    /// A NaN at an instant no rate of the matrix reaches.
+    NotANumberOffTheGrid,
+    /// Each instance renders its own value at an instant no rate of the matrix reaches.
+    PerInstanceOffTheGrid,
+    /// Each instance traces its own shape at an instant no rate of the matrix reaches.
+    TracesPerInstanceOffTheGrid,
+    /// Its trace counts its calls at an instant no rate of the matrix reaches.
+    ImpureTraceOffTheGrid,
+}
+
+/// Whether no rate of the matrix reaches `at`.
+fn off_the_grid(at: Instant) -> bool {
+    !IMAGE_RATES.iter().any(|&rate| on_grid(at, rate))
+}
+
+/// Whether `at` is the instant of an index of the matrix at a rate of the matrix.
+fn of_the_matrix(at: Instant) -> bool {
+    IMAGE_RATES.iter().any(|&(numerator, denominator)| {
+        ImageRate::new(numerator, denominator).is_ok_and(|rate| {
+            IMAGE_INDICES
+                .iter()
+                .any(|&index| Instant::of_image(rate, ImageIndex(index)) == at)
+        })
+    })
+}
+
+/// Whether `at` is the instant of an image at `numerator / denominator` images per second.
+fn on_grid(at: Instant, (numerator, denominator): (u32, u32)) -> bool {
+    let images = at.numerator().checked_mul(u128::from(numerator));
+    let period = u128::from(at.denominator()).checked_mul(u128::from(denominator));
+    images
+        .zip(period)
+        .and_then(|(images, period)| images.checked_rem(period))
+        == Some(0)
 }
 
 /// A box with one fault, otherwise like [`Good`].
@@ -154,7 +194,13 @@ struct Faulty {
 impl Faulty {
     /// What its fault does before rendering image `index` at `rate` into `output`: `None` when it
     /// writes nothing at all, else whether it then writes a NaN.
-    fn before(&mut self, index: ImageIndex, rate: ImageRate, output: &Image) -> Option<bool> {
+    fn before(
+        &mut self,
+        at: Instant,
+        index: ImageIndex,
+        rate: ImageRate,
+        output: &Image,
+    ) -> Option<bool> {
         let last = self.last.replace(index);
         let forward = last.is_some_and(|before| index > before);
         let came_back = self.went_back;
@@ -202,14 +248,40 @@ impl Faulty {
             | Fault::Subnormal
             | Fault::NegativeZero
             | Fault::ChangesInTheMiddleAfterRendering
-            | Fault::ReadsTheShutter => false,
+            | Fault::ReadsTheShutter
+            | Fault::AllocatesUnderAnOpenShutter
+            | Fault::TraceReadsTheShutter
+            | Fault::ReadsTheRate
+            | Fault::NotANumberOffTheGrid
+            | Fault::PerInstanceOffTheGrid
+            | Fault::TracesPerInstanceOffTheGrid
+            | Fault::ImpureTraceOffTheGrid => false,
         };
         if allocates {
             drop(core::hint::black_box(vec![0_u8; 16]));
         }
         self.last_size = Some((size.width(), size.height()));
-        let odd = match self.fault {
-            Fault::NotANumberAtTheHighestRate => rate.numerator() == 1000,
+        Some(self.writes_a_nan(at, rate, size, came_back && forward, first_size))
+    }
+
+    /// Whether its fault writes a NaN at `at`, at `rate` and `size`, `after_going_back`
+    /// when it renders forward again after an image before the last, `first_size` the size of
+    /// the first image it rendered.
+    fn writes_a_nan(
+        &self,
+        at: Instant,
+        rate: ImageRate,
+        size: visual_core::ImageSize,
+        after_going_back: bool,
+        first_size: (u32, u32),
+    ) -> bool {
+        match self.fault {
+            Fault::NotANumberAtTheHighestRate => IMAGE_RATES.last().is_some_and(|&highest| {
+                on_grid(at, highest)
+                    && !IMAGE_RATES
+                        .iter()
+                        .any(|&other| other != highest && on_grid(at, other))
+            }),
             Fault::NotANumberWhenWidest => size.width() == visual_core::ImageSize::MAX_SIDE,
             Fault::NotANumberWhenTallest => size.height() == visual_core::ImageSize::MAX_SIDE,
             Fault::NotANumberOffTheMatrixRates => {
@@ -218,8 +290,10 @@ impl Faulty {
             Fault::NotANumberOffTheMatrixSizes => {
                 !IMAGE_SIZES.contains(&(size.width(), size.height()))
             }
-            Fault::NotANumberOffTheMatrixIndices => !IMAGE_INDICES.contains(&index.0),
-            Fault::NotANumberForwardAfterGoingBack => came_back && forward,
+            Fault::NotANumberOffTheMatrixIndices => {
+                IMAGE_RATES.iter().any(|&held| on_grid(at, held)) && !of_the_matrix(at)
+            }
+            Fault::NotANumberForwardAfterGoingBack => after_going_back,
             Fault::NotANumberAfterAnotherSize => first_size != (size.width(), size.height()),
             Fault::Stateful
             | Fault::PerInstance
@@ -246,9 +320,15 @@ impl Faulty {
             | Fault::Subnormal
             | Fault::NegativeZero
             | Fault::ChangesInTheMiddleAfterRendering
-            | Fault::ReadsTheShutter => false,
-        };
-        Some(odd)
+            | Fault::ReadsTheShutter
+            | Fault::AllocatesUnderAnOpenShutter
+            | Fault::TraceReadsTheShutter
+            | Fault::ReadsTheRate
+            | Fault::NotANumberOffTheGrid
+            | Fault::PerInstanceOffTheGrid
+            | Fault::TracesPerInstanceOffTheGrid
+            | Fault::ImpureTraceOffTheGrid => false,
+        }
     }
 }
 
@@ -289,7 +369,14 @@ impl Faulty {
             | Fault::Subnormal
             | Fault::NegativeZero
             | Fault::ChangesInTheMiddleAfterRendering
-            | Fault::ReadsTheShutter => None,
+            | Fault::ReadsTheShutter
+            | Fault::AllocatesUnderAnOpenShutter
+            | Fault::TraceReadsTheShutter
+            | Fault::ReadsTheRate
+            | Fault::NotANumberOffTheGrid
+            | Fault::PerInstanceOffTheGrid
+            | Fault::TracesPerInstanceOffTheGrid
+            | Fault::ImpureTraceOffTheGrid => None,
         }
     }
 }
@@ -297,7 +384,10 @@ impl Faulty {
 impl VisualBox for Faulty {
     fn render(&mut self, at: Instant, context: &RenderContext, output: &mut Image) {
         let index = index_of(at, context);
-        let Some(odd) = self.before(index, context.rate(), output) else {
+        if self.fault == Fault::AllocatesUnderAnOpenShutter && !context.shutter().is_closed() {
+            drop(core::hint::black_box(vec![0_u8; 16]));
+        }
+        let Some(odd) = self.before(at, index, context.rate(), output) else {
             return;
         };
         let kept = output.values().first().copied();
@@ -353,8 +443,17 @@ impl VisualBox for Faulty {
             | Fault::NotANumberForwardAfterGoingBack
             | Fault::NotANumberAfterAnotherSize
             | Fault::TraceAfterAnotherSize
-            | Fault::TraceFromTheLastSize => None,
+            | Fault::TraceFromTheLastSize
+            | Fault::AllocatesUnderAnOpenShutter
+            | Fault::TraceReadsTheShutter
+            | Fault::TracesPerInstanceOffTheGrid
+            | Fault::ImpureTraceOffTheGrid => None,
             Fault::ReadsTheShutter => (!context.shutter().is_closed()).then_some(0.75),
+            Fault::ReadsTheRate => (context.rate().denominator() == 1001).then_some(0.75),
+            Fault::NotANumberOffTheGrid => off_the_grid(at).then_some(f32::NAN),
+            Fault::PerInstanceOffTheGrid => {
+                off_the_grid(at).then(|| f32::from(u16::try_from(self.instance).unwrap_or(0)))
+            }
             Fault::ChangesInTheMiddleAfterRendering => (self.rendered > 1
                 && IMAGE_INDICES.first() != Some(&index.0)
                 && IMAGE_INDICES.last() != Some(&index.0))
@@ -423,6 +522,9 @@ impl VisualBox for Faulty {
                     self.good.trace(at, context, point)
                 }
             }
+            Fault::TracesPerInstanceOffTheGrid if off_the_grid(at) => Trace::Shape(self.instance),
+            Fault::ImpureTraceOffTheGrid if off_the_grid(at) => Trace::Shape(count),
+            Fault::TraceReadsTheShutter if !context.shutter().is_closed() => Trace::Shape(7),
             Fault::Stateful
             | Fault::PerInstance
             | Fault::Allocates
@@ -449,7 +551,14 @@ impl VisualBox for Faulty {
             | Fault::Subnormal
             | Fault::NegativeZero
             | Fault::ChangesInTheMiddleAfterRendering
-            | Fault::ReadsTheShutter => self.good.trace(at, context, point),
+            | Fault::ReadsTheShutter
+            | Fault::AllocatesUnderAnOpenShutter
+            | Fault::ReadsTheRate
+            | Fault::NotANumberOffTheGrid
+            | Fault::PerInstanceOffTheGrid
+            | Fault::TracesPerInstanceOffTheGrid
+            | Fault::ImpureTraceOffTheGrid
+            | Fault::TraceReadsTheShutter => self.good.trace(at, context, point),
         }
     }
 }
@@ -512,16 +621,41 @@ fn catches_a_box_whose_bits_change_once_it_has_rendered() {
 }
 
 #[test]
-fn catches_a_box_that_reads_the_shutter() {
-    // Refused at the first open shutter of the matrix, at its first image.
-    assert_eq!(
-        verdict(Fault::ReadsTheShutter),
-        Err(
-            "temporal support: a box that renders its instant alone renders other bits under the shutter 1/2 at rate 1/1, size 1x1, image 0"
-                .to_owned()
+fn catches_a_box_that_reads_its_context_or_fails_off_the_grid() {
+    // Each refused by the law it breaks, the contexts' and the off-grid instants' laws coming
+    // last: at the first context or instant that shows it.
+    for (fault, law) in [
+        (
+            Fault::ReadsTheShutter,
+            "temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, image 0",
         ),
-        "the shutter read"
-    );
+        (
+            Fault::TraceReadsTheShutter,
+            "temporal support: (0, 0) traces differently in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, image 0",
+        ),
+        (
+            Fault::ReadsTheRate,
+            "temporal support: a box that renders its instant alone renders other bits in the context of rate 24000/1001, shutter 0/1 at rate 1/1, size 1x1, image 0",
+        ),
+        (
+            Fault::NotANumberOffTheGrid,
+            "finite values: a value is NaN or infinite at rate 1/1, size 1x1, instant 1/7",
+        ),
+        (
+            Fault::PerInstanceOffTheGrid,
+            "determinism: two fresh instances differ, the second over other values, at rate 1/1, size 1x1, instant 1/7",
+        ),
+        (
+            Fault::TracesPerInstanceOffTheGrid,
+            "pure trace: (0, 0) traces differently at rate 1/1, size 1x1, instant 1/7",
+        ),
+        (
+            Fault::ImpureTraceOffTheGrid,
+            "pure trace: (0, 0) traces differently at rate 1/1, size 1x1, instant 1/7",
+        ),
+    ] {
+        assert_eq!(verdict(fault), Err(law.to_owned()), "{fault:?}");
+    }
 }
 
 #[test]
@@ -605,7 +739,7 @@ fn catches_each_broken_law() {
         ),
         (
             Fault::NotANumberAtTheHighestRate,
-            "finite values: a value is NaN or infinite at rate 1000/1, size 1x1, image 0",
+            "finite values: a value is NaN or infinite at rate 1000/1, size 1x1, image 1",
         ),
         (
             Fault::NotANumberWhenWidest,
@@ -634,7 +768,12 @@ fn catches_each_broken_law() {
 /// to, each with a fault the laws must refuse: a box keeping state across a change of instant
 /// or of size, or right only at some rates. A new input of the contract comes with its
 /// fault here (a convention, reviewed: no tool lists the contract's inputs).
-const CONTRACT_INPUTS: [(&str, Fault, &str); 5] = [
+const CONTRACT_INPUTS: [(&str, Fault, &str); 6] = [
+    (
+        "instant on no image grid",
+        Fault::NotANumberOffTheGrid,
+        "finite values: ",
+    ),
     (
         "context's shutter",
         Fault::ReadsTheShutter,
@@ -731,6 +870,10 @@ fn catches_a_heap_operation_at_each_pass_of_the_laws() {
         (
             Fault::AllocatesAfterAnotherSize,
             "no heap operation: 2 while rendering, after another size, at rate 1/1, size 2x3, image 0",
+        ),
+        (
+            Fault::AllocatesUnderAnOpenShutter,
+            "no heap operation: 2 while rendering, in the context of rate 1/1, shutter 1/2, at rate 1/1, size 1x1, image 0",
         ),
     ] {
         assert_eq!(verdict(fault), Err(law.to_owned()), "{fault:?}");
@@ -832,12 +975,27 @@ fn refuses_each_allocation_and_count_where_it_comes() {
     // then the pass jumping between images two an image (once, then an image of other values
     // for twice), then the pass rendering each image alone one an index: the third refused
     // is the first pass's image of other values, the allocation 4n + 1 the jumping pass's,
-    // and the allocation 6n the first image rendered alone.
+    // and the allocation 6n the first image rendered alone; then the contexts pass one an
+    // index and context (each shutter, then the next rate), the allocation 7n its first; then
+    // the off-grid instants two an instant, the allocation 12n its first image, and 12n + 1
+    // that instant's image of other values.
     let indices = u32::try_from(crate::matrix::image_indices().len()).expect("a count");
-    for (refused, how) in [
-        (2, " over other values"),
-        (4 * indices + 1, ", the same image again,"),
-        (6 * indices, ", alone,"),
+    let off_grid = "rate 1/1, size 1x1, instant 1/7";
+    for (refused, how, place) in [
+        (2, " over other values", first.as_str()),
+        (4 * indices + 1, ", the same image again,", first.as_str()),
+        (6 * indices, ", alone,", first.as_str()),
+        (
+            7 * indices,
+            ", in the context of rate 1/1, shutter 0/1,",
+            first.as_str(),
+        ),
+        (12 * indices, "", off_grid),
+        (
+            12 * indices + 1,
+            ", a second instance over other values,",
+            off_grid,
+        ),
     ] {
         ALLOCATIONS.store(0, Ordering::Relaxed);
         REFUSED.store(refused, Ordering::Relaxed);
@@ -849,7 +1007,7 @@ fn refuses_each_allocation_and_count_where_it_comes() {
                     ..real
                 }
             ),
-            Err(format!("{room} while rendering{how} at {first}")),
+            Err(format!("{room} while rendering{how} at {place}")),
             "allocation {refused}"
         );
         assert_eq!(

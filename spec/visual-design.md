@@ -20,7 +20,7 @@ The words of the visual library (image, image rate, image index, visual box, sub
 
 ## 2. Exact time
 
-**Decision.** An image rate is an exact, reduced fraction `numerator / denominator` images per second, from 1 to 1000 images per second (`ImageRate`). Image `n` is at the exact instant `n × denominator / numerator` seconds. A visual box renders an image as a pure function of its index (and of its parameters and output size, section 5): **random access**, any image can be rendered first, and rendering it twice gives the same bits.
+**Decision.** An image rate is an exact, reduced fraction `numerator / denominator` images per second, from 1 to 1000 images per second (`ImageRate`). Image `n` is at the exact instant `n × denominator / numerator` seconds. A visual box renders an image as a pure function of its instant (section 11; and of its parameters and output size, section 5): **random access**, any image can be rendered first, and rendering it twice gives the same bits.
 
 **Why.** Broadcast rates are not whole numbers (`24000/1001`); a floating-point rate drifts and differs between targets. Random access is what cues, seeking and editing need; the audio library's seek law (`engine-design.md`) is the same property.
 
@@ -32,7 +32,7 @@ Durations (a cycle, later a cue) are exact reduced fractions of seconds too (`Se
 
 A box renders an exact instant, its image rate in the render context, from section 11 on (#35 step 21).
 
-**Consequences.** The square computes its position from the image index in 128-bit integer arithmetic: exact for every index up to 2⁶⁴ − 1. Boxes with state (feedback, particles) will need checkpoints to keep random access (#35 step 8).
+**Consequences.** The square computes its position from the instant (section 11) in 128-bit integer arithmetic: exact for every instant, the image of every index up to 2⁶⁴ − 1 at every rate included. Boxes with state (feedback, particles) will need checkpoints to keep random access (#35 step 8).
 
 ## 3. Images
 
@@ -59,10 +59,11 @@ An image gains its pixel aspect, an exact rational, 1/1 by default, part of its 
 ## 5. The visual box contract
 
 **Decision.** A visual box implements `VisualBox`:
-- `render(index, output)`: renders image `index` into `output`, overwriting every value; a pure function of the index, the box's parameters and the output size; never allocates, frees, locks or blocks;
-- `trace(index, point)`: optional, what produced a point of the output: nothing declared (the default), the background, or a shape numbered by the box. Exact, computed on the CPU only when a gesture asks, so it costs nothing otherwise, and needing no image: the point carries the size of its image, and is always inside it (`ImageSize::point` builds it, refusing a point outside), so no box has to answer for one.
+- `render(at, context, output)`: renders the instant `at` (section 11) into `output`, overwriting every value; a pure function of the instant, the box's parameters and the output size, and of the context only as its temporal support declares (a `Point` box, the only kind so far, reads none of it); never allocates, frees, locks or blocks;
+- `temporal_support()`: what of time the box reads (section 11), `Point` by default;
+- `trace(at, context, point)`: optional, what produced a point of the output: nothing declared (the default), the background, or a shape numbered by the box. Exact, computed on the CPU only when a gesture asks, so it costs nothing otherwise, and needing no image: the point carries the size of its image, and is always inside it (`ImageSize::point` builds it, refusing a point outside), so no box has to answer for one.
 
-This first version covers boxes with no image input (generators). Section 11 gives `render` an instant in place of an index (#35 step 21); section 13 gives a box typed inputs and the trace through boxes that transform their input (mapping an output point back to input points, zero, one or several; #35 step 26).
+This first version covers boxes with no image input (generators). Section 13 gives a box typed inputs and the trace through boxes that transform their input (mapping an output point back to input points, zero, one or several; #35 step 26).
 
 **Why.** Interaction with the output (picking, touch screens, interactive pages as a build target) is decided from the first box, since adding it to every box later would be costly.
 
@@ -74,13 +75,15 @@ This first version covers boxes with no image input (generators). Section 11 giv
 - left edge: `⌊r × max(W − s, 0) / (p a)⌋`;
 - top edge: `⌊(H − s) / 2⌋`.
 
+At any instant `N / D` seconds (section 11), the same with `N b` in place of `n q b` and `D a` in place of `p a`: image `n` is the instant `n q / p`, and reducing it divides both by the same number, which leaves the left edge unchanged.
+
 Within a cycle the left edge advances by `⌊max(W − s, 0) × q b / (p a)⌋` subpixel units or one more from one image to the next; it never reaches `W − s`, since `r < p a`: the last image of a cycle stops short of it, and the next cycle starts again at the left edge. A square wider than the image does not move and is clipped on the right. Its trace answers shape 0 inside the square (edges half-open, like pixels) and the background elsewhere.
 
 **Why.** The smallest shape that tests everything: exact coverage at every subpixel position, exact time, random access. It will follow the phase of an audio oscillator through the layer above both libraries (#35 step 3).
 
 ## 7. Structure and laws, as for sound
 
-**Decision.** The visual library is split like the audio library: `visual-core` (the contract, images, exact time, the reference renderer), `visual-boxes` (the boxes), `visual-hash` (the image hash), `visual-host` (the safe square a host shows, which a C interface forwards to) and `visual-testkit` (the laws). Every visual box passes the **visual box laws** of `visual-testkit` at every image rate, size and index of the shared visual test matrix (`conformance/visual/test-matrix.json`), then at 64 random cases from a fixed seed (a rate of any terms, a size up to 64 pixels a side, two to eight indices, their edges often), so that a box right only at the values of the matrix is caught: determinism (two fresh instances give the same bits), random access (an instance that rendered the other images first, in reverse order or jumping between both ends of the matrix, each twice in a row, gives the same bits), size change (an instance that rendered every other size of the matrix first gives the same bits, and traces the points of every size the same way), overwrite (rendering overwrites every value), finite values (no NaN or infinity, no subnormal value and no -0, alpha within [0, 1]), no heap operation while rendering (in every pass), and a pure trace. Each law is proven to catch a box that breaks it, and each dimension of the matrix to matter (a box broken only at its last rate, width or height is caught), as the random cases are (a box broken only at a rate, a size or an index the matrix does not hold is caught). Every box calls the laws in its own tests: a convention, reviewed, until the registry of section 15 lists the visual boxes, as the audio boxes' does (#35 step 23).
+**Decision.** The visual library is split like the audio library: `visual-core` (the contract, images, exact time, the reference renderer), `visual-boxes` (the boxes), `visual-hash` (the image hash), `visual-host` (the safe square a host shows, which a C interface forwards to) and `visual-testkit` (the laws). Every visual box passes the **visual box laws** of `visual-testkit` at every image rate, size and index of the shared visual test matrix (`conformance/visual/test-matrix.json`), then at 64 random cases from a fixed seed (a rate of any terms, a size up to 64 pixels a side, two to eight indices, their edges often), so that a box right only at the values of the matrix is caught: determinism (two fresh instances give the same bits), random access (an instance that rendered the other images first, in reverse order or jumping between both ends of the matrix, each twice in a row, gives the same bits), size change (an instance that rendered every other size of the matrix first gives the same bits, and traces the points of every size the same way), overwrite (rendering overwrites every value), finite values (no NaN or infinity, no subnormal value and no -0, alpha within [0, 1]), no heap operation while rendering (in every pass), a pure trace, the temporal support (an image's instant renders and traces alike under every shutter of the matrix and at another of its rates, the box rendering its instant alone, section 11), and any instant (instants on no image grid, to the largest terms, render and trace as an image's do). The matrix also holds those shutters and instants. Each law is proven to catch a box that breaks it, and each dimension of the matrix to matter (a box broken only at its last rate, width or height is caught), as the random cases are (a box broken only at a rate, a size or an index the matrix does not hold is caught). Every box calls the laws in its own tests: a convention, reviewed, until the registry of section 15 lists the visual boxes, as the audio boxes' does (#35 step 23).
 
 **Why.** Every box is held to the same bar, and a law that cannot fail proves nothing.
 
@@ -116,7 +119,7 @@ What the first version of the visual library does not have, each deferred to the
 **Decision.** A visual box renders an **instant**, an exact rational number of seconds, not an image index: `render(at, …)`. The image rate is not the box's: it lives in the **render context**, which belongs to an output, or to a region of a patch that runs at its own rate (section 12), and which the box is given with the instant; so one box serves contexts of different rates. Image `n` of a context at rate `p / q` is the instant `n × q / p`, as section 2 says.
 
 The context also carries a **shutter**, the share `s` of the image period over which an image integrates, an exact rational in [0, 1]; image `n` then shows the average of what the boxes show over `[t, t + s × period)`. It is configurable per output: 0 (point sampling, section 2) by default for live work, ½ as the editing and offline preset. Each box declares its **temporal support**:
-- **point** (the default): it renders an instant only, and a context with a shutter above 0 refuses such a box, with a cause, rather than drop the blur unsaid;
+- **point** (the default): it renders an instant only; given an open shutter, a sequence refuses such a box, with its cause, rather than drop the blur unsaid, and called directly the box reads neither the shutter nor the rate;
 - **exact interval**: it integrates over the interval exactly; claimed for a box only once shown on its subpixel grid (the square's coverage over a linear sweep is piecewise polynomial in time, so its integral is rational, which is to be shown before it is claimed);
 - **sampled**: `K` sub-instants at the exact offsets `t + (k + ½) × s × period / K`, `k` from 0 to `K − 1`, averaged in linear light in a fixed order with a fixed summation, so that the result is the same bits everywhere; `K` is part of the box's proof tier, and shown.
 
@@ -132,7 +135,7 @@ Time is the host's in live work and exact offline: a live host maps its clock to
 
 **Laws.** At shutter 0, every box gives its point bits; a point box is refused by a context with a shutter above 0; a sampled box gives the same bits on every target; two renders of one instant give the same bits, at every rate of the test matrix.
 
-**Status.** Built by #35 step 21: the square, its laws, the corpus format and `visual-gpu`'s call move in one step, with no reference blessed again, which proves that the move changes no bit; the host's log of the images shown, with their instants (`visual-host`'s `ShownLog`), and the law that replays a live session from it bit for bit. The C interface, the drivers and the page call that log with the events, #35 step 15 (section 17).
+**Status.** Built by #35 step 21: the square, its laws and `visual-gpu`'s call move in one step, the corpus keeping its format and its references, none blessed again, which proves that the move changes no bit; the host's log of the images shown, with their instants (`visual-host`'s `ShownLog`), and the law that replays a live session from it bit for bit. The C interface, the drivers and the page call that log with the events, #35 step 15 (section 17).
 
 ## 12. Rates and pull
 

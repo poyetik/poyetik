@@ -4,7 +4,7 @@
 //! `conformance/visual/test-matrix.json` holds the same values for every other reader, and
 //! `conformance/test-matrix.json` those of a hint's tests; a test checks that they stay equal.
 
-use visual_core::{ImageIndex, ImageRate, ImageSize, Shutter};
+use visual_core::{ImageIndex, ImageRate, ImageSize, Instant, Shutter};
 
 /// Image rates, as reduced fractions.
 ///
@@ -39,6 +39,30 @@ pub const IMAGE_INDICES: [u64; 6] = [0, 1, 2, 59, 1_000_000, u64::MAX];
 /// Shutters, as shares of the image period: closed, half open, fully open, and a third, a share
 /// no binary fraction holds (`spec/visual-design.md`, section 11).
 pub const SHUTTERS: [(u32, u32); 4] = [(0, 1), (1, 2), (1, 1), (1, 3)];
+
+/// Instants on no image grid of the matrix, as reduced `(numerator, denominator)` seconds.
+///
+/// A seventh, a numerator near the largest over 7, the largest numerator over a denominator near
+/// the largest, the smallest step over the largest denominator, and a numerator past 2⁶⁴ over a
+/// prime; a box renders any instant, not only an image's (`spec/visual-design.md`, section 11).
+/// Each denominator has a prime factor that divides neither its numerator nor any rate's
+/// numerator (7, 2³¹ − 1, 17, 999 983), so no rate of the matrix reaches it; a test checks it.
+pub const INSTANTS: [(u128, u32); 5] = [
+    (1, 7),
+    ((1 << 96) - 2, 7),
+    ((1 << 96) - 1, u32::MAX - 1),
+    (1, u32::MAX),
+    ((1 << 64) + 1, 999_983),
+];
+
+/// [`INSTANTS`] as checked instants.
+#[must_use]
+pub fn instants() -> Vec<Instant> {
+    INSTANTS
+        .iter()
+        .filter_map(|&(numerator, denominator)| Instant::new(numerator, denominator).ok())
+        .collect()
+}
 
 /// [`SHUTTERS`] as checked shutters.
 #[must_use]

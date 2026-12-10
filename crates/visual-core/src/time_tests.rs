@@ -113,11 +113,7 @@ fn image_n_is_the_instant_n_times_its_period_exactly() {
 #[test]
 fn every_image_of_every_rate_is_an_instant_the_last_one_included() {
     // The largest numerator of any image: the last index times the largest period's numerator.
-    for (top, bottom) in [
-        (u32::MAX, u32::MAX - 1),
-        (4_294_967_295, 4_294_967_294),
-        (1, 1),
-    ] {
+    for (top, bottom) in [(u32::MAX, u32::MAX - 1), (1000, 1), (1, 1)] {
         let at = Instant::of_image(rate(top, bottom), ImageIndex(u64::MAX));
         assert!(
             at.numerator() <= LARGEST,

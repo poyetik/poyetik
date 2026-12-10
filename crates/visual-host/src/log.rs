@@ -8,12 +8,14 @@ use alloc::vec::Vec;
 use visual_core::{ImageIndex, Instant, RenderContext};
 
 /// Images shown one after the other: every image from `first` to `last`, consecutive, at its
-/// context's rate and under its shutter.
+/// context's rate and under its shutter, under one setup.
 ///
 /// A run, not an instant per image, so that a session showing every image in turn, the common
 /// case, is one entry however long it lasts; a dropped, repeated or sought image starts the next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Run {
+    /// The setup the images were shown under ([`ShownLog::restart`]).
+    setup: u64,
     /// The context the images were rendered in.
     context: RenderContext,
     /// The first image shown.
@@ -23,6 +25,13 @@ pub struct Run {
 }
 
 impl Run {
+    /// The setup the images were shown under: how many [`ShownLog::restart`] came before them,
+    /// so that a replay renders them with that setup's boxes and image size.
+    #[must_use]
+    pub const fn setup(&self) -> u64 {
+        self.setup
+    }
+
     /// The context the images were rendered in.
     #[must_use]
     pub const fn context(&self) -> RenderContext {
@@ -50,7 +59,8 @@ impl Run {
 
 /// The images a live host showed, in order, as runs ([`Run`]).
 ///
-/// It holds when each image was shown, not what the boxes were: a change of the patch is an
+/// It holds when each image was shown, and under which setup ([`ShownLog::restart`]), not what
+/// the boxes or the image size were: what each setup made, like any change of the patch, is an
 /// event, logged with the instant of the image shown when it happened by the events' own log
 /// (`spec/visual-design.md`, section 17, #35 step 15), which a replay reads with this one.
 ///
@@ -63,6 +73,8 @@ pub struct ShownLog {
     runs: Vec<Run>,
     /// The images shown that the memory could not log.
     lost: u64,
+    /// The setups so far ([`ShownLog::restart`]).
+    setups: u64,
 }
 
 impl ShownLog {
@@ -78,11 +90,18 @@ impl ShownLog {
         Self {
             runs: Vec::new(),
             lost: 0,
+            setups: 0,
         }
     }
 
+    /// Starts the next setup: the image size or the boxes may differ from here on, so the next
+    /// image logged starts a run, whatever its context.
+    pub const fn restart(&mut self) {
+        self.setups = self.setups.saturating_add(1);
+    }
+
     /// Logs image `index`, shown in `context`: the last run grows when the image follows its
-    /// last one in the same context, else a run starts.
+    /// last one in the same context and setup, else a run starts.
     pub fn record(&mut self, context: RenderContext, index: ImageIndex) {
         self.record_with(context, index, |runs| runs.try_reserve(1));
     }
@@ -96,6 +115,7 @@ impl ShownLog {
         reserve: fn(&mut Vec<Run>) -> Result<(), TryReserveError>,
     ) {
         if let Some(run) = self.runs.last_mut()
+            && run.setup == self.setups
             && run.context == context
             && run.last.0.checked_add(1) == Some(index.0)
         {
@@ -103,6 +123,7 @@ impl ShownLog {
             return;
         }
         let run = Run {
+            setup: self.setups,
             context,
             first: index,
             last: index,
@@ -126,12 +147,12 @@ impl ShownLog {
         self.lost
     }
 
-    /// Each image shown, in order: its context and its instant, what an offline render needs to
-    /// give its bits again.
-    pub fn shown(&self) -> impl Iterator<Item = (RenderContext, Instant)> {
+    /// Each image shown, in order: its setup ([`Run::setup`]), its context and its instant, what
+    /// an offline render needs, with the setup's boxes and image size, to give its bits again.
+    pub fn shown(&self) -> impl Iterator<Item = (u64, RenderContext, Instant)> {
         self.runs.iter().flat_map(|run| {
-            let context = run.context;
-            run.instants().map(move |at| (context, at))
+            let (setup, context) = (run.setup, run.context);
+            run.instants().map(move |at| (setup, context, at))
         })
     }
 }

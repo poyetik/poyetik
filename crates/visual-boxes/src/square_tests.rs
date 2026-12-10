@@ -496,9 +496,8 @@ fn rejects_a_side_taller_than_the_image() {
     );
 }
 
-/// The coverage of pixel `(column, row)` by the square, in subpixel units of area,
-/// computed independently of the square's code, from `spec/visual-design.md` (sections 4
-/// and 6) in 128-bit integers: the reference each pixel is compared with.
+/// The coverage of pixel `(column, row)` by the square in image `index` at `rate`: its
+/// coverage at the instant `index × q / p` ([`reference_coverage_at`]), left unreduced.
 fn reference_coverage(
     rate: (u32, u32),
     side: u32,
@@ -507,7 +506,24 @@ fn reference_coverage(
     dimensions: (u32, u32),
     pixel: (u32, u32),
 ) -> u128 {
-    // Every operand is below 2^64 and every product below 2^128: checked, never wrong.
+    let seconds = u128::from(index)
+        .checked_mul(u128::from(rate.1))
+        .expect("below 2^96");
+    reference_coverage_at((seconds, rate.0), side, cycle, dimensions, pixel)
+}
+
+/// The coverage of pixel `(column, row)` by the square at the instant `at.0 / at.1` seconds, in
+/// subpixel units of area, computed independently of the square's code, from
+/// `spec/visual-design.md` (sections 4, 6 and 11) in 128-bit integers: the reference each pixel
+/// is compared with. Elapsed cycles: `at.0 × b / (at.1 × a)` for a cycle of `a / b` seconds.
+fn reference_coverage_at(
+    at: (u128, u32),
+    side: u32,
+    cycle: (u32, u32),
+    dimensions: (u32, u32),
+    pixel: (u32, u32),
+) -> u128 {
+    // Every operand is below 2^96 and every product below 2^128: checked, never wrong.
     let times = |left: u128, right: u128| left.checked_mul(right).expect("below 2^128");
     let over = |left: u128, right: u128| left.checked_div(right).expect("a nonzero divisor");
     let plus = |left: u128, right: u128| left.checked_add(right).expect("below 2^128");
@@ -516,11 +532,8 @@ fn reference_coverage(
     let height = times(u128::from(dimensions.1), unit);
     let edge = over(times(height, u128::from(side)), 65_536);
     let travel = width.saturating_sub(edge);
-    let period = times(u128::from(rate.0), u128::from(cycle.0));
-    let elapsed = times(
-        times(u128::from(index), u128::from(rate.1)),
-        u128::from(cycle.1),
-    );
+    let period = times(u128::from(at.1), u128::from(cycle.0));
+    let elapsed = times(at.0, u128::from(cycle.1));
     let within = elapsed.checked_rem(period).expect("a nonzero period");
     let left = over(times(within, travel), period);
     let top = over(height.saturating_sub(edge), 2);
@@ -624,6 +637,58 @@ fn renders_every_pixel_as_its_exact_reference_at_the_extreme_terms() {
                             f64::from(red).to_bits(),
                             expected.to_bits(),
                             "{rate:?} {cycle:?} {width}x{height}, side {side}, image {index}, pixel {at}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn renders_every_pixel_as_its_exact_reference_at_extreme_instants() {
+    // Instants on no image grid as well as on one, up to the largest numerator over the
+    // smallest and a large denominator, where `numerator × b` comes near 2^128 and the position
+    // within a cycle times the travel passes 2^64, the widest row included: every pixel equals
+    // its reference, in a live context (the laws hold its bits alike across the matrix's
+    // contexts).
+    let scale = f64::from(1_u32 << 24_u32).recip();
+    for (numerator, denominator) in [
+        (0, 1),
+        (1, 7),
+        (1, u32::MAX),
+        ((1_u128 << 96_u32) - 2, 7),
+        ((1_u128 << 96_u32) - 1, 1),
+        ((1_u128 << 96_u32) - 1, u32::MAX - 1),
+    ] {
+        let at = Instant::new(numerator, denominator).expect("a valid instant");
+        for cycle in [
+            (4_294_967_295, 1),
+            (1, 4_294_967_295),
+            (4_294_967_295, 4_294_967_291),
+            (1001, 1000),
+        ] {
+            for (width, height) in [(ImageSize::MAX_SIDE, 1), (64, 36), (5, 3)] {
+                for side in [1, 30_000, Square::FULL_SIDE] {
+                    let mut visual = bare(side, cycle);
+                    let size = ImageSize::new(width, height).expect("a valid size");
+                    let mut image = Image::try_new(size).expect("room for the image");
+                    visual.render(at, &RenderContext::live(sixty()), &mut image);
+                    for (pixel, &red) in reds(&image).iter().enumerate() {
+                        let pixel = u32::try_from(pixel).expect("small");
+                        let coverage = reference_coverage_at(
+                            (numerator, denominator),
+                            side,
+                            cycle,
+                            (width, height),
+                            (pixel % width, pixel / width),
+                        );
+                        let expected =
+                            f64::from(u32::try_from(coverage).expect("at most 2^24")) * scale;
+                        assert_eq!(
+                            f64::from(red).to_bits(),
+                            expected.to_bits(),
+                            "{numerator}/{denominator} s, cycle {cycle:?}, {width}x{height}, side {side}, pixel {pixel}"
                         );
                     }
                 }

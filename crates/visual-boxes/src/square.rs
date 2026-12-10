@@ -129,7 +129,8 @@ impl Square {
         // Elapsed cycles: the instant's numerator × the cycle's denominator / (the instant's
         // denominator × the cycle's numerator); only its fractional part matters. The numerator is
         // below 2⁹⁶ and the cycle's denominator below 2³², so the product is below 2¹²⁸: it never
-        // saturates (reached by the extreme-terms tests).
+        // saturates (reached by the extreme-instants test, at the largest numerator and cycle
+        // denominator).
         let elapsed = at
             .numerator()
             .saturating_mul(u128::from(self.cycle.denominator()));

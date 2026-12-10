@@ -189,7 +189,8 @@ impl fmt::Display for Wide {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         /// 10¹⁹, the largest power of ten below 2⁶⁴: a chunk's digits.
         const CHUNK: u128 = 10_000_000_000_000_000_000;
-        // Each chunk is below 10¹⁹, and the highest below 10²: none falls back.
+        // Each chunk is below 10¹⁹, and the highest below 4 (2¹²⁸ − 1 is about 3.4 × 10³⁸):
+        // none falls back.
         let chunk = |value: u128| u64::try_from(value % CHUNK).unwrap_or(0);
         let (low, rest) = (chunk(self.0), self.0 / CHUNK);
         let (middle, high) = (chunk(rest), rest / CHUNK);

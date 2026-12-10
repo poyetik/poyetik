@@ -11,7 +11,7 @@ use proptest::test_runner::{TestCaseError, TestError};
 
 use crate::generate::{rate_terms, small_size, u64_edges};
 use crate::heap_operations_during;
-use crate::matrix::{image_indices, image_rates, image_sizes, shutters};
+use crate::matrix::{image_indices, image_rates, image_sizes, instants, shutters};
 use crate::runner::runner;
 
 /// The random cases of [`check_laws`] beyond the matrix: each a rate, a size and up to
@@ -90,23 +90,23 @@ fn render_into(
         &RenderContext::live(rate),
         visual,
         image,
-        index,
+        Instant::of_image(rate, index),
         at,
         how,
     )
 }
 
-/// [`render_into`] in `context`: image `index` of its rate, under its shutter.
+/// [`render_into`] at `instant` in `context`, which may be another rate's or have its shutter
+/// open, and `instant` on no image grid.
 fn render_in(
     seams: Seams,
     context: &RenderContext,
     visual: &mut dyn VisualBox,
     image: &mut Image,
-    index: ImageIndex,
+    instant: Instant,
     at: &str,
     how: &str,
 ) -> Result<(), String> {
-    let instant = Instant::of_image(context.rate(), index);
     let operations = (seams.count)(&mut || visual.render(instant, context, image))
         .map_err(|error| format!("{error} while rendering{how} at {at}"))?;
     if operations == 0 {
@@ -475,41 +475,151 @@ fn check_at(
         }
     }
     check_alone(make, seams, rate, size, &references)?;
-    // Last, so that a box breaking another law is refused by that law's name first.
-    check_shutters(make, seams, rate, size, &references)?;
+    check_contexts(make, seams, rate, size, &references)?;
     Ok(references.into_iter().map(|(_, image)| image).collect())
 }
 
-/// Checks the temporal support law at one rate and size: every box renders its instant alone
-/// (the only temporal support there is, `spec/visual-design.md`, section 11), so one instance's
-/// bits under every shutter of the matrix are `references`' bits, rendered under a closed one,
-/// and a box reading the shutter is refused.
-fn check_shutters(
+/// The contexts an image's instant is rendered in besides its own: its rate under every shutter
+/// of the matrix, and the matrix's next rate (its first after the last, or for a rate it does not
+/// hold), its shutter closed, so that over the matrix's rates every neighbor pair is compared.
+fn other_contexts(rate: ImageRate) -> Vec<RenderContext> {
+    let rates = image_rates();
+    let next = rates
+        .iter()
+        .position(|&held| held == rate)
+        .and_then(|at| rates.get(at.saturating_add(1)))
+        .or_else(|| rates.first())
+        .copied()
+        .unwrap_or(rate);
+    shutters()
+        .into_iter()
+        .map(|shutter| RenderContext::new(rate, shutter))
+        .chain([RenderContext::live(next)])
+        .collect()
+}
+
+/// What `context` is, for a law's message: its rate and its shutter.
+fn describe(context: &RenderContext) -> String {
+    let (rate, shutter) = (context.rate(), context.shutter());
+    format!(
+        "rate {}/{}, shutter {}/{}",
+        rate.numerator(),
+        rate.denominator(),
+        shutter.numerator(),
+        shutter.denominator()
+    )
+}
+
+/// Checks the temporal support law at one rate and size: every box renders its instant alone (the
+/// only temporal support there is, `spec/visual-design.md`, section 11), so one instance renders
+/// each image's instant in every context of [`other_contexts`] with `references`' bits, rendered
+/// in the rate's live context, and traces each point as there, with no heap operation; a box
+/// reading the context's rate or shutter is refused.
+///
+/// It runs after every other law of [`check_at`], then runs [`check_instants`], so that a box
+/// breaking another law is refused by that law's name first.
+fn check_contexts(
     make: &Factory<'_>,
     seams: Seams,
     rate: ImageRate,
     size: ImageSize,
     references: &[(ImageIndex, Image)],
 ) -> Result<(), String> {
-    let mut shuttered = make();
+    let mut elsewhere = make();
     for (index, reference) in references {
         let at = place(rate, size, *index);
-        for shutter in shutters() {
-            let (open, period) = (shutter.numerator(), shutter.denominator());
-            let how = format!(", its shutter {open}/{period},");
+        let instant = Instant::of_image(rate, *index);
+        for context in other_contexts(rate) {
+            let named = describe(&context);
+            let how = format!(", in the context of {named},");
             let mut image = allocated(seams, size, &at, &how)?;
             render_in(
                 seams,
-                &RenderContext::new(rate, shutter),
-                shuttered.as_mut(),
+                &context,
+                elsewhere.as_mut(),
                 &mut image,
-                *index,
+                instant,
                 &at,
                 &how,
             )?;
             if !same_bits(&image, reference) {
                 return Err(format!(
-                    "temporal support: a box that renders its instant alone renders other bits under the shutter {open}/{period} at {at}"
+                    "temporal support: a box that renders its instant alone renders other bits in the context of {named} at {at}"
+                ));
+            }
+            for point in points(size) {
+                let own = trace_at_image(elsewhere.as_ref(), rate, *index, point);
+                if elsewhere.trace(instant, &context, point) != own {
+                    return Err(format!(
+                        "temporal support: ({}, {}) traces differently in the context of {named} at {at}",
+                        point.x(),
+                        point.y()
+                    ));
+                }
+            }
+        }
+    }
+    check_instants(make, seams, rate, size)
+}
+
+/// Checks the laws at instants on no image grid ([`instants`]), at one rate's live context and
+/// size: two fresh instances render each with the same bits, finite and over other values, with
+/// no heap operation, and trace each point alike, the first twice; a box renders any instant, not
+/// only an image's.
+fn check_instants(
+    make: &Factory<'_>,
+    seams: Seams,
+    rate: ImageRate,
+    size: ImageSize,
+) -> Result<(), String> {
+    let context = RenderContext::live(rate);
+    let (mut first, mut second) = (make(), make());
+    for instant in instants() {
+        let at = format!(
+            "rate {}/{}, size {}x{}, instant {}/{}",
+            rate.numerator(),
+            rate.denominator(),
+            size.width(),
+            size.height(),
+            instant.numerator(),
+            instant.denominator()
+        );
+        let mut image = allocated(seams, size, &at, "")?;
+        render_in(
+            seams,
+            &context,
+            first.as_mut(),
+            &mut image,
+            instant,
+            &at,
+            "",
+        )?;
+        check_values(&image, &at)?;
+        let mut again = dirty(seams, size, &at, ", a second instance over other values,")?;
+        render_in(
+            seams,
+            &context,
+            second.as_mut(),
+            &mut again,
+            instant,
+            &at,
+            ", a second instance over other values,",
+        )?;
+        if !same_bits(&again, &image) {
+            return Err(format!(
+                "determinism: two fresh instances differ, the second over other values, at {at}"
+            ));
+        }
+        for point in points(size) {
+            // Each instance twice, and the two alike: pure, and the same in every instance.
+            let once = first.trace(instant, &context, point);
+            if first.trace(instant, &context, point) != once
+                || second.trace(instant, &context, point) != once
+            {
+                return Err(format!(
+                    "pure trace: ({}, {}) traces differently at {at}",
+                    point.x(),
+                    point.y()
                 ));
             }
         }

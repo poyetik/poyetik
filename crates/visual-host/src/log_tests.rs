@@ -104,10 +104,11 @@ fn gives_each_image_shown_its_context_and_instant_in_order() {
     for (context, index) in shown {
         log.record(context, ImageIndex(index));
     }
-    let expected: Vec<(RenderContext, Instant)> = shown
+    let expected: Vec<(u64, RenderContext, Instant)> = shown
         .iter()
         .map(|&(context, index)| {
             (
+                0,
                 context,
                 Instant::of_image(context.rate(), ImageIndex(index)),
             )
@@ -123,6 +124,24 @@ fn gives_each_image_shown_its_context_and_instant_in_order() {
         ],
         "a run's own instants"
     );
+}
+
+#[test]
+fn starts_a_run_at_each_setup_whatever_the_context() {
+    let context = live(60, 1);
+    let mut log = ShownLog::new();
+    log.record(context, ImageIndex(4));
+    log.restart();
+    log.record(context, ImageIndex(5));
+    log.record(context, ImageIndex(6));
+    log.restart();
+    log.restart();
+    log.record(context, ImageIndex(7));
+    assert_eq!(spans(&log), vec![(4, 4), (5, 6), (7, 7)], "a run per setup");
+    let setups: Vec<u64> = log.runs().iter().map(Run::setup).collect();
+    assert_eq!(setups, vec![0, 1, 3], "each run's setup");
+    let shown: Vec<u64> = log.shown().map(|(setup, _, _)| setup).collect();
+    assert_eq!(shown, vec![0, 1, 1, 3], "each image's setup");
 }
 
 #[test]

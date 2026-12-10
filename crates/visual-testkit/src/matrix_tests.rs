@@ -4,8 +4,55 @@ use visual_core::{ImageRate, ImageSize};
 
 use super::{
     HINT_DIRECTORIES, HINT_REPOSITORY, HINT_STAGED, IMAGE_INDICES, IMAGE_RATES, IMAGE_SIZES,
-    image_indices, image_rates, image_sizes,
+    INSTANTS, SHUTTERS, image_indices, image_rates, image_sizes, instants, shutters,
 };
+
+#[test]
+fn every_shutter_is_valid_and_both_ends_are_included() {
+    let checked: Vec<(u32, u32)> = shutters()
+        .iter()
+        .map(|shutter| (shutter.numerator(), shutter.denominator()))
+        .collect();
+    assert_eq!(checked, SHUTTERS.to_vec(), "every shutter is valid");
+    assert!(checked.contains(&(0, 1)), "closed");
+    assert!(checked.contains(&(1, 1)), "fully open");
+    assert!(
+        checked.contains(&(1, 3)),
+        "a share no binary fraction holds"
+    );
+}
+
+#[test]
+fn every_instant_is_valid_and_on_no_image_grid_of_the_matrix() {
+    let checked: Vec<(u128, u32)> = instants()
+        .iter()
+        .map(|at| (at.numerator(), at.denominator()))
+        .collect();
+    assert_eq!(checked, INSTANTS.to_vec(), "every instant is valid");
+    assert!(
+        checked.contains(&((1_u128 << 96_u32) - 1, u32::MAX - 1)),
+        "the largest numerator"
+    );
+    assert!(checked.contains(&(1, u32::MAX)), "the largest denominator");
+    // On a rate's grid, an instant times the rate is a whole number of images.
+    for at in instants() {
+        for rate in image_rates() {
+            // Below 2⁹⁶ × 2³² and 2³² × 2³²: neither product overflows.
+            let images = at
+                .numerator()
+                .checked_mul(u128::from(rate.numerator()))
+                .expect("below 2^128");
+            let period = u128::from(at.denominator())
+                .checked_mul(u128::from(rate.denominator()))
+                .expect("below 2^64");
+            assert_ne!(
+                images.checked_rem(period),
+                Some(0),
+                "{at:?} at {rate:?}: off the grid"
+            );
+        }
+    }
+}
 
 #[test]
 fn every_rate_is_valid_and_the_limits_are_included() {
@@ -53,8 +100,29 @@ fn matches_the_shared_json_matrix() {
     let keys: Vec<&String> = json.as_object().expect("a JSON object").keys().collect();
     assert_eq!(
         keys,
-        ["image_indices", "image_rates", "image_sizes"],
+        [
+            "image_indices",
+            "image_rates",
+            "image_sizes",
+            "instants",
+            "shutters"
+        ],
         "every key is read here"
+    );
+    assert_eq!(
+        json["shutters"],
+        serde_json::json!(SHUTTERS),
+        "same shutters"
+    );
+    // Numerators past 2⁶⁴, as decimal strings, so that no reader rounds them.
+    let as_text: Vec<[String; 2]> = INSTANTS
+        .iter()
+        .map(|(numerator, denominator)| [numerator.to_string(), denominator.to_string()])
+        .collect();
+    assert_eq!(
+        json["instants"],
+        serde_json::json!(as_text),
+        "same instants"
     );
     assert_eq!(
         json["image_rates"],

@@ -7,6 +7,7 @@ extern crate alloc;
 
 use alloc::format;
 use alloc::string::ToString;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use visual_boxes::{BoxError, Square};
@@ -664,15 +665,21 @@ fn show_live(view: &mut View, indices: &[u64]) -> Vec<Vec<u32>> {
         .collect()
 }
 
-/// Renders every image of `view`'s log offline, with a fresh square of the terms every test
-/// sets up ([`set_up`]) at `size`, and returns the bits of each, in order.
-fn replay(view: &View, size: ImageSize) -> Vec<Vec<u32>> {
-    let mut square = Square::new(39_322, Seconds::new(1001, 1000).expect("a valid cycle"))
-        .expect("a valid side");
-    let mut image = Image::try_new(size).expect("room for the image");
+/// Renders every image of `view`'s log offline, each with a fresh square of the terms of its
+/// setup, `setups[n - 1]` for setup `n` (its image size and side; the cycle every test sets up,
+/// 1001/1000 s), and returns the bits of each, in order.
+fn replay(view: &View, setups: &[(ImageSize, u32)]) -> Vec<Vec<u32>> {
+    let cycle = Seconds::new(1001, 1000).expect("a valid cycle");
     view.log()
         .shown()
-        .map(|(context, at)| {
+        .map(|(setup, context, at)| {
+            let (image_size, square_side) = *usize::try_from(setup)
+                .ok()
+                .and_then(|after| after.checked_sub(1))
+                .and_then(|slot| setups.get(slot))
+                .expect("a setup logged");
+            let mut square = Square::new(square_side, cycle).expect("a valid side");
+            let mut image = Image::try_new(image_size).expect("room for the image");
             square.render(at, &context, &mut image);
             image.values().iter().map(|value| value.to_bits()).collect()
         })
@@ -682,7 +689,8 @@ fn replay(view: &View, size: ImageSize) -> Vec<Vec<u32>> {
 #[test]
 fn replays_a_live_session_from_its_log_bit_for_bit() {
     let mut view = View::new();
-    let size = ImageSize::new(7, 5).expect("a valid size");
+    let first = ImageSize::new(7, 5).expect("a valid size");
+    let other = ImageSize::new(9, 4).expect("a valid size");
     // Nothing is shown, so nothing is logged, before a square is set up.
     view.shown(3);
     assert_eq!(view.log().runs().len(), 0, "no square, no log");
@@ -696,9 +704,46 @@ fn replays_a_live_session_from_its_log_bit_for_bit() {
         "valid values"
     );
     live.extend(show_live(&mut view, &[13, 14, 0]));
-    assert_eq!(view.log().runs().len(), 7, "a run per stretch and per rate");
+    // Another side and size at the same rate, from the image that follows: a run of its own.
+    assert_eq!(
+        view.setup(9, 4, (60, 1), 1000, (1001, 1000)),
+        Ok(()),
+        "valid values"
+    );
+    live.extend(show_live(&mut view, &[1, 2]));
+    // A refused setup keeps the square and the setup shown.
+    assert_eq!(
+        view.setup(0, 4, (60, 1), 1000, (1001, 1000)),
+        Err(SetupError::Size(VisualError::InvalidImageSize {
+            width: 0,
+            height: 4
+        })),
+        "no width"
+    );
+    live.extend(show_live(&mut view, &[3]));
+    let runs: Vec<(u64, u64, u64)> = view
+        .log()
+        .runs()
+        .iter()
+        .map(|run| (run.setup(), run.first().0, run.last().0))
+        .collect();
+    assert_eq!(
+        runs,
+        vec![
+            (1, 10, 12),
+            (1, 14, 14),
+            (1, 14, 14),
+            (1, 2, 2),
+            (1, u64::MAX, u64::MAX),
+            (2, 13, 14),
+            (2, 0, 0),
+            (3, 1, 3)
+        ],
+        "a run per stretch and per setup"
+    );
     assert_eq!(view.log().lost(), 0, "nothing lost");
-    assert_eq!(replay(&view, size), live, "the images shown, again");
+    let setups = [(first, 39_322), (first, 39_322), (other, 1000)];
+    assert_eq!(replay(&view, &setups), live, "the images shown, again");
 }
 
 #[test]
@@ -720,7 +765,7 @@ fn replays_any_session_from_its_log_bit_for_bit() {
         visual_testkit::proptest::prop_assert!(set_up(&mut view), "valid values");
         let live = show_live(&mut view, &indices);
         visual_testkit::proptest::prop_assert_eq!(view.log().shown().count(), indices.len());
-        visual_testkit::proptest::prop_assert_eq!(replay(&view, size), live);
+        visual_testkit::proptest::prop_assert_eq!(replay(&view, &[(size, 39_322)]), live);
         Ok(())
     });
     assert_eq!(found, Ok(()), "{found:?}");

@@ -309,6 +309,8 @@ impl View {
             Ok(shown) => {
                 self.shown = Some(shown);
                 self.message = Message::EMPTY;
+                // Another square or size from here on: no run of the log spans it.
+                self.log.restart();
                 Ok(())
             }
             Err(error) => {
