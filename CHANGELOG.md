@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-10
+
 ### Added
 
 - The shared ESLint policy refuses every member of the platform that parses a string as HTML into a live document, in every package, test code included (`RAW_HTML_SINKS`, one table from which the selectors are made, each member broken by a policy fixture): `innerHTML`, `outerHTML` and an iframe's `srcdoc` assigned, `insertAdjacentHTML`, `setHTMLUnsafe` and `createContextualFragment` called, the document's `write` and `writeln`, and React's `dangerouslySetInnerHTML` and `srcDoc`, so that patch text, which the editor is to show, and any other text from data reaches a page as text or as elements built one by one; parsing into an inert document (`DOMParser`) stays allowed. The playground's and the roadmap's tests that set markup through `innerHTML` build their elements, or parse through `DOMParser`, instead. The playground's Content Security Policy requires Trusted Types for scripts (`require-trusted-types-for 'script'`), so that a string given to such a sink is refused by the browser as well, which an end-to-end test shows on every browser project: the assignment throws, the violation is reported, and text set as text goes through (#24 step 185).

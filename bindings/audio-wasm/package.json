@@ -2,7 +2,7 @@
   "name": "@poyetik/audio-wasm",
   "private": true,
   "license": "MIT OR Apache-2.0",
-  "version": "0.34.0",
+  "version": "0.35.0",
   "type": "module",
   "description": "The engine in browsers (AudioWorklet) and in Node",
   "exports": {
