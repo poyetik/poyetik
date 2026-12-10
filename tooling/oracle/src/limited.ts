@@ -302,21 +302,31 @@ export function slowStall(rate: number): number {
 
 /**
  * The frames after `settled - 1` from which both release stages are at most
- * `steady + error`, after an onset whose largest need is `onset` (steps 4 and 5 of
- * {@link limitedPlan}); 0 when the onset needs no more than the steady sine. The fast stage
- * decays from at most `onset + error` by `k_f` a frame; the slow stage rises toward the onset
- * to at most `(onset + error)·(1 - k_s^settled)` by frame `settled - 1`, then falls toward a
- * held need of at most `steady`, its excess above `steady` contracted by its keep a frame
- * ({@link slowFallKeep}), less the stall its roundings can leave ({@link slowStall}, part of
- * `error`); each takes the fewest whole frames that bring it within `steady + error`.
+ * `steady + error - ρ'` ({@link afterStages}: the Hann mean and the gain round after them),
+ * after an onset whose largest need is `onset` (steps 4 and 5 of {@link limitedPlan}); 0 when
+ * the onset needs no more than the steady sine. The held need they fall toward is at most
+ * `steady + D`, `D` (`heldExcess`) 0 where it is provably zero ({@link heldIsZero}), else
+ * `D_b = error - ρ' - σ - t`, all the error the need itself can carry. The fast stage decays
+ * from at most `onset + error` by `k_f` a frame, to `steady + error - ρ'`. The slow stage rises
+ * toward the onset to at most `(onset + error)·(1 - k_s^settled)` by frame `settled - 1`, then
+ * falls toward the held need, its excess `a - D` above it contracted by its keep a frame
+ * ({@link slowFallKeep}) and its roundings able to hold it `σ` above ({@link slowStall}): it is
+ * within once `(a - D)⁺·k^j ≤ D_b - D + t`, `t` the remainder the error holds for it
+ * ({@link releaseRemainder}). Each takes the fewest whole frames; the later decides.
  */
-export function released(onset: number, steady: number, error: number, rate: number, settled: number): number {
+export function released(onset: number, steady: number, error: number, rate: number, settled: number, lookahead: number, heldExcess: number): number {
   if (!(onset > steady)) {
     return 0;
   }
-  const fast = Math.ceil(Math.log((onset + error) / (steady + error)) / -Math.log(fastKeep(rate)));
-  const above = (onset + error) * (1 - slowKeep(rate) ** settled) - steady;
-  const room = error - slowStall(rate);
+  // Both stages end at least ρ' below the steady need plus the error: the Hann mean and the
+  // gain round after them.
+  const target = steady + error - afterStages(lookahead);
+  const fast = Math.ceil(Math.log((onset + error) / target) / -Math.log(fastKeep(rate)));
+  // The slow stage's excess above the held need it falls toward, steady + D, and the room it
+  // must fall within: D_b - D + t, D_b the most the held need can exceed steady.
+  const largest = error - afterStages(lookahead) - slowStall(rate) - releaseRemainder(lookahead);
+  const above = (onset + error) * (1 - slowKeep(rate) ** settled) - steady - heldExcess;
+  const room = largest - heldExcess + releaseRemainder(lookahead);
   // An excess at or below its room (even below zero) takes no frame: the logarithm of 1.
   const slow = Math.ceil(Math.log(Math.max(above, room) / room) / -Math.log(slowFallKeep(rate)));
   return Math.max(fast, slow);
@@ -425,6 +435,37 @@ export function controlRounding(lookahead: number): number {
 }
 
 /**
+ * The share of the control error the engine spends after the release stages, absolute: the
+ * Hann mean's and the gain's roundings, `43·L·u` of the rounding `ρ = (43L + 3)·u`
+ * ({@link controlRounding}), the need's own `3u` being before the stages. Both stages must end
+ * at least that far below the steady need plus the error.
+ */
+export function afterStages(lookahead: number): number {
+  return 43 * lookahead * UNIT;
+}
+
+/**
+ * The remainder `t` the control error holds for the release stages to end within, absolute:
+ * the held need can sit above the steady need by all the rest of the error, so without it no
+ * finite frame brings the slow stage back within (catch-up run 10, analysis N01, C02). Chosen
+ * as `ρ` ({@link controlRounding}): it widens every allowance by `A·ρ`, about 4e-13 at the
+ * longest lookahead, and gives the slow stage's return a finite start.
+ */
+export function releaseRemainder(lookahead: number): number {
+  return controlRounding(lookahead);
+}
+
+/**
+ * Whether the held need is exactly zero once the onset has left the window: every estimate of
+ * the steady sine, at most its peak `peak` plus the estimate's error `error`, lies at or below
+ * the engine's ceiling, the oracle's lowered by `4u` (the engine's own rounding of it). Taken
+ * at the largest error over the formats, so that it holds for every one.
+ */
+export function heldIsZero(peak: number, error: number): boolean {
+  return peak + error <= ceiling() * (1 - 4 * UNIT);
+}
+
+/**
  * The error of the need the engine computes, absolute, for a sine of `amplitude` rendered
  * in `format` over `frames` frames, through `interpolator` with a lookahead of `lookahead`
  * frames at `rate`, each rounding step with the precision it runs in (the control path from
@@ -436,10 +477,12 @@ export function controlRounding(lookahead: number): number {
  *   quotient and sum with the margin, the mean within `(43·L - 2)·u·V` with every value
  *   `V ≤ 1 + 2^-30`, and the gain's rounding);
  * - the slow stage's one-pole, two roundings a frame contracted by its keep, `2u` over its
- *   step, `2u·(τ + 1)` with `τ` the release in frames.
+ *   step, `2u·(τ + 1)` with `τ` the release in frames;
+ * - the remainder `t` ({@link releaseRemainder}) the release stages end within, beyond the
+ *   held need's own excess (step 5 of {@link limitedPlan}).
  */
 export function controlError(interpolator: Interpolator, amplitude: number, frames: number, format: RenderFormat, lookahead: number, rate: number, cables = 1): number {
-  return estimateError(interpolator, amplitude, frames, format, cables) / ceiling() + controlRounding(lookahead) + slowStall(rate);
+  return estimateError(interpolator, amplitude, frames, format, cables) / ceiling() + controlRounding(lookahead) + slowStall(rate) + releaseRemainder(lookahead);
 }
 
 /**
@@ -499,16 +542,21 @@ export function limitedError(within: Range, allowed: Allowance): number {
  * 3. from `T1 = T - 2 + W` on, the window holds no onset need: the held need lies between
  *    `need(A·R)` and `steady`;
  * 4. the fast stage keeps the largest of the held need and its own decay, `k_f` per frame:
- *    it is at most `steady + ε` from `T1 - 1 + j_f` on, `j_f` the fewest frames with
- *    `(onset + ε)·k_f^j_f ≤ steady + ε` (0 when the onset needs no more than the steady sine),
- *    `k_f` raised by `4u` for its own rounding;
+ *    it is at most `steady + ε - ρ'` from `T1 - 1 + j_f` on, `j_f` the fewest frames with
+ *    `(onset + ε)·k_f^j_f ≤ steady + ε - ρ'` (0 when the onset needs no more than the steady
+ *    sine), `k_f` raised by `4u` for its own rounding, `ρ'` ({@link afterStages}) left for the
+ *    Hann mean and the gain, which round after the stages;
  * 5. the slow stage, a one-pole of the release toward the held need, reaches at most
  *    `(onset + ε)·(1 - k_s^T1)` by `T1 - 1` (`k_s` lowered by `4u`), then falls toward a held
- *    need of at most `steady`: its excess `a` above `steady` contracts by `k_s` raised by `4u`
- *    a frame, and its roundings can stall it `2u·(τ + 1)` above (part of `ε`), so it is at
- *    most `steady + ε` from `T1 - 1 + j_s` on, `j_s` the fewest frames with
- *    `a·k_s^j_s ≤ ε - 2u·(τ + 1)`; the released reduction, the larger of both stages, from
- *    `T1 - 1 + j` on, `j = max(j_f, j_s)` ({@link released});
+ *    need of at most `steady + D`, `D` 0 where the held need is provably zero (the steady peak
+ *    plus the largest estimate error at or below the ceiling, {@link heldIsZero}) and otherwise
+ *    `D_b = ε - ρ' - σ - t`: its excess `a - D` contracts by `k_s` raised by `4u` a frame, and
+ *    its roundings can stall it `2u·(τ + 1)` above (`σ`, part of `ε`), so it is at most
+ *    `steady + ε - ρ'` from `T1 - 1 + j_s` on, `j_s` the fewest frames with
+ *    `(a - D)⁺·k_s^j_s ≤ D_b - D + t`, `t` the remainder `ε` holds for it
+ *    ({@link releaseRemainder}); the released reduction, the larger of both stages, from
+ *    `T1 - 1 + j` on, `j = max(j_f, j_s)` ({@link released}). Every condition is hardest at the
+ *    smallest error, so a start derived there holds for every format;
  * 6. the Hann smoothing averages the last `L` released reductions: the gain is within its
  *    range from `T1 - 1 + j + L - 1` on, and the output holds the sine from the latency on:
  *    the measurement starts at the later of both;
@@ -536,7 +584,14 @@ export function limitedPlan(output: ProtectedOutput, rate: number, frames: numbe
   const settled = taps - 2 + span;
   // The smallest error: the fast stage released to within it is released to within every
   // larger one, so the start holds for every format (step 4).
-  const decayed = released(onset, steady, Math.min(...RENDER_FORMATS.map(errorOf)) + margin, rate, settled);
+  // The smallest error: every condition of the release is hardest there, so the start holds
+  // for every format. The held need is zero only if even the largest error leaves the steady
+  // peak below the ceiling; otherwise it may exceed steady by all but ρ', σ and t of the error.
+  const smallest = Math.min(...RENDER_FORMATS.map(errorOf)) + margin;
+  const peak = Math.abs(sine.amplitude) * read.high;
+  const zero = steady === 0 && heldIsZero(peak, Math.max(...RENDER_FORMATS.map((format) => estimateError(interpolator, sine.amplitude, frames, format, sine.cables ?? 1))));
+  const excess = zero ? 0 : smallest - afterStages(lookahead) - slowStall(rate) - releaseRemainder(lookahead);
+  const decayed = released(onset, steady, smallest, rate, settled, lookahead, excess);
   const delay = lookahead + delayOf(interpolator);
   const start = Math.max(delay, settled - 1 + decayed + lookahead - 1);
   const measured = Math.min(frames - start, MAX_FRAMES);
