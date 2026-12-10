@@ -852,10 +852,9 @@ async function clockNow(page: Page): Promise<number> {
 
 /**
  * Whether each engine closes a context whose audio clock has not moved yet when asked to:
- * Playwright's WebKit left such a context running, its close pending, for at least 30 s
- * (seen 2026-12-08 on macOS, in repeated runs of the cancel below: every context closed with
- * its clock at 0 s stayed running; one whose clock had moved, to 0.0029 s, closed), so a
- * cancel there is proven by the close it asks for, not by the context's state.
+ * Playwright's WebKit may leave it running, its close pending (`spec/limitations.md`, "A
+ * context closed before its clock moved, in WebKit", seen in runs of the cancel below), so
+ * a cancel there is proven by the close it asks for, not by the context's state.
  */
 const CLOSES_UNRENDERED: Readonly<Record<Engine, boolean>> = { chromium: true, firefox: true, webkit: false };
 

@@ -1,7 +1,7 @@
 import { loadPatch } from "@poyetik/audio-wasm/web";
 import { afterEach, assert, beforeEach, describe, expect, test, vi } from "vitest";
 import { SINE_440 } from "../src/sine.ts";
-import { CLOCK_POLL_MS, CLOCK_READS, ENGINE_RATES, EnginePlayer, explain, missing, type Environment, type Failure, type Missing, type PlayerState } from "../src/player.ts";
+import { CLOCK_POLL_MS, CLOCK_READS, CLOSE_WAIT_MS, ENGINE_RATES, EnginePlayer, explain, missing, type Environment, type Failure, type Missing, type PlayerState } from "../src/player.ts";
 import { CAPABLE, FakeContext, FakeGainNode, READY, WASM, flush, lastContext, log, playerOptions, processor, holdFetch, paramReads, resetFakes, signals, stopPlaying, stubFetch, workletNode } from "./fakes.ts";
 import { SAMPLE_RATES } from "./matrix.ts";
 
@@ -563,6 +563,66 @@ describe("EnginePlayer", () => {
     await flush();
     return { starting, context };
   }
+
+  test("waits 1 s at most for the browser to close a context", () => {
+    expect(CLOSE_WAIT_MS).toBe(1000);
+  });
+
+  /** Whether `promise` has settled, after the callbacks already due have run. */
+  async function settled(promise: Promise<void>): Promise<boolean> {
+    let done = false;
+    void promise.then(() => {
+      done = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    return done;
+  }
+
+  test.each(["cancel", "stop"] as const)("settles a %s after 1 s when the browser never closes the context, stopped at once, and starts again", async (by) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    FakeContext.closesNever = true;
+    const player = new EnginePlayer(playerOptions());
+    if (by === "stop") {
+      await player.start();
+    } else {
+      void player.start();
+    }
+    const stopping = player.stop();
+    lastContext()?.advance(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([player.state(), log.at(-1), lastContext()?.state]).toStrictEqual([{ kind: "stopped" }, "close, never settled", by === "stop" ? "running" : "suspended"]);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(await settled(stopping)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await settled(stopping)).toBe(true);
+    // A new start opens a new context, and plays.
+    FakeContext.closesNever = false;
+    await player.start();
+    expect([player.state(), FakeContext.created.length]).toStrictEqual([{ kind: "playing" }, 2]);
+  });
+
+  test("settles a failure's end after 1 s when the browser never closes the context, failed at once", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    FakeContext.closesNever = true;
+    const player = new EnginePlayer(playerOptions());
+    await player.start();
+    workletNode("poyetik-engine")?.onprocessorerror?.();
+    lastContext()?.advance(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([player.state(), log.at(-1), vi.getTimerCount()]).toStrictEqual([{ kind: "failed", cause: "engine", detail: "Error: the engine processor failed" }, "close, never settled", 1]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test("leaves no timer once the browser closed the context", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const player = new EnginePlayer(playerOptions());
+    await player.start();
+    const stopping = player.stop();
+    lastContext()?.advance(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([await settled(stopping), lastContext()?.state, vi.getTimerCount()]).toStrictEqual([true, "closed", 0]);
+  });
 
   test("reads the audio clock 50 times at most, 20 ms apart while the timers run on time", () => {
     expect([CLOCK_POLL_MS, CLOCK_READS]).toStrictEqual([20, 50]);

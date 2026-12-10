@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The cache of CI's copy of the snapshot's packages (`system_packages`) restores, on a runner image that has no copy of its own, the newest copy of an earlier image of the same snapshot and packages (`restore-keys`, the key without the image), and `apt-install` fetches only the files it lacks. So the weekly change of image no longer needs snapshot.ubuntu.com; only a cache evicted or never saved does.
 
+### Fixed
+
+- The playground's player (`EnginePlayer`) waits for the browser to close an audio context at most `CLOSE_WAIT_MS`, so that a stop, a cancel or a failure always settles, where a context Playwright's WebKit never closed (one closed before its clock moved, `spec/limitations.md`) kept its stop waiting.
+
 ## [0.36.2] - 2026-12-10
 
 ## [0.36.1] - 2026-12-10

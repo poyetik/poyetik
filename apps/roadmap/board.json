@@ -1556,7 +1556,7 @@
         },
         {
           "title": "Playground: in Playwright's WebKit, an AudioContext closed while its clock is still at 0 (a start cancelled before it rendered) stays running, its close() pending, for at least 30 s (seen 2026-12-08 on macOS); the player's stop() awaits that close, so it can wait as long. Bound the player's wait on closing a context, so that stop() and cancel always settle while the page already says Stopped, with a unit test whose fake context never settles its close (the state, the next start and every promise of the player still right), and record the behaviour in spec/limitations.md with its date and the runs that showed it.",
-          "done": false
+          "done": true
         },
         {
           "title": "Parse every shared vector exactly in Rust: a test that every float of the shared vector files under spec/ and conformance/ parses through serde_json to the bits of its shortest round-trip form (serde_json's default parser read 1.942890293094024e-14 one ulp off), plus serde_json's float_roundtrip feature on the test readers if cheap",

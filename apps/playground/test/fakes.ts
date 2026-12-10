@@ -299,6 +299,11 @@ export class FakeContext extends EventTarget {
   static readonly reported: unknown[] = [];
   /** When set, `resume` answers only once the test resolves it. */
   static resuming: Promise<undefined> | undefined;
+  /**
+   * Whether `close` never settles, its context still running, as Playwright's WebKit may
+   * leave a context whose clock never moved (`spec/limitations.md`).
+   */
+  static closesNever = false;
 
   /** Logs the resume and moves to {@link FakeContext.resumesTo}; answers at once, or when {@link FakeContext.resuming} is resolved. */
   resume(): Promise<void> {
@@ -322,6 +327,10 @@ export class FakeContext extends EventTarget {
   close(): Promise<void> {
     if (this.state === "closed" || FakeContext.refuses.has("close")) {
       return Promise.reject(new DOMException("already closed", "InvalidStateError"));
+    }
+    if (FakeContext.closesNever) {
+      log.push("close, never settled");
+      return new Promise(() => undefined);
     }
     log.push("close");
     this.state = "closed";
@@ -429,6 +438,7 @@ export function resetFakes(): void {
   FakeContext.created.length = 0;
   FakeContext.resumesTo = "running";
   FakeContext.resuming = undefined;
+  FakeContext.closesNever = false;
   FakeContext.refuses.clear();
   paramReads.value = undefined;
   FakeContext.reported.length = 0;

@@ -234,6 +234,15 @@ export const CLOCK_POLL_MS = 20;
 export const CLOCK_READS = 50;
 
 /**
+ * How long ending a session waits for the browser to close its context, in milliseconds:
+ * past it, the session is over all the same, and the close goes on unawaited. Playwright's
+ * WebKit may leave a context whose clock never moved running, its close pending, for 30 s or
+ * more (`spec/limitations.md`, "The playground's audio contexts"), and a stop or a cancel
+ * must never wait on it.
+ */
+export const CLOSE_WAIT_MS = 1000;
+
+/**
  * `value` when it is a number (finite), else `fallback`: every value the player gives a Web
  * Audio scheduling call that the clock's one reader ({@link audioTime}) has not already
  * checked passes here, since each call throws a `TypeError` ("non-finite") on one that is no
@@ -458,13 +467,21 @@ class Session {
    * context is released. Called once per session: only by whoever detaches it from the
    * player first (a stop, a cancel or a failure). Never rejects: a context that cannot be
    * closed (the browser rejects closing a context it already closed) has nothing left to
-   * do, and the session is already over, so that failure is reported nowhere.
+   * do, and the session is already over, so that failure is reported nowhere. Settles once
+   * the context closed, or after {@link CLOSE_WAIT_MS} when the browser has not closed it
+   * yet, the close going on unawaited.
    */
   async close(): Promise<void> {
     this.#abort.abort();
     this.#tap?.stop();
     // Dropped: a context that cannot be closed has nothing left to do (above).
-    await this.context.close().catch((_unclosable: unknown) => undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, CLOSE_WAIT_MS);
+    });
+    await Promise.race([this.context.close().catch((_unclosable: unknown) => undefined), waited]);
+    // No timer outlives the wait.
+    clearTimeout(timer);
   }
 }
 /** The states, as shared objects: `state()` returns the same object until a change. */
