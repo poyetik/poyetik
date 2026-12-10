@@ -601,6 +601,37 @@ mod tests {
         libm::exp(-1000.0_f64 / (milliseconds * rate))
     }
 
+    /// The fast stage's keep at `rate`, raised by `4u`: the slowest it can release (the
+    /// oracle's `fastKeep`).
+    fn fast_keep(rate: f64) -> f64 {
+        let fast_release =
+            RELEASE_MS * (1.0_f64 - ADAPTIVITY) + (RELEASE_MS / FAST_RELEASE_DIVISOR) * ADAPTIVITY;
+        keep(fast_release, rate) + 4.0_f64 * UNIT
+    }
+
+    /// The slow stage's keep at `rate`, lowered by `4u`: the fastest it can rise (`slowKeep`).
+    fn slow_keep(rate: f64) -> f64 {
+        keep(RELEASE_MS, rate) - 4.0_f64 * UNIT
+    }
+
+    /// The slow stage's keep at `rate`, raised by `4u`: the slowest it can fall
+    /// (`slowFallKeep`).
+    fn slow_fall_keep(rate: f64) -> f64 {
+        keep(RELEASE_MS, rate) + 4.0_f64 * UNIT
+    }
+
+    /// Asserts the release's domain, as the oracle's `released` refuses outside it: an error
+    /// above what the stages leave after them, their stall and the remainder, and a held
+    /// excess from 0 to `D_b`.
+    fn assert_release_domain(error: f64, rate: f64, lookahead: f64, excess: f64) {
+        let edge = after_stages(lookahead) + slow_stall(rate) + release_remainder(lookahead);
+        let largest = error - edge;
+        assert!(
+            error > edge && excess >= 0.0_f64 && excess <= largest,
+            "the release takes an error above {edge} and a held excess from 0 to {largest}: got {error} and {excess}"
+        );
+    }
+
     /// The slow stage's excess above the held need it falls toward, `steady + excess`, by
     /// frame `settled - 1`, the room it must fall within, `D_b - excess + t`, and the frames it
     /// takes to (unrounded, 0 when it is within already).
@@ -611,16 +642,13 @@ mod tests {
         (rate, settled, lookahead): (f64, f64, f64),
         excess: f64,
     ) -> (f64, f64, f64) {
-        let rise = keep(RELEASE_MS, rate) - 4.0_f64 * UNIT;
-        let fall = keep(RELEASE_MS, rate) + 4.0_f64 * UNIT;
-        let above = (onset + error) * (1.0_f64 - libm::pow(rise, settled)) - steady - excess;
+        assert_release_domain(error, rate, lookahead, excess);
+        let above =
+            (onset + error) * (1.0_f64 - libm::pow(slow_keep(rate), settled)) - steady - excess;
         let room =
             held_excess_bound(error, rate, lookahead) - excess + release_remainder(lookahead);
-        let frames = if above > room {
-            libm::log(above / room) / -libm::log(fall)
-        } else {
-            0.0_f64
-        };
+        // An excess at or below its room takes no frame: the logarithm of 1, exactly +0.
+        let frames = libm::log(above.larger(room) / room) / -libm::log(slow_fall_keep(rate));
         (above, room, frames)
     }
 
@@ -634,15 +662,14 @@ mod tests {
         (rate, settled, lookahead): (f64, f64, f64),
         excess: f64,
     ) -> f64 {
-        if onset <= steady {
+        assert_release_domain(error, rate, lookahead, excess);
+        // Written as the oracle's `!(onset > steady)`: a NaN onset takes no release.
+        if onset.partial_cmp(&steady) != Some(core::cmp::Ordering::Greater) {
             return 0.0_f64;
         }
-        let fast_release =
-            RELEASE_MS * (1.0_f64 - ADAPTIVITY) + (RELEASE_MS / FAST_RELEASE_DIVISOR) * ADAPTIVITY;
-        let fast = keep(fast_release, rate) + 4.0_f64 * UNIT;
         let fast_frames = libm::ceil(
             libm::log((onset + error) / (steady + error - after_stages(lookahead)))
-                / -libm::log(fast),
+                / -libm::log(fast_keep(rate)),
         );
         let (_, _, slow_frames) =
             slow_return(onset, steady, error, (rate, settled, lookahead), excess);
@@ -984,7 +1011,7 @@ mod tests {
                 ));
             }
             if slow_frames > 0.0_f64 {
-                let fall = -libm::log(keep(RELEASE_MS, input.rate) + 4.0_f64 * UNIT);
+                let fall = -libm::log(slow_fall_keep(input.rate));
                 let relative = (above_bound / above + largest_error_bound / room + 4.0_f64 * UNIT)
                     / fall
                     + slow_frames * (8.0_f64 * UNIT / fall + 4.0_f64 * UNIT);
@@ -1002,9 +1029,7 @@ mod tests {
         );
         // The frames the fast stage takes, rounded up, when it has any to take.
         if onset > steady {
-            let fast_release = RELEASE_MS * (1.0_f64 - ADAPTIVITY)
-                + (RELEASE_MS / FAST_RELEASE_DIVISOR) * ADAPTIVITY;
-            let falling = -libm::log(keep(fast_release, input.rate) + 4.0_f64 * UNIT);
+            let falling = -libm::log(fast_keep(input.rate));
             let target = steady + smallest - after_stages(lookahead);
             let ratio = libm::log((onset + smallest) / target);
             let ratio_bound = (onset_bound + largest_error_bound) / (onset + smallest)
@@ -1268,6 +1293,45 @@ mod tests {
                 other.clone()
             }
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "the release takes an error above")]
+    fn refuses_an_error_at_the_slow_stage_s_stall_and_what_the_stages_leave_after_them() {
+        // The edge at 48 kHz and 72 frames: ρ' + σ + t, 15,797 units of 2^-53.
+        let edge = 15_797.0_f64 * UNIT;
+        let _frames = released(
+            1.0_f64,
+            0.0_f64,
+            edge,
+            (48_000.0_f64, 84.0_f64, 72.0_f64),
+            0.0_f64,
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "the release takes an error above")]
+    fn refuses_a_held_excess_above_its_largest() {
+        let _return = slow_return(
+            1.0_f64,
+            0.0_f64,
+            1e-3_f64,
+            (48_000.0_f64, 84.0_f64, 72.0_f64),
+            1e-3_f64,
+        );
+    }
+
+    #[test]
+    fn takes_no_release_for_an_onset_not_above_steady_a_nan_one_included() {
+        let at = (48_000.0_f64, 84.0_f64, 72.0_f64);
+        assert_eq!(
+            released(f64::NAN, 0.0_f64, 1e-3_f64, at, 0.0_f64).to_bits(),
+            0_u64
+        );
+        assert_eq!(
+            released(0.5_f64, 0.5_f64, 1e-3_f64, at, 0.0_f64).to_bits(),
+            0_u64
+        );
     }
 
     #[test]
