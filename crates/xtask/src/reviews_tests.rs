@@ -414,6 +414,14 @@ fn refuses_stryker_configurations_that_hide_mutants() {
         Ok(()),
         "nothing hidden"
     );
+    assert_eq!(
+        crate::stryker_config_gate(
+            "p",
+            r#"{"dryRunTimeoutMinutes":20,"mutate":["src/**/*.ts"],"reporters":["json"]}"#
+        ),
+        Ok(()),
+        "a bound on the initial run, which hides no mutant"
+    );
     let hiding = r#"{"ignoreStatic":true,"mutator":{"excludedMutations":["StringLiteral"]},"mutate":["src/**/*.ts","!src/x.ts"],"reporters":["html"]}"#;
     assert_eq!(
         crate::stryker_config_gate("p", hiding),

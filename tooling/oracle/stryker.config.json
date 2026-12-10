@@ -19,6 +19,7 @@
     "break": 100
   },
   "coverageAnalysis": "perTest",
+  "dryRunTimeoutMinutes": 20,
   "tempDirName": ".stryker-tmp",
   "plugins": [
     "@stryker-mutator/vitest-runner"

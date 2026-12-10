@@ -606,12 +606,16 @@ pub fn package_order_gate(manifests: &[(Package, &str)]) -> Result<(), Failure> 
     step_verdict(problems)
 }
 
-/// The keys a Stryker configuration may use: none of them hides a mutant. Any other key
-/// (`ignoreStatic`, `mutator.excludedMutations`, `ignorers` …) could, and is refused.
-pub const STRYKER_KEYS: [&str; 11] = [
+/// The keys a Stryker configuration may use: none of them hides a mutant.
+///
+/// Any other key (`ignoreStatic`, `mutator.excludedMutations`, `ignorers` …) could, and is
+/// refused. `dryRunTimeoutMinutes` bounds the initial test run alone: a run it ends fails, so it can
+/// never let a mutant pass (the oracle's value and its measurement: `crates/xtask/README.md`).
+pub const STRYKER_KEYS: [&str; 12] = [
     "$schema",
     "coverageAnalysis",
     "disableTypeChecks",
+    "dryRunTimeoutMinutes",
     "ignorePatterns",
     "mutate",
     "plugins",
