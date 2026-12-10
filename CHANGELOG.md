@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The playground's player (`EnginePlayer`) waits for the browser to close an audio context at most `CLOSE_WAIT_MS`, so that a stop, a cancel or a failure always settles, where a context Playwright's WebKit never closed (one closed before its clock moved, `spec/limitations.md`) kept its stop waiting.
+- The playground's player (`EnginePlayer`) waits for the browser to close an audio context at most `CLOSE_WAIT_MS` while the page's timers run on time, so that a stop, a cancel or a failure always settles, where a context Playwright's WebKit left unclosed for 30 s or more (one closed before its clock moved, `spec/limitations.md`) kept its stop waiting.
 
 ## [0.36.2] - 2026-12-10
 

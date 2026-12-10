@@ -571,9 +571,15 @@ describe("EnginePlayer", () => {
   /** Whether `promise` has settled, after the callbacks already due have run. */
   async function settled(promise: Promise<void>): Promise<boolean> {
     let done = false;
-    void promise.then(() => {
-      done = true;
-    });
+    // Settled either way: a rejection counts as settled, never as an unhandled rejection the runner reports.
+    void promise.then(
+      () => {
+        done = true;
+      },
+      () => {
+        done = true;
+      },
+    );
     await vi.advanceTimersByTimeAsync(0);
     return done;
   }
@@ -582,15 +588,16 @@ describe("EnginePlayer", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     FakeContext.closesNever = true;
     const player = new EnginePlayer(playerOptions());
+    const starting = player.start();
     if (by === "stop") {
-      await player.start();
-    } else {
-      void player.start();
+      await starting;
     }
     const stopping = player.stop();
     lastContext()?.advance(1);
     await vi.advanceTimersByTimeAsync(0);
     expect([player.state(), log.at(-1), lastContext()?.state]).toStrictEqual([{ kind: "stopped" }, "close, never settled", by === "stop" ? "running" : "suspended"]);
+    // The start settles at once, a cancelled one too: it never waits for the close.
+    expect(await settled(starting)).toBe(true);
     await vi.advanceTimersByTimeAsync(999);
     expect(await settled(stopping)).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
@@ -601,7 +608,7 @@ describe("EnginePlayer", () => {
     expect([player.state(), FakeContext.created.length]).toStrictEqual([{ kind: "playing" }, 2]);
   });
 
-  test("settles a failure's end after 1 s when the browser never closes the context, failed at once", async () => {
+  test("fails at once when the browser never closes the context, its close's timer gone after 1 s", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     FakeContext.closesNever = true;
     const player = new EnginePlayer(playerOptions());

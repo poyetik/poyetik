@@ -234,11 +234,12 @@ export const CLOCK_POLL_MS = 20;
 export const CLOCK_READS = 50;
 
 /**
- * How long ending a session waits for the browser to close its context, in milliseconds:
- * past it, the session is over all the same, and the close goes on unawaited. Playwright's
- * WebKit may leave a context whose clock never moved running, its close pending, for 30 s or
- * more (`spec/limitations.md`, "The playground's audio contexts"), and a stop or a cancel
- * must never wait on it.
+ * How long ending a session waits for the browser to close its context, in milliseconds,
+ * while the page's timers run on time (a browser slows a hidden page's timers, and the wait
+ * with them): past it, the session is over all the same, and the close goes on unawaited.
+ * Playwright's WebKit may leave a context whose clock never moved running, its close pending
+ * (`spec/limitations.md`, "A context closed before its clock moved, in WebKit"), and a stop
+ * or a cancel must never wait on it.
  */
 export const CLOSE_WAIT_MS = 1000;
 

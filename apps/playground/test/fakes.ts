@@ -300,7 +300,7 @@ export class FakeContext extends EventTarget {
   /** When set, `resume` answers only once the test resolves it. */
   static resuming: Promise<undefined> | undefined;
   /**
-   * Whether `close` never settles, its context still running, as Playwright's WebKit may
+   * Whether `close` never settles, the context's state unchanged, as Playwright's WebKit may
    * leave a context whose clock never moved (`spec/limitations.md`).
    */
   static closesNever = false;
