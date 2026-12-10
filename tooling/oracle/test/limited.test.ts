@@ -711,6 +711,39 @@ describe("judgeLimited", { timeout: 60_000 }, () => {
     expect(judgeLimited(outward, plan, "binary32")).not.toHaveProperty("problems");
   });
 
+  test.each<[string, number, number, number]>([
+    // Where the slow stage decides the start: 1 kHz from its peak at 48 kHz, as the settling
+    // vectors hold it, to a steady need of zero (0.875) and above one (0.890625), at the
+    // vectors' frames and starts (audio-testkit's plans derive them apart), asserted before a
+    // frame is rendered.
+    ["to a steady need of zero", 0.875, 79_955, 75_859],
+    ["above a steady need", 0.890625, 110_908, 106_812],
+  ])("accepts the model's render where the slow stage decides, %s, in every format, its binary32 estimate read high too", (_case, amplitude, frames, start) => {
+    const sine = { frequency: 1000, amplitude, phase: Math.PI / 2 };
+    const plan = planned(sine, frames);
+    expect(plan.start).toBe(start);
+    const phases = interpolatorOf(OUTPUT.detector).phases;
+    for (const format of RENDER_FORMATS) {
+      const samples = limit((frame) => ideal(sine, 48_000, frame), frames, 48_000, OUTPUT.lookahead, phases, format);
+      expect(judgeLimited(samples, plan, format), format).not.toHaveProperty("problems");
+    }
+    const outward = limit((frame) => ideal(sine, 48_000, frame), frames, 48_000, OUTPUT.lookahead, phases, "binary32", "outward");
+    expect(judgeLimited(outward, plan, "binary32")).not.toHaveProperty("problems");
+  });
+
+  test("fails a render measured before the slow stage has fallen back", () => {
+    // At 0.875 the slow stage's excess stays above the error until frame 65,781 of the model's
+    // render (found by a run, 2026-12-10), about 10,000 frames before the plan's start: judged
+    // from there it fails, from the plan's start it passes. A start from the fast stage alone,
+    // or a slow stage falling at the fast stage's keep, comes thousands of frames earlier.
+    const sine = { frequency: 1000, amplitude: 0.875, phase: Math.PI / 2 };
+    const plan = planned(sine, 79_955);
+    expect(plan.start).toBe(75_859);
+    const samples = rendered(sine, 79_955);
+    expect(judgeLimited(samples, { ...plan, start: 65_781 }, "binary64")).toHaveProperty("problems");
+    expect(judgeLimited(samples, plan, "binary64")).not.toHaveProperty("problems");
+  });
+
   test("fails a render measured before it has settled", () => {
     // From its peak, the onset's need takes the fast stage frames to release: measured from
     // where it starts in two windows after the latency (226), the gain still moves.
