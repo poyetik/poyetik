@@ -433,6 +433,10 @@ describe("validate", () => {
   it.each([
     ["seven characters then text", "<<<<<<<HEAD"],
     ["six characters", "<<<<<< HEAD"],
+    ["six '=' alone", "======"],
+    ["six '|' then a space", "|||||| base"],
+    ["six '>' then a space", ">>>>>> other"],
+    ["one '>' then a space", "> other"],
     ["indented", " ======="],
     ["inside a line", '{"a": "=======" '],
   ])("reads no conflict in a line not marked as a merge marks it, %s: not JSON, restored", (_kind, text) => {
