@@ -474,6 +474,24 @@ export function heldIsZero(peak: number, error: number): boolean {
   return peak + error <= ceiling() * (1 - 4 * UNIT);
 }
 
+/** The largest error of the peak estimate of `sine` over `frames` frames through `interpolator`, over the render formats ({@link estimateError}): what decides whether the held need is zero in every one. */
+export function largestEstimateError(interpolator: Interpolator, sine: Sine, frames: number): number {
+  return Math.max(...RENDER_FORMATS.map((format) => estimateError(interpolator, sine.amplitude, frames, format, sine.cables ?? 1)));
+}
+
+/**
+ * The most the held need can exceed the steady need `steady` once the onset has left the
+ * window, for an error `error` at `rate` and a lookahead of `lookahead` frames: 0 where it is
+ * provably zero (the steady sine needs nothing and its peak `peak` plus the largest estimate
+ * error `largest` lies at or below the ceiling, {@link heldIsZero}), otherwise
+ * `D_b = error - (ρ' + σ + t)`, all the error the need itself can carry, as {@link released}
+ * computes it.
+ */
+export function heldExcessOf(steady: number, peak: number, largest: number, error: number, rate: number, lookahead: number): number {
+  const zero = steady === 0 && heldIsZero(peak, largest);
+  return zero ? 0 : error - (afterStages(lookahead) + slowStall(rate) + releaseRemainder(lookahead));
+}
+
 /**
  * The error of the need the engine computes, absolute, for a sine of `amplitude` rendered
  * in `format` over `frames` frames, through `interpolator` with a lookahead of `lookahead`
@@ -588,7 +606,9 @@ export function limitedPlan(output: ProtectedOutput, rate: number, frames: numbe
   const signal = (frame: number): number => (frame < 0 ? 0 : ideal(sine, rate, frame));
   const taps = interpolator.taps;
   const onset = Math.max(...Array.from({ length: taps - 1 }, (_frame, frame) => need(estimate(interpolator, signal, frame))));
-  const steady = need(Math.abs(sine.amplitude) * read.high);
+  // The steady sine's peak estimate: its need, and whether the held need is zero, read it.
+  const peak = Math.abs(sine.amplitude) * read.high;
+  const steady = need(peak);
   const errorOf = (format: RenderFormat): number => controlError(interpolator, sine.amplitude, frames, format, lookahead, rate, sine.cables ?? 1);
   const settled = taps - 2 + span;
   // The smallest error: the fast stage released to within it is released to within every
@@ -597,9 +617,7 @@ export function limitedPlan(output: ProtectedOutput, rate: number, frames: numbe
   // for every format. The held need is zero only if even the largest error leaves the steady
   // peak below the ceiling; otherwise it may exceed steady by all but ρ', σ and t of the error.
   const smallest = Math.min(...RENDER_FORMATS.map(errorOf)) + margin;
-  const peak = Math.abs(sine.amplitude) * read.high;
-  const zero = steady === 0 && heldIsZero(peak, Math.max(...RENDER_FORMATS.map((format) => estimateError(interpolator, sine.amplitude, frames, format, sine.cables ?? 1))));
-  const excess = zero ? 0 : smallest - afterStages(lookahead) - slowStall(rate) - releaseRemainder(lookahead);
+  const excess = heldExcessOf(steady, peak, largestEstimateError(interpolator, sine, frames), smallest, rate, lookahead);
   const decayed = released(onset, steady, smallest, rate, settled, lookahead, excess);
   const delay = lookahead + delayOf(interpolator);
   const start = Math.max(delay, settled - 1 + decayed + lookahead - 1);
