@@ -531,6 +531,24 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
     expect(typeof short === "string" && short.startsWith("it cannot be measured from frame ")).toBe(true);
   });
 
+  test.each<[string, number, number, boolean]>([
+    // Step 128's own examples, accepted: 0.89, the steady sine needing nothing, and 0.8906,
+    // needing a little, the slow stage falling back to it; each start computed apart by
+    // audio-testkit's plans (limited_plans), never by this oracle.
+    ["0.89, to a steady need of zero", 0.89, 74_202, true],
+    ["0.8906, above a steady need", 0.8906, 106_898, false],
+  ])("waits for the slow stage at %s", (_case, amplitude, start, zero) => {
+    const plan = planOf(1000, amplitude, Math.PI / 2, 130_000);
+    if (typeof plan === "string") {
+      throw new Error(plan);
+    }
+    expect(plan.start).toBe(start);
+    expect(plan.steady === 0).toBe(zero);
+    expect(plan.onset).toBeGreaterThan(plan.steady);
+    const short = planOf(1000, amplitude, Math.PI / 2, 4000);
+    expect(typeof short === "string" && short.startsWith("it cannot be measured from frame ")).toBe(true);
+  });
+
   test("bounds a sine summed from cables by the sum's error, in its start and its allowances", () => {
     // Four full-scale cables at 1 kHz through the precise detector: the plan's allowances are
     // those of the sum's error, each assembled here from the exported bounds with the cables.
@@ -569,7 +587,7 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
   });
 
   test("settles the slow stage below the steady need just short of refusing it", () => {
-    // A little louder than the refused 0.8906: the slow stage's peak falls under the steady need.
+    // A little louder than 0.8906: the slow stage's peak falls under the steady need.
     const plan = planOf(1000, 0.8925, Math.PI / 2, 20_000);
     // Computed apart (Python, its own estimates of the onset, from the smallest error).
     expect(typeof plan === "string" ? plan : plan.start).toBe(10_203);
