@@ -155,6 +155,16 @@ describe("the shared limited-settling vectors", { timeout: 60_000 }, () => {
     expect(SPREAD).toBe(2 ** -40);
   });
 
+  test("holds a vector in each regime of the slow stage's return: to a steady need of zero, and above one", () => {
+    // Each slow release's start lies past its fast stage's: from its peak, the fast stage
+    // releases within a few thousand frames, as the other cases from their peak show.
+    const slow = vectors.filter((vector) => text(vector, "name").includes("-slow-release-"));
+    const fastest = Math.max(...vectors.filter((vector) => text(vector, "name").includes("-from-its-peak-") && !text(vector, "name").includes("-slow-release-")).map((vector) => num(field(vector, "plan"), "start")));
+    expect(slow.filter((vector) => !(num(field(vector, "plan"), "start") > fastest)).map((vector) => text(vector, "name"))).toStrictEqual([]);
+    const regimes = slow.map((vector) => `${num(field(vector, "plan"), "steady") === 0 ? "zero" : "above"} ${String(num(field(vector, "input"), "lookahead_ms"))}`);
+    expect(new Set(regimes)).toStrictEqual(new Set(["zero 1.5", "above 1.5", `above ${String(LOOKAHEAD_MS.highest)}`]));
+  });
+
   test("sweep every rate of the matrix with every detector, both ends of the lookahead, a sine from its peak, and every refusal", () => {
     const accepted = vectors.filter((vector) => field(field(vector, "plan"), "refused") === undefined).map((vector) => field(vector, "input"));
     const swept = new Set(accepted.map((input) => `${String(num(input, "rate"))} ${detector(input)}`));

@@ -130,9 +130,12 @@ function inTurn<T>(values: readonly [T, ...T[]], index: number): T {
  * whole frequency whose period fits the window (its lookahead held so that the window is at
  * most {@link LOWEST_WINDOW} frames), one at 0.43 of the rate and an amplitude of 4, and one
  * at 0.13 of the rate from its peak, at least the lowest that fits its window, the lookaheads
- * taken in turn ({@link LOOKAHEADS}); then a sine whose slow stage decides its start (1 kHz
- * from its peak at an amplitude of 0.875, at 48 kHz: its onset needs a reduction while the
- * steady sine needs none); then one refusal of each kind, at fixed frames.
+ * taken in turn ({@link LOOKAHEADS}); then three sines whose slow stage decides their start, 1 kHz
+ * from its peak, one in each of its return's regimes: at 48 kHz and 1.5 ms, at an amplitude of
+ * 0.875, where the onset needs a reduction and the steady sine none, and at 0.890625, where the
+ * steady sine needs one too, the slow stage falling back to it; and at 8 kHz, 5 ms through the
+ * mastering detector, at 0.90625, the steady sine needing one, where the held need's excess
+ * weighs most (the lookahead longest); then one refusal of each kind, at fixed frames.
  */
 export function chosen(rates: readonly number[]): readonly Chosen[] {
   const cases: Chosen[] = [];
@@ -170,6 +173,16 @@ export function chosen(rates: readonly number[]): readonly Chosen[] {
     {
       name: "48000-standard-slow-release-from-its-peak-1.5ms",
       input: { rate: 48_000, detector: "standard", lookahead_ms: 1.5, frequency: 1000, amplitude: 0.875, phase: Math.PI / 2 },
+      frames: undefined,
+    },
+    {
+      name: "48000-standard-slow-release-above-steady-from-its-peak-1.5ms",
+      input: { rate: 48_000, detector: "standard", lookahead_ms: 1.5, frequency: 1000, amplitude: 0.890625, phase: Math.PI / 2 },
+      frames: undefined,
+    },
+    {
+      name: "8000-mastering-slow-release-above-steady-from-its-peak-5ms",
+      input: { rate: 8000, detector: "mastering", lookahead_ms: LOOKAHEAD_MS.highest, frequency: 1000, amplitude: 0.90625, phase: Math.PI / 2 },
       frames: undefined,
     },
     refused("refused-dc", 48_000, 1, 0, 4000),

@@ -2703,6 +2703,80 @@
       }
     },
     {
+      "name": "48000-standard-slow-release-above-steady-from-its-peak-1.5ms",
+      "input": {
+        "rate": 48000,
+        "detector": "standard",
+        "lookahead_ms": 1.5,
+        "frequency": 1000,
+        "amplitude": 0.890625,
+        "phase": 1.5707963267948966,
+        "frames": 110908
+      },
+      "plan": {
+        "start": 106812,
+        "latency": 78,
+        "frequency": 1000,
+        "within": {
+          "lowest": 0.8903463667898424,
+          "highest": 0.890625
+        },
+        "onset": 0.10666000382600929,
+        "steady": 0.00031285132368583373,
+        "allowances": {
+          "binary64": {
+            "below": 4.184713625234184e-10,
+            "above": 4.1801543057293934e-10
+          },
+          "binary64-as-binary32": {
+            "below": 1.596414157570455e-7,
+            "above": 5.3503402183655214e-8
+          },
+          "binary32": {
+            "below": 0.0000017217796496751727,
+            "above": 0.0000015625562494475793
+          }
+        }
+      }
+    },
+    {
+      "name": "8000-mastering-slow-release-above-steady-from-its-peak-5ms",
+      "input": {
+        "rate": 8000,
+        "detector": "mastering",
+        "lookahead_ms": 5,
+        "frequency": 1000,
+        "amplitude": 0.90625,
+        "phase": 1.5707963267948966,
+        "frames": 22798
+      },
+      "plan": {
+        "start": 18702,
+        "latency": 104,
+        "frequency": 1000,
+        "within": {
+          "lowest": 0.8912509381337456,
+          "highest": 0.8926897790142801
+        },
+        "onset": 0.09846150146222503,
+        "steady": 0.016550688955866966,
+        "allowances": {
+          "binary64": {
+            "below": 1.3236094686116002e-10,
+            "above": 1.32103078912227e-10
+          },
+          "binary64-as-binary32": {
+            "below": 1.5958620906812292e-7,
+            "above": 5.3340560251680355e-8
+          },
+          "binary32": {
+            "below": 0.000004073427401546125,
+            "above": 0.000003913973295656022
+          }
+        }
+      }
+    },
+    {
       "name": "refused-dc",
       "input": {
         "rate": 48000,
