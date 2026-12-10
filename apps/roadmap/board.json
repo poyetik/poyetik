@@ -1279,7 +1279,7 @@
           "done": false
         },
         {
-          "title": "Benchmarks: the engine's benchmark command and its comparison with the baseline run on the shared harness of @poyetik/wasm-build (bench), as the visual library's do, so that one implementation measures, compares and blesses every library's counts; its hints and remedies by the error's kind come with the harness",
+          "title": "Benchmarks: the engine's benchmark command, with its profile command, and its comparison with the baseline run on the shared harness of @poyetik/wasm-build (bench), as the visual library's do, so that one implementation measures, profiles, compares and blesses every library's counts; its hints and remedies by the error's kind come with the harness",
           "done": false
         },
         {
@@ -1472,7 +1472,7 @@
         },
         {
           "title": "A light check for the pre-push hook: cargo xtask check --light runs the static gates, formatting and lints of each workspace, then, for the crates a change reaches and every crate depending on them, their builds for each target the full check builds them for, their tests, doc tests and coverage, and, for the TypeScript packages it reaches, their setups, checks and coverage without Stryker; no mutation testing, which a pull request's full CI run proves before main. The pre-push hook runs it, and the full check when a tag is pushed.",
-          "done": false
+          "done": true
         },
         {
           "title": "Each TypeScript package declares the files outside it that its tests read (under spec/ and conformance/), held true by a gate as a Rust crate's test data are, so that the light check reaches only the packages reading a changed file instead of every package",
@@ -1488,7 +1488,7 @@
         },
         {
           "title": "Line tables only as the development profile's debug information, in both Cargo workspaces (debug = \"line-tables-only\", which the test profile inherits; the GPU manifest gate holds the root's [profile.dev] table): a cold build of the workspace's tests measured about a fifth faster and smaller, backtraces keeping their files and lines; shown not to change what the checks prove: the coverage reports of audio-core identical before and after and those of xtask alike with either setting, the compiler's command lines differing only in their debug-information options, and mutant builds still without debug information (MUTANT_BUILD_CONFIG); the measurement and the argument recorded in crates/xtask/README.md",
-          "done": false
+          "done": true
         },
         {
           "title": "The default check widens its Rust mutation testing to no crate for a version commit's Cargo files: a change of Cargo.lock or of a manifest in the versions of the workspaces' own crates alone, since no code a test runs reads the version, held by the loaded-files gate on what rustc records each build read, by the test-data gate on the sources, and by each procedural macro's review in build-time-code.txt",
@@ -2456,7 +2456,7 @@
       "column": "next",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-25",
-      "updatedAt": "2026-11-27",
+      "updatedAt": "2026-12-10",
       "tasks": [
         {
           "title": "Measure region coverage over every crate of both workspaces and sort what is left by kind: an early return of ? never taken, a region left only by another instantiation of a generic function, a region of test code, other",
@@ -2467,7 +2467,7 @@
           "done": false
         },
         {
-          "title": "Add regions to the coverage gate at 100% for production code, the only exceptions a reviewed list of regions left only by another instantiation of a generic function, each with its reason, none stale",
+          "title": "Add regions to the coverage gate at 100% for production code, the only exceptions a reviewed list, each entry with its reason and none stale, of two classes: a function whose instantiations each take a part of its regions and together all of them; and, as a last resort once the path was tried for real and the attempt written, a region a dependency's source shows is never taken, named with the version the lock pins, so that a bump reopens it",
           "done": false
         },
         {
