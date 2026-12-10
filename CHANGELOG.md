@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.3] - 2026-12-10
+
 ### Changed
 
 - The cache of CI's copy of the snapshot's packages (`system_packages`) restores, on a runner image that has no copy of its own, the most recent copy whose key starts with the key without the image (`restore-keys`; GitHub's cache documentation, not observed): a copy of the same snapshot, of its packages or of a package list whose key extends theirs, and `apt-install` fetches only the files it lacks, each checked against the snapshot's index. So a change of image (about weekly; estimate, to check) needs snapshot.ubuntu.com only for files no earlier copy holds, and for every file when no copy exists (evicted, or never saved).
