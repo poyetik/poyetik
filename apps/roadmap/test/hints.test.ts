@@ -13,7 +13,8 @@ import { serializeBoard, type Board } from "../src/lib/board.ts";
 /**
  * The variables under which a test runs git without the machine's or the user's
  * configuration: a copy of xtask's `HERMETIC_GIT` (`crates/xtask/src/runner.rs`), which its
- * hermetic git gate holds this file to. `GIT_CONFIG_GLOBAL` needs git 2.32 or later.
+ * hermetic git gate holds this file to. `GIT_CONFIG_GLOBAL` needs git 2.32 or later, an older
+ * git ignoring it silently (the preflight's refusal of an older git is #24 step 153).
  */
 const HERMETIC_GIT: Readonly<Record<string, string>> = {
   "GIT_CONFIG_NOSYSTEM": "1",
@@ -145,6 +146,15 @@ afterEach(() => {
 });
 
 describe("the roadmap CLI's hints, followed from a subdirectory", () => {
+  // The positive control of every test here: `pnpm -w` finds the scratch repository's root,
+  // never the workspace that runs the tests, whose root script prints the same lines for the
+  // same ROADMAP_FILE, so that a run of the wrong root's script would pass unseen. pnpm 10.18.3
+  // exports no variable that names a workspace to the scripts it runs (seen on macOS,
+  // 2026-12-10); this test holds it for the pnpm that runs.
+  it("runs the scratch repository's root, in the environment every hint runs in", () => {
+    expect(shell("pnpm -s -w exec pwd -P")).toStrictEqual({ status: 0, stdout: `${root}\n`, stderr: "" });
+  });
+
   it("keeps a usage error's exit through the root's script, and its hint prints the usage", () => {
     commitBoard(serializeBoard(GAPPED));
     const refused = shell("pnpm -s -w roadmap frobnicate");

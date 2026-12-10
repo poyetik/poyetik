@@ -53,7 +53,8 @@ const HINT_RUNS = ((): { readonly repository: string; readonly runs: readonly { 
 /**
  * The variables under which a test runs git without the machine's or the user's
  * configuration: a copy of xtask's `HERMETIC_GIT` (`crates/xtask/src/runner.rs`), which its
- * hermetic git gate holds this file to. `GIT_CONFIG_GLOBAL` needs git 2.32 or later.
+ * hermetic git gate holds this file to. `GIT_CONFIG_GLOBAL` needs git 2.32 or later, an older
+ * git ignoring it silently (the preflight's refusal of an older git is #24 step 153).
  */
 const HERMETIC_GIT: Readonly<Record<string, string>> = {
   "GIT_CONFIG_NOSYSTEM": "1",

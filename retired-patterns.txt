@@ -88,3 +88,4 @@ retire `in its start and its allowances` -- the oracle's test of a sine summed f
 retire `the first cable's samples, then each other added` -- the engine sums three cables or more in decision 28's lanes and tree, not in sequence: the summed sine's bound is a majorant of every order
 retire `the first cable's sample then each other` -- the oracle's test sums cables through a literal model of decision 28's order, not in sequence
 retire `String(done)}/${String(` -- a card's progress reads as the page words it, `steps <done> of <total>`, never as a fraction, which reads as one or as a date (the deep review of the apps and TypeScript tooling)
+retire `needs git 2.32 or later.` -- a version a mechanism needs, stated without the step that will require it: each copy of `HERMETIC_GIT` names #24 step 153, the preflight's refusal of an older git, beside it (the deep review of the apps and TypeScript tooling)
