@@ -757,14 +757,14 @@ describe("step", () => {
   it("adds steps and prints the card with statuses", () => {
     const cli = seeded();
     expect(run(["step", "add", "1", "Install"], cli.io)).toBe(0);
-    expect(cli.out).toEqual(["#1  doing  Engine [M1]  0/1", "The core", "  1. Install  [In progress]"]);
+    expect(cli.out).toEqual(["#1  doing  Engine [M1]  steps 0 of 1", "The core", "  1. Install  [In progress]"]);
     expect(boardOf(cli).cards[0]?.steps).toEqual([{ title: "Install", done: false }]);
   });
 
   it("shows no step in progress for a card outside the doing column", () => {
     const cli = seeded();
     expect(run(["step", "add", "2", "Sketch"], cli.io)).toBe(0);
-    expect(cli.out).toEqual(["#2  later  Editor  0/1", "  1. Sketch"]);
+    expect(cli.out).toEqual(["#2  later  Editor  steps 0 of 1", "  1. Sketch"]);
     expect(run(["step", "done", "2"], cli.io)).toBe(1);
     expect(cli.err).toEqual(["error: #2 has no step in progress"]);
   });
@@ -773,7 +773,7 @@ describe("step", () => {
     const cli = withSteps();
     expect(run(["step", "done", "1"], cli.io)).toBe(0);
     expect(cli.out).toEqual([
-      "#1  doing  Engine [M1]  1/3",
+      "#1  doing  Engine [M1]  steps 1 of 3",
       "The core",
       "  1. Install  [Done]",
       "  2. Build  [In progress]",
@@ -802,11 +802,11 @@ describe("step", () => {
     expect(run(["step", "done", "1"], cli.io)).toBe(0);
     cli.out.length = 0;
     expect(run(["list"], cli.io)).toBe(0);
-    expect(cli.out).toEqual(["#1  doing  Engine [M1]  1/3", "#2  later  Editor"]);
+    expect(cli.out).toEqual(["#1  doing  Engine [M1]  steps 1 of 3", "#2  later  Editor"]);
     cli.out.length = 0;
     expect(run(["show", "1"], cli.io)).toBe(0);
     expect(cli.out).toEqual([
-      "#1  doing  Engine [M1]  1/3",
+      "#1  doing  Engine [M1]  steps 1 of 3",
       "The core",
       "  1. Install  [Done]",
       "  2. Build  [In progress]",
@@ -863,7 +863,7 @@ describe("step", () => {
     cli.out.length = 0;
     expect(run(["show", "1"], cli.io)).toBe(0);
     expect(cli.out).toEqual([
-      "#1  doing  Engine [M1]  2/3",
+      "#1  doing  Engine [M1]  steps 2 of 3",
       "The core",
       "  1. Install  (block 1)  [Done]",
       "  2. Build  (block 2)  [In progress]",
@@ -879,7 +879,7 @@ describe("step", () => {
     cli.out.length = 0;
     expect(run(["step", "block", "1", "2", "none"], cli.io)).toBe(0);
     expect(cli.out).toEqual([
-      "#1  doing  Engine [M1]  2/3",
+      "#1  doing  Engine [M1]  steps 2 of 3",
       "The core",
       "  1. Install  (block 1)  [Done]",
       "  2. Build  [In progress]",

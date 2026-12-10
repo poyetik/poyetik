@@ -166,7 +166,7 @@ describe("the roadmap CLI's hints, followed from a subdirectory", () => {
     expect(hints(validated.stdout)).toStrictEqual(["pnpm -w roadmap show 1"]);
     const shown = shell("pnpm -w roadmap show 1");
     expect(shown.status).toBe(0);
-    expect(shown.stdout).toContain("#1  doing  Gapped  0/1\n");
+    expect(shown.stdout).toContain("#1  doing  Gapped  steps 0 of 1\n");
   });
 
   it("restores an emptied board through the command its error gives, keeping an untracked file", () => {
