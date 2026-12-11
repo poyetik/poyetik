@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The roadmap page's tallies (Later, Next, In progress, Done) link to their columns, so that on a phone, where the columns stack, In progress is reached past the whole backlog without scrolling; no script, and the columns keep their order, the one a keyboard and a screen reader follow. Each link has the focus ring of the page's toggles.
 
+### Changed
+
+- **Breaking (`xtask`):** `preflight_gate` takes, after the Vulkan driver, whether its command starts cargo-mutants, and `Action::Preflight` carries it beside its driver, so that the preflight refuses `CARGO_TARGET_DIR` to such a command alone.
+
 ### Fixed
 
 - A command of `cargo xtask` whose steps start cargo-mutants (`Action::starts_cargo_mutants`, derived by `mutation_preflighted`) refuses `CARGO_TARGET_DIR` in its preflight (`MutationRun`), and each of those steps refuses it again where it would start them, so that `check --native`, which reads its parts after its preflight, and the commands that run every step whatever fails start no mutant under it: the jobs of a mutation run, each in its own copy of the tree, built into that one shared target and could test another job's build, which reported a caught mutant missed; every other command keeps it, where it only moves the build.
