@@ -1505,6 +1505,21 @@ fn nextest_configs(runner: &mut dyn Runner) -> Result<(), Failure> {
     nextest_configs_gate(&configs, &tracked)
 }
 
+/// Refuses a shared target ([`TARGET_DIR_UNDER_MUTANTS`](crate::TARGET_DIR_UNDER_MUTANTS))
+/// to an `action` that starts cargo-mutants, where it would start them, whatever its
+/// command's preflight saw: a command that reads its steps in several runs
+/// (`check --native`) or runs every step whatever fails (`check --full`) starts no mutant
+/// under it either.
+fn unshared_target(action: &Action, runner: &mut dyn Runner) -> Result<(), Failure> {
+    if action.starts_cargo_mutants()
+        && let Some(problem) =
+            crate::preflight::shared_target(&runner.environment(), crate::MutationRun::Starts)
+    {
+        return Err(Failure::from(problem));
+    }
+    Ok(())
+}
+
 /// Runs one action of a step, saying on `out` what it found when that matters.
 pub(crate) fn run_action(
     action: &Action,
@@ -1512,6 +1527,7 @@ pub(crate) fn run_action(
     out: &mut dyn Write,
     tree: &mut Option<TreeState>,
 ) -> Result<(), Failure> {
+    unshared_target(action, runner)?;
     match action {
         Action::TreeRecorded => {
             *tree = Some(tree_state(runner)?);

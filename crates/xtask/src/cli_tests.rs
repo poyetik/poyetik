@@ -1400,8 +1400,12 @@ const fn starts_tools_by_class(task: &super::Task) -> bool {
 #[test]
 fn refuses_a_shared_target_to_the_commands_that_start_cargo_mutants_alone() {
     // Derived from each command's steps (`mutation_preflighted`), never listed: a command
-    // whose steps start cargo-mutants refuses `CARGO_TARGET_DIR` in its preflight, before any
-    // work, and every other one runs with it.
+    // whose steps start cargo-mutants refuses `CARGO_TARGET_DIR` in its preflight, and the
+    // step that would start them refuses it again (`run_action`), so that no command starts
+    // a mutant under it, one that runs every step whatever fails included; every other
+    // command runs with it. A row per action that starts cargo-mutants: the root's mutants
+    // of the changes (`check`), of a crate, a file, the changed lines and a shard, the GPU
+    // workspace's and the corpus's (`mutation-visual`, a GPU crate).
     let refusal = "CARGO_TARGET_DIR is set, which makes the jobs of cargo-mutants, each in its \
                    own copy of the tree, build into one shared target, so that a job can test \
                    another job's build and report a mutant missed or caught wrongly: unset it";
@@ -1409,8 +1413,11 @@ fn refuses_a_shared_target_to_the_commands_that_start_cargo_mutants_alone() {
         (&["check"][..], true),
         (&["check", "--full"][..], true),
         (&["check", "--full", "--part", "mutation-0"][..], true),
+        (&["check", "--full", "--part", "mutation-visual"][..], true),
         (&["mutants", "audio-core"][..], true),
         (&["mutants", "crates/xtask/src/lib.rs"][..], true),
+        (&["mutants", "--changed", "dsp/block-2"][..], true),
+        (&["mutants", "visual-gpu"][..], true),
         (&["check", "--gates"][..], false),
         (&["check", "--full", "--part", "miri"][..], false),
         (&["mutants", "apps/roadmap"][..], false),
@@ -1433,19 +1440,54 @@ fn refuses_a_shared_target_to_the_commands_that_start_cargo_mutants_alone() {
             String::from_utf8(err).expect("UTF-8")
         );
         assert_eq!(said.contains(refusal), refused, "{command:?}: {said}");
-        // The full check runs every step whatever fails; a command that stops at its first
-        // failure starts no mutant.
-        if refused && !command.contains(&"--full") {
-            assert!(
-                !fake
-                    .ran
-                    .iter()
-                    .any(|line| line.starts_with("cargo mutants ")),
-                "{command:?}: refused before any mutant: {:?}",
-                fake.ran
-            );
+        if refused {
+            assert_no_mutant_started(&fake, command);
         }
     }
+}
+
+#[test]
+fn refuses_a_shared_target_to_the_native_check_before_its_gpu_mutants() {
+    // The native check reads its parts after its preflight, in a run of its own: its GPU
+    // part's mutants refuse the shared target where they would start, after its tests.
+    let mut fake = crate::tests::native_fake(&["crates/visual-gpu/src/lib.rs"]);
+    fake.environment
+        .variables
+        .push("CARGO_TARGET_DIR".to_owned());
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    assert_eq!(
+        run_cli(
+            &["check".to_owned(), "--native".to_owned()],
+            &mut fake,
+            &mut out,
+            &mut err
+        ),
+        1,
+        "refused"
+    );
+    assert_eq!(
+        String::from_utf8(err).expect("UTF-8"),
+        "error: Rust mutation testing (GPU workspace): CARGO_TARGET_DIR is set, which makes the \
+         jobs of cargo-mutants, each in its own copy of the tree, build into one shared target, \
+         so that a job can test another job's build and report a mutant missed or caught \
+         wrongly: unset it\n"
+    );
+    assert_no_mutant_started(&fake, &["check", "--native"]);
+}
+
+/// Asserts that `fake` started no command sized as a mutation run (`Sizing::Mutants`):
+/// `command` refused the shared target before any.
+fn assert_no_mutant_started(fake: &Fake, command: &[&str]) {
+    let started: Vec<&String> = fake
+        .sized
+        .iter()
+        .filter(|(_, sizing)| matches!(sizing, crate::Sizing::Mutants(_)))
+        .map(|(line, _)| line)
+        .collect();
+    assert!(
+        started.is_empty(),
+        "{command:?}: refused before any mutant: {started:?}"
+    );
 }
 
 #[test]
