@@ -558,9 +558,12 @@ export function limitedError(within: Range, allowed: Allowance): number {
  * cannot judge it (a fault of the corpus, not of a render), the engine adding `margin` to
  * every need ({@link needMargin}). With `L` the lookahead in frames, `W = L + 2` the window
  * the limiter holds its needs over, `T` the taps, `c` the ceiling, `ε` the smallest error of
- * the need over the formats ({@link controlError}) plus the margin: since
- * `(onset + ε)·k_f^j - (steady + ε)` falls as `ε` grows, a start derived from the smallest
- * holds for every format, each judged with its own error:
+ * the need over the formats ({@link controlError}) plus the margin: since each stage's frames
+ * fall as `ε` grows (the fast stage's `(onset + ε)·k_f^j - (steady + ε)` falls; the slow
+ * stage's excess `a - D` grows at `1 - k_s^T1 < 1` a unit of `ε` while its room `D_b + t`
+ * grows at 1 where the held need is zero, and falls while its room `t` stays where `D = D_b`,
+ * its room above zero in both, as {@link released} requires; step 5), a start derived from
+ * the smallest holds for every format, each judged with its own error:
  * 1. its frequency is folded into [0, rate / 2], strictly between DC and Nyquist, and a
  *    period of it fits `W`;
  * 2. from frame `T - 1` on, each estimate reads the steady sine, so its need is at most
@@ -611,8 +614,6 @@ export function limitedPlan(output: ProtectedOutput, rate: number, frames: numbe
   const steady = need(peak);
   const errorOf = (format: RenderFormat): number => controlError(interpolator, sine.amplitude, frames, format, lookahead, rate, sine.cables ?? 1);
   const settled = taps - 2 + span;
-  // The smallest error: the fast stage released to within it is released to within every
-  // larger one, so the start holds for every format (step 4).
   // The smallest error: every condition of the release is hardest there, so the start holds
   // for every format. The held need is zero only if even the largest error leaves the steady
   // peak below the ceiling; otherwise it may exceed steady by all but ρ', σ and t of the error.
