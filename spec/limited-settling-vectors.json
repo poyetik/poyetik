@@ -2777,6 +2777,43 @@
       }
     },
     {
+      "name": "44100-precise-slow-release-from-its-peak-1.5ms",
+      "input": {
+        "rate": 44100,
+        "detector": "precise",
+        "lookahead_ms": 1.5,
+        "frequency": 1000,
+        "amplitude": 0.875,
+        "phase": 1.5707963267948966,
+        "frames": 74861
+      },
+      "plan": {
+        "start": 70765,
+        "latency": 82,
+        "frequency": 1000,
+        "within": {
+          "lowest": 0.875,
+          "highest": 0.875
+        },
+        "onset": 0.11088827255566243,
+        "steady": 0,
+        "allowances": {
+          "binary64": {
+            "below": 3.301915268198836e-10,
+            "above": 3.2978089695643815e-10
+          },
+          "binary64-as-binary32": {
+            "below": 1.5679238386793124e-7,
+            "above": 5.248384507542324e-8
+          },
+          "binary32": {
+            "below": 0.0000022915644799441535,
+            "above": 0.0000021351018770703232
+          }
+        }
+      }
+    },
+    {
       "name": "44100-precise-slow-release-above-steady-from-its-peak-1.5ms",
       "input": {
         "rate": 44100,
