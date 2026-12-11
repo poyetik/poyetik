@@ -41,6 +41,22 @@ impl Dir {
     }
 }
 
+/// How a cap of [`JOBS_VARIABLE`](crate::JOBS_VARIABLE) sizes a command.
+///
+/// It sizes it beyond the [`WIDTH_VARIABLES`](crate::WIDTH_VARIABLES) every command gets
+/// ([`width`](crate::width), [`capped_args`](crate::capped_args)), and is set where the
+/// command is built, never read from its arguments, so that no spelling of one escapes the
+/// cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sizing {
+    /// Its tools read the width variables alone.
+    Plain,
+    /// A cargo-mutants run of this many jobs, each job building and testing at once.
+    Mutants(NonZeroUsize),
+    /// A Stryker run, which reads no variable for its concurrency.
+    Stryker,
+}
+
 /// An external command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cmd {
@@ -53,6 +69,8 @@ pub struct Cmd {
     /// The variables set for it alone, each name with its value, on top of those every
     /// command of the runner gets.
     pub env: Vec<(&'static str, String)>,
+    /// How a cap sizes it.
+    pub sizing: Sizing,
 }
 
 impl Cmd {
@@ -70,7 +88,15 @@ impl Cmd {
             args: args.iter().map(|&arg| (*arg).to_owned()).collect(),
             dir,
             env: Vec::new(),
+            sizing: Sizing::Plain,
         }
+    }
+
+    /// The command, sized under a cap as `sizing` says.
+    #[must_use]
+    pub const fn sized(mut self, sizing: Sizing) -> Self {
+        self.sizing = sizing;
+        self
     }
 
     /// The command, with the variable `name` set to `value` for it alone.
@@ -1580,7 +1606,7 @@ pub(crate) fn tested_mutants_command(args: &[&str], jobs: NonZeroUsize) -> Cmd {
     let timeouts = mutant_timeout_args(jobs);
     let mut all = args.to_vec();
     all.extend(timeouts.iter().map(String::as_str));
-    mutants_command(&all)
+    mutants_command(&all).sized(Sizing::Mutants(jobs))
 }
 
 /// cargo-mutants' exit code when a run found mutants no test caught and nothing worse: no
@@ -1699,6 +1725,7 @@ pub fn gpu_mutants_command() -> Cmd {
         &[&args[..], &["--", "--", INCLUDE_IGNORED]].concat(),
         Dir::Root,
     )
+    .sized(Sizing::Mutants(NonZeroUsize::MIN))
 }
 
 /// The list of every mutant of the GPU workspace, each path from that workspace's root.
@@ -2228,7 +2255,7 @@ pub fn stryker_command(dir: &'static str, mode: Mode) -> Cmd {
     if matches!(mode, Mode::Full { .. }) {
         args.push("--force");
     }
-    Cmd::new("pnpm", &args, Dir::Package(dir))
+    Cmd::new("pnpm", &args, Dir::Package(dir)).sized(Sizing::Stryker)
 }
 
 /// The TypeScript packages: dependencies, their audit and licenses, then the checks of

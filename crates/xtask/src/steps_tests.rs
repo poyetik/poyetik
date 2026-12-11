@@ -1175,6 +1175,7 @@ fn shows_command_lines() {
         args: vec!["fmt".to_owned(), "--check".to_owned()],
         dir: Dir::Root,
         env: Vec::new(),
+        sizing: crate::Sizing::Plain,
     };
     assert_eq!(cmd.line(), "cargo fmt --check", "program and arguments");
     let bare = Cmd {
@@ -1182,6 +1183,7 @@ fn shows_command_lines() {
         args: vec![],
         dir: Dir::Root,
         env: Vec::new(),
+        sizing: crate::Sizing::Plain,
     };
     assert_eq!(bare.line(), "pnpm", "no trailing space");
 }
@@ -1873,6 +1875,7 @@ fn wires_every_package_into_the_checks() {
                                 args: vec!["run".to_owned(), (*script).to_owned()],
                                 dir: Dir::Package(package.dir),
                                 env: Vec::new(),
+                                sizing: crate::Sizing::Plain,
                             })
                 })
             })
