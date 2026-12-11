@@ -1398,6 +1398,49 @@ const fn starts_tools_by_class(task: &super::Task) -> bool {
 }
 
 #[test]
+fn sizes_every_mutation_and_stryker_run_the_checks_start_by_what_it_runs() {
+    // Every command line that runs mutants, the full check, its parts and each target of
+    // `cargo xtask mutants`, each command they start held to the sizing its line shows
+    // (`assert_sized`), so that a builder that leaves a mutation run unsized fails here.
+    let mut kinds = Vec::new();
+    let parts: Vec<Vec<&str>> = PART_NAMES
+        .iter()
+        .map(|part| vec!["check", "--full", "--part", *part])
+        .collect();
+    let commands = [
+        vec!["check"],
+        vec!["check", "--full"],
+        vec!["mutants", "audio-core"],
+        vec!["mutants", "crates/xtask/src/lib.rs"],
+        vec!["mutants", "apps/roadmap"],
+        vec!["mutants", "apps/roadmap/src/a.ts"],
+        vec!["mutants", "--changed", "dsp/block-2"],
+    ];
+    for command in commands.iter().chain(&parts) {
+        let args: Vec<String> = command.iter().map(|&arg| arg.to_owned()).collect();
+        let mut fake = passing();
+        revision_answers(&mut fake);
+        for source in ["crates/xtask/src/lib.rs", "apps/roadmap/src/a.ts"] {
+            let _source = fake.files.insert(source.to_owned(), String::new());
+        }
+        let _code = run_cli(&args, &mut fake, &mut Vec::new(), &mut Vec::new());
+        crate::tests::assert_sized(&fake, &[]);
+        for (_line, sizing) in &fake.sized {
+            let kind = match sizing {
+                crate::Sizing::Mutants(_) => "mutants",
+                crate::Sizing::Stryker => "stryker",
+                crate::Sizing::Plain => continue,
+            };
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
+    }
+    kinds.sort_unstable();
+    assert_eq!(kinds, ["mutants", "stryker"], "both kinds reached");
+}
+
+#[test]
 fn every_command_that_starts_tools_runs_the_preflight_first() {
     // A law over the closed set of commands: `starts_tools_by_class` names every `Task`,
     // so a command added does not compile here until it is classed, and the count of the
@@ -1949,12 +1992,27 @@ fn names_in_the_usage_the_bases_xtask_reads_against() {
     for phrase in [&changes, &spent] {
         assert!(words.contains(phrase.as_str()), "{phrase}");
     }
-    // Every mention of a base is one of the two phrases built from the constants.
-    assert_eq!(
-        words.matches(crate::MAIN_BASES[0]).count(),
-        words.matches(changes.as_str()).count() + words.matches(main.as_str()).count(),
-        "each base named in a phrase built from MUTATION_BASES or MAIN_BASES: {words}"
+    // Every mention of a base is one of the two phrases built from the constants: with them
+    // taken out, no base is named.
+    // The one other `main`, the branch a pull request reaches, named where it is no base.
+    let rest = words
+        .replace(changes.as_str(), "")
+        .replace(main.as_str(), "")
+        .replace("a pull request's full CI run proves before main;", "");
+    let rest = format!(
+        " {} ",
+        rest.split(|character: char| !(character.is_alphanumeric() || "/@{}".contains(character)))
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
     );
+    for base in crate::MUTATION_BASES.iter().chain(&crate::MAIN_BASES) {
+        let base = named(base);
+        assert!(
+            !rest.contains(&format!(" {base} ")),
+            "{base} named outside a phrase built from MUTATION_BASES or MAIN_BASES: {rest}"
+        );
+    }
     assert!(
         words.matches(main.as_str()).count() >= 3,
         "--native, --light and bless each name the bases: {words}"
@@ -1963,6 +2021,26 @@ fn names_in_the_usage_the_bases_xtask_reads_against() {
         words.contains(&format!("at {} with", crate::apt::TREE)),
         "apt-install names its tree: {words}"
     );
+}
+
+#[test]
+fn says_in_the_usage_how_the_jobs_follow_the_cap_and_the_machine() {
+    // The mutation jobs are half the threads (`mutation_jobs`), of the cap when it is set and
+    // of the machine when it is not: never a tool's own default.
+    for (threads, jobs) in [(1, 1), (2, 1), (6, 3), (7, 3), (10, 5)] {
+        assert_eq!(
+            crate::mutation_jobs(NonZeroUsize::new(threads).expect("threads")).get(),
+            jobs,
+            "{threads} threads"
+        );
+    }
+    let words = USAGE.split_whitespace().collect::<Vec<_>>().join(" ");
+    for said in [
+        "a mutation run's builds and tests together, its jobs half of <n>",
+        "unset, the mutation jobs are half the machine's threads and every other tool sizes itself",
+    ] {
+        assert!(words.contains(said), "{said}: {words}");
+    }
 }
 
 /// The usage error of `check` with other arguments than it takes.

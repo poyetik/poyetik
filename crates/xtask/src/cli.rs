@@ -105,9 +105,11 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
   help                  show this help
 environment:
   XTASK_JOBS=<n>        caps at <n>, a whole number from 1 to the machine's threads,
-                        the builds, tests, workers and mutation jobs of the checks
+                        the builds, tests and workers of the checks, a mutation
+                        run's builds and tests together, its jobs half of <n>
                         (llvm-cov's report, esbuild and cargo-deny size themselves);
-                        unset, each tool sizes itself as its own default has it";
+                        unset, the mutation jobs are half the machine's threads
+                        and every other tool sizes itself";
 
 /// What `cargo xtask check --native` says when no change reaches any of its parts: that
 /// nothing ran here, never the count of checks its opening gates passed.

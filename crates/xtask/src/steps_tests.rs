@@ -3034,10 +3034,15 @@ fn tests_again_with_the_doc_tests_exactly_the_mutants_a_run_missed() {
              {}",
             first.line()
         );
+        assert!(
+            matches!(first.sizing, crate::Sizing::Mutants(_)),
+            "a mutation run: {}",
+            first.line()
+        );
         assert_eq!(
-            (pass.program, pass.dir),
-            (first.program, first.dir),
-            "as the first"
+            (pass.program, pass.dir, pass.sizing),
+            (first.program, first.dir, first.sizing),
+            "as the first, sized as it under a cap"
         );
     }
     let no_separator = Cmd::new("cargo", &["mutants", "--output=x"], Dir::Root);
