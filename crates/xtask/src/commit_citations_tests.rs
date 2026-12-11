@@ -176,6 +176,8 @@ fn reads_a_finding_s_short_id_and_a_decision_s_as_the_history_writes_them() {
         "A1-2-D3",
         "M46",
         "G4",
+        "LA-1",
+        "L2B-1",
     ] {
         assert!(!finding_id(word), "{word}");
     }
@@ -302,6 +304,21 @@ fn refuses_an_id_of_every_shape_before_its_review() {
                 .to_owned()
         )),
         "a part's id and a pass's id, never named"
+    );
+}
+
+#[test]
+fn refuses_a_date_word_aloud_in_a_message_that_names_no_review() {
+    // The trade-off `finding_id`'s doc names: a word of a letter, digits and a date reads as
+    // an id, so it is refused, never passed silently, and its author rewords it.
+    assert_eq!(
+        crate::citations_gate(&log(&["docs: x\n\nMeasured in Q4-2026-12."]), ""),
+        Err(Failure::from(
+            "the history breaks the citation rules: commit 1a1a1a1: it cites the findings \
+             `Q4-2026-12` before naming their deep review in full: name it at its first \
+             finding, as `finding B04-1 of the fourth deep review of block 2`"
+                .to_owned()
+        ))
     );
 }
 
