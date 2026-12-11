@@ -1441,6 +1441,14 @@ fn refuses_a_shared_target_to_the_commands_that_start_cargo_mutants_alone() {
         );
         assert_eq!(said.contains(refusal), refused, "{command:?}: {said}");
         if refused {
+            // The preflight itself refuses it, before any work, not only the step that
+            // would start the mutants: a preflight never told that they start cannot pass.
+            assert!(
+                said.contains(&format!(
+                    "Tools and platform: the checks cannot run here: {refusal}"
+                )),
+                "{command:?}: {said}"
+            );
             assert_no_mutant_started(&fake, command);
         }
     }
