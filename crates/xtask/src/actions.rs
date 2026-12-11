@@ -1485,8 +1485,8 @@ fn nextest_configs(runner: &mut dyn Runner) -> Result<(), Failure> {
 /// Refuses a shared target ([`TARGET_DIR_UNDER_MUTANTS`](crate::TARGET_DIR_UNDER_MUTANTS))
 /// to an `action` that starts cargo-mutants, where it would start them, whatever its
 /// command's preflight saw: a command that reads its steps in several runs
-/// (`check --native`) or runs every step whatever fails (`check --full`) starts no mutant
-/// under it either.
+/// (`check --native`, which also refuses it before them, [`unshared_targets`]) or runs every
+/// step whatever fails (`check --full`) starts no mutant under it either.
 fn unshared_target(action: &Action, runner: &mut dyn Runner) -> Result<(), Failure> {
     if action.starts_cargo_mutants()
         && let Some(problem) =
@@ -1495,6 +1495,23 @@ fn unshared_target(action: &Action, runner: &mut dyn Runner) -> Result<(), Failu
         return Err(Failure::from(problem));
     }
     Ok(())
+}
+
+/// Refuses a shared target to `steps` before the first of them runs, naming the first step
+/// that would start cargo-mutants ([`unshared_target`]): a command that reads its steps
+/// after its preflight (`check --native`) refuses it before any of them, not after the
+/// steps before its mutants.
+///
+/// # Errors
+///
+/// The refusal, its summary naming that step.
+pub(crate) fn unshared_targets(steps: &[Step], runner: &mut dyn Runner) -> Result<(), Failure> {
+    steps.iter().try_for_each(|step| {
+        unshared_target(&step.action, runner).map_err(|failure| Failure {
+            summary: format!("{}: {}", step.name, failure.summary),
+            ..failure
+        })
+    })
 }
 
 /// Runs one action of a step, saying on `out` what it found when that matters.

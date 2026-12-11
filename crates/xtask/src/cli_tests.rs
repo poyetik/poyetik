@@ -1457,7 +1457,7 @@ fn refuses_a_shared_target_to_the_commands_that_start_cargo_mutants_alone() {
 #[test]
 fn refuses_a_shared_target_to_the_native_check_before_its_gpu_mutants() {
     // The native check reads its parts after its preflight, in a run of its own: its GPU
-    // part's mutants refuse the shared target where they would start, after its tests.
+    // part's mutants refuse the shared target once the parts are read, before any runs.
     let mut fake = crate::tests::native_fake(&["crates/visual-gpu/src/lib.rs"]);
     fake.environment
         .variables
@@ -1472,6 +1472,19 @@ fn refuses_a_shared_target_to_the_native_check_before_its_gpu_mutants() {
         ),
         1,
         "refused"
+    );
+    // Refused once its parts are read, before any of them runs: not after its tests.
+    assert_eq!(
+        String::from_utf8(out).expect("UTF-8"),
+        "▶ [1/2] Tools and platform\n  done in 1.5 s\n\
+         ▶ [2/2] No mutant left in place in the GPU workspace\n  done in 1.5 s\n\
+         ✔ all 2 checks passed in 3.0 s\n  \
+         the changes of cccccccccccccccccccccccccccccccccccccccc since \
+         fed4560000000000000000000000000000000000 (merge base with origin/main)\n  \
+         no change reaches the Rust tests part: not run\n  \
+         no change reaches the audio part: not run\n  \
+         no change reaches the visual part: not run\n  \
+         crates/visual-gpu/src/lib.rs changed: the GPU part runs\n"
     );
     assert_eq!(
         String::from_utf8(err).expect("UTF-8"),
