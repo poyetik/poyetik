@@ -6006,6 +6006,40 @@ fn bless_from_nothing_or_of_a_battery_holds_the_live_hashes_too() {
 }
 
 #[test]
+fn passes_on_the_engines_refusal_of_a_change_past_its_queue() {
+    // A vector holds at most 65,536 bytes, too few for the 1025 changes of one block that
+    // fill the engine's queue, so the reader's refusal is reached through `make` itself:
+    // 1024 changes queued, the next refused with the engine's words.
+    let mut engine = audio_host::Engine::<{ audio_core::BLOCK_SIZE }>::new(
+        PATCH.as_bytes(),
+        48_000,
+        RenderFormat::Binary64,
+        audio_host::Output::Raw,
+    )
+    .expect("a valid patch");
+    let handle = engine
+        .param(audio_core::NodeId(1), "frequency")
+        .expect("osc~'s frequency");
+    let change = super::cli::Made::Param {
+        handle,
+        frame: 7,
+        value: 880.0_f64,
+        ramp: Some(1000),
+    };
+    for queued in 0_u16..1024 {
+        assert_eq!(
+            super::cli::make(&mut engine, change),
+            Ok(()),
+            "change {queued}"
+        );
+    }
+    assert_eq!(
+        super::cli::make(&mut engine, change),
+        Err("the engine holds 1024 pending changes already: the change is refused".to_owned())
+    );
+}
+
+#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "one table of every fault of a live vector, each with its whole error"
@@ -6017,7 +6051,8 @@ fn refuses_a_live_vector_it_cannot_render() {
     // settings out of range, a change the limiter refuses, a maximum lookahead the engine
     // refuses, a sample rate out of its range, a change of both kinds or of neither, a
     // parameter of no box of the patch by its box and by its name, a parameter's change past
-    // its block, a field written `null`, an unreadable vector, and no hashes beside it
+    // its block, a field written `null`, an unreadable
+    // vector, and no hashes beside it
     // (its patch: `refuses_a_live_vector_of_a_patch_missing_or_of_no_case`).
     let cases = [
         (

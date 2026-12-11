@@ -844,7 +844,7 @@ struct LiveChange {
 /// What a change of the live vector does, read: the limiter's settings set, or a parameter's
 /// change stamped at the absolute frame `frame`.
 #[derive(Debug, Clone, Copy)]
-enum Made {
+pub(crate) enum Made {
     /// The limiter's settings.
     Limiter(audio_core::LimiterSettings),
     /// A parameter's change.
@@ -967,7 +967,10 @@ fn made<const N: usize>(
 ///
 /// Returns why the engine refuses it: settings above the stage's maximum lookahead, or a
 /// queue of changes full.
-fn make<const N: usize>(engine: &mut audio_host::Engine<N>, change: Made) -> Result<(), String> {
+pub(crate) fn make<const N: usize>(
+    engine: &mut audio_host::Engine<N>,
+    change: Made,
+) -> Result<(), String> {
     match change {
         Made::Limiter(settings) => engine.set_limiter(settings),
         Made::Param {
