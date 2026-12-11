@@ -3016,10 +3016,24 @@ fn keeps_its_windows_exact_and_small_in_each_precision() {
 #[test]
 fn builds_each_detector_with_its_delay_and_a_linear_phase_interpolator() {
     use super::Detector;
-    for (detector, phases, taps) in [
-        (Detector::Standard, 4_usize, 12_usize),
-        (Detector::Precise, 4, 32),
-        (Detector::Mastering, 8, 128),
+    // Linear phase: the interpolator's points, phase-major, read backwards are the same,
+    // tap `k` of phase `p` equal to tap `taps - 1 - k` of phase `phases - 1 - p`. BS.1770's
+    // table is written so, and its pairs are equal bit for bit; a windowed interpolator's
+    // points are computed symmetrically, but each phase is then divided by its own gain, a
+    // sum of its taps in order, which its mirror sums in the reverse order, so a pair may
+    // differ by its rounding. The distance of each pair in ulps (each visited from both
+    // sides), counted at 0, 1 and 2, measured on 2026-12-11 (finding C14 of the catch-up
+    // review of the library residue): no pair farther, none of another sign (it would count
+    // beyond 2).
+    for (detector, phases, taps, distances) in [
+        (
+            Detector::Standard,
+            4_usize,
+            12_usize,
+            (48_usize, 0_usize, 0_usize),
+        ),
+        (Detector::Precise, 4, 32, (128, 0, 0)),
+        (Detector::Mastering, 8, 128, (614, 404, 6)),
     ] {
         assert_eq!(
             (detector.phases(), detector.taps(), detector.delay()),
@@ -3028,20 +3042,27 @@ fn builds_each_detector_with_its_delay_and_a_linear_phase_interpolator() {
         );
         let coefficients = detector.coefficients();
         assert_eq!(coefficients.len(), phases * taps, "{detector:?}: every tap");
-        // Linear phase: the interpolator's points, phase-major, read backwards are the
-        // same, tap `k` of phase `p` equal to tap `taps - 1 - k` of phase `phases - 1 - p`.
+        let mut apart = Vec::new();
         for phase in 0..phases {
             for tap in 0..taps {
-                let (one, other) = (
-                    coefficients[phase * taps + tap].raw(),
-                    coefficients[(phases - 1 - phase) * taps + (taps - 1 - tap)].raw(),
-                );
-                assert!(
-                    (one - other).abs() <= 4.0_f64 * f64::EPSILON,
-                    "{detector:?}: {phase}, {tap}"
+                apart.push(
+                    coefficients[phase * taps + tap].bits().abs_diff(
+                        coefficients[(phases - 1 - phase) * taps + (taps - 1 - tap)].bits(),
+                    ),
                 );
             }
         }
+        let count = |ulps: u64| apart.iter().filter(|distance| **distance == ulps).count();
+        assert_eq!(
+            (count(0), count(1), count(2)),
+            distances,
+            "{detector:?}: its mirrored pairs, 0, 1 and 2 ulps apart"
+        );
+        assert_eq!(
+            distances.0 + distances.1 + distances.2,
+            phases * taps,
+            "{detector:?}: every pair counted"
+        );
     }
     let standard: Vec<u64> = Detector::Standard
         .coefficients()
@@ -3193,15 +3214,29 @@ fn recovers_fast_from_a_transient_and_slowly_from_a_sustained_level_as_its_adapt
     // - The fast stage releases with release × (1 - a) + release / 10 × a: 100 ms at an
     //   adaptivity a of 0, 10 ms at 1.
     // - The slow stage follows the held need with the release's 100 ms, up and down: after a
-    //   transient it has barely risen (the burst and the 74 frames of the window held,
-    //   84 frames of 4,800, so d × 84 / 4,800 < 0.01), after a sustained level it holds d.
+    //   transient it has barely risen (the burst and the frames of the window held, `held`
+    //   below, 84 frames of 4,800, so d × 84 / 4,800 < 0.01), after a sustained level it
+    //   holds d.
     // So with a of 1: about 40 ms after the transient (1,925 frames), 401 ms after the
     // sustained level (19,250 frames); with a of 0, about 401 ms after both. Each within the
-    // window held and the Hann smoothing (74 + 72 frames) of its prediction.
+    // window held and the Hann smoothing (`held` and `lookahead` frames) of its prediction:
+    // either can delay the gain's return by its length. Measured on 2026-12-11 (finding C14 of
+    // the catch-up review of the library residue), each recovered 35 to 42 frames after its
+    // prediction.
     //
     // The reduction recovers from the largest need held at the burst's end, measured: a
     // step of the input rings in the interpolator, so its estimate rises a little above 2.0
     // and its need above 0.554 (which it must reach at least).
+    //
+    // The lookahead of 1.5 ms at 48 kHz, in frames (exact), which the Hann window spans; a
+    // need is held over it and the 2 frames after it (`TruePeakLimiter::loud`).
+    let lookahead = 15_usize * 48 / 10;
+    let held = lookahead + 2;
+    assert_eq!(
+        (lookahead, held),
+        (72, 74),
+        "the window's frames, counted apart"
+    );
     for (adaptivity, fast_ms) in [(1.0_f64, 10.0_f64), (0.0_f64, 100.0_f64)] {
         let settings = settings(-1.0_f64, 1.5_f64, 100.0_f64, adaptivity);
         for burst in [10_usize, 48_000] {
@@ -3237,12 +3272,12 @@ fn recovers_fast_from_a_transient_and_slowly_from_a_sustained_level_as_its_adapt
             let slow = 0.554_375_f64
                 * (1.0_f64
                     - libm::exp(
-                        -f64::from(u32::try_from(burst + 74).expect("small")) / 4_800.0_f64,
+                        -f64::from(u32::try_from(burst + held).expect("small")) / 4_800.0_f64,
                     ));
             let fast = libm::log(deepest / 0.01_f64) * fast_ms * 48.0_f64;
             let predicted = larger(fast, libm::log(slow / 0.01_f64) * 4_800.0_f64);
             let recovered = recovery(&measured, start + burst, 0.01_f64);
-            let slack = 74.0_f64 + 72.0_f64 + 2.0_f64;
+            let slack = f64::from(u32::try_from(held + lookahead).expect("small"));
             let recovered = f64::from(u32::try_from(recovered).expect("small"));
             assert!(
                 (recovered - predicted).abs() <= slack,
