@@ -3620,11 +3620,20 @@ impl Rest {
         }
     }
 
-    /// A set of `release` and `adaptivity`, whose slow stage closes `slow_attack`: counted
-    /// again if they differ from those the last frame ran with, as that frame left them if
-    /// not; set when the limiter is at rest under that frame's pace, every state is zero and
-    /// stays so: that of a limiter that never needed a reduction.
-    fn released(&mut self, release: f64, adaptivity: f64, slow_attack: Binary64) {
+    /// A set of `release` and `adaptivity` at `rate`, after which the limiter's slow stage
+    /// closes `slow_attack`, asserted equal, bit for bit, to the share computed apart
+    /// ([`slow_share`]), which the count uses: counted again if they differ from those the
+    /// last frame ran with, as that frame left them if not; set when the limiter is at rest
+    /// under that frame's pace, every state is zero and stays so: that of a limiter that
+    /// never needed a reduction.
+    fn released(&mut self, release: f64, adaptivity: f64, rate: SampleRate, slow_attack: Binary64) {
+        let share = slow_share(release, rate);
+        assert_eq!(
+            slow_attack.raw().to_bits(),
+            share.to_bits(),
+            "the slow stage's share of {release} ms at {} Hz, computed apart",
+            rate.hz()
+        );
         let Ran {
             pace,
             decay,
@@ -3644,7 +3653,7 @@ impl Rest {
                 self.never = true;
                 self.quiet_paces += 1;
             }
-            let count = libm::round(71.0_f64 / slow_attack.raw()) + 2.0_f64;
+            let count = libm::round(71.0_f64 / share) + 2.0_f64;
             self.decay = (0_u32..=u32::MAX)
                 .find(|each| f64::from(*each) >= count)
                 .and_then(|count| usize::try_from(count).ok())
@@ -3683,6 +3692,15 @@ impl Rest {
 /// The need of the frame `limiter` computed last.
 fn newest_need<S: Sample>(limiter: &TruePeakLimiter<S>) -> Binary64 {
     limiter.needed[super::behind(limiter.needed_at, 1, limiter.needed.len())].value()
+}
+
+/// The slow stage's share of a release of `release` milliseconds at `rate`, computed apart
+/// from the limiter, in the same operations and order as its pace (one minus the keep,
+/// `exp(-1 / frames)`, `frames` the release in frames), so that it equals the limiter's bit
+/// for bit: the share is bit-defining (the rest it counts moves a lookahead's switch frame).
+fn slow_share(release: f64, rate: SampleRate) -> f64 {
+    let frames = release * f64::from(rate.hz()) / 1_000.0_f64;
+    1.0_f64 - libm::exp(-(1.0_f64 / frames))
 }
 
 /// The frames, at most, from the last need above zero to the rest of a limiter of
@@ -3933,6 +3951,7 @@ fn always_at_its_lookahead_from_each_rest<S: Sample>(
     rest.released(
         first.release().raw(),
         first.adaptivity().raw(),
+        rate,
         limiter.slow_attack,
     );
     let mut asked = first;
@@ -3947,6 +3966,7 @@ fn always_at_its_lookahead_from_each_rest<S: Sample>(
         rule.released(
             asked_now.release().raw(),
             asked_now.adaptivity().raw(),
+            rate,
             used.slow_attack,
         );
         for (each, window) in fixed.iter_mut().zip(choices) {
@@ -4771,7 +4791,7 @@ fn every_window_at_rest_where_it_rests<S: Sample>(rate: SampleRate, most: f64) -
     let maximum = frames_of_duration(most, rate);
     assert_eq!(limiter.maximum, maximum, "{context}: counted apart");
     let mut rest = Rest::new(frames_of_duration(0.5_f64, rate));
-    rest.released(300.0_f64, 0.0_f64, limiter.slow_attack);
+    rest.released(300.0_f64, 0.0_f64, rate, limiter.slow_attack);
     let mut noise = Noise::new();
     let (mut loud_bound, mut release_bound) = (0_usize, 0_usize);
     // Varying under 300 ms; loud as far over the ceiling as a frame can be (peaks of 10^30,
@@ -4800,7 +4820,7 @@ fn every_window_at_rest_where_it_rests<S: Sample>(rate: SampleRate, most: f64) -
             each.set(settings(-1.0_f64, lookahead.raw(), release, adaptivity))
                 .expect("within the maximum");
         }
-        rest.released(release, adaptivity, limiter.slow_attack);
+        rest.released(release, adaptivity, rate, limiter.slow_attack);
         let quiet = matches!(level, Level::Quiet);
         let cap = rest_within(maximum, rate, release).saturating_mul(2);
         for at in 0..cap {
@@ -4818,7 +4838,7 @@ fn every_window_at_rest_where_it_rests<S: Sample>(rate: SampleRate, most: f64) -
                     each.set(settings(-1.0_f64, lookahead.raw(), release, 0.25_f64))
                         .expect("within the maximum");
                 }
-                rest.released(release, 0.25_f64, limiter.slow_attack);
+                rest.released(release, 0.25_f64, rate, limiter.slow_attack);
             }
             assert!(
                 !quiet || at + 1 < cap,
@@ -5202,7 +5222,7 @@ fn counts_the_decay_again_from_a_release_set_while_a_lookahead_is_pending() {
         let maximum = frames_of_duration(5.0_f64, rate);
         assert_eq!(limiter.maximum, maximum, "{context}: counted apart");
         let mut rest = Rest::new(frames_of_duration(1.5_f64, rate));
-        rest.released(10.0_f64, 0.0_f64, limiter.slow_attack);
+        rest.released(10.0_f64, 0.0_f64, rate, limiter.slow_attack);
         let mut held_back = 0_usize;
         let cap = 2 * rest_within(maximum, rate, 10.0_f64);
         let mut changed = false;
@@ -5218,7 +5238,7 @@ fn counts_the_decay_again_from_a_release_set_while_a_lookahead_is_pending() {
                 limiter
                     .set(with(0.5_f64, 5.0_f64))
                     .expect("within the maximum");
-                rest.released(10.0_f64, 0.5_f64, limiter.slow_attack);
+                rest.released(10.0_f64, 0.5_f64, rate, limiter.slow_attack);
             }
             let _: bool = rest.begin();
             // Still pending on a frame the last need alone would allow: counted after the
@@ -5347,7 +5367,8 @@ fn counts_the_decay_again_when_either_stage_changes_its_pace() {
     // fast stage's keep or the slow stage's share changes, and only then: a release of
     // 100 ms at an adaptivity of 0 and one of 1,000 ms at 1 have the same fast release,
     // 100 ms, and other slow stages; the same settings set again change neither. Its count
-    // is `round(71 / c) + 2`, `c` the slow stage's share, written apart.
+    // is `round(71 / c) + 2`, `c` the slow stage's share computed apart ([`slow_share`]), and
+    // the limiter's share is asserted equal to it after each set.
     let rate = SampleRate::new(48_000).expect("a rate");
     let mut limiter = TruePeakLimiter::<Binary64>::new(
         rate,
@@ -5358,8 +5379,7 @@ fn counts_the_decay_again_when_either_stage_changes_its_pace() {
         LimiterMode::Protected,
     )
     .expect("a limiter");
-    let expected =
-        |of: &TruePeakLimiter<Binary64>| libm::round(71.0_f64 / of.slow_attack.raw()) + 2.0_f64;
+    let expected = |release: f64| libm::round(71.0_f64 / slow_share(release, rate)) + 2.0_f64;
     for _ in 0_u8..10 {
         let _: f64 = gain_of(&mut limiter, 0.5_f64);
     }
@@ -5369,11 +5389,16 @@ fn counts_the_decay_again_when_either_stage_changes_its_pace() {
         .expect("in range");
     assert_eq!(limiter.keep_fast, keep_fast, "the same fast release");
     assert_eq!(
+        limiter.slow_attack.raw().to_bits(),
+        slow_share(1_000.0_f64, rate).to_bits(),
+        "the slow stage's share of 1,000 ms, computed apart"
+    );
+    assert_eq!(
         (
             limiter.released,
             f64::from(u32::try_from(limiter.decaying).expect("small"))
         ),
-        (10, expected(&limiter)),
+        (10, expected(1_000.0_f64)),
         "the slow stage changed: counted again"
     );
     for _ in 0_u8..10 {
@@ -5382,5 +5407,10 @@ fn counts_the_decay_again_when_either_stage_changes_its_pace() {
     limiter
         .set(settings(-3.0_f64, 2.5_f64, 1_000.0_f64, 1.0_f64))
         .expect("in range");
+    assert_eq!(
+        limiter.slow_attack.raw().to_bits(),
+        slow_share(1_000.0_f64, rate).to_bits(),
+        "the same share, computed apart"
+    );
     assert_eq!(limiter.released, 10, "the same release: not counted again");
 }
