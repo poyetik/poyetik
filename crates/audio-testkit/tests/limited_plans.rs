@@ -680,6 +680,16 @@ mod tests {
         if onset.partial_cmp(&steady) != Some(core::cmp::Ordering::Greater) {
             return 0.0_f64;
         }
+        // The slow stage's rise is derived only within its share of the need (the oracle's
+        // `riseShare`: `1 - 1/c`, `c = 2 - 5/τ - 2.01·(1 - k)`).
+        let frames = RELEASE_MS * rate / 1000.0_f64;
+        let share = 1.0_f64
+            - 1.0_f64
+                / (2.0_f64 - 5.0_f64 / frames - 2.01_f64 * (1.0_f64 - keep(RELEASE_MS, rate)));
+        assert!(
+            1.0_f64 - libm::pow(slow_keep(rate), settled) <= share,
+            "the slow stage's rise is derived only within its share of the onset's need: {settled} frames at {rate} Hz reach beyond it"
+        );
         let fast_frames = libm::ceil(
             libm::log((onset + error) / (steady + error - after_stages(lookahead)))
                 / -libm::log(fast_keep(rate)),
@@ -1410,6 +1420,20 @@ mod tests {
             0.0_f64,
             edge,
             (48_000.0_f64, 84.0_f64, 72.0_f64),
+            0.0_f64,
+        );
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "the slow stage's rise is derived only within its share of the onset's need: 2000 frames at 8000 Hz reach beyond it"
+    )]
+    fn refuses_a_slow_stage_risen_beyond_its_derived_share() {
+        let _frames = released(
+            1.0_f64,
+            0.999_f64,
+            0.01_f64,
+            (8000.0_f64, 2000.0_f64, 72.0_f64),
             0.0_f64,
         );
     }

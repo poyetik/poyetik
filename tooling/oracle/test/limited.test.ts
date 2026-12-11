@@ -48,7 +48,7 @@ import {
 import { MAX_FRAMES, measure, sineBounds } from "../src/measure.ts";
 import { ideal, type Sine } from "../src/signal.ts";
 import { limit } from "./limiter-model.ts";
-import { matrixRates } from "../src/settling.ts";
+import { LOOKAHEADS, matrixRates } from "../src/settling.ts";
 import { upTo } from "./repository.ts";
 
 /** The protected output of the oracle's cases: the standard detector, 1.5 ms. */
@@ -511,6 +511,34 @@ describe("the release at every rate of the test matrix", () => {
     expect(slowKeep(rate)).toBe(at.slow - 4 * 2 ** -53);
     expect(slowFallKeep(rate)).toBe(at.slow + 4 * 2 ** -53);
     expect(slowStall(rate)).toBe(at.stall * 2 ** -53);
+  });
+
+  test("rises within the slow stage's derived share at every rate, detector and lookahead the plans take", () => {
+    // The slow stage reaches at most 1 - k_s^T1 of the onset's need by T1 = T + L (taps 12,
+    // 32 and 128; L the lookahead's frames, halves up, at least one). Its rise is derived
+    // (slowKeep) while it stays within 1 - 1/c of the need, c = 2 - 5/τ - 2.01·(1 - k), τ the
+    // release's frames and k its keep: computed here from that formula, apart from the oracle.
+    // The control: the largest share is 8 kHz, mastering, 5 ms, 1 - e^(-168/800) computed apart.
+    let largest = 0;
+    for (const rate of RATES) {
+      const frames = (100 * rate) / 1000;
+      const share = 1 - 1 / (2 - 5 / frames - 2.01 * (1 - Math.exp(-1 / frames)));
+      for (const taps of [12, 32, 128]) {
+        for (const lookahead of LOOKAHEADS) {
+          const reached = 1 - slowKeep(rate) ** (taps + Math.max(1, Math.floor((lookahead * rate) / 1000 + 0.5)));
+          expect(reached, `${String(rate)} Hz, ${String(taps)} taps, ${String(lookahead)} ms`).toBeLessThanOrEqual(share);
+          largest = Math.max(largest, reached);
+        }
+      }
+    }
+    expect(largest).toBeCloseTo(0.189_415_754_029_812_92, 10);
+  });
+
+  test("refuses a slow stage risen beyond its derived share", () => {
+    // 2,000 frames at 8 kHz, 2.5 time constants of the 100 ms release: 1 - e^-2.5, about 0.92
+    // of the onset's need, beyond the share its rise is derived for; the plans reach 0.19.
+    expect(() => released(1, 0.999, 0.01, 8000, 2000, 72, 0)).toThrow(new RangeError("the slow stage's rise is derived only within its share of the onset's need: 2000 frames at 8000 Hz reach beyond it"));
+    expect(released(1, 0.999, 0.01, 8000, 168, 72, 0)).toBeGreaterThan(0);
   });
 
   test.each(ROWS)("at %i Hz, waits for the slow stage's return to the frame computed apart", (rate, at) => {
