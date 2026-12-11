@@ -1138,8 +1138,12 @@ mod tests {
         }
         let delay = lookahead + interpolator.delay();
         let start = delay.larger(settled - 1.0_f64 + decayed + lookahead - 1.0_f64);
+        // A case ending before its start, refused as the oracle refuses it: not measurable.
+        if input.frames < start {
+            return (Derived::Refused("not-measurable"), unsound);
+        }
         let measured = (input.frames - start).smaller(f64::from(MAX_FRAMES));
-        let Some(fit) = conditioning(frequency, input, measured.larger(0.0_f64)) else {
+        let Some(fit) = conditioning(frequency, input, measured) else {
             return (Derived::Refused("not-measurable"), unsound);
         };
         let middle = f64::midpoint(within.0, within.1);

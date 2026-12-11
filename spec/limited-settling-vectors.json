@@ -2911,6 +2911,21 @@
       }
     },
     {
+      "name": "refused-ends-before-it-settles",
+      "input": {
+        "rate": 48000,
+        "detector": "standard",
+        "lookahead_ms": 1.5,
+        "frequency": 1000,
+        "amplitude": 0.875,
+        "phase": 1.5707963267948966,
+        "frames": 4000
+      },
+      "plan": {
+        "refused": "not-measurable"
+      }
+    },
+    {
       "name": "refused-margin",
       "input": {
         "rate": 48000,

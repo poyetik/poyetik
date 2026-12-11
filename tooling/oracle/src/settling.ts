@@ -137,7 +137,8 @@ function inTurn<T>(values: readonly [T, ...T[]], index: number): T {
  * through the mastering detector, at 0.90625, the steady sine needing one, where the held need's
  * excess weighs most (the lookahead longest); and at 44.1 kHz, 1.5 ms through the precise
  * detector, at 0.875, the steady sine needing none, and at 0.884765625, the steady sine needing a
- * little; then one refusal of each kind, at fixed frames.
+ * little; then one refusal of each kind, and a case whose slow stage decides a start past its end,
+ * at fixed frames.
  */
 export function chosen(rates: readonly number[]): readonly Chosen[] {
   const cases: Chosen[] = [];
@@ -201,6 +202,7 @@ export function chosen(rates: readonly number[]): readonly Chosen[] {
     refused("refused-nyquist", 72_000, 1, 1, 4000),
     refused("refused-period", 500, 1, 0, 4000),
     refused("refused-measure", 1000, 1, 0, 156),
+    refused("refused-ends-before-it-settles", 1000, 0.875, Math.PI / 2, 4000),
     refused("refused-margin", 1000, 2 ** -126, 0, 4000),
   );
   return cases;
