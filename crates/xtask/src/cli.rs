@@ -106,8 +106,10 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
 environment:
   XTASK_JOBS=<n>        caps at <n>, a whole number from 1 to the machine's threads,
                         the builds, tests and workers of the checks, a mutation
-                        run's builds and tests together, its jobs half of <n>
-                        (llvm-cov's report, esbuild and cargo-deny size themselves);
+                        run's builds and tests together (2 under a cap of 1), its
+                        jobs half of <n>, at least one (llvm-cov's report, esbuild
+                        and cargo-deny size themselves; a tool's own threads beyond
+                        its share, a compiler's or a linker's, are not counted);
                         unset, the mutation jobs are half the machine's threads
                         and every other tool sizes itself";
 

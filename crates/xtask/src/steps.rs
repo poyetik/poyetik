@@ -1690,10 +1690,11 @@ pub const MUTANT_TIMEOUT_FLOOR: usize = 20;
 /// [`JOBS_VARIABLE`](crate::JOBS_VARIABLE) what the tests leave of it,
 /// [`jobserver_tasks`](crate::jobserver_tasks)), or testing, each test run (nextest's,
 /// [`MUTANT_TEST_TOOL`]) running as many tests at once as there are processors, or its share
-/// of a cap ([`width`](crate::width)); so at most
-/// `jobs` test runs' worth of work wants the processors at once, and under no outside load a test runs about `jobs` times
-/// slower than alone at most (a model, not a bound: a timeout it gets wrong fails the
-/// check, never passes it). Without
+/// of a cap ([`width`](crate::width)); so at most `jobs` test runs' worth of work wants the
+/// processors at once, and under no outside load a test runs about `jobs` times slower than
+/// alone at most (a model, not a bound: a timeout it gets wrong fails the check, never passes
+/// it). The model is of an uncapped run: under a cap, the jobs contend for no more than the
+/// cap, so the scaling is mostly slack, which only lengthens a hung mutant's run. Without
 /// it, a mutant caught by a fast test but whose binary still runs its slow tests to the end
 /// was reported as a timeout under load (audio-testkit's `config` mutants). A mutant that really
 /// hangs is still stopped and reported as a timeout, which fails the check: the timeout only bounds

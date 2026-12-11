@@ -890,10 +890,25 @@ pub(crate) struct Fake {
 /// [`crate::Sizing::Plain`]; read from its line, which is what the sizing must not be read
 /// from in the checks, so that a builder that forgets to size its command fails here. It
 /// also asserts that `fake` ran at least one command of each kind `kinds` names
-/// (`"mutants"`, `"stryker"`), so that a run that reached none cannot pass.
+/// (`"mutants"`, `"stryker"`), so that a run that reached none cannot pass; and that every
+/// mutation run's count is the jobs of its cap (`mutation_jobs` of the fake's cap, or of its
+/// threads without one) or one, the two counts its bound holds for (`jobserver_tasks`).
 pub(crate) fn assert_sized(fake: &Fake, kinds: &[&str]) {
+    let cap = fake
+        .jobs
+        .as_deref()
+        .and_then(|value| value.parse::<usize>().ok())
+        .and_then(NonZeroUsize::new)
+        .unwrap_or(FAKE_PARALLELISM);
+    let jobs_of_cap = crate::mutation_jobs(cap);
     let mut seen = Vec::new();
     for (line, sizing) in &fake.sized {
+        if let crate::Sizing::Mutants(count) = sizing {
+            assert!(
+                *count == jobs_of_cap || *count == NonZeroUsize::MIN,
+                "{count} jobs, neither the cap's {jobs_of_cap} nor one: {line}"
+            );
+        }
         let words: Vec<&str> = line.split(' ').collect();
         let expected = if line.starts_with("cargo mutants ")
             && !words.contains(&"--list")
@@ -924,6 +939,21 @@ pub(crate) fn assert_sized(fake: &Fake, kinds: &[&str]) {
     for kind in kinds {
         assert!(seen.contains(kind), "no {kind} command ran: {:?}", fake.ran);
     }
+}
+
+#[test]
+#[should_panic(expected = "4 jobs, neither the cap's 2 nor one: cargo mutants --jobs 4")]
+fn refuses_a_mutation_run_whose_jobs_are_not_its_caps() {
+    // The cheat the bound cannot hold: a builder that runs a fixed count of jobs, sized
+    // consistently with its line, under a cap whose jobs differ (4 jobs under a cap of 4
+    // run 4 + 4 + 1 threads at their most).
+    let mut fake = passing();
+    fake.jobs = Some("4".to_owned());
+    fake.sized.push((
+        "cargo mutants --jobs 4".to_owned(),
+        crate::Sizing::Mutants(NonZeroUsize::new(4).expect("four is not zero")),
+    ));
+    assert_sized(&fake, &[]);
 }
 
 /// How much the fake's clock advances at each reading: every step of its checks takes that

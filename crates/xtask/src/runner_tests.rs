@@ -1145,8 +1145,9 @@ fn shares_a_cap_among_the_jobs_of_a_mutation_run_alone() {
             "{text:?}: text alone sizes nothing"
         );
     }
-    // Half the cap for the tests, shared among the jobs, at least one each.
-    for (jobs, share) in [(1, 3), (2, 1), (3, 1), (4, 1), (6, 1), (7, 1)] {
+    // One job, which builds and tests in turn, tests on the whole cap; several share half
+    // the cap among them, at least one each.
+    for (jobs, share) in [(1, 6), (2, 1), (3, 1), (4, 1), (6, 1), (7, 1)] {
         assert_eq!(
             width(
                 &Cmd::new("cargo", &["mutants"], Dir::Root)
@@ -1190,7 +1191,7 @@ fn shares_a_cap_among_the_jobs_of_a_mutation_run_alone() {
         6,
         "mutants not first"
     );
-    for (jobs, share) in [(1, 3), (2, 1), (3, 1), (4, 1), (6, 1), (7, 1)] {
+    for (jobs, share) in [(1, 6), (2, 1), (3, 1), (4, 1), (6, 1), (7, 1)] {
         assert_eq!(
             width(&crate::changes_mutants_command(threads(jobs))),
             share,
@@ -1209,7 +1210,7 @@ fn shares_a_cap_among_the_jobs_of_a_mutation_run_alone() {
     }
     assert_eq!(
         width(&crate::gpu_mutants_command()),
-        3,
+        6,
         "the GPU's mutants, one job"
     );
 }
@@ -1217,19 +1218,20 @@ fn shares_a_cap_among_the_jobs_of_a_mutation_run_alone() {
 #[test]
 fn gives_the_builds_of_a_mutation_run_what_its_tests_leave_of_the_cap() {
     let pool = |jobs: usize, cap: usize| crate::jobserver_tasks(threads(jobs), threads(cap)).get();
-    // A cap of 6: the tests take one thread a job (three for one job), the builds the rest,
-    // never less than one task.
-    for (jobs, tasks) in [(1, 3), (2, 4), (3, 3), (4, 2), (6, 1), (7, 1)] {
+    // A cap of 6: one job, which never builds while it tests, builds on all but the implicit
+    // token; several jobs' tests take one thread a job, their builds the rest, never less
+    // than one task.
+    for (jobs, tasks) in [(1, 5), (2, 4), (3, 3), (4, 2), (6, 1), (7, 1)] {
         assert_eq!(pool(jobs, 6), tasks, "{jobs} jobs under a cap of 6");
     }
-    // A cap of 1 cannot leave one task once its one job tests: the floor of one task.
+    // A cap of 1 cannot leave one task to a job that builds: the floor of one task.
     assert_eq!(pool(1, 1), 1, "a cap of 1");
     // The law, from the threads a run can hold at once: each building cargo runs one compiler
     // on its implicit token beside the pool's tokens, each testing job runs its test threads,
-    // so the most is every job testing plus the pool. With the jobs the checks run
-    // (`mutation_jobs`, half the cap) and with one job (the GPU's), it is the cap itself,
-    // every cap from 2 on.
-    for cap in 2..=256_usize {
+    // and the pool holds nothing once every job tests. With the jobs the checks run
+    // (`mutation_jobs`, half the cap) and with one job (the GPU's), the most is the cap
+    // itself, every cap from 2 on, and 2 under a cap of 1.
+    for cap in 1..=256_usize {
         for jobs in [crate::mutation_jobs(threads(cap)).get(), 1] {
             let tests = crate::width(
                 &Cmd::new("cargo", &["mutants"], Dir::Root)
@@ -1239,13 +1241,16 @@ fn gives_the_builds_of_a_mutation_run_what_its_tests_leave_of_the_cap() {
             .get();
             let most = (0..=jobs)
                 .map(|testing| {
+                    let building = jobs.saturating_sub(testing);
+                    let pool = if building == 0 { 0 } else { pool(jobs, cap) };
                     testing
                         .saturating_mul(tests)
-                        .saturating_add(jobs.saturating_sub(testing))
-                        .saturating_add(pool(jobs, cap))
+                        .saturating_add(building)
+                        .saturating_add(pool)
                 })
                 .max();
-            assert_eq!(most, Some(cap), "{jobs} jobs under a cap of {cap}");
+            let cap_or_two = if cap == 1 { 2 } else { cap };
+            assert_eq!(most, Some(cap_or_two), "{jobs} jobs under a cap of {cap}");
         }
     }
 }
@@ -1389,16 +1394,17 @@ fn gives_every_cargo_mutants_run_its_pool_as_its_jobserver_s_tasks_before_its_fi
                 .sized(crate::Sizing::Mutants(threads(1))),
             six
         ),
-        owned(&["mutants", "--list", "--jobserver-tasks", "3"]),
+        owned(&["mutants", "--list", "--jobserver-tasks", "5"]),
         "at the end when there is no separator"
     );
     // Every cargo-mutants command the checks build, each with its own arguments kept in
-    // order around the two it gains, right before its first separator if it has one.
-    for cmd in [
-        crate::changes_mutants_command(threads(3)),
-        crate::workspace_mutants_command(threads(3), None),
-        crate::gpu_mutants_command(),
-        crate::corpus_mutants_command(threads(3)),
+    // order around the two it gains, right before its first separator if it has one: three
+    // tasks for 3 jobs, five for the GPU's one job.
+    for (cmd, tasks) in [
+        (crate::changes_mutants_command(threads(3)), "3"),
+        (crate::workspace_mutants_command(threads(3), None), "3"),
+        (crate::gpu_mutants_command(), "5"),
+        (crate::corpus_mutants_command(threads(3)), "3"),
     ] {
         let capped = crate::capped_args(&cmd, six);
         let at = capped
@@ -1407,7 +1413,7 @@ fn gives_every_cargo_mutants_run_its_pool_as_its_jobserver_s_tasks_before_its_fi
             .expect("the option");
         assert_eq!(
             capped.get(at.saturating_add(1)).map(String::as_str),
-            Some("3"),
+            Some(tasks),
             "{}",
             cmd.line()
         );

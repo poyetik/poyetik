@@ -1492,45 +1492,56 @@ fn assert_no_mutant_started(fake: &Fake, command: &[&str]) {
 
 #[test]
 fn sizes_every_mutation_and_stryker_run_the_checks_start_by_what_it_runs() {
-    // Every command line that runs mutants, the full check, its parts and each target of
-    // `cargo xtask mutants`, each command they start held to the sizing its line shows
-    // (`assert_sized`), so that a builder that leaves a mutation run unsized fails here.
-    let mut kinds = Vec::new();
-    let parts: Vec<Vec<&str>> = PART_NAMES
+    // Every command line that runs mutants, under a cap: the checks with a change, the full
+    // check, its parts, the native check of a GPU change and each target of
+    // `cargo xtask mutants`, each command they start held to the sizing its line shows and
+    // its jobs to the cap's (`assert_sized`), and each reaching the kinds of run it starts,
+    // so that a builder that leaves a mutation run unsized fails here.
+    let parts: Vec<(Vec<&str>, &[&str])> = PART_NAMES
         .iter()
-        .map(|part| vec!["check", "--full", "--part", *part])
-        .collect();
-    let commands = [
-        vec!["check"],
-        vec!["check", "--full"],
-        vec!["mutants", "audio-core"],
-        vec!["mutants", "crates/xtask/src/lib.rs"],
-        vec!["mutants", "apps/roadmap"],
-        vec!["mutants", "apps/roadmap/src/a.ts"],
-        vec!["mutants", "--changed", "dsp/block-2"],
-    ];
-    for command in commands.iter().chain(&parts) {
-        let args: Vec<String> = command.iter().map(|&arg| arg.to_owned()).collect();
-        let mut fake = passing();
-        revision_answers(&mut fake);
-        for source in ["crates/xtask/src/lib.rs", "apps/roadmap/src/a.ts"] {
-            let _source = fake.files.insert(source.to_owned(), String::new());
-        }
-        let _code = run_cli(&args, &mut fake, &mut Vec::new(), &mut Vec::new());
-        crate::tests::assert_sized(&fake, &[]);
-        for (_line, sizing) in &fake.sized {
-            let kind = match sizing {
-                crate::Sizing::Mutants(_) => "mutants",
-                crate::Sizing::Stryker => "stryker",
-                crate::Sizing::Plain => continue,
+        .map(|part| {
+            let kinds: &[&str] = if part.starts_with("mutation-") {
+                &["mutants"]
+            } else {
+                &[]
             };
-            if !kinds.contains(&kind) {
-                kinds.push(kind);
+            (vec!["check", "--full", "--part", *part], kinds)
+        })
+        .collect();
+    let commands: [(Vec<&str>, &[&str]); 9] = [
+        (vec!["check"], &["mutants", "stryker"]),
+        (vec!["check", "--full"], &["mutants", "stryker"]),
+        (vec!["check", "--native"], &["mutants"]),
+        (vec!["mutants", "audio-core"], &["mutants"]),
+        (vec!["mutants", "crates/xtask/src/lib.rs"], &["mutants"]),
+        (vec!["mutants", "visual-gpu"], &["mutants"]),
+        (vec!["mutants", "apps/roadmap"], &["stryker"]),
+        (vec!["mutants", "apps/roadmap/src/a.ts"], &["stryker"]),
+        (vec!["mutants", "--changed", "dsp/block-2"], &["mutants"]),
+    ];
+    for (command, kinds) in commands.iter().chain(&parts) {
+        let args: Vec<String> = command.iter().map(|&arg| arg.to_owned()).collect();
+        let mut fake = if command == &["check", "--native"] {
+            crate::tests::native_fake(&["crates/visual-gpu/src/lib.rs"])
+        } else {
+            passing()
+        };
+        revision_answers(&mut fake);
+        // The file targets must exist; written for them alone, since an empty source fails
+        // the gates of the checks before their mutants.
+        if command.first() == Some(&"mutants") {
+            for source in ["crates/xtask/src/lib.rs", "apps/roadmap/src/a.ts"] {
+                let _source = fake.files.insert(source.to_owned(), String::new());
             }
         }
+        let _change = fake.files.insert(
+            format!("capture {}", crate::tests::CHANGES.0),
+            crate::tests::CHANGES.1.to_owned(),
+        );
+        fake.jobs = Some("4".to_owned());
+        let _code = run_cli(&args, &mut fake, &mut Vec::new(), &mut Vec::new());
+        crate::tests::assert_sized(&fake, kinds);
     }
-    kinds.sort_unstable();
-    assert_eq!(kinds, ["mutants", "stryker"], "both kinds reached");
 }
 
 #[test]
@@ -2128,8 +2139,12 @@ fn says_in_the_usage_how_the_jobs_follow_the_cap_and_the_machine() {
         );
     }
     let words = USAGE.split_whitespace().collect::<Vec<_>>().join(" ");
+    // The cap-of-1 total (`jobserver_tasks`' floor) and the jobs at 1 (half of 1, one),
+    // said where a user of the variable reads them.
     for said in [
-        "a mutation run's builds and tests together, its jobs half of <n>",
+        "a mutation run's builds and tests together (2 under a cap of 1), its jobs half of <n>, \
+         at least one",
+        "a tool's own threads beyond its share, a compiler's or a linker's, are not counted",
         "unset, the mutation jobs are half the machine's threads and every other tool sizes itself",
     ] {
         assert!(words.contains(said), "{said}: {words}");
