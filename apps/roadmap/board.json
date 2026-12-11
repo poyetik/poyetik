@@ -2200,137 +2200,6 @@
       ]
     },
     {
-      "id": 35,
-      "title": "Visual foundations: design and quality bar of the visual engine before more boxes",
-      "description": "The visual counterpart of #12: decide the design of a standalone visual library against the live-show targets, then set its quality and proof bar before writing many visual boxes. Like the audio library, it is usable on its own, with no dependency on the audio library or the editor; what spans sound and image lives in the coordinating layer above both. Other uses (editing, compositing, embedded) kept possible whenever it costs nothing.",
-      "column": "later",
-      "milestone": "M3 Visuals",
-      "createdAt": "2026-11-09",
-      "updatedAt": "2026-12-10",
-      "tasks": [
-        {
-          "title": "Target matrix for the live show (node-based real-time visuals, lighting previsualization, media servers, LED pixel mapping and lasers, multi-machine shows): for each, the core concepts it needs; a target needing a new core concept is settled before any code",
-          "done": true
-        },
-        {
-          "title": "Engine design decisions, recorded before any code that depends on them: time and rates (the image rate carried by the render context; an image a point in time or an interval, motion blur), push and pull computation, resources and GPU memory (and what the engine shows when it cannot prepare an image for want of memory: the last image, as the visual library keeps it since #34, or none, a parameter of the host; whether a GPU renderer keeps its buffers and bind groups across images, where the GPU benchmark's renderer creates them for every image, how an image's values reach the GPU without an intermediate copy (one staging write per band, where the renderer copies them into a vector first), the GPU renderer's name and interface beyond the square (`GpuSquare` today, which also encodes images for display; per-function error types, so that each signature names exactly the errors it returns, where one `GpuError` serves opening, rendering and encoding), and whether a GPU host holds the CPU images it falls back to), data types (textures, buffers, geometry including vector paths, channels, pixel aspect), color pipeline, outputs, execution modes, random access, hot swap, latency, state, algorithm versions and a spent record (the visual counterpart of spec/engine-design.md decision 29), a registry of the visual boxes, interface stability; and interaction: the input event model (the image a gesture applies to), a scene queryable on the CPU for picking, the visual box contract mapping output coordinates back to input coordinates, gesture-to-image latency, the state of interactive elements, 3D camera navigation and manipulators; what the engine does on a lost device, a refused shader or an input gone: the image it shows (the last image, none, or the CPU reference's, the same bits for an exact-tier box, within its measured bound otherwise), each event logged with its image index and the box's tier, so that an offline render given that log reproduces the images shown; an input gone read as transparent black, or as its last image, a host parameter, both logged",
-          "done": true
-        },
-        {
-          "title": "The coordinating layer above the two standalone libraries (clock choice, audio and video alignment, transport controls, a scene and cues spanning both; exact musical time from the time crate, #37, sampled at every image), off the audio thread, grown from coordinator, the crate #34 step 6 created in a first form; the modules a product loads (the page's built by bindings/web-page): natively one binary specialized at build, in the browser one module per thread holding what that thread runs (the audio worklet the audio library's audio-thread side, never the drawing code nor this layer's asynchronous work); what this layer carries across the control boundary to align audio and video (the audio clock to the page, with the output latency, and the judder of a clock that steps by large host callbacks, measured) decided here; the page interface's refusals keeping their cause across the C interface (which input was refused, and why), one answer per cause, where one sentinel answers both a refused sample rate and a refused image rate today; the page's per-repaint call (page_image_at) counted at the edges of its frames, sample rates and image rates, with a regression threshold; the page's repaint allocating nothing per image on the main thread (the placement written into a buffer the caller holds, where the driver's placement and the playground's GPU drawing build arrays and objects for every new image today), measured by the browser's allocation sampling before and after; using each library only through its public interface; any hook it needs from the audio library checked against the audio engine's decisions; the architecture proven to cost nothing: benchmarks comparing work done through the public interfaces with the same work done directly, with regression thresholds",
-          "done": false
-        },
-        {
-          "title": "Proof tiers declared per visual box: exact (logic, CPU reference, integer GPU operations if proven), measured (floating-point GPU within derived thresholds), not guaranteed; shown by the editor; an exact-tier box's shader relying on no contraction or reassociation a translator may choose (the shader linter's rule), and, where a GPU's choice of contraction cannot be ruled out, that choice probed per adapter at start against the CPU reference's bits, a box falling back to the measured tier on an adapter whose probe disagrees, the fallback recorded with the adapter",
-          "done": false
-        },
-        {
-          "title": "Shaders written once and translated for every GPU API; a deterministic CPU interpreter of the shader representation as the exact reference of any shader, user shaders included; the shader list held once: the GPU test validates every tracked .wgsl, and the loaded-files gate accepts those, replacing VALIDATED_SHADERS and its token gate; shader mutation testing against the visual corpus, once the WGSL tooling's mutation tool exists",
-          "done": false
-        },
-        {
-          "title": "Floating-point linear-light color, with color metadata (primaries, transfer, range) on every image; whether a value may exceed its alpha (emission, high dynamic range); how a page declares the color it shows and checks it through each browser's color management (the canvases' color space, Chromium and WebKit converting sRGB to the display's, Firefox by default not), on a wide-gamut display",
-          "done": false
-        },
-        {
-          "title": "Objective image measurements in the test kit and the oracle (perceptual difference, color difference, aliasing, banding, flicker, and each rendered image against its ideal, unrounded shape at 10 and 12 bits per channel), thresholds per visual box with their derivation",
-          "done": false
-        },
-        {
-          "title": "Deterministic random access: rendering image n directly equals rendering from the start, stateful boxes through checkpoints",
-          "done": false
-        },
-        {
-          "title": "Video input and output in the shells: decoded images with exact timestamps, color and access cost; decoder conformance on a corpus of reference videos",
-          "done": false
-        },
-        {
-          "title": "Output stage: gamut and non-finite guard, and a flash limiter against photosensitive seizures",
-          "done": false
-        },
-        {
-          "title": "Four vertical slices on one core with no special case: raster on screen, vector paths to a simulated laser, an image mapped to DMX pixels over Art-Net, an offline render to a file",
-          "done": false
-        },
-        {
-          "title": "Benchmarks per visual box in CI, the image hash's own cost included, quality tiers per device, a cost estimate warning when a patch will not keep up, translucent images included (the square is opaque, so the display encoding's translucent path is not measured yet); the GPU time benchmark on a GPU runner of CI, with a baseline keyed by the machine (the adapter's vendor and device, not its name alone) and refusing to check a machine on battery or in Low Power Mode, with the power condition named in each system's terms in its usage, its failures and its baseline (AC power and Low Power Mode are macOS's)",
-          "done": false
-        },
-        {
-          "title": "Desktop editor shell chosen by a measured prototype on macOS, Windows and Linux (Tauri and Electron at least): the native GPU render shown inside the editor window without copying, low-latency native audio, the interface on each system's web engine; show outputs in separate native windows",
-          "done": false
-        },
-        {
-          "title": "Third-party visual boxes in the editor: shaders validated by WebGPU, recovery from a lost GPU device without taking the editor down, GPU cost measured by timestamp queries, a determinism tier per shader (exact, measured, not guaranteed) with the CPU interpreter as reference, invariance to resolution and image rate and random access in the compatibility report; the device recreated after a loss and the swap back to it logged as an event, the images in between from the fallback the host chose",
-          "done": false
-        },
-        {
-          "title": "Interaction with the output: pointer, multi-touch, pen, keyboard and gamepad inputs of every output window as timestamped events (recorded in the event log); the host's log of the images shown (step 21) called by the C interface, the drivers and the page at each image shown, each event logged with the instant of that image; coordinates converted through the render chain, projection-mapping warps inverted; exact picking (CPU ray casting in 3D, point-in-shape in 2D and vector); gesture-to-image latency measured; the base for interactive web pages and creative apps as build targets, and for the interface runtime of exported apps",
-          "done": false
-        },
-        {
-          "title": "Further capabilities weighed in the target matrix before the design decisions: a 3D scene shared with audio (sound sources, loudspeakers, lights and projectors as elements of one scene), keyframe animation and curves, cue states and crossfades between scenes, seeded fixed-timestep particles and simulations, physically based materials and lights in photometric units shared with the light previsualization, haze and fog, dynamic quality scaling live only and reported, asset import (glTF, SVG, point clouds, images, LUTs), surtitles and captions, camera and projector calibration, keying and masks, output recording, time remapping, visual debugging, headless rendering",
-          "done": false
-        },
-        {
-          "title": "Transparency on a GPU canvas: how a translucent image is shown through WebGPU (a premultiplied display encoding, or a canvas alphaMode premultiplied with an encoding of its own), decided with step 6's alpha decision, with an end-to-end test comparing the GPU canvas with the CPU canvas on a translucent image in every browser; for every page path, the compositing space of a translucent output (the browser's, on encoded values, or flattened in linear light by the library) and the divisor of its straight colors (the exact alpha or its 8-bit code), each measured against a linear-light composite",
-          "done": false
-        },
-        {
-          "title": "Outputs shown pixel for pixel: the playground's square, then every page output, rendered at its canvas's device-pixel size (devicePixelContentBoxSize, at every device pixel ratio of the test matrix), so that the screen shows the encoded bytes unresampled by the browser; the cost per size measured on the GPU and the CPU fallback, with a size cap per device, and the canvas format's presentation cost (rgba8unorm against the platform's preferred format)",
-          "done": false
-        },
-        {
-          "title": "Display encodings beyond 8-bit straight sRGB: deterministic seeded dithering, its banding measured by step 7's measurements; 10- and 12-bit and wide-gamut encodings, with their transfer functions and the color metadata of step 6; and the premultiplied display output step 17 decides; each one exact on every target, in the display corpus with its own pixels, compared natively, in WebAssembly and on the GPUs",
-          "done": false
-        },
-        {
-          "title": "Drop the vendored wgpu-hal of the GPU workspace and move its wgpu pin when a wgpu release carries the upstream Metal command buffer status fix (gfx-rs/wgpu #10875)",
-          "done": false
-        },
-        {
-          "title": "Instants: the visual box contract takes an instant, not an index; the image rate and the shutter in the render context, each box's temporal support declared (a point for every box so far, refused under an open shutter); the images a live host shows logged, each under the setup that rendered it. The square, its laws, the corpus format and visual-gpu's call move in one step, no reference blessed again",
-          "done": false
-        },
-        {
-          "title": "The image's pixel aspect, an exact rational, part of the image hash, with its format version",
-          "done": false
-        },
-        {
-          "title": "A registry of the visual boxes: the laws run over every entry at the edges of its parameters' domains; a box outside it cannot be made from a name",
-          "done": false
-        },
-        {
-          "title": "Visual algorithm versions and a refusing bless: a changed bit at an unchanged version refused; GPU renderers versioned with their box",
-          "done": false
-        },
-        {
-          "title": "Rates and pull: a rate per output, rate boundaries that hold the image, one pull scheduler whose demand each output's clock or an event triggers, the cache by instant within a memory budget",
-          "done": false
-        },
-        {
-          "title": "Typed inputs and the trace through boxes: the cable types (paths, channels, values, events), each box's declared read instants and sampling rules, the trace through, own, blend or none, and units on values",
-          "done": false
-        },
-        {
-          "title": "Live edits and latency: an edit is an event at an instant, state moves by identity, the old plan keeps showing until the new one is ready; latency stated per output",
-          "done": false
-        },
-        {
-          "title": "The boxes' GPU renderers: resources kept per image size within a counted budget, one write per band, an error type per function, accumulation slots, the CPU reference as fallback, and the rebuild ahead of the next image after a lost device",
-          "done": false
-        },
-        {
-          "title": "Faults: last image or nothing per output, a failed box stopping alone, a refused pipeline, a gone input held by default, and the fault log with its laws",
-          "done": false
-        },
-        {
-          "title": "Interval temporal supports: boxes that integrate over the shutter (an exact interval, K sampled sub-instants in linear light), the shutter configurable per output with its ½ editing and offline preset, an instant wide enough for the sub-instants, and the open-shutter refusal then tested through every wrapper (host, command line, WebAssembly)",
-          "done": false
-        }
-      ]
-    },
-    {
       "id": 36,
       "title": "Third-party boxes in the editor: sandboxed WebAssembly externals with a compatibility report",
       "description": "Let anyone write boxes, as WebAssembly modules implementing the public box contract, loaded in the editor (browser and desktop) without a server. The platform is protected by construction whatever an external does; its quality stays the author's, measured and shown; a compatibility report says which features it breaks and why. Exported apps stay fully compiled: externals are translated ahead of time and proven identical by conformance.",
@@ -2881,6 +2750,138 @@
         {
           "title": "A light review of the change by a fresh reviewer, its decided fixes landed",
           "done": true
+        }
+      ]
+    },
+    {
+      "id": 35,
+      "title": "Visual foundations: design and quality bar of the visual engine before more boxes",
+      "description": "The visual counterpart of #12: decide the design of a standalone visual library against the live-show targets, then set its quality and proof bar before writing many visual boxes. Like the audio library, it is usable on its own, with no dependency on the audio library or the editor; what spans sound and image lives in the coordinating layer above both. Other uses (editing, compositing, embedded) kept possible whenever it costs nothing.",
+      "column": "doing",
+      "milestone": "M3 Visuals",
+      "createdAt": "2026-11-09",
+      "updatedAt": "2026-12-17",
+      "tasks": [
+        {
+          "title": "Target matrix for the live show (node-based real-time visuals, lighting previsualization, media servers, LED pixel mapping and lasers, multi-machine shows): for each, the core concepts it needs; a target needing a new core concept is settled before any code",
+          "done": true
+        },
+        {
+          "title": "Engine design decisions, recorded before any code that depends on them: time and rates (the image rate carried by the render context; an image a point in time or an interval, motion blur), push and pull computation, resources and GPU memory (and what the engine shows when it cannot prepare an image for want of memory: the last image, as the visual library keeps it since #34, or none, a parameter of the host; whether a GPU renderer keeps its buffers and bind groups across images, where the GPU benchmark's renderer creates them for every image, how an image's values reach the GPU without an intermediate copy (one staging write per band, where the renderer copies them into a vector first), the GPU renderer's name and interface beyond the square (`GpuSquare` today, which also encodes images for display; per-function error types, so that each signature names exactly the errors it returns, where one `GpuError` serves opening, rendering and encoding), and whether a GPU host holds the CPU images it falls back to), data types (textures, buffers, geometry including vector paths, channels, pixel aspect), color pipeline, outputs, execution modes, random access, hot swap, latency, state, algorithm versions and a spent record (the visual counterpart of spec/engine-design.md decision 29), a registry of the visual boxes, interface stability; and interaction: the input event model (the image a gesture applies to), a scene queryable on the CPU for picking, the visual box contract mapping output coordinates back to input coordinates, gesture-to-image latency, the state of interactive elements, 3D camera navigation and manipulators; what the engine does on a lost device, a refused shader or an input gone: the image it shows (the last image, none, or the CPU reference's, the same bits for an exact-tier box, within its measured bound otherwise), each event logged with its image index and the box's tier, so that an offline render given that log reproduces the images shown; an input gone read as transparent black, or as its last image, a host parameter, both logged",
+          "done": true
+        },
+        {
+          "title": "The coordinating layer above the two standalone libraries (clock choice, audio and video alignment, transport controls, a scene and cues spanning both; exact musical time from the time crate, #37, sampled at every image), off the audio thread, grown from coordinator, the crate #34 step 6 created in a first form; the modules a product loads (the page's built by bindings/web-page): natively one binary specialized at build, in the browser one module per thread holding what that thread runs (the audio worklet the audio library's audio-thread side, never the drawing code nor this layer's asynchronous work); what this layer carries across the control boundary to align audio and video (the audio clock to the page, with the output latency, and the judder of a clock that steps by large host callbacks, measured) decided here; the page interface's refusals keeping their cause across the C interface (which input was refused, and why), one answer per cause, where one sentinel answers both a refused sample rate and a refused image rate today; the page's per-repaint call (page_image_at) counted at the edges of its frames, sample rates and image rates, with a regression threshold; the page's repaint allocating nothing per image on the main thread (the placement written into a buffer the caller holds, where the driver's placement and the playground's GPU drawing build arrays and objects for every new image today), measured by the browser's allocation sampling before and after; using each library only through its public interface; any hook it needs from the audio library checked against the audio engine's decisions; the architecture proven to cost nothing: benchmarks comparing work done through the public interfaces with the same work done directly, with regression thresholds",
+          "done": false
+        },
+        {
+          "title": "Proof tiers declared per visual box: exact (logic, CPU reference, integer GPU operations if proven), measured (floating-point GPU within derived thresholds), not guaranteed; shown by the editor; an exact-tier box's shader relying on no contraction or reassociation a translator may choose (the shader linter's rule), and, where a GPU's choice of contraction cannot be ruled out, that choice probed per adapter at start against the CPU reference's bits, a box falling back to the measured tier on an adapter whose probe disagrees, the fallback recorded with the adapter",
+          "done": false
+        },
+        {
+          "title": "Shaders written once and translated for every GPU API; a deterministic CPU interpreter of the shader representation as the exact reference of any shader, user shaders included; the shader list held once: the GPU test validates every tracked .wgsl, and the loaded-files gate accepts those, replacing VALIDATED_SHADERS and its token gate; shader mutation testing against the visual corpus, once the WGSL tooling's mutation tool exists",
+          "done": false
+        },
+        {
+          "title": "Floating-point linear-light color, with color metadata (primaries, transfer, range) on every image; whether a value may exceed its alpha (emission, high dynamic range); how a page declares the color it shows and checks it through each browser's color management (the canvases' color space, Chromium and WebKit converting sRGB to the display's, Firefox by default not), on a wide-gamut display",
+          "done": false
+        },
+        {
+          "title": "Objective image measurements in the test kit and the oracle (perceptual difference, color difference, aliasing, banding, flicker, and each rendered image against its ideal, unrounded shape at 10 and 12 bits per channel), thresholds per visual box with their derivation",
+          "done": false
+        },
+        {
+          "title": "Deterministic random access: rendering image n directly equals rendering from the start, stateful boxes through checkpoints",
+          "done": false
+        },
+        {
+          "title": "Video input and output in the shells: decoded images with exact timestamps, color and access cost; decoder conformance on a corpus of reference videos",
+          "done": false
+        },
+        {
+          "title": "Output stage: gamut and non-finite guard, and a flash limiter against photosensitive seizures",
+          "done": false
+        },
+        {
+          "title": "Four vertical slices on one core with no special case: raster on screen, vector paths to a simulated laser, an image mapped to DMX pixels over Art-Net, an offline render to a file",
+          "done": false
+        },
+        {
+          "title": "Benchmarks per visual box in CI, the image hash's own cost included, quality tiers per device, a cost estimate warning when a patch will not keep up, translucent images included (the square is opaque, so the display encoding's translucent path is not measured yet); the GPU time benchmark on a GPU runner of CI, with a baseline keyed by the machine (the adapter's vendor and device, not its name alone) and refusing to check a machine on battery or in Low Power Mode, with the power condition named in each system's terms in its usage, its failures and its baseline (AC power and Low Power Mode are macOS's)",
+          "done": false
+        },
+        {
+          "title": "Desktop editor shell chosen by a measured prototype on macOS, Windows and Linux (Tauri and Electron at least): the native GPU render shown inside the editor window without copying, low-latency native audio, the interface on each system's web engine; show outputs in separate native windows",
+          "done": false
+        },
+        {
+          "title": "Third-party visual boxes in the editor: shaders validated by WebGPU, recovery from a lost GPU device without taking the editor down, GPU cost measured by timestamp queries, a determinism tier per shader (exact, measured, not guaranteed) with the CPU interpreter as reference, invariance to resolution and image rate and random access in the compatibility report; the device recreated after a loss and the swap back to it logged as an event, the images in between from the fallback the host chose",
+          "done": false
+        },
+        {
+          "title": "Interaction with the output: pointer, multi-touch, pen, keyboard and gamepad inputs of every output window as timestamped events (recorded in the event log); the host's log of the images shown (step 21) called by the C interface, the drivers and the page at each image shown, each event logged with the instant of that image; coordinates converted through the render chain, projection-mapping warps inverted; exact picking (CPU ray casting in 3D, point-in-shape in 2D and vector); gesture-to-image latency measured; the base for interactive web pages and creative apps as build targets, and for the interface runtime of exported apps",
+          "done": false
+        },
+        {
+          "title": "Further capabilities weighed in the target matrix before the design decisions: a 3D scene shared with audio (sound sources, loudspeakers, lights and projectors as elements of one scene), keyframe animation and curves, cue states and crossfades between scenes, seeded fixed-timestep particles and simulations, physically based materials and lights in photometric units shared with the light previsualization, haze and fog, dynamic quality scaling live only and reported, asset import (glTF, SVG, point clouds, images, LUTs), surtitles and captions, camera and projector calibration, keying and masks, output recording, time remapping, visual debugging, headless rendering",
+          "done": false
+        },
+        {
+          "title": "Transparency on a GPU canvas: how a translucent image is shown through WebGPU (a premultiplied display encoding, or a canvas alphaMode premultiplied with an encoding of its own), decided with step 6's alpha decision, with an end-to-end test comparing the GPU canvas with the CPU canvas on a translucent image in every browser; for every page path, the compositing space of a translucent output (the browser's, on encoded values, or flattened in linear light by the library) and the divisor of its straight colors (the exact alpha or its 8-bit code), each measured against a linear-light composite",
+          "done": false
+        },
+        {
+          "title": "Outputs shown pixel for pixel: the playground's square, then every page output, rendered at its canvas's device-pixel size (devicePixelContentBoxSize, at every device pixel ratio of the test matrix), so that the screen shows the encoded bytes unresampled by the browser; the cost per size measured on the GPU and the CPU fallback, with a size cap per device, and the canvas format's presentation cost (rgba8unorm against the platform's preferred format)",
+          "done": false
+        },
+        {
+          "title": "Display encodings beyond 8-bit straight sRGB: deterministic seeded dithering, its banding measured by step 7's measurements; 10- and 12-bit and wide-gamut encodings, with their transfer functions and the color metadata of step 6; and the premultiplied display output step 17 decides; each one exact on every target, in the display corpus with its own pixels, compared natively, in WebAssembly and on the GPUs",
+          "done": false
+        },
+        {
+          "title": "Drop the vendored wgpu-hal of the GPU workspace and move its wgpu pin when a wgpu release carries the upstream Metal command buffer status fix (gfx-rs/wgpu #10875)",
+          "done": false
+        },
+        {
+          "title": "Instants: the visual box contract takes an instant, not an index; the image rate and the shutter in the render context, each box's temporal support declared (a point for every box so far, refused under an open shutter); the images a live host shows logged, each under the setup that rendered it. The square, its laws, the corpus format and visual-gpu's call move in one step, no reference blessed again. A review block of its own: the contract, the log and the laws change at once, too much to share a block with another step",
+          "done": false,
+          "block": 1
+        },
+        {
+          "title": "The image's pixel aspect, an exact rational, part of the image hash, with its format version",
+          "done": false
+        },
+        {
+          "title": "A registry of the visual boxes: the laws run over every entry at the edges of its parameters' domains; a box outside it cannot be made from a name",
+          "done": false
+        },
+        {
+          "title": "Visual algorithm versions and a refusing bless: a changed bit at an unchanged version refused; GPU renderers versioned with their box",
+          "done": false
+        },
+        {
+          "title": "Rates and pull: a rate per output, rate boundaries that hold the image, one pull scheduler whose demand each output's clock or an event triggers, the cache by instant within a memory budget",
+          "done": false
+        },
+        {
+          "title": "Typed inputs and the trace through boxes: the cable types (paths, channels, values, events), each box's declared read instants and sampling rules, the trace through, own, blend or none, and units on values",
+          "done": false
+        },
+        {
+          "title": "Live edits and latency: an edit is an event at an instant, state moves by identity, the old plan keeps showing until the new one is ready; latency stated per output",
+          "done": false
+        },
+        {
+          "title": "The boxes' GPU renderers: resources kept per image size within a counted budget, one write per band, an error type per function, accumulation slots, the CPU reference as fallback, and the rebuild ahead of the next image after a lost device",
+          "done": false
+        },
+        {
+          "title": "Faults: last image or nothing per output, a failed box stopping alone, a refused pipeline, a gone input held by default, and the fault log with its laws",
+          "done": false
+        },
+        {
+          "title": "Interval temporal supports: boxes that integrate over the shutter (an exact interval, K sampled sub-instants in linear light), the shutter configurable per output with its ½ editing and offline preset, an instant wide enough for the sub-instants, and the open-shutter refusal then tested through every wrapper (host, command line, WebAssembly)",
+          "done": false
         }
       ]
     }
