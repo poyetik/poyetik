@@ -195,7 +195,7 @@ pub fn commit_hashes_gate(
     verdict("a tracked file names a commit by its hash", problems)
 }
 
-/// Whether `word` is a short id of a deep review's finding, as the reviews write them: an
+/// Whether `word` is a short id of a deep review's finding, as deep reviews write them: an
 /// uppercase letter (the review's axis or cluster), its number, a lowercase letter allowed
 /// after it (a review split into parts, `M2c-86`), then `-` and segments joined by `-`, each
 /// digits, `n` then digits or alone (a later pass), or an uppercase letter then digits (a pass
@@ -203,11 +203,14 @@ pub fn commit_hashes_gate(
 /// `D17-n`, `A1-2-3`). A word whose segment holds another letter or more (`L2-norm`,
 /// `F0-tracking`, `R2-d2`) is a word, not an id; a word of a letter, digits and a date
 /// (`Q4-2026-12`) has an id's shape and is read as one, knowingly: such words are rare in a
-/// commit message, and one before a review's name is refused aloud, never passed silently.
+/// commit message, and one is refused aloud wherever no review was named before it, never
+/// passed silently; its author rewords it.
 ///
 /// A bare id with no `-` (`M46`, `G4`, `M03`) is knowingly not read: `M1`, `G4` and `L2` are
 /// ordinary words too, so reading one needs the qualifying word beside it, as a decision's
-/// (#24 step 242).
+/// (#24 step 242). Nor is the id of a light review's finding, two capitals or a capital, a
+/// digit and a capital before its `-` (`LA-1`, `L2B-1`), knowingly: a light review is no deep
+/// review, and the citation rule names a deep review's findings.
 fn finding_id(word: &str) -> bool {
     let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
     let last = |segment: &str| {
