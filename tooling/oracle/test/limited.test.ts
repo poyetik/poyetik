@@ -282,7 +282,7 @@ describe("the allowance of each render format", () => {
     const spreading = BS1770.reduce((sum, row) => sum + Math.abs(row[0]), 0);
     expect(spread(interpolatorOf("standard"))).toBeCloseTo(2.0228, 4);
     expect(spread(interpolatorOf("standard"))).toBeGreaterThanOrEqual(spreading);
-    expect(spread({ taps: 2, phases: [[0.25, 0.25]] })).toBe(1);
+    expect(spread({ exact: false, taps: 2, phases: [[0.25, 0.25]] })).toBe(1);
   });
 
   test("errs on the estimate by each flushed product and sum, and by coefficients that are not binary32 values", () => {
@@ -293,10 +293,15 @@ describe("the allowance of each render format", () => {
     expect(estimateError(interpolatorOf("standard"), 0, 4000, "binary64")).toBe(24 * 2 ** -1022);
     // One coefficient of one phase that is not a binary32 value is enough for the
     // coefficients' rounding, 2^-24·H·A (H = 1 for both interpolators), in binary32 only.
-    const exact = { taps: 2, phases: [[0.5, 0.5], [0.5, 0.25]] };
-    const mixed = { taps: 2, phases: [[0.5, 0.5], [0.5, 0.1]] };
+    const exact = { exact: false, taps: 2, phases: [[0.5, 0.5], [0.5, 0.25]] };
+    const mixed = { exact: false, taps: 2, phases: [[0.5, 0.5], [0.5, 0.1]] };
     expect(estimateError(mixed, 1, 4000, "binary32") - estimateError(exact, 1, 4000, "binary32")).toBe(2 ** -24);
     expect(estimateError(mixed, 1, 4000, "binary64")).toBe(estimateError(exact, 1, 4000, "binary64"));
+    // A table of exact coefficients carries no coefficient error: 2·T·(T + 14)·u·A less, at
+    // two taps and A = 2, 2·2·16·2^-53·2, in every format.
+    for (const format of RENDER_FORMATS) {
+      expect(estimateError(exact, 2, 4000, format) - estimateError({ ...exact, exact: true }, 2, 4000, format)).toBe(128 * 2 ** -53);
+    }
   });
 
   test.each<[string, number, number, number, readonly [number, number, number]]>([
@@ -304,10 +309,12 @@ describe("the allowance of each render format", () => {
     // from its definition, from the list of the engine's rounding steps per format: the
     // estimate in the computing precision in decision 28's order, a windowed interpolator's
     // coefficients rounded to binary32 in a binary32 render, ρ = (43L + 3)u, the slow
-    // stage), 4,000 frames: binary64, binary64 given as binary32, binary32.
-    ["standard", 48_000, 1, 72, [1.416_678_419_877_369_14e-11, 1.416_678_419_877_369_14e-11, 1.488_376_489_591_235_1e-6]],
-    ["precise", 44_100, 2, 66, [3.511_168_609_423_195_61e-11, 3.511_168_609_423_195_61e-11, 4.587_707_644_348_575_57e-6]],
-    ["mastering", 96_000, 1, 144, [2.856_824_187_466_280_61e-11, 2.856_824_187_466_280_61e-11, 4.291_874_934_133_069_16e-6]],
+    // stage; the oracle's response, its angles, `G`'s root and `R`'s scan, and a computed
+    // interpolator's coefficients, BS.1770's table carrying none), 4,000 frames: binary64,
+    // binary64 given as binary32, binary32.
+    ["standard", 48_000, 1, 72, [1.414_626_216_628_638_3e-11, 1.414_626_216_628_638_3e-11, 1.488_376_469_069_202_7e-6]],
+    ["precise", 44_100, 2, 66, [3.542_305_774_818_314e-11, 3.542_305_774_818_314e-11, 4.587_707_955_720_23e-6]],
+    ["mastering", 96_000, 1, 144, [2.925_685_481_019_589e-11, 2.925_685_481_019_589e-11, 4.291_875_622_746_005e-6]],
   ])("pins the need's error through the %s detector at %i Hz per format", (detector, rate, amplitude, lookahead, expected) => {
     const interpolator = detector === "standard" ? interpolatorOf("standard") : detector === "precise" ? interpolatorOf("precise") : interpolatorOf("mastering");
     RENDER_FORMATS.forEach((format, index) => {
@@ -524,7 +531,7 @@ test("starts after the latency at the smallest lookahead of every detector", () 
     const interpolator = interpolatorOf(detector);
     expect(earliest(interpolator.taps) - (1 + delayOf(interpolator))).toBeGreaterThanOrEqual(6);
   }
-  expect(earliest(0) - (1 + delayOf({ taps: 0, phases: [] }))).toBe(0);
+  expect(earliest(0) - (1 + delayOf({ exact: false, taps: 0, phases: [] }))).toBe(0);
 });
 
 describe("the plan of a limited channel", { timeout: 60_000 }, () => {
@@ -574,8 +581,8 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
     ["a case ending two frames later", 1000, 1, 0, 157, "it cannot be measured from frame 155, where the limiter has settled: the signal has 2 frames, fewer than the 3 unknowns of the fit"],
     ["an amplitude below its error", 1000, 2 ** -125, 0, 4000, "its range leaves the fundamental no margin to be measured"],
     // The slow stage's fall decides a start past the case's end: the case's length is the cause,
-    // not the fit. The start over 4,000 frames, 89,867, derived apart by audio-testkit's plans.
-    ["a case ending before it settles", 1000, 0.875, Math.PI / 2, 4000, "it cannot be measured from frame 89867, where the limiter has settled: the case ends at frame 4000, before it"],
+    // not the fit. The start over 4,000 frames, 89,875, derived apart by audio-testkit's plans.
+    ["a case ending before it settles", 1000, 0.875, Math.PI / 2, 4000, "it cannot be measured from frame 89875, where the limiter has settled: the case ends at frame 4000, before it"],
   ])("refuses %s", (_case, frequency, amplitude, phase, frames, refusal) => {
     expect(planOf(frequency, amplitude, phase, frames)).toBe(refusal);
   });
@@ -583,15 +590,15 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
   test("waits for the slow stage where the onset needs more and the steady sine nothing", () => {
     // 1 kHz from its peak at 0.875: the onset needs a reduction, the steady sine none, so the
     // slow stage's fall decides the start, far past the fast stage's; 4,000 frames are too few.
-    // At the settling vector's 79,955 frames, its start and latency, which audio-testkit's
+    // At the settling vector's 79,956 frames, its start and latency, which audio-testkit's
     // plans (limited_plans) derive apart.
-    const plan = planOf(1000, 0.875, Math.PI / 2, 79_955);
+    const plan = planOf(1000, 0.875, Math.PI / 2, 79_956);
     if (typeof plan === "string") {
       throw new Error(plan);
     }
     expect(plan.steady).toBe(0);
     expect(plan.onset).toBeGreaterThan(0);
-    expect(plan.start).toBe(75_859);
+    expect(plan.start).toBe(75_860);
     expect(plan.latency).toBe(78);
   });
 
@@ -600,7 +607,7 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
     // needing a little, the slow stage falling back to it; each start computed apart by
     // audio-testkit's plans (limited_plans), never by this oracle. Over 4,000 frames, each is
     // refused as ending before its start there, which those plans derive apart too.
-    ["0.89, to a steady need of zero", 0.89, 74_202, true, 90_541],
+    ["0.89, to a steady need of zero", 0.89, 74_202, true, 90_548],
     ["0.8906, above a steady need", 0.8906, 106_898, false, 106_898],
   ])("waits for the slow stage at %s", (_case, amplitude, start, zero, shortStart) => {
     const plan = planOf(1000, amplitude, Math.PI / 2, 130_000);
@@ -724,16 +731,17 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
 
   test("pins the allowance of each format of the 15 kHz case", () => {
     // Computed apart (Python, its own scan of the under-read, R = 0.98599515926 and G = 1,
-    // and the list of rounding steps, the gain never rounded above), 3,092 frames: below, then
-    // above.
+    // and the list of rounding steps, the gain never rounded above, the oracle's response by
+    // each of its steps, BS.1770's table carrying no coefficient error), 3,092 frames: below,
+    // then above.
     const plan = planOf(15_000, 1, 0, 1044 + FRAMES);
     if (typeof plan === "string") {
       throw new Error(plan);
     }
     for (const [format, below, above] of [
-      ["binary64", 1.612_159_479_205_930_98e-11, 1.560_961_244_371_988e-11],
-      ["binary64-as-binary32", 1.601_387_502_498_968_7e-7, 5.389_284_731_905_49e-8],
-      ["binary32", 2.054_395_187_312_361_81e-6, 1.840_394_809_168_826_7e-6],
+      ["binary64", 1.610_107_275_957_200_3e-11, 1.558_909_041_123_257_3e-11],
+      ["binary64-as-binary32", 1.601_387_297_278_643_8e-7, 5.389_282_679_702_241e-8],
+      ["binary32", 2.054_395_166_790_329_4e-6, 1.840_394_788_646_794_3e-6],
     ] as const) {
       // The literals predate the release's remainder t = (43·72 + 3)u (catch-up run 10, C02),
       // which widens both sides by A·t, A = 1: written apart here and taken off.
@@ -820,7 +828,7 @@ describe("judgeLimited", { timeout: 60_000 }, () => {
     // vectors hold it, to a steady need of zero (0.875) and above one (0.890625), at the
     // vectors' frames and starts (audio-testkit's plans derive them apart), asserted before a
     // frame is rendered.
-    ["to a steady need of zero", 0.875, 79_955, 75_859],
+    ["to a steady need of zero", 0.875, 79_956, 75_860],
     ["above a steady need", 0.890625, 110_908, 106_812],
   ])("accepts the model's render where the slow stage decides, %s, in every format, its binary32 estimate read high too", (_case, amplitude, frames, start) => {
     const sine = { frequency: 1000, amplitude, phase: Math.PI / 2 };
@@ -841,9 +849,9 @@ describe("judgeLimited", { timeout: 60_000 }, () => {
     // from there it fails, from the plan's start it passes. A start from the fast stage alone,
     // or a slow stage falling at the fast stage's keep, comes thousands of frames earlier.
     const sine = { frequency: 1000, amplitude: 0.875, phase: Math.PI / 2 };
-    const plan = planned(sine, 79_955);
-    expect(plan.start).toBe(75_859);
-    const samples = rendered(sine, 79_955);
+    const plan = planned(sine, 79_956);
+    expect(plan.start).toBe(75_860);
+    const samples = rendered(sine, 79_956);
     expect(judgeLimited(samples, { ...plan, start: 65_781 }, "binary64")).toHaveProperty("problems");
     expect(judgeLimited(samples, plan, "binary64")).not.toHaveProperty("problems");
   });
