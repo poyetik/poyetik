@@ -1866,12 +1866,23 @@ fn aligns_the_usage_in_the_order_of_its_first_line() {
         .filter_map(|form| form.split_whitespace().next())
         .collect();
     let mut described = Vec::new();
+    let mut variables = Vec::new();
     let mut columns = Vec::new();
+    let mut environment = false;
     for line in lines {
+        if line == "environment:" {
+            environment = true;
+            continue;
+        }
         let body = line.trim_start();
         let indent = line.len() - body.len();
         if indent == 2 {
-            described.push(body.split_whitespace().next().expect("a command"));
+            let name = body.split_whitespace().next().expect("a command");
+            if environment {
+                variables.push(name);
+            } else {
+                described.push(name);
+            }
             let (_, description) = body
                 .split_once("  ")
                 .expect("a description after two spaces");
@@ -1883,6 +1894,11 @@ fn aligns_the_usage_in_the_order_of_its_first_line() {
     // A command with several forms has a row for each, one after the other.
     described.dedup();
     assert_eq!(listed, described, "the rows follow the first line");
+    assert_eq!(
+        variables,
+        [format!("{}=<n>", crate::JOBS_VARIABLE)],
+        "the variables read, in a block of their own after the commands"
+    );
     assert!(
         columns.windows(2).all(|pair| pair[0] == pair[1]),
         "every description starts at the same column: {columns:?}"
@@ -1929,13 +1945,28 @@ fn names_in_the_usage_the_bases_xtask_reads_against() {
         "at the merge base with {})",
         crate::MAIN_BASES.map(named).join(", else ")
     );
-    for phrase in [changes, spent] {
-        assert!(words.contains(&phrase), "{phrase}");
+    let main = crate::MAIN_BASES.map(named).join(", else ");
+    for phrase in [&changes, &spent] {
+        assert!(words.contains(phrase.as_str()), "{phrase}");
     }
+    // Every mention of a base is one of the two phrases built from the constants.
+    assert_eq!(
+        words.matches(crate::MAIN_BASES[0]).count(),
+        words.matches(changes.as_str()).count() + words.matches(main.as_str()).count(),
+        "each base named in a phrase built from MUTATION_BASES or MAIN_BASES: {words}"
+    );
+    assert!(
+        words.matches(main.as_str()).count() >= 3,
+        "--native, --light and bless each name the bases: {words}"
+    );
+    assert!(
+        words.contains(&format!("at {} with", crate::apt::TREE)),
+        "apt-install names its tree: {words}"
+    );
 }
 
 /// The usage error of `check` with other arguments than it takes.
-const CHECK_USAGE: &str = "`check` takes no argument but `--full`, then `--part <part>`, `--gates`, `--native` or `--light`";
+const CHECK_USAGE: &str = "`check` takes `--full` (optionally then `--part <part>`), or one of `--gates`, `--native`, `--light`";
 
 /// The usage error of `list` with other arguments than it takes.
 const LIST_USAGE: &str = "`list` takes no argument but `--full`, then `--parts`";
@@ -1957,11 +1988,11 @@ fn refuses_usage_errors_in_one_line() {
         (vec!["check", "--full", "--gates"], CHECK_USAGE),
         (
             vec!["check", "--full", "--part", "mutation-12"],
-            "unknown part \"mutation-12\" (see: cargo xtask list --full --parts)",
+            "unknown part \"mutation-12\": not one of the parts the full check lists",
         ),
         (
             vec!["check", "--full", "--part", "tooling/config"],
-            "unknown part \"tooling/config\" (see: cargo xtask list --full --parts)",
+            "unknown part \"tooling/config\": not one of the parts the full check lists",
         ),
         (vec!["list", "x"], LIST_USAGE),
         (vec!["list", "--full", "--full"], LIST_USAGE),
@@ -2540,15 +2571,30 @@ fn reads_every_form_of_check_its_synopsis_allows_and_no_other() {
         assert_eq!(
             super::task(&args, &mut passing())
                 .map_err(|failure| format!("{} {}", failure.usage, failure.summary)),
-            Err(
-                "true `check` takes no argument but `--full`, then `--part <part>`, `--gates`, \
-                 `--native` or `--light`"
-                    .to_owned()
-            ),
+            Err(format!("true {CHECK_USAGE}")),
             "{form:?}, a form it does not allow"
         );
     }
-    for form in ["--gates", "--native"] {
+    // The single-flag forms of `check` on the usage's first line, each read by the parser
+    // and each its own entry of the left column.
+    let first = USAGE.lines().next().expect("a first line");
+    let forms: Vec<&str> = first
+        .split_once("check [")
+        .and_then(|(_, rest)| rest.split_once("]|list"))
+        .map(|(forms, _)| {
+            forms
+                .split('|')
+                .filter(|form| !form.contains(' '))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(forms, ["--gates", "--native", "--light"], "{first}");
+    for form in forms {
+        let args = ["check", form].map(OsString::from);
+        assert!(
+            super::task(&args, &mut passing()).is_ok(),
+            "`check {form}` read by the parser"
+        );
         assert!(
             USAGE.contains(&format!("\n  check {form} ")),
             "`check {form}` its own entry of the left column: {USAGE}"

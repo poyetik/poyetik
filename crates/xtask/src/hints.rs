@@ -416,7 +416,9 @@ fn hint_texts(path: &str, text: &str) -> (Vec<Logical>, &'static str) {
 /// in parentheses (`bare_commands`) is refused too: a remedy is a hint, which the gate reads.
 /// That reads the text's shape alone, so prose shaped so, a parenthesis opening on one of
 /// [`RUNNABLE_PREFIXES`] (`(git wrote no reason)`), is refused as well: the gate errs toward
-/// refusing, and such prose is written otherwise.
+/// refusing, and such prose is written otherwise. A hint that follows another with nothing
+/// but space between them is refused too: one problem gets one hint, and alternatives are
+/// joined by words (a restore's hint, then `or bless it` before a bless's hint).
 ///
 /// # Errors
 ///
@@ -464,6 +466,7 @@ pub fn runnable_hints_gate(sources: &[(String, String)]) -> Result<(), Failure> 
                 problems.extend(readme_hints(path, words, &line));
                 continue;
             }
+            problems.extend(back_to_back(path, words, &line));
             for (at, _) in words.match_indices(HINT_OPENING) {
                 if words.get(..at).is_some_and(|before| before.ends_with('\\')) {
                     continue;
@@ -513,6 +516,41 @@ pub fn runnable_hints_gate(sources: &[(String, String)]) -> Result<(), Failure> 
         }
     }
     step_verdict(problems)
+}
+
+/// The problems of the hints of `words`, a text of the file at `path` whose lines `line`
+/// numbers by offset, that follow another hint with nothing but space between them: one
+/// problem gets one hint, and alternatives are joined by words.
+fn back_to_back(path: &str, words: &str, line: &dyn Fn(usize) -> usize) -> Vec<String> {
+    let mut problems = Vec::new();
+    // Where the hint before ends, past its closing parenthesis.
+    let mut previous: Option<usize> = None;
+    for (at, _) in words.match_indices(HINT_OPENING) {
+        if words.get(..at).is_some_and(|before| before.ends_with('\\')) {
+            continue;
+        }
+        let rest = words
+            .get(at.saturating_add(HINT_OPENING.len())..)
+            .unwrap_or("");
+        let command = hint_command(rest);
+        if previous
+            .and_then(|end| words.get(end..at))
+            .is_some_and(|between| between.trim().is_empty())
+        {
+            problems.push(format!(
+                "{path}:{}: the hint `{HINT_OPENING}{})` follows another hint with nothing \
+                 between them: give one hint per problem, or join alternatives with words",
+                line(at),
+                shown(command),
+            ));
+        }
+        previous = Some(
+            at.saturating_add(HINT_OPENING.len())
+                .saturating_add(command.len())
+                .saturating_add(1),
+        );
+    }
+    problems
 }
 
 /// The problems of the hints of `text`, a paragraph of the README at `path` whose lines
