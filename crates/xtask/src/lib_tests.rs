@@ -946,7 +946,8 @@ pub(crate) fn assert_sized(fake: &Fake, kinds: &[&str]) {
 fn refuses_a_mutation_run_whose_jobs_are_not_its_caps() {
     // The cheat the bound cannot hold: a builder that runs a fixed count of jobs, sized
     // consistently with its line, under a cap whose jobs differ (4 jobs under a cap of 4
-    // run 4 + 4 + 1 threads at their most).
+    // run 5 threads at their most: 3 testing on one thread each, and one building on its
+    // own token and the pool's one).
     let mut fake = passing();
     fake.jobs = Some("4".to_owned());
     fake.sized.push((

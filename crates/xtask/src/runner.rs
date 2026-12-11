@@ -316,8 +316,9 @@ pub(crate) static CLOCK_ORIGIN: OnceLock<Instant> = OnceLock::new();
 /// Unset, the mutation jobs are half the machine's threads
 /// ([`mutation_jobs`](crate::mutation_jobs)) and every other tool sizes itself as its own
 /// default has it (most of them, the whole machine). Set to a whole number from 1 to the
-/// machine's threads ([`jobs_cap`]), it is what [`Runner::parallelism`] returns, so the mutation jobs, and the timeouts derived from
-/// them ([`mutant_timeout_args`](crate::mutant_timeout_args)), are derived from it as
+/// machine's threads ([`jobs_cap`]), it is what [`Runner::parallelism`] returns, so the
+/// mutation jobs, and the timeouts derived from them
+/// ([`mutant_timeout_args`](crate::mutant_timeout_args)), are derived from it as
 /// they are from the machine, and every command gets [`WIDTH_VARIABLES`] set to its share
 /// ([`width`]), which xtask sets for its commands alone. A tool that reads none of them
 /// sizes itself as its own default has it, under a cap too: llvm-cov's report (its
@@ -386,7 +387,8 @@ pub fn jobs_cap(
 /// job: the whole cap for one job, which never builds while it tests; for several, half the
 /// cap shared among the jobs, at least one, the rest of the cap going to the pool their
 /// builds share ([`jobserver_tasks`]), so that the builds and the tests of every job together
-/// stay within the cap.
+/// stay within the cap (2 under a cap of 1, whose one job's build holds a token of its own
+/// beside the pool's one).
 ///
 /// The jobs the checks run ([`mutation_jobs`](crate::mutation_jobs), half the cap) so test
 /// on one thread each from a cap of 4 on: half the cap to the tests is a choice, not a
@@ -513,8 +515,9 @@ pub struct SystemRunner {
     /// The cap of [`JOBS_VARIABLE`] it runs under, as `main` reads it once from xtask's own
     /// environment with [`read_jobs_cap`], which bounds it by the machine's threads (a test may
     /// set any, without touching the process's environment): none when unset, and the reason
-    /// when it cannot be read, which [`cli`](crate::cli::cli) refuses for every command that starts a tool of the checks,
-    /// so that only a command that starts none runs under it, uncapped.
+    /// when it cannot be read, which [`cli`](crate::cli::cli) refuses for every command that
+    /// starts a tool of the checks, so that only a command that starts none runs under it,
+    /// uncapped.
     pub jobs: Result<Option<NonZeroUsize>, String>,
 }
 
