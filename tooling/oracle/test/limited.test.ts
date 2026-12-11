@@ -557,7 +557,8 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
     ["a case ending where it settles", 1000, 1, 0, 154, "it cannot be measured from frame 154, where the limiter has settled: the signal has 0 frames, fewer than the 3 unknowns of the fit"],
     ["a case ending two frames later", 1000, 1, 0, 156, "it cannot be measured from frame 154, where the limiter has settled: the signal has 2 frames, fewer than the 3 unknowns of the fit"],
     ["an amplitude below its error", 1000, 2 ** -125, 0, 4000, "its range leaves the fundamental no margin to be measured"],
-    // The slow stage's fall decides a start past the case's end: the case's length is the cause, not the fit.
+    // The slow stage's fall decides a start past the case's end: the case's length is the cause,
+    // not the fit. The start over 4,000 frames, 89,867, derived apart by audio-testkit's plans.
     ["a case ending before it settles", 1000, 0.875, Math.PI / 2, 4000, "it cannot be measured from frame 89867, where the limiter has settled: the case ends at frame 4000, before it"],
   ])("refuses %s", (_case, frequency, amplitude, phase, frames, refusal) => {
     expect(planOf(frequency, amplitude, phase, frames)).toBe(refusal);
@@ -582,7 +583,7 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
     // Step 128's own examples, accepted: 0.89, the steady sine needing nothing, and 0.8906,
     // needing a little, the slow stage falling back to it; each start computed apart by
     // audio-testkit's plans (limited_plans), never by this oracle. Over 4,000 frames, each is
-    // refused as ending before its start there.
+    // refused as ending before its start there, which those plans derive apart too.
     ["0.89, to a steady need of zero", 0.89, 74_202, true, 90_541],
     ["0.8906, above a steady need", 0.8906, 106_898, false, 106_898],
   ])("waits for the slow stage at %s", (_case, amplitude, start, zero, shortStart) => {
