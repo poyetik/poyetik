@@ -2501,6 +2501,20 @@ const TEST_CODE_GATES: [&str; 5] = [
     "exported_names_gate",
 ];
 
+/// The gates of the version step: a list of its own, so that [`gates_of`] keeps within
+/// Clippy's length of a function.
+const VERSION_GATES: &[&str] = &[
+    "release_gate",
+    "tied_versions_gate",
+    "unreleased_shape_gate",
+    "duplicate_entries_gate",
+    "breaking_spellings_gate",
+    "released_sections_gate",
+    "breaking_names_gate",
+    "removed_names_gate",
+    "changed_names_gate",
+];
+
 /// The gates of the history step, which reads the history once for all of them; a list of
 /// its own, so that [`gates_of`] keeps within Clippy's length of a function.
 const HISTORY_GATES: &[&str] = &[
@@ -2580,17 +2594,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::LibraryLintsGate => &["library_lints_gate", "no_std_portability_gate"],
         Action::UnviableGate(_) | Action::ShardsUnviableGate(_) => &["unviable_gate"],
         Action::UnviableReviewsCurrent => &["unviable_reviews_gate"],
-        Action::VersionGate => &[
-            "release_gate",
-            "tied_versions_gate",
-            "unreleased_shape_gate",
-            "duplicate_entries_gate",
-            "breaking_spellings_gate",
-            "released_sections_gate",
-            "breaking_names_gate",
-            "removed_names_gate",
-            "changed_names_gate",
-        ],
+        Action::VersionGate => VERSION_GATES,
         Action::VocabularyGate => &["vocabulary_gate"],
         Action::WorkflowGate => &["workflow_gate"],
         Action::Coverage(_) => &["coverage_gate"],
