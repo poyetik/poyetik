@@ -2066,6 +2066,46 @@ fn takes_no_result_as_flushed_under_a_host_that_keeps_subnormals() {
     let Flushed(()) = seen_flushing(fpenv::host::ROUNDING_UP, || ());
 }
 
+/// The first index where `one` and `other` differ, with the value of each there (`None` past
+/// the end of the shorter); `None` when they are equal. A failing comparison of two control
+/// states then shows the stored value that diverged, not the whole of either.
+fn first_difference(one: &[u64], other: &[u64]) -> Option<(usize, Option<u64>, Option<u64>)> {
+    (0..one.len().max(other.len()))
+        .map(|index| (index, one.get(index).copied(), other.get(index).copied()))
+        .find(|(_, left, right)| left != right)
+}
+
+#[test]
+fn finds_the_first_difference_of_two_states() {
+    assert_eq!(first_difference(&[], &[]), None, "both empty");
+    assert_eq!(first_difference(&[1, 2, 3], &[1, 2, 3]), None, "equal");
+    assert_eq!(
+        first_difference(&[7, 2, 3], &[8, 2, 3]),
+        Some((0, Some(7), Some(8))),
+        "the first"
+    );
+    assert_eq!(
+        first_difference(&[1, 2, 3], &[1, 2, 4]),
+        Some((2, Some(3), Some(4))),
+        "the last"
+    );
+    assert_eq!(
+        first_difference(&[1, 5, 3], &[1, 6, 4]),
+        Some((1, Some(5), Some(6))),
+        "the first of two"
+    );
+    assert_eq!(
+        first_difference(&[1, 2], &[1, 2, 9]),
+        Some((2, None, Some(9))),
+        "a longer second"
+    );
+    assert_eq!(
+        first_difference(&[1, 2, 9], &[1, 2]),
+        Some((2, Some(9), None)),
+        "a longer first"
+    );
+}
+
 /// The state of `limiter` as bits ([`Stored`]): every value, each ring and hold whole, and
 /// every count, so that a host that computes any of them differently is seen on the frame it
 /// does.
@@ -2194,9 +2234,11 @@ fn alike_on_both_hosts(
             gain_of(&mut ieee, peak).to_bits(),
             "{context}, frame {frame}: the gain"
         );
-        assert!(
-            control_state(&flushed) == control_state(&ieee),
-            "{context}, frame {frame}: the control state, {:?} flushing, {:?} not",
+        assert_eq!(
+            first_difference(&control_state(&flushed), &control_state(&ieee)),
+            None,
+            "{context}, frame {frame}: the control state's first stored value apart (index, \
+             flushing, not), {:?} flushing, {:?} not",
             (flushed.path.fast, flushed.path.slow, flushed.loud),
             (ieee.path.fast, ieee.path.slow, ieee.loud)
         );
@@ -2419,9 +2461,11 @@ fn limits_alike_on_both_hosts_where_its_tap_sums_are_subnormal() {
                         ieee_gain.map(|gain| gain.raw().to_bits()),
                         "{context}, frame {frame}: the gain"
                     );
-                    assert!(
-                        control_state(&flushed) == control_state(&ieee),
-                        "{context}, frame {frame}: the control state"
+                    assert_eq!(
+                        first_difference(&control_state(&flushed), &control_state(&ieee)),
+                        None,
+                        "{context}, frame {frame}: the control state's first stored value apart \
+                         (index, flushing, not)"
                     );
                 }
                 assert!(
