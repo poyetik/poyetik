@@ -155,7 +155,7 @@ describe("the shared limited-settling vectors", { timeout: 60_000 }, () => {
     expect(SPREAD).toBe(2 ** -40);
   });
 
-  test("holds a vector in each regime of the slow stage's return: to a steady need of zero, and above one", () => {
+  test("holds a vector in each regime of the slow stage's return, to a steady need of zero and above one, through each detector at three rates", () => {
     // Each slow release's start lies past its fast stage's: from its peak, the fast stage
     // releases within a few thousand frames, as the other cases from their peak show.
     const slow = vectors.filter((vector) => text(vector, "name").includes("-slow-release-"));
@@ -163,6 +163,8 @@ describe("the shared limited-settling vectors", { timeout: 60_000 }, () => {
     expect(slow.filter((vector) => !(num(field(vector, "plan"), "start") > fastest)).map((vector) => text(vector, "name"))).toStrictEqual([]);
     const regimes = slow.map((vector) => `${num(field(vector, "plan"), "steady") === 0 ? "zero" : "above"} ${String(num(field(vector, "input"), "lookahead_ms"))}`);
     expect(new Set(regimes)).toStrictEqual(new Set(["zero 1.5", "above 1.5", `above ${String(LOOKAHEAD_MS.highest)}`]));
+    // The real limiter's slow stage, through each detector, at the lowest rate, at 44.1 kHz and at 48 kHz.
+    expect(new Set(slow.map((vector) => `${String(num(field(vector, "input"), "rate"))} ${detector(field(vector, "input"))}`))).toStrictEqual(new Set(["48000 standard", "8000 mastering", "44100 precise"]));
   });
 
   test("sweep every rate of the matrix with every detector, both ends of the lookahead, a sine from its peak, and every refusal", () => {

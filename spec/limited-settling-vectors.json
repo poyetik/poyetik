@@ -2777,6 +2777,43 @@
       }
     },
     {
+      "name": "44100-precise-slow-release-above-steady-from-its-peak-1.5ms",
+      "input": {
+        "rate": 44100,
+        "detector": "precise",
+        "lookahead_ms": 1.5,
+        "frequency": 1000,
+        "amplitude": 0.884765625,
+        "phase": 1.5707963267948966,
+        "frames": 100509
+      },
+      "plan": {
+        "start": 96413,
+        "latency": 82,
+        "frequency": 1000,
+        "within": {
+          "lowest": 0.8832588173711298,
+          "highest": 0.8847143942202466
+        },
+        "onset": 0.12070186778131733,
+        "steady": 0.0017030585121005843,
+        "allowances": {
+          "binary64": {
+            "below": 4.5111983827019675e-10,
+            "above": 4.5070462663244195e-10
+          },
+          "binary64-as-binary32": {
+            "below": 1.5847686294559566e-7,
+            "above": 5.318379182180514e-8
+          },
+          "binary32": {
+            "below": 0.0000023357930565742256,
+            "above": 0.0000021777668983534856
+          }
+        }
+      }
+    },
+    {
       "name": "refused-dc",
       "input": {
         "rate": 48000,
