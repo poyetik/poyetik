@@ -1866,7 +1866,7 @@ fn refuses_the_settings_of_the_checks_other_tools() {
                  capabilities and headers): unset it"
                     .to_owned(),
                 "WK_DISABLE_FRAME_SESSIONS is set, which changes how Playwright runs its part of \
-                 the checks (how it drives the frames of WebKit): unset it"
+                 the checks (how it drives the frames of macOS 14's WebKit): unset it"
                     .to_owned(),
                 "UPDATE_SNAPSHOT is set, which changes how Vitest runs its part of the checks \
                  (whether it rewrites the snapshots a test compares with, which makes a failing \
@@ -1937,7 +1937,7 @@ fn refuses_a_shared_target_to_a_command_that_starts_cargo_mutants_alone() {
 }
 
 #[test]
-fn accepts_the_width_variables_but_those_of_a_refused_family() {
+fn accepts_the_width_variables_but_those_of_a_refused_variable_prefix() {
     // Decided 2026-12-10 (B4 of the fifth catch-up review, xtask and CI, and its fix plan's
     // X1 in the sixth, apps and tooling): a run may set its own test threads, which change
     // how many tests run at once, never what they check; those of a family the preflight
