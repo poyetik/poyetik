@@ -555,13 +555,29 @@ pub const REFUSED_RUNTIME_PREFIXES: [(&str, &str, &str); 2] = [
 /// what it changes.
 ///
 /// Set outside the repository, each would change how its tool runs its part of the checks,
-/// so that a local check would differ from CI: Miri's flags, which can turn its checks off.
-/// The families of these tools are [`REFUSED_TOOL_PREFIXES`].
-pub const REFUSED_TOOL_VARIABLES: [(&str, &str, &str); 1] = [(
-    "MIRIFLAGS",
-    "Miri",
-    "the flags of every program it runs, which can turn its checks off",
-)];
+/// so that a local check would differ from CI: Miri's flags, which can turn its checks off;
+/// Playwright's switch of how it drives the frames of `WebKit`; Vitest's update of its
+/// snapshots, which makes a failing comparison pass (no test of the repository compares a
+/// snapshot yet: refused before one does). Each read from the tool's installed code, as its
+/// families are ([`REFUSED_TOOL_PREFIXES`]).
+pub const REFUSED_TOOL_VARIABLES: [(&str, &str, &str); 3] = [
+    (
+        "MIRIFLAGS",
+        "Miri",
+        "the flags of every program it runs, which can turn its checks off",
+    ),
+    (
+        "WK_DISABLE_FRAME_SESSIONS",
+        "Playwright",
+        "how it drives the frames of WebKit",
+    ),
+    (
+        "UPDATE_SNAPSHOT",
+        "Vitest",
+        "whether it rewrites the snapshots a test compares with, which makes a failing \
+         comparison pass",
+    ),
+];
 
 /// The prefixes of the variables the checks' other tools read their settings from, refused
 /// by the preflight, each with its tool and what it changes.
@@ -578,11 +594,19 @@ pub const REFUSED_TOOL_VARIABLES: [(&str, &str, &str); 1] = [(
 /// `LLVM_PROFDATA` and their `_FLAGS`), and the profiles' file name (`LLVM_PROFILE_FILE`,
 /// `LLVM_PROFILE_FILE_NAME`); Playwright's settings (`PLAYWRIGHT_BROWSERS_PATH`), its runner's
 /// (`PW_TEST_REUSE_CONTEXT`, `PW_TEST_CONNECT_WS_ENDPOINT`), its own tests' (`PWTEST_`) and
-/// its inspector's (`PWDEBUG`, `PWDEBUGIMPL`), read from its installed code; and Vitest's
-/// (`VITEST_MODULE_DIRECTORIES`, `VITEST_VM_POOL`), read the same way. A tool reads no
-/// variable outside its prefixes here as far as these readings go; neither was observed on a
-/// run.
-pub const REFUSED_TOOL_PREFIXES: [(&str, &str, &str); 11] = [
+/// its inspector's (`PWDEBUG`, `PWDEBUGIMPL`) and the remote Selenium hub its Chromium
+/// launches go to (`SELENIUM_REMOTE_URL` and its capabilities and headers), read from its
+/// installed code (1.65.0); and Vitest's (`VITEST_MODULE_DIRECTORIES`, `VITEST_VM_POOL`),
+/// read the same way (5.1.0). None was observed on a run.
+///
+/// Knowingly not refused, though these tools read them: the variables they share with other
+/// programs (`CI`, which CI sets and a local run does not by design, and which also decides
+/// whether Vitest writes a missing snapshot; `NODE_ENV`, `DEBUG`, the colors, the display,
+/// the XDG and browser profile directories, Browserslist's settings) and those a tool sets
+/// for its own workers (`VITEST`, `TEST`, `TEST_WORKER_INDEX`): an open set, each name read
+/// alone, which a cleared environment for the tools' commands would reach where a list
+/// cannot.
+pub const REFUSED_TOOL_PREFIXES: [(&str, &str, &str); 12] = [
     (
         "CARGO_MUTANTS_",
         "cargo-mutants",
@@ -634,6 +658,12 @@ pub const REFUSED_TOOL_PREFIXES: [(&str, &str, &str); 11] = [
         "PWDEBUG",
         "Playwright",
         "its inspector, which runs the browsers headed and pauses each test",
+    ),
+    (
+        "SELENIUM_REMOTE_",
+        "Playwright",
+        "a remote Selenium hub its Chromium launches go to, with that hub's capabilities and \
+         headers",
     ),
     (
         "VITEST_",
