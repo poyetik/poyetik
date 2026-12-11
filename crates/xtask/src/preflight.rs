@@ -1055,7 +1055,8 @@ pub enum GpuDriver {
 /// no mutant under it either.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MutationRun {
-    /// One of its steps starts cargo-mutants ([`Action::starts_cargo_mutants`](crate::Action::starts_cargo_mutants)).
+    /// One of its steps starts cargo-mutants
+    /// ([`Action::starts_cargo_mutants`](crate::Action::starts_cargo_mutants)).
     Starts,
     /// None of its steps does.
     Absent,

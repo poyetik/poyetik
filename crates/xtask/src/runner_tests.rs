@@ -1229,7 +1229,8 @@ fn gives_the_builds_of_a_mutation_run_what_its_tests_leave_of_the_cap() {
     // The law, from the threads a run can hold at once: each building cargo runs one compiler
     // on its implicit token beside the pool's tokens, each testing job runs its test threads,
     // and the pool holds nothing once every job tests. With the jobs the checks run
-    // (`mutation_jobs`, half the cap) and with one job (the GPU's), the most is the cap
+    // (`mutation_jobs`, half the cap) and with one job (the GPU's, and every run under a cap
+    // of 2 or 3), the most is the cap
     // itself, every cap from 2 on, and 2 under a cap of 1.
     for cap in 1..=256_usize {
         for jobs in [crate::mutation_jobs(threads(cap)).get(), 1] {
