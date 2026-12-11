@@ -357,7 +357,7 @@ describe("loadPatch", () => {
   });
 
   test("lets a trap of the module while checking the patch through, with the trap as cause", async () => {
-    const functions = engineFunctions().map((func) => (func.name === "engine_load" ? { ...func, body: "trap" as const } : func));
+    const functions = engineFunctions({ engine_load: "trap" });
     const error: unknown = await loadPatch(handMadeBytes({ memory: true, functions }).buffer, SINE_PATCH, RATE).catch((reason: unknown) => reason);
     expect(error).toStrictEqual(new EngineTrap());
     expect(error).toHaveProperty("cause.name", "RuntimeError");

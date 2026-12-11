@@ -13,28 +13,28 @@ test("encodes every answer an i32 holds, each sign at the edges of LEB128's byte
   // two, 8192 and -8193 in three; and the ends of the type.
   const answers = [0, 1, -1, 63, -64, 64, -65, 8191, -8192, 8192, -8193, 2 ** 31 - 1, -(2 ** 31)];
   for (const value of answers) {
-    const functions = engineFunctions().map((func) => (func.name === "engine_channels" ? { ...func, body: { i32: value } } : func));
+    const functions = engineFunctions({ engine_channels: { i32: value } });
     const instance = new WebAssembly.Instance(handMadeModule({ memory: true, functions }), {});
     expect(answer(instance, "engine_channels"), String(value)).toBe(value);
   }
   // The unsigned half, written as positive numbers, comes back as the same bits; -0 is 0.
   for (const value of [2 ** 31, 2 ** 32 - 1]) {
-    const functions = engineFunctions().map((func) => (func.name === "engine_channels" ? { ...func, body: { i32: value } } : func));
+    const functions = engineFunctions({ engine_channels: { i32: value } });
     const instance = new WebAssembly.Instance(handMadeModule({ memory: true, functions }), {});
     expect(Number(answer(instance, "engine_channels")) >>> 0, String(value)).toBe(value);
   }
-  const zero = new WebAssembly.Instance(handMadeModule({ memory: true, functions: engineFunctions().map((func) => (func.name === "engine_channels" ? { ...func, body: { i32: -0 } } : func)) }), {});
+  const zero = new WebAssembly.Instance(handMadeModule({ memory: true, functions: engineFunctions({ engine_channels: { i32: -0 } }) }), {});
   expect(answer(zero, "engine_channels")).toBe(0);
 });
 
 test("refuses an answer that is not an integer in [-2^31, 2^32), in every body that takes one", () => {
   for (const value of [2 ** 32, -(2 ** 31) - 1, 0.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
-    const answering = engineFunctions().map((func) => (func.name === "engine_channels" ? { ...func, body: { i32: value } } : func));
+    const answering = engineFunctions({ engine_channels: { i32: value } });
     expect(() => handMadeBytes({ memory: true, functions: answering }), String(value)).toThrow(new RangeError(`engine_channels answers ${String(value)}, not an integer in [-2^31, 2^32)`));
     for (const index of [0, 1, 2, 3] as const) {
       const words: [number, number, number, number] = [0, 0, 0, 0];
       words[index] = value;
-      const reporting = engineFunctions().map((func) => (func.name === "engine_replaced" ? { ...func, body: { report: words } } : func));
+      const reporting = engineFunctions({ engine_replaced: { report: words } });
       expect(() => handMadeBytes({ memory: true, functions: reporting }), `${String(value)} at ${String(index)}`).toThrow(new RangeError(`engine_replaced's report word ${String(index)} is ${String(value)}, not an integer in [-2^31, 2^32)`));
     }
   }

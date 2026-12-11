@@ -3,7 +3,7 @@ import { ABI_VERSION, DEFAULT_LIMITER, DETECTORS, EngineTrap, MAX_LOOKAHEAD, MAX
 import { DEFAULT_ENGINE_BLOCK, ENGINE_BLOCKS } from "../ts/blocks.ts";
 import { interleave, interleave64, renderHash, STRICT } from "../ts/hash.ts";
 import { Counted, created } from "./counted.ts";
-import { CORPUS, FULL_SCALE_PEAK, IEEE_SUBNORMALS, INVALID_LIVE, type InvalidLive, LIVE_TEXT, LIVE_VECTOR, liveRefusal, readInvalidLive, engineFunctions, HOST_BUFFER_SIZES, FUNCTIONS, oscillators, PATCH_NAMES, PRECISION_NAMES, REFERENCES, SAMPLE_RATES, SILENT_PATCH, SINE_PATCH, UNKNOWN_BOX, handMadeModule, NAN_BITS, REPORT_ADDRESS, sameBody, type HandMadeFunction, type LiveStamp, reference, wasmBytes, wasmBytesOf, type CorpusCase } from "./fixtures.ts";
+import { CORPUS, FULL_SCALE_PEAK, IEEE_SUBNORMALS, INVALID_LIVE, type InvalidLive, LIVE_TEXT, LIVE_VECTOR, liveRefusal, readInvalidLive, engineFunctions, HOST_BUFFER_SIZES, FUNCTIONS, oscillators, PATCH_NAMES, PRECISION_NAMES, REFERENCES, SAMPLE_RATES, SILENT_PATCH, SINE_PATCH, UNKNOWN_BOX, handMadeModule, NAN_BITS, REPORT_ADDRESS, sameBody, type EngineFunction, type HandMadeFunction, type LiveStamp, reference, wasmBytes, wasmBytesOf, type CorpusCase } from "./fixtures.ts";
 
 /** The built engine module, compiled once and instantiated afresh by every test. */
 const module = new WebAssembly.Module(wasmBytes());
@@ -389,7 +389,7 @@ describe("WasmEngine", () => {
   });
 
   test.each([2, -1])("refuses a load result %i that is neither 1 (loaded) nor 0 (refused) as a module error, never a refused patch", (result) => {
-    const functions = engineFunctions().map((func) => (func.name === "engine_load" ? { ...func, body: { i32: result } } : func));
+    const functions = engineFunctions({ engine_load: { i32: result } });
     const answering = handMadeModule({ memory: true, functions });
     expect(() => WasmEngine.create(answering, SINE_PATCH, RATE, "binary64-as-binary32")).toThrow(
       new ModuleError(`engine_load returned ${String(result >>> 0)}, not 1 (succeeded) or 0 (refused)`),
@@ -448,9 +448,7 @@ describe("WasmEngine", () => {
 
   test("refuses a patch longer than the module reads before asking it for memory", () => {
     // engine_input traps: calling it at all is an EngineTrap, never a PatchError.
-    const functions = engineFunctions().map((func) =>
-      func.name === "engine_input" ? { ...func, body: "trap" as const } : func.name === "engine_max_patch_bytes" ? { ...func, body: { i32: 4 } } : func,
-    );
+    const functions = engineFunctions({ engine_input: "trap", engine_max_patch_bytes: { i32: 4 } });
     const small = handMadeModule({ memory: true, functions });
     expect(() => WasmEngine.create(small, new Uint8Array(5), RATE, "binary64-as-binary32")).toThrow(new PatchError(new TextEncoder().encode("patch too large: 5 bytes (at most 4)")));
     expect(() => WasmEngine.create(small, new Uint8Array(4), RATE, "binary64-as-binary32")).toThrow(new EngineTrap());
@@ -512,7 +510,7 @@ describe("WasmEngine", () => {
 
   test("reads the module's observation of subnormals, and refuses a code that is none", () => {
     const observing = (code: number): WebAssembly.Module =>
-      handMadeModule({ memory: true, functions: engineFunctions().map((func) => (func.name === "engine_subnormals" ? { ...func, body: { i32: code } } : func)) });
+      handMadeModule({ memory: true, functions: engineFunctions({ engine_subnormals: { i32: code } }) });
     expect(WasmEngine.create(observing(0b0110), SINE_PATCH, RATE, "binary64-as-binary32").subnormals).toStrictEqual({
       binary32: { operands: false, results: true },
       binary64: { operands: true, results: false },
@@ -524,7 +522,7 @@ describe("WasmEngine", () => {
 
   test("reads results from 2^31 on as unsigned", () => {
     // A module reporting 2^31 channels (i32 -2^31), with every other call returning 1.
-    const functions = engineFunctions().map((func) => (func.name === "engine_channels" ? { ...func, body: { i32: -(2 ** 31) } } : func));
+    const functions = engineFunctions({ engine_channels: { i32: -(2 ** 31) } });
     expect(WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary64-as-binary32").channels).toBe(2 ** 31);
   });
 
@@ -545,7 +543,7 @@ describe("WasmEngine", () => {
   });
 
   test("turns a trap into an EngineTrap, and never calls a trapped module again", () => {
-    const loadTraps = engineFunctions().map((func) => (func.name === "engine_load" ? { ...func, body: "trap" as const } : func));
+    const loadTraps = engineFunctions({ engine_load: "trap" });
     const loadError = (() => {
       try {
         WasmEngine.create(handMadeModule({ memory: true, functions: loadTraps }), SINE_PATCH, RATE, "binary64-as-binary32");
@@ -556,7 +554,7 @@ describe("WasmEngine", () => {
     })();
     expect(loadError).toBeInstanceOf(EngineTrap);
     expect(loadError instanceof Error ? loadError.cause : undefined).toBeInstanceOf(WebAssembly.RuntimeError);
-    const processTraps = engineFunctions().map((func) => (func.name === "engine_process" ? { ...func, body: "trap" as const } : func));
+    const processTraps = engineFunctions({ engine_process: "trap" });
     const engine = WasmEngine.create(handMadeModule({ memory: true, functions: processTraps }), SINE_PATCH, RATE, "binary64-as-binary32");
     const error = (() => {
       try {
@@ -575,7 +573,7 @@ describe("WasmEngine", () => {
   });
 
   test("lets other errors of the module through, and stops calling it", () => {
-    const functions = engineFunctions().map((func) => (func.name === "engine_process" ? { ...func, body: "i64" as const } : func));
+    const functions = engineFunctions({ engine_process: "i64" });
     const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary64-as-binary32");
     expect(() => {
       engine.render([new Float32Array(1)]);
@@ -592,7 +590,7 @@ describe("WasmEngine", () => {
     expect(Object.isFrozen(nothing.replaced())).toBe(true);
     expect(nothing.replaced()).toBe(nothing.replaced());
     const reporting = (body: HandMadeFunction["body"]): WasmEngine<Float32Array> => {
-      const functions = engineFunctions().map((func) => (func.name === "engine_replaced" ? { ...func, body } : func));
+      const functions = engineFunctions({ engine_replaced: body });
       return WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary64-as-binary32");
     };
     // Every word read as unsigned and little-endian: the count 2^32 - 1, the frame the largest exact one, 2^53 - 2.
@@ -609,9 +607,7 @@ describe("WasmEngine", () => {
 
   test("reads its report through one view while the memory stays, and one new view once it grew", () => {
     // The engine processor reads the count every render quantum: reading it allocates nothing.
-    const functions = engineFunctions().map((func) =>
-      func.name === "engine_process" ? { ...func, body: "grow" as const } : func.name === "engine_replaced" ? { ...func, body: { report: [2, 0, 0, 0] as const } } : func,
-    );
+    const functions = engineFunctions({ engine_process: "grow", engine_replaced: { report: [2, 0, 0, 0] } });
     const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary64-as-binary32");
     const views = vi.spyOn(globalThis, "DataView");
     try {
@@ -627,9 +623,7 @@ describe("WasmEngine", () => {
 
   test("reads the report wherever the module places it, after the memory grew", () => {
     // engine_process grows the memory: the report, read after, is read from the memory as it is then.
-    const functions = engineFunctions().map((func) =>
-      func.name === "engine_process" ? { ...func, body: "grow" as const } : func.name === "engine_replaced" ? { ...func, body: { report: [4, 0, 0, 1] as const } } : func,
-    );
+    const functions = engineFunctions({ engine_process: "grow", engine_replaced: { report: [4, 0, 0, 1] } });
     const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary64-as-binary32");
     engine.render([new Float32Array(1)]);
     expect(engine.replaced()).toStrictEqual({ count: 4, first: { frame: 0, channel: 1 } });
@@ -641,7 +635,7 @@ describe("WasmEngine", () => {
     ["entirely outside the memory", 65_536],
     ["negative, read as an unsigned address beyond the memory", -16],
   ])("refuses a report %s, and stops calling the module", (_case, address) => {
-    const functions = engineFunctions().map((func) => (func.name === "engine_replaced" ? { ...func, body: { i32: address } } : func));
+    const functions = engineFunctions({ engine_replaced: { i32: address } });
     const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary64-as-binary32");
     const unsigned = address >>> 0;
     expect(() => engine.replacedCount).toThrow(new ModuleError(`engine_replaced returned the address ${String(unsigned)}, unaligned or outside the memory`));
@@ -649,13 +643,13 @@ describe("WasmEngine", () => {
   });
 
   test("reads the last aligned report the memory holds", () => {
-    const functions = engineFunctions().map((func) => (func.name === "engine_replaced" ? { ...func, body: { i32: 65_536 - 16 } } : func));
+    const functions = engineFunctions({ engine_replaced: { i32: 65_536 - 16 } });
     const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary64-as-binary32");
     expect(engine.replaced()).toStrictEqual({ count: 0 });
   });
 
   test("turns a trap of engine_replaced into an EngineTrap, and never calls the module again", () => {
-    const functions = engineFunctions().map((func) => (func.name === "engine_replaced" ? { ...func, body: "trap" as const } : func));
+    const functions = engineFunctions({ engine_replaced: "trap" });
     const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary64-as-binary32");
     const error = (() => {
       try {
@@ -675,7 +669,7 @@ describe("WasmEngine", () => {
   });
 
   test("lets another error of a report through, and stops calling the module", () => {
-    const functions = engineFunctions().map((func) => (func.name === "engine_replaced" ? { ...func, body: "i64" as const } : func));
+    const functions = engineFunctions({ engine_replaced: "i64" });
     const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary64-as-binary32");
     expect(() => engine.replacedCount).toThrow(new ModuleError("engine_replaced did not return a number"));
     expect(() => engine.replacedCount).toThrow(new EngineTrap());
@@ -683,7 +677,7 @@ describe("WasmEngine", () => {
 
   test("reads the block from the memory as it is after it grew", () => {
     // One channel of one-frame blocks; engine_process grows the memory, then writes 0.5.
-    const functions = engineFunctions().map((func) => (func.name === "engine_process" ? { ...func, body: "grow" as const } : func));
+    const functions = engineFunctions({ engine_process: "grow" });
     const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary64-as-binary32");
     const outputs = [new Float32Array(1)];
     engine.render(outputs);
@@ -692,11 +686,7 @@ describe("WasmEngine", () => {
 
   /** A hand-made module of `channels` channels of `blockSize`-frame blocks, whose `engine_process` gives `pointer`. */
   function placed(channels: number, blockSize: number, pointer: number): WebAssembly.Module {
-    const answers: Readonly<Record<string, number>> = { engine_channels: channels, engine_block_size: blockSize, engine_process: pointer };
-    const functions = engineFunctions().map((func) => {
-      const answer = answers[func.name];
-      return answer === undefined ? func : { ...func, body: { i32: answer } };
-    });
+    const functions = engineFunctions({ engine_channels: { i32: channels }, engine_block_size: { i32: blockSize }, engine_process: { i32: pointer } });
     return handMadeModule({ memory: true, functions });
   }
 
@@ -781,7 +771,7 @@ describe("WasmEngine", () => {
 
   test("follows a block that moves without the memory growing", () => {
     // One channel of one-frame blocks, at address 4096 (silent), then 2048 (0.25), and so on.
-    const functions = engineFunctions().map((func) => (func.name === "engine_process" ? { ...func, body: "alternate" as const } : func));
+    const functions = engineFunctions({ engine_process: "alternate" });
     const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary64-as-binary32");
     const outputs = [new Float32Array(3)];
     engine.render(outputs);
@@ -799,13 +789,13 @@ describe("WasmEngine", () => {
 
       const one = [new Float32Array(1)];
       // A block that moves: new views of the same memory.
-      const moving = engineFunctions().map((func) => (func.name === "engine_process" ? { ...func, body: "alternate" as const } : func));
+      const moving = engineFunctions({ engine_process: "alternate" });
       const alternating = WasmEngine.create(handMadeModule({ memory: true, functions: moving }), SINE_PATCH, RATE, "binary64-as-binary32");
       expect(created(() => { alternating.render(one); })).toBe(1);
       expect(created(() => { alternating.render(one); })).toBe(1);
 
       // A memory that grows: a new view of it, and of the block.
-      const growing = engineFunctions().map((func) => (func.name === "engine_process" ? { ...func, body: "grow" as const } : func));
+      const growing = engineFunctions({ engine_process: "grow" });
       const grown = WasmEngine.create(handMadeModule({ memory: true, functions: growing }), SINE_PATCH, RATE, "binary64-as-binary32");
       expect(created(() => { grown.render(one); })).toBe(2);
       expect(created(() => { grown.render(one); })).toBe(2);
@@ -817,11 +807,7 @@ describe("WasmEngine", () => {
   test("copies a part of a block bit for bit, a NaN payload included", () => {
     // Two-frame blocks of one channel holding a NaN with a payload: one frame, a part of the
     // block, keeps its bits, as does the next frame.
-    const answers: Readonly<Record<string, number>> = { engine_channels: 1, engine_block_size: 2 };
-    const functions = engineFunctions().map((func) => {
-      const answer = answers[func.name];
-      return func.name === "engine_process" ? { ...func, body: "nan" as const } : answer === undefined ? func : { ...func, body: { i32: answer } };
-    });
+    const functions = engineFunctions({ engine_channels: { i32: 1 }, engine_block_size: { i32: 2 }, engine_process: "nan" });
     const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary64-as-binary32");
     const first = new Float32Array(1);
     engine.render([first]);
@@ -950,7 +936,7 @@ describe("the output stage", () => {
 
   test("sets nothing for a raw stage, which has no limiter: a fresh instance builds one", () => {
     // A module whose output-stage setters trap: only a limited stage calls them.
-    const functions = engineFunctions().map((func) => (func.name === "engine_limiter" || func.name === "engine_output" ? { ...func, body: "trap" as const } : func));
+    const functions = engineFunctions({ engine_limiter: "trap", engine_output: "trap" });
     const setless = handMadeModule({ memory: true, functions });
     expect(WasmEngine.create(setless, SINE_PATCH, RATE, "binary32", RAW_OUTPUT).channels).toBe(1);
     expect(WasmEngine.create(setless, SINE_PATCH, RATE, "binary32").channels).toBe(1);
@@ -1065,14 +1051,14 @@ describe("the output stage", () => {
 
   test("dies on an answer of engine_lookahead_pending neither 1 nor 0, and on a trap", () => {
     for (const [body, error] of [[{ i32: 2 }, new ModuleError("engine_lookahead_pending returned 2, not 1 (pending) or 0 (in force)")], ["trap", new EngineTrap()]] as const) {
-      const functions = engineFunctions().map((func) => (func.name === "engine_lookahead_pending" ? { ...func, body } : func));
+      const functions = engineFunctions({ engine_lookahead_pending: body });
       const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary32");
       expect(() => engine.lookaheadPending).toThrow(error);
       expect(() => engine.lookaheadPending).toThrow(new EngineTrap());
     }
     // A hand-made module answering 0 and 1: read as such.
     for (const [answer, pending] of [[0, false], [1, true]] as const) {
-      const functions = engineFunctions().map((func) => (func.name === "engine_lookahead_pending" ? { ...func, body: { i32: answer } } : func));
+      const functions = engineFunctions({ engine_lookahead_pending: { i32: answer } });
       expect(WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary32").lookaheadPending).toBe(pending);
     }
   });
@@ -1102,8 +1088,8 @@ describe("the output stage", () => {
     expect(peak(engine, 4_800)).toBeGreaterThanOrEqual(FULL_SCALE_PEAK);
   });
 
-  test.each(["engine_output"])("refuses an answer of %s neither 1 nor 0 as a module error", (name) => {
-    const functions = engineFunctions().map((func) => (func.name === name ? { ...func, body: { i32: 2 } } : func));
+  test.each(["engine_output"] as const)("refuses an answer of %s neither 1 nor 0 as a module error", (name) => {
+    const functions = engineFunctions({ [name]: { i32: 2 } });
     expect(() => WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary32", PROTECTED_OUTPUT)).toThrow(
       new ModuleError(`${name} returned 2, not 1 (succeeded) or 0 (refused)`),
     );
@@ -1111,7 +1097,7 @@ describe("the output stage", () => {
 
   test("dies on a live answer neither 1 nor 0, and on a trap", () => {
     for (const [body, error] of [[{ i32: 2 }, new ModuleError("engine_protect returned 2, not 1 (succeeded) or 0 (refused)")], ["trap", new EngineTrap()]] as const) {
-      const functions = engineFunctions().map((func) => (func.name === "engine_protect" ? { ...func, body } : func));
+      const functions = engineFunctions({ engine_protect: body });
       const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary32");
       expect(() => { engine.setProtected(false); }).toThrow(error);
       expect(() => { engine.setLimiter(DEFAULT_LIMITER); }).toThrow(new EngineTrap());
@@ -1131,9 +1117,7 @@ describe("the output stage", () => {
       ["engine_limiter", (engine: WasmEngine<Float32Array>) => { engine.setLimiter(DEFAULT_LIMITER); }],
       ["engine_protect", (engine: WasmEngine<Float32Array>) => { engine.setProtected(true); }],
     ] as const) {
-      const functions = engineFunctions().map((func) =>
-        func.name === name ? { ...func, body: "grow" as const } : func.name === "engine_process" ? { ...func, body: { i32: 0 } } : func.name === "engine_block_size" ? { ...func, body: { i32: 4 } } : func,
-      );
+      const functions = engineFunctions({ [name]: "grow", engine_process: { i32: 0 }, engine_block_size: { i32: 4 } });
       const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary32");
       const out = new Float32Array(4);
       engine.render([out.subarray(0, 1)]);
@@ -1146,7 +1130,7 @@ describe("the output stage", () => {
   });
 
   test("dies on a live answer of engine_limiter neither 1 nor 0", () => {
-    const functions = engineFunctions().map((func) => (func.name === "engine_limiter" ? { ...func, body: { i32: 2 } } : func));
+    const functions = engineFunctions({ engine_limiter: { i32: 2 } });
     const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary32");
     expect(() => { engine.setLimiter(DEFAULT_LIMITER); }).toThrow(new ModuleError("engine_limiter returned 2, not 1 (succeeded) or 0 (refused)"));
     expect(() => { engine.setProtected(true); }).toThrow(new EngineTrap());
@@ -1315,7 +1299,7 @@ describe("parameter changes", () => {
       ["engine_change", "trap", new EngineTrap()],
       ["engine_param", "trap", new EngineTrap()],
     ] as const) {
-      const functions = engineFunctions().map((func) => (func.name === name ? { ...func, body } : func.name === "engine_param" ? { ...func, body: { i32: 7 } } : func));
+      const functions = engineFunctions({ engine_param: { i32: 7 }, [name]: body });
       const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary32");
       expect(thrownBy(() => { engine.change(engine.param(1, utf8("frequency")), 0n, 220); })).toStrictEqual(error);
       expect(thrownBy(() => { engine.setProtected(true); })).toStrictEqual(new EngineTrap());
@@ -1326,7 +1310,7 @@ describe("parameter changes", () => {
     // A hand-made engine_change with the interface's types, answering 1, then 2, …: the
     // BigInts reach its i64 parameters, which a number would not, and its second answer is
     // neither 1 nor 0. The values themselves are proven by the real module's renders.
-    const functions = engineFunctions().map((func) => (func.name === "engine_change" ? { ...func, body: "counting" as const } : func));
+    const functions = engineFunctions({ engine_change: "counting" });
     const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary32");
     const handle = engine.param(1, utf8("frequency"));
     expect(() => { engine.change(handle, MAX_STAMP, 220, MAX_STAMP); }).not.toThrow();
@@ -1336,12 +1320,10 @@ describe("parameter changes", () => {
 
 describe("the engine's explanation", () => {
   /** A module that refuses the calls `refused`, its explanation `length` bytes at `pointer` of its one-page memory. */
-  const explaining = (pointer: number, length: number, refused: readonly string[] = ["engine_load"]): WebAssembly.Module =>
+  const explaining = (pointer: number, length: number, refused: readonly EngineFunction[] = ["engine_load"]): WebAssembly.Module =>
     handMadeModule({
       memory: true,
-      functions: engineFunctions().map((func) =>
-        func.name === "engine_message_ptr" ? { ...func, body: { i32: pointer } } : func.name === "engine_message_len" ? { ...func, body: { i32: length } } : refused.includes(func.name) ? { ...func, body: { i32: 0 } } : func,
-      ),
+      functions: engineFunctions({ ...Object.fromEntries(refused.map((name) => [name, { i32: 0 }])), engine_message_ptr: { i32: pointer }, engine_message_len: { i32: length } }),
     });
 
   /** One page of memory, the hand-made modules' whole memory, in bytes. */
@@ -1359,7 +1341,7 @@ describe("the engine's explanation", () => {
 
   test("of a live refusal, outside the memory, kills the engine as any module error does", () => {
     /** The live settings, refused. */
-    const LIVE = ["engine_limiter", "engine_protect"];
+    const LIVE: readonly EngineFunction[] = ["engine_limiter", "engine_protect"];
     for (const set of [(engine: WasmEngine<Float32Array>) => { engine.setLimiter(DEFAULT_LIMITER); }, (engine: WasmEngine<Float32Array>) => { engine.setProtected(true); }]) {
       // Built raw: a fresh module is never asked to set a raw stage.
       const inside = WasmEngine.create(explaining(PAGE - 4, 4, LIVE), SINE_PATCH, RATE, "binary32");
@@ -1372,7 +1354,7 @@ describe("the engine's explanation", () => {
   });
 
   test("traps as an engine trap, live, and kills the engine", () => {
-    const functions = engineFunctions().map((func) => (func.name === "engine_message_len" ? { ...func, body: "trap" as const } : func.name === "engine_protect" ? { ...func, body: { i32: 0 } } : func));
+    const functions = engineFunctions({ engine_message_len: "trap", engine_protect: { i32: 0 } });
     const engine = WasmEngine.create(handMadeModule({ memory: true, functions }), SINE_PATCH, RATE, "binary32");
     const trap = thrownBy(() => { engine.setProtected(true); });
     expect(trap).toStrictEqual(new EngineTrap());

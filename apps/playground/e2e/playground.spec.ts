@@ -1679,15 +1679,7 @@ const SILENT_BLOCK = FREE_ADDRESS;
  * `channel` (counted from 0): what no real box makes the engine do yet, a defect of a box.
  */
 function replacingEngine(channel: number): Buffer {
-  const functions = engineFunctions().map((func) =>
-    func.name === "engine_process"
-      ? { ...func, body: { i32: SILENT_BLOCK } }
-      : func.name === "engine_replaced"
-        ? { ...func, body: { countingReport: [7, 0, channel] as const } }
-        : func.name === "engine_channels"
-          ? { ...func, body: { i32: channel + 1 } }
-          : func,
-  );
+  const functions = engineFunctions({ engine_process: { i32: SILENT_BLOCK }, engine_replaced: { countingReport: [7, 0, channel] }, engine_channels: { i32: channel + 1 } });
   return Buffer.from(handMadeBytes({ memory: true, functions }));
 }
 

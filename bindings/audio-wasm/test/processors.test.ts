@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { DEFAULT_LIMITER, type LimiterSettings, type Output, PROTECTED_OUTPUT, RAW_OUTPUT, WasmEngine, givenAsBinary32 } from "../ts/engine.ts";
 import { ENGINE_PROCESSOR, FAILED_MARKER, MARKER_PERIOD, SOURCE_STOPPED, TAP_PROCESSOR } from "../ts/protocol.ts";
 import { Counted, created } from "./counted.ts";
-import { engineFunctions, FULL_SCALE_PEAK, handMadeBytes, type HandMadeFunction, LIVE_VECTOR, PRECISION_NAMES, READY, SAMPLE_RATES, SILENT_PATCH, SINE_PATCH, UNKNOWN_BOX, wasmBytes } from "./fixtures.ts";
+import { engineFunctions, FULL_SCALE_PEAK, handMadeBytes, type EngineFunction, LIVE_VECTOR, PRECISION_NAMES, READY, SAMPLE_RATES, SILENT_PATCH, SINE_PATCH, UNKNOWN_BOX, wasmBytes } from "./fixtures.ts";
 import { loadProcessors, processorClass, type Processor, type ProcessorClass } from "./worklet.ts";
 
 /** The sample rate of the fake worklet scope, in hertz, restored after a test changes it. */
@@ -153,7 +153,7 @@ describe("engine processor", () => {
 
   test("tells the main thread what the module observed of subnormals on its thread", () => {
     // A module observing code 0b1001: binary32 operands and binary64 results kept, the rest flushed.
-    const functions = engineFunctions().map((func) => (func.name === "engine_subnormals" ? { ...func, body: { i32: 0b1001 } } : func));
+    const functions = engineFunctions({ engine_subnormals: { i32: 0b1001 } });
     const node = new (processor(ENGINE_PROCESSOR))({ processorOptions: { wasm: handMadeBytes({ memory: true, functions }).buffer, patch: SINE_PATCH, marker: false, precision: "binary64", output: RAW_OUTPUT } });
     expect(node.port.posted).toStrictEqual([
       { type: "ready", subnormals: { binary32: { operands: true, results: false }, binary64: { operands: false, results: true } } },
@@ -200,11 +200,17 @@ describe("engine processor reports of replaced samples", () => {
    */
   function replacing(count: "counting" | 0): ArrayBuffer {
     const report = count === 0 ? { report: [0, 5, 1, 2] as const } : { countingReport: [5, 1, 2] as const };
-    const answers: Readonly<Record<string, HandMadeFunction["body"]>> = { engine_process: { i32: 0 }, engine_replaced: report };
-    return handMadeBytes({ memory: true, functions: engineFunctions().map((func) => ({ ...func, body: answers[func.name] ?? func.body })) }).buffer;
+    return handMadeBytes({ memory: true, functions: engineFunctions({ engine_process: { i32: 0 }, engine_replaced: report }) }).buffer;
   }
 
   test("tells nothing while nothing is replaced", () => {
+    // The override took effect: the module's report holds the words written for it, never the
+    // default's zeros, which would also tell nothing.
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(replacing(0)), {});
+    const report = exports["engine_replaced"];
+    const memory = exports["memory"];
+    const at: unknown = typeof report === "function" ? Reflect.apply(report, undefined, []) : null;
+    expect(typeof at === "number" && memory instanceof WebAssembly.Memory ? [...new Uint32Array(memory.buffer, at, 4)] : null).toStrictEqual([0, 5, 1, 2]);
     const node = new (processor(ENGINE_PROCESSOR))({ processorOptions: { wasm: replacing(0), patch: SINE_PATCH, marker: false, precision: "binary64", output: RAW_OUTPUT } });
     for (let quantum = 0; quantum !== 4; quantum += 1) {
       expect(node.process([], [[new Float32Array(128)]])).toBe(true);
@@ -435,7 +441,7 @@ describe("engine processor messages of a lookahead applied", () => {
 
 describe("engine processor commands to a module that breaks the interface", () => {
   test("stops on a module error of a live setting, as on a failure while rendering, then ignores every command", () => {
-    const functions = engineFunctions().map((func) => (func.name === "engine_limiter" ? { ...func, body: { i32: 2 } } : func));
+    const functions = engineFunctions({ engine_limiter: { i32: 2 } });
     // Built raw: the module is asked nothing about its stage until the command.
     const node = new (processor(ENGINE_PROCESSOR))({ processorOptions: { wasm: handMadeBytes({ memory: true, functions }).buffer, patch: SINE_PATCH, marker: false, precision: "binary64", output: RAW_OUTPUT } });
     node.port.onmessage?.({ data: { type: "limiter", settings: { ceiling: -6, lookahead: 1, release: 50, adaptivity: 0 } } });
@@ -462,7 +468,7 @@ describe("engine processor failure mark", () => {
       return { node, type: "failed", failedIn };
     },
     "on a live setting": (marker) => {
-      const functions = engineFunctions().map((func) => (func.name === "engine_limiter" ? { ...func, body: { i32: 2 } } : func));
+      const functions = engineFunctions({ engine_limiter: { i32: 2 } });
       const node = new (processor(ENGINE_PROCESSOR))({ processorOptions: { wasm: handMadeBytes({ memory: true, functions }).buffer, patch: SINE_PATCH, marker, precision: "binary64", output: RAW_OUTPUT } });
       node.port.onmessage?.({ data: { type: "limiter", settings: { ceiling: -6, lookahead: 1, release: 50, adaptivity: 0 } } });
       return { node, type: "failed" };
@@ -540,8 +546,7 @@ describe("engine processor refusals of its output stage", () => {
   test("says so when the explanation is not UTF-8, rather than failing to report", () => {
     // engine_output writes the binary32 NaN 0x7f800001 at address 0, bytes 01 00 80 7f (a
     // lone continuation byte), and refuses; its explanation is those four bytes.
-    const answers: Readonly<Record<string, HandMadeFunction["body"]>> = { engine_output: "nan", engine_message_ptr: { i32: 0 }, engine_message_len: { i32: 4 } };
-    const functions = engineFunctions().map((func) => ({ ...func, body: answers[func.name] ?? func.body }));
+    const functions = engineFunctions({ engine_output: "nan", engine_message_ptr: { i32: 0 }, engine_message_len: { i32: 4 } });
     const node = new (processor(ENGINE_PROCESSOR))({ processorOptions: { wasm: handMadeBytes({ memory: true, functions }).buffer, patch: SINE_PATCH, marker: false, precision: "binary64", output: PROTECTED_OUTPUT } });
     expect(node.port.posted).toStrictEqual([{ type: "failed", message: "OutputError: the engine refused the output settings: an explanation that is not UTF-8 (01 00 80 7f)" }]);
   });
@@ -549,8 +554,8 @@ describe("engine processor refusals of its output stage", () => {
 
 describe("engine processor traps", () => {
   /** The bytes of an engine module whose `name` export traps. */
-  function trapping(name: string): ArrayBuffer {
-    return handMadeBytes({ memory: true, functions: engineFunctions().map((func) => (func.name === name ? { ...func, body: "trap" as const } : func)) }).buffer;
+  function trapping(name: EngineFunction): ArrayBuffer {
+    return handMadeBytes({ memory: true, functions: engineFunctions({ [name]: "trap" }) }).buffer;
   }
 
   test("reports a trap while loading with the trap itself, the only clue under panic = abort", () => {
