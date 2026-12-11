@@ -159,7 +159,8 @@ pub use reviews::{
 pub use runner::{
     CommandFailure, Exit, Failed, GIT_KEYS_NO_GATE_READS, GIT_OUTPUT_FAMILIES, HERMETIC_GIT,
     JOBS_VARIABLE, LOCAL_GIT_VARIABLES, NEUTRAL_GIT_CONFIG, PATHSPEC_GIT_VARIABLES, Ran, Runner,
-    SystemRunner, WIDTH_VARIABLES, error_reason, jobs_cap, read_jobs_cap, width, width_args,
+    SystemRunner, WIDTH_VARIABLES, capped_args, error_reason, jobs_cap, read_jobs_cap, width,
+    width_args,
 };
 pub use rust_source::RustSource;
 pub use steps::{

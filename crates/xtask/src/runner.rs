@@ -380,7 +380,7 @@ pub fn jobs_cap(
 /// jobs together stay within it.
 #[must_use]
 pub fn width(cmd: &Cmd, cap: NonZeroUsize) -> NonZeroUsize {
-    let jobs = if cmd.program == "cargo" && cmd.args.first().is_some_and(|arg| arg == "mutants") {
+    let jobs = if mutants_run(cmd) {
         cmd.args
             .iter()
             .skip_while(|arg| *arg != "--jobs")
@@ -395,6 +395,38 @@ pub fn width(cmd: &Cmd, cap: NonZeroUsize) -> NonZeroUsize {
             .and_then(NonZeroUsize::new)
             .unwrap_or(NonZeroUsize::MIN)
     })
+}
+
+/// The arguments `cmd` runs with under a cap of `cap`: its own, and those the cap adds.
+///
+/// A cargo-mutants run (`cargo mutants …`) gains `--jobserver-tasks <cap>`, right before its
+/// first `--`, past which its arguments go to the tests: cargo-mutants shares one GNU
+/// jobserver among the builds of every job, of as many tasks as the machine has threads by
+/// default (its `--help`), and cargo reads no `CARGO_BUILD_JOBS` once it inherits one, so the
+/// whole cap is that pool's size. Any other command gains [`width_args`] at its [`width`].
+#[must_use]
+pub fn capped_args(cmd: &Cmd, cap: NonZeroUsize) -> Vec<String> {
+    if mutants_run(cmd) {
+        let mut args: Vec<String> = cmd
+            .args
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .cloned()
+            .collect();
+        let rest = cmd.args.iter().skip(args.len()).cloned();
+        args.extend(["--jobserver-tasks".to_owned(), cap.to_string()]);
+        args.extend(rest);
+        args
+    } else {
+        let mut args = cmd.args.clone();
+        args.extend(width_args(cmd, width(cmd, cap)));
+        args
+    }
+}
+
+/// Whether `cmd` is a cargo-mutants run: `cargo mutants …`.
+fn mutants_run(cmd: &Cmd) -> bool {
+    cmd.program == "cargo" && cmd.args.first().is_some_and(|arg| arg == "mutants")
 }
 
 /// The arguments a cap adds to `cmd` at its `width`.
@@ -826,15 +858,14 @@ impl SystemRunner {
     /// checks runs under one ([`SystemRunner::jobs`]).
     fn started(&self, cmd: &Cmd) -> Command {
         let mut started = command(cmd.program, &cmd.dir.under(&self.root), self.env);
-        let _set = started
-            .args(&cmd.args)
-            .envs(cmd.env.iter().map(|(name, value)| (*name, value.as_str())));
+        let _set = started.envs(cmd.env.iter().map(|(name, value)| (*name, value.as_str())));
         if let Ok(Some(cap)) = self.jobs {
-            let width = width(cmd, cap);
-            let shown = width.to_string();
+            let shown = width(cmd, cap).to_string();
             let _sized = started
-                .args(width_args(cmd, width))
+                .args(capped_args(cmd, cap))
                 .envs(WIDTH_VARIABLES.map(|name| (name, shown.as_str())));
+        } else {
+            let _own = started.args(&cmd.args);
         }
         started
     }

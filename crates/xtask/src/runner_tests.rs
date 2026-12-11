@@ -1289,6 +1289,104 @@ fn caps_stryker_by_its_concurrency_and_nothing_else_by_an_argument() {
 }
 
 #[test]
+fn gives_every_cargo_mutants_run_the_cap_as_its_jobserver_s_tasks_before_its_first_separator() {
+    let six = threads(6);
+    let owned = |args: &[&str]| args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+    // The cap, never the share of one job: the jobserver is one pool for every job's builds.
+    assert_eq!(
+        crate::capped_args(
+            &Cmd::new(
+                "cargo",
+                &["mutants", "--jobs", "3", "--", "--", "--include-ignored"],
+                Dir::Root
+            ),
+            six
+        ),
+        owned(&[
+            "mutants",
+            "--jobs",
+            "3",
+            "--jobserver-tasks",
+            "6",
+            "--",
+            "--",
+            "--include-ignored"
+        ]),
+        "before the separator, which hands what follows to the tests"
+    );
+    assert_eq!(
+        crate::capped_args(&Cmd::new("cargo", &["mutants", "--list"], Dir::Root), six),
+        owned(&["mutants", "--list", "--jobserver-tasks", "6"]),
+        "at the end when there is no separator"
+    );
+    // Every cargo-mutants command the checks build, each with its own arguments kept in
+    // order around the two it gains, right before its first separator if it has one.
+    for cmd in [
+        crate::changes_mutants_command(threads(3)),
+        crate::workspace_mutants_command(threads(3), None),
+        crate::gpu_mutants_command(),
+        crate::corpus_mutants_command(threads(3)),
+    ] {
+        let capped = crate::capped_args(&cmd, six);
+        let at = capped
+            .iter()
+            .position(|arg| arg == "--jobserver-tasks")
+            .expect("the option");
+        assert_eq!(
+            capped.get(at.saturating_add(1)).map(String::as_str),
+            Some("6"),
+            "{}",
+            cmd.line()
+        );
+        assert!(
+            !capped.iter().take(at).any(|arg| arg == "--"),
+            "no separator before it: {}",
+            cmd.line()
+        );
+        let mut kept = capped.clone();
+        drop(kept.drain(at..at.saturating_add(2)));
+        assert_eq!(kept, cmd.args, "{}", cmd.line());
+        assert_eq!(
+            capped.get(at.saturating_add(2)).map(String::as_str),
+            cmd.args.iter().find(|arg| *arg == "--").map(String::as_str),
+            "right before the first separator: {}",
+            cmd.line()
+        );
+    }
+    // Stryker keeps its concurrency at the end, any other command its own arguments.
+    assert_eq!(
+        crate::capped_args(
+            &Cmd::new(
+                "pnpm",
+                &["exec", "stryker", "run", "stryker.config.json"],
+                Dir::Root
+            ),
+            six
+        ),
+        owned(&[
+            "exec",
+            "stryker",
+            "run",
+            "stryker.config.json",
+            "--concurrency",
+            "6"
+        ]),
+        "Stryker"
+    );
+    for other in [
+        Cmd::new("cargo", &["test", "--", "--include-ignored"], Dir::Root),
+        Cmd::new("cargo", &["xtask", "mutants", "audio-core"], Dir::Root),
+    ] {
+        assert_eq!(
+            crate::capped_args(&other, six),
+            other.args,
+            "{}",
+            other.line()
+        );
+    }
+}
+
+#[test]
 fn adds_no_argument_to_a_command_other_than_stryker_under_a_cap() {
     let shown = Cmd::new("sh", &["-c", "printf '%s|' \"$@\"", "sh", "a"], Dir::Root);
     let mut capped = SystemRunner {

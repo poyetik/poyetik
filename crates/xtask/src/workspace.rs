@@ -918,8 +918,9 @@ pub enum OnFailure {
 /// The number of parallel cargo-mutants jobs on a machine of `parallelism` threads: half of
 /// them, at least one.
 ///
-/// Each job builds and tests its own copy of the tree; cargo-mutants shares the processors
-/// among the builds and tests of every job (its jobserver), so more jobs than processors
+/// Each job builds and tests its own copy of the tree; cargo-mutants shares one jobserver
+/// among the builds of every job (of the machine's threads, or the cap of
+/// [`JOBS_VARIABLE`](crate::JOBS_VARIABLE): [`capped_args`](crate::capped_args)), so more jobs than processors
 /// gain nothing, while each job adds a copy of the build on disk and its test threads.
 /// Half lets the serial parts of one job (linking, starting the tests) overlap the work of
 /// another without doubling the load.
