@@ -588,8 +588,11 @@ export function limitedError(within: Range, allowed: Allowance): number {
  *    `T1 - 1 + j` on, `j = max(j_f, j_s)` ({@link released}). Every condition is hardest at the
  *    smallest error, so a start derived there holds for every format;
  * 6. the Hann smoothing averages the last `L` released reductions: the gain is within its
- *    range from `T1 - 1 + j + L - 1` on, and the output holds the sine from the latency on:
- *    the measurement starts at the later of both;
+ *    range from `T1 - 1 + j + L - 1` on, where the measurement starts: that is
+ *    `T + 2L - 2 + j`, at least `T/2 + L - 2 + j` frames after the latency `L + T/2`, at
+ *    least 5 with `T ≥ 12` taps and `L ≥ 1` frame, so the output holds the sine from the
+ *    start on (held for every detector by "starts after the latency at the smallest
+ *    lookahead of every detector");
  * 7. the case must not end before the start, the frames left must be measurable, and the
  *    range must leave the fundamental a margin
  *    above its error in every format (`hasMargin`).
@@ -622,7 +625,7 @@ export function limitedPlan(output: ProtectedOutput, rate: number, frames: numbe
   const excess = heldExcessOf(steady, peak, largestEstimateError(interpolator, sine, frames), smallest, rate, lookahead);
   const decayed = released(onset, steady, smallest, rate, settled, lookahead, excess);
   const delay = lookahead + delayOf(interpolator);
-  const start = Math.max(delay, settled - 1 + decayed + lookahead - 1);
+  const start = settled - 1 + decayed + lookahead - 1;
   // A case ending before its start: its length is the cause, not the fit.
   if (frames < start) {
     return `it cannot be measured from frame ${String(start)}, where the limiter has settled: the case ends at frame ${String(frames)}, before it`;

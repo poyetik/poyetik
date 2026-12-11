@@ -1137,7 +1137,8 @@ mod tests {
             ));
         }
         let delay = lookahead + interpolator.delay();
-        let start = delay.larger(settled - 1.0_f64 + decayed + lookahead - 1.0_f64);
+        // Never before the latency, by at least `T/2 + L - 2` frames (the oracle's step 6).
+        let start = settled - 1.0_f64 + decayed + lookahead - 1.0_f64;
         // A case ending before its start, refused as the oracle refuses it: not measurable.
         if input.frames < start {
             return (Derived::Refused("not-measurable"), unsound);
