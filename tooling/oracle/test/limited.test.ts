@@ -596,7 +596,7 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
     expect(planOf(1000, amplitude, Math.PI / 2, 4000)).toBe(`it cannot be measured from frame ${String(shortStart)}, where the limiter has settled: the case ends at frame 4000, before it`);
   });
 
-  test("bounds a sine summed from cables by the sum's error, in its start and its allowances", () => {
+  test("bounds a sine summed from cables by the sum's error in its allowances", () => {
     // Four full-scale cables at 1 kHz through the precise detector: the plan's allowances are
     // those of the sum's error, each assembled here from the exported bounds with the cables.
     const output: ProtectedOutput = { ...OUTPUT, detector: "precise" };
