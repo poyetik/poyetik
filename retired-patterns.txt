@@ -83,3 +83,4 @@ retire `pnpm 10 (` -- a pinned release retyped in prose goes stale: pnpm runs ex
 retire `gives pnpm 10,` -- a pinned release retyped in a hint goes stale: `corepack enable` gives the release `packageManager` names, which the preflight holds pnpm to (#24 step 30)
 retire `accept 22.18 or later` -- the Node.js floor retyped in prose goes stale: the packages' `engines` accept every release from xtask's `NODE_FLOOR` on (#24 step 30)
 retire `the sample rate must be a whole number from 0 to 4294967295` -- the render hash refuses a rate outside the engine's with audio-core's own reason, `invalid sample rate: <r> Hz (supported: 8000 to 384000 Hz)`, in every implementation
+retire `the slow stage against the steady need` -- the plans derived apart decide the slow stage's excess against its room and round its frames up, never the slow stage against the steady need: the module doc of audio-testkit's `limited_plans` names each decision the code takes
