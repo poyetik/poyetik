@@ -1648,10 +1648,9 @@ fn refuses_what_changes_how_a_runtime_runs_the_checks() {
 }
 
 #[test]
-fn refuses_the_settings_of_the_checks_other_tools() {
-    // Finding B36 of catch-up run 5 and C58 of catch-up run 6 (xtask and CI, apps and
-    // tooling): the preflight let through what changes how cargo-mutants, Miri,
-    // cargo-llvm-cov and Playwright run their part of the checks.
+fn reads_the_families_of_the_checks_other_tools_by_name() {
+    // Each family's members refused, and the names beside them (a prefix cut short, another
+    // case, another tool's, a width variable) accepted.
     for name in [
         "CARGO_MUTANTS_JOBS",
         "CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT",
@@ -1663,8 +1662,18 @@ fn refuses_the_settings_of_the_checks_other_tools() {
         "LLVM_COV_FLAGS",
         "LLVM_PROFDATA",
         "LLVM_PROFDATA_FLAGS",
+        "LLVM_PROFILE_FILE",
+        "LLVM_PROFILE_FILE_NAME",
+        "CARGO_LLVM_PROFDATA_FLAGS",
         "PWDEBUG",
+        "PWDEBUGIMPL",
+        "PWDEBUGGER_X",
+        "PW_TEST_REUSE_CONTEXT",
+        "PW_TEST_CONNECT_WS_ENDPOINT",
+        "PWTEST_HEADED_FOR_TEST",
         "PLAYWRIGHT_BROWSERS_PATH",
+        "VITEST_MODULE_DIRECTORIES",
+        "VITEST_VM_POOL",
     ] {
         assert!(crate::refused_variable(name), "{name}");
     }
@@ -1676,10 +1685,26 @@ fn refuses_the_settings_of_the_checks_other_tools() {
         "XLLVM_COV",
         "PLAYWRIGHT",
         "pwdebug",
-        "PWDEBUGGER_X",
+        "PWD",
+        "PW",
+        "PWTEST",
+        "pw_test_reuse_context",
+        "LLVM_PROFILE",
+        "CARGO_LLVM",
+        "VITEST",
+        "XVITEST_MODE",
+        "VITEST_MAX_WORKERS",
     ] {
         assert!(!crate::refused_variable(name), "{name}");
     }
+}
+
+#[test]
+fn refuses_the_settings_of_the_checks_other_tools() {
+    // Finding B36 of the fifth catch-up review (xtask and CI) and C58 of the sixth (apps and
+    // tooling), and their light review: the preflight let through what changes how
+    // cargo-mutants, Miri, cargo-llvm-cov, Playwright and Vitest run their part of the
+    // checks, each tool's family read from its installed release.
     let answers: Vec<Result<String, CommandFailure>> = crate::TOOLS
         .iter()
         .map(|tool| Ok(tool_answer(tool.program, tool.args.first().copied())))
@@ -1694,6 +1719,11 @@ fn refuses_the_settings_of_the_checks_other_tools() {
             "LLVM_PROFDATA_FLAGS".to_owned(),
             "PWDEBUG".to_owned(),
             "PLAYWRIGHT_BROWSERS_PATH".to_owned(),
+            "LLVM_PROFILE_FILE_NAME".to_owned(),
+            "CARGO_LLVM_PROFDATA_FLAGS".to_owned(),
+            "PW_TEST_REUSE_CONTEXT".to_owned(),
+            "PWTEST_HEADED_FOR_TEST".to_owned(),
+            "VITEST_MODULE_DIRECTORIES".to_owned(),
         ],
         ..CLEAN
     };
@@ -1720,9 +1750,9 @@ fn refuses_the_settings_of_the_checks_other_tools() {
                  sysroot, the library source it builds and its other settings): unset it"
                     .to_owned(),
                 "CARGO_LLVM_COV_TARGET_DIR is set, which changes how cargo-llvm-cov runs its \
-                 part of the checks (its own settings, its target directory among them): unset \
-                 it"
-                .to_owned(),
+                 part of the checks (its own settings, its target directory and its flags among \
+                 them): unset it"
+                    .to_owned(),
                 "LLVM_COV is set, which changes how cargo-llvm-cov runs its part of the checks \
                  (the llvm-cov program that reports the coverage, and its flags): unset it"
                     .to_owned(),
@@ -1737,30 +1767,65 @@ fn refuses_the_settings_of_the_checks_other_tools() {
                  the checks (its settings: the browsers it runs and where it finds them, its \
                  reports): unset it"
                     .to_owned(),
+                "LLVM_PROFILE_FILE_NAME is set, which changes how cargo-llvm-cov runs its part \
+                 of the checks (where the instrumented programs write their profiles, which a \
+                 pattern of its own can make them overwrite): unset it"
+                    .to_owned(),
+                "CARGO_LLVM_PROFDATA_FLAGS is set, which changes how cargo-llvm-cov runs its \
+                 part of the checks (its own settings, its target directory and its flags among \
+                 them): unset it"
+                    .to_owned(),
+                "PW_TEST_REUSE_CONTEXT is set, which changes how Playwright runs its part of the \
+                 checks (its runner's settings: tests sharing a browser context, a remote \
+                 browser, a transform of the sources): unset it"
+                    .to_owned(),
+                "PWTEST_HEADED_FOR_TEST is set, which changes how Playwright runs its part of \
+                 the checks (its own tests' settings, read by the runner too: headed browsers \
+                 among them): unset it"
+                    .to_owned(),
+                "VITEST_MODULE_DIRECTORIES is set, which changes how Vitest runs its part of the \
+                 checks (its settings: how modules resolve, its pool, its mode; its workers, a \
+                 width variable, apart): unset it"
+                    .to_owned(),
             ]
         )
     );
 }
 
 #[test]
+fn escapes_a_refused_name_it_quotes() {
+    // A name from the environment may hold any byte but `=` and NUL: a line break or a
+    // terminal's escape is shown escaped, so that it can neither forge a line nor drive the
+    // terminal.
+    assert_eq!(
+        super::refusal("PW_A\nB\u{1b}[2J"),
+        "PW_A\\u{a}B\\u{1b}[2J is set, which changes how Playwright runs its part of the \
+         checks (its runner's settings: tests sharing a browser context, a remote browser, a \
+         transform of the sources): unset it"
+    );
+}
+
+#[test]
 fn accepts_the_width_variables_but_those_of_a_refused_family() {
-    // Decided 2026-12-10 (catch-up run 5's B4, run 6's X1): a run may set its own test
-    // threads, which change how many tests run at once, never what they check; those of a
-    // family the preflight refuses (Cargo's build settings, nextest's) stay refused with it.
-    for name in crate::WIDTH_VARIABLES {
-        let in_refused_family = crate::REFUSED_VARIABLE_PREFIXES
-            .iter()
-            .any(|prefix| name.starts_with(prefix));
-        assert_eq!(crate::refused_variable(name), in_refused_family, "{name}");
+    // Decided 2026-12-10 (B4 of the fifth catch-up review, xtask and CI, and its fix plan's
+    // X1 in the sixth, apps and tooling): a run may set its own test threads, which change
+    // how many tests run at once, never what they check; those of a family the preflight
+    // refuses (Cargo's build settings, nextest's) stay refused with it, and Vitest's workers
+    // are accepted out of its refused family.
+    let verdicts = [
+        ("CARGO_BUILD_JOBS", true),
+        ("RUST_TEST_THREADS", false),
+        ("NEXTEST_TEST_THREADS", true),
+        ("VITEST_MAX_WORKERS", false),
+    ];
+    assert_eq!(
+        verdicts.map(|(name, _)| name),
+        crate::WIDTH_VARIABLES,
+        "every width variable, in order"
+    );
+    for (name, refused) in verdicts {
+        assert_eq!(crate::refused_variable(name), refused, "{name}");
     }
-    assert!(
-        !crate::refused_variable("RUST_TEST_THREADS"),
-        "the test threads a run sets"
-    );
-    assert!(
-        crate::refused_variable("CARGO_BUILD_JOBS"),
-        "Cargo's build settings"
-    );
 }
 
 #[test]
