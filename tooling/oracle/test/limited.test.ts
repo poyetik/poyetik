@@ -513,6 +513,18 @@ describe("the release at every rate of the test matrix", () => {
 });
 
 // Each plan scans the under-read and conditions a fit: slow under Stryker's instrumentation, given its time.
+test("starts after the latency at the smallest lookahead of every detector", () => {
+  // The start, `T1 - 1 + j + L - 1` with `T1 = T - 2 + W` and `W = L + 2`, at its earliest:
+  // one frame of lookahead and `j = 0`. It is never before the latency `L + T/2`; a detector
+  // of two taps meets it exactly (the control that the comparison reads its edge).
+  const earliest = (taps: number): number => taps - 2 + (1 + 2) - 1 + 0 + 1 - 1;
+  for (const detector of ["standard", "precise", "mastering"] as const) {
+    const interpolator = interpolatorOf(detector);
+    expect(earliest(interpolator.taps) - (1 + delayOf(interpolator))).toBeGreaterThanOrEqual(5);
+  }
+  expect(earliest(2) - (1 + delayOf({ taps: 2, phases: [] }))).toBe(0);
+});
+
 describe("the plan of a limited channel", { timeout: 60_000 }, () => {
   /** The plan of a sine at 48 kHz through the standard detector, 1.5 ms, over 4,000 frames. */
   const planOf = (frequency: number, amplitude: number, phase: number, frames = 4000, output: ProtectedOutput = OUTPUT, rate = 48_000): LimitedPlan | string =>
