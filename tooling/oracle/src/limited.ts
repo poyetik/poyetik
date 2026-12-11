@@ -47,6 +47,8 @@ export type Detector = (typeof DETECTORS)[number];
  * `taps / 2` and `taps / 2 - 1` frames before the newest ({@link delayOf}).
  */
 export interface Interpolator {
+  /** Whether its coefficients are a table of exact values (BS.1770's, binary32 values), the engine's as the oracle's, not computed: they carry no error of their own. */
+  readonly exact: boolean;
   /** Its phases, each of {@link Interpolator.taps} coefficients. */
   readonly phases: readonly (readonly number[])[];
   /** Its taps per phase. */
@@ -96,6 +98,7 @@ export function kaiser(phases: number, taps: number, beta: number): Interpolator
     return (Math.sin(angle) / angle) * besselI0(beta * Math.sqrt(1 - ratio * ratio));
   };
   return {
+    exact: false,
     taps,
     phases: Array.from({ length: phases }, (_phase, phase) => {
       const raw = Array.from({ length: taps }, (_tap, tap) => point(tap * phases + phase));
@@ -118,6 +121,7 @@ export function interpolatorOf(detector: Detector): Interpolator {
   switch (detector) {
     case "standard":
       return {
+        exact: true,
         taps: BS1770.length,
         phases: [BS1770.map(([first]) => first), BS1770.map(([, second]) => second), BS1770.map(([, , third]) => third), BS1770.map(([, , , fourth]) => fourth)],
       };
@@ -402,6 +406,33 @@ export interface LimitedPlan {
 }
 
 /**
+ * The oracle's own error on the response of a phase of `taps` taps and on its `G` and `R`
+ * ({@link underRead}), per unit amplitude, `H` the spread `spreading`, `u = 2^-53`, each
+ * rounding step of the code with the precision it runs in (binary64); every gain is at most
+ * `H` (a phase's sums its magnitudes, the interval's ends 1):
+ * - the response's products and sums, in order, and each cosine or sine within an ulp:
+ *   `(T + 1)·u·H`;
+ * - its angles: `ω = 2π·f / rate` computed from `Math.PI` (within `0.36u` of π, relative), its
+ *   product by `f` and its quotient, within `2.4u·ω`; each `ω·tap` rounded once more, within
+ *   `3.4u·ω·tap`, and a cosine or sine moves by no more than its angle: at most
+ *   `3.4u·π·(T - 1)` a coefficient of magnitude 1, `3.4·π·(T - 1)·u·H` in all, with `ω ≤ π`;
+ * - `G`, the largest root of a sum of two squares (`Math.hypot`, Kahan's, within `3u`
+ *   relative): `3u·H`;
+ * - `R`, scanned: each candidate `g·|sin(t + (ψ - s))|` moves by its phase `ψ` (`Math.atan2`,
+ *   within an ulp of a value at most π, `4u`), its shift `s = ω·frame` below `3π` (`3.4u` of
+ *   it, `10.2π·u`), their difference below `4π` (`4π·u`), the point `t = (π / SCAN)·point`
+ *   below π (`2.4π·u`), their sum below `5π` (`5π·u`), the sine (`u`) and the product (`u`):
+ *   `(6 + 21.6π)·u·g`; the interval's ends, of gain 1, by their angles `ω·delay`, below
+ *   `π·T/2` (`3.4u` of it): `1.7π·T·u`; the minimum of maxima moves by no more, and the
+ *   scan's correction subtracted rounds once, `u·R ≤ u·H`.
+ * So `(T + 1 + 3.4π·(T - 1) + 3 + 7 + 21.6π)·u·H + 1.7π·T·u`, both `G`'s and `R`'s steps
+ * counted together.
+ */
+export function responseError(taps: number, spreading: number): number {
+  return (taps + 1 + 3.4 * Math.PI * (taps - 1) + 3 + 7 + 21.6 * Math.PI) * UNIT * spreading + 1.7 * Math.PI * taps * UNIT;
+}
+
+/**
  * The error of the peak estimate the engine computes, absolute, for a sine of `amplitude`
  * rendered in `format` over `frames` frames, through `interpolator`, each rounding step
  * with the precision it runs in (`spec/engine-design.md`, decision 12: the estimate in the
@@ -420,9 +451,11 @@ export interface LimitedPlan {
  *   exact in binary32);
  * - a product or a sum below the smallest normal number of `S`, flushed to zero (a host
  *   under flush-to-zero) or subnormal, off by at most that number, `λ_S`, each: `2·T·λ_S`;
- * - the oracle's own response of each phase, summed in binary64 in order: `(T + 1)·u·H·A`;
+ * - the oracle's own response of each phase and its `G` and `R` ({@link underRead}),
+ *   {@link responseError} times `A`;
  * - each coefficient within `(T + 14)·u` of exact, the engine's as the oracle's
- *   ({@link kaiser}): `2·T·(T + 14)·u·A`.
+ *   ({@link kaiser}): `2·T·(T + 14)·u·A`, for a computed interpolator only (BS.1770's table
+ *   is exact, {@link Interpolator.exact}).
  */
 export function estimateError(interpolator: Interpolator, amplitude: number, frames: number, format: RenderFormat, cables = 1): number {
   const taps = interpolator.taps;
@@ -430,7 +463,8 @@ export function estimateError(interpolator: Interpolator, amplitude: number, fra
   const magnitude = Math.abs(amplitude);
   const narrowed = format === "binary32" && interpolator.phases.some((phase) => phase.some((coefficient) => Math.fround(coefficient) !== coefficient)) ? BINARY32_UNIT : 0;
   const smallest = computing(format) === "binary32" ? 2 ** -126 : 2 ** -1022;
-  const summed = ((reductionRoundings(taps) + 1) * computingUnit(format) + narrowed + (taps + 1) * UNIT) * spreading + 2 * taps * (taps + 14) * UNIT;
+  const coefficients = interpolator.exact ? 0 : 2 * taps * (taps + 14) * UNIT;
+  const summed = ((reductionRoundings(taps) + 1) * computingUnit(format) + narrowed) * spreading + responseError(taps, spreading) + coefficients;
   return spreading * inputErrorBound({ amplitude: magnitude, cables }, frames, computing(format)) + summed * magnitude + 2 * taps * smallest;
 }
 

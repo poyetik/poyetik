@@ -554,10 +554,20 @@ mod tests {
             libm::pow(2.0_f64, -1022.0_f64)
         };
         let roundings = libm::ceil(taps / 16.0_f64) + 4.0_f64;
-        let summed =
-            ((roundings + 1.0_f64) * format.computing_unit() + narrowed + (taps + 1.0_f64) * UNIT)
+        // The oracle's response, its angles, `G`'s root and `R`'s scan (its `responseError`).
+        let response =
+            (taps + 1.0_f64 + 3.4_f64 * PI * (taps - 1.0_f64) + 3.0_f64 + 7.0_f64 + 21.6_f64 * PI)
+                * UNIT
                 * spreading
-                + 2.0_f64 * taps * (taps + 14.0_f64) * UNIT;
+                + 1.7_f64 * PI * taps * UNIT;
+        let coefficients = if interpolator.exact {
+            0.0_f64
+        } else {
+            2.0_f64 * taps * (taps + 14.0_f64) * UNIT
+        };
+        let summed = ((roundings + 1.0_f64) * format.computing_unit() + narrowed) * spreading
+            + response
+            + coefficients;
         spreading * sine_error_bound(magnitude, input.frames, format.computing())
             + summed * magnitude
             + 2.0_f64 * taps * smallest
