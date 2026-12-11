@@ -73,7 +73,8 @@ pub const CORPUS_NOT_MUTATED: [(&str, &str); 5] = [
     (
         "crates/visual-core/src/contract.rs",
         "the box contract: a trait, its default trace and the point a trace is given, which \
-         rendering never reads",
+         rendering never reads, and the default temporal support, which decides a refusal \
+         before any image, never a byte",
     ),
     (
         "crates/visual-core/src/error.rs",
