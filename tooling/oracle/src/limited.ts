@@ -590,7 +590,8 @@ export function limitedError(within: Range, allowed: Allowance): number {
  * 6. the Hann smoothing averages the last `L` released reductions: the gain is within its
  *    range from `T1 - 1 + j + L - 1` on, and the output holds the sine from the latency on:
  *    the measurement starts at the later of both;
- * 7. the frames left must be measurable, and the range must leave the fundamental a margin
+ * 7. the case must not end before the start, the frames left must be measurable, and the
+ *    range must leave the fundamental a margin
  *    above its error in every format (`hasMargin`).
  */
 export function limitedPlan(output: ProtectedOutput, rate: number, frames: number, sine: Sine, margin: number): LimitedPlan | string {
@@ -622,8 +623,12 @@ export function limitedPlan(output: ProtectedOutput, rate: number, frames: numbe
   const decayed = released(onset, steady, smallest, rate, settled, lookahead, excess);
   const delay = lookahead + delayOf(interpolator);
   const start = Math.max(delay, settled - 1 + decayed + lookahead - 1);
+  // A case ending before its start: its length is the cause, not the fit.
+  if (frames < start) {
+    return `it cannot be measured from frame ${String(start)}, where the limiter has settled: the case ends at frame ${String(frames)}, before it`;
+  }
   const measured = Math.min(frames - start, MAX_FRAMES);
-  const conditioning = sineFitConditioning(frequency, rate, Math.max(measured, 0));
+  const conditioning = sineFitConditioning(frequency, rate, measured);
   if (conditioning instanceof MeasureError) {
     return `it cannot be measured from frame ${String(start)}, where the limiter has settled: ${conditioning.message}`;
   }

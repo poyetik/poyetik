@@ -557,6 +557,8 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
     ["a case ending where it settles", 1000, 1, 0, 154, "it cannot be measured from frame 154, where the limiter has settled: the signal has 0 frames, fewer than the 3 unknowns of the fit"],
     ["a case ending two frames later", 1000, 1, 0, 156, "it cannot be measured from frame 154, where the limiter has settled: the signal has 2 frames, fewer than the 3 unknowns of the fit"],
     ["an amplitude below its error", 1000, 2 ** -125, 0, 4000, "its range leaves the fundamental no margin to be measured"],
+    // The slow stage's fall decides a start past the case's end: the case's length is the cause, not the fit.
+    ["a case ending before it settles", 1000, 0.875, Math.PI / 2, 4000, "it cannot be measured from frame 89867, where the limiter has settled: the case ends at frame 4000, before it"],
   ])("refuses %s", (_case, frequency, amplitude, phase, frames, refusal) => {
     expect(planOf(frequency, amplitude, phase, frames)).toBe(refusal);
   });
@@ -574,17 +576,16 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
     expect(plan.onset).toBeGreaterThan(0);
     expect(plan.start).toBe(75_859);
     expect(plan.latency).toBe(78);
-    const short = planOf(1000, 0.875, Math.PI / 2, 4000);
-    expect(typeof short === "string" && short.startsWith("it cannot be measured from frame ")).toBe(true);
   });
 
-  test.each<[string, number, number, boolean]>([
+  test.each<[string, number, number, boolean, number]>([
     // Step 128's own examples, accepted: 0.89, the steady sine needing nothing, and 0.8906,
     // needing a little, the slow stage falling back to it; each start computed apart by
-    // audio-testkit's plans (limited_plans), never by this oracle.
-    ["0.89, to a steady need of zero", 0.89, 74_202, true],
-    ["0.8906, above a steady need", 0.8906, 106_898, false],
-  ])("waits for the slow stage at %s", (_case, amplitude, start, zero) => {
+    // audio-testkit's plans (limited_plans), never by this oracle. Over 4,000 frames, each is
+    // refused as ending before its start there.
+    ["0.89, to a steady need of zero", 0.89, 74_202, true, 90_541],
+    ["0.8906, above a steady need", 0.8906, 106_898, false, 106_898],
+  ])("waits for the slow stage at %s", (_case, amplitude, start, zero, shortStart) => {
     const plan = planOf(1000, amplitude, Math.PI / 2, 130_000);
     if (typeof plan === "string") {
       throw new Error(plan);
@@ -592,8 +593,7 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
     expect(plan.start).toBe(start);
     expect(plan.steady === 0).toBe(zero);
     expect(plan.onset).toBeGreaterThan(plan.steady);
-    const short = planOf(1000, amplitude, Math.PI / 2, 4000);
-    expect(typeof short === "string" && short.startsWith("it cannot be measured from frame ")).toBe(true);
+    expect(planOf(1000, amplitude, Math.PI / 2, 4000)).toBe(`it cannot be measured from frame ${String(shortStart)}, where the limiter has settled: the case ends at frame 4000, before it`);
   });
 
   test("bounds a sine summed from cables by the sum's error, in its start and its allowances", () => {
