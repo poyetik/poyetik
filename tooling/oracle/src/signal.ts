@@ -56,6 +56,23 @@ export function sineError(samples: readonly number[], rate: number, sine: Sine):
 }
 
 /**
+ * The accumulation and evaluation term of a sine over `frames` frames, relative to its
+ * amplitude, which every sine bound shares: the phase accumulated in binary64,
+ * `2π·N·2^-52`, and the evaluation of the sine, `2^-48` ({@link sineErrorBound}'s derivation).
+ */
+function accumulationTerm(frames: number): number {
+  return 2 * Math.PI * frames * 2 ** -52 + 2 ** -48;
+}
+
+/**
+ * The evaluation of a sine box's sine in binary32, relative to its amplitude, which every
+ * sine bound shares: the angle in binary32, `2^-22`, the rounding of `sinf`'s result,
+ * `2^-25`, and `sinf` itself, `2^-33` ({@link sineErrorBound}'s derivation); three powers of
+ * two within 11 bits, so their sum is exact in any order.
+ */
+const BINARY32_EVALUATION = 2 ** -22 + 2 ** -25 + 2 ** -33;
+
+/**
  * The largest distance a correct sine box may have from the ideal sine, over `frames`
  * samples of a render of `format`: what the engine promises for every sine it produces
  * (`spec/measurements.md`, "Thresholds of `osc~`", and the `sine_error_bounds` of
@@ -129,14 +146,14 @@ export function sineErrorBound(amplitude: number, frames: number, format: Render
     return 0;
   }
   const exponent = Math.ceil(Math.log2(magnitude));
-  const accumulated = 2 * Math.PI * frames * 2 ** -52 + 2 ** -48;
+  const accumulated = accumulationTerm(frames);
   switch (format) {
     case "binary64":
       return 2 ** (Math.max(exponent, -968) - 54) + magnitude * accumulated;
     case "binary64-as-binary32":
       return 2 ** (Math.max(exponent, -101) - 25) + magnitude * accumulated;
     case "binary32":
-      return 2 ** (Math.max(exponent, -101) - 25) + magnitude * (2 ** -22 + 2 ** -25 + 2 ** -33 + accumulated);
+      return 2 ** (Math.max(exponent, -101) - 25) + magnitude * (BINARY32_EVALUATION + accumulated);
   }
 }
 
@@ -165,8 +182,8 @@ export function sineErrorBound(amplitude: number, frames: number, format: Render
  * term.
  */
 export function summedSineErrorBound(cables: number, frames: number, format: RenderFormat): number {
-  const accumulated = 2 * Math.PI * frames * 2 ** -52 + 2 ** -48;
-  const cable = format === "binary32" ? 2 ** -22 + 2 ** -33 + 2 ** -25 + accumulated : 2 ** -54 + accumulated;
+  const accumulated = accumulationTerm(frames);
+  const cable = format === "binary32" ? BINARY32_EVALUATION + accumulated : 2 ** -54 + accumulated;
   const unit = format === "binary32" ? 2 ** -24 : 2 ** -53;
   // 3 + 4 + … + k: the sums of k(k + 1)/2 less 1 + 2.
   const partials = (cables * (cables + 1)) / 2 - 3;
