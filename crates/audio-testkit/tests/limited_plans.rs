@@ -29,10 +29,13 @@
 //! step; the start, the latency, the frequency and the kind of a refusal stay exact.
 //!
 //! An exact result is only as sound as the decisions under it: each decision a plan takes
-//! (the onset's need against the steady one, the steady peak against the ceiling, the slow
-//! stage against the steady need, the fast stage's frames rounded up, the margin of every
-//! format) must lie farther from its boundary than the bounds of what it compares, or the
-//! test fails, naming it. Its controls, sized apart from the bounds: every coefficient
+//! (the onset's need against the steady one, the steady peak against the ceiling, the held
+//! need's zero, the slow stage's excess against its room, the slow stage's frames and the
+//! fast stage's frames rounded up, the margin of every format) must lie farther from its
+//! boundary than the bounds of what it compares, or the test fails, naming it. Each decision
+//! is a function of its own, held on its boundary, within it and beyond it by a table of
+//! controls, since neither coverage nor mutation testing measures an integration test. Its
+//! controls, sized apart from the bounds: every coefficient
 //! pushed by four times the oracle's bound of a windowed one, toward a larger response,
 //! moves the range beyond its bound with every detector, and pushed by half of it stays
 //! within every bound with each windowed detector; and every bound lies below a cap of its
@@ -863,6 +866,78 @@ mod tests {
         (value - libm::floor(value)).smaller(libm::ceil(value) - value) > moved
     }
 
+    /// The onset's need against the steady one, when either may be above zero: unsound when
+    /// they lie apart by no more than `bound`, the sum of their bounds, so that the rounding
+    /// could reverse which is larger.
+    fn onset_decision(onset: f64, steady: f64, bound: f64, both_zero: bool) -> Option<String> {
+        (!both_zero && (onset - steady).abs() <= bound)
+            .then(|| format!("the onset's need {onset} against the steady {steady}"))
+    }
+
+    /// The steady peak against the ceiling: unsound when it lies within `bound` of it.
+    fn ceiling_decision(peak: f64, limit: f64, bound: f64) -> Option<String> {
+        ((peak - limit).abs() <= bound)
+            .then(|| format!("the steady peak {peak} against the ceiling"))
+    }
+
+    /// The held need's zero: unsound when the steady peak plus the largest estimate error lies
+    /// within `bound` of the ceiling less `4u` (`margin` its distance, signed).
+    fn held_zero_decision(margin: f64, bound: f64) -> Option<String> {
+        (margin.abs() <= bound).then(|| format!("the held need's zero, {margin} from the ceiling"))
+    }
+
+    /// The bound of the slow stage's excess above the held need ([`slow_return`]), each input
+    /// given with its own bound: the onset's need, the steady need's bound, the smallest error with
+    /// the largest error's bound, and the rate with the frames settled. It sums the onset's
+    /// and the steady need's bounds, the error's, `8u` of the onset plus the error for the
+    /// product, the power and the subtractions, and the slow keep's own error raised to the
+    /// frames settled: the oracle's `exp` and `libm::exp` each within an ulp (`u`, the keeps
+    /// lying in [0.5, 1)) of exact, the `4u` shift exact there, so the two keeps lie within
+    /// `2u` of each other, which moves `k^settled` by at most `settled·2u·(k + 2u)^(settled - 1)`
+    /// (the mean value theorem, `k` the twin's keep), times the onset plus the error.
+    fn slow_excess_bound(
+        (onset, onset_bound): (f64, f64),
+        steady_bound: f64,
+        (smallest, largest_error_bound): (f64, f64),
+        (rate, settled): (f64, f64),
+    ) -> f64 {
+        let keeps_apart = 2.0_f64 * UNIT;
+        onset_bound
+            + largest_error_bound
+            + 8.0_f64 * UNIT * (onset + smallest)
+            + steady_bound
+            + settled
+                * keeps_apart
+                * libm::pow(slow_keep(rate) + keeps_apart, settled - 1.0_f64)
+                * (onset + smallest)
+    }
+
+    /// The slow stage's excess against its room: unsound when they lie within `bound`.
+    fn slow_excess_decision(above: f64, room: f64, bound: f64) -> Option<String> {
+        ((above - room).abs() <= bound)
+            .then(|| format!("the slow stage's excess {above} against its room {room}"))
+    }
+
+    /// The slow stage's frames, rounded up: unsound when they lie within `bound` of a whole
+    /// frame.
+    fn slow_frames_decision(frames: f64, bound: f64) -> Option<String> {
+        (!clear_of_whole(frames, bound))
+            .then(|| format!("the slow stage's frames {frames}, rounded up"))
+    }
+
+    /// The fast stage's frames, rounded up: unsound when they lie within `bound` of a whole
+    /// frame.
+    fn fast_frames_decision(frames: f64, bound: f64) -> Option<String> {
+        (!clear_of_whole(frames, bound))
+            .then(|| format!("the fast stage's frames {frames}, rounded up"))
+    }
+
+    /// The margin of the format `key`: unsound when its decision differs between the lenient
+    /// and the strict ends of the bounds.
+    fn margin_decision(lenient: bool, strict: bool, key: &str) -> Option<String> {
+        (lenient != strict).then(|| format!("the margin in {key}"))
+    }
+
     /// The plan of `input`, or the kind of its refusal, as `limitedPlan` derives it, every
     /// coefficient pushed by `push` toward a larger response of its phase ([`pushed`]; 0 for
     /// the plan itself); and every decision the plan takes nearer its boundary than the
@@ -964,33 +1039,28 @@ mod tests {
                 magnitude * high,
                 magnitude * bounds.gain + 2.0_f64 * UNIT * magnitude * high,
             );
-        if !both_zero && (onset - steady).abs() <= onset_bound + steady_bound {
-            unsound.push(format!(
-                "the onset's need {onset} against the steady {steady}"
-            ));
-        }
+        unsound.extend(onset_decision(
+            onset,
+            steady,
+            onset_bound + steady_bound,
+            both_zero,
+        ));
         if onset > steady {
-            if (magnitude * high - limit).abs()
-                <= magnitude * bounds.gain + bounds.ceiling + 2.0_f64 * UNIT * magnitude * high
-            {
-                unsound.push(format!(
-                    "the steady peak {} against the ceiling",
-                    magnitude * high
-                ));
-            }
+            unsound.extend(ceiling_decision(
+                magnitude * high,
+                limit,
+                magnitude * bounds.gain + bounds.ceiling + 2.0_f64 * UNIT * magnitude * high,
+            ));
             // The held need is zero only where even the largest estimate error leaves the steady
             // peak at or below the engine's ceiling: a decision clear of its boundary by more
             // than the bounds of the peak and the ceiling.
             if steady == 0.0_f64 {
                 let margin_to_ceiling =
                     magnitude * high + largest_estimate - ceiling() * (1.0_f64 - 4.0_f64 * UNIT);
-                if margin_to_ceiling.abs()
-                    <= magnitude * bounds.gain + bounds.ceiling + 2.0_f64 * UNIT * magnitude * high
-                {
-                    unsound.push(format!(
-                        "the held need's zero, {margin_to_ceiling} from the ceiling"
-                    ));
-                }
+                unsound.extend(held_zero_decision(
+                    margin_to_ceiling,
+                    magnitude * bounds.gain + bounds.ceiling + 2.0_f64 * UNIT * magnitude * high,
+                ));
             }
             // The slow stage's excess against its room, and its frames rounded up: each
             // clear of its boundary by more than the bounds of its inputs.
@@ -1001,23 +1071,23 @@ mod tests {
                 (input.rate, settled, lookahead),
                 excess,
             );
-            let above_bound = onset_bound
-                + largest_error_bound
-                + 8.0_f64 * UNIT * (onset + smallest)
-                + steady_bound;
-            if (above - room).abs() <= above_bound + largest_error_bound {
-                unsound.push(format!(
-                    "the slow stage's excess {above} against its room {room}"
-                ));
-            }
+            let above_bound = slow_excess_bound(
+                (onset, onset_bound),
+                steady_bound,
+                (smallest, largest_error_bound),
+                (input.rate, settled),
+            );
+            unsound.extend(slow_excess_decision(
+                above,
+                room,
+                above_bound + largest_error_bound,
+            ));
             if slow_frames > 0.0_f64 {
                 let fall = -libm::log(slow_fall_keep(input.rate));
                 let relative = (above_bound / above + largest_error_bound / room + 4.0_f64 * UNIT)
                     / fall
                     + slow_frames * (8.0_f64 * UNIT / fall + 4.0_f64 * UNIT);
-                if !clear_of_whole(slow_frames, relative) {
-                    unsound.push(format!("the slow stage's frames {slow_frames}, rounded up"));
-                }
+                unsound.extend(slow_frames_decision(slow_frames, relative));
             }
         }
         let decayed = released(
@@ -1037,12 +1107,10 @@ mod tests {
                 + 4.0_f64 * UNIT
                 + 4.0_f64 * UNIT * ratio.abs();
             let value = ratio / falling;
-            if !clear_of_whole(
+            unsound.extend(fast_frames_decision(
                 value,
                 ratio_bound / falling + value * (8.0_f64 * UNIT / falling + 4.0_f64 * UNIT),
-            ) {
-                unsound.push(format!("the fast stage's frames {value}, rounded up"));
-            }
+            ));
         }
         let delay = lookahead + interpolator.delay();
         let start = delay.larger(settled - 1.0_f64 + decayed + lookahead - 1.0_f64);
@@ -1089,9 +1157,7 @@ mod tests {
                 limited + limited_bound,
                 measure::CONDITIONING_MAX,
             );
-            if lenient != strict {
-                unsound.push(format!("the margin in {}", format.key()));
-            }
+            unsound.extend(margin_decision(lenient, strict, format.key()));
             if !has_margin(middle, limited, fit) {
                 return (Derived::Refused("no-margin"), unsound);
             }
@@ -1449,6 +1515,130 @@ mod tests {
                 "{hz} Hz"
             );
         }
+    }
+
+    /// Each decision of a plan, on its boundary, within it and beyond it, with values exact in
+    /// binary64: the first two reported, whole, the third not. Neither coverage nor mutation
+    /// testing measures an integration test, so these controls stand in for them: a decision
+    /// that never reports, or compares the other way, fails a row.
+    #[test]
+    fn reports_each_decision_on_and_within_its_boundary_and_none_beyond() {
+        let some = |text: &str| Some(text.to_owned());
+        for (bound, reported) in [(0.25_f64, true), (0.5_f64, true), (0.125_f64, false)] {
+            let expect = |text: &str| if reported { some(text) } else { None };
+            assert_eq!(
+                onset_decision(0.75_f64, 0.5_f64, bound, false),
+                expect("the onset's need 0.75 against the steady 0.5"),
+                "{bound}"
+            );
+            assert_eq!(
+                onset_decision(0.5_f64, 0.75_f64, bound, false),
+                expect("the onset's need 0.5 against the steady 0.75"),
+                "{bound}"
+            );
+            assert_eq!(
+                ceiling_decision(1.25_f64, 1.0_f64, bound),
+                expect("the steady peak 1.25 against the ceiling"),
+                "{bound}"
+            );
+            assert_eq!(
+                ceiling_decision(0.75_f64, 1.0_f64, bound),
+                expect("the steady peak 0.75 against the ceiling"),
+                "{bound}"
+            );
+            assert_eq!(
+                held_zero_decision(-0.25_f64, bound),
+                expect("the held need's zero, -0.25 from the ceiling"),
+                "{bound}"
+            );
+            assert_eq!(
+                held_zero_decision(0.25_f64, bound),
+                expect("the held need's zero, 0.25 from the ceiling"),
+                "{bound}"
+            );
+            assert_eq!(
+                slow_excess_decision(0.75_f64, 0.5_f64, bound),
+                expect("the slow stage's excess 0.75 against its room 0.5"),
+                "{bound}"
+            );
+            assert_eq!(
+                slow_excess_decision(0.5_f64, 0.75_f64, bound),
+                expect("the slow stage's excess 0.5 against its room 0.75"),
+                "{bound}"
+            );
+            // A quarter of a frame above a whole one, and below the next.
+            assert_eq!(
+                slow_frames_decision(2.25_f64, bound),
+                expect("the slow stage's frames 2.25, rounded up"),
+                "{bound}"
+            );
+            assert_eq!(
+                slow_frames_decision(2.75_f64, bound),
+                expect("the slow stage's frames 2.75, rounded up"),
+                "{bound}"
+            );
+            assert_eq!(
+                fast_frames_decision(2.25_f64, bound),
+                expect("the fast stage's frames 2.25, rounded up"),
+                "{bound}"
+            );
+            assert_eq!(
+                fast_frames_decision(2.75_f64, bound),
+                expect("the fast stage's frames 2.75, rounded up"),
+                "{bound}"
+            );
+        }
+        // Both needs zero on either side: no decision to report, however near.
+        assert_eq!(onset_decision(0.75_f64, 0.5_f64, 0.5_f64, true), None);
+        assert_eq!(
+            margin_decision(true, false, "binary32"),
+            some("the margin in binary32")
+        );
+        assert_eq!(
+            margin_decision(false, true, "binary64"),
+            some("the margin in binary64")
+        );
+        assert_eq!(margin_decision(true, true, "binary64"), None);
+        assert_eq!(margin_decision(false, false, "binary64"), None);
+    }
+
+    /// The slow keep's own error raised to the frames settled, at a long window, 330 frames
+    /// settled at 48 kHz: an excess whose distance to its room lies between the bound without
+    /// that term and the bound with it, both written apart, is reported, so that the term is
+    /// in the bound.
+    #[test]
+    fn bounds_the_slow_excess_by_the_keep_s_error_raised_to_the_frames_settled() {
+        let (onset, onset_bound, steady_bound) = (0.2_f64, 1e-15_f64, 1e-15_f64);
+        let (smallest, largest_error_bound) = (1e-9_f64, 1e-18_f64);
+        let (rate, settled) = (48_000.0_f64, 330.0_f64);
+        // The bound's other terms, written apart: the inputs' bounds and 8u of onset + error.
+        let without =
+            onset_bound + largest_error_bound + 8.0_f64 * UNIT * (onset + smallest) + steady_bound;
+        // The term: settled·2u·(k + 2u)^(settled - 1)·(onset + error).
+        let term = settled
+            * 2.0_f64
+            * UNIT
+            * libm::pow(slow_keep(rate) + 2.0_f64 * UNIT, settled - 1.0_f64)
+            * (onset + smallest);
+        assert!(
+            term > 4.0_f64 * without,
+            "the term weighs: {term} against {without}"
+        );
+        let room = 0.125_f64;
+        let above = room + without + term / 2.0_f64;
+        let bound = slow_excess_bound(
+            (onset, onset_bound),
+            steady_bound,
+            (smallest, largest_error_bound),
+            (rate, settled),
+        );
+        assert_eq!(
+            slow_excess_decision(above, room, bound),
+            Some(format!(
+                "the slow stage's excess {above} against its room {room}"
+            ))
+        );
+        assert_eq!(slow_excess_decision(above, room, without), None);
     }
 
     #[test]
