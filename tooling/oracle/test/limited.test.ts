@@ -468,6 +468,50 @@ describe("the release from the onset", () => {
   });
 });
 
+describe("the release at every rate of the test matrix", () => {
+  /** The rates of the test matrix. */
+  const RATES = matrixRates(JSON.parse(readFileSync(upTo("conformance/test-matrix.json"), "utf8")));
+  /**
+   * At each rate, computed apart in decimal arithmetic of 60 digits and rounded once to the
+   * nearest binary64: the keeps `exp(-1000/(55·rate))` (the fast release, 55 ms) and
+   * `exp(-10/rate)` (the release, 100 ms); the stall `2·(rate/10 + 1)` in units of 2^-53; and
+   * the frames the fast and the slow stage take from an onset of 1e-3 over a steady need of 0,
+   * an error of 1e-9, 84 frames settled and a lookahead of 72 frames, rounded up (each at least
+   * 0.014 of a frame from an integer, far beyond binary64's rounding of the same sums).
+   */
+  const AT: Readonly<Record<number, { readonly fast: number; readonly slow: number; readonly stall: number; readonly fastFrames: number; readonly slowFrames: number }>> = {
+    8000: { fast: 0.997729853416463, slow: 0.9987507809245809, stall: 1602, fastFrames: 6079, slowFrames: 9209 },
+    11_025: { fast: 0.9983522145852984, slow: 0.9990933817484383, stall: 2207, fastFrames: 8378, slowFrames: 12_353 },
+    16_000: { fast: 0.9988642817802942, slow: 0.9993751952718163, stall: 3202, fastFrames: 12_158, slowFrames: 17_350 },
+    22_050: { fast: 0.9991757676131354, slow: 0.999546588083036, stall: 4412, fastFrames: 16_756, slowFrames: 23_218 },
+    44_100: { fast: 0.9995877988516744, slow: 0.9997732683378947, stall: 8822, fastFrames: 33_511, slowFrames: 43_424 },
+    48_000: { fast: 0.9996212838522834, slow: 0.9997916883665486, stall: 9602, fastFrames: 36_474, slowFrames: 46_861 },
+    96_000: { fast: 0.999810623994506, slow: 0.9998958387584922, stall: 19_202, fastFrames: 72_948, slowFrames: 87_120 },
+    384_000: { fast: 0.9999526526360734, slow: 0.9999739586724146, stall: 76_802, fastFrames: 291_791, slowFrames: 295_616 },
+  };
+
+  test("holds a row of values computed apart for each rate of the matrix, and no other", () => {
+    expect(Object.keys(AT).map(Number)).toStrictEqual(RATES);
+  });
+
+  /** Each row with its rate, the rows the test above holds to the matrix's rates. */
+  const ROWS = Object.entries(AT).map(([rate, at]) => [Number(rate), at] as const);
+
+  test.each(ROWS)("at %i Hz, keeps each stage's share a frame and stalls the slow stage as computed apart", (rate, at) => {
+    // Each keep lies in [0.5, 1), where 4·2^-53 is four ulps: the shifts are exact.
+    expect(fastKeep(rate)).toBe(at.fast + 4 * 2 ** -53);
+    expect(slowKeep(rate)).toBe(at.slow - 4 * 2 ** -53);
+    expect(slowFallKeep(rate)).toBe(at.slow + 4 * 2 ** -53);
+    expect(slowStall(rate)).toBe(at.stall * 2 ** -53);
+  });
+
+  test.each(ROWS)("at %i Hz, waits for the slow stage's return to the frame computed apart", (rate, at) => {
+    // The slow stage decides at this rate: its frames, computed apart, come after the fast stage's.
+    expect(at.slowFrames).toBeGreaterThan(at.fastFrames);
+    expect(released(1e-3, 0, 1e-9, rate, 84, 72, 0)).toBe(at.slowFrames);
+  });
+});
+
 // Each plan scans the under-read and conditions a fit: slow under Stryker's instrumentation, given its time.
 describe("the plan of a limited channel", { timeout: 60_000 }, () => {
   /** The plan of a sine at 48 kHz through the standard detector, 1.5 ms, over 4,000 frames. */
