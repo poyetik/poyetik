@@ -246,11 +246,12 @@ describe("the allowance of each render format", () => {
   test.each<[RenderFormat, number, number]>([
     // Computed apart (Python, exact powers of two and 80-digit decimals, from the list of
     // rounding steps: the input sine in the computing precision, the margin below only,
-    // the ceiling rounded toward zero in the format given, the gain and its product in the
-    // computing precision, the delivery, the flush), never from `allowance`.
-    ["binary64", 8.011_169_034_021_527_33e-9, 2.011_168_978_510_375_72e-9],
-    ["binary64-as-binary32", 1.123_192_972_799_328_15e-7, 4.671_465_256_005_334_74e-8],
-    ["binary32", 7.980_055_424_797_564_03e-7, 6.876_974_142_616_006_6e-7],
+    // the ceiling rounded toward zero in the format given, the gain rounded toward zero (never
+    // above) and its product in the computing precision, the delivery, the flush), never from
+    // `allowance`.
+    ["binary64", 8.011_169_034_021_527_33e-9, 2.011_168_895_243_649e-9],
+    ["binary64-as-binary32", 1.123_192_972_799_328_15e-7, 4.671_465_247_678_662e-8],
+    ["binary32", 7.980_055_424_797_564_03e-7, 6.429_939_306_800_577e-7],
   ])("counts each term of %s", (format, below, above) => {
     const allowed = allowance(within, -2, 1e-9, 3e-9, 4000, format);
     expect(allowed.below / below).toBeCloseTo(1, 12);
@@ -723,15 +724,16 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
 
   test("pins the allowance of each format of the 15 kHz case", () => {
     // Computed apart (Python, its own scan of the under-read, R = 0.98599515926 and G = 1,
-    // and the list of rounding steps), 3,092 frames: below, then above.
+    // and the list of rounding steps, the gain never rounded above), 3,092 frames: below, then
+    // above.
     const plan = planOf(15_000, 1, 0, 1044 + FRAMES);
     if (typeof plan === "string") {
       throw new Error(plan);
     }
     for (const [format, below, above] of [
-      ["binary64", 1.612_159_479_205_930_98e-11, 1.560_971_279_789_534_61e-11],
-      ["binary64-as-binary32", 1.601_387_502_498_968_7e-7, 5.389_284_741_940_907_1e-8],
-      ["binary32", 2.054_395_187_312_361_81e-6, 1.894_272_046_875_616_97e-6],
+      ["binary64", 1.612_159_479_205_930_98e-11, 1.560_961_244_371_988e-11],
+      ["binary64-as-binary32", 1.601_387_502_498_968_7e-7, 5.389_284_731_905_49e-8],
+      ["binary32", 2.054_395_187_312_361_81e-6, 1.840_394_809_168_826_7e-6],
     ] as const) {
       // The literals predate the release's remainder t = (43·72 + 3)u (catch-up run 10, C02),
       // which widens both sides by A·t, A = 1: written apart here and taken off.

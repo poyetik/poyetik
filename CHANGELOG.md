@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The oracle's plan of a limited sine whose onset needs no more than the steady sine (`limitedPlan`, and the plans of `spec/limited-settling-vectors.json`) starts one frame later, once every release the limiter's Hann window reads holds a whole window of the steady sine's estimates, which the under-read needs when a period takes more than the window less one frame: it started where the oldest of them still held one onset frame, a start step 6 of the derivation did not support. Five vectors were one frame short; no render settled after the old start.
+- The oracle's allowance above a limited sample (`allowance`, and the vectors' `above`) counts the roundings the engine makes upward only: its gain is always rounded toward zero, never above, so the gain's `u_S` above, a rounding to the nearest the engine never makes, is no longer allowed. A binary32 render is held about a tenth closer above.
 
 ## [0.36.3] - 2026-12-10
 

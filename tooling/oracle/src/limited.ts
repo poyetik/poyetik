@@ -527,9 +527,10 @@ export function controlError(interpolator: Interpolator, amplitude: number, fram
  *   rounded toward zero in the format given, by less than an ulp of it, at most `2·u_C`
  *   relative: `(5u + 2·u_C)` of the lowest below, `5u` of the highest above (rounding toward
  *   zero only lowers it);
- * - the gain `1 - r` given in the sample precision, rounded toward zero (`2·u_S` below) or to
- *   the nearest (`u_S` above), and its product with the sample, `u_S` either way: `3·u_S`
- *   and `2·u_S` of the highest;
+ * - the gain `1 - r`, rounded in binary64 within the need's error, then given in the sample
+ *   precision rounded toward zero, as the engine always rounds it (`toward_zero` in
+ *   `crates/audio-core/src/limiter.rs`): at most `2·u_S` below, never above; and its product
+ *   with the sample, `u_S` either way: `3·u_S` of the highest below, `u_S` above;
  * - a binary64 render given as binary32, rounded once more, `2^-24` of the highest either way;
  * - a sample flushed to zero below the smallest normal number, `2^-1022` given in binary64,
  *   `2^-126` in binary32, either way.
@@ -543,7 +544,7 @@ export function allowance(within: Range, amplitude: number, error: number, margi
   const input = inputErrorBound({ amplitude: magnitude, cables }, frames, computing(format));
   return {
     below: input + magnitude * (error + margin) + within.lowest * (5 * UNIT + 2 * given) + within.highest * (3 * sample + delivered) + flushed,
-    above: input + magnitude * error + within.highest * (5 * UNIT + 2 * sample + delivered) + flushed,
+    above: input + magnitude * error + within.highest * (5 * UNIT + sample + delivered) + flushed,
   };
 }
 

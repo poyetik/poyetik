@@ -710,9 +710,7 @@ mod tests {
                 + within.0 * (5.0_f64 * UNIT + 2.0_f64 * given)
                 + within.1 * (3.0_f64 * sample + delivered)
                 + flushed,
-            sine + magnitude * error
-                + within.1 * (5.0_f64 * UNIT + 2.0_f64 * sample + delivered)
-                + flushed,
+            sine + magnitude * error + within.1 * (5.0_f64 * UNIT + sample + delivered) + flushed,
         )
     }
 
@@ -1174,7 +1172,7 @@ mod tests {
                     + within_bounds.1 * (3.0_f64 * sample + delivered)
                     + 16.0_f64 * UNIT * below,
                 moved
-                    + within_bounds.1 * (5.0_f64 * UNIT + 2.0_f64 * sample + delivered)
+                    + within_bounds.1 * (5.0_f64 * UNIT + sample + delivered)
                     + 16.0_f64 * UNIT * above,
             );
             let limited = (within.1 - within.0) / 2.0_f64 + below.larger(above);
