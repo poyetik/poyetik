@@ -556,7 +556,9 @@ pub const REFUSED_RUNTIME_PREFIXES: [(&str, &str, &str); 2] = [
 ///
 /// Set outside the repository, each would change how its tool runs its part of the checks,
 /// so that a local check would differ from CI: Miri's flags, which can turn its checks off;
-/// Playwright's switch of how it drives the frames of `WebKit`; Vitest's update of its
+/// Playwright's switch of how it drives the frames of macOS 14's `WebKit` (read for its
+/// revisions 2245 to 2255 alone, which Playwright 1.65.0 installs on macOS 14 only: refused
+/// on every machine, though another `WebKit` ignores it); Vitest's update of its
 /// snapshots, which makes a failing comparison pass (no test of the repository compares a
 /// snapshot yet: refused before one does). Each read from the tool's installed code, as its
 /// families are ([`REFUSED_TOOL_PREFIXES`]).
@@ -569,7 +571,7 @@ pub const REFUSED_TOOL_VARIABLES: [(&str, &str, &str); 3] = [
     (
         "WK_DISABLE_FRAME_SESSIONS",
         "Playwright",
-        "how it drives the frames of WebKit",
+        "how it drives the frames of macOS 14's WebKit",
     ),
     (
         "UPDATE_SNAPSHOT",
@@ -595,17 +597,20 @@ pub const REFUSED_TOOL_VARIABLES: [(&str, &str, &str); 3] = [
 /// `LLVM_PROFILE_FILE_NAME`); Playwright's settings (`PLAYWRIGHT_BROWSERS_PATH`), its runner's
 /// (`PW_TEST_REUSE_CONTEXT`, `PW_TEST_CONNECT_WS_ENDPOINT`), its own tests' (`PWTEST_`) and
 /// its inspector's (`PWDEBUG`, `PWDEBUGIMPL`) and the remote Selenium hub its Chromium
-/// launches go to (`SELENIUM_REMOTE_URL` and its capabilities and headers), read from its
+/// launches go to (`SELENIUM_REMOTE_URL` and its capabilities and headers; its other
+/// browsers' launches fail under it), read from its
 /// installed code (1.65.0); and Vitest's (`VITEST_MODULE_DIRECTORIES`, `VITEST_VM_POOL`),
 /// read the same way (5.1.0). None was observed on a run.
 ///
 /// Knowingly not refused, though these tools read them: the variables they share with other
 /// programs (`CI`, which CI sets and a local run does not by design, and which also decides
-/// whether Vitest writes a missing snapshot; `NODE_ENV`, `DEBUG`, the colors, the display,
-/// the XDG and browser profile directories, Browserslist's settings) and those a tool sets
-/// for its own workers (`VITEST`, `TEST`, `TEST_WORKER_INDEX`): an open set, each name read
-/// alone, which a cleared environment for the tools' commands would reach where a list
-/// cannot.
+/// whether Vitest writes a missing snapshot; `GITHUB_ACTIONS`, `NODE_ENV`, `BABEL_ENV`,
+/// `SSR`, `DEBUG`, the colors, the display, the XDG and browser profile directories,
+/// Browserslist's settings), those a tool sets for its own workers (`VITEST`, `TEST`,
+/// `TEST_WORKER_INDEX`), and those that change only a tool's logs, help or inspector
+/// (`MAX_LOG_LENGTH`, `TEST_INSPECTOR_LANGUAGE`, `CLAUDECODE`): an open set, each name read
+/// alone, none changing a verdict as far as the tools' code was read, which a cleared
+/// environment for the tools' commands would reach where a list cannot.
 pub const REFUSED_TOOL_PREFIXES: [(&str, &str, &str); 12] = [
     (
         "CARGO_MUTANTS_",
