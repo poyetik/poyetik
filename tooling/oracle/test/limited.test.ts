@@ -564,13 +564,16 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
   test("waits for the slow stage where the onset needs more and the steady sine nothing", () => {
     // 1 kHz from its peak at 0.875: the onset needs a reduction, the steady sine none, so the
     // slow stage's fall decides the start, far past the fast stage's; 4,000 frames are too few.
-    const plan = planOf(1000, 0.875, Math.PI / 2, 100_000);
+    // At the settling vector's 79,955 frames, its start and latency, which audio-testkit's
+    // plans (limited_plans) derive apart.
+    const plan = planOf(1000, 0.875, Math.PI / 2, 79_955);
     if (typeof plan === "string") {
       throw new Error(plan);
     }
     expect(plan.steady).toBe(0);
     expect(plan.onset).toBeGreaterThan(0);
-    expect(plan.start).toBeGreaterThan(50_000);
+    expect(plan.start).toBe(75_859);
+    expect(plan.latency).toBe(78);
     const short = planOf(1000, 0.875, Math.PI / 2, 4000);
     expect(typeof short === "string" && short.startsWith("it cannot be measured from frame ")).toBe(true);
   });
