@@ -9,7 +9,7 @@ use crate::{
     cli::Revision,
     corpus::corpus_steps,
     parts::{MUTATION_SHARDS, Part, Role, Setup, Shard},
-    preflight::GpuDriver,
+    preflight::{GpuDriver, MutationRun},
     reviews::STRYKER_CONFIG,
     unsafety::{ASSEMBLY_FILES, UNSAFE_FILES},
     workspace::{
@@ -383,7 +383,7 @@ pub enum Action {
     /// Require every tool the checks use, at the versions they need, on a supported
     /// platform, and a Vulkan driver when this says so ([`preflighted`]): checked first, so
     /// that a missing tool is named before anything runs.
-    Preflight(GpuDriver),
+    Preflight(GpuDriver, MutationRun),
     /// Require no source of the GPU workspace, which its mutation run mutates in place, to
     /// hold a mutant a stopped run left there (`preflight::mutant_left_gate`): checked right
     /// after the preflight, before anything reads, records or tests the tree.
@@ -477,7 +477,7 @@ impl Action {
             | Self::SplitScopeGate(..)
             | Self::TreeRecorded
             | Self::TreeUnchanged
-            | Self::Preflight(_) => false,
+            | Self::Preflight(..) => false,
         }
     }
 
@@ -561,7 +561,88 @@ impl Action {
             | Self::TreeRecorded
             | Self::TreeUnchanged
             | Self::HistoryGate
-            | Self::Preflight(_)
+            | Self::Preflight(..)
+            | Self::MutantLeftGate => false,
+        }
+    }
+
+    /// Whether the action starts cargo-mutants to test mutants (its listings apart, which
+    /// build nothing): a command sized as one ([`Sizing::Mutants`]), or an action that runs one.
+    ///
+    /// Each action is classed here, with no wildcard, so that a new one does not compile
+    /// before it is; the preflight of a command whose steps start one refuses what a mutation
+    /// run cannot run under ([`MutationRun`]).
+    #[must_use]
+    pub const fn starts_cargo_mutants(&self) -> bool {
+        match self {
+            Self::Run(cmd) | Self::ToolGate(cmd) => matches!(cmd.sizing, Sizing::Mutants(_)),
+            Self::GpuMutants
+            | Self::RustMutantsOfChanges { .. }
+            | Self::RustMutantsOfChangedLines { .. }
+            | Self::RustMutants(..)
+            | Self::CorpusMutants(..) => true,
+            Self::Coverage(..)
+            | Self::DocTests
+            | Self::CoverageLocality
+            | Self::DocCodesChecked
+            | Self::Conformance
+            | Self::Bless(..)
+            | Self::MutationProofRecorded
+            | Self::UnviableGate(..)
+            | Self::UnviableReviewsCurrent
+            | Self::TypeScriptMutationGate { .. }
+            | Self::EquivalentGate
+            | Self::VersionGate
+            | Self::FreshDirs(..)
+            | Self::TypeScriptReportsGate(..)
+            | Self::TypeScriptCoverageGate(..)
+            | Self::StrykerConfigGate
+            | Self::PackageCheckGate
+            | Self::TypeScriptScopeGate(..)
+            | Self::BypassGate
+            | Self::MembershipGate
+            | Self::ReadmeGate
+            | Self::VocabularyGate
+            | Self::RetiredPatternsGate
+            | Self::RunnableHintsGate
+            | Self::HermeticGitGate
+            | Self::DelegatingNewGate
+            | Self::RegisterNamesGate
+            | Self::ConflictMarkerGate
+            | Self::SourceKindsGate
+            | Self::ListCountsGate
+            | Self::LicenseGate
+            | Self::UnsafeGate
+            | Self::LibraryLintsGate
+            | Self::CargoConfigGate
+            | Self::TestCodeGate
+            | Self::TestDataGate
+            | Self::UntestedTargetsGate
+            | Self::FloatMethodGate
+            | Self::DependencyGate
+            | Self::PinGate
+            | Self::VendoredGate
+            | Self::BuildTimeGate
+            | Self::LibraryGate
+            | Self::PartLicenseGate
+            | Self::CitationGate
+            | Self::FusedBuild
+            | Self::OptimizedBuild
+            | Self::ZeroTests
+            | Self::UnviableNamesGate
+            | Self::LoadedFilesGate
+            | Self::MathLayerGate
+            | Self::SupplyChainGate
+            | Self::CpuReferenceGate
+            | Self::WorkflowGate
+            | Self::PartsGate
+            | Self::ShardsUnviableGate(..)
+            | Self::SplitReportsGate(..)
+            | Self::SplitScopeGate(..)
+            | Self::TreeRecorded
+            | Self::TreeUnchanged
+            | Self::HistoryGate
+            | Self::Preflight(..)
             | Self::MutantLeftGate => false,
         }
     }
@@ -604,13 +685,40 @@ pub fn preflighted(steps: Vec<Step>) -> Vec<Step> {
     steps
         .into_iter()
         .map(|step| {
-            if matches!(step.action, Action::Preflight(_)) {
+            if let Action::Preflight(_, mutation) = step.action {
                 Step {
-                    action: Action::Preflight(driver),
+                    action: Action::Preflight(driver, mutation),
                     ..step
                 }
             } else {
                 step
+            }
+        })
+        .collect()
+}
+
+/// `steps`, each preflight among them told whether one of them starts cargo-mutants
+/// ([`Action::starts_cargo_mutants`]).
+///
+/// Every command's steps are, before they run ([`run_steps_then`](crate::run_steps_then)):
+/// what a command refuses for its mutation runs is derived from what it runs, never listed.
+#[must_use]
+pub fn mutation_preflighted(steps: &[Step]) -> Vec<Step> {
+    let mutation = if steps.iter().any(|step| step.action.starts_cargo_mutants()) {
+        MutationRun::Starts
+    } else {
+        MutationRun::Absent
+    };
+    steps
+        .iter()
+        .map(|step| {
+            if let Action::Preflight(driver, _) = step.action {
+                Step {
+                    action: Action::Preflight(driver, mutation),
+                    ..step.clone()
+                }
+            } else {
+                step.clone()
             }
         })
         .collect()
@@ -832,7 +940,7 @@ pub(crate) fn tool_gate(name: &str, program: &'static str, args: &[&str], dir: D
 pub(crate) fn preflight_step() -> Step {
     Step {
         name: "Tools and platform".to_owned(),
-        action: Action::Preflight(GpuDriver::Required),
+        action: Action::Preflight(GpuDriver::Required, MutationRun::Absent),
     }
 }
 

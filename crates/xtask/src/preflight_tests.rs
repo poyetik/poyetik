@@ -52,7 +52,8 @@ fn checks_the_tools_and_the_platform_first() {
                 os: "macos",
                 ..CLEAN
             },
-            REQUIRED
+            REQUIRED,
+            crate::MutationRun::Absent
         ),
         Ok(()),
         "the release of .node-version"
@@ -71,7 +72,8 @@ fn checks_the_tools_and_the_platform_first() {
                 TOOLCHAIN,
                 MANIFEST,
                 &CLEAN,
-                REQUIRED
+                REQUIRED,
+                crate::MutationRun::Absent
             ),
             found(
                 "the checks cannot run here",
@@ -92,7 +94,7 @@ fn checks_the_tools_and_the_platform_first() {
         },
     });
     assert_eq!(
-        preflight_gate(&missing, "22.23.4", TOOLCHAIN, MANIFEST, &crate::Environment { os: "windows", ..CLEAN }, REQUIRED),
+        preflight_gate(&missing, "22.23.4", TOOLCHAIN, MANIFEST, &crate::Environment { os: "windows", ..CLEAN }, REQUIRED, crate::MutationRun::Absent),
         found("the checks cannot run here", &[
             "the checks run on macOS and Linux: on Windows, run them in WSL2".to_owned(),
             "`cargo mutants --version` exited with code 101: error: no such command: `mutants`; to install: cargo install --locked cargo-mutants@27.1.0".to_owned(),
@@ -125,7 +127,8 @@ fn requires_prlimit_on_linux_only() {
                 TOOLCHAIN,
                 MANIFEST,
                 &crate::Environment { os, ..CLEAN },
-                REQUIRED
+                REQUIRED,
+                crate::MutationRun::Absent
             ),
             Ok(()),
             "{os}: installed"
@@ -145,13 +148,22 @@ fn requires_prlimit_on_linux_only() {
                 os: "macos",
                 ..CLEAN
             },
-            REQUIRED
+            REQUIRED,
+            crate::MutationRun::Absent
         ),
         Ok(()),
         "not read off Linux, where the mutation tests run without it"
     );
     assert_eq!(
-        preflight_gate(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN, REQUIRED),
+        preflight_gate(
+            &answers,
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &CLEAN,
+            REQUIRED,
+            crate::MutationRun::Absent
+        ),
         failed(
             "the checks cannot run here: cannot run `prlimit --version`: No such file or \
              directory (os error 2); to install: install util-linux (its prlimit bounds the \
@@ -184,13 +196,22 @@ fn requires_a_vulkan_driver_on_linux_only() {
                 os: "macos",
                 ..missing.clone()
             },
-            REQUIRED
+            REQUIRED,
+            crate::MutationRun::Absent
         ),
         Ok(()),
         "not read off Linux, where Metal needs no driver to install"
     );
     assert_eq!(
-        preflight_gate(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &missing, REQUIRED),
+        preflight_gate(
+            &answers,
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &missing,
+            REQUIRED,
+            crate::MutationRun::Absent
+        ),
         failed(
             "the checks cannot run here: no Vulkan driver declared to the loader (searched \
              /etc/vulkan/icd.d, /usr/share/vulkan/icd.d; VK_DRIVER_FILES and VK_ICD_FILENAMES \
@@ -202,7 +223,15 @@ fn requires_a_vulkan_driver_on_linux_only() {
         "missing on Linux, with where the loader looked and how to install one"
     );
     assert_eq!(
-        preflight_gate(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN, REQUIRED),
+        preflight_gate(
+            &answers,
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &CLEAN,
+            REQUIRED,
+            crate::MutationRun::Absent
+        ),
         Ok(()),
         "a driver declared"
     );
@@ -213,7 +242,8 @@ fn requires_a_vulkan_driver_on_linux_only() {
             TOOLCHAIN,
             MANIFEST,
             &missing,
-            crate::GpuDriver::Unneeded
+            crate::GpuDriver::Unneeded,
+            crate::MutationRun::Absent
         ),
         Ok(()),
         "not required where nothing renders on the GPU (the final part of CI)"
@@ -508,7 +538,8 @@ fn requires_the_rust_release_of_the_toolchain_file() {
             TOOLCHAIN,
             MANIFEST,
             &CLEAN,
-            REQUIRED
+            REQUIRED,
+            crate::MutationRun::Absent
         ),
         Ok(()),
         "the channel of rust-toolchain.toml"
@@ -533,7 +564,8 @@ fn requires_the_rust_release_of_the_toolchain_file() {
                 toolchain,
                 MANIFEST,
                 &CLEAN,
-                REQUIRED
+                REQUIRED,
+                crate::MutationRun::Absent
             ),
             found(
                 "the checks cannot run here",
@@ -558,7 +590,8 @@ fn requires_the_rust_release_of_the_toolchain_file() {
                 toolchain,
                 MANIFEST,
                 &CLEAN,
-                REQUIRED
+                REQUIRED,
+                crate::MutationRun::Absent
             ),
             found(
                 "the checks cannot run here",
@@ -657,7 +690,15 @@ fn refuses_what_changes_cargo_from_outside_the_repository() {
             .to_owned(),
     );
     assert_eq!(
-        preflight_gate(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &hostile, REQUIRED),
+        preflight_gate(
+            &answers,
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &hostile,
+            REQUIRED,
+            crate::MutationRun::Absent
+        ),
         found("the checks cannot run here", &problems),
         "each by name"
     );
@@ -854,7 +895,15 @@ fn refuses_cargo_tools_at_other_versions() {
         .map(|tool| Ok(tool_answer(tool.program, tool.args.first().copied())))
         .collect();
     assert_eq!(
-        preflight_gate(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN, REQUIRED),
+        preflight_gate(
+            &answers,
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &CLEAN,
+            REQUIRED,
+            crate::MutationRun::Absent
+        ),
         Ok(()),
         "the pinned versions"
     );
@@ -862,7 +911,7 @@ fn refuses_cargo_tools_at_other_versions() {
     older[5] = Ok("cargo-mutants 26.0.0\n".to_owned());
     older[6] = Ok("cargo-deny".to_owned());
     assert_eq!(
-        preflight_gate(&older, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN, REQUIRED),
+        preflight_gate(&older, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN, REQUIRED, crate::MutationRun::Absent),
         found("the checks cannot run here", &[
             "cargo-mutants 26.0.0 is installed, the checks need cargo-mutants 27.1.0: \
              cargo install --locked cargo-mutants@27.1.0".to_owned(),
@@ -950,7 +999,16 @@ fn reads_node_releases_alike_everywhere() {
             })
             .collect();
         assert_eq!(
-            preflight_gate(&answers, text, TOOLCHAIN, MANIFEST, &CLEAN, REQUIRED).is_ok(),
+            preflight_gate(
+                &answers,
+                text,
+                TOOLCHAIN,
+                MANIFEST,
+                &CLEAN,
+                REQUIRED,
+                crate::MutationRun::Absent
+            )
+            .is_ok(),
             crate::workflow_gate(&[crate::WORKFLOW.to_owned()], QUALITY, text).is_ok(),
             "{text:?}: the same verdict from the preflight and the workflow gate"
         );
@@ -1477,7 +1535,8 @@ fn says_what_each_gpu_and_loader_variable_changes() {
             TOOLCHAIN,
             MANIFEST,
             &environment,
-            REQUIRED
+            REQUIRED,
+            crate::MutationRun::Absent
         ),
         found(
             "the checks cannot run here",
@@ -1600,7 +1659,8 @@ fn refuses_what_changes_how_a_runtime_runs_the_checks() {
             TOOLCHAIN,
             MANIFEST,
             &environment,
-            REQUIRED
+            REQUIRED,
+            crate::MutationRun::Absent
         ),
         found(
             "the checks cannot run here",
@@ -1734,7 +1794,8 @@ fn refuses_the_settings_of_the_checks_other_tools() {
             TOOLCHAIN,
             MANIFEST,
             &environment,
-            REQUIRED
+            REQUIRED,
+            crate::MutationRun::Absent
         ),
         found(
             "the checks cannot run here",
@@ -1802,6 +1863,52 @@ fn escapes_a_refused_name_it_quotes() {
         "PW_A\\u{a}B\\u{1b}[2J is set, which changes how Playwright runs its part of the \
          checks (its runner's settings: tests sharing a browser context, a remote browser, a \
          transform of the sources): unset it"
+    );
+}
+
+#[test]
+fn refuses_a_shared_target_to_a_command_that_starts_cargo_mutants_alone() {
+    // An item the manager added to the light review of the fifth catch-up review's fixes
+    // (xtask and CI): an inherited `CARGO_TARGET_DIR` made the jobs of `cargo xtask mutants`
+    // build into one target, and a corpus run reported a caught mutant missed.
+    let answers: Vec<Result<String, CommandFailure>> = crate::TOOLS
+        .iter()
+        .map(|tool| Ok(tool_answer(tool.program, tool.args.first().copied())))
+        .collect();
+    let gate = |variables: &[&str], mutation| {
+        preflight_gate(
+            &answers,
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &crate::Environment {
+                variables: variables.iter().map(|name| (*name).to_owned()).collect(),
+                ..CLEAN
+            },
+            REQUIRED,
+            mutation,
+        )
+    };
+    assert_eq!(
+        gate(&["CARGO_TARGET_DIR"], crate::MutationRun::Starts),
+        found(
+            "the checks cannot run here",
+            &["CARGO_TARGET_DIR is set, which makes the jobs of cargo-mutants, each in its own copy \
+             of the tree, build into one shared target, so that a job can test another job's \
+             build and report a mutant missed or caught wrongly: unset it"
+                .to_owned()]
+        ),
+        "a mutation run"
+    );
+    assert_eq!(
+        gate(&["CARGO_TARGET_DIR"], crate::MutationRun::Absent),
+        Ok(()),
+        "any other command: it only moves the build"
+    );
+    assert_eq!(
+        gate(&["CARGO_TARGETDIR"], crate::MutationRun::Starts),
+        Ok(()),
+        "another name"
     );
 }
 
@@ -1938,7 +2045,8 @@ fn runs_pnpm_only_at_the_release_package_manager_names() {
             TOOLCHAIN,
             MANIFEST,
             &CLEAN,
-            REQUIRED
+            REQUIRED,
+            crate::MutationRun::Absent
         ),
         Ok(()),
         "the release of packageManager"
@@ -1953,7 +2061,8 @@ fn runs_pnpm_only_at_the_release_package_manager_names() {
                 TOOLCHAIN,
                 MANIFEST,
                 &CLEAN,
-                REQUIRED
+                REQUIRED,
+                crate::MutationRun::Absent
             ),
             found(
                 "the checks cannot run here",
@@ -1973,7 +2082,8 @@ fn runs_pnpm_only_at_the_release_package_manager_names() {
                 TOOLCHAIN,
                 &text,
                 &CLEAN,
-                REQUIRED
+                REQUIRED,
+                crate::MutationRun::Absent
             ),
             found(
                 "the checks cannot run here",
@@ -2273,7 +2383,8 @@ fn names_each_refused_driver_variable_and_library_path_entry() {
             TOOLCHAIN,
             MANIFEST,
             &environment,
-            REQUIRED
+            REQUIRED,
+            crate::MutationRun::Absent
         ),
         found(
             "the checks cannot run here",

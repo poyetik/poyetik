@@ -1398,6 +1398,57 @@ const fn starts_tools_by_class(task: &super::Task) -> bool {
 }
 
 #[test]
+fn refuses_a_shared_target_to_the_commands_that_start_cargo_mutants_alone() {
+    // Derived from each command's steps (`mutation_preflighted`), never listed: a command
+    // whose steps start cargo-mutants refuses `CARGO_TARGET_DIR` in its preflight, before any
+    // work, and every other one runs with it.
+    let refusal = "CARGO_TARGET_DIR is set, which makes the jobs of cargo-mutants, each in its \
+                   own copy of the tree, build into one shared target, so that a job can test \
+                   another job's build and report a mutant missed or caught wrongly: unset it";
+    for (command, refused) in [
+        (&["check"][..], true),
+        (&["check", "--full"][..], true),
+        (&["check", "--full", "--part", "mutation-0"][..], true),
+        (&["mutants", "audio-core"][..], true),
+        (&["mutants", "crates/xtask/src/lib.rs"][..], true),
+        (&["check", "--gates"][..], false),
+        (&["check", "--full", "--part", "miri"][..], false),
+        (&["mutants", "apps/roadmap"][..], false),
+    ] {
+        let args: Vec<String> = command.iter().map(|&arg| arg.to_owned()).collect();
+        let mut fake = passing();
+        revision_answers(&mut fake);
+        let _source = fake
+            .files
+            .insert("crates/xtask/src/lib.rs".to_owned(), String::new());
+        fake.environment
+            .variables
+            .push("CARGO_TARGET_DIR".to_owned());
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let _code = run_cli(&args, &mut fake, &mut out, &mut err);
+        let said = format!(
+            "{}{}",
+            String::from_utf8(out).expect("UTF-8"),
+            String::from_utf8(err).expect("UTF-8")
+        );
+        assert_eq!(said.contains(refusal), refused, "{command:?}: {said}");
+        // The full check runs every step whatever fails; a command that stops at its first
+        // failure starts no mutant.
+        if refused && !command.contains(&"--full") {
+            assert!(
+                !fake
+                    .ran
+                    .iter()
+                    .any(|line| line.starts_with("cargo mutants ")),
+                "{command:?}: refused before any mutant: {:?}",
+                fake.ran
+            );
+        }
+    }
+}
+
+#[test]
 fn sizes_every_mutation_and_stryker_run_the_checks_start_by_what_it_runs() {
     // Every command line that runs mutants, the full check, its parts and each target of
     // `cargo xtask mutants`, each command they start held to the sizing its line shows

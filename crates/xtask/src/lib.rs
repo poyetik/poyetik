@@ -125,13 +125,13 @@ pub use parts::{
 };
 pub use preflight::{
     CARGO_CONFIG_FILE, Environment, GPU_MANIFEST, GpuDriver, Install, LIBRARY_PATH_VARIABLES,
-    LibraryRoots, NODE_FLOOR, Need, PACKAGE_MANAGER_HASH_DIGITS, PINNED_TOOLS,
+    LibraryRoots, MutationRun, NODE_FLOOR, Need, PACKAGE_MANAGER_HASH_DIGITS, PINNED_TOOLS,
     REFUSED_GPU_PREFIXES, REFUSED_GPU_VARIABLES, REFUSED_LOADER_PREFIXES, REFUSED_LOADER_VARIABLES,
     REFUSED_RUNTIME_PREFIXES, REFUSED_RUNTIME_VARIABLES, REFUSED_TOOL_PREFIXES,
     REFUSED_TOOL_VARIABLES, REFUSED_VARIABLE_PREFIXES, REFUSED_VARIABLES, RUST_TOOLCHAIN_FILE,
-    SHARED_MANIFEST_TABLES, TOOLS, Tool, cargo_config_candidates, cargo_config_gate,
-    gpu_manifest_gate, node_config_candidates, node_release, package_manager_release,
-    preflight_gate, refused_variable, toolchain_channel,
+    SHARED_MANIFEST_TABLES, TARGET_DIR_UNDER_MUTANTS, TOOLS, Tool, cargo_config_candidates,
+    cargo_config_gate, gpu_manifest_gate, node_config_candidates, node_release,
+    package_manager_release, preflight_gate, refused_variable, toolchain_channel,
 };
 pub use proof_record::{
     LINKER_DRIVER, MEASURED_BASE, PROOF_RECORD_FORMAT, PROOF_RECORD_RULES, PROOF_RECORD_TAG,
@@ -167,9 +167,9 @@ pub use steps::{
     UNCHECKED_CODE, VISUAL_CONFORMANCE, bootstrapped, changes_list_command,
     changes_mutants_command, check_steps, doc_codes_fixture_command, doc_tests_command,
     fused_command, fused_gate, gates_steps, gpu_mutants_command, gpu_mutants_list_command,
-    host_mode_crates_gate, miri_command, mutant_timeout_args, native_steps, optimized_command,
-    optimized_gate, preflighted, runs_gpu_command, safe_message, stryker_command, unsafe_crates,
-    workspace_mutants_command,
+    host_mode_crates_gate, miri_command, mutant_timeout_args, mutation_preflighted, native_steps,
+    optimized_command, optimized_gate, preflighted, runs_gpu_command, safe_message,
+    stryker_command, unsafe_crates, workspace_mutants_command,
 };
 pub use supply_chain::{
     AUDIT_CONFIG, CPU_REFERENCE, DENY_CONFIG, DENY_TOML, DEPENDABOT, DEPENDABOT_CONFIG,

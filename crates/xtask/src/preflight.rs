@@ -475,7 +475,8 @@ pub const REFUSED_VARIABLES: [&str; 10] = [
 /// The prefixes of the variables the preflight refuses.
 ///
 /// Those of Cargo's `build`, `target`, `profile` and `unstable` configuration
-/// (`CARGO_TARGET_DIR` apart, which only moves the build), and nextest's own settings.
+/// (`CARGO_TARGET_DIR` apart, which only moves the build, but under cargo-mutants, whose
+/// preflight refuses it: [`MutationRun`]), and nextest's own settings.
 /// Nextest, the test runner of every mutant run, reads its profile, retries, threads,
 /// handling of a run with no test and the form of its output from `NEXTEST_` variables:
 /// set outside the repository, one would retry a flaky test until it passes, run another
@@ -1006,6 +1007,36 @@ pub enum GpuDriver {
     Unneeded,
 }
 
+/// Whether a preflight's command starts cargo-mutants to test mutants.
+///
+/// Derived from the command's steps ([`mutation_preflighted`](crate::mutation_preflighted)):
+/// only such a command refuses `CARGO_TARGET_DIR`, which moves every other build harmlessly
+/// but makes cargo-mutants' jobs, each in its own copy of the tree, build into one shared
+/// target, so that a job can test another's build ([`TARGET_DIR_UNDER_MUTANTS`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MutationRun {
+    /// One of its steps starts cargo-mutants ([`Action::starts_cargo_mutants`](crate::Action::starts_cargo_mutants)).
+    Starts,
+    /// None of its steps does.
+    Absent,
+}
+
+/// What a mutation run's preflight says of `CARGO_TARGET_DIR` when it is set.
+pub const TARGET_DIR_UNDER_MUTANTS: &str = "CARGO_TARGET_DIR is set, which makes the jobs of \
+     cargo-mutants, each in its own copy of the tree, build into one shared target, so that a \
+     job can test another job's build and report a mutant missed or caught wrongly: unset it";
+
+/// [`TARGET_DIR_UNDER_MUTANTS`] when `mutation` starts cargo-mutants in an `environment`
+/// that sets `CARGO_TARGET_DIR`: none otherwise.
+fn shared_target(environment: &Environment, mutation: MutationRun) -> Option<String> {
+    (mutation == MutationRun::Starts
+        && environment
+            .variables
+            .iter()
+            .any(|name| name == "CARGO_TARGET_DIR"))
+    .then(|| TARGET_DIR_UNDER_MUTANTS.to_owned())
+}
+
 /// The variables that name the Vulkan driver manifests to the loader directly, in place of its
 /// directories: a driver they name is declared. Not `VK_ADD_DRIVER_FILES`, which adds a driver
 /// beside the system's and is refused (it would hide that the system declares none).
@@ -1317,8 +1348,10 @@ fn refusal(name: &str) -> String {
 /// ([`package_manager_release`]), on a platform the checks support (`environment.os`: macOS or Linux; Windows through
 /// WSL2), in an `environment` that sets none of the variables of [`refused_variable`] and has no Cargo
 /// configuration outside the repository's own, nor an npm or pnpm configuration file of the
-/// user's or the machine's ([`node_config_candidates`]); and, on Linux when `driver` is
-/// [`GpuDriver::Required`], with a Vulkan driver declared to the loader.
+/// user's or the machine's ([`node_config_candidates`]); on Linux when `driver` is
+/// [`GpuDriver::Required`], with a Vulkan driver declared to the loader; and, when `mutation`
+/// is [`MutationRun::Starts`], with no `CARGO_TARGET_DIR`, which only that refuses
+/// ([`TARGET_DIR_UNDER_MUTANTS`]).
 ///
 /// # Errors
 ///
@@ -1328,7 +1361,8 @@ fn refusal(name: &str) -> String {
 /// the Rust compiler, which must be the channel of `toolchain`, and pnpm, which must be the
 /// release of `manifest`, a manifest naming none refused too), a refused variable, a
 /// Cargo configuration file outside the repository, an npm or pnpm configuration file of the
-/// user's or the machine's, or a Vulkan driver required and not found.
+/// user's or the machine's, a Vulkan driver required and not found, or `CARGO_TARGET_DIR`
+/// set for a command that starts cargo-mutants.
 pub fn preflight_gate(
     answers: &[Result<String, CommandFailure>],
     node_version: &str,
@@ -1336,6 +1370,7 @@ pub fn preflight_gate(
     manifest: &str,
     environment: &Environment,
     driver: GpuDriver,
+    mutation: MutationRun,
 ) -> Result<(), Failure> {
     let os = environment.os;
     let mut problems = Vec::new();
@@ -1394,6 +1429,7 @@ pub fn preflight_gate(
             .filter(|name| refused_variable(name))
             .map(|name| refusal(name)),
     );
+    problems.extend(shared_target(environment, mutation));
     problems.extend(environment.vulkan_overrides.iter().cloned());
     problems.extend(environment.foreign_library_dirs.iter().map(|(variable, entry)| {
         let loads = if variable == "LD_LIBRARY_PATH" {
