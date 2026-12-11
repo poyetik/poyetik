@@ -1734,6 +1734,11 @@ fn reads_the_families_of_the_checks_other_tools_by_name() {
         "PLAYWRIGHT_BROWSERS_PATH",
         "VITEST_MODULE_DIRECTORIES",
         "VITEST_VM_POOL",
+        "SELENIUM_REMOTE_URL",
+        "SELENIUM_REMOTE_CAPABILITIES",
+        "SELENIUM_REMOTE_HEADERS",
+        "WK_DISABLE_FRAME_SESSIONS",
+        "UPDATE_SNAPSHOT",
     ] {
         assert!(crate::refused_variable(name), "{name}");
     }
@@ -1754,6 +1759,11 @@ fn reads_the_families_of_the_checks_other_tools_by_name() {
         "VITEST",
         "XVITEST_MODE",
         "VITEST_MAX_WORKERS",
+        "SELENIUM_REMOTE",
+        "SELENIUM_URL",
+        "WK_DISABLE_FRAME_SESSION",
+        "UPDATE_SNAPSHOTS",
+        "XUPDATE_SNAPSHOT",
     ] {
         assert!(!crate::refused_variable(name), "{name}");
     }
@@ -1784,6 +1794,9 @@ fn refuses_the_settings_of_the_checks_other_tools() {
             "PW_TEST_REUSE_CONTEXT".to_owned(),
             "PWTEST_HEADED_FOR_TEST".to_owned(),
             "VITEST_MODULE_DIRECTORIES".to_owned(),
+            "SELENIUM_REMOTE_URL".to_owned(),
+            "WK_DISABLE_FRAME_SESSIONS".to_owned(),
+            "UPDATE_SNAPSHOT".to_owned(),
         ],
         ..CLEAN
     };
@@ -1847,6 +1860,17 @@ fn refuses_the_settings_of_the_checks_other_tools() {
                 "VITEST_MODULE_DIRECTORIES is set, which changes how Vitest runs its part of the \
                  checks (its settings: how modules resolve, its pool, its mode; its workers, a \
                  width variable, apart): unset it"
+                    .to_owned(),
+                "SELENIUM_REMOTE_URL is set, which changes how Playwright runs its part of the \
+                 checks (a remote Selenium hub its Chromium launches go to, with that hub's \
+                 capabilities and headers): unset it"
+                    .to_owned(),
+                "WK_DISABLE_FRAME_SESSIONS is set, which changes how Playwright runs its part of \
+                 the checks (how it drives the frames of WebKit): unset it"
+                    .to_owned(),
+                "UPDATE_SNAPSHOT is set, which changes how Vitest runs its part of the checks \
+                 (whether it rewrites the snapshots a test compares with, which makes a failing \
+                 comparison pass): unset it"
                     .to_owned(),
             ]
         )

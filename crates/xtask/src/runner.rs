@@ -332,10 +332,12 @@ pub const JOBS_VARIABLE: &str = "XTASK_JOBS";
 /// units run at once. Stryker reads no such variable: its cap is an argument
 /// ([`stryker_command`](crate::steps::stryker_command)).
 ///
-/// In xtask's own environment, the preflight refuses those of a family it refuses
-/// ([`REFUSED_VARIABLE_PREFIXES`](crate::REFUSED_VARIABLE_PREFIXES): Cargo's build settings,
-/// nextest's) and accepts the others, which change only how many units of a tool run at once
-/// (decided 2026-12-10: a run may set its own test threads).
+/// In xtask's own environment, the preflight refuses those of a family of
+/// [`REFUSED_VARIABLE_PREFIXES`](crate::REFUSED_VARIABLE_PREFIXES) (Cargo's build settings,
+/// nextest's) and accepts the others, those of a tool's family
+/// ([`REFUSED_TOOL_PREFIXES`](crate::REFUSED_TOOL_PREFIXES): Vitest's workers) included,
+/// which change only how many units of a tool run at once (decided 2026-12-10: a run may set
+/// its own test threads).
 pub const WIDTH_VARIABLES: [&str; 4] = [
     "CARGO_BUILD_JOBS",
     "RUST_TEST_THREADS",
