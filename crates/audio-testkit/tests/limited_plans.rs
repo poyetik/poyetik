@@ -1334,6 +1334,123 @@ mod tests {
         );
     }
 
+    /// At each rate of the test matrix, computed apart in decimal arithmetic of 60 digits and
+    /// rounded once to the nearest binary64, as the oracle's test of the same name holds them:
+    /// the keeps `exp(-1000/(55·rate))` and `exp(-10/rate)`, the stall `2·(rate/10 + 1)` in
+    /// units of 2^-53, and the frames the fast and the slow stage take from an onset of 1e-3
+    /// over a steady need of 0, an error of 1e-9, 84 frames settled and a lookahead of 72
+    /// frames, rounded up (each at least 0.014 of a frame from an integer).
+    const AT_EVERY_RATE: [(u32, f64, f64, f64, f64, f64); 8] = [
+        (
+            8000,
+            0.997_729_853_416_463,
+            0.998_750_780_924_580_9,
+            1602.0,
+            6079.0,
+            9209.0,
+        ),
+        (
+            11_025,
+            0.998_352_214_585_298_4,
+            0.999_093_381_748_438_3,
+            2207.0,
+            8378.0,
+            12_353.0,
+        ),
+        (
+            16_000,
+            0.998_864_281_780_294_2,
+            0.999_375_195_271_816_3,
+            3202.0,
+            12_158.0,
+            17_350.0,
+        ),
+        (
+            22_050,
+            0.999_175_767_613_135_4,
+            0.999_546_588_083_036,
+            4412.0,
+            16_756.0,
+            23_218.0,
+        ),
+        (
+            44_100,
+            0.999_587_798_851_674_4,
+            0.999_773_268_337_894_7,
+            8822.0,
+            33_511.0,
+            43_424.0,
+        ),
+        (
+            48_000,
+            0.999_621_283_852_283_4,
+            0.999_791_688_366_548_6,
+            9602.0,
+            36_474.0,
+            46_861.0,
+        ),
+        (
+            96_000,
+            0.999_810_623_994_506,
+            0.999_895_838_758_492_2,
+            19_202.0,
+            72_948.0,
+            87_120.0,
+        ),
+        (
+            384_000,
+            0.999_952_652_636_073_4,
+            0.999_973_958_672_414_6,
+            76_802.0,
+            291_791.0,
+            295_616.0,
+        ),
+    ];
+
+    #[test]
+    fn keeps_each_stage_s_share_and_waits_for_the_slow_stage_at_every_rate_of_the_matrix() {
+        let rates: Vec<u32> = AT_EVERY_RATE.iter().map(|row| row.0).collect();
+        assert_eq!(rates, audio_testkit::matrix::SAMPLE_RATES.to_vec());
+        for (hz, fast, slow, stall, fast_frames, slow_frames) in AT_EVERY_RATE {
+            let rate = f64::from(hz);
+            // Each keep lies in [0.5, 1), where 4·2^-53 is four ulps: the shifts are exact.
+            assert_eq!(
+                fast_keep(rate).to_bits(),
+                (fast + 4.0_f64 * UNIT).to_bits(),
+                "{hz} Hz"
+            );
+            assert_eq!(
+                slow_keep(rate).to_bits(),
+                (slow - 4.0_f64 * UNIT).to_bits(),
+                "{hz} Hz"
+            );
+            assert_eq!(
+                slow_fall_keep(rate).to_bits(),
+                (slow + 4.0_f64 * UNIT).to_bits(),
+                "{hz} Hz"
+            );
+            assert_eq!(
+                slow_stall(rate).to_bits(),
+                (stall * UNIT).to_bits(),
+                "{hz} Hz"
+            );
+            // The slow stage decides at this rate.
+            assert!(slow_frames > fast_frames, "{hz} Hz");
+            assert_eq!(
+                released(
+                    1e-3_f64,
+                    0.0_f64,
+                    1e-9_f64,
+                    (rate, 84.0_f64, 72.0_f64),
+                    0.0_f64
+                )
+                .to_bits(),
+                slow_frames.to_bits(),
+                "{hz} Hz"
+            );
+        }
+    }
+
     #[test]
     fn derives_every_vector_s_plan_or_refusal_within_its_bounds() {
         let mut failures = Vec::new();
