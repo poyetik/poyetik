@@ -638,10 +638,10 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
   });
 
   test("starts where the limiter has settled for the smallest error, which holds for every format's", () => {
-    // Near the slow stage's edge at 15 kHz, the start each format's own error derives: the
-    // fast stage released to within the smallest error is released to within every larger
-    // one, so the plan's start is the latest of them, binary64's. Sweeps the amplitudes
-    // where the start moves with the error.
+    // Near the slow stage's edge at 15 kHz, the start each format's own error derives: each
+    // stage released to within the smallest error is released to within every larger one,
+    // so the plan's start is the latest of them, binary64's. Sweeps the amplitudes where the
+    // start moves with the error; the fast stage decides there, the slow stage in the next test.
     const margin = needMargin(OUTPUT, 48_000);
     const starts = new Set<number>();
     for (let step = 0; step <= 90; step++) {
@@ -661,6 +661,45 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
     }
     // The sweep crosses starts that differ: the start follows the amplitude.
     expect(starts.size).toBeGreaterThan(1);
+  });
+
+  test("starts where the limiter has settled for the smallest error where the slow stage decides, in both of its regimes, and refuses slow frames from the largest", () => {
+    // 1 kHz from its peak at 48 kHz, standard, 1.5 ms, around the slow release at 0.875: to a
+    // steady need of zero, then above one, then where the fast stage decides. At each
+    // amplitude the start each format's own error derives, its held excess its own; the plan's
+    // start is the latest of them. A plan whose slow stage falls within the largest error's
+    // room (binary32's), the fast stage still to the smallest, starts too early.
+    const margin = needMargin(OUTPUT, 48_000);
+    const interpolator = interpolatorOf("standard");
+    const high = underRead((2 * Math.PI * 1000) / 48_000, interpolator).high;
+    const regimes: string[] = [];
+    let differ = 0;
+    let refused = 0;
+    for (let step = 0; step <= 30; step++) {
+      const amplitude = 0.865 + step * 0.001;
+      const sine = { frequency: 1000, amplitude, phase: Math.PI / 2 };
+      const plan = limitedPlan(OUTPUT, 48_000, 120_000, sine, margin);
+      if (typeof plan === "string") {
+        throw new Error(plan);
+      }
+      const largest = largestEstimateError(interpolator, sine, 120_000);
+      const errors = RENDER_FORMATS.map((format) => controlError(interpolator, amplitude, 120_000, format, 72, 48_000) + margin);
+      const startOf = (decayed: number): number => Math.max(plan.latency, 83 + decayed + 71);
+      const framesAt = (error: number): number => released(plan.onset, plan.steady, error, 48_000, 84, 72, heldExcessOf(plan.steady, amplitude * high, largest, error, 48_000, 72));
+      const own = errors.map((error) => startOf(framesAt(error)));
+      expect(plan.start, String(amplitude)).toBe(Math.max(...own));
+      differ += new Set(own).size > 1 ? 1 : 0;
+      // The fast stage's frames to the smallest error, written apart: k_f = e^(-1/2640) + 4u.
+      const smallest = Math.min(...errors);
+      const fast = Math.ceil(Math.log((plan.onset + smallest) / (plan.steady + smallest - 43 * 72 * 2 ** -53)) / -Math.log(Math.exp(-1 / 2640) + 4 * 2 ** -53));
+      regimes.push(startOf(fast) < plan.start ? (plan.steady === 0 ? "slow to zero" : "slow above") : "fast");
+      // The cheat: its slow frames from the largest error.
+      const cheat = startOf(Math.max(fast, framesAt(Math.max(...errors))));
+      refused += cheat === plan.start ? 0 : 1;
+    }
+    expect(new Set(regimes)).toStrictEqual(new Set(["slow to zero", "slow above", "fast"]));
+    expect(differ).toBeGreaterThan(0);
+    expect(refused).toBeGreaterThan(0);
   });
 
   test("pins the allowance of each format of the 15 kHz case", () => {
