@@ -514,15 +514,16 @@ describe("the release at every rate of the test matrix", () => {
 
 // Each plan scans the under-read and conditions a fit: slow under Stryker's instrumentation, given its time.
 test("starts after the latency at the smallest lookahead of every detector", () => {
-  // The start, `T1 - 1 + j + L - 1` with `T1 = T - 2 + W` and `W = L + 2`, at its earliest:
-  // one frame of lookahead and `j = 0`. It is never before the latency `L + T/2`; a detector
-  // of two taps meets it exactly (the control that the comparison reads its edge).
-  const earliest = (taps: number): number => taps - 2 + (1 + 2) - 1 + 0 + 1 - 1;
+  // The start, `max(T1, T1 - 1 + j) + L - 1` with `T1 = T - 2 + W` and `W = L + 2`, at its
+  // earliest: one frame of lookahead and `j` at most 1. It is never before the latency
+  // `L + T/2`; a detector of no taps meets it exactly (the control that the comparison reads
+  // its edge).
+  const earliest = (taps: number): number => taps - 2 + (1 + 2) - 1 + 1 + 1 - 1;
   for (const detector of ["standard", "precise", "mastering"] as const) {
     const interpolator = interpolatorOf(detector);
-    expect(earliest(interpolator.taps) - (1 + delayOf(interpolator))).toBeGreaterThanOrEqual(5);
+    expect(earliest(interpolator.taps) - (1 + delayOf(interpolator))).toBeGreaterThanOrEqual(6);
   }
-  expect(earliest(2) - (1 + delayOf({ taps: 2, phases: [] }))).toBe(0);
+  expect(earliest(0) - (1 + delayOf({ taps: 0, phases: [] }))).toBe(0);
 });
 
 describe("the plan of a limited channel", { timeout: 60_000 }, () => {
@@ -532,12 +533,12 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
 
   test.each<[string, number, number, number, number, number, number, number, number, ProtectedOutput]>([
     // Computed apart (Python, its own interpolators and scan): start, onset need, steady need, the range.
-    ["1 kHz, phase 0", 48_000, 1000, 1, 0, 154, 0, 0.109_653_633_210_157_67, 0.890_346_366_789_842_4, OUTPUT],
+    ["1 kHz, phase 0", 48_000, 1000, 1, 0, 155, 0, 0.109_653_633_210_157_67, 0.890_346_366_789_842_4, OUTPUT],
     ["1 kHz, phase π/2", 48_000, 1000, 1, Math.PI / 2, 1798, 0.204_369_065_907_539_48, 0.109_653_633_210_157_67, 0.890_346_366_789_842_4, OUTPUT],
     ["15 kHz, where G = 1", 48_000, 15_000, 1, 0, 1044, 0.152_305_458_726_026, 0.108_749_061_866_254_44, CEILING, OUTPUT],
-    ["47 kHz, folded to 1 kHz", 48_000, 47_000, 1, 0, 154, 0, 0.109_653_633_210_157_67, 0.890_346_366_789_842_4, OUTPUT],
+    ["47 kHz, folded to 1 kHz", 48_000, 47_000, 1, 0, 155, 0, 0.109_653_633_210_157_67, 0.890_346_366_789_842_4, OUTPUT],
     // Its peak where the onset's last estimates read it: frames 0 to 10 only.
-    ["1 kHz, phase π/4", 48_000, 1000, 1, Math.PI / 4, 154, 0.101_058_492_654_074_18, 0.109_653_633_210_157_67, 0.890_346_366_789_842_4, OUTPUT],
+    ["1 kHz, phase π/4", 48_000, 1000, 1, Math.PI / 4, 155, 0.101_058_492_654_074_18, 0.109_653_633_210_157_67, 0.890_346_366_789_842_4, OUTPUT],
     // Near Nyquist, where the interval's ends decide: its peak on sample 5, the later end of frame 10.
     ["0.49 of the rate", 48_000, 23_520, 1, 5.026_548_245_743_669, 2035, 0.221_691_317_975_142_13, 0.108_749_061_866_254_44, CEILING, OUTPUT],
     ["997 Hz at 44.1 kHz, precise", 44_100, 997, 2, 1, 197, 0.566_452_396_692_490_3, 0.558_358_157_267_051_3, 0.883_283_685_465_897_4, { ...OUTPUT, detector: "precise" }],
@@ -566,8 +567,10 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
     ["DC once folded", 48_000, 1, 0, 4000, "the sine, folded to 0 Hz, is not strictly between DC and Nyquist"],
     ["Nyquist once folded", 72_000, 1, 1, 4000, "the sine, folded to 24000 Hz, is not strictly between DC and Nyquist"],
     ["a period longer than the window", 500, 1, 0, 4000, "a period of the sine (96 frames) does not fit the limiter's window (74 frames)"],
-    ["a case ending where it settles", 1000, 1, 0, 154, "it cannot be measured from frame 154, where the limiter has settled: the signal has 0 frames, fewer than the 3 unknowns of the fit"],
-    ["a case ending two frames later", 1000, 1, 0, 156, "it cannot be measured from frame 154, where the limiter has settled: the signal has 2 frames, fewer than the 3 unknowns of the fit"],
+    // An onset needing no more than the steady sine (j = 0) starts at T + 2L - 1 (step 6): 155
+    // with the standard detector's 12 taps and 1.5 ms, 72 frames, at 48 kHz.
+    ["a case ending where it settles", 1000, 1, 0, 155, "it cannot be measured from frame 155, where the limiter has settled: the signal has 0 frames, fewer than the 3 unknowns of the fit"],
+    ["a case ending two frames later", 1000, 1, 0, 157, "it cannot be measured from frame 155, where the limiter has settled: the signal has 2 frames, fewer than the 3 unknowns of the fit"],
     ["an amplitude below its error", 1000, 2 ** -125, 0, 4000, "its range leaves the fundamental no margin to be measured"],
     // The slow stage's fall decides a start past the case's end: the case's length is the cause,
     // not the fit. The start over 4,000 frames, 89,867, derived apart by audio-testkit's plans.

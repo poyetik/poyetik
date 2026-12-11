@@ -167,6 +167,34 @@ describe("the shared limited-settling vectors", { timeout: 60_000 }, () => {
     expect(new Set(slow.map((vector) => `${String(num(field(vector, "input"), "rate"))} ${detector(field(vector, "input"))}`))).toStrictEqual(new Set(["48000 standard", "8000 mastering", "44100 precise"]));
   });
 
+  test("start each plan once every release its Hann window reads holds a whole under-read of the steady sine", () => {
+    // From each vector's input and start alone, apart from limitedPlan: T the detector's
+    // taps; L the lookahead's frames, rounded halves up, at least one; W = L + 2 the frames a
+    // release holds; P = rate / frequency; F = min(W, ⌊P⌋ + 1) the frames the under-read reads.
+    // At the start, the oldest release the Hann window reads is frame s0 = start - L + 1's,
+    // which holds frames s0 - W + 1 to s0, the steady sine's estimates from frame T - 1 on:
+    // s0 - (T - 1) + 1 of them, at least F. The control: some plan meets it exactly, F = W.
+    const taps: Record<string, number> = { standard: 12, precise: 32, mastering: 128 };
+    const short: string[] = [];
+    let edges = 0;
+    for (const vector of vectors) {
+      const [input, plan] = [field(vector, "input"), field(vector, "plan")];
+      if (field(plan, "start") === undefined || num(plan, "steady") === 0) {
+        continue;
+      }
+      const count = taps[detector(input)] ?? Number.NaN;
+      const lookahead = Math.max(1, Math.floor((num(input, "lookahead_ms") * num(input, "rate")) / 1000 + 0.5));
+      const read = Math.min(lookahead + 2, Math.floor(num(input, "rate") / num(plan, "frequency")) + 1);
+      const steady = num(plan, "start") - lookahead + 1 - (count - 1) + 1;
+      if (steady < read) {
+        short.push(`${text(vector, "name")}: ${String(steady)} of ${String(read)}`);
+      }
+      edges += steady === read && read === lookahead + 2 ? 1 : 0;
+    }
+    expect(short).toStrictEqual([]);
+    expect(edges).toBeGreaterThan(0);
+  });
+
   test("sweep every rate of the matrix with every detector, both ends of the lookahead, a sine from its peak, and every refusal", () => {
     const accepted = vectors.filter((vector) => field(field(vector, "plan"), "refused") === undefined).map((vector) => field(vector, "input"));
     const swept = new Set(accepted.map((input) => `${String(num(input, "rate"))} ${detector(input)}`));
