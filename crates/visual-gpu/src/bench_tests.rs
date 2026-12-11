@@ -11,10 +11,11 @@ use visual_core::{ImageRate, Seconds};
 
 use super::{
     BASELINE, BLESS_CONDITION, BLESS_RUNS, BOUND_PERCENT, BenchError, BenchIo, CHECKED, Failure,
-    Gpu, Held, IDLE, IMAGE, MEASURED_RATE, MEASURED_SQUARE, POWER_CONDITION, REPEATS, RUNS, Runs,
-    SAFETY, SHOWN, SQUARE_CYCLE, SQUARE_RATE, SQUARE_SIDE, System, TRIES, Times, Timing, VERSION,
-    Version, bound_percent, format_baseline, measure, measured_instant, median_of, median_of_runs,
-    one_line, parse_baseline, root_from, run, usage, whole_nanoseconds, within,
+    Gpu, Held, IDLE, IMAGE, MEASURED_CONTEXT, MEASURED_RATE, MEASURED_SQUARE, POWER_CONDITION,
+    REPEATS, RUNS, Runs, SAFETY, SHOWN, SQUARE_CYCLE, SQUARE_RATE, SQUARE_SIDE, System, TRIES,
+    Times, Timing, VERSION, Version, bound_percent, format_baseline, measure, measured_instant,
+    median_of, median_of_runs, one_line, parse_baseline, root_from, run, usage, whole_nanoseconds,
+    within,
 };
 use crate::GpuSquare;
 
@@ -2477,6 +2478,12 @@ fn measures_the_square_image_and_sizes_of_the_cost_benchmarks() {
         (7, 60),
         "the instant measured"
     );
+    // In 60/1's live context, its shutter closed, which admits the square.
+    assert_eq!(
+        MEASURED_CONTEXT,
+        visual_core::RenderContext::live(ImageRate::new(60, 1).expect("a valid rate")),
+        "the context measured"
+    );
 }
 
 #[test]
@@ -2589,6 +2596,7 @@ impl super::TimedGpu for Refusing {
         &self,
         _square: &Square,
         _at: visual_core::Instant,
+        _context: &visual_core::RenderContext,
         _output: &mut visual_core::Image,
     ) -> Result<Option<f64>, crate::GpuError> {
         self.timed()

@@ -3,19 +3,23 @@
 
 use alloc::sync::Arc;
 use core::cell::Cell;
+use core::convert::Infallible;
 use core::fmt::Write as _;
 use core::future::Future;
+use core::ops::ControlFlow;
 use core::pin::{Pin, pin};
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::{Context, Poll};
 
 use visual_boxes::Square;
 use visual_core::{
-    ALPHA8_THRESHOLDS, DisplayImage, Image, ImageIndex, ImageRate, ImageSize, Instant,
-    RenderContext, SRGB8_THRESHOLDS, Seconds, VisualBox,
+    ALPHA8_THRESHOLDS, DisplayImage, Image, ImageIndex, ImageRange, ImageRate, ImageSize, Instant,
+    RenderContext, SRGB8_THRESHOLDS, Seconds, Shutter, VisualBox, VisualError, render_sequence,
 };
 use visual_testkit::generate::{rate_terms, seconds_terms, side, small_size, u64_edges, wide_size};
-use visual_testkit::matrix::{image_indices, image_rates, image_sizes, instants};
+use visual_testkit::matrix::{
+    SHUTTERS, image_indices, image_rates, image_sizes, instants, shutters,
+};
 use visual_testkit::proptest::prelude::Rng as _;
 use visual_testkit::proptest::prelude::prop_oneof;
 use visual_testkit::proptest::test_runner::{RngAlgorithm, TestCaseError, TestRng};
@@ -43,15 +47,20 @@ struct Rated {
 }
 
 impl Rated {
+    /// The live context of its rate, its shutter closed, as a live output's.
+    const fn context(&self) -> RenderContext {
+        RenderContext::live(self.rate)
+    }
+
     /// The instant of image `index`.
     fn at(&self, index: ImageIndex) -> Instant {
-        Instant::of_image(self.rate, index)
+        self.context().instant_of(index)
     }
 
     /// Renders image `index` on the CPU, the reference, into `output`.
     fn cpu(&self, index: ImageIndex, output: &mut Image) {
         let mut square = self.square;
-        square.render(self.at(index), &RenderContext::live(self.rate), output);
+        square.render(self.at(index), &self.context(), output);
     }
 }
 
@@ -84,8 +93,13 @@ fn compare(
     let mut ours = Image::try_new(size)?;
     // Not the value any pixel renders: a band left unwritten shows.
     ours.rows_mut().flatten().for_each(|value| *value = -1.0);
-    gpu.render(&visual.square, visual.at(index), &mut ours)
-        .map_err(|error| error.to_string())?;
+    gpu.render(
+        &visual.square,
+        visual.at(index),
+        &visual.context(),
+        &mut ours,
+    )
+    .map_err(|error| error.to_string())?;
     let mut theirs = Image::try_new(size)?;
     visual.cpu(index, &mut theirs);
     match first_difference(&ours, &theirs) {
@@ -143,7 +157,7 @@ fn gives_the_cpu_references_bits_at_the_matrix_instants_on_no_image_grid() {
                     // Not the value any pixel renders: a band left unwritten shows.
                     ours.rows_mut().flatten().for_each(|value| *value = -1.0);
                     assert_eq!(
-                        gpu.render(&visual, at, &mut ours)
+                        gpu.render(&visual, at, &context, &mut ours)
                             .map_err(|error| error.to_string()),
                         Ok(()),
                         "rendered"
@@ -163,6 +177,108 @@ fn gives_the_cpu_references_bits_at_the_matrix_instants_on_no_image_grid() {
         }
     }
     assert_eq!(images, 5 * 5 * 3 * 6, "every instant of the matrix");
+}
+
+#[test]
+fn refuses_under_every_open_shutter_before_any_gpu_work() {
+    // Every open shutter of the matrix and the smallest open one, 1/(2³² − 1), at every rate of
+    // the matrix: the square renders its instant alone, so each refuses it as the CPU does,
+    // naming the shutter's own terms, and the image keeps every value it held.
+    let gpu = gpu();
+    let size = ImageSize::new(4, 3).expect("a valid size");
+    let mut refusals = 0_u32;
+    for rate in image_rates() {
+        for (numerator, denominator) in SHUTTERS
+            .into_iter()
+            .filter(|&(open, _)| open != 0)
+            .chain([(1, u32::MAX)])
+        {
+            let context = RenderContext::new(
+                rate,
+                Shutter::new(numerator, denominator).expect("a valid shutter"),
+            );
+            let visual = square(rate, 39_322, (1001, 1000));
+            let mut image = Image::try_new(size).expect("room for the image");
+            image.rows_mut().flatten().for_each(|value| *value = 0.25);
+            assert_eq!(
+                gpu.render(
+                    &visual.square,
+                    visual.at(ImageIndex(7)),
+                    &context,
+                    &mut image
+                ),
+                Err(GpuError::Visual(VisualError::PointUnderOpenShutter {
+                    numerator,
+                    denominator
+                })),
+                "{numerator}/{denominator} at {rate:?}"
+            );
+            assert!(
+                image
+                    .values()
+                    .iter()
+                    .all(|value| value.to_bits() == 0.25_f32.to_bits()),
+                "the image untouched: {numerator}/{denominator} at {rate:?}"
+            );
+            refusals += 1;
+        }
+    }
+    assert_eq!(refusals, 7 * 4, "every rate, each open shutter");
+}
+
+#[test]
+fn renders_or_refuses_each_context_of_the_matrix_as_the_cpu_sequence_does() {
+    // The law both renderers are held to: in every context of the matrix (each rate under each
+    // shutter), the GPU's render of an image and the CPU reference's sequence of that one image
+    // ([`render_sequence`]) refuse alike, with the same error, or give the same bits.
+    let gpu = gpu();
+    let size = ImageSize::new(5, 3).expect("a valid size");
+    let (mut rendered, mut refused) = (0_u32, 0_u32);
+    for rate in image_rates() {
+        for shutter in shutters() {
+            let context = RenderContext::new(rate, shutter);
+            for index in [ImageIndex(1), ImageIndex(u64::MAX)] {
+                let visual = square(rate, 39_322, (1001, 1000));
+                let mut ours = Image::try_new(size).expect("room for the image");
+                ours.rows_mut().flatten().for_each(|value| *value = -1.0);
+                let mut theirs = Image::try_new(size).expect("room for the image");
+                theirs.rows_mut().flatten().for_each(|value| *value = -1.0);
+                let gpu_outcome = gpu.render(
+                    &visual.square,
+                    context.instant_of(index),
+                    &context,
+                    &mut ours,
+                );
+                let mut square = visual.square;
+                let cpu_outcome = render_sequence(
+                    &mut square,
+                    &context,
+                    ImageRange::new(index, 1).expect("one image"),
+                    &mut theirs,
+                    |_, _| ControlFlow::<Infallible>::Continue(()),
+                )
+                .map(drop)
+                .map_err(GpuError::Visual);
+                assert_eq!(gpu_outcome, cpu_outcome, "{context:?} image {}", index.0);
+                assert_eq!(
+                    first_difference(&ours, &theirs),
+                    None,
+                    "{context:?} image {}: the same bits, or both images untouched",
+                    index.0
+                );
+                if gpu_outcome.is_ok() {
+                    rendered += 1;
+                } else {
+                    refused += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(
+        (rendered, refused),
+        (7 * 2, 7 * 3 * 2),
+        "each rate's closed context rendered, its open ones refused"
+    );
 }
 
 #[test]
@@ -207,7 +323,12 @@ fn keeps_a_band_and_its_timestamps_within_the_largest_buffer() {
     );
     let mut image = Image::try_new(size).expect("room for the image");
     assert_eq!(
-        gpu.render(&visual.square, visual.at(ImageIndex(7)), &mut image),
+        gpu.render(
+            &visual.square,
+            visual.at(ImageIndex(7)),
+            &visual.context(),
+            &mut image
+        ),
         Ok(())
     );
     let mut reference = Image::try_new(size).expect("room for the image");
@@ -256,7 +377,12 @@ fn times_every_band_of_an_image_beyond_one_binding() {
     for _ in 0_u32..16 {
         let mut image = Image::try_new(size).expect("room for the image");
         let rendering = gpu
-            .timed_render(&visual.square, visual.at(ImageIndex(7)), &mut image)
+            .timed_render(
+                &visual.square,
+                visual.at(ImageIndex(7)),
+                &visual.context(),
+                &mut image,
+            )
             .expect("rendered");
         assert!(work(rendering), "rendered in bands: {rendering:?}");
         assert_eq!(
@@ -545,7 +671,12 @@ fn says_when_the_device_is_lost() {
     let mut image =
         Image::try_new(ImageSize::new(4, 2).expect("a valid size")).expect("room for it");
     let visual = square(ImageRate::new(1, 1).expect("a valid rate"), 1, (1, 1));
-    let lost = gpu.render(&visual.square, visual.at(ImageIndex(0)), &mut image);
+    let lost = gpu.render(
+        &visual.square,
+        visual.at(ImageIndex(0)),
+        &visual.context(),
+        &mut image,
+    );
     assert!(matches!(lost, Err(GpuError::Lost(_))), "{lost:?}");
 }
 
@@ -565,7 +696,12 @@ fn says_when_the_device_is_lost_while_its_work_is_read() {
     let mut image =
         Image::try_new(ImageSize::new(4, 2).expect("a valid size")).expect("room for it");
     let visual = square(ImageRate::new(1, 1).expect("a valid rate"), 1, (1, 1));
-    let lost = gpu.render(&visual.square, visual.at(ImageIndex(0)), &mut image);
+    let lost = gpu.render(
+        &visual.square,
+        visual.at(ImageIndex(0)),
+        &visual.context(),
+        &mut image,
+    );
     // wgpu-core's own words, the same on every back end: the view refused by its validation.
     assert_eq!(
         lost,
@@ -589,7 +725,12 @@ fn says_when_the_wait_for_the_work_runs_out() {
     let mut image =
         Image::try_new(ImageSize::new(4, 2).expect("a valid size")).expect("room for it");
     let visual = square(ImageRate::new(1, 1).expect("a valid rate"), 1, (1, 1));
-    let outcome = gpu.render(&visual.square, visual.at(ImageIndex(0)), &mut image);
+    let outcome = gpu.render(
+        &visual.square,
+        visual.at(ImageIndex(0)),
+        &visual.context(),
+        &mut image,
+    );
     assert_eq!(
         outcome,
         Err(GpuError::NotRead(
@@ -686,6 +827,14 @@ fn shows_each_error_in_one_line() {
                 height: 9,
             },
             "the display image is not of the size of the image it encodes, 17x9",
+        ),
+        (
+            GpuError::Visual(VisualError::PointUnderOpenShutter {
+                numerator: 1,
+                denominator: 3,
+            }),
+            "a box that renders its instant alone is refused under the open shutter 1/3, whose \
+             blur it would drop: a closed shutter or a box that integrates over it is required",
         ),
     ] {
         assert_eq!(error.to_string(), line);
@@ -822,7 +971,12 @@ fn times_its_work_by_the_gpus_clock_when_it_has_one() {
     let mut image = Image::try_new(size).expect("room for the image");
     let timed = gpu();
     let took = timed
-        .timed_render(&visual.square, visual.at(ImageIndex(7)), &mut image)
+        .timed_render(
+            &visual.square,
+            visual.at(ImageIndex(7)),
+            &visual.context(),
+            &mut image,
+        )
         .expect("rendered");
     assert!(
         took.is_none_or(|nanoseconds| nanoseconds > 0.0_f64 && nanoseconds < 1e9_f64),
@@ -876,7 +1030,12 @@ fn times_its_work_by_the_gpus_clock_when_it_has_one() {
     let untimed = GpuSquare::open(wgpu::Backends::all(), |limits| limits, false)
         .expect("a GPU (a software one in CI)");
     assert_eq!(
-        untimed.timed_render(&visual.square, visual.at(ImageIndex(7)), &mut image),
+        untimed.timed_render(
+            &visual.square,
+            visual.at(ImageIndex(7)),
+            &visual.context(),
+            &mut image
+        ),
         Ok(None),
         "no time without its clock"
     );
@@ -1027,8 +1186,13 @@ fn encodes_the_square_it_renders_as_the_cpu_across_the_matrix() {
         );
         for index in image_indices() {
             let mut image = Image::try_new(size).expect("room");
-            gpu.render(&visual.square, visual.at(index), &mut image)
-                .expect("rendered");
+            gpu.render(
+                &visual.square,
+                visual.at(index),
+                &visual.context(),
+                &mut image,
+            )
+            .expect("rendered");
             assert_eq!(
                 first_encoding_difference(&gpu, &image),
                 None,
@@ -1452,7 +1616,12 @@ fn says_when_the_gpu_refuses_a_pass_on_an_intact_device() {
     );
     let mut rendered = Image::try_new(size).expect("room");
     assert_eq!(
-        over.render(&square.square, square.at(ImageIndex(0)), &mut rendered),
+        over.render(
+            &square.square,
+            square.at(ImageIndex(0)),
+            &square.context(),
+            &mut rendered
+        ),
         refused,
         "render"
     );
@@ -1623,13 +1792,23 @@ fn leaves_a_given_devices_loss_to_its_caller() {
     let mut image =
         Image::try_new(ImageSize::new(4, 2).expect("a valid size")).expect("room for it");
     let visual = square(ImageRate::new(1, 1).expect("a valid rate"), 1, (1, 1));
-    let unsaid = given.render(&visual.square, visual.at(ImageIndex(0)), &mut image);
+    let unsaid = given.render(
+        &visual.square,
+        visual.at(ImageIndex(0)),
+        &visual.context(),
+        &mut image,
+    );
     assert!(
         matches!(unsaid, Err(GpuError::Refused(_) | GpuError::NotRead(_))),
         "{unsaid:?}"
     );
     loss.signal();
-    let said = given.render(&visual.square, visual.at(ImageIndex(0)), &mut image);
+    let said = given.render(
+        &visual.square,
+        visual.at(ImageIndex(0)),
+        &visual.context(),
+        &mut image,
+    );
     assert!(matches!(said, Err(GpuError::Lost(_))), "{said:?}");
 }
 
@@ -1644,7 +1823,12 @@ fn hears_a_given_devices_loss_through_the_callers_callback() {
     let mut image =
         Image::try_new(ImageSize::new(4, 2).expect("a valid size")).expect("room for it");
     let visual = square(ImageRate::new(1, 1).expect("a valid rate"), 1, (1, 1));
-    let outcome = given.render(&visual.square, visual.at(ImageIndex(0)), &mut image);
+    let outcome = given.render(
+        &visual.square,
+        visual.at(ImageIndex(0)),
+        &visual.context(),
+        &mut image,
+    );
     assert!(matches!(outcome, Err(GpuError::Lost(_))), "{outcome:?}");
 }
 

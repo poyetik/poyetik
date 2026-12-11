@@ -40,5 +40,5 @@ pub use display::{
 pub use error::{Holding, VisualError};
 pub use image::{ColorEncoding, Image, ImageSize};
 pub use rate::{ImageIndex, ImageRange, ImageRate, Seconds};
-pub use render::render_sequence;
+pub use render::{render_live_sequence, render_sequence};
 pub use time::{Instant, RenderContext, Shutter, TemporalSupport};

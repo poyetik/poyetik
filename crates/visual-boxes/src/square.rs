@@ -72,7 +72,8 @@ impl Placement {
 /// Every edge falls on a subpixel unit, and each pixel's value is the exact area of the
 /// pixel the square covers: antialiasing with no approximation. A pure function of the
 /// instant, so any image can be rendered first; it renders the instant alone (a point
-/// temporal support, the default), so a context with an open shutter refuses it.
+/// temporal support, the default), so every entry that renders in a context refuses it under an
+/// open shutter ([`RenderContext::admits`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Square {
     /// The side, in 65 536ths of the image height.

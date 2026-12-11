@@ -94,8 +94,9 @@ pub trait VisualBox: Send + core::fmt::Debug {
     }
 
     /// How the box integrates over an open shutter: [`TemporalSupport::Point`] by default, a box
-    /// that renders its instant alone, which a context whose shutter is open refuses
-    /// ([`crate::render_sequence`]).
+    /// that renders its instant alone, which every entry that renders in a context refuses under
+    /// an open shutter ([`RenderContext::admits`]). This method only declares: it checks nothing,
+    /// and [`VisualBox::render`] renders whatever context it is given.
     fn temporal_support(&self) -> TemporalSupport {
         TemporalSupport::Point
     }

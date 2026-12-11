@@ -21,7 +21,9 @@ use core::num::NonZeroU64;
 use std::io::{self, Write};
 
 use visual_boxes::Square;
-use visual_core::{DisplayImage, Image, ImageIndex, ImageRate, ImageSize, Instant, Seconds};
+use visual_core::{
+    DisplayImage, Image, ImageIndex, ImageRate, ImageSize, Instant, RenderContext, Seconds,
+};
 
 use crate::safe::{needs_escape, safe_message};
 use crate::{GpuError, GpuSquare, exact_f64};
@@ -314,6 +316,10 @@ const MEASURED_RATE: ImageRate = match ImageRate::new(SQUARE_RATE.0, SQUARE_RATE
     Err(_) => panic!("the measured square's rate is refused by the library"),
 };
 
+/// The context the benchmarks render in: [`MEASURED_RATE`]'s live one, its shutter closed, as a
+/// live output's.
+const MEASURED_CONTEXT: RenderContext = RenderContext::live(MEASURED_RATE);
+
 /// The instant of [`IMAGE`] at [`MEASURED_RATE`]: the one the benchmarks render.
 fn measured_instant() -> Instant {
     Instant::of_image(MEASURED_RATE, IMAGE)
@@ -336,17 +342,19 @@ pub trait TimedGpu: sealed::Sealed {
     /// Its name and API, the baseline's key.
     fn adapter(&self) -> &str;
 
-    /// Renders `index` of `square` into `output`, with the time the GPU measured, in
-    /// nanoseconds, as [`GpuSquare::timed_render`]: `None` when the GPU wrote no timestamp of
-    /// a pass, a run [`measure`] leaves out of its median, never a time of 0.
+    /// Renders `square` at instant `at` in `context` into `output`, with the time the GPU
+    /// measured, in nanoseconds, as [`GpuSquare::timed_render`]: `None` when the GPU wrote no
+    /// timestamp of a pass, a run [`measure`] leaves out of its median, never a time of 0.
     ///
     /// # Errors
     ///
-    /// Returns why the GPU could not render.
+    /// Returns why the GPU could not render, or what `context` does not admit
+    /// ([`GpuError::Visual`]).
     fn timed_render(
         &self,
         square: &Square,
         at: Instant,
+        context: &RenderContext,
         output: &mut Image,
     ) -> Result<Option<f64>, GpuError>;
 
@@ -399,9 +407,10 @@ impl TimedGpu for GpuSquare {
         &self,
         square: &Square,
         at: Instant,
+        context: &RenderContext,
         output: &mut Image,
     ) -> Result<Option<f64>, GpuError> {
-        Self::timed_render(self, square, at, output)
+        Self::timed_render(self, square, at, context, output)
     }
 
     fn timed_encode(
@@ -417,7 +426,7 @@ impl TimedGpu for GpuSquare {
 fn median<G: TimedGpu>(gpu: &G, square: &Square, size: ImageSize) -> Result<Timing, Failure> {
     let mut image = gpu.image(size)?;
     median_of(&mut || {
-        gpu.timed_render(square, measured_instant(), &mut image)
+        gpu.timed_render(square, measured_instant(), &MEASURED_CONTEXT, &mut image)
             .map_err(|error| refused("render", size, &error))
     })
 }
@@ -507,7 +516,7 @@ fn encoding_median<G: TimedGpu>(
 ) -> Result<Timing, Failure> {
     let mut image = gpu.image(image_size)?;
     let _untimed: Option<f64> = gpu
-        .timed_render(square, measured_instant(), &mut image)
+        .timed_render(square, measured_instant(), &MEASURED_CONTEXT, &mut image)
         .map_err(|error| refused("render", image_size, &error))?;
     let mut display = gpu.display(image_size)?;
     median_of(&mut || {

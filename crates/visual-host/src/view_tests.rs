@@ -486,7 +486,7 @@ fn gives_each_shader_of_the_library_by_its_kind() {
 /// An allocation that refuses every size, as a memory that holds nothing more would.
 fn no_memory(
     _square: Square,
-    _context: RenderContext,
+    _rate: ImageRate,
     size: ImageSize,
 ) -> Result<super::Shown, VisualError> {
     Err(VisualError::OutOfMemory {
@@ -501,7 +501,7 @@ fn no_memory(
 /// again but not the next would.
 fn six_pixels(
     square: Square,
-    context: RenderContext,
+    rate: ImageRate,
     size: ImageSize,
 ) -> Result<super::Shown, VisualError> {
     if size.pixels() > 6 {
@@ -511,7 +511,7 @@ fn six_pixels(
             of: Holding::DisplayEncoding,
         });
     }
-    super::Shown::try_new(square, context, size)
+    super::Shown::try_new(square, rate, size)
 }
 
 /// What a view shows of its square at image 1: its placement, the hash of that image and
@@ -623,13 +623,12 @@ fn sets_up_a_square_only_when_both_its_images_are_allocated() {
     let no_image = |asked| Err(refused(asked, Holding::Image));
     let no_display = |asked| Err(refused(asked, Holding::DisplayEncoding));
     assert_eq!(
-        super::Shown::try_new_with(square(), live(direct().2), size, no_image, no_display)
-            .map(|_| ()),
+        super::Shown::try_new_with(square(), direct().2, size, no_image, no_display).map(|_| ()),
         Err(refused(size, Holding::Image)),
         "the image first"
     );
     assert_eq!(
-        super::Shown::try_new_with(square(), live(direct().2), size, Image::try_new, no_display)
+        super::Shown::try_new_with(square(), direct().2, size, Image::try_new, no_display)
             .map(|_| ()),
         Err(refused(size, Holding::DisplayEncoding)),
         "then its display encoding"
@@ -637,7 +636,7 @@ fn sets_up_a_square_only_when_both_its_images_are_allocated() {
     assert_eq!(
         super::Shown::try_new_with(
             square(),
-            live(direct().2),
+            direct().2,
             size,
             Image::try_new,
             DisplayImage::try_new

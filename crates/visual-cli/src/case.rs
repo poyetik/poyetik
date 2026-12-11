@@ -4,14 +4,16 @@
 use core::fmt;
 use core::marker::PhantomData;
 
+use core::ops::ControlFlow;
 use serde::Deserialize;
 use serde::de::{Deserializer, Error as _, MapAccess, Visitor, value::MapAccessDeserializer};
 use visual_boxes::{BoxError, Square};
+
 use visual_core::{
     Image, ImageIndex, ImageRange, ImageRate, ImageSize, RenderContext, Seconds, VisualError,
-    render_sequence,
+    render_live_sequence,
 };
-use visual_hash::{ImageHash, hash_sequence};
+use visual_hash::{ImageHash, hash_live_sequence};
 
 /// The largest case file read, in bytes.
 pub const MAX_CASE_BYTES: usize = 64 * 1024;
@@ -187,8 +189,9 @@ pub struct PreparedCase {
     size: ImageSize,
     /// The square.
     square: Square,
-    /// The context it renders in: the case's image rate, its shutter closed.
-    context: RenderContext,
+    /// The case's image rate: the square renders in its live context, its shutter closed, which
+    /// admits every box, so that no render of a case can be refused.
+    rate: ImageRate,
 }
 
 impl PreparedCase {
@@ -213,7 +216,7 @@ impl PreparedCase {
     /// The context the square renders in: the case's image rate, its shutter closed.
     #[must_use]
     pub const fn context(&self) -> RenderContext {
-        self.context
+        RenderContext::live(self.rate)
     }
 
     /// Renders the case with the exact CPU reference renderer and returns the image hash
@@ -221,10 +224,9 @@ impl PreparedCase {
     ///
     /// # Errors
     ///
-    /// Returns [`VisualError::OutOfMemory`] when the machine cannot hold its image, or
-    /// [`VisualError::PointUnderOpenShutter`] for a context whose shutter is open
-    /// ([`visual_core::render_sequence`]), which no case has yet: a case's context is its rate's
-    /// live one, its shutter closed.
+    /// Returns [`VisualError::OutOfMemory`] when the machine cannot hold its image, its one
+    /// error: a case renders in its live context, which admits every box
+    /// ([`hash_live_sequence`]).
     pub fn hash(&self) -> Result<ImageHash, VisualError> {
         self.hash_with(Image::try_new)
     }
@@ -242,21 +244,25 @@ impl PreparedCase {
     ) -> Result<ImageHash, VisualError> {
         let mut square = self.square;
         let mut image = make(self.size)?;
-        hash_sequence(&mut square, &self.context, self.range, &mut image)
+        Ok(hash_live_sequence(
+            &mut square,
+            self.rate,
+            self.range,
+            &mut image,
+        ))
     }
 
     /// Renders the case with the exact CPU reference renderer, its image allocated by `make`
     /// ([`Image::try_new`]), and hands each row of each image to `row` in order: four 32-bit
     /// floats a pixel, the rows of an image from the top, image after image, so that a case
-    /// is written without being held whole. The images are rendered as [`PreparedCase::hash`]
-    /// renders them ([`render_sequence`]), so that the case's export and its hash follow one
-    /// rule, the box's temporal support checked against the case's context.
+    /// is written without being held whole. The images are rendered by the loop
+    /// [`PreparedCase::hash`] renders them with ([`render_live_sequence`]), in the case's live
+    /// context, so that the case's export and its hash follow one rule.
     ///
     /// # Errors
     ///
-    /// Returns what `make` refuses, or what [`render_sequence`] does (as
-    /// [`PreparedCase::hash`]); inside, the first error `row` returns, after which no row is
-    /// handed on.
+    /// Returns what `make` refuses, its one error, as [`PreparedCase::hash`]; inside, the first
+    /// error `row` returns, after which nothing more is rendered and no row is handed on.
     pub(crate) fn rows_with(
         &self,
         make: MakeImage,
@@ -264,19 +270,19 @@ impl PreparedCase {
     ) -> Result<std::io::Result<()>, VisualError> {
         let mut square = self.square;
         let mut image = make(self.size)?;
-        let mut written = Ok(());
-        render_sequence(
+        let ended = render_live_sequence(
             &mut square,
-            &self.context,
+            self.rate,
             self.range,
             &mut image,
             |_, image| {
-                if written.is_ok() {
-                    written = image.rows().try_for_each(&mut *row);
-                }
+                image
+                    .rows()
+                    .try_for_each(&mut *row)
+                    .map_or_else(ControlFlow::Break, ControlFlow::Continue)
             },
-        )
-        .map(|()| written)
+        );
+        Ok(ended.break_value().map_or(Ok(()), Err))
     }
 }
 
@@ -314,7 +320,7 @@ pub fn parse_case(text: &str) -> Result<PreparedCase, CaseError> {
         range,
         size,
         square,
-        context: RenderContext::live(rate),
+        rate,
     })
 }
 

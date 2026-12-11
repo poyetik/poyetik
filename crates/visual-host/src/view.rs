@@ -5,10 +5,10 @@ use core::fmt;
 
 use visual_boxes::{BoxError, Square};
 use visual_core::{
-    DisplayImage, Image, ImageIndex, ImageRange, ImageRate, ImageSize, Instant, RenderContext,
-    Seconds, VisualBox, VisualError,
+    DisplayImage, Image, ImageIndex, ImageRange, ImageRate, ImageSize, RenderContext, Seconds,
+    VisualBox, VisualError,
 };
-use visual_hash::hash_sequence;
+use visual_hash::hash_live_sequence;
 
 use crate::log::ShownLog;
 
@@ -167,8 +167,9 @@ impl fmt::Write for Message {
 struct Shown {
     /// The square.
     square: Square,
-    /// The context it renders in: the setup's image rate, its shutter closed.
-    context: RenderContext,
+    /// The setup's image rate: the square renders in its live context, its shutter closed, which
+    /// admits every box, so that no render of the view can be refused.
+    rate: ImageRate,
     /// The image it renders into, in linear light.
     image: Image,
     /// The same image encoded for display (`spec/visual-design.md`, section 9, "Display encoding").
@@ -181,12 +182,8 @@ impl Shown {
     /// # Errors
     ///
     /// Returns [`VisualError::OutOfMemory`] when the memory cannot hold them.
-    fn try_new(
-        square: Square,
-        context: RenderContext,
-        size: ImageSize,
-    ) -> Result<Self, VisualError> {
-        Self::try_new_with(square, context, size, Image::try_new, DisplayImage::try_new)
+    fn try_new(square: Square, rate: ImageRate, size: ImageSize) -> Result<Self, VisualError> {
+        Self::try_new_with(square, rate, size, Image::try_new, DisplayImage::try_new)
     }
 
     /// [`Shown::try_new`], its image allocated by `image` and its display image by
@@ -197,7 +194,7 @@ impl Shown {
     /// Returns the error of the first allocation refused, the image's first.
     fn try_new_with(
         square: Square,
-        context: RenderContext,
+        rate: ImageRate,
         size: ImageSize,
         image: fn(ImageSize) -> Result<Image, VisualError>,
         display: fn(ImageSize) -> Result<DisplayImage, VisualError>,
@@ -206,10 +203,22 @@ impl Shown {
         let display = display(size)?;
         Ok(Self {
             square,
-            context,
+            rate,
             image,
             display,
         })
+    }
+
+    /// The live context of the setup's rate, its shutter closed: the one the square renders in.
+    const fn context(&self) -> RenderContext {
+        RenderContext::live(self.rate)
+    }
+
+    /// Renders image `index` into the image, in [`Shown::context`].
+    fn render(&mut self, index: ImageIndex) {
+        let context = self.context();
+        self.square
+            .render(context.instant_of(index), &context, &mut self.image);
     }
 }
 
@@ -295,7 +304,7 @@ impl View {
         rate: (u32, u32),
         side: u32,
         cycle: (u32, u32),
-        make: fn(Square, RenderContext, ImageSize) -> Result<Shown, VisualError>,
+        make: fn(Square, ImageRate, ImageSize) -> Result<Shown, VisualError>,
     ) -> Result<(), SetupError> {
         // The images replaced are released before the next ones are allocated, so that the
         // two sets are never held at once; a refusal, a value or images the memory cannot
@@ -303,44 +312,44 @@ impl View {
         let previous = self
             .shown
             .take()
-            .map(|shown| (shown.square, shown.context, shown.image.size()));
+            .map(|shown| (shown.square, shown.rate, shown.image.size()));
         let checked = Self::checked(width, height, rate, side, cycle).and_then(
-            |(square, context, image_size)| {
-                make(square, context, image_size).map_err(SetupError::Size)
+            |(square, checked_rate, image_size)| {
+                make(square, checked_rate, image_size).map_err(SetupError::Size)
             },
         );
         match checked {
             Ok(shown) => {
                 // Another square or size from here on: the log numbers this setup, and no run
                 // spans it.
-                self.log.set_up(shown.context);
+                self.log.set_up(shown.context());
                 self.shown = Some(shown);
                 self.message = Message::EMPTY;
                 Ok(())
             }
             Err(error) => {
                 self.shown =
-                    previous.and_then(|(square, context, size)| make(square, context, size).ok());
+                    previous.and_then(|(square, kept, size)| make(square, kept, size).ok());
                 self.message = Message::of(error);
                 Err(error)
             }
         }
     }
 
-    /// The square, its context (the setup's image rate, its shutter closed) and the size of a
-    /// setup, checked.
+    /// The square, the image rate (its context the live one, its shutter closed) and the size of
+    /// a setup, checked.
     fn checked(
         width: u32,
         height: u32,
         rate: (u32, u32),
         side: u32,
         cycle: (u32, u32),
-    ) -> Result<(Square, RenderContext, ImageSize), SetupError> {
+    ) -> Result<(Square, ImageRate, ImageSize), SetupError> {
         let image_size = ImageSize::new(width, height).map_err(SetupError::Size)?;
         let checked_rate = ImageRate::new(rate.0, rate.1).map_err(SetupError::Rate)?;
         let sweep = Seconds::new(cycle.0, cycle.1).map_err(SetupError::Cycle)?;
         let square = Square::new(side, sweep).map_err(SetupError::Side)?;
-        Ok((square, RenderContext::live(checked_rate), image_size))
+        Ok((square, checked_rate, image_size))
     }
 
     /// Why the last setup was refused, in one line; empty after a setup that succeeded, or
@@ -372,8 +381,7 @@ impl View {
     pub fn render(&mut self, index: u64) -> &[f32] {
         match &mut self.shown {
             Some(shown) => {
-                let at = Instant::of_image(shown.context.rate(), ImageIndex(index));
-                shown.square.render(at, &shown.context, &mut shown.image);
+                shown.render(ImageIndex(index));
                 shown.image.values()
             }
             None => &[],
@@ -386,8 +394,7 @@ impl View {
     pub fn display(&mut self, index: u64) -> &[u8] {
         match &mut self.shown {
             Some(shown) => {
-                let at = Instant::of_image(shown.context.rate(), ImageIndex(index));
-                shown.square.render(at, &shown.context, &mut shown.image);
+                shown.render(ImageIndex(index));
                 // Of one size by construction (`Shown::try_new`): the encoding never
                 // refuses them, and the bytes are those of this image.
                 match shown.display.encode(&shown.image) {
@@ -403,7 +410,7 @@ impl View {
     /// set up.
     pub fn placement(&mut self, index: u64) -> Option<&[u32; 4]> {
         let shown = self.shown.as_ref()?;
-        let at = Instant::of_image(shown.context.rate(), ImageIndex(index));
+        let at = shown.context().instant_of(ImageIndex(index));
         let placed = shown.square.placement_at(at, shown.image.size());
         self.placed = [placed.left(), placed.right(), placed.top(), placed.bottom()];
         Some(&self.placed)
@@ -432,12 +439,10 @@ impl View {
     pub fn hash(&mut self, first: u64, count: u64) -> Option<&[u8; 32]> {
         let range = ImageRange::new(ImageIndex(first), count).ok()?;
         let shown = self.shown.as_mut()?;
-        // The setup's context has its shutter closed, which the square, rendering its instant
-        // alone, is always given: the sequence is never refused, and `None` stays the answer
-        // for no square or no such range only.
-        self.hash = hash_sequence(&mut shown.square, &shown.context, range, &mut shown.image)
-            .ok()?
-            .bytes();
+        // The live sequence cannot refuse: `None` is the answer for no square or no such range
+        // only.
+        self.hash =
+            hash_live_sequence(&mut shown.square, shown.rate, range, &mut shown.image).bytes();
         Some(&self.hash)
     }
 }

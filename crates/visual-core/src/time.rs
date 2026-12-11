@@ -6,7 +6,7 @@ use core::cmp::Ordering;
 use core::num::{NonZeroU32, NonZeroU64};
 
 use crate::rate::gcd;
-use crate::{ImageIndex, ImageRate, VisualError};
+use crate::{ImageIndex, ImageRate, VisualBox, VisualError};
 
 /// Greatest common divisor of two wide numbers, by Euclid's algorithm: an instant's reduction,
 /// whose numerator is wider than 32 bits ([`gcd`] is the 32-bit one).
@@ -263,6 +263,51 @@ impl RenderContext {
     pub const fn shutter(self) -> Shutter {
         self.shutter
     }
+
+    /// The instant of image `index` in this context.
+    ///
+    /// Image `index` of its rate ([`Instant::of_image`]), whatever its shutter. The one place an
+    /// image's instant is paired with the context it renders in, so that no caller derives it
+    /// from another context's rate.
+    #[must_use]
+    pub fn instant_of(self, index: ImageIndex) -> Instant {
+        Instant::of_image(self.rate, index)
+    }
+
+    /// Whether this context admits `visual`, the one check of every entry that renders in it.
+    ///
+    /// Every entry that renders in a context it is given runs it before any image
+    /// ([`crate::render_sequence`], `visual_hash::hash_sequence`, a GPU renderer), so that each
+    /// refuses alike (`spec/visual-design.md`, section 11). The box's own [`VisualBox::render`],
+    /// which those entries call, does not check: it reads of the context only what its temporal
+    /// support declares. A live context (its shutter closed, [`RenderContext::live`]) admits
+    /// every box, so an entry that renders only in one cannot refuse
+    /// ([`crate::render_live_sequence`]).
+    ///
+    /// Not generic, so that its one decision is one code whatever entry runs it.
+    ///
+    /// # Errors
+    ///
+    /// [`VisualError::PointUnderOpenShutter`] when `visual` renders its instant alone
+    /// ([`TemporalSupport::Point`]) and the shutter is open: the blur asked for would be dropped
+    /// unsaid.
+    pub fn admits(self, visual: &dyn VisualBox) -> Result<(), VisualError> {
+        let shutter = self.shutter;
+        // Every temporal support named, none by a wildcard: a support added later is decided
+        // here, not let through.
+        match visual.temporal_support() {
+            TemporalSupport::Point => {
+                if shutter.is_closed() {
+                    Ok(())
+                } else {
+                    Err(VisualError::PointUnderOpenShutter {
+                        numerator: shutter.numerator(),
+                        denominator: shutter.denominator(),
+                    })
+                }
+            }
+        }
+    }
 }
 
 /// How a box integrates over a shutter that is not closed (`spec/visual-design.md`, section 11).
@@ -293,8 +338,8 @@ impl RenderContext {
 )]
 pub enum TemporalSupport {
     /// It renders an instant only, reading none of its context, neither the rate nor the shutter
-    /// (`spec/visual-design.md`, section 5): a context whose shutter is open refuses it, with a
-    /// cause.
+    /// (`spec/visual-design.md`, section 5): every entry that renders in a context refuses it
+    /// under an open shutter, with a cause, through [`RenderContext::admits`].
     Point,
 }
 

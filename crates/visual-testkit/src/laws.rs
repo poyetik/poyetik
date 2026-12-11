@@ -85,12 +85,13 @@ fn render_into(
     at: &str,
     how: &str,
 ) -> Result<(), String> {
+    let context = RenderContext::live(rate);
     render_in(
         seams,
-        &RenderContext::live(rate),
+        &context,
         visual,
         image,
-        Instant::of_image(rate, index),
+        context.instant_of(index),
         at,
         how,
     )
@@ -126,11 +127,8 @@ fn trace_at_image(
     index: ImageIndex,
     point: SubpixelPoint,
 ) -> Trace {
-    visual.trace(
-        Instant::of_image(rate, index),
-        &RenderContext::live(rate),
-        point,
-    )
+    let context = RenderContext::live(rate);
+    visual.trace(context.instant_of(index), &context, point)
 }
 
 /// Renders image `index` of `visual` into a fresh image of `size` ([`render_into`]).

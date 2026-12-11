@@ -1,6 +1,7 @@
 //! Tests of `time.rs`: instants are exact, reduced and bounded, every image of every rate is one,
 //! and they order by value; shutters are exact fractions of [0, 1]; a render context holds its rate
-//! and shutter; a box's temporal support is a point by default.
+//! and shutter, names the instant of each of its images and admits a box that renders its instant
+//! alone only with its shutter closed; a box's temporal support is a point by default.
 
 extern crate alloc;
 
@@ -8,7 +9,7 @@ use alloc::format;
 use alloc::string::ToString as _;
 
 use super::{Instant, RenderContext, Shutter, gcd_wide};
-use crate::{ImageIndex, ImageRate, VisualError};
+use crate::{Image, ImageIndex, ImageRate, VisualBox, VisualError};
 use visual_testkit::proptest::prelude::{prop_assert, prop_assert_eq};
 
 /// The largest numerator an instant accepts: 2⁹⁶ − 1.
@@ -354,5 +355,103 @@ fn a_render_context_holds_its_rate_and_shutter() {
         (live.rate(), live.shutter()),
         (rate(60, 1), Shutter::CLOSED),
         "closed for live work"
+    );
+}
+
+#[test]
+fn a_context_names_the_instant_of_each_of_its_images() {
+    // Literals computed apart: image 3 at 24000/1001 is 3 × 1001 / 24000 = 1001/8000 s; image 0
+    // is 0; the last index at the largest rate denominator, (2⁶⁴ − 1) × (2³² − 2) / (2³² − 1),
+    // is (2³² + 1) × (2³² − 2) = 2⁶⁴ − 2³² − 2 whole seconds, since 2⁶⁴ − 1 = (2³² − 1)(2³² + 1).
+    // The shutter is no part of an image's instant: a half open context names the same.
+    for shutter in [Shutter::CLOSED, Shutter::HALF] {
+        let ntsc = RenderContext::new(rate(24_000, 1001), shutter);
+        assert_eq!(
+            ntsc.instant_of(ImageIndex(3)),
+            Instant::new(1001, 8000).expect("a valid instant"),
+            "image 3 at 24000/1001"
+        );
+        assert_eq!(ntsc.instant_of(ImageIndex(0)), Instant::ZERO, "image 0");
+        let widest = RenderContext::new(rate(u32::MAX, u32::MAX - 1), shutter);
+        assert_eq!(
+            widest.instant_of(ImageIndex(u64::MAX)),
+            Instant::new((1 << 64) - (1 << 32) - 2, 1).expect("a valid instant"),
+            "the last index at the largest rate denominator"
+        );
+    }
+    // Every rate and index of the matrix, under every shutter of it, against `n × q / p` reduced
+    // on 128 bits, the definition.
+    let mut checked = 0_u32;
+    for &(top, bottom) in &visual_testkit::matrix::IMAGE_RATES {
+        for &(open, period) in &visual_testkit::matrix::SHUTTERS {
+            let context = RenderContext::new(
+                rate(top, bottom),
+                Shutter::new(open, period).expect("a valid shutter"),
+            );
+            for &index in &visual_testkit::matrix::IMAGE_INDICES {
+                let whole = u128::from(index) * u128::from(bottom);
+                let common = gcd_wide(whole, u128::from(top));
+                let at = context.instant_of(ImageIndex(index));
+                assert_eq!(
+                    (at.numerator(), u128::from(at.denominator())),
+                    (whole / common, u128::from(top) / common),
+                    "image {index} at {top}/{bottom}, shutter {open}/{period}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(
+        checked,
+        7 * 4 * 6,
+        "every rate, shutter and index of the matrix"
+    );
+}
+
+/// A box that renders its instant alone, the default temporal support, and writes nothing: the
+/// admission reads its support only.
+#[derive(Debug)]
+struct Still;
+
+impl VisualBox for Still {
+    fn render(&mut self, _at: Instant, _context: &RenderContext, _output: &mut Image) {}
+}
+
+#[test]
+fn a_context_admits_a_box_that_renders_its_instant_alone_only_with_its_shutter_closed() {
+    // Every shutter of the matrix, and the smallest open one, 1/(2³² − 1), at every rate of the
+    // matrix: the closed one admits the box, each open one refuses it naming its own terms.
+    let mut admitted = 0_u32;
+    let mut refused = 0_u32;
+    for &(top, bottom) in &visual_testkit::matrix::IMAGE_RATES {
+        for (numerator, denominator) in visual_testkit::matrix::SHUTTERS
+            .into_iter()
+            .chain([(1, u32::MAX)])
+        {
+            let context = RenderContext::new(
+                rate(top, bottom),
+                Shutter::new(numerator, denominator).expect("a valid shutter"),
+            );
+            let expected = if numerator == 0 {
+                admitted += 1;
+                Ok(())
+            } else {
+                refused += 1;
+                Err(VisualError::PointUnderOpenShutter {
+                    numerator,
+                    denominator,
+                })
+            };
+            assert_eq!(
+                context.admits(&Still),
+                expected,
+                "shutter {numerator}/{denominator} at {top}/{bottom}"
+            );
+        }
+    }
+    assert_eq!(
+        (admitted, refused),
+        (7, 7 * 4),
+        "one closed shutter, four open"
     );
 }

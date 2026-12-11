@@ -1,4 +1,6 @@
+use core::convert::Infallible;
 use core::error::Error as _;
+use core::ops::ControlFlow;
 
 use visual_boxes::{BoxError, Square};
 use visual_core::{
@@ -26,11 +28,7 @@ fn replaced(from: &str, to: &str) -> String {
 fn reads_every_value_of_a_valid_case() {
     let case = parse_case(SMALL).expect("a valid case");
     let rate = ImageRate::new(24_000, 1001).expect("a valid rate");
-    assert_eq!(case.context.rate(), rate, "rate");
-    assert!(
-        case.context.shutter().is_closed(),
-        "a case renders with its shutter closed"
-    );
+    assert_eq!(case.rate, rate, "rate");
     assert_eq!(
         case.size,
         ImageSize::new(17, 9).expect("a valid size"),
@@ -94,6 +92,7 @@ fn renders_the_hash_of_its_images() {
         &mut image,
         |_, rendered| {
             hasher.add(rendered).expect("same size");
+            ControlFlow::<Infallible>::Continue(())
         },
     )
     .expect("a closed shutter");
@@ -104,6 +103,64 @@ fn renders_the_hash_of_its_images() {
         "same hash"
     );
     assert_eq!(hash_case(SMALL), Ok(expected), "the same through hash_case");
+}
+
+#[test]
+fn hands_each_row_of_each_image_until_the_first_refusal() {
+    // SMALL: 5 images of 9 rows of 17 pixels. Every row handed in order, image after image,
+    // equals the hashed images'; a row refused at the 12th call (image 2, row 3) is the last
+    // handed, and its error is the export's.
+    let case = parse_case(SMALL).expect("a valid case");
+    let mut rows = Vec::new();
+    let written = case.rows_with(Image::try_new, &mut |row| {
+        rows.push(
+            row.iter()
+                .map(|value| value.to_bits())
+                .collect::<Vec<u32>>(),
+        );
+        Ok(())
+    });
+    assert_eq!(
+        written.map(|inner| inner.map_err(|error| error.to_string())),
+        Ok(Ok(())),
+        "every row"
+    );
+    let mut expected = Vec::new();
+    let mut square = case.square();
+    let mut image = Image::try_new(case.size()).expect("room for the image");
+    render_sequence(
+        &mut square,
+        &case.context(),
+        case.range(),
+        &mut image,
+        |_, rendered| {
+            expected.extend(rendered.rows().map(|row| {
+                row.iter()
+                    .map(|value| value.to_bits())
+                    .collect::<Vec<u32>>()
+            }));
+            ControlFlow::<Infallible>::Continue(())
+        },
+    )
+    .expect("a closed shutter");
+    assert_eq!(rows.len(), 5 * 9, "each row of each image");
+    assert_eq!(rows, expected, "the case's images, row by row");
+    let mut calls = 0_u32;
+    let refused = case.rows_with(Image::try_new, &mut |row| {
+        calls += 1;
+        assert_eq!(row.len(), 17 * 4, "a row of four values a pixel");
+        if calls == 12 {
+            Err(std::io::Error::other("refused"))
+        } else {
+            Ok(())
+        }
+    });
+    assert_eq!(
+        refused.map(|inner| inner.map_err(|error| error.to_string())),
+        Ok(Err("refused".to_owned())),
+        "the first refusal"
+    );
+    assert_eq!(calls, 12, "no row handed after it");
 }
 
 #[test]

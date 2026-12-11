@@ -18,12 +18,14 @@
 #![deny(clippy::exhaustive_enums)]
 #![deny(clippy::exhaustive_structs)]
 
+use core::convert::Infallible;
 use core::fmt;
+use core::ops::ControlFlow;
 
 use sha2::{Digest, Sha256};
 use visual_core::{
     ColorEncoding, Image, ImageRange, ImageRate, ImageSize, RenderContext, VisualBox, VisualError,
-    render_sequence,
+    render_live_sequence, render_sequence,
 };
 
 /// The values laid out per update of the hasher: 4 KiB on the stack, never the heap.
@@ -179,8 +181,9 @@ impl ImageHasher {
 ///
 /// # Errors
 ///
-/// As [`render_sequence`]: [`VisualError::PointUnderOpenShutter`], before any image, when the
-/// box renders its instant alone and the context's shutter is open.
+/// What `context` does not admit, before any image, as [`render_sequence`]:
+/// [`VisualError::PointUnderOpenShutter`] when the box renders its instant alone and the
+/// context's shutter is open.
 pub fn hash_sequence(
     visual: &mut dyn VisualBox,
     context: &RenderContext,
@@ -188,10 +191,32 @@ pub fn hash_sequence(
     image: &mut Image,
 ) -> Result<ImageHash, VisualError> {
     let mut hasher = ImageHasher::new(context.rate(), image.size(), image.encoding());
-    render_sequence(visual, context, range, image, |_, rendered| {
-        hasher.update(rendered);
-    })?;
+    let ControlFlow::Continue(()) =
+        render_sequence(visual, context, range, image, |_, rendered| {
+            hasher.update(rendered);
+            ControlFlow::<Infallible>::Continue(())
+        })?;
     Ok(hasher.finish())
+}
+
+/// [`hash_sequence`] in the live context of `rate`, which admits every box: it cannot refuse.
+///
+/// The live context has its shutter closed ([`render_live_sequence`]): this is what a caller
+/// that only renders live calls, with no error to handle. The same hash as [`hash_sequence`] in
+/// that context.
+pub fn hash_live_sequence(
+    visual: &mut dyn VisualBox,
+    rate: ImageRate,
+    range: ImageRange,
+    image: &mut Image,
+) -> ImageHash {
+    let mut hasher = ImageHasher::new(rate, image.size(), image.encoding());
+    let ControlFlow::Continue(()) =
+        render_live_sequence(visual, rate, range, image, |_, rendered| {
+            hasher.update(rendered);
+            ControlFlow::<Infallible>::Continue(())
+        });
+    hasher.finish()
 }
 
 #[cfg(test)]

@@ -12,7 +12,7 @@ use visual_core::{
     Shutter, VisualBox, VisualError,
 };
 
-use super::{ImageHash, ImageHasher, Mismatch, SCHEME, hash_sequence};
+use super::{ImageHash, ImageHasher, Mismatch, SCHEME, hash_live_sequence, hash_sequence};
 
 /// The known-answer vectors of the specification, computed independently of every
 /// implementation.
@@ -296,6 +296,27 @@ fn hashes_a_rendered_sequence_as_adding_each_image() {
 /// The live context of `rate`: its shutter closed.
 fn live(rate: ImageRate) -> RenderContext {
     RenderContext::live(rate)
+}
+
+#[test]
+fn hashes_a_live_sequence_as_the_checked_one_in_the_live_context() {
+    // Every rate of the matrix, empty, single and longer ranges, from the first index and later:
+    // the hash of the checked sequence in the rate's live context, which admits every box.
+    let mut image = Image::try_new(size(3, 2)).expect("room for the image");
+    let mut compared = 0_u32;
+    for &(numerator, denominator) in &visual_testkit::matrix::IMAGE_RATES {
+        let rate = ImageRate::new(numerator, denominator).expect("a valid rate");
+        for (first, count) in [(0_u64, 0_u64), (0, 1), (2, 3), (59, 2)] {
+            let range = ImageRange::new(ImageIndex(first), count).expect("a valid range");
+            assert_eq!(
+                Ok(hash_live_sequence(&mut Ramp(0.5), rate, range, &mut image)),
+                hash_sequence(&mut Ramp(0.5), &live(rate), range, &mut image),
+                "{count} images from {first} at {numerator}/{denominator}"
+            );
+            compared += 1;
+        }
+    }
+    assert_eq!(compared, 7 * 4, "every rate of the matrix");
 }
 
 #[test]

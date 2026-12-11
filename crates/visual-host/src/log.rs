@@ -54,8 +54,8 @@ impl Run {
 
     /// The instant of each image of the run, in the order shown.
     pub fn instants(&self) -> impl Iterator<Item = Instant> {
-        let rate = self.context.rate();
-        (self.first.0..=self.last.0).map(move |index| Instant::of_image(rate, ImageIndex(index)))
+        let context = self.context;
+        (self.first.0..=self.last.0).map(move |index| context.instant_of(ImageIndex(index)))
     }
 }
 

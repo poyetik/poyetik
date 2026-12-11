@@ -46,7 +46,10 @@ use std::sync::mpsc;
 
 use visual_boxes::SQUARE_WGSL;
 use visual_boxes::Square;
-use visual_core::{DISPLAY_THRESHOLD_BITS, DISPLAY_WGSL, DisplayImage, Image, ImageSize, Instant};
+use visual_core::{
+    DISPLAY_THRESHOLD_BITS, DISPLAY_WGSL, DisplayImage, Image, ImageSize, Instant, RenderContext,
+    VisualError,
+};
 
 pub mod bench;
 mod safe;
@@ -128,6 +131,9 @@ pub enum GpuError {
         /// The image's height, in pixels.
         height: u32,
     },
+    /// The render context does not admit the box, before any GPU work, as it refuses it on the
+    /// CPU ([`RenderContext::admits`]): the CPU's error, whole.
+    Visual(VisualError),
 }
 
 impl fmt::Display for GpuError {
@@ -142,6 +148,7 @@ impl fmt::Display for GpuError {
                 f,
                 "the display image is not of the size of the image it encodes, {width}x{height}"
             ),
+            Self::Visual(error) => write!(f, "{error}"),
         }
     }
 }
@@ -1018,19 +1025,30 @@ impl GpuSquare {
         &self.driver
     }
 
-    /// Renders `square` at instant `at` into `output` on the GPU: exactly the values the
-    /// CPU reference renders ([`visual_core::VisualBox::render`]), at `output`'s size.
+    /// Renders `square` at instant `at` in `context` into `output` on the GPU.
+    ///
+    /// Exactly the values the CPU reference renders ([`visual_core::VisualBox::render`]), at
+    /// `output`'s size, once `context` admits the square, as every entry that renders in a
+    /// context checks ([`RenderContext::admits`]), so that the GPU and the CPU refuse alike.
     ///
     /// # Errors
     ///
-    /// Returns [`GpuError::Refused`] when the GPU refuses the work on an intact device (a
-    /// buffer beyond its limits, memory it cannot hold) or its error scopes do not answer
-    /// at once, [`GpuError::Lost`] when the device is lost (destroyed, or by its driver) and
-    /// does not give the pixels back, or an error was caught on it, and
-    /// [`GpuError::NotRead`] when an intact one does not; `output` then holds the bands
-    /// rendered before, possibly all.
-    pub fn render(&self, square: &Square, at: Instant, output: &mut Image) -> Result<(), GpuError> {
-        self.timed_render(square, at, output).map(drop)
+    /// Returns [`GpuError::Visual`] with what `context` does not admit, before any GPU work,
+    /// `output` untouched: [`VisualError::PointUnderOpenShutter`] under an open shutter, the
+    /// square rendering its instant alone. Otherwise [`GpuError::Refused`] when the GPU refuses
+    /// the work on an intact device (a buffer beyond its limits, memory it cannot hold) or its
+    /// error scopes do not answer at once, [`GpuError::Lost`] when the device is lost
+    /// (destroyed, or by its driver) and does not give the pixels back, or an error was caught
+    /// on it, and [`GpuError::NotRead`] when an intact one does not; `output` then holds the
+    /// bands rendered before, possibly all.
+    pub fn render(
+        &self,
+        square: &Square,
+        at: Instant,
+        context: &RenderContext,
+        output: &mut Image,
+    ) -> Result<(), GpuError> {
+        self.timed_render(square, at, context, output).map(drop)
     }
 
     /// [`GpuSquare::render`], and the time the GPU's work took by its own clock, in
@@ -1047,8 +1065,10 @@ impl GpuSquare {
         &self,
         square: &Square,
         at: Instant,
+        context: &RenderContext,
         output: &mut Image,
     ) -> Result<Option<f64>, GpuError> {
+        context.admits(square).map_err(GpuError::Visual)?;
         let mut rendered = Ok(None);
         let refused = scoped(&self.device, &mut || {
             rendered = self.render_bands(square, at, output);
