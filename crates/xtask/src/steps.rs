@@ -1551,8 +1551,9 @@ pub const MUTANT_TIMEOUT_FLOOR: usize = 20;
 /// both scaled by `jobs`.
 ///
 /// Why scaled: the baseline runs alone, a mutant's tests share the processors with the
-/// other jobs. A job is either building, its builds sharing the processors' tokens of
-/// cargo-mutants' jobserver with every other build, or testing, each test run (nextest's,
+/// other jobs. A job is either building, its builds sharing the tokens of
+/// cargo-mutants' jobserver with every other build (the machine's threads, or the cap of
+/// [`JOBS_VARIABLE`](crate::JOBS_VARIABLE), [`capped_args`](crate::capped_args)), or testing, each test run (nextest's,
 /// [`MUTANT_TEST_TOOL`]) running as many tests at once as there are processors; so at most
 /// `jobs` test runs' worth of work wants the processors at once, and under no outside load a test runs about `jobs` times
 /// slower than alone at most (a model, not a bound: a timeout it gets wrong fails the
