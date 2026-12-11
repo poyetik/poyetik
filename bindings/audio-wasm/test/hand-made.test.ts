@@ -1,6 +1,11 @@
 import { expect, test } from "vitest";
-import { ABI_VERSION } from "../ts/abi.ts";
 import { ALTERNATE_SLOT, COUNT_SLOT, engineFunctions, FREE_ADDRESS, handMadeBytes, handMadeModule, INPUT_ADDRESS, REPORT_ADDRESS, sameBody, type HandMadeBody } from "./fixtures.ts";
+
+/**
+ * The interface's identity and version a hand-made module answers by default, written as the
+ * fact it is ("PY" and version 6), never read from the code that answers it.
+ */
+const INTERFACE = 0x5059_0006;
 
 /** Calls the export `name` of `instance` with no argument, as JavaScript receives its answer. */
 function answer(instance: WebAssembly.Instance, name: string): unknown {
@@ -10,8 +15,12 @@ function answer(instance: WebAssembly.Instance, name: string): unknown {
 
 test("encodes every answer an i32 holds, each sign at the edges of LEB128's bytes", () => {
   // The edges of signed LEB128: 63 and -64 in one byte, 64 and -65 in two, 8191 and -8192 in
-  // two, 8192 and -8193 in three; and the ends of the type.
-  const answers = [0, 1, -1, 63, -64, 64, -65, 8191, -8192, 8192, -8193, 2 ** 31 - 1, -(2 ** 31)];
+  // two, 8192 and -8193 in three, 2^20 - 1 and -2^20 in three, 2^20 and -2^20 - 1 in four,
+  // 2^27 - 1 and -2^27 in four, 2^27 and -2^27 - 1 in five; and the ends of the type.
+  const answers = [
+    0, 1, -1, 63, -64, 64, -65, 8191, -8192, 8192, -8193, 2 ** 20 - 1, -(2 ** 20), 2 ** 20, -(2 ** 20) - 1, 2 ** 27 - 1, -(2 ** 27), 2 ** 27, -(2 ** 27) - 1, 2 ** 31 - 1,
+    -(2 ** 31),
+  ];
   for (const value of answers) {
     const functions = engineFunctions({ engine_channels: { i32: value } });
     const instance = new WebAssembly.Instance(handMadeModule({ memory: true, functions }), {});
@@ -44,14 +53,14 @@ test("imports one function from env, f, and exports each of its own after it", (
   const imports = handMadeModule({ memory: true, imports: true, functions: engineFunctions() });
   expect(WebAssembly.Module.imports(imports)).toStrictEqual([{ module: "env", name: "f", kind: "function" }]);
   const instance = new WebAssembly.Instance(imports, { env: { f: () => undefined } });
-  expect([answer(instance, "engine_abi_version"), answer(instance, "engine_lookahead_pending")]).toStrictEqual([ABI_VERSION, 0]);
+  expect([answer(instance, "engine_abi_version"), answer(instance, "engine_lookahead_pending")]).toStrictEqual([INTERFACE, 0]);
 });
 
 test("imports nothing unless asked (imports: false does not compile, test/types/hand-made-imports.ts)", () => {
   const module = handMadeModule({ memory: true, functions: engineFunctions() });
   expect(WebAssembly.Module.imports(module)).toStrictEqual([]);
   const instance = new WebAssembly.Instance(module, {});
-  expect([answer(instance, "engine_abi_version"), answer(instance, "engine_lookahead_pending")]).toStrictEqual([ABI_VERSION, 0]);
+  expect([answer(instance, "engine_abi_version"), answer(instance, "engine_lookahead_pending")]).toStrictEqual([INTERFACE, 0]);
 });
 
 test("gives each function the body named for it, and every other its default answer", () => {
