@@ -866,6 +866,22 @@ mod tests {
         (value - libm::floor(value)).smaller(libm::ceil(value) - value) > moved
     }
 
+    /// The bound of the steady need: 0 where the steady peak, moved by its bound `moved`, lies
+    /// below the ceiling `limit` by more than the ceiling's own bound, the need then exactly
+    /// zero on either side (as `least` and the onset's decision, both needs zero, take it);
+    /// `bound` otherwise.
+    fn steady_need_bound(
+        (peak, moved): (f64, f64),
+        (limit, ceiling_bound): (f64, f64),
+        bound: f64,
+    ) -> f64 {
+        if peak + moved + ceiling_bound < limit {
+            0.0_f64
+        } else {
+            bound
+        }
+    }
+
     /// The onset's need against the steady one, when either may be above zero: unsound when
     /// they lie apart by no more than `bound`, the sum of their bounds, so that the rounding
     /// could reverse which is larger.
@@ -990,9 +1006,16 @@ mod tests {
         }
         let onset_bound = need_bound(&bounds, bounds.peak);
         let steady = need(magnitude * high);
-        let steady_bound = need_bound(
-            &bounds,
-            magnitude * bounds.gain + 2.0_f64 * UNIT * magnitude * high,
+        let steady_bound = steady_need_bound(
+            (
+                magnitude * high,
+                magnitude * bounds.gain + 2.0_f64 * UNIT * magnitude * high,
+            ),
+            (limit, bounds.ceiling),
+            need_bound(
+                &bounds,
+                magnitude * bounds.gain + 2.0_f64 * UNIT * magnitude * high,
+            ),
         );
         let margin = lookahead * MARGIN_PER_FRAME;
         let error = |format| control_error(&interpolator, input, format, lookahead);
@@ -1600,6 +1623,28 @@ mod tests {
         );
         assert_eq!(margin_decision(true, true, "binary64"), None);
         assert_eq!(margin_decision(false, false, "binary64"), None);
+    }
+
+    /// The steady need's bound: 0 where the steady peak lies below the ceiling by more than
+    /// both bounds, the need exactly zero, its bound otherwise, the sum on the boundary
+    /// included (a declared extension of catch-up run 10's C30a: without it, the fast stage's
+    /// frames of a sine whose steady sine needs nothing took the steady need's bound over a
+    /// target as small as the error).
+    #[test]
+    fn takes_a_steady_need_provably_zero_as_exact() {
+        assert_eq!(
+            steady_need_bound((0.5_f64, 0.125_f64), (1.0_f64, 0.25_f64), 0.375_f64).to_bits(),
+            0.0_f64.to_bits()
+        );
+        // On the boundary: 0.5 + 0.25 + 0.25 reaches the ceiling.
+        assert_eq!(
+            steady_need_bound((0.5_f64, 0.25_f64), (1.0_f64, 0.25_f64), 0.375_f64).to_bits(),
+            0.375_f64.to_bits()
+        );
+        assert_eq!(
+            steady_need_bound((1.5_f64, 0.25_f64), (1.0_f64, 0.25_f64), 0.375_f64).to_bits(),
+            0.375_f64.to_bits()
+        );
     }
 
     /// The slow keep's own error raised to the frames settled, at a long window, 330 frames

@@ -22,14 +22,15 @@ function input48k(frequency: number, amplitude: number, phase: number, frames: n
 }
 
 describe("the limited-settling vectors' generator", () => {
-  test("chooses three sines per rate and detector, the four slow releases, then one refusal of each kind, each named once", () => {
+  test("chooses three sines per rate and detector, the five slow releases, then one refusal of each kind, each named once", () => {
     const all = chosen(RATES);
-    expect(all).toHaveLength(RATES.length * 3 * 3 + 4 + 5);
+    expect(all).toHaveLength(RATES.length * 3 * 3 + 5 + 5);
     expect(BY_NAME.size).toBe(all.length);
-    expect(all.slice(-9).map((choice) => [choice.name, choice.frames])).toStrictEqual([
+    expect(all.slice(-10).map((choice) => [choice.name, choice.frames])).toStrictEqual([
       ["48000-standard-slow-release-from-its-peak-1.5ms", undefined],
       ["48000-standard-slow-release-above-steady-from-its-peak-1.5ms", undefined],
       ["8000-mastering-slow-release-above-steady-from-its-peak-5ms", undefined],
+      ["44100-precise-slow-release-from-its-peak-1.5ms", undefined],
       ["44100-precise-slow-release-above-steady-from-its-peak-1.5ms", undefined],
       ["refused-dc", 4000],
       ["refused-nyquist", 4000],
@@ -42,6 +43,7 @@ describe("the limited-settling vectors' generator", () => {
     expect(named("48000-standard-slow-release-from-its-peak-1.5ms").input).toStrictEqual({ rate: 48_000, detector: "standard", lookahead_ms: 1.5, frequency: 1000, amplitude: 0.875, phase: Math.PI / 2 });
     expect(named("48000-standard-slow-release-above-steady-from-its-peak-1.5ms").input).toStrictEqual({ rate: 48_000, detector: "standard", lookahead_ms: 1.5, frequency: 1000, amplitude: 0.890625, phase: Math.PI / 2 });
     expect(named("8000-mastering-slow-release-above-steady-from-its-peak-5ms").input).toStrictEqual({ rate: 8000, detector: "mastering", lookahead_ms: 5, frequency: 1000, amplitude: 0.90625, phase: Math.PI / 2 });
+    expect(named("44100-precise-slow-release-from-its-peak-1.5ms").input).toStrictEqual({ rate: 44_100, detector: "precise", lookahead_ms: 1.5, frequency: 1000, amplitude: 0.875, phase: Math.PI / 2 });
     expect(named("44100-precise-slow-release-above-steady-from-its-peak-1.5ms").input).toStrictEqual({ rate: 44_100, detector: "precise", lookahead_ms: 1.5, frequency: 1000, amplitude: 0.884765625, phase: Math.PI / 2 });
   });
 
@@ -186,7 +188,7 @@ describe("the limited-settling vectors' generator", () => {
     expect(lowest(169_667)).toStrictEqual(["169667-standard-lowest-0.5ms", "169667-precise-lowest-0.5ms", "169667-mastering-lowest-0.5ms"]);
   });
 
-  test("writes, for one rate, its nine cases, the four slow releases and the five refusals, each planned by the oracle and read back as written", () => {
+  test("writes, for one rate, its nine cases, the five slow releases and the five refusals, each planned by the oracle and read back as written", () => {
     const vectors = readVectors(settlingVectors({ sample_rates: [8000] }));
     const names = vectors.map((vector): unknown => (typeof vector === "object" && vector !== null ? Reflect.get(vector, "name") : undefined));
     expect(names).toStrictEqual([
@@ -202,6 +204,7 @@ describe("the limited-settling vectors' generator", () => {
       "48000-standard-slow-release-from-its-peak-1.5ms",
       "48000-standard-slow-release-above-steady-from-its-peak-1.5ms",
       "8000-mastering-slow-release-above-steady-from-its-peak-5ms",
+      "44100-precise-slow-release-from-its-peak-1.5ms",
       "44100-precise-slow-release-above-steady-from-its-peak-1.5ms",
       "refused-dc",
       "refused-nyquist",
