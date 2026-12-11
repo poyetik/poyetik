@@ -1045,8 +1045,9 @@ pub enum GpuDriver {
 /// target, so that a job can test another's build ([`TARGET_DIR_UNDER_MUTANTS`]). The
 /// preflight refuses it before any work, for the steps of its own run; every step that
 /// starts cargo-mutants refuses it again where it would start them, so that a command that
-/// reads its steps in a later run (`check --native`, its parts read after its preflight) or
-/// runs every step whatever fails (`check --full`) starts no mutant under it either.
+/// reads its steps in a later run (`check --native`, which refuses it once its parts are
+/// read, before any of them runs) or runs every step whatever fails (`check --full`) starts
+/// no mutant under it either.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MutationRun {
     /// One of its steps starts cargo-mutants ([`Action::starts_cargo_mutants`](crate::Action::starts_cargo_mutants)).

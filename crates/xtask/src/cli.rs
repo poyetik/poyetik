@@ -7,7 +7,10 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::{
-    actions::{committed, git_output, pre_push, read_file, run_steps, run_steps_then, say},
+    actions::{
+        committed, git_output, pre_push, read_file, run_steps, run_steps_then, say,
+        unshared_targets,
+    },
     apt::apt_install,
     changes::{native_parts, rust_test_code, spent_base},
     commits::{ci_outputs, ci_parts, commit_msg_gate},
@@ -966,7 +969,8 @@ pub fn cli(
                 if parts.is_empty() {
                     say(out, NOTHING_NATIVE)
                 } else {
-                    run_steps(&native_steps(&parts), runner, out)
+                    let steps = native_steps(&parts);
+                    unshared_targets(&steps, runner).and_then(|()| run_steps(&steps, runner, out))
                 }
             }),
         Task::CheckLight => light(runner, out),
