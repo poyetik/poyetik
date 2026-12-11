@@ -771,6 +771,121 @@ fn measures_at_the_longest_length() {
     );
 }
 
+/// `sin(π·r/q)`, `r` being `turns` and `q` `period` (above zero), computed apart from the
+/// measurement: `r` reduced modulo `2q` and folded by the sine's symmetries in integers, exactly, to an angle of `[0, π/4]`,
+/// whose sine or cosine `libm` takes. The angle is within three roundings (`π`, the product,
+/// the quotient) of its value, relatively, and on `[0, π/4]` a relative error `e` of the
+/// angle moves the sine and the cosine by at most `e` relatively (`x·cot x` and `x·tan x`
+/// are at most 1 there), so with `libm`'s rounding the result is within `4·2^-53` of
+/// `sin(π·r/q)`, relatively.
+///
+/// Its integers stay far below `u32::MAX` at the test's values (`turns` below 2^20, `period`
+/// below 2^17), so their saturating operations are exact.
+fn sin_pi(turns: u32, period: u32) -> f64 {
+    let turn = turns.rem_euclid(period.saturating_mul(2));
+    let (negative, half) = if turn >= period {
+        (true, turn.saturating_sub(period))
+    } else {
+        (false, turn)
+    };
+    let folded = half.min(period.saturating_sub(half));
+    let value = if folded.saturating_mul(4) <= period {
+        libm::sin(core::f64::consts::PI * f64::from(folded) / f64::from(period))
+    } else {
+        libm::cos(
+            core::f64::consts::PI * f64::from(period.saturating_sub(folded.saturating_mul(2)))
+                / f64::from(period.saturating_mul(2)),
+        )
+    };
+    if negative { -value } else { value }
+}
+
+/// `cos(π·r/q)`, as [`sin_pi`] computes `sin(π·r/q + π/2)`, to the same bound.
+fn cos_pi(turns: u32, period: u32) -> f64 {
+    sin_pi(
+        turns.saturating_mul(2).saturating_add(period),
+        period.saturating_mul(2),
+    )
+}
+
+/// The conditioning of the sine fit (DC, and the cosine and the sine of the fundamental) over
+/// `frames` frames of a fundamental of `cycles / period` of the rate, computed apart from the
+/// measurement from closed forms, and the tolerance of the measurement's against it.
+///
+/// With `θ = 2π·cycles/period` and `N = frames`, the fit's scaled Gram matrix less the
+/// identity has the entries `√2/N·Σcos nθ` and `√2/N·Σsin nθ` (DC with the cosine and the
+/// sine), `1/N·Σcos 2nθ` and `-1/N·Σcos 2nθ` (the cosine's and the sine's diagonals),
+/// `1/N·Σsin 2nθ` (the cosine with the sine), and 0 (DC's diagonal); each sum over
+/// `n < N` of `cos nα` or `sin nα` is Dirichlet's, `sin(Nα/2)·cos((N - 1)α/2) / sin(α/2)` or
+/// with `sin((N - 1)α/2)`. The conditioning is the largest sum of a row's absolute values.
+///
+/// The tolerance adds two bounds:
+/// - the measurement's: each value of its basis within `2^-47` of its exact value (its phase
+///   within `2^-51` of a cycle, `cycles`, times `2π < 8`, and `libm`'s and the product's
+///   roundings), so each product of two within `3·2^-47`, each entry (a compensated sum of
+///   `N` products times `2/N` or `√2/N`, and its roundings) within `7·2^-47`, and a row of
+///   three entries within `22·2^-47` with its additions;
+/// - this reference's: each sine and cosine within `4·2^-53` relatively ([`sin_pi`]), so
+///   each Dirichlet sum within `14·2^-53` (three values, a product and a quotient), each
+///   entry within `17·2^-53` (the factor `√2` and the division by `N`), and a row within
+///   `21·2^-53` of the conditioning, relatively.
+fn sine_fit_conditioning(frames: u32, cycles: u32, period: u32) -> (f64, f64) {
+    assert!(
+        !cycles.is_multiple_of(period) && !cycles.saturating_mul(2).is_multiple_of(period),
+        "Dirichlet's quotients need the fundamental off DC and Nyquist"
+    );
+    let sums = |turns: u32| {
+        let (head, tail, base) = (
+            sin_pi(frames.saturating_mul(turns), period),
+            frames.saturating_sub(1).saturating_mul(turns),
+            sin_pi(turns, period),
+        );
+        (
+            head * cos_pi(tail, period) / base,
+            head * sin_pi(tail, period) / base,
+        )
+    };
+    let length = f64::from(frames);
+    let ((cosines, sines), (doubled_cosines, doubled_sines)) =
+        (sums(cycles), sums(cycles.saturating_mul(2)));
+    let (with_cosine, with_sine) = (
+        core::f64::consts::SQRT_2 * cosines / length,
+        core::f64::consts::SQRT_2 * sines / length,
+    );
+    let (diagonal, coupled) = (doubled_cosines / length, doubled_sines / length);
+    let conditioning = [
+        with_cosine.abs() + with_sine.abs(),
+        with_cosine.abs() + diagonal.abs() + coupled.abs(),
+        with_sine.abs() + coupled.abs() + diagonal.abs(),
+    ]
+    .into_iter()
+    .max_by(f64::total_cmp)
+    .unwrap_or_default();
+    let tolerance =
+        22.0_f64 * libm::exp2(-47.0_f64) + 21.0_f64 * libm::exp2(-53.0_f64) * conditioning;
+    (conditioning, tolerance)
+}
+
+/// Asserts that `outcome` is the sine fit's refusal, `Unresolvable`, with a conditioning
+/// within `tolerance` of `expected`, itself above the limit by more than the tolerance.
+fn assert_unresolvable<T: core::fmt::Debug>(
+    outcome: &Result<T, MeasureError>,
+    (expected, tolerance): (f64, f64),
+    case: &str,
+) {
+    assert!(
+        expected - tolerance > CONDITIONING_MAX,
+        "{case}: {expected} computed apart, above the limit"
+    );
+    match outcome {
+        Err(MeasureError::Unresolvable { conditioning }) => assert!(
+            (conditioning - expected).abs() <= tolerance,
+            "{case}: {conditioning}, {expected} computed apart"
+        ),
+        other => panic!("{case}: {other:?}"),
+    }
+}
+
 #[test]
 fn refuses_what_it_cannot_measure() {
     let tone = sine(64, 0.1_f64, 1.0_f64, 0.0_f64);
@@ -793,12 +908,23 @@ fn refuses_what_it_cannot_measure() {
             "{fundamental}"
         );
     }
-    assert!(
-        at(3_999.0_f64).is_ok()
-            || matches!(at(3_999.0_f64), Err(MeasureError::Unresolvable { .. })),
-        "just below Nyquist"
+    // Just below Nyquist, past the range's check: over 64 frames the sine of the fundamental
+    // nearly vanishes (`sin nθ` near 0 at every frame), so the fit is refused, its
+    // conditioning computed apart above the limit (accepted over a whole number of periods,
+    // `refuses_components_it_cannot_tell_apart`).
+    assert_unresolvable(
+        &at(3_999.0_f64),
+        sine_fit_conditioning(64, 3_999, 8_000),
+        "just below Nyquist",
     );
-    assert!(at(800.0_f64).is_ok(), "inside");
+    // Inside: DC and the fundamental model the sine exactly, its amplitude 1 within the
+    // floor (as `measures_at_the_longest_length`).
+    let inside = at(800.0_f64).expect("inside");
+    assert!(
+        (inside.fundamental - 1.0_f64).abs() <= inside.sine.floor,
+        "inside: {}",
+        inside.fundamental
+    );
     assert_eq!(
         measure(&[], rate(8_000), 800.0_f64),
         Err(MeasureError::NoSamples),
@@ -819,26 +945,27 @@ fn refuses_what_it_cannot_measure() {
         }),
         "fewer frames than DC, a cosine and a sine"
     );
-    assert!(
-        matches!(
-            measure(&tone[..3], rate(8_000), 800.0_f64),
-            Err(MeasureError::Unresolvable { .. })
-        ),
-        "as many frames as unknowns, too few to tell them apart"
+    assert_unresolvable(
+        &measure(&tone[..3], rate(8_000), 800.0_f64),
+        sine_fit_conditioning(3, 1, 10),
+        "as many frames as unknowns, too few to tell them apart",
     );
     assert_eq!(
         measure(&[0.0_f64; 64], rate(8_000), 800.0_f64),
         Err(MeasureError::NoFundamental { amplitude: 0.0_f64 }),
         "silence"
     );
-    // DC only: the fitted fundamental is rounding noise, below the floor.
-    assert!(
-        matches!(
-            measure(&[0.5_f64; 64], rate(8_000), 800.0_f64),
-            Err(MeasureError::NoFundamental { .. })
+    // DC only: the fundamental's exact coefficients are 0, so its fitted amplitude is within
+    // the measurement's error, `FLOOR · (peak + Σ|c|)` (`spec/measurements.md`, "Error of the
+    // measurements"): the peak 0.5, and `Σ|c|` the DC's 0.5 and the noise, each coefficient
+    // within that bound itself, so within `FLOOR · (1 + 3·FLOOR)` in all.
+    match measure(&[0.5_f64; 64], rate(8_000), 800.0_f64) {
+        Err(MeasureError::NoFundamental { amplitude }) => assert!(
+            amplitude <= FLOOR * (1.0_f64 + 3.0_f64 * FLOOR),
+            "a constant: {amplitude}"
         ),
-        "a constant"
-    );
+        other => panic!("a constant: {other:?}"),
+    }
 }
 
 #[test]
@@ -846,12 +973,11 @@ fn refuses_components_it_cannot_tell_apart() {
     // 1024 frames at 48 kHz: a bin is 46.9 Hz. At 0.06 bin from DC, the sine's cosine and
     // DC are nearly the same function.
     let near = sine(1_024, 3.0_f64 / 48_000.0_f64, 1.0_f64, 0.0_f64);
-    match measure(&near, rate(48_000), 3.0_f64) {
-        Err(MeasureError::Unresolvable { conditioning }) => {
-            assert!(conditioning > CONDITIONING_MAX, "{conditioning}");
-        }
-        other => panic!("{other:?}"),
-    }
+    assert_unresolvable(
+        &measure(&near, rate(48_000), 3.0_f64),
+        sine_fit_conditioning(1_024, 3, 48_000),
+        "0.06 bin from DC",
+    );
     // Ten bins from DC, they are told apart, with a conditioning far below the limit.
     let apart = sine(1_024, 10.0_f64 / 1_024.0_f64, 1.0_f64, 0.0_f64);
     let measured = measure(&apart, rate(48_000), 468.75_f64).expect("resolvable");
@@ -1225,12 +1351,11 @@ fn accepts_a_conditioning_of_one_half_and_no_more() {
         (coefficients[0] - 2.0_f64).abs() < 1e-15_f64,
         "{coefficients:?}"
     );
+    // Just above: `Ĝ - 1 = 0.5 + 2^-52` exactly (a difference of two values within a factor
+    // 2 of each other is exact, Sterbenz), refused with that conditioning to the bit.
     let above = 1.5_f64 + libm::exp2(-52.0_f64);
     assert!(
-        matches!(
-            solve(&[sum_of(above)], &[sum_of(3.0_f64)], &[1.0_f64]),
-            Err(MeasureError::Unresolvable { .. })
-        ),
+        matches!(solve(&[sum_of(above)], &[sum_of(3.0_f64)], &[1.0_f64]), Err(MeasureError::Unresolvable { conditioning: refused }) if refused.to_bits() == (0.5_f64 + libm::exp2(-52.0_f64)).to_bits()),
         "just above"
     );
     // Two coupled unknowns, scaled: `G = [[4, 1], [1, 1]]`, scales 1/2 and 1: `Ĝ = [[1,
