@@ -543,8 +543,10 @@ pub struct TruePeakLimiter<S: Sample> {
     slow_attack: Binary64,
     /// The control path, over the window of the lookahead in force.
     path: Path,
-    /// The step of the newest need that is not zero, 0 before any: `maximum + 2` frames
-    /// after it, no window of any lookahead holds a need.
+    /// The step of the newest need that is not zero; 0 before any, and from a release or an
+    /// adaptivity of another pace set at rest on ([`Self::set`]), the limiter then being as one
+    /// that never needed a reduction (every state zero, and staying so under any pace until a
+    /// need). `maximum + 2` frames after a need, no window of any lookahead holds one.
     loud: u64,
     /// The step of the frame before the release and the adaptivity in force took effect (0
     /// when built): from the frame after it on, every release stage decays at their pace
@@ -918,8 +920,8 @@ impl<S: Sample> TruePeakLimiter<S> {
             .advance(entering, self.step, self.keep_fast, self.slow_attack)
     }
 
-    /// Puts the lookahead asked for in force if the frame before this one, `before`, left
-    /// the limiter at rest: it never needed a reduction, or [`rest_frames`] frames have passed
+    /// Puts the lookahead asked for in force if the frame before this one left the limiter
+    /// at rest: it never needed a reduction, or [`rest_frames`] frames have passed
     /// since the later of its newest need and the frame before the release in force took
     /// effect, a count whose slack over the decay of every release stage covers the maximum
     /// window twice, the frames a hold and a window's released reductions outlast a need.
