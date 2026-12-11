@@ -370,7 +370,7 @@ function parseChannel(value: unknown, rate: number, where: string): ChannelExpec
   return kind === "limited" ? { limited: parsed } : { sine: parsed };
 }
 
-/** The most cables a sine of an expectation may be summed from ({@link parseSine}): the additions' rounding grows with the square of their count. */
+/** The most cables a sine of an expectation may be summed from ({@link parseSine}): the additions' bound, a majorant of every order, grows with the square of their count. */
 export const MAX_CABLES = 64;
 
 /**

@@ -159,27 +159,36 @@ export function sineErrorBound(amplitude: number, frames: number, format: Render
 
 /**
  * The largest distance from the ideal sine of a sum of `cables` full-scale sines of one
- * frequency and phase, each from its own sine box, summed in the engine's order (the first
- * cable's samples, then each other added, `spec/engine-design.md`, decision 28), over `frames`
- * samples of a render of `format`. Derived, with `k = cables ≥ 2`, `u_c` the unit roundoff of the
- * precision the render computes in (2^-53 in binary64, also when given as binary32; 2^-24 in
- * binary32), and `acc` the accumulation and evaluation term of {@link sineErrorBound}:
+ * frequency and phase, each from its own sine box, summed in the engine's order (term `k` to lane
+ * `k mod 16`, the lanes then combined by a fixed pairwise tree, `spec/engine-design.md`,
+ * decision 28), over `frames` samples of a render of `format`. The bound holds for every order
+ * of two-input additions, that one among them. Derived, with `k = cables ≥ 2`, `u_c` the unit
+ * roundoff of the precision the render computes in (2^-53 in binary64, also when given as
+ * binary32; 2^-24 in binary32), and `acc` the accumulation and evaluation term of
+ * {@link sineErrorBound}:
  *
  * - each cable: a sine box at full scale, no gain: binary64, 2^-54 + `acc`; binary32, the
  *   angle, `sinf` and its rounding, 2^-22 + 2^-33 + 2^-25 + `acc` (the gain's rounding of
  *   {@link sineErrorBound} does not apply); `k` of them, each counted whole;
- * - the additions: the first two cables sum exactly (a doubling), and the sum of the first `j`,
- *   `j` from 3 to `k`, at most `j·(1 + e)` in magnitude (`e` a cable's error), rounds by at
- *   most `u_c` of it: `u_c·(1 + e)·(3 + 4 + … + k)`;
- * - given as binary32: the sum rounded to binary32 at delivery, half an ulp of `k`'s power of
- *   two, `2^(⌈log2 k⌉ − 25)`;
+ * - the additions: any order is a tree of `k − 1` additions over the `k` cables (decision 28's
+ *   additions of -0 that start its lanes are exact, and add nothing). An addition summing
+ *   `m` cables is at most `m·(1 + e)` in magnitude (`e` a cable's error): each cable is at most
+ *   `1 + e`, and rounding is monotone with `m ≤ 64` representable, so a rounded partial sum
+ *   never exceeds the bound of its exact one; it rounds by at most `u_c` of it. The additions'
+ *   counts `m` sum to the cables' depths, which the chain makes largest, `2 + 3 + … + k`; and
+ *   every tree has an addition of two cables, which are equal, so that addition is an exact
+ *   doubling: `u_c·(1 + e)·(3 + 4 + … + k)` in all, for decision 28's tree as for any other;
+ * - given as binary32: the sum rounded to binary32 at delivery. The sum never exceeds `k` in
+ *   magnitude, and only `k` itself, exact, reaches `2^⌈log2 k⌉`, so it rounds within half an ulp
+ *   of the binade below that power, `2^(⌈log2 k⌉ − 25)`;
  * - a value flushed to zero below the smallest normal of its format errs by less than that
  *   normal (2^-1022 in binary64, 2^-126 in binary32), within each absolute term above (each
  *   cable's, at least 2^-54, and the delivery's): no term of its own.
  *
- * `signal.test.ts`, "rounds the sum of cables within its term", sums binary32 sines in the
- * engine's order and holds every sum's distance from `k` times the sine within the additions'
- * term.
+ * `signal.test.ts`, "rounds the sum of cables in decision 28's order within its term", sums
+ * binary32 samples in [−1, 1], the edges included, through a literal model of decision 28's
+ * order and holds every sum's distance from `k` times the sample within the additions' term;
+ * the engine's own order is held to the rule by `ordered_sum`'s tests in `audio-core`.
  */
 export function summedSineErrorBound(cables: number, frames: number, format: RenderFormat): number {
   const accumulated = accumulationTerm(frames);

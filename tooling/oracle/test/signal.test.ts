@@ -299,27 +299,73 @@ test.each([...EXACT_NEAR_FOUR_PI])("computes the exact sine near 4π at %d Hz, a
   expect(Math.abs(plain - value)).toBeGreaterThan(2 ** -60);
 });
 
-test("rounds the sum of cables within its term", () => {
-  // Binary32 sines summed in the engine's order, the first cable's sample then each other
-  // added, each sum rounded to binary32; k·s is exact in binary64 (24 bits and at most 6 more),
+/**
+ * The sum of `terms` in the reduction order of `spec/engine-design.md`, decision 28, each sum
+ * rounded to binary32, written literally from the rule and apart from the engine and from
+ * `bindings/audio-wasm`'s copy, which this package does not read: term `k` goes to lane
+ * `k mod 16`, each lane summing its terms in increasing `k` from -0; then lane `i` with lane
+ * `i + 8`, then `i + 4`, `i + 2`, `i + 1`.
+ */
+function reductionOrder32(terms: readonly number[]): number {
+  const lanes = Array.from({ length: 16 }, () => -0);
+  terms.forEach((term, index) => {
+    lanes[index % 16] = Math.fround((lanes[index % 16] ?? Number.NaN) + term);
+  });
+  for (const half of [8, 4, 2, 1]) {
+    for (let lane = 0; lane < half; lane += 1) {
+      lanes[lane] = Math.fround((lanes[lane] ?? Number.NaN) + (lanes[lane + half] ?? Number.NaN));
+    }
+  }
+  return lanes[0] ?? Number.NaN;
+}
+
+/** The sum of `terms` from the first, each other added in turn, rounded to binary32: an order decision 28 rejects. */
+function sequentialSum32(terms: readonly number[]): number {
+  return terms.slice(1).reduce((sum, term) => Math.fround(sum + term), terms[0] ?? Number.NaN);
+}
+
+test("sums in decision 28's order, which differs from the sequential sum", () => {
+  // 0.5 + 2^-24 is exact in binary32 (24 bits). Five of them, worked by hand: the lanes hold one
+  // each; lane 0 with lane 4 doubles exactly (1 + 2^-23); then lane 0 with lane 2,
+  // 1.5 + 3·2^-24, rounds its tie to even, up to 1.5 + 2^-22, and lane 1 with lane 3 doubles;
+  // the last step, 2.5 + 3·2^-23, rounds its tie to even, up to 2.5 + 2^-21. In sequence, the
+  // sum of three is the same 1.5 + 2^-22, then the sums of four and five drop their 2^-24:
+  // 2.5 + 2^-22.
+  const sample = 0.5 + 2 ** -24;
+  expect(reductionOrder32(Array.from({ length: 5 }, () => sample))).toBe(2.5 + 2 ** -21);
+  expect(sequentialSum32(Array.from({ length: 5 }, () => sample))).toBe(2.5 + 2 ** -22);
+  // Past 16 cables a lane holds two terms: seventeen differ as well.
+  const seventeen = Array.from({ length: 17 }, () => sample);
+  expect(reductionOrder32(seventeen)).not.toBe(sequentialSum32(seventeen));
+  // Lanes with one term are copied, empty ones left out: one cable is its sample, -0 included.
+  expect(Object.is(reductionOrder32([-0]), -0)).toBe(true);
+  expect(reductionOrder32([sample])).toBe(sample);
+});
+
+test("rounds the sum of cables in decision 28's order within its term", () => {
+  // Binary32 samples in [-1, 1], as a sine box gives, k of one sample summed in decision 28's
+  // order, each sum rounded to binary32; k·s is exact in binary64 (24 bits and at most 6 more),
   // so each distance is exact. The additions' term, `2^-24·(3 + … + k)` of a full-scale sine,
-  // holds every one, and the sum of three already rounds (a control that the sums are read).
+  // a majorant of every order (`summedSineErrorBound`), holds every one. The edges: ±1, the
+  // zeros and the smallest normal. Controls: the sum of three already rounds, and the order
+  // read differs from the sequential sum at some count and sample.
   const draw = splitMix(0x5eedn);
-  const samples = Array.from({ length: 4096 }, () => Math.fround(2 * draw() - 1));
+  const samples = [1, -1, 0, -0, 2 ** -126, -(2 ** -126), ...Array.from({ length: 4096 }, () => Math.fround(2 * draw() - 1))];
   let rounded = false;
+  let ordered = false;
   for (let cables = 2; cables <= 64; cables++) {
     const term = 2 ** -24 * ((cables * (cables + 1)) / 2 - 3);
     for (const sample of samples) {
-      let sum = sample;
-      for (let added = 1; added < cables; added++) {
-        sum = Math.fround(sum + sample);
-      }
+      const terms = Array.from({ length: cables }, () => sample);
+      const sum = reductionOrder32(terms);
       const distance = Math.abs(sum - cables * sample);
       expect(distance).toBeLessThanOrEqual(term * Math.abs(sample));
       rounded ||= cables === 3 && distance > 0;
+      ordered ||= sum !== sequentialSum32(terms);
     }
   }
   expect(rounded).toBe(true);
+  expect(ordered).toBe(true);
 });
 
 test("bounds a sum of cables term by term, and one cable as a sine", () => {
@@ -332,8 +378,22 @@ test("bounds a sum of cables term by term, and one cable as a sine", () => {
   expect(summedSineErrorBound(4, 4096, "binary64-as-binary32")).toBe(4 * cable64 + 2 ** -53 * (1 + cable64) * 7 + 2 ** -23);
   // The flush, below the smallest normal, lies within each absolute term: a cable's is above it.
   expect(cable64).toBeGreaterThan(2 ** -126);
-  // Two cables: one exact addition, no rounded sum.
+  // Two cables: one exact addition, no rounded sum; given as binary32, the delivery's half ulp of
+  // the binade below 2, 2^-24.
   expect(summedSineErrorBound(2, 4096, "binary32")).toBe(2 * cable32);
+  expect(summedSineErrorBound(2, 4096, "binary64")).toBe(2 * cable64);
+  expect(summedSineErrorBound(2, 4096, "binary64-as-binary32")).toBe(2 * cable64 + 2 ** -24);
+  // Counts that are not a power of two, and the most, in each format: 3 + … + k is 3, 12 and
+  // 2,077; the delivery, 2^(⌈log2 k⌉ − 25), is 2^-23, 2^-22 and 2^-19.
+  for (const [cables, partials, delivered] of [
+    [3, 3, 2 ** -23],
+    [5, 12, 2 ** -22],
+    [64, 2077, 2 ** -19],
+  ] as const) {
+    expect(summedSineErrorBound(cables, 4096, "binary32")).toBe(cables * cable32 + 2 ** -24 * (1 + cable32) * partials);
+    expect(summedSineErrorBound(cables, 4096, "binary64")).toBe(cables * cable64 + 2 ** -53 * (1 + cable64) * partials);
+    expect(summedSineErrorBound(cables, 4096, "binary64-as-binary32")).toBe(cables * cable64 + 2 ** -53 * (1 + cable64) * partials + delivered);
+  }
   // The sum's bound exceeds a single sine of the same amplitude's, a gain's in binary32: the
   // additions round more than one product.
   expect(summedSineErrorBound(4, 4096, "binary32")).toBeGreaterThan(sineErrorBound(4, 4096, "binary32"));
