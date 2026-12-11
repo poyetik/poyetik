@@ -919,8 +919,9 @@ pub enum OnFailure {
 /// them, at least one.
 ///
 /// Each job builds and tests its own copy of the tree; cargo-mutants shares one jobserver
-/// among the builds of every job (of the machine's threads, or the cap of
-/// [`JOBS_VARIABLE`](crate::JOBS_VARIABLE): [`capped_args`](crate::capped_args)), so more jobs than processors
+/// among the builds of every job (of the machine's threads, or under a cap of
+/// [`JOBS_VARIABLE`](crate::JOBS_VARIABLE) what the jobs' tests leave of it:
+/// [`jobserver_tasks`](crate::jobserver_tasks)), so more jobs than processors
 /// gain nothing, while each job adds a copy of the build on disk and its test threads.
 /// Half lets the serial parts of one job (linking, starting the tests) overlap the work of
 /// another without doubling the load.

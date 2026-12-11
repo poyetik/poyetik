@@ -15,8 +15,8 @@ export default defineConfig({
   testDir: "e2e",
   // One browser at a time (`SHARED`'s `workers`), as the playground's and the engine package's
   // suites run: Playwright reads no variable for its workers, so a run capped to a number of
-  // threads (`XTASK_JOBS`, which caps every command `cargo xtask` starts) stays within any cap
-  // only this way.
+  // threads (`XTASK_JOBS`, which caps the commands whose tools read its width variables) stays
+  // within any cap only this way.
   ...SHARED,
   use: { baseURL: BASE_URL },
   // Started in order: the first builds the page and the fixture page, then serves the page; the

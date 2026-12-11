@@ -880,6 +880,50 @@ pub(crate) struct Fake {
     pub(crate) clock: Duration,
     /// The value of [`crate::JOBS_VARIABLE`] it is run with, unset when `None`.
     pub(crate) jobs: Option<String>,
+    /// Every command it ran or captured, with how a cap sizes it ([`assert_sized`]).
+    pub(crate) sized: Vec<(String, crate::Sizing)>,
+}
+
+/// Asserts that every command `fake` ran or captured is sized as what it runs: a cargo-mutants
+/// run that tests ([`crate::Sizing::Mutants`], its `--jobs` the count when it gives one), a
+/// Stryker run ([`crate::Sizing::Stryker`]), and every other command
+/// [`crate::Sizing::Plain`]; read from its line, which is what the sizing must not be read
+/// from in the checks, so that a builder that forgets to size its command fails here. It
+/// also asserts that `fake` ran at least one command of each kind `kinds` names
+/// (`"mutants"`, `"stryker"`), so that a run that reached none cannot pass.
+pub(crate) fn assert_sized(fake: &Fake, kinds: &[&str]) {
+    let mut seen = Vec::new();
+    for (line, sizing) in &fake.sized {
+        let words: Vec<&str> = line.split(' ').collect();
+        let expected = if line.starts_with("cargo mutants ")
+            && !words.contains(&"--list")
+            && !words.contains(&"--version")
+        {
+            seen.push("mutants");
+            let jobs = words
+                .iter()
+                .position(|word| *word == "--jobs")
+                .and_then(|at| words.get(at.saturating_add(1)))
+                .and_then(|count| count.parse::<usize>().ok());
+            match (sizing, jobs) {
+                (crate::Sizing::Mutants(count), Some(jobs)) => {
+                    assert_eq!(count.get(), jobs, "its count: {line}");
+                }
+                (crate::Sizing::Mutants(_), None) => {}
+                (other, _) => panic!("a mutation run sized {other:?}: {line}"),
+            }
+            continue;
+        } else if words.windows(2).any(|pair| pair == ["stryker", "run"]) {
+            seen.push("stryker");
+            crate::Sizing::Stryker
+        } else {
+            crate::Sizing::Plain
+        };
+        assert_eq!(*sizing, expected, "{line}");
+    }
+    for kind in kinds {
+        assert!(seen.contains(kind), "no {kind} command ran: {:?}", fake.ran);
+    }
 }
 
 /// How much the fake's clock advances at each reading: every step of its checks takes that
@@ -918,6 +962,7 @@ impl Runner for Fake {
     fn run(&mut self, cmd: &Cmd) -> Result<(), CommandFailure> {
         let line = cmd.line();
         self.ran.push(line.clone());
+        self.sized.push((line.clone(), cmd.sizing));
         if let Some((command, file, text)) = &self.rewrite
             && *command == line
         {
@@ -1100,6 +1145,7 @@ impl Runner for Fake {
     fn capture(&mut self, cmd: &Cmd) -> Result<String, CommandFailure> {
         let line = cmd.line();
         self.ran.push(format!("capture {line}"));
+        self.sized.push((line.clone(), cmd.sizing));
         if self.breaks(line.as_str()) {
             return Err(CommandFailure::of(
                 cmd,

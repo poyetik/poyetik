@@ -307,7 +307,10 @@ pub(crate) static CLOCK_ORIGIN: OnceLock<Instant> = OnceLock::new();
 /// The variable that caps the threads of the commands the checks start.
 ///
 /// It caps those whose tools read [`WIDTH_VARIABLES`] (Stryker through its argument,
-/// [`width_args`]), and the mutation jobs and their timeouts are derived from it.
+/// [`width_args`]) and the builds of a cargo-mutants run (through its `--jobserver-tasks`,
+/// [`capped_args`]), a mutation run's builds and tests together within it
+/// ([`jobserver_tasks`], but under a cap of 1, where they are 2), and the mutation jobs and
+/// their timeouts are derived from it.
 ///
 /// Unset, each tool sizes itself as its own default has it (most of them, the whole
 /// machine). Set to a whole number from 1 to the machine's threads ([`jobs_cap`]), it is
@@ -375,31 +378,61 @@ pub fn jobs_cap(
 
 /// The threads each process of `cmd` may use under a cap of `cap`.
 ///
-/// The cap, or, for a cargo-mutants run of several jobs ([`Sizing::Mutants`]), each job
-/// building and testing at once, its share of the cap, at least one, so that the jobs
-/// together stay within it.
+/// The cap, or, for a cargo-mutants run of several jobs ([`Sizing::Mutants`]), the test
+/// threads of each job: half the cap shared among the jobs, at least one, the rest of the cap
+/// going to the pool its builds share ([`jobserver_tasks`]), so that the builds and the tests
+/// of every job together stay within the cap.
 #[must_use]
 pub fn width(cmd: &Cmd, cap: NonZeroUsize) -> NonZeroUsize {
     match cmd.sizing {
-        Sizing::Mutants(jobs) => cap
-            .get()
-            .checked_div(jobs.get())
-            .and_then(NonZeroUsize::new)
-            .unwrap_or(NonZeroUsize::MIN),
+        Sizing::Mutants(jobs) => test_threads(jobs, cap),
         Sizing::Plain | Sizing::Stryker => cap,
     }
 }
 
+/// The test threads of each job of a cargo-mutants run of `jobs` jobs under a cap of `cap`:
+/// half the cap shared among the jobs, at least one.
+fn test_threads(jobs: NonZeroUsize, cap: NonZeroUsize) -> NonZeroUsize {
+    (cap.get() / 2)
+        .checked_div(jobs.get())
+        .and_then(NonZeroUsize::new)
+        .unwrap_or(NonZeroUsize::MIN)
+}
+
+/// The tasks of the jobserver a cargo-mutants run of `jobs` jobs shares among its builds
+/// under a cap of `cap`: what the jobs' test threads ([`width`]) leave of the cap, at least
+/// one.
+///
+/// Why this bounds the run: a cargo process that builds runs one compiler on the implicit
+/// token of the jobserver protocol, beside the pool's tokens, and a job that tests runs its
+/// `w` test threads outside the jobserver; with `k` of the jobs testing, `k·w + (jobs − k) +
+/// pool` threads run, at most `jobs·w + pool` since `w` is at least one, which is the cap
+/// whenever `jobs·w` is below it. [`mutation_jobs`](crate::mutation_jobs) gives half the
+/// cap, so every cap holds but 1, where the floor of one task makes the bound 2. A tool's own
+/// threads beyond these (a linker's) are not counted.
+#[must_use]
+pub fn jobserver_tasks(jobs: NonZeroUsize, cap: NonZeroUsize) -> NonZeroUsize {
+    NonZeroUsize::new(
+        cap.get()
+            .saturating_sub(jobs.get().saturating_mul(test_threads(jobs, cap).get())),
+    )
+    .unwrap_or(NonZeroUsize::MIN)
+}
+
 /// The arguments `cmd` runs with under a cap of `cap`: its own, and those the cap adds.
 ///
-/// A cargo-mutants run ([`Sizing::Mutants`]) gains `--jobserver-tasks <cap>`, right before its
-/// first `--`, past which its arguments go to the tests: cargo-mutants shares one GNU
-/// jobserver among the builds of every job, of as many tasks as the machine has threads by
-/// default (its `--help`), and cargo reads no `CARGO_BUILD_JOBS` once it inherits one, so the
-/// whole cap is that pool's size. Any other command gains [`width_args`] at its [`width`].
+/// A cargo-mutants run ([`Sizing::Mutants`]) gains `--jobserver-tasks` at its
+/// [`jobserver_tasks`], right before its first `--`, past which its arguments go to the
+/// tests: cargo-mutants shares one GNU jobserver among the builds of every job, of as many
+/// tasks as the machine has threads by default (its `--help` at its pinned release,
+/// [`PINNED_TOOLS`](crate::PINNED_TOOLS)), and cargo sizes its builds by an inherited
+/// jobserver, never by `CARGO_BUILD_JOBS` (the source of the pinned toolchain's cargo,
+/// 1.99.1: its build runner takes the client it inherits and reads its `jobs` only without
+/// one; read 2026-12-11, not measured). Any other command gains [`width_args`] at its
+/// [`width`].
 #[must_use]
 pub fn capped_args(cmd: &Cmd, cap: NonZeroUsize) -> Vec<String> {
-    if matches!(cmd.sizing, Sizing::Mutants(_)) {
+    if let Sizing::Mutants(jobs) = cmd.sizing {
         let mut args: Vec<String> = cmd
             .args
             .iter()
@@ -407,7 +440,10 @@ pub fn capped_args(cmd: &Cmd, cap: NonZeroUsize) -> Vec<String> {
             .cloned()
             .collect();
         let rest = cmd.args.iter().skip(args.len()).cloned();
-        args.extend(["--jobserver-tasks".to_owned(), cap.to_string()]);
+        args.extend([
+            "--jobserver-tasks".to_owned(),
+            jobserver_tasks(jobs, cap).to_string(),
+        ]);
         args.extend(rest);
         args
     } else {
@@ -453,9 +489,9 @@ pub struct SystemRunner {
     /// checks, which keep the user's git configuration (`safe.directory`, for one); a
     /// test's runner sets those that keep git from reading the machine's configuration.
     pub env: &'static [(&'static str, &'static str)],
-    /// The cap of [`JOBS_VARIABLE`] it runs under ([`read_jobs_cap`]), read once from xtask's
-    /// own environment by `main`, so that a test sets it without touching the process's
-    /// environment: none when unset, and the reason when it cannot be read, which
+    /// The cap of [`JOBS_VARIABLE`] it runs under, as `main` reads it once from xtask's own
+    /// environment with [`read_jobs_cap`], which bounds it by the machine's threads (a test may
+    /// set any, without touching the process's environment): none when unset, and the reason when it cannot be read, which
     /// [`cli`](crate::cli::cli) refuses for every command that starts a tool of the checks,
     /// so that only a command that starts none runs under it, uncapped.
     pub jobs: Result<Option<NonZeroUsize>, String>,

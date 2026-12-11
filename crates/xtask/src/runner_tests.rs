@@ -1145,7 +1145,8 @@ fn shares_a_cap_among_the_jobs_of_a_mutation_run_alone() {
             "{text:?}: text alone sizes nothing"
         );
     }
-    for (jobs, share) in [(1, 6), (2, 3), (3, 2), (4, 1), (6, 1), (7, 1)] {
+    // Half the cap for the tests, shared among the jobs, at least one each.
+    for (jobs, share) in [(1, 3), (2, 1), (3, 1), (4, 1), (6, 1), (7, 1)] {
         assert_eq!(
             width(
                 &Cmd::new("cargo", &["mutants"], Dir::Root)
@@ -1189,7 +1190,7 @@ fn shares_a_cap_among_the_jobs_of_a_mutation_run_alone() {
         6,
         "mutants not first"
     );
-    for (jobs, share) in [(1, 6), (2, 3), (3, 2), (4, 1), (6, 1), (7, 1)] {
+    for (jobs, share) in [(1, 3), (2, 1), (3, 1), (4, 1), (6, 1), (7, 1)] {
         assert_eq!(
             width(&crate::changes_mutants_command(threads(jobs))),
             share,
@@ -1208,9 +1209,45 @@ fn shares_a_cap_among_the_jobs_of_a_mutation_run_alone() {
     }
     assert_eq!(
         width(&crate::gpu_mutants_command()),
-        6,
+        3,
         "the GPU's mutants, one job"
     );
+}
+
+#[test]
+fn gives_the_builds_of_a_mutation_run_what_its_tests_leave_of_the_cap() {
+    let pool = |jobs: usize, cap: usize| crate::jobserver_tasks(threads(jobs), threads(cap)).get();
+    // A cap of 6: the tests take one thread a job (three for one job), the builds the rest,
+    // never less than one task.
+    for (jobs, tasks) in [(1, 3), (2, 4), (3, 3), (4, 2), (6, 1), (7, 1)] {
+        assert_eq!(pool(jobs, 6), tasks, "{jobs} jobs under a cap of 6");
+    }
+    // A cap of 1 cannot leave one task once its one job tests: the floor of one task.
+    assert_eq!(pool(1, 1), 1, "a cap of 1");
+    // The law, from the threads a run can hold at once: each building cargo runs one compiler
+    // on its implicit token beside the pool's tokens, each testing job runs its test threads,
+    // so the most is every job testing plus the pool. With the jobs the checks run
+    // (`mutation_jobs`, half the cap) and with one job (the GPU's), it is the cap itself,
+    // every cap from 2 on.
+    for cap in 2..=256_usize {
+        for jobs in [crate::mutation_jobs(threads(cap)).get(), 1] {
+            let tests = crate::width(
+                &Cmd::new("cargo", &["mutants"], Dir::Root)
+                    .sized(crate::Sizing::Mutants(threads(jobs))),
+                threads(cap),
+            )
+            .get();
+            let most = (0..=jobs)
+                .map(|testing| {
+                    testing
+                        .saturating_mul(tests)
+                        .saturating_add(jobs.saturating_sub(testing))
+                        .saturating_add(pool(jobs, cap))
+                })
+                .max();
+            assert_eq!(most, Some(cap), "{jobs} jobs under a cap of {cap}");
+        }
+    }
 }
 
 #[test]
@@ -1319,10 +1356,11 @@ fn caps_stryker_by_its_concurrency_and_nothing_else_by_an_argument() {
 }
 
 #[test]
-fn gives_every_cargo_mutants_run_the_cap_as_its_jobserver_s_tasks_before_its_first_separator() {
+fn gives_every_cargo_mutants_run_its_pool_as_its_jobserver_s_tasks_before_its_first_separator() {
     let six = threads(6);
     let owned = |args: &[&str]| args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
-    // The cap, never the share of one job: the jobserver is one pool for every job's builds.
+    // What the tests leave of the cap, never one job's share: the jobserver is one pool for
+    // every job's builds.
     assert_eq!(
         crate::capped_args(
             &Cmd::new(
@@ -1338,7 +1376,7 @@ fn gives_every_cargo_mutants_run_the_cap_as_its_jobserver_s_tasks_before_its_fir
             "--jobs",
             "3",
             "--jobserver-tasks",
-            "6",
+            "3",
             "--",
             "--",
             "--include-ignored"
@@ -1351,7 +1389,7 @@ fn gives_every_cargo_mutants_run_the_cap_as_its_jobserver_s_tasks_before_its_fir
                 .sized(crate::Sizing::Mutants(threads(1))),
             six
         ),
-        owned(&["mutants", "--list", "--jobserver-tasks", "6"]),
+        owned(&["mutants", "--list", "--jobserver-tasks", "3"]),
         "at the end when there is no separator"
     );
     // Every cargo-mutants command the checks build, each with its own arguments kept in
@@ -1369,7 +1407,7 @@ fn gives_every_cargo_mutants_run_the_cap_as_its_jobserver_s_tasks_before_its_fir
             .expect("the option");
         assert_eq!(
             capped.get(at.saturating_add(1)).map(String::as_str),
-            Some("6"),
+            Some("3"),
             "{}",
             cmd.line()
         );
@@ -1413,6 +1451,55 @@ fn gives_every_cargo_mutants_run_the_cap_as_its_jobserver_s_tasks_before_its_fir
             other.line()
         );
     }
+}
+
+#[test]
+fn starts_a_mutation_run_and_a_stryker_run_with_what_the_cap_adds_to_them() {
+    let shown = |sizing| {
+        Cmd::new(
+            "sh",
+            &[
+                "-c",
+                "printf '%s|' \"$@\"; printf '%s %s %s %s' \"${CARGO_BUILD_JOBS-unset}\" \"${RUST_TEST_THREADS-unset}\" \"${NEXTEST_TEST_THREADS-unset}\" \"${VITEST_MAX_WORKERS-unset}\"",
+                "sh",
+                "a",
+                "--",
+                "b",
+            ],
+            Dir::Root,
+        )
+        .sized(sizing)
+    };
+    let mut capped = SystemRunner {
+        jobs: Ok(Some(threads(6))),
+        ..system(fixture("coverage-locality"))
+    };
+    assert_eq!(
+        capped.capture(&shown(crate::Sizing::Mutants(threads(3)))),
+        Ok("a|--jobserver-tasks|3|--|b|1 1 1 1".to_owned()),
+        "a mutation run of three jobs: the pool before its separator, one test thread a job"
+    );
+    assert_eq!(
+        capped.capture(&shown(crate::Sizing::Stryker)),
+        Ok("a|--|b|--concurrency|6|6 6 6 6".to_owned()),
+        "a Stryker run: its concurrency at the end"
+    );
+    let mut uncapped = SystemRunner {
+        jobs: Ok(None),
+        ..system(fixture("coverage-locality"))
+    };
+    // Its arguments alone: the width variables it inherits are the test run's own.
+    let arguments = Cmd::new(
+        "sh",
+        &["-c", "printf '%s|' \"$@\"", "sh", "a", "--", "b"],
+        Dir::Root,
+    )
+    .sized(crate::Sizing::Mutants(threads(3)));
+    assert_eq!(
+        uncapped.capture(&arguments),
+        Ok("a|--|b|".to_owned()),
+        "no cap, nothing added"
+    );
 }
 
 #[test]
