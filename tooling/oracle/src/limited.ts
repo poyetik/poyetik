@@ -288,7 +288,9 @@ export function keep(milliseconds: number, rate: number): number {
  * `Math.exp(-1000 / fl(ms·rate))` (V8's port of fdlibm, within an ulp), differ by at most
  * `2u` and their arguments' roundings, three of the engine's and two of the oracle's, each
  * `u` of `1/τ` and carried by the exponential's slope, at most `5u/τ` (`τ` the time constant
- * in frames, at least 440 at 8 kHz); the engine's product `fast·keep`, rounded to the
+ * in frames, at least 440 at 8 kHz; counted from the code's steps, not separated by any
+ * test from the `4u/τ` two roundings each would give, see {@link riseShare}); the engine's
+ * product `fast·keep`, rounded to the
  * nearest, adds `u`; its maximum and its flush only lower it. So `3u + 5u/τ < 4u`; the shift
  * is exact, `k + 4u` staying in [1/2, 1). The frames' ceiling is held apart, by
  * `limited_plans`' check of each rounded decision.
@@ -328,7 +330,10 @@ export function slowFallKeep(rate: number): number {
  * rise to be within {@link slowKeep}: `1 - 1/c`, `c = 2 - 5/τ - 2.01·(1 - k)`, `τ` the
  * release in frames and `k` its keep, about 1/2; the plans reach at most `1 - e^(-168/800)`,
  * about 0.19 (8 kHz, mastering, 5 ms), which `limited.test.ts` holds at every rate,
- * detector and lookahead.
+ * detector and lookahead. That law does not separate the arguments' `5u/τ` from a `4u/τ`
+ * that two roundings on each side would give: the share falls as that term grows, and at
+ * the tightest case, 0.19 against about 0.498 with either, both hold everywhere; `5u/τ` is
+ * kept as the bound the code's steps give.
  */
 export function riseShare(rate: number): number {
   const frames = (RELEASE_MS * rate) / 1000;
