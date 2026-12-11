@@ -304,13 +304,21 @@ pub(crate) fn files_below(dir: &Path) -> io::Result<Vec<String>> {
 /// The origin of [`SystemRunner`]'s clock: its first reading in the process.
 pub(crate) static CLOCK_ORIGIN: OnceLock<Instant> = OnceLock::new();
 
-/// The variable that caps the threads of every command the checks start.
+/// The variable that caps the threads of the commands the checks start.
+///
+/// It caps those whose tools read [`WIDTH_VARIABLES`] (Stryker through its argument,
+/// [`width_args`]), and the mutation jobs and their timeouts are derived from it.
 ///
 /// Unset, each tool sizes itself as its own default has it (most of them, the whole
 /// machine). Set to a whole number from 1 to the machine's threads ([`jobs_cap`]), it is
-/// what [`Runner::parallelism`] returns, so the mutation jobs are derived from it as they
-/// are from the machine, and every command gets [`WIDTH_VARIABLES`] set to its share
-/// ([`width`]), which xtask sets for its commands alone.
+/// what [`Runner::parallelism`] returns, so the mutation jobs, and the timeouts derived from
+/// them ([`mutant_timeout_args`](crate::mutant_timeout_args)), are derived from it as
+/// they are from the machine, and every command gets [`WIDTH_VARIABLES`] set to its share
+/// ([`width`]), which xtask sets for its commands alone. A tool that reads none of them
+/// sizes itself as its own default has it, under a cap too: llvm-cov's report (its
+/// `-num-threads`, whose default uses every thread, as its documentation states), esbuild
+/// and cargo-deny (not observed). A value it cannot read is refused by the commands that
+/// start tools (`starts_tools` of the commands), and only those.
 pub const JOBS_VARIABLE: &str = "XTASK_JOBS";
 
 /// The variables that size how many threads a tool runs at once, which a cap
