@@ -233,6 +233,7 @@ fn system_runner_runs_commands_and_reads_files() {
         args: vec![],
         dir: Dir::Root,
         env: Vec::new(),
+        sizing: crate::Sizing::Plain,
     };
     assert_eq!(
         runner.run(&missing).map_err(|failure| format!(
@@ -254,6 +255,7 @@ fn system_runner_runs_commands_and_reads_files() {
             args: vec!["-c".to_owned(), script.to_owned()],
             dir: Dir::Root,
             env: Vec::new(),
+            sizing: crate::Sizing::Plain,
         };
         assert_eq!(runner.run(&shell("true")), Ok(()), "a successful command");
         assert_eq!(
@@ -271,6 +273,7 @@ fn system_runner_runs_commands_and_reads_files() {
             args: vec!["-c".to_owned(), "kill -9 $$".to_owned()],
             dir: Dir::Root,
             env: Vec::new(),
+            sizing: crate::Sizing::Plain,
         };
         assert_eq!(
             runner.run(&killed).map_err(|failure| failure.to_string()),
@@ -510,6 +513,7 @@ fn system_runner_captures_output_and_failures() {
         args: vec!["--version".to_owned()],
         dir: Dir::Root,
         env: Vec::new(),
+        sizing: crate::Sizing::Plain,
     };
     assert!(
         runner
@@ -522,6 +526,7 @@ fn system_runner_captures_output_and_failures() {
         args: vec!["no-such-command".to_owned()],
         dir: Dir::Root,
         env: Vec::new(),
+        sizing: crate::Sizing::Plain,
     };
     assert_eq!(
         runner.capture(&failing).map_err(|failure| failure.to_string()),
@@ -533,6 +538,7 @@ fn system_runner_captures_output_and_failures() {
         args: vec!["log".to_owned(), "deadbeefdeadbeef..HEAD".to_owned()],
         dir: Dir::Root,
         env: Vec::new(),
+        sizing: crate::Sizing::Plain,
     };
     assert!(
         runner.capture(&unknown).is_err_and(|failure| {
@@ -547,6 +553,7 @@ fn system_runner_captures_output_and_failures() {
         args: vec![],
         dir: Dir::Root,
         env: Vec::new(),
+        sizing: crate::Sizing::Plain,
     };
     assert_eq!(
         runner.capture(&missing).map_err(|failure| format!(
@@ -565,6 +572,7 @@ fn system_runner_captures_output_and_failures() {
         args: vec!["\\377".to_owned()],
         dir: Dir::Root,
         env: Vec::new(),
+        sizing: crate::Sizing::Plain,
     };
     assert_eq!(
         runner
@@ -1124,6 +1132,29 @@ fn reads_a_cap_of_the_threads_as_a_whole_number_up_to_the_machine_s_alone() {
 fn shares_a_cap_among_the_jobs_of_a_mutation_run_alone() {
     let cap = threads(6);
     let width = |cmd: &Cmd| crate::width(cmd, cap).get();
+    // The job count is the command's data, set where it is built, never read from its text:
+    // no spelling of an argument (`--jobs=4`) can escape the share.
+    for text in [
+        &["mutants", "--jobs", "3"][..],
+        &["mutants", "--jobs=4"][..],
+        &["mutants", "-j", "3"][..],
+    ] {
+        assert_eq!(
+            width(&Cmd::new("cargo", text, Dir::Root)),
+            6,
+            "{text:?}: text alone sizes nothing"
+        );
+    }
+    for (jobs, share) in [(1, 6), (2, 3), (3, 2), (4, 1), (6, 1), (7, 1)] {
+        assert_eq!(
+            width(
+                &Cmd::new("cargo", &["mutants"], Dir::Root)
+                    .sized(crate::Sizing::Mutants(threads(jobs)))
+            ),
+            share,
+            "a run of {jobs} jobs, whatever its text"
+        );
+    }
     assert_eq!(
         width(&Cmd::new("cargo", &["test", "--jobs", "3"], Dir::Root)),
         6,
@@ -1168,6 +1199,11 @@ fn shares_a_cap_among_the_jobs_of_a_mutation_run_alone() {
             width(&crate::corpus_mutants_command(threads(jobs))),
             share,
             "the corpus's mutants in {jobs} jobs"
+        );
+        assert_eq!(
+            width(&crate::workspace_mutants_command(threads(jobs), None)),
+            share,
+            "the full check's mutants in {jobs} jobs"
         );
     }
     assert_eq!(
@@ -1262,22 +1298,16 @@ fn caps_stryker_by_its_concurrency_and_nothing_else_by_an_argument() {
         );
     }
     assert_eq!(
-        args(&Cmd::new(
-            "pnpm",
-            &[
-                "exec",
-                "stryker",
-                "run",
-                "stryker.config.json",
-                "--mutate",
-                "src/a.ts"
-            ],
-            Dir::Root
-        )),
+        args(&Cmd::new("pnpm", &["x"], Dir::Root).sized(crate::Sizing::Stryker)),
         concurrency,
-        "one source"
+        "a Stryker run, whatever its text"
     );
     for other in [
+        Cmd::new(
+            "pnpm",
+            &["exec", "stryker", "run", "stryker.config.json"],
+            Dir::Root,
+        ),
         Cmd::new("pnpm", &["run", "test"], Dir::Root),
         Cmd::new("pnpm", &["exec", "stryker"], Dir::Root),
         Cmd::new("pnpm", &["exec", "vitest", "run"], Dir::Root),
@@ -1299,7 +1329,8 @@ fn gives_every_cargo_mutants_run_the_cap_as_its_jobserver_s_tasks_before_its_fir
                 "cargo",
                 &["mutants", "--jobs", "3", "--", "--", "--include-ignored"],
                 Dir::Root
-            ),
+            )
+            .sized(crate::Sizing::Mutants(threads(3))),
             six
         ),
         owned(&[
@@ -1315,7 +1346,11 @@ fn gives_every_cargo_mutants_run_the_cap_as_its_jobserver_s_tasks_before_its_fir
         "before the separator, which hands what follows to the tests"
     );
     assert_eq!(
-        crate::capped_args(&Cmd::new("cargo", &["mutants", "--list"], Dir::Root), six),
+        crate::capped_args(
+            &Cmd::new("cargo", &["mutants", "--list"], Dir::Root)
+                .sized(crate::Sizing::Mutants(threads(1))),
+            six
+        ),
         owned(&["mutants", "--list", "--jobserver-tasks", "6"]),
         "at the end when there is no separator"
     );
@@ -1356,26 +1391,20 @@ fn gives_every_cargo_mutants_run_the_cap_as_its_jobserver_s_tasks_before_its_fir
     // Stryker keeps its concurrency at the end, any other command its own arguments.
     assert_eq!(
         crate::capped_args(
-            &Cmd::new(
-                "pnpm",
-                &["exec", "stryker", "run", "stryker.config.json"],
-                Dir::Root
-            ),
+            &crate::stryker_command("apps/roadmap", crate::Mode::Changes { jobs: six }),
             six
         ),
-        owned(&[
-            "exec",
-            "stryker",
-            "run",
-            "stryker.config.json",
-            "--concurrency",
-            "6"
-        ]),
+        [
+            crate::stryker_command("apps/roadmap", crate::Mode::Changes { jobs: six }).args,
+            owned(&["--concurrency", "6"])
+        ]
+        .concat(),
         "Stryker"
     );
     for other in [
         Cmd::new("cargo", &["test", "--", "--include-ignored"], Dir::Root),
         Cmd::new("cargo", &["xtask", "mutants", "audio-core"], Dir::Root),
+        Cmd::new("cargo", &["mutants", "--", "--include-ignored"], Dir::Root),
     ] {
         assert_eq!(
             crate::capped_args(&other, six),

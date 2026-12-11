@@ -28,8 +28,8 @@ use crate::{
     reviews::{compare_reviews, count, mutant_key},
     runner::{Exit, Failed, Runner},
     steps::{
-        Action, Cmd, Dir, Failure, MUTANTS_MISSED_EXIT, Step, mutants_args_to, safe_message,
-        step_verdict, verdict,
+        Action, Cmd, Dir, Failure, MUTANTS_MISSED_EXIT, Sizing, Step, mutants_args_to,
+        safe_message, step_verdict, verdict,
     },
     workspace::{Extent, Mode},
 };
@@ -221,7 +221,7 @@ pub fn corpus_baseline_command() -> Cmd {
 #[must_use]
 pub fn corpus_mutants_command(jobs: NonZeroUsize) -> Cmd {
     let timeout = CORPUS_TEST_TIMEOUT.saturating_mul(jobs.get()).to_string();
-    let jobs = jobs.to_string();
+    let shown = jobs.to_string();
     let mut args = mutants_args_to(CORPUS_MUTANTS_OUT);
     for file in CORPUS_MUTATED {
         args.extend(["--file".to_owned(), file.to_owned()]);
@@ -233,7 +233,7 @@ pub fn corpus_mutants_command(jobs: NonZeroUsize) -> Cmd {
             "--timeout",
             &timeout,
             "--jobs",
-            &jobs,
+            &shown,
         ]
         .map(str::to_owned),
     );
@@ -245,7 +245,7 @@ pub fn corpus_mutants_command(jobs: NonZeroUsize) -> Cmd {
             .map(|arg| format!("--cargo-test-arg={arg}")),
     );
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    Cmd::new("cargo", &args, Dir::Root)
+    Cmd::new("cargo", &args, Dir::Root).sized(Sizing::Mutants(jobs))
 }
 
 /// Checks that the mutants the corpus missed (`missed`, as cargo-mutants writes

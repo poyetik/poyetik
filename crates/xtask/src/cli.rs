@@ -17,8 +17,9 @@ use crate::{
     reviews::{STRYKER_CONFIG, is_test},
     runner::{CommandFailure, Exit, Failed, Runner},
     steps::{
-        Action, Cmd, Dir, Failure, Step, VISUAL_CONFORMANCE, cargo_step, check_steps, gates_steps,
-        native_steps, opening_gates, run, safe_message, stryker_command, tested_mutants_command,
+        Action, Cmd, Dir, Failure, Sizing, Step, VISUAL_CONFORMANCE, cargo_step, check_steps,
+        gates_steps, native_steps, opening_gates, run, safe_message, stryker_command,
+        tested_mutants_command,
     },
     workspace::{
         CargoWorkspace, Extent, MUTANTS_OUT, Mode, OnFailure, PACKAGES, Package, RUST_CRATES,
@@ -436,7 +437,8 @@ pub fn mutants_steps(target: &Target, jobs: NonZeroUsize) -> Vec<Step> {
                 "pnpm",
                 &["exec", "stryker", "run", STRYKER_CONFIG, "--mutate", source],
                 Dir::Package(package.dir),
-            ),
+            )
+            .sized(Sizing::Stryker),
             Extent::Partial,
         ),
     };

@@ -18,7 +18,7 @@ use crate::{
         Environment, LibraryRoots, cargo_config_candidates, foreign_library_dirs, holds_a_manifest,
         is_a_manifest, node_config_candidates, vulkan_override, vulkan_searched,
     },
-    steps::{Cmd, Dir},
+    steps::{Cmd, Dir, Sizing},
 };
 
 /// How a command that ran ended without success.
@@ -375,38 +375,31 @@ pub fn jobs_cap(
 
 /// The threads each process of `cmd` may use under a cap of `cap`.
 ///
-/// The cap, or, for a cargo-mutants run of several jobs (`cargo mutants … --jobs <jobs>`),
-/// each job building and testing at once, its share of the cap, at least one, so that the
-/// jobs together stay within it.
+/// The cap, or, for a cargo-mutants run of several jobs ([`Sizing::Mutants`]), each job
+/// building and testing at once, its share of the cap, at least one, so that the jobs
+/// together stay within it.
 #[must_use]
 pub fn width(cmd: &Cmd, cap: NonZeroUsize) -> NonZeroUsize {
-    let jobs = if mutants_run(cmd) {
-        cmd.args
-            .iter()
-            .skip_while(|arg| *arg != "--jobs")
-            .nth(1)
-            .and_then(|jobs| jobs.parse::<NonZeroUsize>().ok())
-    } else {
-        None
-    };
-    jobs.map_or(cap, |jobs| {
-        cap.get()
+    match cmd.sizing {
+        Sizing::Mutants(jobs) => cap
+            .get()
             .checked_div(jobs.get())
             .and_then(NonZeroUsize::new)
-            .unwrap_or(NonZeroUsize::MIN)
-    })
+            .unwrap_or(NonZeroUsize::MIN),
+        Sizing::Plain | Sizing::Stryker => cap,
+    }
 }
 
 /// The arguments `cmd` runs with under a cap of `cap`: its own, and those the cap adds.
 ///
-/// A cargo-mutants run (`cargo mutants …`) gains `--jobserver-tasks <cap>`, right before its
+/// A cargo-mutants run ([`Sizing::Mutants`]) gains `--jobserver-tasks <cap>`, right before its
 /// first `--`, past which its arguments go to the tests: cargo-mutants shares one GNU
 /// jobserver among the builds of every job, of as many tasks as the machine has threads by
 /// default (its `--help`), and cargo reads no `CARGO_BUILD_JOBS` once it inherits one, so the
 /// whole cap is that pool's size. Any other command gains [`width_args`] at its [`width`].
 #[must_use]
 pub fn capped_args(cmd: &Cmd, cap: NonZeroUsize) -> Vec<String> {
-    if mutants_run(cmd) {
+    if matches!(cmd.sizing, Sizing::Mutants(_)) {
         let mut args: Vec<String> = cmd
             .args
             .iter()
@@ -424,25 +417,15 @@ pub fn capped_args(cmd: &Cmd, cap: NonZeroUsize) -> Vec<String> {
     }
 }
 
-/// Whether `cmd` is a cargo-mutants run: `cargo mutants …`.
-fn mutants_run(cmd: &Cmd) -> bool {
-    cmd.program == "cargo" && cmd.args.first().is_some_and(|arg| arg == "mutants")
-}
-
 /// The arguments a cap adds to `cmd` at its `width`.
 ///
-/// Stryker's concurrency for a Stryker run (`pnpm exec stryker run …`, which reads no
-/// variable for it), none for any other command, whose tools read [`WIDTH_VARIABLES`].
+/// Stryker's concurrency for a Stryker run ([`Sizing::Stryker`], which reads no variable for
+/// it), none for any other command, whose tools read [`WIDTH_VARIABLES`].
 #[must_use]
 pub fn width_args(cmd: &Cmd, width: NonZeroUsize) -> Vec<String> {
-    if cmd.program == "pnpm"
-        && cmd
-            .args
-            .starts_with(&["exec", "stryker", "run"].map(str::to_owned))
-    {
-        vec!["--concurrency".to_owned(), width.to_string()]
-    } else {
-        Vec::new()
+    match cmd.sizing {
+        Sizing::Stryker => vec!["--concurrency".to_owned(), width.to_string()],
+        Sizing::Plain | Sizing::Mutants(_) => Vec::new(),
     }
 }
 
