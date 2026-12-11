@@ -3723,3 +3723,36 @@ fn frames_the_native_parts_with_the_tree_recorded_then_unchanged() {
         );
     }
 }
+
+#[test]
+fn says_which_steps_of_the_full_check_start_cargo_mutants() {
+    // Literal verdicts, a row per action that tests mutants, so that an action moved to the
+    // arm that starts none fails here: the root's mutants (every one, in the full check),
+    // the GPU workspace's and the corpus's; its listings and gates start none.
+    let jobs = NonZeroUsize::new(3).expect("3 is not zero");
+    let starting: Vec<String> = check_steps(Mode::Full { jobs })
+        .into_iter()
+        .filter(|step| step.action.starts_cargo_mutants())
+        .map(|step| step.name)
+        .collect();
+    assert_eq!(
+        starting,
+        [
+            "Rust mutation testing",
+            "Rust mutation testing (GPU workspace)",
+            "Visual corpus kills every mutant of the CPU reference's code that writes image bytes",
+        ]
+    );
+    let mutants = |sizing| Cmd::new("cargo", &["mutants"], Dir::Root).sized(sizing);
+    for (action, starts) in [
+        (Action::Run(mutants(crate::Sizing::Mutants(jobs))), true),
+        (
+            Action::ToolGate(mutants(crate::Sizing::Mutants(jobs))),
+            true,
+        ),
+        (Action::Run(mutants(crate::Sizing::Plain)), false),
+        (Action::ToolGate(mutants(crate::Sizing::Stryker)), false),
+    ] {
+        assert_eq!(action.starts_cargo_mutants(), starts, "{action:?}");
+    }
+}

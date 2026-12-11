@@ -1012,7 +1012,11 @@ pub enum GpuDriver {
 /// Derived from the command's steps ([`mutation_preflighted`](crate::mutation_preflighted)):
 /// only such a command refuses `CARGO_TARGET_DIR`, which moves every other build harmlessly
 /// but makes cargo-mutants' jobs, each in its own copy of the tree, build into one shared
-/// target, so that a job can test another's build ([`TARGET_DIR_UNDER_MUTANTS`]).
+/// target, so that a job can test another's build ([`TARGET_DIR_UNDER_MUTANTS`]). The
+/// preflight refuses it before any work, for the steps of its own run; every step that
+/// starts cargo-mutants refuses it again where it would start them, so that a command that
+/// reads its steps in a later run (`check --native`, its parts read after its preflight) or
+/// runs every step whatever fails (`check --full`) starts no mutant under it either.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MutationRun {
     /// One of its steps starts cargo-mutants ([`Action::starts_cargo_mutants`](crate::Action::starts_cargo_mutants)).
@@ -1028,7 +1032,10 @@ pub const TARGET_DIR_UNDER_MUTANTS: &str = "CARGO_TARGET_DIR is set, which makes
 
 /// [`TARGET_DIR_UNDER_MUTANTS`] when `mutation` starts cargo-mutants in an `environment`
 /// that sets `CARGO_TARGET_DIR`: none otherwise.
-fn shared_target(environment: &Environment, mutation: MutationRun) -> Option<String> {
+///
+/// Read by its name alone, an empty value refused too: the environment holds the names of
+/// the variables, not their values, and a refusal costs only an `unset`.
+pub(crate) fn shared_target(environment: &Environment, mutation: MutationRun) -> Option<String> {
     (mutation == MutationRun::Starts
         && environment
             .variables
