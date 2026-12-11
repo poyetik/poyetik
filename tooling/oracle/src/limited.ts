@@ -281,19 +281,58 @@ export function keep(milliseconds: number, rate: number): number {
   return Math.exp(-1000 / (milliseconds * rate));
 }
 
-/** The fast stage's keep at `rate`, raised by `4u` for the engine's own (its exponential and the product's rounding): the slowest it can release. */
+/**
+ * The fast stage's keep at `rate`, raised by `4u`, `u = 2^-53`: the slowest it can release.
+ * The engine's keep, `exp(-1 / fl(fl(ms·rate) / 1000))` (`keep` in `audio-core`'s math layer,
+ * libm's `exp` within an ulp, `u` for a keep in [1/2, 1)), and the oracle's,
+ * `Math.exp(-1000 / fl(ms·rate))` (V8's port of fdlibm, within an ulp), differ by at most
+ * `2u` and their arguments' roundings, three of the engine's and two of the oracle's, each
+ * `u` of `1/τ` and carried by the exponential's slope, at most `5u/τ` (`τ` the time constant
+ * in frames, at least 440 at 8 kHz); the engine's product `fast·keep`, rounded to the
+ * nearest, adds `u`; its maximum and its flush only lower it. So `3u + 5u/τ < 4u`; the shift
+ * is exact, `k + 4u` staying in [1/2, 1). The frames' ceiling is held apart, by
+ * `limited_plans`' check of each rounded decision.
+ */
 export function fastKeep(rate: number): number {
   return keep(fastRelease(), rate) + 4 * UNIT;
 }
 
-/** The slow stage's keep at `rate`, lowered by `4u`: the fastest it can rise. */
+/**
+ * The slow stage's keep at `rate`, lowered by `4u`: the fastest it can rise, while it stays
+ * within {@link riseShare} of the onset's need. The keeps within `2u + 5u/τ` of each other
+ * ({@link fastKeep}, `τ` at least 800 frames); the engine's approach in its strict build,
+ * `step = 1 - keep` exact (Sterbenz), the gap `g = h - s` and its product by the step each
+ * rounded (`u` relative, `(1 - k)·g·2.01u` in all), the sum with the stage `s` rounded to
+ * the nearest (`u·s'` absolute; the fused build rounds once fewer). The gap to a need of at
+ * most `H` then shrinks to at least `(k - 2u - 5u/τ - 2.01u·(1 - k))·g - u·s'`, at least
+ * `(k - 4u)·g` while `u·s' ≤ (2u - 5u/τ - 2.01u·(1 - k))·g`, which holds, with `s' ≤ H`,
+ * while `s` is within `1 - 1/c` of `H`, `c = 2 - 5/τ - 2.01·(1 - k)`.
+ */
 export function slowKeep(rate: number): number {
   return keep(RELEASE_MS, rate) - 4 * UNIT;
 }
 
-/** The slow stage's keep at `rate`, raised by `4u` for the engine's own roundings: the slowest it can fall. */
+/**
+ * The slow stage's keep at `rate`, raised by `4u`: the slowest it can fall. The same steps
+ * as its rise ({@link slowKeep}) leave the excess above the need it falls toward at most
+ * `(k + 2u + 5u/τ + 2.01u·(1 - k))·g + u·s'`: `4u` holds the relative part, `τ` at least
+ * 800 frames, with no precondition; the sum's absolute rounding `u·s'` is the stall,
+ * {@link slowStall}.
+ */
 export function slowFallKeep(rate: number): number {
   return keep(RELEASE_MS, rate) + 4 * UNIT;
+}
+
+/**
+ * The largest share of the onset's need the slow stage may have risen to at `rate` for its
+ * rise to be within {@link slowKeep}: `1 - 1/c`, `c = 2 - 5/τ - 2.01·(1 - k)`, `τ` the
+ * release in frames and `k` its keep, about 1/2; the plans reach at most `1 - e^(-168/800)`,
+ * about 0.19 (8 kHz, mastering, 5 ms), which `limited.test.ts` holds at every rate,
+ * detector and lookahead.
+ */
+export function riseShare(rate: number): number {
+  const frames = (RELEASE_MS * rate) / 1000;
+  return 1 - 1 / (2 - 5 / frames - 2.01 * (1 - keep(RELEASE_MS, rate)));
 }
 
 /**
@@ -318,7 +357,9 @@ export function slowStall(rate: number): number {
  * within once `(a - D)⁺·k^j ≤ D_b - D + t`, `t` the remainder the error holds for it
  * ({@link releaseRemainder}). Each takes the fewest whole frames; the later decides.
  * @throws {RangeError} When `error` is not above `ρ' + σ + t`, or `heldExcess` is outside
- * `[0, D_b]`: whatever the onset, the targets and the room would not be positive.
+ * `[0, D_b]`: whatever the onset, the targets and the room would not be positive; and when an
+ * onset above the steady need leaves the slow stage risen by `settled` beyond
+ * {@link riseShare}, where its rise is not derived.
  */
 export function released(onset: number, steady: number, error: number, rate: number, settled: number, lookahead: number, heldExcess: number): number {
   // What the error holds beyond the need's own: ρ', the stall and the remainder. Below it the
@@ -331,6 +372,10 @@ export function released(onset: number, steady: number, error: number, rate: num
   }
   if (!(onset > steady)) {
     return 0;
+  }
+  // The slow stage's rise toward the onset is derived only within its share of the need.
+  if (1 - slowKeep(rate) ** settled > riseShare(rate)) {
+    throw new RangeError(`the slow stage's rise is derived only within its share of the onset's need: ${String(settled)} frames at ${String(rate)} Hz reach beyond it`);
   }
   // Both stages end at least ρ' below the steady need plus the error: the Hann mean and the
   // gain round after them.
