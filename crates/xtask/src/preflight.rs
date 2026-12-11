@@ -554,35 +554,34 @@ pub const REFUSED_RUNTIME_PREFIXES: [(&str, &str, &str); 2] = [
 /// what it changes.
 ///
 /// Set outside the repository, each would change how its tool runs its part of the checks,
-/// so that a local check would differ from CI: Miri's flags, which can turn its checks off,
-/// and Playwright's inspector, which runs the browsers headed and pauses each test. Their
-/// families are [`REFUSED_TOOL_PREFIXES`].
-pub const REFUSED_TOOL_VARIABLES: [(&str, &str, &str); 2] = [
-    (
-        "MIRIFLAGS",
-        "Miri",
-        "the flags of every program it runs, which can turn its checks off",
-    ),
-    (
-        "PWDEBUG",
-        "Playwright",
-        "its inspector, which runs the browsers headed and pauses each test",
-    ),
-];
+/// so that a local check would differ from CI: Miri's flags, which can turn its checks off.
+/// The families of these tools are [`REFUSED_TOOL_PREFIXES`].
+pub const REFUSED_TOOL_VARIABLES: [(&str, &str, &str); 1] = [(
+    "MIRIFLAGS",
+    "Miri",
+    "the flags of every program it runs, which can turn its checks off",
+)];
 
 /// The prefixes of the variables the checks' other tools read their settings from, refused
 /// by the preflight, each with its tool and what it changes.
 ///
 /// Refused by family, as Node.js's are, so that a setting a new release adds is refused before
-/// anyone has heard of it. From each tool's documentation: cargo-mutants' options
-/// (`CARGO_MUTANTS_JOBS`, `CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT`, `CARGO_MUTANTS_OUTPUT` and
-/// `CARGO_MUTANTS_TRACE_LEVEL`, as `cargo mutants --help` of release 27.1.0 names them); Miri's
-/// settings (`MIRI_SYSROOT`, `MIRI_LIB_SRC`); cargo-llvm-cov's own settings and the programs
-/// it reports and merges the coverage with, and their flags (`LLVM_COV`, `LLVM_COV_FLAGS`,
-/// `LLVM_PROFDATA`, `LLVM_PROFDATA_FLAGS`); and Playwright's (`PLAYWRIGHT_BROWSERS_PATH`,
-/// where it finds its browsers). Not observed on a run: a variable of these tools outside these
-/// prefixes is out of their reach.
-pub const REFUSED_TOOL_PREFIXES: [(&str, &str, &str); 6] = [
+/// anyone has heard of it, but the [`WIDTH_VARIABLES`](crate::WIDTH_VARIABLES), which change
+/// only how many units of a tool run at once (Vitest's workers). Each family is read from the
+/// tool's release the checks pin or install (the names its `--help` gives, or the variables
+/// its installed code reads): cargo-mutants' options (`CARGO_MUTANTS_JOBS`,
+/// `CARGO_MUTANTS_OUTPUT` and the like, from `cargo mutants --help` at its pinned release,
+/// [`PINNED_TOOLS`]); Miri's settings (`MIRI_SYSROOT`, `MIRI_LIB_SRC`);
+/// cargo-llvm-cov's own settings (`CARGO_LLVM_COV_TARGET_DIR`, `CARGO_LLVM_PROFDATA_FLAGS`),
+/// the programs it reports and merges the coverage with and their flags (`LLVM_COV`,
+/// `LLVM_PROFDATA` and their `_FLAGS`), and the profiles' file name (`LLVM_PROFILE_FILE`,
+/// `LLVM_PROFILE_FILE_NAME`); Playwright's settings (`PLAYWRIGHT_BROWSERS_PATH`), its runner's
+/// (`PW_TEST_REUSE_CONTEXT`, `PW_TEST_CONNECT_WS_ENDPOINT`), its own tests' (`PWTEST_`) and
+/// its inspector's (`PWDEBUG`, `PWDEBUGIMPL`), read from its installed code; and Vitest's
+/// (`VITEST_MODULE_DIRECTORIES`, `VITEST_VM_POOL`), read the same way. A tool reads no
+/// variable outside its prefixes here as far as these readings go; neither was observed on a
+/// run.
+pub const REFUSED_TOOL_PREFIXES: [(&str, &str, &str); 11] = [
     (
         "CARGO_MUTANTS_",
         "cargo-mutants",
@@ -594,9 +593,9 @@ pub const REFUSED_TOOL_PREFIXES: [(&str, &str, &str); 6] = [
         "its sysroot, the library source it builds and its other settings",
     ),
     (
-        "CARGO_LLVM_COV",
+        "CARGO_LLVM_",
         "cargo-llvm-cov",
-        "its own settings, its target directory among them",
+        "its own settings, its target directory and its flags among them",
     ),
     (
         "LLVM_COV",
@@ -609,14 +608,43 @@ pub const REFUSED_TOOL_PREFIXES: [(&str, &str, &str); 6] = [
         "the llvm-profdata program that merges the profiles, and its flags",
     ),
     (
+        "LLVM_PROFILE_FILE",
+        "cargo-llvm-cov",
+        "where the instrumented programs write their profiles, which a pattern of its own can \
+         make them overwrite",
+    ),
+    (
         "PLAYWRIGHT_",
         "Playwright",
         "its settings: the browsers it runs and where it finds them, its reports",
     ),
+    (
+        "PW_",
+        "Playwright",
+        "its runner's settings: tests sharing a browser context, a remote browser, a \
+         transform of the sources",
+    ),
+    (
+        "PWTEST_",
+        "Playwright",
+        "its own tests' settings, read by the runner too: headed browsers among them",
+    ),
+    (
+        "PWDEBUG",
+        "Playwright",
+        "its inspector, which runs the browsers headed and pauses each test",
+    ),
+    (
+        "VITEST_",
+        "Vitest",
+        "its settings: how modules resolve, its pool, its mode; its workers, a width \
+         variable, apart",
+    ),
 ];
 
 /// The tool of `name` among [`REFUSED_TOOL_VARIABLES`] and [`REFUSED_TOOL_PREFIXES`], with
-/// what it changes: none for any other name.
+/// what it changes: none for any other name, and none for a width variable
+/// ([`WIDTH_VARIABLES`](crate::WIDTH_VARIABLES)) in a family of these prefixes.
 fn refused_tool(name: &str) -> Option<(&'static str, &'static str)> {
     REFUSED_TOOL_VARIABLES
         .iter()
@@ -624,6 +652,7 @@ fn refused_tool(name: &str) -> Option<(&'static str, &'static str)> {
         .or_else(|| {
             REFUSED_TOOL_PREFIXES
                 .iter()
+                .filter(|_| !crate::WIDTH_VARIABLES.contains(&name))
                 .find(|(prefix, ..)| name.starts_with(prefix))
         })
         .map(|(_, tool, what)| (*tool, *what))
@@ -1242,31 +1271,33 @@ pub const NODE_FLOOR: (u64, u64) = (22, 18);
 
 /// Why the refused variable `name` stops the checks, and that it is to be unset: what it
 /// changes, by the kind of variable it is (a GPU one, a loader's, another tool's, a
-/// runtime's, else cargo's).
+/// runtime's, else cargo's), the name escaped and bounded ([`safe_message`](crate::safe_message)),
+/// since the environment may give it any byte but `=` and NUL.
 fn refusal(name: &str) -> String {
+    let shown = crate::safe_message(name);
     if let Some(what) = refused_gpu(name) {
         return format!(
-            "{name} is set, which changes the GPU driver the GPU workspace's tests run on or \
+            "{shown} is set, which changes the GPU driver the GPU workspace's tests run on or \
              how it runs ({what}): unset it"
         );
     }
     if let Some(what) = refused_loader(name) {
         return format!(
-            "{name} is set, which changes the code every program of the checks loads ({what}): \
+            "{shown} is set, which changes the code every program of the checks loads ({what}): \
              unset it"
         );
     }
     if let Some((tool, what)) = refused_tool(name) {
         return format!(
-            "{name} is set, which changes how {tool} runs its part of the checks ({what}): \
+            "{shown} is set, which changes how {tool} runs its part of the checks ({what}): \
              unset it"
         );
     }
     refused_runtime(name, &NODE_VARIABLE_EXCEPTIONS).map_or_else(
-        || format!("{name} is set, which changes what cargo builds or how it lints: unset it"),
+        || format!("{shown} is set, which changes what cargo builds or how it lints: unset it"),
         |(runtime, what)| {
             format!(
-                "{name} is set, which changes how {runtime} runs the TypeScript checks and the \
+                "{shown} is set, which changes how {runtime} runs the TypeScript checks and the \
                  processes their tests start ({what}): unset it"
             )
         },
