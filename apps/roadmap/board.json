@@ -1601,6 +1601,10 @@
         {
           "title": "Read a review's bare finding ids (M46, G4) in commit messages when a qualifying word stands beside them",
           "done": false
+        },
+        {
+          "title": "Hold every Stryker part of the full check (each TypeScript package, the oracle's mutation shards) to the sizing law of cargo xtask's mutation runs: require of each part the kinds of run it starts, and derive the commands the law runs from the parts list instead of typing them",
+          "done": false
         }
       ]
     },

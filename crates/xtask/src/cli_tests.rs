@@ -1516,8 +1516,10 @@ fn sizes_every_mutation_and_stryker_run_the_checks_start_by_what_it_runs() {
     // Every command line that runs mutants, under a cap: the checks with a change, the full
     // check, its parts, the native check of a GPU change and each target of
     // `cargo xtask mutants`, each command they start held to the sizing its line shows and
-    // its jobs to the cap's (`assert_sized`), and each reaching the kinds of run it starts,
-    // so that a builder that leaves a mutation run unsized fails here.
+    // its jobs to the cap's (`assert_sized`), so that a builder that leaves a mutation run
+    // unsized fails here. Each command listed, and each `mutation-*` part, is required to
+    // reach the kinds of run it starts; a part that runs Stryker is not yet, and the list is
+    // typed (#24 step 243).
     let parts: Vec<(Vec<&str>, &[&str])> = PART_NAMES
         .iter()
         .map(|part| {
