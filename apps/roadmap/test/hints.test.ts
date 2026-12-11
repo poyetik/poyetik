@@ -101,7 +101,7 @@ interface Ran {
 }
 
 /**
- * How long one command may run: pnpm starting node, which runs the CLI, took well under a second
+ * How long one command may run: pnpm starting the JavaScript runtime, which runs the CLI, took well under a second
  * on a loaded 10-core Mac (2026-12-10); a hanging child fails its test at this bound, never
  * holding the worker past it.
  */
