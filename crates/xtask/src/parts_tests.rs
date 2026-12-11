@@ -180,7 +180,7 @@ fn requires_a_gpu_driver_only_of_the_parts_that_run_gpu_code() {
         let preflights: Vec<&Action> = steps
             .iter()
             .map(|step| &step.action)
-            .filter(|action| matches!(action, Action::Preflight(_)))
+            .filter(|action| matches!(action, Action::Preflight(..)))
             .collect();
         let driver = if runs {
             crate::GpuDriver::Required
@@ -189,7 +189,7 @@ fn requires_a_gpu_driver_only_of_the_parts_that_run_gpu_code() {
         };
         assert_eq!(
             preflights,
-            [&Action::Preflight(driver)],
+            [&Action::Preflight(driver, crate::MutationRun::Absent)],
             "{name}: one preflight, requiring a driver exactly when a step runs GPU code"
         );
         if runs {

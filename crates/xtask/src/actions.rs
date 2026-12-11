@@ -221,7 +221,11 @@ pub(crate) fn history(runner: &mut dyn Runner) -> Result<(), Failure> {
 
 /// Asks every tool of [`TOOLS`] for its version, then checks them, a Vulkan driver too when
 /// `driver` requires one.
-pub(crate) fn preflight(runner: &mut dyn Runner, driver: GpuDriver) -> Result<(), Failure> {
+pub(crate) fn preflight(
+    runner: &mut dyn Runner,
+    driver: GpuDriver,
+    mutation: crate::MutationRun,
+) -> Result<(), Failure> {
     let answers: Vec<Result<String, CommandFailure>> = TOOLS
         .iter()
         .map(|tool| runner.capture(&Cmd::new(tool.program, tool.args, Dir::Root)))
@@ -237,6 +241,7 @@ pub(crate) fn preflight(runner: &mut dyn Runner, driver: GpuDriver) -> Result<()
         &manifest,
         &environment,
         driver,
+        mutation,
     )
 }
 
@@ -1537,7 +1542,7 @@ pub(crate) fn run_action(
         Action::HermeticGitGate => hermetic_git(runner),
         Action::DelegatingNewGate => delegating_new(runner),
         Action::RegisterNamesGate => register_names(runner),
-        Action::Preflight(driver) => preflight(runner, *driver),
+        Action::Preflight(driver, mutation) => preflight(runner, *driver, *mutation),
         Action::MutantLeftGate => mutant_left(runner),
         Action::HistoryGate => history(runner),
         Action::WorkflowGate => workflows(runner),
@@ -1676,6 +1681,7 @@ pub fn run_steps_then(
     out: &mut dyn Write,
     on_failure: OnFailure,
 ) -> Result<(), Failure> {
+    let steps = crate::mutation_preflighted(steps);
     let total_steps = steps.len();
     let mut tree = None;
     let mut failures = Vec::new();

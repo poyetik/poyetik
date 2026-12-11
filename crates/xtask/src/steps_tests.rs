@@ -1506,7 +1506,7 @@ const fn carries_its_problems_alone(action: &Action) -> bool {
         | Action::TreeUnchanged
         | Action::MutantLeftGate
         | Action::VendoredGate
-        | Action::Preflight(_) => false,
+        | Action::Preflight(..) => false,
     }
 }
 
@@ -3233,7 +3233,10 @@ fn runs_the_static_gates_of_the_full_check_alone() {
     );
     assert_eq!(
         gates.first().map(|step| &step.action),
-        Some(&Action::Preflight(crate::GpuDriver::Required)),
+        Some(&Action::Preflight(
+            crate::GpuDriver::Required,
+            crate::MutationRun::Absent
+        )),
         "the preflight first"
     );
 }
@@ -3581,7 +3584,7 @@ fn tells_the_steps_that_run_code_of_the_gpu_workspace() {
     }
     for action in [
         Action::RustMutants(Cmd::new("cargo", &["mutants"], Dir::Root)),
-        Action::Preflight(crate::GpuDriver::Required),
+        Action::Preflight(crate::GpuDriver::Required, crate::MutationRun::Absent),
         Action::CoverageLocality,
         Action::FusedBuild,
     ] {
