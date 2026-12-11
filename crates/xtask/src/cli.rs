@@ -28,7 +28,7 @@ use crate::{
 
 /// Usage of the `xtask` command, in the order of its first line.
 pub const USAGE: &str = "\
-usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list [--full [--parts]]|mutants <target>|bless [<option>...]|bless-benchmarks|commit-msg <file>|pre-push [pair...]|ci-parts <event> <message> <parts>|apt-install|help>
+usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list [--full [--parts]]|mutants <target>|bless [<option>...]|bless-benchmarks|commit-msg <file>|pre-push [pair...]|ci-parts <arg>...|apt-install|help>
   check [--full]        run every quality check, stopping at the first failure;
                         mutation testing covers the changes. Rust: the changes since
                         the merge base with the upstream, origin/main or main; the
@@ -58,11 +58,10 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         and lints of each workspace, then the builds, tests, doc
                         tests and coverage of the crates the tracked files changed
                         since the merge base with origin/main, else main, reach, and
-                        of every crate
-                        depending on them, and the checks and coverage of the
-                        TypeScript packages they reach; no mutation testing, which a
-                        pull request's full CI run proves before main; stopping at
-                        the first failure
+                        of every crate depending on them, and the checks and
+                        coverage of the TypeScript packages they reach; no mutation
+                        testing, which a pull request's full CI run proves before
+                        main; stopping at the first failure
   list [--full]         list the checks of `check` (or `check --full`), in order; with
                         --full --parts, the parts of `check --full`
   mutants <target>      run every mutant of one target: a crate (its name), a Rust file
@@ -103,10 +102,11 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         system packages of CI from it, and prove that each package
                         came from it (used by the workflow, on its Linux runner)
   help                  show this help
-                        Every command: XTASK_JOBS=<n>, a whole number from 1 to the
-                        machine's threads, caps the threads of what it runs: the
-                        mutation jobs are half of them, as of the machine's without
-                        it, and each command's builds, tests and workers share them";
+environment:
+  XTASK_JOBS=<n>        caps at <n>, a whole number from 1 to the machine's threads,
+                        the builds, tests, workers and mutation jobs of the checks
+                        (llvm-cov's report, esbuild and cargo-deny size themselves);
+                        unset, each tool sizes itself as its own default has it";
 
 /// What `cargo xtask check --native` says when no change reaches any of its parts: that
 /// nothing ran here, never the count of checks its opening gates passed.
@@ -835,7 +835,7 @@ fn command(args: &[String], runner: &mut dyn Runner) -> Result<Task, Failure> {
                 .find(|part| part.name() == *name)
                 .map(Task::CheckPart)
                 .ok_or_else(|| {
-                    format!("unknown part \"{name}\" (see: cargo xtask list --full --parts)")
+                    format!("unknown part \"{name}\": not one of the parts the full check lists")
                 })
         }
         [command, options @ ..] if command == "bless" => {
@@ -887,7 +887,7 @@ fn command(args: &[String], runner: &mut dyn Runner) -> Result<Task, Failure> {
             Err(format!("`{command}` takes no argument"))
         }
         [command, ..] if command == "check" => Err(
-            "`check` takes no argument but `--full`, then `--part <part>`, `--gates`, `--native` or `--light`"
+            "`check` takes `--full` (optionally then `--part <part>`), or one of `--gates`, `--native`, `--light`"
                 .to_owned(),
         ),
         [command, ..] if command == "list" => {

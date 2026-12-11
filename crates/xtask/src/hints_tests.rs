@@ -344,6 +344,41 @@ fn reads_each_hint_whole_through_the_logical_text_reader() {
 }
 
 #[test]
+fn refuses_a_hint_right_after_another() {
+    // Finding B44 of the fifth catch-up review (xtask and CI): an unknown part's usage error
+    // gave two hints for one problem, the second one appended to the first.
+    let after = |command: &str| {
+        format!(
+            "a.rs:1: the hint `{HINT_OPENING}{command})` follows another hint with nothing \
+             between them: give one hint per problem, or join alternatives with words"
+        )
+    };
+    assert_eq!(
+        runnable_hints_gate(&[source(
+            "a.rs",
+            "\"x {see}cargo xtask list --full --parts) {see}cargo xtask help)\""
+        )]),
+        Err(Failure::from(after("cargo xtask help")))
+    );
+    assert_eq!(
+        runnable_hints_gate(&[source(
+            "a.rs",
+            "\"x {see}cargo xtask list --full --parts){see}cargo xtask help)\""
+        )]),
+        Err(Failure::from(after("cargo xtask help"))),
+        "with no space between"
+    );
+    assert_eq!(
+        runnable_hints_gate(&[source(
+            "a.rs",
+            "\"restore it {see}git checkout HEAD -- :/a), or bless it {see}cargo xtask bless)\""
+        )]),
+        Ok(()),
+        "alternatives joined by words"
+    );
+}
+
+#[test]
 fn refuses_a_hint_holding_a_placeholder() {
     // Finding H13-10 of the fifth deep review of visual block 2 (#34): the shared versions
     // gate's hint named `--precise <version>`, which a shell reads as a redirection from a
@@ -371,7 +406,8 @@ fn refuses_a_hint_holding_a_placeholder() {
     assert_eq!(
         runnable_hints_gate(&[source(
             "a.rs",
-            "\"{see}git log a<b) {see}git log <1 >out) {see}git log <a b>) {see}git log <)\""
+            "\"{see}git log a<b), or {see}git log <1 >out), or {see}git log <a b>), or \
+             {see}git log <)\""
         )]),
         Ok(()),
         "a comparison, redirections, a bracket closed after a space or never"
@@ -501,19 +537,19 @@ fn accepts_only_the_git_commands_a_hint_may_name() {
             source("c.ts", "`{see}git checkout HEAD -- :/${file} ${other})`"),
             source(
                 "d.rs",
-                "\"{see}git restore --worktree -- ':/a') {see}git add -- ':/a') {see}git add \
-                 --force -- ':/{a}') {see}git add --renormalize -- ':/a')\""
+                "\"{see}git restore --worktree -- ':/a'), or {see}git add -- ':/a'), or {see}git add \
+                 --force -- ':/{a}'), or {see}git add --renormalize -- ':/a')\""
             ),
             source("e.rs", "\"{see}git checkout HEAD --\""),
             source(
                 "f.rs",
-                "\"{see}git -C \\\"$(git rev-parse --show-toplevel)\\\" update-index {flag} -- 'a/b') \
-                 {see}git -C \\\"$(git rev-parse --show-toplevel)\\\" check-attr -a -- 'a/b')\""
+                "\"{see}git -C \\\"$(git rev-parse --show-toplevel)\\\" update-index {flag} -- 'a/b'), \
+                 or {see}git -C \\\"$(git rev-parse --show-toplevel)\\\" check-attr -a -- 'a/b')\""
             ),
             source(
                 "g.rs",
-                "\"{see}git show {base}:{CHANGELOG}) {see}git diff --stat {base}) {see}git \
-                 rev-parse --git-common-dir) {see}git log) {see}git diff {base} -- :/a '/b c')\""
+                "\"{see}git show {base}:{CHANGELOG}), or {see}git diff --stat {base}), or {see}git \
+                 rev-parse --git-common-dir), or {see}git log), or {see}git diff {base} -- :/a '/b c')\""
             ),
         ]),
         Ok(()),
@@ -549,11 +585,11 @@ fn refuses_a_path_read_from_where_a_hint_runs() {
             ),
             source(
                 "b.ts",
-                "`{see}pnpm --filter @a/b exec node scripts/c.ts help) {see}pnpm --filter ${a} exec node c/d.ts) {see}pnpm --filter @a/b check)`"
+                "`{see}pnpm --filter @a/b exec node scripts/c.ts help), or {see}pnpm --filter ${a} exec node c/d.ts), or {see}pnpm --filter @a/b check)`"
             ),
             source(
                 "c.rs",
-                "\"{see}cargo update --manifest-path {} -p x) {see}cargo xtask a '/b/c d')\""
+                "\"{see}cargo update --manifest-path {} -p x), or {see}cargo xtask a '/b/c d')\""
             ),
         ]),
         Ok(()),
@@ -596,8 +632,8 @@ fn refuses_a_bless_no_row_of_the_specification_writes_the_file_by() {
     assert_eq!(
         runnable_hints_gate(&[source(
             "a.rs",
-            "\"{see}cargo xtask bless) {see}cargo xtask bless --case-changed {case}) {see}cargo \
-             xtask bless-benchmarks) {see}cargo run -p visual-cli -- bless {}) {see}{})\""
+            "\"{see}cargo xtask bless), or {see}cargo xtask bless --case-changed {case}), or {see}cargo \
+             xtask bless-benchmarks), or {see}cargo run -p visual-cli -- bless {}), or {see}{})\""
         )]),
         Ok(()),
         "each whole or with its options, and a command wholly interpolated, its tool's tests'"
