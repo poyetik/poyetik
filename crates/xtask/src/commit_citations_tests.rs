@@ -170,10 +170,18 @@ fn reads_a_finding_s_short_id_and_a_decision_s_as_the_history_writes_them() {
         "M-86",
         "S1-D2-",
         "S1-d2-n3",
+        "A1-D-2",
+        "A1-Dx-2",
+        "A1--2",
+        "A1-2-D3",
         "M46",
         "G4",
     ] {
         assert!(!finding_id(word), "{word}");
+    }
+    // The trade-off its doc names: a word of a letter, digits and a date reads as an id.
+    for word in ["Q4-2026-12", "W49-2026-12"] {
+        assert!(finding_id(word), "{word}");
     }
     for word in ["D1", "D15", "D123"] {
         assert!(decision_id(word), "{word}");

@@ -201,7 +201,9 @@ pub fn commit_hashes_gate(
 /// digits, `n` then digits or alone (a later pass), or an uppercase letter then digits (a pass
 /// within a pass, `S1-D2-n3`), the last digits or `n` then digits or alone (`B04-1`, `D4-n2`,
 /// `D17-n`, `A1-2-3`). A word whose segment holds another letter or more (`L2-norm`,
-/// `F0-tracking`, `R2-d2`) is a word, not an id.
+/// `F0-tracking`, `R2-d2`) is a word, not an id; a word of a letter, digits and a date
+/// (`Q4-2026-12`) has an id's shape and is read as one, knowingly: such words are rare in a
+/// commit message, and one before a review's name is refused aloud, never passed silently.
 ///
 /// A bare id with no `-` (`M46`, `G4`, `M03`) is knowingly not read: `M1`, `G4` and `L2` are
 /// ordinary words too, so reading one needs the qualifying word beside it, as a decision's
