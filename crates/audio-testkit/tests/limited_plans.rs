@@ -908,16 +908,17 @@ mod tests {
     /// and the steady need's bounds, the error's, `8u` of the onset plus the error for the
     /// product, the power and the subtractions, and the slow keep's own error raised to the
     /// frames settled: the oracle's `exp` and `libm::exp` each within an ulp (`u`, the keeps
-    /// lying in [0.5, 1)) of exact, the `4u` shift exact there, so the two keeps lie within
-    /// `2u` of each other, which moves `k^settled` by at most `settled·2u·(k + 2u)^(settled - 1)`
-    /// (the mean value theorem, `k` the twin's keep), times the onset plus the error.
+    /// lying in [0.5, 1)) of exact, and `u` more for the `4u` shift, so the two keeps lie
+    /// within `3u` of each other (catch-up run 10, analysis N01, C30b), which moves
+    /// `k^settled` by at most `settled·3u·(k + 3u)^(settled - 1)` (the mean value theorem,
+    /// `k` the twin's keep), times the onset plus the error.
     fn slow_excess_bound(
         (onset, onset_bound): (f64, f64),
         steady_bound: f64,
         (smallest, largest_error_bound): (f64, f64),
         (rate, settled): (f64, f64),
     ) -> f64 {
-        let keeps_apart = 2.0_f64 * UNIT;
+        let keeps_apart = 3.0_f64 * UNIT;
         onset_bound
             + largest_error_bound
             + 8.0_f64 * UNIT * (onset + smallest)
@@ -1648,9 +1649,10 @@ mod tests {
     }
 
     /// The slow keep's own error raised to the frames settled, at a long window, 330 frames
-    /// settled at 48 kHz: an excess whose distance to its room lies between the bound without
-    /// that term and the bound with it, both written apart, is reported, so that the term is
-    /// in the bound.
+    /// settled at 48 kHz, the keeps `3u` apart: an excess whose distance to its room lies
+    /// beyond the bound the term would give at `2u` and within the bound at `3u`, both written
+    /// apart, is reported, and is not without the term, so that the term is in the bound at
+    /// `3u`.
     #[test]
     fn bounds_the_slow_excess_by_the_keep_s_error_raised_to_the_frames_settled() {
         let (onset, onset_bound, steady_bound) = (0.2_f64, 1e-15_f64, 1e-15_f64);
@@ -1659,18 +1661,19 @@ mod tests {
         // The bound's other terms, written apart: the inputs' bounds and 8u of onset + error.
         let without =
             onset_bound + largest_error_bound + 8.0_f64 * UNIT * (onset + smallest) + steady_bound;
-        // The term: settled·2u·(k + 2u)^(settled - 1)·(onset + error).
+        // The term: settled·3u·(k + 3u)^(settled - 1)·(onset + error).
         let term = settled
-            * 2.0_f64
+            * 3.0_f64
             * UNIT
-            * libm::pow(slow_keep(rate) + 2.0_f64 * UNIT, settled - 1.0_f64)
+            * libm::pow(slow_keep(rate) + 3.0_f64 * UNIT, settled - 1.0_f64)
             * (onset + smallest);
         assert!(
             term > 4.0_f64 * without,
             "the term weighs: {term} against {without}"
         );
         let room = 0.125_f64;
-        let above = room + without + term / 2.0_f64;
+        // Five sixths of the term: beyond what 2u gives (two thirds), within 3u.
+        let above = room + without + term * 5.0_f64 / 6.0_f64;
         let bound = slow_excess_bound(
             (onset, onset_bound),
             steady_bound,
