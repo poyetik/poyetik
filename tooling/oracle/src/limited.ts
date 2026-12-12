@@ -341,6 +341,16 @@ export function riseShare(rate: number): number {
 }
 
 /**
+ * The most frames the slow stage may rise for at `rate` and stay within {@link riseShare}:
+ * the largest `T` with `1 - k_s^T` at most the share, `k_s` {@link slowKeep}, as a whole
+ * count, so that its edge is exact (`limited.test.ts` holds it at every rate of the test
+ * matrix, computed apart in decimal arithmetic).
+ */
+export function riseFrames(rate: number): number {
+  return Math.floor(Math.log(1 - riseShare(rate)) / Math.log(slowKeep(rate)));
+}
+
+/**
  * The most the slow stage's one-pole can stall above a falling held need at `rate`: its two
  * roundings a frame, contracted by its keep, `2u·(τ + 1)`, `τ` the release in frames.
  */
@@ -364,7 +374,7 @@ export function slowStall(rate: number): number {
  * @throws {RangeError} When `error` is not above `ρ' + σ + t`, or `heldExcess` is outside
  * `[0, D_b]`: whatever the onset, the targets and the room would not be positive; and when an
  * onset above the steady need leaves the slow stage risen by `settled` beyond
- * {@link riseShare}, where its rise is not derived.
+ * {@link riseShare}, past {@link riseFrames}, where its rise is not derived.
  */
 export function released(onset: number, steady: number, error: number, rate: number, settled: number, lookahead: number, heldExcess: number): number {
   // What the error holds beyond the need's own: ρ', the stall and the remainder. Below it the
@@ -379,7 +389,7 @@ export function released(onset: number, steady: number, error: number, rate: num
     return 0;
   }
   // The slow stage's rise toward the onset is derived only within its share of the need.
-  if (1 - slowKeep(rate) ** settled > riseShare(rate)) {
+  if (settled > riseFrames(rate)) {
     throw new RangeError(`the slow stage's rise is derived only within its share of the onset's need: ${String(settled)} frames at ${String(rate)} Hz reach beyond it`);
   }
   // Both stages end at least ρ' below the steady need plus the error: the Hann mean and the

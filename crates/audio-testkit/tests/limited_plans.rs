@@ -680,14 +680,16 @@ mod tests {
         if onset.partial_cmp(&steady) != Some(core::cmp::Ordering::Greater) {
             return 0.0_f64;
         }
-        // The slow stage's rise is derived only within its share of the need (the oracle's
-        // `riseShare`: `1 - 1/c`, `c = 2 - 5/τ - 2.01·(1 - k)`).
+        // The slow stage's rise is derived only within its share of the need, for at most the
+        // frames that keep it there (the oracle's `riseShare`, `1 - 1/c`,
+        // `c = 2 - 5/τ - 2.01·(1 - k)`, and `riseFrames`, `floor(ln(1 - share) / ln(k_s))`).
         let frames = RELEASE_MS * rate / 1000.0_f64;
         let share = 1.0_f64
             - 1.0_f64
                 / (2.0_f64 - 5.0_f64 / frames - 2.01_f64 * (1.0_f64 - keep(RELEASE_MS, rate)));
+        let rise = libm::floor(libm::log(1.0_f64 - share) / libm::log(slow_keep(rate)));
         assert!(
-            1.0_f64 - libm::pow(slow_keep(rate), settled) <= share,
+            settled <= rise,
             "the slow stage's rise is derived only within its share of the onset's need: {settled} frames at {rate} Hz reach beyond it"
         );
         let fast_frames = libm::ceil(
@@ -1426,14 +1428,25 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "the slow stage's rise is derived only within its share of the onset's need: 2000 frames at 8000 Hz reach beyond it"
+        expected = "the slow stage's rise is derived only within its share of the onset's need: 552 frames at 8000 Hz reach beyond it"
     )]
     fn refuses_a_slow_stage_risen_beyond_its_derived_share() {
-        let _frames = released(
+        // Its last frame at 8 kHz, 551 (the oracle's tests compute it apart), takes a release.
+        assert!(
+            released(
+                1.0_f64,
+                0.999_f64,
+                0.01_f64,
+                (8000.0_f64, 551.0_f64, 72.0_f64),
+                0.0_f64
+            ) > 0.0_f64,
+            "the last frame of its share"
+        );
+        let _beyond = released(
             1.0_f64,
             0.999_f64,
             0.01_f64,
-            (8000.0_f64, 2000.0_f64, 72.0_f64),
+            (8000.0_f64, 552.0_f64, 72.0_f64),
             0.0_f64,
         );
     }

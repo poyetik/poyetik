@@ -36,6 +36,7 @@ import {
   reductionRoundings,
   releaseRemainder,
   released,
+  riseFrames,
   slowFallKeep,
   slowKeep,
   slowStall,
@@ -534,7 +535,21 @@ describe("the release at every rate of the test matrix", () => {
     expect(largest).toBeCloseTo(0.189_415_754_029_812_92, 10);
   });
 
+  test("counts the frames of the slow stage's rise within its share at every rate, as computed apart", () => {
+    // floor(ln(1 - s) / ln(k_s)) with s = 1 - 1/c, c = 2 - 5/τ - 2.01·(1 - k), k = e^(-1/τ),
+    // k_s = k - 4·2^-53 and τ = rate/10, computed apart in decimal arithmetic of 60 digits;
+    // the closest to a whole frame, 8 kHz, is 0.0057 of a frame above it.
+    const frames: Record<number, number> = { 8000: 551, 11_025: 760, 16_000: 1105, 22_050: 1524, 44_100: 3053, 48_000: 3323, 96_000: 6650, 384_000: 26_613 };
+    expect(Object.keys(frames).map(Number)).toStrictEqual(RATES);
+    for (const rate of RATES) {
+      expect(riseFrames(rate), `${String(rate)} Hz`).toBe(frames[rate]);
+    }
+  });
+
   test("refuses a slow stage risen beyond its derived share", () => {
+    // At its last frame and the first beyond, 551 and 552 frames at 8 kHz (computed apart).
+    expect(released(1, 0.999, 0.01, 8000, 551, 72, 0)).toBeGreaterThan(0);
+    expect(() => released(1, 0.999, 0.01, 8000, 552, 72, 0)).toThrow(new RangeError("the slow stage's rise is derived only within its share of the onset's need: 552 frames at 8000 Hz reach beyond it"));
     // 2,000 frames at 8 kHz, 2.5 time constants of the 100 ms release: 1 - e^-2.5, about 0.92
     // of the onset's need, beyond the share its rise is derived for; the plans reach 0.19.
     expect(() => released(1, 0.999, 0.01, 8000, 2000, 72, 0)).toThrow(new RangeError("the slow stage's rise is derived only within its share of the onset's need: 2000 frames at 8000 Hz reach beyond it"));
