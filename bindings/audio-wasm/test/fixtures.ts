@@ -192,7 +192,7 @@ export function reference(name: string, format: RenderFormat): string {
 /** Throws, naming `what`, unless `json` is an object whose keys are exactly `keys`, in any order. */
 function exactKeys(json: unknown, keys: readonly string[], what: string): void {
   if (typeof json !== "object" || json === null || Array.isArray(json) || Object.keys(json).sort().join() !== [...keys].sort().join()) {
-    throw new Error(`live-limiter.json: ${what} has not exactly the keys ${keys.join(", ")}`);
+    throw new Error(`live.json: ${what} has not exactly the keys ${keys.join(", ")}`);
   }
 }
 
@@ -200,7 +200,7 @@ function exactKeys(json: unknown, keys: readonly string[], what: string): void {
 function numberField(json: unknown, key: string): number {
   const value = field(json, key);
   if (typeof value !== "number") {
-    throw new Error(`live-limiter.json: ${key} is not a number`);
+    throw new Error(`live.json: ${key} is not a number`);
   }
   return value;
 }
@@ -219,7 +219,7 @@ export interface LiveChange {
   readonly limiter: LimiterSettings;
 }
 
-/** The live vector of the limiter's settings (`conformance/live-limiter.json`), which `audio-host`'s tests and `audio-cli` render natively. */
+/** The live vector of the limiter's settings (`conformance/live.json`), which `audio-host`'s tests and `audio-cli` render natively. */
 export interface LiveVector {
   /** The bytes of its patch, one of the corpus, unchanged. */
   readonly patch: Uint8Array;
@@ -273,24 +273,24 @@ export const INVALID_LIVE: readonly { readonly name: string; readonly frames: nu
 
 /** The live vector, read whole, its keys exactly those `audio-host`'s tests read too, and refused as every reader refuses it ({@link liveRefusal}). */
 export const LIVE_VECTOR: LiveVector = ((): LiveVector => {
-  const json: unknown = JSON.parse(readFileSync(new URL("live-limiter.json", CONFORMANCE), "utf8"));
+  const json: unknown = JSON.parse(readFileSync(new URL("live.json", CONFORMANCE), "utf8"));
   exactKeys(json, ["changes", "frames", "output", "patch", "sample_rate"], "the vector");
   const output = field(json, "output");
   exactKeys(output, ["detector", "limiter", "maximum_lookahead", "mode"], "its output stage");
   const detector = DETECTORS.find((name: Detector) => name === field(output, "detector"));
   if (field(output, "mode") !== "protected" || detector === undefined) {
-    throw new Error("live-limiter.json: not a protected output stage of a detector of the engine");
+    throw new Error("live.json: not a protected output stage of a detector of the engine");
   }
   const changes = field(json, "changes");
   if (!Array.isArray(changes)) {
-    throw new Error("live-limiter.json: changes is not a list");
+    throw new Error("live.json: changes is not a list");
   }
   const refusal = liveRefusal(
     numberField(json, "frames"),
     changes.map((change: unknown) => numberField(change, "block")),
   );
   if (refusal !== undefined) {
-    throw new Error(`live-limiter.json: ${refusal}`);
+    throw new Error(`live.json: ${refusal}`);
   }
   // Its hashes, which `audio-cli bless` (`cargo xtask bless`) writes beside it.
   const hashes: unknown = JSON.parse(readFileSync(new URL("live-references.json", CONFORMANCE), "utf8"));

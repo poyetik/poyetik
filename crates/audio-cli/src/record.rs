@@ -27,7 +27,7 @@ pub(crate) type LiveHashes = BTreeMap<String, String>;
 /// The live vector of a conformance directory (`spec/engine-design.md`,
 /// decision 12): a patch of the corpus rendered through a protected stage whose limiter's
 /// settings change between blocks of the default engine block.
-pub(crate) const LIVE_VECTOR: &str = "live-limiter.json";
+pub(crate) const LIVE_VECTOR: &str = "live.json";
 
 /// The algorithm version of each box type a case uses, by the box type's name.
 pub(crate) type Versions = BTreeMap<String, u32>;

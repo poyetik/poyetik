@@ -1390,7 +1390,7 @@ fn hash_of(
 )]
 fn renders_the_live_limiter_vector_with_its_hashes() {
     // The live vector, the limiter's settings changed between engine blocks
-    // (`conformance/live-limiter.json`: lookaheads set while it limits, held pending, a
+    // (`conformance/live.json`: lookaheads set while it limits, held pending, a
     // ceiling raised over the signal, so that it rests and takes the last one, longer and
     // shorter, each pending then taken; two lookaheads set between the same blocks, and one
     // set back, which drops the one pending; a ceiling, a release and an adaptivity changed
@@ -1403,8 +1403,7 @@ fn renders_the_live_limiter_vector_with_its_hashes() {
     // (decision 12).
     let vector: serde_json::Value = serde_json::from_slice(
         &std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../conformance/live-limiter.json"),
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/live.json"),
         )
         .expect("the live vector"),
     )

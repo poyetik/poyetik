@@ -675,7 +675,7 @@ pub(crate) const TRACKED: (&str, &str) = ("git ls-files -z", "");
 pub(crate) const UNTRACKED_CODE: (&str, &str) = (
     "git ls-files -z --others --exclude-per-directory=.gitignore -- *.rs *.ts *.tsx *.mts *.cts *.js *.jsx *.mjs *.cjs *.astro \
      conformance/test-matrix.json spec/box-contract.md spec/measurement-vectors.json spec/benchmark-baseline.json spec/safe-message-vectors.json \
-     spec/render-hash-vectors.json conformance/cases/ conformance/patches/ conformance/live-limiter.json \
+     spec/render-hash-vectors.json conformance/cases/ conformance/patches/ conformance/live.json \
      conformance/live-references.json conformance/invalid/live/ spec/image-hash-vectors.json \
      conformance/visual/test-matrix.json conformance/visual/ bindings/visual-wasm/benchmarks/suite.ts \
      conformance/visual/display.json spec/benchmarks.md spec/gpu-time-baseline.txt spec/gpu-time-runs.txt \

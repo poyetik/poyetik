@@ -533,7 +533,7 @@ pub const RUST_CRATES: [RustCrate; 22] = [
         test_data: &[
             "conformance/cases/",
             "conformance/patches/",
-            "conformance/live-limiter.json",
+            "conformance/live.json",
             "conformance/live-references.json",
             "conformance/invalid/live/",
         ],

@@ -2936,7 +2936,7 @@ fn hinted(kind: HintKind) -> Vec<Hinted> {
                     },
                     move |memory| {
                         with_live(memory);
-                        drop(memory.files.remove(Path::new("conf/live-limiter.json")));
+                        drop(memory.files.remove(Path::new("conf/live.json")));
                         if bless {
                             xtask_bless(memory, &[])
                         } else {
@@ -2944,7 +2944,7 @@ fn hinted(kind: HintKind) -> Vec<Hinted> {
                         }
                     },
                     "STALE    live-references.json: the hashes of no live vector, \
-                     live-limiter.json (remove conf/live-references.json)",
+                     live.json (remove conf/live-references.json)",
                     0,
                     no_change,
                 )
@@ -2961,7 +2961,7 @@ fn hinted(kind: HintKind) -> Vec<Hinted> {
                     changed_live(memory);
                     xtask_bless(memory, &[])
                 },
-                "CHANGED  live-limiter.json binary64: its hash changed (bless (see: cargo xtask bless \
+                "CHANGED  live.json binary64: its hash changed (bless (see: cargo xtask bless \
                  --live-changed))",
                 0,
                 no_change,
@@ -2977,7 +2977,7 @@ fn hinted(kind: HintKind) -> Vec<Hinted> {
                     old_binary32(memory);
                     xtask_bless(memory, &["--case-changed", "sine"])
                 },
-                "CHANGED  live-limiter.json binary64: its hash changed (bless (see: cargo xtask bless \
+                "CHANGED  live.json binary64: its hash changed (bless (see: cargo xtask bless \
                  --case-changed sine --live-changed))",
                 0,
                 no_change,
@@ -2994,7 +2994,7 @@ fn hinted(kind: HintKind) -> Vec<Hinted> {
                     drop(memory.files.remove(Path::new(RECORD)));
                     xtask_bless(memory, &["--from-nothing"])
                 },
-                "CHANGED  live-limiter.json binary64: its hash changed (bless (see: cargo xtask bless \
+                "CHANGED  live.json binary64: its hash changed (bless (see: cargo xtask bless \
                  --live-changed --from-nothing))",
                 0,
                 no_change,
@@ -3009,7 +3009,7 @@ const LIVE_REFERENCES: &str = "conf/live-references.json";
 /// The live vector added, with its hashes as rendered apart ([`live_references`]).
 fn with_live(memory: &mut Memory) {
     for (path, text) in [
-        ("conf/live-limiter.json", LIVE.to_owned()),
+        ("conf/live.json", LIVE.to_owned()),
         (LIVE_REFERENCES, live_references()),
     ] {
         drop(memory.files.insert(PathBuf::from(path), text.into_bytes()));
@@ -3313,10 +3313,10 @@ const WITH_BATTERY: [WithBattery; 8] = [
         what: "a hash of the live vector",
         make: changed_live,
         apart: live_apart,
-        cause: "CHANGED  live-limiter.json binary64: its hash changed",
+        cause: "CHANGED  live.json binary64: its hash changed",
         at_check: || {
             format!(
-                "MISMATCH live-limiter.json binary64: expected {}, got {}",
+                "MISMATCH live.json binary64: expected {}, got {}",
                 "0".repeat(64),
                 live_binary64()
             )
@@ -3501,13 +3501,13 @@ fn bless_names_the_live_vector_told_in_the_battery_procedure() {
         changed.ends_with(&format!("{told}\n")),
         "changed, at check: {changed}"
     );
-    drop(memory.files.remove(Path::new("conf/live-limiter.json")));
+    drop(memory.files.remove(Path::new("conf/live.json")));
     // Its hashes too: alone, they are stale (`refuses_the_live_hashes_beside_no_live_vector`).
     drop(memory.files.remove(Path::new(LIVE_REFERENCES)));
     assert_eq!(
         xtask(&mut memory, "bless", &["--live-changed"]).1,
         format!(
-            "UNKNOWN  --live-changed: the directory holds no live vector, live-limiter.json\n\
+            "UNKNOWN  --live-changed: the directory holds no live vector, live.json\n\
              {version}\n{battery} {ALONE}\n"
         ),
         "told without a live vector"
@@ -5722,17 +5722,17 @@ fn blesses_and_checks_the_live_vector_beside_the_cases() {
     // and a format missing fail it too. A directory without the vector writes and checks
     // none.
     let mut memory = conformance(&format!(r#"{{"sine":{}}}"#, sine_references()));
-    drop(memory.files.insert(
-        PathBuf::from("conf/live-limiter.json"),
-        LIVE.as_bytes().to_vec(),
-    ));
+    drop(
+        memory
+            .files
+            .insert(PathBuf::from("conf/live.json"), LIVE.as_bytes().to_vec()),
+    );
     let unblessed = memory.clone();
     let (blessed, blessed_out) = run_with(&mut memory, &["bless", "conf"]);
     assert_eq!(blessed, Ok(()), "blessed: {blessed_out}");
     assert!(
-        blessed_out.ends_with(
-            "blessed the live vector conf/live-limiter.json in conf/live-references.json\n"
-        ),
+        blessed_out
+            .ends_with("blessed the live vector conf/live.json in conf/live-references.json\n"),
         "{blessed_out}"
     );
     // The references' line, then the live vector's: each a write checked.
@@ -5747,7 +5747,7 @@ fn blesses_and_checks_the_live_vector_beside_the_cases() {
     assert_eq!(checked, Ok(()), "checked: {checked_out}");
     for format in ["binary32", "binary64", "binary64-as-binary32"] {
         assert!(
-            checked_out.contains(&format!("ok       live-limiter.json {format} ")),
+            checked_out.contains(&format!("ok       live.json {format} ")),
             "{format}: {checked_out}"
         );
     }
@@ -5769,7 +5769,7 @@ fn blesses_and_checks_the_live_vector_beside_the_cases() {
         "{edited_out}"
     );
     assert!(
-        edited_out.contains("MISMATCH live-limiter.json binary64: expected 0"),
+        edited_out.contains("MISMATCH live.json binary64: expected 0"),
         "{edited_out}"
     );
     assert_eq!(
@@ -5800,7 +5800,7 @@ fn blesses_and_checks_the_live_vector_beside_the_cases() {
         "{staled_out}"
     );
     assert!(
-        staled_out.contains("STALE    live-limiter.json binary128: reference of no render format"),
+        staled_out.contains("STALE    live.json binary128: reference of no render format"),
         "{staled_out}"
     );
     let lines: Vec<&str> = expected
@@ -5818,7 +5818,7 @@ fn blesses_and_checks_the_live_vector_beside_the_cases() {
         "{missing_out}"
     );
     assert!(
-        missing_out.contains("MISSING  live-limiter.json binary32: no reference hash"),
+        missing_out.contains("MISSING  live.json binary32: no reference hash"),
         "{missing_out}"
     );
     // Without the vector, neither written nor checked.
@@ -5847,10 +5847,11 @@ fn bless_refuses_a_changed_live_hash_unless_told() {
     // format the replaced hashes lack, nor an untouched hash; a changed one is refused,
     // naming the option, nothing written, a case named or not, and accepted with it.
     let mut memory = conformance(&format!(r#"{{"sine":{}}}"#, sine_references()));
-    drop(memory.files.insert(
-        PathBuf::from("conf/live-limiter.json"),
-        LIVE.as_bytes().to_vec(),
-    ));
+    drop(
+        memory
+            .files
+            .insert(PathBuf::from("conf/live.json"), LIVE.as_bytes().to_vec()),
+    );
     let live = "conf/live-references.json";
     let (first, first_out) = run_with(&mut memory, &["bless", "conf"]);
     assert_eq!(first, Ok(()), "a first write: {first_out}");
@@ -5899,7 +5900,7 @@ fn bless_refuses_a_changed_live_hash_unless_told() {
             (
                 Err("bless refused in conf: 1 problem(s), nothing written".to_owned()),
                 format!(
-                    "CHANGED  live-limiter.json binary64: its hash changed (bless (see: cargo xtask \
+                    "CHANGED  live.json binary64: its hash changed (bless (see: cargo xtask \
                      bless {command}))\n"
                 )
             ),
@@ -5914,7 +5915,7 @@ fn bless_refuses_a_changed_live_hash_unless_told() {
         assert_eq!(memory.text(live), expected, "{told}");
     }
     // Told without a live vector: refused, as a name of no case.
-    drop(memory.files.remove(Path::new("conf/live-limiter.json")));
+    drop(memory.files.remove(Path::new("conf/live.json")));
     // Its hashes too: alone, they are stale (`refuses_the_live_hashes_beside_no_live_vector`).
     drop(memory.files.remove(Path::new(LIVE_REFERENCES)));
     let without_vector = memory.files.clone();
@@ -5922,8 +5923,7 @@ fn bless_refuses_a_changed_live_hash_unless_told() {
         run_with(&mut memory, &["bless", "conf", "--live-changed"]),
         (
             Err("bless refused in conf: 1 problem(s), nothing written".to_owned()),
-            "UNKNOWN  --live-changed: the directory holds no live vector, live-limiter.json\n"
-                .to_owned()
+            "UNKNOWN  --live-changed: the directory holds no live vector, live.json\n".to_owned()
         ),
         "no live vector"
     );
@@ -5946,7 +5946,7 @@ fn bless_from_nothing_or_of_a_battery_holds_the_live_hashes_too() {
         run_with(&mut memory, &["bless", "conf", "--from-nothing"]),
         (
             Err("bless refused in conf: 1 problem(s), nothing written".to_owned()),
-            "CHANGED  live-limiter.json binary64: its hash changed (bless (see: cargo xtask bless \
+            "CHANGED  live.json binary64: its hash changed (bless (see: cargo xtask bless \
              --live-changed --from-nothing))\n"
                 .to_owned()
         ),
@@ -5961,10 +5961,11 @@ fn bless_from_nothing_or_of_a_battery_holds_the_live_hashes_too() {
     assert_eq!(memory.text(LIVE_REFERENCES), live_references(), "written");
     let mut battery = committed();
     edit_records(&mut battery, older_battery);
-    drop(battery.files.insert(
-        PathBuf::from("conf/live-limiter.json"),
-        LIVE.as_bytes().to_vec(),
-    ));
+    drop(
+        battery
+            .files
+            .insert(PathBuf::from("conf/live.json"), LIVE.as_bytes().to_vec()),
+    );
     let unblessed = battery.files.clone();
     let (refused, refused_out) = xtask_bless(&mut battery, &["--battery-changed"]);
     assert_eq!(
@@ -5975,9 +5976,9 @@ fn bless_from_nothing_or_of_a_battery_holds_the_live_hashes_too() {
     assert_eq!(
         refused_out,
         format!(
-            "CHANGED  live-limiter.json binary32: no hash in the live vector's hashes bless \
-             replaces\nCHANGED  live-limiter.json binary64: no hash in the live vector's \
-             hashes bless replaces\nCHANGED  live-limiter.json binary64-as-binary32: no hash \
+            "CHANGED  live.json binary32: no hash in the live vector's hashes bless \
+             replaces\nCHANGED  live.json binary64: no hash in the live vector's \
+             hashes bless replaces\nCHANGED  live.json binary64-as-binary32: no hash \
              in the live vector's hashes bless replaces\nBATTERY  the fingerprints were \
              computed with battery 1, the engine's is 2, and a battery change blesses no \
              reference and no version {ALONE}\n"
@@ -6003,47 +6004,47 @@ fn refuses_a_live_vector_it_cannot_render() {
     let cases = [
         (
             LIVE.replace("\"frames\"", "\"extra\":1,\"frames\""),
-            "invalid conf/live-limiter.json: unknown field `extra`, expected one of `patch`, `sample_rate`, `frames`, `output`, `changes` at line 1 column 43",
+            "invalid conf/live.json: unknown field `extra`, expected one of `patch`, `sample_rate`, `frames`, `output`, `changes` at line 1 column 43",
         ),
         (
             LIVE.replace("\"patch\":\"sine\"", "\"patch\":\"../sine\""),
-            "invalid conf/live-limiter.json: the patch's name holds other than lowercase ASCII letters, digits, dots and hyphens, starting with a letter or a digit",
+            "invalid conf/live.json: the patch's name holds other than lowercase ASCII letters, digits, dots and hyphens, starting with a letter or a digit",
         ),
         (
             LIVE.replace("\"frames\":192", "\"frames\":100"),
-            "invalid conf/live-limiter.json: frames must be a positive multiple of the engine block, 64",
+            "invalid conf/live.json: frames must be a positive multiple of the engine block, 64",
         ),
         (
             LIVE.replace("\"frames\":192", "\"frames\":0"),
-            "invalid conf/live-limiter.json: frames must be a positive multiple of the engine block, 64",
+            "invalid conf/live.json: frames must be a positive multiple of the engine block, 64",
         ),
         (
             LIVE.replace("\"protected\"", "\"switchable\""),
-            "invalid conf/live-limiter.json: an output stage that is not protected",
+            "invalid conf/live.json: an output stage that is not protected",
         ),
         (
             LIVE.replace("\"standard\"", "\"perfect\""),
-            "invalid conf/live-limiter.json: a detector of no name the engine knows",
+            "invalid conf/live.json: a detector of no name the engine knows",
         ),
         (
             LIVE.replacen("\"ceiling\":-6", "\"ceiling\":-60", 1),
-            "invalid conf/live-limiter.json: limiter ceiling -60 dBTP is out of range (-20 to 0 dBTP)",
+            "invalid conf/live.json: limiter ceiling -60 dBTP is out of range (-20 to 0 dBTP)",
         ),
         (
             LIVE.replace("\"lookahead\":0.5", "\"lookahead\":0.3"),
-            "invalid conf/live-limiter.json: limiter lookahead 0.3 ms is out of range (0.5 to 5 ms)",
+            "invalid conf/live.json: limiter lookahead 0.3 ms is out of range (0.5 to 5 ms)",
         ),
         (
             LIVE.replace("\"lookahead\":0.5", "\"lookahead\":2"),
-            "invalid conf/live-limiter.json: block 1: limiter lookahead 2 ms is above its maximum of 1 ms",
+            "invalid conf/live.json: block 1: limiter lookahead 2 ms is above its maximum of 1 ms",
         ),
         (
             LIVE.replace("\"maximum_lookahead\":1", "\"maximum_lookahead\":9"),
-            "invalid conf/live-limiter.json: limiter maximum lookahead 9 ms is out of range (0.5 to 5 ms)",
+            "invalid conf/live.json: limiter maximum lookahead 9 ms is out of range (0.5 to 5 ms)",
         ),
         (
             LIVE.replace("\"sample_rate\":48000", "\"sample_rate\":1"),
-            "invalid conf/live-limiter.json: invalid sample rate: 1 Hz (supported: 8000 to 384000 Hz)",
+            "invalid conf/live.json: invalid sample rate: 1 Hz (supported: 8000 to 384000 Hz)",
         ),
     ];
     for (vector, error) in cases {
@@ -6051,7 +6052,7 @@ fn refuses_a_live_vector_it_cannot_render() {
         drop(
             memory
                 .files
-                .insert(PathBuf::from("conf/live-limiter.json"), vector.into_bytes()),
+                .insert(PathBuf::from("conf/live.json"), vector.into_bytes()),
         );
         for command in ["check", "bless"] {
             assert_eq!(
@@ -6068,17 +6069,18 @@ fn refuses_a_live_vector_it_cannot_render() {
         );
     }
     let mut memory = conformance(&format!(r#"{{"sine":{}}}"#, sine_references()));
-    drop(memory.files.insert(
-        PathBuf::from("conf/live-limiter.json"),
-        LIVE.as_bytes().to_vec(),
-    ));
+    drop(
+        memory
+            .files
+            .insert(PathBuf::from("conf/live.json"), LIVE.as_bytes().to_vec()),
+    );
     memory.unreadable = Some((
-        PathBuf::from("conf/live-limiter.json"),
+        PathBuf::from("conf/live.json"),
         io::ErrorKind::PermissionDenied,
     ));
     assert_eq!(
         run_with(&mut memory, &["check", "conf"]).0,
-        Err("cannot read conf/live-limiter.json: unreadable".to_owned()),
+        Err("cannot read conf/live.json: unreadable".to_owned()),
         "unreadable"
     );
     memory.unreadable = None;
@@ -6153,13 +6155,13 @@ fn refuses_every_live_vector_of_the_shared_invalid_corpus() {
         drop(
             memory
                 .files
-                .insert(PathBuf::from("conf/live-limiter.json"), vector.into_bytes()),
+                .insert(PathBuf::from("conf/live.json"), vector.into_bytes()),
         );
         let before = memory.files.clone();
         for command in ["check", "bless"] {
             assert_eq!(
                 run_with(&mut memory, &[command, "conf"]).0,
-                Err(format!("invalid conf/live-limiter.json: {reason}")),
+                Err(format!("invalid conf/live.json: {reason}")),
                 "{name}: {command}"
             );
             assert_eq!(memory.files, before, "{name}: {command}: nothing written");
@@ -6229,7 +6231,7 @@ fn refuses_a_live_vector_of_a_patch_missing_or_of_no_case() {
         drop(
             memory
                 .files
-                .insert(PathBuf::from("conf/live-limiter.json"), vector.into_bytes()),
+                .insert(PathBuf::from("conf/live.json"), vector.into_bytes()),
         );
         if let Some(patch) = patch {
             drop(memory.files.insert(
@@ -6252,10 +6254,11 @@ fn refuses_to_bless_beside_live_hashes_it_cannot_read() {
     // The live vector beside hashes that are no record: bless reads them before writing
     // anything, and stops, naming them.
     let mut memory = conformance(&format!(r#"{{"sine":{}}}"#, sine_references()));
-    drop(memory.files.insert(
-        PathBuf::from("conf/live-limiter.json"),
-        LIVE.as_bytes().to_vec(),
-    ));
+    drop(
+        memory
+            .files
+            .insert(PathBuf::from("conf/live.json"), LIVE.as_bytes().to_vec()),
+    );
     drop(memory.files.insert(
         PathBuf::from("conf/live-references.json"),
         b"[1]\n".to_vec(),
@@ -6305,7 +6308,7 @@ fn refuses_the_live_hashes_beside_no_live_vector() {
     // `live-references.json` without the live vector is read by no command: `check` fails
     // on it as stale, as a reference of no case, and `bless` refuses it, writing nothing,
     // with or without `--from-nothing`; one it cannot read stops both.
-    let line = "STALE    live-references.json: the hashes of no live vector, live-limiter.json \
+    let line = "STALE    live-references.json: the hashes of no live vector, live.json \
                 (remove conf/live-references.json)";
     let mut memory = conformance(&format!(r#"{{"sine":{}}}"#, sine_references()));
     drop(memory.files.insert(

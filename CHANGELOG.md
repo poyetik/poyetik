@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (`audio-cli`):** `audio-cli check` and `audio-cli bless` read the live vector as `conformance/live.json` (`LIVE_VECTOR`), named for what it holds rather than for one kind of its changes: a directory holding it only under its former name, beside `live-references.json`, now fails `check`, which finds the hashes of no live vector. The tests of `audio-host` and `@poyetik/audio-wasm` read it there too, and the retired-patterns gate refuses the former name.
 - A module's description refuses an instantaneous response of code 3 or 4, and a parameter kind of code 3, as reserved (`Fault::Reserved`, as a port kind's reserved codes are), every other unknown code still as unknown: the box contract reserves 3 for a response affine in several inputs of a loop and 4 for a non-linear one with its Jacobian, both defined by #12 step 26, and a parameter kind 3, fixed when the plan is built and changed only by a plan swap, defined by #12 step 40 (`spec/box-contract.md`, section 4).
 
 ## [0.38.0] - 2026-12-13
