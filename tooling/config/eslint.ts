@@ -6,6 +6,7 @@ import { defineConfig, type Config } from "eslint/config";
 import jsdoc from "eslint-plugin-jsdoc";
 import tseslint from "typescript-eslint";
 import { INFERRED_RULE, inferredRule } from "./inferred.ts";
+import { TEST_CODE_RULE, testCodeRule } from "./imports.ts";
 
 /**
  * What `jsdoc/require-jsdoc` requires a comment on, besides functions, classes and their
@@ -456,6 +457,8 @@ export const RULES: Linter.RulesRecord = {
   // inferred from a required argument (`inferred.ts`): no caller names a type its value does
   // not have.
   [`poyetik/${INFERRED_RULE}`]: "error",
+  // Code that ships imports no test code (`imports.ts`), test code and the runners' configurations apart.
+  [`poyetik/${TEST_CODE_RULE}`]: "error",
 };
 
 /**
@@ -468,9 +471,20 @@ export const FETCH_HELPERS: readonly string[] = ["**/fetch.ts"];
  * The test code of a package, whatever its framework: its unit tests and end-to-end tests,
  * with their helpers, fixtures and pages, and the helpers they share (`testing/`), where the
  * timers of a sleep ({@link SLEEP_GLOBALS}) and their modules ({@link SLEEP_IMPORTS}) are
- * refused.
+ * refused, and which nothing else imports (`imports.ts`, which derives its matcher from these
+ * globs: each is a folder's or a file name's, the only forms it reads).
  */
 export const TEST_FILES: readonly string[] = ["**/test/**", "**/testing/**", "**/e2e/**", "**/*.test.*", "**/*.spec.*"];
+
+/**
+ * The configurations of the test runners, which wire the test code they run and ship
+ * nothing: each may import test code, which nothing else but test code may
+ * ({@link TEST_FILES}, `imports.ts`):
+ * - each package's Playwright configuration, which reads its matrix of projects or fixtures;
+ * - the roadmap's fixture build (`astro.fixture.config.mjs`), which only its Playwright
+ *   configuration builds, from the end-to-end fixture board, into a directory of its own.
+ */
+export const RUNNER_CONFIGS: readonly string[] = ["**/playwright.config.ts", "**/astro.fixture.config.mjs"];
 
 /**
  * The files of test code allowed a timer, each reviewed for its reason; nowhere else in
@@ -537,9 +551,11 @@ export function strict(directory: string, ignores: readonly string[], ...extra: 
         // The global objects, so that `no-restricted-globals` sees a global reached through them.
         globals: { window: "readonly", self: "readonly" },
       },
-      plugins: { poyetik: { rules: { [INFERRED_RULE]: inferredRule } } },
+      plugins: { poyetik: { rules: { [INFERRED_RULE]: inferredRule, [TEST_CODE_RULE]: testCodeRule(TEST_FILES) } } },
       rules: RULES,
     },
+    // Test code, and the configurations of its runners, may import test code.
+    { files: [...TEST_FILES, ...RUNNER_CONFIGS], rules: { [`poyetik/${TEST_CODE_RULE}`]: "off" } },
     // Test code refuses the timers of a sleep too, and their modules.
     { files: [...TEST_FILES], rules: { "no-restricted-globals": globals() } },
     { files: [...TEST_FILES], ignores: [...TIMED_WAITS], rules: { "no-restricted-imports": ["error", { paths: SLEEP_IMPORTS }] } },

@@ -97,6 +97,11 @@ test("each rule of the policy rejects what it forbids, and only that", async () 
     "let-never-reassigned": ["prefer-const"],
     "short-name": ["id-length"],
     uninferred: ["poyetik/inferred-type-parameters"],
+    // Code that is no test code opening test code, once in each form; what only looks like
+    // it, accepted; and test code opening test code, accepted (imports.ts).
+    "test-code-imports": Array<string>(6).fill("poyetik/test-code-imports"),
+    "test-code-near-misses": [],
+    "testing/test-code-imports": [],
     shadow: ["@typescript-eslint/no-shadow"],
     // A local and a parameter named as a global, URL and window (builtinGlobals).
     "shadow-global": Array<string>(2).fill("@typescript-eslint/no-shadow"),
@@ -254,6 +259,16 @@ test("lets a test match part of an error's text only by a pattern reviewed once,
 
 test("allows a timer in test code only to the reviewed timed waits, each named", () => {
   expect([TEST_FILES, TIMED_WAITS]).toStrictEqual([TESTS, ["**/e2e/audio-clock.ts"]]);
+});
+
+test("lets exactly test code and the reviewed configurations of its runners import test code", () => {
+  const entries = strict(POLICY, [])
+    .filter((config) => config.rules?.["poyetik/test-code-imports"] !== undefined)
+    .map((config) => [config.files ?? "everywhere", config.rules?.["poyetik/test-code-imports"]]);
+  expect(entries).toStrictEqual([
+    ["everywhere", "error"],
+    [[...TESTS, "**/playwright.config.ts", "**/astro.fixture.config.mjs"], "off"],
+  ]);
 });
 
 test("refuses exactly fetch and the timers of a sleep by scope, each entry in its order, the last matching one deciding", () => {
