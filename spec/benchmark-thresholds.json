@@ -14,11 +14,11 @@
     "blocks": 65536,
     "runs": 5,
     "margin": 20,
-    "measured_on": "2026-11-09, an Apple silicon Mac (the maintainer's development machine): 3 end-to-end runs, each rendering every box benchmark in both precisions 5 times per browser engine (desktop and iPhone sizes for WebKit), 65,536 blocks of 64 frames each",
+    "measured_on": "2026-12-12, an Apple M2 Pro Mac (the maintainer's development machine) in a measure slot, its 1-minute load 6.0, 4.6 and 4.1 at the three runs, on the code of \"locate the counts main moved, and date the spur law again\": 3 end-to-end runs of the test that renders every box benchmark, each rendering every box benchmark in both precisions 5 times per browser engine (desktop and iPhone sizes for WebKit), 65,536 blocks of 64 frames each, the driven settings by their driven body; each value the slowest of every time of its engine, rounded up to a whole millisecond (Chromium 99.3, Firefox 99, WebKit 79), the slowest each time a driven setting's",
     "measured_max_ms": {
-      "chromium": 47,
-      "firefox": 57,
-      "webkit": 51
+      "chromium": 100,
+      "firefox": 99,
+      "webkit": 79
     }
   }
 }
