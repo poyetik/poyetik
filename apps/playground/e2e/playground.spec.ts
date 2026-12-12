@@ -1684,24 +1684,44 @@ function replacingEngine(channel: number): Buffer {
 }
 
 /**
- * Records in the page each text the live region of replaced samples (`data-testid=replaced`)
- * comes to hold, an empty one included, in order: what a screen reader is given to announce.
+ * Records in the page each state the live region of replaced samples (`data-testid=replaced`)
+ * comes to, in order: what a screen reader is given to announce, by element as well as by text,
+ * so that a region or a paragraph replaced by an equal one, which a screen reader announces
+ * anew or not at all, is a new state. Each state is `r<n>:<child>:<text>`: the region's
+ * ordinal (`r1` for the first element seen as the region), its first child's tag and ordinal
+ * (`p1`) or `-` when it has none, then its text. The record lives in the document: a
+ * navigation or a reload after the first `goto` starts it afresh, so a test that navigates
+ * again records only the new document.
  */
 async function recordTheLiveRegion(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const said: string[] = [];
     Reflect.set(window, "said", said);
+    const ordinals = new WeakMap<Element, number>();
+    const counts = new Map<string, number>();
+    const named = (element: Element, kind: string): string => {
+      let ordinal = ordinals.get(element);
+      if (ordinal === undefined) {
+        ordinal = (counts.get(kind) ?? 0) + 1;
+        counts.set(kind, ordinal);
+        ordinals.set(element, ordinal);
+      }
+      return `${kind}${String(ordinal)}`;
+    };
     new MutationObserver(() => {
       const region = document.querySelector("[data-testid=replaced]");
-      const text = region?.textContent;
-      if (text !== undefined && said.at(-1) !== text) {
-        said.push(text);
+      if (region !== null) {
+        const child = region.firstElementChild;
+        const state = `${named(region, "r")}:${child === null ? "-" : named(child, child.localName)}:${region.textContent}`;
+        if (said.at(-1) !== state) {
+          said.push(state);
+        }
       }
     }).observe(document, { subtree: true, childList: true, characterData: true });
   });
 }
 
-/** The texts {@link recordTheLiveRegion} recorded, in order. */
+/** The states {@link recordTheLiveRegion} recorded, in order. */
 async function liveTexts(page: Page): Promise<readonly unknown[]> {
   const value = await page.evaluate((): unknown => Reflect.get(window, "said"));
   if (!Array.isArray(value)) {
@@ -1739,16 +1759,31 @@ test("says once per start that the engine replaced invalid samples, the count be
     expect(contrast(colors.text, colors.page)).toBeGreaterThanOrEqual(4.5);
   }
   expect((await new AxeBuilder({ page }).analyze()).violations).toStrictEqual([]);
-  // Announced once: the region took its one sentence and kept it while the count grew.
-  expect(await liveTexts(page)).toStrictEqual(["", REPLACED]);
+  // Announced once: one region, one paragraph, kept while the count grew.
+  expect(await liveTexts(page)).toStrictEqual(["r1:-:", `r1:p1:${REPLACED}`]);
   // Stopped, the count is a lower bound, and nothing more is announced.
   await page.getByRole("button", { name: "Stop" }).click();
   await expect(page.getByRole("status")).toHaveText("Stopped");
   await expect(page.getByText(/^At least [\d,]+ invalid samples \(not a number, or infinite\), the first on channel 2 \(channels counted from 1\)\.$/u)).toHaveCount(1);
-  expect(await liveTexts(page)).toStrictEqual(["", REPLACED]);
+  expect(await liveTexts(page)).toStrictEqual(["r1:-:", `r1:p1:${REPLACED}`]);
   // Started again: the last start's report forgotten, the sentence announced once more.
   await page.getByRole("button", { name: "Start" }).click();
   await expect(page.getByRole("status")).toHaveText("Playing");
   await expect(page.getByTestId("replaced")).toHaveText(REPLACED);
-  await expect.poll(() => liveTexts(page)).toStrictEqual(["", REPLACED, "", REPLACED]);
+  const again = ["r1:-:", `r1:p1:${REPLACED}`, "r1:-:", `r1:p2:${REPLACED}`];
+  await expect.poll(() => liveTexts(page)).toStrictEqual(again);
+  // The recorder sees what it asserts absent: a paragraph replaced by an equal one, then the
+  // region itself, each a new state though its text is the same.
+  await page.getByTestId("replaced").evaluate((region) => {
+    const paragraph = region.firstElementChild;
+    if (paragraph === null) {
+      throw new Error("the live region holds no paragraph");
+    }
+    paragraph.replaceWith(paragraph.cloneNode(true));
+  });
+  await expect.poll(() => liveTexts(page)).toStrictEqual([...again, `r1:p3:${REPLACED}`]);
+  await page.getByTestId("replaced").evaluate((region) => {
+    region.replaceWith(region.cloneNode(true));
+  });
+  await expect.poll(() => liveTexts(page)).toStrictEqual([...again, `r1:p3:${REPLACED}`, `r2:p4:${REPLACED}`]);
 });
