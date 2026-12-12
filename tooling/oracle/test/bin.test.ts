@@ -218,6 +218,8 @@ function vectorNames(text: string): unknown[] {
 /** The names of the cases chosen for 8 kHz, in their order. */
 const NAMES_8K = chosen([8000]).map((choice) => choice.name);
 
+// Each plan scans the under-read and conditions a fit, the bisection of a slow release up to
+// twenty of them: slow under Stryker's instrumentation, given its time.
 test("prints the settling vectors of a matrix on disk", async () => {
   const matrix = { sample_rates: [8000] };
   const file = join(dir, "matrix.json");
@@ -226,8 +228,9 @@ test("prints the settling vectors of a matrix on disk", async () => {
   expect(vectorNames(stdout)).toStrictEqual(NAMES_8K);
   expect(stderr).toBe("");
   expect(process.exitCode).toBe(0);
-});
+}, 60_000);
 
+// The same generation in a child, which runs the sources Stryker instruments: given its time too.
 test("writes the file through the package's settling-vectors script only when the command succeeds, keeping it otherwise", () => {
   // The script itself, run by a shell from this package's folder, its two paths moved into the
   // test's directory: a failure must leave the file as it was, never emptied by the redirect.
@@ -245,7 +248,7 @@ test("writes the file through the package's settling-vectors script only when th
   expect(run().status).toBe(0);
   expect(vectorNames(readFileSync(file, "utf8"))).toStrictEqual(NAMES_8K);
   expect(readdirSync(dir).sort()).toStrictEqual(["matrix.json", "vectors.json"]);
-});
+}, 60_000);
 
 test("rejects a usage error with one error line and exit code 2", async () => {
   const { stdout, stderr } = await runBin(["conf"]);
