@@ -234,6 +234,14 @@ const SYNTAX: readonly { readonly selector: string; readonly message: string }[]
     selector: ["[property.name='timeout'][object.property.name='AbortSignal']", "[property.name=/^(wait|waitAsync)$/][object.property.name='Atomics']"].map((sleep) => `MemberExpression${sleep}[object.object.name=/^(globalThis|window|self)$/]`).join(", "),
     message: SLEEP_MESSAGE,
   },
+  // A file named in an error by its URL's `pathname`, which a URL encodes (a space as `%20`,
+  // an accent as its bytes, a drive as `/C:/`), not by the path a user opens: anywhere in what
+  // an error class (a name ending in `Error`, bare or through a namespace) is constructed with.
+  // A message written elsewhere (a stream, a log) is beyond the rule, left to review.
+  {
+    selector: "NewExpression:matches([callee.name=/Error$/], [callee.property.name=/Error$/]) MemberExpression[property.name='pathname']",
+    message: "Name a file by the path a user opens, `fileURLToPath(url)`, never by a URL's `pathname`, which a URL encodes (CLAUDE.md: a message names a file by the path a user opens).",
+  },
   // A rejection's reason, dropped by a callback that takes none, is lost without a word.
   {
     selector: "CallExpression[callee.property.name='catch'][arguments.0.type=/^(ArrowFunctionExpression|FunctionExpression)$/][arguments.0.params.length=0]",

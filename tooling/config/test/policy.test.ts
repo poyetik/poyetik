@@ -190,6 +190,9 @@ test("each rule of the policy rejects what it forbids, and only that", async () 
     "manifest-free": [],
     manifest: [],
     "manifest-json.d": [],
+    // A URL's pathname in an error's text, in a template, a sum and alone, in an error named
+    // or reached through a namespace; none for the path a user opens, nor outside an error.
+    "pathname-message": Array<string>(4).fill("no-restricted-syntax"),
   });
   const severities = results.flatMap((result) => result.messages.filter((message) => message.ruleId !== null).map((message) => message.severity));
   expect(new Set(severities)).toStrictEqual(new Set([ERROR]));

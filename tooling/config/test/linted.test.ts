@@ -162,6 +162,7 @@ test("every rule a lint message cites is a title of CLAUDE.md", () => {
   const cited = citations(JSON.stringify(strict("", []).map(({ rules }) => rules)));
   expect([...new Set(cited)].sort(), "the citations it reads").toStrictEqual([
     "(CLAUDE.md: a kept state is compared by its values)",
+    "(CLAUDE.md: a message names a file by the path a user opens)",
     "(CLAUDE.md: an error is asserted whole)",
     "(CLAUDE.md: never test only at the default)",
     "(CLAUDE.md: never work around a test)",
