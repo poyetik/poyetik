@@ -661,7 +661,7 @@ fn check_precision<S: LawSample, const N: usize, const R: usize>(
 /// - **a box that answers with messages**: only its signals are compared (roadmap #12
 ///   step 15);
 /// - **a box in a module**: not created here; a module receives its parameters' changes while
-///   it processes with roadmap #12 step 41;
+///   it processes with roadmap #12 step 48;
 /// - **the largest engine block of the matrix** ([`audio_core::MAX_ENGINE_BLOCK`]): a run is
 ///   [`BLOCKS`] blocks, too long to render there; [`check_driven_laws_at`] takes every other
 ///   engine block of the matrix, as the plan's engine-block law does;
@@ -676,8 +676,8 @@ fn check_precision<S: LawSample, const N: usize, const R: usize>(
 ///   has one arithmetic for both bodies is for its review;
 /// - **an error both bodies share**: the laws hold the bodies to each other only, and a box's
 ///   own tests and conformance see such an error only where they render it; osc~'s frequency
-///   changing while it renders is measured against an exact reference with roadmap #12
-///   step 41.
+///   changing while it renders is measured against an exact reference by its test
+///   `stays_exact_under_a_frequency_changed_at_any_frame_at_every_rate`.
 ///
 /// # Errors
 ///

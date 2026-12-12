@@ -10,7 +10,7 @@
       "column": "next",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-07",
-      "updatedAt": "2026-12-10",
+      "updatedAt": "2026-12-12",
       "tasks": [
         {
           "title": "Version 1: boxes, parameters and cables (spec/patch-format.md, read by audio-patch)",
@@ -37,7 +37,7 @@
           "done": false
         },
         {
-          "title": "Patch format version 2: parameter values in binary64 (the nearest binary64 to the JSON number), the algorithm version of every box and the render rules version of the patch (spec/engine-design.md decision 29); the engine plays the versions a patch names, a box type providing every version it still supports, and refuses a version it does not support with its reason; a documented, tested migration from version 1 (binary32 values kept exactly, a number in [2^-126 - 2^-150, 2^-126), which version 1 reads as 2^-126 and version 2 as a zero, kept as version 1 read it, a test pinning that interval at both ends; the current versions recorded), version 1 test files kept and migrated in CI",
+          "title": "Patch format version 2: parameter values in binary64 (the nearest binary64 to the JSON number), the algorithm version of every box and the render rules version of the patch (spec/engine-design.md decision 29); the engine plays the versions a patch names, a box type providing every version it still supports, and refuses a version it does not support with its reason; a documented, tested migration from version 1 (binary32 values kept exactly, a number in [2^-126 - 2^-150, 2^-126), which version 1 reads as 2^-126 and version 2 as a zero, kept as version 1 read it, a test pinning that interval at both ends; the current versions recorded), version 1 test files kept and migrated in CI; a parameter's ramp in the format: a message's ramp and a per-box override of its parameter kind's duration and floor",
           "done": false
         },
         {
@@ -1646,7 +1646,7 @@
       "column": "doing",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-07",
-      "updatedAt": "2026-12-11",
+      "updatedAt": "2026-12-12",
       "tasks": [
         {
           "title": "Engine design decisions, recorded before any code that depends on them: messages, event scheduling, feedback, polyphony, multichannel, rates, parallelism, hot swap, latency, state; including the Nyquist policy of oscillators, an exact integer phase accumulator, the output stage (headroom, non-finite samples), the input domain of boxes, and compiling, instantiating, parsing and building plans off the audio thread, or bounding and measuring what must stay there (the construction of the engine processor), hot swap included",
@@ -1714,7 +1714,7 @@
           "block": 3
         },
         {
-          "title": "Messages and rates, after step 40, with step 41: every parameter driven by messages (by a signal, combined with its messages: step 45); a total order of messages within a frame; MIDI input as timestamped events (MIDI 2.0 packets, MPE); the driven-body law comparing a box's messages too, a box with parameters and no outlet included; decision 5's measurements of a driven parameter (zipper noise under its changes, as spec/measurements.md defines it, and the level of its spurs against a derived threshold; a ramp whose last frame is its target; changes across host-buffer boundaries); where the boundary clamps, holds or flushes a value given outside a parameter's domain (a NaN, an infinity, a value beyond its range), each case tested",
+          "title": "Messages and rates, after step 40, with step 41: every parameter driven by messages (by a signal, combined with its messages: step 45); a total order of messages within a frame; MIDI input as timestamped events (MIDI 2.0 packets, MPE); the driven-body law comparing a box's messages too, a box with parameters and no outlet included; decision 5's measurements of a driven parameter (zipper noise under its changes, as spec/measurements.md defines it, and the level of its spurs against a derived threshold; a ramp whose last frame is its target; changes across host-buffer boundaries); where the boundary clamps, holds or flushes a value given outside a parameter's domain (a NaN, an infinity, a value beyond its range), each case tested; an event quantum per patch (decision 4: 1 frame by default, on a grid of absolute frames), in the engine and the patch format (#3 step 8), a subpatch's own with step 26",
           "done": false,
           "block": 4
         },
@@ -1734,7 +1734,7 @@
           "block": 5
         },
         {
-          "title": "Oscillators: an exact 64-bit integer phase accumulator; band-limited by default, with a raw variant per box; hard sync with sub-sample discontinuities. The sine's angle is reduced exactly before any rounding to binary32 (folded to the octant: the octant from the top bits of the integer phase, the rest folded exactly, so that the sine or cosine is taken of an angle in [0, π/4]), since today's binary32 osc~ rounds an unreduced angle (about 11 to 13 dB of THD+N lost, a DC offset at a quarter and half the sample rate): osc~'s binary32 thresholds and predicted THD+N tightened to match, the prediction computed from the actual angles, with a test that a quarter of the sample rate gives exactly 0, 1, 0, -1; a built-in port gains its kind (`PortSpec`, through a constructor), the kind of sub-sample discontinuities the box contract's reserved code 1, a module's description read by its contract version (`Description::read` taking it), as the first minor version that adds a kind",
+          "title": "Oscillators: an exact 64-bit integer phase accumulator; band-limited by default, with a raw variant per box; hard sync with sub-sample discontinuities. The sine's angle is reduced exactly before any rounding to binary32 (folded to the octant: the octant from the top bits of the integer phase, the rest folded exactly, so that the sine or cosine is taken of an angle in [0, π/4]), since today's binary32 osc~ rounds an unreduced angle (about 11 to 13 dB of THD+N lost, a DC offset at a quarter and half the sample rate): osc~'s binary32 thresholds and predicted THD+N tightened to match, the prediction computed from the actual angles, with a test that a quarter of the sample rate gives exactly 0, 1, 0, -1; a built-in port gains its kind (`PortSpec`, through a constructor), the kind of sub-sample discontinuities the box contract's reserved code 1, a module's description read by its contract version (`Description::read` taking it), as the first minor version that adds a kind; every frequency-like parameter declaring its Nyquist policy in `ParamSpec` (band-limit, fold or clamp, spec/engine-design.md, decision 8), osc~'s declared, with one algorithm version of osc~ for its band-limiting and its policy",
           "done": false,
           "block": 6
         },
@@ -1769,7 +1769,7 @@
           "block": 7
         },
         {
-          "title": "Subpatches with their own block size and resampling, a block of 1 frame included, and each its own event quantum (decision 4: 1 frame by default, on a grid of absolute frames at the rate it runs at), the patch's own being step 41's; feedback cycles through an explicit delay, single-sample feedback included; delay-free loops resolved per sample (linear exactly, non-linear until a deterministic convergence test holds, at most a cap that is reported when reached), after an in-depth study of the solvers that keeps every option open; a built-in box type's instantaneous response declared as a module's is, with a delay that lets a loop through the box declared per path from an inlet to an outlet, in the box contract too; Plan::build refusing a patch past each size limit of the format with its code, so that a build's time is bounded, tested at the limit and one past it; a plan's build and its render bounded in stack, the build's large buffers allocated on the heap at construction, its depth independent of the patch's size (no recursion over boxes or subpatches), tested on a thread of the smallest stack a supported host gives, named with its source; physical cables (spec/engine-design.md, decision 3): port kind 4 defined, an effort and a flow or waves in a typed domain, a response to several inputs declared, and the study covering a star of N branches in O(N) per frame, a constant dense or low-rank block factorised when the plan is built or on a declared change, in a fixed order, and substituted per frame, wave digital trees, and Newton solves of one unknown alternating under the cap rule; the ladder's −3 dB corner measured at small signal against its cutoff law, in half-octave steps from 606 Hz to just under Nyquist at every rate of the test matrix, each step within a tolerance derived for it, since a ladder of TPT stages prewarped at the stage pole puts its corner above the cutoff asked (+0.39 octave at 9.7 kHz, +0.73 at 13.7 kHz at 48 kHz, k = 0.21), an error oversampling only moves up; the prewarp's place, the integrator box's cutoff input or the patch, decided with it; the ladder's self-oscillation frequency at a high loop gain (deep saturation, well past onset) over its small-signal corner, measured at corners up to the top of the range at every rate of the test matrix and in each precision the engine ships, against a converged solver of the same circuit in binary64, the ratio not depending on the cutoff (a continuous-time ladder is scale-invariant in it), since a one-step zero-delay-feedback ladder linearised at the previous sample runs sharp as the saturation deepens and the cutoff rises (+3.7 % at a 528 Hz corner, +9.2 % at 4 kHz, at 48 kHz, k ≈ 7.7), an error a check near onset misses",
+          "title": "Subpatches with their own block size and resampling, a block of 1 frame included, and each its own event quantum (decision 4: 1 frame by default, on a grid of absolute frames at the rate it runs at), the patch's own being step 15's; feedback cycles through an explicit delay, single-sample feedback included; delay-free loops resolved per sample (linear exactly, non-linear until a deterministic convergence test holds, at most a cap that is reported when reached), after an in-depth study of the solvers that keeps every option open; a built-in box type's instantaneous response declared as a module's is, with a delay that lets a loop through the box declared per path from an inlet to an outlet, in the box contract too; Plan::build refusing a patch past each size limit of the format with its code, so that a build's time is bounded, tested at the limit and one past it; a plan's build and its render bounded in stack, the build's large buffers allocated on the heap at construction, its depth independent of the patch's size (no recursion over boxes or subpatches), tested on a thread of the smallest stack a supported host gives, named with its source; physical cables (spec/engine-design.md, decision 3): port kind 4 defined, an effort and a flow or waves in a typed domain, a response to several inputs declared, and the study covering a star of N branches in O(N) per frame, a constant dense or low-rank block factorised when the plan is built or on a declared change, in a fixed order, and substituted per frame, wave digital trees, and Newton solves of one unknown alternating under the cap rule; the ladder's −3 dB corner measured at small signal against its cutoff law, in half-octave steps from 606 Hz to just under Nyquist at every rate of the test matrix, each step within a tolerance derived for it, since a ladder of TPT stages prewarped at the stage pole puts its corner above the cutoff asked (+0.39 octave at 9.7 kHz, +0.73 at 13.7 kHz at 48 kHz, k = 0.21), an error oversampling only moves up; the prewarp's place, the integrator box's cutoff input or the patch, decided with it; the ladder's self-oscillation frequency at a high loop gain (deep saturation, well past onset) over its small-signal corner, measured at corners up to the top of the range at every rate of the test matrix and in each precision the engine ships, against a converged solver of the same circuit in binary64, the ratio not depending on the cutoff (a continuous-time ladder is scale-invariant in it), since a one-step zero-delay-feedback ladder linearised at the previous sample runs sharp as the saturation deepens and the cutoff rises (+3.7 % at a 528 Hz corner, +9.2 % at 4 kHz, at 48 kHz, k ≈ 7.7), an error a check near onset misses",
           "done": false,
           "block": 7
         },
@@ -1844,7 +1844,7 @@
           "block": 4
         },
         {
-          "title": "Typed, smoothed parameters (kinds such as frequency, with a declared Nyquist policy; a message change ramping over a duration declared per parameter kind and overridable per box and per message, and its exponential floor or none, derived and measured) and sample-accurate timestamped events, in the engine and the patch format; an event quantum per patch (1 frame by default; each subpatch's own with step 26); the engine rendering a block by a box's driven body only when a value changes in it, `set` called on the grid of absolute frames, the driven laws run at every engine block of the matrix, each box's driven body counted by the instruction-count benchmarks and osc~'s measured under a varying frequency against an exact reference, within a bound derived for that regime (its tune skipped when the frequency's bits are unchanged, if measured cheaper); a module receiving parameter changes, through a host's stamped parameter command, the brick step 17 builds on (`audio_host::Engine::param` resolving a box's parameter once per load, `audio_host::Engine::change` stamping a change at an absolute frame with its value and an optional ramp into a bounded queue reserved when the engine is built; the C interface's `engine_param` and `engine_change`; `WasmEngine.param` and `WasmEngine.change`); the driven values refilled at every engine block without the heap (`DrivenValues::within` allocates its blocks); a conformance case of a driven body, giving the same hashes natively and in WebAssembly",
+          "title": "Typed, smoothed parameters in the engine (kinds such as frequency; a message change ramping over a duration declared per parameter kind or given per message, and its exponential floor or none, derived and measured) and sample-accurate timestamped parameter changes; the engine rendering a block by a box's driven body only when a value changes in it, `set` called on the grid of absolute frames, the driven laws run at every engine block of the matrix but the largest, as the plan's engine-block law, each box's driven body counted by the instruction-count benchmarks and osc~'s measured under a varying frequency against an exact reference, within a bound derived for that regime (its tune skipped when the frequency's bits are unchanged, if measured cheaper); a host's stamped parameter command, the brick step 17 builds on (`audio_host::Engine::param` resolving a box's parameter once per load, `audio_host::Engine::change` stamping a change at an absolute frame with its value and an optional ramp into a bounded queue reserved when the engine is built; the C interface's `engine_param` and `engine_change`; `WasmEngine.param` and `WasmEngine.change`); the driven values refilled at every engine block without the heap (`DrivenValues::within` allocates its blocks); a conformance case of a driven body, giving the same hashes natively and in WebAssembly",
           "done": true,
           "block": 4
         },
@@ -1863,27 +1863,43 @@
         },
         {
           "title": "Drive a parameter by a signal at its inlet, combined with its messages: a non-finite combined value holds the combined value of the frame before (the parameter's value at frame 0), a message whose value is not finite being ignored before combination (spec/engine-design.md, decision 5, Input domain); tested at every rate in both precisions, NaN, ±infinity and the overflow of a finite message plus a finite signal included.",
-          "done": false
+          "done": false,
+          "block": 4
         },
         {
           "title": "Box contract host, its runtime: the runtime audit measuring each candidate's cost with fuel and with epoch interruption at one engine block, so that the runtime chosen weighs what step 44 will cost; each candidate runtime running the engine's WebAssembly module over the conformance corpus to its reference hashes, in both precisions and at each engine block the build offers, before it is weighed, a runtime that does not excluded; the runtime's stack depth and memory growth limit fixed and stated in the contract, with the WebAssembly proposals it accepts and a NaN computed inside a module as a known limitation",
-          "done": false
+          "done": false,
+          "block": 4
         },
         {
           "title": "Box contract host, its memory: the heap a module's description makes its reader use, measured at its limits and stated as a factor of its size, and the memory a description makes a box hold (its parameters, bounded by its bytes alone, its values and driven blocks, the buffers of its ports up to PORTS_MAX each way), measured and stated as factors in spec/box-contract.md, section 4, the plan's buffers allocated so that a failure is refused naming the box, after the module's runs are checked; a module's memory read through a window and its offset where a host cannot hold it whole (a 32-bit host, a browser), the readers taking that window, tested above 2^31",
-          "done": false
+          "done": false,
+          "block": 4
         },
         {
-          "title": "Box contract host, its loaded box types: a box type built at run time from a module's description, with a spec and a factory of its own (`ObjectSpec` and `Factory` are built-in and 'static today); a loaded box type's spec is 'static today (`ParamValues` holds a `&'static ObjectSpec`), so unloading one needs its own ownership decision; a module whose box type name is a built-in's or another loaded module's, refused or resolved by a rule stated in spec/box-contract.md, section 5; the driven-body law holding at every frame for a box type known only by its spec (a reference of one frame where today's is of 16)",
-          "done": false
+          "title": "Box contract host, its loaded box types: a box type built at run time from a module's description, with a spec and a factory of its own (`ObjectSpec` and `Factory` are built-in and 'static today); a loaded box type's spec is 'static today (`ParamValues` holds a `&'static ObjectSpec`), so unloading one needs its own ownership decision; a module whose box type name is a built-in's or another loaded module's, refused or resolved by a rule stated in spec/box-contract.md, section 5; the driven-body law holding at every frame for a box type known only by its spec (a reference of one frame where today's is of 16); a loaded box type's driven body: a module receiving its parameters' changes while it processes, at their frames, held by the driven-body law",
+          "done": false,
+          "block": 4
         },
         {
-          "title": "Box contract host, a module's description: a module's parameter bounds that a version-1 patch, whose values are binary32, cannot give exactly, stated in spec/box-contract.md, section 4, until #3 step 7 (never refused); the texts of a description handed to what shows or reads them with the runs of default-ignorable code points a description text may hold removed or made visible (spec/limitations.md); the parameter kind fixed when the plan is built (the box contract's reserved code 3, spec/box-contract.md, section 4) defined with its fields, a change of it only through a plan swap (spec/engine-design.md, decision 15), so that a box and a compiled patch may size and fold by it; each declaration a box or a subpatch makes for the plan's build (such a parameter, an audibility threshold, a count of modes) evaluated by one function of the math layer, which the plan and a compiled patch both call and never compute again, its result recorded in the plan",
-          "done": false
+          "title": "Box contract host, a module's description: a module's parameter bounds that a version-1 patch, whose values are binary32, cannot give exactly, stated in spec/box-contract.md, section 4, until #3 step 7 (never refused); the texts of a description handed to what shows or reads them with the runs of default-ignorable code points a description text may hold removed or made visible (spec/limitations.md); the parameter kind fixed when the plan is built (the box contract's reserved code 3, spec/box-contract.md, section 4) defined with its fields, a change of it only through a plan swap (spec/engine-design.md, decision 15), so that a box and a compiled patch may size and fold by it, its value evaluated as step 52 states",
+          "done": false,
+          "block": 4
         },
         {
           "title": "Box contract host, its readers: `BufferRun::new` and `Runs::new` taking their offsets by name, so that two cannot be swapped; coverage-guided fuzzing of the module readers (the header, the description, the runs, with a versioned corpus)",
-          "done": false
+          "done": false,
+          "block": 4
+        },
+        {
+          "title": "Smoothing as a box: a parameter's ramp, a leaf of the parameter system, the same code also exposed as a box, its definition and its registry entry (spec/engine-design.md, decision 25, every built-in box opens into its definition)",
+          "done": false,
+          "block": 6
+        },
+        {
+          "title": "Build-time declarations: each declaration a box or a subpatch makes for the plan's build (a parameter of the build-time kind, an audibility threshold, a count of modes) evaluated by one function of the math layer, which the plan and a compiled patch both call and never compute again, its result recorded in the plan (spec/engine-design.md, decision 25); a law that a plan and its compiled form compare their evaluated sets at an exact tie",
+          "done": false,
+          "block": 7
         }
       ]
     },
