@@ -1872,7 +1872,7 @@ const GROUPED_FROM = 1000;
  */
 const REPORTS_TO_GROUPED = Math.ceil(GROUPED_FROM / ((Math.min(...SAMPLE_RATES) * REPLACED_REPORT_SECONDS) / RENDER_QUANTUM));
 
-test("says once per start that the engine replaced invalid samples, the count beside it growing unannounced", async ({ page }) => {
+test("says once per start that the engine replaced invalid samples, the count beside it growing unannounced", async ({ page, browserName }) => {
   expect(SILENT_BLOCK % Float64Array.BYTES_PER_ELEMENT).toBe(0);
   // Each module the page fetches for its engine is the hand-made one, counted as served.
   let served = 0;
@@ -1886,10 +1886,15 @@ test("says once per start that the engine replaced invalid samples, the count be
   // Before the start: nothing served yet, and the recorder running, the region empty.
   await expect(page.getByTestId("replaced")).toHaveText("");
   expect([served, await recorded(page, "said")]).toStrictEqual([0, ["r1:-:"]]);
-  await page.getByRole("button", { name: "Start" }).click();
+  // Played by the keyboard: the focus stays on the button through every report, as a user
+  // who acts by the keyboard needs it to.
+  const button = page.getByRole("button", { name: /^(?:Start|Stop)$/u });
+  await tabTo(page, button, browserName);
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("status")).toHaveText("Playing");
   expect(served, "the hand-made module was served").toBe(1);
   await expect(page.getByTestId("replaced")).toHaveText(REPLACED);
+  await expect(button).toBeFocused();
   // The count beside it, outside every live region, grows while the tone plays, each report
   // coming in its time by the audio clock, until its digits are grouped, in English whatever the
   // browser's locale.
@@ -1908,19 +1913,22 @@ test("says once per start that the engine replaced invalid samples, the count be
   await auditsTheReport(page);
   // Announced once: one region, one paragraph, kept while the count grew.
   expect(await recorded(page, "said")).toStrictEqual(["r1:-:", `r1:p1:${REPLACED}`]);
+  await expect(button).toBeFocused();
   // Stopped, the count is a lower bound, and nothing more is announced.
-  await page.getByRole("button", { name: "Stop" }).click();
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("status")).toHaveText("Stopped");
+  await expect(button).toBeFocused();
   await expect(page.getByText(noticePattern("At least"))).toHaveCount(1);
   await auditsTheReport(page);
   expect(await recorded(page, "said")).toStrictEqual(["r1:-:", `r1:p1:${REPLACED}`]);
   // Started again: the last start's report forgotten, the sentence announced once more.
-  await page.getByRole("button", { name: "Start" }).click();
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("status")).toHaveText("Playing");
   // The second start compiles the module the first fetched: none served again (observed in
   // every browser project, 2026-12-12).
   expect(served, "the hand-made module was served once, for both starts").toBe(1);
   await expect(page.getByTestId("replaced")).toHaveText(REPLACED);
+  await expect(button).toBeFocused();
   await auditsTheReport(page);
   const again = ["r1:-:", `r1:p1:${REPLACED}`, "r1:-:", `r1:p2:${REPLACED}`];
   await expect.poll(() => recorded(page, "said")).toStrictEqual(again);

@@ -410,6 +410,25 @@ test("announces once that the output stage replaced samples, and shows the count
   expect(screen.queryByText(replacedNotice(first, true))).toBeNull();
 });
 
+test("keeps the focus on the button as samples are replaced, counted on, forgotten and replaced again", () => {
+  const player = new FakePlayer();
+  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  player.become({ kind: "playing" });
+  button().focus();
+  const first = { count: 1, first: { frame: 4, channel: 1 } };
+  const reports = [first, { count: 300, first: { frame: 4, channel: 1 } }, undefined, first];
+  const focused = reports.map((report) => {
+    player.replace(report);
+    return [screen.queryByText(REPLACED) !== null, document.activeElement === button()];
+  });
+  expect(focused).toStrictEqual([
+    [true, true],
+    [true, true],
+    [false, true],
+    [true, true],
+  ]);
+});
+
 test("announces again the first replacement of a new start, in a new element of the live region", () => {
   const player = new FakePlayer();
   render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
