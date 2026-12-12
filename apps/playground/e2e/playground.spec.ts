@@ -827,12 +827,16 @@ async function recordTheGain(page: Page): Promise<void> {
   });
 }
 
-/** The list {@link recordTheGain} recorded in the page under `name`. */
-async function recorded(page: Page, name: "scheduled" | "statuses" | "closedAt"): Promise<readonly unknown[]> {
+/**
+ * The list {@link recordTheGain} (or, under `said`, {@link recordTheLiveRegion}) recorded in
+ * the page under `name`.
+ */
+async function recorded(page: Page, name: "scheduled" | "statuses" | "closedAt" | "said"): Promise<readonly unknown[]> {
   const value = await page.evaluate((key): unknown => Reflect.get(window, key), name);
   if (!Array.isArray(value)) {
     throw new Error(`no ${name} recorded: the init script did not run`);
   }
+  // `Array.isArray` narrows to `any[]`: the typed assignment drops the `any`, which no cast may.
   const list: readonly unknown[] = value;
   return list;
 }
@@ -1722,20 +1726,31 @@ async function recordTheLiveRegion(page: Page): Promise<void> {
   });
 }
 
-/** The states {@link recordTheLiveRegion} recorded, in order. */
-async function liveTexts(page: Page): Promise<readonly unknown[]> {
-  const value = await page.evaluate((): unknown => Reflect.get(window, "said"));
-  if (!Array.isArray(value)) {
-    throw new Error("the live region is not recorded");
-  }
-  const texts: readonly unknown[] = value;
-  return texts;
+/**
+ * The notice of replaced samples {@link replacingEngine} on channel 2 makes the page show, as
+ * an anchored pattern: opening with `prefix` ("So far" while it plays, "At least" once
+ * stopped), then the count `count` matches, captured (any digits grouped by commas unless
+ * given), each word of the sentence typed once here; for the count "1", the sentence of one
+ * sample, which is no first of several.
+ */
+function noticePattern(prefix: "So far" | "At least", count = "[\\d,]+"): RegExp {
+  const [noun, where] = count === "1" ? ["sample", "on"] : ["samples", "the first on"];
+  return new RegExp(`^${prefix} (${count}) invalid ${noun} \\(not a number, or infinite\\), ${where} channel 2 \\(channels counted from 1\\)\\.$`, "u");
 }
 
-/** The count of replaced samples the notice beside the live region says, or NaN while it says none. */
+/**
+ * The count of replaced samples the notice says while it plays, the paragraph right after
+ * the live region, waiting for that paragraph.
+ * @throws {Error} naming the text, when the paragraph holds no count in the sentence of
+ * {@link noticePattern}.
+ */
 async function saidCount(page: Page): Promise<number> {
-  const text = (await page.getByText(/invalid samples? \(not a number, or infinite\)/u).textContent()) ?? "";
-  return Number((/^(?:So far|At least) ([\d,]+) /u.exec(text)?.[1] ?? "").replaceAll(",", ""));
+  const text = await page.getByTestId("replaced").locator("xpath=following-sibling::*[1]").textContent();
+  const count = noticePattern("So far").exec(text ?? "")?.[1] ?? noticePattern("So far", "1").exec(text ?? "")?.[1];
+  if (count === undefined) {
+    throw new Error(`the notice says no count: ${JSON.stringify(text)}`);
+  }
+  return Number(count.replaceAll(",", ""));
 }
 
 test("says once per start that the engine replaced invalid samples, the count beside it growing unannounced", async ({ page }) => {
@@ -1747,12 +1762,13 @@ test("says once per start that the engine replaced invalid samples, the count be
   await page.getByRole("button", { name: "Start" }).click();
   await expect(page.getByRole("status")).toHaveText("Playing");
   await expect(page.getByTestId("replaced")).toHaveText(REPLACED);
-  // The count beside it, outside every live region, grows while the tone plays.
-  const notice = page.getByText(/^So far [\d,]+ invalid samples \(not a number, or infinite\), the first on channel 2 \(channels counted from 1\)\.$/u);
+  // The count beside it, outside every live region, grows while the tone plays: past the one
+  // sample of its first report (a sentence of its own), then on.
+  await expect.poll(() => saidCount(page)).toBeGreaterThan(1);
+  const first = await saidCount(page);
+  const notice = page.getByText(noticePattern("So far"));
   await expect(notice).toHaveCount(1);
   expect(await notice.evaluate((element, regions) => element.closest(regions)?.outerHTML ?? null, LIVE_REGIONS)).toBeNull();
-  const first = await saidCount(page);
-  expect(first).toBeGreaterThan(1);
   await expect.poll(() => saidCount(page)).toBeGreaterThan(first);
   // Its text against the page: at least 4.5:1 (WCAG 1.4.3), as each paragraph of the region.
   for (const shown of [notice, page.getByTestId("replaced").getByText(REPLACED)]) {
@@ -1761,18 +1777,18 @@ test("says once per start that the engine replaced invalid samples, the count be
   }
   expect((await new AxeBuilder({ page }).analyze()).violations).toStrictEqual([]);
   // Announced once: one region, one paragraph, kept while the count grew.
-  expect(await liveTexts(page)).toStrictEqual(["r1:-:", `r1:p1:${REPLACED}`]);
+  expect(await recorded(page, "said")).toStrictEqual(["r1:-:", `r1:p1:${REPLACED}`]);
   // Stopped, the count is a lower bound, and nothing more is announced.
   await page.getByRole("button", { name: "Stop" }).click();
   await expect(page.getByRole("status")).toHaveText("Stopped");
-  await expect(page.getByText(/^At least [\d,]+ invalid samples \(not a number, or infinite\), the first on channel 2 \(channels counted from 1\)\.$/u)).toHaveCount(1);
-  expect(await liveTexts(page)).toStrictEqual(["r1:-:", `r1:p1:${REPLACED}`]);
+  await expect(page.getByText(noticePattern("At least"))).toHaveCount(1);
+  expect(await recorded(page, "said")).toStrictEqual(["r1:-:", `r1:p1:${REPLACED}`]);
   // Started again: the last start's report forgotten, the sentence announced once more.
   await page.getByRole("button", { name: "Start" }).click();
   await expect(page.getByRole("status")).toHaveText("Playing");
   await expect(page.getByTestId("replaced")).toHaveText(REPLACED);
   const again = ["r1:-:", `r1:p1:${REPLACED}`, "r1:-:", `r1:p2:${REPLACED}`];
-  await expect.poll(() => liveTexts(page)).toStrictEqual(again);
+  await expect.poll(() => recorded(page, "said")).toStrictEqual(again);
   // The recorder sees what it asserts absent: a paragraph replaced by an equal one, then the
   // region itself, each a new state though its text is the same.
   await page.getByTestId("replaced").evaluate((region) => {
@@ -1782,9 +1798,9 @@ test("says once per start that the engine replaced invalid samples, the count be
     }
     paragraph.replaceWith(paragraph.cloneNode(true));
   });
-  await expect.poll(() => liveTexts(page)).toStrictEqual([...again, `r1:p3:${REPLACED}`]);
+  await expect.poll(() => recorded(page, "said")).toStrictEqual([...again, `r1:p3:${REPLACED}`]);
   await page.getByTestId("replaced").evaluate((region) => {
     region.replaceWith(region.cloneNode(true));
   });
-  await expect.poll(() => liveTexts(page)).toStrictEqual([...again, `r1:p3:${REPLACED}`, `r2:p4:${REPLACED}`]);
+  await expect.poll(() => recorded(page, "said")).toStrictEqual([...again, `r1:p3:${REPLACED}`, `r2:p4:${REPLACED}`]);
 });
