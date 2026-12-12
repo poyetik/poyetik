@@ -771,20 +771,21 @@ Sub-decisions:
 
 ## Implementation order
 
-Each step lands with its tests, its format or hash version, and its conformance re-bless when bits change. The order follows dependencies; what changes every reference comes before more references are added.
+Each step lands with its tests, its format or hash version, and its conformance re-bless when bits change. Every step of #12 but its first, the decisions themselves, is placed here exactly once (checked by the citation gate). The order follows dependencies; what changes every reference comes before more references are added.
 
 1. **Step 2**, measurements: every later quality claim needs them.
 2. **Step 3**, benchmarks: the cost of the decisions below is measured, not guessed.
 3. **Steps 4 and 5**, subnormal numbers and subnormal parameters, then **step 6**, precision and `render-hash/2`, with **step 7**, the reduction order, and **step 8**, box algorithm versions: one re-bless of every reference, in both precisions.
 4. **Step 9**, output stage: fixes what a render ends with.
 5. **Steps 10 and 11**, host settings and the engine-block law, then outputs without channels, then **step 12**, execution modes (the mode is a host setting and the box contract's first new field).
-6. **Step 13**, the box contract as a versioned ABI, first (every box is written against it), then **step 14**, typed parameter access, then **step 40**, the host of box modules; then **steps 41 and 15**, parameters, events, messages and rates, with **step 16**, message payloads, **step 17**, the control boundary (quotas, return path, the event log's hook) and **step 18**, seeded randomness (draws are addressed by frame and message order): everything after relies on events.
-7. **Steps 19 and 20**, oscillators: integer phase, Nyquist policy, long-run drift.
+6. **Step 13**, the box contract as a versioned ABI, first (every box is written against it), then **step 14**, typed parameter access, then **step 40**, the host of box modules, with **steps 46 to 50**, the rest of the host, then **step 43**, a fault kept local, and **step 44**, third-party modules bounded; then **steps 41 and 15**, parameters, events, messages and rates, with **step 45**, a parameter driven by a signal, with **step 16**, message payloads, **step 17**, the control boundary (quotas, return path, the event log's hook) and **step 18**, seeded randomness (draws are addressed by frame and message order): everything after relies on events.
+7. **Step 39**, SIMD and memory layout, decided before more boxes, then **steps 19 and 20**, oscillators: integer phase, Nyquist policy, long-run drift, with **step 51**, smoothing as a box.
 8. **Steps 21 and 22**, the browser's audio thread (with the browser's transport of the control boundary), then the cost estimate, with **step 23**, silence skipping.
 9. **Step 24**, multichannel cables and buses.
-10. **Step 25**, the FFT, then **step 26**, subpatches with their blocks, and feedback (needs subpatches in the format, #3 step 8).
+10. **Step 25**, the FFT, then **step 26**, subpatches with their blocks, and feedback (needs subpatches in the format, #3 step 8), with **step 52**, build-time declarations evaluated once.
 11. **Step 27**, latency compensation (subpatch blocks and the limiter introduce latency), then **step 42**, spectral cables (the FFT, the schedule of subpatch blocks, and the compensation of their declared latency).
 12. **Step 28**, state, with **step 29**, the seek law, then **step 30**, hot swap (needs state), then **step 31**, resources (the same swap mechanism).
 13. **Step 32**, polyphony (needs subpatches, events, multichannel and state).
 14. **Step 33**, parallel scheduling, once the graph's shape is stable, with **step 34**, render-ahead (parts of the task graph, invalidation through the seek law).
 15. **Steps 35, 36, 37**, the three hooks; external processors last (they need latency, state and rebuffering).
+16. **Step 38**, the specification and the documentation cleaned, once the engine is complete.

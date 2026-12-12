@@ -1,4 +1,5 @@
-//! The citation gate: every roadmap step a versioned file cites exists on the board.
+//! The citation gate: every roadmap step a versioned file cites exists on the board, and the
+//! engine design's implementation order places every step of its card.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::ops::Range;
@@ -234,6 +235,79 @@ pub(crate) fn line_citations(line: &str, released: bool) -> (Vec<Cited>, Vec<(us
 /// The specification written in decisions, which a sectioned one cites by decision.
 pub(crate) const DECIDED_SPEC: &str = "engine-design.md";
 
+/// The card whose steps the implementation order of [`DECIDED_SPEC`] places.
+pub(crate) const ORDERED_CARD: u64 = 12;
+
+/// The heading of the section of [`DECIDED_SPEC`] that places the steps of [`ORDERED_CARD`].
+pub(crate) const ORDER_HEADING: &str = "## Implementation order";
+
+/// What the implementation order of `spec` ([`DECIDED_SPEC`]'s text, at `path`) gets wrong
+/// about the `steps` steps of [`ORDERED_CARD`]: it places each step but the first (the
+/// decisions it follows) exactly once, each written in bold as `Step N` or `Steps <list>`
+/// ([`step_list`]), capitalized or not; any other bold text opening with that word, a bold
+/// text left open, a step the card lacks and a section missing are refused. Only the
+/// section under [`ORDER_HEADING`] is read, to the next `## ` heading.
+pub(crate) fn order_problems(path: &str, spec: &str, steps: usize) -> Vec<String> {
+    let mut lines = spec.split('\n').skip_while(|line| *line != ORDER_HEADING);
+    if lines.next().is_none() {
+        return vec![format!("{path}: holds no section `{ORDER_HEADING}`")];
+    }
+    let section = lines
+        .take_while(|line| !line.starts_with("## "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let parts: Vec<&str> = section.split("**").collect();
+    if parts.len().is_multiple_of(2) {
+        return vec![format!(
+            "{path}: its implementation order opens a bold text it does not close"
+        )];
+    }
+    let mut problems = Vec::new();
+    let mut placed = BTreeMap::<u64, usize>::new();
+    for bold in parts.iter().skip(1).step_by(2) {
+        let Some(list) = ["Steps ", "steps ", "Step ", "step "]
+            .iter()
+            .find_map(|word| bold.strip_prefix(word))
+        else {
+            continue;
+        };
+        match step_list(list) {
+            Ok((numbers, "")) => {
+                for number in numbers {
+                    let times = placed.entry(number).or_default();
+                    *times = times.saturating_add(1);
+                }
+            }
+            _ => problems.push(format!(
+                "{path}: its implementation order writes `**{bold}**`, not a list of steps"
+            )),
+        }
+    }
+    let card = ORDERED_CARD;
+    let last = u64::try_from(steps).unwrap_or(u64::MAX);
+    for (&number, &times) in &placed {
+        if number == 1 {
+            problems.push(format!(
+                "{path}: its implementation order names step 1 of #{card}, the decisions it \
+                 follows"
+            ));
+        } else if number == 0 || number > last {
+            problems.push(format!(
+                "{path}: its implementation order names step {number}, but #{card} has {steps} \
+                 steps"
+            ));
+        } else if times > 1 {
+            problems.push(format!(
+                "{path}: its implementation order names step {number} of #{card} twice"
+            ));
+        }
+    }
+    problems.extend((2..=last).filter(|number| !placed.contains_key(number)).map(|number| {
+        format!("{path}: its implementation order names no step {number} of #{card}: place it there")
+    }));
+    problems
+}
+
 /// The specifications written in sections among `sources` (path and text), each cited as
 /// `section N`, never by decision, the word of [`DECIDED_SPEC`]: every `spec/*.md` file but
 /// [`DECIDED_SPEC`] that holds a heading `## N.` (`## ` then a number and a dot). Read from
@@ -432,13 +506,14 @@ pub(crate) fn done_as_to_come(
 /// cited by decision, the word of the audio design's parts, in any case or number. A step is cited by its number, so a
 /// step or a card the board does not have means the citation is stale or wrong. A card
 /// written `#N` alone names no work and is not read: it is how tests and the board name
-/// cards.
+/// cards. Where the sources hold `spec/engine-design.md`, its implementation order places
+/// every step of the engine's card but the first (`order_problems`).
 ///
 /// # Errors
 ///
 /// Returns every citation of a step or a card the board does not have, of a done step as
 /// work to come, of a sectioned specification by decision, every citation the gate cannot
-/// read, or why the board cannot be read.
+/// read, every misplacement of the implementation order, or why the board cannot be read.
 pub fn citation_gate(sources: &[(String, String)]) -> Result<(), Failure> {
     let board = sources
         .iter()
@@ -448,6 +523,11 @@ pub fn citation_gate(sources: &[(String, String)]) -> Result<(), Failure> {
     let steps = board_steps(board)?;
     let sectioned = sectioned_specs(sources);
     let mut problems = Vec::new();
+    let decided = format!("spec/{DECIDED_SPEC}");
+    if let Some((_, spec)) = sources.iter().find(|(path, _)| *path == decided) {
+        let placed = steps.get(&ORDERED_CARD).map_or(0, Vec::len);
+        problems.extend(order_problems(&decided, spec, placed));
+    }
     for (path, text) in sources {
         // A citation is read whole, over the lines its paragraph or comment wraps it on,
         // and named at the line where it starts.

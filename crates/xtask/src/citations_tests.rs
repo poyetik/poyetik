@@ -663,7 +663,8 @@ fn finds_the_sectioned_specifications_by_their_numbered_headings() {
     assert_eq!(
         cite_among(&[(
             "spec/engine-design.md",
-            "## 1. Host independence\n\nAs decision 2 says.\n"
+            "## 1. Host independence\n\nAs decision 2 says.\n\n## Implementation order\n\n1. \
+             **Steps 2 and 3**.\n"
         )]),
         Ok(()),
         "the specification written in decisions"
@@ -725,5 +726,122 @@ fn cites_no_done_step_of_a_card_the_board_does_not_hold() {
              step that remains, or say it is done"
         ],
         "card 13's step 1 done"
+    );
+}
+
+/// The citation gate on a board whose card \u{23}12 has `steps` steps, beside a
+/// `spec/engine-design.md` holding `spec`.
+fn order(steps: usize, spec: &str) -> Result<(), crate::Failure> {
+    let tasks = vec!["{}"; steps].join(",");
+    crate::citation_gate(&[
+        (
+            crate::ROADMAP_BOARD.to_owned(),
+            format!(r#"{{"cards":[{{"id":12,"tasks":[{tasks}]}}]}}"#),
+        ),
+        ("spec/engine-design.md".to_owned(), spec.to_owned()),
+    ])
+}
+
+#[test]
+fn accepts_an_implementation_order_naming_every_step_of_its_card_but_the_first() {
+    for spec in [
+        "## Implementation order\n\n1. **Step 2**, a.\n2. **Steps 3 and 4**, then **step 5**.\n",
+        "## Implementation order\n\n1. **Steps 2, 3, 4 and 5**, a **gain**.\n\n## Next\n\nx\n",
+        "## 1. A\n\nx\n\n## Implementation order\n\n1. **steps 5 and 2**, **Steps 3 to 4**.\n",
+    ] {
+        assert_eq!(order(5, spec), Ok(()), "{spec}");
+    }
+    assert_eq!(
+        order(1, "## Implementation order\n\nNothing yet.\n"),
+        Ok(()),
+        "a card of its first step alone"
+    );
+}
+
+#[test]
+fn refuses_an_implementation_order_that_misses_repeats_or_invents_a_step() {
+    let at = "spec/engine-design.md";
+    assert_eq!(
+        order(
+            5,
+            "## Implementation order\n\n1. **Step 2**, then **Steps 3 and 5**.\n"
+        ),
+        Err(crate::Failure::from(format!(
+            "{at}: its implementation order names no step 4 of \u{23}12: place it there"
+        ))),
+        "a step missed"
+    );
+    assert_eq!(
+        order(
+            3,
+            "## Implementation order\n\n1. **Steps 2 and 3**.\n2. **Step 3**, again.\n"
+        ),
+        Err(crate::Failure::from(format!(
+            "{at}: its implementation order names step 3 of \u{23}12 twice"
+        ))),
+        "a step repeated"
+    );
+    assert_eq!(
+        order(
+            2,
+            "## Implementation order\n\n1. **Step 2**, then **Step 7**, **Step 0** and **Step 1**.\n"
+        ),
+        Err(crate::Failure {
+            summary: "3 problems, listed above".to_owned(),
+            details: vec![
+                format!("{at}: its implementation order names step 0, but \u{23}12 has 2 steps"),
+                format!(
+                    "{at}: its implementation order names step 1 of \u{23}12, the decisions it \
+                     follows"
+                ),
+                format!("{at}: its implementation order names step 7, but \u{23}12 has 2 steps"),
+            ],
+            usage: false,
+        }),
+        "steps the card lacks, and the first"
+    );
+    assert_eq!(
+        order(
+            2,
+            "## Implementation order\n\n1. **Step 2a**, **Steps 2-3**.\n"
+        ),
+        Err(crate::Failure {
+            summary: "3 problems, listed above".to_owned(),
+            details: vec![
+                format!("{at}: its implementation order writes `**Step 2a**`, not a list of steps"),
+                format!(
+                    "{at}: its implementation order writes `**Steps 2-3**`, not a list of steps"
+                ),
+                format!(
+                    "{at}: its implementation order names no step 2 of \u{23}12: place it there"
+                ),
+            ],
+            usage: false,
+        }),
+        "a step written in another form"
+    );
+    assert_eq!(
+        order(2, "## Implementation order\n\n1. **Step 2, the rest.\n"),
+        Err(crate::Failure::from(format!(
+            "{at}: its implementation order opens a bold text it does not close"
+        ))),
+        "a bold text left open"
+    );
+    assert_eq!(
+        order(2, "## 1. A\n\n**Step 2**\n"),
+        Err(crate::Failure::from(format!(
+            "{at}: holds no section `## Implementation order`"
+        ))),
+        "no order"
+    );
+    assert_eq!(
+        order(
+            2,
+            "**Step 2**\n\n## Implementation order\n\nx\n\n## After\n\n**Step 2**\n"
+        ),
+        Err(crate::Failure::from(format!(
+            "{at}: its implementation order names no step 2 of \u{23}12: place it there"
+        ))),
+        "a step named outside the order"
     );
 }
