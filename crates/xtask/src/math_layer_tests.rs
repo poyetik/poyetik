@@ -837,6 +837,43 @@ fn resolved(packages: &[&str], members: &[&str], edges: &[&str]) -> String {
     )
 }
 
+/// The refusal of `start` reaching libm through `path`.
+fn through(start: &str, path: &str) -> String {
+    format!(
+        "{start} reaches libm through {path}: its arithmetic must go through the math layer of \
+         audio-core"
+    )
+}
+
+#[test]
+fn names_one_shortest_path_to_libm() {
+    // Two paths through one crate, a diamond: the crate is walked once, the first path named.
+    let diamond = resolved(
+        &["m:libm", "n:num-traits", "p:p", "q:q", "b:audio-boxes"],
+        &["b"],
+        &["b>p:n", "b>q:n", "p>n:n", "q>n:n", "n>m:n"],
+    );
+    assert_eq!(
+        crate::indirect_math_gate(&diamond),
+        indirect_refused(&[&through(
+            "audio-boxes",
+            "audio-boxes -> p -> num-traits -> libm"
+        )]),
+        "a diamond"
+    );
+    // The shortest path, where two reach it.
+    let long = resolved(
+        &["m:libm", "n:num-traits", "p:p", "q:q", "b:audio-boxes"],
+        &["b"],
+        &["b>p:n", "p>q:n", "q>m:n", "b>n:n", "n>m:n"],
+    );
+    assert_eq!(
+        crate::indirect_math_gate(&long),
+        indirect_refused(&[&through("audio-boxes", "audio-boxes -> num-traits -> libm")]),
+        "the shortest path"
+    );
+}
+
 #[test]
 fn refuses_libm_reached_through_another_crate() {
     let packages = [
@@ -898,17 +935,6 @@ fn refuses_libm_reached_through_another_crate() {
         crate::indirect_math_gate(&impostor),
         indirect_refused(&[&through("audio-boxes", "audio-boxes -> audio-core -> libm")]),
         "a crate of another project named as the math layer's"
-    );
-    // The shortest path, where two reach it.
-    let long = resolved(
-        &["m:libm", "n:num-traits", "p:p", "q:q", "b:audio-boxes"],
-        &["b"],
-        &["b>p:n", "p>q:n", "q>m:n", "b>n:n", "n>m:n"],
-    );
-    assert_eq!(
-        crate::indirect_math_gate(&long),
-        indirect_refused(&[&through("audio-boxes", "audio-boxes -> num-traits -> libm")]),
-        "the shortest path"
     );
     for (metadata, what) in [
         (

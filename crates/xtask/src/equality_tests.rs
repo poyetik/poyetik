@@ -143,6 +143,10 @@ fn accepts_what_derives_no_equality_over_raw_floats() {
             "#[derive(PartialEq)]\nm [x]\nstruct A { x: f64 }\n",
             "an attribute of something else, a struct after it",
         ),
+        (
+            "#[derive(PartialEq)]\n# struct A { x: f64 }\n",
+            "a `#` opening no attribute, which the compiler refuses: no type read",
+        ),
     ] {
         assert_eq!(floats(text, ""), Ok(()), "{what}");
     }
@@ -313,6 +317,18 @@ fn refuses_a_name_two_crates_of_the_audio_library_export() {
             "Instance",
             "an alias",
         ),
+        (
+            "pub extern crate alloc;",
+            "pub struct alloc;",
+            "alloc",
+            "an extern crate",
+        ),
+        (
+            "pub extern crate alloc as Instance;",
+            "pub struct Instance;",
+            "Instance",
+            "an extern crate aliased",
+        ),
     ] {
         assert_eq!(names(core, host), names_refused(&[&shared(name)]), "{what}");
     }
@@ -349,6 +365,21 @@ fn accepts_names_one_crate_exports() {
             "pub struct Instance;",
             "a re-export within",
         ),
+        (
+            "pub mod gain;\npub fn gain() {}",
+            "pub struct Engine;",
+            "one crate exporting a name twice, a module and a function",
+        ),
+        (
+            "pub extern crate alloc as Engine;",
+            "pub struct alloc;",
+            "an extern crate aliased away",
+        ),
+        (
+            "pub extern crate alloc as _;",
+            "pub struct alloc;",
+            "an extern crate with no name",
+        ),
     ] {
         assert_eq!(names(core, host), Ok(()), "{what}");
     }
@@ -374,6 +405,37 @@ fn refuses_what_it_cannot_read() {
         ]),
         "a glob"
     );
+    // A `pub` whose name it does not read: a form it does not parse, or a file that ends
+    // first (neither compiles, but a refusal, never a name read as absent).
+    for (core, line, form) in [
+        ("pub macro m() {}", 1_usize, "`pub macro`"),
+        ("pub extern crate;", 1_usize, "`pub extern crate`"),
+        (
+            "pub extern type T;",
+            1_usize,
+            "`pub extern` before neither `crate` nor a function",
+        ),
+        (
+            "pub struct A;\npub",
+            2_usize,
+            "a `pub` at the end of the file",
+        ),
+        ("pub fn", 1_usize, "a `pub fn` at the end of the file"),
+        (
+            "pub extern \"C\"",
+            1_usize,
+            "a `pub extern \"C\"` at the end of the file",
+        ),
+    ] {
+        assert_eq!(
+            names(core, ""),
+            names_refused(&[&format!(
+                "crates/audio-core/src/lib.rs:{line}: a `pub` whose exported name is not read: \
+                 export by a named item, `pub use` or `pub extern crate`"
+            )]),
+            "{form}"
+        );
+    }
     let missing: Vec<(String, String)> = roots("", "")
         .into_iter()
         .filter(|(path, _)| path != "crates/audio-host/src/lib.rs")

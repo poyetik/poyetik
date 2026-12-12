@@ -185,12 +185,24 @@ pub fn float_equality_gate(sources: &[RustSource], reviewed: &str) -> Result<(),
     )
 }
 
+/// The refusal of a `pub` at `line` of `path` whose exported name [`exported_names`] does
+/// not read.
+fn unread(path: &str, line: usize) -> String {
+    format!(
+        "{path}:{line}: a `pub` whose exported name is not read: export by a named item, \
+         `pub use` or `pub extern crate`"
+    )
+}
+
 /// The names the root of a crate, `tokens`, exports by name: each `pub` item at its top
-/// level (`pub(…)` is not exported), and each leaf a `pub use` names, or its alias.
+/// level (`pub(…)` is not exported), each leaf a `pub use` names, or its alias, and the
+/// crate a `pub extern crate` names, or its alias.
 ///
 /// # Errors
 ///
-/// Returns a glob re-export (`pub use path::*`), whose names cannot be read.
+/// Returns a glob re-export (`pub use path::*`), whose names cannot be read, and a `pub` at
+/// the top level followed by none of these forms or by no name (`pub macro`, a file ending
+/// after `pub fn`), whose name is refused rather than read as absent.
 fn exported_names(path: &str, tokens: &[Token]) -> Result<Vec<String>, String> {
     let mut names = Vec::new();
     let mut depth = 0_usize;
@@ -215,7 +227,9 @@ fn exported_names(path: &str, tokens: &[Token]) -> Result<Vec<String>, String> {
         }
         let first = at.saturating_add(1);
         let next = first.saturating_add(qualifiers(tokens, first));
-        let Some(word) = tokens.get(next) else { break };
+        let Some(word) = tokens.get(next) else {
+            return Err(unread(path, token.line));
+        };
         if word.is_ident("use") {
             let end = tokens
                 .iter()
@@ -240,13 +254,33 @@ fn exported_names(path: &str, tokens: &[Token]) -> Result<Vec<String>, String> {
                 }
             }
             at = end;
-        } else if ITEM_WORDS.iter().any(|item| word.is_ident(item)) {
-            if let Some(name) = tokens.get(next.saturating_add(1)) {
-                names.push(name.text.clone());
+        } else if word.is_ident("extern")
+            && tokens
+                .get(next.saturating_add(1))
+                .is_some_and(|after| after.is_ident("crate"))
+        {
+            // `pub extern crate name;` or `pub extern crate name as alias;`.
+            let crate_name = tokens
+                .get(next.saturating_add(2))
+                .filter(|name| name.kind == TokenKind::Ident)
+                .ok_or_else(|| unread(path, token.line))?;
+            let alias = tokens
+                .get(next.saturating_add(3))
+                .filter(|after| after.is_ident("as"))
+                .and_then(|_| tokens.get(next.saturating_add(4)));
+            let exported = alias.unwrap_or(crate_name);
+            if exported.text != "_" {
+                names.push(exported.text.clone());
             }
+            at = next.saturating_add(2);
+        } else if ITEM_WORDS.iter().any(|item| word.is_ident(item)) {
+            let name = tokens
+                .get(next.saturating_add(1))
+                .ok_or_else(|| unread(path, token.line))?;
+            names.push(name.text.clone());
             at = next.saturating_add(1);
         } else {
-            at = next;
+            return Err(unread(path, token.line));
         }
     }
     Ok(names)
@@ -258,7 +292,8 @@ fn exported_names(path: &str, tokens: &[Token]) -> Result<Vec<String>, String> {
 /// A name two crates export (as the plan's instance trait and `audio_wasm::Instance` once
 /// were) reads alike in a user's code and means two things. Each crate holding
 /// [`CrateRole::Library`] is read at its root, `src/lib.rs` among `sources`: the names of its
-/// top-level `pub` items and of its `pub use` leaves (`exported_names`); a name two of them
+/// top-level `pub` items, of its `pub use` leaves and of its `pub extern crate`
+/// (`exported_names`), any other `pub` refused; a name two of them
 /// export is refused unless reviewed in `reviewed` ([`SHARED_NAMES_REVIEWED`] in the check). A
 /// name exported only from a
 /// public module of a crate (`audio_core::host::Raw`) is read as that module's, not the
@@ -267,7 +302,8 @@ fn exported_names(path: &str, tokens: &[Token]) -> Result<Vec<String>, String> {
 /// # Errors
 ///
 /// Returns every name two crates export, unreviewed, every crate whose root is not among
-/// `sources`, and every glob re-export at a root.
+/// `sources`, every glob re-export at a root, and every `pub` at a root whose name it does
+/// not read.
 pub fn exported_names_gate(
     sources: &[RustSource],
     reviewed: &[(&str, &str)],
