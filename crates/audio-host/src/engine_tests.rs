@@ -1315,7 +1315,37 @@ enum LiveChange {
     /// The limiter's settings.
     Limiter(audio_core::LimiterSettings),
     /// A parameter's change.
-    Param(u32, alloc::string::String, u64, f64, Option<u64>),
+    Param {
+        /// Its box, by its id in the patch.
+        node: u32,
+        /// Its parameter, by its name.
+        name: alloc::string::String,
+        /// Its frame inside its block.
+        frame: u64,
+        /// Its value.
+        value: f64,
+        /// Its ramp, in microseconds, none for its parameter's own.
+        ramp: Option<u64>,
+    },
+}
+
+/// The lookahead of each limiter's change of the live vector in a render: as written, or the
+/// first settings' kept.
+#[derive(Debug, Clone, Copy)]
+enum Lookaheads {
+    /// As each change writes it.
+    Written,
+    /// The first settings', in every change.
+    First,
+}
+
+/// The parameters' changes of the live vector in a render: made, or left out.
+#[derive(Debug, Clone, Copy)]
+enum ParamChanges {
+    /// Made, as written.
+    Made,
+    /// Left out, the limiter's changes alone made.
+    Left,
 }
 
 /// The changes of the live vector `vector`, each with the block it is set before, as
@@ -1343,16 +1373,15 @@ fn live_changes(vector: &serde_json::Value) -> Vec<(u64, LiveChange)> {
                     || param_keys == ["box", "frame", "name", "value"],
                 "the keys of a parameter's change: {param_keys:?}"
             );
-            let ramp = (param_keys.len() == 5).then(|| param["ramp"].as_u64().expect("a ramp"));
             (
                 block,
-                LiveChange::Param(
-                    u32::try_from(param["box"].as_u64().expect("a box")).expect("32 bits"),
-                    param["name"].as_str().expect("a name").into(),
-                    param["frame"].as_u64().expect("a frame"),
-                    param["value"].as_f64().expect("a value"),
-                    ramp,
-                ),
+                LiveChange::Param {
+                    node: u32::try_from(param["box"].as_u64().expect("a box")).expect("32 bits"),
+                    name: param["name"].as_str().expect("a name").into(),
+                    frame: param["frame"].as_u64().expect("a frame"),
+                    value: param["value"].as_f64().expect("a value"),
+                    ramp: param.get("ramp").map(|ramp| ramp.as_u64().expect("a ramp")),
+                },
             )
         })
         .collect()
@@ -1365,7 +1394,7 @@ fn live_stamps(changes: &[(u64, LiveChange)]) -> Vec<(u64, Option<u64>)> {
         .map(|(block, change)| {
             let frame = match change {
                 LiveChange::Limiter(_) => None,
-                LiveChange::Param(_, _, frame, _, _) => Some(*frame),
+                LiveChange::Param { frame, .. } => Some(*frame),
             };
             (*block, frame)
         })
@@ -1533,9 +1562,9 @@ fn renders_the_live_vector_with_its_hashes() {
         "one hash per render format"
     );
     let sample_rate = SampleRate::new(rate).expect("a rate of the engine");
-    // Its render in `format`, each change's lookahead replaced by the first one if `kept`,
-    // and its parameters' changes left out if `still`.
-    let render = |format: RenderFormat, kept: bool, still: bool| {
+    // Its render in `format`, each limiter's change with its lookahead as `lookaheads` says,
+    // and its parameters' changes as `params` says.
+    let render = |format: RenderFormat, lookaheads: Lookaheads, params: ParamChanges| {
         let mut engine =
             Engine::<LIVE_BLOCK>::new(&patch, rate, format, stage).expect("a valid patch");
         let mut bits = Vec::new();
@@ -1544,12 +1573,11 @@ fn renders_the_live_vector_with_its_hashes() {
             for (_, change) in changes.iter().filter(|(at, _)| *at == block) {
                 match change {
                     LiveChange::Limiter(settings) => {
-                        let settings = if kept {
-                            settings
+                        let settings = match lookaheads {
+                            Lookaheads::First => settings
                                 .with_lookahead(live_settings(&output["limiter"]).lookahead())
-                                .expect("in range")
-                        } else {
-                            *settings
+                                .expect("in range"),
+                            Lookaheads::Written => *settings,
                         };
                         assert_eq!(
                             engine.set_limiter(settings),
@@ -1557,8 +1585,14 @@ fn renders_the_live_vector_with_its_hashes() {
                             "{format}: block {block}"
                         );
                     }
-                    LiveChange::Param(node, name, frame, value, ramp) => {
-                        if still {
+                    LiveChange::Param {
+                        node,
+                        name,
+                        frame,
+                        value,
+                        ramp,
+                    } => {
+                        if matches!(params, ParamChanges::Left) {
                             continue;
                         }
                         let handle = engine
@@ -1583,8 +1617,16 @@ fn renders_the_live_vector_with_its_hashes() {
     // (each lookahead set before it, as the signal is limited, held pending; taken at once,
     // it would change the next block), and other blocks after it (the lookahead taken at the
     // limiter's rest changes the limited blocks after it).
-    let (live, _, trace) = render(RenderFormat::Binary64, false, false);
-    let (unchanged, _, _) = render(RenderFormat::Binary64, true, false);
+    let (live, _, trace) = render(
+        RenderFormat::Binary64,
+        Lookaheads::Written,
+        ParamChanges::Made,
+    );
+    let (unchanged, _, _) = render(
+        RenderFormat::Binary64,
+        Lookaheads::First,
+        ParamChanges::Made,
+    );
     // Its regimes, read after each block (`Engine::pending_lookahead`): 5 ms pending from
     // block 10, replaced at 12 by 2 ms (0.5 then 2 ms set between the same blocks), taken at
     // the rest after the ceiling raised at 20, longer; 4.9 ms pending from 140, dropped by the
@@ -1630,10 +1672,14 @@ fn renders_the_live_vector_with_its_hashes() {
     // same blocks until the block of the first, which its change at a frame inside it
     // changes, the first after the limiter's last rest (block 349, `taken(260)`), so that the
     // trace above holds with them or without them.
-    let (still, _, still_trace) = render(RenderFormat::Binary64, false, true);
+    let (still, _, still_trace) = render(
+        RenderFormat::Binary64,
+        Lookaheads::Written,
+        ParamChanges::Left,
+    );
     let first_param = changes
         .iter()
-        .find(|(_, change)| matches!(change, LiveChange::Param(..)))
+        .find(|(_, change)| matches!(change, LiveChange::Param { .. }))
         .map(|(block, _)| *block)
         .expect("a parameter's change");
     assert!(first_param > taken(260), "after the last rest");
@@ -1646,7 +1692,7 @@ fn renders_the_live_vector_with_its_hashes() {
         "first apart at the first parameter's change"
     );
     for format in RenderFormat::ALL {
-        let (blocks, channels, _) = render(format, false, false);
+        let (blocks, channels, _) = render(format, Lookaheads::Written, ParamChanges::Made);
         let bits: Vec<u64> = blocks.into_iter().flatten().collect();
         let hash = hash_of(format, sample_rate, channels, &bits);
         assert_eq!(
