@@ -238,22 +238,94 @@ export type LiveChange =
       readonly ramp: number | undefined;
     };
 
-/** A change of the live vector read exactly: its keys `block` and one of `limiter` and `param`, a parameter's change with its ramp or without it. */
-function liveChange(json: unknown): LiveChange {
-  const block = numberField(json, "block");
-  if (typeof json === "object" && json !== null && "limiter" in json) {
-    exactKeys(json, ["block", "limiter"], "a change");
+/** The keys of the live vector whose values are whole numbers, written as such: digits only. */
+const LIVE_WHOLE_KEYS: ReadonlySet<string> = new Set(["block", "box", "frame", "frames", "ramp", "sample_rate"]);
+
+/**
+ * The live vector of `text`, parsed: a number at a key of {@link LIVE_WHOLE_KEYS} not
+ * written as digits alone (`-1`, `17.0`, `2e3`), which serde refuses as an integer and
+ * `JSON.parse` cannot tell from one, read as `NaN`, so that it is refused as no whole number.
+ * @throws {SyntaxError} when `text` is not JSON.
+ */
+export function parseLive(text: string): unknown {
+  return JSON.parse(text, (key: string, value: unknown, context?: unknown): unknown => {
+    const source = typeof context === "object" && context !== null && "source" in context ? context.source : undefined;
+    return typeof value === "number" && LIVE_WHOLE_KEYS.has(key) && (typeof source !== "string" || !/^(?:0|[1-9][0-9]*)$/u.test(source)) ? Number.NaN : value;
+  });
+}
+
+/** The whole number at `key` of `json`, from 0 to `max`; `undefined` when it is anything else. */
+function liveWhole(json: unknown, key: string, max: number): number | undefined {
+  const value = field(json, key);
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= max ? value : undefined;
+}
+
+/** Whether `json` is an object whose keys are exactly `keys`, in any order. */
+function hasExactKeys(json: unknown, keys: readonly string[]): boolean {
+  return typeof json === "object" && json !== null && !Array.isArray(json) && Object.keys(json).sort().join() === [...keys].sort().join();
+}
+
+/**
+ * The change `index` of the live vector read exactly, or why not, as `audio-host`'s test
+ * reader says it: its keys `block` and one of `limiter` and `param`, a parameter's change
+ * with its ramp or without it, its integers whole numbers to 2^53 - 1 (a box within 32
+ * bits), its value finite.
+ */
+function liveChange(json: unknown, index: number): LiveChange | string {
+  const block = liveWhole(json, "block", Number.MAX_SAFE_INTEGER);
+  if (block === undefined) {
+    return `change ${String(index)}: its block is not a whole number from 0 to ${String(Number.MAX_SAFE_INTEGER)}`;
+  }
+  const at = (why: string): string => `change ${String(index)} at block ${String(block)}: ${why}`;
+  if (hasExactKeys(json, ["block", "limiter"])) {
     return { kind: "limiter", block, limiter: liveSettings(field(json, "limiter")) };
   }
-  exactKeys(json, ["block", "param"], "a change");
+  if (!hasExactKeys(json, ["block", "param"])) {
+    return at("a change sets either the limiter or a parameter, exactly one");
+  }
   const param = field(json, "param");
-  const withRamp = typeof param === "object" && param !== null && "ramp" in param;
-  exactKeys(param, withRamp ? ["box", "frame", "name", "ramp", "value"] : ["box", "frame", "name", "value"], "a parameter's change");
+  if (!hasExactKeys(param, ["box", "frame", "name", "ramp", "value"]) && !hasExactKeys(param, ["box", "frame", "name", "value"])) {
+    return at("a parameter's change has not exactly the keys box, name, frame, value and optionally ramp");
+  }
+  const box = liveWhole(param, "box", 0xff_ff_ff_ff);
+  if (box === undefined) {
+    return at("its box is not a whole number from 0 to 4294967295");
+  }
+  const frame = liveWhole(param, "frame", Number.MAX_SAFE_INTEGER);
+  if (frame === undefined) {
+    return at(`its frame is not a whole number from 0 to ${String(Number.MAX_SAFE_INTEGER)}`);
+  }
+  const withRamp = hasExactKeys(param, ["box", "frame", "name", "ramp", "value"]);
+  const ramp = withRamp ? liveWhole(param, "ramp", Number.MAX_SAFE_INTEGER) : undefined;
+  if (withRamp && ramp === undefined) {
+    return at(`its ramp is not a whole number from 0 to ${String(Number.MAX_SAFE_INTEGER)}`);
+  }
+  const value = field(param, "value");
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return at("its value is not a finite number");
+  }
   const name = field(param, "name");
   if (typeof name !== "string") {
-    throw new Error("live.json: name is not a string");
+    return at("its name is not a string");
   }
-  return { kind: "param", block, box: numberField(param, "box"), name, frame: numberField(param, "frame"), value: numberField(param, "value"), ramp: withRamp ? numberField(param, "ramp") : undefined };
+  return { kind: "param", block, box, name, frame, value, ramp };
+}
+
+/** The changes of the live vector `json`, each read ({@link liveChange}), or the first refusal. */
+function liveChanges(json: unknown): readonly LiveChange[] | string {
+  const changes = field(json, "changes");
+  if (!Array.isArray(changes)) {
+    throw new Error("live.json: changes is not a list");
+  }
+  const read: LiveChange[] = [];
+  for (const [index, change] of changes.entries()) {
+    const each = liveChange(change, index);
+    if (typeof each === "string") {
+      return each;
+    }
+    read.push(each);
+  }
+  return read;
 }
 
 /** The block of `change` and, for a parameter's change, its frame inside it. */
@@ -312,21 +384,50 @@ export function liveRefusal(frames: number, stamps: readonly LiveStamp[]): strin
   return undefined;
 }
 
-/** Each live vector of the shared rejection corpus (`conformance/invalid/live/`), by its name without `.json`, sorted: its frames and the places of its changes. */
-export const INVALID_LIVE: readonly { readonly name: string; readonly frames: number; readonly stamps: readonly LiveStamp[] }[] = readdirSync(new URL("invalid/live/", CONFORMANCE))
+/** A live vector of the shared rejection corpus, read as far as this reader reads it without an engine. */
+export interface InvalidLive {
+  /** Its name, without `.json`. */
+  readonly name: string;
+  /** Why it is refused before any engine reads it, or what an engine must refuse: its patch's bytes, its rate and its changes. */
+  readonly read: string | { readonly patch: Uint8Array; readonly rate: number; readonly changes: readonly LiveChange[] };
+}
+
+/**
+ * Why this reader refuses the live vector `text` before any engine reads it: it does not
+ * parse, a change is not one it reads, or a change's place is refused ({@link liveRefusal});
+ * else its patch's bytes, its rate and its changes, for an engine to resolve its
+ * parameters.
+ */
+export function readInvalidLive(text: string): InvalidLive["read"] {
+  let json: unknown;
+  try {
+    json = parseLive(text);
+  } catch (error: unknown) {
+    return error instanceof SyntaxError ? error.message : String(error);
+  }
+  const changes = liveChanges(json);
+  if (typeof changes === "string") {
+    return changes;
+  }
+  const frames = liveWhole(json, "frames", Number.MAX_SAFE_INTEGER);
+  if (frames === undefined) {
+    throw new Error("invalid live vector: frames is not a whole number");
+  }
+  const refusal = liveRefusal(frames, changes.map(liveStamp));
+  return refusal ?? { patch: new Uint8Array(readFileSync(new URL(`patches/${String(field(json, "patch"))}.json`, CONFORMANCE))), rate: numberField(json, "sample_rate"), changes };
+}
+
+/** Each live vector of the shared rejection corpus (`conformance/invalid/live/`), by its name without `.json`, sorted, read ({@link readInvalidLive}). */
+export const INVALID_LIVE: readonly InvalidLive[] = readdirSync(new URL("invalid/live/", CONFORMANCE))
   .sort()
-  .map((file: string) => {
-    const json: unknown = JSON.parse(readFileSync(new URL(`invalid/live/${file}`, CONFORMANCE), "utf8"));
-    const changes = field(json, "changes");
-    if (!Array.isArray(changes)) {
-      throw new Error(`invalid/live/${file}: changes is not a list`);
-    }
-    return { name: file.replace(/\.json$/u, ""), frames: numberField(json, "frames"), stamps: changes.map((change: unknown) => liveStamp(liveChange(change))) };
-  });
+  .map((file: string) => ({ name: file.replace(/\.json$/u, ""), read: readInvalidLive(readFileSync(new URL(`invalid/live/${file}`, CONFORMANCE), "utf8")) }));
+
+/** The text of the live vector, `conformance/live.json`. */
+export const LIVE_TEXT = readFileSync(new URL("live.json", CONFORMANCE), "utf8");
 
 /** The live vector, read whole, its keys exactly those `audio-host`'s tests read too, and refused as every reader refuses it ({@link liveRefusal}). */
 export const LIVE_VECTOR: LiveVector = ((): LiveVector => {
-  const json: unknown = JSON.parse(readFileSync(new URL("live.json", CONFORMANCE), "utf8"));
+  const json = parseLive(LIVE_TEXT);
   exactKeys(json, ["changes", "frames", "output", "patch", "sample_rate"], "the vector");
   const output = field(json, "output");
   exactKeys(output, ["detector", "limiter", "maximum_lookahead", "mode"], "its output stage");
@@ -334,11 +435,10 @@ export const LIVE_VECTOR: LiveVector = ((): LiveVector => {
   if (field(output, "mode") !== "protected" || detector === undefined) {
     throw new Error("live.json: not a protected output stage of a detector of the engine");
   }
-  const changes = field(json, "changes");
-  if (!Array.isArray(changes)) {
-    throw new Error("live.json: changes is not a list");
+  const read = liveChanges(json);
+  if (typeof read === "string") {
+    throw new Error(`live.json: ${read}`);
   }
-  const read = changes.map((change: unknown) => liveChange(change));
   const refusal = liveRefusal(numberField(json, "frames"), read.map(liveStamp));
   if (refusal !== undefined) {
     throw new Error(`live.json: ${refusal}`);

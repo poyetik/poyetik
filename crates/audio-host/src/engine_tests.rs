@@ -1348,41 +1348,97 @@ enum ParamChanges {
     Left,
 }
 
+/// The largest whole number every reader of the live vector holds exactly: 2^53 - 1, the
+/// largest integer a JavaScript number holds exactly, so that `@poyetik/audio-wasm`'s test
+/// reader takes the same integers as this one.
+const LIVE_WHOLE_MAX: u64 = 9_007_199_254_740_991;
+
+/// The whole number at `key` of `json`, from 0 to `max`; none when it is anything else (a
+/// fraction, a negative number, a number written with a fraction or an exponent, which
+/// `serde_json` reads as a float, `null`, absent).
+fn live_whole(json: &serde_json::Value, key: &str, max: u64) -> Option<u64> {
+    json.get(key)
+        .and_then(serde_json::Value::as_u64)
+        .filter(|whole| *whole <= max)
+}
+
 /// The changes of the live vector `vector`, each with the block it is set before, as
 /// written: its keys exactly `block` and one of `limiter` and `param`, a parameter's change
-/// with its ramp or without it.
-fn live_changes(vector: &serde_json::Value) -> Vec<(u64, LiveChange)> {
+/// with its ramp or without it, its integers whole numbers within [`LIVE_WHOLE_MAX`] (a box
+/// within 32 bits), its value finite.
+///
+/// # Errors
+///
+/// Returns why not, naming the change by its index and block, in the words of
+/// `@poyetik/audio-wasm`'s test reader, and of `audio-cli` for a change of both kinds or of
+/// neither.
+fn live_changes(
+    vector: &serde_json::Value,
+) -> Result<Vec<(u64, LiveChange)>, alloc::string::String> {
     vector["changes"]
         .as_array()
         .expect("a list of changes")
         .iter()
-        .map(|change| {
-            let block = change["block"].as_u64().expect("a block");
+        .enumerate()
+        .map(|(index, change)| {
+            let block = live_whole(change, "block", LIVE_WHOLE_MAX).ok_or_else(|| {
+                alloc::format!(
+                    "change {index}: its block is not a whole number from 0 to {LIVE_WHOLE_MAX}"
+                )
+            })?;
+            let at = |why: &str| alloc::format!("change {index} at block {block}: {why}");
             let change_keys = keys_of(change);
             if change_keys == ["block", "limiter"] {
-                return (
+                return Ok((
                     block,
                     LiveChange::Limiter(live_settings(&change["limiter"])),
-                );
+                ));
             }
-            assert_eq!(change_keys, ["block", "param"], "the keys of a change");
+            if change_keys != ["block", "param"] {
+                return Err(at(
+                    "a change sets either the limiter or a parameter, exactly one",
+                ));
+            }
             let param = &change["param"];
             let param_keys = keys_of(param);
-            assert!(
-                param_keys == ["box", "frame", "name", "ramp", "value"]
-                    || param_keys == ["box", "frame", "name", "value"],
-                "the keys of a parameter's change: {param_keys:?}"
-            );
-            (
+            if param_keys != ["box", "frame", "name", "ramp", "value"]
+                && param_keys != ["box", "frame", "name", "value"]
+            {
+                return Err(at(
+                    "a parameter's change has not exactly the keys box, name, frame, value and \
+                     optionally ramp",
+                ));
+            }
+            let whole = |key: &str, max: u64| {
+                live_whole(param, key, max).ok_or_else(|| {
+                    at(&alloc::format!(
+                        "its {key} is not a whole number from 0 to {max}"
+                    ))
+                })
+            };
+            let node = whole("box", u64::from(u32::MAX))?;
+            let frame = whole("frame", LIVE_WHOLE_MAX)?;
+            let ramp = param
+                .get("ramp")
+                .map(|_| whole("ramp", LIVE_WHOLE_MAX))
+                .transpose()?;
+            let value = param["value"]
+                .as_f64()
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| at("its value is not a finite number"))?;
+            let name = param["name"]
+                .as_str()
+                .ok_or_else(|| at("its name is not a string"))?;
+            Ok((
                 block,
                 LiveChange::Param {
-                    node: u32::try_from(param["box"].as_u64().expect("a box")).expect("32 bits"),
-                    name: param["name"].as_str().expect("a name").into(),
-                    frame: param["frame"].as_u64().expect("a frame"),
-                    value: param["value"].as_f64().expect("a value"),
-                    ramp: param.get("ramp").map(|ramp| ramp.as_u64().expect("a ramp")),
+                    node: u32::try_from(node).expect("within 32 bits"),
+                    name: name.into(),
+                    frame,
+                    value,
+                    ramp,
                 },
-            )
+            ))
         })
         .collect()
 }
@@ -1516,7 +1572,7 @@ fn renders_the_live_vector_with_its_hashes() {
         0,
         "whole blocks"
     );
-    let written = live_changes(&vector);
+    let written = live_changes(&vector).expect("the live vector's changes");
     assert_eq!(
         live_refusal(frames, &live_stamps(&written)),
         None,
@@ -1704,12 +1760,26 @@ fn renders_the_live_vector_with_its_hashes() {
 }
 
 /// Each live vector of the shared rejection corpus (`conformance/invalid/live/`), by its
-/// name, and the reason every reader gives for it (`audio-cli`'s and
-/// `@poyetik/audio-wasm`'s tests hold the same reasons).
-const INVALID_LIVE: [(&str, &str); 5] = [
+/// name, and the reason this reader gives for it: the words of `@poyetik/audio-wasm`'s test
+/// reader, and of `audio-cli` for a change's places and kinds and a parameter of no box,
+/// `serde_json`'s own where it cannot parse the vector (a number out of range); `audio-cli`'s
+/// own reasons are serde's for a value of a field.
+const INVALID_LIVE: [(&str, &str); 16] = [
     (
         "change-at-the-end",
         "a change at block 10, past the end of its 10 blocks",
+    ),
+    (
+        "change-block-fractional",
+        "change 0: its block is not a whole number from 0 to 9007199254740991",
+    ),
+    (
+        "change-of-both-kinds",
+        "change 0 at block 2: a change sets either the limiter or a parameter, exactly one",
+    ),
+    (
+        "change-of-neither-kind",
+        "change 0 at block 2: a change sets either the limiter or a parameter, exactly one",
     ),
     (
         "change-past-the-end",
@@ -1724,16 +1794,91 @@ const INVALID_LIVE: [(&str, &str); 5] = [
         "frames must be at most 536870912, got 536870976",
     ),
     (
+        "param-box-above-32-bits",
+        "change 0 at block 2: its box is not a whole number from 0 to 4294967295",
+    ),
+    (
+        "param-frame-fractional",
+        "change 0 at block 2: its frame is not a whole number from 0 to 9007199254740991",
+    ),
+    (
+        "param-frame-negative",
+        "change 0 at block 2: its frame is not a whole number from 0 to 9007199254740991",
+    ),
+    (
         "param-frame-past-its-block",
         "a parameter's change at frame 64 of block 3, past its 64 frames",
+    ),
+    (
+        "param-frame-written-as-a-float",
+        "change 0 at block 2: its frame is not a whole number from 0 to 9007199254740991",
+    ),
+    (
+        "param-key-unknown",
+        "change 0 at block 2: a parameter's change has not exactly the keys box, name, frame, value and optionally ramp",
+    ),
+    (
+        "param-of-no-box",
+        "change 0 at block 2: a change of a parameter of no box of the patch, \"frequency\" of box 9",
+    ),
+    (
+        "param-ramp-null",
+        "change 0 at block 2: its ramp is not a whole number from 0 to 9007199254740991",
+    ),
+    (
+        "param-value-out-of-range",
+        "number out of range at line 12 column 482",
     ),
 ];
 
 #[test]
 fn refuses_every_live_vector_of_the_shared_invalid_corpus() {
     // Every file of the corpus, and none other, is refused for the reason its name gives,
-    // as `audio-cli` refuses it; and a vector at the limits is taken: 2^29 frames, a change
+    // and the live vector is taken; and a vector at the limits is taken: 2^29 frames, a change
     // at its last block, two at the same block.
+    // Why this reader refuses the live vector `bytes`: it does not parse, a change is not one
+    // it reads (`live_changes`), a change's place is refused (`live_refusal`), or a parameter
+    // is of no box of its patch, in `audio-cli`'s words; none when it is taken.
+    let live_vector_refusal = |bytes: &[u8]| -> Option<alloc::string::String> {
+        let vector: serde_json::Value = match serde_json::from_slice(bytes) {
+            Ok(vector) => vector,
+            Err(error) => return Some(error.to_string()),
+        };
+        let changes = match live_changes(&vector) {
+            Ok(changes) => changes,
+            Err(why) => return Some(why),
+        };
+        if let Some(why) = live_refusal(
+            vector["frames"].as_u64().expect("frames"),
+            &live_stamps(&changes),
+        ) {
+            return Some(why);
+        }
+        let patches =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/patches");
+        let patch = std::fs::read(patches.join(alloc::format!(
+            "{}.json",
+            vector["patch"].as_str().expect("a patch's name")
+        )))
+        .expect("the patch, one of the corpus");
+        let rate = u32::try_from(vector["sample_rate"].as_u64().expect("a rate")).expect("32 bits");
+        let engine = Engine::<LIVE_BLOCK>::new(&patch, rate, RenderFormat::Binary64, Output::Raw)
+            .expect("a valid patch");
+        changes
+            .iter()
+            .enumerate()
+            .find_map(|(index, (block, change))| match change {
+                LiveChange::Param { node, name, .. }
+                    if engine.param(audio_core::NodeId(*node), name).is_none() =>
+                {
+                    Some(alloc::format!(
+                        "change {index} at block {block}: a change of a parameter of no box of the \
+                         patch, {name:?} of box {node}"
+                    ))
+                }
+                LiveChange::Limiter(_) | LiveChange::Param { .. } => None,
+            })
+    };
     let dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/invalid/live");
     let mut names: Vec<alloc::string::String> = std::fs::read_dir(&dir)
@@ -1753,19 +1898,20 @@ fn refuses_every_live_vector_of_the_shared_invalid_corpus() {
         "the corpus, each file with its reason"
     );
     for (name, reason) in INVALID_LIVE {
-        let vector: serde_json::Value = serde_json::from_slice(
-            &std::fs::read(dir.join(alloc::format!("{name}.json"))).expect("a vector"),
-        )
-        .expect("valid JSON");
         assert_eq!(
-            live_refusal(
-                vector["frames"].as_u64().expect("frames"),
-                &live_stamps(&live_changes(&vector))
+            live_vector_refusal(
+                &std::fs::read(dir.join(alloc::format!("{name}.json"))).expect("a vector")
             ),
             Some(reason.to_owned()),
             "{name}"
         );
     }
+    // The live vector itself is taken.
+    assert_eq!(
+        live_vector_refusal(&std::fs::read(dir.join("../../live.json")).expect("the vector")),
+        None,
+        "the live vector"
+    );
     assert_eq!(
         live_refusal(
             536_870_912,

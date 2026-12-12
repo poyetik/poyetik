@@ -6270,12 +6270,25 @@ fn refuses_a_live_vector_it_cannot_render() {
 }
 
 /// Each live vector of the shared rejection corpus (`conformance/invalid/live/`), by its
-/// name, and the reason every reader gives for it (`audio-host`'s and
-/// `@poyetik/audio-wasm`'s tests hold the same reasons).
-const INVALID_LIVE: [(&str, &str); 5] = [
+/// name, and the reason `audio-cli` gives for it: the same words as `audio-host`'s and
+/// `@poyetik/audio-wasm`'s tests where the readers can say the same, serde's own where it
+/// refuses a value of a field (its type, its range, an unknown field), at its position.
+const INVALID_LIVE: [(&str, &str); 16] = [
     (
         "change-at-the-end",
         "a change at block 10, past the end of its 10 blocks",
+    ),
+    (
+        "change-block-fractional",
+        "invalid type: floating point `2.5`, expected u64 at line 12 column 18",
+    ),
+    (
+        "change-of-both-kinds",
+        "change 0 at block 2: a change sets either the limiter or a parameter, exactly one",
+    ),
+    (
+        "change-of-neither-kind",
+        "change 0 at block 2: a change sets either the limiter or a parameter, exactly one",
     ),
     (
         "change-past-the-end",
@@ -6290,8 +6303,40 @@ const INVALID_LIVE: [(&str, &str); 5] = [
         "frames must be at most 536870912, got 536870976",
     ),
     (
+        "param-box-above-32-bits",
+        "invalid value: integer `4294967296`, expected u32 at line 12 column 46",
+    ),
+    (
+        "param-frame-fractional",
+        "invalid type: floating point `17.5`, expected u64 at line 12 column 73",
+    ),
+    (
+        "param-frame-negative",
+        "invalid value: integer `-1`, expected u64 at line 12 column 71",
+    ),
+    (
         "param-frame-past-its-block",
         "a parameter's change at frame 64 of block 3, past its 64 frames",
+    ),
+    (
+        "param-frame-written-as-a-float",
+        "invalid type: floating point `17.0`, expected u64 at line 12 column 73",
+    ),
+    (
+        "param-key-unknown",
+        "unknown field `pitch`, expected one of `box`, `name`, `frame`, `value`, `ramp` at line 12 column 94",
+    ),
+    (
+        "param-of-no-box",
+        "change 0 at block 2: a change of a parameter of no box of the patch, \"frequency\" of box 9",
+    ),
+    (
+        "param-ramp-null",
+        "invalid type: null, expected u64 at line 12 column 99",
+    ),
+    (
+        "param-value-out-of-range",
+        "number out of range at line 12 column 482",
     ),
 ];
 
@@ -6324,6 +6369,14 @@ fn refuses_every_live_vector_of_the_shared_invalid_corpus() {
                 super::cli::MAX_LIVE_BYTES,
             )
             .expect("a vector within the limit");
+        // The memory holds one case, `sine`, whose box 1 is an `osc~` as the corpus patch's
+        // is: each file names the corpus patch, read as that one.
+        assert_eq!(
+            vector.matches(r#""patch": "sine-3999-at-8k","#).count(),
+            1,
+            "{name}: the corpus patch"
+        );
+        let vector = vector.replace(r#""patch": "sine-3999-at-8k","#, r#""patch": "sine","#);
         let mut memory = conformance(&format!(r#"{{"sine":{}}}"#, sine_references()));
         drop(
             memory

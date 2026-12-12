@@ -3,7 +3,7 @@ import { ABI_VERSION, DEFAULT_LIMITER, DETECTORS, EngineTrap, MAX_LOOKAHEAD, MAX
 import { DEFAULT_ENGINE_BLOCK, ENGINE_BLOCKS } from "../ts/blocks.ts";
 import { interleave, interleave64, renderHash, STRICT } from "../ts/hash.ts";
 import { Counted, created } from "./counted.ts";
-import { CORPUS, FULL_SCALE_PEAK, IEEE_SUBNORMALS, INVALID_LIVE, LIVE_VECTOR, liveRefusal, engineFunctions, HOST_BUFFER_SIZES, FUNCTIONS, oscillators, PATCH_NAMES, PRECISION_NAMES, REFERENCES, SAMPLE_RATES, SILENT_PATCH, SINE_PATCH, UNKNOWN_BOX, handMadeModule, NAN_BITS, REPORT_ADDRESS, type HandMadeFunction, type LiveStamp, reference, wasmBytes, wasmBytesOf, type CorpusCase } from "./fixtures.ts";
+import { CORPUS, FULL_SCALE_PEAK, IEEE_SUBNORMALS, INVALID_LIVE, type InvalidLive, LIVE_TEXT, LIVE_VECTOR, liveRefusal, readInvalidLive, engineFunctions, HOST_BUFFER_SIZES, FUNCTIONS, oscillators, PATCH_NAMES, PRECISION_NAMES, REFERENCES, SAMPLE_RATES, SILENT_PATCH, SINE_PATCH, UNKNOWN_BOX, handMadeModule, NAN_BITS, REPORT_ADDRESS, type HandMadeFunction, type LiveStamp, reference, wasmBytes, wasmBytesOf, type CorpusCase } from "./fixtures.ts";
 
 /** The built engine module, compiled once and instantiated afresh by every test. */
 const module = new WebAssembly.Module(wasmBytes());
@@ -179,20 +179,49 @@ describe("WasmEngine", () => {
   });
 
   test("refuses every live vector of the shared invalid corpus, as audio-cli and audio-host do", () => {
-    // Every file of the corpus, and none other, for the reason its name gives, the same in
-    // every reader; and a vector at the limits is taken: 2^29 frames, a change at its last
-    // block, two at the same block.
+    // Every file of the corpus, and none other, for the reason its name gives, in the words
+    // of audio-host's test reader (audio-cli's are serde's for a value of a field), a
+    // parameter of no box in the module's own; and a vector at the limits is taken: 2^29
+    // frames, a change at its last block, two at the same block.
     const reasons: Readonly<Record<string, string>> = {
       "change-at-the-end": "a change at block 10, past the end of its 10 blocks",
+      "change-block-fractional": "change 0: its block is not a whole number from 0 to 9007199254740991",
+      "change-of-both-kinds": "change 0 at block 2: a change sets either the limiter or a parameter, exactly one",
+      "change-of-neither-kind": "change 0 at block 2: a change sets either the limiter or a parameter, exactly one",
       "change-past-the-end": "a change at block 4294967296, past the end of its 10 blocks",
       "changes-out-of-order": "a change at block 2 after one at block 3, out of order",
       "frames-above-the-limit": "frames must be at most 536870912, got 536870976",
+      "param-box-above-32-bits": "change 0 at block 2: its box is not a whole number from 0 to 4294967295",
+      "param-frame-fractional": "change 0 at block 2: its frame is not a whole number from 0 to 9007199254740991",
+      "param-frame-negative": "change 0 at block 2: its frame is not a whole number from 0 to 9007199254740991",
       "param-frame-past-its-block": "a parameter's change at frame 64 of block 3, past its 64 frames",
+      "param-frame-written-as-a-float": "change 0 at block 2: its frame is not a whole number from 0 to 9007199254740991",
+      "param-key-unknown": "change 0 at block 2: a parameter's change has not exactly the keys box, name, frame, value and optionally ramp",
+      "param-of-no-box": 'change 0 at block 2: box 9 of the loaded patch has no parameter "frequency"',
+      "param-ramp-null": "change 0 at block 2: its ramp is not a whole number from 0 to 9007199254740991",
+      "param-value-out-of-range": "change 0 at block 2: its value is not a finite number",
+    };
+    const refusal = ({ read }: InvalidLive): string | undefined => {
+      if (typeof read === "string") {
+        return read;
+      }
+      const engine = WasmEngine.create(module, read.patch, read.rate, "binary64", RAW_OUTPUT);
+      for (const [index, change] of read.changes.entries()) {
+        if (change.kind === "param") {
+          try {
+            engine.param(change.box, new TextEncoder().encode(change.name));
+          } catch (error: unknown) {
+            return `change ${String(index)} at block ${String(change.block)}: ${error instanceof ParamError ? new TextDecoder().decode(error.detail) : String(error)}`;
+          }
+        }
+      }
+      return undefined;
     };
     expect(INVALID_LIVE.map(({ name }) => name)).toStrictEqual(Object.keys(reasons));
-    for (const { name, frames, stamps } of INVALID_LIVE) {
-      expect(liveRefusal(frames, stamps), name).toBe(reasons[name]);
+    for (const invalid of INVALID_LIVE) {
+      expect(refusal(invalid), invalid.name).toBe(reasons[invalid.name]);
     }
+    expect(readInvalidLive(LIVE_TEXT)).not.toBeTypeOf("string");
     const limiter = (block: number): LiveStamp => ({ block, frame: undefined });
     expect(liveRefusal(536_870_912, [limiter(0), { block: 8_388_607, frame: 63 }, limiter(8_388_607)])).toBeUndefined();
     expect(liveRefusal(640, [{ block: 9, frame: 64 }])).toBe("a parameter's change at frame 64 of block 9, past its 64 frames");
