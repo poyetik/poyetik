@@ -19,7 +19,7 @@ repository = "https://github.com/poyetik/poyetik"
 libm = { version = "=0.2.16", default-features = false }
 # Exactly pinned for the same reason: it computes the render hash, the fingerprints of the
 # box types and the image hash, which an update could move.
-sha2 = { version = "=0.11.1", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false }
 
 # Strict linting, inherited by every crate (`[lints] workspace = true`). See CLAUDE.md.
 [workspace.lints.rust]
