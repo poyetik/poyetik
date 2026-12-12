@@ -3,7 +3,7 @@
 // each exporting the engine's functions (`FUNCTIONS` and `PARAMS`, `abi.ts`'s one table of
 // the interface) with bodies chosen by the test, so that a test can make the module do what
 // the real engine never does on purpose (trap, move its block, report replaced samples).
-// Exported as `./testing/hand-made`, the package's one testing entry (the testing gate,
+// Exported as `./testing/hand-made`, the package's one testing helper (the testing gate,
 // `gates/testing.ts`), which only test code imports (`poyetik/test-code-imports`). It has its own encoder, beside
 // `@poyetik/wasm-build/testing/assemble`, because that one types every parameter `i32` and
 // every result `i32` or none, while the engine's interface takes `f64` and `i64` and a body

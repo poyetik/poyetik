@@ -24,6 +24,11 @@ forbid neighbour -> neighbor -- the project's spelling is American
 forbid neighbours -> neighbors -- the project's spelling is American
 forbid neighbouring -> neighboring -- the project's spelling is American
 
+forbid testing entry -> testing helper -- GLOSSARY.md: a module of a package's testing/ it exports for other packages' tests
+forbid testing entries -> testing helpers -- GLOSSARY.md: modules of a package's testing/ it exports for other packages' tests
+forbid Testing entry -> Testing helper -- GLOSSARY.md: a module of a package's testing/ it exports for other packages' tests
+forbid Testing entries -> Testing helpers -- GLOSSARY.md: modules of a package's testing/ it exports for other packages' tests
+
 forbid sibling engine -> sibling library -- GLOSSARY.md: a library of another domain beside the audio library (spec/engine-design.md, decision 32)
 forbid sibling engines -> sibling libraries -- GLOSSARY.md: libraries of other domains beside the audio library
 forbid Sibling engine -> Sibling library -- GLOSSARY.md: a library of another domain beside the audio library

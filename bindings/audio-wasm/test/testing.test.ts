@@ -7,7 +7,7 @@ import { testingExports } from "../gates/testing.ts";
 /** The package's directory, ending with `/`. */
 const PACKAGE = new URL("../", import.meta.url);
 
-test("the shared policy refuses an import of a testing entry by a source of ts/, and lets test code import it", async () => {
+test("the shared policy refuses an import of a testing helper by a source of ts/, and lets test code import it", async () => {
   // This package's own configuration, as `pnpm lint` loads it: the rule is on here, never only
   // in the policy's fixtures.
   const eslint = new ESLint({ cwd: fileURLToPath(PACKAGE) });
@@ -17,20 +17,20 @@ test("the shared policy refuses an import of a testing entry by a source of ts/,
   expect([await rules("ts/web.ts"), await rules("test/fixtures.ts")]).toStrictEqual([["poyetik/test-code-imports"], []]);
 }, 60_000);
 
-test("the manifest exports exactly the testing entries the gate lists", () => {
+test("the manifest exports exactly the testing helpers the gate lists", () => {
   const exported = manifestExports(PACKAGE);
   expect(exported).toContain("./web");
   expect(testingExports(exported)).toStrictEqual([]);
 });
 
-test("refuses a testing entry exported unlisted, and one listed that the manifest does not export", () => {
+test("refuses a testing helper exported unlisted, and one listed that the manifest does not export", () => {
   expect(testingExports(["./web", "./testing/hand-made", "./testing/other", "./testing/*"])).toStrictEqual([
-    'the manifest exports the testing entry "./testing/other", which gates/testing.ts does not list',
-    'the manifest exports the testing entry "./testing/*", which gates/testing.ts does not list',
+    'the manifest exports the testing helper "./testing/other", which gates/testing.ts does not list',
+    'the manifest exports the testing helper "./testing/*", which gates/testing.ts does not list',
   ]);
-  // A barrel subpath is a testing entry too, as xtask's `testing_helpers_gate` reads it.
+  // A barrel subpath is a testing helper too, as xtask's `testing_helpers_gate` reads it.
   expect(testingExports(["./web", "./testing", "./testing-x"])).toStrictEqual([
-    'the manifest exports the testing entry "./testing", which gates/testing.ts does not list',
-    'the manifest does not export the testing entry "./testing/hand-made", which gates/testing.ts lists',
+    'the manifest exports the testing helper "./testing", which gates/testing.ts does not list',
+    'the manifest does not export the testing helper "./testing/hand-made", which gates/testing.ts lists',
   ]);
 });

@@ -1,6 +1,6 @@
 [package]
 name = "visual-wasm"
-description = "The visual library's own module, for those who use it alone, tested in Node: the square's images, display bytes, placement for a GPU and image hashes, any values encoded for display, its WGSL shaders and the display shader's thresholds"
+description = "The visual library's own module, for those who use it alone, tested in Node: the square's images, display bytes, placement for a GPU and image hashes, any values encoded for display, its WGSL shaders, the display shader's thresholds and its testing helpers"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
