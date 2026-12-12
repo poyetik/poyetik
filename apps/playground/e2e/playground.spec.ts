@@ -1714,7 +1714,7 @@ const SILENT_BLOCK = FREE_ADDRESS;
  * and renders silence, one frame at a time (`engine_block_size`'s default answer, 1) on each
  * of its `outputs` channels (`engine_channels`), from {@link SILENT_BLOCK}, while its output
  * stage reports one more replaced sample at each read of its report, on channel `channel`
- * (counted from 0): what no real box makes the engine do yet, a defect of a box; or, `saturated`,
+ * (counted from 0): what no real box makes the engine do: not yet (#24 step 280), a defect of a box; or, `saturated`,
  * a report of the count past which the engine counts no further (`MAX_REPLACED_COUNT`) at
  * every read. Given
  * channel 1 of 4 channels, every plausible misreading of the page shows another number than
