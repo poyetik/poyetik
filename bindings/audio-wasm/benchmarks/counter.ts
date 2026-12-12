@@ -83,14 +83,20 @@ export class CountedInstance {
     return instructions;
   }
 
+  /** The frames of every block the loaded engine renders (`engine_block_size`). */
+  get blockSize(): number {
+    return this.#exports.blockSize();
+  }
+
   /**
-   * Stamps, at frame 0 of the loaded render, the parameter `name` of the box `box` ramping to
-   * `value` over `ramp` microseconds (`engine_param`, `engine_change`), uncounted: what a
-   * block of a box driven by the ramp costs is counted by the blocks rendered after it.
+   * Stamps, at the absolute frame `frame` of the loaded render (0 when not given), the
+   * parameter `name` of the box `box` ramping to `value` over `ramp` microseconds, a step
+   * when 0 (`engine_param`, `engine_change`), uncounted: what a block of a box driven by the
+   * change costs is counted by the blocks rendered after it.
    * @throws {CountError} with the engine's explanation when it refuses the parameter, or
    * naming the change when it refuses the change.
    */
-  ramp(box: number, name: string, value: number, ramp: bigint): void {
+  ramp(box: number, name: string, value: number, ramp: bigint, frame = 0n): void {
     const bytes = new TextEncoder().encode(name);
     const address = this.#exports.input(bytes.length);
     new Uint8Array(this.#exports.memory.buffer, address, bytes.length).set(bytes);
@@ -98,7 +104,7 @@ export class CountedInstance {
     if (handle === NO_HANDLE) {
       throw new CountError(`the engine refused the parameter: ${new TextDecoder().decode(explanation(this.#exports))}`);
     }
-    if (!succeeded("engine_change", this.#exports.change(handle, 0n, value, 1, ramp))) {
+    if (!succeeded("engine_change", this.#exports.change(handle, frame, value, 1, ramp))) {
       throw new CountError(`the engine refused the change of ${name} of box ${String(box)} to ${String(value)}`);
     }
   }

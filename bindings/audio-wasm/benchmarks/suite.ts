@@ -31,8 +31,27 @@ export interface BoxBenchmark {
   readonly patch: Patch;
   /** The same patch without it. */
   readonly without: Patch;
-  /** A ramp of one of its parameters stamped at frame 0, so that it renders by its driven body; none for its steady body. */
-  readonly driven?: Ramp;
+  /**
+   * How one of its parameters is driven, so that it renders by its driven body in every block
+   * counted: a ramp stamped at frame 0, or a step in the middle of each block; none for its
+   * steady body.
+   */
+  readonly driven?: Ramp | Steps;
+}
+
+/**
+ * A parameter stepped, with no ramp, in the middle of each block of a benchmark's render
+ * (frame `b · block + block / 2` of block `b`), to each of its two values in turn, starting
+ * with the first: a change inside every block, which the engine renders by the box's driven
+ * body however short its ramps are.
+ */
+export interface Steps {
+  /** The box, by its id in the patch. */
+  readonly box: number;
+  /** The parameter, by its name. */
+  readonly name: string;
+  /** The two values it steps to in turn. */
+  readonly values: readonly [number, number];
 }
 
 /**
@@ -97,6 +116,23 @@ export const BOX_BENCHMARKS: readonly BoxBenchmark[] = [
     without: { format: 1, nodes: [], connections: [] },
     // 100 ms, past the 4096 frames (85.3 ms) of its blocks.
     driven: { box: 1, name: "frequency", value: 880, ramp: 100_000n },
+  },
+  {
+    box: "osc~",
+    setting: "440 Hz ramped to 0 Hz over its blocks at 48 kHz",
+    rate: 48_000,
+    patch: { format: 1, nodes: [{ id: 1, box: "osc~", params: { frequency: 440 } }], connections: [] },
+    without: { format: 1, nodes: [], connections: [] },
+    // A ramp to or from 0 Hz is linear, not exponential (spec/measurements.md): its other curve.
+    driven: { box: 1, name: "frequency", value: 0, ramp: 100_000n },
+  },
+  {
+    box: "osc~",
+    setting: "440 Hz stepped between 220 Hz and 880 Hz in the middle of each block at 48 kHz",
+    rate: 48_000,
+    patch: { format: 1, nodes: [{ id: 1, box: "osc~", params: { frequency: 440 } }], connections: [] },
+    without: { format: 1, nodes: [], connections: [] },
+    driven: { box: 1, name: "frequency", values: [220, 880] },
   },
   {
     box: "osc~",
@@ -284,8 +320,12 @@ export function patchBytes(patch: Patch): Uint8Array {
 
 /** What one run of the benchmarks measured, in the shape of the baseline. */
 export interface Counts {
-  /** Each box benchmark in each precision: box, precision, setting and instructions. */
-  readonly boxes: readonly { readonly box: string; readonly precision: Precision; readonly setting: string; readonly instructions: number }[];
+  /**
+   * Each box benchmark in each precision: box, precision, setting, whether it is driven (a
+   * box type with parameters has driven settings, which `audio-boxes` holds to its registry)
+   * and instructions.
+   */
+  readonly boxes: readonly { readonly box: string; readonly precision: Precision; readonly setting: string; readonly driven: boolean; readonly instructions: number }[];
   /** Each mixing benchmark in each precision: precision, setting and instructions. */
   readonly mixes: readonly { readonly precision: Precision; readonly setting: string; readonly instructions: number }[];
   /** Each whole-patch benchmark in each precision: precision, setting and instructions. */
@@ -322,17 +362,67 @@ export function forBenchmark<T>(name: string, work: () => T): T {
 }
 
 /**
- * The instructions of {@link BLOCKS} blocks of `patch` computed in `precision` and given as
- * binary32, as the `AudioWorklet` renders it, in a fresh instance, `driven` stamped first,
- * uncounted, when there is one.
+ * A fresh instance of `patch` at `rate` hertz computed in `precision` and given as binary32,
+ * as the `AudioWorklet` renders it, with `driven` stamped, uncounted, when there is one: a
+ * ramp at frame 0, or each step of {@link BLOCKS} blocks at once (the engine holds them
+ * pending until their frames).
  */
-function blocksOf(module: WebAssembly.Module, patch: Patch, rate: number, precision: Precision, driven?: Ramp): bigint {
+function drivenInstance(module: WebAssembly.Module, patch: Patch, rate: number, precision: Precision, driven?: Ramp | Steps): CountedInstance {
   const instance = new CountedInstance(module);
   instance.load(patchBytes(patch), rate, givenAsBinary32(precision));
   if (driven !== undefined) {
-    instance.ramp(driven.box, driven.name, driven.value, driven.ramp);
+    if ("ramp" in driven) {
+      instance.ramp(driven.box, driven.name, driven.value, driven.ramp);
+    } else {
+      const block = BigInt(instance.blockSize);
+      for (const step of Array.from({ length: BLOCKS }, (_entry, index) => index)) {
+        instance.ramp(driven.box, driven.name, stepValue(driven.values, step), 0n, BigInt(step) * block + block / 2n);
+      }
+    }
   }
-  return instance.process(BLOCKS);
+  return instance;
+}
+
+/** The instructions of {@link BLOCKS} blocks of `patch` in a fresh instance ({@link drivenInstance}). */
+function blocksOf(module: WebAssembly.Module, patch: Patch, rate: number, precision: Precision, driven?: Ramp | Steps): bigint {
+  return drivenInstance(module, patch, rate, precision, driven).process(BLOCKS);
+}
+
+/**
+ * The least instructions a driven frame adds to the steady body: it tunes, a division and a
+ * floor at least (spec/benchmarks.md, "Measured design choices"), which the steady body
+ * does once a block.
+ */
+export const DRIVEN_FRAME_FLOOR = 2n;
+
+/**
+ * The blocks, of the {@link BLOCKS} counted one by one, in which `benchmark`'s box is not
+ * rendered by its driven body: those not dearer than the costliest block of the same patch
+ * steady by {@link DRIVEN_FRAME_FLOOR} instructions a frame. Empty for a benchmark whose
+ * drive lasts every block; a ramp that ends early leaves its last blocks, which a total
+ * over the blocks cannot see.
+ */
+export function undrivenBlocks(module: WebAssembly.Module, benchmark: BoxBenchmark, precision: Precision): number[] {
+  const perBlock = (instance: CountedInstance): bigint[] => Array.from({ length: BLOCKS }, () => instance.process(1));
+  const steady = perBlock(drivenInstance(module, benchmark.patch, benchmark.rate, precision));
+  const driven = drivenInstance(module, benchmark.patch, benchmark.rate, precision, benchmark.driven);
+  return undriven(steady, perBlock(driven), driven.blockSize);
+}
+
+/**
+ * The indices of the blocks of `driven` (instructions per block) below the costliest block
+ * of `steady` plus {@link DRIVEN_FRAME_FLOOR} instructions for each of the `blockSize`
+ * frames of a block: those not rendered by a driven body. A block exactly at that floor is
+ * driven. Counts are below 2^53, so they compare exactly as numbers.
+ */
+export function undriven(steady: readonly bigint[], driven: readonly bigint[], blockSize: number): number[] {
+  const floor = BigInt(Math.max(...steady.map(Number))) + DRIVEN_FRAME_FLOOR * BigInt(blockSize);
+  return driven.flatMap((count, block) => (count < floor ? [block] : []));
+}
+
+/** The value of `values` a step takes in block `block`: the first in even blocks, the second in odd ones. */
+export function stepValue(values: readonly [number, number], block: number): number {
+  return block % 2 === 0 ? values[0] : values[1];
 }
 
 /**
@@ -341,7 +431,7 @@ function blocksOf(module: WebAssembly.Module, patch: Patch, rate: number, precis
  * @throws {CountError} naming it when the engine refuses a patch.
  * @throws {RangeError} naming it when the patch without it costs more than the patch holding it.
  */
-function difference(module: WebAssembly.Module, benchmark: { readonly patch: Patch; readonly without: Patch; readonly rate: number; readonly driven?: Ramp }, precision: Precision, name: string): number {
+function difference(module: WebAssembly.Module, benchmark: { readonly patch: Patch; readonly without: Patch; readonly rate: number; readonly driven?: Ramp | Steps }, precision: Precision, name: string): number {
   const [holding, without] = forBenchmark(name, () => [blocksOf(module, benchmark.patch, benchmark.rate, precision, benchmark.driven), blocksOf(module, benchmark.without, benchmark.rate, precision)]);
   const cost = holding - without;
   if (cost < 0n) {
@@ -382,7 +472,7 @@ export function measure(engine: CountedEngine, boxes: readonly BoxBenchmark[], m
   return {
     boxes: boxes.flatMap((benchmark) =>
       PRECISIONS.map((precision) => {
-        const entry = { box: benchmark.box, precision, setting: benchmark.setting };
+        const entry = { box: benchmark.box, precision, setting: benchmark.setting, driven: benchmark.driven !== undefined };
         return { ...entry, instructions: difference(module, benchmark, precision, boxName(entry)) };
       }),
     ),
@@ -601,10 +691,16 @@ export function parseBaseline(text: string): Counts {
   }
   const moduleBytes = json["module_bytes"];
   const boxes = json["boxes"].map((entry: unknown, index) => {
-    if (!hasExactly(entry, ["box", "precision", "setting", "instructions"]) || typeof entry["box"] !== "string" || typeof entry["setting"] !== "string" || !isCount(entry["instructions"])) {
-      throw new BenchmarkFileError(`boxes[${String(index)}] is not {"box", "precision", "setting", "instructions"} with a whole count`);
+    if (
+      !hasExactly(entry, ["box", "precision", "setting", "driven", "instructions"]) ||
+      typeof entry["box"] !== "string" ||
+      typeof entry["setting"] !== "string" ||
+      typeof entry["driven"] !== "boolean" ||
+      !isCount(entry["instructions"])
+    ) {
+      throw new BenchmarkFileError(`boxes[${String(index)}] is not {"box", "precision", "setting", "driven", "instructions"} with a whole count and whether it is driven`);
     }
-    return { box: entry["box"], precision: precisionOf(entry["precision"], `boxes[${String(index)}]`), setting: entry["setting"], instructions: entry["instructions"] };
+    return { box: entry["box"], precision: precisionOf(entry["precision"], `boxes[${String(index)}]`), setting: entry["setting"], driven: entry["driven"], instructions: entry["instructions"] };
   });
   const mixes = json["mixes"].map((entry: unknown, index) => settingEntry(entry, `mixes[${String(index)}]`));
   const patches = json["patches"].map((entry: unknown, index) => settingEntry(entry, `patches[${String(index)}]`));

@@ -4,96 +4,140 @@
       "box": "osc~",
       "precision": "binary64",
       "setting": "440 Hz at 48 kHz",
+      "driven": false,
       "instructions": 758837
     },
     {
       "box": "osc~",
       "precision": "binary32",
       "setting": "440 Hz at 48 kHz",
+      "driven": false,
       "instructions": 506570
     },
     {
       "box": "osc~",
       "precision": "binary64",
       "setting": "1000 Hz at 8 kHz",
+      "driven": false,
       "instructions": 804288
     },
     {
       "box": "osc~",
       "precision": "binary32",
       "setting": "1000 Hz at 8 kHz",
+      "driven": false,
       "instructions": 497472
     },
     {
       "box": "osc~",
       "precision": "binary64",
       "setting": "19999 Hz at 384 kHz",
+      "driven": false,
       "instructions": 758523
     },
     {
       "box": "osc~",
       "precision": "binary32",
       "setting": "19999 Hz at 384 kHz",
+      "driven": false,
       "instructions": 506634
     },
     {
       "box": "osc~",
       "precision": "binary64",
       "setting": "0 Hz at 44.1 kHz",
+      "driven": false,
       "instructions": 347072
     },
     {
       "box": "osc~",
       "precision": "binary32",
       "setting": "0 Hz at 44.1 kHz",
+      "driven": false,
       "instructions": 400192
     },
     {
       "box": "osc~",
       "precision": "binary64",
       "setting": "440 Hz ramped to 880 Hz over its blocks at 48 kHz",
+      "driven": true,
       "instructions": 1833007
     },
     {
       "box": "osc~",
       "precision": "binary32",
       "setting": "440 Hz ramped to 880 Hz over its blocks at 48 kHz",
+      "driven": true,
       "instructions": 1581326
     },
     {
       "box": "osc~",
       "precision": "binary64",
+      "setting": "440 Hz ramped to 0 Hz over its blocks at 48 kHz",
+      "driven": true,
+      "instructions": 1366261
+    },
+    {
+      "box": "osc~",
+      "precision": "binary32",
+      "setting": "440 Hz ramped to 0 Hz over its blocks at 48 kHz",
+      "driven": true,
+      "instructions": 1114650
+    },
+    {
+      "box": "osc~",
+      "precision": "binary64",
+      "setting": "440 Hz stepped between 220 Hz and 880 Hz in the middle of each block at 48 kHz",
+      "driven": true,
+      "instructions": 1092395
+    },
+    {
+      "box": "osc~",
+      "precision": "binary32",
+      "setting": "440 Hz stepped between 220 Hz and 880 Hz in the middle of each block at 48 kHz",
+      "driven": true,
+      "instructions": 840688
+    },
+    {
+      "box": "osc~",
+      "precision": "binary64",
       "setting": "1000 Hz ramped to 3000 Hz over its blocks at 8 kHz",
+      "driven": true,
       "instructions": 1859520
     },
     {
       "box": "osc~",
       "precision": "binary32",
       "setting": "1000 Hz ramped to 3000 Hz over its blocks at 8 kHz",
+      "driven": true,
       "instructions": 1608699
     },
     {
       "box": "dac~",
       "precision": "binary64",
       "setting": "two inlets fed at 48 kHz",
+      "driven": false,
       "instructions": 323264
     },
     {
       "box": "dac~",
       "precision": "binary32",
       "setting": "two inlets fed at 48 kHz",
+      "driven": false,
       "instructions": 73920
     },
     {
       "box": "dac~",
       "precision": "binary64",
       "setting": "unconnected at 48 kHz",
+      "driven": false,
       "instructions": 308800
     },
     {
       "box": "dac~",
       "precision": "binary32",
       "setting": "unconnected at 48 kHz",
+      "driven": false,
       "instructions": 63552
     }
   ],
@@ -189,5 +233,5 @@
       "instructions": 304049555
     }
   ],
-  "module_bytes": 423380
+  "module_bytes": 423324
 }

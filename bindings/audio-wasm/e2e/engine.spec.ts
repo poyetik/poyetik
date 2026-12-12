@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { UNEMULATED } from "@poyetik/config/playwright";
 import { readdirSync, readFileSync } from "node:fs";
-import { BOX_BENCHMARKS, boxBoundMs, constructionBoundMs, parseThresholds, type BoxBenchmark, type Ramp } from "../benchmarks/suite.ts";
+import { BOX_BENCHMARKS, boxBoundMs, constructionBoundMs, parseThresholds, type BoxBenchmark, type Ramp, type Steps } from "../benchmarks/suite.ts";
 import { LOCALES, TIME_ZONES } from "../test/fixtures.ts";
 
 /** The conformance corpus at the repository root, shared with the native engine tests. */
@@ -246,9 +246,11 @@ test("renders every box benchmark in both precisions within its bound, every tim
       },
       [name, args] as const,
     );
-  const toRamp = (driven: Ramp): { box: number; name: string; value: number } => ({ box: driven.box, name: driven.name, value: driven.value });
-  const time = (benchmark: BoxBenchmark, patch: unknown, precision: string, driven: Ramp | undefined): Promise<number[]> =>
-    call("timeRendering", [JSON.stringify(patch), benchmark.rate, precision, blocks, runs, driven === undefined ? null : toRamp(driven)]);
+  // What the page drives a box by: a ramp to its value, or its two steps.
+  const toDrive = (driven: Ramp | Steps): { box: number; name: string; value: number } | { box: number; name: string; values: readonly [number, number] } =>
+    "ramp" in driven ? { box: driven.box, name: driven.name, value: driven.value } : { box: driven.box, name: driven.name, values: driven.values };
+  const time = (benchmark: BoxBenchmark, patch: unknown, precision: string, driven: Ramp | Steps | undefined): Promise<number[]> =>
+    call("timeRendering", [JSON.stringify(patch), benchmark.rate, precision, blocks, runs, driven === undefined ? null : toDrive(driven)]);
   const slowest: number[] = [];
   let controls = 0;
   for (const benchmark of BOX_BENCHMARKS) {
@@ -262,11 +264,11 @@ test("renders every box benchmark in both precisions within its bound, every tim
       }
       const { driven } = benchmark;
       if (driven !== undefined) {
-        // The control that the ramp took effect: the box, heard, renders other samples ramped.
-        const heard = (withRamp: boolean): Promise<number[]> => call("renderWatched", [JSON.stringify(benchmark.patch), benchmark.rate, precision, blocks, toRamp(driven), withRamp]);
-        const [ramped, steady] = [await heard(true), await heard(false)];
-        expect(steady.filter((sample) => sample !== 0), `${benchmark.setting}: its box heard`).not.toStrictEqual([]);
-        expect(ramped, `${benchmark.setting} in ${precision}: its ramp took effect`).not.toStrictEqual(steady);
+        // The control that the drive took effect: the box, heard, renders other samples driven.
+        const heard = (withDrive: boolean): Promise<number[]> => call("renderWatched", [JSON.stringify(benchmark.patch), benchmark.rate, precision, blocks, toDrive(driven), withDrive]);
+        const [heardDriven, heardSteady] = [await heard(true), await heard(false)];
+        expect(heardSteady.filter((sample) => sample !== 0), `${benchmark.setting}: its box heard`).not.toStrictEqual([]);
+        expect(heardDriven, `${benchmark.setting} in ${precision}: its drive took effect`).not.toStrictEqual(heardSteady);
         controls += 1;
       }
       slowest.push(Math.max(...holding));

@@ -79,15 +79,25 @@ describe("CountedInstance", () => {
     expect(new CountedInstance(counted()).load(SINE_PATCH, 48_000, "binary64-as-binary32")).toBeGreaterThan(small);
   });
 
-  test("stamps a ramp uncounted, which drives the box in the blocks counted after it", () => {
-    const steady = new CountedInstance(counted());
-    steady.load(SINE_PATCH, 48_000, "binary64-as-binary32");
-    const ramped = new CountedInstance(counted());
-    ramped.load(SINE_PATCH, 48_000, "binary64-as-binary32");
+  test("stamps a change uncounted at the frame it is given, which drives the box in each block it reaches, its engine block the module's", () => {
+    const fresh = (): CountedInstance => {
+      const instance = new CountedInstance(counted());
+      instance.load(SINE_PATCH, 48_000, "binary64-as-binary32");
+      return instance;
+    };
+    const perBlock = (instance: CountedInstance, blocks: number): bigint[] => Array.from({ length: blocks }, () => instance.process(1));
+    const steady = fresh();
+    expect(steady.blockSize).toBe(64);
+    const costliest = perBlock(steady, 8).reduce((most, count) => (count > most ? count : most), 0n);
+    // A driven frame tunes (a division and a floor at least, spec/benchmarks.md), which the
+    // steady body does once a block: dearer by at least 2 instructions a frame, 128 a block.
+    const ramped = fresh();
     ramped.ramp(1, "frequency", 880, 1_000_000n);
-    expect(ramped.process(0)).toBe(0n);
-    // A frame tuned at each of the 4 · 64 frames: dearer by more than one instruction each.
-    expect(ramped.process(4)).toBeGreaterThan(steady.process(4) + 4n * 64n);
+    expect(perBlock(ramped, 8).filter((count) => count < costliest + 2n * 64n)).toStrictEqual([]);
+    // A step in the middle of block 5 leaves blocks 0 to 4 steady and drives block 5.
+    const stepped = fresh();
+    stepped.ramp(1, "frequency", 880, 0n, 5n * 64n + 32n);
+    expect(perBlock(stepped, 6).map((count) => count >= costliest + 2n * 64n)).toStrictEqual([false, false, false, false, false, true]);
   });
 
   test("refuses a parameter with the engine's words, and a change the engine refuses", () => {

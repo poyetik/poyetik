@@ -6,6 +6,8 @@ static ALLOCATOR: audio_testkit::CountingAllocator = audio_testkit::CountingAllo
 
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -209,6 +211,57 @@ fn every_box_type_has_a_benchmark_and_every_benchmark_a_box_type() {
         measured, registered,
         "the box types of spec/benchmark-baseline.json are those of the registry"
     );
+}
+
+/// The box types of `registry` with parameters that `baseline` (the benchmark baseline's
+/// JSON) does not measure by their driven body in a precision, each as "`<box>` in
+/// `<precision>`": a box type with parameters has a driven setting in each precision
+/// (spec/benchmarks.md, "Adding a benchmark").
+fn undriven_box_types(baseline: &serde_json::Value, registry: &[Spec]) -> Vec<String> {
+    let entries = baseline["boxes"]
+        .as_array()
+        .expect("a list of box benchmarks");
+    registry
+        .iter()
+        .filter(|spec| !spec.params().is_empty())
+        .flat_map(|spec| {
+            ["binary64", "binary32"]
+                .into_iter()
+                .filter_map(move |precision| {
+                    let driven = entries.iter().any(|entry| {
+                        entry["box"].as_str() == Some(spec.name())
+                            && entry["precision"].as_str() == Some(precision)
+                            && entry["driven"].as_bool() == Some(true)
+                    });
+                    (!driven).then(|| format!("{} in {precision}", spec.name()))
+                })
+        })
+        .collect()
+}
+
+#[test]
+fn every_box_type_with_parameters_is_measured_by_its_driven_body_in_each_precision() {
+    let baseline: serde_json::Value = serde_json::from_str(BASELINE).expect("valid JSON");
+    assert_eq!(
+        undriven_box_types(&baseline, &registry()),
+        Vec::<String>::new(),
+        "every box type with parameters has a driven entry in spec/benchmark-baseline.json"
+    );
+    // The cheat it refuses: a baseline measuring `osc~` by its steady body only, or driven
+    // in one precision, or with `driven` written as anything but true.
+    let steady = serde_json::json!({"boxes": [
+        {"box": "osc~", "precision": "binary64", "setting": "s", "driven": false, "instructions": 1_u32},
+        {"box": "osc~", "precision": "binary32", "setting": "s", "driven": "true", "instructions": 1_u32},
+        {"box": "dac~", "precision": "binary64", "setting": "d", "driven": true, "instructions": 1_u32},
+    ]});
+    assert_eq!(
+        undriven_box_types(&steady, &registry()),
+        ["osc~ in binary64", "osc~ in binary32"]
+    );
+    let one = serde_json::json!({"boxes": [
+        {"box": "osc~", "precision": "binary64", "setting": "s", "driven": true, "instructions": 1_u32},
+    ]});
+    assert_eq!(undriven_box_types(&one, &registry()), ["osc~ in binary32"]);
 }
 
 /// A box type outside the registry: a second spec of `osc~`'s type, the one copy its own

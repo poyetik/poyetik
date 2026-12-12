@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { PAGE_CLOCK, coveringRamp, renderBlocks, runsOf, stampRamp, timeEach, timeRuns, timed, watchedPatch, type Clock } from "../e2e/site/timing.ts";
+import { PAGE_CLOCK, coveringRamp, middlesOf, renderBlocks, runsOf, stampRamp, stepper, timeEach, timeRuns, timed, watchedPatch, type Clock } from "../e2e/site/timing.ts";
 
 /** A fake clock that advances by `step` milliseconds at each reading, from 100 (not 0, so that a sum is not a difference). */
 function steps(step: number): Clock & { readings: number } {
@@ -145,6 +145,60 @@ describe("the bench page's timing", () => {
       ["param", 7, "frequency"],
       ["change", "handle of 7", 0n, 880, 87_381_334n],
     ]);
+  });
+
+  test("finds the middle of each block in a quantum, for blocks shorter and longer than a quantum", () => {
+    expect(middlesOf(0, 64)).toStrictEqual([
+      { block: 0, frame: 32n },
+      { block: 1, frame: 96n },
+    ]);
+    expect(middlesOf(3, 64)).toStrictEqual([
+      { block: 6, frame: 416n },
+      { block: 7, frame: 480n },
+    ]);
+    expect(middlesOf(0, 128)).toStrictEqual([{ block: 0, frame: 64n }]);
+    // A block of 256 frames: its middle, frame 128, opens quantum 1 and is not in quantum 0.
+    expect([0, 1, 2, 3].map((quantum) => middlesOf(quantum, 256))).toStrictEqual([[], [{ block: 0, frame: 128n }], [], [{ block: 1, frame: 384n }]]);
+    expect(middlesOf(5, 32)).toStrictEqual([
+      { block: 20, frame: 656n },
+      { block: 21, frame: 688n },
+      { block: 22, frame: 720n },
+      { block: 23, frame: 752n },
+    ]);
+    // A block of 512 frames: its middle, frame 256, in quantum 2 only; block 1's in quantum 6.
+    expect([0, 1, 2, 3, 5, 6, 7].map((quantum) => middlesOf(quantum, 512))).toStrictEqual([[], [], [{ block: 0, frame: 256n }], [], [], [{ block: 1, frame: 768n }], []]);
+  });
+
+  test("steps a parameter in the middle of each block of the quantum about to render, to its values in turn, resolving it once", () => {
+    const calls: unknown[] = [];
+    const fake = {
+      param: (box: number, name: Uint8Array): string => {
+        calls.push(["param", box, new TextDecoder().decode(name)]);
+        return "handle";
+      },
+      change: (handle: string, frame: bigint, value: number, ramp?: bigint): void => {
+        calls.push(["change", handle, frame, value, ramp]);
+      },
+    };
+    const before = stepper(fake, { box: 3, name: "frequency", values: [220, 880] }, 64);
+    expect(calls).toStrictEqual([["param", 3, "frequency"]]);
+    before(0);
+    before(1);
+    expect(calls.slice(1)).toStrictEqual([
+      ["change", "handle", 32n, 220, 0n],
+      ["change", "handle", 96n, 880, 0n],
+      ["change", "handle", 160n, 220, 0n],
+      ["change", "handle", 224n, 880, 0n],
+    ]);
+  });
+
+  test("calls what comes before each quantum, with the quantum, before rendering it", () => {
+    const fake = engine(1);
+    const seen: number[] = [];
+    renderBlocks(fake, 4, (quantum) => {
+      seen.push(quantum, fake.rendered.length);
+    });
+    expect(seen).toStrictEqual([0, 0, 1, 1]);
   });
 
   test("watches a box of a patch through a dac~ it adds, under an id no box holds", () => {

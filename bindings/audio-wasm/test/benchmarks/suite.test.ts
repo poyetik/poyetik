@@ -30,6 +30,9 @@ import {
   runsOf,
   signedPercent,
   summingPatch,
+  stepValue,
+  undriven,
+  undrivenBlocks,
   type Counts,
 } from "../../benchmarks/suite.ts";
 import { rethrow, SPEC, wasmBytes } from "../fixtures.ts";
@@ -52,6 +55,8 @@ describe("the benchmarks", () => {
       ["osc~", "19999 Hz at 384 kHz", 384_000],
       ["osc~", "0 Hz at 44.1 kHz", 44_100],
       ["osc~", "440 Hz ramped to 880 Hz over its blocks at 48 kHz", 48_000],
+      ["osc~", "440 Hz ramped to 0 Hz over its blocks at 48 kHz", 48_000],
+      ["osc~", "440 Hz stepped between 220 Hz and 880 Hz in the middle of each block at 48 kHz", 48_000],
       ["osc~", "1000 Hz ramped to 3000 Hz over its blocks at 8 kHz", 8000],
       ["dac~", "two inlets fed at 48 kHz", 48_000],
       ["dac~", "unconnected at 48 kHz", 48_000],
@@ -67,6 +72,8 @@ describe("the benchmarks", () => {
       ['{"format":1,"nodes":[{"id":1,"box":"osc~","params":{"frequency":19999}}],"connections":[]}', '{"format":1,"nodes":[],"connections":[]}'],
       ['{"format":1,"nodes":[{"id":1,"box":"osc~","params":{"frequency":0}}],"connections":[]}', '{"format":1,"nodes":[],"connections":[]}'],
       ['{"format":1,"nodes":[{"id":1,"box":"osc~","params":{"frequency":440}}],"connections":[]}', '{"format":1,"nodes":[],"connections":[]}'],
+      ['{"format":1,"nodes":[{"id":1,"box":"osc~","params":{"frequency":440}}],"connections":[]}', '{"format":1,"nodes":[],"connections":[]}'],
+      ['{"format":1,"nodes":[{"id":1,"box":"osc~","params":{"frequency":440}}],"connections":[]}', '{"format":1,"nodes":[],"connections":[]}'],
       ['{"format":1,"nodes":[{"id":1,"box":"osc~","params":{"frequency":1000}}],"connections":[]}', '{"format":1,"nodes":[],"connections":[]}'],
       [
         '{"format":1,"nodes":[{"id":1,"box":"osc~","params":{"frequency":440}},{"id":2,"box":"dac~"}],"connections":[{"from":[1,0],"to":[2,0]},{"from":[1,0],"to":[2,1]}]}',
@@ -76,26 +83,39 @@ describe("the benchmarks", () => {
     ]);
   });
 
-  test("drive a box by its driven body: a ramp stamped at frame 0 past every block counted, dearer than its steady body at the same setting", () => {
+  test("drive a box by its driven body in every block counted: ramps past its blocks, one to 0 Hz, a step in the middle of each block", () => {
     // Each ramp, of the 64-frame engine block, lasts past the BLOCKS blocks it counts
     // (frames = microseconds · rate / 10^6), so that the box is driven in every one.
     expect(BOX_BENCHMARKS.filter(({ driven }) => driven !== undefined).map(({ setting, driven }) => [setting, driven])).toStrictEqual([
       ["440 Hz ramped to 880 Hz over its blocks at 48 kHz", { box: 1, name: "frequency", value: 880, ramp: 100_000n }],
+      ["440 Hz ramped to 0 Hz over its blocks at 48 kHz", { box: 1, name: "frequency", value: 0, ramp: 100_000n }],
+      ["440 Hz stepped between 220 Hz and 880 Hz in the middle of each block at 48 kHz", { box: 1, name: "frequency", values: [220, 880] }],
       ["1000 Hz ramped to 3000 Hz over its blocks at 8 kHz", { box: 1, name: "frequency", value: 3000, ramp: 600_000n }],
     ]);
     for (const { rate, driven } of BOX_BENCHMARKS) {
-      if (driven !== undefined) {
+      if (driven !== undefined && "ramp" in driven) {
         expect(driven.ramp * BigInt(rate)).toBeGreaterThan(64n * 64n * 1_000_000n);
       }
     }
+    // Every block of every driven setting, in each precision, dearer than the costliest block
+    // of the same patch steady, by the floor of a driven frame.
+    for (const benchmark of BOX_BENCHMARKS.filter(({ driven }) => driven !== undefined)) {
+      for (const precision of ["binary64", "binary32"] as const) {
+        expect(undrivenBlocks(counted().module, benchmark, precision), `${benchmark.setting} in ${precision}`).toStrictEqual([]);
+      }
+    }
+    // A setting not driven at all: every block, the costliest included, is undriven.
+    const steadyOne = BOX_BENCHMARKS.find(({ driven }) => driven === undefined);
+    expect(steadyOne === undefined ? [] : undrivenBlocks(counted().module, steadyOne, "binary32")).toStrictEqual(Array.from({ length: 64 }, (_entry, block) => block));
+    // The cheat a total cannot see: a ramp of 10 ms (480 frames) drives blocks 0 to 7 only.
+    const [first] = BOX_BENCHMARKS.filter(({ driven }) => driven !== undefined);
+    expect(first === undefined ? [] : undrivenBlocks(counted().module, { ...first, driven: { box: 1, name: "frequency", value: 880, ramp: 10_000n } }, "binary32")).toStrictEqual(
+      Array.from({ length: 56 }, (_entry, block) => block + 8),
+    );
     const count = (setting: string): number => {
       const [entry] = measure(counted(), BOX_BENCHMARKS.filter((benchmark) => benchmark.setting === setting), [], [], []).boxes;
       return entry?.instructions ?? 0;
     };
-    // The steady body at the ramp's start, against the same box ramped: the driven body
-    // tunes every frame, so each block costs more.
-    expect(count("440 Hz ramped to 880 Hz over its blocks at 48 kHz")).toBeGreaterThan(count("440 Hz at 48 kHz") + 64 * 64);
-    expect(count("1000 Hz ramped to 3000 Hz over its blocks at 8 kHz")).toBeGreaterThan(count("1000 Hz at 8 kHz") + 64 * 64);
     // Its count, exactly: the ramped patch's blocks minus the empty patch's, each in a fresh
     // instance, the ramp stamped before the blocks and only where the box is.
     const blocks = (patch: Uint8Array, ramped: boolean): bigint => {
@@ -113,6 +133,27 @@ describe("the benchmarks", () => {
     // Its runs are the ones measured: the ramp stamped in the patch holding the box only.
     const runs = runsOf("osc~ 1000 Hz ramped to 3000 Hz over its blocks at 8 kHz in binary64", BOX_BENCHMARKS, MIX_BENCHMARKS, PATCH_BENCHMARKS, PLAN_SIZES);
     expect(runs === undefined ? undefined : Number(runs.counted(counted().module) - (runs.subtracted?.(counted().module) ?? 0n))).toBe(count("1000 Hz ramped to 3000 Hz over its blocks at 8 kHz"));
+  });
+
+  test("tell a driven block by its floor over the costliest steady block, exactly at the floor driven", () => {
+    // Costliest steady block 1000; a block of 64 frames needs 1000 + 2 · 64 = 1128.
+    expect(undriven([900n, 1000n, 950n], [1128n, 1127n, 5000n, 1000n], 64)).toStrictEqual([1, 3]);
+    expect(undriven([10n], [10n + 2n * 128n, 10n + 2n * 128n - 1n], 128)).toStrictEqual([1]);
+    expect(undriven([7n], [], 64)).toStrictEqual([]);
+  });
+
+  test("step to the first value in even blocks and to the second in odd ones", () => {
+    expect([0, 1, 2, 3, 64].map((block) => stepValue([220, 880], block))).toStrictEqual([220, 880, 220, 880, 220]);
+  });
+
+  test("mark each driven setting driven in what it measures, and each steady one not", () => {
+    const flags = measure(counted(), BOX_BENCHMARKS.slice(0, 1).concat(BOX_BENCHMARKS.filter(({ driven }) => driven !== undefined).slice(0, 1)), [], [], []).boxes.map(({ setting, driven }) => [setting, driven]);
+    expect(flags).toStrictEqual([
+      ["440 Hz at 48 kHz", false],
+      ["440 Hz at 48 kHz", false],
+      ["440 Hz ramped to 880 Hz over its blocks at 48 kHz", true],
+      ["440 Hz ramped to 880 Hz over its blocks at 48 kHz", true],
+    ]);
   });
 
   test("measure the plan's sums: cables into one inlet (one addition, partial and full trees, a lane of two terms) and output boxes on one channel", () => {
@@ -207,8 +248,8 @@ describe("the benchmarks", () => {
     ]);
     expect(counts.mixes[0]?.instructions).toBeGreaterThan(0);
     expect(counts.boxes).toStrictEqual([
-      { box: "osc~", precision: "binary64", setting: "440 Hz at 48 kHz", instructions: box("binary64-as-binary32") },
-      { box: "osc~", precision: "binary32", setting: "440 Hz at 48 kHz", instructions: box("binary32") },
+      { box: "osc~", precision: "binary64", setting: "440 Hz at 48 kHz", driven: false, instructions: box("binary64-as-binary32") },
+      { box: "osc~", precision: "binary32", setting: "440 Hz at 48 kHz", driven: false, instructions: box("binary32") },
     ]);
     expect(counts.boxes[0]?.instructions).not.toBe(counts.boxes[1]?.instructions);
     expect(counts.plans).toStrictEqual(
@@ -394,7 +435,7 @@ test("the whole-patch benchmarks see a cost every patch pays each block, which e
 /** Counts of one box benchmark and one plan. */
 function countsOf(box: number, plan: number, mix = 100, moduleBytes = 300_000, patch = 5000): Counts {
   return {
-    boxes: [{ box: "osc~", precision: "binary32", setting: "s", instructions: box }],
+    boxes: [{ box: "osc~", precision: "binary32", setting: "s", driven: false, instructions: box }],
     mixes: [{ precision: "binary64", setting: "m", instructions: mix }],
     patches: [{ precision: "binary32", setting: "p", instructions: patch }],
     plans: [{ oscillators: 4, instructions: plan }],
@@ -478,14 +519,14 @@ describe("regressions", () => {
 
   test("refuse a benchmark missing from the baseline, and a baseline entry nothing measures", () => {
     const other: Counts = {
-      boxes: [{ box: "dac~", precision: "binary64", setting: "s", instructions: 7 }],
+      boxes: [{ box: "dac~", precision: "binary64", setting: "s", driven: false, instructions: 7 }],
       mixes: [{ precision: "binary32", setting: "m", instructions: 100 }],
       patches: [{ precision: "binary64", setting: "p", instructions: 5000 }],
       plans: [{ oscillators: 8, instructions: 9 }],
       moduleBytes: 300_000,
     };
     const sameBoxOtherPrecision: Counts = {
-      boxes: [{ box: "osc~", precision: "binary64", setting: "s", instructions: 1 }],
+      boxes: [{ box: "osc~", precision: "binary64", setting: "s", driven: false, instructions: 1 }],
       mixes: [{ precision: "binary64", setting: "m", instructions: 100 }],
       patches: [{ precision: "binary32", setting: "p", instructions: 5000 }],
       plans: [{ oscillators: 4, instructions: 2 }],
@@ -577,7 +618,7 @@ describe("the n log n law", () => {
 
 describe("the baseline file", () => {
   const valid: Counts = {
-    boxes: [{ box: "osc~", precision: "binary32", setting: "s", instructions: 12 }],
+    boxes: [{ box: "osc~", precision: "binary32", setting: "s", driven: true, instructions: 12 }],
     mixes: [{ precision: "binary64", setting: "m", instructions: 3 }],
     patches: [{ precision: "binary32", setting: "p", instructions: 7 }],
     plans: [{ oscillators: 4, instructions: 0 }],
@@ -585,14 +626,14 @@ describe("the baseline file", () => {
   };
 
   test("is read in its exact shape, and written as it is read", () => {
-    expect(parseBaseline('{"boxes":[{"box":"osc~","precision":"binary32","setting":"s","instructions":12}],"mixes":[{"precision":"binary64","setting":"m","instructions":3}],"patches":[{"precision":"binary32","setting":"p","instructions":7}],"plans":[{"oscillators":4,"instructions":0}],"module_bytes":327000}')).toStrictEqual(valid);
+    expect(parseBaseline('{"boxes":[{"box":"osc~","precision":"binary32","setting":"s","driven":true,"instructions":12}],"mixes":[{"precision":"binary64","setting":"m","instructions":3}],"patches":[{"precision":"binary32","setting":"p","instructions":7}],"plans":[{"oscillators":4,"instructions":0}],"module_bytes":327000}')).toStrictEqual(valid);
     expect(formatBaseline(valid)).toBe(
-      '{\n  "boxes": [\n    {\n      "box": "osc~",\n      "precision": "binary32",\n      "setting": "s",\n      "instructions": 12\n    }\n  ],\n  "mixes": [\n    {\n      "precision": "binary64",\n      "setting": "m",\n      "instructions": 3\n    }\n  ],\n  "patches": [\n    {\n      "precision": "binary32",\n      "setting": "p",\n      "instructions": 7\n    }\n  ],\n  "plans": [\n    {\n      "oscillators": 4,\n      "instructions": 0\n    }\n  ],\n  "module_bytes": 327000\n}\n',
+      '{\n  "boxes": [\n    {\n      "box": "osc~",\n      "precision": "binary32",\n      "setting": "s",\n      "driven": true,\n      "instructions": 12\n    }\n  ],\n  "mixes": [\n    {\n      "precision": "binary64",\n      "setting": "m",\n      "instructions": 3\n    }\n  ],\n  "patches": [\n    {\n      "precision": "binary32",\n      "setting": "p",\n      "instructions": 7\n    }\n  ],\n  "plans": [\n    {\n      "oscillators": 4,\n      "instructions": 0\n    }\n  ],\n  "module_bytes": 327000\n}\n',
     );
     expect(parseBaseline(formatBaseline(valid))).toStrictEqual(valid);
     const committed = readFileSync(new URL("benchmark-baseline.json", SPEC), "utf8");
     expect(formatBaseline(parseBaseline(committed))).toBe(committed);
-    const otherPrecision: Counts = { ...valid, boxes: [...valid.boxes, { ...valid.boxes[0], box: "osc~", setting: "s", instructions: 1, precision: "binary64" }] };
+    const otherPrecision: Counts = { ...valid, boxes: [...valid.boxes, { ...valid.boxes[0], box: "osc~", setting: "s", driven: false, instructions: 1, precision: "binary64" }] };
     expect(parseBaseline(formatBaseline(otherPrecision))).toStrictEqual(otherPrecision);
   });
 
@@ -668,17 +709,21 @@ describe("the baseline file", () => {
       }
     }
     refused({ boxes: [], mixes: [], patches: [{ precision: "binary16", setting: "p", instructions: 1 }], plans: [], module_bytes: 1 }, "patches[0].precision is not one of binary64, binary32");
-    const box = 'boxes[0] is not {"box", "precision", "setting", "instructions"} with a whole count';
+    const box = 'boxes[0] is not {"box", "precision", "setting", "driven", "instructions"} with a whole count and whether it is driven';
     const entries = [
       null,
       {},
-      { box: 1, setting: "s", instructions: 1 },
-      { box: "b", setting: 1, instructions: 1 },
-      { box: "b", setting: "s", instructions: -1 },
-      { box: "b", setting: "s", instructions: 1.5 },
-      { box: "b", setting: "s", instructions: "1" },
-      { box: "b", setting: "s", instructions: 2 ** 53 },
-      { box: "b", setting: "s", instructions: 1, more: 1 },
+      { box: 1, setting: "s", driven: false, instructions: 1 },
+      { box: "b", setting: 1, driven: false, instructions: 1 },
+      { box: "b", setting: "s", driven: false, instructions: -1 },
+      { box: "b", setting: "s", driven: false, instructions: 1.5 },
+      { box: "b", setting: "s", driven: false, instructions: "1" },
+      { box: "b", setting: "s", driven: false, instructions: 2 ** 53 },
+      { box: "b", setting: "s", driven: false, instructions: 1, more: 1 },
+      { box: "b", setting: "s", instructions: 1 },
+      { box: "b", setting: "s", driven: "true", instructions: 1 },
+      { box: "b", setting: "s", driven: 1, instructions: 1 },
+      { box: "b", setting: "s", driven: null, instructions: 1 },
     ];
     for (const entry of entries) {
       refused({ boxes: [entry], mixes: [], patches: [], plans: [], module_bytes: 1 }, box);
@@ -686,9 +731,9 @@ describe("the baseline file", () => {
         refused({ boxes: [{ ...entry, precision: "binary64" }], mixes: [], patches: [], plans: [], module_bytes: 1 }, box);
       }
     }
-    refused({ boxes: [{ box: "b", setting: "s", instructions: 1 }], mixes: [], patches: [], plans: [], module_bytes: 1 }, box);
+    refused({ boxes: [{ box: "b", setting: "s", driven: true, instructions: 1 }], mixes: [], patches: [], plans: [], module_bytes: 1 }, box);
     for (const precision of ["binary16", 64, null]) {
-      refused({ boxes: [{ box: "b", precision, setting: "s", instructions: 1 }], mixes: [], patches: [], plans: [], module_bytes: 1 }, "boxes[0].precision is not one of binary64, binary32");
+      refused({ boxes: [{ box: "b", precision, setting: "s", driven: false, instructions: 1 }], mixes: [], patches: [], plans: [], module_bytes: 1 }, "boxes[0].precision is not one of binary64, binary32");
     }
     const plan = 'plans[1] is not {"oscillators", "instructions"} with whole numbers';
     for (const entry of [{}, { oscillators: -1, instructions: 1 }, { oscillators: 1, instructions: -1 }, { oscillators: 1 }, { oscillators: 1, instructions: 1, more: 1 }]) {

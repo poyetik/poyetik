@@ -43,10 +43,11 @@ export interface Renders {
  * {@link QUANTUM_FRAMES} frames, as Web Audio asks them, into one output per channel and at
  * least one. The engine renders a block when its first frame is output, so the frames of
  * `blocks` blocks render exactly `blocks` blocks. Gives the last quantum of its first output,
- * zeros when it renders none: what a test compares to show what was rendered.
+ * zeros when it renders none: what a test compares to show what was rendered. `before`, when
+ * given, is called with each quantum's index before it renders ({@link stepper}).
  * @throws {RangeError} when the frames of `blocks` blocks are not a whole number of quanta.
  */
-export function renderBlocks(engine: Renders, blocks: number): Float32Array {
+export function renderBlocks(engine: Renders, blocks: number, before?: (quantum: number) => void): Float32Array {
   const quanta = (blocks * engine.blockSize) / QUANTUM_FRAMES;
   if (!Number.isInteger(quanta) || quanta < 0) {
     throw new RangeError(`${String(blocks)} blocks of ${String(engine.blockSize)} frames are not a whole number of ${String(QUANTUM_FRAMES)}-frame quanta`);
@@ -54,9 +55,51 @@ export function renderBlocks(engine: Renders, blocks: number): Float32Array {
   const first = new Float32Array(QUANTUM_FRAMES);
   const outputs = [first, ...Array.from({ length: Math.max(1, engine.channels) - 1 }, () => new Float32Array(QUANTUM_FRAMES))];
   for (let quantum = 0; quantum < quanta; quantum += 1) {
+    before?.(quantum);
     engine.render(outputs);
   }
   return first;
+}
+
+/** A parameter stepped, with no ramp, in the middle of each block, to each of its two values in turn: a box by its id, its parameter by its name. */
+export interface StepsTo {
+  /** The box, by its id in the patch. */
+  readonly box: number;
+  /** The parameter, by its name. */
+  readonly name: string;
+  /** The two values it steps to in turn, the first in block 0. */
+  readonly values: readonly [number, number];
+}
+
+/**
+ * The middle frame of each block of `blockSize` frames that falls in the render quantum
+ * `quantum` ({@link QUANTUM_FRAMES} frames from frame `quantum · QUANTUM_FRAMES`), with
+ * its block: none for a quantum inside a longer block but the one holding its middle.
+ */
+export function middlesOf(quantum: number, blockSize: number): { block: number; frame: bigint }[] {
+  const start = quantum * QUANTUM_FRAMES;
+  const middles: { block: number; frame: bigint }[] = [];
+  // The first block whose middle is at or after the quantum's start, then each next one
+  // while its middle is before the quantum's end.
+  for (let block = Math.floor((start + blockSize / 2 - 1) / blockSize); block * blockSize + blockSize / 2 < start + QUANTUM_FRAMES; block += 1) {
+    middles.push({ block, frame: BigInt(block * blockSize + blockSize / 2) });
+  }
+  return middles;
+}
+
+/**
+ * What to call before each quantum ({@link renderBlocks}) so that `engine` steps `steps` in
+ * the middle of each block of `blockSize` frames: its parameter resolved once, now, then a
+ * step of no ramp stamped at the middle of each block of the quantum about to render, so
+ * that no more than a quantum's steps are ever pending, however many blocks render.
+ */
+export function stepper<Handle>(engine: Stamps<Handle>, steps: StepsTo, blockSize: number): (quantum: number) => void {
+  const handle = engine.param(steps.box, new TextEncoder().encode(steps.name));
+  return (quantum) => {
+    for (const { block, frame } of middlesOf(quantum, blockSize)) {
+      engine.change(handle, frame, block % 2 === 0 ? steps.values[0] : steps.values[1], 0n);
+    }
+  };
 }
 
 /** A parameter's change to ramp to, stamped at frame 0 of a timed render: a box by its id, its parameter by its name, the value it ramps to. */
