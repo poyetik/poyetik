@@ -218,12 +218,6 @@ pub const RESERVED_PORT_KINDS: &[u8] = &[1, 2, 3, 4];
 /// "Physical cables"), both defined with their fields by #12 step 26.
 pub const RESERVED_RESPONSES: &[u8] = &[3, 4];
 
-/// The codes of a parameter kind reserved for a later minor version of the box contract.
-///
-/// 3 for a parameter fixed when the plan is built, which only a plan swap changes (decision
-/// 15), so that a box and a compiled patch may size and fold by it, defined by #12 step 49.
-pub const RESERVED_PARAM_KINDS: &[u8] = &[3];
-
 /// How a box's outputs depend on its inputs of the same frame, for delay-free loops
 /// (decision 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -656,9 +650,6 @@ impl<'bytes> Reader<'bytes> {
             }
             1 => ParamKind::Stepped,
             2 => ParamKind::Trigger,
-            other if RESERVED_PARAM_KINDS.contains(&other) => {
-                return Err(self.refusal(Fault::Reserved(other)));
-            }
             other => return Err(self.refusal(Fault::Code(other))),
         };
         let [_, minimum, maximum] = bits;
@@ -837,9 +828,8 @@ pub enum Fault {
     },
     /// A number that is none of the field's codes in this version of the box contract.
     Code(u8),
-    /// A code reserved for a later minor version: a port kind's ([`RESERVED_PORT_KINDS`]),
-    /// an instantaneous response's ([`RESERVED_RESPONSES`]) or a parameter kind's
-    /// ([`RESERVED_PARAM_KINDS`]).
+    /// A code reserved for a later minor version: a port kind's ([`RESERVED_PORT_KINDS`]) or
+    /// an instantaneous response's ([`RESERVED_RESPONSES`]).
     Reserved(u8),
     /// An algorithm version of 0.
     Zero,

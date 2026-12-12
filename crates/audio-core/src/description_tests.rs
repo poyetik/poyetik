@@ -10,8 +10,8 @@ use alloc::vec::Vec;
 
 use super::{
     DescribedParam, DescribedPort, Description, DescriptionError, Fault, Field, PORTS_MAX, Part,
-    PortKind, RESERVED_PARAM_KINDS, RESERVED_PORT_KINDS, RESERVED_RESPONSES, Response, shown_text,
-    shows_nothing, white_space,
+    PortKind, RESERVED_PORT_KINDS, RESERVED_RESPONSES, Response, shown_text, shows_nothing,
+    white_space,
 };
 use crate::tests::{list, port, text};
 use crate::{
@@ -313,20 +313,6 @@ fn refuses_the_responses_a_later_version_defines_as_reserved() {
     }
 }
 
-/// The parameter kinds reserved, as the box contract names them (section 4), refused as
-/// reserved, not as unknown (decided 2026-12-09: code 3, a parameter fixed when the plan is
-/// built, waits for #12 step 49).
-#[test]
-fn refuses_the_parameter_kinds_a_later_version_defines_as_reserved() {
-    assert_eq!(RESERVED_PARAM_KINDS, [3], "fixed when the plan is built");
-    let params = list(&[param_of("p", "x", [0.0_f64, 0.0_f64, 1.0_f64], &[3])]);
-    assert_eq!(
-        refusal(7, &params),
-        Some(refused(param_at(0, Part::Kind), Fault::Reserved(3))),
-        "parameter kind"
-    );
-}
-
 #[test]
 fn refuses_each_code_it_does_not_know() {
     for code in [2, 255] {
@@ -358,8 +344,10 @@ fn refuses_each_code_it_does_not_know() {
             "response"
         );
     }
-    // 4, the first parameter kind past the reserved one, and the last.
-    for code in [4, 255] {
+    // 3, the first parameter kind past this version's, and the last: no code is reserved for
+    // a later kind (decided 2026-12-12: the reservation of code 3, for a parameter fixed when
+    // the plan is built, is withdrawn until #12 step 49 decides that kind).
+    for code in [3, 255] {
         let params = list(&[param_of("p", "x", [0.0_f64, 0.0_f64, 1.0_f64], &[code])]);
         assert_eq!(
             refusal(7, &params),

@@ -1882,7 +1882,7 @@
           "block": 4
         },
         {
-          "title": "Box contract host, a module's description: a module's parameter bounds that a version-1 patch, whose values are binary32, cannot give exactly, stated in spec/box-contract.md, section 4, until #3 step 7 (never refused); the texts of a description handed to what shows or reads them with the runs of default-ignorable code points a description text may hold removed or made visible (spec/limitations.md); the parameter kind fixed when the plan is built (the box contract's reserved code 3, spec/box-contract.md, section 4) defined with its fields, a change of it only through a plan swap (spec/engine-design.md, decision 15), so that a box and a compiled patch may size and fold by it, its value evaluated as step 52 states",
+          "title": "Box contract host, a module's description: a module's parameter bounds that a version-1 patch, whose values are binary32, cannot give exactly, stated in spec/box-contract.md, section 4, until #3 step 7 (never refused); the texts of a description handed to what shows or reads them with the runs of default-ignorable code points a description text may hold removed or made visible (spec/limitations.md); whether a parameter fixed when the plan is built is a kind of its own decided (no code is reserved for it until then, spec/box-contract.md, section 4), and if it is, its code and fields defined, a change of it only through a plan swap (spec/engine-design.md, decision 15, amended with the decision), so that a box and a compiled patch may size and fold by it, its value evaluated as step 52 states",
           "done": false,
           "block": 4
         },

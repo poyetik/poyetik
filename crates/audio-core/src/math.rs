@@ -1553,8 +1553,8 @@ pub mod host {
     };
     pub use crate::description::{
         DESCRIPTION_BYTES_MAX, DescribedParam, DescribedPort, Description, DescriptionError, Fault,
-        Field, PORTS_MAX, Part, PortKind, RESERVED_PARAM_KINDS, RESERVED_PORT_KINDS,
-        RESERVED_RESPONSES, Response, TextKind, needs_escape, shown_text, text_fault,
+        Field, PORTS_MAX, Part, PortKind, RESERVED_PORT_KINDS, RESERVED_RESPONSES, Response,
+        TextKind, needs_escape, shown_text, text_fault,
     };
 
     /// How a render of samples `S` is given to its host, as floats of this type.
