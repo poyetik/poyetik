@@ -157,6 +157,81 @@ fn renders_like_the_renderer<const N: usize>(text: &str) {
     }
 }
 
+/// The changes stamped by [`stamps_like_the_default_engine_block`]: the frame, the value and
+/// the ramp in microseconds (none for the parameter's own) of the sine's frequency: one
+/// inside a block, one at the first frame of a block of every engine block with a 50 ms ramp
+/// crossing several, one inside that running ramp, and a step at another block's first frame.
+const SIZED_STAMPS: [(u64, f64, Option<u64>); 4] = [
+    (100, 1000.0_f64, None),
+    (1024, 1500.0_f64, Some(50_000)),
+    (2000, 800.0_f64, Some(10_000)),
+    (4096, 300.0_f64, Some(0)),
+];
+
+#[test]
+fn stamps_a_boxs_changes_alike_at_every_engine_block() {
+    // A box's driven body, its changes queued and split by the engine's blocks, gives the
+    // default engine block's bits at every engine block a module is built for, at every rate
+    // of the matrix and in every format (the engine-block law, decision 2, for changes).
+    assert_eq!(
+        audio_core::ENGINE_BLOCKS,
+        [16, 32, BLOCK_SIZE, 128, 256, 512, 1024],
+        "every engine block a build offers, the default compared with each other below"
+    );
+    stamps_like_the_default_engine_block::<16>();
+    stamps_like_the_default_engine_block::<32>();
+    stamps_like_the_default_engine_block::<128>();
+    stamps_like_the_default_engine_block::<256>();
+    stamps_like_the_default_engine_block::<512>();
+    stamps_like_the_default_engine_block::<1024>();
+}
+
+/// The first 6144 frames of [`SINE`] in `format` at `rate`, in blocks of `N` frames, the
+/// changes of [`SIZED_STAMPS`] stamped first if `stamped`.
+fn sized_render<const N: usize>(format: RenderFormat, rate: u32, stamped: bool) -> Vec<u64> {
+    let mut engine =
+        Engine::<N>::new(SINE.as_bytes(), rate, format, Output::Raw).expect("valid patch");
+    let frequency = engine
+        .param(audio_core::NodeId(1), "frequency")
+        .expect("osc~'s frequency");
+    if stamped {
+        for (frame, value, ramp) in SIZED_STAMPS {
+            assert_eq!(
+                engine.change(frequency, frame, value, ramp),
+                Ok(()),
+                "queued"
+            );
+        }
+    }
+    let mut bits = Vec::new();
+    for _ in 0..6144_usize.div_euclid(N) {
+        bits.extend(interleaved(engine.process()));
+    }
+    bits
+}
+
+/// Renders [`SIZED_STAMPS`] in blocks of `N` frames in every format at every rate of the
+/// matrix, as in the default engine block, and other than without them.
+fn stamps_like_the_default_engine_block<const N: usize>() {
+    for format in RenderFormat::ALL {
+        for rate in audio_testkit::matrix::sample_rates() {
+            let default = sized_render::<BLOCK_SIZE>(format, rate.hz(), true);
+            assert_eq!(
+                sized_render::<N>(format, rate.hz(), true),
+                default,
+                "{format} at {} Hz in blocks of {N}",
+                rate.hz()
+            );
+            assert_ne!(
+                sized_render::<N>(format, rate.hz(), false),
+                default,
+                "{format} at {} Hz: the stamps act",
+                rate.hz()
+            );
+        }
+    }
+}
+
 /// A sine at 2^-126 Hz, the smallest normal binary32 frequency, at 8 kHz on both channels
 /// (the conformance case `sine-1.1754944e-38-at-8k`): its first frames, about n · 2^-136,
 /// are normal in binary64 and binary32 subnormals.

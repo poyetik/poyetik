@@ -1165,6 +1165,27 @@ describe("parameter changes", () => {
     return new BigUint64Array(out[0]?.buffer ?? new ArrayBuffer(0));
   };
 
+  test.each(ENGINE_BLOCKS)("stamps a box's changes alike with the module of %i-frame blocks at 44.1 kHz", (block) => {
+    // A change inside a block, one at a block's first frame for every module with a 50 ms
+    // ramp crossing several of their blocks, one inside that running ramp, a step: the
+    // default module's bits, which differ without them.
+    const stamps: readonly Stamp[] = [[100n, 1000], [1024n, 1500, 50_000n], [2000n, 800, 10_000n], [4096n, 300, 0n]];
+    const render = (wasm: WebAssembly.Module, changes: readonly Stamp[]): BigUint64Array => {
+      const engine = WasmEngine.create(wasm, SINE_PATCH, 44_100, "binary64");
+      const frequency = engine.param(1, utf8("frequency"));
+      for (const [frame, value, ramp] of changes) {
+        engine.change(frequency, frame, value, ramp);
+      }
+      const out = [new Float64Array(6144), new Float64Array(6144)];
+      engine.render(out);
+      return new BigUint64Array(out[0]?.buffer ?? new ArrayBuffer(0));
+    };
+    const sized = new WebAssembly.Module(wasmBytesOf(block));
+    const byDefault = render(module, stamps);
+    expect(render(sized, stamps)).toStrictEqual(byDefault);
+    expect(render(sized, [])).not.toStrictEqual(byDefault);
+  });
+
   test("resolves a parameter by its box and its name, and refuses one its patch lacks", () => {
     const engine = WasmEngine.create(module, SINE_PATCH, RATE, "binary64");
     const name = utf8("frequency");
