@@ -1749,6 +1749,22 @@
         {
           "title": "A light review of the fixes of the audio hardening review released in 0.38.0, by fresh read-only reviewers, each finding verified against the code, its admissible findings fixed or filed as steps",
           "done": false
+        },
+        {
+          "title": "Prove the engine's real NaN path in a browser: the playground's replaced-samples notice driven by the engine itself, rendering a NaN from the NaN-emitting test box of #24 step 2, not by a substitute module",
+          "done": false
+        },
+        {
+          "title": "Make citation_gate require a roadmap step for every 'not yet' or 'yet' in a doc comment or in the changelog's [Unreleased], its false positives on 'will' and 'until' measured first",
+          "done": false
+        },
+        {
+          "title": "Check the readers of a package's exports (@poyetik/config's manifestExports, xtask's test_exports_gate) on one shared corpus of every form Node's documentation defines, the object mixing subpaths and conditions refused by both",
+          "done": false
+        },
+        {
+          "title": "Make @poyetik/wasm-build's testing assembler refuse values outside their domain, as audio-wasm's hand-made encoder does (an i32 answer outside the i32's bits, a count past one byte)",
+          "done": false
         }
       ]
     },
