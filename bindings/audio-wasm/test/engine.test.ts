@@ -170,8 +170,9 @@ describe("WasmEngine", () => {
   test.each(RENDER_FORMATS)("renders the live vector of limiter settings and parameters in %s with the hash the native engine gives", async (format) => {
     // Lookaheads set while it limits, held pending and taken at its rest, longer and shorter,
     // two set between the same blocks and one set back, then the oscillator's frequency
-    // stamped inside blocks, ramped, at its own ramp and stepped: the bits of `audio-host`'s
-    // native render, through its hash.
+    // stamped inside blocks, ramped, at its own ramp, stepped, inside a running ramp, to 0 Hz
+    // and from it, above its range, at -0 and below 2^-126: the bits of `audio-host`'s native
+    // render, through its hash.
     expect(Number.isInteger(LIVE_VECTOR.frames / DEFAULT_ENGINE_BLOCK)).toBe(true);
     expect(LIVE_VECTOR.changes.filter(({ kind }) => kind === "limiter").length).toBeGreaterThan(0);
     expect(LIVE_VECTOR.changes.filter(({ kind }) => kind === "param").length).toBeGreaterThan(0);

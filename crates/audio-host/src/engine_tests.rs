@@ -1339,13 +1339,15 @@ enum Lookaheads {
     First,
 }
 
-/// The parameters' changes of the live vector in a render: made, or left out.
-#[derive(Debug, Clone, Copy)]
+/// The parameters' changes of the live vector in a render: made, left out, or made but one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ParamChanges {
     /// Made, as written.
     Made,
     /// Left out, the limiter's changes alone made.
     Left,
+    /// Made, but the change of this index among the vector's changes.
+    AllBut(usize),
 }
 
 /// The largest whole number every reader of the live vector holds exactly: 2^53 - 1, the
@@ -1626,7 +1628,11 @@ fn renders_the_live_vector_with_its_hashes() {
         let mut bits = Vec::new();
         let mut pending = Vec::new();
         for block in 0..rendered {
-            for (_, change) in changes.iter().filter(|(at, _)| *at == block) {
+            for (index, (_, change)) in changes
+                .iter()
+                .enumerate()
+                .filter(|(_, (at, _))| *at == block)
+            {
                 match change {
                     LiveChange::Limiter(settings) => {
                         let settings = match lookaheads {
@@ -1648,7 +1654,7 @@ fn renders_the_live_vector_with_its_hashes() {
                         value,
                         ramp,
                     } => {
-                        if matches!(params, ParamChanges::Left) {
+                        if params == ParamChanges::Left || params == ParamChanges::AllBut(index) {
                             continue;
                         }
                         let handle = engine
@@ -1725,9 +1731,10 @@ fn renders_the_live_vector_with_its_hashes() {
         "first apart at {apart:?}, set first at {first_set}, raised at {raised}"
     );
     // Its parameters' control, in bits: rendered with no parameter's change, it gives the
-    // same blocks until the block of the first, which its change at a frame inside it
-    // changes, the first after the limiter's last rest (block 349, `taken(260)`), so that the
-    // trace above holds with them or without them.
+    // same blocks until the block of the first, the first after the limiter's last rest
+    // (block 349, `taken(260)`). The pending lookaheads are the same with them or without
+    // them by the vector's construction, not by the parameters: every limiter's change from
+    // the first parameter's change on keeps the lookahead in force, asserted here.
     let (still, _, still_trace) = render(
         RenderFormat::Binary64,
         Lookaheads::Written,
@@ -1739,7 +1746,26 @@ fn renders_the_live_vector_with_its_hashes() {
         .map(|(block, _)| *block)
         .expect("a parameter's change");
     assert!(first_param > taken(260), "after the last rest");
-    assert_eq!(still_trace, trace, "the same pending lookaheads");
+    let in_force = changes
+        .iter()
+        .rev()
+        .find_map(|(block, change)| match change {
+            LiveChange::Limiter(settings) if *block < first_param => Some(settings.lookahead()),
+            LiveChange::Limiter(_) | LiveChange::Param { .. } => None,
+        })
+        .expect("a limiter's change before the parameters'");
+    for (block, change) in &changes {
+        if let LiveChange::Limiter(settings) = change {
+            assert!(
+                *block < first_param || settings.lookahead() == in_force,
+                "block {block}: the lookahead in force kept"
+            );
+        }
+    }
+    assert_eq!(
+        still_trace, trace,
+        "the same pending lookaheads, by construction"
+    );
     assert_eq!(
         live.iter()
             .zip(&still)
@@ -1747,6 +1773,155 @@ fn renders_the_live_vector_with_its_hashes() {
         Some(first_param),
         "first apart at the first parameter's change"
     );
+    // Each parameter's change acts: rendered without it alone, the vector gives the same
+    // blocks before its own block, and another in it or in the next, since a ramp starts
+    // from the value it replaces at its frame and the output stage delays every sample by its
+    // latency, so that a change late in its block (frame 63 at block 370) is heard in the
+    // next.
+    for (index, (block, change)) in changes.iter().enumerate() {
+        if matches!(change, LiveChange::Param { .. }) {
+            let (without, _, _) = render(
+                RenderFormat::Binary64,
+                Lookaheads::Written,
+                ParamChanges::AllBut(index),
+            );
+            let parted = live
+                .iter()
+                .zip(&without)
+                .position(|(live, without)| live != without);
+            assert!(
+                parted.is_some_and(|at| at == *block || at == *block + 1),
+                "change {index} at block {block}: first apart at {parted:?}"
+            );
+        }
+    }
+    // Each regime the vector names is reached, at the blocks written for it, read from its
+    // changes alone: a ramp crossing its block's end (its own ramp, `osc~`'s 20 ms, when it
+    // gives none), its own ramp, a step, a change in the block of a limiter's change, a
+    // change inside the running ramp of the one before, a ramp to 0 Hz and one from it, a
+    // value above the range clamped, `-0`, and a value flushed below 2^-126.
+    let own = 20_000_u64;
+    let spec = registry()
+        .into_iter()
+        .find(|spec| spec.name() == "osc~")
+        .expect("osc~");
+    let frequency = spec
+        .params()
+        .iter()
+        .find(|param| param.name() == "frequency")
+        .expect("its frequency");
+    assert!(
+        matches!(frequency.kind(), audio_core::ParamKind::Continuous { ramp, .. } if ramp == own),
+        "osc~'s own ramp, 20 ms"
+    );
+    assert!(
+        frequency.accepts(20_000.0_f64) && !frequency.accepts(30_000.0_f64),
+        "osc~'s range, to 20 kHz"
+    );
+    let frames_of = |microseconds: u64| {
+        let product = microseconds * u64::from(rate);
+        assert_eq!(product % 1_000_000, 0, "a whole number of frames");
+        product / 1_000_000
+    };
+    let block_frames = u64::try_from(LIVE_BLOCK).expect("64 bits");
+    let params: Vec<(usize, u64, f64, u64)> = changes
+        .iter()
+        .filter_map(|(block, change)| match change {
+            LiveChange::Param {
+                frame, value, ramp, ..
+            } => Some((*block, *frame, *value, frames_of(ramp.unwrap_or(own)))),
+            LiveChange::Limiter(_) => None,
+        })
+        .collect();
+    let blocks_where = |regime: &dyn Fn(usize) -> bool| -> Vec<usize> {
+        (0..params.len())
+            .filter(|each| regime(*each))
+            .map(|each| params[each].0)
+            .collect()
+    };
+    let at = |each: usize| {
+        let (block, frame, _, _) = params[each];
+        u64::try_from(block).expect("64 bits") * block_frames + frame
+    };
+    let ramp_of = |each: usize| {
+        changes
+            .iter()
+            .filter_map(|(_, change)| match change {
+                LiveChange::Param { ramp, .. } => Some(*ramp),
+                LiveChange::Limiter(_) => None,
+            })
+            .nth(each)
+            .expect("a parameter's change")
+    };
+    let value = |each: usize| params[each].2;
+    let before = |each: usize| each.checked_sub(1);
+    let regimes: [(&str, Vec<usize>, Vec<usize>); 10] = [
+        (
+            "crossing its block's end",
+            blocks_where(&|each| params[each].1 + params[each].3 > block_frames),
+            vec![362, 370, 387],
+        ),
+        (
+            "its own ramp",
+            blocks_where(&|each| ramp_of(each).is_none()),
+            vec![362, 387],
+        ),
+        (
+            "a step",
+            blocks_where(&|each| ramp_of(each) == Some(0)),
+            vec![385, 393, 395, 396, 398],
+        ),
+        (
+            "in a limiter's change's block",
+            blocks_where(&|each| {
+                changes.iter().any(|(block, change)| {
+                    *block == params[each].0 && matches!(change, LiveChange::Limiter(_))
+                })
+            }),
+            vec![370],
+        ),
+        (
+            "inside the running ramp before it",
+            blocks_where(&|each| {
+                before(each).is_some_and(|earlier| at(each) < at(earlier) + params[earlier].3)
+            }),
+            vec![388],
+        ),
+        (
+            "a ramp to 0 Hz",
+            blocks_where(&|each| value(each).to_bits() == 0 && params[each].3 > 0),
+            vec![390],
+        ),
+        (
+            "a ramp from 0 Hz",
+            blocks_where(&|each| {
+                before(each).is_some_and(|earlier| value(earlier) == 0.0_f64)
+                    && value(each) != 0.0_f64
+                    && params[each].3 > 0
+            }),
+            vec![391],
+        ),
+        (
+            "a value above the range",
+            blocks_where(&|each| !frequency.accepts(value(each)) && value(each) > 0.0_f64),
+            vec![393],
+        ),
+        (
+            "-0",
+            blocks_where(&|each| value(each).to_bits() == (-0.0_f64).to_bits()),
+            vec![395],
+        ),
+        (
+            "a value below 2^-126",
+            blocks_where(&|each| {
+                value(each) != 0.0_f64 && value(each).abs() < f64::from(f32::MIN_POSITIVE)
+            }),
+            vec![398],
+        ),
+    ];
+    for (regime, reached, blocks) in regimes {
+        assert_eq!(reached, blocks, "{regime}");
+    }
     for format in RenderFormat::ALL {
         let (blocks, channels, _) = render(format, Lookaheads::Written, ParamChanges::Made);
         let bits: Vec<u64> = blocks.into_iter().flatten().collect();

@@ -24,6 +24,14 @@
     { "block": 362, "param": { "box": 1, "name": "frequency", "frame": 0, "value": 2500 } },
     { "block": 370, "limiter": { "ceiling": -20, "lookahead": 0.6, "release": 100, "adaptivity": 0.5 } },
     { "block": 370, "param": { "box": 1, "name": "frequency", "frame": 63, "value": 440.5, "ramp": 20000 } },
-    { "block": 385, "param": { "box": 1, "name": "frequency", "frame": 5, "value": 3999, "ramp": 0 } }
+    { "block": 385, "param": { "box": 1, "name": "frequency", "frame": 5, "value": 3999, "ramp": 0 } },
+    { "block": 387, "param": { "box": 1, "name": "frequency", "frame": 3, "value": 1000 } },
+    { "block": 388, "param": { "box": 1, "name": "frequency", "frame": 20, "value": 2000, "ramp": 1000 } },
+    { "block": 390, "param": { "box": 1, "name": "frequency", "frame": 0, "value": 0, "ramp": 5000 } },
+    { "block": 391, "param": { "box": 1, "name": "frequency", "frame": 10, "value": 1500, "ramp": 5000 } },
+    { "block": 393, "param": { "box": 1, "name": "frequency", "frame": 0, "value": 30000, "ramp": 0 } },
+    { "block": 395, "param": { "box": 1, "name": "frequency", "frame": 4, "value": -0.0, "ramp": 0 } },
+    { "block": 396, "param": { "box": 1, "name": "frequency", "frame": 8, "value": 700, "ramp": 0 } },
+    { "block": 398, "param": { "box": 1, "name": "frequency", "frame": 6, "value": 1e-40, "ramp": 0 } }
   ]
 }
