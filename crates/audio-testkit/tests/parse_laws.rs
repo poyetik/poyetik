@@ -278,6 +278,71 @@ mod tests {
         assert_eq!(never_panics(deep), Ok(()), "nested arrays");
     }
 
+    /// `text`, a version-1 document `patch` was read from, written as draft 1 of version 2,
+    /// each value the binary64 version 1 read, in the shortest text that reads back
+    /// exactly: what migrating it writes (`spec/patch-format.md`, "Version 1 read as version
+    /// 2"). Every value of `patch` is finite, as a JSON number is.
+    fn as_draft(text: &str, patch: &audio_core::Patch) -> String {
+        let mut document: serde_json::Value =
+            serde_json::from_str(text).expect("a document version 1 read");
+        document["format"] = serde_json::Value::from(audio_patch::DRAFT_FORMAT);
+        document["draft"] = serde_json::Value::from(audio_patch::DRAFT);
+        for node in document["nodes"].as_array_mut().expect("its boxes") {
+            let id = node["id"].as_u64().expect("an id version 1 read");
+            let read = patch
+                .nodes()
+                .find(|read| u64::from(read.id.0) == id)
+                .expect("each box read");
+            let mut params = serde_json::Map::new();
+            for (name, &value) in &read.params {
+                let number = serde_json::Value::Number(
+                    serde_json::Number::from_f64(value).expect("a finite value"),
+                );
+                assert!(params.insert(name.clone(), number).is_none(), "{name} once");
+            }
+            node["params"] = serde_json::Value::Object(params);
+        }
+        document.to_string()
+    }
+
+    #[test]
+    fn a_draft_reads_each_version_1_patch_it_migrates_as_version_1_does() {
+        // Every document version 1 reads, written as draft 1 with the values version 1
+        // read, reads as the same patch, which a released read refuses as a draft; the
+        // control counts the documents compared, so that the law cannot pass on none.
+        let mut runner = runner(CASES);
+        let mut compared = 0_u32;
+        for _ in 0..CASES {
+            let text = proptest::strategy::ValueTree::current(
+                &document().new_tree(&mut runner).expect("a document"),
+            );
+            let Ok(patch) = audio_patch::parse_patch(&text) else {
+                continue;
+            };
+            // A value version 1 rounds to an infinity no JSON number holds (#3 step 14).
+            if !patch
+                .nodes()
+                .flat_map(|node| node.params.values())
+                .all(|value| value.is_finite())
+            {
+                continue;
+            }
+            let draft = as_draft(&text, &patch);
+            assert_eq!(
+                audio_patch::read_patch(&draft, audio_patch::Read::Drafts),
+                Ok(patch),
+                "{text} as {draft}"
+            );
+            assert_eq!(
+                audio_patch::parse_patch(&draft),
+                Err(audio_patch::PatchError::Draft),
+                "{draft}"
+            );
+            compared += 1;
+        }
+        assert!(compared >= 100, "{compared} documents compared");
+    }
+
     #[test]
     fn the_documents_reach_every_outcome() {
         // The generator is useful only if it reaches every stage: refused while reading,

@@ -10,7 +10,8 @@ use audio_core::host::{Fault, TextKind, needs_escape, text_fault};
 use audio_core::{Connection, CoreError, Node, NodeId, Patch};
 
 use super::{
-    FORMAT, MAX_MESSAGE_CHARS, MAX_PATCH_BYTES, PatchError, PortIndex, parse_patch, safe_message,
+    DRAFT, DRAFT_FORMAT, FORMAT, MAX_MESSAGE_CHARS, MAX_PATCH_BYTES, PatchError, PortIndex, Read,
+    parse_patch, read_patch, safe_message,
 };
 
 const EXAMPLE: &str = r#"{
@@ -291,15 +292,18 @@ fn rounds_an_integer_below_minus_two_to_the_63_through_binary64() {
 
 #[test]
 fn rejects_other_format_versions() {
-    for version in [0_u32, 2, 99] {
+    for version in [0_u32, 3, 99] {
         let json = format!(r#"{{"format": {version}, "nodes": [], "connections": []}}"#);
-        assert_eq!(
-            parse_patch(&json),
-            Err(PatchError::UnsupportedFormat(version)),
-            "{version}"
-        );
+        for read in [Read::Released, Read::Drafts] {
+            assert_eq!(
+                read_patch(&json, read),
+                Err(PatchError::UnsupportedFormat(version)),
+                "{version} {read:?}"
+            );
+        }
     }
     assert_eq!(FORMAT, 1, "version 1");
+    assert_eq!((DRAFT_FORMAT, DRAFT), (2, 1), "version 2, draft 1");
 }
 
 #[test]
@@ -309,7 +313,7 @@ fn reads_the_format_version_before_the_rest_of_the_document() {
     // reader must be told first. The version is read wherever it stands, and a document
     // that is not JSON, or whose version is missing or mistyped, keeps its own error.
     for (json, version) in [
-        (r#"{"format": 2, "boxes": [], "cables": []}"#, 2),
+        (r#"{"format": 4, "boxes": [], "cables": []}"#, 4),
         (r#"{"nodes": [{"id": "a"}], "format": 3}"#, 3),
         (
             r#"{"format": 0, "nodes": [], "connections": [], "more": 1}"#,
@@ -346,6 +350,146 @@ fn reads_the_format_version_before_the_rest_of_the_document() {
             "{json}"
         );
     }
+}
+
+/// The specification's example as draft 1 of version 2.
+const DRAFT_EXAMPLE: &str = r#"{
+  "format": 2,
+  "draft": 1,
+  "nodes": [
+    { "id": 1, "box": "osc~", "params": { "frequency": 440 } },
+    { "id": 2, "box": "dac~" }
+  ],
+  "connections": [
+    { "from": [1, 0], "to": [2, 0] },
+    { "from": [1, 0], "to": [2, 1] }
+  ]
+}"#;
+
+#[test]
+fn reads_a_draft_only_when_opened_for_drafts() {
+    // What every command a user runs reads (`parse_patch`) refuses a draft, wherever its
+    // format stands and whatever it holds; a read opened for drafts reads it as the same
+    // patch as version 1's example.
+    for json in [
+        DRAFT_EXAMPLE,
+        r#"{"draft": 1, "format": 2, "boxes": []}"#,
+        r#"{"format": 2, "nodes": [], "connections": []}"#,
+    ] {
+        assert_eq!(parse_patch(json), Err(PatchError::Draft), "{json}");
+        assert_eq!(
+            read_patch(json, Read::Released),
+            Err(PatchError::Draft),
+            "{json}"
+        );
+    }
+    assert_eq!(
+        read_patch(DRAFT_EXAMPLE, Read::Drafts),
+        parse_patch(EXAMPLE)
+    );
+    assert!(parse_patch(EXAMPLE).is_ok(), "the example is a patch");
+    // Opened for drafts, the released format reads as it does otherwise.
+    assert_eq!(read_patch(EXAMPLE, Read::Drafts), parse_patch(EXAMPLE));
+}
+
+#[test]
+fn refuses_a_draft_other_than_its_own_by_its_number() {
+    // Another draft is refused for its number, whatever else it holds (a field this draft
+    // does not know included), and a draft without its number is invalid; a released
+    // document naming a draft is refused for the unknown field.
+    for (json, draft) in [
+        (
+            r#"{"format": 2, "draft": 2, "nodes": [], "connections": []}"#,
+            2,
+        ),
+        (
+            r#"{"format": 2, "draft": 0, "nodes": [], "connections": []}"#,
+            0,
+        ),
+        (r#"{"cables": [], "draft": 9, "format": 2}"#, 9),
+    ] {
+        assert_eq!(
+            read_patch(json, Read::Drafts),
+            Err(PatchError::OtherDraft(draft)),
+            "{json}"
+        );
+    }
+    for (json, error) in [
+        (
+            r#"{"format": 2, "nodes": [], "connections": []}"#,
+            "missing field `draft` at line 1 column 45",
+        ),
+        (
+            r#"{"format": 2, "draft": 1, "nodes": [], "connections": [], "more": 1}"#,
+            "unknown field `more`, expected one of `format`, `draft`, `nodes`, `connections` at line 1 column 64",
+        ),
+        (
+            r#"{"format": 2, "draft": "1", "nodes": [], "connections": []}"#,
+            "invalid type: string \"1\", expected u32 at line 1 column 26",
+        ),
+    ] {
+        assert_eq!(
+            read_patch(json, Read::Drafts),
+            Err(PatchError::Invalid(String::from(error))),
+            "{json}"
+        );
+    }
+    assert_eq!(
+        invalid(r#"{"format": 1, "draft": 1, "nodes": [], "connections": []}"#),
+        "unknown field `draft`, expected one of `format`, `nodes`, `connections` at line 1 column 21"
+    );
+}
+
+#[test]
+fn reads_a_draft_s_values_once_to_binary64() {
+    // Each number of a draft is rounded once, from its decimal value to the nearest
+    // binary64; version 1 reads the same text as binary32, then widens it.
+    for (text, draft, released) in [
+        // 0.1: no binary32 is its nearest binary64.
+        ("0.1", 0.1_f64, f64::from(0.1_f32)),
+        // Between 2^-126 - 2^-150 and 2^-126: 2^-126 in binary32, itself in binary64, which
+        // a plan then flushes to zero (decisions 5 and 11 of spec/engine-design.md).
+        (
+            "1.1754943e-38",
+            1.175_494_3e-38_f64,
+            f64::from(f32::MIN_POSITIVE),
+        ),
+        // -(2^63 + 2^39 + 1), which version 1 rounds twice: once in binary64.
+        (
+            "-9223372586610589697",
+            // -(2^63 + 2^39): exponent 63, fraction 2^39 / 2^63 of 2^52, that is 2^28.
+            -f64::from_bits(((1023 + 63) << 52) | (1 << 28)),
+            f64::from(f32::from_bits(0xdf00_0000)),
+        ),
+        ("-0", -0.0_f64, -0.0_f64),
+        // A value both read alike.
+        ("440.25", 440.25_f64, 440.25_f64),
+    ] {
+        let value = |format: &str, read: Read| {
+            read_patch(
+                &format!(
+                    r#"{{{format},"nodes":[{{"id":1,"box":"x","params":{{"a":{text}}}}}],"connections":[]}}"#
+                ),
+                read,
+            )
+            .map(|patch| patch.nodes().next().expect("one box").params["a"].to_bits())
+        };
+        assert_eq!(
+            value(r#""format":2,"draft":1"#, Read::Drafts),
+            Ok(draft.to_bits()),
+            "{text} in a draft"
+        );
+        assert_eq!(
+            value(r#""format":1"#, Read::Released),
+            Ok(released.to_bits()),
+            "{text} in version 1"
+        );
+    }
+    assert_ne!(
+        1.175_494_3e-38_f64,
+        f64::from(f32::MIN_POSITIVE),
+        "the draft keeps what binary32 rounds up"
+    );
 }
 
 #[test]
@@ -444,6 +588,16 @@ fn describes_each_error_and_its_cause() {
         "version"
     );
     assert_eq!(
+        PatchError::Draft.to_string(),
+        "patch format 2 is a draft, which this reader does not read (expected 1)",
+        "a draft"
+    );
+    assert_eq!(
+        PatchError::OtherDraft(7).to_string(),
+        "patch format 2 draft 7 is not the draft this reader reads (expected draft 1)",
+        "another draft"
+    );
+    assert_eq!(
         PatchError::TooLarge(20_000_000).to_string(),
         "patch too large: 20000000 bytes (at most 16777216)",
         "size"
@@ -457,6 +611,8 @@ fn describes_each_error_and_its_cause() {
         PatchError::TooLarge(1),
         PatchError::Invalid(String::new()),
         PatchError::UnsupportedFormat(2),
+        PatchError::Draft,
+        PatchError::OtherDraft(2),
     ] {
         let error: &dyn core::error::Error = &error;
         assert!(error.source().is_none(), "no underlying cause");

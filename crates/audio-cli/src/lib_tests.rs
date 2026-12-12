@@ -430,6 +430,22 @@ fn refuses_a_case_or_an_output_stage_written_as_an_array() {
     }
 }
 
+/// A draft of the next patch format is read by tests only, never by this command, in any
+/// render format.
+#[test]
+fn refuses_a_draft_of_the_next_patch_format() {
+    let draft = r#"{"format":2,"draft":1,"nodes":[],"connections":[]}"#;
+    for format in RenderFormat::ALL {
+        assert_eq!(
+            render_case(SINE, draft, format).map(|_| ()),
+            Err(CaseError::Patch(String::from(
+                "patch format 2 is a draft, which this reader does not read (expected 1)"
+            ))),
+            "{format}"
+        );
+    }
+}
+
 #[test]
 fn rejects_invalid_cases() {
     let no_output = r#"{"format":1,"nodes":[{"id":1,"box":"osc~"}],"connections":[]}"#;
@@ -495,8 +511,8 @@ fn rejects_invalid_cases() {
         ),
         (
             SINE,
-            r#"{"format":2,"nodes":[],"connections":[]}"#,
-            patch("unsupported patch format 2 (expected 1)"),
+            r#"{"format":3,"nodes":[],"connections":[]}"#,
+            patch("unsupported patch format 3 (expected 1)"),
         ),
         (
             SINE,

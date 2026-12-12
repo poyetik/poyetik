@@ -396,6 +396,25 @@ fn rejects_an_unreadable_patch() {
     );
 }
 
+/// A draft of the next patch format is read by tests only: the engine, which every host and
+/// the WebAssembly module build on, refuses one ([`audio_patch::Read::Released`]).
+#[test]
+fn refuses_a_draft_of_the_next_patch_format() {
+    let draft = r#"{"format":2,"draft":1,"nodes":[],"connections":[]}"#;
+    assert!(
+        audio_patch::read_patch(draft, audio_patch::Read::Drafts).is_ok(),
+        "a draft its reader reads opened for drafts"
+    );
+    for format in RenderFormat::ALL {
+        let error = Engine::<ENGINE_BLOCK>::new(draft.as_bytes(), 48_000, format, Output::Raw)
+            .expect_err("a draft");
+        assert_eq!(
+            error, "patch format 2 is a draft, which this reader does not read (expected 1)",
+            "{format}"
+        );
+    }
+}
+
 #[test]
 fn rejects_an_invalid_plan_in_every_format() {
     let unknown = r#"{"format":1,"nodes":[{"id":1,"box":"nope~"}],"connections":[]}"#;

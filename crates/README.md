@@ -10,7 +10,7 @@ The **two libraries** (the audio library and the visual library) and the project
 | `audio-testkit` | Test bench, for tests only: the laws every registered box must respect, and the objective measurements of a signal (`spec/measurements.md`) (no `unsafe`) |
 | `alloc-counter` | The global allocator counting heap operations (allocations and releases) and the bytes they ask and keep, in tests: with `fpenv`'s control register, the only `unsafe` of the library's test crates, audited and checked by Miri |
 | `fpenv` | Runs native calls of either library in the CPU's default floating-point mode (no flush-to-zero, round to nearest), restoring the host's mode after, and forces a host's mode for their tests (`fpenv::host`): native only (`x86_64`, aarch64), the control register reached by audited inline assembly |
-| `audio-patch` | Reads the JSON patch format (`spec/patch-format.md`) (`no_std`, no `unsafe`) |
+| `audio-patch` | Reads the JSON patch format (`spec/patch-format.md`), and a draft of its next version for tests (`no_std`, no `unsafe`) |
 | `audio-hash` | Canonical SHA-256 hash of a render, `render-hash/2`: its render format and arithmetic mode, then its samples (`no_std`, no `unsafe`) |
 | `audio-host` | The engine as a host drives it: a patch loaded from its bytes, rendered block by block in its render format through the output stage, its parameters changed at stamped frames, and the state a C interface forwards to; the WebAssembly module is a thin C interface over it (`no_std`, no `unsafe`) |
 | `audio-cli` | Offline renderer: renders conformance cases and the live vector in every render format to render hashes, the cases to WAV files too, and checks or rewrites the reference hashes (commands: `cargo run -p audio-cli -- help`) |

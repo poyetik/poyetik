@@ -1,4 +1,6 @@
-//! Reads patches in the JSON patch format (see `spec/patch-format.md`).
+//! Reads patches in the JSON patch format (see `spec/patch-format.md`), and, for tests, a
+//! draft of its next version ([`read_patch`] with [`Read::Drafts`]), which every command a
+//! user runs refuses ([`parse_patch`]).
 //!
 //! This is the boundary where untrusted text becomes a typed [`Patch`]: the structure
 //! is validated here (size, format version, field names and types, unique boxes, cables
@@ -22,14 +24,37 @@ use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
+use core::marker::PhantomData;
 
 use audio_core::host::needs_escape;
 use audio_core::{Connection, CoreError, Node, NodeId, Patch};
 use serde::de::{self, Deserialize, Deserializer, MapAccess, Visitor};
 use serde_derive::Deserialize;
 
-/// The only format version this crate reads.
+/// The released format version this crate reads.
 pub const FORMAT: u32 = 1;
+
+/// The format version being drafted, which a read opened for drafts reads
+/// ([`Read::Drafts`]; `spec/patch-format.md`, "Version 2, a draft").
+pub const DRAFT_FORMAT: u32 = 2;
+
+/// The draft of [`DRAFT_FORMAT`] this crate reads, the latest: a document of another draft
+/// is refused ([`PatchError::OtherDraft`]).
+pub const DRAFT: u32 = 1;
+
+/// The documents a read accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a draft is read or refused: a third way would be a new decision of spec/patch-format.md"
+)]
+pub enum Read {
+    /// The released format only: what every command a user runs reads, so that no file of
+    /// theirs depends on a format that can still change.
+    Released,
+    /// The released format and the latest draft of the next: for tests only.
+    Drafts,
+}
 
 /// Largest patch document read, in bytes (16 MiB).
 ///
@@ -94,6 +119,11 @@ pub enum PatchError {
     Invalid(String),
     /// The document declares a format version this crate does not read.
     UnsupportedFormat(u32),
+    /// The document is a draft of [`DRAFT_FORMAT`], and the read is not opened for drafts.
+    Draft,
+    /// The document is a draft of [`DRAFT_FORMAT`] other than [`DRAFT`] (the draft it
+    /// declares).
+    OtherDraft(u32),
     /// The document is well formed but is not a valid patch (duplicate box or cable,
     /// too many boxes or cables): one of the patch's own refusals, never an output stage's.
     Patch(CoreError),
@@ -110,6 +140,14 @@ impl fmt::Display for PatchError {
             Self::UnsupportedFormat(version) => {
                 write!(f, "unsupported patch format {version} (expected {FORMAT})")
             }
+            Self::Draft => write!(
+                f,
+                "patch format {DRAFT_FORMAT} is a draft, which this reader does not read (expected {FORMAT})"
+            ),
+            Self::OtherDraft(draft) => write!(
+                f,
+                "patch format {DRAFT_FORMAT} draft {draft} is not the draft this reader reads (expected draft {DRAFT})"
+            ),
             Self::Patch(error) => write!(f, "invalid patch: {error}"),
         }
     }
@@ -119,7 +157,11 @@ impl core::error::Error for PatchError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             Self::Patch(error) => Some(error),
-            Self::TooLarge(_) | Self::Invalid(_) | Self::UnsupportedFormat(_) => None,
+            Self::TooLarge(_)
+            | Self::Invalid(_)
+            | Self::UnsupportedFormat(_)
+            | Self::Draft
+            | Self::OtherDraft(_) => None,
         }
     }
 }
@@ -128,48 +170,74 @@ impl core::error::Error for PatchError {
 /// key; which value wins would be a parser detail, so the document is refused): each read
 /// as the binary32 version 1 states, then held as the binary64 a patch holds, which
 /// widens it exactly.
-#[derive(Debug, Default)]
-struct Params(BTreeMap<String, f64>);
+///
+/// `V` is the type a value is read as: `f32` in version 1, `f64` in a draft of version 2.
+#[derive(Debug)]
+struct Params<V>(BTreeMap<String, f64>, PhantomData<V>);
 
-impl<'de> Deserialize<'de> for Params {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_map(ParamsVisitor)
+impl<V> Default for Params<V> {
+    fn default() -> Self {
+        Self(BTreeMap::new(), PhantomData)
     }
 }
 
-/// Reads [`Params`], one entry at a time.
-struct ParamsVisitor;
+impl<'de, V: Deserialize<'de> + Into<f64>> Deserialize<'de> for Params<V> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(ParamsVisitor(PhantomData))
+    }
+}
 
-impl<'de> Visitor<'de> for ParamsVisitor {
-    type Value = Params;
+/// Reads [`Params`], one entry at a time, each value as a `V`.
+struct ParamsVisitor<V>(PhantomData<V>);
+
+impl<'de, V: Deserialize<'de> + Into<f64>> Visitor<'de> for ParamsVisitor<V> {
+    type Value = Params<V>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "an object of parameter values")
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Params, A::Error> {
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Params<V>, A::Error> {
         let mut params = BTreeMap::new();
-        while let Some((name, value)) = map.next_entry::<String, f32>()? {
+        while let Some((name, value)) = map.next_entry::<String, V>()? {
             if params.contains_key(&name) {
                 return Err(de::Error::custom(alloc::format!(
                     "parameter `{name}` is given twice"
                 )));
             }
-            let _: Option<f64> = params.insert(name, f64::from(value));
+            let _: Option<f64> = params.insert(name, value.into());
         }
-        Ok(Params(params))
+        Ok(Params(params, PhantomData))
     }
 }
 
-/// A patch document, as written.
+/// A version-1 patch document, as written.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
     /// Format version.
     format: u32,
-    /// Boxes.
-    nodes: Vec<NodeDocument>,
+    /// Boxes, their values read as binary32.
+    nodes: Vec<NodeDocument<f32>>,
     /// Cables.
+    connections: Vec<ConnectionDocument>,
+}
+
+/// A patch document of [`DRAFT_FORMAT`], as written.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DraftDocument {
+    /// Format version, [`DRAFT_FORMAT`] (read before this document is).
+    #[expect(
+        dead_code,
+        reason = "read to be refused unknown, never used: Version holds it"
+    )]
+    format: u32,
+    /// The draft the document is written in.
+    draft: u32,
+    /// Boxes, their values read as binary64.
+    nodes: Vec<NodeDocument<f64>>,
+    /// Cables, in their order (`spec/patch-format.md`; until message ports, no plan reads it).
     connections: Vec<ConnectionDocument>,
 }
 
@@ -181,10 +249,20 @@ struct Version {
     format: u32,
 }
 
-/// A box, as written.
+/// A document of [`DRAFT_FORMAT`], its draft alone read: what tells a document of another
+/// draft from one this draft cannot read.
+#[derive(Debug, Deserialize)]
+struct DraftNumber {
+    /// The draft, if the document says it as a number.
+    #[serde(default)]
+    draft: Option<u32>,
+}
+
+/// A box, as written, its values read as `V`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct NodeDocument {
+#[serde(bound(deserialize = "V: Deserialize<'de> + Into<f64>"))]
+struct NodeDocument<V> {
     /// Identifier.
     id: u32,
     /// Box type.
@@ -192,7 +270,7 @@ struct NodeDocument {
     kind: String,
     /// Parameter values by name.
     #[serde(default)]
-    params: Params,
+    params: Params<V>,
 }
 
 /// A port's index in a cable.
@@ -212,32 +290,85 @@ struct ConnectionDocument {
     to: (u32, PortIndex),
 }
 
-/// Reads a patch document.
+/// Reads a patch document of the released format ([`FORMAT`]), refusing a draft: what every
+/// command a user runs reads.
+///
+/// # Errors
+///
+/// As [`read_patch`] with [`Read::Released`].
+pub fn parse_patch(json: &str) -> Result<Patch, PatchError> {
+    read_patch(json, Read::Released)
+}
+
+/// Reads a patch document of the released format, or, opened for drafts, of the latest
+/// draft of the next ([`DRAFT_FORMAT`], [`DRAFT`]).
 ///
 /// # Errors
 ///
 /// Returns [`PatchError::TooLarge`] beyond [`MAX_PATCH_BYTES`], [`PatchError::Invalid`]
 /// when the text is not JSON or has unknown, missing, mistyped or repeated fields,
-/// [`PatchError::UnsupportedFormat`] for another format version, and
-/// [`PatchError::Patch`] for a duplicate box or cable or too many of them.
-pub fn parse_patch(json: &str) -> Result<Patch, PatchError> {
+/// [`PatchError::UnsupportedFormat`] for another format version, [`PatchError::Draft`] for
+/// a draft when `read` is [`Read::Released`], [`PatchError::OtherDraft`] for a draft other
+/// than [`DRAFT`], and [`PatchError::Patch`] for a duplicate box or cable or too many of
+/// them.
+// Inlined, so that `parse_patch`'s constant `Read::Released` leaves the draft's reader out
+// of every program that reads only released patches: the WebAssembly engine's module is
+// smaller by the draft's reader, for no cost (spec/benchmarks.md, "The draft's reader left
+// out of the engine").
+#[inline]
+pub fn read_patch(json: &str, read: Read) -> Result<Patch, PatchError> {
     if json.len() > MAX_PATCH_BYTES {
         return Err(PatchError::TooLarge(json.len()));
     }
-    let document: Document = serde_json::from_str(json).map_err(|error| {
+    let format = match serde_json::from_str::<Document>(json) {
+        Ok(document) if document.format == FORMAT => {
+            return built(document.nodes, document.connections);
+        }
+        Ok(document) => document.format,
         // A document this version does not read is refused for its version, never for a
         // field it names otherwise: read again for its version alone, only when it failed,
-        // so that a document read whole is read once.
-        match serde_json::from_str::<Version>(json) {
-            Ok(Version { format }) if format != FORMAT => PatchError::UnsupportedFormat(format),
-            _ => PatchError::Invalid(error.to_string()),
-        }
-    })?;
-    if document.format != FORMAT {
-        return Err(PatchError::UnsupportedFormat(document.format));
+        // so that a document of the released format read whole is read once.
+        Err(error) => match serde_json::from_str::<Version>(json) {
+            Ok(Version { format }) if format != FORMAT => format,
+            _ => return Err(PatchError::Invalid(error.to_string())),
+        },
+    };
+    match (format, read) {
+        (DRAFT_FORMAT, Read::Drafts) => draft(json),
+        (DRAFT_FORMAT, Read::Released) => Err(PatchError::Draft),
+        _ => Err(PatchError::UnsupportedFormat(format)),
     }
-    let nodes = document
-        .nodes
+}
+
+/// Reads a document of [`DRAFT_FORMAT`]: [`DRAFT`], or refused for the draft it declares,
+/// whatever else it holds.
+///
+/// # Errors
+///
+/// As [`read_patch`], for a document of [`DRAFT_FORMAT`] read opened for drafts.
+fn draft(json: &str) -> Result<Patch, PatchError> {
+    match serde_json::from_str::<DraftDocument>(json) {
+        Ok(document) if document.draft == DRAFT => built(document.nodes, document.connections),
+        Ok(document) => Err(PatchError::OtherDraft(document.draft)),
+        Err(error) => match serde_json::from_str::<DraftNumber>(json) {
+            Ok(DraftNumber { draft: Some(draft) }) if draft != DRAFT => {
+                Err(PatchError::OtherDraft(draft))
+            }
+            _ => Err(PatchError::Invalid(error.to_string())),
+        },
+    }
+}
+
+/// The patch of a document's boxes and cables, read as written.
+///
+/// # Errors
+///
+/// [`PatchError::Patch`] for a duplicate box or cable or too many of them.
+fn built<V>(
+    nodes: Vec<NodeDocument<V>>,
+    connections: Vec<ConnectionDocument>,
+) -> Result<Patch, PatchError> {
+    let nodes = nodes
         .into_iter()
         .map(|node| Node {
             id: NodeId(node.id),
@@ -245,8 +376,7 @@ pub fn parse_patch(json: &str) -> Result<Patch, PatchError> {
             params: node.params.0,
         })
         .collect();
-    let connections = document
-        .connections
+    let connections = connections
         .into_iter()
         .map(|connection| Connection {
             from: NodeId(connection.from.0),

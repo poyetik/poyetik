@@ -1,6 +1,6 @@
 [package]
 name = "audio-patch"
-description = "Reads the JSON patch format (spec/patch-format.md)"
+description = "Reads the JSON patch format (spec/patch-format.md), and a draft of its next version for tests"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
