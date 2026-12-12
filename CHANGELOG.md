@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking (`audio-core`):** a patch holds its parameter values in binary64: `audio_core::Node::params` maps a name to an `f64`, where it held an `f32`, and `audio_core::CoreError::ParamOutOfRange` gives the refused value's binary64 bits (`value: u64`), shown in binary64, a NaN by its 16 hexadecimal digits. A version-1 patch reads the binary32 values it read, widened exactly, so that it renders the bits it rendered; a value no binary32 holds reaches the box whole, and one below 2^-126 in magnitude is a zero of its sign before any rounding (`spec/engine-design.md`, decisions 5 and 10; #3 step 7).
+
 ## [0.46.0] - 2026-12-22
 
 ### Added

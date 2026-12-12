@@ -57,7 +57,7 @@ fn describes_every_error() {
             CoreError::ParamOutOfRange {
                 node: NodeId(5),
                 name: String::from("gain"),
-                value: 1.5_f32.to_bits(),
+                value: 1.5_f64.to_bits(),
                 minimum: (-0.25_f64).to_bits(),
                 maximum: 1.0_f64.to_bits(),
             },
@@ -69,7 +69,7 @@ fn describes_every_error() {
             CoreError::ParamOutOfRange {
                 node: NodeId(5),
                 name: String::from("gain"),
-                value: 0.1_f32.to_bits(),
+                value: f64::from(0.1_f32).to_bits(),
                 minimum: 0.0_f64.to_bits(),
                 maximum: 0.1_f64.to_bits(),
             },
@@ -185,11 +185,11 @@ fn says_a_refused_nan_by_its_bits() {
         CoreError::ParamOutOfRange {
             node: NodeId(5),
             name: String::from("gain"),
-            value: 0xFFC0_0001,
+            value: 0xFFF8_0000_0000_0001,
             minimum: (-0.0_f64).to_bits(),
             maximum: 0.1_f64.to_bits(),
         }
         .to_string(),
-        "box 5: parameter \"gain\": NaN (0xFFC00001) is not within [-0.0, 0.1]"
+        "box 5: parameter \"gain\": NaN (0xFFF8000000000001) is not within [-0.0, 0.1]"
     );
 }

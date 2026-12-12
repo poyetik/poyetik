@@ -7,7 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::math::{Shown, Shown32};
+use crate::math::Shown;
 use crate::{Connection, NodeId, Patch, SampleRate};
 
 /// Why a sample rate, a patch, a plan or an output stage was rejected.
@@ -47,8 +47,8 @@ pub enum CoreError {
         node: NodeId,
         /// The parameter.
         name: String,
-        /// The bits of the rejected value.
-        value: u32,
+        /// The bits of the rejected value, in binary64.
+        value: u64,
         /// The bits of the parameter's lowest accepted value.
         minimum: u64,
         /// The bits of the parameter's highest accepted value.
@@ -151,7 +151,7 @@ impl fmt::Display for CoreError {
             } => write!(
                 f,
                 "{node}: parameter \"{name}\": {} is not within [{}, {}]",
-                Shown32(*value),
+                Shown(*value),
                 Shown(*minimum),
                 Shown(*maximum)
             ),

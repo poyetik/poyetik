@@ -261,7 +261,7 @@ fn resolve<'patch>(
                 name: name.clone(),
             })?;
         *slot = param
-            .checked(Binary64::new(f64::from(value)))
+            .checked(Binary64::new(value))
             .ok_or_else(|| CoreError::ParamOutOfRange {
                 node: node.id,
                 name: name.clone(),

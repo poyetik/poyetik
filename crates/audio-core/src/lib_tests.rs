@@ -406,7 +406,7 @@ fn tells_changes_apart_by_every_field_a_value_by_its_bits() {
 
 #[test]
 fn tells_boxes_apart_by_every_field_a_value_by_its_bits() {
-    let node = |id: u32, kind: &str, params: &[(&str, f32)]| crate::Node {
+    let node = |id: u32, kind: &str, params: &[(&str, f64)]| crate::Node {
         id: crate::NodeId(id),
         kind: kind.into(),
         params: params
@@ -414,26 +414,35 @@ fn tells_boxes_apart_by_every_field_a_value_by_its_bits() {
             .map(|&(name, value)| (name.into(), value))
             .collect(),
     };
-    let one = node(1, "osc~", &[("frequency", 0.0_f32)]);
-    assert_eq!(one, node(1, "osc~", &[("frequency", 0.0_f32)]), "the same");
+    let one = node(1, "osc~", &[("frequency", 0.0_f64)]);
+    assert_eq!(one, node(1, "osc~", &[("frequency", 0.0_f64)]), "the same");
     for (changed, what) in [
         (
-            node(1, "osc~", &[("frequency", -0.0_f32)]),
+            node(1, "osc~", &[("frequency", -0.0_f64)]),
             "a zero of the other sign",
         ),
-        (node(2, "osc~", &[("frequency", 0.0_f32)]), "another id"),
+        (node(2, "osc~", &[("frequency", 0.0_f64)]), "another id"),
         (
-            node(1, "dac~", &[("frequency", 0.0_f32)]),
+            node(1, "dac~", &[("frequency", 0.0_f64)]),
             "another box type",
         ),
-        (node(1, "osc~", &[("phase", 0.0_f32)]), "another parameter"),
+        (node(1, "osc~", &[("phase", 0.0_f64)]), "another parameter"),
         (node(1, "osc~", &[]), "a parameter fewer"),
         (
-            node(1, "osc~", &[("frequency", 0.0_f32), ("phase", 0.0_f32)]),
+            node(1, "osc~", &[("frequency", 0.0_f64), ("phase", 0.0_f64)]),
             "a parameter more",
         ),
     ] {
         assert_ne!(one, changed, "{what}");
         assert_ne!(changed, one, "{what}, the other way");
     }
+    // Two values binary32 reads alike are two boxes: a box holds its values in binary64.
+    // 1 + 2^-40, exact: 2^-40 is 4096 units in the last place of 1.
+    let above = 1.000_000_000_000_909_5_f64;
+    assert_eq!(above.to_bits() - 1.0_f64.to_bits(), 4096, "1 + 2^-40");
+    assert_ne!(
+        node(1, "osc~", &[("frequency", 1.0_f64)]),
+        node(1, "osc~", &[("frequency", above)]),
+        "1 + 2^-40"
+    );
 }

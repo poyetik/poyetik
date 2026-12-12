@@ -44,7 +44,7 @@ fn connection(from: u32, outlet: usize, to: u32, inlet: usize) -> Connection {
 #[test]
 fn reads_the_specification_example() {
     let mut params = BTreeMap::new();
-    let _: Option<f32> = params.insert(String::from("frequency"), 440.0);
+    let _: Option<f64> = params.insert(String::from("frequency"), 440.0_f64);
     assert_eq!(
         parse_patch(EXAMPLE),
         Patch::new(
@@ -254,7 +254,11 @@ fn parses_numbers_with_correct_rounding() {
         ))
         .expect("valid patch");
         let params = &patch.nodes().next().expect("one box").params;
-        assert_eq!(params["a"].to_bits(), bits, "{text} rounds to {bits:#010x}");
+        assert_eq!(
+            params["a"].to_bits(),
+            f64::from(f32::from_bits(bits)).to_bits(),
+            "{text} rounds to {bits:#010x}"
+        );
     }
 }
 
@@ -277,7 +281,11 @@ fn rounds_an_integer_below_minus_two_to_the_63_through_binary64() {
         ))
         .expect("valid patch");
         let params = &patch.nodes().next().expect("one box").params;
-        assert_eq!(params["a"].to_bits(), bits, "{text} reads as {bits:#010x}");
+        assert_eq!(
+            params["a"].to_bits(),
+            f64::from(f32::from_bits(bits)).to_bits(),
+            "{text} reads as {bits:#010x}"
+        );
     }
 }
 

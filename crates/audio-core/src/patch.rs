@@ -37,8 +37,10 @@ pub struct Node {
     pub id: NodeId,
     /// Box type, as named in the registry (for example `osc~`).
     pub kind: String,
-    /// Parameter values set by the patch; unset parameters use their default.
-    pub params: BTreeMap<String, f32>,
+    /// Parameter values set by the patch, in binary64; unset parameters use their default.
+    /// Patch format version 1 reads binary32 values, which a binary64 holds exactly
+    /// (`spec/patch-format.md`).
+    pub params: BTreeMap<String, f64>,
 }
 
 /// Two boxes are equal when every field is, a float by its bits: so that two equal values render
@@ -47,7 +49,7 @@ pub struct Node {
 impl PartialEq for Node {
     fn eq(&self, other: &Self) -> bool {
         /// A parameter's name, and its value's bits.
-        const fn bits<'a>((name, value): (&'a String, &f32)) -> (&'a str, u32) {
+        const fn bits<'a>((name, value): (&'a String, &f64)) -> (&'a str, u64) {
             (name.as_str(), value.to_bits())
         }
         self.id == other.id

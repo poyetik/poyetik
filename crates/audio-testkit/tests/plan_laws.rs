@@ -433,7 +433,10 @@ mod tests {
             .zip(0_u32..)
             .map(|(&(kind, value), index)| {
                 let (name, params) = match kind {
-                    0 => ("const~", BTreeMap::from([(String::from("value"), value)])),
+                    0 => (
+                        "const~",
+                        BTreeMap::from([(String::from("value"), f64::from(value))]),
+                    ),
                     1 => ("mix~", BTreeMap::new()),
                     2 => ("out~", BTreeMap::new()),
                     3 => ("rate~", BTreeMap::new()),
@@ -562,7 +565,7 @@ mod tests {
                     Binary64::new(
                         node.params
                             .get(param.name())
-                            .map_or_else(|| param.default_value(), |&value| f64::from(value)),
+                            .map_or_else(|| param.default_value(), |&value| value),
                     )
                 })
                 .collect();
@@ -1822,7 +1825,7 @@ mod tests {
                 .map(|id| Node {
                     id: NodeId(id),
                     kind: String::from("const~"),
-                    params: BTreeMap::from([(String::from("value"), value(id))]),
+                    params: BTreeMap::from([(String::from("value"), f64::from(value(id)))]),
                 })
                 .collect();
             let output = |id: u32| Node {
@@ -2193,7 +2196,7 @@ mod tests {
             id: NodeId(id),
             kind: String::from(kind),
             params: value
-                .map(|value| BTreeMap::from([(String::from("value"), value)]))
+                .map(|value| BTreeMap::from([(String::from("value"), f64::from(value))]))
                 .unwrap_or_default(),
         };
         let wire = |from: u32, to: u32, inlet: usize| Connection {

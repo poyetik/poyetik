@@ -125,9 +125,11 @@ impl core::error::Error for PatchError {
 }
 
 /// Parameter values by name, refusing a name given twice (a JSON object may repeat a
-/// key; which value wins would be a parser detail, so the document is refused).
+/// key; which value wins would be a parser detail, so the document is refused): each read
+/// as the binary32 version 1 states, then held as the binary64 a patch holds, which
+/// widens it exactly.
 #[derive(Debug, Default)]
-struct Params(BTreeMap<String, f32>);
+struct Params(BTreeMap<String, f64>);
 
 impl<'de> Deserialize<'de> for Params {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -153,7 +155,7 @@ impl<'de> Visitor<'de> for ParamsVisitor {
                     "parameter `{name}` is given twice"
                 )));
             }
-            let _: Option<f32> = params.insert(name, value);
+            let _: Option<f64> = params.insert(name, f64::from(value));
         }
         Ok(Params(params))
     }

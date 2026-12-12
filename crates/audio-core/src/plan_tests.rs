@@ -509,8 +509,15 @@ fn node(id: u32, kind: &str) -> Node {
     }
 }
 
-fn with_param(mut target: Node, name: &str, value: f32) -> Node {
-    let _: Option<f32> = target.params.insert(String::from(name), value);
+/// `target` with `value`, a binary32 one as patch format version 1 reads them, widened
+/// exactly to the binary64 a patch holds.
+fn with_param(target: Node, name: &str, value: f32) -> Node {
+    with_param64(target, name, f64::from(value))
+}
+
+/// `target` with `value`, in the binary64 a patch holds.
+fn with_param64(mut target: Node, name: &str, value: f64) -> Node {
+    let _: Option<f64> = target.params.insert(String::from(name), value);
     target
 }
 
@@ -778,7 +785,7 @@ fn rejects_out_of_range_parameters<S: Bits>() {
             Err(CoreError::ParamOutOfRange {
                 node: NodeId(1),
                 name: String::from("value"),
-                value: value.to_bits(),
+                value: f64::from(value).to_bits(),
                 minimum: (-10.0_f64).to_bits(),
                 maximum: 10.0_f64.to_bits(),
             }),
@@ -793,7 +800,7 @@ fn rejects_out_of_range_parameters<S: Bits>() {
         nan.map(|_| ())
             .map_err(|refused| alloc::format!("{refused}")),
         Err(String::from(
-            "box 1: parameter \"value\": NaN (0x7FC00000) is not within [-10.0, 10.0]"
+            "box 1: parameter \"value\": NaN (0x7FF8000000000000) is not within [-10.0, 10.0]"
         )),
         "NaN is rejected"
     );
@@ -862,11 +869,82 @@ fn treats_subnormal_parameters_as_zero<S: Bits>() {
         Err(CoreError::ParamOutOfRange {
             node: NodeId(1),
             name: String::from("value"),
-            value: 1.0e-40_f32.to_bits(),
+            value: f64::from(1.0e-40_f32).to_bits(),
             minimum: 1.0_f64.to_bits(),
             maximum: 2.0_f64.to_bits(),
         }),
         "zero is below the range"
+    );
+}
+
+fn keeps_binary64_parameters_exactly<S: Bits>() {
+    // What a box is given, by bits, for a parameter written as `value` in binary64.
+    let given = |value: f64| {
+        let mut plan = build::<S>(
+            vec![
+                with_param64(node(1, "const~"), "value", value),
+                node(2, "mono~"),
+            ],
+            vec![wire(1, 0, 2, 0)],
+        )
+        .expect("valid patch");
+        run::<S>(&mut plan, 1)[0][0].bits()
+    };
+    // 0.1 and 1 + 2^-52 hold bits no binary32 holds: kept whole, then delivered in the
+    // precision of the render (a binary32 render rounds them once, at its own step).
+    for value in [0.1_f64, 1.0_f64 + f64::EPSILON, -9.999_999_999_999_998_f64] {
+        assert_eq!(given(value), of::<S>(value).bits(), "{value:e}");
+    }
+    // The smallest normal binary32, 2^-126, is kept; a binary64 just below it is a zero of
+    // its sign, never rounded up to it first (decisions 5 and 11 of
+    // spec/engine-design.md): 2^-126 - 2^-150 would read as 2^-126 in binary32.
+    let normal = f64::from(f32::MIN_POSITIVE);
+    // 2^-150, its exponent field 1023 - 150 and no fraction.
+    let below = normal - f64::from_bits((1023 - 150) << 52);
+    for sign in [1.0_f64, -1.0_f64] {
+        assert_eq!(
+            given(sign * normal),
+            of::<S>(sign * normal).bits(),
+            "{sign} 2^-126"
+        );
+        assert_eq!(
+            given(sign * below),
+            of::<S>(sign * 0.0_f64).bits(),
+            "{sign} (2^-126 - 2^-150)"
+        );
+        assert_eq!(
+            given(sign * f64::MIN_POSITIVE),
+            of::<S>(sign * 0.0_f64).bits(),
+            "{sign} the smallest normal binary64"
+        );
+    }
+    // A binary64 out of range is refused with its own bits, never rounded to binary32
+    // first: 10 + 2^-49 rounds to 10 in binary32, which the range holds.
+    // 2^-49, its exponent field 1023 - 49: 10's unit in the last place in binary64.
+    let above = 10.0_f64 + f64::from_bits((1023 - 49) << 52);
+    assert_eq!(
+        above.next_down(),
+        10.0_f64,
+        "10 + 2^-49 is the binary64 after 10"
+    );
+    assert!(
+        above - 10.0_f64 < (f64::from(10.0_f32.next_up()) - 10.0_f64) / 2.0_f64,
+        "10 + 2^-49 is within half a binary32 step of 10, so it rounds to 10 in binary32"
+    );
+    assert_eq!(
+        build::<S>(
+            vec![with_param64(node(1, "const~"), "value", above)],
+            vec![]
+        )
+        .map(|_| ()),
+        Err(CoreError::ParamOutOfRange {
+            node: NodeId(1),
+            name: String::from("value"),
+            value: above.to_bits(),
+            minimum: (-10.0_f64).to_bits(),
+            maximum: 10.0_f64.to_bits(),
+        }),
+        "10 + 2^-49 is out of range"
     );
 }
 
@@ -2242,6 +2320,7 @@ in_both_precisions!(
     rejects_unknown_boxes_and_parameters,
     rejects_out_of_range_parameters,
     treats_subnormal_parameters_as_zero,
+    keeps_binary64_parameters_exactly,
     rejects_invalid_connections,
     rejects_cycles,
     renders_interleaved_frames_offline,
