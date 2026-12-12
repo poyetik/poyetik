@@ -1157,6 +1157,30 @@ fn shares_a_cap_among_the_jobs_of_a_mutation_run_alone() {
             "a run of {jobs} jobs, whatever its text"
         );
     }
+    // Under a cap of 12, half of it, 6, divided among the jobs, rounded down, at least one:
+    // a cap of 6 gives every run of several jobs the floor of one, which another reading of
+    // half the cap gives as well.
+    for (jobs, share) in [
+        (1, 12),
+        (2, 3),
+        (3, 2),
+        (4, 1),
+        (5, 1),
+        (6, 1),
+        (7, 1),
+        (13, 1),
+    ] {
+        assert_eq!(
+            crate::width(
+                &Cmd::new("cargo", &["mutants"], Dir::Root)
+                    .sized(crate::Sizing::Mutants(threads(jobs))),
+                threads(12)
+            )
+            .get(),
+            share,
+            "a run of {jobs} jobs under a cap of 12"
+        );
+    }
     assert_eq!(
         width(&Cmd::new("cargo", &["test", "--jobs", "3"], Dir::Root)),
         6,
