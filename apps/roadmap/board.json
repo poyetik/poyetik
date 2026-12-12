@@ -780,7 +780,7 @@
           "done": false
         },
         {
-          "title": "Shared browser test helpers: the CSP probe is written three times, the contrast and Tab helpers twice (disagreeing on WebKit Tab, and one reads a translucent color as opaque), and three matrix readers drift; move them to @poyetik/config with a findUp, and add one axe helper that also fails on incomplete results, used by the roadmap and wasm suites",
+          "title": "Shared browser test helpers: the CSP probe is written three times, the contrast and Tab helpers twice (disagreeing on WebKit Tab, and one reads a translucent color as opaque, both comparing against the root's background only), and three matrix readers drift; move them to @poyetik/config with a findUp, and add one axe helper that also fails on incomplete results, used by the roadmap and wasm suites",
           "done": false
         },
         {
@@ -792,7 +792,7 @@
           "done": true
         },
         {
-          "title": "Playground in a real browser: the mute query sets the gain to 0 and the fake AudioParam jumps to its target, so cancel, unsupported, refused resume, failures, stopping and the fades are never observed; mute after the gain stage, make the fake ramp, add the e2e tests, and assert the text and computed styles of the sizer and the disabled button; and a test patch or query producing NaN shows the replaced-samples notice in a real browser, the end-to-end test asserting its text, its contrast, and that the live region holds one fixed sentence, naming its cause, announced once per start, while the count beside it, outside any live region, grows without being announced; and a browser whose audio clock is no time (non-finite) while its context runs, at the start, after a resume and at Stop, emulated in the page, never shows Playing while silent, fades in once the clock is a time, and stops without a device failure",
+          "title": "Playground in a real browser: the mute query sets the gain to 0 and the fake AudioParam jumps to its target, so cancel, unsupported, refused resume, failures, stopping and the fades are never observed; mute after the gain stage, make the fake ramp, add the e2e tests, and assert the text and computed styles of the sizer and the disabled button; a hand-made engine module, routed in place of the engine's, whose output stage reports one more replaced sample at each read, shows the replaced-samples notice in every browser project, the end-to-end test asserting its text, its contrast and axe in every state it reaches, and that the live region holds one fixed sentence, naming its cause, announced once per start, while the count beside it, outside every live region, grows without being announced (the notice from a real non-finite sample is a step of its own); and a browser whose audio clock is no time (non-finite) while its context runs, at the start, after a resume and at Stop, emulated in the page, never shows Playing while silent, fades in once the clock is a time, and stops without a device failure",
           "done": true
         },
         {
