@@ -218,6 +218,27 @@ pub const RESERVED_PORT_KINDS: &[u8] = &[1, 2, 3, 4];
 /// "Physical cables"), both defined with their fields by #12 step 26.
 pub const RESERVED_RESPONSES: &[u8] = &[3, 4];
 
+/// A parameter kind's code, read before the fields it fixes: so that the reader refuses an
+/// unknown code by the one rule of every code ([`Reader::reserving`]).
+#[derive(Debug, Clone, Copy)]
+enum KindCode {
+    /// Code 0: continuous, a curve and a ramp after it.
+    Continuous,
+    /// Code 1: stepped.
+    Stepped,
+    /// Code 2: trigger.
+    Trigger,
+}
+
+/// A curve's code, read before the floor it may fix, for the same reason as [`KindCode`].
+#[derive(Debug, Clone, Copy)]
+enum CurveCode {
+    /// Code 0: linear.
+    Linear,
+    /// Code 1: exponential, a floor after it.
+    Exponential,
+}
+
 /// How a box's outputs depend on its inputs of the same frame, for delay-free loops
 /// (decision 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -511,10 +532,10 @@ impl<'bytes> Reader<'bytes> {
         Ok(*taken)
     }
 
-    /// The next 8 bits, as what `known` says they are.
+    /// The next 8 bits, as what `known` says they are, any other code refused as unknown: a
+    /// field with no reserved code ([`Self::reserving`]).
     fn code<T>(&mut self, known: impl Fn(u8) -> Option<T>) -> Result<T, DescriptionError> {
-        let [code] = self.take()?;
-        known(code).ok_or_else(|| self.refusal(Fault::Code(code)))
+        self.reserving(&[], known)
     }
 
     /// The next 8 bits, as what `known` says they are, a code `reserved` holds refused as
@@ -629,28 +650,33 @@ impl<'bytes> Reader<'bytes> {
         ];
         admissible(bits).map_err(|fault| self.refusal(fault))?;
         self.field = at(Part::Kind);
-        let [code] = self.take()?;
-        let kind = match code {
-            0 => {
+        let kind = match self.code(|code| match code {
+            0 => Some(KindCode::Continuous),
+            1 => Some(KindCode::Stepped),
+            2 => Some(KindCode::Trigger),
+            _ => None,
+        })? {
+            KindCode::Continuous => {
                 self.field = at(Part::Curve);
-                let [curve] = self.take()?;
-                let curve = match curve {
-                    0 => Curve::Linear,
-                    1 => {
+                let curve = match self.code(|code| match code {
+                    0 => Some(CurveCode::Linear),
+                    1 => Some(CurveCode::Exponential),
+                    _ => None,
+                })? {
+                    CurveCode::Linear => Curve::Linear,
+                    CurveCode::Exponential => {
                         let floor = u64::from_le_bytes(self.take()?);
                         Curve::Exponential {
                             floor: (floor != 0).then_some(f64::from_bits(floor)),
                         }
                     }
-                    other => return Err(self.refusal(Fault::Code(other))),
                 };
                 self.field = at(Part::Ramp);
                 let ramp = u64::from_le_bytes(self.take()?);
                 ParamKind::Continuous { curve, ramp }
             }
-            1 => ParamKind::Stepped,
-            2 => ParamKind::Trigger,
-            other => return Err(self.refusal(Fault::Code(other))),
+            KindCode::Stepped => ParamKind::Stepped,
+            KindCode::Trigger => ParamKind::Trigger,
         };
         let [_, minimum, maximum] = bits;
         let (floor, ramp) = match kind {
