@@ -68,10 +68,30 @@ test("hands out the names of a package's exports, in order, never what they poin
   expect(manifestExports(packageWith('{"exports": {}}').directory)).toStrictEqual([]);
 });
 
-test("refuses a manifest with no object of exports, one entry given as a string included, naming the file", () => {
-  for (const text of ['{"name": "x"}', '{"exports": null}', '{"exports": ["./web"]}', '{"exports": "./x.js"}', "null", "[]", '"exports"']) {
+test("reads each form Node reads as the one entry . as [\".\"]", () => {
+  for (const exports of ['"./x.js"', '["./x.js"]', '{"types": "./x.d.ts", "default": "./x.js"}', '{"import": "./x.mjs", "require": "./x.cjs"}']) {
+    expect(manifestExports(packageWith(`{"exports": ${exports}}`).directory), exports).toStrictEqual(["."]);
+  }
+});
+
+test("refuses an object mixing subpaths and conditions, as Node does, in either order, naming the file", () => {
+  for (const exports of ['{"./a": "./a.js", "default": "./x.js"}', '{"default": "./x.js", "./a": "./a.js"}']) {
+    const mixed = packageWith(`{"exports": ${exports}}`);
+    expect(() => manifestExports(mixed.directory), exports).toThrow(new Error(`${pathToFileURL(mixed.file).pathname}: exports mix subpaths and conditions`));
+  }
+});
+
+test("refuses exports that are neither a string, an array nor an object, as Node does, naming the file", () => {
+  for (const exports of ["0", "1", "true", "false"]) {
+    const scalar = packageWith(`{"exports": ${exports}}`);
+    expect(() => manifestExports(scalar.directory), exports).toThrow(new Error(`${pathToFileURL(scalar.file).pathname}: exports neither a string, an array nor an object`));
+  }
+});
+
+test("refuses a manifest with no exports, naming the file", () => {
+  for (const text of ['{"name": "x"}', '{"exports": null}', "null", "[]", '"exports"']) {
     const exportless = packageWith(text);
-    expect(() => manifestExports(exportless.directory), text).toThrow(new Error(`${pathToFileURL(exportless.file).pathname}: no object of exports`));
+    expect(() => manifestExports(exportless.directory), text).toThrow(new Error(`${pathToFileURL(exportless.file).pathname}: no exports`));
   }
 });
 

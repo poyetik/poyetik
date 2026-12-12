@@ -58,17 +58,33 @@ export function manifestScripts(directory: URL): Readonly<Record<string, string>
 }
 
 /**
- * The entry points the manifest of the package in `directory` (a URL ending with `/`) exports:
- * the keys of its object of exports (`./web`, `./engine-*.wasm`), in its order.
+ * The entry points the manifest of the package in `directory` (a URL ending with `/`) exports,
+ * read as Node reads its `exports`: an object whose every key starts with `.` exports its keys
+ * (`./web`, `./engine-*.wasm`), in its order, none for `{}`; a string, an array of fallbacks
+ * or an object of conditions (`{"types": …, "default": …}`) exports the one entry `.`.
  * @throws {Error} naming the file, when it cannot be read or is no JSON (the error of the read
- * or of the parse its cause), or holds no object of exports (a package exporting one entry as
- * a string, which no package of the repository does, included).
+ * or of the parse its cause), holds no exports (none, or null), or exports what Node refuses:
+ * a number or a boolean, or an object mixing keys that start with `.` and keys that do not.
  */
 export function manifestExports(directory: URL): readonly string[] {
   const { file, json } = manifest(directory);
-  const exports = objectField(json, "exports");
-  if (exports === undefined) {
-    throw new Error(`${file.pathname}: no object of exports`);
+  const exports: unknown = typeof json === "object" && json !== null ? Reflect.get(json, "exports") : undefined;
+  if (exports === undefined || exports === null) {
+    throw new Error(`${file.pathname}: no exports`);
   }
-  return Object.keys(exports);
+  if (typeof exports === "string" || Array.isArray(exports)) {
+    return ["."];
+  }
+  if (typeof exports !== "object") {
+    throw new Error(`${file.pathname}: exports neither a string, an array nor an object`);
+  }
+  const keys = Object.keys(exports);
+  const subpaths = keys.filter((key) => key.startsWith("."));
+  if (subpaths.length === keys.length) {
+    return keys;
+  }
+  if (subpaths.length === 0) {
+    return ["."];
+  }
+  throw new Error(`${file.pathname}: exports mix subpaths and conditions`);
 }
