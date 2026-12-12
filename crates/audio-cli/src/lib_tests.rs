@@ -6113,8 +6113,8 @@ fn refuses_a_live_vector_it_cannot_render() {
     // parameter of no box of the patch by its box and by its name, a parameter's change past
     // its block, a field written `null`, each JSON object written as an array of its fields
     // (which a derived struct would take, and every other reader refuses), an unreadable
-    // vector, and no hashes beside it
-    // (its patch: `refuses_a_live_vector_of_a_patch_missing_or_of_no_case`).
+    // vector, and no hashes beside it (its patch:
+    // `refuses_a_live_vector_of_a_patch_missing_or_of_no_case`).
     let cases = [
         (
             LIVE.replace("\"frames\"", "\"extra\":1,\"frames\""),
@@ -6159,7 +6159,8 @@ fn refuses_a_live_vector_it_cannot_render() {
         (
             LIVE.replace("\"sample_rate\":48000", "\"sample_rate\":1"),
             "invalid conf/live.json: invalid sample rate: 1 Hz (supported: 8000 to 384000 Hz)",
-        ),        (
+        ),
+        (
             LIVE.replace("\"param\":{", "\"limiter\":{\"ceiling\":-6,\"lookahead\":0.5,\"release\":10,\"adaptivity\":0.5},\"param\":{"),
             "invalid conf/live.json: change 1 at block 2: a change sets either the limiter or a parameter, exactly one",
         ),

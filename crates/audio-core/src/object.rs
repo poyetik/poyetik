@@ -114,7 +114,9 @@ impl PartialEq for ParamSpec {
 /// How a parameter takes a message change (`spec/engine-design.md`, decision 5).
 ///
 /// A continuous parameter ramps along its curve, a stepped or a trigger one changes at its
-/// frame ("Smoothing"). Checked with its parameter's range ([`ParamSpec::of_kind`]).
+/// frame ("Smoothing"). Checked with its parameter's range ([`ParamSpec::of_kind`]). A
+/// module's description gives it as a code, 0 to 2, any other refused as unknown: no code is
+/// reserved for a later kind until #12 step 49.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ParamKind {

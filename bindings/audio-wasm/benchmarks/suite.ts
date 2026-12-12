@@ -105,7 +105,7 @@ export const BOX_BENCHMARKS: readonly BoxBenchmark[] = [
     rate: 48_000,
     patch: { format: 1, nodes: [{ id: 1, box: "osc~", params: { frequency: 440 } }], connections: [] },
     without: { format: 1, nodes: [], connections: [] },
-    // 100 ms, past the 4096 frames (85.3 ms) of its blocks.
+    // 100 ms, past the {@link BLOCKS} blocks of 64 frames at its rate (its test asserts it).
     driven: { box: 1, name: "frequency", value: 880, microseconds: 100_000n },
   },
   {
@@ -131,7 +131,7 @@ export const BOX_BENCHMARKS: readonly BoxBenchmark[] = [
     rate: 8000,
     patch: { format: 1, nodes: [{ id: 1, box: "osc~", params: { frequency: 1000 } }], connections: [] },
     without: { format: 1, nodes: [], connections: [] },
-    // 600 ms, past the 4096 frames (512 ms) of its blocks.
+    // 600 ms, past the {@link BLOCKS} blocks of 64 frames at its rate (its test asserts it).
     driven: { box: 1, name: "frequency", value: 3000, microseconds: 600_000n },
   },
   {

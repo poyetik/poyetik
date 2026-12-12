@@ -33,8 +33,8 @@ forbid engine libraries -> audio libraries -- GLOSSARY.md: the crates of the aud
 forbid Engine library -> Audio library -- GLOSSARY.md: the crates of the audio library, under one name
 forbid Engine libraries -> Audio libraries -- GLOSSARY.md: the crates of the audio library, under one name
 
-forbid shared vector of a live limiter -> live vector -- GLOSSARY.md: the limiter's settings changed between engine blocks, conformance/live.json
-forbid Shared vector of a live limiter -> Live vector -- GLOSSARY.md: the limiter's settings changed between engine blocks, conformance/live.json
+forbid shared vector of a live limiter -> live vector -- GLOSSARY.md: the limiter's settings changed between engine blocks and the parameters stamped inside them, conformance/live.json
+forbid Shared vector of a live limiter -> Live vector -- GLOSSARY.md: the limiter's settings changed between engine blocks and the parameters stamped inside them, conformance/live.json
 
 forbid record spent -> spent record -- GLOSSARY.md: the record of the versions spent on `main`
 forbid Record spent -> Spent record -- GLOSSARY.md: the record of the versions spent on `main`

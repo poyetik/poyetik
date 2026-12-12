@@ -44,8 +44,9 @@ usage: audio-cli <command>
                       <record>, the spent record, at the versions both hold;
                       fails a case whose render replaced a non-finite sample,
                       even when its hash matches its reference; and, when
-                      <dir>/live.json is present (the live vector of
-                      the limiter's settings and a box's parameters), its
+                      <dir>/live.json is present (the live vector: the
+                      limiter's settings changed between engine blocks,
+                      the boxes' parameters stamped inside them), its
                       render in every format with
                       <dir>/live-references.json, which fails alone
   bless <dir> [--case-changed <name>]... [--live-changed]

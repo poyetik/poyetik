@@ -1608,7 +1608,8 @@ fn hash_of(
     reason = "the vector read whole, its control and its hashes in one place"
 )]
 fn renders_the_live_vector_with_its_hashes() {
-    // The live vector, the limiter's settings changed between engine blocks
+    // The live vector, the limiter's settings changed between engine blocks and the
+    // oscillator's frequency stamped at frames inside them
     // (`conformance/live.json`: lookaheads set while it limits, held pending, a
     // ceiling raised over the signal, so that it rests and takes the last one, longer and
     // shorter, each pending then taken; two lookaheads set between the same blocks, and one
@@ -1793,7 +1794,10 @@ fn renders_the_live_vector_with_its_hashes() {
     let raised = changes
         .iter()
         .find(|(_, change)| {
-            matches!(change, LiveChange::Limiter(settings) if settings.ceiling() == Binary64::new(0.0))
+            matches!(
+                change,
+                LiveChange::Limiter(settings) if settings.ceiling() == Binary64::new(0.0)
+            )
         })
         .map(|(block, _)| *block)
         .expect("a ceiling raised to 0 dBTP");

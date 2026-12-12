@@ -241,6 +241,9 @@ enum CurveCode {
 
 /// How a box's outputs depend on its inputs of the same frame, for delay-free loops
 /// (decision 3).
+///
+/// A description gives it as a code: 0 to 2 for these, [`RESERVED_RESPONSES`] refused as
+/// reserved, any other as unknown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Response {
