@@ -6005,11 +6005,46 @@ fn bless_from_nothing_or_of_a_battery_holds_the_live_hashes_too() {
     assert_eq!(after, unblessed, "nothing written");
 }
 
+/// Whether a live vector of at most `max_bytes` bytes can hold `changes` parameter changes
+/// of the parameter `name`, each written in its shortest form (box 0, block 0, frame 0, value
+/// 0, no ramp, a comma after it): a lower bound of their bytes, the rest of the vector apart.
+fn changes_fit(changes: usize, name: &str, max_bytes: usize) -> bool {
+    let shortest =
+        format!(r#"{{"block":0,"param":{{"box":0,"name":"{name}","frame":0,"value":0}}}},"#);
+    changes.saturating_mul(shortest.len()) <= max_bytes
+}
+
+#[test]
+fn holds_too_few_bytes_for_the_changes_that_fill_the_queue() {
+    // A live vector cannot hold the changes that fill the engine's queue and one more, for
+    // the parameter of every built-in box type, so the queue's refusal is reached through
+    // `apply` (`passes_on_the_engines_refusal_of_a_change_past_its_queue`), never through a
+    // vector; a parameter named "mix" would fit, the cheat this test refuses.
+    let one_past = audio_host::MAX_PENDING_CHANGES + 1;
+    assert!(
+        changes_fit(one_past, "mix", super::cli::MAX_LIVE_BYTES),
+        "a three-letter name fits: the computation can say so"
+    );
+    for spec in audio_boxes::registry() {
+        for param in spec.params() {
+            assert!(
+                !changes_fit(one_past, param.name(), super::cli::MAX_LIVE_BYTES),
+                "{one_past} changes of {:?} of {} fit in a live vector: test the queue's refusal \
+                 through a vector read from a file, through `check` and `bless`, with the \
+                 engine's words",
+                param.name(),
+                spec.name()
+            );
+        }
+    }
+}
+
 #[test]
 fn passes_on_the_engines_refusal_of_a_change_past_its_queue() {
-    // A vector holds at most 65,536 bytes, too few for the 1025 changes of one block that
-    // fill the engine's queue, so the reader's refusal is reached through `apply` itself:
-    // 1024 changes queued, the next refused with the engine's words.
+    // A live vector cannot hold the changes that fill the engine's queue and one more
+    // (`holds_too_few_bytes_for_the_changes_that_fill_the_queue`), so the reader's refusal
+    // is reached through `apply` itself: the queue filled, the next change refused with the
+    // engine's words.
     let mut engine = audio_host::Engine::<{ audio_core::BLOCK_SIZE }>::new(
         PATCH.as_bytes(),
         48_000,
