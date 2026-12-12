@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-12
+
 ### Added
 
 - The roadmap page's tallies (Later, Next, In progress, Done) link to their columns, so that on a phone, where the columns stack, In progress is reached past the whole backlog without scrolling; no script, and the columns keep their order, the one a keyboard and a screen reader follow. Each link has the focus ring of the page's toggles.
