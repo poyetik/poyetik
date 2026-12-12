@@ -94,3 +94,4 @@ retire `the first cable's samples, then each other added` -- the engine sums thr
 retire `the first cable's sample then each other` -- the oracle's test sums cables through a literal model of decision 28's order, not in sequence
 retire `live-limiter.json` -- the live vector is named for itself, not for one kind of its changes: its file is `conformance/live.json` (`LIVE_VECTOR`), each reader reading it there
 retire `live limiter's references` -- the references of the live vector are named for the vector, which also stamps parameters: `conformance/live-references.json`, the live vector's references
+retire `live limiter vector` -- the live vector is named for itself, not for one kind of its changes: `conformance/live.json`, whose hashes `bless --live-changed` writes
