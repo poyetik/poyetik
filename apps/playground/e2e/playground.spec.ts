@@ -19,7 +19,7 @@ import { SQUARE } from "../src/settings.ts";
 import { CAUSE, DRAWN_BY, FAILED, FAILURE_DETAILS as SQUARE_DETAILS, LOGGED, SWEEPING, NAMES, REMEDY, STILL, UNPLAYABLE } from "../src/Square.tsx";
 import { LOCALES, SAMPLE_RATES, TIME_ZONES } from "../test/matrix.ts";
 import { LIVE_REGIONS } from "../test/live-regions.ts";
-import { REPLACED_REPORT_SECONDS } from "@poyetik/audio-wasm/web";
+import { MAX_REPLACED_COUNT, REPLACED_REPORT_SECONDS } from "@poyetik/audio-wasm/web";
 
 /**
  * Makes every AudioContext of the page reachable by {@link suspendAudio}, counted by
@@ -72,14 +72,32 @@ async function tabTo(page: Page, target: Locator, browserName: string): Promise<
   await expect(target).toBeFocused();
 }
 
-/** The red, green and blue channels (0 to 255) of a computed CSS color, `rgb(…)` or `rgba(…)`. */
+/**
+ * The red, green and blue channels (0 to 255) of an opaque computed CSS color, `rgb(…)` or
+ * `rgba(…, 1)`.
+ * @throws {Error} naming the color, for any other: a translucent color, whose contrast depends
+ * on what shows through it, which this reading cannot know.
+ */
 function channels(color: string): [number, number, number] {
-  const match = /^rgba?\((\d+), (\d+), (\d+)/.exec(color);
+  const match = /^(?:rgb\((\d+), (\d+), (\d+)\)|rgba\((\d+), (\d+), (\d+), 1\))$/u.exec(color);
   if (match === null) {
-    throw new Error(`not an rgb color: ${color}`);
+    throw new Error(`not an opaque rgb color: ${color}`);
+  }
+  if (match[1] === undefined) {
+    return [Number(match[4]), Number(match[5]), Number(match[6])];
   }
   return [Number(match[1]), Number(match[2]), Number(match[3])];
 }
+
+test("reads only an opaque color for a contrast", () => {
+  expect([channels("rgb(1, 2, 3)"), channels("rgba(4, 5, 6, 1)")]).toStrictEqual([
+    [1, 2, 3],
+    [4, 5, 6],
+  ]);
+  for (const color of ["rgba(1, 2, 3, 0.5)", "rgba(1, 2, 3, 0)", "rgb(1, 2, 3) ", "rgb(1, 2)", "color(srgb 1 0 0)"]) {
+    expect(() => channels(color)).toThrow(new Error(`not an opaque rgb color: ${color}`));
+  }
+});
 
 /** The contrast ratio of two colors, by the WCAG 2 formula (1 to 21). */
 function contrast(first: string, second: string): number {
@@ -423,13 +441,14 @@ function refusingSound(): void {
 
 /**
  * The states the keyboard law is held in, each with its controls: the page as it opens; the
- * sound playing; the sound and the square failed (every module refused), each with its
+ * sound playing; the sound stopped after its engine replaced samples, the notice saying the
+ * widest count it can, the saturated one; the sound and the square failed (every module refused), each with its
  * details; the sound failed and the square on the CPU, saying why not on the GPU; the same
  * with the widest detail, a reason without a space; the sound failed with such a detail; a
  * browser that cannot play. A `Record`,
  * so that each is named.
  */
-const KEYBOARD_STATES: Readonly<Record<"opened" | "playing" | "both failed" | "why not the GPU" | "an unbreakable detail" | "an unbreakable sound detail" | "unsupported", { readonly controls: number; readonly expected?: RegExp; readonly reach: (page: Page) => Promise<void> }>> = {
+const KEYBOARD_STATES: Readonly<Record<"opened" | "playing" | "the widest count" | "both failed" | "why not the GPU" | "an unbreakable detail" | "an unbreakable sound detail" | "unsupported", { readonly controls: number; readonly expected?: RegExp; readonly reach: (page: Page) => Promise<void> }>> = {
   opened: {
     controls: 1,
     reach: async (page) => {
@@ -443,6 +462,18 @@ const KEYBOARD_STATES: Readonly<Record<"opened" | "playing" | "both failed" | "w
       await page.goto("./?muted");
       await page.getByRole("button", { name: "Start" }).click();
       await expect(page.getByRole("status")).toHaveText("Playing");
+    },
+  },
+  "the widest count": {
+    controls: 1,
+    reach: async (page) => {
+      await page.route("**/engine-128*.wasm", (route) => route.fulfill({ status: 200, contentType: "application/wasm", body: replacingEngine(1, 4, "saturated") }));
+      await page.goto("./?muted");
+      await page.getByRole("button", { name: "Start" }).click();
+      await expect(page.getByTestId("replaced")).toHaveText(REPLACED);
+      await page.getByRole("button", { name: "Stop" }).click();
+      await expect(page.getByRole("status")).toHaveText("Stopped");
+      await expect(page.getByTestId("replaced").locator("xpath=following-sibling::*[1]")).toHaveText("At least 4,294,967,295 invalid samples (not a number, or infinite), the first on channel 2 (channels counted from 1); the engine counts no further.");
     },
   },
   "both failed": {
@@ -1683,13 +1714,16 @@ const SILENT_BLOCK = FREE_ADDRESS;
  * and renders silence, one frame at a time (`engine_block_size`'s default answer, 1) on each
  * of its `outputs` channels (`engine_channels`), from {@link SILENT_BLOCK}, while its output
  * stage reports one more replaced sample at each read of its report, on channel `channel`
- * (counted from 0): what no real box makes the engine do yet, a defect of a box. Given
+ * (counted from 0): what no real box makes the engine do yet, a defect of a box; or, `saturated`,
+ * a report of the count past which the engine counts no further (`MAX_REPLACED_COUNT`) at
+ * every read. Given
  * channel 1 of 4 channels, every plausible misreading of the page shows another number than
  * the right one, "channel 2": the channel count or the last channel counted from 1 (4), the
  * last channel counted from 0 (3), the raw channel (1).
  */
-function replacingEngine(channel: number, outputs: number): Buffer {
-  const functions = engineFunctions({ engine_process: { i32: SILENT_BLOCK }, engine_replaced: { countingReport: [7, 0, channel] }, engine_channels: { i32: outputs } });
+function replacingEngine(channel: number, outputs: number, saturated?: "saturated"): Buffer {
+  const report = saturated === undefined ? { countingReport: [7, 0, channel] as const } : { report: [MAX_REPLACED_COUNT, 7, 0, channel] as const };
+  const functions = engineFunctions({ engine_process: { i32: SILENT_BLOCK }, engine_replaced: report, engine_channels: { i32: outputs } });
   return Buffer.from(handMadeBytes({ memory: true, functions }));
 }
 
@@ -1813,6 +1847,20 @@ async function nextReport(page: Page, last: Report): Promise<Report> {
   return report;
 }
 
+/**
+ * Audits the report of replaced samples in the state the page is in: the sentence of the live
+ * region and the notice after it each against the page at least 4.5:1 (WCAG 1.4.3), and axe
+ * finding nothing.
+ */
+async function auditsTheReport(page: Page): Promise<void> {
+  const region = page.getByTestId("replaced");
+  for (const shown of [region.getByText(REPLACED), region.locator("xpath=following-sibling::*[1]")]) {
+    const colors = await shown.evaluate((element) => ({ text: getComputedStyle(element).color, page: getComputedStyle(document.documentElement).backgroundColor }));
+    expect(contrast(colors.text, colors.page)).toBeGreaterThanOrEqual(4.5);
+  }
+  expect((await new AxeBuilder({ page }).analyze()).violations).toStrictEqual([]);
+}
+
 /** The count past which `grouped` writes a group separator, the notice then showing it. */
 const GROUPED_FROM = 1000;
 
@@ -1857,18 +1905,14 @@ test("says once per start that the engine replaced invalid samples, the count be
   const noticed = (await recorded(page, "noticed")).map((text) => String(text));
   const told = noticed.map((text) => (noticePattern("So far", "1").test(text) ? "one" : noticePattern("So far").test(text) ? "more" : text));
   expect(told).toStrictEqual(["one", ...noticed.slice(1).map(() => "more")]);
-  // Its text against the page: at least 4.5:1 (WCAG 1.4.3), as each paragraph of the region.
-  for (const shown of [notice, page.getByTestId("replaced").getByText(REPLACED)]) {
-    const colors = await shown.evaluate((element) => ({ text: getComputedStyle(element).color, page: getComputedStyle(document.documentElement).backgroundColor }));
-    expect(contrast(colors.text, colors.page)).toBeGreaterThanOrEqual(4.5);
-  }
-  expect((await new AxeBuilder({ page }).analyze()).violations).toStrictEqual([]);
+  await auditsTheReport(page);
   // Announced once: one region, one paragraph, kept while the count grew.
   expect(await recorded(page, "said")).toStrictEqual(["r1:-:", `r1:p1:${REPLACED}`]);
   // Stopped, the count is a lower bound, and nothing more is announced.
   await page.getByRole("button", { name: "Stop" }).click();
   await expect(page.getByRole("status")).toHaveText("Stopped");
   await expect(page.getByText(noticePattern("At least"))).toHaveCount(1);
+  await auditsTheReport(page);
   expect(await recorded(page, "said")).toStrictEqual(["r1:-:", `r1:p1:${REPLACED}`]);
   // Started again: the last start's report forgotten, the sentence announced once more.
   await page.getByRole("button", { name: "Start" }).click();
@@ -1877,6 +1921,7 @@ test("says once per start that the engine replaced invalid samples, the count be
   // every browser project, 2026-12-12).
   expect(served, "the hand-made module was served once, for both starts").toBe(1);
   await expect(page.getByTestId("replaced")).toHaveText(REPLACED);
+  await auditsTheReport(page);
   const again = ["r1:-:", `r1:p1:${REPLACED}`, "r1:-:", `r1:p2:${REPLACED}`];
   await expect.poll(() => recorded(page, "said")).toStrictEqual(again);
   // The recorder sees what it asserts absent: a paragraph replaced by an equal one, then the
