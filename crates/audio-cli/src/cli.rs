@@ -44,7 +44,8 @@ usage: audio-cli <command>
                       fails a case whose render replaced a non-finite sample,
                       even when its hash matches its reference; and, when
                       <dir>/live.json is present (the live vector of
-                      the limiter's settings), its render in every format with
+                      the limiter's settings and a box's parameters), its
+                      render in every format with
                       <dir>/live-references.json, which fails alone
   bless <dir> [--case-changed <name>]... [--live-changed]
         [--spent <record>] [--battery-changed] [--from-nothing]
@@ -795,15 +796,68 @@ struct LiveOutput {
     limiter: LiveSettings,
 }
 
-/// A change of the live vector: the settings set before the block `block` of the default
-/// engine block, counted from 0.
+/// A parameter's change in the live vector: the value stamped for the parameter `name` of
+/// the box `node` at the frame `frame` of its change's block, ramping over `ramp`
+/// microseconds, or, absent, its parameter's own ramp (`audio_host::Engine::change`).
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LiveParam {
+    /// The box, by its id in the patch.
+    #[serde(rename = "box")]
+    node: u32,
+    /// The parameter, by its name.
+    name: String,
+    /// Its frame inside its block, from 0 to the block's last ([`live_blocks`]).
+    frame: u64,
+    /// The value stamped.
+    value: f64,
+    /// Its ramp, in microseconds: none written, its parameter's own (never `null`).
+    #[serde(default, deserialize_with = "present")]
+    ramp: Option<u64>,
+}
+
+/// A value written in a live vector, never `null`: a field that may be absent is `None` only
+/// when absent, so that each reader of the vector accepts one spelling.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+/// A change of the live vector, made before the block `block` of the default engine block,
+/// counted from 0: the limiter's settings set, or a parameter's change stamped, exactly one.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LiveChange {
     /// The block.
     block: u64,
-    /// The settings set.
-    limiter: LiveSettings,
+    /// The limiter's settings set.
+    #[serde(default, deserialize_with = "present")]
+    limiter: Option<LiveSettings>,
+    /// The parameter's change stamped.
+    #[serde(default, deserialize_with = "present")]
+    param: Option<LiveParam>,
+}
+
+/// What a change of the live vector does, read: the limiter's settings set, or a parameter's
+/// change stamped at the absolute frame `frame`.
+#[derive(Debug, Clone, Copy)]
+enum Made {
+    /// The limiter's settings.
+    Limiter(audio_core::LimiterSettings),
+    /// A parameter's change.
+    Param {
+        /// The parameter.
+        handle: audio_host::ParamHandle,
+        /// Its absolute frame.
+        frame: u64,
+        /// Its value.
+        value: f64,
+        /// Its ramp, in microseconds, or its parameter's own.
+        ramp: Option<u64>,
+    },
 }
 
 /// The live vector, as its file holds it.
@@ -824,14 +878,18 @@ struct LiveVector {
 }
 
 /// The blocks of the default engine block a live vector of `frames` frames renders, whose
-/// changes are at the blocks `at`, in their order.
+/// changes are at the blocks `at`, in their order, each with the frame inside its block of a
+/// parameter's change, none for the limiter's.
 ///
 /// # Errors
 ///
 /// Returns why not: frames that are not a positive multiple of the block or are above
 /// [`MAX_FRAMES`] (the longest case), a change at or past the end, or after one at a later
-/// block.
-pub(crate) fn live_blocks(frames: u64, at: impl IntoIterator<Item = u64>) -> Result<u64, String> {
+/// block, or a parameter's change at a frame past its block.
+pub(crate) fn live_blocks(
+    frames: u64,
+    at: impl IntoIterator<Item = (u64, Option<u64>)>,
+) -> Result<u64, String> {
     let block = u64::try_from(audio_core::BLOCK_SIZE).unwrap_or(u64::MAX);
     let longest = u64::try_from(MAX_FRAMES).unwrap_or(u64::MAX);
     let blocks = frames.checked_div(block).unwrap_or(0);
@@ -844,7 +902,7 @@ pub(crate) fn live_blocks(frames: u64, at: impl IntoIterator<Item = u64>) -> Res
         return Err(format!("frames must be at most {longest}, got {frames}"));
     }
     let mut earlier = 0;
-    for change in at {
+    for (change, frame) in at {
         if change >= blocks {
             return Err(format!(
                 "a change at block {change}, past the end of its {blocks} blocks"
@@ -855,9 +913,72 @@ pub(crate) fn live_blocks(frames: u64, at: impl IntoIterator<Item = u64>) -> Res
                 "a change at block {change} after one at block {earlier}, out of order"
             ));
         }
+        if let Some(frame) = frame.filter(|frame| *frame >= block) {
+            return Err(format!(
+                "a parameter's change at frame {frame} of block {change}, past its {block} frames"
+            ));
+        }
         earlier = change;
     }
     Ok(blocks)
+}
+
+/// What the live vector's `change` does in `engine`: the limiter's settings, checked against
+/// their ranges, or a parameter's change, its box and parameter found in the engine's patch
+/// and its frame made absolute.
+///
+/// # Errors
+///
+/// Returns why not: a change of both kinds or of neither, settings out of their ranges, or a
+/// parameter of no box of the patch, by its box and name.
+fn made<const N: usize>(
+    change: &LiveChange,
+    engine: &audio_host::Engine<N>,
+) -> Result<Made, String> {
+    match (&change.limiter, &change.param) {
+        (Some(settings), None) => Ok(Made::Limiter(settings.settings()?)),
+        (None, Some(param)) => {
+            let handle = engine
+                .param(audio_core::NodeId(param.node), &param.name)
+                .ok_or_else(|| {
+                    format!(
+                        "a change of a parameter of no box of the patch, {:?} of box {}",
+                        param.name, param.node
+                    )
+                })?;
+            let block = u64::try_from(N).unwrap_or(u64::MAX);
+            Ok(Made::Param {
+                handle,
+                frame: change
+                    .block
+                    .saturating_mul(block)
+                    .saturating_add(param.frame),
+                value: param.value,
+                ramp: param.ramp,
+            })
+        }
+        _ => Err("a change sets either the limiter or a parameter, exactly one".to_owned()),
+    }
+}
+
+/// Makes `change` in `engine`: sets the limiter's settings, or stamps a parameter's change.
+///
+/// # Errors
+///
+/// Returns why the engine refuses it: settings above the stage's maximum lookahead, or a
+/// queue of changes full.
+fn make<const N: usize>(engine: &mut audio_host::Engine<N>, change: Made) -> Result<(), String> {
+    match change {
+        Made::Limiter(settings) => engine.set_limiter(settings),
+        Made::Param {
+            handle,
+            frame,
+            value,
+            ramp,
+        } => engine
+            .change(handle, frame, value, ramp)
+            .map_err(|why| why.to_string()),
+    }
 }
 
 /// The hash of the live vector of `dir` in each render format, rendered natively through the
@@ -889,7 +1010,10 @@ fn live_hashes(
     }
     let blocks = live_blocks(
         vector.frames,
-        vector.changes.iter().map(|change| change.block),
+        vector
+            .changes
+            .iter()
+            .map(|change| (change.block, change.param.as_ref().map(|param| param.frame))),
     )
     .map_err(|why| invalid(&why))?;
     let detector = audio_core::Detector::ALL
@@ -908,12 +1032,6 @@ fn live_hashes(
             .settings()
             .map_err(|why| invalid(&why))?,
     ));
-    let changes = vector
-        .changes
-        .iter()
-        .map(|change| Ok((change.block, change.limiter.settings()?)))
-        .collect::<Result<Vec<_>, String>>()
-        .map_err(|why| invalid(&why))?;
     let patch_path = dir.join("patches").join(format!("{}.json", vector.patch));
     let patch_text = read(files, &patch_path, MAX_PATCH_BYTES)?;
     let rate = SampleRate::new(vector.sample_rate).map_err(|error| invalid(&error))?;
@@ -926,12 +1044,16 @@ fn live_hashes(
             stage,
         )
         .map_err(|why| invalid(&why))?;
+        let changes = vector
+            .changes
+            .iter()
+            .map(|change| Ok((change.block, made(change, &engine)?)))
+            .collect::<Result<Vec<_>, String>>()
+            .map_err(|why| invalid(&why))?;
         let (mut wide, mut narrow) = (Vec::new(), Vec::new());
         for at in 0..blocks {
-            for (_, settings) in changes.iter().filter(|(change, _)| *change == at) {
-                engine
-                    .set_limiter(*settings)
-                    .map_err(|why| invalid(&format!("block {at}: {why}")))?;
+            for (_, change) in changes.iter().filter(|(change, _)| *change == at) {
+                make(&mut engine, *change).map_err(|why| invalid(&format!("block {at}: {why}")))?;
             }
             match engine.process() {
                 audio_host::Blocks::Binary64(channels) => {

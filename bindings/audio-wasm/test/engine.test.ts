@@ -3,7 +3,7 @@ import { ABI_VERSION, DEFAULT_LIMITER, DETECTORS, EngineTrap, MAX_LOOKAHEAD, MAX
 import { DEFAULT_ENGINE_BLOCK, ENGINE_BLOCKS } from "../ts/blocks.ts";
 import { interleave, interleave64, renderHash, STRICT } from "../ts/hash.ts";
 import { Counted, created } from "./counted.ts";
-import { CORPUS, FULL_SCALE_PEAK, IEEE_SUBNORMALS, INVALID_LIVE, LIVE_VECTOR, liveRefusal, engineFunctions, HOST_BUFFER_SIZES, FUNCTIONS, oscillators, PATCH_NAMES, PRECISION_NAMES, REFERENCES, SAMPLE_RATES, SILENT_PATCH, SINE_PATCH, UNKNOWN_BOX, handMadeModule, NAN_BITS, REPORT_ADDRESS, type HandMadeFunction, reference, wasmBytes, wasmBytesOf, type CorpusCase } from "./fixtures.ts";
+import { CORPUS, FULL_SCALE_PEAK, IEEE_SUBNORMALS, INVALID_LIVE, LIVE_VECTOR, liveRefusal, engineFunctions, HOST_BUFFER_SIZES, FUNCTIONS, oscillators, PATCH_NAMES, PRECISION_NAMES, REFERENCES, SAMPLE_RATES, SILENT_PATCH, SINE_PATCH, UNKNOWN_BOX, handMadeModule, NAN_BITS, REPORT_ADDRESS, type HandMadeFunction, type LiveStamp, reference, wasmBytes, wasmBytesOf, type CorpusCase } from "./fixtures.ts";
 
 /** The built engine module, compiled once and instantiated afresh by every test. */
 const module = new WebAssembly.Module(wasmBytes());
@@ -52,7 +52,13 @@ async function liveHash(format: RenderFormat): Promise<string> {
   const blocks = frames / DEFAULT_ENGINE_BLOCK;
   const changed = (live: WasmEngine<Float64Array> | WasmEngine<Float32Array>, block: number): void => {
     for (const change of changes.filter((each) => each.block === block)) {
-      live.setLimiter(change.limiter);
+      if (change.kind === "limiter") {
+        live.setLimiter(change.limiter);
+      } else {
+        const handle = live.param(change.box, new TextEncoder().encode(change.name));
+        const at = BigInt(block * DEFAULT_ENGINE_BLOCK + change.frame);
+        live.change(handle, at, change.value, change.ramp === undefined ? undefined : BigInt(change.ramp));
+      }
     }
   };
   if (format === "binary64") {
@@ -161,12 +167,14 @@ describe("WasmEngine", () => {
     expect([...REFERENCES.keys()].sort()).toStrictEqual(names);
   });
 
-  test.each(RENDER_FORMATS)("renders the live vector of limiter settings in %s with the hash the native engine gives", async (format) => {
+  test.each(RENDER_FORMATS)("renders the live vector of limiter settings and parameters in %s with the hash the native engine gives", async (format) => {
     // Lookaheads set while it limits, held pending and taken at its rest, longer and shorter,
-    // two set between the same blocks and one set back: the bits of `audio-host`'s native
-    // render, through its hash.
+    // two set between the same blocks and one set back, then the oscillator's frequency
+    // stamped inside blocks, ramped, at its own ramp and stepped: the bits of `audio-host`'s
+    // native render, through its hash.
     expect(Number.isInteger(LIVE_VECTOR.frames / DEFAULT_ENGINE_BLOCK)).toBe(true);
-    expect(LIVE_VECTOR.changes.length).toBeGreaterThan(0);
+    expect(LIVE_VECTOR.changes.filter(({ kind }) => kind === "limiter").length).toBeGreaterThan(0);
+    expect(LIVE_VECTOR.changes.filter(({ kind }) => kind === "param").length).toBeGreaterThan(0);
     await expect(liveHash(format)).resolves.toBe(LIVE_VECTOR.hashes[format]);
   });
 
@@ -179,13 +187,16 @@ describe("WasmEngine", () => {
       "change-past-the-end": "a change at block 4294967296, past the end of its 10 blocks",
       "changes-out-of-order": "a change at block 2 after one at block 3, out of order",
       "frames-above-the-limit": "frames must be at most 536870912, got 536870976",
+      "param-frame-past-its-block": "a parameter's change at frame 64 of block 3, past its 64 frames",
     };
     expect(INVALID_LIVE.map(({ name }) => name)).toStrictEqual(Object.keys(reasons));
-    for (const { name, frames, blocks } of INVALID_LIVE) {
-      expect(liveRefusal(frames, blocks), name).toBe(reasons[name]);
+    for (const { name, frames, stamps } of INVALID_LIVE) {
+      expect(liveRefusal(frames, stamps), name).toBe(reasons[name]);
     }
-    expect(liveRefusal(536_870_912, [0, 8_388_607, 8_388_607])).toBeUndefined();
-    expect(liveRefusal(536_870_912, [8_388_608])).toBe("a change at block 8388608, past the end of its 8388608 blocks");
+    const limiter = (block: number): LiveStamp => ({ block, frame: undefined });
+    expect(liveRefusal(536_870_912, [limiter(0), { block: 8_388_607, frame: 63 }, limiter(8_388_607)])).toBeUndefined();
+    expect(liveRefusal(640, [{ block: 9, frame: 64 }])).toBe("a parameter's change at frame 64 of block 9, past its 64 frames");
+    expect(liveRefusal(536_870_912, [limiter(8_388_608)])).toBe("a change at block 8388608, past the end of its 8388608 blocks");
   });
 
   test("renders the corpus through every detector of the engine, by name", () => {

@@ -1307,29 +1307,78 @@ fn live_settings(settings: &serde_json::Value) -> audio_core::LimiterSettings {
     .expect("settings within their ranges")
 }
 
-/// The changes of the live vector `vector`, each with the block it is set before and its
-/// settings, as written.
-fn live_changes(vector: &serde_json::Value) -> Vec<(u64, audio_core::LimiterSettings)> {
+/// A change of the live vector, as written: the limiter's settings, or a parameter's change
+/// (its box, its name, its frame inside its block, its value and its ramp in microseconds,
+/// none for its parameter's own).
+#[derive(Debug, Clone)]
+enum LiveChange {
+    /// The limiter's settings.
+    Limiter(audio_core::LimiterSettings),
+    /// A parameter's change.
+    Param(u32, alloc::string::String, u64, f64, Option<u64>),
+}
+
+/// The changes of the live vector `vector`, each with the block it is set before, as
+/// written: its keys exactly `block` and one of `limiter` and `param`, a parameter's change
+/// with its ramp or without it.
+fn live_changes(vector: &serde_json::Value) -> Vec<(u64, LiveChange)> {
     vector["changes"]
         .as_array()
         .expect("a list of changes")
         .iter()
         .map(|change| {
+            let block = change["block"].as_u64().expect("a block");
             let change_keys = keys_of(change);
-            assert_eq!(change_keys, ["block", "limiter"], "the keys of a change");
+            if change_keys == ["block", "limiter"] {
+                return (
+                    block,
+                    LiveChange::Limiter(live_settings(&change["limiter"])),
+                );
+            }
+            assert_eq!(change_keys, ["block", "param"], "the keys of a change");
+            let param = &change["param"];
+            let param_keys = keys_of(param);
+            assert!(
+                param_keys == ["box", "frame", "name", "ramp", "value"]
+                    || param_keys == ["box", "frame", "name", "value"],
+                "the keys of a parameter's change: {param_keys:?}"
+            );
+            let ramp = (param_keys.len() == 5).then(|| param["ramp"].as_u64().expect("a ramp"));
             (
-                change["block"].as_u64().expect("a block"),
-                live_settings(&change["limiter"]),
+                block,
+                LiveChange::Param(
+                    u32::try_from(param["box"].as_u64().expect("a box")).expect("32 bits"),
+                    param["name"].as_str().expect("a name").into(),
+                    param["frame"].as_u64().expect("a frame"),
+                    param["value"].as_f64().expect("a value"),
+                    ramp,
+                ),
             )
         })
         .collect()
 }
 
+/// The block of each change of `changes` and, for a parameter's change, its frame inside it.
+fn live_stamps(changes: &[(u64, LiveChange)]) -> Vec<(u64, Option<u64>)> {
+    changes
+        .iter()
+        .map(|(block, change)| {
+            let frame = match change {
+                LiveChange::Limiter(_) => None,
+                LiveChange::Param(_, _, frame, _, _) => Some(*frame),
+            };
+            (*block, frame)
+        })
+        .collect()
+}
+
 /// Why a live vector of `frames` frames, its changes at the blocks `at` of [`LIVE_BLOCK`]
-/// frames, is refused, as `audio-cli` and `@poyetik/audio-wasm`'s tests refuse it (the
-/// shared corpus `conformance/invalid/live/`): frames above 2^29 (the longest case), a
-/// change at or past the end, or after one at a later block; none when it is taken.
-fn live_refusal(frames: u64, at: &[u64]) -> Option<alloc::string::String> {
+/// frames, each with the frame inside its block of a parameter's change, is refused, as
+/// `audio-cli` and `@poyetik/audio-wasm`'s tests refuse it (the shared corpus
+/// `conformance/invalid/live/`): frames above 2^29 (the longest case), a change at or past
+/// the end, or after one at a later block, or a parameter's change at a frame past its
+/// block; none when it is taken.
+fn live_refusal(frames: u64, at: &[(u64, Option<u64>)]) -> Option<alloc::string::String> {
     if frames > 536_870_912 {
         return Some(alloc::format!(
             "frames must be at most 536870912, got {frames}"
@@ -1337,7 +1386,7 @@ fn live_refusal(frames: u64, at: &[u64]) -> Option<alloc::string::String> {
     }
     let blocks = usize::try_from(frames).unwrap_or(usize::MAX) / LIVE_BLOCK;
     let mut earlier = 0;
-    for block in at.iter().copied() {
+    for (block, frame) in at.iter().copied() {
         if usize::try_from(block).unwrap_or(usize::MAX) >= blocks {
             return Some(alloc::format!(
                 "a change at block {block}, past the end of its {blocks} blocks"
@@ -1346,6 +1395,14 @@ fn live_refusal(frames: u64, at: &[u64]) -> Option<alloc::string::String> {
         if block < earlier {
             return Some(alloc::format!(
                 "a change at block {block} after one at block {earlier}, out of order"
+            ));
+        }
+        if let Some(frame) =
+            frame.filter(|frame| usize::try_from(*frame).unwrap_or(usize::MAX) >= LIVE_BLOCK)
+        {
+            return Some(alloc::format!(
+                "a parameter's change at frame {frame} of block {block}, past its {LIVE_BLOCK} \
+                 frames"
             ));
         }
         earlier = block;
@@ -1388,13 +1445,15 @@ fn hash_of(
     clippy::too_many_lines,
     reason = "the vector read whole, its control and its hashes in one place"
 )]
-fn renders_the_live_limiter_vector_with_its_hashes() {
+fn renders_the_live_vector_with_its_hashes() {
     // The live vector, the limiter's settings changed between engine blocks
     // (`conformance/live.json`: lookaheads set while it limits, held pending, a
     // ceiling raised over the signal, so that it rests and takes the last one, longer and
     // shorter, each pending then taken; two lookaheads set between the same blocks, and one
     // set back, which drops the one pending; a ceiling, a release and an adaptivity changed
-    // with the lookahead and between; each regime asserted by its pending trace), read whole,
+    // with the lookahead and between; each regime asserted by its pending trace; then the
+    // oscillator's frequency stamped inside blocks, ramped, at its own ramp and stepped, one
+    // in the block of a limiter's change, its effect asserted by a control), read whole,
     // its keys exactly these: rendered natively through the safe engine in blocks of the
     // default size in every render format, each render's hash is the one
     // `conformance/live-references.json` holds (`audio-cli bless` writes it, `audio-cli
@@ -1428,19 +1487,16 @@ fn renders_the_live_limiter_vector_with_its_hashes() {
         0,
         "whole blocks"
     );
-    let changes: Vec<(usize, audio_core::LimiterSettings)> = live_changes(&vector)
-        .into_iter()
-        .map(|(block, settings)| (usize::try_from(block).expect("a block"), settings))
-        .collect();
-    let set_before: Vec<u64> = live_changes(&vector)
-        .iter()
-        .map(|(block, _)| *block)
-        .collect();
+    let written = live_changes(&vector);
     assert_eq!(
-        live_refusal(frames, &set_before),
+        live_refusal(frames, &live_stamps(&written)),
         None,
         "a valid live vector"
     );
+    let changes: Vec<(usize, LiveChange)> = written
+        .into_iter()
+        .map(|(block, change)| (usize::try_from(block).expect("a block"), change))
+        .collect();
     let rendered = usize::try_from(frames).expect("frames") / LIVE_BLOCK;
     let output = &vector["output"];
     let output_keys = keys_of(output);
@@ -1477,26 +1533,45 @@ fn renders_the_live_limiter_vector_with_its_hashes() {
         "one hash per render format"
     );
     let sample_rate = SampleRate::new(rate).expect("a rate of the engine");
-    // Its render in `format`, each change's lookahead replaced by the first one if `kept`.
-    let render = |format: RenderFormat, kept: bool| {
+    // Its render in `format`, each change's lookahead replaced by the first one if `kept`,
+    // and its parameters' changes left out if `still`.
+    let render = |format: RenderFormat, kept: bool, still: bool| {
         let mut engine =
             Engine::<LIVE_BLOCK>::new(&patch, rate, format, stage).expect("a valid patch");
         let mut bits = Vec::new();
         let mut pending = Vec::new();
         for block in 0..rendered {
-            for (_, settings) in changes.iter().filter(|(at, _)| *at == block) {
-                let settings = if kept {
-                    settings
-                        .with_lookahead(live_settings(&output["limiter"]).lookahead())
-                        .expect("in range")
-                } else {
-                    *settings
-                };
-                assert_eq!(
-                    engine.set_limiter(settings),
-                    Ok(()),
-                    "{format}: block {block}"
-                );
+            for (_, change) in changes.iter().filter(|(at, _)| *at == block) {
+                match change {
+                    LiveChange::Limiter(settings) => {
+                        let settings = if kept {
+                            settings
+                                .with_lookahead(live_settings(&output["limiter"]).lookahead())
+                                .expect("in range")
+                        } else {
+                            *settings
+                        };
+                        assert_eq!(
+                            engine.set_limiter(settings),
+                            Ok(()),
+                            "{format}: block {block}"
+                        );
+                    }
+                    LiveChange::Param(node, name, frame, value, ramp) => {
+                        if still {
+                            continue;
+                        }
+                        let handle = engine
+                            .param(audio_core::NodeId(*node), name)
+                            .expect("a parameter of the patch");
+                        let at = u64::try_from(block * LIVE_BLOCK).expect("64 bits") + frame;
+                        assert_eq!(
+                            engine.change(handle, at, *value, *ramp),
+                            Ok(()),
+                            "{format}: block {block}"
+                        );
+                    }
+                }
             }
             bits.push(interleaved(engine.process()));
             pending.push(engine.pending_lookahead().map(Binary64::raw));
@@ -1508,8 +1583,8 @@ fn renders_the_live_limiter_vector_with_its_hashes() {
     // (each lookahead set before it, as the signal is limited, held pending; taken at once,
     // it would change the next block), and other blocks after it (the lookahead taken at the
     // limiter's rest changes the limited blocks after it).
-    let (live, _, trace) = render(RenderFormat::Binary64, false);
-    let (unchanged, _, _) = render(RenderFormat::Binary64, true);
+    let (live, _, trace) = render(RenderFormat::Binary64, false, false);
+    let (unchanged, _, _) = render(RenderFormat::Binary64, true, false);
     // Its regimes, read after each block (`Engine::pending_lookahead`): 5 ms pending from
     // block 10, replaced at 12 by 2 ms (0.5 then 2 ms set between the same blocks), taken at
     // the rest after the ceiling raised at 20, longer; 4.9 ms pending from 140, dropped by the
@@ -1538,7 +1613,9 @@ fn renders_the_live_limiter_vector_with_its_hashes() {
     let first_set = changes.first().map(|(block, _)| *block).expect("a change");
     let raised = changes
         .iter()
-        .find(|(_, settings)| settings.ceiling() == Binary64::new(0.0))
+        .find(|(_, change)| {
+            matches!(change, LiveChange::Limiter(settings) if settings.ceiling() == Binary64::new(0.0))
+        })
         .map(|(block, _)| *block)
         .expect("a ceiling raised to 0 dBTP");
     let apart = live
@@ -1549,8 +1626,27 @@ fn renders_the_live_limiter_vector_with_its_hashes() {
         apart.is_some_and(|block| block > raised) && first_set < raised,
         "first apart at {apart:?}, set first at {first_set}, raised at {raised}"
     );
+    // Its parameters' control, in bits: rendered with no parameter's change, it gives the
+    // same blocks until the block of the first, which its change at a frame inside it
+    // changes, the first after the limiter's last rest (block 349, `taken(260)`), so that the
+    // trace above holds with them or without them.
+    let (still, _, still_trace) = render(RenderFormat::Binary64, false, true);
+    let first_param = changes
+        .iter()
+        .find(|(_, change)| matches!(change, LiveChange::Param(..)))
+        .map(|(block, _)| *block)
+        .expect("a parameter's change");
+    assert!(first_param > taken(260), "after the last rest");
+    assert_eq!(still_trace, trace, "the same pending lookaheads");
+    assert_eq!(
+        live.iter()
+            .zip(&still)
+            .position(|(live, still)| live != still),
+        Some(first_param),
+        "first apart at the first parameter's change"
+    );
     for format in RenderFormat::ALL {
-        let (blocks, channels, _) = render(format, false);
+        let (blocks, channels, _) = render(format, false, false);
         let bits: Vec<u64> = blocks.into_iter().flatten().collect();
         let hash = hash_of(format, sample_rate, channels, &bits);
         assert_eq!(
@@ -1564,7 +1660,7 @@ fn renders_the_live_limiter_vector_with_its_hashes() {
 /// Each live vector of the shared rejection corpus (`conformance/invalid/live/`), by its
 /// name, and the reason every reader gives for it (`audio-cli`'s and
 /// `@poyetik/audio-wasm`'s tests hold the same reasons).
-const INVALID_LIVE: [(&str, &str); 4] = [
+const INVALID_LIVE: [(&str, &str); 5] = [
     (
         "change-at-the-end",
         "a change at block 10, past the end of its 10 blocks",
@@ -1580,6 +1676,10 @@ const INVALID_LIVE: [(&str, &str); 4] = [
     (
         "frames-above-the-limit",
         "frames must be at most 536870912, got 536870976",
+    ),
+    (
+        "param-frame-past-its-block",
+        "a parameter's change at frame 64 of block 3, past its 64 frames",
     ),
 ];
 
@@ -1611,23 +1711,30 @@ fn refuses_every_live_vector_of_the_shared_invalid_corpus() {
             &std::fs::read(dir.join(alloc::format!("{name}.json"))).expect("a vector"),
         )
         .expect("valid JSON");
-        let at: Vec<u64> = live_changes(&vector)
-            .iter()
-            .map(|(block, _)| *block)
-            .collect();
         assert_eq!(
-            live_refusal(vector["frames"].as_u64().expect("frames"), &at),
+            live_refusal(
+                vector["frames"].as_u64().expect("frames"),
+                &live_stamps(&live_changes(&vector))
+            ),
             Some(reason.to_owned()),
             "{name}"
         );
     }
     assert_eq!(
-        live_refusal(536_870_912, &[0, 8_388_607, 8_388_607]),
+        live_refusal(
+            536_870_912,
+            &[(0, None), (8_388_607, Some(63)), (8_388_607, None)]
+        ),
         None,
         "at the limits"
     );
     assert_eq!(
-        live_refusal(536_870_912, &[8_388_608]),
+        live_refusal(640, &[(9, Some(64))]),
+        Some("a parameter's change at frame 64 of block 9, past its 64 frames".to_owned()),
+        "one frame past its block"
+    );
+    assert_eq!(
+        live_refusal(536_870_912, &[(8_388_608, None)]),
         Some("a change at block 8388608, past the end of its 8388608 blocks".to_owned()),
         "one past its last block"
     );

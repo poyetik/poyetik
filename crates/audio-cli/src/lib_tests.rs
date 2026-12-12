@@ -5644,7 +5644,8 @@ fn reads_each_detector_of_a_case_by_its_name() {
 const LIVE: &str = r#"{"patch":"sine","sample_rate":48000,"frames":192,
   "output":{"mode":"protected","maximum_lookahead":1,"detector":"standard",
     "limiter":{"ceiling":-6,"lookahead":1,"release":10,"adaptivity":0.5}},
-  "changes":[{"block":1,"limiter":{"ceiling":-6,"lookahead":0.5,"release":10,"adaptivity":0.5}}]}"#;
+  "changes":[{"block":1,"limiter":{"ceiling":-6,"lookahead":0.5,"release":10,"adaptivity":0.5}},
+    {"block":2,"param":{"box":1,"name":"frequency","frame":5,"value":1000,"ramp":500}}]}"#;
 
 /// The hashes of [`LIVE`], rendered apart from `audio-cli` through `audio-host`'s engine, in
 /// the JSON `bless` writes: the names of the formats sorted, indented by two spaces.
@@ -5672,9 +5673,20 @@ fn live_references() -> String {
                 audio_host::Engine::<{ audio_core::BLOCK_SIZE }>::new(patch, 48_000, format, stage)
                     .expect("a valid patch");
             let (mut wide, mut narrow) = (Vec::new(), Vec::new());
+            let frequency = engine
+                .param(audio_core::NodeId(1), "frequency")
+                .expect("osc~'s frequency");
             for block in 0_u8..3 {
                 if block == 1 {
                     assert_eq!(engine.set_limiter(settings(0.5_f64)), Ok(()), "shrunk");
+                }
+                if block == 2 {
+                    // At frame 5 of block 2, 2 * 64 + 5, ramping over 500 microseconds.
+                    assert_eq!(
+                        engine.change(frequency, 133, 1000.0_f64, Some(500)),
+                        Ok(()),
+                        "a frequency stamped"
+                    );
                 }
                 match engine.process() {
                     audio_host::Blocks::Binary64(channels) => {
@@ -5994,12 +6006,18 @@ fn bless_from_nothing_or_of_a_battery_holds_the_live_hashes_too() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table of every fault of a live vector, each with its whole error"
+)]
 fn refuses_a_live_vector_it_cannot_render() {
     // Each fault of the live vector stops `check` and `bless` with one line naming the file:
     // a field it does not hold, a patch whose name is no case name, frames that are not
     // whole blocks, an output stage not protected, a detector the engine does not know,
     // settings out of range, a change the limiter refuses, a maximum lookahead the engine
-    // refuses, a sample rate out of its range, an unreadable vector, and no hashes beside it
+    // refuses, a sample rate out of its range, a change of both kinds or of neither, a
+    // parameter of no box of the patch by its box and by its name, a parameter's change past
+    // its block, a field written `null`, an unreadable vector, and no hashes beside it
     // (its patch: `refuses_a_live_vector_of_a_patch_missing_or_of_no_case`).
     let cases = [
         (
@@ -6045,6 +6063,33 @@ fn refuses_a_live_vector_it_cannot_render() {
         (
             LIVE.replace("\"sample_rate\":48000", "\"sample_rate\":1"),
             "invalid conf/live.json: invalid sample rate: 1 Hz (supported: 8000 to 384000 Hz)",
+        ),        (
+            LIVE.replace("\"param\":{", "\"limiter\":{\"ceiling\":-6,\"lookahead\":0.5,\"release\":10,\"adaptivity\":0.5},\"param\":{"),
+            "invalid conf/live.json: a change sets either the limiter or a parameter, exactly one",
+        ),
+        (
+            LIVE.replace("\"block\":2,\"param\":{\"box\":1,\"name\":\"frequency\",\"frame\":5,\"value\":1000,\"ramp\":500}", "\"block\":2"),
+            "invalid conf/live.json: a change sets either the limiter or a parameter, exactly one",
+        ),
+        (
+            LIVE.replace("\"box\":1", "\"box\":9"),
+            "invalid conf/live.json: a change of a parameter of no box of the patch, \"frequency\" of box 9",
+        ),
+        (
+            LIVE.replace("\"frequency\"", "\"pitch\""),
+            "invalid conf/live.json: a change of a parameter of no box of the patch, \"pitch\" of box 1",
+        ),
+        (
+            LIVE.replace("\"frame\":5", "\"frame\":64"),
+            "invalid conf/live.json: a parameter's change at frame 64 of block 2, past its 64 frames",
+        ),
+        (
+            LIVE.replace("\"ramp\":500", "\"ramp\":null"),
+            "invalid conf/live.json: invalid type: null, expected u64 at line 5 column 85",
+        ),
+        (
+            LIVE.replace("\"limiter\":{\"ceiling\":-6,\"lookahead\":0.5,\"release\":10,\"adaptivity\":0.5}}", "\"limiter\":null}"),
+            "invalid conf/live.json: invalid type: null, expected struct LiveSettings at line 4 column 38",
         ),
     ];
     for (vector, error) in cases {
@@ -6103,7 +6148,7 @@ fn refuses_a_live_vector_it_cannot_render() {
 /// Each live vector of the shared rejection corpus (`conformance/invalid/live/`), by its
 /// name, and the reason every reader gives for it (`audio-host`'s and
 /// `@poyetik/audio-wasm`'s tests hold the same reasons).
-const INVALID_LIVE: [(&str, &str); 4] = [
+const INVALID_LIVE: [(&str, &str); 5] = [
     (
         "change-at-the-end",
         "a change at block 10, past the end of its 10 blocks",
@@ -6119,6 +6164,10 @@ const INVALID_LIVE: [(&str, &str); 4] = [
     (
         "frames-above-the-limit",
         "frames must be at most 536870912, got 536870976",
+    ),
+    (
+        "param-frame-past-its-block",
+        "a parameter's change at frame 64 of block 3, past its 64 frames",
     ),
 ];
 
@@ -6176,7 +6225,10 @@ fn takes_a_live_vector_at_its_limits() {
     // block 0 is a change before the first block.
     let longest = 536_870_912_u64;
     assert_eq!(
-        super::cli::live_blocks(longest, [0, 8_388_607, 8_388_607]),
+        super::cli::live_blocks(
+            longest,
+            [(0, None), (8_388_607, Some(63)), (8_388_607, None)]
+        ),
         Ok(8_388_608),
         "2^29 frames, a change at the last block"
     );
@@ -6186,17 +6238,17 @@ fn takes_a_live_vector_at_its_limits() {
         "one block more"
     );
     assert_eq!(
-        super::cli::live_blocks(640, [9]),
+        super::cli::live_blocks(640, [(9, None)]),
         Ok(10),
         "the last of 10 blocks"
     );
     assert_eq!(
-        super::cli::live_blocks(640, [9, 10]),
+        super::cli::live_blocks(640, [(9, None), (10, None)]),
         Err("a change at block 10, past the end of its 10 blocks".to_owned()),
         "one past it"
     );
     assert_eq!(
-        super::cli::live_blocks(640, [3, 3, 2]),
+        super::cli::live_blocks(640, [(3, None), (3, None), (2, None)]),
         Err("a change at block 2 after one at block 3, out of order".to_owned()),
         "out of order"
     );
@@ -6204,6 +6256,24 @@ fn takes_a_live_vector_at_its_limits() {
         super::cli::live_blocks(64, []),
         Ok(1),
         "one block, no change"
+    );
+    assert_eq!(
+        super::cli::live_blocks(640, [(9, Some(63))]),
+        Ok(10),
+        "a parameter's change at the last frame of the last block"
+    );
+    assert_eq!(
+        super::cli::live_blocks(640, [(9, Some(64))]),
+        Err("a parameter's change at frame 64 of block 9, past its 64 frames".to_owned()),
+        "one frame past it"
+    );
+    assert_eq!(
+        super::cli::live_blocks(640, [(3, Some(u64::MAX))]),
+        Err(
+            "a parameter's change at frame 18446744073709551615 of block 3, past its 64 frames"
+                .to_owned()
+        ),
+        "the largest frame"
     );
     assert_eq!(super::cli::MAX_LIVE_BYTES, 65_536, "64 KiB");
 }

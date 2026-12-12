@@ -211,15 +211,65 @@ function liveSettings(json: unknown): LimiterSettings {
   return { ceiling: numberField(json, "ceiling"), lookahead: numberField(json, "lookahead"), release: numberField(json, "release"), adaptivity: numberField(json, "adaptivity") };
 }
 
-/** A change of the live vector: the block of the default engine block it is set before, and the limiter's settings. */
-export interface LiveChange {
-  /** The block, from 0, before which the settings are set. */
-  readonly block: number;
-  /** The limiter's settings set. */
-  readonly limiter: LimiterSettings;
+/** A change of the live vector, made before the block `block` of the default engine block: the limiter's settings set, or a parameter's change stamped. */
+export type LiveChange =
+  | {
+      /** The limiter's settings. */
+      readonly kind: "limiter";
+      /** The block, from 0, before which the settings are set. */
+      readonly block: number;
+      /** The limiter's settings set. */
+      readonly limiter: LimiterSettings;
+    }
+  | {
+      /** A parameter's change. */
+      readonly kind: "param";
+      /** The block, from 0, before which the change is stamped. */
+      readonly block: number;
+      /** The box, by its id in the patch. */
+      readonly box: number;
+      /** The parameter, by its name. */
+      readonly name: string;
+      /** Its frame inside its block. */
+      readonly frame: number;
+      /** The value stamped. */
+      readonly value: number;
+      /** Its ramp, in microseconds, or `undefined` for its parameter's own. */
+      readonly ramp: number | undefined;
+    };
+
+/** A change of the live vector read exactly: its keys `block` and one of `limiter` and `param`, a parameter's change with its ramp or without it. */
+function liveChange(json: unknown): LiveChange {
+  const block = numberField(json, "block");
+  if (typeof json === "object" && json !== null && "limiter" in json) {
+    exactKeys(json, ["block", "limiter"], "a change");
+    return { kind: "limiter", block, limiter: liveSettings(field(json, "limiter")) };
+  }
+  exactKeys(json, ["block", "param"], "a change");
+  const param = field(json, "param");
+  const withRamp = typeof param === "object" && param !== null && "ramp" in param;
+  exactKeys(param, withRamp ? ["box", "frame", "name", "ramp", "value"] : ["box", "frame", "name", "value"], "a parameter's change");
+  const name = field(param, "name");
+  if (typeof name !== "string") {
+    throw new Error("live.json: name is not a string");
+  }
+  return { kind: "param", block, box: numberField(param, "box"), name, frame: numberField(param, "frame"), value: numberField(param, "value"), ramp: withRamp ? numberField(param, "ramp") : undefined };
 }
 
-/** The live vector of the limiter's settings (`conformance/live.json`), which `audio-host`'s tests and `audio-cli` render natively. */
+/** The block of `change` and, for a parameter's change, its frame inside it. */
+function liveStamp(change: LiveChange): LiveStamp {
+  return { block: change.block, frame: change.kind === "param" ? change.frame : undefined };
+}
+
+/** A change's place in the live vector: its block, and the frame inside it of a parameter's change, `undefined` for the limiter's. */
+export interface LiveStamp {
+  /** Its block. */
+  readonly block: number;
+  /** Its frame inside its block, a parameter's change only. */
+  readonly frame: number | undefined;
+}
+
+/** The live vector of the limiter's settings and a box's parameters (`conformance/live.json`), which `audio-host`'s tests and `audio-cli` render natively. */
 export interface LiveVector {
   /** The bytes of its patch, one of the corpus, unchanged. */
   readonly patch: Uint8Array;
@@ -236,31 +286,34 @@ export interface LiveVector {
 }
 
 /**
- * Why a live vector of `frames` frames, its changes at the blocks `blocks`, is refused, as
- * `audio-cli` and `audio-host`'s tests refuse it (the shared corpus
- * `conformance/invalid/live/`): frames above 2^29 (the longest case), a change at or past
- * the end, or after one at a later block; `undefined` when it is taken.
+ * Why a live vector of `frames` frames, its changes at `stamps`, is refused, as `audio-cli`
+ * and `audio-host`'s tests refuse it (the shared corpus `conformance/invalid/live/`): frames
+ * above 2^29 (the longest case), a change at or past the end, or after one at a later block,
+ * or a parameter's change at a frame past its block; `undefined` when it is taken.
  */
-export function liveRefusal(frames: number, blocks: readonly number[]): string | undefined {
+export function liveRefusal(frames: number, stamps: readonly LiveStamp[]): string | undefined {
   if (frames > 536_870_912) {
     return `frames must be at most 536870912, got ${String(frames)}`;
   }
   const count = Math.floor(frames / DEFAULT_ENGINE_BLOCK);
   let earlier = 0;
-  for (const block of blocks) {
+  for (const { block, frame } of stamps) {
     if (block >= count) {
       return `a change at block ${String(block)}, past the end of its ${String(count)} blocks`;
     }
     if (block < earlier) {
       return `a change at block ${String(block)} after one at block ${String(earlier)}, out of order`;
     }
+    if (frame !== undefined && frame >= DEFAULT_ENGINE_BLOCK) {
+      return `a parameter's change at frame ${String(frame)} of block ${String(block)}, past its ${String(DEFAULT_ENGINE_BLOCK)} frames`;
+    }
     earlier = block;
   }
   return undefined;
 }
 
-/** Each live vector of the shared rejection corpus (`conformance/invalid/live/`), by its name without `.json`, sorted: its frames and the blocks of its changes. */
-export const INVALID_LIVE: readonly { readonly name: string; readonly frames: number; readonly blocks: readonly number[] }[] = readdirSync(new URL("invalid/live/", CONFORMANCE))
+/** Each live vector of the shared rejection corpus (`conformance/invalid/live/`), by its name without `.json`, sorted: its frames and the places of its changes. */
+export const INVALID_LIVE: readonly { readonly name: string; readonly frames: number; readonly stamps: readonly LiveStamp[] }[] = readdirSync(new URL("invalid/live/", CONFORMANCE))
   .sort()
   .map((file: string) => {
     const json: unknown = JSON.parse(readFileSync(new URL(`invalid/live/${file}`, CONFORMANCE), "utf8"));
@@ -268,7 +321,7 @@ export const INVALID_LIVE: readonly { readonly name: string; readonly frames: nu
     if (!Array.isArray(changes)) {
       throw new Error(`invalid/live/${file}: changes is not a list`);
     }
-    return { name: file.replace(/\.json$/u, ""), frames: numberField(json, "frames"), blocks: changes.map((change: unknown) => numberField(change, "block")) };
+    return { name: file.replace(/\.json$/u, ""), frames: numberField(json, "frames"), stamps: changes.map((change: unknown) => liveStamp(liveChange(change))) };
   });
 
 /** The live vector, read whole, its keys exactly those `audio-host`'s tests read too, and refused as every reader refuses it ({@link liveRefusal}). */
@@ -285,10 +338,8 @@ export const LIVE_VECTOR: LiveVector = ((): LiveVector => {
   if (!Array.isArray(changes)) {
     throw new Error("live.json: changes is not a list");
   }
-  const refusal = liveRefusal(
-    numberField(json, "frames"),
-    changes.map((change: unknown) => numberField(change, "block")),
-  );
+  const read = changes.map((change: unknown) => liveChange(change));
+  const refusal = liveRefusal(numberField(json, "frames"), read.map(liveStamp));
   if (refusal !== undefined) {
     throw new Error(`live.json: ${refusal}`);
   }
@@ -301,10 +352,7 @@ export const LIVE_VECTOR: LiveVector = ((): LiveVector => {
     rate: numberField(json, "sample_rate"),
     frames: numberField(json, "frames"),
     output: { mode: "protected", maximumLookahead: numberField(output, "maximum_lookahead"), detector, limiter: liveSettings(field(output, "limiter")) },
-    changes: changes.map((change: unknown) => {
-      exactKeys(change, ["block", "limiter"], "a change");
-      return { block: numberField(change, "block"), limiter: liveSettings(field(change, "limiter")) };
-    }),
+    changes: read,
     hashes: { binary64: hash("binary64"), "binary64-as-binary32": hash("binary64-as-binary32"), binary32: hash("binary32") },
   };
 })();
