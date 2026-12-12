@@ -51,9 +51,8 @@
 # control in every format 7.4, in. And the second implementation of the settling vectors'
 # derivation (2026-12-08, the same way, at a 1-minute load of about 15): every vector's plan
 # derived within its bounds 4.5 and 4.1 CPU-s, in; its push of the coefficients 0.21, out.
-# And the law of every parameter ramp under its spur threshold (2026-12-10, the test
-# program, one thread, `/usr/bin/time`, twice, at a 1-minute load of about 15 then about 5):
-# 3.13 and 2.52 CPU-s alone, in.
+# And the law of every parameter ramp under its spur threshold, in: its cost is recorded in
+# crates/xtask/README.md, "What the law of the parameter ramps' spurs costs the tests, dated".
 
 [[profile.default.overrides]]
 filter = 'binary_id(=audio-boxes) & test(=osc::tests::measures_within_its_derived_thresholds_at_every_rate)'
