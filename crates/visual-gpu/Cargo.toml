@@ -125,7 +125,7 @@ categories = ["graphics", "rendering"]
 [dependencies]
 visual-boxes = { path = "../visual-boxes" }
 visual-core = { path = "../visual-core" }
-wgpu = { version = "=30.0.2", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12"] }
+wgpu = { version = "=31.0.1", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12"] }
 
 [dev-dependencies]
 visual-testkit = { path = "../visual-testkit" }
