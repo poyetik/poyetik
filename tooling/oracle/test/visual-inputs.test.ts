@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, test } from "vitest";
 import { readBounded } from "../src/files.ts";
 import { InputError } from "../src/inputs.ts";
@@ -270,14 +270,14 @@ test("reads any text to a case within its limits or refuses it as an input error
 
 test("stops looking for the conformance directory at the root, a Windows drive's included", () => {
   for (const root of ["file:///", "file:///C:/", "file:///C:/Users/nobody/"]) {
-    expect(() => visualConformance(new URL(root)), root).toThrow(new Error(`conformance/visual/ not found: no checkout (pnpm-workspace.yaml) holds ${new URL(root).pathname}`));
+    expect(() => visualConformance(new URL(root)), root).toThrow(new Error(`conformance/visual/ not found: no checkout (pnpm-workspace.yaml) holds ${fileURLToPath(new URL(root))}`));
   }
 });
 
 test("reads the conformance directory in the nearest checkout only, never in one around it", () => {
   const outer = mkdtempSync(join(tmpdir(), "oracle-checkouts-"));
   try {
-    const inner = join(outer, "worktrees", "inner");
+    const inner = join(outer, "worktrees", "in ner é");
     mkdirSync(join(outer, "conformance", "visual"), { recursive: true });
     mkdirSync(join(inner, "tooling"), { recursive: true });
     writeFileSync(join(outer, "pnpm-workspace.yaml"), "");
@@ -285,7 +285,7 @@ test("reads the conformance directory in the nearest checkout only, never in one
     const from = pathToFileURL(join(outer, "tooling", "oracle.ts"));
     expect(visualConformance(from)).toBe(`${pathToFileURL(join(outer, "conformance", "visual")).pathname}/`);
     const inside = pathToFileURL(join(inner, "tooling", "oracle.ts"));
-    expect(() => visualConformance(inside)).toThrow(new Error(`conformance/visual/ not found in the checkout at ${pathToFileURL(inner).pathname}/`));
+    expect(() => visualConformance(inside)).toThrow(new Error(`conformance/visual/ not found in the checkout at ${inner}/`));
   } finally {
     rmSync(outer, { recursive: true, force: true });
   }

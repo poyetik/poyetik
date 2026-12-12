@@ -1,16 +1,21 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, onTestFinished, test } from "vitest";
 import { MANIFEST, manifestExports, manifestScripts } from "../manifest.ts";
 
-/** A directory holding a manifest whose text is `text`, removed when the test ends; its URL, ending with `/`. */
-function packageWith(text: string): { readonly directory: URL; readonly file: string } {
-  const dir = mkdtempSync(path.join(tmpdir(), "poyetik-manifest-"));
+/**
+ * A directory holding a manifest whose text is `text`, removed when the test ends, under `below`
+ * (a name of a subdirectory, none by default); its URL, ending with `/`, and the manifest's path.
+ */
+function packageWith(text: string, below = ""): { readonly directory: URL; readonly file: string } {
+  const top = mkdtempSync(path.join(tmpdir(), "poyetik-manifest-"));
   onTestFinished(() => {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(top, { recursive: true, force: true });
   });
+  const dir = path.join(top, below);
+  mkdirSync(dir, { recursive: true });
   const file = path.join(dir, MANIFEST);
   writeFileSync(file, text);
   return { directory: pathToFileURL(`${dir}/`), file };
@@ -39,18 +44,18 @@ test("hands out the scripts of a package's manifest, by name, whatever its versi
 test("refuses a manifest with no object of scripts, or a script that is no string, naming the file", () => {
   for (const text of ['{"name": "x"}', '{"scripts": null}', '{"scripts": ["test"]}', '{"scripts": "vitest run"}', "null", "[]", '"scripts"']) {
     const scriptless = packageWith(text);
-    expect(() => manifestScripts(scriptless.directory), text).toThrow(new Error(`${pathToFileURL(scriptless.file).pathname}: no object of scripts`));
+    expect(() => manifestScripts(scriptless.directory), text).toThrow(new Error(`${scriptless.file}: no object of scripts`));
   }
   const { directory, file } = packageWith('{"scripts": {"test": "vitest run", "lint": 1}}');
-  expect(() => manifestScripts(directory)).toThrow(new Error(`${pathToFileURL(file).pathname}: the script lint is no string`));
+  expect(() => manifestScripts(directory)).toThrow(new Error(`${file}: the script lint is no string`));
 });
 
 test("refuses a manifest that is no JSON, and a package without one, naming the file, the error of the parse or the read its cause", () => {
   const { directory, file } = packageWith("{");
-  expect(thrown(() => manifestScripts(directory))).toStrictEqual(new Error(`${pathToFileURL(file).pathname}: no JSON`, { cause: thrown(() => JSON.parse("{")) }));
+  expect(thrown(() => manifestScripts(directory))).toStrictEqual(new Error(`${file}: no JSON`, { cause: thrown(() => JSON.parse("{")) }));
   const missing = new URL("missing/", directory);
   const absent = new URL(MANIFEST, missing);
-  expect(thrown(() => manifestScripts(missing))).toStrictEqual(new Error(`${absent.pathname}: cannot be read`, { cause: thrown(() => readFileSync(absent)) }));
+  expect(thrown(() => manifestScripts(missing))).toStrictEqual(new Error(`${fileURLToPath(absent)}: cannot be read`, { cause: thrown(() => readFileSync(absent)) }));
 });
 
 test("decodes a manifest as UTF-8", () => {
@@ -77,28 +82,36 @@ test("reads each form Node reads as the one entry . as [\".\"]", () => {
 test("refuses an object mixing subpaths and conditions, as Node does, in either order, naming the file", () => {
   for (const exports of ['{"./a": "./a.js", "default": "./x.js"}', '{"default": "./x.js", "./a": "./a.js"}']) {
     const mixed = packageWith(`{"exports": ${exports}}`);
-    expect(() => manifestExports(mixed.directory), exports).toThrow(new Error(`${pathToFileURL(mixed.file).pathname}: exports mix subpaths and conditions`));
+    expect(() => manifestExports(mixed.directory), exports).toThrow(new Error(`${mixed.file}: exports mix subpaths and conditions`));
   }
 });
 
 test("refuses exports that are neither a string, an array nor an object, as Node does, naming the file", () => {
   for (const exports of ["0", "1", "true", "false"]) {
     const scalar = packageWith(`{"exports": ${exports}}`);
-    expect(() => manifestExports(scalar.directory), exports).toThrow(new Error(`${pathToFileURL(scalar.file).pathname}: exports neither a string, an array nor an object`));
+    expect(() => manifestExports(scalar.directory), exports).toThrow(new Error(`${scalar.file}: exports neither a string, an array nor an object`));
   }
 });
 
 test("refuses a manifest with no exports, naming the file", () => {
   for (const text of ['{"name": "x"}', '{"exports": null}', "null", "[]", '"exports"']) {
     const exportless = packageWith(text);
-    expect(() => manifestExports(exportless.directory), text).toThrow(new Error(`${pathToFileURL(exportless.file).pathname}: no exports`));
+    expect(() => manifestExports(exportless.directory), text).toThrow(new Error(`${exportless.file}: no exports`));
   }
 });
 
 test("reads the exports through the same reader as the scripts, refusing what is no JSON and a missing file alike", () => {
   const { directory, file } = packageWith("{");
-  expect(thrown(() => manifestExports(directory))).toStrictEqual(new Error(`${pathToFileURL(file).pathname}: no JSON`, { cause: thrown(() => JSON.parse("{")) }));
+  expect(thrown(() => manifestExports(directory))).toStrictEqual(new Error(`${file}: no JSON`, { cause: thrown(() => JSON.parse("{")) }));
   const missing = new URL("missing/", directory);
   const absent = new URL(MANIFEST, missing);
-  expect(thrown(() => manifestExports(missing))).toStrictEqual(new Error(`${absent.pathname}: cannot be read`, { cause: thrown(() => readFileSync(absent)) }));
+  expect(thrown(() => manifestExports(missing))).toStrictEqual(new Error(`${fileURLToPath(absent)}: cannot be read`, { cause: thrown(() => readFileSync(absent)) }));
+});
+
+test("names the manifest by the path a user opens, under a directory whose name needs encoding in a URL", () => {
+  const scriptless = packageWith('{"name": "x"}', "a b é");
+  expect(() => manifestScripts(scriptless.directory)).toThrow(new Error(`${scriptless.file}: no object of scripts`));
+  expect(() => manifestExports(scriptless.directory)).toThrow(new Error(`${scriptless.file}: no exports`));
+  const missing = new URL("missing/", scriptless.directory);
+  expect(() => manifestExports(missing)).toThrow(new Error(`${path.join(fileURLToPath(missing), MANIFEST)}: cannot be read`));
 });

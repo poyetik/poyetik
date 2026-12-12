@@ -4,13 +4,15 @@
 // version commit, which changes that field alone, changes nothing a test reads, and reaches
 // no package of the light check (xtask's `version_change`).
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 /** The file name of a package's manifest: the one place the TypeScript of the repository writes it. */
 export const MANIFEST = "package.json";
 
 /**
  * The manifest of the package in `directory` (a URL ending with `/`), parsed: its file and its
- * JSON value, of any shape.
+ * JSON value, of any shape. Every error of this module names the file by its path, as a user
+ * opens it (`fileURLToPath`), never by its URL's pathname, which encodes spaces and accents.
  * @throws {Error} naming the file, when it cannot be read or is no JSON (the error of the read
  * or of the parse its cause).
  */
@@ -21,12 +23,12 @@ function manifest(directory: URL): { readonly file: URL; readonly json: unknown 
     // Decoded as UTF-8, Node's default.
     text = readFileSync(file).toString();
   } catch (error) {
-    throw new Error(`${file.pathname}: cannot be read`, { cause: error });
+    throw new Error(`${fileURLToPath(file)}: cannot be read`, { cause: error });
   }
   try {
     return { file, json: JSON.parse(text) };
   } catch (error) {
-    throw new Error(`${file.pathname}: no JSON`, { cause: error });
+    throw new Error(`${fileURLToPath(file)}: no JSON`, { cause: error });
   }
 }
 
@@ -45,12 +47,12 @@ export function manifestScripts(directory: URL): Readonly<Record<string, string>
   const { file, json } = manifest(directory);
   const scripts = objectField(json, "scripts");
   if (scripts === undefined) {
-    throw new Error(`${file.pathname}: no object of scripts`);
+    throw new Error(`${fileURLToPath(file)}: no object of scripts`);
   }
   const named: [string, string][] = [];
   for (const [name, script] of Object.entries(scripts)) {
     if (typeof script !== "string") {
-      throw new Error(`${file.pathname}: the script ${name} is no string`);
+      throw new Error(`${fileURLToPath(file)}: the script ${name} is no string`);
     }
     named.push([name, script]);
   }
@@ -70,13 +72,13 @@ export function manifestExports(directory: URL): readonly string[] {
   const { file, json } = manifest(directory);
   const exports: unknown = typeof json === "object" && json !== null ? Reflect.get(json, "exports") : undefined;
   if (exports === undefined || exports === null) {
-    throw new Error(`${file.pathname}: no exports`);
+    throw new Error(`${fileURLToPath(file)}: no exports`);
   }
   if (typeof exports === "string" || Array.isArray(exports)) {
     return ["."];
   }
   if (typeof exports !== "object") {
-    throw new Error(`${file.pathname}: exports neither a string, an array nor an object`);
+    throw new Error(`${fileURLToPath(file)}: exports neither a string, an array nor an object`);
   }
   const keys = Object.keys(exports);
   const subpaths = keys.filter((key) => key.startsWith("."));
@@ -86,5 +88,5 @@ export function manifestExports(directory: URL): readonly string[] {
   if (subpaths.length === 0) {
     return ["."];
   }
-  throw new Error(`${file.pathname}: exports mix subpaths and conditions`);
+  throw new Error(`${fileURLToPath(file)}: exports mix subpaths and conditions`);
 }
