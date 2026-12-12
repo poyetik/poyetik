@@ -42,18 +42,57 @@ export interface Renders {
  * Renders `blocks` blocks of `engine`, of its own engine block, in render quanta of
  * {@link QUANTUM_FRAMES} frames, as Web Audio asks them, into one output per channel and at
  * least one. The engine renders a block when its first frame is output, so the frames of
- * `blocks` blocks render exactly `blocks` blocks.
+ * `blocks` blocks render exactly `blocks` blocks. Gives the last quantum of its first output,
+ * zeros when it renders none: what a test compares to show what was rendered.
  * @throws {RangeError} when the frames of `blocks` blocks are not a whole number of quanta.
  */
-export function renderBlocks(engine: Renders, blocks: number): void {
+export function renderBlocks(engine: Renders, blocks: number): Float32Array {
   const quanta = (blocks * engine.blockSize) / QUANTUM_FRAMES;
   if (!Number.isInteger(quanta) || quanta < 0) {
     throw new RangeError(`${String(blocks)} blocks of ${String(engine.blockSize)} frames are not a whole number of ${String(QUANTUM_FRAMES)}-frame quanta`);
   }
-  const outputs = Array.from({ length: Math.max(1, engine.channels) }, () => new Float32Array(QUANTUM_FRAMES));
+  const first = new Float32Array(QUANTUM_FRAMES);
+  const outputs = [first, ...Array.from({ length: Math.max(1, engine.channels) - 1 }, () => new Float32Array(QUANTUM_FRAMES))];
   for (let quantum = 0; quantum < quanta; quantum += 1) {
     engine.render(outputs);
   }
+  return first;
+}
+
+/** A parameter's change to ramp to, stamped at frame 0 of a timed render: a box by its id, its parameter by its name, the value it ramps to. */
+export interface RampTo {
+  /** The box, by its id in the patch. */
+  readonly box: number;
+  /** The parameter, by its name. */
+  readonly name: string;
+  /** The value it ramps to. */
+  readonly value: number;
+}
+
+/** What {@link stampRamp} needs of an engine: resolving a box's parameter to a handle, and stamping a change of it. */
+export interface Stamps<Handle> {
+  /** The handle of the parameter `name` (UTF-8) of the box `box`. */
+  param(box: number, name: Uint8Array): Handle;
+  /** Stamps a change of `handle` at the absolute frame `frame` to `value`, ramped over `ramp` microseconds. */
+  change(handle: Handle, frame: bigint, value: number, ramp?: bigint): void;
+}
+
+/**
+ * The shortest ramp, in whole microseconds, lasting at least `frames` frames at `rate` hertz:
+ * stamped at frame 0, it drives each of them, however the engine rounds a duration to frames.
+ * @throws {RangeError} when `frames` or `rate` is not a positive whole number.
+ */
+export function coveringRamp(frames: number, rate: number): bigint {
+  if (!Number.isSafeInteger(frames) || frames < 1 || !Number.isSafeInteger(rate) || rate < 1) {
+    throw new RangeError(`no ramp lasts ${String(frames)} frames at ${String(rate)} Hz: both are positive whole numbers`);
+  }
+  const per = BigInt(rate);
+  return (BigInt(frames) * 1_000_000n + per - 1n) / per;
+}
+
+/** Stamps on `engine`, at frame 0, the ramp of `to` over `microseconds`. */
+export function stampRamp<Handle>(engine: Stamps<Handle>, to: RampTo, microseconds: bigint): void {
+  engine.change(engine.param(to.box, new TextEncoder().encode(to.name)), 0n, to.value, microseconds);
 }
 
 /** The time `action` takes by `clock`, in milliseconds. */
@@ -86,4 +125,32 @@ export async function timeEach<T>(runs: number, clock: Clock, action: () => Prom
     after(result);
   }
   return times;
+}
+
+/**
+ * The patch `text` (JSON) with a `dac~` added under the next id no box holds, its left inlet
+ * fed by the first outlet of the box `box`: what a test listens to of a box whose patch
+ * outputs nothing.
+ * @throws {TypeError} when `text` is not a patch of boxes with numeric ids and cables, or holds no box `box`.
+ */
+export function watchedPatch(text: string, box: number): string {
+  const patch: unknown = JSON.parse(text);
+  const refused = new TypeError(`no box ${String(box)} to watch in ${text}`);
+  if (patch === null || typeof patch !== "object") {
+    throw refused;
+  }
+  const nodes: unknown = Reflect.get(patch, "nodes");
+  const connections: unknown = Reflect.get(patch, "connections");
+  if (!Array.isArray(nodes) || !Array.isArray(connections)) {
+    throw refused;
+  }
+  const boxes: readonly unknown[] = nodes;
+  const cables: readonly unknown[] = connections;
+  const ids = boxes.map((node): unknown => (node !== null && typeof node === "object" ? Reflect.get(node, "id") : undefined));
+  const numbers = ids.filter((found): found is number => typeof found === "number");
+  if (numbers.length !== ids.length || !numbers.includes(box)) {
+    throw refused;
+  }
+  const id = Math.max(...numbers) + 1;
+  return JSON.stringify({ ...patch, nodes: [...boxes, { id, box: "dac~" }], connections: [...cables, { from: [box, 0], to: [id, 0] }] });
 }

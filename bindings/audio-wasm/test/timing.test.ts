@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { PAGE_CLOCK, renderBlocks, runsOf, timeEach, timeRuns, timed, type Clock } from "../e2e/site/timing.ts";
+import { PAGE_CLOCK, coveringRamp, renderBlocks, runsOf, stampRamp, timeEach, timeRuns, timed, watchedPatch, type Clock } from "../e2e/site/timing.ts";
 
 /** A fake clock that advances by `step` milliseconds at each reading, from 100 (not 0, so that a sum is not a difference). */
 function steps(step: number): Clock & { readings: number } {
@@ -21,7 +21,17 @@ function engine(
   blockSize = 64,
 ): { readonly channels: number; readonly blockSize: number; readonly rendered: (readonly Float32Array[])[]; render: (outputs: Float32Array[]) => void } {
   const rendered: (readonly Float32Array[])[] = [];
-  return { channels, blockSize, rendered, render: (outputs) => rendered.push([...outputs]) };
+  return {
+    channels,
+    blockSize,
+    rendered,
+    render: (outputs) => {
+      for (const output of outputs) {
+        output.fill(rendered.length + 1);
+      }
+      rendered.push([...outputs]);
+    },
+  };
 }
 
 afterEach(() => {
@@ -84,6 +94,95 @@ describe("the bench page's timing", () => {
       expect(() => {
         renderBlocks(engine(1, blockSize), blocks);
       }).toThrow(new RangeError(`${String(blocks)} blocks of ${String(blockSize)} frames are not a whole number of 128-frame quanta`));
+    }
+  });
+
+  test("gives the last quantum its first output rendered, zeros when it renders none", () => {
+    const fake = engine(2);
+    expect(Array.from(renderBlocks(fake, 8))).toStrictEqual(Array.from({ length: 128 }, () => 4));
+    expect(Array.from(renderBlocks(engine(1), 0))).toStrictEqual(Array.from({ length: 128 }, () => 0));
+  });
+
+  test("sizes a ramp to last at least every frame asked, by a whole microsecond at most more", () => {
+    for (const [frames, rate, microseconds] of [
+      [48_000, 48_000, 1_000_000n],
+      [1, 48_000, 21n],
+      [65_536 * 64, 48_000, 87_381_334n],
+      [65_536 * 64, 8000, 524_288_000n],
+      [3, 44_100, 69n],
+      [1, 1, 1_000_000n],
+    ] as const) {
+      expect(coveringRamp(frames, rate)).toBe(microseconds);
+      // An independent check: the ramp lasts the frames, and a microsecond less does not.
+      expect(microseconds * BigInt(rate) >= BigInt(frames) * 1_000_000n).toBe(true);
+      expect((microseconds - 1n) * BigInt(rate) < BigInt(frames) * 1_000_000n).toBe(true);
+    }
+    for (const [frames, rate] of [
+      [0, 48_000],
+      [1.5, 48_000],
+      [-1, 48_000],
+      [1, 0],
+      [1, 44_100.5],
+      [Number.MAX_SAFE_INTEGER + 1, 48_000],
+    ] as const) {
+      expect(() => coveringRamp(frames, rate)).toThrow(new RangeError(`no ramp lasts ${String(frames)} frames at ${String(rate)} Hz: both are positive whole numbers`));
+    }
+  });
+
+  test("stamps a parameter's ramp at frame 0 through the parameter it resolves", () => {
+    const calls: unknown[] = [];
+    const fake = {
+      param: (box: number, name: Uint8Array): string => {
+        calls.push(["param", box, new TextDecoder().decode(name)]);
+        return `handle of ${String(box)}`;
+      },
+      change: (handle: string, frame: bigint, value: number, ramp?: bigint): void => {
+        calls.push(["change", handle, frame, value, ramp]);
+      },
+    };
+    stampRamp(fake, { box: 7, name: "frequency", value: 880 }, 87_381_334n);
+    expect(calls).toStrictEqual([
+      ["param", 7, "frequency"],
+      ["change", "handle of 7", 0n, 880, 87_381_334n],
+    ]);
+  });
+
+  test("watches a box of a patch through a dac~ it adds, under an id no box holds", () => {
+    expect(JSON.parse(watchedPatch('{"format":1,"nodes":[{"id":1,"box":"osc~","params":{"frequency":440}}],"connections":[]}', 1))).toStrictEqual({
+      format: 1,
+      nodes: [
+        { id: 1, box: "osc~", params: { frequency: 440 } },
+        { id: 2, box: "dac~" },
+      ],
+      connections: [{ from: [1, 0], to: [2, 0] }],
+    });
+    expect(JSON.parse(watchedPatch('{"format":1,"nodes":[{"id":9,"box":"a"},{"id":4,"box":"b"}],"connections":[{"from":[4,0],"to":[9,1]}]}', 4))).toStrictEqual({
+      format: 1,
+      nodes: [
+        { id: 9, box: "a" },
+        { id: 4, box: "b" },
+        { id: 10, box: "dac~" },
+      ],
+      connections: [
+        { from: [4, 0], to: [9, 1] },
+        { from: [4, 0], to: [10, 0] },
+      ],
+    });
+    for (const [text, box] of [
+      ["[]", 1],
+      ['{"nodes":[],"connections":[]}', 1],
+      ['{"nodes":[{"id":1}],"connections":{}}', 1],
+      ['{"nodes":[{"id":"1"}],"connections":[]}', 1],
+      ['{"nodes":[1],"connections":[]}', 1],
+      ['{"nodes":[{"id":1}],"connections":[]}', 2],
+      ["null", 1],
+      ["1", 1],
+      ['"nodes"', 1],
+      ['{"nodes":[null],"connections":[]}', 1],
+      ['{"nodes":[{"id":1},{"id":"2"}],"connections":[]}', 1],
+      ['{"nodes":[{"id":1},{}],"connections":[]}', 1],
+    ] as const) {
+      expect(() => watchedPatch(text, box)).toThrow(new TypeError(`no box ${String(box)} to watch in ${text}`));
     }
   });
 

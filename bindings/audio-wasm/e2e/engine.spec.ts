@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { UNEMULATED } from "@poyetik/config/playwright";
 import { readdirSync, readFileSync } from "node:fs";
-import { BOX_BENCHMARKS, boxBoundMs, constructionBoundMs, parseThresholds } from "../benchmarks/suite.ts";
+import { BOX_BENCHMARKS, boxBoundMs, constructionBoundMs, parseThresholds, type BoxBenchmark, type Ramp } from "../benchmarks/suite.ts";
 import { LOCALES, TIME_ZONES } from "../test/fixtures.ts";
 
 /** The conformance corpus at the repository root, shared with the native engine tests. */
@@ -229,30 +229,45 @@ test("renders every box benchmark in both precisions within its bound, every tim
   await page.goto("e2e/site/index.html?case=sine-440");
   // The page's top-level awaits are done once a button is enabled.
   await expect(page.getByRole("button", { name: "Render offline" })).toBeEnabled();
-  const time = (patch: unknown, rate: number, precision: string): Promise<number[]> =>
+  // A benchmark is timed whole: its patch with its ramp stamped when it is driven, so that no
+  // setting is timed by a body it does not name; its patch without the box, steady.
+  const call = async (name: string, args: readonly unknown[]): Promise<number[]> =>
     page.evaluate(
-      async ([text, at, asked, count, times]) => {
-        const timer: unknown = Reflect.get(window, "timeRendering");
-        if (typeof timer !== "function") {
-          throw new Error("no timeRendering on the bench page");
+      async ([called, given]) => {
+        const named: unknown = Reflect.get(window, called);
+        if (typeof named !== "function") {
+          throw new Error(`no ${called} on the bench page`);
         }
-        const measured: unknown = await Reflect.apply(timer, undefined, [text, at, asked, count, times]);
+        const measured: unknown = await Reflect.apply(named, undefined, given);
         if (!Array.isArray(measured)) {
-          throw new Error(`timeRendering gave ${String(measured)}, not a list of times`);
+          throw new Error(`${called} gave ${String(measured)}, not a list of numbers`);
         }
         return measured.map(Number);
       },
-      [JSON.stringify(patch), rate, precision, blocks, runs] as const,
+      [name, args] as const,
     );
+  const toRamp = (driven: Ramp): { box: number; name: string; value: number } => ({ box: driven.box, name: driven.name, value: driven.value });
+  const time = (benchmark: BoxBenchmark, patch: unknown, precision: string, driven: Ramp | undefined): Promise<number[]> =>
+    call("timeRendering", [JSON.stringify(patch), benchmark.rate, precision, blocks, runs, driven === undefined ? null : toRamp(driven)]);
   const slowest: number[] = [];
+  let controls = 0;
   for (const benchmark of BOX_BENCHMARKS) {
     const cost: Record<string, number> = {};
     for (const precision of ["binary64", "binary32"]) {
-      const holding = await time(benchmark.patch, benchmark.rate, precision);
-      const without = await time(benchmark.without, benchmark.rate, precision);
+      const holding = await time(benchmark, benchmark.patch, precision, benchmark.driven);
+      const without = await time(benchmark, benchmark.without, precision, undefined);
       for (const times of [holding, without]) {
         expect(times).toHaveLength(runs);
         expect(times.filter((value) => !(Number.isFinite(value) && value >= 0))).toStrictEqual([]);
+      }
+      const { driven } = benchmark;
+      if (driven !== undefined) {
+        // The control that the ramp took effect: the box, heard, renders other samples ramped.
+        const heard = (withRamp: boolean): Promise<number[]> => call("renderWatched", [JSON.stringify(benchmark.patch), benchmark.rate, precision, blocks, toRamp(driven), withRamp]);
+        const [ramped, steady] = [await heard(true), await heard(false)];
+        expect(steady.filter((sample) => sample !== 0), `${benchmark.setting}: its box heard`).not.toStrictEqual([]);
+        expect(ramped, `${benchmark.setting} in ${precision}: its ramp took effect`).not.toStrictEqual(steady);
+        controls += 1;
       }
       slowest.push(Math.max(...holding));
       cost[precision] = median(holding) - median(without);
@@ -263,5 +278,7 @@ test("renders every box benchmark in both precisions within its bound, every tim
     const ratio = wide > 0 && narrow > 0 ? (narrow / wide).toFixed(2) : "not measurable (a cost at or below the noise)";
     process.stdout.write(`${benchmark.box} ${benchmark.setting} in ${browserName}: binary32 / binary64 cost ratio ${ratio}\n`);
   }
+  // Every driven setting was controlled, in both precisions.
+  expect(controls).toBe(2 * BOX_BENCHMARKS.filter(({ driven }) => driven !== undefined).length);
   expect(Math.max(...slowest)).toBeLessThanOrEqual(bound);
 });

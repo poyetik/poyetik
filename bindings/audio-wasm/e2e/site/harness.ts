@@ -22,7 +22,7 @@ import { DEFAULT_LIMITER, DETECTORS, addProcessors, captureEngine, createEngineN
 import { readCase, type Case as CaseRead } from "./case.ts";
 import { fetchOk } from "./fetch.ts";
 import { Actions, closing, FirstFailure, liveCapture, showFailure } from "./page.ts";
-import { PAGE_CLOCK, renderBlocks, runsOf, timeEach, timeRuns, timed } from "./timing.ts";
+import { PAGE_CLOCK, coveringRamp, renderBlocks, runsOf, stampRamp, timeEach, timeRuns, timed, watchedPatch, type RampTo } from "./timing.ts";
 
 /** The built `AudioWorklet` module that registers the engine and tap processors. */
 const PROCESSORS = new URL("../../dist/worklet/processors.js", import.meta.url);
@@ -166,22 +166,46 @@ on("construction", ["construction-ms"], async () => {
 });
 
 /**
- * Times rendering `blocks` blocks of `patch` (JSON text) at `rate` hertz, computed in the
- * precision `asked` and given as binary32 as to Web Audio, in render quanta of 128 frames
- * (`blocks` counted in the module's own engine blocks), on the page's own thread: a fresh
- * engine each time, one warm-up render first (compiling the code), then `runs` times in
- * milliseconds. What the end-to-end per-box benchmarks call through `page.evaluate`: the
- * same module, compiled by the browser engine, as in its `AudioWorklet`.
+ * A fresh engine of `patch` (UTF-8 JSON) at `rate` hertz, computed in the precision `computed`
+ * and given as binary32, with, when `driven` is given, that parameter's ramp stamped at frame 0, lasting
+ * every frame of `blocks` of its blocks ({@link coveringRamp}): how both the timed render and
+ * its control set up their engine, so that the control sees what the timing ran.
  */
-async function timeRendering(patch: string, rate: number, asked: string, blocks: number, runs: number): Promise<number[]> {
+function prepared(module: WebAssembly.Module, patch: Uint8Array, rate: number, computed: Precision, blocks: number, driven: RampTo | null): WasmEngine<Float32Array> {
+  const engine = WasmEngine.create(module, patch, rate, givenAsBinary32(computed));
+  if (driven !== null) {
+    stampRamp(engine, driven, coveringRamp(blocks * engine.blockSize, rate));
+  }
+  return engine;
+}
+
+/**
+ * The precision `asked` names.
+ * @throws {Error} when it names none.
+ */
+function precisionOf(asked: string): Precision {
   const chosen = parsePrecision(asked);
   if (chosen === undefined) {
     throw new Error(`unknown precision: ${asked}`);
   }
+  return chosen;
+}
+
+/**
+ * Times rendering `blocks` blocks of `patch` (JSON text) at `rate` hertz, computed in the
+ * precision `asked` and given as binary32 as to Web Audio, in render quanta of 128 frames
+ * (`blocks` counted in the module's own engine blocks), on the page's own thread: a fresh
+ * engine each time ({@link prepared}, `driven` stamped first so that the box renders by its
+ * driven body), one warm-up render first (compiling the code), then `runs` times in
+ * milliseconds. What the end-to-end per-box benchmarks call through `page.evaluate`: the
+ * same module, compiled by the browser engine, as in its `AudioWorklet`.
+ */
+async function timeRendering(patch: string, rate: number, asked: string, blocks: number, runs: number, driven: RampTo | null): Promise<number[]> {
+  const chosen = precisionOf(asked);
   const module = await WebAssembly.compile(wasm);
   const bytes = new TextEncoder().encode(patch);
   const once = (): number => {
-    const engine = WasmEngine.create(module, bytes, rate, givenAsBinary32(chosen));
+    const engine = prepared(module, bytes, rate, chosen, blocks, driven);
     return timed(PAGE_CLOCK, () => {
       renderBlocks(engine, blocks);
     });
@@ -189,4 +213,18 @@ async function timeRendering(patch: string, rate: number, asked: string, blocks:
   return timeRuns(runs, once);
 }
 
+/**
+ * The last quantum heard of the box `driven.box` of `patch` ({@link watchedPatch}) after
+ * `blocks` blocks set up as {@link timeRendering} sets them up, its ramp stamped when
+ * `ramped`: the control of the end-to-end per-box benchmarks that a driven setting's ramp
+ * takes effect.
+ */
+async function renderWatched(patch: string, rate: number, asked: string, blocks: number, driven: RampTo, ramped: boolean): Promise<number[]> {
+  const chosen = precisionOf(asked);
+  const module = await WebAssembly.compile(wasm);
+  const engine = prepared(module, new TextEncoder().encode(watchedPatch(patch, driven.box)), rate, chosen, blocks, ramped ? driven : null);
+  return Array.from(renderBlocks(engine, blocks));
+}
+
+Reflect.set(window, "renderWatched", renderWatched);
 Reflect.set(window, "timeRendering", timeRendering);
