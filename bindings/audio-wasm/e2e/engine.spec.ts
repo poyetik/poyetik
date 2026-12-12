@@ -248,7 +248,7 @@ test("renders every box benchmark in both precisions within its bound, every tim
     );
   // What the page drives a box by: a ramp to its value, or its two steps.
   const toDrive = (driven: Ramp | Steps): { box: number; name: string; value: number } | { box: number; name: string; values: readonly [number, number] } =>
-    "ramp" in driven ? { box: driven.box, name: driven.name, value: driven.value } : { box: driven.box, name: driven.name, values: driven.values };
+    "microseconds" in driven ? { box: driven.box, name: driven.name, value: driven.value } : { box: driven.box, name: driven.name, values: driven.values };
   const time = (benchmark: BoxBenchmark, patch: unknown, precision: string, driven: Ramp | Steps | undefined): Promise<number[]> =>
     call("timeRendering", [JSON.stringify(patch), benchmark.rate, precision, blocks, runs, driven === undefined ? null : toDrive(driven)]);
   const slowest: number[] = [];

@@ -92,11 +92,11 @@ describe("CountedInstance", () => {
     // A driven frame tunes (a division and a floor at least, spec/benchmarks.md), which the
     // steady body does once a block: dearer by at least 2 instructions a frame, 128 a block.
     const ramped = fresh();
-    ramped.ramp(1, "frequency", 880, 1_000_000n);
+    ramped.ramp({ box: 1, name: "frequency", value: 880, microseconds: 1_000_000n });
     expect(perBlock(ramped, 8).filter((count) => count < costliest + 2n * 64n)).toStrictEqual([]);
     // A step in the middle of block 5 leaves blocks 0 to 4 steady and drives block 5.
     const stepped = fresh();
-    stepped.ramp(1, "frequency", 880, 0n, 5n * 64n + 32n);
+    stepped.ramp({ box: 1, name: "frequency", value: 880, microseconds: 0n, frame: 5n * 64n + 32n });
     expect(perBlock(stepped, 6).map((count) => count >= costliest + 2n * 64n)).toStrictEqual([false, false, false, false, false, true]);
   });
 
@@ -104,16 +104,16 @@ describe("CountedInstance", () => {
     const instance = new CountedInstance(counted());
     instance.load(SINE_PATCH, 48_000, "binary64-as-binary32");
     expect(() => {
-      instance.ramp(1, "pitch", 880, 1000n);
+      instance.ramp({ box: 1, name: "pitch", value: 880, microseconds: 1000n });
     }).toThrow(new CountError('the engine refused the parameter: box 1 of the loaded patch has no parameter "pitch"'));
     expect(() => {
-      instance.ramp(9, "frequency", 880, 1000n);
+      instance.ramp({ box: 9, name: "frequency", value: 880, microseconds: 1000n });
     }).toThrow(new CountError('the engine refused the parameter: box 9 of the loaded patch has no parameter "frequency"'));
     for (let change = 0; change < 1024; change += 1) {
-      instance.ramp(1, "frequency", 880, 1000n);
+      instance.ramp({ box: 1, name: "frequency", value: 880, microseconds: 1000n });
     }
     expect(() => {
-      instance.ramp(1, "frequency", 660, 1000n);
+      instance.ramp({ box: 1, name: "frequency", value: 660, microseconds: 1000n });
     }).toThrow(new CountError("the engine refused the change of frequency of box 1 to 660"));
   });
 
@@ -122,7 +122,7 @@ describe("CountedInstance", () => {
     const instance = new CountedInstance(countedModule(handMadeBytes({ memory: true, functions })));
     instance.load(SINE_PATCH, 48_000, "binary64-as-binary32");
     expect(() => {
-      instance.ramp(1, "frequency", 880, 1000n);
+      instance.ramp({ box: 1, name: "frequency", value: 880, microseconds: 1000n });
     }).toThrow(new ModuleError("engine_change returned 2, not 1 (succeeded) or 0 (refused)"));
   });
 

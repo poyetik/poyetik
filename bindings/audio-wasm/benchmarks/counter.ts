@@ -22,6 +22,20 @@ export class CountError extends Error {
   }
 }
 
+/** A change of a box's parameter, as {@link CountedInstance.ramp} stamps it. */
+export interface Change {
+  /** The box, by its id in the patch. */
+  readonly box: number;
+  /** The parameter, by its name. */
+  readonly name: string;
+  /** The value it ramps to. */
+  readonly value: number;
+  /** The ramp's duration, in microseconds: a step when 0. */
+  readonly microseconds: bigint;
+  /** The absolute frame of the render it is stamped at: 0 when not given. */
+  readonly frame?: bigint;
+}
+
 /** One instance of the instrumented engine module, with the counter it increments. */
 export class CountedInstance {
   /** The counter of executed instructions. */
@@ -89,14 +103,13 @@ export class CountedInstance {
   }
 
   /**
-   * Stamps, at the absolute frame `frame` of the loaded render (0 when not given), the
-   * parameter `name` of the box `box` ramping to `value` over `ramp` microseconds, a step
-   * when 0 (`engine_param`, `engine_change`), uncounted: what a block of a box driven by the
-   * change costs is counted by the blocks rendered after it.
+   * Stamps `change` in the loaded render (`engine_param`, `engine_change`), uncounted: what a
+   * block of a box driven by the change costs is counted by the blocks rendered after it.
    * @throws {CountError} with the engine's explanation when it refuses the parameter, or
    * naming the change when it refuses the change.
    */
-  ramp(box: number, name: string, value: number, ramp: bigint, frame = 0n): void {
+  ramp(change: Change): void {
+    const { box, name, value, microseconds, frame = 0n } = change;
     const bytes = new TextEncoder().encode(name);
     const address = this.#exports.input(bytes.length);
     new Uint8Array(this.#exports.memory.buffer, address, bytes.length).set(bytes);
@@ -104,7 +117,7 @@ export class CountedInstance {
     if (handle === NO_HANDLE) {
       throw new CountError(`the engine refused the parameter: ${new TextDecoder().decode(explanation(this.#exports))}`);
     }
-    if (!succeeded("engine_change", this.#exports.change(handle, frame, value, 1, ramp))) {
+    if (!succeeded("engine_change", this.#exports.change(handle, frame, value, 1, microseconds))) {
       throw new CountError(`the engine refused the change of ${name} of box ${String(box)} to ${String(value)}`);
     }
   }

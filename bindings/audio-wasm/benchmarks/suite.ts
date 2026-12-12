@@ -2,7 +2,7 @@
 // what each measures, the baseline they are compared with, the tolerance, and the law that
 // building a plan grows as n log n. Pure functions over a counted module, tested.
 import { PRECISIONS, givenAsBinary32, parsePrecision, type Precision } from "../ts/engine.ts";
-import { CountedInstance, CountError, type CountedEngine } from "./counter.ts";
+import { CountedInstance, CountError, type Change, type CountedEngine } from "./counter.ts";
 
 /** A patch in the patch format, before it is written as JSON. */
 interface Patch {
@@ -58,16 +58,7 @@ export interface Steps {
  * A parameter's ramp stamped at frame 0 of a benchmark's render, before its counted blocks:
  * a ramp longer than {@link BLOCKS} blocks drives the box in every one of them.
  */
-export interface Ramp {
-  /** The box, by its id in the patch. */
-  readonly box: number;
-  /** The parameter, by its name. */
-  readonly name: string;
-  /** The value it ramps to. */
-  readonly value: number;
-  /** Its duration, in microseconds. */
-  readonly ramp: bigint;
-}
+export type Ramp = Omit<Change, "frame">;
 
 /** Blocks rendered per box benchmark: enough for every phase of a slow sine to vary its cost. */
 export const BLOCKS = 64;
@@ -115,7 +106,7 @@ export const BOX_BENCHMARKS: readonly BoxBenchmark[] = [
     patch: { format: 1, nodes: [{ id: 1, box: "osc~", params: { frequency: 440 } }], connections: [] },
     without: { format: 1, nodes: [], connections: [] },
     // 100 ms, past the 4096 frames (85.3 ms) of its blocks.
-    driven: { box: 1, name: "frequency", value: 880, ramp: 100_000n },
+    driven: { box: 1, name: "frequency", value: 880, microseconds: 100_000n },
   },
   {
     box: "osc~",
@@ -124,7 +115,7 @@ export const BOX_BENCHMARKS: readonly BoxBenchmark[] = [
     patch: { format: 1, nodes: [{ id: 1, box: "osc~", params: { frequency: 440 } }], connections: [] },
     without: { format: 1, nodes: [], connections: [] },
     // A ramp to or from 0 Hz is linear, not exponential (spec/measurements.md): its other curve.
-    driven: { box: 1, name: "frequency", value: 0, ramp: 100_000n },
+    driven: { box: 1, name: "frequency", value: 0, microseconds: 100_000n },
   },
   {
     box: "osc~",
@@ -141,7 +132,7 @@ export const BOX_BENCHMARKS: readonly BoxBenchmark[] = [
     patch: { format: 1, nodes: [{ id: 1, box: "osc~", params: { frequency: 1000 } }], connections: [] },
     without: { format: 1, nodes: [], connections: [] },
     // 600 ms, past the 4096 frames (512 ms) of its blocks.
-    driven: { box: 1, name: "frequency", value: 3000, ramp: 600_000n },
+    driven: { box: 1, name: "frequency", value: 3000, microseconds: 600_000n },
   },
   {
     box: "dac~",
@@ -371,12 +362,12 @@ function drivenInstance(module: WebAssembly.Module, patch: Patch, rate: number, 
   const instance = new CountedInstance(module);
   instance.load(patchBytes(patch), rate, givenAsBinary32(precision));
   if (driven !== undefined) {
-    if ("ramp" in driven) {
-      instance.ramp(driven.box, driven.name, driven.value, driven.ramp);
+    if ("microseconds" in driven) {
+      instance.ramp(driven);
     } else {
       const block = BigInt(instance.blockSize);
       for (const step of Array.from({ length: BLOCKS }, (_entry, index) => index)) {
-        instance.ramp(driven.box, driven.name, stepValue(driven.values, step), 0n, BigInt(step) * block + block / 2n);
+        instance.ramp({ box: driven.box, name: driven.name, value: stepValue(driven.values, step), microseconds: 0n, frame: BigInt(step) * block + block / 2n });
       }
     }
   }

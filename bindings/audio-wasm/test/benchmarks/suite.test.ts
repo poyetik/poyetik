@@ -87,14 +87,14 @@ describe("the benchmarks", () => {
     // Each ramp, of the 64-frame engine block, lasts past the BLOCKS blocks it counts
     // (frames = microseconds · rate / 10^6), so that the box is driven in every one.
     expect(BOX_BENCHMARKS.filter(({ driven }) => driven !== undefined).map(({ setting, driven }) => [setting, driven])).toStrictEqual([
-      ["440 Hz ramped to 880 Hz over its blocks at 48 kHz", { box: 1, name: "frequency", value: 880, ramp: 100_000n }],
-      ["440 Hz ramped to 0 Hz over its blocks at 48 kHz", { box: 1, name: "frequency", value: 0, ramp: 100_000n }],
+      ["440 Hz ramped to 880 Hz over its blocks at 48 kHz", { box: 1, name: "frequency", value: 880, microseconds: 100_000n }],
+      ["440 Hz ramped to 0 Hz over its blocks at 48 kHz", { box: 1, name: "frequency", value: 0, microseconds: 100_000n }],
       ["440 Hz stepped between 220 Hz and 880 Hz in the middle of each block at 48 kHz", { box: 1, name: "frequency", values: [220, 880] }],
-      ["1000 Hz ramped to 3000 Hz over its blocks at 8 kHz", { box: 1, name: "frequency", value: 3000, ramp: 600_000n }],
+      ["1000 Hz ramped to 3000 Hz over its blocks at 8 kHz", { box: 1, name: "frequency", value: 3000, microseconds: 600_000n }],
     ]);
     for (const { rate, driven } of BOX_BENCHMARKS) {
-      if (driven !== undefined && "ramp" in driven) {
-        expect(driven.ramp * BigInt(rate)).toBeGreaterThan(64n * 64n * 1_000_000n);
+      if (driven !== undefined && "microseconds" in driven) {
+        expect(driven.microseconds * BigInt(rate)).toBeGreaterThan(64n * 64n * 1_000_000n);
       }
     }
     // Every block of every driven setting, in each precision, dearer than the costliest block
@@ -109,7 +109,7 @@ describe("the benchmarks", () => {
     expect(steadyOne === undefined ? [] : undrivenBlocks(counted().module, steadyOne, "binary32")).toStrictEqual(Array.from({ length: 64 }, (_entry, block) => block));
     // The cheat a total cannot see: a ramp of 10 ms (480 frames) drives blocks 0 to 7 only.
     const [first] = BOX_BENCHMARKS.filter(({ driven }) => driven !== undefined);
-    expect(first === undefined ? [] : undrivenBlocks(counted().module, { ...first, driven: { box: 1, name: "frequency", value: 880, ramp: 10_000n } }, "binary32")).toStrictEqual(
+    expect(first === undefined ? [] : undrivenBlocks(counted().module, { ...first, driven: { box: 1, name: "frequency", value: 880, microseconds: 10_000n } }, "binary32")).toStrictEqual(
       Array.from({ length: 56 }, (_entry, block) => block + 8),
     );
     const count = (setting: string): number => {
@@ -122,7 +122,7 @@ describe("the benchmarks", () => {
       const instance = new CountedInstance(counted().module);
       instance.load(patch, 8000, "binary64-as-binary32");
       if (ramped) {
-        instance.ramp(1, "frequency", 3000, 600_000n);
+        instance.ramp({ box: 1, name: "frequency", value: 3000, microseconds: 600_000n });
       }
       return instance.process(64);
     };
