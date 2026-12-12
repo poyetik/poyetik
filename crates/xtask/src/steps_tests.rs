@@ -1175,6 +1175,7 @@ fn shows_command_lines() {
         args: vec!["fmt".to_owned(), "--check".to_owned()],
         dir: Dir::Root,
         env: Vec::new(),
+        sizing: crate::Sizing::Plain,
     };
     assert_eq!(cmd.line(), "cargo fmt --check", "program and arguments");
     let bare = Cmd {
@@ -1182,6 +1183,7 @@ fn shows_command_lines() {
         args: vec![],
         dir: Dir::Root,
         env: Vec::new(),
+        sizing: crate::Sizing::Plain,
     };
     assert_eq!(bare.line(), "pnpm", "no trailing space");
 }
@@ -1499,7 +1501,7 @@ const fn carries_its_problems_alone(action: &Action) -> bool {
         | Action::TreeUnchanged
         | Action::MutantLeftGate
         | Action::VendoredGate
-        | Action::Preflight(_) => false,
+        | Action::Preflight(..) => false,
     }
 }
 
@@ -1873,6 +1875,7 @@ fn wires_every_package_into_the_checks() {
                                 args: vec!["run".to_owned(), (*script).to_owned()],
                                 dir: Dir::Package(package.dir),
                                 env: Vec::new(),
+                                sizing: crate::Sizing::Plain,
                             })
                 })
             })
@@ -3025,10 +3028,15 @@ fn tests_again_with_the_doc_tests_exactly_the_mutants_a_run_missed() {
              {}",
             first.line()
         );
+        assert!(
+            matches!(first.sizing, crate::Sizing::Mutants(_)),
+            "a mutation run: {}",
+            first.line()
+        );
         assert_eq!(
-            (pass.program, pass.dir),
-            (first.program, first.dir),
-            "as the first"
+            (pass.program, pass.dir, pass.sizing),
+            (first.program, first.dir, first.sizing),
+            "as the first, sized as it under a cap"
         );
     }
     let no_separator = Cmd::new("cargo", &["mutants", "--output=x"], Dir::Root);
@@ -3219,7 +3227,10 @@ fn runs_the_static_gates_of_the_full_check_alone() {
     );
     assert_eq!(
         gates.first().map(|step| &step.action),
-        Some(&Action::Preflight(crate::GpuDriver::Required)),
+        Some(&Action::Preflight(
+            crate::GpuDriver::Required,
+            crate::MutationRun::Absent
+        )),
         "the preflight first"
     );
 }
@@ -3567,7 +3578,7 @@ fn tells_the_steps_that_run_code_of_the_gpu_workspace() {
     }
     for action in [
         Action::RustMutants(Cmd::new("cargo", &["mutants"], Dir::Root)),
-        Action::Preflight(crate::GpuDriver::Required),
+        Action::Preflight(crate::GpuDriver::Required, crate::MutationRun::Absent),
         Action::CoverageLocality,
         Action::FusedBuild,
     ] {
@@ -3710,5 +3721,38 @@ fn frames_the_native_parts_with_the_tree_recorded_then_unchanged() {
             (Some(&Action::TreeRecorded), Some(&Action::TreeUnchanged)),
             "{parts:?}"
         );
+    }
+}
+
+#[test]
+fn says_which_steps_of_the_full_check_start_cargo_mutants() {
+    // Literal verdicts, a row per action that tests mutants, so that an action moved to the
+    // arm that starts none fails here: the root's mutants (every one, in the full check),
+    // the GPU workspace's and the corpus's; its listings and gates start none.
+    let jobs = NonZeroUsize::new(3).expect("3 is not zero");
+    let starting: Vec<String> = check_steps(Mode::Full { jobs })
+        .into_iter()
+        .filter(|step| step.action.starts_cargo_mutants())
+        .map(|step| step.name)
+        .collect();
+    assert_eq!(
+        starting,
+        [
+            "Rust mutation testing",
+            "Rust mutation testing (GPU workspace)",
+            "Visual corpus kills every mutant of the CPU reference's code that writes image bytes",
+        ]
+    );
+    let mutants = |sizing| Cmd::new("cargo", &["mutants"], Dir::Root).sized(sizing);
+    for (action, starts) in [
+        (Action::Run(mutants(crate::Sizing::Mutants(jobs))), true),
+        (
+            Action::ToolGate(mutants(crate::Sizing::Mutants(jobs))),
+            true,
+        ),
+        (Action::Run(mutants(crate::Sizing::Plain)), false),
+        (Action::ToolGate(mutants(crate::Sizing::Stryker)), false),
+    ] {
+        assert_eq!(action.starts_cargo_mutants(), starts, "{action:?}");
     }
 }

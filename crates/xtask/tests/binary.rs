@@ -12,7 +12,7 @@ mod tests {
     use std::process::{Command, Output, Stdio};
 
     /// The first line of the usage.
-    const USAGE: &str = "usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list [--full [--parts]]|mutants <target>|bless [<option>...]|bless-benchmarks|commit-msg <file>|pre-push [pair...]|ci-parts <event> <message> <parts>|apt-install|help>\n";
+    const USAGE: &str = "usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list [--full [--parts]]|mutants <target>|bless [<option>...]|bless-benchmarks|commit-msg <file>|pre-push [pair...]|ci-parts <arg>...|apt-install|help>\n";
 
     /// Runs the binary with `args`, its stdout and stderr captured.
     fn xtask(args: &[&str]) -> Output {
@@ -136,11 +136,28 @@ mod tests {
         assert_eq!(
             text(&output.stderr),
             format!(
-                "error: XTASK_JOBS=\"0\" is not a whole number from 1 to {machine}, the machine's threads (see: cargo xtask help)\n"
+                "error: XTASK_JOBS=\"0\" is not a whole number from 1 to {machine} (the machine's threads) written in decimal digits alone, with no sign, space or leading zero (see: cargo xtask help)\n"
             ),
             "one line on stderr, naming the variable and its value"
         );
         assert!(output.stdout.is_empty(), "nothing on stdout");
+    }
+
+    #[test]
+    fn prints_its_usage_under_a_cap_of_its_threads_it_cannot_read() {
+        // The refusal's hint, `cargo xtask help`, runs in the state that gives the refusal.
+        let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .arg("help")
+            .env("XTASK_JOBS", "0")
+            .output()
+            .expect("the binary runs");
+        assert_eq!(output.status.code(), Some(0_i32), "the usage prints");
+        assert_eq!(
+            text(&output.stdout),
+            format!("{}\n", xtask::USAGE),
+            "the usage, whole"
+        );
+        assert!(output.stderr.is_empty(), "nothing on stderr");
     }
 
     #[test]
@@ -281,7 +298,9 @@ mod tests {
         drop(reader);
         let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
         // The variables a tool running these tests sets (cargo-mutants' lint cap, the
-        // coverage's instrumentation), which the preflight would refuse before the command;
+        // coverage's instrumentation), which the preflight would refuse before the command
+        // (so the command runs in this test's directory, where an instrumented build writes
+        // its profile under its default name, removed with it);
         // and the library paths, which hold, under `cargo xtask mutants`, the target directory
         // of the xtask that started the run, outside the copy these tests run in (the
         // preflight checks their entries).
@@ -292,13 +311,33 @@ mod tests {
                 let _without = command.env_remove(name);
             }
         }
+        // The directory the tests run in, the crate's, which a command started without a
+        // directory of its own would write in: a build instrumented for the coverage, the
+        // profile's file name removed above, writes its profile in its working directory.
+        let here = std::env::current_dir().expect("the tests' directory");
+        let entries = || {
+            let mut names: Vec<std::ffi::OsString> = std::fs::read_dir(&here)
+                .expect("the tests' directory is read")
+                .map(|entry| entry.expect("an entry").file_name())
+                .collect();
+            names.sort();
+            names
+        };
+        let before = entries();
         let output = command
             .arg("bless-benchmarks")
+            .current_dir(&dir)
             .env("PATH", path)
             .stdout(writer)
             .stderr(Stdio::piped())
             .output()
             .expect("the binary runs");
+        assert_eq!(
+            entries(),
+            before,
+            "the command left nothing in {}",
+            here.display()
+        );
         let finished = std::fs::read_to_string(&record);
         let stderr = text(&output.stderr);
         assert_eq!(

@@ -9,7 +9,7 @@ use crate::{
     cli::Revision,
     corpus::corpus_steps,
     parts::{MUTATION_SHARDS, Part, Role, Setup, Shard},
-    preflight::GpuDriver,
+    preflight::{GpuDriver, MutationRun},
     reviews::STRYKER_CONFIG,
     unsafety::{ASSEMBLY_FILES, UNSAFE_FILES},
     workspace::{
@@ -41,6 +41,22 @@ impl Dir {
     }
 }
 
+/// How a cap of [`JOBS_VARIABLE`](crate::JOBS_VARIABLE) sizes a command.
+///
+/// It sizes it beyond the [`WIDTH_VARIABLES`](crate::WIDTH_VARIABLES) every command gets
+/// ([`width`](crate::width), [`capped_args`](crate::capped_args)), and is set where the
+/// command is built, never read from its arguments, so that no spelling of one escapes the
+/// cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sizing {
+    /// Its tools read the width variables alone.
+    Plain,
+    /// A cargo-mutants run of this many jobs, each job building and testing at once.
+    Mutants(NonZeroUsize),
+    /// A Stryker run, which reads no variable for its concurrency.
+    Stryker,
+}
+
 /// An external command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cmd {
@@ -53,6 +69,8 @@ pub struct Cmd {
     /// The variables set for it alone, each name with its value, on top of those every
     /// command of the runner gets.
     pub env: Vec<(&'static str, String)>,
+    /// How a cap sizes it.
+    pub sizing: Sizing,
 }
 
 impl Cmd {
@@ -70,7 +88,15 @@ impl Cmd {
             args: args.iter().map(|&arg| (*arg).to_owned()).collect(),
             dir,
             env: Vec::new(),
+            sizing: Sizing::Plain,
         }
+    }
+
+    /// The command, sized under a cap as `sizing` says.
+    #[must_use]
+    pub const fn sized(mut self, sizing: Sizing) -> Self {
+        self.sizing = sizing;
+        self
     }
 
     /// The command, with the variable `name` set to `value` for it alone.
@@ -357,7 +383,7 @@ pub enum Action {
     /// Require every tool the checks use, at the versions they need, on a supported
     /// platform, and a Vulkan driver when this says so ([`preflighted`]): checked first, so
     /// that a missing tool is named before anything runs.
-    Preflight(GpuDriver),
+    Preflight(GpuDriver, MutationRun),
     /// Require no source of the GPU workspace, which its mutation run mutates in place, to
     /// hold a mutant a stopped run left there (`preflight::mutant_left_gate`): checked right
     /// after the preflight, before anything reads, records or tests the tree.
@@ -451,7 +477,7 @@ impl Action {
             | Self::SplitScopeGate(..)
             | Self::TreeRecorded
             | Self::TreeUnchanged
-            | Self::Preflight(_) => false,
+            | Self::Preflight(..) => false,
         }
     }
 
@@ -535,7 +561,88 @@ impl Action {
             | Self::TreeRecorded
             | Self::TreeUnchanged
             | Self::HistoryGate
-            | Self::Preflight(_)
+            | Self::Preflight(..)
+            | Self::MutantLeftGate => false,
+        }
+    }
+
+    /// Whether the action starts cargo-mutants to test mutants (its listings apart, which
+    /// build nothing): a command sized as one ([`Sizing::Mutants`]), or an action that runs one.
+    ///
+    /// Each action is classed here, with no wildcard, so that a new one does not compile
+    /// before it is; the preflight of a command whose steps start one refuses what a mutation
+    /// run cannot run under ([`MutationRun`]).
+    #[must_use]
+    pub const fn starts_cargo_mutants(&self) -> bool {
+        match self {
+            Self::Run(cmd) | Self::ToolGate(cmd) => matches!(cmd.sizing, Sizing::Mutants(_)),
+            Self::GpuMutants
+            | Self::RustMutantsOfChanges { .. }
+            | Self::RustMutantsOfChangedLines { .. }
+            | Self::RustMutants(..)
+            | Self::CorpusMutants(..) => true,
+            Self::Coverage(..)
+            | Self::DocTests
+            | Self::CoverageLocality
+            | Self::DocCodesChecked
+            | Self::Conformance
+            | Self::Bless(..)
+            | Self::MutationProofRecorded
+            | Self::UnviableGate(..)
+            | Self::UnviableReviewsCurrent
+            | Self::TypeScriptMutationGate { .. }
+            | Self::EquivalentGate
+            | Self::VersionGate
+            | Self::FreshDirs(..)
+            | Self::TypeScriptReportsGate(..)
+            | Self::TypeScriptCoverageGate(..)
+            | Self::StrykerConfigGate
+            | Self::PackageCheckGate
+            | Self::TypeScriptScopeGate(..)
+            | Self::BypassGate
+            | Self::MembershipGate
+            | Self::ReadmeGate
+            | Self::VocabularyGate
+            | Self::RetiredPatternsGate
+            | Self::RunnableHintsGate
+            | Self::HermeticGitGate
+            | Self::DelegatingNewGate
+            | Self::RegisterNamesGate
+            | Self::ConflictMarkerGate
+            | Self::SourceKindsGate
+            | Self::ListCountsGate
+            | Self::LicenseGate
+            | Self::UnsafeGate
+            | Self::LibraryLintsGate
+            | Self::CargoConfigGate
+            | Self::TestCodeGate
+            | Self::TestDataGate
+            | Self::UntestedTargetsGate
+            | Self::FloatMethodGate
+            | Self::DependencyGate
+            | Self::PinGate
+            | Self::VendoredGate
+            | Self::BuildTimeGate
+            | Self::LibraryGate
+            | Self::PartLicenseGate
+            | Self::CitationGate
+            | Self::FusedBuild
+            | Self::OptimizedBuild
+            | Self::ZeroTests
+            | Self::UnviableNamesGate
+            | Self::LoadedFilesGate
+            | Self::MathLayerGate
+            | Self::SupplyChainGate
+            | Self::CpuReferenceGate
+            | Self::WorkflowGate
+            | Self::PartsGate
+            | Self::ShardsUnviableGate(..)
+            | Self::SplitReportsGate(..)
+            | Self::SplitScopeGate(..)
+            | Self::TreeRecorded
+            | Self::TreeUnchanged
+            | Self::HistoryGate
+            | Self::Preflight(..)
             | Self::MutantLeftGate => false,
         }
     }
@@ -578,13 +685,40 @@ pub fn preflighted(steps: Vec<Step>) -> Vec<Step> {
     steps
         .into_iter()
         .map(|step| {
-            if matches!(step.action, Action::Preflight(_)) {
+            if let Action::Preflight(_, mutation) = step.action {
                 Step {
-                    action: Action::Preflight(driver),
+                    action: Action::Preflight(driver, mutation),
                     ..step
                 }
             } else {
                 step
+            }
+        })
+        .collect()
+}
+
+/// `steps`, each preflight among them told whether one of them starts cargo-mutants
+/// ([`Action::starts_cargo_mutants`]).
+///
+/// Every command's steps are, before they run ([`run_steps_then`](crate::run_steps_then)):
+/// what a command refuses for its mutation runs is derived from what it runs, never listed.
+#[must_use]
+pub fn mutation_preflighted(steps: &[Step]) -> Vec<Step> {
+    let mutation = if steps.iter().any(|step| step.action.starts_cargo_mutants()) {
+        MutationRun::Starts
+    } else {
+        MutationRun::Absent
+    };
+    steps
+        .iter()
+        .map(|step| {
+            if let Action::Preflight(driver, _) = step.action {
+                Step {
+                    action: Action::Preflight(driver, mutation),
+                    ..step.clone()
+                }
+            } else {
+                step.clone()
             }
         })
         .collect()
@@ -806,7 +940,7 @@ pub(crate) fn tool_gate(name: &str, program: &'static str, args: &[&str], dir: D
 pub(crate) fn preflight_step() -> Step {
     Step {
         name: "Tools and platform".to_owned(),
-        action: Action::Preflight(GpuDriver::Required),
+        action: Action::Preflight(GpuDriver::Required, MutationRun::Absent),
     }
 }
 
@@ -1551,12 +1685,16 @@ pub const MUTANT_TIMEOUT_FLOOR: usize = 20;
 /// both scaled by `jobs`.
 ///
 /// Why scaled: the baseline runs alone, a mutant's tests share the processors with the
-/// other jobs. A job is either building, its builds sharing the processors' tokens of
-/// cargo-mutants' jobserver with every other build, or testing, each test run (nextest's,
-/// [`MUTANT_TEST_TOOL`]) running as many tests at once as there are processors; so at most
-/// `jobs` test runs' worth of work wants the processors at once, and under no outside load a test runs about `jobs` times
-/// slower than alone at most (a model, not a bound: a timeout it gets wrong fails the
-/// check, never passes it). Without
+/// other jobs. A job is either building, its builds sharing the tokens of
+/// cargo-mutants' jobserver with every other build (the machine's threads, or under a cap of
+/// [`JOBS_VARIABLE`](crate::JOBS_VARIABLE) what the tests leave of it,
+/// [`jobserver_tasks`](crate::jobserver_tasks)), or testing, each test run (nextest's,
+/// [`MUTANT_TEST_TOOL`]) running as many tests at once as there are processors, or its share
+/// of a cap ([`width`](crate::width)); so at most `jobs` test runs' worth of work wants the
+/// processors at once, and under no outside load a test runs about `jobs` times slower than
+/// alone at most (a model, not a bound: a timeout it gets wrong fails the check, never passes
+/// it). The model is of an uncapped run: under a cap, the jobs contend for no more than the
+/// cap, so the scaling is mostly slack, which only lengthens a hung mutant's run. Without
 /// it, a mutant caught by a fast test but whose binary still runs its slow tests to the end
 /// was reported as a timeout under load (audio-testkit's `config` mutants). A mutant that really
 /// hangs is still stopped and reported as a timeout, which fails the check: the timeout only bounds
@@ -1579,7 +1717,7 @@ pub(crate) fn tested_mutants_command(args: &[&str], jobs: NonZeroUsize) -> Cmd {
     let timeouts = mutant_timeout_args(jobs);
     let mut all = args.to_vec();
     all.extend(timeouts.iter().map(String::as_str));
-    mutants_command(&all)
+    mutants_command(&all).sized(Sizing::Mutants(jobs))
 }
 
 /// cargo-mutants' exit code when a run found mutants no test caught and nothing worse: no
@@ -1698,6 +1836,7 @@ pub fn gpu_mutants_command() -> Cmd {
         &[&args[..], &["--", "--", INCLUDE_IGNORED]].concat(),
         Dir::Root,
     )
+    .sized(Sizing::Mutants(NonZeroUsize::MIN))
 }
 
 /// The list of every mutant of the GPU workspace, each path from that workspace's root.
@@ -2227,7 +2366,7 @@ pub fn stryker_command(dir: &'static str, mode: Mode) -> Cmd {
     if matches!(mode, Mode::Full { .. }) {
         args.push("--force");
     }
-    Cmd::new("pnpm", &args, Dir::Package(dir))
+    Cmd::new("pnpm", &args, Dir::Package(dir)).sized(Sizing::Stryker)
 }
 
 /// The TypeScript packages: dependencies, their audit and licenses, then the checks of

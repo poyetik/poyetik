@@ -1,6 +1,8 @@
 // What every command-line tool of the repository does to untrusted text before printing
 // it: the same characters and the same bound as `audio_patch::safe_message` in Rust,
-// checked on the shared vectors of spec/safe-message-vectors.json.
+// checked on the shared vectors of spec/safe-message-vectors.json; and how a path is
+// written in a hint, as one word of a shell.
+import { resolve } from "node:path";
 
 /** Longest line {@link oneLine} returns, in characters (code points) after escaping. */
 export const MAX_LINE_CHARS = 1000;
@@ -76,4 +78,18 @@ export function oneLine(text: string, max: number = MAX_LINE_CHARS): string {
     }
   }
   return safe;
+}
+
+/**
+ * `path` from the root of the file system, as one word of a shell, so that a hint naming it
+ * runs from any directory: as it is when it holds only letters, digits and `_./-`, else
+ * between single quotes, each quote of it written `'\''`. Single quotes, never double: in
+ * double quotes, an interactive shell (bash, zsh) expands history on `!`, which no escape
+ * there stops in both, and reads `$`, a backquote and `\`; between single quotes it reads
+ * nothing. A character {@link oneLine} escapes stays in the word: a caller that prints it
+ * checks it first ({@link firstUnsafe}).
+ */
+export function shellWord(path: string): string {
+  const absolute = resolve(path);
+  return /^[A-Za-z0-9_./-]+$/u.test(absolute) ? absolute : `'${absolute.replaceAll("'", "'\\''")}'`;
 }

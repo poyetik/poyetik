@@ -30,13 +30,14 @@ if (configured === "") {
 } else {
   process.exitCode = run(process.argv.slice(2), {
     file,
-    // Fatal decoding: a byte that is not UTF-8 is an error, never silently replaced by U+FFFD
-    // and then written back by the next command.
-    read: () => onFile("read", () => new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(file))),
+    // The bytes as they are: the CLI decodes them (`parseBoardBytes`), as the page does.
+    // The system's own error, which the CLI turns into its remedy by the error's kind.
+    read: () => readFileSync(file),
     write: (text) => {
       onFile("write", () => {
-        // Beside the board, so that the rename stays on its file system; named by this process.
-        replaceFile(file, `${file}.${String(process.pid)}.tmp`, text);
+        // Its temporary file beside the board, so that the rename stays on its file system,
+        // tagged by this process.
+        replaceFile(file, String(process.pid), text);
       });
     },
     out: (line) => {

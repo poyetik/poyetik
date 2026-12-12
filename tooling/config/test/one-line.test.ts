@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { firstUnsafe, MAX_LINE_CHARS, oneLine } from "../one-line.ts";
+import { firstUnsafe, MAX_LINE_CHARS, oneLine, shellWord } from "../one-line.ts";
 
 /** Reads a field of a JSON object. */
 function field(value: unknown, name: string): unknown {
@@ -72,4 +72,22 @@ test("finds the first character a line must not hold", () => {
   for (const character of [" ", "~", " ", "؛", "؝", "‍", "‐", "‧", " ", "⁥", "⁪"]) {
     expect(firstUnsafe(character)).toBeUndefined();
   }
+});
+
+test.each([
+  ["/a/b-c_d.e", "/a/b-c_d.e"],
+  ["/a b", "'/a b'"],
+  ["/it's", "'/it'\\''s'"],
+  ["/a$b", "'/a$b'"],
+  ['/a "b"', `'/a "b"'`],
+  ["/a`id`", "'/a`id`'"],
+  ["/a\\b", "'/a\\b'"],
+  ["/x!!", "'/x!!'"],
+  ["/é", "'/é'"],
+])("writes the path %j as one word of a shell, quoted when it holds more than [A-Za-z0-9_./-]", (path, word) => {
+  expect(shellWord(path)).toBe(word);
+});
+
+test("writes a relative path as the absolute one it names from where the process runs", () => {
+  expect(shellWord("rel")).toBe(`${process.cwd()}/rel`);
 });

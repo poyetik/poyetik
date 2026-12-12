@@ -18,7 +18,7 @@ use crate::{
         Environment, LibraryRoots, cargo_config_candidates, foreign_library_dirs, holds_a_manifest,
         is_a_manifest, node_config_candidates, vulkan_override, vulkan_searched,
     },
-    steps::{Cmd, Dir},
+    steps::{Cmd, Dir, Sizing},
 };
 
 /// How a command that ran ended without success.
@@ -242,7 +242,8 @@ pub trait Runner {
     /// # Errors
     ///
     /// The reason [`jobs_cap`] gives when the variable holds anything but a whole number
-    /// from 1 to the machine's threads.
+    /// from 1 to the machine's threads written in decimal digits alone, with no sign, space
+    /// or leading zero.
     fn jobs_cap(&mut self) -> Result<Option<NonZeroUsize>, String>;
 
     /// What the environment holds that could change cargo from outside the repository.
@@ -303,14 +304,27 @@ pub(crate) fn files_below(dir: &Path) -> io::Result<Vec<String>> {
 /// The origin of [`SystemRunner`]'s clock: its first reading in the process.
 pub(crate) static CLOCK_ORIGIN: OnceLock<Instant> = OnceLock::new();
 
-/// The variable that caps the threads of every command the checks start.
+/// The variable that caps the threads of the commands the checks start.
 ///
-/// Unset, each tool sizes itself as its own default has it (most of them, the whole
-/// machine). Set to a whole number from 1 to the machine's threads ([`jobs_cap`]), it is
-/// what [`Runner::parallelism`] returns, so the mutation jobs are derived from it as they
-/// are from the machine, and every command gets [`WIDTH_VARIABLES`] set to its share
-/// ([`width`]), which xtask sets for its commands alone: the preflight refuses each of
-/// them in xtask's own environment, as it refuses its family.
+/// It caps those whose tools read [`WIDTH_VARIABLES`] (Stryker through its argument,
+/// [`width_args`]) and the builds of a cargo-mutants run (through its `--jobserver-tasks`,
+/// [`capped_args`]), a mutation run's builds and tests together within it
+/// ([`jobserver_tasks`], but under a cap of 1, where they are 2; a tool's own threads beyond
+/// its share, a compiler's or a linker's, not counted), and the mutation jobs and their
+/// timeouts are derived from it.
+///
+/// Unset, the mutation jobs are half the machine's threads
+/// ([`mutation_jobs`](crate::mutation_jobs)) and every other tool sizes itself as its own
+/// default has it (most of them, the whole machine). Set to a whole number from 1 to the
+/// machine's threads ([`jobs_cap`]), it is what [`Runner::parallelism`] returns, so the
+/// mutation jobs, and the timeouts derived from them
+/// ([`mutant_timeout_args`](crate::mutant_timeout_args)), are derived from it as
+/// they are from the machine, and every command gets [`WIDTH_VARIABLES`] set to its share
+/// ([`width`]), which xtask sets for its commands alone. A tool that reads none of them
+/// sizes itself as its own default has it, under a cap too: llvm-cov's report (its
+/// `-num-threads`, whose default uses every thread, as its documentation states), esbuild
+/// and cargo-deny (not observed). A value it cannot read is refused by the commands that
+/// start tools (`starts_tools` of the commands), and only those.
 pub const JOBS_VARIABLE: &str = "XTASK_JOBS";
 
 /// The variables that size how many threads a tool runs at once, which a cap
@@ -320,6 +334,13 @@ pub const JOBS_VARIABLE: &str = "XTASK_JOBS";
 /// Vitest (read by its configuration's defaults, Vitest 5). None changes what a tool computes or checks, only how many of its
 /// units run at once. Stryker reads no such variable: its cap is an argument
 /// ([`stryker_command`](crate::steps::stryker_command)).
+///
+/// In xtask's own environment, the preflight refuses those of a family of
+/// [`REFUSED_VARIABLE_PREFIXES`](crate::REFUSED_VARIABLE_PREFIXES) (Cargo's build settings,
+/// nextest's) and accepts the others, those of a tool's family
+/// ([`REFUSED_TOOL_PREFIXES`](crate::REFUSED_TOOL_PREFIXES): Vitest's workers) included,
+/// which change only how many units of a tool run at once (decided 2026-12-10: a run may set
+/// its own test threads).
 pub const WIDTH_VARIABLES: [&str; 4] = [
     "CARGO_BUILD_JOBS",
     "RUST_TEST_THREADS",
@@ -344,14 +365,17 @@ pub fn jobs_cap(
     value
         .to_str()
         .filter(|text| {
-            !text.starts_with('0') && !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+            !text.starts_with('0')
+                && !text.is_empty()
+                && text.bytes().all(|byte| byte.is_ascii_digit())
         })
         .and_then(|text| text.parse::<NonZeroUsize>().ok())
         .filter(|cap| *cap <= machine)
         .map(Some)
         .ok_or_else(|| {
             format!(
-                "{JOBS_VARIABLE}=\"{}\" is not a whole number from 1 to {machine}, the machine's threads",
+                "{JOBS_VARIABLE}=\"{}\" is not a whole number from 1 to {machine} (the machine's \
+                 threads) written in decimal digits alone, with no sign, space or leading zero",
                 value.display()
             )
         })
@@ -359,43 +383,119 @@ pub fn jobs_cap(
 
 /// The threads each process of `cmd` may use under a cap of `cap`.
 ///
-/// The cap, or, for a cargo-mutants run of several jobs (`cargo mutants … --jobs <jobs>`),
-/// each job building and testing at once, its share of the cap, at least one, so that the
-/// jobs together stay within it.
+/// The cap, or, for a cargo-mutants run ([`Sizing::Mutants`]), the test threads of each
+/// job: the whole cap for one job, which never builds while it tests; for several, half the
+/// cap shared among the jobs, at least one, the rest of the cap going to the pool their
+/// builds share ([`jobserver_tasks`]), so that the builds and the tests of every job together
+/// stay within the cap (2 under a cap of 1, whose one job's build holds a token of its own
+/// beside the pool's one).
+///
+/// The jobs the checks run ([`mutation_jobs`](crate::mutation_jobs), half the cap) so test
+/// on one thread each from a cap of 4 on: half the cap to the tests is a choice, not a
+/// measured optimum; another split within the cap (two threads each and a pool of one task,
+/// under a cap of 6 and 3 jobs) would give the tests more threads and the builds fewer,
+/// unmeasured. Its cost is dated in `crates/xtask/README.md`.
 #[must_use]
 pub fn width(cmd: &Cmd, cap: NonZeroUsize) -> NonZeroUsize {
-    let jobs = if cmd.program == "cargo" && cmd.args.first().is_some_and(|arg| arg == "mutants") {
-        cmd.args
-            .iter()
-            .skip_while(|arg| *arg != "--jobs")
-            .nth(1)
-            .and_then(|jobs| jobs.parse::<NonZeroUsize>().ok())
+    match cmd.sizing {
+        Sizing::Mutants(jobs) => test_threads(jobs, cap),
+        Sizing::Plain | Sizing::Stryker => cap,
+    }
+}
+
+/// The test threads of each job of a cargo-mutants run of `jobs` jobs under a cap of `cap`:
+/// the cap for one job, half the cap shared among several, at least one.
+fn test_threads(jobs: NonZeroUsize, cap: NonZeroUsize) -> NonZeroUsize {
+    if jobs == NonZeroUsize::MIN {
+        return cap;
+    }
+    (cap.get() / 2)
+        .checked_div(jobs.get())
+        .and_then(NonZeroUsize::new)
+        .unwrap_or(NonZeroUsize::MIN)
+}
+
+/// The tasks of the jobserver a cargo-mutants run of `jobs` jobs shares among its builds
+/// under a cap of `cap`, at least one.
+///
+/// For one job, all of the cap but the implicit token; for several, what the jobs' test
+/// threads ([`width`]) leave of the cap.
+///
+/// Why this bounds the run: a cargo process that builds runs one compiler on the implicit
+/// token of the jobserver protocol, beside the pool's tokens, a job that tests runs its `w`
+/// test threads outside the jobserver, and once every job tests, no build holds the pool.
+/// With `k` of the jobs testing, `k·w + (jobs − k) + pool` threads run while one builds, and
+/// `jobs·w` when none does. One job thus runs at most `max(w, 1 + pool)`, the cap; several,
+/// at most `jobs·w + pool`, which is the cap whenever `jobs·w` is below it, and
+/// [`mutation_jobs`](crate::mutation_jobs) gives half the cap. So every cap holds but 1,
+/// where the floor of one task makes the bound 2. A tool's own threads beyond these (a
+/// compiler's or a linker's) are not counted.
+#[must_use]
+pub fn jobserver_tasks(jobs: NonZeroUsize, cap: NonZeroUsize) -> NonZeroUsize {
+    let tested = if jobs == NonZeroUsize::MIN {
+        1
     } else {
-        None
+        jobs.get().saturating_mul(test_threads(jobs, cap).get())
     };
-    jobs.map_or(cap, |jobs| {
-        cap.get()
-            .checked_div(jobs.get())
-            .and_then(NonZeroUsize::new)
-            .unwrap_or(NonZeroUsize::MIN)
-    })
+    NonZeroUsize::new(cap.get().saturating_sub(tested)).unwrap_or(NonZeroUsize::MIN)
+}
+
+/// The arguments `cmd` runs with under a cap of `cap`: its own, and those the cap adds.
+///
+/// A cargo-mutants run ([`Sizing::Mutants`]) gains `--jobserver-tasks` at its
+/// [`jobserver_tasks`], right before its first `--`, past which its arguments go to the
+/// tests: cargo-mutants shares one GNU jobserver among the builds of every job, of as many
+/// tasks as the machine has threads by default (its `--help` at its pinned release,
+/// [`PINNED_TOOLS`](crate::PINNED_TOOLS)), and cargo sizes its builds by an inherited
+/// jobserver, never by `CARGO_BUILD_JOBS` (the source of the pinned toolchain's cargo,
+/// 1.99.1, `src/cargo/core/compiler/build_runner/mod.rs`: its build runner takes the client
+/// it inherits and reads its `jobs` only without one; read 2026-12-11; observed the same day:
+/// 6 compilers at once under 3 jobs of cargo-mutants given `--jobserver-tasks 3`, each with
+/// `CARGO_BUILD_JOBS=1`). Any other command gains [`width_args`] at its
+/// [`width`].
+#[must_use]
+pub fn capped_args(cmd: &Cmd, cap: NonZeroUsize) -> Vec<String> {
+    if let Sizing::Mutants(jobs) = cmd.sizing {
+        let mut args: Vec<String> = cmd
+            .args
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .cloned()
+            .collect();
+        let rest = cmd.args.iter().skip(args.len()).cloned();
+        args.extend([
+            "--jobserver-tasks".to_owned(),
+            jobserver_tasks(jobs, cap).to_string(),
+        ]);
+        args.extend(rest);
+        args
+    } else {
+        let mut args = cmd.args.clone();
+        args.extend(width_args(cmd, width(cmd, cap)));
+        args
+    }
 }
 
 /// The arguments a cap adds to `cmd` at its `width`.
 ///
-/// Stryker's concurrency for a Stryker run (`pnpm exec stryker run …`, which reads no
-/// variable for it), none for any other command, whose tools read [`WIDTH_VARIABLES`].
+/// Stryker's concurrency for a Stryker run ([`Sizing::Stryker`], which reads no variable for
+/// it), none for any other command, whose tools read [`WIDTH_VARIABLES`].
 #[must_use]
 pub fn width_args(cmd: &Cmd, width: NonZeroUsize) -> Vec<String> {
-    if cmd.program == "pnpm"
-        && cmd
-            .args
-            .starts_with(&["exec", "stryker", "run"].map(str::to_owned))
-    {
-        vec!["--concurrency".to_owned(), width.to_string()]
-    } else {
-        Vec::new()
+    match cmd.sizing {
+        Sizing::Stryker => vec!["--concurrency".to_owned(), width.to_string()],
+        Sizing::Plain | Sizing::Mutants(_) => Vec::new(),
     }
+}
+
+/// The cap `value` of [`JOBS_VARIABLE`] sets on this machine ([`jobs_cap`] at its threads),
+/// read once, as `main` reads it from xtask's own environment for [`SystemRunner::jobs`].
+///
+/// # Errors
+///
+/// The reason [`jobs_cap`] gives.
+pub fn read_jobs_cap(value: Option<&std::ffi::OsStr>) -> Result<Option<NonZeroUsize>, String> {
+    jobs_cap(value, machine_threads())
 }
 
 /// The threads of the machine (at least one).
@@ -412,10 +512,13 @@ pub struct SystemRunner {
     /// checks, which keep the user's git configuration (`safe.directory`, for one); a
     /// test's runner sets those that keep git from reading the machine's configuration.
     pub env: &'static [(&'static str, &'static str)],
-    /// The value of [`JOBS_VARIABLE`] it runs under, as `main` reads it from xtask's own
-    /// environment (`None` when unset): read once, so that a test sets it without touching the
-    /// process's environment.
-    pub jobs: Option<std::ffi::OsString>,
+    /// The cap of [`JOBS_VARIABLE`] it runs under, as `main` reads it once from xtask's own
+    /// environment with [`read_jobs_cap`], which bounds it by the machine's threads (a test may
+    /// set any, without touching the process's environment): none when unset, and the reason
+    /// when it cannot be read, which [`cli`](crate::cli::cli) refuses for every command that
+    /// starts a tool of the checks, so that only a command that starts none runs under it,
+    /// uncapped.
+    pub jobs: Result<Option<NonZeroUsize>, String>,
 }
 
 /// The variables under which a test runs git without the machine's configuration.
@@ -792,23 +895,20 @@ impl SystemRunner {
             .map(|named| PathBuf::from(named.trim()))
     }
 
-    /// The process of `cmd`, ready to start: [`command`] in its directory below the root,
-    /// with its arguments and its own variables ([`Cmd::env`]).
     /// The command `cmd` as it starts: its program, arguments and variables, and under a cap
     /// ([`JOBS_VARIABLE`]) the [`WIDTH_VARIABLES`] at its [`width`] and its [`width_args`];
-    /// a cap that cannot be read sets none, [`cli`](crate::cli::cli) refusing it before any
-    /// command.
+    /// a cap that could not be read sets none, since only a command that starts no tool of the
+    /// checks runs under one ([`SystemRunner::jobs`]).
     fn started(&self, cmd: &Cmd) -> Command {
         let mut started = command(cmd.program, &cmd.dir.under(&self.root), self.env);
-        let _set = started
-            .args(&cmd.args)
-            .envs(cmd.env.iter().map(|(name, value)| (*name, value.as_str())));
-        if let Ok(Some(cap)) = jobs_cap(self.jobs.as_deref(), machine_threads()) {
-            let width = width(cmd, cap);
-            let shown = width.to_string();
+        let _set = started.envs(cmd.env.iter().map(|(name, value)| (*name, value.as_str())));
+        if let Ok(Some(cap)) = self.jobs {
+            let shown = width(cmd, cap).to_string();
             let _sized = started
-                .args(width_args(cmd, width))
+                .args(capped_args(cmd, cap))
                 .envs(WIDTH_VARIABLES.map(|name| (name, shown.as_str())));
+        } else {
+            let _own = started.args(&cmd.args);
         }
         started
     }
@@ -943,14 +1043,16 @@ impl Runner for SystemRunner {
     }
 
     fn parallelism(&mut self) -> NonZeroUsize {
-        self.jobs_cap()
+        self.jobs
+            .as_ref()
             .ok()
+            .copied()
             .flatten()
             .unwrap_or_else(machine_threads)
     }
 
     fn jobs_cap(&mut self) -> Result<Option<NonZeroUsize>, String> {
-        jobs_cap(self.jobs.as_deref(), machine_threads())
+        self.jobs.clone()
     }
 
     /// The time since the first reading of the process (`CLOCK_ORIGIN`).

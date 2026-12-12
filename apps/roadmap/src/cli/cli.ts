@@ -1,6 +1,5 @@
-import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { firstUnsafe, oneLine } from "@poyetik/config/one-line";
+import { firstUnsafe, oneLine, shellWord } from "@poyetik/config/one-line";
 import {
   ArgumentError,
   addCard,
@@ -19,7 +18,7 @@ import {
   formatId,
   isColumnId,
   moveCard,
-  parseBoardText,
+  parseBoardBytes,
   parseId,
   parseStepNumber,
   removeCard,
@@ -28,7 +27,6 @@ import {
   reopenStep,
   serializeBoard,
   setTitle,
-  UnwrittenBoardError,
   withStatus,
   findCard,
   type Board,
@@ -41,8 +39,8 @@ import {
 export interface Io {
   /** The board file, as named in messages. */
   readonly file: string;
-  /** The text of the board file; throws a `BoardError` naming it when it cannot be read. */
-  readonly read: () => string;
+  /** The bytes of the board file; throws the system's error (its `code`) when it cannot be read, which `load` names. */
+  readonly read: () => Uint8Array;
   /** Replaces the board file with `text`; throws a `BoardError` naming it when it cannot be written. */
   readonly write: (text: string) => void;
   /** Prints one line on stdout: a listing, a card, a confirmation or the help. */
@@ -77,7 +75,17 @@ const OPTIONS = {
 /** The name of an option, without its `--`. */
 type OptionName = keyof typeof OPTIONS;
 
-/** The options each command accepts; its keys are also the list of commands. Any other option is a usage error, never silently ignored. */
+/**
+ * The commands but `step`, in the order the help lists them: the source of the list of
+ * commands ({@link Command}), so that a command cannot exist without being in the help, and
+ * every table keyed by command is a record over it, which does not compile without each.
+ */
+const HELP_ORDER = ["list", "show", "add", "move", "edit", "rm", "title", "validate", "help"] as const;
+
+/** A command name: one of {@link HELP_ORDER}, or `step`, which the help lists by its actions. */
+type Command = (typeof HELP_ORDER)[number] | "step";
+
+/** The options each command accepts, one entry per command. Any other option is a usage error, never silently ignored. */
 const COMMAND_OPTIONS = {
   help: [],
   list: ["column"],
@@ -89,7 +97,7 @@ const COMMAND_OPTIONS = {
   title: [],
   step: [],
   validate: [],
-} as const satisfies Record<string, readonly OptionName[]>;
+} as const satisfies Record<Command, readonly OptionName[]>;
 
 /** What follows each option's name in the usage, the value it takes. */
 const OPTION_VALUES = {
@@ -101,8 +109,7 @@ const OPTION_VALUES = {
 } as const satisfies Record<OptionName, string>;
 
 /**
- * The command and its arguments, then what it does, of each command but `step`; its keys
- * are also the list of commands. The options are added from `COMMAND_OPTIONS` ({@link commandUsage}),
+ * The command and its arguments, then what it does, of each command but `step`. The options are added from `COMMAND_OPTIONS` ({@link commandUsage}),
  * so that the usage never names an option the command refuses, nor leaves one out.
  */
 const COMMAND_USAGE = {
@@ -126,9 +133,6 @@ const STEP_USAGE = {
   rm: ["step rm <id> <n>", "Remove step n"],
   block: ["step block <id> <n> <block|none>", "Put step n in a review block (a number from 1), or in none"],
 } as const satisfies Record<string, readonly [string, string]>;
-
-/** The commands but `step`, in the order the help lists them (each is checked to be listed). */
-const HELP_ORDER = ["list", "show", "add", "move", "edit", "rm", "title", "validate", "help"] as const satisfies readonly Exclude<Command, "step">[];
 
 /** The usage of `command`: its arguments, then each option it accepts with the value it takes. */
 function commandUsage(command: Exclude<Command, "step">): string {
@@ -162,9 +166,6 @@ export const HELP = [
   `Blocks: a block ends with ${BLOCK_END}; it is done when all its steps are.`,
 ].join("\n");
 
-/** A command name. */
-type Command = keyof typeof COMMAND_OPTIONS;
-
 /** Whether `value` names a command; `Object.hasOwn` so that inherited names like `toString` are refused. */
 function isCommand(value: string): value is Command {
   return Object.hasOwn(COMMAND_OPTIONS, value);
@@ -196,11 +197,15 @@ export function localDate(date: Date): string {
 /** Suffix printed after a step for each status; a step still to do gets none, so only Done and In progress stand out. */
 const TAGS = { done: "  [Done]", doing: "  [In progress]", todo: "" } as const;
 
-/** One-line summary of a card: id, column, title, milestone in brackets when set, and `done/total` steps when it has any. */
+/**
+ * One-line summary of a card: id, column, title, milestone in brackets when set, and
+ * `steps <done> of <total>` when it has any, worded as the page words it, never as a
+ * fraction, which reads as one or as a date.
+ */
 function formatCard(card: Card): string {
   const milestone = card.milestone === "" ? "" : ` [${card.milestone}]`;
   const done = card.steps.filter((step) => step.done).length;
-  const progress = card.steps.length === 0 ? "" : `  ${String(done)}/${String(card.steps.length)}`;
+  const progress = card.steps.length === 0 ? "" : `  steps ${String(done)} of ${String(card.steps.length)}`;
   return `${formatId(card.id)}  ${card.column.padEnd(5)}  ${card.title}${milestone}${progress}`;
 }
 
@@ -357,51 +362,102 @@ function onlyArg(positionals: readonly string[], name: string): string {
 }
 
 /**
- * The board file holds what no command writes: its error says so, and `run` adds the hint that
- * restores the file from git, after bounding the reason.
+ * What a board file that cannot be used asks of its user, by the kind of its damage, never by
+ * its form: `restore` it from the last commit when its content is the damage (missing, not
+ * UTF-8, not JSON, an invalid board, written otherwise than a command writes it), which no
+ * command writes, so that nothing of it is lost; `move` the directory that stands in its place
+ * away; `permit` its reading; `resolve` a merge's conflict it holds, which a restore would lose.
  */
-class RestoreError extends BoardError {
-  /** The board file to restore, as named in messages. */
-  readonly file: string;
+type Remedy = "restore" | "move" | "permit" | "resolve";
 
-  /** `message` says what is wrong; `file` is the board file to restore, as named in messages. */
-  constructor(message: string, file: string) {
+/** The remedy of a read the system refused, by the error's code; none for another failure (a disk's), which no command mends. */
+const READ_REMEDIES: ReadonlyMap<unknown, Remedy> = new Map([
+  ["ENOENT", "restore"],
+  ["EISDIR", "move"],
+  ["EACCES", "permit"],
+  ["EPERM", "permit"],
+]);
+
+/**
+ * The board file cannot be used: its error says why, and `run` adds the remedy of its kind
+ * ({@link remedyOf}) after bounding the reason.
+ */
+class DamageError extends BoardError {
+  /** The board file, as named in messages. */
+  readonly file: string;
+  /** What the user can do, or `undefined` when no command mends it. */
+  readonly remedy: Remedy | undefined;
+
+  /** `message` says what is wrong; `file` is the board file, as named in messages; `remedy` what mends it, if anything. */
+  constructor(message: string, file: string, remedy: Remedy | undefined) {
     super(message);
     this.file = file;
+    this.remedy = remedy;
   }
+}
+
+/**
+ * The first line of `bytes` that a merge's conflict marks (seven `<`, `=`, `|` or `>`, then the
+ * line's end or a space), counted from 1, or `undefined` when none does.
+ */
+function conflictLine(bytes: Uint8Array): number | undefined {
+  const index = new TextDecoder().decode(bytes).split("\n").findIndex((line) => /^(?:<{7}|={7}|\|{7}|>{7})(?: |$)/u.test(line));
+  return index < 0 ? undefined : index + 1;
 }
 
 /**
  * Reads and validates the board file, accepting it only exactly as the CLI writes it
- * (`parseBoardText`): malformed JSON, an invalid board or a file no command wrote is a
- * `BoardError` naming the file (exit code 1), the last one a `RestoreError`.
+ * (`parseBoardBytes`): a file that cannot be read, malformed JSON, an invalid board or a file
+ * no command wrote (not UTF-8, a byte order mark) is a `DamageError` naming the file (exit
+ * code 1) with the remedy of its kind.
  */
 function load(io: Io): Board {
-  const text = io.read();
+  let bytes: Uint8Array;
   try {
-    return parseBoardText(text);
+    bytes = io.read();
+  } catch (error: unknown) {
+    throw new DamageError(`cannot read ${io.file}: ${failure(error)}`, io.file, READ_REMEDIES.get(Reflect.get(Object(error), "code")));
+  }
+  try {
+    return parseBoardBytes(bytes);
   } catch (error: unknown) {
     // The file is named here, so the model stays free of any file context.
-    if (error instanceof SyntaxError) {
-      throw new BoardError(`unreadable ${io.file}: ${String(error)}`);
+    const conflict = error instanceof SyntaxError ? conflictLine(bytes) : undefined;
+    if (conflict !== undefined) {
+      throw new DamageError(`invalid ${io.file}: it holds a merge's conflict markers, from line ${String(conflict)}`, io.file, "resolve");
     }
-    if (error instanceof UnwrittenBoardError) {
-      throw new RestoreError(`invalid ${io.file}: ${error.message}`, io.file);
-    }
-    // `parseBoard` throws only `BoardError`s past the JSON parser.
-    throw new BoardError(`invalid ${io.file}: ${failure(error)}`);
+    // `parseBoardBytes` throws only `BoardError`s past the JSON parser.
+    const reason = error instanceof SyntaxError ? `not JSON: ${error.message}` : failure(error);
+    throw new DamageError(`invalid ${io.file}: ${reason}`, io.file, "restore");
   }
 }
 
+/** The command that checks the board again, once the user mended it by hand. */
+const CHECK_AGAIN = "then check again (see: pnpm -w roadmap validate)";
+
 /**
- * The command that restores `file` from the last commit, run from any directory: its absolute
- * path between double quotes, the four characters a shell reads there (`\`, `"`, `$` and a
- * backquote) each after a backslash. None for a path holding a
- * character `oneLine` would escape (`firstUnsafe`), which a terminal would not show as written.
+ * What follows the reason of `error`: the remedy of its kind, each a runnable hint. A restore
+ * runs `git checkout HEAD --` from the last commit, never from the index, which may hold the
+ * damage staged, with the file's absolute path as one word of a shell (`shellWord`), so that it
+ * runs from any directory, an interactive shell's history expansion included; none for a path
+ * holding a character `oneLine` would escape (`firstUnsafe`), which a terminal would not show as
+ * written.
  */
-function restoreHint(file: string): string {
-  const path = resolve(file);
-  return firstUnsafe(path) === undefined ? ` (see: git checkout HEAD -- "${path.replaceAll(/["$\\`]/gu, (character) => `\\${character}`)}")` : "";
+function remedyOf(error: DamageError): string {
+  switch (error.remedy) {
+    case "restore": {
+      const word = shellWord(error.file);
+      return firstUnsafe(word) === undefined ? ` (see: git checkout HEAD -- ${word})` : "";
+    }
+    case "move":
+      return `: a directory stands in its place: move it away, ${CHECK_AGAIN}`;
+    case "permit":
+      return `: make it readable, ${CHECK_AGAIN}`;
+    case "resolve":
+      return `: resolve the conflict, ${CHECK_AGAIN}`;
+    case undefined:
+      return "";
+  }
 }
 
 /** Writes the board back in its stable serialization, so each change is a minimal git diff. */
@@ -533,7 +589,7 @@ export function run(args: readonly string[], io: Io): number {
     }
     if (error instanceof BoardError) {
       // The reason alone is bounded, then the remedy is added whole.
-      io.err(`error: ${oneLine(error.message)}${error instanceof RestoreError ? restoreHint(error.file) : ""}`);
+      io.err(`error: ${oneLine(error.message)}${error instanceof DamageError ? remedyOf(error) : ""}`);
       return 1;
     }
     throw error;

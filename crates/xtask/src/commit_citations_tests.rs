@@ -139,7 +139,10 @@ fn refuses_a_tracked_file_naming_a_commit_by_its_hash() {
 
 #[test]
 fn reads_a_finding_s_short_id_and_a_decision_s_as_the_history_writes_them() {
-    for word in ["B04-1", "D3-4", "V3-1", "A14-4", "D4-n2", "D17-n", "H11-12"] {
+    for word in [
+        "B04-1", "D3-4", "V3-1", "A14-4", "D4-n2", "D17-n", "H11-12", "M2c-86", "M2a-1",
+        "S1-D2-n3", "A1-2-3",
+    ] {
         assert!(finding_id(word), "{word}");
     }
     for word in [
@@ -161,8 +164,26 @@ fn reads_a_finding_s_short_id_and_a_decision_s_as_the_history_writes_them() {
         "R2-d2",
         "D17-x",
         "A4-a1",
+        "M2C-86",
+        "M2cc-86",
+        "M2c-",
+        "M-86",
+        "S1-D2-",
+        "S1-d2-n3",
+        "A1-D-2",
+        "A1-Dx-2",
+        "A1--2",
+        "A1-2-D3",
+        "M46",
+        "G4",
+        "LA-1",
+        "L2B-1",
     ] {
         assert!(!finding_id(word), "{word}");
+    }
+    // The trade-off its doc names: a word of a letter, digits and a date reads as an id.
+    for word in ["Q4-2026-12", "W49-2026-12"] {
+        assert!(finding_id(word), "{word}");
     }
     for word in ["D1", "D15", "D123"] {
         assert!(decision_id(word), "{word}");
@@ -200,6 +221,8 @@ fn accepts_every_form_of_citation_the_history_uses() {
         "docs: x\n\nThe findings of clusters C8 and C9 of the third deep review of\n#12 block 3:\n- D6-2: a.\n- D15-1: b.",
         // A later pass's ids.
         "fix: x\n\nFindings D10-n2 and G9-n2 of the fourth deep review of block 2.",
+        // Ids of a review split into parts, and of a pass within a pass, in one list.
+        "fix: x\n\nFindings M3-1 and M2c-86 of the first deep review of run 2c; S1-D2-n3\nand A1-2-3.",
         // Decisions, alone and in lists.
         "docs: x\n\nDecision D15, decisions D10 and D12, decisions D3 or\nD4.",
         // Hashes of main, a content's digest, a run's id, numbers.
@@ -267,6 +290,35 @@ fn refuses_a_citation_its_reader_cannot_key() {
             usage: false,
         }),
         "both rules in one message"
+    );
+}
+
+#[test]
+fn refuses_an_id_of_every_shape_before_its_review() {
+    assert_eq!(
+        crate::citations_gate(&log(&["fix: x\n\nM2c-86: a record. Then S1-D2-n3."]), ""),
+        Err(Failure::from(
+            "the history breaks the citation rules: commit 1a1a1a1: it cites the findings \
+             `M2c-86`, `S1-D2-n3` before naming their deep review in full: name it at its first \
+             finding, as `finding B04-1 of the fourth deep review of block 2`"
+                .to_owned()
+        )),
+        "a part's id and a pass's id, never named"
+    );
+}
+
+#[test]
+fn refuses_a_date_word_aloud_in_a_message_that_names_no_review() {
+    // The trade-off `finding_id`'s doc names: a word of a letter, digits and a date reads as
+    // an id, so it is refused, never passed silently, and its author rewords it.
+    assert_eq!(
+        crate::citations_gate(&log(&["docs: x\n\nMeasured in Q4-2026-12."]), ""),
+        Err(Failure::from(
+            "the history breaks the citation rules: commit 1a1a1a1: it cites the findings \
+             `Q4-2026-12` before naming their deep review in full: name it at its first \
+             finding, as `finding B04-1 of the fourth deep review of block 2`"
+                .to_owned()
+        ))
     );
 }
 

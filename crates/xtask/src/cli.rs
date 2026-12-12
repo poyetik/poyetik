@@ -7,7 +7,10 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::{
-    actions::{committed, git_output, pre_push, read_file, run_steps, run_steps_then, say},
+    actions::{
+        committed, git_output, pre_push, read_file, run_steps, run_steps_then, say,
+        unshared_targets,
+    },
     apt::apt_install,
     changes::{native_parts, rust_test_code, spent_base},
     commits::{ci_outputs, ci_parts, commit_msg_gate},
@@ -17,8 +20,9 @@ use crate::{
     reviews::{STRYKER_CONFIG, is_test},
     runner::{CommandFailure, Exit, Failed, Runner},
     steps::{
-        Action, Cmd, Dir, Failure, Step, VISUAL_CONFORMANCE, cargo_step, check_steps, gates_steps,
-        native_steps, opening_gates, run, safe_message, stryker_command, tested_mutants_command,
+        Action, Cmd, Dir, Failure, Sizing, Step, VISUAL_CONFORMANCE, cargo_step, check_steps,
+        gates_steps, native_steps, opening_gates, run, safe_message, stryker_command,
+        tested_mutants_command,
     },
     workspace::{
         CargoWorkspace, Extent, MUTANTS_OUT, Mode, OnFailure, PACKAGES, Package, RUST_CRATES,
@@ -28,7 +32,7 @@ use crate::{
 
 /// Usage of the `xtask` command, in the order of its first line.
 pub const USAGE: &str = "\
-usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list [--full [--parts]]|mutants <target>|bless [<option>...]|bless-benchmarks|commit-msg <file>|pre-push [pair...]|ci-parts <event> <message> <parts>|apt-install|help>
+usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list [--full [--parts]]|mutants <target>|bless [<option>...]|bless-benchmarks|commit-msg <file>|pre-push [pair...]|ci-parts <arg>...|apt-install|help>
   check [--full]        run every quality check, stopping at the first failure;
                         mutation testing covers the changes. Rust: the changes since
                         the merge base with the upstream, origin/main or main; the
@@ -58,11 +62,10 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         and lints of each workspace, then the builds, tests, doc
                         tests and coverage of the crates the tracked files changed
                         since the merge base with origin/main, else main, reach, and
-                        of every crate
-                        depending on them, and the checks and coverage of the
-                        TypeScript packages they reach; no mutation testing, which a
-                        pull request's full CI run proves before main; stopping at
-                        the first failure
+                        of every crate depending on them, and the checks and
+                        coverage of the TypeScript packages they reach; no mutation
+                        testing, which a pull request's full CI run proves before
+                        main; stopping at the first failure
   list [--full]         list the checks of `check` (or `check --full`), in order; with
                         --full --parts, the parts of `check --full`
   mutants <target>      run every mutant of one target: a crate (its name), a Rust file
@@ -103,10 +106,15 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         system packages of CI from it, and prove that each package
                         came from it (used by the workflow, on its Linux runner)
   help                  show this help
-                        Every command: XTASK_JOBS=<n>, a whole number from 1 to the
-                        machine's threads, caps the threads of what it runs: the
-                        mutation jobs are half of them, as of the machine's without
-                        it, and each command's builds, tests and workers share them";
+environment:
+  XTASK_JOBS=<n>        caps at <n>, a whole number from 1 to the machine's threads,
+                        the builds, tests and workers of the checks, a mutation
+                        run's builds and tests together (2 under a cap of 1), its
+                        jobs half of <n>, at least one (llvm-cov's report, esbuild
+                        and cargo-deny size themselves; a tool's own threads beyond
+                        its share, a compiler's or a linker's, are not counted);
+                        unset, the mutation jobs are half the machine's threads
+                        and every other tool sizes itself";
 
 /// What `cargo xtask check --native` says when no change reaches any of its parts: that
 /// nothing ran here, never the count of checks its opening gates passed.
@@ -436,7 +444,8 @@ pub fn mutants_steps(target: &Target, jobs: NonZeroUsize) -> Vec<Step> {
                 "pnpm",
                 &["exec", "stryker", "run", STRYKER_CONFIG, "--mutate", source],
                 Dir::Package(package.dir),
-            ),
+            )
+            .sized(Sizing::Stryker),
             Extent::Partial,
         ),
     };
@@ -735,6 +744,33 @@ pub(crate) enum Task {
     Help,
 }
 
+impl Task {
+    /// Whether the command starts a tool of the checks, so that a cap of their threads
+    /// ([`JOBS_VARIABLE`](crate::JOBS_VARIABLE)) it cannot read is refused before it runs:
+    /// the checks, mutation testing, the blessing and the pre-push hook's check. Listing the
+    /// checks or the parts, reading a commit message or CI's event, installing CI's system
+    /// packages and printing the usage start none.
+    pub(crate) const fn starts_tools(&self) -> bool {
+        match self {
+            Self::Check(_)
+            | Self::CheckGates
+            | Self::CheckNative
+            | Self::CheckLight
+            | Self::CheckPart(_)
+            | Self::Mutants(_)
+            | Self::Bless(_)
+            | Self::BlessBenchmarks
+            | Self::PrePush(_) => true,
+            Self::List(_)
+            | Self::ListParts
+            | Self::CommitMsg(_)
+            | Self::CiParts(..)
+            | Self::AptInstall
+            | Self::Help => false,
+        }
+    }
+}
+
 /// The light check: the opening gates, then what the changes reach ([`light_selection`]),
 /// then its steps for them ([`light_steps`]), stopping at the first failure.
 ///
@@ -808,7 +844,7 @@ fn command(args: &[String], runner: &mut dyn Runner) -> Result<Task, Failure> {
                 .find(|part| part.name() == *name)
                 .map(Task::CheckPart)
                 .ok_or_else(|| {
-                    format!("unknown part \"{name}\" (see: cargo xtask list --full --parts)")
+                    format!("unknown part \"{name}\": not one of the parts the full check lists")
                 })
         }
         [command, options @ ..] if command == "bless" => {
@@ -860,7 +896,7 @@ fn command(args: &[String], runner: &mut dyn Runner) -> Result<Task, Failure> {
             Err(format!("`{command}` takes no argument"))
         }
         [command, ..] if command == "check" => Err(
-            "`check` takes no argument but `--full`, then `--part <part>`, `--gates`, `--native` or `--light`"
+            "`check` takes `--full` (optionally then `--part <part>`), or one of `--gates`, `--native`, `--light`"
                 .to_owned(),
         ),
         [command, ..] if command == "list" => {
@@ -886,14 +922,16 @@ pub fn cli(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
-    // A cap that cannot be read is refused before any command: the checks never run at a
-    // width other than the one asked for.
-    if let Err(reason) = runner.jobs_cap() {
-        return report(&usage_error(reason), out, err);
-    }
-    // A file target must exist: cargo-mutants and Stryker would find nothing in a missing
-    // one, and pass.
+    // A cap that cannot be read is refused by every command that starts a tool, before it
+    // starts one: the checks never run at a width other than the one asked for. The others
+    // (the usage, the commit-msg hook) start none, so they run, and the usage the refusal's
+    // hint names can be read.
     let checked = task(args, runner).and_then(|task| {
+        if task.starts_tools() {
+            runner.jobs_cap().map(drop).map_err(usage_error)?;
+        }
+        // A file target must exist: cargo-mutants and Stryker would find nothing in a
+        // missing one, and pass.
         if let Task::Mutants(target) = &task
             && let Some(path) = target.file()
         {
@@ -931,7 +969,8 @@ pub fn cli(
                 if parts.is_empty() {
                     say(out, NOTHING_NATIVE)
                 } else {
-                    run_steps(&native_steps(&parts), runner, out)
+                    let steps = native_steps(&parts);
+                    unshared_targets(&steps, runner).and_then(|()| run_steps(&steps, runner, out))
                 }
             }),
         Task::CheckLight => light(runner, out),

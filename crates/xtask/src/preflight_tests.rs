@@ -52,7 +52,8 @@ fn checks_the_tools_and_the_platform_first() {
                 os: "macos",
                 ..CLEAN
             },
-            REQUIRED
+            REQUIRED,
+            crate::MutationRun::Absent
         ),
         Ok(()),
         "the release of .node-version"
@@ -71,7 +72,8 @@ fn checks_the_tools_and_the_platform_first() {
                 TOOLCHAIN,
                 MANIFEST,
                 &CLEAN,
-                REQUIRED
+                REQUIRED,
+                crate::MutationRun::Absent
             ),
             found(
                 "the checks cannot run here",
@@ -92,7 +94,7 @@ fn checks_the_tools_and_the_platform_first() {
         },
     });
     assert_eq!(
-        preflight_gate(&missing, "22.23.4", TOOLCHAIN, MANIFEST, &crate::Environment { os: "windows", ..CLEAN }, REQUIRED),
+        preflight_gate(&missing, "22.23.4", TOOLCHAIN, MANIFEST, &crate::Environment { os: "windows", ..CLEAN }, REQUIRED, crate::MutationRun::Absent),
         found("the checks cannot run here", &[
             "the checks run on macOS and Linux: on Windows, run them in WSL2".to_owned(),
             "`cargo mutants --version` exited with code 101: error: no such command: `mutants`; to install: cargo install --locked cargo-mutants@27.1.0".to_owned(),
@@ -125,7 +127,8 @@ fn requires_prlimit_on_linux_only() {
                 TOOLCHAIN,
                 MANIFEST,
                 &crate::Environment { os, ..CLEAN },
-                REQUIRED
+                REQUIRED,
+                crate::MutationRun::Absent
             ),
             Ok(()),
             "{os}: installed"
@@ -145,13 +148,22 @@ fn requires_prlimit_on_linux_only() {
                 os: "macos",
                 ..CLEAN
             },
-            REQUIRED
+            REQUIRED,
+            crate::MutationRun::Absent
         ),
         Ok(()),
         "not read off Linux, where the mutation tests run without it"
     );
     assert_eq!(
-        preflight_gate(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN, REQUIRED),
+        preflight_gate(
+            &answers,
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &CLEAN,
+            REQUIRED,
+            crate::MutationRun::Absent
+        ),
         failed(
             "the checks cannot run here: cannot run `prlimit --version`: No such file or \
              directory (os error 2); to install: install util-linux (its prlimit bounds the \
@@ -184,13 +196,22 @@ fn requires_a_vulkan_driver_on_linux_only() {
                 os: "macos",
                 ..missing.clone()
             },
-            REQUIRED
+            REQUIRED,
+            crate::MutationRun::Absent
         ),
         Ok(()),
         "not read off Linux, where Metal needs no driver to install"
     );
     assert_eq!(
-        preflight_gate(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &missing, REQUIRED),
+        preflight_gate(
+            &answers,
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &missing,
+            REQUIRED,
+            crate::MutationRun::Absent
+        ),
         failed(
             "the checks cannot run here: no Vulkan driver declared to the loader (searched \
              /etc/vulkan/icd.d, /usr/share/vulkan/icd.d; VK_DRIVER_FILES and VK_ICD_FILENAMES \
@@ -202,7 +223,15 @@ fn requires_a_vulkan_driver_on_linux_only() {
         "missing on Linux, with where the loader looked and how to install one"
     );
     assert_eq!(
-        preflight_gate(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN, REQUIRED),
+        preflight_gate(
+            &answers,
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &CLEAN,
+            REQUIRED,
+            crate::MutationRun::Absent
+        ),
         Ok(()),
         "a driver declared"
     );
@@ -213,7 +242,8 @@ fn requires_a_vulkan_driver_on_linux_only() {
             TOOLCHAIN,
             MANIFEST,
             &missing,
-            crate::GpuDriver::Unneeded
+            crate::GpuDriver::Unneeded,
+            crate::MutationRun::Absent
         ),
         Ok(()),
         "not required where nothing renders on the GPU (the final part of CI)"
@@ -508,7 +538,8 @@ fn requires_the_rust_release_of_the_toolchain_file() {
             TOOLCHAIN,
             MANIFEST,
             &CLEAN,
-            REQUIRED
+            REQUIRED,
+            crate::MutationRun::Absent
         ),
         Ok(()),
         "the channel of rust-toolchain.toml"
@@ -533,7 +564,8 @@ fn requires_the_rust_release_of_the_toolchain_file() {
                 toolchain,
                 MANIFEST,
                 &CLEAN,
-                REQUIRED
+                REQUIRED,
+                crate::MutationRun::Absent
             ),
             found(
                 "the checks cannot run here",
@@ -558,7 +590,8 @@ fn requires_the_rust_release_of_the_toolchain_file() {
                 toolchain,
                 MANIFEST,
                 &CLEAN,
-                REQUIRED
+                REQUIRED,
+                crate::MutationRun::Absent
             ),
             found(
                 "the checks cannot run here",
@@ -657,7 +690,15 @@ fn refuses_what_changes_cargo_from_outside_the_repository() {
             .to_owned(),
     );
     assert_eq!(
-        preflight_gate(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &hostile, REQUIRED),
+        preflight_gate(
+            &answers,
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &hostile,
+            REQUIRED,
+            crate::MutationRun::Absent
+        ),
         found("the checks cannot run here", &problems),
         "each by name"
     );
@@ -854,7 +895,15 @@ fn refuses_cargo_tools_at_other_versions() {
         .map(|tool| Ok(tool_answer(tool.program, tool.args.first().copied())))
         .collect();
     assert_eq!(
-        preflight_gate(&answers, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN, REQUIRED),
+        preflight_gate(
+            &answers,
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &CLEAN,
+            REQUIRED,
+            crate::MutationRun::Absent
+        ),
         Ok(()),
         "the pinned versions"
     );
@@ -862,7 +911,7 @@ fn refuses_cargo_tools_at_other_versions() {
     older[5] = Ok("cargo-mutants 26.0.0\n".to_owned());
     older[6] = Ok("cargo-deny".to_owned());
     assert_eq!(
-        preflight_gate(&older, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN, REQUIRED),
+        preflight_gate(&older, "22.23.4", TOOLCHAIN, MANIFEST, &CLEAN, REQUIRED, crate::MutationRun::Absent),
         found("the checks cannot run here", &[
             "cargo-mutants 26.0.0 is installed, the checks need cargo-mutants 27.1.0: \
              cargo install --locked cargo-mutants@27.1.0".to_owned(),
@@ -950,7 +999,16 @@ fn reads_node_releases_alike_everywhere() {
             })
             .collect();
         assert_eq!(
-            preflight_gate(&answers, text, TOOLCHAIN, MANIFEST, &CLEAN, REQUIRED).is_ok(),
+            preflight_gate(
+                &answers,
+                text,
+                TOOLCHAIN,
+                MANIFEST,
+                &CLEAN,
+                REQUIRED,
+                crate::MutationRun::Absent
+            )
+            .is_ok(),
             crate::workflow_gate(&[crate::WORKFLOW.to_owned()], QUALITY, text).is_ok(),
             "{text:?}: the same verdict from the preflight and the workflow gate"
         );
@@ -1374,7 +1432,21 @@ fn accepts_the_reviewed_gpu_exceptions_and_what_cargo_sets() {
 fn every_refusal_description_is_named_and_distinct() {
     // Each row of every table of refusals and exceptions says what its own variable changes:
     // no empty text, and no text two rows share (a reader could not tell them apart).
-    let tables: [(&str, Vec<&str>); 7] = [
+    let tables: [(&str, Vec<&str>); 9] = [
+        (
+            "tool variables",
+            crate::REFUSED_TOOL_VARIABLES
+                .iter()
+                .map(|(_, _, what)| *what)
+                .collect(),
+        ),
+        (
+            "tool prefixes",
+            crate::REFUSED_TOOL_PREFIXES
+                .iter()
+                .map(|(_, _, what)| *what)
+                .collect(),
+        ),
         (
             "gpu prefixes",
             crate::REFUSED_GPU_PREFIXES
@@ -1463,7 +1535,8 @@ fn says_what_each_gpu_and_loader_variable_changes() {
             TOOLCHAIN,
             MANIFEST,
             &environment,
-            REQUIRED
+            REQUIRED,
+            crate::MutationRun::Absent
         ),
         found(
             "the checks cannot run here",
@@ -1586,7 +1659,8 @@ fn refuses_what_changes_how_a_runtime_runs_the_checks() {
             TOOLCHAIN,
             MANIFEST,
             &environment,
-            REQUIRED
+            REQUIRED,
+            crate::MutationRun::Absent
         ),
         found(
             "the checks cannot run here",
@@ -1631,6 +1705,258 @@ fn refuses_what_changes_how_a_runtime_runs_the_checks() {
         ),
         "the check reads the environment of its runner"
     );
+}
+
+#[test]
+fn reads_the_families_of_the_checks_other_tools_by_name() {
+    // Each family's members refused, and the names beside them (a prefix cut short, another
+    // case, another tool's, a width variable) accepted.
+    for name in [
+        "CARGO_MUTANTS_JOBS",
+        "CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT",
+        "CARGO_MUTANTS_OUTPUT",
+        "MIRIFLAGS",
+        "MIRI_SYSROOT",
+        "CARGO_LLVM_COV_TARGET_DIR",
+        "LLVM_COV",
+        "LLVM_COV_FLAGS",
+        "LLVM_PROFDATA",
+        "LLVM_PROFDATA_FLAGS",
+        "LLVM_PROFILE_FILE",
+        "LLVM_PROFILE_FILE_NAME",
+        "CARGO_LLVM_PROFDATA_FLAGS",
+        "PWDEBUG",
+        "PWDEBUGIMPL",
+        "PWDEBUGGER_X",
+        "PW_TEST_REUSE_CONTEXT",
+        "PW_TEST_CONNECT_WS_ENDPOINT",
+        "PWTEST_HEADED_FOR_TEST",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "VITEST_MODULE_DIRECTORIES",
+        "VITEST_VM_POOL",
+        "SELENIUM_REMOTE_URL",
+        "SELENIUM_REMOTE_CAPABILITIES",
+        "SELENIUM_REMOTE_HEADERS",
+        "WK_DISABLE_FRAME_SESSIONS",
+        "UPDATE_SNAPSHOT",
+    ] {
+        assert!(crate::refused_variable(name), "{name}");
+    }
+    for name in [
+        "CARGO_MUTANTS",
+        "MIRI",
+        "XMIRIFLAGS",
+        "miriflags",
+        "XLLVM_COV",
+        "PLAYWRIGHT",
+        "pwdebug",
+        "PWD",
+        "PW",
+        "PWTEST",
+        "pw_test_reuse_context",
+        "LLVM_PROFILE",
+        "CARGO_LLVM",
+        "VITEST",
+        "XVITEST_MODE",
+        "VITEST_MAX_WORKERS",
+        "SELENIUM_REMOTE",
+        "SELENIUM_URL",
+        "WK_DISABLE_FRAME_SESSION",
+        "UPDATE_SNAPSHOTS",
+        "XUPDATE_SNAPSHOT",
+    ] {
+        assert!(!crate::refused_variable(name), "{name}");
+    }
+}
+
+#[test]
+fn refuses_the_settings_of_the_checks_other_tools() {
+    // Finding B36 of the fifth catch-up review (xtask and CI) and C58 of the sixth (apps and
+    // tooling), and their light review: the preflight let through what changes how
+    // cargo-mutants, Miri, cargo-llvm-cov, Playwright and Vitest run their part of the
+    // checks, each tool's family read from its installed release.
+    let answers: Vec<Result<String, CommandFailure>> = crate::TOOLS
+        .iter()
+        .map(|tool| Ok(tool_answer(tool.program, tool.args.first().copied())))
+        .collect();
+    let environment = crate::Environment {
+        variables: vec![
+            "CARGO_MUTANTS_JOBS".to_owned(),
+            "MIRIFLAGS".to_owned(),
+            "MIRI_SYSROOT".to_owned(),
+            "CARGO_LLVM_COV_TARGET_DIR".to_owned(),
+            "LLVM_COV".to_owned(),
+            "LLVM_PROFDATA_FLAGS".to_owned(),
+            "PWDEBUG".to_owned(),
+            "PLAYWRIGHT_BROWSERS_PATH".to_owned(),
+            "LLVM_PROFILE_FILE_NAME".to_owned(),
+            "CARGO_LLVM_PROFDATA_FLAGS".to_owned(),
+            "PW_TEST_REUSE_CONTEXT".to_owned(),
+            "PWTEST_HEADED_FOR_TEST".to_owned(),
+            "VITEST_MODULE_DIRECTORIES".to_owned(),
+            "SELENIUM_REMOTE_URL".to_owned(),
+            "WK_DISABLE_FRAME_SESSIONS".to_owned(),
+            "UPDATE_SNAPSHOT".to_owned(),
+        ],
+        ..CLEAN
+    };
+    assert_eq!(
+        preflight_gate(
+            &answers,
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &environment,
+            REQUIRED,
+            crate::MutationRun::Absent
+        ),
+        found(
+            "the checks cannot run here",
+            &[
+                "CARGO_MUTANTS_JOBS is set, which changes how cargo-mutants runs its part of the \
+                 checks (its options read from variables: its jobs, its timeouts, where it \
+                 writes its results): unset it"
+                    .to_owned(),
+                "MIRIFLAGS is set, which changes how Miri runs its part of the checks (the flags \
+                 of every program it runs, which can turn its checks off): unset it"
+                    .to_owned(),
+                "MIRI_SYSROOT is set, which changes how Miri runs its part of the checks (its \
+                 sysroot, the library source it builds and its other settings): unset it"
+                    .to_owned(),
+                "CARGO_LLVM_COV_TARGET_DIR is set, which changes how cargo-llvm-cov runs its \
+                 part of the checks (its own settings, its target directory and its flags among \
+                 them): unset it"
+                    .to_owned(),
+                "LLVM_COV is set, which changes how cargo-llvm-cov runs its part of the checks \
+                 (the llvm-cov program that reports the coverage, and its flags): unset it"
+                    .to_owned(),
+                "LLVM_PROFDATA_FLAGS is set, which changes how cargo-llvm-cov runs its part of \
+                 the checks (the llvm-profdata program that merges the profiles, and its \
+                 flags): unset it"
+                    .to_owned(),
+                "PWDEBUG is set, which changes how Playwright runs its part of the checks (its \
+                 inspector, which runs the browsers headed and pauses each test): unset it"
+                    .to_owned(),
+                "PLAYWRIGHT_BROWSERS_PATH is set, which changes how Playwright runs its part of \
+                 the checks (its settings: the browsers it runs and where it finds them, its \
+                 reports): unset it"
+                    .to_owned(),
+                "LLVM_PROFILE_FILE_NAME is set, which changes how cargo-llvm-cov runs its part \
+                 of the checks (where the instrumented programs write their profiles, which a \
+                 pattern of its own can make them overwrite): unset it"
+                    .to_owned(),
+                "CARGO_LLVM_PROFDATA_FLAGS is set, which changes how cargo-llvm-cov runs its \
+                 part of the checks (its own settings, its target directory and its flags among \
+                 them): unset it"
+                    .to_owned(),
+                "PW_TEST_REUSE_CONTEXT is set, which changes how Playwright runs its part of the \
+                 checks (its runner's settings: tests sharing a browser context, a remote \
+                 browser, a transform of the sources): unset it"
+                    .to_owned(),
+                "PWTEST_HEADED_FOR_TEST is set, which changes how Playwright runs its part of \
+                 the checks (its own tests' settings, read by the runner too: headed browsers \
+                 among them): unset it"
+                    .to_owned(),
+                "VITEST_MODULE_DIRECTORIES is set, which changes how Vitest runs its part of the \
+                 checks (its settings: how modules resolve, its pool, its mode; its workers, a \
+                 width variable, apart): unset it"
+                    .to_owned(),
+                "SELENIUM_REMOTE_URL is set, which changes how Playwright runs its part of the \
+                 checks (a remote Selenium hub its Chromium launches go to, with that hub's \
+                 capabilities and headers): unset it"
+                    .to_owned(),
+                "WK_DISABLE_FRAME_SESSIONS is set, which changes how Playwright runs its part of \
+                 the checks (how it drives the frames of macOS 14's WebKit): unset it"
+                    .to_owned(),
+                "UPDATE_SNAPSHOT is set, which changes how Vitest runs its part of the checks \
+                 (whether it rewrites the snapshots a test compares with, which makes a failing \
+                 comparison pass): unset it"
+                    .to_owned(),
+            ]
+        )
+    );
+}
+
+#[test]
+fn escapes_a_refused_name_it_quotes() {
+    // A name from the environment may hold any byte but `=` and NUL: a line break or a
+    // terminal's escape is shown escaped, so that it can neither forge a line nor drive the
+    // terminal.
+    assert_eq!(
+        super::refusal("PW_A\nB\u{1b}[2J"),
+        "PW_A\\u{a}B\\u{1b}[2J is set, which changes how Playwright runs its part of the \
+         checks (its runner's settings: tests sharing a browser context, a remote browser, a \
+         transform of the sources): unset it"
+    );
+}
+
+#[test]
+fn refuses_a_shared_target_to_a_command_that_starts_cargo_mutants_alone() {
+    // An item the manager added to the light review of the fifth catch-up review's fixes
+    // (xtask and CI): an inherited `CARGO_TARGET_DIR` made the jobs of `cargo xtask mutants`
+    // build into one target, and a corpus run reported a caught mutant missed.
+    let answers: Vec<Result<String, CommandFailure>> = crate::TOOLS
+        .iter()
+        .map(|tool| Ok(tool_answer(tool.program, tool.args.first().copied())))
+        .collect();
+    let gate = |variables: &[&str], mutation| {
+        preflight_gate(
+            &answers,
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &crate::Environment {
+                variables: variables.iter().map(|name| (*name).to_owned()).collect(),
+                ..CLEAN
+            },
+            REQUIRED,
+            mutation,
+        )
+    };
+    assert_eq!(
+        gate(&["CARGO_TARGET_DIR"], crate::MutationRun::Starts),
+        found(
+            "the checks cannot run here",
+            &["CARGO_TARGET_DIR is set, which makes the jobs of cargo-mutants, each in its own copy \
+             of the tree, build into one shared target, so that a job can test another job's \
+             build and report a mutant missed or caught wrongly: unset it"
+                .to_owned()]
+        ),
+        "a mutation run"
+    );
+    assert_eq!(
+        gate(&["CARGO_TARGET_DIR"], crate::MutationRun::Absent),
+        Ok(()),
+        "any other command: it only moves the build"
+    );
+    assert_eq!(
+        gate(&["CARGO_TARGETDIR"], crate::MutationRun::Starts),
+        Ok(()),
+        "another name"
+    );
+}
+
+#[test]
+fn accepts_the_width_variables_but_those_of_a_refused_variable_prefix() {
+    // Decided 2026-12-10 (B4 of the fifth catch-up review, xtask and CI, and its fix plan's
+    // X1 in the sixth, apps and tooling): a run may set its own test threads, which change
+    // how many tests run at once, never what they check; those of a family the preflight
+    // refuses (Cargo's build settings, nextest's) stay refused with it, and Vitest's workers
+    // are accepted out of its refused family.
+    let verdicts = [
+        ("CARGO_BUILD_JOBS", true),
+        ("RUST_TEST_THREADS", false),
+        ("NEXTEST_TEST_THREADS", true),
+        ("VITEST_MAX_WORKERS", false),
+    ];
+    assert_eq!(
+        verdicts.map(|(name, _)| name),
+        crate::WIDTH_VARIABLES,
+        "every width variable, in order"
+    );
+    for (name, refused) in verdicts {
+        assert_eq!(crate::refused_variable(name), refused, "{name}");
+    }
 }
 
 #[test]
@@ -1743,7 +2069,8 @@ fn runs_pnpm_only_at_the_release_package_manager_names() {
             TOOLCHAIN,
             MANIFEST,
             &CLEAN,
-            REQUIRED
+            REQUIRED,
+            crate::MutationRun::Absent
         ),
         Ok(()),
         "the release of packageManager"
@@ -1758,7 +2085,8 @@ fn runs_pnpm_only_at_the_release_package_manager_names() {
                 TOOLCHAIN,
                 MANIFEST,
                 &CLEAN,
-                REQUIRED
+                REQUIRED,
+                crate::MutationRun::Absent
             ),
             found(
                 "the checks cannot run here",
@@ -1778,7 +2106,8 @@ fn runs_pnpm_only_at_the_release_package_manager_names() {
                 TOOLCHAIN,
                 &text,
                 &CLEAN,
-                REQUIRED
+                REQUIRED,
+                crate::MutationRun::Absent
             ),
             found(
                 "the checks cannot run here",
@@ -2078,7 +2407,8 @@ fn names_each_refused_driver_variable_and_library_path_entry() {
             TOOLCHAIN,
             MANIFEST,
             &environment,
-            REQUIRED
+            REQUIRED,
+            crate::MutationRun::Absent
         ),
         found(
             "the checks cannot run here",

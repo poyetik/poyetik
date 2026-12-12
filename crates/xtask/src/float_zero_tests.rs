@@ -291,6 +291,7 @@ fn builds_the_modules_of_each_package_that_proves_its_build_reproducible() {
             args: vec![String::from("--silent"), String::from("test:ir")],
             dir: Dir::Package("bindings/web-page"),
             env: Vec::new(),
+            sizing: crate::Sizing::Plain,
         }
     );
 }

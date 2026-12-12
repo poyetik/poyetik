@@ -209,8 +209,9 @@ test("shows a step number of three digits clear of its card's border", async ({ 
   expect(reaching.map((line) => line.split(":")[0]).slice(-2)).toStrictEqual(["100", "101"]);
 });
 
-// The widths of a phone and of a narrow window, each below the four-column layout.
-for (const width of [390, 700]) {
+// The widths of a phone and of a narrow window, and the widest at which the columns stack
+// (index.astro's `max-width: 900px`), each below the four-column layout.
+for (const width of [390, 700, 900]) {
   test(`reaches the columns with Tab in the order they are seen at ${String(width)} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await openFixture(page);

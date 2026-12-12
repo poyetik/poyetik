@@ -394,7 +394,7 @@ pub(crate) fn stands_for(whole: &Step, step: &Step) -> bool {
         || (whole.name == step.name
             && matches!(
                 (&whole.action, &step.action),
-                (Action::Preflight(_), Action::Preflight(_))
+                (Action::Preflight(..), Action::Preflight(..))
             ))
 }
 

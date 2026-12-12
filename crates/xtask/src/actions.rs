@@ -215,7 +215,11 @@ pub(crate) fn history(runner: &mut dyn Runner) -> Result<(), Failure> {
 
 /// Asks every tool of [`TOOLS`] for its version, then checks them, a Vulkan driver too when
 /// `driver` requires one.
-pub(crate) fn preflight(runner: &mut dyn Runner, driver: GpuDriver) -> Result<(), Failure> {
+pub(crate) fn preflight(
+    runner: &mut dyn Runner,
+    driver: GpuDriver,
+    mutation: crate::MutationRun,
+) -> Result<(), Failure> {
     let answers: Vec<Result<String, CommandFailure>> = TOOLS
         .iter()
         .map(|tool| runner.capture(&Cmd::new(tool.program, tool.args, Dir::Root)))
@@ -231,6 +235,7 @@ pub(crate) fn preflight(runner: &mut dyn Runner, driver: GpuDriver) -> Result<()
         &manifest,
         &environment,
         driver,
+        mutation,
     )
 }
 
@@ -1477,6 +1482,38 @@ fn nextest_configs(runner: &mut dyn Runner) -> Result<(), Failure> {
     nextest_configs_gate(&configs, &tracked)
 }
 
+/// Refuses a shared target ([`TARGET_DIR_UNDER_MUTANTS`](crate::TARGET_DIR_UNDER_MUTANTS))
+/// to an `action` that starts cargo-mutants, where it would start them, whatever its
+/// command's preflight saw: a command that reads its steps in several runs
+/// (`check --native`, which also refuses it before them, [`unshared_targets`]) or runs every
+/// step whatever fails (`check --full`) starts no mutant under it either.
+fn unshared_target(action: &Action, runner: &mut dyn Runner) -> Result<(), Failure> {
+    if action.starts_cargo_mutants()
+        && let Some(problem) =
+            crate::preflight::shared_target(&runner.environment(), crate::MutationRun::Starts)
+    {
+        return Err(Failure::from(problem));
+    }
+    Ok(())
+}
+
+/// Refuses a shared target to `steps` before the first of them runs, naming the first step
+/// that would start cargo-mutants ([`unshared_target`]): a command that reads its steps
+/// after its preflight (`check --native`) refuses it before any of them, not after the
+/// steps before its mutants.
+///
+/// # Errors
+///
+/// The refusal, its summary naming that step.
+pub(crate) fn unshared_targets(steps: &[Step], runner: &mut dyn Runner) -> Result<(), Failure> {
+    steps.iter().try_for_each(|step| {
+        unshared_target(&step.action, runner).map_err(|failure| Failure {
+            summary: format!("{}: {}", step.name, failure.summary),
+            ..failure
+        })
+    })
+}
+
 /// Runs one action of a step, saying on `out` what it found when that matters.
 pub(crate) fn run_action(
     action: &Action,
@@ -1484,6 +1521,7 @@ pub(crate) fn run_action(
     out: &mut dyn Write,
     tree: &mut Option<TreeState>,
 ) -> Result<(), Failure> {
+    unshared_target(action, runner)?;
     match action {
         Action::TreeRecorded => {
             *tree = Some(tree_state(runner)?);
@@ -1514,7 +1552,7 @@ pub(crate) fn run_action(
         Action::HermeticGitGate => hermetic_git(runner),
         Action::DelegatingNewGate => delegating_new(runner),
         Action::RegisterNamesGate => register_names(runner),
-        Action::Preflight(driver) => preflight(runner, *driver),
+        Action::Preflight(driver, mutation) => preflight(runner, *driver, *mutation),
         Action::MutantLeftGate => mutant_left(runner),
         Action::HistoryGate => history(runner),
         Action::WorkflowGate => workflows(runner),
@@ -1653,6 +1691,7 @@ pub fn run_steps_then(
     out: &mut dyn Write,
     on_failure: OnFailure,
 ) -> Result<(), Failure> {
+    let steps = crate::mutation_preflighted(steps);
     let total_steps = steps.len();
     let mut tree = None;
     let mut failures = Vec::new();

@@ -161,7 +161,7 @@ pub(crate) fn system(root: std::path::PathBuf) -> SystemRunner {
     SystemRunner {
         root,
         env: &HERMETIC,
-        jobs: None,
+        jobs: Ok(None),
     }
 }
 
@@ -880,6 +880,81 @@ pub(crate) struct Fake {
     pub(crate) clock: Duration,
     /// The value of [`crate::JOBS_VARIABLE`] it is run with, unset when `None`.
     pub(crate) jobs: Option<String>,
+    /// Every command it ran or captured, with how a cap sizes it ([`assert_sized`]).
+    pub(crate) sized: Vec<(String, crate::Sizing)>,
+}
+
+/// Asserts that every command `fake` ran or captured is sized as what it runs: a cargo-mutants
+/// run that tests ([`crate::Sizing::Mutants`], its `--jobs` the count when it gives one), a
+/// Stryker run ([`crate::Sizing::Stryker`]), and every other command
+/// [`crate::Sizing::Plain`]; read from its line, which is what the sizing must not be read
+/// from in the checks, so that a builder that forgets to size its command fails here. It
+/// also asserts that `fake` ran at least one command of each kind `kinds` names
+/// (`"mutants"`, `"stryker"`), so that a run that reached none cannot pass; and that every
+/// mutation run's count is the jobs of its cap (`mutation_jobs` of the fake's cap, or of its
+/// threads without one) or one, the two counts its bound holds for (`jobserver_tasks`).
+pub(crate) fn assert_sized(fake: &Fake, kinds: &[&str]) {
+    let cap = fake
+        .jobs
+        .as_deref()
+        .and_then(|value| value.parse::<usize>().ok())
+        .and_then(NonZeroUsize::new)
+        .unwrap_or(FAKE_PARALLELISM);
+    let jobs_of_cap = crate::mutation_jobs(cap);
+    let mut seen = Vec::new();
+    for (line, sizing) in &fake.sized {
+        if let crate::Sizing::Mutants(count) = sizing {
+            assert!(
+                *count == jobs_of_cap || *count == NonZeroUsize::MIN,
+                "{count} jobs, neither the cap's {jobs_of_cap} nor one: {line}"
+            );
+        }
+        let words: Vec<&str> = line.split(' ').collect();
+        let expected = if line.starts_with("cargo mutants ")
+            && !words.contains(&"--list")
+            && !words.contains(&"--version")
+        {
+            seen.push("mutants");
+            let jobs = words
+                .iter()
+                .position(|word| *word == "--jobs")
+                .and_then(|at| words.get(at.saturating_add(1)))
+                .and_then(|count| count.parse::<usize>().ok());
+            match (sizing, jobs) {
+                (crate::Sizing::Mutants(count), Some(jobs)) => {
+                    assert_eq!(count.get(), jobs, "its count: {line}");
+                }
+                (crate::Sizing::Mutants(_), None) => {}
+                (other, _) => panic!("a mutation run sized {other:?}: {line}"),
+            }
+            continue;
+        } else if words.windows(2).any(|pair| pair == ["stryker", "run"]) {
+            seen.push("stryker");
+            crate::Sizing::Stryker
+        } else {
+            crate::Sizing::Plain
+        };
+        assert_eq!(*sizing, expected, "{line}");
+    }
+    for kind in kinds {
+        assert!(seen.contains(kind), "no {kind} command ran: {:?}", fake.ran);
+    }
+}
+
+#[test]
+#[should_panic(expected = "4 jobs, neither the cap's 2 nor one: cargo mutants --jobs 4")]
+fn refuses_a_mutation_run_whose_jobs_are_not_its_caps() {
+    // The cheat the bound cannot hold: a builder that runs a fixed count of jobs, sized
+    // consistently with its line, under a cap whose jobs differ (4 jobs under a cap of 4
+    // run 5 threads at their most: 3 testing on one thread each, and one building on its
+    // own token and the pool's one).
+    let mut fake = passing();
+    fake.jobs = Some("4".to_owned());
+    fake.sized.push((
+        "cargo mutants --jobs 4".to_owned(),
+        crate::Sizing::Mutants(NonZeroUsize::new(4).expect("four is not zero")),
+    ));
+    assert_sized(&fake, &[]);
 }
 
 /// How much the fake's clock advances at each reading: every step of its checks takes that
@@ -918,6 +993,7 @@ impl Runner for Fake {
     fn run(&mut self, cmd: &Cmd) -> Result<(), CommandFailure> {
         let line = cmd.line();
         self.ran.push(line.clone());
+        self.sized.push((line.clone(), cmd.sizing));
         if let Some((command, file, text)) = &self.rewrite
             && *command == line
         {
@@ -1100,6 +1176,7 @@ impl Runner for Fake {
     fn capture(&mut self, cmd: &Cmd) -> Result<String, CommandFailure> {
         let line = cmd.line();
         self.ran.push(format!("capture {line}"));
+        self.sized.push((line.clone(), cmd.sizing));
         if self.breaks(line.as_str()) {
             return Err(CommandFailure::of(
                 cmd,
@@ -2483,8 +2560,10 @@ pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
             Action::SupplyChainGate => "supply chain gate".to_owned(),
             Action::CpuReferenceGate => "CPU reference gate".to_owned(),
             Action::BuildTimeGate => "build-time code gate".to_owned(),
-            Action::Preflight(crate::GpuDriver::Required) => "preflight".to_owned(),
-            Action::Preflight(crate::GpuDriver::Unneeded) => "preflight, no GPU driver".to_owned(),
+            Action::Preflight(crate::GpuDriver::Required, _) => "preflight".to_owned(),
+            Action::Preflight(crate::GpuDriver::Unneeded, _) => {
+                "preflight, no GPU driver".to_owned()
+            }
             Action::MutantLeftGate => "mutant left gate".to_owned(),
             Action::HistoryGate => "history gate".to_owned(),
             Action::WorkflowGate => "workflow gate".to_owned(),
@@ -2771,8 +2850,7 @@ pub(crate) fn sectioned_sources() -> [(String, String); 2] {
 }
 
 /// A board of two cards: #12 of three steps, #3 of one.
-pub(crate) const BOARD: &str =
-    r#"{"version":1,"cards":[{"id":12,"tasks":[{},{},{}]},{"id":3,"tasks":[{"title":"x"}]}]}"#;
+pub(crate) const BOARD: &str = r#"{"version":1,"cards":[{"id":12,"tasks":[{"done":false},{"done":false},{"done":false}]},{"id":3,"tasks":[{"title":"x","done":false}]}]}"#;
 
 /// The citation gate on the board [`BOARD`] and one file, `x.md`, holding `text`. A card is
 /// written `\u{23}N` in this file, so that the gate, reading it, sees no citation here.

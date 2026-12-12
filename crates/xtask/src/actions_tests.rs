@@ -2213,7 +2213,7 @@ fn changelog_and_machine_rules() -> Vec<Rule> {
         ),
         (
             "preflight_gate",
-            Action::Preflight(crate::GpuDriver::Required),
+            Action::Preflight(crate::GpuDriver::Required, crate::MutationRun::Absent),
             "step: the checks cannot run here: npm_config_registry is set, which changes how npm runs the TypeScript checks and the processes their tests start (a setting of every npm and pnpm command, read in any case): unset it",
             |fake| {
                 fake.environment.variables = vec!["npm_config_registry".to_owned()];
@@ -2221,7 +2221,7 @@ fn changelog_and_machine_rules() -> Vec<Rule> {
         ),
         (
             "preflight_gate",
-            Action::Preflight(crate::GpuDriver::Required),
+            Action::Preflight(crate::GpuDriver::Required, crate::MutationRun::Absent),
             "step: the checks cannot run here: /home/a/.npmrc may configure every npm or pnpm command here (each file npm or pnpm could read is refused): move it away (the configuration of the repository is pnpm-workspace.yaml)",
             |fake| {
                 fake.environment.node_configs = vec!["/home/a/.npmrc".to_owned()];
@@ -2503,7 +2503,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::DocTests | Action::DocCodesChecked => &["doc_tests"],
         Action::TreeUnchanged => &["tree_gate"],
         Action::MutantLeftGate => &["mutant_left_gate"],
-        Action::Preflight(_) => &["preflight_gate"],
+        Action::Preflight(..) => &["preflight_gate"],
         Action::Run(_)
         | Action::ToolGate(_)
         | Action::RustMutants(_)
@@ -2871,7 +2871,7 @@ fn needs_prlimit_on_linux_only_whatever_machine_runs_the_tests() {
     // Mac, on any machine.
     let step = [Step {
         name: "step".to_owned(),
-        action: Action::Preflight(crate::GpuDriver::Required),
+        action: Action::Preflight(crate::GpuDriver::Required, crate::MutationRun::Absent),
     }];
     let without_prlimit = |os| {
         let mut fake = passing();

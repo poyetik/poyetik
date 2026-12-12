@@ -2,15 +2,15 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { UNEMULATED } from "@poyetik/config/playwright";
 import { readFileSync } from "node:fs";
-import { parseBoard } from "../src/lib/board.ts";
+import { parseBoardBytes } from "../src/lib/board.ts";
 import { toView } from "../src/lib/view.ts";
 import { CSP } from "../src/lib/csp.ts";
 import { LOCALES, TIME_ZONES } from "../test/matrix.ts";
 import { channels, contrast } from "./contrast.ts";
 import { tabTo } from "./keyboard.ts";
 
-/** The expected display, computed from the real board.json with the same code as the page, so the tests follow the data instead of hard-coding cards. */
-const view = toView(parseBoard(JSON.parse(readFileSync(new URL("../board.json", import.meta.url), "utf8"))));
+/** The expected display, computed from the real board.json's bytes with the same code as the page, its reader included, so the tests follow the data instead of hard-coding cards. */
+const view = toView(parseBoardBytes(readFileSync(new URL("../board.json", import.meta.url))));
 
 /** Opens card `id` with clicks, as a user would: its column's "Show all" first when the card is behind it, then the card itself. */
 async function openCard(page: Page, id: number): Promise<void> {
@@ -206,20 +206,62 @@ test("sums up the board with the number of cards of each column", async ({ page 
   await expect(page.getByRole("region", { name: "Progress", exact: true })).not.toContainText(" / ");
 });
 
-test("shows the columns in classic kanban order from left to right", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
+test("links each tally to its column, which a phone reaches past the stacked backlog without scrolling", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("./");
-  const lefts = [];
-  for (const id of ["later", "next", "doing", "done"]) {
-    const box = await page.locator(`[data-column="${id}"]`).boundingBox();
-    lefts.push(box?.x ?? Number.NaN);
+  for (const column of view.columns) {
+    await expect(page.locator(`[data-tally="${column.id}"] a`)).toHaveAttribute("href", `#col-${column.id}`);
   }
-  expect(lefts).toStrictEqual([...lefts].sort((left, right) => left - right));
-  expect(new Set(lefts).size).toBe(4);
+  const heading = page.locator("#col-doing");
+  // The positive control: below the backlog, the In progress heading is not in view at first.
+  await expect(heading).not.toBeInViewport();
+  await page.locator('[data-tally="doing"] a').click();
+  await expect(page).toHaveURL(/#col-doing$/u);
+  await expect(heading).toBeInViewport();
+  await expect(page.locator('[data-column="doing"] h2')).toHaveText(/^In progress /u);
+  // The columns keep their order: following a link moves the view, never a column.
+  const tops = [];
+  for (const id of ["later", "next", "doing", "done"]) {
+    tops.push((await page.locator(`[data-column="${id}"]`).boundingBox())?.y ?? Number.NaN);
+  }
+  expect(tops).toStrictEqual([...tops].sort((top, bottom) => top - bottom));
+  expect((await new AxeBuilder({ page }).analyze()).violations).toStrictEqual([]);
 });
 
-// The widths of a phone and of a narrow window, each below the four-column layout.
-for (const width of [390, 700]) {
+test("draws a visible focus ring on a tally's link", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("./");
+  const link = page.locator('[data-tally="doing"] a');
+  await tabTo(page, link);
+  const ring = await link.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { style: style.outlineStyle, width: style.outlineWidth, color: style.outlineColor, background: getComputedStyle(document.body).backgroundColor };
+  });
+  expect(ring.style).toBe("solid");
+  expect(Number.parseFloat(ring.width)).toBeGreaterThanOrEqual(2);
+  // WCAG 2.4.13 and 1.4.11: at least 3:1 against what surrounds it.
+  expect(contrast(channels(ring.color), channels(ring.background))).toBeGreaterThanOrEqual(3);
+});
+
+// A desktop's width, and the narrowest of the four-column layout, one pixel past the width
+// below which the columns stack (index.astro's `max-width: 900px`): the edge of its domain.
+for (const width of [1280, 901]) {
+  test(`shows the columns in classic kanban order from left to right at ${String(width)} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("./");
+    const lefts = [];
+    for (const id of ["later", "next", "doing", "done"]) {
+      const box = await page.locator(`[data-column="${id}"]`).boundingBox();
+      lefts.push(box?.x ?? Number.NaN);
+    }
+    expect(lefts).toStrictEqual([...lefts].sort((left, right) => left - right));
+    expect(new Set(lefts).size).toBe(4);
+  });
+}
+
+// The widths of a phone and of a narrow window, and the widest at which the columns stack,
+// the edge of the four-column layout's domain: each below the four-column layout.
+for (const width of [390, 700, 900]) {
   test(`stacks the columns in kanban order at ${String(width)} px, one under the other`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto("./");

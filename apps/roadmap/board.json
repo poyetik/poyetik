@@ -625,7 +625,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-10",
+      "updatedAt": "2026-12-12",
       "tasks": [
         {
           "title": "Patch reading: the format version is read first, so that a patch of another version is refused for its version, never for a field it names otherwise; and audio-cli, visual-cli and the oracle refuse every file of a folder of cases or patches that is not a .json file, but those operating systems write (.DS_Store, ._*, Thumbs.db, desktop.ini), instead of skipping it in silence",
@@ -1596,6 +1596,14 @@
         },
         {
           "title": "Locate the two count rises `spec/benchmarks.md` records without their cause (the engine's counts at the visual bless of 2026-11-20, and the display encoding's rise recorded on 2026-11-21): build each commit of the range each record names, as the bless builds it, run the benchmarks' check on each, and rewrite each record with the commit that moved the count and the reason that commit's cost buys",
+          "done": false
+        },
+        {
+          "title": "Read a review's bare finding ids (M46, G4) in commit messages when a qualifying word stands beside them",
+          "done": false
+        },
+        {
+          "title": "Hold every Stryker part of the full check (each TypeScript package, the oracle's mutation shards) to the sizing law of cargo xtask's mutation runs: require of each part the kinds of run it starts, and derive the commands the law runs from the parts list instead of typing them",
           "done": false
         }
       ]

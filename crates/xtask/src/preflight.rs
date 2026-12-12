@@ -475,7 +475,8 @@ pub const REFUSED_VARIABLES: [&str; 10] = [
 /// The prefixes of the variables the preflight refuses.
 ///
 /// Those of Cargo's `build`, `target`, `profile` and `unstable` configuration
-/// (`CARGO_TARGET_DIR` apart, which only moves the build), and nextest's own settings.
+/// (`CARGO_TARGET_DIR` apart, which only moves the build, but under cargo-mutants, whose
+/// preflight refuses it: [`MutationRun`]), and nextest's own settings.
 /// Nextest, the test runner of every mutant run, reads its profile, retries, threads,
 /// handling of a run with no test and the form of its output from `NEXTEST_` variables:
 /// set outside the repository, one would retry a flaky test until it passes, run another
@@ -549,6 +550,149 @@ pub const REFUSED_RUNTIME_PREFIXES: [(&str, &str, &str); 2] = [
         "a setting of every pnpm command, read in any case",
     ),
 ];
+
+/// The variables of the checks' other tools, refused by the preflight, each with its tool and
+/// what it changes.
+///
+/// Set outside the repository, each would change how its tool runs its part of the checks,
+/// so that a local check would differ from CI: Miri's flags, which can turn its checks off;
+/// Playwright's switch of how it drives the frames of macOS 14's `WebKit` (read for its
+/// revisions 2245 to 2255 alone, which Playwright 1.65.0 installs on macOS 14 only: refused
+/// on every machine, though another `WebKit` ignores it); Vitest's update of its
+/// snapshots, which makes a failing comparison pass (no test of the repository compares a
+/// snapshot yet: refused before one does). Each read from the tool's installed code, as its
+/// families are ([`REFUSED_TOOL_PREFIXES`]).
+pub const REFUSED_TOOL_VARIABLES: [(&str, &str, &str); 3] = [
+    (
+        "MIRIFLAGS",
+        "Miri",
+        "the flags of every program it runs, which can turn its checks off",
+    ),
+    (
+        "WK_DISABLE_FRAME_SESSIONS",
+        "Playwright",
+        "how it drives the frames of macOS 14's WebKit",
+    ),
+    (
+        "UPDATE_SNAPSHOT",
+        "Vitest",
+        "whether it rewrites the snapshots a test compares with, which makes a failing \
+         comparison pass",
+    ),
+];
+
+/// The prefixes of the variables the checks' other tools read their settings from, refused
+/// by the preflight, each with its tool and what it changes.
+///
+/// Refused by family, as Node.js's are, so that a setting a new release adds is refused before
+/// anyone has heard of it, but the [`WIDTH_VARIABLES`](crate::WIDTH_VARIABLES), which change
+/// only how many units of a tool run at once (Vitest's workers). Each family is read from the
+/// tool's release the checks pin or install (the names its `--help` gives, or the variables
+/// its installed code reads): cargo-mutants' options (`CARGO_MUTANTS_JOBS`,
+/// `CARGO_MUTANTS_OUTPUT` and the like, from `cargo mutants --help` at its pinned release,
+/// [`PINNED_TOOLS`]); Miri's settings (`MIRI_SYSROOT`, `MIRI_LIB_SRC`);
+/// cargo-llvm-cov's own settings (`CARGO_LLVM_COV_TARGET_DIR`, `CARGO_LLVM_PROFDATA_FLAGS`),
+/// the programs it reports and merges the coverage with and their flags (`LLVM_COV`,
+/// `LLVM_PROFDATA` and their `_FLAGS`), and the profiles' file name (`LLVM_PROFILE_FILE`,
+/// `LLVM_PROFILE_FILE_NAME`); Playwright's settings (`PLAYWRIGHT_BROWSERS_PATH`), its runner's
+/// (`PW_TEST_REUSE_CONTEXT`, `PW_TEST_CONNECT_WS_ENDPOINT`), its own tests' (`PWTEST_`) and
+/// its inspector's (`PWDEBUG`, `PWDEBUGIMPL`) and the remote Selenium hub its Chromium
+/// launches go to (`SELENIUM_REMOTE_URL` and its capabilities and headers; its other
+/// browsers' launches fail under it), read from its
+/// installed code (1.65.0); and Vitest's (`VITEST_MODULE_DIRECTORIES`, `VITEST_VM_POOL`),
+/// read the same way (5.1.0). None was observed on a run.
+///
+/// Knowingly not refused, though these tools read them: the variables they share with other
+/// programs (`CI`, which CI sets and a local run does not by design, and which also decides
+/// whether Vitest writes a missing snapshot; `GITHUB_ACTIONS`, `NODE_ENV`, `BABEL_ENV`,
+/// `SSR`, `DEBUG`, the colors, the display, the XDG and browser profile directories,
+/// Browserslist's settings), those a tool sets for its own workers (`VITEST`, `TEST`,
+/// `TEST_WORKER_INDEX`), and those that change only a tool's logs, help or inspector
+/// (`MAX_LOG_LENGTH`, `TEST_INSPECTOR_LANGUAGE`, `CLAUDECODE`): an open set, each name read
+/// alone, none changing a verdict as far as the tools' code was read, which a cleared
+/// environment for the tools' commands would reach where a list cannot.
+pub const REFUSED_TOOL_PREFIXES: [(&str, &str, &str); 12] = [
+    (
+        "CARGO_MUTANTS_",
+        "cargo-mutants",
+        "its options read from variables: its jobs, its timeouts, where it writes its results",
+    ),
+    (
+        "MIRI_",
+        "Miri",
+        "its sysroot, the library source it builds and its other settings",
+    ),
+    (
+        "CARGO_LLVM_",
+        "cargo-llvm-cov",
+        "its own settings, its target directory and its flags among them",
+    ),
+    (
+        "LLVM_COV",
+        "cargo-llvm-cov",
+        "the llvm-cov program that reports the coverage, and its flags",
+    ),
+    (
+        "LLVM_PROFDATA",
+        "cargo-llvm-cov",
+        "the llvm-profdata program that merges the profiles, and its flags",
+    ),
+    (
+        "LLVM_PROFILE_FILE",
+        "cargo-llvm-cov",
+        "where the instrumented programs write their profiles, which a pattern of its own can \
+         make them overwrite",
+    ),
+    (
+        "PLAYWRIGHT_",
+        "Playwright",
+        "its settings: the browsers it runs and where it finds them, its reports",
+    ),
+    (
+        "PW_",
+        "Playwright",
+        "its runner's settings: tests sharing a browser context, a remote browser, a \
+         transform of the sources",
+    ),
+    (
+        "PWTEST_",
+        "Playwright",
+        "its own tests' settings, read by the runner too: headed browsers among them",
+    ),
+    (
+        "PWDEBUG",
+        "Playwright",
+        "its inspector, which runs the browsers headed and pauses each test",
+    ),
+    (
+        "SELENIUM_REMOTE_",
+        "Playwright",
+        "a remote Selenium hub its Chromium launches go to, with that hub's capabilities and \
+         headers",
+    ),
+    (
+        "VITEST_",
+        "Vitest",
+        "its settings: how modules resolve, its pool, its mode; its workers, a width \
+         variable, apart",
+    ),
+];
+
+/// The tool of `name` among [`REFUSED_TOOL_VARIABLES`] and [`REFUSED_TOOL_PREFIXES`], with
+/// what it changes: none for any other name, and none for a width variable
+/// ([`WIDTH_VARIABLES`](crate::WIDTH_VARIABLES)) in a family of these prefixes.
+fn refused_tool(name: &str) -> Option<(&'static str, &'static str)> {
+    REFUSED_TOOL_VARIABLES
+        .iter()
+        .find(|(variable, ..)| *variable == name)
+        .or_else(|| {
+            REFUSED_TOOL_PREFIXES
+                .iter()
+                .filter(|_| !crate::WIDTH_VARIABLES.contains(&name))
+                .find(|(prefix, ..)| name.starts_with(prefix))
+        })
+        .map(|(_, tool, what)| (*tool, *what))
+}
 
 /// The prefixes of the GPU drivers' families, refused by the preflight.
 ///
@@ -836,7 +980,8 @@ fn refused_runtime(
 /// with one of [`REFUSED_RUNTIME_PREFIXES`] in any case, or with `NODE_` in that case but the
 /// reviewed `NODE_VARIABLE_EXCEPTIONS`, a variable a crate reads at build time
 /// (`BUILD_VARIABLES`: the engine block a build names, where the checks build every engine
-/// block), a name starting with one of [`REFUSED_VARIABLE_PREFIXES`] other than
+/// block), a setting of another tool of the checks ([`REFUSED_TOOL_VARIABLES`],
+/// [`REFUSED_TOOL_PREFIXES`]), a name starting with one of [`REFUSED_VARIABLE_PREFIXES`] other than
 /// `CARGO_TARGET_DIR`, a GPU variable ([`REFUSED_GPU_PREFIXES`], [`REFUSED_GPU_VARIABLES`],
 /// but the reviewed `GPU_VARIABLE_EXCEPTIONS`), or a dynamic linker's
 /// ([`REFUSED_LOADER_PREFIXES`], [`REFUSED_LOADER_VARIABLES`], but the library paths cargo sets,
@@ -847,6 +992,7 @@ pub fn refused_variable(name: &str) -> bool {
         || refused_gpu(name).is_some()
         || refused_loader(name).is_some()
         || refused_runtime(name, &NODE_VARIABLE_EXCEPTIONS).is_some()
+        || refused_tool(name).is_some()
         || crate::test_code::BUILD_VARIABLES.contains(&name)
         || (name != "CARGO_TARGET_DIR"
             && REFUSED_VARIABLE_PREFIXES
@@ -894,6 +1040,45 @@ pub enum GpuDriver {
     Required,
     /// None of its steps does.
     Unneeded,
+}
+
+/// Whether a preflight's command starts cargo-mutants to test mutants.
+///
+/// Derived from the command's steps ([`mutation_preflighted`](crate::mutation_preflighted)):
+/// only such a command refuses `CARGO_TARGET_DIR`, which moves every other build harmlessly
+/// but makes cargo-mutants' jobs, each in its own copy of the tree, build into one shared
+/// target, so that a job can test another's build ([`TARGET_DIR_UNDER_MUTANTS`]). The
+/// preflight refuses it before any work, for the steps of its own run; every step that
+/// starts cargo-mutants refuses it again where it would start them, so that a command that
+/// reads its steps in a later run (`check --native`, which refuses it once its parts are
+/// read, before any of them runs) or runs every step whatever fails (`check --full`) starts
+/// no mutant under it either.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MutationRun {
+    /// One of its steps starts cargo-mutants
+    /// ([`Action::starts_cargo_mutants`](crate::Action::starts_cargo_mutants)).
+    Starts,
+    /// None of its steps does.
+    Absent,
+}
+
+/// What a mutation run's preflight says of `CARGO_TARGET_DIR` when it is set.
+pub const TARGET_DIR_UNDER_MUTANTS: &str = "CARGO_TARGET_DIR is set, which makes the jobs of \
+     cargo-mutants, each in its own copy of the tree, build into one shared target, so that a \
+     job can test another job's build and report a mutant missed or caught wrongly: unset it";
+
+/// [`TARGET_DIR_UNDER_MUTANTS`] when `mutation` starts cargo-mutants in an `environment`
+/// that sets `CARGO_TARGET_DIR`: none otherwise.
+///
+/// Read by its name alone, an empty value refused too: the environment holds the names of
+/// the variables, not their values, and a refusal costs only an `unset`.
+pub(crate) fn shared_target(environment: &Environment, mutation: MutationRun) -> Option<String> {
+    (mutation == MutationRun::Starts
+        && environment
+            .variables
+            .iter()
+            .any(|name| name == "CARGO_TARGET_DIR"))
+    .then(|| TARGET_DIR_UNDER_MUTANTS.to_owned())
 }
 
 /// The variables that name the Vulkan driver manifests to the loader directly, in place of its
@@ -1160,25 +1345,34 @@ pub(crate) fn supported(release: Version) -> bool {
 pub const NODE_FLOOR: (u64, u64) = (22, 18);
 
 /// Why the refused variable `name` stops the checks, and that it is to be unset: what it
-/// changes, by the kind of variable it is (a GPU one, a runtime's, else cargo's).
+/// changes, by the kind of variable it is (a GPU one, a loader's, another tool's, a
+/// runtime's, else cargo's), the name escaped and bounded ([`safe_message`](crate::safe_message)),
+/// since the environment may give it any byte but `=` and NUL.
 fn refusal(name: &str) -> String {
+    let shown = crate::safe_message(name);
     if let Some(what) = refused_gpu(name) {
         return format!(
-            "{name} is set, which changes the GPU driver the GPU workspace's tests run on or \
+            "{shown} is set, which changes the GPU driver the GPU workspace's tests run on or \
              how it runs ({what}): unset it"
         );
     }
     if let Some(what) = refused_loader(name) {
         return format!(
-            "{name} is set, which changes the code every program of the checks loads ({what}): \
+            "{shown} is set, which changes the code every program of the checks loads ({what}): \
+             unset it"
+        );
+    }
+    if let Some((tool, what)) = refused_tool(name) {
+        return format!(
+            "{shown} is set, which changes how {tool} runs its part of the checks ({what}): \
              unset it"
         );
     }
     refused_runtime(name, &NODE_VARIABLE_EXCEPTIONS).map_or_else(
-        || format!("{name} is set, which changes what cargo builds or how it lints: unset it"),
+        || format!("{shown} is set, which changes what cargo builds or how it lints: unset it"),
         |(runtime, what)| {
             format!(
-                "{name} is set, which changes how {runtime} runs the TypeScript checks and the \
+                "{shown} is set, which changes how {runtime} runs the TypeScript checks and the \
                  processes their tests start ({what}): unset it"
             )
         },
@@ -1198,8 +1392,10 @@ fn refusal(name: &str) -> String {
 /// ([`package_manager_release`]), on a platform the checks support (`environment.os`: macOS or Linux; Windows through
 /// WSL2), in an `environment` that sets none of the variables of [`refused_variable`] and has no Cargo
 /// configuration outside the repository's own, nor an npm or pnpm configuration file of the
-/// user's or the machine's ([`node_config_candidates`]); and, on Linux when `driver` is
-/// [`GpuDriver::Required`], with a Vulkan driver declared to the loader.
+/// user's or the machine's ([`node_config_candidates`]); on Linux when `driver` is
+/// [`GpuDriver::Required`], with a Vulkan driver declared to the loader; and, when `mutation`
+/// is [`MutationRun::Starts`], with no `CARGO_TARGET_DIR`, which only that refuses
+/// ([`TARGET_DIR_UNDER_MUTANTS`]).
 ///
 /// # Errors
 ///
@@ -1209,7 +1405,8 @@ fn refusal(name: &str) -> String {
 /// the Rust compiler, which must be the channel of `toolchain`, and pnpm, which must be the
 /// release of `manifest`, a manifest naming none refused too), a refused variable, a
 /// Cargo configuration file outside the repository, an npm or pnpm configuration file of the
-/// user's or the machine's, or a Vulkan driver required and not found.
+/// user's or the machine's, a Vulkan driver required and not found, or `CARGO_TARGET_DIR`
+/// set for a command that starts cargo-mutants.
 pub fn preflight_gate(
     answers: &[Result<String, CommandFailure>],
     node_version: &str,
@@ -1217,6 +1414,7 @@ pub fn preflight_gate(
     manifest: &str,
     environment: &Environment,
     driver: GpuDriver,
+    mutation: MutationRun,
 ) -> Result<(), Failure> {
     let os = environment.os;
     let mut problems = Vec::new();
@@ -1275,6 +1473,7 @@ pub fn preflight_gate(
             .filter(|name| refused_variable(name))
             .map(|name| refusal(name)),
     );
+    problems.extend(shared_target(environment, mutation));
     problems.extend(environment.vulkan_overrides.iter().cloned());
     problems.extend(environment.foreign_library_dirs.iter().map(|(variable, entry)| {
         let loads = if variable == "LD_LIBRARY_PATH" {

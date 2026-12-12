@@ -8,3 +8,10 @@ declare module "*.astro" {
   const component: Parameters<experimental_AstroContainer["renderToString"]>[0];
   export default component;
 }
+
+/** The bytes of the board file, served by the Astro configuration's `boardFile` plugin (`src/lib/board-file.ts`). */
+declare module "virtual:roadmap-board" {
+  /** The file's bytes, exactly as on the disk. */
+  const bytes: Uint8Array;
+  export default bytes;
+}

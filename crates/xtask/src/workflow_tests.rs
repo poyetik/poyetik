@@ -685,7 +685,10 @@ fn each_job_checks_the_gpu_driver_exactly_when_one_of_its_parts_requires_it() {
         parts.iter().any(|part| {
             crate::part_steps(*part, core::num::NonZeroUsize::MIN)
                 .iter()
-                .any(|step| step.action == Action::Preflight(crate::GpuDriver::Required))
+                .any(|step| {
+                    step.action
+                        == Action::Preflight(crate::GpuDriver::Required, crate::MutationRun::Absent)
+                })
         })
     };
     let jobs = [

@@ -399,7 +399,7 @@ fn derives_the_mutation_jobs_from_a_cap_of_the_threads() {
 }
 
 #[test]
-fn refuses_a_cap_of_the_threads_it_cannot_read_before_any_command() {
+fn refuses_a_cap_of_the_threads_it_cannot_read_before_any_command_that_starts_a_tool() {
     for (jobs, shown) in [("0", "0"), ("7", "7"), ("2\u{1b}[31m", "2\\u{1b}[31m")] {
         let mut fake = Fake {
             jobs: Some(jobs.to_owned()),
@@ -420,12 +420,53 @@ fn refuses_a_cap_of_the_threads_it_cannot_read_before_any_command() {
             (
                 String::new(),
                 format!(
-                    "error: XTASK_JOBS=\"{shown}\" is not a whole number from 1 to 6, the machine's threads (see: cargo xtask help)\n"
+                    "error: XTASK_JOBS=\"{shown}\" is not a whole number from 1 to 6 (the machine's threads) written in decimal digits alone, with no sign, space or leading zero (see: cargo xtask help)\n"
                 )
             ),
             "{jobs:?}: one line, the value escaped"
         );
         assert_eq!(fake.ran, Vec::<String>::new(), "{jobs:?}: no command");
+        // The refusal's hint runs in the state that gives it: the usage prints, whole.
+        let mut usage = Fake {
+            jobs: Some(jobs.to_owned()),
+            ..passing()
+        };
+        let (mut usage_out, mut usage_err) = (Vec::new(), Vec::new());
+        assert_eq!(
+            run_cli(
+                &["help".to_owned()],
+                &mut usage,
+                &mut usage_out,
+                &mut usage_err
+            ),
+            0,
+            "{jobs:?}: the hint's command"
+        );
+        assert_eq!(
+            (
+                String::from_utf8(usage_out).expect("UTF-8"),
+                String::from_utf8(usage_err).expect("UTF-8")
+            ),
+            (format!("{USAGE}\n"), String::new()),
+            "{jobs:?}: the usage, whole"
+        );
+        // The commit-msg hook starts no tool: a commit is never refused for the cap.
+        let mut message = Fake {
+            jobs: Some(jobs.to_owned()),
+            ..passing()
+        };
+        let (mut message_out, mut message_err) = (Vec::new(), Vec::new());
+        assert_eq!(
+            run_cli(
+                &["commit-msg".to_owned(), "COMMIT_EDITMSG".to_owned()],
+                &mut message,
+                &mut message_out,
+                &mut message_err
+            ),
+            0,
+            "{jobs:?}: a valid message accepted: {}",
+            String::from_utf8_lossy(&message_err)
+        );
     }
 }
 
@@ -1059,7 +1100,7 @@ fn tells_a_refused_option_of_a_real_bless_as_a_usage_error_with_its_reason() {
     let mut runner = SystemRunner {
         root: root.to_path_buf(),
         env,
-        jobs: None,
+        jobs: Ok(None),
     };
     let mut out = Vec::new();
     let failure = run_steps(
@@ -1331,10 +1372,205 @@ fn checks_the_conformance_against_the_record_on_main() {
     );
 }
 
+/// Whether a command starts a tool of the checks, written apart from
+/// `Task::starts_tools`: the match names every `Task`, so a command added does not
+/// compile here until it is classed.
+const fn starts_tools_by_class(task: &super::Task) -> bool {
+    match task {
+        super::Task::Check(_)
+        | super::Task::CheckGates
+        | super::Task::CheckNative
+        | super::Task::CheckLight
+        | super::Task::CheckPart(_)
+        | super::Task::Mutants(_)
+        | super::Task::Bless(_)
+        | super::Task::BlessBenchmarks
+        | super::Task::PrePush(_) => true,
+        // They start no tool of the checks: they list, read a message or the event of
+        // CI, install CI's system packages, or print the usage.
+        super::Task::List(_)
+        | super::Task::ListParts
+        | super::Task::CommitMsg(_)
+        | super::Task::CiParts(..)
+        | super::Task::AptInstall
+        | super::Task::Help => false,
+    }
+}
+
+#[test]
+fn refuses_a_shared_target_to_the_commands_that_start_cargo_mutants_alone() {
+    // Derived from each command's steps (`mutation_preflighted`), never listed: a command
+    // whose steps start cargo-mutants refuses `CARGO_TARGET_DIR` in its preflight, and the
+    // step that would start them refuses it again (`run_action`), so that no command starts
+    // a mutant under it, one that runs every step whatever fails included; every other
+    // command runs with it. A row per action that starts cargo-mutants: the root's mutants
+    // of the changes (`check`), of a crate, a file, the changed lines and a shard, the GPU
+    // workspace's and the corpus's (`mutation-visual`, a GPU crate).
+    let refusal = "CARGO_TARGET_DIR is set, which makes the jobs of cargo-mutants, each in its \
+                   own copy of the tree, build into one shared target, so that a job can test \
+                   another job's build and report a mutant missed or caught wrongly: unset it";
+    for (command, refused) in [
+        (&["check"][..], true),
+        (&["check", "--full"][..], true),
+        (&["check", "--full", "--part", "mutation-0"][..], true),
+        (&["check", "--full", "--part", "mutation-visual"][..], true),
+        (&["mutants", "audio-core"][..], true),
+        (&["mutants", "crates/xtask/src/lib.rs"][..], true),
+        (&["mutants", "--changed", "dsp/block-2"][..], true),
+        (&["mutants", "visual-gpu"][..], true),
+        (&["check", "--gates"][..], false),
+        (&["check", "--full", "--part", "miri"][..], false),
+        (&["mutants", "apps/roadmap"][..], false),
+    ] {
+        let args: Vec<String> = command.iter().map(|&arg| arg.to_owned()).collect();
+        let mut fake = passing();
+        revision_answers(&mut fake);
+        let _source = fake
+            .files
+            .insert("crates/xtask/src/lib.rs".to_owned(), String::new());
+        fake.environment
+            .variables
+            .push("CARGO_TARGET_DIR".to_owned());
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let _code = run_cli(&args, &mut fake, &mut out, &mut err);
+        let said = format!(
+            "{}{}",
+            String::from_utf8(out).expect("UTF-8"),
+            String::from_utf8(err).expect("UTF-8")
+        );
+        assert_eq!(said.contains(refusal), refused, "{command:?}: {said}");
+        if refused {
+            // The preflight itself refuses it, before any work, not only the step that
+            // would start the mutants: a preflight never told that they start cannot pass.
+            assert!(
+                said.contains(&format!(
+                    "Tools and platform: the checks cannot run here: {refusal}"
+                )),
+                "{command:?}: {said}"
+            );
+            assert_no_mutant_started(&fake, command);
+        }
+    }
+}
+
+#[test]
+fn refuses_a_shared_target_to_the_native_check_before_its_gpu_mutants() {
+    // The native check reads its parts after its preflight, in a run of its own: its GPU
+    // part's mutants refuse the shared target once the parts are read, before any runs.
+    let mut fake = crate::tests::native_fake(&["crates/visual-gpu/src/lib.rs"]);
+    fake.environment
+        .variables
+        .push("CARGO_TARGET_DIR".to_owned());
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    assert_eq!(
+        run_cli(
+            &["check".to_owned(), "--native".to_owned()],
+            &mut fake,
+            &mut out,
+            &mut err
+        ),
+        1,
+        "refused"
+    );
+    // Refused once its parts are read, before any of them runs: not after its tests.
+    assert_eq!(
+        String::from_utf8(out).expect("UTF-8"),
+        "▶ [1/2] Tools and platform\n  done in 1.5 s\n\
+         ▶ [2/2] No mutant left in place in the GPU workspace\n  done in 1.5 s\n\
+         ✔ all 2 checks passed in 3.0 s\n  \
+         the changes of cccccccccccccccccccccccccccccccccccccccc since \
+         fed4560000000000000000000000000000000000 (merge base with origin/main)\n  \
+         no change reaches the Rust tests part: not run\n  \
+         no change reaches the audio part: not run\n  \
+         no change reaches the visual part: not run\n  \
+         crates/visual-gpu/src/lib.rs changed: the GPU part runs\n"
+    );
+    assert_eq!(
+        String::from_utf8(err).expect("UTF-8"),
+        "error: Rust mutation testing (GPU workspace): CARGO_TARGET_DIR is set, which makes the \
+         jobs of cargo-mutants, each in its own copy of the tree, build into one shared target, \
+         so that a job can test another job's build and report a mutant missed or caught \
+         wrongly: unset it\n"
+    );
+    assert_no_mutant_started(&fake, &["check", "--native"]);
+}
+
+/// Asserts that `fake` started no command sized as a mutation run (`Sizing::Mutants`):
+/// `command` refused the shared target before any.
+fn assert_no_mutant_started(fake: &Fake, command: &[&str]) {
+    let started: Vec<&String> = fake
+        .sized
+        .iter()
+        .filter(|(_, sizing)| matches!(sizing, crate::Sizing::Mutants(_)))
+        .map(|(line, _)| line)
+        .collect();
+    assert!(
+        started.is_empty(),
+        "{command:?}: refused before any mutant: {started:?}"
+    );
+}
+
+#[test]
+fn sizes_every_mutation_and_stryker_run_the_checks_start_by_what_it_runs() {
+    // Every command line that runs mutants, under a cap: the checks with a change, the full
+    // check, its parts, the native check of a GPU change and each target of
+    // `cargo xtask mutants`, each command they start held to the sizing its line shows and
+    // its jobs to the cap's (`assert_sized`), so that a builder that leaves a mutation run
+    // unsized fails here. Each command listed, and each `mutation-*` part, is required to
+    // reach the kinds of run it starts; a part that runs Stryker is not yet, and the list is
+    // typed (#24 step 243).
+    let parts: Vec<(Vec<&str>, &[&str])> = PART_NAMES
+        .iter()
+        .map(|part| {
+            let kinds: &[&str] = if part.starts_with("mutation-") {
+                &["mutants"]
+            } else {
+                &[]
+            };
+            (vec!["check", "--full", "--part", *part], kinds)
+        })
+        .collect();
+    let commands: [(Vec<&str>, &[&str]); 9] = [
+        (vec!["check"], &["mutants", "stryker"]),
+        (vec!["check", "--full"], &["mutants", "stryker"]),
+        (vec!["check", "--native"], &["mutants"]),
+        (vec!["mutants", "audio-core"], &["mutants"]),
+        (vec!["mutants", "crates/xtask/src/lib.rs"], &["mutants"]),
+        (vec!["mutants", "visual-gpu"], &["mutants"]),
+        (vec!["mutants", "apps/roadmap"], &["stryker"]),
+        (vec!["mutants", "apps/roadmap/src/a.ts"], &["stryker"]),
+        (vec!["mutants", "--changed", "dsp/block-2"], &["mutants"]),
+    ];
+    for (command, kinds) in commands.iter().chain(&parts) {
+        let args: Vec<String> = command.iter().map(|&arg| arg.to_owned()).collect();
+        let mut fake = if command == &["check", "--native"] {
+            crate::tests::native_fake(&["crates/visual-gpu/src/lib.rs"])
+        } else {
+            passing()
+        };
+        revision_answers(&mut fake);
+        // The file targets must exist; written for them alone, since an empty source fails
+        // the gates of the checks before their mutants.
+        if command.first() == Some(&"mutants") {
+            for source in ["crates/xtask/src/lib.rs", "apps/roadmap/src/a.ts"] {
+                let _source = fake.files.insert(source.to_owned(), String::new());
+            }
+        }
+        let _change = fake.files.insert(
+            format!("capture {}", crate::tests::CHANGES.0),
+            crate::tests::CHANGES.1.to_owned(),
+        );
+        fake.jobs = Some("4".to_owned());
+        let _code = run_cli(&args, &mut fake, &mut Vec::new(), &mut Vec::new());
+        crate::tests::assert_sized(&fake, kinds);
+    }
+}
+
 #[test]
 fn every_command_that_starts_tools_runs_the_preflight_first() {
-    // A law over the closed set of commands: the match below names every `Task`, so a
-    // command added does not compile here until it is classed, and the count of the
+    // A law over the closed set of commands: `starts_tools_by_class` names every `Task`,
+    // so a command added does not compile here until it is classed, and the count of the
     // commands met holds every class to a command line of its own.
     let commands: [&[&str]; 19] = [
         &["check"],
@@ -1367,25 +1603,12 @@ fn every_command_that_starts_tools_runs_the_preflight_first() {
             .insert("crates/xtask/src/lib.rs".to_owned(), String::new());
         let os: Vec<OsString> = args.iter().map(OsString::from).collect();
         let task = super::task(&os, &mut fake).expect("a command");
-        let starts_tools = match task {
-            super::Task::Check(_)
-            | super::Task::CheckGates
-            | super::Task::CheckNative
-            | super::Task::CheckLight
-            | super::Task::CheckPart(_)
-            | super::Task::Mutants(_)
-            | super::Task::Bless(_)
-            | super::Task::BlessBenchmarks
-            | super::Task::PrePush(_) => true,
-            // They start no tool of the checks: they list, read a message or the event of
-            // CI, install CI's system packages, or print the usage.
-            super::Task::List(_)
-            | super::Task::ListParts
-            | super::Task::CommitMsg(_)
-            | super::Task::CiParts(..)
-            | super::Task::AptInstall
-            | super::Task::Help => false,
-        };
+        let starts_tools = starts_tools_by_class(&task);
+        assert_eq!(
+            task.starts_tools(),
+            starts_tools,
+            "{command:?}: a cap it cannot read is refused for it alone"
+        );
         let discriminant = core::mem::discriminant(&task);
         if !met.contains(&discriminant) {
             met.push(discriminant);
@@ -1813,12 +2036,23 @@ fn aligns_the_usage_in_the_order_of_its_first_line() {
         .filter_map(|form| form.split_whitespace().next())
         .collect();
     let mut described = Vec::new();
+    let mut variables = Vec::new();
     let mut columns = Vec::new();
+    let mut environment = false;
     for line in lines {
+        if line == "environment:" {
+            environment = true;
+            continue;
+        }
         let body = line.trim_start();
         let indent = line.len() - body.len();
         if indent == 2 {
-            described.push(body.split_whitespace().next().expect("a command"));
+            let name = body.split_whitespace().next().expect("a command");
+            if environment {
+                variables.push(name);
+            } else {
+                described.push(name);
+            }
             let (_, description) = body
                 .split_once("  ")
                 .expect("a description after two spaces");
@@ -1830,6 +2064,11 @@ fn aligns_the_usage_in_the_order_of_its_first_line() {
     // A command with several forms has a row for each, one after the other.
     described.dedup();
     assert_eq!(listed, described, "the rows follow the first line");
+    assert_eq!(
+        variables,
+        [format!("{}=<n>", crate::JOBS_VARIABLE)],
+        "the variables read, in a block of their own after the commands"
+    );
     assert!(
         columns.windows(2).all(|pair| pair[0] == pair[1]),
         "every description starts at the same column: {columns:?}"
@@ -1876,13 +2115,67 @@ fn names_in_the_usage_the_bases_xtask_reads_against() {
         "at the merge base with {})",
         crate::MAIN_BASES.map(named).join(", else ")
     );
-    for phrase in [changes, spent] {
-        assert!(words.contains(&phrase), "{phrase}");
+    let main = crate::MAIN_BASES.map(named).join(", else ");
+    for phrase in [&changes, &spent] {
+        assert!(words.contains(phrase.as_str()), "{phrase}");
+    }
+    // Every mention of a base is one of the two phrases built from the constants: with them
+    // taken out, no base is named.
+    // The one other `main`, the branch a pull request reaches, named where it is no base.
+    let rest = words
+        .replace(changes.as_str(), "")
+        .replace(main.as_str(), "")
+        .replace("a pull request's full CI run proves before main;", "");
+    let rest = format!(
+        " {} ",
+        rest.split(|character: char| !(character.is_alphanumeric() || "/@{}".contains(character)))
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    for base in crate::MUTATION_BASES.iter().chain(&crate::MAIN_BASES) {
+        let base = named(base);
+        assert!(
+            !rest.contains(&format!(" {base} ")),
+            "{base} named outside a phrase built from MUTATION_BASES or MAIN_BASES: {rest}"
+        );
+    }
+    assert!(
+        words.matches(main.as_str()).count() >= 3,
+        "--native, --light and bless each name the bases: {words}"
+    );
+    assert!(
+        words.contains(&format!("at {} with", crate::apt::TREE)),
+        "apt-install names its tree: {words}"
+    );
+}
+
+#[test]
+fn says_in_the_usage_how_the_jobs_follow_the_cap_and_the_machine() {
+    // The mutation jobs are half the threads (`mutation_jobs`), of the cap when it is set and
+    // of the machine when it is not: never a tool's own default.
+    for (threads, jobs) in [(1, 1), (2, 1), (6, 3), (7, 3), (10, 5)] {
+        assert_eq!(
+            crate::mutation_jobs(NonZeroUsize::new(threads).expect("threads")).get(),
+            jobs,
+            "{threads} threads"
+        );
+    }
+    let words = USAGE.split_whitespace().collect::<Vec<_>>().join(" ");
+    // The cap-of-1 total (`jobserver_tasks`' floor) and the jobs at 1 (half of 1, one),
+    // said where a user of the variable reads them.
+    for said in [
+        "a mutation run's builds and tests together (2 under a cap of 1), its jobs half of <n>, \
+         at least one",
+        "a tool's own threads beyond its share, a compiler's or a linker's, are not counted",
+        "unset, the mutation jobs are half the machine's threads and every other tool sizes itself",
+    ] {
+        assert!(words.contains(said), "{said}: {words}");
     }
 }
 
 /// The usage error of `check` with other arguments than it takes.
-const CHECK_USAGE: &str = "`check` takes no argument but `--full`, then `--part <part>`, `--gates`, `--native` or `--light`";
+const CHECK_USAGE: &str = "`check` takes `--full` (optionally then `--part <part>`), or one of `--gates`, `--native`, `--light`";
 
 /// The usage error of `list` with other arguments than it takes.
 const LIST_USAGE: &str = "`list` takes no argument but `--full`, then `--parts`";
@@ -1904,11 +2197,11 @@ fn refuses_usage_errors_in_one_line() {
         (vec!["check", "--full", "--gates"], CHECK_USAGE),
         (
             vec!["check", "--full", "--part", "mutation-12"],
-            "unknown part \"mutation-12\" (see: cargo xtask list --full --parts)",
+            "unknown part \"mutation-12\": not one of the parts the full check lists",
         ),
         (
             vec!["check", "--full", "--part", "tooling/config"],
-            "unknown part \"tooling/config\" (see: cargo xtask list --full --parts)",
+            "unknown part \"tooling/config\": not one of the parts the full check lists",
         ),
         (vec!["list", "x"], LIST_USAGE),
         (vec!["list", "--full", "--full"], LIST_USAGE),
@@ -2487,15 +2780,30 @@ fn reads_every_form_of_check_its_synopsis_allows_and_no_other() {
         assert_eq!(
             super::task(&args, &mut passing())
                 .map_err(|failure| format!("{} {}", failure.usage, failure.summary)),
-            Err(
-                "true `check` takes no argument but `--full`, then `--part <part>`, `--gates`, \
-                 `--native` or `--light`"
-                    .to_owned()
-            ),
+            Err(format!("true {CHECK_USAGE}")),
             "{form:?}, a form it does not allow"
         );
     }
-    for form in ["--gates", "--native"] {
+    // The single-flag forms of `check` on the usage's first line, each read by the parser
+    // and each its own entry of the left column.
+    let first = USAGE.lines().next().expect("a first line");
+    let forms: Vec<&str> = first
+        .split_once("check [")
+        .and_then(|(_, rest)| rest.split_once("]|list"))
+        .map(|(forms, _)| {
+            forms
+                .split('|')
+                .filter(|form| !form.contains(' '))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(forms, ["--gates", "--native", "--light"], "{first}");
+    for form in forms {
+        let args = ["check", form].map(OsString::from);
+        assert!(
+            super::task(&args, &mut passing()).is_ok(),
+            "`check {form}` read by the parser"
+        );
         assert!(
             USAGE.contains(&format!("\n  check {form} ")),
             "`check {form}` its own entry of the left column: {USAGE}"

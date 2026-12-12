@@ -195,24 +195,47 @@ pub fn commit_hashes_gate(
     verdict("a tracked file names a commit by its hash", problems)
 }
 
-/// Whether `word` is a short id of a deep review's finding, as the history writes them: an
-/// uppercase letter (the review's axis or cluster), its number, `-`, then the finding's
-/// number, the `n` of a later pass before it allowed (`B04-1`, `D4-n2`, `D17-n`); a word
-/// whose part after `-` holds another letter or more (`L2-norm`, `F0-tracking`, `R2-d2`) is a
-/// word, not an id.
+/// Whether `word` is a short id of a deep review's finding, as deep reviews write them: an
+/// uppercase letter (the review's axis or cluster), its number, a lowercase letter allowed
+/// after it (a review split into parts, `M2c-86`), then `-` and segments joined by `-`, each
+/// digits, `n` then digits or alone (a later pass), or an uppercase letter then digits (a pass
+/// within a pass, `S1-D2-n3`), the last digits or `n` then digits or alone (`B04-1`, `D4-n2`,
+/// `D17-n`, `A1-2-3`). A word whose segment holds another letter or more (`L2-norm`,
+/// `F0-tracking`, `R2-d2`) is a word, not an id; a word of a letter, digits and a date
+/// (`Q4-2026-12`) has an id's shape and is read as one, knowingly: such words are rare in a
+/// commit message, and one is refused aloud wherever no review was named before it, never
+/// passed silently; its author rewords it.
+///
+/// A bare id with no `-` (`M46`, `G4`, `M03`) is knowingly not read: `M1`, `G4` and `L2` are
+/// ordinary words too, so reading one needs the qualifying word beside it, as a decision's
+/// (#24 step 242). Nor is the id of a light review's finding, two capitals or a capital, a
+/// digit and a capital before its `-` (`LA-1`, `L2B-1`), knowingly: a light review is no deep
+/// review, and the citation rule names a deep review's findings.
 fn finding_id(word: &str) -> bool {
-    let mut bytes = word.bytes();
-    let tail = |rest: &str| {
-        let digits = rest.strip_prefix('n').unwrap_or(rest);
-        !rest.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    let last = |segment: &str| {
+        segment
+            .strip_prefix('n')
+            .map_or_else(|| !segment.is_empty() && digits(segment), digits)
     };
-    bytes.next().is_some_and(|byte| byte.is_ascii_uppercase())
-        && word
-            .get(1..)
-            .and_then(|rest| rest.split_once('-'))
-            .is_some_and(|(number, rest)| {
-                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()) && tail(rest)
-            })
+    let inner = |segment: &str| {
+        last(segment)
+            || segment
+                .strip_prefix(|letter: char| letter.is_ascii_uppercase())
+                .is_some_and(|number| !number.is_empty() && digits(number))
+    };
+    let Some(rest) = word.strip_prefix(|letter: char| letter.is_ascii_uppercase()) else {
+        return false;
+    };
+    let after = rest.trim_start_matches(|digit: char| digit.is_ascii_digit());
+    let part = after
+        .strip_prefix(|letter: char| letter.is_ascii_lowercase())
+        .unwrap_or(after);
+    let Some(segments) = part.strip_prefix('-').filter(|_| after.len() < rest.len()) else {
+        return false;
+    };
+    let mut segments: Vec<&str> = segments.split('-').collect();
+    segments.pop().is_some_and(last) && segments.into_iter().all(inner)
 }
 
 /// Whether `word` is a bare decision id, `D` then digits (`D15`).
