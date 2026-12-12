@@ -625,7 +625,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-12",
+      "updatedAt": "2026-12-13",
       "tasks": [
         {
           "title": "Patch reading: the format version is read first, so that a patch of another version is refused for its version, never for a field it names otherwise; and audio-cli, visual-cli and the oracle refuse every file of a folder of cases or patches that is not a .json file, but those operating systems write (.DS_Store, ._*, Thumbs.db, desktop.ini), instead of skipping it in silence",
@@ -1604,6 +1604,26 @@
         },
         {
           "title": "Hold every Stryker part of the full check (each TypeScript package, the oracle's mutation shards) to the sizing law of cargo xtask's mutation runs: require of each part the kinds of run it starts, and derive the commands the law runs from the parts list instead of typing them",
+          "done": false
+        },
+        {
+          "title": "`pnpm roadmap step done <card> <n>` prints every versioned line that cites the step it ticks, so that a step ticked never leaves a text saying its work is still to come",
+          "done": false
+        },
+        {
+          "title": "`cargo xtask bless-benchmarks` prints each count it raises against the baseline, the old value and the new, so that a bless that makes a box dearer says so before it is committed",
+          "done": false
+        },
+        {
+          "title": "The live vector's test readers (audio-host's and @poyetik/audio-wasm's) refuse a key written twice in one JSON object, as audio-cli's reader does (JSON.parse and serde_json::Value keep the last one), held by a corpus file change-key-repeated.json; and each of the three readers gains a seeded random-input test and a differential test against the others",
+          "done": false
+        },
+        {
+          "title": "@poyetik/audio-wasm's abi.ts: the calls of the engine's C interface share one helper per call shape (arguments written, result read, refusal decoded), instead of repeating it per call",
+          "done": false
+        },
+        {
+          "title": "Engine::param and Plan::param tell a box the patch lacks from a parameter its box lacks, with a ParamError naming which, the C interface's refusal message changed with it (Breaking)",
           "done": false
         }
       ]
