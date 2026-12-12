@@ -23,6 +23,7 @@ mod cli;
 mod files;
 #[macro_use]
 mod hint;
+mod json;
 mod record;
 mod status;
 mod wav;

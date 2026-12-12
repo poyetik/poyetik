@@ -6076,7 +6076,8 @@ fn refuses_a_live_vector_it_cannot_render() {
     // settings out of range, a change the limiter refuses, a maximum lookahead the engine
     // refuses, a sample rate out of its range, a change of both kinds or of neither, a
     // parameter of no box of the patch by its box and by its name, a parameter's change past
-    // its block, a field written `null`, an unreadable
+    // its block, a field written `null`, each JSON object written as an array of its fields
+    // (which a derived struct would take, and every other reader refuses), an unreadable
     // vector, and no hashes beside it
     // (its patch: `refuses_a_live_vector_of_a_patch_missing_or_of_no_case`).
     let cases = [
@@ -6149,7 +6150,35 @@ fn refuses_a_live_vector_it_cannot_render() {
         ),
         (
             LIVE.replace("\"limiter\":{\"ceiling\":-6,\"lookahead\":0.5,\"release\":10,\"adaptivity\":0.5}}", "\"limiter\":null}"),
-            "invalid conf/live.json: invalid type: null, expected struct LiveSettings at line 4 column 38",
+            "invalid conf/live.json: invalid type: null, expected a limiter's settings: a JSON object with ceiling, lookahead, release and adaptivity at line 4 column 38",
+        ),
+        (
+            LIVE.replace("{\"patch\":\"sine\",\"sample_rate\":48000,\"frames\":192,", "[\"sine\",48000,192,")
+                .replace("\"output\":", "")
+                .replace("\"changes\":", "")
+                .replace("}]}", "}]]"),
+            "invalid conf/live.json: invalid type: sequence, expected a live vector: a JSON object with patch, sample_rate, frames, output and changes at line 1 column 0",
+        ),
+        (
+            LIVE.replace("{\"mode\":\"protected\",\"maximum_lookahead\":1,\"detector\":\"standard\",", "[\"protected\",1,\"standard\",")
+                .replace("\"limiter\":{\"ceiling\":-6,\"lookahead\":1,\"release\":10,\"adaptivity\":0.5}}", "{\"ceiling\":-6,\"lookahead\":1,\"release\":10,\"adaptivity\":0.5}]"),
+            "invalid conf/live.json: invalid type: sequence, expected an output stage: a JSON object with mode, maximum_lookahead, detector and limiter at line 2 column 11",
+        ),
+        (
+            LIVE.replace("\"limiter\":{\"ceiling\":-6,\"lookahead\":1,\"release\":10,\"adaptivity\":0.5}", "\"limiter\":[-6,1,10,0.5]"),
+            "invalid conf/live.json: invalid type: sequence, expected a limiter's settings: a JSON object with ceiling, lookahead, release and adaptivity at line 3 column 14",
+        ),
+        (
+            LIVE.replace("{\"block\":1,\"limiter\":{\"ceiling\":-6,\"lookahead\":0.5,\"release\":10,\"adaptivity\":0.5}}", "[1,{\"ceiling\":-6,\"lookahead\":0.5,\"release\":10,\"adaptivity\":0.5}]"),
+            "invalid conf/live.json: invalid type: sequence, expected a change: a JSON object with block, and limiter or param at line 4 column 13",
+        ),
+        (
+            LIVE.replace("\"limiter\":{\"ceiling\":-6,\"lookahead\":0.5,\"release\":10,\"adaptivity\":0.5}}", "\"limiter\":[-6,0.5,10,0.5]}"),
+            "invalid conf/live.json: invalid type: sequence, expected a limiter's settings: a JSON object with ceiling, lookahead, release and adaptivity at line 4 column 34",
+        ),
+        (
+            LIVE.replace("{\"box\":1,\"name\":\"frequency\",\"frame\":5,\"value\":1000,\"ramp\":500}", "[1,\"frequency\",5,1000,500]"),
+            "invalid conf/live.json: invalid type: sequence, expected a parameter's change: a JSON object with box, name, frame, value and optionally ramp at line 5 column 23",
         ),
     ];
     for (vector, error) in cases {

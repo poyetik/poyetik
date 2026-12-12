@@ -2,6 +2,7 @@
 
 use crate::MAX_FRAMES;
 use crate::hint::{Hint, read_hint, said};
+use crate::json::{Object, Shaped, present};
 use crate::status::Status;
 use alloc::collections::BTreeMap;
 use std::ffi::OsString;
@@ -793,7 +794,36 @@ struct LiveOutput {
     /// The detector, by name.
     detector: String,
     /// The limiter's first settings.
-    limiter: LiveSettings,
+    limiter: Object<LiveSettings>,
+}
+
+impl LiveOutput {
+    /// The output stage it writes: protected, through its detector by name, its maximum
+    /// lookahead and its first settings, checked against their ranges.
+    ///
+    /// # Errors
+    ///
+    /// Returns why not: a detector of no name the engine knows, a stage not protected, or
+    /// first settings out of their ranges.
+    fn stage(&self) -> Result<audio_host::Output, String> {
+        let detector = audio_core::Detector::ALL
+            .into_iter()
+            .find(|detector| detector.name() == self.detector)
+            .ok_or_else(|| "a detector of no name the engine knows".to_owned())?;
+        if self.mode != "protected" {
+            return Err("an output stage that is not protected".to_owned());
+        }
+        let Object(settings) = self.limiter;
+        Ok(audio_host::Output::Protected(
+            audio_host::LimiterStage::new(
+                <audio_core::Binary64 as audio_core::host::Raw>::from_raw(self.maximum_lookahead),
+                detector,
+                settings
+                    .settings()
+                    .map_err(|why| format!("output limiter: {why}"))?,
+            ),
+        ))
+    }
 }
 
 /// A parameter's change in the live vector: the value stamped for the parameter `name` of
@@ -816,16 +846,6 @@ struct LiveParam {
     ramp: Option<u64>,
 }
 
-/// A value written in a live vector, never `null`: a field that may be absent is `None` only
-/// when absent, so that each reader of the vector accepts one spelling.
-fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: serde::Deserialize<'de>,
-{
-    T::deserialize(deserializer).map(Some)
-}
-
 /// A change of the live vector, made before the block `block` of the default engine block,
 /// counted from 0: the limiter's settings set, or a parameter's change stamped, exactly one.
 #[derive(Debug, serde::Deserialize)]
@@ -835,10 +855,10 @@ struct LiveChange {
     block: u64,
     /// The limiter's settings set.
     #[serde(default, deserialize_with = "present")]
-    limiter: Option<LiveSettings>,
+    limiter: Option<Object<LiveSettings>>,
     /// The parameter's change stamped.
     #[serde(default, deserialize_with = "present")]
-    param: Option<LiveParam>,
+    param: Option<Object<LiveParam>>,
 }
 
 /// A change of the live vector, read once, before any engine: the limiter's settings,
@@ -875,8 +895,8 @@ impl TryFrom<&LiveChange> for LiveCommand {
     /// Returns why not: a change of both kinds or of neither, or settings out of their ranges.
     fn try_from(change: &LiveChange) -> Result<Self, String> {
         match (&change.limiter, &change.param) {
-            (Some(settings), None) => Ok(Self::Limiter(settings.settings()?)),
-            (None, Some(param)) => {
+            (Some(Object(settings)), None) => Ok(Self::Limiter(settings.settings()?)),
+            (None, Some(Object(param))) => {
                 let block = u64::try_from(audio_core::BLOCK_SIZE).unwrap_or(u64::MAX);
                 Ok(Self::Param {
                     node: audio_core::NodeId(param.node),
@@ -925,9 +945,33 @@ struct LiveVector {
     /// [`MAX_FRAMES`] ([`live_blocks`]).
     frames: u64,
     /// Its output stage.
-    output: LiveOutput,
+    output: Object<LiveOutput>,
     /// Its changes, in the order of their blocks, each before the end ([`live_blocks`]).
-    changes: Vec<LiveChange>,
+    changes: Vec<Object<LiveChange>>,
+}
+
+impl Shaped for LiveVector {
+    const SHAPE: &'static str =
+        "a live vector: a JSON object with patch, sample_rate, frames, output and changes";
+}
+
+impl Shaped for LiveOutput {
+    const SHAPE: &'static str =
+        "an output stage: a JSON object with mode, maximum_lookahead, detector and limiter";
+}
+
+impl Shaped for LiveSettings {
+    const SHAPE: &'static str =
+        "a limiter's settings: a JSON object with ceiling, lookahead, release and adaptivity";
+}
+
+impl Shaped for LiveChange {
+    const SHAPE: &'static str = "a change: a JSON object with block, and limiter or param";
+}
+
+impl Shaped for LiveParam {
+    const SHAPE: &'static str =
+        "a parameter's change: a JSON object with box, name, frame, value and optionally ramp";
 }
 
 /// The blocks of the default engine block a live vector of `frames` frames renders, whose
@@ -987,11 +1031,11 @@ fn per_change(index: usize, block: u64, why: &str) -> String {
 /// # Errors
 ///
 /// Returns the first refusal, naming its change ([`per_change`]).
-fn live_commands(changes: &[LiveChange]) -> Result<Vec<(usize, u64, LiveCommand)>, String> {
+fn live_commands(changes: &[Object<LiveChange>]) -> Result<Vec<(usize, u64, LiveCommand)>, String> {
     changes
         .iter()
         .enumerate()
-        .map(|(index, change)| {
+        .map(|(index, Object(change))| {
             LiveCommand::try_from(change)
                 .map(|command| (index, change.block, command))
                 .map_err(|why| per_change(index, change.block, &why))
@@ -1077,36 +1121,25 @@ fn live_hashes(
         Err(error) => return Err(format!("cannot read {shown}: {error}")),
     };
     let invalid = |why: &dyn core::fmt::Display| format!("invalid {shown}: {why}");
-    let vector: LiveVector = serde_json::from_str(&text).map_err(|error| invalid(&error))?;
+    let Object(vector): Object<LiveVector> =
+        serde_json::from_str(&text).map_err(|error| invalid(&error))?;
     if !case_name(&vector.patch) {
         return Err(invalid(&format!(
             "the patch's name holds other than {CASE_NAME}"
         )));
     }
+    let Object(output) = &vector.output;
     let blocks = live_blocks(
         vector.frames,
-        vector
-            .changes
-            .iter()
-            .map(|change| (change.block, change.param.as_ref().map(|param| param.frame))),
+        vector.changes.iter().map(|Object(change)| {
+            (
+                change.block,
+                change.param.as_ref().map(|param| param.0.frame),
+            )
+        }),
     )
     .map_err(|why| invalid(&why))?;
-    let detector = audio_core::Detector::ALL
-        .into_iter()
-        .find(|detector| detector.name() == vector.output.detector)
-        .ok_or_else(|| invalid(&"a detector of no name the engine knows"))?;
-    if vector.output.mode != "protected" {
-        return Err(invalid(&"an output stage that is not protected"));
-    }
-    let stage = audio_host::Output::Protected(audio_host::LimiterStage::new(
-        <audio_core::Binary64 as audio_core::host::Raw>::from_raw(vector.output.maximum_lookahead),
-        detector,
-        vector
-            .output
-            .limiter
-            .settings()
-            .map_err(|why| invalid(&format!("output limiter: {why}")))?,
-    ));
+    let stage = output.stage().map_err(|why| invalid(&why))?;
     let commands = live_commands(&vector.changes).map_err(|why| invalid(&why))?;
     let patch_path = dir.join("patches").join(format!("{}.json", vector.patch));
     let patch_text = read(files, &patch_path, MAX_PATCH_BYTES)?;

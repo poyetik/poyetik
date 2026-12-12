@@ -9,58 +9,21 @@ use audio_core::{
 };
 use fpenv::DefaultMode;
 
+use crate::json::{Object, Shaped, present};
 use crate::{HEADER_LEN, wav_header};
 use audio_boxes::{EnginePlan, EngineRenderer, registry};
 use audio_core::host::Delivered;
 use audio_hash::{NotWholeFrames, RenderHash, Samples, render_hash};
 use serde::Deserialize;
 
-/// What a case must be, as its refusals say it.
-const CASE_SHAPE: &str = "a case: a JSON object with sample_rate, frames and optionally output";
-
-/// What a case's output stage must be, as its refusals say it.
-const OUTPUT_SHAPE: &str =
-    "an output stage: a JSON object with mode, and lookahead and detector when protected";
-
-/// A JSON object read as `T`, its fields by name, refused when written in any other form: a
-/// derived struct also takes a JSON array of its fields in order (`[48000, 1]` for a case),
-/// which the oracle refuses, so every reader of the format accepts the same documents.
-#[derive(Debug, Clone, Copy)]
-struct Object<T>(T);
-
-impl<'de, T: Deserialize<'de>> Object<T> {
-    /// Reads `T` from `deserializer`, a JSON object only, `shape` saying what was expected.
-    fn read<D: serde::Deserializer<'de>>(
-        deserializer: D,
-        shape: &'static str,
-    ) -> Result<T, D::Error> {
-        /// The visitor of a JSON object, handing its entries to `T`'s own reader.
-        struct Entries<T>(core::marker::PhantomData<T>, &'static str);
-        impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Entries<T> {
-            type Value = T;
-
-            fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                formatter.write_str(self.1)
-            }
-
-            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
-                T::deserialize(serde::de::value::MapAccessDeserializer::new(map))
-            }
-        }
-        deserializer.deserialize_map(Entries(core::marker::PhantomData, shape))
-    }
+impl Shaped for Case {
+    const SHAPE: &'static str =
+        "a case: a JSON object with sample_rate, frames and optionally output";
 }
 
-impl<'de> Deserialize<'de> for Object<Case> {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::read(deserializer, CASE_SHAPE).map(Self)
-    }
-}
-
-impl<'de> Deserialize<'de> for Object<CaseOutput> {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::read(deserializer, OUTPUT_SHAPE).map(Self)
-    }
+impl Shaped for CaseOutput {
+    const SHAPE: &'static str =
+        "an output stage: a JSON object with mode, and lookahead and detector when protected";
 }
 
 /// A conformance case, as written: how to render its patch, which is a separate file
@@ -77,14 +40,6 @@ struct Case {
     /// field is absent; never `null`.
     #[serde(default, deserialize_with = "present")]
     output: Option<Object<CaseOutput>>,
-}
-
-/// An optional field that, when present, holds a value: `null` refused, as the oracle
-/// refuses it.
-fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(deserializer).map(Some)
 }
 
 /// The fields of a case's output stage, as written: its mode, and for a protected one its
