@@ -18,6 +18,7 @@ import { COARSE_CLOCK_FROM, RENDER_QUANTUM, frameAt } from "../src/audio-clock.t
 import { SQUARE } from "../src/settings.ts";
 import { CAUSE, DRAWN_BY, FAILED, FAILURE_DETAILS as SQUARE_DETAILS, LOGGED, SWEEPING, NAMES, REMEDY, STILL, UNPLAYABLE } from "../src/Square.tsx";
 import { LOCALES, SAMPLE_RATES, TIME_ZONES } from "../test/matrix.ts";
+import { LIVE_REGIONS } from "../test/live-regions.ts";
 
 /**
  * Makes every AudioContext of the page reachable by {@link suspendAudio}, counted by
@@ -1746,10 +1747,10 @@ test("says once per start that the engine replaced invalid samples, the count be
   await page.getByRole("button", { name: "Start" }).click();
   await expect(page.getByRole("status")).toHaveText("Playing");
   await expect(page.getByTestId("replaced")).toHaveText(REPLACED);
-  // The count beside it, outside the live region, grows while the tone plays.
+  // The count beside it, outside every live region, grows while the tone plays.
   const notice = page.getByText(/^So far [\d,]+ invalid samples \(not a number, or infinite\), the first on channel 2 \(channels counted from 1\)\.$/u);
   await expect(notice).toHaveCount(1);
-  await expect(page.getByTestId("replaced").getByText(/So far/u)).toHaveCount(0);
+  expect(await notice.evaluate((element, regions) => element.closest(regions)?.outerHTML ?? null, LIVE_REGIONS)).toBeNull();
   const first = await saidCount(page);
   expect(first).toBeGreaterThan(1);
   await expect.poll(() => saidCount(page)).toBeGreaterThan(first);

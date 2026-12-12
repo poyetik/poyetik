@@ -5,6 +5,7 @@ import type { Replaced, SubnormalArithmetic } from "@poyetik/audio-wasm/web";
 import { App, BUTTON_LABELS, FLUSHING, grouped, REFUSED, REPLACED, replacedNotice } from "../src/App.tsx";
 import { sineFrequency } from "../src/sine.ts";
 import { explain, type AudioFrame, type Failure, type Missing, type Player, type PlayerState, type Signal } from "../src/player.ts";
+import { LIVE_REGIONS } from "./live-regions.ts";
 
 /** The page module of the square, never loaded: the square's own tests show it. */
 function UNLOADED(): Promise<never> {
@@ -397,15 +398,15 @@ test("announces once that the output stage replaced samples, and shows the count
   expect(region.textContent).toBe(REPLACED);
   const announced = region.firstChild;
   expect(announced?.nodeName).toBe("P");
-  // The count, shown outside the live region: never announced.
+  // The count, shown outside every live region: never announced.
   const counted = screen.getByText(replacedNotice(first, true));
-  expect([counted.tagName, region.contains(counted), counted.closest("[aria-live]")]).toStrictEqual(["P", false, null]);
+  expect([counted.tagName, region.contains(counted), counted.closest(LIVE_REGIONS)]).toStrictEqual(["P", false, null]);
   const more = { count: 300, first: { frame: 10, channel: 0 } };
   player.replace(more);
   // The region unchanged, its very element kept: nothing in it to announce again.
   expect(region.textContent).toBe(REPLACED);
   expect(region.firstChild).toBe(announced);
-  expect(screen.getByText(replacedNotice(more, true)).closest("[aria-live]")).toBeNull();
+  expect(screen.getByText(replacedNotice(more, true)).closest(LIVE_REGIONS)).toBeNull();
   expect(screen.queryByText(replacedNotice(first, true))).toBeNull();
 });
 
