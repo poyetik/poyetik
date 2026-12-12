@@ -210,6 +210,20 @@ pub enum PortKind {
 /// "Physical cables"), defined by #12 step 26.
 pub const RESERVED_PORT_KINDS: &[u8] = &[1, 2, 3, 4];
 
+/// The codes of an instantaneous response reserved for a later minor version of the box
+/// contract.
+///
+/// 3 for a response affine in several inputs of the loop, a matrix whose sparsity is fixed
+/// when the plan is built, and 4 for a non-linear one with its Jacobian (decision 3,
+/// "Physical cables"), both defined with their fields by #12 step 26.
+pub const RESERVED_RESPONSES: &[u8] = &[3, 4];
+
+/// The codes of a parameter kind reserved for a later minor version of the box contract.
+///
+/// 3 for a parameter fixed when the plan is built, which only a plan swap changes (decision
+/// 15), so that a box and a compiled patch may size and fold by it, defined by #12 step 40.
+pub const RESERVED_PARAM_KINDS: &[u8] = &[3];
+
 /// How a box's outputs depend on its inputs of the same frame, for delay-free loops
 /// (decision 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -361,7 +375,7 @@ impl<'bytes> Description<'bytes> {
             _ => None,
         })?;
         reader.field = Field::Response;
-        let response = reader.code(|code| match code {
+        let response = reader.reserving(RESERVED_RESPONSES, |code| match code {
             0 => Some(Response::None),
             1 => Some(Response::Linear),
             2 => Some(Response::NonLinear),
@@ -509,16 +523,28 @@ impl<'bytes> Reader<'bytes> {
         known(code).ok_or_else(|| self.refusal(Fault::Code(code)))
     }
 
+    /// The next 8 bits, as what `known` says they are, a code `reserved` holds refused as
+    /// reserved, any other unknown one as unknown.
+    fn reserving<T>(
+        &mut self,
+        reserved: &[u8],
+        known: impl Fn(u8) -> Option<T>,
+    ) -> Result<T, DescriptionError> {
+        let [code] = self.take()?;
+        known(code).ok_or_else(|| {
+            self.refusal(if reserved.contains(&code) {
+                Fault::Reserved(code)
+            } else {
+                Fault::Code(code)
+            })
+        })
+    }
+
     /// The next port kind, a code [`RESERVED_PORT_KINDS`] holds refused as reserved.
     fn port_kind(&mut self) -> Result<PortKind, DescriptionError> {
-        let [code] = self.take()?;
-        if code == 0 {
-            Ok(PortKind::Signal)
-        } else if RESERVED_PORT_KINDS.contains(&code) {
-            Err(self.refusal(Fault::Reserved(code)))
-        } else {
-            Err(self.refusal(Fault::Code(code)))
-        }
+        self.reserving(RESERVED_PORT_KINDS, |code| {
+            (code == 0).then_some(PortKind::Signal)
+        })
     }
 
     /// The next text, of kind `kind`, refused as [`text_fault`] says: borrowed, so that the
@@ -630,6 +656,9 @@ impl<'bytes> Reader<'bytes> {
             }
             1 => ParamKind::Stepped,
             2 => ParamKind::Trigger,
+            other if RESERVED_PARAM_KINDS.contains(&other) => {
+                return Err(self.refusal(Fault::Reserved(other)));
+            }
             other => return Err(self.refusal(Fault::Code(other))),
         };
         let [_, minimum, maximum] = bits;
@@ -808,7 +837,9 @@ pub enum Fault {
     },
     /// A number that is none of the field's codes in this version of the box contract.
     Code(u8),
-    /// A port kind's code reserved for a later minor version ([`RESERVED_PORT_KINDS`]).
+    /// A code reserved for a later minor version: a port kind's ([`RESERVED_PORT_KINDS`]),
+    /// an instantaneous response's ([`RESERVED_RESPONSES`]) or a parameter kind's
+    /// ([`RESERVED_PARAM_KINDS`]).
     Reserved(u8),
     /// An algorithm version of 0.
     Zero,

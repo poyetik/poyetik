@@ -10,7 +10,8 @@ use alloc::vec::Vec;
 
 use super::{
     DescribedParam, DescribedPort, Description, DescriptionError, Fault, Field, PORTS_MAX, Part,
-    PortKind, RESERVED_PORT_KINDS, Response, shown_text, shows_nothing, white_space,
+    PortKind, RESERVED_PARAM_KINDS, RESERVED_PORT_KINDS, RESERVED_RESPONSES, Response, shown_text,
+    shows_nothing, white_space,
 };
 use crate::tests::{list, port, text};
 use crate::{
@@ -293,6 +294,39 @@ fn refuses_the_port_kinds_a_later_version_defines_as_reserved() {
     }
 }
 
+/// The instantaneous responses reserved, as the box contract names them (section 4), each
+/// refused as reserved, not as unknown (decided 2026-12-09: code 3, a response affine in
+/// several inputs, and code 4, a non-linear one with its Jacobian, wait for #12 step 26).
+#[test]
+fn refuses_the_responses_a_later_version_defines_as_reserved() {
+    assert_eq!(
+        RESERVED_RESPONSES,
+        [3, 4],
+        "affine in several inputs, then non-linear with its Jacobian"
+    );
+    for code in [3, 4] {
+        assert_eq!(
+            refusal(2, &[code]),
+            Some(refused(Field::Response, Fault::Reserved(code))),
+            "response {code}"
+        );
+    }
+}
+
+/// The parameter kinds reserved, as the box contract names them (section 4), refused as
+/// reserved, not as unknown (decided 2026-12-09: code 3, a parameter fixed when the plan is
+/// built, waits for #12 step 40).
+#[test]
+fn refuses_the_parameter_kinds_a_later_version_defines_as_reserved() {
+    assert_eq!(RESERVED_PARAM_KINDS, [3], "fixed when the plan is built");
+    let params = list(&[param_of("p", "x", [0.0_f64, 0.0_f64, 1.0_f64], &[3])]);
+    assert_eq!(
+        refusal(7, &params),
+        Some(refused(param_at(0, Part::Kind), Fault::Reserved(3))),
+        "parameter kind"
+    );
+}
+
 #[test]
 fn refuses_each_code_it_does_not_know() {
     for code in [2, 255] {
@@ -316,14 +350,16 @@ fn refuses_each_code_it_does_not_know() {
             "outlet"
         );
     }
-    for code in [3, 255] {
+    // 5, the first response code past the reserved ones, and the last.
+    for code in [5, 255] {
         assert_eq!(
             refusal(2, &[code]),
             Some(refused(Field::Response, Fault::Code(code))),
             "response"
         );
     }
-    for code in [3, 255] {
+    // 4, the first parameter kind past the reserved one, and the last.
+    for code in [4, 255] {
         let params = list(&[param_of("p", "x", [0.0_f64, 0.0_f64, 1.0_f64], &[code])]);
         assert_eq!(
             refusal(7, &params),

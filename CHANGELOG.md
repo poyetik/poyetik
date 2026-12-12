@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `audio_core::host::RESERVED_RESPONSES` and `host::RESERVED_PARAM_KINDS`: the codes of an instantaneous response and of a parameter kind a module's description refuses as reserved, beside `host::RESERVED_PORT_KINDS`.
+
+### Changed
+
+- A module's description refuses an instantaneous response of code 3 or 4, and a parameter kind of code 3, as reserved (`Fault::Reserved`, as a port kind's reserved codes are), every other unknown code still as unknown: the box contract reserves 3 for a response affine in several inputs of a loop and 4 for a non-linear one with its Jacobian, both defined by #12 step 26, and a parameter kind 3, fixed when the plan is built and changed only by a plan swap, defined by #12 step 40 (`spec/box-contract.md`, section 4).
+
 ## [0.38.0] - 2026-12-13
 
 ### Added
