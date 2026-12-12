@@ -419,7 +419,10 @@ export function stepValue(values: readonly [number, number], block: number): num
 /**
  * The instructions of `patch` minus those of `without`, both at `rate` in `precision`: the
  * cost of the benchmark `name`.
- * @throws {CountError} naming it when the engine refuses a patch.
+ * @throws {CountError} naming the benchmark when counting it fails, with the words of what failed, kept as its
+ * cause: a patch longer than the module reads or one the engine refuses, a parameter or a
+ * change the engine refuses or the interface cannot carry (a `RangeError`), a counter that
+ * is not an i64, a module answering outside its interface (a `ModuleError`).
  * @throws {RangeError} naming it when the patch without it costs more than the patch holding it.
  */
 function difference(module: WebAssembly.Module, benchmark: { readonly patch: Patch; readonly without: Patch; readonly rate: number; readonly driven?: Ramp | Steps }, precision: Precision, name: string): number {
@@ -446,7 +449,10 @@ function firstRepeat(names: readonly string[]): number {
  * @throws {RangeError} when two benchmarks have one name (box and setting, mixing setting,
  * whole-patch setting, plan size), or when a box or a mix costs less than nothing (the
  * patch without it costs more), naming it.
- * @throws {CountError} naming the benchmark when the engine refuses a patch.
+ * @throws {CountError} naming the benchmark when counting it fails, with the words of what failed, kept as its
+ * cause: a patch longer than the module reads or one the engine refuses, a parameter or a
+ * change the engine refuses or the interface cannot carry (a `RangeError`), a counter that
+ * is not an i64, a module answering outside its interface (a `ModuleError`).
  */
 export function measure(engine: CountedEngine, boxes: readonly BoxBenchmark[], mixes: readonly MixBenchmark[], patches: readonly PatchBenchmark[], sizes: readonly number[]): Counts {
   const { module } = engine;

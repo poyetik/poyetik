@@ -3,10 +3,10 @@
  * main thread or in Node (the package exports no Node entry point yet: it comes with the
  * SDK, #32 step 15; the tests import this module directly). See `bindings/audio-wasm/src/ffi.rs` for the exported interface.
  */
-import { ModuleError, explanation, readExports, succeeded, type Exports } from "./abi.ts";
+import { ModuleError, NO_HANDLE, RAMP_GIVEN, RAMP_OWN, boxId, explanation, nameFits, patchTooLarge, readExports, stamp, succeeded, type Exports } from "./abi.ts";
 import { MAX_ENGINE_BLOCK } from "./blocks.ts";
 
-export { ABI_VERSION, ModuleError } from "./abi.ts";
+export { ABI_VERSION, MAX_STAMP, ModuleError } from "./abi.ts";
 
 /**
  * Every render format, in the order of the engine's codes (`audio_core::RenderFormat::ALL`):
@@ -278,25 +278,6 @@ export interface ParamHandle {
   readonly name: Uint8Array;
 }
 
-/**
- * The largest frame and ramp a change takes, 2^64 - 1: each is a `u64` of the C interface
- * (`engine_change`), which a larger BigInt would reach wrapped.
- */
-export const MAX_STAMP = 0xff_ff_ff_ff_ff_ff_ff_ffn;
-
-/** The handle `engine_param` answers when it refuses: never a parameter's. */
-const NO_HANDLE = 0xff_ff_ff_ff;
-
-/**
- * Checks that `value`, the `what` of a change, is a `u64` of the C interface.
- * @throws {RangeError} when it is negative or above {@link MAX_STAMP}.
- */
-function stamp(what: string, value: bigint): bigint {
-  if (value < 0n || value > MAX_STAMP) {
-    throw new RangeError(`the ${what} of a change must be from 0 to 2^64 - 1, not ${String(value)}`);
-  }
-  return value;
-}
 
 /**
  * Changes the limiter of the engine module `exports` live (`engine_limiter`): whether it
@@ -542,9 +523,9 @@ export class WasmEngine<A extends Samples> {
     }
     const exports = readExports(instantiate(module));
     return guarded(() => {
-      const max = exports.maxPatchBytes();
-      if (patch.length > max) {
-        throw new PatchError(ascii(`patch too large: ${String(patch.length)} bytes (at most ${String(max)})`));
+      const tooLarge = patchTooLarge(patch.length, exports.maxPatchBytes());
+      if (tooLarge !== undefined) {
+        throw new PatchError(ascii(tooLarge));
       }
       // A fresh instance builds a raw stage: only a limited one is set, with its limiter's
       // settings, checked against its maximum in the same call.
@@ -619,13 +600,11 @@ export class WasmEngine<A extends Samples> {
    * @throws {EngineTrap} when the module traps, or failed before.
    */
   param(box: number, name: Uint8Array): ParamHandle {
-    if (!Number.isInteger(box) || box < 0 || box > 0xff_ff_ff_ff) {
-      throw new RangeError(`a box id must be a whole number that fits 32 bits, not ${String(box)}`);
-    }
-    const max = this.#call(() => this.#exports.maxPatchBytes());
-    if (name.length > max) {
-      throw new RangeError(`a parameter name must be at most ${String(max)} bytes, not ${String(name.length)}`);
-    }
+    boxId(box);
+    nameFits(
+      name.length,
+      this.#call(() => this.#exports.maxPatchBytes()),
+    );
     // Writing the name may grow the memory: `#call` renews the views of a block partly
     // output over its same samples once it returns.
     const code = this.#call(() => {
@@ -665,7 +644,7 @@ export class WasmEngine<A extends Samples> {
     }
     const at = stamp("frame", frame);
     const over = ramp === undefined ? 0n : stamp("ramp", ramp);
-    if (!this.#call(() => succeeded("engine_change", this.#exports.change(code, at, value, ramp === undefined ? 0 : 1, over)))) {
+    if (!this.#call(() => succeeded("engine_change", this.#exports.change(code, at, value, ramp === undefined ? RAMP_OWN : RAMP_GIVEN, over)))) {
       throw new ParamError(this.#call(() => explanation(this.#exports)));
     }
   }

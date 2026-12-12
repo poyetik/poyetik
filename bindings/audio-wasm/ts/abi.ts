@@ -1,8 +1,64 @@
 // Reading the exported interface of the engine module (bindings/audio-wasm/src/ffi.rs): its
-// memory, its version and each function with its arity, checked once. The one reader of
-// that interface in TypeScript: the engine (engine.ts) and the benchmarks' counted
-// instance (benchmarks/counter.ts) both drive the module through it, so that a change of
-// the interface fails both the same way.
+// memory, its version and each function with its arity, checked once, and the rules of its
+// arguments and answers that both of its readers share (a stamp's range, a box id's width,
+// a name's and a patch's length, the refused handle, the ramp flags). The engine (engine.ts)
+// and the benchmarks' counted instance (benchmarks/counter.ts) both drive the module through
+// them, so that a change of those fails both the same way; each still writes its own call
+// sequence.
+
+/** The handle `engine_param` answers when it refuses: never a parameter's. */
+export const NO_HANDLE = 0xff_ff_ff_ff;
+
+/** The flag of `engine_change` for a change over its parameter's own ramp. */
+export const RAMP_OWN = 0;
+
+/** The flag of `engine_change` for a change over the ramp it gives. */
+export const RAMP_GIVEN = 1;
+
+/**
+ * The largest frame and ramp a change takes, 2^64 - 1: each is a `u64` of the C interface
+ * (`engine_change`), which a larger BigInt would reach wrapped.
+ */
+export const MAX_STAMP = 0xff_ff_ff_ff_ff_ff_ff_ffn;
+
+/**
+ * Checks that `value`, the `what` of a change, is a `u64` of the C interface.
+ * @throws {RangeError} when it is negative or above {@link MAX_STAMP}.
+ */
+export function stamp(what: string, value: bigint): bigint {
+  if (value < 0n || value > MAX_STAMP) {
+    throw new RangeError(`the ${what} of a change must be from 0 to 2^64 - 1, not ${String(value)}`);
+  }
+  return value;
+}
+
+/**
+ * Checks that `box` is a box id the C interface carries, a `u32`.
+ * @throws {RangeError} when it is not a whole number that fits 32 bits.
+ */
+export function boxId(box: number): number {
+  if (!Number.isInteger(box) || box < 0 || box > 0xff_ff_ff_ff) {
+    throw new RangeError(`a box id must be a whole number that fits 32 bits, not ${String(box)}`);
+  }
+  return box;
+}
+
+/**
+ * Checks that a parameter name of `length` bytes fits the input buffer, at most `max` bytes
+ * (`engine_max_patch_bytes`): checked before it is written, since the memory it would grow is
+ * never given back.
+ * @throws {RangeError} when it is longer.
+ */
+export function nameFits(length: number, max: number): void {
+  if (length > max) {
+    throw new RangeError(`a parameter name must be at most ${String(max)} bytes, not ${String(length)}`);
+  }
+}
+
+/** Why a patch of `length` bytes is refused before it is written, longer than `max` (`engine_max_patch_bytes`); none when it fits. */
+export function patchTooLarge(length: number, max: number): string | undefined {
+  return length > max ? `patch too large: ${String(length)} bytes (at most ${String(max)})` : undefined;
+}
 
 /** A function exported by the module, without arguments. */
 type Exported0 = () => number;

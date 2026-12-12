@@ -2,14 +2,15 @@
 // ffi.rs), and reading how many WebAssembly instructions each call executed. The
 // instrumented module computes exactly what the module computes (test/benchmarks/counter.test.ts
 // renders every conformance case through both): only the counter is added.
-import { explanation, readExports, succeeded, type Exports } from "../ts/abi.ts";
+import { NO_HANDLE, RAMP_GIVEN, boxId, explanation, nameFits, patchTooLarge, readExports, stamp, succeeded, type Exports } from "../ts/abi.ts";
 import { RENDER_FORMATS, type RenderFormat } from "../ts/engine.ts";
-
-/** What `engine_param` returns when it refuses a parameter (`u32::MAX`). */
-const NO_HANDLE = 0xff_ff_ff_ff;
 import { COUNTER, instrument } from "@poyetik/wasm-build/instrument";
 
-/** Thrown when the instrumented module has no counter, or refuses a patch. */
+/**
+ * Thrown when counting cannot go on: the instrumented module exports no counter, or one that
+ * is not an i64; a patch longer than the module reads, or one the engine refuses; a
+ * parameter or a change the engine refuses, with its words.
+ */
 export class CountError extends Error {
   /**
    * Describes what failed.
@@ -80,11 +81,17 @@ export class CountedInstance {
    * Loads `patch` at `rate` hertz to render in `format` (parsing it and building its plan)
    * and returns the WebAssembly instructions `engine_input` and `engine_load` executed (the
    * copy of the patch into the module memory is JavaScript, not counted).
-   * @throws {CountError} with the engine's explanation when it refuses the patch.
+   * @throws {CountError} when the patch is longer than the module reads, before it is
+   * written, with the engine's explanation when it refuses the patch, or when the counter is
+   * not an i64.
    * @throws {ModuleError} when `engine_load` returns neither 1 nor 0, or the explanation of a
    * refusal lies outside the module memory.
    */
   load(patch: Uint8Array, rate: number, format: RenderFormat): bigint {
+    const tooLarge = patchTooLarge(patch.length, this.#exports.maxPatchBytes());
+    if (tooLarge !== undefined) {
+      throw new CountError(`the engine refused the patch: ${tooLarge}`);
+    }
     let loaded = 0;
     const instructions = this.#counted(() => {
       const address = this.#exports.input(patch.length);
@@ -105,27 +112,43 @@ export class CountedInstance {
   /**
    * Stamps `change` in the loaded render (`engine_param`, `engine_change`), uncounted: what a
    * block of a box driven by the change costs is counted by the blocks rendered after it.
-   * @throws {CountError} with the engine's explanation when it refuses the parameter, or
-   * naming the change when it refuses the change.
+   * @throws {RangeError} when its box is not a whole number that fits 32 bits, its frame or
+   * duration not from 0 to 2^64 - 1, or its name longer than the longest patch the module
+   * reads, each before anything is written into the module.
+   * @throws {CountError} with the engine's explanation when it refuses the parameter or the
+   * change.
+   * @throws {ModuleError} when `engine_change` answers neither 1 nor 0, or the module places
+   * its explanation outside its memory.
    */
   ramp(change: Change): void {
-    const { box, name, value, microseconds, frame = 0n } = change;
+    const { name, value } = change;
+    const box = boxId(change.box);
+    const frame = stamp("frame", change.frame ?? 0n);
+    const microseconds = stamp("ramp", change.microseconds);
     const bytes = new TextEncoder().encode(name);
+    nameFits(bytes.length, this.#exports.maxPatchBytes());
     const address = this.#exports.input(bytes.length);
     new Uint8Array(this.#exports.memory.buffer, address, bytes.length).set(bytes);
     const handle = this.#exports.param(box);
     if (handle === NO_HANDLE) {
       throw new CountError(`the engine refused the parameter: ${new TextDecoder().decode(explanation(this.#exports))}`);
     }
-    if (!succeeded("engine_change", this.#exports.change(handle, frame, value, 1, microseconds))) {
-      throw new CountError(`the engine refused the change of ${name} of box ${String(box)} to ${String(value)}`);
+    if (!succeeded("engine_change", this.#exports.change(handle, frame, value, RAMP_GIVEN, microseconds))) {
+      throw new CountError(`the engine refused the change of ${name} of box ${String(box)} to ${String(value)}: ${new TextDecoder().decode(explanation(this.#exports))}`);
     }
   }
 
-  /** Renders `blocks` blocks and returns the instructions they executed. */
+  /**
+   * Renders `blocks` blocks and returns the instructions they executed.
+   * @throws {RangeError} when `blocks` is not a whole number from 0.
+   * @throws {CountError} when the counter is not an i64.
+   */
   process(blocks: number): bigint {
+    if (!Number.isInteger(blocks) || blocks < 0) {
+      throw new RangeError(`a count of blocks is a whole number from 0, not ${String(blocks)}`);
+    }
     return this.#counted(() => {
-      for (let block = 0; block !== blocks; block += 1) {
+      for (let block = 0; block < blocks; block += 1) {
         this.#exports.process();
       }
     });

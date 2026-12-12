@@ -114,7 +114,67 @@ describe("CountedInstance", () => {
     }
     expect(() => {
       instance.ramp({ box: 1, name: "frequency", value: 660, microseconds: 1000n });
-    }).toThrow(new CountError("the engine refused the change of frequency of box 1 to 660"));
+    }).toThrow(new CountError("the engine refused the change of frequency of box 1 to 660: the engine holds 1024 pending changes already: the change is refused"));
+  });
+
+  test("refuses a box, a frame, a duration or a name the interface cannot carry, before writing into the module", () => {
+    // engine_input and engine_param trap: reaching either is a trap, never the refusal.
+    const functions = engineFunctions().map((func) =>
+      func.name === "engine_input" || func.name === "engine_param" ? { ...func, body: "trap" as const } : func.name === "engine_max_patch_bytes" ? { ...func, body: { i32: 4 } } : func,
+    );
+    const instance = new CountedInstance(countedModule(handMadeBytes({ memory: true, functions })));
+    const change = { box: 1, name: "f", value: 880, microseconds: 1000n };
+    for (const [refused, error] of [
+      [{ ...change, box: 1.5 }, new RangeError("a box id must be a whole number that fits 32 bits, not 1.5")],
+      [{ ...change, box: 2 ** 32 }, new RangeError("a box id must be a whole number that fits 32 bits, not 4294967296")],
+      [{ ...change, box: -1 }, new RangeError("a box id must be a whole number that fits 32 bits, not -1")],
+      [{ ...change, microseconds: -1n }, new RangeError("the ramp of a change must be from 0 to 2^64 - 1, not -1")],
+      [{ ...change, microseconds: 2n ** 64n }, new RangeError("the ramp of a change must be from 0 to 2^64 - 1, not 18446744073709551616")],
+      [{ ...change, frame: -1n }, new RangeError("the frame of a change must be from 0 to 2^64 - 1, not -1")],
+      [{ ...change, frame: 2n ** 64n }, new RangeError("the frame of a change must be from 0 to 2^64 - 1, not 18446744073709551616")],
+      [{ ...change, name: "freq" + "u" }, new RangeError("a parameter name must be at most 4 bytes, not 5")],
+    ] as const) {
+      expect(() => {
+        instance.ramp(refused);
+      }).toThrow(error);
+    }
+    // At each limit, the change reaches the module (which traps here).
+    for (const reached of [{ ...change, box: 2 ** 32 - 1 }, { ...change, name: "freq" }, { ...change, microseconds: 2n ** 64n - 1n, frame: 2n ** 64n - 1n }]) {
+      expect(() => {
+        instance.ramp(reached);
+      }).toThrow(new WebAssembly.RuntimeError("unreachable"));
+    }
+  });
+
+  test("refuses a patch longer than the module reads before writing it", () => {
+    const functions = engineFunctions().map((func) =>
+      func.name === "engine_input" ? { ...func, body: "trap" as const } : func.name === "engine_max_patch_bytes" ? { ...func, body: { i32: 4 } } : func,
+    );
+    const instance = new CountedInstance(countedModule(handMadeBytes({ memory: true, functions })));
+    expect(() => instance.load(new Uint8Array(5), 48_000, "binary32")).toThrow(new CountError("the engine refused the patch: patch too large: 5 bytes (at most 4)"));
+    expect(() => instance.load(new Uint8Array(4), 48_000, "binary32")).toThrow(new WebAssembly.RuntimeError("unreachable"));
+  });
+
+  test("renders a whole number of blocks, and refuses any other count", () => {
+    const instance = new CountedInstance(counted());
+    instance.load(SINE_PATCH, 48_000, "binary32");
+    expect(instance.process(0)).toBe(0n);
+    expect(instance.process(1)).toBeGreaterThan(0n);
+    for (const blocks of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => instance.process(blocks)).toThrow(new RangeError(`a count of blocks is a whole number from 0, not ${String(blocks)}`));
+    }
+  });
+
+  test("tells a refused change in the engine's words, as the module places them", () => {
+    const functions = engineFunctions().map((func) =>
+      func.name === "engine_change" ? { ...func, body: { i32: 0 } } : func.name === "engine_param" ? { ...func, body: { i32: 7 } } : func.name === "engine_message_ptr" ? { ...func, body: { i32: 60_000 } } : func.name === "engine_message_len" ? { ...func, body: { i32: 3 } } : func,
+    );
+    const instance = new CountedInstance(countedModule(handMadeBytes({ memory: true, functions })));
+    instance.load(SINE_PATCH, 48_000, "binary64-as-binary32");
+    // Its explanation: 3 bytes far past what the patch's copy wrote, so zeros.
+    expect(() => {
+      instance.ramp({ box: 1, name: "frequency", value: 880, microseconds: 1000n });
+    }).toThrow(new CountError(`the engine refused the change of frequency of box 1 to 880: ${new TextDecoder().decode(new Uint8Array(3))}`));
   });
 
   test("dies on an answer of engine_change neither 1 nor 0, naming it", () => {
@@ -175,7 +235,10 @@ describe("CountedInstance", () => {
       new ModuleError("engine_process takes 1 argument(s), expected 0"),
     );
     for (const [result, unsigned] of [[2, 2], [-1, 0xff_ff_ff_ff]] as const) {
-      const loading = stubs.map((stub) => (stub.exported === "engine_load" ? { ...stub, code: [0x41, result & 0x7f, 0x0b] } : stub));
+      // The patch's 230 bytes fit the longest patch this module reads, 1000 (i32.const 1000).
+      const loading = stubs.map((stub) =>
+        stub.exported === "engine_load" ? { ...stub, code: [0x41, result & 0x7f, 0x0b] } : stub.exported === "engine_max_patch_bytes" ? { ...stub, code: [0x41, 0xe8, 0x07, 0x0b] } : stub,
+      );
       expect(() => new CountedInstance(module([version, ...loading], [i64], counter([0x03]))).load(SINE_PATCH, 48_000, "binary64-as-binary32")).toThrow(
         new ModuleError(`engine_load returned ${String(unsigned)}, not 1 (succeeded) or 0 (refused)`),
       );

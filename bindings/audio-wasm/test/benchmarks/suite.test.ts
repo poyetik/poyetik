@@ -92,9 +92,11 @@ describe("the benchmarks", () => {
       ["440 Hz stepped between 220 Hz and 880 Hz in the middle of each block at 48 kHz", { box: 1, name: "frequency", values: [220, 880] }],
       ["1000 Hz ramped to 3000 Hz over its blocks at 8 kHz", { box: 1, name: "frequency", value: 3000, microseconds: 600_000n }],
     ]);
+    const { blockSize } = new CountedInstance(counted().module);
+    expect(blockSize).toBe(64);
     for (const { rate, driven } of BOX_BENCHMARKS) {
       if (driven !== undefined && "microseconds" in driven) {
-        expect(driven.microseconds * BigInt(rate)).toBeGreaterThan(64n * 64n * 1_000_000n);
+        expect(driven.microseconds * BigInt(rate)).toBeGreaterThan(BigInt(BLOCKS * blockSize) * 1_000_000n);
       }
     }
     // Every block of every driven setting, in each precision, dearer than the costliest block
@@ -391,7 +393,8 @@ function standIn(fixed: number): CountedEngine {
       func("engine_channels", 0, constant([0x02])),
       func("engine_block_size", 0, constant([0x10])),
       func("engine_process", 0, [...Array<number>(fixed).fill(0x01), 0x23, 0x00, 0x21, 0x00, 0x02, 0x40, ...pass, 0x0b, ...constant([0x00])], [0x01, 0x01, 0x7f]),
-      func("engine_max_patch_bytes", 0, constant([0x00])),
+      // 16 MiB, 2^24, in signed LEB128: every patch of the benchmarks fits, as in the engine.
+      func("engine_max_patch_bytes", 0, constant([0x80, 0x80, 0x80, 0x08])),
       func("engine_subnormals", 0, constant([0x0f])),
       // Its report at address 0, never read by the benchmarks.
       func("engine_replaced", 0, constant([0x00])),
