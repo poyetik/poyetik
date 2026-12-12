@@ -1673,18 +1673,22 @@ test("encodes the display corpus on the browser's GPU to the native bytes, every
 /**
  * Where the hand-made engine of {@link replacingEngine} says it rendered: the first address
  * no body of a hand-made module writes or keeps (`FREE_ADDRESS`), whose memory is zeros,
- * silence.
+ * silence; the test asserts it aligned for a binary64 sample, the widest the page reads.
  */
 const SILENT_BLOCK = FREE_ADDRESS;
 
 /**
  * A hand-made engine module (`@poyetik/audio-wasm/testing/hand-made`) that loads any patch
- * and renders silence, one channel one frame at a time at {@link SILENT_BLOCK}, while its
- * output stage reports one more replaced sample at each read of its report, on channel
- * `channel` (counted from 0): what no real box makes the engine do yet, a defect of a box.
+ * and renders silence, one frame at a time (`engine_block_size`'s default answer, 1) on each
+ * of its `outputs` channels (`engine_channels`), from {@link SILENT_BLOCK}, while its output
+ * stage reports one more replaced sample at each read of its report, on channel `channel`
+ * (counted from 0): what no real box makes the engine do yet, a defect of a box. Given
+ * channel 1 of 4 channels, every plausible misreading of the page shows another number than
+ * the right one, "channel 2": the channel count or the last channel counted from 1 (4), the
+ * last channel counted from 0 (3), the raw channel (1).
  */
-function replacingEngine(channel: number): Buffer {
-  const functions = engineFunctions({ engine_process: { i32: SILENT_BLOCK }, engine_replaced: { countingReport: [7, 0, channel] }, engine_channels: { i32: channel + 1 } });
+function replacingEngine(channel: number, outputs: number): Buffer {
+  const functions = engineFunctions({ engine_process: { i32: SILENT_BLOCK }, engine_replaced: { countingReport: [7, 0, channel] }, engine_channels: { i32: outputs } });
   return Buffer.from(handMadeBytes({ memory: true, functions }));
 }
 
@@ -1754,13 +1758,21 @@ async function saidCount(page: Page): Promise<number> {
 }
 
 test("says once per start that the engine replaced invalid samples, the count beside it growing unannounced", async ({ page }) => {
-  await page.route("**/engine-128*.wasm", (route) => route.fulfill({ status: 200, contentType: "application/wasm", body: replacingEngine(1) }));
+  expect(SILENT_BLOCK % Float64Array.BYTES_PER_ELEMENT).toBe(0);
+  // Each module the page fetches for its engine is the hand-made one, counted as served.
+  let served = 0;
+  await page.route("**/engine-128*.wasm", (route) => {
+    served += 1;
+    return route.fulfill({ status: 200, contentType: "application/wasm", body: replacingEngine(1, 4) });
+  });
   await recordTheLiveRegion(page);
   await page.goto("./?muted");
-  // The emulation took effect: the region is there, empty, before the start.
+  // Before the start: nothing served yet, and the recorder running, the region empty.
   await expect(page.getByTestId("replaced")).toHaveText("");
+  expect([served, await recorded(page, "said")]).toStrictEqual([0, ["r1:-:"]]);
   await page.getByRole("button", { name: "Start" }).click();
   await expect(page.getByRole("status")).toHaveText("Playing");
+  expect(served, "the hand-made module was served").toBe(1);
   await expect(page.getByTestId("replaced")).toHaveText(REPLACED);
   // The count beside it, outside every live region, grows while the tone plays: past the one
   // sample of its first report (a sentence of its own), then on.
@@ -1786,6 +1798,9 @@ test("says once per start that the engine replaced invalid samples, the count be
   // Started again: the last start's report forgotten, the sentence announced once more.
   await page.getByRole("button", { name: "Start" }).click();
   await expect(page.getByRole("status")).toHaveText("Playing");
+  // The second start compiles the module the first fetched: none served again (observed in
+  // every browser project, 2026-12-12).
+  expect(served, "the hand-made module was served once, for both starts").toBe(1);
   await expect(page.getByTestId("replaced")).toHaveText(REPLACED);
   const again = ["r1:-:", `r1:p1:${REPLACED}`, "r1:-:", `r1:p2:${REPLACED}`];
   await expect.poll(() => recorded(page, "said")).toStrictEqual(again);
