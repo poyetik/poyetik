@@ -6008,7 +6008,7 @@ fn bless_from_nothing_or_of_a_battery_holds_the_live_hashes_too() {
 #[test]
 fn passes_on_the_engines_refusal_of_a_change_past_its_queue() {
     // A vector holds at most 65,536 bytes, too few for the 1025 changes of one block that
-    // fill the engine's queue, so the reader's refusal is reached through `make` itself:
+    // fill the engine's queue, so the reader's refusal is reached through `apply` itself:
     // 1024 changes queued, the next refused with the engine's words.
     let mut engine = audio_host::Engine::<{ audio_core::BLOCK_SIZE }>::new(
         PATCH.as_bytes(),
@@ -6020,7 +6020,7 @@ fn passes_on_the_engines_refusal_of_a_change_past_its_queue() {
     let handle = engine
         .param(audio_core::NodeId(1), "frequency")
         .expect("osc~'s frequency");
-    let change = super::cli::Made::Param {
+    let change = super::cli::EngineCommand::Param {
         handle,
         frame: 7,
         value: 880.0_f64,
@@ -6028,14 +6028,39 @@ fn passes_on_the_engines_refusal_of_a_change_past_its_queue() {
     };
     for queued in 0_u16..1024 {
         assert_eq!(
-            super::cli::make(&mut engine, change),
+            super::cli::apply(&mut engine, change),
             Ok(()),
             "change {queued}"
         );
     }
     assert_eq!(
-        super::cli::make(&mut engine, change),
+        super::cli::apply(&mut engine, change),
         Err("the engine holds 1024 pending changes already: the change is refused".to_owned())
+    );
+}
+
+#[test]
+fn refuses_the_limiters_settings_in_a_raw_engine_in_its_words() {
+    // `apply` relays the engine's refusal of settings for a stage with no limiter, which no
+    // live vector reaches (its stage is protected), so it is reached through `apply` itself.
+    let mut engine = audio_host::Engine::<{ audio_core::BLOCK_SIZE }>::new(
+        PATCH.as_bytes(),
+        48_000,
+        RenderFormat::Binary64,
+        audio_host::Output::Raw,
+    )
+    .expect("a valid patch");
+    let value = <audio_core::Binary64 as audio_core::host::Raw>::from_raw;
+    let settings = audio_core::LimiterSettings::new(
+        value(-6.0_f64),
+        value(1.0_f64),
+        value(10.0_f64),
+        value(0.5_f64),
+    )
+    .expect("settings in range");
+    assert_eq!(
+        super::cli::apply(&mut engine, super::cli::EngineCommand::Limiter(settings)),
+        Err("the output stage is raw: it has no limiter to set".to_owned())
     );
 }
 
@@ -6081,15 +6106,15 @@ fn refuses_a_live_vector_it_cannot_render() {
         ),
         (
             LIVE.replacen("\"ceiling\":-6", "\"ceiling\":-60", 1),
-            "invalid conf/live.json: limiter ceiling -60 dBTP is out of range (-20 to 0 dBTP)",
+            "invalid conf/live.json: output limiter: limiter ceiling -60 dBTP is out of range (-20 to 0 dBTP)",
         ),
         (
             LIVE.replace("\"lookahead\":0.5", "\"lookahead\":0.3"),
-            "invalid conf/live.json: limiter lookahead 0.3 ms is out of range (0.5 to 5 ms)",
+            "invalid conf/live.json: change 0 at block 1: limiter lookahead 0.3 ms is out of range (0.5 to 5 ms)",
         ),
         (
             LIVE.replace("\"lookahead\":0.5", "\"lookahead\":2"),
-            "invalid conf/live.json: block 1: limiter lookahead 2 ms is above its maximum of 1 ms",
+            "invalid conf/live.json: change 0 at block 1: limiter lookahead 2 ms is above its maximum of 1 ms",
         ),
         (
             LIVE.replace("\"maximum_lookahead\":1", "\"maximum_lookahead\":9"),
@@ -6100,19 +6125,19 @@ fn refuses_a_live_vector_it_cannot_render() {
             "invalid conf/live.json: invalid sample rate: 1 Hz (supported: 8000 to 384000 Hz)",
         ),        (
             LIVE.replace("\"param\":{", "\"limiter\":{\"ceiling\":-6,\"lookahead\":0.5,\"release\":10,\"adaptivity\":0.5},\"param\":{"),
-            "invalid conf/live.json: a change sets either the limiter or a parameter, exactly one",
+            "invalid conf/live.json: change 1 at block 2: a change sets either the limiter or a parameter, exactly one",
         ),
         (
             LIVE.replace("\"block\":2,\"param\":{\"box\":1,\"name\":\"frequency\",\"frame\":5,\"value\":1000,\"ramp\":500}", "\"block\":2"),
-            "invalid conf/live.json: a change sets either the limiter or a parameter, exactly one",
+            "invalid conf/live.json: change 1 at block 2: a change sets either the limiter or a parameter, exactly one",
         ),
         (
             LIVE.replace("\"box\":1", "\"box\":9"),
-            "invalid conf/live.json: a change of a parameter of no box of the patch, \"frequency\" of box 9",
+            "invalid conf/live.json: change 1 at block 2: a change of a parameter of no box of the patch, \"frequency\" of box 9",
         ),
         (
             LIVE.replace("\"frequency\"", "\"pitch\""),
-            "invalid conf/live.json: a change of a parameter of no box of the patch, \"pitch\" of box 1",
+            "invalid conf/live.json: change 1 at block 2: a change of a parameter of no box of the patch, \"pitch\" of box 1",
         ),
         (
             LIVE.replace("\"frame\":5", "\"frame\":64"),

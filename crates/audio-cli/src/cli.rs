@@ -841,10 +841,63 @@ struct LiveChange {
     param: Option<LiveParam>,
 }
 
-/// What a change of the live vector does, read: the limiter's settings set, or a parameter's
-/// change stamped at the absolute frame `frame`.
+/// A change of the live vector, read once, before any engine: the limiter's settings,
+/// checked against their ranges, or a parameter's change, at its absolute frame in the
+/// default engine block, the one the vector is written in. Exactly one by construction.
+#[derive(Debug, Clone)]
+enum LiveCommand {
+    /// The limiter's settings.
+    Limiter(audio_core::LimiterSettings),
+    /// A parameter's change.
+    Param {
+        /// The box, by its id in the patch.
+        node: audio_core::NodeId,
+        /// The parameter, by its name.
+        name: String,
+        /// Its absolute frame.
+        frame: u64,
+        /// Its value.
+        value: f64,
+        /// Its ramp, in microseconds, or its parameter's own.
+        ramp: Option<u64>,
+    },
+}
+
+impl TryFrom<&LiveChange> for LiveCommand {
+    type Error = String;
+
+    /// Reads `change`: exactly one kind, settings in their ranges, and a parameter's frame made
+    /// absolute in blocks of the default engine block ([`audio_core::BLOCK_SIZE`]), whatever
+    /// engine block a reader renders it with.
+    ///
+    /// # Errors
+    ///
+    /// Returns why not: a change of both kinds or of neither, or settings out of their ranges.
+    fn try_from(change: &LiveChange) -> Result<Self, String> {
+        match (&change.limiter, &change.param) {
+            (Some(settings), None) => Ok(Self::Limiter(settings.settings()?)),
+            (None, Some(param)) => {
+                let block = u64::try_from(audio_core::BLOCK_SIZE).unwrap_or(u64::MAX);
+                Ok(Self::Param {
+                    node: audio_core::NodeId(param.node),
+                    name: param.name.clone(),
+                    frame: change
+                        .block
+                        .saturating_mul(block)
+                        .saturating_add(param.frame),
+                    value: param.value,
+                    ramp: param.ramp,
+                })
+            }
+            _ => Err("a change sets either the limiter or a parameter, exactly one".to_owned()),
+        }
+    }
+}
+
+/// A change of the live vector in one engine: the limiter's settings, or a parameter's
+/// change by its handle in that engine, at its absolute frame.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum Made {
+pub(crate) enum EngineCommand {
     /// The limiter's settings.
     Limiter(audio_core::LimiterSettings),
     /// A parameter's change.
@@ -923,57 +976,76 @@ pub(crate) fn live_blocks(
     Ok(blocks)
 }
 
-/// What the live vector's `change` does in `engine`: the limiter's settings, checked against
-/// their ranges, or a parameter's change, its box and parameter found in the engine's patch
-/// and its frame made absolute.
+/// The refusal `why` of the change `index` of the live vector, at its block `block`, naming it.
+fn per_change(index: usize, block: u64, why: &str) -> String {
+    format!("change {index} at block {block}: {why}")
+}
+
+/// Each change of the live vector read once, before any engine ([`LiveCommand`]), with its
+/// index and block.
 ///
 /// # Errors
 ///
-/// Returns why not: a change of both kinds or of neither, settings out of their ranges, or a
-/// parameter of no box of the patch, by its box and name.
-fn made<const N: usize>(
-    change: &LiveChange,
+/// Returns the first refusal, naming its change ([`per_change`]).
+fn live_commands(changes: &[LiveChange]) -> Result<Vec<(usize, u64, LiveCommand)>, String> {
+    changes
+        .iter()
+        .enumerate()
+        .map(|(index, change)| {
+            LiveCommand::try_from(change)
+                .map(|command| (index, change.block, command))
+                .map_err(|why| per_change(index, change.block, &why))
+        })
+        .collect()
+}
+
+/// `command` in `engine`: its parameter found in the engine's patch by its box and name.
+///
+/// # Errors
+///
+/// Returns why not: a parameter of no box of the patch, by its box and name.
+fn resolve<const N: usize>(
+    command: &LiveCommand,
     engine: &audio_host::Engine<N>,
-) -> Result<Made, String> {
-    match (&change.limiter, &change.param) {
-        (Some(settings), None) => Ok(Made::Limiter(settings.settings()?)),
-        (None, Some(param)) => {
-            let handle = engine
-                .param(audio_core::NodeId(param.node), &param.name)
-                .ok_or_else(|| {
-                    format!(
-                        "a change of a parameter of no box of the patch, {:?} of box {}",
-                        param.name, param.node
-                    )
-                })?;
-            let block = u64::try_from(N).unwrap_or(u64::MAX);
-            Ok(Made::Param {
+) -> Result<EngineCommand, String> {
+    match command {
+        LiveCommand::Limiter(settings) => Ok(EngineCommand::Limiter(*settings)),
+        LiveCommand::Param {
+            node,
+            name,
+            frame,
+            value,
+            ramp,
+        } => {
+            let handle = engine.param(*node, name).ok_or_else(|| {
+                format!(
+                    "a change of a parameter of no box of the patch, {name:?} of box {}",
+                    node.0
+                )
+            })?;
+            Ok(EngineCommand::Param {
                 handle,
-                frame: change
-                    .block
-                    .saturating_mul(block)
-                    .saturating_add(param.frame),
-                value: param.value,
-                ramp: param.ramp,
+                frame: *frame,
+                value: *value,
+                ramp: *ramp,
             })
         }
-        _ => Err("a change sets either the limiter or a parameter, exactly one".to_owned()),
     }
 }
 
-/// Makes `change` in `engine`: sets the limiter's settings, or stamps a parameter's change.
+/// Applies `command` to `engine`: sets the limiter's settings, or stamps a parameter's change.
 ///
 /// # Errors
 ///
-/// Returns why the engine refuses it: settings above the stage's maximum lookahead, or a
-/// queue of changes full.
-pub(crate) fn make<const N: usize>(
+/// Returns why the engine refuses it: settings for a raw stage, which has no limiter, or
+/// above the stage's maximum lookahead, or a queue of changes full.
+pub(crate) fn apply<const N: usize>(
     engine: &mut audio_host::Engine<N>,
-    change: Made,
+    command: EngineCommand,
 ) -> Result<(), String> {
-    match change {
-        Made::Limiter(settings) => engine.set_limiter(settings),
-        Made::Param {
+    match command {
+        EngineCommand::Limiter(settings) => engine.set_limiter(settings),
+        EngineCommand::Param {
             handle,
             frame,
             value,
@@ -1033,8 +1105,9 @@ fn live_hashes(
             .output
             .limiter
             .settings()
-            .map_err(|why| invalid(&why))?,
+            .map_err(|why| invalid(&format!("output limiter: {why}")))?,
     ));
+    let commands = live_commands(&vector.changes).map_err(|why| invalid(&why))?;
     let patch_path = dir.join("patches").join(format!("{}.json", vector.patch));
     let patch_text = read(files, &patch_path, MAX_PATCH_BYTES)?;
     let rate = SampleRate::new(vector.sample_rate).map_err(|error| invalid(&error))?;
@@ -1047,16 +1120,19 @@ fn live_hashes(
             stage,
         )
         .map_err(|why| invalid(&why))?;
-        let changes = vector
-            .changes
+        let resolved = commands
             .iter()
-            .map(|change| Ok((change.block, made(change, &engine)?)))
-            .collect::<Result<Vec<_>, String>>()
-            .map_err(|why| invalid(&why))?;
+            .map(|(index, block, command)| {
+                resolve(command, &engine)
+                    .map(|resolved| (*index, *block, resolved))
+                    .map_err(|why| invalid(&per_change(*index, *block, &why)))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let (mut wide, mut narrow) = (Vec::new(), Vec::new());
-        for at in 0..blocks {
-            for (_, change) in changes.iter().filter(|(change, _)| *change == at) {
-                make(&mut engine, *change).map_err(|why| invalid(&format!("block {at}: {why}")))?;
+        for now in 0..blocks {
+            for (index, block, command) in resolved.iter().filter(|(_, block, _)| *block == now) {
+                apply(&mut engine, *command)
+                    .map_err(|why| invalid(&per_change(*index, *block, &why)))?;
             }
             match engine.process() {
                 audio_host::Blocks::Binary64(channels) => {
