@@ -146,6 +146,8 @@ enum Fault {
     StatefulOffTheGrid,
     /// It reads its context's shutter at an instant no rate of the matrix reaches only.
     ReadsTheShutterOffTheGrid,
+    /// Its trace reads its context's shutter at an instant no rate of the matrix reaches only.
+    TraceReadsTheShutterOffTheGrid,
     /// It reads its context's shutter when its denominator is above 3, which no shutter of the
     /// matrix has.
     ReadsTheShutterOffTheMatrix,
@@ -270,6 +272,7 @@ impl Faulty {
             | Fault::ImpureTraceOffTheGrid
             | Fault::StatefulOffTheGrid
             | Fault::ReadsTheShutterOffTheGrid
+            | Fault::TraceReadsTheShutterOffTheGrid
             | Fault::ReadsTheShutterOffTheMatrix
             | Fault::NotANumberOffTheMatrixInstants => false,
         };
@@ -346,6 +349,7 @@ impl Faulty {
             | Fault::ImpureTraceOffTheGrid
             | Fault::StatefulOffTheGrid
             | Fault::ReadsTheShutterOffTheGrid
+            | Fault::TraceReadsTheShutterOffTheGrid
             | Fault::ReadsTheShutterOffTheMatrix
             | Fault::NotANumberOffTheMatrixInstants => false,
         }
@@ -399,6 +403,7 @@ impl Faulty {
             | Fault::ImpureTraceOffTheGrid
             | Fault::StatefulOffTheGrid
             | Fault::ReadsTheShutterOffTheGrid
+            | Fault::TraceReadsTheShutterOffTheGrid
             | Fault::ReadsTheShutterOffTheMatrix
             | Fault::NotANumberOffTheMatrixInstants => None,
         }
@@ -471,6 +476,7 @@ impl VisualBox for Faulty {
             | Fault::AllocatesUnderAnOpenShutter
             | Fault::TraceReadsTheShutter
             | Fault::TracesPerInstanceOffTheGrid
+            | Fault::TraceReadsTheShutterOffTheGrid
             | Fault::ImpureTraceOffTheGrid => None,
             Fault::StatefulOffTheGrid => {
                 off_the_grid(at).then(|| f32::from(u16::try_from(self.rendered).unwrap_or(0)))
@@ -561,6 +567,11 @@ impl VisualBox for Faulty {
             Fault::TracesPerInstanceOffTheGrid if off_the_grid(at) => Trace::Shape(self.instance),
             Fault::ImpureTraceOffTheGrid if off_the_grid(at) => Trace::Shape(count),
             Fault::TraceReadsTheShutter if !context.shutter().is_closed() => Trace::Shape(7),
+            Fault::TraceReadsTheShutterOffTheGrid
+                if off_the_grid(at) && !context.shutter().is_closed() =>
+            {
+                Trace::Shape(7)
+            }
             Fault::Stateful
             | Fault::PerInstance
             | Fault::Allocates
@@ -596,6 +607,7 @@ impl VisualBox for Faulty {
             | Fault::ImpureTraceOffTheGrid
             | Fault::StatefulOffTheGrid
             | Fault::ReadsTheShutterOffTheGrid
+            | Fault::TraceReadsTheShutterOffTheGrid
             | Fault::ReadsTheShutterOffTheMatrix
             | Fault::NotANumberOffTheMatrixInstants
             | Fault::TraceReadsTheShutter => self.good.trace(at, context, point),
@@ -700,6 +712,10 @@ fn catches_a_box_that_reads_its_context_or_fails_off_the_grid() {
         (
             Fault::ReadsTheShutterOffTheGrid,
             "temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, instant 1/7",
+        ),
+        (
+            Fault::TraceReadsTheShutterOffTheGrid,
+            "temporal support: (0, 0) traces differently in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, instant 1/7",
         ),
     ] {
         assert_eq!(verdict(fault), Err(law.to_owned()), "{fault:?}");
