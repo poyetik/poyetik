@@ -1989,13 +1989,12 @@ fn holds_each_testing_helper_to_the_export_of_its_name() {
     let manifest = |exports: serde_json::Value| {
         serde_json::json!({ "name": "@poyetik/a", "exports": exports }).to_string()
     };
-    // The helper of each home, a built one by its two files, a nested name, and a pattern that
-    // reaches no testing helper: the forms the tree uses.
+    // The helper of each home, a nested name, and a pattern that reaches no testing helper: the
+    // forms the tree uses.
     let accepted = manifest(serde_json::json!({
         "./a": { "types": "./dist/a.d.ts", "default": "./dist/a.js" },
         "./testing/b": "./src/testing/b.ts",
         "./testing/c": "./ts/testing/c.ts",
-        "./testing/d": { "types": "./dist/testing/d.d.ts", "default": "./dist/testing/d.js" },
         "./testing/e/f": ["./ts/testing/e/f.ts"],
         "./testing/g.h": "./ts/testing/g.h.json",
         "./testing/q": "./ts/testing/q",
@@ -2017,13 +2016,13 @@ fn holds_each_testing_helper_to_the_export_of_its_name() {
     // subpath leading elsewhere, and a helper behind conditions or fallbacks under another name;
     // a pattern is one by its subpath or by a target alone.
     let refused = manifest(serde_json::json!({
-        "./testing": "./dist/testing/index.js",
-        "./hand-made": "./dist/testing/hand-made.js",
+        "./testing": "./ts/testing/index.ts",
+        "./hand-made": "./ts/testing/hand-made.ts",
         "./*": "./dist/*.js",
         "./j/*": "./ts/*.ts",
         "./k/*": "./src/testing/k/*.ts",
         "./testing/l": "./dist/web.js",
-        "./testing/m": { "types": "./dist/testing/m.d.ts", "default": "./dist/testing/n.js" },
+        "./testing/m": { "types": "./ts/testing/m.ts", "default": "./ts/testing/n.ts" },
         "./o": ["./x.js", "./ts/testing/o.ts"],
         "./testing/p/*": "./ts/p/*.ts",
         "./testing/r": "./ts/test/r.ts",
@@ -2038,22 +2037,22 @@ fn holds_each_testing_helper_to_the_export_of_its_name() {
         ]),
         Err(Failure {
             summary: "a package exports each testing helper under ./testing/<name>, <name> its \
-                      path below a testing/ of src/, ts/ or dist/ without its extension, and \
-                      exports nothing else there nor any pattern that can reach one: \
-                      13 problems, listed above"
+                      path below a testing/ of src/ or ts/ without its extension, as its source, \
+                      never built into dist/, and exports nothing else there nor any pattern \
+                      that can reach one: 13 problems, listed above"
                 .to_owned(),
             details: [
                 "a/package.json: ./* is a pattern that can export a testing helper",
                 "a/package.json: ./hand-made exports the testing helper \
-                 ./dist/testing/hand-made.js, which only ./testing/hand-made may export",
+                 ./ts/testing/hand-made.ts, which only ./testing/hand-made may export",
                 "a/package.json: ./j/* is a pattern that can export a testing helper",
                 "a/package.json: ./k/* is a pattern that can export a testing helper",
                 "a/package.json: ./o exports the testing helper ./ts/testing/o.ts, which only \
                  ./testing/o may export",
-                "a/package.json: ./testing exports the testing helper ./dist/testing/index.js, \
+                "a/package.json: ./testing exports the testing helper ./ts/testing/index.ts, \
                  which only ./testing/index may export",
                 "a/package.json: ./testing/l exports ./dist/web.js, which is no testing helper",
-                "a/package.json: ./testing/m exports the testing helper ./dist/testing/n.js, \
+                "a/package.json: ./testing/m exports the testing helper ./ts/testing/n.ts, \
                  which only ./testing/n may export",
                 "a/package.json: ./testing/p/* is a pattern that can export a testing helper",
                 "a/package.json: ./testing/r exports ./ts/test/r.ts, which is no testing helper",
@@ -2074,6 +2073,73 @@ fn holds_each_testing_helper_to_the_export_of_its_name() {
                 .to_owned()
         ),
         "an invalid manifest"
+    );
+}
+
+#[test]
+fn refuses_a_testing_helper_built_into_the_outputs() {
+    // The exports of @poyetik/audio-wasm as finding M3 of the first deep review of #24 step 42
+    // found them, its testing helper built into dist/: accepted before the decision on M3,
+    // which serves every testing helper as its source, never built.
+    let reviewed = serde_json::json!({
+        "name": "@poyetik/audio-wasm",
+        "exports": {
+            "./web": { "types": "./dist/web.d.ts", "default": "./dist/web.js" },
+            "./hash": { "types": "./dist/hash.d.ts", "default": "./dist/hash.js" },
+            "./worklet": "./dist/worklet/processors.js",
+            "./testing/hand-made": {
+                "types": "./dist/testing/hand-made.d.ts",
+                "default": "./dist/testing/hand-made.js",
+            },
+            "./engine.wasm": "./dist/engine.wasm",
+            "./engine-*.wasm": "./dist/engine-*.wasm",
+        },
+    })
+    .to_string();
+    // Each form a target takes: a string, a fallback, under its own name or another.
+    let other = serde_json::json!({
+        "name": "@poyetik/b",
+        "exports": {
+            "./testing/x": "./dist/testing/x.js",
+            "./testing/y": ["./ts/testing/y.ts", "./dist/testing/y.js"],
+            "./z": "./dist/testing/z.js",
+        },
+    })
+    .to_string();
+    let built = |path: &str, subpath: &str, file: &str| {
+        format!(
+            "{path}: {subpath} exports {file}, a testing helper built into dist/: export its \
+             TypeScript source"
+        )
+    };
+    assert_eq!(
+        crate::testing_helpers_gate(&[
+            ("bindings/audio-wasm/package.json", reviewed.as_str()),
+            ("b/package.json", other.as_str()),
+        ]),
+        Err(Failure {
+            summary: "a package exports each testing helper under ./testing/<name>, <name> its \
+                      path below a testing/ of src/ or ts/ without its extension, as its source, \
+                      never built into dist/, and exports nothing else there nor any pattern \
+                      that can reach one: 5 problems, listed above"
+                .to_owned(),
+            details: vec![
+                built(
+                    "bindings/audio-wasm/package.json",
+                    "./testing/hand-made",
+                    "./dist/testing/hand-made.d.ts"
+                ),
+                built(
+                    "bindings/audio-wasm/package.json",
+                    "./testing/hand-made",
+                    "./dist/testing/hand-made.js"
+                ),
+                built("b/package.json", "./testing/x", "./dist/testing/x.js"),
+                built("b/package.json", "./testing/y", "./dist/testing/y.js"),
+                built("b/package.json", "./z", "./dist/testing/z.js"),
+            ],
+            usage: false,
+        })
     );
 }
 

@@ -1906,7 +1906,7 @@ fn manifest_rules() -> Vec<Rule> {
         (
             "testing_helpers_gate",
             Action::PackageCheckGate,
-            "step: a package exports each testing helper under ./testing/<name>, <name> its path below a testing/ of src/, ts/ or dist/ without its extension, and exports nothing else there nor any pattern that can reach one: bindings/audio-wasm/package.json: ./b exports the testing helper ./ts/testing/b.ts, which only ./testing/b may export",
+            "step: a package exports each testing helper under ./testing/<name>, <name> its path below a testing/ of src/ or ts/ without its extension, as its source, never built into dist/, and exports nothing else there nor any pattern that can reach one: bindings/audio-wasm/package.json: ./b exports the testing helper ./ts/testing/b.ts, which only ./testing/b may export",
             |fake| {
                 swap(
                     fake,

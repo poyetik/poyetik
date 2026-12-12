@@ -299,26 +299,27 @@ pub fn test_exports_gate(manifests: &[(&str, &str)]) -> Result<(), Failure> {
     )
 }
 
-/// The directories whose `testing/` holds a package's testing helpers: its measured sources
-/// and its build outputs.
+/// The directories whose `testing/` holds a package's testing helpers: its measured sources,
+/// whose helpers it exports as they are, and its build outputs, where none may be built.
 const TESTING_HOMES: [&str; 3] = ["src", "ts", BUILD_OUTPUT];
 
 /// The subpath under which a package exports its testing helpers, each followed by its name.
 const TESTING_SUBPATH: &str = "./testing/";
 
-/// The name of the testing helper `file`, an export's target, names: its path below the
-/// `testing/` of one of [`TESTING_HOMES`], without its extension (`.d.ts` whole), or `None`
-/// for a file elsewhere.
-fn testing_helper(file: &str) -> Option<&str> {
+/// The home and the name of the testing helper `file`, an export's target, names: the one of
+/// [`TESTING_HOMES`] it lies in, and its path below that home's `testing/` without its
+/// extension (`.d.ts` whole); `None` for a file elsewhere.
+fn testing_helper(file: &str) -> Option<(&str, &str)> {
     let (home, below) = file.strip_prefix("./")?.split_once('/')?;
     let path = below
         .strip_prefix("testing/")
         .filter(|_| TESTING_HOMES.contains(&home))?;
-    Some(path.strip_suffix(".d.ts").unwrap_or_else(|| {
+    let name = path.strip_suffix(".d.ts").unwrap_or_else(|| {
         path.rsplit_once('.')
             .filter(|(_, extension)| !extension.contains('/'))
             .map_or(path, |(stem, _)| stem)
-    }))
+    });
+    Some((home, name))
 }
 
 /// Whether one of `fixed` and `path` starts with the other: a pattern whose part before its
@@ -348,15 +349,17 @@ fn fixed(pattern: &str) -> &str {
 /// name, and nothing else there: `manifests` holds the path and the text of each
 /// `package.json`.
 ///
-/// A testing helper is a module of a package's `testing/` (under its measured sources, or
-/// built into its outputs) that it exports for the tests of the packages that drive it, and
+/// A testing helper is a module of a package's `testing/` under its measured sources that it
+/// exports, as its TypeScript source, for the tests of the packages that drive it, and
 /// that only test code imports (the shared lint policy's `poyetik/test-code-imports`, which
 /// knows it by the `testing` segment of the specifier that names it). Each export is read as
 /// [`test_exports_gate`] reads it, its conditions and fallbacks included, and judged by its
 /// targets, never by its subpath alone, as finding M6 of the first deep review of #24 step 42
 /// found a reader of the subpaths accepting: an export whose target is a testing helper has
 /// for subpath `./testing/` followed by that helper's name, so that no other name (a
-/// barrel `./testing`, a renamed subpath) imports it; a subpath `./testing` or under
+/// barrel `./testing`, a renamed subpath) imports it; a testing helper built into the
+/// outputs is refused, as the decision on finding M3 of that review serves each as its
+/// source, never built, so that no test module is among a package's build outputs; a subpath `./testing` or under
 /// `./testing/` leads to a testing helper only; and a pattern that can name a
 /// testing helper, by its subpath or by a target, is refused, since the helpers it exports
 /// would be named by no line of the manifest.
@@ -386,8 +389,12 @@ pub fn testing_helpers_gate(manifests: &[(&str, &str)]) -> Result<(), Failure> {
             }
             for file in targets {
                 match testing_helper(file) {
-                    Some(name) if subpath == format!("{TESTING_SUBPATH}{name}") => {}
-                    Some(name) => found.push(format!(
+                    Some((BUILD_OUTPUT, _)) => found.push(format!(
+                        "{path}: {subpath} exports {file}, a testing helper built into \
+                         {BUILD_OUTPUT}/: export its TypeScript source"
+                    )),
+                    Some((_, name)) if subpath == format!("{TESTING_SUBPATH}{name}") => {}
+                    Some((_, name)) => found.push(format!(
                         "{path}: {subpath} exports the testing helper {file}, which only \
                          {TESTING_SUBPATH}{name} may export"
                     )),
@@ -405,8 +412,9 @@ pub fn testing_helpers_gate(manifests: &[(&str, &str)]) -> Result<(), Failure> {
     verdict(
         &format!(
             "a package exports each testing helper under {TESTING_SUBPATH}<name>, <name> its \
-             path below a testing/ of {sources}/, {typescript}/ or {outputs}/ without its \
-             extension, and exports nothing else there nor any pattern that can reach one"
+             path below a testing/ of {sources}/ or {typescript}/ without its extension, as \
+             its source, never built into {outputs}/, and exports nothing else there nor any \
+             pattern that can reach one"
         ),
         problems,
     )
