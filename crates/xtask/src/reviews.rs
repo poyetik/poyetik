@@ -362,7 +362,9 @@ fn fixed(pattern: &str) -> &str {
 /// source, never built, so that no test module is among a package's build outputs; a subpath `./testing` or under
 /// `./testing/` leads to a testing helper only; and a pattern that can name a
 /// testing helper, by its subpath or by a target, is refused, since the helpers it exports
-/// would be named by no line of the manifest.
+/// would be named by no line of the manifest. Each line names what to change. Its lines
+/// quote a path and a subpath as the manifests hold them: a control character in either is a
+/// form only a deliberate evasion writes, beyond it.
 ///
 /// # Errors
 ///
@@ -382,7 +384,8 @@ pub fn testing_helpers_gate(manifests: &[(&str, &str)]) -> Result<(), Failure> {
             if subpath.contains('*') || targets.iter().any(|file| file.contains('*')) {
                 if reaches_testing(subpath, &targets) {
                     found.push(format!(
-                        "{path}: {subpath} is a pattern that can export a testing helper"
+                        "{path}: {subpath} is a pattern that can export a testing helper: \
+                         export each testing helper under its own subpath instead"
                     ));
                 }
                 continue;
@@ -396,11 +399,15 @@ pub fn testing_helpers_gate(manifests: &[(&str, &str)]) -> Result<(), Failure> {
                     Some((_, name)) if subpath == format!("{TESTING_SUBPATH}{name}") => {}
                     Some((_, name)) => found.push(format!(
                         "{path}: {subpath} exports the testing helper {file}, which only \
-                         {TESTING_SUBPATH}{name} may export"
+                         {TESTING_SUBPATH}{name} may export: export it there instead"
                     )),
-                    None if format!("{subpath}/").starts_with(TESTING_SUBPATH) => found.push(
-                        format!("{path}: {subpath} exports {file}, which is no testing helper"),
-                    ),
+                    None if format!("{subpath}/").starts_with(TESTING_SUBPATH) => {
+                        found.push(format!(
+                            "{path}: {subpath} exports {file}, which is no testing helper: \
+                             export a module of testing/ there, or the file under another \
+                             subpath"
+                        ));
+                    }
                     None => {}
                 }
             }

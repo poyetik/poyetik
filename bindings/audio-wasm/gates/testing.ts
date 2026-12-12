@@ -5,7 +5,8 @@
 // export: a module of a `testing/` only under `./testing/<its name>`, and nothing else there.
 // Its run over the package is `test/testing.test.ts`. That only test code imports a testing
 // helper is the shared policy's rule `poyetik/test-code-imports` (`@poyetik/config`'s
-// `imports.ts`).
+// `imports.ts`). Its lines quote a subpath as the manifest holds it: a control character in one
+// is a form only a deliberate evasion writes, beyond it.
 
 /** The testing helpers the manifest exports, each the module of `ts/testing/` of its name. */
 export const TESTING_EXPORTS: readonly string[] = ["./testing/hand-made"];
@@ -18,9 +19,9 @@ export const TESTING_EXPORTS: readonly string[] = ["./testing/hand-made"];
 export function testingExports(exported: readonly string[]): readonly string[] {
   const unlisted = exported
     .filter((entry) => `${entry}/`.startsWith("./testing/") && !TESTING_EXPORTS.includes(entry))
-    .map((entry) => `the manifest exports the testing helper ${JSON.stringify(entry)}, which gates/testing.ts does not list`);
+    .map((entry) => `the manifest exports the testing helper ${JSON.stringify(entry)}, which gates/testing.ts does not list: list it in TESTING_EXPORTS, or remove the export`);
   const missing = TESTING_EXPORTS.filter((entry) => !exported.includes(entry)).map(
-    (entry) => `the manifest does not export the testing helper ${JSON.stringify(entry)}, which gates/testing.ts lists`,
+    (entry) => `gates/testing.ts lists the testing helper ${JSON.stringify(entry)}, which the manifest does not export: export it, or remove it from TESTING_EXPORTS`,
   );
   return [...unlisted, ...missing];
 }

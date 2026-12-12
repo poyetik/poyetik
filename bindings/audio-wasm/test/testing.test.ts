@@ -25,12 +25,12 @@ test("the manifest exports exactly the testing helpers the gate lists", () => {
 
 test("refuses a testing helper exported unlisted, and one listed that the manifest does not export", () => {
   expect(testingExports(["./web", "./testing/hand-made", "./testing/other", "./testing/*"])).toStrictEqual([
-    'the manifest exports the testing helper "./testing/other", which gates/testing.ts does not list',
-    'the manifest exports the testing helper "./testing/*", which gates/testing.ts does not list',
+    'the manifest exports the testing helper "./testing/other", which gates/testing.ts does not list: list it in TESTING_EXPORTS, or remove the export',
+    'the manifest exports the testing helper "./testing/*", which gates/testing.ts does not list: list it in TESTING_EXPORTS, or remove the export',
   ]);
   // A barrel subpath is a testing helper too, as xtask's `testing_helpers_gate` reads it.
   expect(testingExports(["./web", "./testing", "./testing-x"])).toStrictEqual([
-    'the manifest exports the testing helper "./testing", which gates/testing.ts does not list',
-    'the manifest does not export the testing helper "./testing/hand-made", which gates/testing.ts lists',
+    'the manifest exports the testing helper "./testing", which gates/testing.ts does not list: list it in TESTING_EXPORTS, or remove the export',
+    'gates/testing.ts lists the testing helper "./testing/hand-made", which the manifest does not export: export it, or remove it from TESTING_EXPORTS',
   ]);
 });

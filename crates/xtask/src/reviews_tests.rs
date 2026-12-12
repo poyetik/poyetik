@@ -2030,6 +2030,26 @@ fn holds_each_testing_helper_to_the_export_of_its_name() {
         "./u": "./ts/testing/*.ts",
     }));
     let root = manifest(serde_json::json!({ "default": "./src/testing/s.ts" }));
+    // Each line as a user reads it, its remedy included (finding M29 of that review).
+    let pattern = |subpath: &str| {
+        format!(
+            "a/package.json: {subpath} is a pattern that can export a testing helper: export \
+             each testing helper under its own subpath instead"
+        )
+    };
+    let renamed = |subpath: &str, file: &str, name: &str| {
+        format!(
+            "a/package.json: {subpath} exports the testing helper {file}, which only \
+             ./testing/{name} may export: export it there instead"
+        )
+    };
+    let elsewhere = |subpath: &str, file: &str| {
+        format!(
+            "a/package.json: {subpath} exports {file}, which is no testing helper: export a \
+             module of testing/ there, or the file under another subpath"
+        )
+    };
+
     assert_eq!(
         crate::testing_helpers_gate(&[
             ("a/package.json", refused.as_str()),
@@ -2041,28 +2061,23 @@ fn holds_each_testing_helper_to_the_export_of_its_name() {
                       never built into dist/, and exports nothing else there nor any pattern \
                       that can reach one: 13 problems, listed above"
                 .to_owned(),
-            details: [
-                "a/package.json: ./* is a pattern that can export a testing helper",
-                "a/package.json: ./hand-made exports the testing helper \
-                 ./ts/testing/hand-made.ts, which only ./testing/hand-made may export",
-                "a/package.json: ./j/* is a pattern that can export a testing helper",
-                "a/package.json: ./k/* is a pattern that can export a testing helper",
-                "a/package.json: ./o exports the testing helper ./ts/testing/o.ts, which only \
-                 ./testing/o may export",
-                "a/package.json: ./testing exports the testing helper ./ts/testing/index.ts, \
-                 which only ./testing/index may export",
-                "a/package.json: ./testing/l exports ./dist/web.js, which is no testing helper",
-                "a/package.json: ./testing/m exports the testing helper ./ts/testing/n.ts, \
-                 which only ./testing/n may export",
-                "a/package.json: ./testing/p/* is a pattern that can export a testing helper",
-                "a/package.json: ./testing/r exports ./ts/test/r.ts, which is no testing helper",
-                "a/package.json: ./testing/t/* is a pattern that can export a testing helper",
-                "a/package.json: ./u is a pattern that can export a testing helper",
+            details: vec![
+                pattern("./*"),
+                renamed("./hand-made", "./ts/testing/hand-made.ts", "hand-made"),
+                pattern("./j/*"),
+                pattern("./k/*"),
+                renamed("./o", "./ts/testing/o.ts", "o"),
+                renamed("./testing", "./ts/testing/index.ts", "index"),
+                elsewhere("./testing/l", "./dist/web.js"),
+                renamed("./testing/m", "./ts/testing/n.ts", "n"),
+                pattern("./testing/p/*"),
+                elsewhere("./testing/r", "./ts/test/r.ts"),
+                pattern("./testing/t/*"),
+                pattern("./u"),
                 "b/package.json: . exports the testing helper ./src/testing/s.ts, which only \
-                 ./testing/s may export",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
+                 ./testing/s may export: export it there instead"
+                    .to_owned(),
+            ],
             usage: false,
         })
     );
