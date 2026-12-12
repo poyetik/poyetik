@@ -154,7 +154,7 @@ pub use reviews::{
     code_words, equivalent_gate, linked_conformance_gate, membership_gate, merged_halves,
     mutants_list_command, package_check_gate, package_order_gate, register_names_gate, scope_gate,
     shared_constants_gate, stryker_config_gate, stryker_scripts_gate, test_exports_gate,
-    ts_mutation_gate, unviable_gate, unviable_reviews_gate,
+    testing_helpers_gate, ts_mutation_gate, unviable_gate, unviable_reviews_gate,
 };
 pub use runner::{
     CommandFailure, Exit, Failed, GIT_KEYS_NO_GATE_READS, GIT_OUTPUT_FAMILIES, HERMETIC_GIT,

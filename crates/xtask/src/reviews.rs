@@ -244,6 +244,19 @@ fn export_targets(target: &serde_json::Value) -> Vec<&str> {
     }
 }
 
+/// The subpaths of `exports`, a manifest's exports, each with its target, read as Node.js
+/// reads them: an object whose keys all start with `.` maps subpaths to their targets,
+/// anything else is the target of `.`.
+fn subpaths(exports: &serde_json::Value) -> Vec<(&str, &serde_json::Value)> {
+    match exports.as_object() {
+        Some(map) if map.keys().all(|key| key.starts_with('.')) => map
+            .iter()
+            .map(|(key, target)| (key.as_str(), target))
+            .collect(),
+        Some(_) | None => vec![(".", exports)],
+    }
+}
+
 /// Checks that no package exports test code: `manifests` holds the path and the text of
 /// each `package.json`.
 ///
@@ -266,14 +279,7 @@ pub fn test_exports_gate(manifests: &[(&str, &str)]) -> Result<(), Failure> {
         let Some(exports) = json.get("exports") else {
             continue;
         };
-        let subpaths: Vec<(&str, &serde_json::Value)> = match exports.as_object() {
-            Some(map) if map.keys().all(|key| key.starts_with('.')) => map
-                .iter()
-                .map(|(key, target)| (key.as_str(), target))
-                .collect(),
-            Some(_) | None => vec![(".", exports)],
-        };
-        let mut found: Vec<String> = subpaths
+        let mut found: Vec<String> = subpaths(exports)
             .into_iter()
             .flat_map(|(subpath, target)| {
                 export_targets(target)
@@ -289,6 +295,119 @@ pub fn test_exports_gate(manifests: &[(&str, &str)]) -> Result<(), Failure> {
         "package exports into test code, which neither coverage nor mutation testing measures \
          (the scope gate skips it): move each under the package's measured sources \
          (src/testing/, ts/testing/)",
+        problems,
+    )
+}
+
+/// The directories whose `testing/` holds a package's testing helpers: its measured sources
+/// and its build outputs.
+const TESTING_HOMES: [&str; 3] = ["src", "ts", BUILD_OUTPUT];
+
+/// The subpath under which a package exports its testing helpers, each followed by its name.
+const TESTING_SUBPATH: &str = "./testing/";
+
+/// The name of the testing helper `file`, an export's target, names: its path below the
+/// `testing/` of one of [`TESTING_HOMES`], without its extension (`.d.ts` whole), or `None`
+/// for a file elsewhere.
+fn testing_helper(file: &str) -> Option<&str> {
+    let (home, below) = file.strip_prefix("./")?.split_once('/')?;
+    let path = below
+        .strip_prefix("testing/")
+        .filter(|_| TESTING_HOMES.contains(&home))?;
+    Some(path.strip_suffix(".d.ts").unwrap_or_else(|| {
+        path.rsplit_once('.')
+            .filter(|(_, extension)| !extension.contains('/'))
+            .map_or(path, |(stem, _)| stem)
+    }))
+}
+
+/// Whether one of `fixed` and `path` starts with the other: a pattern whose part before its
+/// `*` is `fixed` can match a path that starts with `path`.
+fn comparable(fixed: &str, path: &str) -> bool {
+    fixed.starts_with(path) || path.starts_with(fixed)
+}
+
+/// Whether `pattern`, a subpath or a target holding a `*`, can name a testing helper: its
+/// part before the `*` is comparable with [`TESTING_SUBPATH`] for a subpath, or with the
+/// `testing/` of one of [`TESTING_HOMES`] for a target.
+fn reaches_testing(subpath: &str, targets: &[&str]) -> bool {
+    comparable(fixed(subpath), TESTING_SUBPATH)
+        || targets.iter().any(|target| {
+            TESTING_HOMES
+                .iter()
+                .any(|home| comparable(fixed(target), &format!("./{home}/testing/")))
+        })
+}
+
+/// The part of `pattern` before its first `*`, the whole of it when it holds none.
+fn fixed(pattern: &str) -> &str {
+    pattern.split_once('*').map_or(pattern, |(fixed, _)| fixed)
+}
+
+/// Checks that each package exports each of its testing helpers under the subpath of its
+/// name, and nothing else there: `manifests` holds the path and the text of each
+/// `package.json`.
+///
+/// A testing helper is a module of a package's `testing/` (under its measured sources, or
+/// built into its outputs) that it exports for the tests of the packages that drive it, and
+/// that only test code imports (the shared lint policy's `poyetik/test-code-imports`, which
+/// knows it by the `testing` segment of the specifier that names it). Each export is read as
+/// [`test_exports_gate`] reads it, its conditions and fallbacks included, and judged by its
+/// targets, never by its subpath alone, as finding M6 of the first deep review of #24 step 42
+/// found a reader of the subpaths accepting: an export whose target is a testing helper has
+/// for subpath `./testing/` followed by that helper's name, so that no other name (a
+/// barrel `./testing`, a renamed subpath) imports it; a subpath `./testing` or under
+/// `./testing/` leads to a testing helper only; and a pattern that can name a
+/// testing helper, by its subpath or by a target, is refused, since the helpers it exports
+/// would be named by no line of the manifest.
+///
+/// # Errors
+///
+/// Returns every such export, naming its manifest, its subpath and the file at fault, or why
+/// a manifest cannot be read.
+pub fn testing_helpers_gate(manifests: &[(&str, &str)]) -> Result<(), Failure> {
+    let mut problems = Vec::new();
+    for (path, manifest) in manifests {
+        let json: serde_json::Value = serde_json::from_str(manifest)
+            .map_err(|error| Failure::from(format!("{path}: invalid manifest: {error}")))?;
+        let Some(exports) = json.get("exports") else {
+            continue;
+        };
+        let mut found = Vec::new();
+        for (subpath, target) in subpaths(exports) {
+            let targets = export_targets(target);
+            if subpath.contains('*') || targets.iter().any(|file| file.contains('*')) {
+                if reaches_testing(subpath, &targets) {
+                    found.push(format!(
+                        "{path}: {subpath} is a pattern that can export a testing helper"
+                    ));
+                }
+                continue;
+            }
+            for file in targets {
+                match testing_helper(file) {
+                    Some(name) if subpath == format!("{TESTING_SUBPATH}{name}") => {}
+                    Some(name) => found.push(format!(
+                        "{path}: {subpath} exports the testing helper {file}, which only \
+                         {TESTING_SUBPATH}{name} may export"
+                    )),
+                    None if format!("{subpath}/").starts_with(TESTING_SUBPATH) => found.push(
+                        format!("{path}: {subpath} exports {file}, which is no testing helper"),
+                    ),
+                    None => {}
+                }
+            }
+        }
+        found.sort();
+        problems.extend(found);
+    }
+    let [sources, typescript, outputs] = TESTING_HOMES;
+    verdict(
+        &format!(
+            "a package exports each testing helper under {TESTING_SUBPATH}<name>, <name> its \
+             path below a testing/ of {sources}/, {typescript}/ or {outputs}/ without its \
+             extension, and exports nothing else there nor any pattern that can reach one"
+        ),
         problems,
     )
 }

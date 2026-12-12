@@ -1985,6 +1985,99 @@ fn refuses_a_package_export_into_test_code() {
 }
 
 #[test]
+fn holds_each_testing_helper_to_the_export_of_its_name() {
+    let manifest = |exports: serde_json::Value| {
+        serde_json::json!({ "name": "@poyetik/a", "exports": exports }).to_string()
+    };
+    // The helper of each home, a built one by its two files, a nested name, and a pattern that
+    // reaches no testing helper: the forms the tree uses.
+    let accepted = manifest(serde_json::json!({
+        "./a": { "types": "./dist/a.d.ts", "default": "./dist/a.js" },
+        "./testing/b": "./src/testing/b.ts",
+        "./testing/c": "./ts/testing/c.ts",
+        "./testing/d": { "types": "./dist/testing/d.d.ts", "default": "./dist/testing/d.js" },
+        "./testing/e/f": ["./ts/testing/e/f.ts"],
+        "./testing/g.h": "./ts/testing/g.h.json",
+        "./testing/q": "./ts/testing/q",
+        "./testing/v.w/x": "./ts/testing/v.w/x",
+        "./i-*.wasm": "./dist/i-*.wasm",
+    }));
+    assert_eq!(
+        crate::testing_helpers_gate(&[("a/package.json", accepted.as_str())]),
+        Ok(()),
+        "each helper under its own name"
+    );
+    assert_eq!(
+        crate::testing_helpers_gate(&[("a/package.json", r#"{ "name": "@poyetik/a" }"#)]),
+        Ok(()),
+        "no exports"
+    );
+    // The forms finding M6 of the first deep review of #24 step 42 found accepted by a reader of
+    // the keys alone: a barrel key, a renamed key, a pattern reaching the helpers, a listed
+    // subpath leading elsewhere, and a helper behind conditions or fallbacks under another name;
+    // a pattern is one by its subpath or by a target alone.
+    let refused = manifest(serde_json::json!({
+        "./testing": "./dist/testing/index.js",
+        "./hand-made": "./dist/testing/hand-made.js",
+        "./*": "./dist/*.js",
+        "./j/*": "./ts/*.ts",
+        "./k/*": "./src/testing/k/*.ts",
+        "./testing/l": "./dist/web.js",
+        "./testing/m": { "types": "./dist/testing/m.d.ts", "default": "./dist/testing/n.js" },
+        "./o": ["./x.js", "./ts/testing/o.ts"],
+        "./testing/p/*": "./ts/p/*.ts",
+        "./testing/r": "./ts/test/r.ts",
+        "./testing/t/*": "./dist/web.js",
+        "./u": "./ts/testing/*.ts",
+    }));
+    let root = manifest(serde_json::json!({ "default": "./src/testing/s.ts" }));
+    assert_eq!(
+        crate::testing_helpers_gate(&[
+            ("a/package.json", refused.as_str()),
+            ("b/package.json", root.as_str()),
+        ]),
+        Err(Failure {
+            summary: "a package exports each testing helper under ./testing/<name>, <name> its \
+                      path below a testing/ of src/, ts/ or dist/ without its extension, and \
+                      exports nothing else there nor any pattern that can reach one: \
+                      13 problems, listed above"
+                .to_owned(),
+            details: [
+                "a/package.json: ./* is a pattern that can export a testing helper",
+                "a/package.json: ./hand-made exports the testing helper \
+                 ./dist/testing/hand-made.js, which only ./testing/hand-made may export",
+                "a/package.json: ./j/* is a pattern that can export a testing helper",
+                "a/package.json: ./k/* is a pattern that can export a testing helper",
+                "a/package.json: ./o exports the testing helper ./ts/testing/o.ts, which only \
+                 ./testing/o may export",
+                "a/package.json: ./testing exports the testing helper ./dist/testing/index.js, \
+                 which only ./testing/index may export",
+                "a/package.json: ./testing/l exports ./dist/web.js, which is no testing helper",
+                "a/package.json: ./testing/m exports the testing helper ./dist/testing/n.js, \
+                 which only ./testing/n may export",
+                "a/package.json: ./testing/p/* is a pattern that can export a testing helper",
+                "a/package.json: ./testing/r exports ./ts/test/r.ts, which is no testing helper",
+                "a/package.json: ./testing/t/* is a pattern that can export a testing helper",
+                "a/package.json: ./u is a pattern that can export a testing helper",
+                "b/package.json: . exports the testing helper ./src/testing/s.ts, which only \
+                 ./testing/s may export",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            usage: false,
+        })
+    );
+    assert_eq!(
+        crate::testing_helpers_gate(&[("a/package.json", "{")]).map_err(|failure| failure.summary),
+        Err(
+            "a/package.json: invalid manifest: EOF while parsing an object at line 1 column 1"
+                .to_owned()
+        ),
+        "an invalid manifest"
+    );
+}
+
+#[test]
 fn holds_every_module_linking_the_visual_library_to_its_conformance_runner() {
     let wasm = r#"{ "name": "@poyetik/p", "exports": { "./p.wasm": "./dist/p.wasm", "./p": "./dist/p.js" } }"#;
     let linking = "[package]\nname = \"web-page\"\n\n[dependencies]\naudio-core = { path = \"../a\" }\nvisual-wasm = { path = \"../visual-wasm\" }\n";

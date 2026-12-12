@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
 import { manifestExports } from "@poyetik/config/manifest";
 import { expect, test } from "vitest";
-import { TESTING_EXPORTS, testingExports } from "../gates/testing.ts";
+import { testingExports } from "../gates/testing.ts";
 
 /** The package's directory, ending with `/`. */
 const PACKAGE = new URL("../", import.meta.url);
@@ -21,7 +21,6 @@ test("the manifest exports exactly the testing entries the gate lists", () => {
   const exported = manifestExports(PACKAGE);
   expect(exported).toContain("./web");
   expect(testingExports(exported)).toStrictEqual([]);
-  expect(TESTING_EXPORTS).toStrictEqual(["./testing/hand-made"]);
 });
 
 test("refuses a testing entry exported unlisted, and one listed that the manifest does not export", () => {
@@ -29,5 +28,9 @@ test("refuses a testing entry exported unlisted, and one listed that the manifes
     'the manifest exports the testing entry "./testing/other", which gates/testing.ts does not list',
     'the manifest exports the testing entry "./testing/*", which gates/testing.ts does not list',
   ]);
-  expect(testingExports(["./web", "./testing"])).toStrictEqual(['the manifest does not export the testing entry "./testing/hand-made", which gates/testing.ts lists']);
+  // A barrel subpath is a testing entry too, as xtask's `testing_helpers_gate` reads it.
+  expect(testingExports(["./web", "./testing", "./testing-x"])).toStrictEqual([
+    'the manifest exports the testing entry "./testing", which gates/testing.ts does not list',
+    'the manifest does not export the testing entry "./testing/hand-made", which gates/testing.ts lists',
+  ]);
 });

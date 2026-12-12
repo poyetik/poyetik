@@ -1,8 +1,11 @@
 // The testing gate: the package's testing entries (`ts/testing/`, built into `dist/` with the
 // rest of `ts/` and exported for the tests of the packages that drive this one) are exported
-// exactly as listed here, so that a new one is a decision of this file, never an accident. Its
-// run over the package is `test/testing.test.ts`. That only test code imports a testing entry
-// is the shared policy's rule `poyetik/test-code-imports` (`@poyetik/config`'s `imports.ts`).
+// exactly as listed here, so that a new one is a decision of this file, never an accident. It
+// reads the manifest's subpaths, which xtask's `testing_helpers_gate` ties to the modules they
+// export: a module of a `testing/` only under `./testing/<its name>`, and nothing else there.
+// Its run over the package is `test/testing.test.ts`. That only test code imports a testing
+// entry is the shared policy's rule `poyetik/test-code-imports` (`@poyetik/config`'s
+// `imports.ts`).
 
 /** The testing entries the manifest exports, each the module of `ts/testing/` of its name. */
 export const TESTING_EXPORTS: readonly string[] = ["./testing/hand-made"];
@@ -14,7 +17,7 @@ export const TESTING_EXPORTS: readonly string[] = ["./testing/hand-made"];
  */
 export function testingExports(exported: readonly string[]): readonly string[] {
   const unlisted = exported
-    .filter((entry) => entry.startsWith("./testing/") && !TESTING_EXPORTS.includes(entry))
+    .filter((entry) => `${entry}/`.startsWith("./testing/") && !TESTING_EXPORTS.includes(entry))
     .map((entry) => `the manifest exports the testing entry ${JSON.stringify(entry)}, which gates/testing.ts does not list`);
   const missing = TESTING_EXPORTS.filter((entry) => !exported.includes(entry)).map(
     (entry) => `the manifest does not export the testing entry ${JSON.stringify(entry)}, which gates/testing.ts lists`,

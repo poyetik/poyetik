@@ -62,8 +62,8 @@ use crate::{
         bypass_sources, code_words, disables, equivalent_gate, is_test, linked_conformance_gate,
         membership_gate, merged_halves, mutants_list_command, package_check_gate,
         package_order_gate, register_names_gate, scope_gate, shared_constants_gate,
-        stryker_config_gate, stryker_scripts_gate, test_exports_gate, ts_mutation_gate,
-        unviable_gate, unviable_reviews_gate,
+        stryker_config_gate, stryker_scripts_gate, test_exports_gate, testing_helpers_gate,
+        ts_mutation_gate, unviable_gate, unviable_reviews_gate,
     },
     runner::{CommandFailure, Exit, Failed, Runner},
     rust_source::RustSource,
@@ -660,6 +660,7 @@ fn versions(runner: &mut dyn Runner) -> Result<(), Failure> {
 /// Reads the manifest of every package, then checks that its `check` script runs exactly the
 /// scripts its checks run, the order of the packages and the builds they need
 /// ([`package_order_gate`]), that none exports test code ([`test_exports_gate`]), that
+/// each exports its testing helpers under the subpaths of their names ([`testing_helpers_gate`]), that
 /// each module a package ships is held to the conformance runner of every library it links
 /// ([`linked_conformance_gate`]), and that no constant is copied from one package into another
 /// ([`shared_constants_gate`]).
@@ -696,6 +697,7 @@ pub(crate) fn package_checks(runner: &mut dyn Runner) -> Result<(), Failure> {
         .map(|(path, (_, manifest))| (path.as_str(), manifest.as_str()))
         .collect();
     results.push(test_exports_gate(&named));
+    results.push(testing_helpers_gate(&named));
     results.push(linked_modules(runner, &manifests));
     results.push(shared_constants(runner));
     all_of(results)

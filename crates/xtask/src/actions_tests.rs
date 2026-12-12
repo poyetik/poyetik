@@ -1874,28 +1874,9 @@ fn description_rules() -> Vec<Rule> {
     )]
 }
 
-/// The rules of the gates over the packages and the history.
-fn package_rules() -> Vec<Rule> {
+/// The rules of the gates over the packages' manifests.
+fn manifest_rules() -> Vec<Rule> {
     vec![
-        (
-            "module_table_gate",
-            Action::ReadmeGate,
-            "step: modules not described: tooling/config/README.md does not name src/b.ts (`src/b.ts`, or its directory)",
-            |fake| put(fake, "tooling/config/src/b.ts", ""),
-        ),
-        (
-            "stryker_config_gate",
-            Action::StrykerConfigGate,
-            "step: tooling/config/stryker.config.json hides mutants: `!src/**/*.ts` in mutate excludes files from mutation",
-            |fake| {
-                swap(
-                    fake,
-                    "tooling/config/stryker.config.json",
-                    "\"src/",
-                    "\"!src/",
-                );
-            },
-        ),
         (
             "package_order_gate",
             Action::PackageCheckGate,
@@ -1919,6 +1900,44 @@ fn package_rules() -> Vec<Rule> {
                     "bindings/audio-wasm/package.json",
                     "./dist/a.js\"",
                     "./dist/a.js\", \"./b\": \"./test/b.ts\"",
+                );
+            },
+        ),
+        (
+            "testing_helpers_gate",
+            Action::PackageCheckGate,
+            "step: a package exports each testing helper under ./testing/<name>, <name> its path below a testing/ of src/, ts/ or dist/ without its extension, and exports nothing else there nor any pattern that can reach one: bindings/audio-wasm/package.json: ./b exports the testing helper ./ts/testing/b.ts, which only ./testing/b may export",
+            |fake| {
+                swap(
+                    fake,
+                    "bindings/audio-wasm/package.json",
+                    "./dist/a.js\"",
+                    "./dist/a.js\", \"./b\": \"./ts/testing/b.ts\"",
+                );
+            },
+        ),
+    ]
+}
+
+/// The rules of the gates over the packages and the history.
+fn package_rules() -> Vec<Rule> {
+    vec![
+        (
+            "module_table_gate",
+            Action::ReadmeGate,
+            "step: modules not described: tooling/config/README.md does not name src/b.ts (`src/b.ts`, or its directory)",
+            |fake| put(fake, "tooling/config/src/b.ts", ""),
+        ),
+        (
+            "stryker_config_gate",
+            Action::StrykerConfigGate,
+            "step: tooling/config/stryker.config.json hides mutants: `!src/**/*.ts` in mutate excludes files from mutation",
+            |fake| {
+                swap(
+                    fake,
+                    "tooling/config/stryker.config.json",
+                    "\"src/",
+                    "\"!src/",
                 );
             },
         ),
@@ -2261,6 +2280,7 @@ fn rules() -> Vec<Rule> {
         dependency_rules(),
         build_rules(),
         package_rules(),
+        manifest_rules(),
         description_rules(),
         test_code_rules(),
         math_layer_rules(),
@@ -2462,6 +2482,16 @@ const MATH_LAYER_GATES: [&str; 4] = [
     "indirect_math_gate",
 ];
 
+/// The gates of the step over the packages' manifests and sources.
+const PACKAGE_GATES: [&str; 6] = [
+    "package_check_gate",
+    "package_order_gate",
+    "test_exports_gate",
+    "testing_helpers_gate",
+    "shared_constants_gate",
+    "linked_conformance_gate",
+];
+
 /// The gates of the test code step, which reads every Rust source once for all of them.
 const TEST_CODE_GATES: [&str; 5] = [
     "test_code_gate",
@@ -2537,13 +2567,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
             "module_table_gate",
         ],
         Action::StrykerConfigGate => &["stryker_config_gate", "stryker_scripts_gate"],
-        Action::PackageCheckGate => &[
-            "package_check_gate",
-            "package_order_gate",
-            "test_exports_gate",
-            "shared_constants_gate",
-            "linked_conformance_gate",
-        ],
+        Action::PackageCheckGate => &PACKAGE_GATES,
         Action::SupplyChainGate => &["supply_chain_gate", "release_age_exclusions_gate"],
         Action::CpuReferenceGate => &["cpu_reference_gate"],
         Action::BuildTimeGate => &["build_time_gate", "shared_versions_gate"],
