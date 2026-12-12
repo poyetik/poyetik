@@ -53,6 +53,12 @@
 # derived within its bounds 4.5 and 4.1 CPU-s, in; its push of the coefficients 0.21, out.
 # And the law of every parameter ramp under its spur threshold, in: its cost is recorded in
 # crates/xtask/README.md, "What the law of the parameter ramps' spurs costs the tests, dated".
+# And the two audio-host tests the run of `cargo xtask mutants` on its engine suggested
+# (2026-12-12), each measured alone twice, the debug test program with one thread,
+# `/usr/bin/time`, at a 1-minute load of about 6.5: each mode crossfaded to its arrival on
+# the heap 20.7 and 21.4 CPU-s, in, and the live vector 3.4 and 3.3, in (its cost recorded in
+# crates/xtask/README.md, "What the live vector's parameter regimes cost the tests, dated");
+# the changes stamped at every engine block 0.45 twice, out.
 
 [[profile.default.overrides]]
 filter = 'binary_id(=audio-boxes) & test(=osc::tests::measures_within_its_derived_thresholds_at_every_rate)'
@@ -227,6 +233,10 @@ filter = 'binary_id(=audio-core) & test(=plan::tests::settles_a_constant_at_its_
 priority = -1
 
 [[profile.default.overrides]]
+filter = 'binary_id(=audio-host) & test(=engine::tests::crossfades_to_each_arrival_without_a_heap_operation)'
+priority = -1
+
+[[profile.default.overrides]]
 filter = 'binary_id(=audio-host) & test(=engine::tests::holds_the_ceiling_with_no_slack_as_given_in_every_format_at_every_rate)'
 priority = -1
 
@@ -240,6 +250,10 @@ priority = -1
 
 [[profile.default.overrides]]
 filter = 'binary_id(=audio-host) & test(=engine::tests::renders_in_the_largest_engine_block_like_the_renderer)'
+priority = -1
+
+[[profile.default.overrides]]
+filter = 'binary_id(=audio-host) & test(=engine::tests::renders_the_live_vector_with_its_hashes)'
 priority = -1
 
 [[profile.default.overrides]]
