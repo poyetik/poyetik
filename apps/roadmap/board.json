@@ -2290,11 +2290,11 @@
     {
       "id": 40,
       "title": "Measured comparison with high-end mastering software and audio engines",
-      "description": "Professional quality and speed are measured, not claimed: the engine's and the mastering application's processing compared with reference professional tools and with other audio engines, on the same signals and patches, with a published, reproducible protocol.",
+      "description": "Professional quality and speed are measured, not claimed: the engine's processing compared with reference professional tools and with other audio engines, on the same signals and patches, with a published, reproducible protocol.",
       "column": "later",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-15",
-      "updatedAt": "2026-11-19",
+      "updatedAt": "2026-12-13",
       "tasks": [
         {
           "title": "Choose what is compared, with the licenses that allow publishing results (a license forbidding published benchmarks excludes its product): reference mastering tools for the processes they share with the engine (limiting, loudness, dither, equalization, multiband); and audio engines of the same reach: the Web Audio implementations (the built-in engines of Chromium, Firefox and WebKit; web-audio-api-rs, the Rust implementation, with its Node.js bindings node-web-audio-api; webaudio-node, a C++ engine compiled to WebAssembly with SIMD), DSP languages and runtimes (Faust, SuperCollider's server, Csound, Elementary Audio, JUCE's DSP module), on the processes every one of them can express (oscillators, biquad filters, gain and mixing, delay, convolution, resampling, compression)",
