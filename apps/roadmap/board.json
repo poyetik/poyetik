@@ -1765,6 +1765,10 @@
         {
           "title": "Make @poyetik/wasm-build's testing assembler refuse values outside their domain, as audio-wasm's hand-made encoder does (an i32 answer outside the i32's bits, a count past one byte)",
           "done": false
+        },
+        {
+          "title": "Run 11's fixes: their light review by a fresh reviewer, after the week's reset",
+          "done": false
         }
       ]
     },
