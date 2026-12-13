@@ -33,30 +33,30 @@
 # to 1.8, git read whatever the user's configuration 1.8 to 2.0, and three of the proof
 # record's real-git tests 2.2 to 7.8. And the test of a box's values under every host mode
 # (2026-11-27, the run of `cargo xtask mutants --changed`, the machine otherwise idle):
-# 1.4 s in that baseline, in. And the driven laws at every engine block of the matrix
-# (2026-12-06, nextest with one job, each test alone, the machine at a load of about 13):
-# audio-boxes' values that move in, 26.3 s, its values held in, 13.0 s, and every case through
-# the factory in, 9.8 s; audio-testkit's laws accepting a box whose bodies agree at any engine
-# block in, 18.3 s, and refusing one wrong at another engine block only in, 6.5 s. And the
+# 1.4 s in that baseline, in. And the driven laws at every engine block of the matrix:
+# audio-boxes' values that move, its values held and every case through the factory, in;
+# audio-testkit's laws accepting a box whose bodies agree at any engine block and refusing
+# one wrong at another engine block only, in (their costs recorded in crates/xtask/README.md,
+# "What the driven laws at every engine block cost the tests, dated"). And the
 # tests of audio-testkit the run of `cargo xtask mutants --changed` suggested (2026-12-06, at
 # a load of about 10), measured again alone on an idle machine (the test program, one thread,
 # `/usr/bin/time`, three runs each, a 1-minute load of about 2.5): every run rendered at
 # every rate in both precisions in, 1.37 s, what is not finite and the heap refused in, 1.38
 # s, and the heap asked for at most the stated factor of a description's bytes in, 2.7 s; the
 # five others it suggested stay out, under 1 s alone (0.55 to 0.96 s). And the limiter's
-# settling by the start of each shared vector's plan (2026-12-08, the test program, one
-# thread, `/usr/bin/time`, twice, at a 1-minute load of about 11): 15.6 and 12.0 CPU-s, in.
-# And audio-host's live commands across engine blocks (2026-12-08, the same way, at a
-# 1-minute load of 11 to 20): the law 94.4 CPU-s with blocks of 1 frame, in, and its
-# control in every format 7.4, in. And the second implementation of the settling vectors'
-# derivation (2026-12-08, the same way, at a 1-minute load of about 15): every vector's plan
-# derived within its bounds 4.5 and 4.1 CPU-s, in; its push of the coefficients 0.21, out.
+# settling by the start of each shared vector's plan, in, and the second implementation of
+# the settling vectors' derivation, every vector's plan derived within its bounds, in, its
+# push of the coefficients out (their costs recorded in crates/xtask/README.md, "What the
+# limiter's settling vectors cost the tests, dated"). And audio-host's live commands across
+# engine blocks, the law with blocks of 1 frame and its control in every format, in (their
+# costs recorded there, "What the live commands across engine blocks cost the tests,
+# dated").
 # And the law of every parameter ramp under its spur threshold, in: its cost is recorded in
 # crates/xtask/README.md, "What the law of the parameter ramps' spurs costs the tests, dated".
 # And the two audio-host tests the run of `cargo xtask mutants` on its engine suggested
 # (2026-12-12), each measured alone twice, the debug test program with one thread,
 # `/usr/bin/time`, at a 1-minute load of about 6.5: each mode crossfaded to its arrival on
-# the heap 20.7 and 21.4 CPU-s, in, and the live vector 3.4 and 3.3, in (its cost recorded in
+# the heap 20.7 and 21.4 CPU-s, in, and the live vector, in (its cost recorded in
 # crates/xtask/README.md, "What the live vector's parameter regimes cost the tests, dated");
 # the changes stamped at every engine block 0.45 twice, out.
 
