@@ -1817,6 +1817,18 @@
         {
           "title": "Teach the commit-citation gate every kind of review named in full, whatever its kind (`<ordinal> deep review`, `<ordinal> light review`, `<ordinal> catch-up review`): its findings resolved as a deep review's are, the qualified form the first time a commit cites that review, then its short ids (L1-2), a short id of a review the message has not qualified refused, and a D<n> id cited after such a review's name read as that review's finding, not a bare decision. The citation rule in CLAUDE.md names every kind of review in the same words, and the gate's fixtures hold each form, qualified and bare, refused and accepted, with the two messages that met it.",
           "done": false
+        },
+        {
+          "title": "A gate refusing a branch that cites a step of a card outside the doing column when that step sits in no review block",
+          "done": false
+        },
+        {
+          "title": "A gate holding the copied lists of laws together (the visual test kit's crate doc, the glossary and the spec's laws section): one that misses a law another names is refused",
+          "done": false
+        },
+        {
+          "title": "A gate comparing the public signatures of the library crates between the merge base and the branch: a Breaking entry that does not name each changed one is refused",
+          "done": false
         }
       ]
     },
@@ -2261,7 +2273,7 @@
       "column": "later",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-13",
-      "updatedAt": "2026-11-15",
+      "updatedAt": "2026-12-18",
       "tasks": [
         {
           "title": "An exact time base: a tempo unit that represents every stated tempo exactly, and positions kept in exact integers (beats scaled by the frame rate), with no division on the path of a step",
@@ -2293,6 +2305,10 @@
         },
         {
           "title": "A standalone no_std crate, published like the libraries: the library gate gains its role (the only crate outside each library its crates may depend on), with its own coverage, mutation, benchmarks and conformance",
+          "done": false
+        },
+        {
+          "title": "The visual library's instant and the time crate: the crate gains the exact conversion from an image index over a rate, with a differential test (every index and rate of the test matrix gives the same seconds and the same order through both types); whether the visual library's Instant moves into the crate decided here",
           "done": false
         }
       ]
@@ -2760,7 +2776,7 @@
       "column": "doing",
       "milestone": "M3 Visuals",
       "createdAt": "2026-11-09",
-      "updatedAt": "2026-12-17",
+      "updatedAt": "2026-12-18",
       "tasks": [
         {
           "title": "Target matrix for the live show (node-based real-time visuals, lighting previsualization, media servers, LED pixel mapping and lasers, multi-machine shows): for each, the core concepts it needs; a target needing a new core concept is settled before any code",
@@ -2771,7 +2787,7 @@
           "done": true
         },
         {
-          "title": "The coordinating layer above the two standalone libraries (clock choice, audio and video alignment, transport controls, a scene and cues spanning both; exact musical time from the time crate, #37, sampled at every image), off the audio thread, grown from coordinator, the crate #34 step 6 created in a first form; the modules a product loads (the page's built by bindings/web-page): natively one binary specialized at build, in the browser one module per thread holding what that thread runs (the audio worklet the audio library's audio-thread side, never the drawing code nor this layer's asynchronous work); what this layer carries across the control boundary to align audio and video (the audio clock to the page, with the output latency, and the judder of a clock that steps by large host callbacks, measured) decided here; the page interface's refusals keeping their cause across the C interface (which input was refused, and why), one answer per cause, where one sentinel answers both a refused sample rate and a refused image rate today; the page's per-repaint call (page_image_at) counted at the edges of its frames, sample rates and image rates, with a regression threshold; the page's repaint allocating nothing per image on the main thread (the placement written into a buffer the caller holds, where the driver's placement and the playground's GPU drawing build arrays and objects for every new image today), measured by the browser's allocation sampling before and after; using each library only through its public interface; any hook it needs from the audio library checked against the audio engine's decisions; the architecture proven to cost nothing: benchmarks comparing work done through the public interfaces with the same work done directly, with regression thresholds",
+          "title": "The coordinating layer above the two standalone libraries (clock choice, audio and video alignment, transport controls, a scene and cues spanning both; exact musical time from the time crate, #37, sampled at every image), off the audio thread, grown from coordinator, the crate #34 step 6 created in a first form; the modules a product loads (the page's built by bindings/web-page): natively one binary specialized at build, in the browser one module per thread holding what that thread runs (the audio worklet the audio library's audio-thread side, never the drawing code nor this layer's asynchronous work); what this layer carries across the control boundary to align audio and video (the audio clock to the page, with the output latency, and the judder of a clock that steps by large host callbacks, measured) decided here; the page interface's refusals keeping their cause across the C interface (which input was refused, and why), one answer per cause, where one sentinel answers both a refused sample rate and a refused image rate today; the page's per-repaint call (page_image_at) counted at the edges of its frames, sample rates and image rates, with a regression threshold; the page's repaint allocating nothing per image on the main thread (the placement written into a buffer the caller holds, where the driver's placement and the playground's GPU drawing build arrays and objects for every new image today), measured by the browser's allocation sampling before and after; using each library only through its public interface; any hook it needs from the audio library checked against the audio engine's decisions; the architecture proven to cost nothing: benchmarks comparing work done through the public interfaces with the same work done directly, with regression thresholds; decision 19's conversion from a frame to an instant offered by the library, so that this layer writes no reduction of its own",
           "done": false
         },
         {
@@ -2787,11 +2803,11 @@
           "done": false
         },
         {
-          "title": "Objective image measurements in the test kit and the oracle (perceptual difference, color difference, aliasing, banding, flicker, and each rendered image against its ideal, unrounded shape at 10 and 12 bits per channel), thresholds per visual box with their derivation",
+          "title": "Objective image measurements in the test kit and the oracle (perceptual difference, color difference, aliasing, temporal aliasing (strobing), banding, flicker, and each rendered image against its ideal, unrounded shape at 10 and 12 bits per channel), thresholds per visual box with their derivation",
           "done": false
         },
         {
-          "title": "Deterministic random access: rendering image n directly equals rendering from the start, stateful boxes through checkpoints",
+          "title": "Deterministic random access: rendering image n directly equals rendering from the start, stateful boxes through checkpoints; the off-grid law keyed on the box's declaration: a stateful box held by seek equal to the straight render on its grid, and an off-grid pull equal to the held grid image",
           "done": false
         },
         {
@@ -2807,7 +2823,7 @@
           "done": false
         },
         {
-          "title": "Benchmarks per visual box in CI, the image hash's own cost included, quality tiers per device, a cost estimate warning when a patch will not keep up, translucent images included (the square is opaque, so the display encoding's translucent path is not measured yet); the GPU time benchmark on a GPU runner of CI, with a baseline keyed by the machine (the adapter's vendor and device, not its name alone) and refusing to check a machine on battery or in Low Power Mode, with the power condition named in each system's terms in its usage, its failures and its baseline (AC power and Low Power Mode are macOS's)",
+          "title": "Benchmarks per visual box in CI, the image hash's own cost included, quality tiers per device, a cost estimate warning when a patch will not keep up, translucent images included (the square is opaque, so the display encoding's translucent path is not measured yet); the GPU time benchmark on a GPU runner of CI, with a baseline keyed by the machine (the adapter's vendor and device, not its name alone) and refusing to check a machine on battery or in Low Power Mode, with the power condition named in each system's terms in its usage, its failures and its baseline (AC power and Low Power Mode are macOS's); a sampled box's K renders counted in its benchmark",
           "done": false
         },
         {
@@ -2819,7 +2835,7 @@
           "done": false
         },
         {
-          "title": "Interaction with the output: pointer, multi-touch, pen, keyboard and gamepad inputs of every output window as timestamped events (recorded in the event log); the host's log of the images shown (step 21) called by the C interface, the drivers and the page at each image shown, each event logged with the instant of that image; coordinates converted through the render chain, projection-mapping warps inverted; exact picking (CPU ray casting in 3D, point-in-shape in 2D and vector); gesture-to-image latency measured; the base for interactive web pages and creative apps as build targets, and for the interface runtime of exported apps",
+          "title": "Interaction with the output: pointer, multi-touch, pen, keyboard and gamepad inputs of every output window as timestamped events (recorded in the event log); the host's log of the images shown (step 21) called by the C interface, the drivers and the page at each image shown, each event logged with the instant of that image; coordinates converted through the render chain, projection-mapping warps inverted; exact picking (CPU ray casting in 3D, point-in-shape in 2D and vector); gesture-to-image latency measured; the base for interactive web pages and creative apps as build targets, and for the interface runtime of exported apps; a log read from bytes re-checks each run (first at most last, a known setup, a context through its checked constructors, a gap count) and bounds a replay's length, its format in spec/ with shared vectors per refusal; the shown log's capacity bound stated by the host that drains it, and each applied event a barrier that breaks a run; the logging export named among the calls that can grow the module's memory, with a TypeScript test that holds a view across it after a forced growth; shared refusal vectors for instants, read by every reader; an image shown defined as the committed image the time map gives by floor, with its law on fake clocks (a refresh exactly at an image's instant logs that image, failing against a nearest-image cheat)",
           "done": false
         },
         {
@@ -2848,7 +2864,7 @@
           "block": 1
         },
         {
-          "title": "The image's pixel aspect, an exact rational, part of the image hash, with its format version",
+          "title": "The image's pixel aspect, an exact rational, part of the image hash, with its format version; whether the render context's shutter enters the header too, decided with this version (version 1 records no shutter: every sequence it hashes is closed)",
           "done": false
         },
         {
@@ -2860,7 +2876,7 @@
           "done": false
         },
         {
-          "title": "Rates and pull: a rate per output, rate boundaries that hold the image, one pull scheduler whose demand each output's clock or an event triggers, the cache by instant within a memory budget",
+          "title": "Rates and pull: a rate per output, rate boundaries that hold the image, one pull scheduler whose demand each output's clock or an event triggers, the cache by instant within a memory budget; the cache keyed per temporal support (the context's rate and shutter, where the support reads them), with its law and planted cheat (a sampled box pulled at one instant in two contexts never shares an entry); the shown log's entry for an off-grid image of an event-triggered demand",
           "done": false
         },
         {
@@ -2876,12 +2892,21 @@
           "done": false
         },
         {
-          "title": "Faults: last image or nothing per output, a failed box stopping alone, a refused pipeline, a gone input held by default, and the fault log with its laws",
+          "title": "Faults: last image or nothing per output, a failed box stopping alone, a refused pipeline, a gone input held by default, and the fault log with its laws; a fault names its box (the open-shutter refusal's box among them), and the runner's image and fault records keyed by instant rather than by image index",
           "done": false
         },
         {
-          "title": "Interval temporal supports: boxes that integrate over the shutter (an exact interval, K sampled sub-instants in linear light), the shutter configurable per output with its ½ editing and offline preset, an instant wide enough for the sub-instants, and the open-shutter refusal then tested through every wrapper (host, command line, WebAssembly)",
+          "title": "Interval temporal supports: boxes that integrate over the shutter (an exact interval, K sampled sub-instants in linear light), the shutter configurable per output with its ½ editing and offline preset, an instant wide enough for the sub-instants, and the open-shutter refusal then tested through every wrapper (host, command line, WebAssembly); with it: the square's exact-interval proof as a closed-form floor sum with its cost bound, shown before the claim; the sampled support's arithmetic and its proof tier on a GPU; K's bound (a library constant, or K declared by the box and measured per image) and whether a live context may open the shutter; the interval's end and the sub-instants, which no instant of today's domain represents, resolved by the maintainer's choice; once a case can carry a shutter, the export's refusal of an open shutter over a point box tested",
           "done": false
+        },
+        {
+          "title": "The WebAssembly instant entry: a C entry that renders at an exact instant, so that instants rendered in WebAssembly are proven equal to the native renders, bit for bit (beside step 15's C interface)",
+          "done": false
+        },
+        {
+          "title": "The remaining fixes of step 21's deep review (the specification's texts, the laws that state what they check, the log by name, the placement's name, the changelog, the instant matrix read whole in WebAssembly, the benchmarks measured again, the glossary), then the branch's full check, the landing check and a light review of the fixes",
+          "done": false,
+          "block": 1
         }
       ]
     }
