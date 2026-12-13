@@ -24,6 +24,9 @@ const fn port(kind: PortKind) -> PortSpec {
 /// A signal inlet, then an event inlet.
 static INLETS: [PortSpec; 2] = [port(PortKind::Signal), port(PortKind::Event)];
 
+/// An event inlet, then a signal inlet.
+static FRONT: [PortSpec; 2] = [port(PortKind::Event), port(PortKind::Signal)];
+
 /// A signal outlet, then an event outlet.
 static OUTLETS: [PortSpec; 2] = [port(PortKind::Signal), port(PortKind::Event)];
 
@@ -42,9 +45,9 @@ const UNWRITTEN: u8 = 4;
 /// received up to that frame and its signal input, and echoing each event at its frame; the
 /// way `CHEAT` names breaks it.
 #[derive(Debug)]
-struct Heard<const CHEAT: u8>(f64);
+struct Heard<const CHEAT: u8, const AT: usize = 1>(f64);
 
-impl<const CHEAT: u8> Heard<CHEAT> {
+impl<const CHEAT: u8, const AT: usize> Heard<CHEAT, AT> {
     /// Writes into `outputs` the block of `values`, one per frame, `inputs` and `received`
     /// added, and echoes them into `outbox`, late by `late` frames.
     fn heard<S: Sample, const N: usize>(
@@ -60,7 +63,9 @@ impl<const CHEAT: u8> Heard<CHEAT> {
         let signal = inputs.first();
         for (frame, value) in values.iter().enumerate() {
             while let Some(arrival) = arrivals.next_if(|arrival| arrival.offset() <= frame) {
-                heard += arrival.value().raw();
+                if arrival.inlet() == AT {
+                    heard += arrival.value().raw();
+                }
             }
             let input = signal
                 .and_then(|block| block.get(frame))
@@ -73,7 +78,11 @@ impl<const CHEAT: u8> Heard<CHEAT> {
                 }
             }
         }
-        for (index, arrival) in received.iter().enumerate() {
+        for (index, arrival) in received
+            .iter()
+            .enumerate()
+            .filter(|(_, arrival)| arrival.inlet() == AT)
+        {
             let at = arrival
                 .offset()
                 .saturating_add(late)
@@ -86,7 +95,9 @@ impl<const CHEAT: u8> Heard<CHEAT> {
     }
 }
 
-impl<S: Sample, const N: usize, const CHEAT: u8> Object<S, N> for Heard<CHEAT> {
+impl<S: Sample, const N: usize, const CHEAT: u8, const AT: usize> Object<S, N>
+    for Heard<CHEAT, AT>
+{
     fn process(&mut self, inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
         let mut room = [];
         let mut counts = [];
@@ -120,7 +131,9 @@ impl<S: Sample, const N: usize, const CHEAT: u8> Object<S, N> for Heard<CHEAT> {
     }
 }
 
-impl<S: Sample, const N: usize, const CHEAT: u8> Driven<S, N, 1> for Heard<CHEAT> {
+impl<S: Sample, const N: usize, const CHEAT: u8, const AT: usize> Driven<S, N, 1>
+    for Heard<CHEAT, AT>
+{
     fn set(&mut self, values: Values<1>) {
         let [value] = values.get();
         self.0 = value.raw();
@@ -157,7 +170,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8> Driven<S, N, 1> for Heard<CHEAT
     }
 }
 
-impl<const CHEAT: u8> Create<1> for Heard<CHEAT> {
+impl<const CHEAT: u8, const AT: usize> Create<1> for Heard<CHEAT, AT> {
     const BOX_MODE: BoxMode = BoxMode::LiveCapable;
     const EVENTS_PER_EVENT: u16 = 1;
     const PARAMS: &'static [ParamSpec; 1] = &[audio_core::param!("v", "v", 0.25, -1.0, 1.0)];
@@ -171,16 +184,23 @@ impl<const CHEAT: u8> Create<1> for Heard<CHEAT> {
     }
 }
 
-/// The box type of [`Heard`] breaking the law as `CHEAT` names.
-fn heard<const CHEAT: u8>() -> Spec {
-    Spec::new(ObjectSpec::new::<Heard<CHEAT>, 1>(
+/// The box type of [`Heard`] breaking the law as `CHEAT` names, its event inlet at `AT`: the
+/// second inlet, or the first.
+fn heard_at<const CHEAT: u8, const AT: usize>() -> Spec {
+    let inlets: &'static [PortSpec] = if AT == 0 { &FRONT } else { &INLETS };
+    Spec::new(ObjectSpec::new::<Heard<CHEAT, AT>, 1>(
         "heard~",
         "events",
-        &INLETS,
+        inlets,
         &OUTLETS,
         &[],
         AlgorithmVersion::FIRST,
     ))
+}
+
+/// The box type of [`Heard`] breaking the law as `CHEAT` names, its event inlet second.
+fn heard<const CHEAT: u8>() -> Spec {
+    heard_at::<CHEAT, 1>()
 }
 
 /// The box type keeping the law, whose declarations the steady bodies read.
@@ -201,8 +221,11 @@ fn holds_a_box_whose_event_bodies_agree() {
 #[test]
 fn refuses_each_way_of_breaking_them() {
     let refused = |spec: &Spec| laws_of(spec).err().unwrap_or_default();
-    let deaf = refused(&heard::<DEAF>());
-    assert!(deaf.contains("the event bodies write other bits"), "{deaf}");
+    // Deaf to the events of its event inlet, first or second: refused only when the events
+    // reach the event inlets, never the signal ones.
+    for deaf in [refused(&heard::<DEAF>()), refused(&heard_at::<DEAF, 0>())] {
+        assert!(deaf.contains("the event bodies write other bits"), "{deaf}");
+    }
     let late = refused(&heard::<LATE>());
     assert!(late.contains("the event bodies send otherwise"), "{late}");
     let over = refused(&heard::<OVER>());
@@ -212,4 +235,97 @@ fn refuses_each_way_of_breaking_them() {
     );
     let unwritten = refused(&heard::<UNWRITTEN>());
     assert!(unwritten.contains("event body writes 0x7ff"), "{unwritten}");
+}
+
+/// [`Heard`] through the virtual table, refusing every value it is given, as an instance of
+/// another box type's values would.
+#[derive(Debug)]
+struct Refusing<S: Sample>(Box<dyn BoxInstance<S>>);
+
+impl<S: Sample> Object<S> for Refusing<S> {
+    fn process(&mut self, inputs: &[Block<S>], outputs: &mut [Block<S>]) {
+        self.0.process(inputs, outputs);
+    }
+
+    fn process_events(
+        &mut self,
+        inputs: &[Block<S>],
+        outputs: &mut [Block<S>],
+        received: &[Arrival],
+        outbox: &mut Outbox<'_, { audio_core::BLOCK_SIZE }>,
+    ) {
+        self.0.process_events(inputs, outputs, received, outbox);
+    }
+}
+
+impl<S: Sample> BoxInstance<S> for Refusing<S> {
+    fn receive(&mut self, _: &audio_core::ParamValues) -> bool {
+        false
+    }
+
+    fn run_driven(
+        &mut self,
+        inputs: &[Block<S>],
+        outputs: &mut [Block<S>],
+        values: &audio_core::DrivenValues,
+    ) -> bool {
+        self.0.run_driven(inputs, outputs, values)
+    }
+
+    fn run_driven_events(
+        &mut self,
+        inputs: &[Block<S>],
+        outputs: &mut [Block<S>],
+        values: &audio_core::DrivenValues,
+        received: &[Arrival],
+        outbox: &mut Outbox<'_, { audio_core::BLOCK_SIZE }>,
+    ) -> bool {
+        self.0
+            .run_driven_events(inputs, outputs, values, received, outbox)
+    }
+}
+
+impl<S: Sample> audio_core::Dispatch<S> for Refusing<S> {
+    fn create(rate: SampleRate, values: &audio_core::ParamValues) -> Option<Self> {
+        <Box<dyn BoxInstance<S>> as audio_core::Dispatch<S>>::create(rate, values).map(Self)
+    }
+}
+
+#[test]
+fn refuses_an_instance_refusing_its_own_values() {
+    assert_eq!(
+        check_event_laws::<Refusing<Binary64>, Refusing<audio_core::Binary32>>(&HEARD_KEPT)
+            .err()
+            .map(|law| law.starts_with("in binary64, at 8000 Hz, ")
+                && law.contains("the instance refused its own values, block 0")),
+        Some(true)
+    );
+}
+
+#[test]
+fn draws_values_from_minus_one_to_one_and_a_block_per_inlet() {
+    let mut state = 0_u64;
+    let drawn: Vec<f64> = (0_u16..1_000)
+        .map(|_| super::drawn(&mut state).raw())
+        .collect();
+    let outside: Vec<&f64> = drawn
+        .iter()
+        .filter(|value| !(-1.0_f64..1.0_f64).contains(*value))
+        .collect();
+    assert_eq!(outside, Vec::<&f64>::new(), "within -1 to 1");
+    assert!(
+        drawn.iter().any(|value| value.abs() > 0.5_f64),
+        "spread over the range"
+    );
+    let blocks = super::input::<Binary64, 8>(3, &mut state);
+    assert_eq!(blocks.len(), 3, "a block per inlet");
+    let bits: Vec<u64> = blocks
+        .iter()
+        .flatten()
+        .map(|sample| sample.raw().to_bits())
+        .collect();
+    let mut distinct = bits.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    assert!(distinct.len() > 1, "drawn, not constant: {bits:?}");
 }
