@@ -366,7 +366,10 @@ test("rounds the sum of cables in decision 28's order within its term", () => {
   }
   expect(rounded).toBe(true);
   expect(ordered).toBe(true);
-});
+  // 63 counts of 4,102 samples, each summed in that order and bounded: 1.6 s plain (measured
+  // 2026-12-13 on the maintainer's Mac, at a load near 12), slow under Stryker's instrumentation:
+  // given its time.
+}, 60_000);
 
 test("bounds a sum of cables term by term, and one cable as a sine", () => {
   // Four cables over 4,096 frames, computed apart: acc = 2π·4096·2^-52 + 2^-48.

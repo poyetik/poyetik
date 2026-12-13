@@ -189,6 +189,8 @@ describe("the limited-settling vectors' generator", () => {
     expect(lowest(169_667)).toStrictEqual(["169667-standard-lowest-0.5ms", "169667-precise-lowest-0.5ms", "169667-mastering-lowest-0.5ms"]);
   });
 
+  // Each plan scans the under-read and conditions a fit, the bisection of a slow release up to
+  // twenty of them: slow under Stryker's instrumentation, given its time.
   test("writes, for one rate, its nine cases, the five slow releases and the six refusals, each planned by the oracle and read back as written", () => {
     const vectors = readVectors(settlingVectors({ sample_rates: [8000] }));
     const names = vectors.map((vector): unknown => (typeof vector === "object" && vector !== null ? Reflect.get(vector, "name") : undefined));
@@ -214,5 +216,5 @@ describe("the limited-settling vectors' generator", () => {
       "refused-ends-before-it-settles",
       "refused-margin",
     ]);
-  });
+  }, 60_000);
 });
