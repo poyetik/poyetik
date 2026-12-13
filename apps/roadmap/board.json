@@ -164,7 +164,7 @@
       "column": "next",
       "milestone": "M2 Editor",
       "createdAt": "2026-11-09",
-      "updatedAt": "2026-12-10",
+      "updatedAt": "2026-12-20",
       "tasks": [
         {
           "title": "Patch model and command layer: every edit a command (add, remove, connect, disconnect, set parameter), an operation naming the objects it touches by their identifiers, its inverse computed when it is applied, undo and redo kept per author; each tested for success, rejection and undo/redo round trip, with property tests over random command sequences and a property test that commands on disjoint objects commute",
@@ -183,7 +183,7 @@
           "done": false
         },
         {
-          "title": "Message cables and their explicit order on an outlet, shown when an outlet feeds several inlets, reorderable",
+          "title": "Event cables and their explicit order on an outlet, shown when an outlet feeds several inlets, reorderable",
           "done": false
         },
         {
@@ -1942,7 +1942,7 @@
       "column": "doing",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-07",
-      "updatedAt": "2026-12-13",
+      "updatedAt": "2026-12-20",
       "tasks": [
         {
           "title": "Engine design decisions, recorded before any code that depends on them: messages, event scheduling, feedback, polyphony, multichannel, rates, parallelism, hot swap, latency, state; including the Nyquist policy of oscillators, an exact integer phase accumulator, the output stage (headroom, non-finite samples), the input domain of boxes, and compiling, instantiating, parsing and building plans off the audio thread, or bounding and measuring what must stay there (the construction of the engine processor), hot swap included",
@@ -2010,7 +2010,7 @@
           "block": 3
         },
         {
-          "title": "Messages and rates, after step 40, with step 41: every parameter driven by messages (by a signal, combined with its messages: step 45); a total order of messages within a frame; MIDI input as timestamped events (MIDI 2.0 packets, MPE); the driven-body law comparing a box's messages too, a box with parameters and no outlet included; decision 5's measurements of a driven parameter (zipper noise under its changes, as spec/measurements.md defines it, and the level of its spurs against a derived threshold; a ramp whose last frame is its target; changes across host-buffer boundaries); where the boundary clamps, holds or flushes a value given outside a parameter's domain (a NaN, an infinity, a value beyond its range), each case tested; an event quantum per patch (decision 4: 1 frame by default, on a grid of absolute frames), in the engine and the patch format (#3 step 8), a subpatch's own with step 26",
+          "title": "Events and rates, after step 40, with step 41: every parameter driven by events (by a signal, combined with its events: step 45); a total order of events within a frame, host events first, then box events depth first; MIDI input as timestamped events (MIDI 2.0 packets, MPE); the driven-body law comparing a box's events too, a box with parameters and no outlet included; decision 5's measurements of a driven parameter (zipper noise under its changes, as spec/measurements.md defines it, and the level of its spurs against a derived threshold; a ramp whose last frame is its target; changes across host-buffer boundaries); where the boundary clamps, holds or flushes a value given outside a parameter's domain (a NaN, an infinity, a value beyond its range), each case tested; an event quantum per patch (decision 4: 1 frame by default, on a grid of absolute frames), in the engine and the patch format (#3 step 8), a subpatch's own with step 26",
           "done": false,
           "block": 4
         },

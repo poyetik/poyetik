@@ -1,4 +1,4 @@
-//! Tests of the reference for the order of messages: each against an order or a value
+//! Tests of the reference for the order of events: each against an order or a value
 //! worked out by hand from decision 4 of `spec/engine-design.md`, on graphs small enough to
 //! follow, one of which tells depth-first delivery from breadth-first.
 
@@ -6,7 +6,7 @@ use super::{Cable, CascadeError, Event, Received, TestBox, Trace, queued, refere
 use core::num::NonZeroU64;
 use proptest::prelude::*;
 
-/// A box that relays each message it receives `sends` times and emits nothing of itself.
+/// A box that relays each event it receives `sends` times and emits nothing of itself.
 fn relay(sends: u8, cables: &[(usize, u8)]) -> TestBox {
     TestBox {
         sends,
@@ -18,7 +18,7 @@ fn relay(sends: u8, cables: &[(usize, u8)]) -> TestBox {
     }
 }
 
-/// A message received at `frame` on `inlet`.
+/// An event received at `frame` on `inlet`.
 const fn at(frame: u64, inlet: u8, value: f64) -> Received {
     Received {
         frame,
@@ -45,7 +45,7 @@ const fn event(frame: u64, to: usize, inlet: u8, value: f64) -> Event {
 #[test]
 fn delivers_a_message_and_all_it_causes_before_the_next_cable_of_its_outlet() {
     // Box 0 relays to box 1, then straight to box 2; box 1 relays to box 2. Depth first, box
-    // 2 hears what box 1 sends (11 · 10 + 1 = 111, on inlet 1) before box 0's own message
+    // 2 hears what box 1 sends (11 · 10 + 1 = 111, on inlet 1) before box 0's own event
     // (11, on inlet 0); breadth first would give it 11 first.
     let boxes = [
         relay(1, &[(1, 0), (2, 0)]),
@@ -247,7 +247,7 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
 
     /// The order-equivalence of `spec/engine-design.md`'s decision 4 as the engine will
-    /// deliver: box by box, each handling its messages by frame and then by their path in
+    /// deliver: box by box, each handling its events by frame and then by their path in
     /// the cascade, renders and hears what immediate depth-first recursion does, at every
     /// block.
     #[test]
@@ -295,7 +295,7 @@ fn renders_the_worked_orders_box_by_box_at_any_block() {
 fn refuses_box_by_box_every_backward_or_missing_cable_and_event_before_it_renders() {
     let one = block(4);
     for to in [0, 1] {
-        // Refused though no message takes it: the graph is checked whole.
+        // Refused though no event takes it: the graph is checked whole.
         assert_eq!(
             queued(&[relay(0, &[]), relay(0, &[(to, 0)])], &[], 1, one),
             Err(CascadeError::Backward { from: 1, to }),
@@ -323,7 +323,7 @@ fn refuses_box_by_box_every_backward_or_missing_cable_and_event_before_it_render
 
 #[test]
 fn tells_traces_apart_by_the_bits_of_their_values() {
-    // A zero's sign tells two messages and two samples apart, and a NaN equals itself.
+    // A zero's sign tells two events and two samples apart, and a NaN equals itself.
     let received = |value: f64| Received {
         frame: 3,
         inlet: 1,

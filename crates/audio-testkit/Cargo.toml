@@ -1,6 +1,6 @@
 [package]
 name = "audio-testkit"
-description = "Test bench, for tests only: the laws every registered box must respect, and the objective measurements of a signal (spec/measurements.md), and a reference for the order of messages"
+description = "Test bench, for tests only: the laws every registered box must respect, and the objective measurements of a signal (spec/measurements.md), and a reference for the order of events"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
