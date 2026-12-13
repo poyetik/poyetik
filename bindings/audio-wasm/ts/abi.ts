@@ -44,6 +44,19 @@ export function boxId(box: number): number {
 }
 
 /**
+ * Checks that `rate` is a sample rate the C interface carries, a `u32` of hertz: the one rule
+ * of every loader of the module, so that no rate reaches it through a conversion that would
+ * render another rate than the one asked.
+ * @throws {RangeError} when it is not a whole number that fits 32 bits.
+ */
+export function sampleRate(rate: number): number {
+  if (!Number.isInteger(rate) || rate < 0 || rate > 0xff_ff_ff_ff) {
+    throw new RangeError(`the sample rate must be a whole number of hertz, not ${String(rate)}`);
+  }
+  return rate;
+}
+
+/**
  * Checks that a parameter name of `length` bytes fits the input buffer, at most `max` bytes
  * (`engine_max_patch_bytes`): checked before it is written, since the memory it would grow is
  * never given back.

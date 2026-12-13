@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { MAX_STAMP, NO_HANDLE, RAMP_GIVEN, RAMP_OWN, boxId, nameFits, patchTooLarge, stamp } from "../ts/abi.ts";
+import { MAX_STAMP, NO_HANDLE, RAMP_GIVEN, RAMP_OWN, boxId, nameFits, patchTooLarge, sampleRate, stamp } from "../ts/abi.ts";
 
 describe("the shared rules of the C interface", () => {
   test("hold the protocol's constants: the refused handle, the ramp flags, the largest stamp", () => {
@@ -10,6 +10,13 @@ describe("the shared rules of the C interface", () => {
     expect([stamp("frame", 0n), stamp("ramp", 2n ** 64n - 1n)]).toStrictEqual([0n, 2n ** 64n - 1n]);
     expect(() => stamp("frame", -1n)).toThrow(new RangeError("the frame of a change must be from 0 to 2^64 - 1, not -1"));
     expect(() => stamp("ramp", 2n ** 64n)).toThrow(new RangeError("the ramp of a change must be from 0 to 2^64 - 1, not 18446744073709551616"));
+  });
+
+  test("take a sample rate only as a whole number of hertz that fits 32 bits, which the C interface carries", () => {
+    expect([sampleRate(0), sampleRate(48_000), sampleRate(2 ** 32 - 1)]).toStrictEqual([0, 48_000, 2 ** 32 - 1]);
+    for (const rate of [48_000.5, -1, 2 ** 32, 2 ** 32 + 8000, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => sampleRate(rate)).toThrow(new RangeError(`the sample rate must be a whole number of hertz, not ${String(rate)}`));
+    }
   });
 
   test("take a box id that fits 32 bits, and refuse one past either end or not whole", () => {

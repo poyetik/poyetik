@@ -413,6 +413,12 @@ function stampDrive(instance: CountedInstance, drive: Drive): void {
  * A fresh instance of `patch` at `rate` hertz computed in `precision` and given as binary32,
  * as the `AudioWorklet` renders it, with `drive` stamped, uncounted, unless it is null
  * ({@link stampDrive}).
+ * @throws {RangeError} when the rate is not a whole number of hertz that fits 32 bits, or a
+ * change does not fit the interface.
+ * @throws {CountError} when the module exports no counter or a counter that is not an i64,
+ * or with the engine's explanation when it refuses the patch, a parameter or a change.
+ * @throws {ModuleError} when the module is not an engine module of this interface, or
+ * answers outside it.
  */
 function drivenInstance(module: WebAssembly.Module, patch: Patch, rate: number, precision: Precision, drive: Drive | null): CountedInstance {
   const instance = new CountedInstance(module);
@@ -423,7 +429,15 @@ function drivenInstance(module: WebAssembly.Module, patch: Patch, rate: number, 
   return instance;
 }
 
-/** The instructions of {@link BLOCKS} blocks of `patch` in a fresh instance ({@link drivenInstance}). */
+/**
+ * The instructions of {@link BLOCKS} blocks of `patch` in a fresh instance ({@link drivenInstance}).
+ * @throws {RangeError} when the rate is not a whole number of hertz that fits 32 bits, or a
+ * change does not fit the interface.
+ * @throws {CountError} when the module exports no counter or a counter that is not an i64,
+ * or with the engine's explanation when it refuses the patch, a parameter or a change.
+ * @throws {ModuleError} when the module is not an engine module of this interface, or
+ * answers outside it.
+ */
 function blocksOf(module: WebAssembly.Module, patch: Patch, rate: number, precision: Precision, drive: Drive | null): bigint {
   return drivenInstance(module, patch, rate, precision, drive).process(BLOCKS);
 }
@@ -441,6 +455,12 @@ export const DRIVEN_FRAME_FLOOR = 2n;
  * steady by {@link DRIVEN_FRAME_FLOOR} instructions a frame. Empty for a benchmark whose
  * drive lasts every block; a ramp that ends early leaves its last blocks, which a total
  * over the blocks cannot see.
+ * @throws {RangeError} when the rate is not a whole number of hertz that fits 32 bits, or a
+ * change does not fit the interface.
+ * @throws {CountError} when the module exports no counter or a counter that is not an i64,
+ * or with the engine's explanation when it refuses the patch, a parameter or a change.
+ * @throws {ModuleError} when the module is not an engine module of this interface, or
+ * answers outside it.
  */
 export function undrivenBlocks(module: WebAssembly.Module, benchmark: BoxBenchmark, precision: Precision): number[] {
   const perBlock = (instance: CountedInstance): bigint[] => Array.from({ length: BLOCKS }, () => instance.process(1));

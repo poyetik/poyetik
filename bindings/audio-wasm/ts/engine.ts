@@ -3,7 +3,7 @@
  * main thread or in Node (the package exports no Node entry point yet: it comes with the
  * SDK, #32 step 15; the tests import this module directly). See `bindings/audio-wasm/src/ffi.rs` for the exported interface.
  */
-import { ModuleError, NO_HANDLE, RAMP_GIVEN, RAMP_OWN, boxId, explanation, nameFits, patchTooLarge, readExports, stamp, succeeded, type Exports } from "./abi.ts";
+import { ModuleError, NO_HANDLE, RAMP_GIVEN, RAMP_OWN, boxId, explanation, nameFits, patchTooLarge, readExports, sampleRate, stamp, succeeded, type Exports } from "./abi.ts";
 import { MAX_ENGINE_BLOCK } from "./blocks.ts";
 
 export { ABI_VERSION, MAX_STAMP, ModuleError } from "./abi.ts";
@@ -518,9 +518,7 @@ export class WasmEngine<A extends Samples> {
   static create(module: WebAssembly.Module, patch: Uint8Array, rate: number, format: "binary64", output?: Output): WasmEngine<Float64Array>;
   static create(module: WebAssembly.Module, patch: Uint8Array, rate: number, format: Binary32Format, output?: Output): WasmEngine<Float32Array>;
   static create(module: WebAssembly.Module, patch: Uint8Array, rate: number, format: RenderFormat, output: Output = RAW_OUTPUT): WasmEngine<Float64Array> | WasmEngine<Float32Array> {
-    if (!Number.isInteger(rate) || rate < 0 || rate > 0xff_ff_ff_ff) {
-      throw new RangeError(`the sample rate must be a whole number of hertz, not ${String(rate)}`);
-    }
+    const hertz = sampleRate(rate);
     const exports = readExports(instantiate(module));
     return guarded(() => {
       const tooLarge = patchTooLarge(patch.length, exports.maxPatchBytes());
@@ -536,7 +534,7 @@ export class WasmEngine<A extends Samples> {
       // then read `memory.buffer`.
       const input = exports.input(patch.length);
       new Uint8Array(exports.memory.buffer, input, patch.length).set(patch);
-      if (!succeeded("engine_load", exports.load(rate, RENDER_FORMATS.indexOf(format)))) {
+      if (!succeeded("engine_load", exports.load(hertz, RENDER_FORMATS.indexOf(format)))) {
         throw new PatchError(explanation(exports));
       }
       return format === "binary64" ? new WasmEngine<Float64Array>(exports, BINARY64) : new WasmEngine<Float32Array>(exports, BINARY32);

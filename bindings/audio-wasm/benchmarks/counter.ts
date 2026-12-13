@@ -2,7 +2,7 @@
 // ffi.rs), and reading how many WebAssembly instructions each call executed. The
 // instrumented module computes exactly what the module computes (test/benchmarks/counter.test.ts
 // renders every conformance case through both): only the counter is added.
-import { NO_HANDLE, RAMP_GIVEN, boxId, explanation, nameFits, patchTooLarge, readExports, stamp, succeeded, type Exports } from "../ts/abi.ts";
+import { NO_HANDLE, RAMP_GIVEN, boxId, explanation, nameFits, patchTooLarge, readExports, sampleRate, stamp, succeeded, type Exports } from "../ts/abi.ts";
 import { RENDER_FORMATS, type RenderFormat } from "../ts/engine.ts";
 import { COUNTER, instrument } from "@poyetik/wasm-build/instrument";
 
@@ -81,6 +81,8 @@ export class CountedInstance {
    * Loads `patch` at `rate` hertz to render in `format` (parsing it and building its plan)
    * and returns the WebAssembly instructions `engine_input` and `engine_load` executed (the
    * copy of the patch into the module memory is JavaScript, not counted).
+   * @throws {RangeError} when `rate` is not a whole number of hertz that fits 32 bits
+   * ({@link sampleRate}), before the module sees it.
    * @throws {CountError} when the patch is longer than the module reads, before it is
    * written, with the engine's explanation when it refuses the patch, or when the counter is
    * not an i64.
@@ -88,6 +90,7 @@ export class CountedInstance {
    * refusal lies outside the module memory.
    */
   load(patch: Uint8Array, rate: number, format: RenderFormat): bigint {
+    const hertz = sampleRate(rate);
     const tooLarge = patchTooLarge(patch.length, this.#exports.maxPatchBytes());
     if (tooLarge !== undefined) {
       throw new CountError(`the engine refused the patch: ${tooLarge}`);
@@ -96,7 +99,7 @@ export class CountedInstance {
     const instructions = this.#counted(() => {
       const address = this.#exports.input(patch.length);
       new Uint8Array(this.#exports.memory.buffer, address, patch.length).set(patch);
-      loaded = this.#exports.load(rate, RENDER_FORMATS.indexOf(format));
+      loaded = this.#exports.load(hertz, RENDER_FORMATS.indexOf(format));
     });
     if (!succeeded("engine_load", loaded)) {
       throw new CountError(`the engine refused the patch: ${new TextDecoder().decode(explanation(this.#exports))}`);

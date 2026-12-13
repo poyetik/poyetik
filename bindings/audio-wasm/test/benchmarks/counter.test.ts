@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { CountedInstance, CountError, countedEngine, countedModule } from "../../benchmarks/counter.ts";
+import { DRIVEN_FRAME_FLOOR } from "../../benchmarks/suite.ts";
 import { instrument } from "@poyetik/wasm-build/instrument";
 import { ModuleError, RENDER_FORMATS, WasmEngine } from "../../ts/engine.ts";
 import { interleave, interleave64, renderHash, STRICT } from "../../ts/hash.ts";
@@ -90,14 +91,15 @@ describe("CountedInstance", () => {
     expect(steady.blockSize).toBe(64);
     const costliest = perBlock(steady, 8).reduce((most, count) => (count > most ? count : most), 0n);
     // A driven frame tunes (a division and a floor at least, spec/benchmarks.md), which the
-    // steady body does once a block: dearer by at least 2 instructions a frame, 128 a block.
+    // steady body does once a block: dearer by at least DRIVEN_FRAME_FLOOR instructions a
+    // frame.
     const ramped = fresh();
     ramped.ramp({ box: 1, name: "frequency", value: 880, microseconds: 1_000_000n });
-    expect(perBlock(ramped, 8).filter((count) => count < costliest + 2n * 64n)).toStrictEqual([]);
+    expect(perBlock(ramped, 8).filter((count) => count < costliest + DRIVEN_FRAME_FLOOR * 64n)).toStrictEqual([]);
     // A step in the middle of block 5 leaves blocks 0 to 4 steady and drives block 5.
     const stepped = fresh();
     stepped.ramp({ box: 1, name: "frequency", value: 880, microseconds: 0n, frame: 5n * 64n + 32n });
-    expect(perBlock(stepped, 6).map((count) => count >= costliest + 2n * 64n)).toStrictEqual([false, false, false, false, false, true]);
+    expect(perBlock(stepped, 6).map((count) => count >= costliest + DRIVEN_FRAME_FLOOR * 64n)).toStrictEqual([false, false, false, false, false, true]);
   });
 
   test("refuses a parameter with the engine's words, and a change the engine refuses", () => {
@@ -184,6 +186,28 @@ describe("CountedInstance", () => {
     expect(() => {
       instance.ramp({ box: 1, name: "frequency", value: 880, microseconds: 1000n });
     }).toThrow(new ModuleError("engine_change returned 2, not 1 (succeeded) or 0 (refused)"));
+  });
+
+  test("dies on an explanation of a refused change outside the module memory, naming it", () => {
+    const functions = engineFunctions().map((func) =>
+      func.name === "engine_change" ? { ...func, body: { i32: 0 } } : func.name === "engine_param" ? { ...func, body: { i32: 7 } } : func.name === "engine_message_ptr" ? { ...func, body: { i32: 65_535 } } : func.name === "engine_message_len" ? { ...func, body: { i32: 3 } } : func,
+    );
+    const instance = new CountedInstance(countedModule(handMadeBytes({ memory: true, functions })));
+    instance.load(SINE_PATCH, 48_000, "binary64-as-binary32");
+    expect(() => {
+      instance.ramp({ box: 1, name: "frequency", value: 880, microseconds: 1000n });
+    }).toThrow(new ModuleError("engine_message_ptr returned 65535 and engine_message_len 3: an explanation outside the memory"));
+  });
+
+  test("loads only a sample rate the C interface carries, refused as WasmEngine.create refuses it, before the module sees it", () => {
+    // engine_input and engine_load trap: reaching either is a trap, never the refusal.
+    const functions = engineFunctions().map((func) => (func.name === "engine_input" || func.name === "engine_load" ? { ...func, body: "trap" as const } : func));
+    const instance = new CountedInstance(countedModule(handMadeBytes({ memory: true, functions })));
+    for (const rate of [48_000.5, 2 ** 32 + 8000, -1]) {
+      const refused = new RangeError(`the sample rate must be a whole number of hertz, not ${String(rate)}`);
+      expect(() => instance.load(SINE_PATCH, rate, "binary64-as-binary32")).toThrow(refused);
+      expect(() => WasmEngine.create(counted(), SINE_PATCH, rate, "binary64-as-binary32")).toThrow(refused);
+    }
   });
 
   test("refuses a patch with the engine's words", () => {
