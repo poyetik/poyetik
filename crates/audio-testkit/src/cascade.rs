@@ -38,7 +38,7 @@ pub struct TestBox {
 }
 
 /// An event the host gives a box, at a frame.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 pub struct Event {
     /// The frame it acts at.
     pub frame: u64,
@@ -50,8 +50,8 @@ pub struct Event {
     pub value: f64,
 }
 
-/// A message a box received.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// A message a box received; two are equal when their fields are, the value by its bits.
+#[derive(Debug, Clone, Copy)]
 pub struct Received {
     /// The frame it acted at.
     pub frame: u64,
@@ -62,12 +62,34 @@ pub struct Received {
 }
 
 /// What the reference rendered: the messages each box received, in order, and its samples.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Two traces are equal when they hold the same messages and the same samples bit for bit, a
+/// zero's sign included, the project's identity rule.
+#[derive(Debug, Clone)]
 pub struct Trace {
     /// For each box, the messages it received, in the order it received them.
     pub received: Vec<Vec<Received>>,
     /// For each box, its sample at each frame.
     pub samples: Vec<Vec<f64>>,
+}
+
+impl PartialEq for Received {
+    fn eq(&self, other: &Self) -> bool {
+        (self.frame, self.inlet, self.value.to_bits())
+            == (other.frame, other.inlet, other.value.to_bits())
+    }
+}
+
+impl PartialEq for Trace {
+    fn eq(&self, other: &Self) -> bool {
+        /// A box's samples, by their bits.
+        fn bits(samples: &[Vec<f64>]) -> impl Iterator<Item = Vec<u64>> + '_ {
+            samples
+                .iter()
+                .map(|frames| frames.iter().map(|sample| sample.to_bits()).collect())
+        }
+        self.received == other.received && bits(&self.samples).eq(bits(&other.samples))
+    }
 }
 
 /// Why the reference refuses a graph or its events.

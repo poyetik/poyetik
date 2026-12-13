@@ -320,3 +320,58 @@ fn refuses_box_by_box_every_backward_or_missing_cable_and_event_before_it_render
         Err(CascadeError::PastTheEnd { index: 1 })
     );
 }
+
+#[test]
+fn tells_traces_apart_by_the_bits_of_their_values() {
+    // A zero's sign tells two messages and two samples apart, and a NaN equals itself.
+    let received = |value: f64| Received {
+        frame: 3,
+        inlet: 1,
+        value,
+    };
+    let trace = |message: f64, sample: f64| Trace {
+        received: vec![vec![received(message)]],
+        samples: vec![vec![0.5_f64, sample]],
+    };
+    assert_eq!(
+        received(f64::NAN),
+        received(f64::NAN),
+        "a NaN equals itself"
+    );
+    assert_ne!(received(0.0_f64), received(-0.0_f64), "a zero's sign");
+    assert_ne!(
+        received(0.0_f64),
+        Received {
+            frame: 4,
+            ..received(0.0_f64)
+        },
+        "another frame"
+    );
+    assert_ne!(
+        received(0.0_f64),
+        Received {
+            inlet: 2,
+            ..received(0.0_f64)
+        },
+        "another inlet"
+    );
+    assert_eq!(trace(f64::NAN, f64::NAN), trace(f64::NAN, f64::NAN), "NaNs");
+    assert_ne!(
+        trace(0.0_f64, 0.0_f64),
+        trace(-0.0_f64, 0.0_f64),
+        "a message"
+    );
+    assert_ne!(
+        trace(0.0_f64, 0.0_f64),
+        trace(0.0_f64, -0.0_f64),
+        "a sample"
+    );
+    assert_ne!(
+        trace(0.0_f64, 0.0_f64),
+        Trace {
+            samples: vec![vec![0.5_f64, 0.0_f64], vec![]],
+            ..trace(0.0_f64, 0.0_f64)
+        },
+        "a box more"
+    );
+}
