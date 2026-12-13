@@ -257,20 +257,22 @@ describe("the bench page's timing", () => {
   /**
    * A fake engine of one channel, the patch it was made for named, that renders the sum of
    * the values stamped on it so far for box 1's frequency at every frame, so that a drive
-   * changes what it renders only through the handle it resolved.
+   * changes what it renders only through the handle it resolved; of blocks of `blockSize`
+   * frames (64 unless given), each frame a change is stamped at pushed to `frames`.
    */
-  const driven = (patch: string, made: string[]) => {
+  const driven = (patch: string, made: string[], blockSize = 64, frames: bigint[] = []) => {
     made.push(patch);
     let sum = 0;
     return {
       channels: 1,
-      blockSize: 64,
+      blockSize,
       render: (outputs: Float32Array[]): void => {
         outputs[0]?.fill(sum + 1);
       },
       param: (box: number, name: Uint8Array): string => `${String(box)} ${new TextDecoder().decode(name)}`,
       // Only a change of the parameter the timing resolved counts.
-      change: (handle: string, _frame: bigint, value: number): void => {
+      change: (handle: string, frame: bigint, value: number): void => {
+        frames.push(frame);
         sum += handle === "1 frequency" ? value : 0;
       },
     };
@@ -297,6 +299,22 @@ describe("the bench page's timing", () => {
     // before their quanta: 220 + 880 + 220 + 880.
     expect(watched.heard).toStrictEqual(Array.from({ length: 128 }, () => 2201));
     expect(watched.steady).toStrictEqual(Array.from({ length: 128 }, () => 1));
+  });
+
+  test.each(ENGINE_BLOCKS)("steps the timed engines at the middle of each of their own blocks, never of a block it assumes, with blocks of %i frames", (blockSize) => {
+    const made: string[] = [];
+    const frames: bigint[] = [];
+    // Eight blocks, a whole number of 128-frame quanta at every engine block.
+    const watched = timeWatched(1, steps(2), 8, 8000, (patch) => driven(patch, made, blockSize, patch === "timed" ? frames : []), {
+      kind: "steps",
+      box: 1,
+      name: "frequency",
+      values: [220, 880],
+    });
+    expect(watched.stamped).toStrictEqual([8]);
+    // The warm-up run, then the timed one, each stamped at the middle of its blocks 0 to 7.
+    const middles = [0, 1, 2, 3, 4, 5, 6, 7].map((block) => BigInt(block * blockSize + blockSize / 2));
+    expect(frames).toStrictEqual([...middles, ...middles]);
   });
 
   test("times a steady setting with nothing stamped and nothing watched", () => {

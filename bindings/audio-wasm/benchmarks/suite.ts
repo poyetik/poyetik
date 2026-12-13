@@ -47,7 +47,11 @@ export interface Driven extends BoxSetting {
  * patch holding it, minus those of the same blocks of the same patch without it. So it
  * counts the box's `process` and what the plan does for it each block (gathering its
  * inputs, copying its outputs), which is what a patch pays for it. Steady or driven by its
- * kind, so that every consumer switches over both and none can ignore the drive.
+ * kind: a consumer that gives each benchmark its drive does not compile without the driven
+ * kind (test/types/). The type does not hold a consumer that reads the patch alone, which
+ * the steady and the driven kinds share: such a consumer would time a driven setting by its
+ * steady body, and each timing of the suite is held instead by its own tests, the stamp
+ * control of the bench page and the exact counts of each setting.
  */
 export type BoxBenchmark = Steady | Driven;
 

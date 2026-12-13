@@ -13,7 +13,7 @@ const FIXTURES = fileURLToPath(new URL("types/", import.meta.url));
 // which took 0.6 to 1.5 s plain on a loaded 10-core Mac, alone or beside the package's
 // other files, and more on a loaded machine (Vitest's default is 5 s). 60 s leaves a
 // margin of 40 times the slowest plain run.
-test("only a node created with the marker channel can be captured from the start of its engine, a node offers what its stage's mode sets live, its refusals heard, a loaded patch's stage is the copy of its mode, and a render quantum is no literal", () => {
+test("only a node created with the marker channel can be captured from the start of its engine, a node offers what its stage's mode sets live, its refusals heard, a loaded patch's stage is the copy of its mode, a render quantum is no literal, and a box benchmark's drive is given for its driven kind as well as its steady one", () => {
   const config = ts.getParsedCommandLineOfConfigFile(fileURLToPath(new URL("../tsconfig.json", import.meta.url)), {}, {
     ...ts.sys,
     onUnRecoverableConfigFileDiagnostic: () => undefined,
@@ -28,8 +28,11 @@ test("only a node created with the marker channel can be captured from the start
   );
   // TS2345: an argument not assignable to the parameter; TS2322: a value not assignable to
   // the type; TS2339: no such property; TS2554: another number of arguments than an overload
-  // naming its type parameter takes.
+  // naming its type parameter takes; TS2366: a function lacking a return for a case of its
+  // switch.
   expect(reported).toStrictEqual({
+    "benchmark-both-kinds.ts": [],
+    "benchmark-steady-only.ts": [2366],
     "explicit-mode-without-output.ts": [2554, 2554],
     "extra-field.ts": [2339, 2339],
     "look-alike.ts": [2345],
