@@ -6111,7 +6111,8 @@ fn refuses_a_live_vector_it_cannot_render() {
     // settings out of range, a change the limiter refuses, a maximum lookahead the engine
     // refuses, a sample rate out of its range, a change of both kinds or of neither, a
     // parameter of no box of the patch by its box and by its name, a parameter's change past
-    // its block, a field written `null`, each JSON object written as an array of its fields
+    // its block, two changes at one block with the second refused, a field written `null`
+    // (a parameter's change among them), each JSON object written as an array of its fields
     // (which a derived struct would take, and every other reader refuses), an unreadable
     // vector, and no hashes beside it (its patch:
     // `refuses_a_live_vector_of_a_patch_missing_or_of_no_case`).
@@ -6175,6 +6176,17 @@ fn refuses_a_live_vector_it_cannot_render() {
         (
             LIVE.replace("\"frequency\"", "\"pitch\""),
             "invalid conf/live.json: change 1 at block 2: a change of a parameter of no box of the patch, \"pitch\" of box 1",
+        ),
+        (
+            // Two changes at one block, the second refused: named by its own index, 1, which
+            // neither its block (0) nor the first change at that block (0) gives.
+            LIVE.replace("\"block\":1,\"limiter\"", "\"block\":0,\"limiter\"")
+                .replace("\"block\":2,\"param\":{\"box\":1", "\"block\":0,\"param\":{\"box\":9"),
+            "invalid conf/live.json: change 1 at block 0: a change of a parameter of no box of the patch, \"frequency\" of box 9",
+        ),
+        (
+            LIVE.replace("\"param\":{\"box\":1,\"name\":\"frequency\",\"frame\":5,\"value\":1000,\"ramp\":500}", "\"param\":null"),
+            "invalid conf/live.json: invalid type: null, expected a parameter's change: a JSON object with box, name, frame, value and optionally ramp at line 5 column 27",
         ),
         (
             LIVE.replace("\"frame\":5", "\"frame\":64"),
