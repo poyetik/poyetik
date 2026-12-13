@@ -2,7 +2,9 @@
 //! worked out by hand from decision 4 of `spec/engine-design.md`, on graphs small enough to
 //! follow, one of which tells depth-first delivery from breadth-first.
 
-use super::{Cable, CascadeError, Event, Received, TestBox, Trace, reference};
+use super::{Cable, CascadeError, Event, Received, TestBox, Trace, queued, reference};
+use core::num::NonZeroU64;
+use proptest::prelude::*;
 
 /// A box that relays each message it receives `sends` times and emits nothing of itself.
 fn relay(sends: u8, cables: &[(usize, u8)]) -> TestBox {
@@ -187,5 +189,134 @@ fn refuses_an_event_at_or_past_the_last_frame_it_renders() {
     assert_eq!(
         reference(&[relay(0, &[])], &[event(1, 0, 0, 1.0)], 2).map(|trace| trace.samples),
         Ok(samples(&[&[0.0_f64, 1.0_f64]]))
+    );
+}
+
+/// A block of `frames` frames.
+fn block(frames: u64) -> NonZeroU64 {
+    NonZeroU64::new(frames).expect("a block of at least one frame")
+}
+
+/// A graph of up to five test boxes, each relaying 0 to 2 times, emitting every 1 to 4
+/// frames or not, its cables (up to 3) to later boxes only, on inlet 0 or 1.
+fn graphs() -> impl Strategy<Value = Vec<TestBox>> {
+    (1_usize..=5).prop_flat_map(|count| {
+        proptest::collection::vec(
+            (
+                0_u8..=2,
+                proptest::option::of(1_u32..=4),
+                proptest::collection::vec((0_usize..8, 0_u8..=1), 0..=3),
+            ),
+            count,
+        )
+        .prop_map(move |raw| {
+            raw.into_iter()
+                .enumerate()
+                .map(|(from, (sends, every, cables))| {
+                    let later = count
+                        .checked_sub(from)
+                        .and_then(|left| left.checked_sub(1))
+                        .expect("a box of the graph");
+                    TestBox {
+                        sends,
+                        emits_every: every.and_then(core::num::NonZeroU32::new),
+                        cables: if later == 0 {
+                            Vec::new()
+                        } else {
+                            cables
+                                .into_iter()
+                                .map(|(offset, inlet)| Cable {
+                                    to: from
+                                        .checked_add(1)
+                                        .and_then(|next| {
+                                            next.checked_add(offset.checked_rem(later)?)
+                                        })
+                                        .expect("a later box"),
+                                    inlet,
+                                })
+                                .collect()
+                        },
+                    }
+                })
+                .collect()
+        })
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
+
+    /// The order-equivalence of `spec/engine-design.md`'s decision 4 as the engine will
+    /// deliver: box by box, each handling its messages by frame and then by their path in
+    /// the cascade, renders and hears what immediate depth-first recursion does, at every
+    /// block.
+    #[test]
+    fn delivers_box_by_box_what_depth_first_recursion_delivers_at_every_block(
+        boxes in graphs(),
+        raw in proptest::collection::vec((0_u64..40, 0_usize..5, 0_u8..=1, 0_u8..8), 0..8),
+        frames in 40_u64..=48,
+        frames_a_block in proptest::sample::select(vec![1_u64, 2, 3, 5, 8, 16, 64]),
+    ) {
+        let events: Vec<Event> = raw
+            .into_iter()
+            .map(|(frame, to, inlet, value)| event(frame, to.checked_rem(boxes.len()).expect("a graph of at least one box"), inlet, f64::from(value)))
+            .collect();
+        prop_assert_eq!(queued(&boxes, &events, frames, block(frames_a_block)), reference(&boxes, &events, frames));
+    }
+}
+
+#[test]
+fn renders_the_worked_orders_box_by_box_at_any_block() {
+    let boxes = [
+        relay(2, &[(1, 0), (2, 0)]),
+        relay(1, &[(2, 1)]),
+        relay(0, &[]),
+    ];
+    for frames_a_block in [1, 3] {
+        assert_eq!(
+            queued(&boxes, &[event(0, 0, 0, 1.0)], 2, block(frames_a_block))
+                .map(|trace| trace.received),
+            Ok(vec![
+                vec![at(0, 0, 1.0)],
+                vec![at(0, 0, 11.0), at(0, 0, 12.0)],
+                vec![
+                    at(0, 1, 111.0),
+                    at(0, 0, 11.0),
+                    at(0, 1, 121.0),
+                    at(0, 0, 12.0)
+                ],
+            ]),
+            "{frames_a_block}"
+        );
+    }
+}
+
+#[test]
+fn refuses_box_by_box_every_backward_or_missing_cable_and_event_before_it_renders() {
+    let one = block(4);
+    for to in [0, 1] {
+        // Refused though no message takes it: the graph is checked whole.
+        assert_eq!(
+            queued(&[relay(0, &[]), relay(0, &[(to, 0)])], &[], 1, one),
+            Err(CascadeError::Backward { from: 1, to }),
+            "{to}"
+        );
+    }
+    assert_eq!(
+        queued(&[relay(1, &[(1, 0)])], &[], 1, one),
+        Err(CascadeError::NoBox { to: 1 })
+    );
+    assert_eq!(
+        queued(&[relay(0, &[])], &[event(0, 1, 0, 1.0)], 1, one),
+        Err(CascadeError::NoBox { to: 1 })
+    );
+    assert_eq!(
+        queued(
+            &[relay(0, &[(0, 0)])],
+            &[event(0, 0, 0, 1.0), event(2, 0, 0, 1.0)],
+            2,
+            one
+        ),
+        Err(CascadeError::PastTheEnd { index: 1 })
     );
 }

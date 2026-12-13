@@ -4,6 +4,8 @@
 //! depth-first recursion, the order decision 4 states. The engine, which processes a block box by box,
 //! cannot deliver that way (a receiver has not yet computed the frames before a message); the
 //! order-equivalence law (#12 step 15) holds its render and each box's messages to this one.
+//! [`queued`] delivers as the engine will, and a law holds it to [`reference()`] over random
+//! graphs and blocks.
 //!
 //! A test box keeps the sum of the values it received, which is its sample at each frame once
 //! the messages of that frame have reached it. On each message it relays `sends` messages,
@@ -13,7 +15,7 @@
 //! message took, so that an order shows in what a box received.
 
 use alloc::vec::Vec;
-use core::num::NonZeroU32;
+use core::num::{NonZeroU32, NonZeroU64};
 
 /// A cable from a test box's one outlet to a later box's inlet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +138,154 @@ pub fn reference(boxes: &[TestBox], events: &[Event], frames: u64) -> Result<Tra
     Ok(Trace { received, samples })
 }
 
+/// The render of [`reference()`], delivered as the engine will.
+///
+/// Block by block, box by box in the graph's order, each box handling the messages of each frame before computing it, in the
+/// order of their path in the cascade, a key of which each send extends its parent's.
+///
+/// # Errors
+///
+/// As [`reference()`], every cable and event checked before rendering, whether a message takes
+/// it or not.
+pub fn queued(
+    boxes: &[TestBox],
+    events: &[Event],
+    frames: u64,
+    block: NonZeroU64,
+) -> Result<Trace, CascadeError> {
+    if let Some(index) = events.iter().position(|event| event.frame >= frames) {
+        return Err(CascadeError::PastTheEnd { index });
+    }
+    for (from, spec) in boxes.iter().enumerate() {
+        for cable in &spec.cables {
+            if cable.to <= from {
+                return Err(CascadeError::Backward { from, to: cable.to });
+            }
+        }
+    }
+    let reached = boxes
+        .iter()
+        .flat_map(|spec| spec.cables.iter().map(|cable| cable.to));
+    if let Some(to) = reached
+        .chain(events.iter().map(|event| event.to))
+        .find(|&to| to >= boxes.len())
+    {
+        return Err(CascadeError::NoBox { to });
+    }
+    let mut nodes: Vec<Node<'_>> = boxes
+        .iter()
+        .map(|spec| Node {
+            spec,
+            sum: 0.0,
+            received: Vec::new(),
+            samples: Vec::new(),
+        })
+        .collect();
+    let mut start = 0;
+    while start < frames {
+        let end = frames.min(start.saturating_add(block.get()));
+        // The host's events of the block, each keyed first (0) by its place among those of its frame.
+        let mut pending: Vec<Pending> = events
+            .iter()
+            .enumerate()
+            .filter(|(_, event)| (start..end).contains(&event.frame))
+            .map(|(index, event)| {
+                let place = events
+                    .iter()
+                    .take(index)
+                    .filter(|earlier| earlier.frame == event.frame)
+                    .count();
+                Pending {
+                    to: event.to,
+                    frame: event.frame,
+                    key: alloc::vec![0, place],
+                    inlet: event.inlet,
+                    value: event.value,
+                }
+            })
+            .collect();
+        for (at, node) in nodes.iter_mut().enumerate() {
+            let (mut mine, rest): (Vec<Pending>, Vec<Pending>) =
+                pending.into_iter().partition(|message| message.to == at);
+            pending = rest;
+            mine.sort_by(|one, other| (one.frame, &one.key).cmp(&(other.frame, &other.key)));
+            let mut mine = mine.into_iter().peekable();
+            for frame in start..end {
+                while let Some(message) = mine.next_if(|message| message.frame == frame) {
+                    node.received.push(Received {
+                        frame,
+                        inlet: message.inlet,
+                        value: message.value,
+                    });
+                    node.sum += message.value;
+                    for send_index in 0..node.spec.sends {
+                        let value = relayed(message.value, send_index);
+                        let mut key = message.key.clone();
+                        key.push(usize::from(send_index));
+                        pending.extend(sent(node.spec, &key, frame, value));
+                    }
+                }
+                node.samples.push(node.sum);
+                if node
+                    .spec
+                    .emits_every
+                    .is_some_and(|every| frame.is_multiple_of(u64::from(every.get())))
+                {
+                    // Emitted after every cascade of the host's events at that frame (1), in box order.
+                    pending.extend(sent(node.spec, &[1, at], frame, node.sum));
+                }
+            }
+        }
+        start = end;
+    }
+    let (received, samples) = nodes
+        .into_iter()
+        .map(|node| (node.received, node.samples))
+        .unzip();
+    Ok(Trace { received, samples })
+}
+
+/// A message on its way to a later box, as [`queued`] holds it.
+struct Pending {
+    /// The box it reaches.
+    to: usize,
+    /// The frame it acts at.
+    frame: u64,
+    /// Its path in the cascade: its order among the messages of its frame.
+    key: Vec<usize>,
+    /// The inlet it reaches.
+    inlet: u8,
+    /// Its value.
+    value: f64,
+}
+
+/// The messages `value` makes down each cable of `spec`, in their order, the cable's place
+/// ending each one's key, after `key`.
+fn sent<'cables>(
+    spec: &'cables TestBox,
+    key: &'cables [usize],
+    frame: u64,
+    value: f64,
+) -> impl Iterator<Item = Pending> + 'cables {
+    spec.cables.iter().enumerate().map(move |(place, cable)| {
+        let mut path = key.to_vec();
+        path.push(place);
+        Pending {
+            to: cable.to,
+            frame,
+            key: path,
+            inlet: cable.inlet,
+            value,
+        }
+    })
+}
+
+/// The value of the `send_index`-th message a test box relays for one of `value`:
+/// `10 · value + 1 + send_index`, which tells the path a message took.
+fn relayed(value: f64, send_index: u8) -> f64 {
+    10.0_f64 * value + 1.0_f64 + f64::from(send_index)
+}
+
 /// A box of the graph as the reference runs it.
 struct Node<'graph> {
     /// What it is.
@@ -172,13 +322,7 @@ fn deliver(
     node.sum += value;
     let spec = node.spec;
     for send_index in 0..spec.sends {
-        send(
-            nodes,
-            to,
-            spec,
-            10.0 * value + 1.0 + f64::from(send_index),
-            frame,
-        )?;
+        send(nodes, to, spec, relayed(value, send_index), frame)?;
     }
     Ok(())
 }
