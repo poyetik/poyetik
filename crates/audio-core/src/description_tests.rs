@@ -1330,6 +1330,50 @@ fn writes_each_hidden_character_as_its_escape() {
     ));
 }
 
+/// Every code of a parameter's kind, of its curve and of the instantaneous response, swept
+/// over its whole byte: each known code read (its fields after it), each reserved one
+/// refused as reserved, every other as unknown, naming it, against the codes the box
+/// contract lists (section 4), written here apart from the reader.
+#[test]
+fn sorts_every_code_of_a_kind_a_curve_and_a_response() {
+    let ramp = 1000_u64.to_le_bytes();
+    let floor = 0.0_f64.to_bits().to_le_bytes();
+    let param = |kind: &[u8]| list(&[param_of("p", "x", [0.5_f64, -1.0_f64, 2.0_f64], kind)]);
+    for code in 0..=u8::MAX {
+        let response = match code {
+            0..=2 => None,
+            3 | 4 => Some(refused(Field::Response, Fault::Reserved(code))),
+            _ => Some(refused(Field::Response, Fault::Code(code))),
+        };
+        assert_eq!(refusal(2, &[code]), response, "response {code}");
+        // A kind's code, then the fields a continuous one defines: a linear curve, a ramp.
+        let kind = match code {
+            0 => [&[0, 0][..], &ramp].concat(),
+            _ => vec![code],
+        };
+        let kind_refused = match code {
+            0..=2 => None,
+            _ => Some(refused(param_at(0, Part::Kind), Fault::Code(code))),
+        };
+        assert_eq!(
+            refusal(7, &param(&kind)),
+            kind_refused,
+            "parameter kind {code}"
+        );
+        // A continuous kind's curve, then the fields it defines: an exponential's floor, a ramp.
+        let curve = match code {
+            0 => [&[0, 0][..], &ramp].concat(),
+            1 => [&[0, 1][..], &floor, &ramp].concat(),
+            _ => vec![0, code],
+        };
+        let curve_refused = match code {
+            0 | 1 => None,
+            _ => Some(refused(param_at(0, Part::Curve), Fault::Code(code))),
+        };
+        assert_eq!(refusal(7, &param(&curve)), curve_refused, "curve {code}");
+    }
+}
+
 #[test]
 fn reads_each_kind_of_parameter_and_its_fields() {
     let floor = 0.25_f64.to_bits();

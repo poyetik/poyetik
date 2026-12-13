@@ -1666,7 +1666,7 @@
       "column": "doing",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-07",
-      "updatedAt": "2026-12-12",
+      "updatedAt": "2026-12-13",
       "tasks": [
         {
           "title": "Engine design decisions, recorded before any code that depends on them: messages, event scheduling, feedback, polyphony, multichannel, rates, parallelism, hot swap, latency, state; including the Nyquist policy of oscillators, an exact integer phase accumulator, the output stage (headroom, non-finite samples), the input domain of boxes, and compiling, instantiating, parsing and building plans off the audio thread, or bounding and measuring what must stay there (the construction of the engine processor), hot swap included",
@@ -1917,7 +1917,7 @@
           "block": 6
         },
         {
-          "title": "Build-time declarations: each declaration a box or a subpatch makes for the plan's build (a parameter of the build-time kind, an audibility threshold, a count of modes) evaluated by one function of the math layer, which the plan and a compiled patch both call and never compute again, its result recorded in the plan (spec/engine-design.md, decision 25); a law that a plan and its compiled form compare their evaluated sets at an exact tie",
+          "title": "Build-time declarations: each declaration a box or a subpatch makes for the plan's build (a parameter of the build-time kind (if #12 step 49 defines it), an audibility threshold, a count of modes) evaluated by one function of the math layer, which the plan and a compiled patch both call and never compute again, its result recorded in the plan (spec/engine-design.md, decision 25); a law that a plan and its compiled form compare their evaluated sets at an exact tie",
           "done": false,
           "block": 7
         }
