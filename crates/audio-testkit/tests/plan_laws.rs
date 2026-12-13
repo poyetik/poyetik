@@ -48,6 +48,7 @@ mod tests {
     const PORT: PortSpec = PortSpec {
         name: Cow::Borrowed("x"),
         description: Cow::Borrowed("test port"),
+        kind: audio_core::PortKind::Signal,
     };
 
     /// Every box type through its virtual table: the instance type of a plan that names no

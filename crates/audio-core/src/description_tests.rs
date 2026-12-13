@@ -271,15 +271,16 @@ fn refuses_any_byte_after_the_last() {
 /// The port kinds reserved, as the box contract names them (section 4), each refused on an
 /// inlet and on an outlet as reserved, not as unknown (decided 2026-11-25: code 1 waits for
 /// #12 step 19, code 2 for #12 step 42; decided 2026-11-28: code 3, exact integers, waits for
-/// #12 step 19; decided 2026-11-30: code 4, physical ports, waits for #12 step 26).
+/// #12 step 19; decided 2026-11-30: code 4, physical ports, waits for #12 step 26; decided
+/// 2026-12-13: code 5, events, which built-in boxes have, waits for its payloads, #12 step 16).
 #[test]
 fn refuses_the_port_kinds_a_later_version_defines_as_reserved() {
     assert_eq!(
         RESERVED_PORT_KINDS,
-        [1, 2, 3, 4],
-        "discontinuities, spectral frames, exact integers, then physical ports"
+        [1, 2, 3, 4, 5],
+        "discontinuities, spectral frames, exact integers, physical ports, then events"
     );
-    for code in [1, 2, 3, 4] {
+    for code in [1, 2, 3, 4, 5] {
         let ports = list(&[port("in", "x", 0), port("later", "x", code)]);
         assert_eq!(
             refusal(5, &ports),
@@ -322,8 +323,8 @@ fn refuses_each_code_it_does_not_know() {
             "mode"
         );
     }
-    // 5, the first code past the reserved ones, and the last.
-    for code in [5, 255] {
+    // 6, the first code past the reserved ones, and the last.
+    for code in [6, 255] {
         let ports = list(&[port("in", "x", code)]);
         assert_eq!(
             refusal(5, &ports),
@@ -1603,5 +1604,13 @@ fn says_the_kind_of_a_parameter_it_refuses() {
         param_at(2, Part::Ramp).to_string(),
         "parameter 2, its ramp",
         "the ramp's part"
+    );
+}
+
+#[test]
+fn names_each_port_kind_in_one_word() {
+    assert_eq!(
+        [PortKind::Signal, PortKind::Event].map(|kind| kind.to_string()),
+        ["signal", "event"]
     );
 }

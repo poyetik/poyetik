@@ -36,10 +36,12 @@ pub const DAC: ObjectSpec = ObjectSpec::new::<Dac, 0>(
         PortSpec {
             name: Cow::Borrowed("left"),
             description: Cow::Borrowed("Left channel"),
+            kind: audio_core::PortKind::Signal,
         },
         PortSpec {
             name: Cow::Borrowed("right"),
             description: Cow::Borrowed("Right channel"),
+            kind: audio_core::PortKind::Signal,
         },
     ],
     &[],

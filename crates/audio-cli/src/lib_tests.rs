@@ -5403,6 +5403,7 @@ const NAN_AT: audio_core::ObjectSpec = audio_core::ObjectSpec::new::<NanAt, 1>(
     &[audio_core::PortSpec {
         name: Cow::Borrowed("out"),
         description: Cow::Borrowed("Silence, and a NaN at the frame given"),
+        kind: audio_core::PortKind::Signal,
     }],
     &[],
     audio_core::AlgorithmVersion::FIRST,

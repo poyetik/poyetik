@@ -22,6 +22,7 @@ use crate::{
 const PORT: PortSpec = PortSpec {
     name: Cow::Borrowed("x"),
     description: Cow::Borrowed("test port"),
+    kind: crate::PortKind::Signal,
 };
 
 /// The rate of these tests: a millisecond is 48 frames.

@@ -12,6 +12,7 @@ use core::fmt;
 use core::num::NonZeroU32;
 use core::ops::Deref;
 
+use crate::PortKind;
 use crate::host::Raw as _;
 use crate::math::ramp::bounded_ratio;
 use crate::math::{Constructor, Shown};
@@ -44,13 +45,15 @@ pub enum Capability {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_structs,
-    reason = "built by literal in every box crate while a built-in port is an audio signal alone: it gains its kind, through a constructor, with the first other kind a built-in box has (#12 step 19)"
+    reason = "a port of the box contract, built by literal in every box crate: a new field is a new minor version of the contract, which every box crate must revisit"
 )]
 pub struct PortSpec {
     /// Short name.
     pub name: Cow<'static, str>,
     /// What flows through the port.
     pub description: Cow<'static, str>,
+    /// What it carries: an audio signal, or events.
+    pub kind: PortKind,
 }
 
 /// Description of a parameter: its range and default value.

@@ -30,6 +30,7 @@ mod tests {
     const PORT: PortSpec = PortSpec {
         name: Cow::Borrowed("x"),
         description: Cow::Borrowed("test port"),
+        kind: audio_core::PortKind::Signal,
     };
 
     /// The ramp every change of the test asks for, in microseconds: 20 ms, the built-in

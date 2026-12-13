@@ -190,14 +190,28 @@ const fn default_ignorable(character: char) -> bool {
 /// What a port carries: its kind.
 ///
 /// Its code fixes the fields after it in a description (`spec/box-contract.md`, section 4).
-/// The one kind of this version is an audio signal, with no field; a later minor version
-/// adds a kind, every other code being refused: [`RESERVED_PORT_KINDS`] as reserved, the
-/// others as unknown.
+/// A description declares an audio signal alone, with no field; a later minor version adds a
+/// kind, every other code being refused: [`RESERVED_PORT_KINDS`] as reserved, the others as
+/// unknown. A built-in box also has event ports, which a description declares once their
+/// payloads are defined (#12 step 16).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PortKind {
     /// One sample per frame.
     Signal,
+    /// Events: values at frames, delivered in a fixed order (`spec/engine-design.md`,
+    /// decision 4). A parameter is an event inlet of its box.
+    Event,
+}
+
+/// The kind's name, as every message names it: the one place it is written.
+impl fmt::Display for PortKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Signal => "signal",
+            Self::Event => "event",
+        })
+    }
 }
 
 /// The codes of a port kind reserved for a later minor version of the box contract.
@@ -207,8 +221,9 @@ pub enum PortKind {
 /// for exact integers, a 64-bit integer per frame whose arithmetic wraps (decision 25,
 /// "Every built-in box opens into its definition"), defined with its leaves by #12 step 19,
 /// and 4 for physical ports, an effort and a flow or waves in a typed domain (decision 3,
-/// "Physical cables"), defined by #12 step 26.
-pub const RESERVED_PORT_KINDS: &[u8] = &[1, 2, 3, 4];
+/// "Physical cables"), defined by #12 step 26, and 5 for events, a built-in box's
+/// [`PortKind::Event`], whose payloads #12 step 16 defines.
+pub const RESERVED_PORT_KINDS: &[u8] = &[1, 2, 3, 4, 5];
 
 /// The codes of an instantaneous response reserved for a later minor version of the box
 /// contract.

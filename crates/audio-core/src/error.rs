@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::math::Shown;
-use crate::{Connection, NodeId, Patch, SampleRate};
+use crate::{Connection, NodeId, Patch, PortKind, SampleRate};
 
 /// Why a sample rate, a patch, a plan or an output stage was rejected.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,14 +41,18 @@ pub enum CoreError {
         /// The unknown parameter.
         name: String,
     },
-    /// A cable ends on a parameter of its box, which no outlet can feed until message
-    /// outlets exist (#12 step 15).
-    ParamCable {
-        /// The box.
-        node: NodeId,
-        /// The parameter.
-        name: String,
+    /// A cable joins a signal to events: an outlet of one kind to an inlet of the other, a
+    /// parameter being an event inlet (decided 2026-12-13).
+    Kinds {
+        /// The cable.
+        connection: Connection,
+        /// What its outlet carries.
+        outlet: PortKind,
+        /// What its inlet takes.
+        inlet: PortKind,
     },
+    /// A cable carries events, which a plan does not deliver yet (#12 step 15).
+    EventCable(Connection),
     /// A parameter value its range does not hold once flushed, or not a number.
     ParamOutOfRange {
         /// The box.
@@ -150,12 +154,18 @@ impl fmt::Display for CoreError {
             }
             Self::UnknownObject { node, kind } => write!(f, "{node}: unknown box type \"{kind}\""),
             Self::UnknownParam { node, name } => write!(f, "{node}: unknown parameter \"{name}\""),
-            Self::ParamCable { node, name } => {
-                write!(
-                    f,
-                    "{node}: a cable into parameter \"{name}\", which no outlet can feed yet"
-                )
-            }
+            Self::Kinds {
+                connection,
+                outlet,
+                inlet,
+            } => write!(
+                f,
+                "the cable from {connection} joins an outlet of kind {outlet} to an inlet of kind {inlet}"
+            ),
+            Self::EventCable(connection) => write!(
+                f,
+                "the cable from {connection} carries events, which this engine does not deliver yet"
+            ),
             Self::ParamOutOfRange {
                 node,
                 name,

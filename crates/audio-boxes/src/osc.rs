@@ -151,6 +151,7 @@ pub const OSC: ObjectSpec = ObjectSpec::new::<Osc, 1>(
     &[PortSpec {
         name: Cow::Borrowed("out"),
         description: Cow::Borrowed("The sine wave"),
+        kind: audio_core::PortKind::Signal,
     }],
     &[],
     AlgorithmVersion::FIRST,

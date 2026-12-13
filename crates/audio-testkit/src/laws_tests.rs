@@ -640,10 +640,12 @@ fn feeds_inputs_to_every_inlet_and_reads_every_outlet() {
         PortSpec {
             name: Cow::Borrowed("a"),
             description: Cow::Borrowed("a"),
+            kind: audio_core::PortKind::Signal,
         },
         PortSpec {
             name: Cow::Borrowed("b"),
             description: Cow::Borrowed("b"),
+            kind: audio_core::PortKind::Signal,
         },
     ];
     let spec = gain!(params: &[], inlets: &TWO, outlets: &TWO, |_, _| Fixture::SecondInlet);
@@ -785,11 +787,13 @@ static UNDOCUMENTED_PORT: [PortSpec; 2] = [
     PortSpec {
         name: Cow::Borrowed("x"),
         description: Cow::Borrowed(" "),
+        kind: audio_core::PortKind::Signal,
     },
 ];
 static EMPTY_PORT: [PortSpec; 1] = [PortSpec {
     name: Cow::Borrowed(""),
     description: Cow::Borrowed("x"),
+    kind: audio_core::PortKind::Signal,
 }];
 
 static SPACED_PORT: [PortSpec; 2] = [
@@ -797,19 +801,23 @@ static SPACED_PORT: [PortSpec; 2] = [
     PortSpec {
         name: Cow::Borrowed("in "),
         description: Cow::Borrowed("x"),
+        kind: audio_core::PortKind::Signal,
     },
 ];
 static BLANK_PORT: [PortSpec; 1] = [PortSpec {
     name: Cow::Borrowed(" "),
     description: Cow::Borrowed("x"),
+    kind: audio_core::PortKind::Signal,
 }];
 static HIDDEN_PORT: [PortSpec; 1] = [PortSpec {
     name: Cow::Borrowed("in\u{202e}"),
     description: Cow::Borrowed("x"),
+    kind: audio_core::PortKind::Signal,
 }];
 static LINES_PORT: [PortSpec; 1] = [PortSpec {
     name: Cow::Borrowed("x"),
     description: Cow::Borrowed("a\nb"),
+    kind: audio_core::PortKind::Signal,
 }];
 
 box_type!(DupParams, &DUP_PARAMS, |_, _| Fixture::Gain(1.0));

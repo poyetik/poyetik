@@ -197,7 +197,9 @@ mod tests {
         let port = |port: &audio_core::host::DescribedPort<'_>| {
             let kind = match port.kind() {
                 PortKind::Signal => 0_u8,
-                other => panic!("{other:?}: a kind this law does not write"),
+                other @ (PortKind::Event | _) => {
+                    panic!("{other:?}: a kind this law does not write")
+                }
             };
             [text(port.name()), text(port.description()), vec![kind]].concat()
         };

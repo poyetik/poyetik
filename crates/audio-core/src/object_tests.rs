@@ -1527,10 +1527,12 @@ static COUNTING: LazyLock<Spec> = LazyLock::new(|| {
         &[PortSpec {
             name: Cow::Borrowed("in"),
             description: Cow::Borrowed("a signal"),
+            kind: crate::PortKind::Signal,
         }],
         &[PortSpec {
             name: Cow::Borrowed("out"),
             description: Cow::Borrowed("a count"),
+            kind: crate::PortKind::Signal,
         }],
         &[],
         AlgorithmVersion::FIRST,
@@ -1582,10 +1584,12 @@ fn takes_its_parameters_and_instances_from_its_type() {
     const IN: PortSpec = PortSpec {
         name: Cow::Borrowed("in"),
         description: Cow::Borrowed("a signal"),
+        kind: crate::PortKind::Signal,
     };
     const OUT: PortSpec = PortSpec {
         name: Cow::Borrowed("out"),
         description: Cow::Borrowed("the signal"),
+        kind: crate::PortKind::Signal,
     };
     // Built at run time, not in a constant, so that the constructor runs in the tests.
     let spec = Spec::new(ObjectSpec::new::<Told, 1>(
@@ -1631,6 +1635,7 @@ fn holds_the_owned_texts_of_a_spec_loaded_at_run_time() {
     let port = |name: &str, description: &str| PortSpec {
         name: Cow::Owned(String::from(name)),
         description: Cow::Owned(String::from(description)),
+        kind: crate::PortKind::Signal,
     };
     let spec = Spec::new(ObjectSpec::loaded::<Told, 1>(
         String::from("loaded~"),

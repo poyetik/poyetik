@@ -15,7 +15,7 @@ use crate::host::{Delivered, Raw};
 use crate::{
     AlgorithmVersion, BLOCK_SIZE, Binary32, Binary64, Block, BoxInstance, Capability, Connection,
     CoreError, Create, Driven, Driving, Inlet, Node, NodeId, Object, ObjectSpec, ParamSpec, Patch,
-    Plan, PortSpec, Precision, Renderer, Sample, SampleRate, Spec, Typed, Values,
+    Plan, PortKind, PortSpec, Precision, Renderer, Sample, SampleRate, Spec, Typed, Values,
 };
 
 /// How these tests' plans hold their box instances: every box type through its virtual
@@ -26,6 +26,7 @@ type Virtual<S> = Box<dyn BoxInstance<S>>;
 const PORT: PortSpec = PortSpec {
     name: Cow::Borrowed("x"),
     description: Cow::Borrowed("test port"),
+    kind: PortKind::Signal,
 };
 
 /// The samples these tests read the bits of, in either precision, rendered as their own
@@ -278,6 +279,24 @@ const PASS: ObjectSpec = ObjectSpec::new::<Pass, 0>(
     AlgorithmVersion::FIRST,
 );
 
+/// An event port.
+const EVENTS: PortSpec = PortSpec {
+    name: Cow::Borrowed("e"),
+    description: Cow::Borrowed("test events"),
+    kind: PortKind::Event,
+};
+
+/// A box of an event inlet and an event outlet, whose cables a plan refuses until it delivers
+/// events.
+const RELAY: ObjectSpec = ObjectSpec::new::<Pass, 0>(
+    "relay~",
+    "events",
+    &[EVENTS],
+    &[EVENTS],
+    &[],
+    AlgorithmVersion::FIRST,
+);
+
 /// Outputs its level, which cannot be negative, with the smallest subnormal as default: a
 /// spec no real box should have, to show that defaults are flushed too.
 const LEVEL: ObjectSpec = ObjectSpec::new::<ConstLevel, 1>(
@@ -479,7 +498,7 @@ const HEAVY: ObjectSpec = ObjectSpec::new::<Heavy, 0>(
 );
 
 /// The box types these tests' plans are built from, made anew at each call.
-fn registry() -> [Spec; 13] {
+fn registry() -> [Spec; 14] {
     [
         Spec::new(HEAVY),
         Spec::new(COUNT),
@@ -490,6 +509,7 @@ fn registry() -> [Spec; 13] {
         Spec::new(MONO_OUT),
         Spec::new(RATE),
         Spec::new(PASS),
+        Spec::new(RELAY),
         Spec::new(LEVEL),
         Spec::new(NON_FINITE),
         Spec::new(HUGE),
@@ -986,25 +1006,54 @@ fn rejects_invalid_connections<S: Bits>() {
         }),
         "out~ has two inlets"
     );
-    // A cable into a parameter: by a name its box type has, refused until an outlet can feed
-    // one; by another, refused as the unknown parameter it names, as a value would be.
-    let into = || vec![node(1, "const~"), node(2, "const~")];
+    // A parameter is named: one its box type lacks is refused as unknown, as a value would be.
+    let into = || {
+        vec![
+            node(1, "const~"),
+            node(2, "const~"),
+            node(3, "relay~"),
+            node(4, "pass~"),
+        ]
+    };
     assert_eq!(
-        build::<S>(into(), vec![into_param(1, 0, 2, "value")]).map(|_| ()),
-        Err(CoreError::ParamCable {
-            node: NodeId(2),
-            name: String::from("value")
-        }),
-        "const~ has a parameter named value"
-    );
-    assert_eq!(
-        build::<S>(into(), vec![into_param(1, 0, 2, "level")]).map(|_| ()),
+        build::<S>(into(), vec![into_param(3, 0, 2, "level")]).map(|_| ()),
         Err(CoreError::UnknownParam {
             node: NodeId(2),
             name: String::from("level")
         }),
         "const~ has no parameter named level"
     );
+    // A cable joins two ports of one kind, a parameter being an event inlet: a signal into
+    // events or events into a signal is refused, naming both kinds, and a cable of events is
+    // refused until a plan delivers them.
+    let kinds = |cable: Connection, outlet, inlet| {
+        (
+            cable.clone(),
+            Err(CoreError::Kinds {
+                connection: cable,
+                outlet,
+                inlet,
+            }),
+        )
+    };
+    let events = |cable: Connection| (cable.clone(), Err(CoreError::EventCable(cable)));
+    for (cable, refused) in [
+        kinds(
+            into_param(1, 0, 2, "value"),
+            PortKind::Signal,
+            PortKind::Event,
+        ),
+        kinds(wire(1, 0, 3, 0), PortKind::Signal, PortKind::Event),
+        kinds(wire(3, 0, 4, 0), PortKind::Event, PortKind::Signal),
+        events(into_param(3, 0, 2, "value")),
+        events(wire(3, 0, 3, 0)),
+    ] {
+        assert_eq!(
+            build::<S>(into(), vec![cable.clone()]).map(|_| ()),
+            refused,
+            "{cable}"
+        );
+    }
 }
 
 fn rejects_cycles<S: Bits>() {

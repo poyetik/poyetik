@@ -92,6 +92,7 @@ mod tests {
             vec![PortSpec {
                 name: Cow::Owned(String::from("out")),
                 description: Cow::Owned(String::from("The ramp")),
+                kind: audio_core::PortKind::Signal,
             }],
             vec![],
             AlgorithmVersion::FIRST,

@@ -20,10 +20,12 @@ use sha2::{Digest, Sha256};
 const IN: PortSpec = PortSpec {
     name: Cow::Borrowed("in"),
     description: Cow::Borrowed("a signal"),
+    kind: audio_core::PortKind::Signal,
 };
 const OUT: PortSpec = PortSpec {
     name: Cow::Borrowed("out"),
     description: Cow::Borrowed("a signal"),
+    kind: audio_core::PortKind::Signal,
 };
 const GAIN: ParamSpec = audio_core::param!("gain", "gain", 0.5, 0.0, 1.0);
 

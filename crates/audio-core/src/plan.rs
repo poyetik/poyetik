@@ -20,7 +20,8 @@ use crate::drive::{Change, Drive, EventQuantum, ParamRef};
 use crate::math::{Lanes, add_two, sum_blocks};
 use crate::{
     BLOCK_SIZE, Binary64, Block, Capability, Connection, CoreError, Dispatch, DrivenValues,
-    ExecutionMode, Inlet, Node, NodeId, ObjectSpec, ParamValues, Patch, Sample, SampleRate, Spec,
+    ExecutionMode, Inlet, Node, NodeId, ObjectSpec, ParamValues, Patch, PortKind, Sample,
+    SampleRate, Spec,
 };
 
 /// One box instance in execution order, held as `I` ([`Dispatch`]), with its own input
@@ -278,14 +279,16 @@ fn resolve<'patch>(
     })
 }
 
-/// Checks that a cable joins existing ports, and returns the bus slot it reads and the inlet
-/// it ends on.
+/// Checks that a cable joins existing ports of one kind, and returns the bus slot it reads
+/// and the inlet it ends on; a parameter is an event inlet of its box (decided 2026-12-13).
 ///
 /// # Errors
 ///
 /// [`CoreError::UnknownNode`], [`CoreError::InvalidOutlet`] and [`CoreError::InvalidInlet`]
-/// for a box or a port it lacks; for a cable into a parameter, [`CoreError::UnknownParam`]
-/// when its box type has no parameter of that name, else [`CoreError::ParamCable`].
+/// for a box or a port it lacks, [`CoreError::UnknownParam`] for a parameter its box type
+/// lacks, [`CoreError::Kinds`] for a cable joining a signal to events, and
+/// [`CoreError::EventCable`] for one carrying events, which a plan does not deliver yet
+/// (#12 step 15).
 fn source_slot(
     connection: &Connection,
     nodes: &BTreeMap<NodeId, Resolved<'_>>,
@@ -296,40 +299,56 @@ fn source_slot(
     let to = nodes
         .get(&connection.to)
         .ok_or(CoreError::UnknownNode(connection.to))?;
-    if connection.outlet >= from.params.spec().outlets().len() {
-        return Err(CoreError::InvalidOutlet {
+    let outlet = from
+        .params
+        .spec()
+        .outlets()
+        .get(connection.outlet)
+        .ok_or(CoreError::InvalidOutlet {
             node: connection.from,
             outlet: connection.outlet,
-        });
-    }
+        })?
+        .kind;
     let inlet = match &connection.inlet {
-        Inlet::Port(inlet) => *inlet,
+        Inlet::Port(index) => {
+            to.params
+                .spec()
+                .inlets()
+                .get(*index)
+                .ok_or(CoreError::InvalidInlet {
+                    node: connection.to,
+                    inlet: *index,
+                })?
+                .kind
+        }
         Inlet::Param(name) => {
-            let node = connection.to;
-            let name = String::from(&**name);
-            return Err(
-                if to
-                    .params
-                    .spec()
-                    .params()
-                    .iter()
-                    .any(|param| param.name() == name.as_str())
-                {
-                    CoreError::ParamCable { node, name }
-                } else {
-                    CoreError::UnknownParam { node, name }
-                },
-            );
+            if !to
+                .params
+                .spec()
+                .params()
+                .iter()
+                .any(|param| param.name() == &**name)
+            {
+                return Err(CoreError::UnknownParam {
+                    node: connection.to,
+                    name: String::from(&**name),
+                });
+            }
+            PortKind::Event
         }
     };
-    if inlet >= to.params.spec().inlets().len() {
-        return Err(CoreError::InvalidInlet {
-            node: connection.to,
+    match (outlet, inlet, &connection.inlet) {
+        // In bounds: the outlet exists, so the slot is below the bus length.
+        (PortKind::Signal, PortKind::Signal, Inlet::Port(index)) => {
+            Ok((from.first_slot.saturating_add(connection.outlet), *index))
+        }
+        (PortKind::Event, PortKind::Event, _) => Err(CoreError::EventCable(connection.clone())),
+        (outlet, inlet, _) => Err(CoreError::Kinds {
+            connection: connection.clone(),
+            outlet,
             inlet,
-        });
+        }),
     }
-    // In bounds: the outlet exists, so the slot is below the bus length.
-    Ok((from.first_slot.saturating_add(connection.outlet), inlet))
 }
 
 /// Sorts boxes so that every box runs after the boxes feeding it (Kahn's algorithm,

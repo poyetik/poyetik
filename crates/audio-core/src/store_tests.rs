@@ -49,6 +49,7 @@ fn loaded(name: &str) -> Spec {
         vec![PortSpec {
             name: Cow::Owned(String::from("out")),
             description: Cow::Owned(String::from("silence")),
+            kind: crate::PortKind::Signal,
         }],
         vec![],
         AlgorithmVersion::FIRST,

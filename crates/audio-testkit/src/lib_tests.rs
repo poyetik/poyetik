@@ -11,12 +11,14 @@ use super::CountingAllocator;
 pub(crate) const IN: PortSpec = PortSpec {
     name: Cow::Borrowed("in"),
     description: Cow::Borrowed("a signal"),
+    kind: audio_core::PortKind::Signal,
 };
 
 /// The outlet of the boxes of the laws' tests.
 pub(crate) const OUT: PortSpec = PortSpec {
     name: Cow::Borrowed("out"),
     description: Cow::Borrowed("a signal"),
+    kind: audio_core::PortKind::Signal,
 };
 
 /// The test binary of this crate counts heap operations, like every box test binary must.

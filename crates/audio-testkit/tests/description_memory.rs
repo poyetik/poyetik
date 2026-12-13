@@ -665,6 +665,7 @@ mod tests {
                 .map(|index| PortSpec {
                     name: Cow::Owned(format!("p{index}")),
                     description: Cow::Borrowed("A port"),
+                    kind: audio_core::PortKind::Signal,
                 })
                 .collect()
         };

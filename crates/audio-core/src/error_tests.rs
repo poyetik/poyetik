@@ -6,7 +6,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::CoreError;
-use crate::{Connection, Inlet, NodeId};
+use crate::{Connection, Inlet, NodeId, PortKind};
 
 #[test]
 fn describes_every_error() {
@@ -116,11 +116,39 @@ fn describes_every_error_of_a_cable_by_its_end() {
             "the cable from box 1 outlet 0 to box 2 parameter \"frequency\" is listed twice",
         ),
         (
-            CoreError::ParamCable {
-                node: NodeId(6),
-                name: String::from("frequency"),
+            CoreError::Kinds {
+                connection: Connection {
+                    from: NodeId(1),
+                    outlet: 0,
+                    to: NodeId(6),
+                    inlet: Inlet::Param(Box::from("frequency")),
+                },
+                outlet: PortKind::Signal,
+                inlet: PortKind::Event,
             },
-            "box 6: a cable into parameter \"frequency\", which no outlet can feed yet",
+            "the cable from box 1 outlet 0 to box 6 parameter \"frequency\" joins an outlet of kind signal to an inlet of kind event",
+        ),
+        (
+            CoreError::Kinds {
+                connection: Connection {
+                    from: NodeId(3),
+                    outlet: 2,
+                    to: NodeId(4),
+                    inlet: Inlet::Port(1),
+                },
+                outlet: PortKind::Event,
+                inlet: PortKind::Signal,
+            },
+            "the cable from box 3 outlet 2 to box 4 inlet 1 joins an outlet of kind event to an inlet of kind signal",
+        ),
+        (
+            CoreError::EventCable(Connection {
+                from: NodeId(3),
+                outlet: 0,
+                to: NodeId(4),
+                inlet: Inlet::Port(0),
+            }),
+            "the cable from box 3 outlet 0 to box 4 inlet 0 carries events, which this engine does not deliver yet",
         ),
     ]);
 }
