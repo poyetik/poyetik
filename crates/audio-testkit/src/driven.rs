@@ -513,7 +513,7 @@ fn check_run<S: LawSample, const N: usize, const R: usize>(
 ) -> Result<(), String> {
     let expected = reference(makers.reference, spec, rate, input, run)?;
     let (rendered, operations) = driven(makers.engine, spec, rate, input, run)?;
-    let outlets = spec.outlets().len();
+    let outlets = spec.signal_outlets();
     if let Some((place, given, wanted)) = first(&rendered, &expected, outlets) {
         let wanted = named(wanted);
         let values = run.values_at::<R>(place);
@@ -571,7 +571,7 @@ fn check_created<S: LawSample, const N: usize>(
         })
     };
     let (created, given) = (render(&mut created)?, render(&mut given)?);
-    first(&created, &given, spec.outlets().len()).map_or(Ok(()), |(place, sample, wanted)| {
+    first(&created, &given, spec.signal_outlets()).map_or(Ok(()), |(place, sample, wanted)| {
         Err(format!(
             "an instance created with its values gives other bits than one created with the \
                  defaults, then given them, {} for {}, at {place}, with parameters {:?}",
@@ -596,7 +596,7 @@ fn check_precision<S: LawSample, const N: usize, const R: usize>(
     runs: &[Run<N>],
     held: &[(Motion, ParamValues)],
 ) -> Result<(), String> {
-    let blocks = BLOCKS.saturating_mul(spec.inlets().len());
+    let blocks = BLOCKS.saturating_mul(spec.signal_inlets());
     let inputs = [
         ("special inputs", special_input::<S, N>(blocks)),
         ("random inputs", random_input::<S, N>(blocks)),

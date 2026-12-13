@@ -108,7 +108,7 @@ fn check_case<S: LawSample, T: Dispatch<S, N> + 'static, const N: usize>(
             )
             .ok_or("no parameter set")?;
         let arrivals = arrivals::<N>(&inlets, state);
-        let input = input::<S, N>(spec.inlets().len(), state);
+        let input = input::<S, N>(spec.signal_inlets(), state);
         let driving = constant::<N>(values)?;
         let mut sides = [
             Side::for_block(spec, &arrivals),
@@ -211,7 +211,7 @@ impl<S: LawSample, const N: usize> Side<S, N> {
         let answers = usize::from(declared.per_event).saturating_mul(arrivals.len());
         let own = usize::from(declared.per_frame).saturating_mul(N);
         Self {
-            outputs: vec![[entry::<S>(); N]; spec.outlets().len()],
+            outputs: vec![[entry::<S>(); N]; spec.signal_outlets()],
             room: vec![Sent::UNWRITTEN; answers.saturating_add(own)],
             counts: vec![0; arrivals.len()],
             sent: Vec::with_capacity(answers.saturating_add(own)),

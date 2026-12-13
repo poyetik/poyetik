@@ -453,7 +453,7 @@ fn check_precision<S: LawSample>(spec: &Spec, blocks: usize) -> Result<(), Strin
 pub fn check_laws(spec: &Spec) -> Result<(), String> {
     let ((), _) = heap_operations_during(|| ())?;
     check_description(spec)?;
-    let blocks = BLOCKS.saturating_mul(spec.inlets().len());
+    let blocks = BLOCKS.saturating_mul(spec.signal_inlets());
     for precision in PRECISIONS {
         match precision {
             Precision::Binary64 => check_precision::<Binary64>(spec, blocks),

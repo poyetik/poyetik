@@ -2046,6 +2046,20 @@ impl ObjectSpec {
         list(&self.outlets)
     }
 
+    /// How many of its inlets carry a signal: the blocks its bodies are given, one per signal
+    /// inlet in inlet order, an event inlet having none (`spec/engine-design.md`, decision 25).
+    #[must_use]
+    pub fn signal_inlets(&self) -> usize {
+        signals_before(self.inlets(), usize::MAX)
+    }
+
+    /// How many of its outlets carry a signal: the blocks its bodies write, one per signal
+    /// outlet in outlet order, an event outlet having none (decision 25).
+    #[must_use]
+    pub fn signal_outlets(&self) -> usize {
+        signals_before(self.outlets(), usize::MAX)
+    }
+
     /// Parameters, in order: those of the type that creates its instances.
     #[must_use]
     pub const fn params(&self) -> &[ParamSpec] {
@@ -2071,9 +2085,9 @@ impl ObjectSpec {
 pub trait Object<S: Sample, const N: usize = BLOCK_SIZE>: Send + fmt::Debug {
     /// Processes one block.
     ///
-    /// `inputs` holds one block per inlet and `outputs` one block per outlet, in the
-    /// order declared by the box's [`ObjectSpec`]. Must not allocate or free memory, lock
-    /// or block.
+    /// `inputs` holds one block per signal inlet and `outputs` one block per signal outlet,
+    /// in the order declared by the box's [`ObjectSpec`]: an event port has no block
+    /// ([`ObjectSpec::signal_inlets`]). Must not allocate or free memory, lock or block.
     ///
     /// A box writes every sample of every outlet at every block: what `outputs` holds on
     /// entry is unspecified (`spec/engine-design.md`, decision 25), so that no box's bits
@@ -2245,6 +2259,16 @@ pub trait BoxInstance<S: Sample, const N: usize = BLOCK_SIZE>: Object<S, N> {
         let _: (&[crate::Arrival], &mut crate::Outbox<'_, N>) = (received, outbox);
         self.run_driven(inputs, outputs, values)
     }
+}
+
+/// How many of `ports` before the port `index` carry a signal: the place of that port's block
+/// among the blocks a body is given or writes, when it carries a signal (decision 25).
+pub(crate) fn signals_before(ports: &[PortSpec], index: usize) -> usize {
+    ports
+        .iter()
+        .take(index)
+        .filter(|port| port.kind == PortKind::Signal)
+        .count()
 }
 
 /// An instance of `K` parameters of the type `I`, tied to its box type ([`BoxInstance`]).

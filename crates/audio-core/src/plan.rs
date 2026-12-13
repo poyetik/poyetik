@@ -18,6 +18,7 @@ use core::iter;
 
 use crate::drive::{Change, Drive, EventQuantum, ParamRef};
 use crate::math::{Lanes, add_two, sum_blocks};
+use crate::object::signals_before;
 use crate::{
     BLOCK_SIZE, Binary64, Block, Capability, Connection, CoreError, Dispatch, DrivenValues,
     ExecutionMode, Inlet, Node, NodeId, ObjectSpec, ParamValues, Patch, PortKind, Sample,
@@ -339,9 +340,15 @@ fn source_slot(
     };
     match (outlet, inlet, &connection.inlet) {
         // In bounds: the outlet exists, so the slot is below the bus length.
-        (PortKind::Signal, PortKind::Signal, Inlet::Port(index)) => {
-            Ok((from.first_slot.saturating_add(connection.outlet), *index))
-        }
+        // An event port has no block (decision 25): a signal outlet's slot is its place among
+        // its box's signal outlets, a signal inlet's block its place among the signal inlets.
+        (PortKind::Signal, PortKind::Signal, Inlet::Port(index)) => Ok((
+            from.first_slot.saturating_add(signals_before(
+                from.params.spec().outlets(),
+                connection.outlet,
+            )),
+            signals_before(to.params.spec().inlets(), *index),
+        )),
         (PortKind::Event, PortKind::Event, _) => Err(CoreError::EventCable(connection.clone())),
         (outlet, inlet, _) => Err(CoreError::Kinds {
             connection: connection.clone(),
@@ -442,7 +449,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
         let mut bus_len = 0_usize;
         for node in patch.nodes() {
             let resolved = resolve(node, registry, bus_len)?;
-            bus_len = bus_len.saturating_add(resolved.params.spec().outlets().len());
+            bus_len = bus_len.saturating_add(resolved.params.spec().signal_outlets());
             // Ids are unique in a `Patch`: nothing is replaced.
             drop(nodes.insert(node.id, resolved));
         }
@@ -467,7 +474,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
         // Every id of the order is a resolved box: `remove` always finds it.
         for resolved in order.iter().filter_map(|id| nodes.remove(id)) {
             let id = resolved.node.id;
-            let inlets = resolved.params.spec().inlets().len();
+            let inlets = resolved.params.spec().signal_inlets();
             if resolved
                 .params
                 .spec()
@@ -491,7 +498,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             // covered per instantiation (#24 step 87): the refusal is the branch of
             // `created_or_unbuilt`, which is not generic, proven once for every instance type.
             // Its mapping runs once, so that it takes the box's values, never a copy.
-            let outlets = resolved.params.spec().outlets().len();
+            let outlets = resolved.params.spec().signal_outlets();
             instances.extend(created.map(|object| {
                 Running {
                     node: id,

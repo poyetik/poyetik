@@ -297,6 +297,17 @@ const RELAY: ObjectSpec = ObjectSpec::new::<Pass, 0>(
     AlgorithmVersion::FIRST,
 );
 
+/// A box of an event inlet before its signal inlet and an event outlet before its signal
+/// outlet, copying its one signal block: an event port has no block.
+const MIXED: ObjectSpec = ObjectSpec::new::<Pass, 0>(
+    "mixed~",
+    "signal and events",
+    &[EVENTS, PORT],
+    &[EVENTS, PORT],
+    &[],
+    AlgorithmVersion::FIRST,
+);
+
 /// Outputs its level, which cannot be negative, with the smallest subnormal as default: a
 /// spec no real box should have, to show that defaults are flushed too.
 const LEVEL: ObjectSpec = ObjectSpec::new::<ConstLevel, 1>(
@@ -498,7 +509,7 @@ const HEAVY: ObjectSpec = ObjectSpec::new::<Heavy, 0>(
 );
 
 /// The box types these tests' plans are built from, made anew at each call.
-fn registry() -> [Spec; 14] {
+fn registry() -> [Spec; 15] {
     [
         Spec::new(HEAVY),
         Spec::new(COUNT),
@@ -510,6 +521,7 @@ fn registry() -> [Spec; 14] {
         Spec::new(RATE),
         Spec::new(PASS),
         Spec::new(RELAY),
+        Spec::new(MIXED),
         Spec::new(LEVEL),
         Spec::new(NON_FINITE),
         Spec::new(HUGE),
@@ -2954,4 +2966,49 @@ fn reports_what_it_replaces_as_given_at_every_engine_block() {
         expected,
         "blocks of 441 frames"
     );
+}
+
+/// A box's event ports have no block (decision 25): `mixed~`'s signal inlet, after its event
+/// inlet, is its first input block, and its signal outlet, after its event outlet, its first
+/// output block and its one bus slot; a plan giving every port a block copies the event
+/// inlet's silence into the event outlet's slot, and reads the signal outlet's unwritten.
+fn gives_a_block_to_signal_ports_alone<S: Bits>() {
+    let mut plan = build::<S>(
+        vec![
+            with_param(node(1, "const~"), "value", 0.5),
+            node(2, "mixed~"),
+            node(3, "mono~"),
+        ],
+        vec![wire(1, 0, 2, 1), wire(2, 1, 3, 0)],
+    )
+    .expect("a valid patch");
+    assert_eq!(
+        plan.bus.len(),
+        2 * BLOCK_SIZE,
+        "a slot per signal outlet alone"
+    );
+    let first = plan
+        .instances
+        .iter()
+        .find(|instance| instance.node == NodeId(2));
+    assert_eq!(
+        first.map(|instance| (instance.inputs.len(), instance.outlets)),
+        Some((BLOCK_SIZE, 1)),
+        "mixed~: one input block, one output block"
+    );
+    let out = run(&mut plan, 1);
+    assert_eq!(
+        out.iter()
+            .flatten()
+            .map(|sample| sample.bits())
+            .collect::<Vec<_>>(),
+        vec![of::<S>(0.5).bits(); BLOCK_SIZE],
+        "the signal through mixed~"
+    );
+}
+
+#[test]
+fn gives_a_block_to_signal_ports_alone_in_either_precision() {
+    gives_a_block_to_signal_ports_alone::<Binary64>();
+    gives_a_block_to_signal_ports_alone::<Binary32>();
 }

@@ -62,7 +62,7 @@ pub fn fingerprint<I64: Dispatch<Binary64>, I32: Dispatch<Binary32>>(
 ) -> Option<String> {
     let mut hasher = Sha256::new();
     hasher.update(FINGERPRINT_BATTERY.to_le_bytes());
-    let blocks = BLOCKS.saturating_mul(spec.inlets().len());
+    let blocks = BLOCKS.saturating_mul(spec.signal_inlets());
     let random = seeded_signal(blocks);
     for precision in PRECISIONS {
         match precision {
@@ -151,9 +151,9 @@ pub fn run_blocks<S: BatterySample, E, const N: usize>(
 ) -> Result<Vec<Block<S, N>>, E> {
     let silence = [S::ZERO; N];
     let mut chunks = input.iter();
-    let mut inputs = vec![silence; spec.inlets().len()];
-    let mut outputs = vec![silence; spec.outlets().len()];
-    let mut rendered = Vec::with_capacity(blocks.saturating_mul(spec.outlets().len()));
+    let mut inputs = vec![silence; spec.signal_inlets()];
+    let mut outputs = vec![silence; spec.signal_outlets()];
+    let mut rendered = Vec::with_capacity(blocks.saturating_mul(spec.signal_outlets()));
     for _ in 0..blocks {
         for block in &mut inputs {
             *block = *chunks.next().unwrap_or(&silence);
