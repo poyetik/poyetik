@@ -1,11 +1,12 @@
 //! Tests of the engine core's errors and their descriptions.
 
+use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
 use super::CoreError;
-use crate::{Connection, NodeId};
+use crate::{Connection, Inlet, NodeId};
 
 #[test]
 fn describes_every_error() {
@@ -17,15 +18,6 @@ fn describes_every_error() {
         (
             CoreError::DuplicateNode(NodeId(2)),
             "box 2 is declared twice",
-        ),
-        (
-            CoreError::DuplicateConnection(Connection {
-                from: NodeId(1),
-                outlet: 0,
-                to: NodeId(2),
-                inlet: 1,
-            }),
-            "the cable from box 1 outlet 0 to box 2 inlet 1 is listed twice",
         ),
         (
             CoreError::TooManyNodes(70_000),
@@ -98,6 +90,43 @@ fn describes_every_error() {
             "cycle without delay: boxes in it or after it: box 1, box 9",
         ),
     ];
+    described(cases);
+}
+
+#[test]
+fn describes_every_error_of_a_cable_by_its_end() {
+    // A cable ends on an inlet by its index or on a parameter by its name, and says which.
+    described([
+        (
+            CoreError::DuplicateConnection(Connection {
+                from: NodeId(1),
+                outlet: 0,
+                to: NodeId(2),
+                inlet: Inlet::Port(1),
+            }),
+            "the cable from box 1 outlet 0 to box 2 inlet 1 is listed twice",
+        ),
+        (
+            CoreError::DuplicateConnection(Connection {
+                from: NodeId(1),
+                outlet: 0,
+                to: NodeId(2),
+                inlet: Inlet::Param(Box::from("frequency")),
+            }),
+            "the cable from box 1 outlet 0 to box 2 parameter \"frequency\" is listed twice",
+        ),
+        (
+            CoreError::ParamCable {
+                node: NodeId(6),
+                name: String::from("frequency"),
+            },
+            "box 6: a cable into parameter \"frequency\", which no outlet can feed yet",
+        ),
+    ]);
+}
+
+/// Asserts that each error reads as its message, and that no message repeats a word.
+fn described<const N: usize>(cases: [(CoreError, &str); N]) {
     for (error, message) in cases {
         assert_eq!(error.to_string(), message, "message of {error:?}");
         assert!(!repeats_a_word(message), "{message} repeats a word");

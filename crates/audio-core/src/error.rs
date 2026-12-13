@@ -41,6 +41,14 @@ pub enum CoreError {
         /// The unknown parameter.
         name: String,
     },
+    /// A cable ends on a parameter of its box, which no outlet can feed until message
+    /// outlets exist (#12 step 15).
+    ParamCable {
+        /// The box.
+        node: NodeId,
+        /// The parameter.
+        name: String,
+    },
     /// A parameter value its range does not hold once flushed, or not a number.
     ParamOutOfRange {
         /// The box.
@@ -142,6 +150,12 @@ impl fmt::Display for CoreError {
             }
             Self::UnknownObject { node, kind } => write!(f, "{node}: unknown box type \"{kind}\""),
             Self::UnknownParam { node, name } => write!(f, "{node}: unknown parameter \"{name}\""),
+            Self::ParamCable { node, name } => {
+                write!(
+                    f,
+                    "{node}: a cable into parameter \"{name}\", which no outlet can feed yet"
+                )
+            }
             Self::ParamOutOfRange {
                 node,
                 name,

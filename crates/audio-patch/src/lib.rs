@@ -27,7 +27,7 @@ use core::fmt;
 use core::marker::PhantomData;
 
 use audio_core::host::needs_escape;
-use audio_core::{Connection, CoreError, Node, NodeId, Patch};
+use audio_core::{Connection, CoreError, Inlet, Node, NodeId, Patch};
 use serde::de::{self, Deserialize, Deserializer, MapAccess, Visitor};
 use serde_derive::Deserialize;
 
@@ -40,7 +40,7 @@ pub const DRAFT_FORMAT: u32 = 2;
 
 /// The draft of [`DRAFT_FORMAT`] this crate reads, the latest: a document of another draft
 /// is refused ([`PatchError::OtherDraft`]).
-pub const DRAFT: u32 = 1;
+pub const DRAFT: u32 = 2;
 
 /// The documents a read accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,7 +220,7 @@ struct Document {
     /// Boxes, their values read as binary32.
     nodes: Vec<NodeDocument<f32>>,
     /// Cables.
-    connections: Vec<ConnectionDocument>,
+    connections: Vec<ConnectionDocument<PortIndex>>,
 }
 
 /// A patch document of [`DRAFT_FORMAT`], as written.
@@ -237,8 +237,9 @@ struct DraftDocument {
     draft: u32,
     /// Boxes, their values read as binary64.
     nodes: Vec<NodeDocument<f64>>,
-    /// Cables, in their order (`spec/patch-format.md`; until message ports, no plan reads it).
-    connections: Vec<ConnectionDocument>,
+    /// Cables, in their order (`spec/patch-format.md`; until message ports, no plan reads it),
+    /// each ending on an inlet or a parameter.
+    connections: Vec<ConnectionDocument<DraftInlet>>,
 }
 
 /// A patch document of any version, its format version alone read: what tells a document
@@ -276,18 +277,77 @@ struct NodeDocument<V> {
 /// A port's index in a cable.
 type PortIndex = u16;
 
-/// A cable, as written: `[node id, port index]` at each end.
+/// A cable, as written: `[node id, port index]` at each end, its end `I`: a port index in
+/// version 1, a port index or a parameter's name in the draft ([`DraftInlet`]).
 ///
 /// Port indices are [`PortIndex`] (0 to 65535, as the format states), not `usize`: a pointer-wide
 /// type would accept on a 64-bit target what a 32-bit one (WebAssembly) refuses, so the
 /// same document would fail differently on each.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ConnectionDocument {
+struct ConnectionDocument<I> {
     /// Source box and outlet.
     from: (u32, PortIndex),
-    /// Destination box and inlet.
-    to: (u32, PortIndex),
+    /// Destination box and where the cable ends on it.
+    to: (u32, I),
+}
+
+/// Where a cable of the draft ends, as written: an inlet's index (0 to 65535), or a
+/// parameter's name, a string (`"to": [2, "frequency"]`).
+#[derive(Debug)]
+enum DraftInlet {
+    /// An inlet, by its index.
+    Port(PortIndex),
+    /// A parameter, by its name.
+    Param(String),
+}
+
+impl<'de> Deserialize<'de> for DraftInlet {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(DraftInletVisitor)
+    }
+}
+
+/// Reads a [`DraftInlet`]: an integer from 0 to 65535, or a string.
+struct DraftInletVisitor;
+
+impl Visitor<'_> for DraftInletVisitor {
+    type Value = DraftInlet;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("an inlet's index from 0 to 65535 or a parameter's name")
+    }
+
+    fn visit_u64<E: de::Error>(self, value: u64) -> Result<DraftInlet, E> {
+        PortIndex::try_from(value)
+            .map(DraftInlet::Port)
+            .map_err(|_| E::invalid_value(de::Unexpected::Unsigned(value), &self))
+    }
+
+    fn visit_str<E: de::Error>(self, value: &str) -> Result<DraftInlet, E> {
+        Ok(DraftInlet::Param(String::from(value)))
+    }
+}
+
+/// Where a cable ends, read from what a document writes.
+trait End {
+    /// The end, as a patch holds it.
+    fn inlet(self) -> Inlet;
+}
+
+impl End for PortIndex {
+    fn inlet(self) -> Inlet {
+        Inlet::Port(usize::from(self))
+    }
+}
+
+impl End for DraftInlet {
+    fn inlet(self) -> Inlet {
+        match self {
+            Self::Port(index) => index.inlet(),
+            Self::Param(name) => Inlet::Param(name.into_boxed_str()),
+        }
+    }
 }
 
 /// Reads a patch document of the released format ([`FORMAT`]), refusing a draft: what every
@@ -364,9 +424,9 @@ fn draft(json: &str) -> Result<Patch, PatchError> {
 /// # Errors
 ///
 /// [`PatchError::Patch`] for a duplicate box or cable or too many of them.
-fn built<V>(
+fn built<V, I: End>(
     nodes: Vec<NodeDocument<V>>,
-    connections: Vec<ConnectionDocument>,
+    connections: Vec<ConnectionDocument<I>>,
 ) -> Result<Patch, PatchError> {
     let nodes = nodes
         .into_iter()
@@ -382,7 +442,7 @@ fn built<V>(
             from: NodeId(connection.from.0),
             outlet: usize::from(connection.from.1),
             to: NodeId(connection.to.0),
-            inlet: usize::from(connection.to.1),
+            inlet: connection.to.1.inlet(),
         })
         .collect();
     Patch::new(nodes, connections).map_err(PatchError::Patch)

@@ -1,5 +1,6 @@
 //! Tests of patch reading.
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -7,7 +8,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use audio_core::host::{Fault, TextKind, needs_escape, text_fault};
-use audio_core::{Connection, CoreError, Node, NodeId, Patch};
+use audio_core::{Connection, CoreError, Inlet, Node, NodeId, Patch};
 
 use super::{
     DRAFT, DRAFT_FORMAT, FORMAT, MAX_MESSAGE_CHARS, MAX_PATCH_BYTES, PatchError, PortIndex, Read,
@@ -38,7 +39,7 @@ fn connection(from: u32, outlet: usize, to: u32, inlet: usize) -> Connection {
         from: NodeId(from),
         outlet,
         to: NodeId(to),
-        inlet,
+        inlet: Inlet::Port(inlet),
     }
 }
 
@@ -93,13 +94,13 @@ fn reads_port_indices_from_0_to_65535_only() {
     };
     assert_eq!(
         parse_patch(&with_ports("65535", "0"))
-            .map(|patch| patch.connections().copied().collect::<Vec<_>>()),
+            .map(|patch| patch.connections().cloned().collect::<Vec<_>>()),
         Ok(vec![connection(1, 65_535, 2, 0)]),
         "the largest outlet"
     );
     assert_eq!(
         parse_patch(&with_ports("0", "65535"))
-            .map(|patch| patch.connections().copied().collect::<Vec<_>>()),
+            .map(|patch| patch.connections().cloned().collect::<Vec<_>>()),
         Ok(vec![connection(1, 0, 2, 65_535)]),
         "the largest inlet"
     );
@@ -303,7 +304,7 @@ fn rejects_other_format_versions() {
         }
     }
     assert_eq!(FORMAT, 1, "version 1");
-    assert_eq!((DRAFT_FORMAT, DRAFT), (2, 1), "version 2, draft 1");
+    assert_eq!((DRAFT_FORMAT, DRAFT), (2, 2), "version 2, draft 2");
 }
 
 #[test]
@@ -352,10 +353,10 @@ fn reads_the_format_version_before_the_rest_of_the_document() {
     }
 }
 
-/// The specification's example as draft 1 of version 2.
+/// The specification's example as draft 2 of version 2.
 const DRAFT_EXAMPLE: &str = r#"{
   "format": 2,
-  "draft": 1,
+  "draft": 2,
   "nodes": [
     { "id": 1, "box": "osc~", "params": { "frequency": 440 } },
     { "id": 2, "box": "dac~" }
@@ -399,8 +400,8 @@ fn refuses_a_draft_other_than_its_own_by_its_number() {
     // document naming a draft is refused for the unknown field.
     for (json, draft) in [
         (
-            r#"{"format": 2, "draft": 2, "nodes": [], "connections": []}"#,
-            2,
+            r#"{"format": 2, "draft": 1, "nodes": [], "connections": []}"#,
+            1,
         ),
         (
             r#"{"format": 2, "draft": 0, "nodes": [], "connections": []}"#,
@@ -420,7 +421,7 @@ fn refuses_a_draft_other_than_its_own_by_its_number() {
             "missing field `draft` at line 1 column 45",
         ),
         (
-            r#"{"format": 2, "draft": 1, "nodes": [], "connections": [], "more": 1}"#,
+            r#"{"format": 2, "draft": 2, "nodes": [], "connections": [], "more": 1}"#,
             "unknown field `more`, expected one of `format`, `draft`, `nodes`, `connections` at line 1 column 64",
         ),
         (
@@ -437,6 +438,94 @@ fn refuses_a_draft_other_than_its_own_by_its_number() {
     assert_eq!(
         invalid(r#"{"format": 1, "draft": 1, "nodes": [], "connections": []}"#),
         "unknown field `draft`, expected one of `format`, `nodes`, `connections` at line 1 column 21"
+    );
+}
+
+/// A draft of two `osc~` boxes, box 1 feeding box 2 by one cable ending at `to`.
+fn cable_ending_at(to: &str) -> String {
+    format!(
+        r#"{{"format":2,"draft":2,"nodes":[{{"id":1,"box":"osc~"}},{{"id":2,"box":"osc~"}}],"connections":[{{"from":[1,0],"to":[2,{to}]}}]}}"#
+    )
+}
+
+#[test]
+fn reads_a_draft_s_cable_ending_on_a_parameter_by_its_name() {
+    // A cable of draft 2 ends on an inlet by its index or on a parameter by its name, any
+    // string: the plan, which knows the box type, refuses a name it lacks.
+    for (to, inlet) in [
+        ("0", Inlet::Port(0)),
+        ("65535", Inlet::Port(65_535)),
+        (r#""frequency""#, Inlet::Param(Box::from("frequency"))),
+        (r#""""#, Inlet::Param(Box::from(""))),
+        (r#""fréquence""#, Inlet::Param(Box::from("fr\u{e9}quence"))),
+    ] {
+        assert_eq!(
+            read_patch(&cable_ending_at(to), Read::Drafts).map(|patch| patch
+                .connections()
+                .map(|cable| cable.inlet.clone())
+                .collect::<Vec<_>>()),
+            Ok(vec![inlet]),
+            "{to}"
+        );
+    }
+    // Anything else is refused, naming what an end of a cable is, at the column where the
+    // read stops: the end of a scalar, the opening bracket of a sequence.
+    for (to, read, error) in [
+        (
+            "65536",
+            5,
+            "invalid value: integer `65536`, expected an inlet's index from 0 to 65535 or a parameter's name",
+        ),
+        (
+            "-1",
+            2,
+            "invalid type: integer `-1`, expected an inlet's index from 0 to 65535 or a parameter's name",
+        ),
+        (
+            "1.5",
+            3,
+            "invalid type: floating point `1.5`, expected an inlet's index from 0 to 65535 or a parameter's name",
+        ),
+        (
+            "null",
+            4,
+            "invalid type: null, expected an inlet's index from 0 to 65535 or a parameter's name",
+        ),
+        (
+            "[0]",
+            1,
+            "invalid type: sequence, expected an inlet's index from 0 to 65535 or a parameter's name",
+        ),
+    ] {
+        let json = cable_ending_at(to);
+        let column = json.find(to).expect("the end is written") + read;
+        assert_eq!(
+            read_patch(&json, Read::Drafts),
+            Err(PatchError::Invalid(format!(
+                "{error} at line 1 column {column}"
+            ))),
+            "{to}"
+        );
+    }
+    // Version 1 knows no parameter's name at the end of a cable.
+    let released = r#"{"format":1,"nodes":[{"id":1,"box":"osc~"},{"id":2,"box":"osc~"}],"connections":[{"from":[1,0],"to":[2,"frequency"]}]}"#;
+    let column = released.find(r#""frequency""#).expect("the end is written") + 11;
+    assert_eq!(
+        invalid(released),
+        format!("invalid type: string \"frequency\", expected u16 at line 1 column {column}")
+    );
+    // Two cables from one outlet to one parameter are one cable listed twice.
+    let twice = r#"{"format":2,"draft":2,"nodes":[{"id":1,"box":"osc~"},{"id":2,"box":"osc~"}],"connections":[{"from":[1,0],"to":[2,"frequency"]},{"from":[1,0],"to":[2,"frequency"]}]}"#;
+    assert_eq!(
+        read_patch(twice, Read::Drafts),
+        Err(PatchError::Patch(CoreError::DuplicateConnection(
+            Connection {
+                from: NodeId(1),
+                outlet: 0,
+                to: NodeId(2),
+                inlet: Inlet::Param(Box::from("frequency")),
+            }
+        )))
     );
 }
 
@@ -475,7 +564,7 @@ fn reads_a_draft_s_values_once_to_binary64() {
             .map(|patch| patch.nodes().next().expect("one box").params["a"].to_bits())
         };
         assert_eq!(
-            value(r#""format":2,"draft":1"#, Read::Drafts),
+            value(r#""format":2,"draft":2"#, Read::Drafts),
             Ok(draft.to_bits()),
             "{text} in a draft"
         );
@@ -594,7 +683,7 @@ fn describes_each_error_and_its_cause() {
     );
     assert_eq!(
         PatchError::OtherDraft(7).to_string(),
-        "patch format 2 draft 7 is not the draft this reader reads (expected draft 1)",
+        "patch format 2 draft 7 is not the draft this reader reads (expected draft 2)",
         "another draft"
     );
     assert_eq!(

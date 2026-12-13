@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use crate::host::Raw as _;
 use crate::{
     AlgorithmVersion, Binary64, Block, BoxInstance, Capability, Change, Connection, Create,
-    Dispatch, Driven, DrivenValues, Driving, EventQuantum, Node, NodeId, Object, ObjectSpec,
+    Dispatch, Driven, DrivenValues, Driving, EventQuantum, Inlet, Node, NodeId, Object, ObjectSpec,
     ParamKind, ParamRef, ParamSpec, ParamValues, Patch, Plan, PortSpec, Sample, SampleRate, Spec,
     Typed, Values,
 };
@@ -423,7 +423,7 @@ fn wire(from: u32, outlet: usize, to: u32, inlet: usize) -> Connection {
         from: NodeId(from),
         outlet,
         to: NodeId(to),
-        inlet,
+        inlet: Inlet::Port(inlet),
     }
 }
 

@@ -470,7 +470,7 @@ mod tests {
                     from: source.id,
                     outlet: wrap(outlet, outs),
                     to: target.id,
-                    inlet: wrap(inlet, ins),
+                    inlet: audio_core::Inlet::Port(wrap(inlet, ins)),
                 })
             })
             .collect();
@@ -585,7 +585,7 @@ mod tests {
             .map(|node| spec(node).inlets().len())
             .max()
             .unwrap_or(0);
-        let cables: BTreeSet<Connection> = connections.iter().copied().collect();
+        let cables: BTreeSet<Connection> = connections.iter().cloned().collect();
         let mut outputs: BTreeMap<NodeId, Vec<Block<S>>> = BTreeMap::new();
         let mut samples = Vec::new();
         while samples.len() < frames.saturating_mul(channels) {
@@ -596,7 +596,9 @@ mod tests {
                     .map(|inlet| {
                         let sources: Vec<Block<S>> = cables
                             .iter()
-                            .filter(|cable| cable.to == *id && cable.inlet == inlet)
+                            .filter(|cable| {
+                                cable.to == *id && cable.inlet == audio_core::Inlet::Port(inlet)
+                            })
                             .map(|cable| outputs[&cable.from][cable.outlet])
                             .collect();
                         reduce(&sources)
@@ -1281,10 +1283,13 @@ mod tests {
             from: NodeId(1),
             outlet: 0,
             to: NodeId(2),
-            inlet: 0,
+            inlet: audio_core::Inlet::Port(0),
         };
-        let cheat = Patch::new(vec![node(1, "blocky~"), node(2, "out~")], vec![cable])
-            .expect("a valid patch");
+        let cheat = Patch::new(
+            vec![node(1, "blocky~"), node(2, "out~")],
+            vec![cable.clone()],
+        )
+        .expect("a valid patch");
         assert_eq!(
             engine_block_law::<Binary64>(
                 &cheat,
@@ -1349,7 +1354,7 @@ mod tests {
             from: NodeId(1),
             outlet: 0,
             to: NodeId(2),
-            inlet: 0,
+            inlet: audio_core::Inlet::Port(0),
         };
         (
             Patch::new(vec![node(1, "huge~"), node(2, "out~")], vec![cable])
@@ -1706,7 +1711,7 @@ mod tests {
             from: NodeId(1),
             outlet: 0,
             to: NodeId(2),
-            inlet,
+            inlet: audio_core::Inlet::Port(inlet),
         };
         let patch = Patch::new(
             vec![node(1, "rate~"), node(2, "out~")],
@@ -1837,7 +1842,7 @@ mod tests {
                 from: NodeId(from),
                 outlet: 0,
                 to: NodeId(to),
-                inlet: 0,
+                inlet: audio_core::Inlet::Port(0),
             };
             let rate = SampleRate::new(8_000).map_err(|error| error.to_string())?;
             let into_one = (
@@ -1961,7 +1966,7 @@ mod tests {
                             from: NodeId(from),
                             outlet: 0,
                             to: NodeId(sources + output),
-                            inlet,
+                            inlet: audio_core::Inlet::Port(inlet),
                         })
                     })
                 })
@@ -2154,7 +2159,7 @@ mod tests {
                     from: NodeId(1),
                     outlet: 0,
                     to: NodeId(output),
-                    inlet: 0,
+                    inlet: audio_core::Inlet::Port(0),
                 });
             }
             let patch = Patch::new(nodes, connections).map_err(|error| error.to_string())?;
@@ -2203,7 +2208,7 @@ mod tests {
             from: NodeId(from),
             outlet: 0,
             to: NodeId(to),
-            inlet,
+            inlet: audio_core::Inlet::Port(inlet),
         };
         let nodes = [
             node(1, "const~", Some(0.25)),
@@ -2313,7 +2318,7 @@ mod tests {
                 from: NodeId(1),
                 outlet: 0,
                 to: NodeId(2),
-                inlet: 0,
+                inlet: audio_core::Inlet::Port(0),
             }],
         )
         .expect("valid patch");
@@ -2357,7 +2362,7 @@ mod tests {
             from: NodeId(from),
             outlet: 0,
             to: NodeId(to),
-            inlet: 0,
+            inlet: audio_core::Inlet::Port(0),
         };
         let node = |id: u32| Node {
             id: NodeId(id),
@@ -2393,9 +2398,9 @@ mod tests {
                     .current();
                 let (nodes, connections) = patch_parts(&shape);
                 cables += connections.len();
-                let mut into: BTreeMap<(NodeId, usize), usize> = BTreeMap::new();
+                let mut into: BTreeMap<(NodeId, audio_core::Inlet), usize> = BTreeMap::new();
                 for cable in &connections {
-                    *into.entry((cable.to, cable.inlet)).or_default() += 1;
+                    *into.entry((cable.to, cable.inlet.clone())).or_default() += 1;
                 }
                 three += u32::try_from(into.values().filter(|&&count| count >= 3).count())
                     .expect("few inlets");
@@ -2626,7 +2631,7 @@ mod tests {
                 from: NodeId(1),
                 outlet: 0,
                 to: NodeId(2),
-                inlet: 0,
+                inlet: audio_core::Inlet::Port(0),
             }],
         )
         .map_err(|error| error.to_string())?;

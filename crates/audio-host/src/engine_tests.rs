@@ -400,9 +400,12 @@ fn rejects_an_unreadable_patch() {
 /// the WebAssembly module build on, refuses one ([`audio_patch::Read::Released`]).
 #[test]
 fn refuses_a_draft_of_the_next_patch_format() {
-    let draft = r#"{"format":2,"draft":1,"nodes":[],"connections":[]}"#;
+    let draft = alloc::format!(
+        r#"{{"format":2,"draft":{},"nodes":[],"connections":[]}}"#,
+        audio_patch::DRAFT
+    );
     assert!(
-        audio_patch::read_patch(draft, audio_patch::Read::Drafts).is_ok(),
+        audio_patch::read_patch(&draft, audio_patch::Read::Drafts).is_ok(),
         "a draft its reader reads opened for drafts"
     );
     for format in RenderFormat::ALL {

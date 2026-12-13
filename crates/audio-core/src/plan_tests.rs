@@ -14,8 +14,8 @@ use super::Feed;
 use crate::host::{Delivered, Raw};
 use crate::{
     AlgorithmVersion, BLOCK_SIZE, Binary32, Binary64, Block, BoxInstance, Capability, Connection,
-    CoreError, Create, Driven, Driving, Node, NodeId, Object, ObjectSpec, ParamSpec, Patch, Plan,
-    PortSpec, Precision, Renderer, Sample, SampleRate, Spec, Typed, Values,
+    CoreError, Create, Driven, Driving, Inlet, Node, NodeId, Object, ObjectSpec, ParamSpec, Patch,
+    Plan, PortSpec, Precision, Renderer, Sample, SampleRate, Spec, Typed, Values,
 };
 
 /// How these tests' plans hold their box instances: every box type through its virtual
@@ -526,7 +526,17 @@ fn wire(from: u32, outlet: usize, to: u32, inlet: usize) -> Connection {
         from: NodeId(from),
         outlet,
         to: NodeId(to),
-        inlet,
+        inlet: Inlet::Port(inlet),
+    }
+}
+
+/// A cable from outlet `outlet` of box `from` into the parameter `name` of box `to`.
+fn into_param(from: u32, outlet: usize, to: u32, name: &str) -> Connection {
+    Connection {
+        from: NodeId(from),
+        outlet,
+        to: NodeId(to),
+        inlet: Inlet::Param(Box::from(name)),
     }
 }
 
@@ -975,6 +985,25 @@ fn rejects_invalid_connections<S: Bits>() {
             inlet: 2
         }),
         "out~ has two inlets"
+    );
+    // A cable into a parameter: by a name its box type has, refused until an outlet can feed
+    // one; by another, refused as the unknown parameter it names, as a value would be.
+    let into = || vec![node(1, "const~"), node(2, "const~")];
+    assert_eq!(
+        build::<S>(into(), vec![into_param(1, 0, 2, "value")]).map(|_| ()),
+        Err(CoreError::ParamCable {
+            node: NodeId(2),
+            name: String::from("value")
+        }),
+        "const~ has a parameter named value"
+    );
+    assert_eq!(
+        build::<S>(into(), vec![into_param(1, 0, 2, "level")]).map(|_| ()),
+        Err(CoreError::UnknownParam {
+            node: NodeId(2),
+            name: String::from("level")
+        }),
+        "const~ has no parameter named level"
     );
 }
 
@@ -1539,8 +1568,8 @@ fn sums_cables_in_source_order_whatever_the_document_order<S: Bits>() {
         [2, 0, 1],
         [2, 1, 0],
     ] {
-        let mut plan =
-            build::<S>(nodes(), order.iter().map(|&i| cables[i]).collect()).expect("valid patch");
+        let mut plan = build::<S>(nodes(), order.iter().map(|&i| cables[i].clone()).collect())
+            .expect("valid patch");
         let out = run(&mut plan, 1);
         assert_eq!(
             out[0][0].bits(),

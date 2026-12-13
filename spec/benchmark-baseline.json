@@ -218,20 +218,20 @@
   "plans": [
     {
       "oscillators": 256,
-      "instructions": 3854912
+      "instructions": 3967766
     },
     {
       "oscillators": 1024,
-      "instructions": 16579730
+      "instructions": 17045827
     },
     {
       "oscillators": 4096,
-      "instructions": 71606606
+      "instructions": 73546665
     },
     {
       "oscillators": 16384,
-      "instructions": 304049555
+      "instructions": 311896248
     }
   ],
-  "module_bytes": 423324
+  "module_bytes": 426611
 }

@@ -552,7 +552,7 @@ fn sine_patch(with_copy: bool) -> audio_core::Patch {
         from: audio_core::NodeId(from),
         outlet: 0,
         to: audio_core::NodeId(to),
-        inlet,
+        inlet: audio_core::Inlet::Port(inlet),
     };
     let mut nodes = vec![node(1, "osc~"), node(2, "dac~")];
     let mut cables = vec![wire(1, 2, 0), wire(1, 2, 1)];

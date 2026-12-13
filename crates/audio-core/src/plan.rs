@@ -20,7 +20,7 @@ use crate::drive::{Change, Drive, EventQuantum, ParamRef};
 use crate::math::{Lanes, add_two, sum_blocks};
 use crate::{
     BLOCK_SIZE, Binary64, Block, Capability, Connection, CoreError, Dispatch, DrivenValues,
-    ExecutionMode, Node, NodeId, ObjectSpec, ParamValues, Patch, Sample, SampleRate, Spec,
+    ExecutionMode, Inlet, Node, NodeId, ObjectSpec, ParamValues, Patch, Sample, SampleRate, Spec,
 };
 
 /// One box instance in execution order, held as `I` ([`Dispatch`]), with its own input
@@ -278,11 +278,18 @@ fn resolve<'patch>(
     })
 }
 
-/// Checks that a cable joins existing ports, and returns the bus slot it reads.
+/// Checks that a cable joins existing ports, and returns the bus slot it reads and the inlet
+/// it ends on.
+///
+/// # Errors
+///
+/// [`CoreError::UnknownNode`], [`CoreError::InvalidOutlet`] and [`CoreError::InvalidInlet`]
+/// for a box or a port it lacks; for a cable into a parameter, [`CoreError::UnknownParam`]
+/// when its box type has no parameter of that name, else [`CoreError::ParamCable`].
 fn source_slot(
     connection: &Connection,
     nodes: &BTreeMap<NodeId, Resolved<'_>>,
-) -> Result<usize, CoreError> {
+) -> Result<(usize, usize), CoreError> {
     let from = nodes
         .get(&connection.from)
         .ok_or(CoreError::UnknownNode(connection.from))?;
@@ -295,14 +302,34 @@ fn source_slot(
             outlet: connection.outlet,
         });
     }
-    if connection.inlet >= to.params.spec().inlets().len() {
+    let inlet = match &connection.inlet {
+        Inlet::Port(inlet) => *inlet,
+        Inlet::Param(name) => {
+            let node = connection.to;
+            let name = String::from(&**name);
+            return Err(
+                if to
+                    .params
+                    .spec()
+                    .params()
+                    .iter()
+                    .any(|param| param.name() == name.as_str())
+                {
+                    CoreError::ParamCable { node, name }
+                } else {
+                    CoreError::UnknownParam { node, name }
+                },
+            );
+        }
+    };
+    if inlet >= to.params.spec().inlets().len() {
         return Err(CoreError::InvalidInlet {
             node: connection.to,
-            inlet: connection.inlet,
+            inlet,
         });
     }
     // In bounds: the outlet exists, so the slot is below the bus length.
-    Ok(from.first_slot.saturating_add(connection.outlet))
+    Ok((from.first_slot.saturating_add(connection.outlet), inlet))
 }
 
 /// Sorts boxes so that every box runs after the boxes feeding it (Kahn's algorithm,
@@ -312,7 +339,7 @@ fn source_slot(
 /// Every cable joins two of `ids` (checked before by [`source_slot`]).
 fn execution_order(
     ids: &BTreeSet<NodeId>,
-    connections: &[Connection],
+    connections: &[&Connection],
 ) -> Result<Vec<NodeId>, CoreError> {
     // For each box, how many of its incoming cables come from boxes not placed yet.
     let mut waiting: BTreeMap<NodeId, usize> = ids.iter().map(|&id| (id, 0)).collect();
@@ -403,10 +430,10 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
         // The slots summed into each connected inlet, in the canonical cable order: the
         // first, then the others.
         let mut sources: BTreeMap<(NodeId, usize), Sources<usize>> = BTreeMap::new();
-        let connections: Vec<Connection> = patch.connections().copied().collect();
+        let connections: Vec<&Connection> = patch.connections().collect();
         for connection in &connections {
-            let slot = source_slot(connection, &nodes)?;
-            match sources.entry((connection.to, connection.inlet)) {
+            let (slot, inlet) = source_slot(connection, &nodes)?;
+            match sources.entry((connection.to, inlet)) {
                 Entry::Vacant(entry) => drop(entry.insert((slot, Vec::new()))),
                 Entry::Occupied(mut entry) => entry.get_mut().1.push(slot),
             }

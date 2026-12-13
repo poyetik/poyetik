@@ -278,7 +278,7 @@ mod tests {
         assert_eq!(never_panics(deep), Ok(()), "nested arrays");
     }
 
-    /// `text`, a version-1 document `patch` was read from, written as draft 1 of version 2,
+    /// `text`, a version-1 document `patch` was read from, written as the draft of version 2,
     /// each value the binary64 version 1 read, in the shortest text that reads back
     /// exactly: what migrating it writes (`spec/patch-format.md`, "Version 1 read as version
     /// 2"). Every value of `patch` is finite, as a JSON number is.
@@ -307,7 +307,7 @@ mod tests {
 
     #[test]
     fn a_draft_reads_each_version_1_patch_it_migrates_as_version_1_does() {
-        // Every document version 1 reads, written as draft 1 with the values version 1
+        // Every document version 1 reads, written as the draft with the values version 1
         // read, reads as the same patch, which a released read refuses as a draft; the
         // control counts the documents compared, so that the law cannot pass on none.
         let mut runner = runner(CASES);

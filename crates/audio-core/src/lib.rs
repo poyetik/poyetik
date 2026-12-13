@@ -80,7 +80,7 @@ pub use object::{
     Spec, Typed, Values,
 };
 pub use output::{AsComputed, FirstReplaced, LimiterMode, OutputStage, Replaced, StageError};
-pub use patch::{Connection, Node, NodeId, Patch};
+pub use patch::{Connection, Inlet, Node, NodeId, Patch};
 pub use plan::Plan;
 pub use ramp::{MAX_RAMP_FRAMES, MAX_RAMP_MICROSECONDS, Ramp, RampError, ramp_frames};
 pub use rate::SampleRate;

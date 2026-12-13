@@ -262,7 +262,7 @@ mod tests {
             from: NodeId(1),
             outlet: 0,
             to: NodeId(2),
-            inlet: 0,
+            inlet: audio_core::Inlet::Port(0),
         };
         let patch = Patch::new(nodes, vec![cable]).expect("a patch");
         let mut plan = Plan::<S, Box<dyn audio_core::BoxInstance<S>>>::build(

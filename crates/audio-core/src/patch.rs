@@ -2,6 +2,7 @@
 
 #![cfg_attr(not(test), forbid(clippy::arithmetic_side_effects))]
 
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -62,8 +63,33 @@ impl PartialEq for Node {
     }
 }
 
-/// A cable from an outlet to an inlet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// Where a cable ends: an inlet of its box by its index, or a parameter by its name.
+///
+/// A parameter is addressed by its name (decided 2026-12-13): a name stays the same parameter
+/// across the versions of a box type that keep it, and no typo reads as another inlet.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "an end of a cable of the patch format: a new one is a new format version, which every reader must revisit"
+)]
+pub enum Inlet {
+    /// An inlet, by its index.
+    Port(usize),
+    /// A parameter, by its name.
+    Param(Box<str>),
+}
+
+impl fmt::Display for Inlet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Port(index) => write!(f, "inlet {index}"),
+            Self::Param(name) => write!(f, "parameter \"{name}\""),
+        }
+    }
+}
+
+/// A cable from an outlet to an inlet or a parameter.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[expect(
     clippy::exhaustive_structs,
     reason = "a cable of the patch format: a new field is a new format version, which every reader must revisit"
@@ -75,15 +101,15 @@ pub struct Connection {
     pub outlet: usize,
     /// Destination box.
     pub to: NodeId,
-    /// Destination inlet index.
-    pub inlet: usize,
+    /// Where it ends on the destination box.
+    pub inlet: Inlet,
 }
 
 impl fmt::Display for Connection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} outlet {} to {} inlet {}",
+            "{} outlet {} to {} {}",
             self.from, self.outlet, self.to, self.inlet
         )
     }
@@ -145,8 +171,8 @@ impl Patch {
         }
         let mut cables = BTreeSet::new();
         for connection in connections {
-            if !cables.insert(connection) {
-                return Err(CoreError::DuplicateConnection(connection));
+            if let Some(listed) = cables.replace(connection) {
+                return Err(CoreError::DuplicateConnection(listed));
             }
         }
         Ok(Self {

@@ -116,7 +116,7 @@ mod tests {
             from: NodeId(1),
             outlet: 0,
             to: NodeId(2),
-            inlet,
+            inlet: audio_core::Inlet::Port(inlet),
         };
         Patch::new(
             vec![node(1, RAMP), node(2, "dac~")],
