@@ -1509,6 +1509,12 @@ pub trait Create<const K: usize> {
     /// every box type states it, with no default.
     const BOX_MODE: crate::BoxMode;
 
+    /// The most events an instance sends, across its event outlets, for each event it
+    /// receives (`spec/engine-design.md`, decision 25), which bounds an event cascade's work
+    /// and the queues a plan preallocates for it: none by default, a box type that sends
+    /// none declaring nothing.
+    const EVENTS_PER_EVENT: u16 = 0;
+
     /// Creates an instance computing in `S` in blocks of `N` frames, from a sample rate and
     /// its parameter values.
     ///
@@ -1880,6 +1886,9 @@ pub struct ObjectSpec {
     params: &'static [ParamSpec],
     /// The execution modes the box type may run in ([`Create::BOX_MODE`]).
     mode: crate::BoxMode,
+    /// The most events an instance sends for each one it receives
+    /// ([`Create::EVENTS_PER_EVENT`]).
+    events_per_event: u16,
     /// Capabilities the box needs from the host platform.
     capabilities: Cow<'static, [Capability]>,
     /// Creates its instances, in either precision.
@@ -1943,6 +1952,7 @@ impl ObjectSpec {
             outlets: Cow::Borrowed(outlets),
             params: T::PARAMS,
             mode: T::BOX_MODE,
+            events_per_event: T::EVENTS_PER_EVENT,
             capabilities: Cow::Borrowed(capabilities),
             create: Factory::new::<T, K>(),
             algorithm_version,
@@ -1974,6 +1984,7 @@ impl ObjectSpec {
             outlets: Cow::Owned(outlets),
             params: T::PARAMS,
             mode: T::BOX_MODE,
+            events_per_event: T::EVENTS_PER_EVENT,
             capabilities: Cow::Owned(capabilities),
             create: Factory::new::<T, K>(),
             algorithm_version,
@@ -1990,6 +2001,13 @@ impl ObjectSpec {
     #[must_use]
     pub const fn mode(&self) -> crate::BoxMode {
         self.mode
+    }
+
+    /// The most events an instance sends, across its event outlets, for each event it
+    /// receives, as its type declares it ([`Create::EVENTS_PER_EVENT`]).
+    #[must_use]
+    pub const fn events_per_event(&self) -> u16 {
+        self.events_per_event
     }
 
     /// What the box does.
