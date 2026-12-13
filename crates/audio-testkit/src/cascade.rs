@@ -181,8 +181,9 @@ pub fn queued(
             samples: Vec::new(),
         })
         .collect();
-    let mut start = 0;
-    while start < frames {
+    // The blocks are counted once, so that the loop ends whatever happens inside it.
+    for number in 0..frames.div_ceil(block.get()) {
+        let start = number.saturating_mul(block.get());
         let end = frames.min(start.saturating_add(block.get()));
         // The host's events of the block, each keyed first (0) by its place among those of its frame.
         let mut pending: Vec<Pending> = events
@@ -236,7 +237,6 @@ pub fn queued(
                 }
             }
         }
-        start = end;
     }
     let (received, samples) = nodes
         .into_iter()
