@@ -2168,3 +2168,329 @@ fn holds_the_events_its_type_sends_per_event_received() {
         "none of its own, by default"
     );
 }
+
+/// An outlet of kind `kind`.
+const fn outlet(kind: crate::PortKind) -> PortSpec {
+    PortSpec {
+        name: Cow::Borrowed("o"),
+        description: Cow::Borrowed("an outlet"),
+        kind,
+    }
+}
+
+/// A signal outlet, then an event outlet.
+static HEARD_OUTLETS: [PortSpec; 2] = [
+    outlet(crate::PortKind::Signal),
+    outlet(crate::PortKind::Event),
+];
+
+/// Writes `value` into every sample of every block of `outputs`.
+fn fill<S: Sample, const N: usize>(outputs: &mut [Block<S, N>], value: f64) {
+    for output in outputs {
+        *output = [S::from_binary64(Binary64::new(value)); N];
+    }
+}
+
+/// Sends each event of `received` back by outlet 1 at its own frame, for it.
+fn echo<const N: usize>(received: &[crate::Arrival], outbox: &mut crate::Outbox<'_, N>) {
+    for (index, arrival) in received.iter().enumerate() {
+        let sent = outbox.send(
+            arrival.offset(),
+            1,
+            arrival.value(),
+            crate::Cause::Received(index),
+        );
+        assert_eq!(sent, Ok(()), "echoed");
+    }
+}
+
+/// A box type of one parameter, each of whose four bodies writes its own value into its
+/// outlets: 1 steady, 2 driven, 10 more than the events received with them, 100 more when
+/// driven; its event bodies echo each event received, so that a test sees which body ran
+/// and what it was given.
+#[derive(Debug)]
+struct Heard;
+
+impl<S: Sample, const N: usize> Object<S, N> for Heard {
+    fn process(&mut self, _inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
+        fill(outputs, 1.0);
+    }
+
+    fn process_events(
+        &mut self,
+        _inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        received: &[crate::Arrival],
+        outbox: &mut crate::Outbox<'_, N>,
+    ) {
+        fill(
+            outputs,
+            10.0 + f64::from(u8::try_from(received.len()).unwrap_or(u8::MAX)),
+        );
+        echo(received, outbox);
+    }
+}
+
+impl<S: Sample, const N: usize> Driven<S, N, 1> for Heard {
+    fn set(&mut self, _: Values<1>) {}
+
+    fn process_driven(
+        &mut self,
+        _inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        _: Driving<'_, N, 1>,
+    ) {
+        fill(outputs, 2.0);
+    }
+
+    fn process_driven_events(
+        &mut self,
+        _inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        _: Driving<'_, N, 1>,
+        received: &[crate::Arrival],
+        outbox: &mut crate::Outbox<'_, N>,
+    ) {
+        fill(
+            outputs,
+            100.0 + f64::from(u8::try_from(received.len()).unwrap_or(u8::MAX)),
+        );
+        echo(received, outbox);
+    }
+}
+
+impl Create<1> for Heard {
+    const BOX_MODE: crate::BoxMode = crate::BoxMode::LiveCapable;
+    const EVENTS_PER_EVENT: u16 = 1;
+    const PARAMS: &'static [ParamSpec; 1] = &[crate::param!("h", "h", 0.0, 0.0, 1.0)];
+
+    fn create<S: Sample, const N: usize>(
+        _: SampleRate,
+        _: Values<1>,
+    ) -> impl Driven<S, N, 1> + 'static {
+        Self
+    }
+}
+
+/// [`Heard`]'s box type, of a signal outlet and an event outlet.
+static HEARD: LazyLock<Spec> = LazyLock::new(|| {
+    Spec::new(ObjectSpec::new::<Heard, 1>(
+        "heard~",
+        "events",
+        &[],
+        &HEARD_OUTLETS,
+        &[],
+        AlgorithmVersion::FIRST,
+    ))
+});
+
+/// A box type of no parameter whose event body writes 10 more than the events it received,
+/// and echoes them; its steady body writes 1.
+#[derive(Debug)]
+struct Counted;
+
+impl<S: Sample, const N: usize> Object<S, N> for Counted {
+    fn process(&mut self, _inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
+        fill(outputs, 1.0);
+    }
+
+    fn process_events(
+        &mut self,
+        _inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        received: &[crate::Arrival],
+        outbox: &mut crate::Outbox<'_, N>,
+    ) {
+        fill(
+            outputs,
+            10.0 + f64::from(u8::try_from(received.len()).unwrap_or(u8::MAX)),
+        );
+        echo(received, outbox);
+    }
+}
+
+impl Create<0> for Counted {
+    const BOX_MODE: crate::BoxMode = crate::BoxMode::LiveCapable;
+    const EVENTS_PER_EVENT: u16 = 1;
+    const PARAMS: &'static [ParamSpec; 0] = &[];
+
+    fn create<S: Sample, const N: usize>(
+        _: SampleRate,
+        _: Values<0>,
+    ) -> impl Driven<S, N, 0> + 'static {
+        Self
+    }
+}
+
+/// [`Counted`]'s box type, of a signal outlet and an event outlet.
+static COUNTED: LazyLock<Spec> = LazyLock::new(|| {
+    Spec::new(ObjectSpec::new::<Counted, 0>(
+        "counted~",
+        "events",
+        &[],
+        &HEARD_OUTLETS,
+        &[],
+        AlgorithmVersion::FIRST,
+    ))
+});
+
+/// Two events, at frames 2 and 9.
+fn two_events() -> [crate::Arrival; 2] {
+    [
+        crate::Arrival::at(2, 0, Binary64::new(5.0)),
+        crate::Arrival::at(9, 0, Binary64::new(6.0)),
+    ]
+}
+
+/// What a body of `instance` writes and sends given [`two_events`], by `body`: the first
+/// sample of its signal outlet, and the sends kept, as (frame, value) pairs.
+fn heard_by(
+    spec: &Spec,
+    body: impl FnOnce(
+        &mut [Block<Binary64>],
+        &[crate::Arrival],
+        &mut crate::Outbox<'_, { crate::BLOCK_SIZE }>,
+    ) -> bool,
+) -> Option<(Binary64, Vec<(usize, Binary64)>)> {
+    let received = two_events();
+    let mut room = [crate::Sent::UNWRITTEN; 4];
+    let mut counts = [0_u16; 2];
+    let mut outbox = crate::Outbox::given(
+        spec.outlets(),
+        crate::Emitter::of(spec),
+        &received,
+        &mut room,
+        &mut counts,
+    );
+    let mut out = vec![[Binary64::new(-7.0); crate::BLOCK_SIZE]; 2];
+    let ran = body(&mut out, &received, &mut outbox);
+    let sent = outbox
+        .sent()
+        .iter()
+        .map(|sent| (sent.offset, sent.value))
+        .collect();
+    ran.then(|| (out[0][0], sent))
+}
+
+/// Instance `spec` at 8 kHz through the virtual table, created at its defaults.
+fn instance_of(spec: &Spec) -> Box<dyn BoxInstance<Binary64>> {
+    let rate = SampleRate::new(8_000).expect("valid rate");
+    <Box<dyn BoxInstance<Binary64>> as Dispatch<Binary64>>::create(
+        rate,
+        &ParamValues::defaults(spec),
+    )
+    .expect("a test build holds every engine block")
+}
+
+#[test]
+fn gives_a_box_its_events_through_each_body_of_its_instance() {
+    let echoed = vec![(2, Binary64::new(5.0)), (9, Binary64::new(6.0))];
+    let mut heard = instance_of(&HEARD);
+    let driving = DrivenValues::of(&HEARD, vec![[Binary64::new(0.5); crate::BLOCK_SIZE]])
+        .expect("within range");
+    assert_eq!(
+        heard_by(&HEARD, |out, received, outbox| {
+            heard.process_events(&[], out, received, outbox);
+            true
+        }),
+        Some((Binary64::new(12.0), echoed.clone())),
+        "steady"
+    );
+    assert_eq!(
+        heard_by(&HEARD, |out, received, outbox| {
+            heard.run_driven_events(&[], out, &driving, received, outbox)
+        }),
+        Some((Binary64::new(102.0), echoed.clone())),
+        "driven"
+    );
+    // Another box type's values: refused, nothing written nor sent.
+    let other = DrivenValues::of(&TOLD, vec![[Binary64::new(0.5); crate::BLOCK_SIZE]])
+        .expect("within range");
+    let mut written = vec![[Binary64::new(-7.0); crate::BLOCK_SIZE]; 2];
+    let refused = heard_by(&HEARD, |out, received, outbox| {
+        let ran = heard.run_driven_events(&[], out, &other, received, outbox);
+        written = out.to_vec();
+        ran || !outbox.sent().is_empty()
+    });
+    assert_eq!(refused, None, "another box type's values");
+    assert_eq!(
+        written,
+        vec![[Binary64::new(-7.0); crate::BLOCK_SIZE]; 2],
+        "nothing written"
+    );
+    // A box of no parameter: its driven body is its event body, events included.
+    let mut counted = instance_of(&COUNTED);
+    let none = DrivenValues::of(&COUNTED, vec![]).expect("no values");
+    assert_eq!(
+        heard_by(&COUNTED, |out, received, outbox| {
+            counted.run_driven_events(&[], out, &none, received, outbox)
+        }),
+        Some((Binary64::new(12.0), echoed)),
+        "driven, of no parameter"
+    );
+}
+
+#[test]
+fn ignores_events_by_default_in_every_body() {
+    // `told~` writes no event body: each runs its steady or driven body, and sends nothing.
+    let mut told = instance_of(&TOLD);
+    let mut steady = vec![[Binary64::new(-7.0); crate::BLOCK_SIZE]];
+    told.process(&[], &mut steady);
+    let given = heard_by(&TOLD, |out, received, outbox| {
+        told.process_events(&[], &mut out[..1], received, outbox);
+        true
+    });
+    assert_eq!(given, Some((steady[0][0], vec![])), "steady");
+    let driving = DrivenValues::of(&TOLD, vec![[Binary64::new(3.0); crate::BLOCK_SIZE]])
+        .expect("within range");
+    let driven = heard_by(&TOLD, |out, received, outbox| {
+        told.run_driven_events(&[], &mut out[..1], &driving, received, outbox)
+    });
+    assert_eq!(driven, Some((Binary64::new(3.0), vec![])), "driven");
+}
+
+/// An instance type written before events, without event bodies: it writes 4 when driven.
+#[derive(Debug)]
+struct Before;
+
+impl Object<Binary64> for Before {
+    fn process(&mut self, _inputs: &[Block<Binary64>], outputs: &mut [Block<Binary64>]) {
+        fill(outputs, 3.0);
+    }
+}
+
+impl BoxInstance<Binary64> for Before {
+    fn receive(&mut self, _: &ParamValues) -> bool {
+        false
+    }
+
+    fn run_driven(
+        &mut self,
+        _inputs: &[Block<Binary64>],
+        outputs: &mut [Block<Binary64>],
+        values: &DrivenValues,
+    ) -> bool {
+        fill(outputs, 4.0);
+        values.driving().is_empty()
+    }
+}
+
+#[test]
+fn runs_an_instance_type_without_event_bodies_as_before() {
+    let none = DrivenValues::of(&COUNTED, vec![]).expect("no values");
+    let one = DrivenValues::of(&TOLD, vec![[Binary64::new(3.0); crate::BLOCK_SIZE]])
+        .expect("within range");
+    for (values, answer) in [(&none, true), (&one, false)] {
+        let given = heard_by(&COUNTED, |out, received, outbox| {
+            let ran = Before.run_driven_events(&[], out, values, received, outbox);
+            assert_eq!(ran, answer, "its own answer");
+            true
+        });
+        assert_eq!(given, Some((Binary64::new(4.0), vec![])), "{answer}");
+    }
+    let given = heard_by(&COUNTED, |out, received, outbox| {
+        Before.process_events(&[], out, received, outbox);
+        true
+    });
+    assert_eq!(given, Some((Binary64::new(3.0), vec![])), "steady");
+}

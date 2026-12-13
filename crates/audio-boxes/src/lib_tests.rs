@@ -495,6 +495,51 @@ fn driven_as_the_factory<S: Raw>(
             "{name}: nothing written by its factory"
         );
     }
+    // The event bodies, given no event, through both: the factory's bits, driven and steady.
+    assert!(
+        with_outbox(spec, |outbox| direct.run_driven_events(
+            given,
+            &mut out,
+            &values,
+            &[],
+            outbox
+        )),
+        "{name}: driven, with its events"
+    );
+    assert!(
+        with_outbox(spec, |outbox| {
+            reference.run_driven_events(given, &mut expected, &values, &[], outbox)
+        }),
+        "{name}: driven, with its events, by its factory"
+    );
+    assert_eq!(
+        bits(&out),
+        bits(&expected),
+        "{name} driven, with its events"
+    );
+    with_outbox(spec, |outbox| {
+        direct.process_events(given, &mut out, &[], outbox);
+    });
+    with_outbox(spec, |outbox| {
+        reference.process_events(given, &mut expected, &[], outbox);
+    });
+    assert_eq!(
+        bits(&out),
+        bits(&expected),
+        "{name} steady, with its events"
+    );
+}
+
+/// What `body` returns, given an outbox for a block of `spec`'s box type with no room.
+fn with_outbox<R>(
+    spec: &Spec,
+    body: impl FnOnce(&mut audio_core::Outbox<'_, { audio_core::BLOCK_SIZE }>) -> R,
+) -> R {
+    let mut room = [audio_core::Sent::UNWRITTEN; 0];
+    let mut counts = [0_u16; 0];
+    let emits = audio_core::Emitter::of(spec);
+    let mut outbox = audio_core::Outbox::given(spec.outlets(), emits, &[], &mut room, &mut counts);
+    body(&mut outbox)
 }
 
 /// Checks, at every sample rate and for several parameter lists ([`param_lists`]), that

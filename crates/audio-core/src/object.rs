@@ -2082,12 +2082,40 @@ pub trait Object<S: Sample, const N: usize = BLOCK_SIZE>: Send + fmt::Debug {
     /// require the same bits, and a NaN on entry through a long run of silence, which an
     /// output left unwritten keeps (`audio_testkit::check_laws`).
     fn process(&mut self, inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]);
+
+    /// Processes one block as [`Object::process`] does, given the events `received` in the
+    /// block, in delivery order, and sending its own through `outbox`, which checks each
+    /// (`spec/engine-design.md`, decision 25, "Events in a box's bodies").
+    ///
+    /// By default, the events are ignored and the block is [`Object::process`]'s: a box with
+    /// event ports writes this body, and [`Driven::process_driven_events`], which must agree
+    /// with it.
+    fn process_events(
+        &mut self,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        received: &[crate::Arrival],
+        outbox: &mut crate::Outbox<'_, N>,
+    ) {
+        let _: (&[crate::Arrival], &mut crate::Outbox<'_, N>) = (received, outbox);
+        self.process(inputs, outputs);
+    }
 }
 
-/// A boxed instance processes as the instance it holds.
+/// A boxed instance processes as the instance it holds, its events included.
 impl<S: Sample, const N: usize, T: Object<S, N> + ?Sized> Object<S, N> for Box<T> {
     fn process(&mut self, inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
         (**self).process(inputs, outputs);
+    }
+
+    fn process_events(
+        &mut self,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        received: &[crate::Arrival],
+        outbox: &mut crate::Outbox<'_, N>,
+    ) {
+        (**self).process_events(inputs, outputs, received, outbox);
     }
 }
 
@@ -2129,6 +2157,21 @@ pub trait Driven<S: Sample, const N: usize, const K: usize>: Object<S, N> {
         outputs: &mut [Block<S, N>],
         params: Driving<'_, N, K>,
     );
+
+    /// Processes one block as [`Driven::process_driven`] does, given its events as
+    /// [`Object::process_events`] is: by default, the events are ignored and the block is
+    /// [`Driven::process_driven`]'s.
+    fn process_driven_events(
+        &mut self,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        params: Driving<'_, N, K>,
+        received: &[crate::Arrival],
+        outbox: &mut crate::Outbox<'_, N>,
+    ) {
+        let _: (&[crate::Arrival], &mut crate::Outbox<'_, N>) = (received, outbox);
+        self.process_driven(inputs, outputs, params);
+    }
 }
 
 /// A box without parameters has none to be driven by: it renders every block by
@@ -2143,6 +2186,17 @@ impl<S: Sample, const N: usize, T: Object<S, N>> Driven<S, N, 0> for T {
         _: Driving<'_, N, 0>,
     ) {
         self.process(inputs, outputs);
+    }
+
+    fn process_driven_events(
+        &mut self,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        _: Driving<'_, N, 0>,
+        received: &[crate::Arrival],
+        outbox: &mut crate::Outbox<'_, N>,
+    ) {
+        self.process_events(inputs, outputs, received, outbox);
     }
 }
 
@@ -2171,6 +2225,26 @@ pub trait BoxInstance<S: Sample, const N: usize = BLOCK_SIZE>: Object<S, N> {
         outputs: &mut [Block<S, N>],
         values: &DrivenValues<N>,
     ) -> bool;
+
+    /// Processes one block where a parameter changes, given its events
+    /// ([`Driven::process_driven_events`]); false, with nothing written, as
+    /// [`BoxInstance::run_driven`].
+    ///
+    /// By default, the events are ignored and the block is [`BoxInstance::run_driven`]'s, as
+    /// a box's own bodies do by default, so that no instance type written before events
+    /// breaks; [`Typed`] gives them to its box.
+    #[must_use]
+    fn run_driven_events(
+        &mut self,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        values: &DrivenValues<N>,
+        received: &[crate::Arrival],
+        outbox: &mut crate::Outbox<'_, N>,
+    ) -> bool {
+        let _: (&[crate::Arrival], &mut crate::Outbox<'_, N>) = (received, outbox);
+        self.run_driven(inputs, outputs, values)
+    }
 }
 
 /// An instance of `K` parameters of the type `I`, tied to its box type ([`BoxInstance`]).
@@ -2244,6 +2318,18 @@ impl<S: Sample, const N: usize, I: Object<S, N>, const K: usize> Object<S, N> fo
     fn process(&mut self, inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
         self.instance.process(inputs, outputs);
     }
+
+    #[inline]
+    fn process_events(
+        &mut self,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        received: &[crate::Arrival],
+        outbox: &mut crate::Outbox<'_, N>,
+    ) {
+        self.instance
+            .process_events(inputs, outputs, received, outbox);
+    }
 }
 
 impl<S: Sample, const N: usize, I: Driven<S, N, K>, const K: usize> BoxInstance<S, N>
@@ -2280,6 +2366,31 @@ impl<S: Sample, const N: usize, I: Driven<S, N, K>, const K: usize> BoxInstance<
             _ => false,
         }
     }
+
+    #[inline]
+    fn run_driven_events(
+        &mut self,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        values: &DrivenValues<N>,
+        received: &[crate::Arrival],
+        outbox: &mut crate::Outbox<'_, N>,
+    ) -> bool {
+        match <&[Block<Binary64, N>; K]>::try_from(values.driving()) {
+            Ok(blocks) if self.takes(&values.spec) => {
+                Driven::<S, N, K>::process_driven_events(
+                    &mut self.instance,
+                    inputs,
+                    outputs,
+                    Driving(blocks),
+                    received,
+                    outbox,
+                );
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 /// A boxed instance is given its parameters as the instance it holds.
@@ -2295,6 +2406,17 @@ impl<S: Sample, const N: usize, T: BoxInstance<S, N> + ?Sized> BoxInstance<S, N>
         values: &DrivenValues<N>,
     ) -> bool {
         (**self).run_driven(inputs, outputs, values)
+    }
+
+    fn run_driven_events(
+        &mut self,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        values: &DrivenValues<N>,
+        received: &[crate::Arrival],
+        outbox: &mut crate::Outbox<'_, N>,
+    ) -> bool {
+        (**self).run_driven_events(inputs, outputs, values, received, outbox)
     }
 }
 

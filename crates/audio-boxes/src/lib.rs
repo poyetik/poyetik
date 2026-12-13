@@ -31,8 +31,8 @@ mod osc;
 use alloc::boxed::Box;
 
 use audio_core::{
-    BLOCK_SIZE, Block, BoxInstance, Dispatch, DrivenValues, Endless, Object, ParamValues, Plan,
-    Renderer, Sample, SampleRate, Spec, Typed,
+    Arrival, BLOCK_SIZE, Block, BoxInstance, Dispatch, DrivenValues, Endless, Object, Outbox,
+    ParamValues, Plan, Renderer, Sample, SampleRate, Spec, Typed,
 };
 
 pub use dac::DAC;
@@ -117,6 +117,20 @@ impl<S: Sample, const N: usize> Object<S, N> for BuiltIn<S, N> {
             Kind::Other(instance) => instance.process(inputs, outputs),
         }
     }
+
+    fn process_events(
+        &mut self,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        received: &[Arrival],
+        outbox: &mut Outbox<'_, N>,
+    ) {
+        match &mut self.0 {
+            Kind::Osc(instance) => instance.process_events(inputs, outputs, received, outbox),
+            Kind::Dac(instance) => instance.process_events(inputs, outputs, received, outbox),
+            Kind::Other(instance) => instance.process_events(inputs, outputs, received, outbox),
+        }
+    }
 }
 
 impl<S: Sample, const N: usize> BoxInstance<S, N> for BuiltIn<S, N> {
@@ -138,6 +152,27 @@ impl<S: Sample, const N: usize> BoxInstance<S, N> for BuiltIn<S, N> {
             Kind::Osc(instance) => instance.run_driven(inputs, outputs, values),
             Kind::Dac(instance) => instance.run_driven(inputs, outputs, values),
             Kind::Other(instance) => instance.run_driven(inputs, outputs, values),
+        }
+    }
+
+    fn run_driven_events(
+        &mut self,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        values: &DrivenValues<N>,
+        received: &[Arrival],
+        outbox: &mut Outbox<'_, N>,
+    ) -> bool {
+        match &mut self.0 {
+            Kind::Osc(instance) => {
+                instance.run_driven_events(inputs, outputs, values, received, outbox)
+            }
+            Kind::Dac(instance) => {
+                instance.run_driven_events(inputs, outputs, values, received, outbox)
+            }
+            Kind::Other(instance) => {
+                instance.run_driven_events(inputs, outputs, values, received, outbox)
+            }
         }
     }
 }
