@@ -2167,7 +2167,7 @@ fn visual_conformance_step() -> Step {
 fn text_steps() -> [Step; 10] {
     [
         Step {
-            name: "Every roadmap step cited exists on the board".to_owned(),
+            name: "Every roadmap step cited exists on the board, and the implementation order places each step of #12 once, in its review block's place".to_owned(),
             action: Action::CitationGate,
         },
         Step {

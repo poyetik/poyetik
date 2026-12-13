@@ -33,7 +33,7 @@ pub fn citation_sources() -> Vec<&'static str> {
 /// Returns why the board cannot be read: not JSON, no list of cards, a card without its
 /// number or its list of steps, a step whose `done` is not `true` or `false` (missing, or
 /// `"true"`), each with the command that checks the board.
-pub(crate) fn board_steps(board: &str) -> Result<BTreeMap<u64, Vec<bool>>, Failure> {
+pub(crate) fn board_steps(board: &str) -> Result<BTreeMap<u64, Vec<BoardStep>>, Failure> {
     let json: serde_json::Value = serde_json::from_str(board).map_err(|error| {
         Failure::from(format!(
             "cannot read the roadmap board {ROADMAP_BOARD}: {error}"
@@ -58,17 +58,52 @@ pub(crate) fn board_steps(board: &str) -> Result<BTreeMap<u64, Vec<bool>>, Failu
             };
             steps
                 .iter()
-                .map(|step| step.get("done").and_then(serde_json::Value::as_bool))
-                .collect::<Option<Vec<bool>>>()
-                .map(|done| (id, done))
-                .ok_or_else(|| {
-                    Failure::from(format!(
-                        "{ROADMAP_BOARD} holds a step of \u{23}{id} whose done is not true or \
-                         false (see: pnpm -w roadmap validate)"
-                    ))
-                })
+                .map(|step| board_step(id, step))
+                .collect::<Result<Vec<BoardStep>, Failure>>()
+                .map(|read| (id, read))
         })
         .collect()
+}
+
+/// A step of a card of the board, as the citation gate reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BoardStep {
+    /// Whether the step is done.
+    pub(crate) done: bool,
+    /// The review block the step belongs to, a number from 1; none when it is in none.
+    pub(crate) block: Option<u64>,
+}
+
+/// The step `step` of the card `id` of the board: its `done`, `true` or `false`, and its
+/// `block`, absent or a number from 1.
+///
+/// # Errors
+///
+/// Returns why the step cannot be read: a `done` that is not `true` or `false`, a `block`
+/// present but not a number from 1 (`0`, a fraction, a string, `null`), with the command that
+/// checks the board.
+fn board_step(id: u64, step: &serde_json::Value) -> Result<BoardStep, Failure> {
+    let done = step
+        .get("done")
+        .and_then(serde_json::Value::as_bool)
+        .ok_or_else(|| {
+            Failure::from(format!(
+                "{ROADMAP_BOARD} holds a step of \u{23}{id} whose done is not true or false \
+                 (see: pnpm -w roadmap validate)"
+            ))
+        })?;
+    let block = step
+        .get("block")
+        .map(|block| {
+            block.as_u64().filter(|block| *block >= 1).ok_or_else(|| {
+                Failure::from(format!(
+                    "{ROADMAP_BOARD} holds a step of \u{23}{id} whose block is not a number \
+                         from 1 (see: pnpm -w roadmap validate)"
+                ))
+            })
+        })
+        .transpose()?;
+    Ok(BoardStep { done, block })
 }
 
 /// The number `text` opens with, and the text after it.
@@ -83,18 +118,25 @@ pub(crate) fn leading_number(text: &str) -> Option<(u64, &str)> {
 /// the number before it.
 pub(crate) const STEP_SEPARATORS: [&str; 5] = [", and ", ", ", " and ", " or ", " to "];
 
-/// The steps the list `text` opens with cites (`M`, then any of [`STEP_SEPARATORS`] and a
-/// number), and the text after it.
+/// The ways one step number follows another in the implementation order ([`order_problems`]):
+/// [`STEP_SEPARATORS`] but `" or "`, since the order places every step it names.
+pub(crate) const ORDER_SEPARATORS: [&str; 4] = [", and ", ", ", " and ", " to "];
+
+/// The steps the list `text` opens with cites (`M`, then any of `separators`, such as
+/// [`STEP_SEPARATORS`], and a number), and the text after it.
 ///
 /// # Errors
 ///
 /// Returns why the list cannot be read: a range that does not rise, or written with a dash.
-pub(crate) fn step_list(text: &str) -> Result<(Vec<u64>, &str), String> {
+pub(crate) fn step_list<'text>(
+    text: &'text str,
+    separators: &[&str],
+) -> Result<(Vec<u64>, &'text str), String> {
     let (first, mut rest) =
         leading_number(text).ok_or_else(|| "a step without its number".to_owned())?;
     let mut steps = vec![first];
     let mut previous = first;
-    while let Some((separator, (number, after))) = STEP_SEPARATORS.iter().find_map(|separator| {
+    while let Some((separator, (number, after))) = separators.iter().find_map(|separator| {
         rest.strip_prefix(separator)
             .and_then(leading_number)
             .map(|found| (*separator, found))
@@ -208,7 +250,7 @@ pub(crate) fn line_citations(line: &str, released: bool) -> (Vec<Cited>, Vec<(us
             rest = after_first;
             continue;
         };
-        match step_list(list) {
+        match step_list(list, &STEP_SEPARATORS) {
             Ok((steps, after)) => {
                 if let Some((card_at, number)) = named {
                     cited.extend(steps.into_iter().map(|step| (card_at, number, step)));
@@ -242,12 +284,17 @@ pub(crate) const ORDERED_CARD: u64 = 12;
 pub(crate) const ORDER_HEADING: &str = "## Implementation order";
 
 /// What the implementation order of `spec` ([`DECIDED_SPEC`]'s text, at `path`) gets wrong
-/// about the `steps` steps of [`ORDERED_CARD`]: it places each step but the first (the
-/// decisions it follows) exactly once, each written in bold as `Step N` or `Steps <list>`
-/// ([`step_list`]), capitalized or not; any other bold text opening with that word, a bold
-/// text left open, a step the card lacks and a section missing are refused. Only the
-/// section under [`ORDER_HEADING`] is read, to the next `## ` heading.
-pub(crate) fn order_problems(path: &str, spec: &str, steps: usize) -> Vec<String> {
+/// about the `steps` of [`ORDERED_CARD`]: it places each step but the first (the decisions
+/// it follows) exactly once, each written in bold as `Step N` or `Steps <list>`
+/// ([`step_list`] over [`ORDER_SEPARATORS`]), capitalized or not, outside any parenthesis of
+/// its line, so that a step a note names in passing ("(needs **step 46**)") places nothing;
+/// any other bold text opening with that word, a bold step inside a parenthesis, a bold
+/// text left open, a step the card lacks and a section missing are refused. Every step not
+/// done is in a review block (a done step is exempt, its block, or none, kept as it was),
+/// and the blocks of the steps it places never fall along it: a step comes after every step
+/// of an earlier block. Only the section under [`ORDER_HEADING`] is read, to the next `## `
+/// heading.
+pub(crate) fn order_problems(path: &str, spec: &str, steps: &[BoardStep]) -> Vec<String> {
     let mut lines = spec.split('\n').skip_while(|line| *line != ORDER_HEADING);
     if lines.next().is_none() {
         return vec![format!("{path}: holds no section `{ORDER_HEADING}`")];
@@ -264,18 +311,27 @@ pub(crate) fn order_problems(path: &str, spec: &str, steps: usize) -> Vec<String
     }
     let mut problems = Vec::new();
     let mut placed = BTreeMap::<u64, usize>::new();
-    for bold in parts.iter().skip(1).step_by(2) {
+    let mut along = Vec::new();
+    for (index, bold) in parts.iter().enumerate().skip(1).step_by(2) {
         let Some(list) = ["Steps ", "steps ", "Step ", "step "]
             .iter()
             .find_map(|word| bold.strip_prefix(word))
         else {
             continue;
         };
-        match step_list(list) {
+        if inside_a_parenthesis(&parts.get(..index).unwrap_or_default().join("**")) {
+            problems.push(format!(
+                "{path}: its implementation order writes `**{bold}**` inside a parenthesis: a \
+                 step is placed only in the order's own text, outside one"
+            ));
+            continue;
+        }
+        match step_list(list, &ORDER_SEPARATORS) {
             Ok((numbers, "")) => {
                 for number in numbers {
                     let times = placed.entry(number).or_default();
                     *times = times.saturating_add(1);
+                    along.push(number);
                 }
             }
             _ => problems.push(format!(
@@ -284,7 +340,8 @@ pub(crate) fn order_problems(path: &str, spec: &str, steps: usize) -> Vec<String
         }
     }
     let card = ORDERED_CARD;
-    let last = u64::try_from(steps).unwrap_or(u64::MAX);
+    let count = steps.len();
+    let last = u64::try_from(count).unwrap_or(u64::MAX);
     for (&number, &times) in &placed {
         if number == 1 {
             problems.push(format!(
@@ -293,7 +350,7 @@ pub(crate) fn order_problems(path: &str, spec: &str, steps: usize) -> Vec<String
             ));
         } else if number == 0 || number > last {
             problems.push(format!(
-                "{path}: its implementation order names step {number}, but #{card} has {steps} \
+                "{path}: its implementation order names step {number}, but #{card} has {count} \
                  steps"
             ));
         } else if times > 1 {
@@ -305,6 +362,57 @@ pub(crate) fn order_problems(path: &str, spec: &str, steps: usize) -> Vec<String
     problems.extend((2..=last).filter(|number| !placed.contains_key(number)).map(|number| {
         format!("{path}: its implementation order names no step {number} of #{card}: place it there")
     }));
+    problems.extend(
+        (1..=last)
+            .zip(steps)
+            .filter(|(_, step)| !step.done && step.block.is_none())
+            .map(|(number, _)| {
+                format!(
+                    "{path}: #{card} step {number} is not done and in no review block: put it in \
+                     the block its place in the order gives (see: pnpm -w roadmap help); a done \
+                     step is exempt"
+                )
+            }),
+    );
+    problems.extend(falling_blocks(path, &along, steps));
+    problems
+}
+
+/// Whether the text `before` a bold text of the implementation order leaves a parenthesis
+/// of its last line open.
+fn inside_a_parenthesis(before: &str) -> bool {
+    let line = before.rsplit('\n').next().unwrap_or_default();
+    line.matches('(').count() > line.matches(')').count()
+}
+
+/// Where the blocks of the steps the implementation order places, `along` it, fall: a step
+/// of `steps` in a block placed after a step of a later block, each named; a step in no block
+/// is passed over.
+fn falling_blocks(path: &str, along: &[u64], steps: &[BoardStep]) -> Vec<String> {
+    let block_of = |number: u64| {
+        usize::try_from(number)
+            .ok()
+            .and_then(|number| number.checked_sub(1))
+            .and_then(|position| steps.get(position))
+            .and_then(|step| step.block)
+    };
+    let card = ORDERED_CARD;
+    let mut highest: Option<(u64, u64)> = None;
+    let mut problems = Vec::new();
+    for &number in along {
+        let Some(block) = block_of(number) else {
+            continue;
+        };
+        match highest {
+            Some((later, before)) if block < later => problems.push(format!(
+                "{path}: its implementation order places step {number} of #{card}, in block \
+                 {block}, after step {before}, in block {later}: a step comes after every step \
+                 of an earlier block"
+            )),
+            Some((later, _)) if block == later => {}
+            _ => highest = Some((block, number)),
+        }
+    }
     problems
 }
 
@@ -459,7 +567,7 @@ pub(crate) fn citation_units<'a>(path: &str, text: &'a str) -> Vec<Vec<(usize, &
 pub(crate) fn done_as_to_come(
     path: &str,
     paragraph: &[(usize, &str)],
-    steps: &BTreeMap<u64, Vec<bool>>,
+    steps: &BTreeMap<u64, Vec<BoardStep>>,
 ) -> Vec<String> {
     let (joined, spans) = joined(paragraph);
     let mut problems = Vec::new();
@@ -473,8 +581,7 @@ pub(crate) fn done_as_to_come(
                 .ok()
                 .and_then(|step| step.checked_sub(1))
                 .and_then(|position| steps.get(&card)?.get(position))
-                .copied()
-                .unwrap_or(false);
+                .is_some_and(|step| step.done);
             if finished {
                 problems.push(format!(
                     "{path}:{}: cites #{card} step {step}, done on the board, as work to \
@@ -525,7 +632,7 @@ pub fn citation_gate(sources: &[(String, String)]) -> Result<(), Failure> {
     let mut problems = Vec::new();
     let decided = format!("spec/{DECIDED_SPEC}");
     if let Some((_, spec)) = sources.iter().find(|(path, _)| *path == decided) {
-        let placed = steps.get(&ORDERED_CARD).map_or(0, Vec::len);
+        let placed = steps.get(&ORDERED_CARD).map_or(&[][..], Vec::as_slice);
         problems.extend(order_problems(&decided, spec, placed));
     }
     for (path, text) in sources {

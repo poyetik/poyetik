@@ -207,14 +207,39 @@ fn reads_the_board_as_the_roadmap_writes_it() {
 }
 
 #[test]
-fn reads_each_step_done_or_not_as_the_board_says() {
-    let board = r#"{"cards":[{"id":12,"tasks":[{"done":true},{"done":false},{"done":true}]},{"id":3,"tasks":[]}]}"#;
+fn reads_each_step_done_or_not_and_its_block_as_the_board_says() {
+    use crate::citations::BoardStep;
+    let board = r#"{"cards":[{"id":12,"tasks":[{"done":true},{"done":false,"block":4},{"done":true,"block":1}]},{"id":3,"tasks":[]}]}"#;
+    let step = |done, block| BoardStep { done, block };
     assert_eq!(
         crate::citations::board_steps(board),
-        Ok([(12, vec![true, false, true]), (3, vec![])]
-            .into_iter()
-            .collect())
+        Ok([
+            (
+                12,
+                vec![step(true, None), step(false, Some(4)), step(true, Some(1))]
+            ),
+            (3, vec![])
+        ]
+        .into_iter()
+        .collect())
     );
+}
+
+#[test]
+fn refuses_a_step_whose_block_is_not_a_number_from_one() {
+    for block in ["0", "-1", "1.5", "\"4\"", "null", "true", "[4]"] {
+        let board =
+            format!(r#"{{"cards":[{{"id":12,"tasks":[{{"done":false,"block":{block}}}]}}]}}"#);
+        assert_eq!(
+            crate::citations::board_steps(&board),
+            Err(crate::Failure::from(
+                "apps/roadmap/board.json holds a step of \u{23}12 whose block is not a number \
+                 from 1 (see: pnpm -w roadmap validate)"
+                    .to_owned()
+            )),
+            "{board}"
+        );
+    }
 }
 
 #[test]
@@ -359,7 +384,7 @@ fn cite_in(path: &str, text: &str) -> Result<(), crate::Failure> {
 fn cite_among(files: &[(&str, &str)]) -> Result<(), crate::Failure> {
     let mut sources = vec![(
         crate::ROADMAP_BOARD.to_owned(),
-        r#"{"cards":[{"id":12,"tasks":[{"done":true},{"done":false},{"done":false}]}]}"#.to_owned(),
+        r#"{"cards":[{"id":12,"tasks":[{"done":true},{"done":false,"block":1},{"done":false,"block":1}]}]}"#.to_owned(),
     )];
     sources.extend(crate::tests::sectioned_sources());
     sources.extend(
@@ -709,7 +734,13 @@ fn cites_no_done_step_of_a_card_the_board_does_not_hold() {
         super::done_as_to_come(
             "x.md",
             &[(0, "The bound will be measured at \u{23}13 step 1.")],
-            &alloc::collections::BTreeMap::from([(12, vec![true])]),
+            &alloc::collections::BTreeMap::from([(
+                12,
+                vec![super::BoardStep {
+                    done: true,
+                    block: None
+                }]
+            )]),
         ),
         Vec::<String>::new(),
         "no card 13: no step of it is done"
@@ -719,7 +750,22 @@ fn cites_no_done_step_of_a_card_the_board_does_not_hold() {
         super::done_as_to_come(
             "x.md",
             &[(0, "The bound will be measured at \u{23}13 step 1.")],
-            &alloc::collections::BTreeMap::from([(12, vec![true]), (13, vec![true])]),
+            &alloc::collections::BTreeMap::from([
+                (
+                    12,
+                    vec![super::BoardStep {
+                        done: true,
+                        block: None
+                    }]
+                ),
+                (
+                    13,
+                    vec![super::BoardStep {
+                        done: true,
+                        block: None
+                    }]
+                )
+            ]),
         ),
         [
             "x.md:1: cites \u{23}13 step 1, done on the board, as work to come (`will`): cite the \
@@ -729,10 +775,33 @@ fn cites_no_done_step_of_a_card_the_board_does_not_hold() {
     );
 }
 
-/// The citation gate on a board whose card \u{23}12 has `steps` steps, beside a
-/// `spec/engine-design.md` holding `spec`.
+/// The citation gate on a board whose card \u{23}12 has `steps` steps, the first done in no
+/// block, each other not done in block 1, beside a `spec/engine-design.md` holding `spec`.
 fn order(steps: usize, spec: &str) -> Result<(), crate::Failure> {
-    let tasks = vec!["{}"; steps].join(",");
+    let blocks: Vec<Option<u64>> = (0..steps).map(|step| (step > 0).then_some(1)).collect();
+    order_in_blocks(&blocks, spec)
+}
+
+/// The citation gate on a board whose card \u{23}12 has a step for each of `blocks`, its
+/// block or none, each in a block not done and each in none done, beside a
+/// `spec/engine-design.md` holding `spec`.
+fn order_in_blocks(blocks: &[Option<u64>], spec: &str) -> Result<(), crate::Failure> {
+    let tasks = blocks
+        .iter()
+        .map(|block| {
+            block.map_or_else(
+                || r#"{"done":true}"#.to_owned(),
+                |block| format!(r#"{{"done":false,"block":{block}}}"#),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    order_on_board(&tasks, spec)
+}
+
+/// The citation gate on a board whose card \u{23}12 holds the steps `tasks` (JSON, joined),
+/// beside a `spec/engine-design.md` holding `spec`.
+fn order_on_board(tasks: &str, spec: &str) -> Result<(), crate::Failure> {
     crate::citation_gate(&[
         (
             crate::ROADMAP_BOARD.to_owned(),
@@ -843,5 +912,151 @@ fn refuses_an_implementation_order_that_misses_repeats_or_invents_a_step() {
             "{at}: its implementation order names no step 2 of \u{23}12: place it there"
         ))),
         "a step named outside the order"
+    );
+}
+
+#[test]
+fn refuses_a_step_not_done_in_no_block_and_exempts_one_done() {
+    let at = "spec/engine-design.md";
+    let spec = "## Implementation order\n\n1. **Steps 2 and 3**.\n";
+    assert_eq!(
+        order_on_board(
+            r#"{"done":true},{"done":false,"block":1},{"done":false}"#,
+            spec
+        ),
+        Err(crate::Failure::from(format!(
+            "{at}: \u{23}12 step 3 is not done and in no review block: put it in the block its \
+             place in the order gives (see: pnpm -w roadmap help); a done step is exempt"
+        ))),
+        "a step not done in no block"
+    );
+    assert_eq!(
+        order_on_board(
+            r#"{"done":true},{"done":true},{"done":false,"block":1}"#,
+            spec
+        ),
+        Ok(()),
+        "a done step in no block"
+    );
+}
+
+#[test]
+fn refuses_an_implementation_order_that_places_a_step_of_a_block_after_a_later_one() {
+    let at = "spec/engine-design.md";
+    // Step 46 of block 4 placed after step 40 of block 4 is fine; a step of block 3 after
+    // one of block 4 is not, whatever the steps' numbers.
+    let blocks = [None, Some(3), Some(4), Some(4), Some(3)];
+    assert_eq!(
+        order_in_blocks(
+            &blocks,
+            "## Implementation order\n\n1. **Step 2**, then **step 5**.\n2. **Steps 4 and 3**.\n"
+        ),
+        Ok(()),
+        "blocks that rise or hold"
+    );
+    assert_eq!(
+        order_in_blocks(
+            &blocks,
+            "## Implementation order\n\n1. **Step 2**, then **step 4**.\n2. **Steps 5 and 3**.\n"
+        ),
+        Err(crate::Failure::from(format!(
+            "{at}: its implementation order places step 5 of \u{23}12, in block 3, after step \
+             4, in block 4: a step comes after every step of an earlier block"
+        ))),
+        "a block that falls"
+    );
+    // A done step in no block is passed over: it holds no place among the blocks.
+    assert_eq!(
+        order_in_blocks(
+            &[None, Some(2), None, Some(1)],
+            "## Implementation order\n\n1. **Step 4**, **step 3**, then **step 2**.\n"
+        ),
+        Ok(()),
+        "a done step in no block between two blocks"
+    );
+}
+
+/// The order of \u{23}12 before the medium review of block 4 part 2's fixes placed step 46
+/// with step 40 and left steps 43 and 44 in no block: a regression fixture, refused.
+#[test]
+fn refuses_the_order_that_left_steps_43_and_44_in_no_block() {
+    let at = "spec/engine-design.md";
+    let mut blocks: Vec<Option<u64>> = vec![Some(4); 52];
+    if let Some(first) = blocks.first_mut() {
+        *first = None;
+    }
+    for (step, block) in [(43, None), (44, None)] {
+        if let Some(slot) = blocks.get_mut(step - 1) {
+            *slot = block;
+        }
+    }
+    let tasks = blocks
+        .iter()
+        .map(|block| {
+            block.map_or_else(
+                || r#"{"done":false}"#.to_owned(),
+                |block| format!(r#"{{"done":false,"block":{block}}}"#),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let tasks = tasks.replacen(r#"{"done":false}"#, r#"{"done":true}"#, 1);
+    let spec = "## Implementation order\n\n1. **Steps 2 to 39**, then **step 40**, with **steps 46 to 50**, then **step 43** and **step 44**; then **steps 41, 42, 45, 51 and 52**.\n";
+    let not_in_a_block = |step: u64| {
+        format!(
+            "{at}: \u{23}12 step {step} is not done and in no review block: put it in the block \
+             its place in the order gives (see: pnpm -w roadmap help); a done step is exempt"
+        )
+    };
+    assert_eq!(
+        order_on_board(&tasks, spec),
+        Err(crate::Failure {
+            summary: "2 problems, listed above".to_owned(),
+            details: vec![not_in_a_block(43), not_in_a_block(44)],
+            usage: false,
+        })
+    );
+}
+
+#[test]
+fn places_a_step_only_in_bold_outside_a_parenthesis_joined_without_or() {
+    let at = "spec/engine-design.md";
+    assert_eq!(
+        order(
+            3,
+            "## Implementation order\n\n1. **Step 2** (needs **step 3**), then **step 3**.\n"
+        ),
+        Err(crate::Failure::from(format!(
+            "{at}: its implementation order writes `**step 3**` inside a parenthesis: a step is \
+             placed only in the order's own text, outside one"
+        ))),
+        "a bold step inside a parenthesis"
+    );
+    assert_eq!(
+        order(
+            3,
+            "## Implementation order\n\n1. (a note) **Step 2**, then (another) **step 3**.\n"
+        ),
+        Ok(()),
+        "parentheses closed before the step"
+    );
+    assert_eq!(
+        order(3, "## Implementation order\n\n1. **Steps 2 or 3**.\n"),
+        Err(crate::Failure {
+            summary: "3 problems, listed above".to_owned(),
+            details: vec![
+                format!(
+                    "{at}: its implementation order writes `**Steps 2 or 3**`, not a list of steps"
+                ),
+                format!(
+                    "{at}: its implementation order names no step 2 of \u{23}12: place it there"
+                ),
+                format!(
+                    "{at}: its implementation order names no step 3 of \u{23}12: place it there"
+                ),
+            ],
+            usage: false,
+        }),
+        "two steps joined by or, which places neither"
     );
 }
