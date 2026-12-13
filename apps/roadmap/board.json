@@ -2203,6 +2203,11 @@
           "title": "A full deep review of the event cables and patch format version 2 (step 15's events, the capacity of a frame, the draft's readers), by a session that did not write them, before they merge into main",
           "done": false,
           "block": 4
+        },
+        {
+          "title": "Deliver the events of a cable into a parameter: each event a change of the parameter at its frame, through the driven bodies, the plan refusing such a cable until then",
+          "done": false,
+          "block": 4
         }
       ]
     },
