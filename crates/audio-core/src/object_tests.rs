@@ -1344,6 +1344,7 @@ impl<S: Sample, const N: usize> Driven<S, N, 1> for Told {
 impl Create<1> for Told {
     const BOX_MODE: crate::BoxMode = crate::BoxMode::LiveCapable;
     const EVENTS_PER_EVENT: u16 = 7;
+    const EVENTS_PER_FRAME: u16 = 3;
     const PARAMS: &'static [ParamSpec; 1] = &[crate::param!("v", "v", 1.0, 0.0, 1_000.0)];
 
     fn create<S: Sample, const N: usize>(
@@ -1670,6 +1671,11 @@ fn holds_the_owned_texts_of_a_spec_loaded_at_run_time() {
         spec.events_per_event(),
         7,
         "its type's emissions per event received"
+    );
+    assert_eq!(
+        spec.events_per_frame(),
+        3,
+        "its type's own emissions per frame"
     );
     assert_eq!(
         spec.params(),
@@ -2131,13 +2137,14 @@ fn tells_parameters_apart_by_every_field_a_float_by_its_bits() {
     );
 }
 
-/// A box type declares the most events it sends for each one it receives (decision 25 of
-/// `spec/engine-design.md`), which its spec holds, built or loaded; one that declares none
-/// sends none.
+/// A box type declares the most events it sends for each one it receives, and of its own at a
+/// frame (decision 25 of `spec/engine-design.md`), which its spec holds, built or loaded; one
+/// that declares none sends none.
 #[test]
 fn holds_the_events_its_type_sends_per_event_received() {
     let told = ObjectSpec::new::<Told, 1>("told~", "told", &[], &[], &[], AlgorithmVersion::FIRST);
     assert_eq!(told.events_per_event(), 7, "as Told declares");
+    assert_eq!(told.events_per_frame(), 3, "as Told declares, of its own");
     let counting = ObjectSpec::new::<Counting, 0>(
         "counting~",
         "counting",
@@ -2147,4 +2154,9 @@ fn holds_the_events_its_type_sends_per_event_received() {
         AlgorithmVersion::FIRST,
     );
     assert_eq!(counting.events_per_event(), 0, "none, by default");
+    assert_eq!(
+        counting.events_per_frame(),
+        0,
+        "none of its own, by default"
+    );
 }

@@ -1515,6 +1515,12 @@ pub trait Create<const K: usize> {
     /// none declaring nothing.
     const EVENTS_PER_EVENT: u16 = 0;
 
+    /// The most events an instance sends of its own at one frame, across its event outlets,
+    /// beside those it sends for events it receives (decision 25; a delay of events declares
+    /// the events it holds, so that a feedback loop through it has a finite bound, decision
+    /// 4): none by default.
+    const EVENTS_PER_FRAME: u16 = 0;
+
     /// Creates an instance computing in `S` in blocks of `N` frames, from a sample rate and
     /// its parameter values.
     ///
@@ -1889,6 +1895,9 @@ pub struct ObjectSpec {
     /// The most events an instance sends for each one it receives
     /// ([`Create::EVENTS_PER_EVENT`]).
     events_per_event: u16,
+    /// The most events an instance sends of its own at one frame
+    /// ([`Create::EVENTS_PER_FRAME`]).
+    events_per_frame: u16,
     /// Capabilities the box needs from the host platform.
     capabilities: Cow<'static, [Capability]>,
     /// Creates its instances, in either precision.
@@ -1953,6 +1962,7 @@ impl ObjectSpec {
             params: T::PARAMS,
             mode: T::BOX_MODE,
             events_per_event: T::EVENTS_PER_EVENT,
+            events_per_frame: T::EVENTS_PER_FRAME,
             capabilities: Cow::Borrowed(capabilities),
             create: Factory::new::<T, K>(),
             algorithm_version,
@@ -1985,6 +1995,7 @@ impl ObjectSpec {
             params: T::PARAMS,
             mode: T::BOX_MODE,
             events_per_event: T::EVENTS_PER_EVENT,
+            events_per_frame: T::EVENTS_PER_FRAME,
             capabilities: Cow::Owned(capabilities),
             create: Factory::new::<T, K>(),
             algorithm_version,
@@ -2008,6 +2019,13 @@ impl ObjectSpec {
     #[must_use]
     pub const fn events_per_event(&self) -> u16 {
         self.events_per_event
+    }
+
+    /// The most events an instance sends of its own at one frame, as its type declares it
+    /// ([`Create::EVENTS_PER_FRAME`]).
+    #[must_use]
+    pub const fn events_per_frame(&self) -> u16 {
+        self.events_per_frame
     }
 
     /// What the box does.
