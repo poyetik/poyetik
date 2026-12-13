@@ -43,6 +43,7 @@ mod block;
 mod description;
 mod drive;
 mod error;
+mod events;
 mod flush;
 mod limiter;
 #[expect(
@@ -68,6 +69,7 @@ pub use block::{BLOCK_SIZE, Block, MAX_ENGINE_BLOCK, NAMED_ENGINE_BLOCK};
 pub use description::PortKind;
 pub use drive::{Change, EventQuantum, ParamRef};
 pub use error::CoreError;
+pub use events::{Emitter, worst_case};
 pub use limiter::{Detector, LimiterError, LimiterSettings, Setting, TruePeakLimiter};
 pub use math::{
     ArithmeticMode, ArithmeticOption, Binary32, Binary64, MODE, Precision, RenderFormat, Sample,

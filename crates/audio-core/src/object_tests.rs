@@ -2145,6 +2145,14 @@ fn holds_the_events_its_type_sends_per_event_received() {
     let told = ObjectSpec::new::<Told, 1>("told~", "told", &[], &[], &[], AlgorithmVersion::FIRST);
     assert_eq!(told.events_per_event(), 7, "as Told declares");
     assert_eq!(told.events_per_frame(), 3, "as Told declares, of its own");
+    assert_eq!(
+        crate::Emitter::of(&told),
+        crate::Emitter {
+            per_event: 7,
+            per_frame: 3
+        },
+        "what the worst case of a frame reads of it"
+    );
     let counting = ObjectSpec::new::<Counting, 0>(
         "counting~",
         "counting",
