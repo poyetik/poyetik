@@ -181,7 +181,7 @@ function precisionOf(asked: string): Precision {
  * Times rendering `blocks` blocks of `patch` (JSON text) at `rate` hertz, computed in the
  * precision `asked` and given as binary32 as to Web Audio, in render quanta of 128 frames
  * (`blocks` counted in the module's own engine blocks), on the page's own thread, a fresh
- * engine each time, one warm-up render first, `driven` stamped on each when it is given, then
+ * engine each time, one warm-up render first, the drive `driven` stamped on each when it is not null, then
  * the box `driven.box` heard driven and steady ({@link timeWatched}): what the end-to-end
  * per-box benchmarks call through `page.evaluate`, the same module, compiled by the browser
  * engine, as in its `AudioWorklet`. This only makes the engines; what is timed, stamped and

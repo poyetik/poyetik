@@ -141,7 +141,7 @@ describe("the bench page's timing", () => {
         calls.push(["change", handle, frame, value, ramp]);
       },
     };
-    stampRamp(fake, { box: 7, name: "frequency", value: 880 }, 87_381_334n);
+    stampRamp(fake, { kind: "ramp", box: 7, name: "frequency", value: 880 }, 87_381_334n);
     expect(calls).toStrictEqual([
       ["param", 7, "frequency"],
       ["change", "handle of 7", 0n, 880, 87_381_334n],
@@ -194,7 +194,7 @@ describe("the bench page's timing", () => {
         calls.push(["change", handle, frame, value, ramp]);
       },
     };
-    const before = stepper(fake, { box: 3, name: "frequency", values: [220, 880] }, 64);
+    const before = stepper(fake, { kind: "steps", box: 3, name: "frequency", values: [220, 880] }, 64);
     expect(calls).toStrictEqual([["param", 3, "frequency"]]);
     before(0);
     before(1);
@@ -278,7 +278,7 @@ describe("the bench page's timing", () => {
 
   test("times fresh engines with their ramp stamped, counts each run's stamps, and hears the watched box driven and steady", () => {
     const made: string[] = [];
-    const watched = timeWatched(2, steps(3), 4, 8000, (patch) => driven(patch, made), { box: 1, name: "frequency", value: 880 });
+    const watched = timeWatched(2, steps(3), 4, 8000, (patch) => driven(patch, made), { kind: "ramp", box: 1, name: "frequency", value: 880 });
     // One warm-up run, not counted, then two timed runs, each a fresh engine of the timed
     // patch; then the watched patch, driven, then steady.
     expect(made).toStrictEqual(["timed", "timed", "timed", "watched", "watched"]);
@@ -290,7 +290,7 @@ describe("the bench page's timing", () => {
 
   test("steps the timed engines at each block's middle, counting one stamp a block, and hears the steps", () => {
     const made: string[] = [];
-    const watched = timeWatched(1, steps(2), 4, 8000, (patch) => driven(patch, made), { box: 1, name: "frequency", values: [220, 880] });
+    const watched = timeWatched(1, steps(2), 4, 8000, (patch) => driven(patch, made), { kind: "steps", box: 1, name: "frequency", values: [220, 880] });
     expect(made).toStrictEqual(["timed", "timed", "watched", "watched"]);
     expect(watched.stamped).toStrictEqual([4]);
     // Its last quantum renders blocks 2 and 3, after the steps of blocks 0 to 3 were stamped

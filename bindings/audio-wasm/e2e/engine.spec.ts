@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { UNEMULATED } from "@poyetik/config/playwright";
 import { readdirSync, readFileSync } from "node:fs";
-import { BOX_BENCHMARKS, boxBoundMs, constructionBoundMs, parseThresholds, type Ramp, type Steps } from "../benchmarks/suite.ts";
+import { BOX_BENCHMARKS, boxBoundMs, constructionBoundMs, driveOf, parseThresholds, type Drive } from "../benchmarks/suite.ts";
+import type { RampTo, StepsTo } from "./site/timing.ts";
 import { LOCALES, TIME_ZONES } from "../test/fixtures.ts";
 
 /** The conformance corpus at the repository root, shared with the native engine tests. */
@@ -232,18 +233,24 @@ test("renders every box benchmark in both precisions within its bound, every tim
   // A benchmark is timed whole: its patch with its ramp stamped when it is driven, so that no
   // setting is timed by a body it does not name; its patch without the box, steady.
   // What the page drives a box by: a ramp to its value, or its two steps.
-  const toDrive = (driven: Ramp | Steps): { box: number; name: string; value: number } | { box: number; name: string; values: readonly [number, number] } =>
-    "microseconds" in driven ? { box: driven.box, name: driven.name, value: driven.value } : { box: driven.box, name: driven.name, values: driven.values };
+  const toDrive = (drive: Drive): RampTo | StepsTo => {
+    switch (drive.kind) {
+      case "ramp":
+        return { kind: "ramp", box: drive.box, name: drive.name, value: drive.value };
+      case "steps":
+        return { kind: "steps", box: drive.box, name: drive.name, values: drive.values };
+    }
+  };
   // What timeRendering gives: its times, the changes stamped on each timed engine, and the
   // box heard driven and steady (the page's timeWatched).
-  const time = async (patch: unknown, rate: number, precision: string, driven: Ramp | Steps | undefined): Promise<{ times: number[]; stamped: number[]; heard: number[]; steady: number[] }> => {
+  const time = async (patch: unknown, rate: number, precision: string, drive: Drive | null): Promise<{ times: number[]; stamped: number[]; heard: number[]; steady: number[] }> => {
     const given = await page.evaluate(
-      async ([text, at, computed, count, repeats, drive]) => {
+      async ([text, at, computed, count, repeats, toPage]) => {
         const named: unknown = Reflect.get(window, "timeRendering");
         if (typeof named !== "function") {
           throw new Error("no timeRendering on the bench page");
         }
-        const result: unknown = await Reflect.apply(named, undefined, [text, at, computed, count, repeats, drive]);
+        const result: unknown = await Reflect.apply(named, undefined, [text, at, computed, count, repeats, toPage]);
         const field = (key: string): number[] => {
           const values: unknown = result !== null && typeof result === "object" ? Reflect.get(result, key) : undefined;
           if (!Array.isArray(values)) {
@@ -253,34 +260,46 @@ test("renders every box benchmark in both precisions within its bound, every tim
         };
         return { times: field("times"), stamped: field("stamped"), heard: field("heard"), steady: field("steady") };
       },
-      [JSON.stringify(patch), rate, precision, blocks, runs, driven === undefined ? null : toDrive(driven)] as const,
+      [JSON.stringify(patch), rate, precision, blocks, runs, drive === null ? null : toDrive(drive)] as const,
     );
     return given;
+  };
+  // The changes a drive stamps on each timed engine: one for a ramp, one a block for steps.
+  const changesOf = (drive: Drive): number => {
+    switch (drive.kind) {
+      case "ramp":
+        return 1;
+      case "steps":
+        return blocks;
+    }
   };
   const slowest: number[] = [];
   let controls = 0;
   for (const benchmark of BOX_BENCHMARKS) {
     const cost: Record<string, number> = {};
     for (const precision of ["binary64", "binary32"]) {
-      const holding = await time(benchmark.patch, benchmark.rate, precision, benchmark.driven);
-      const without = await time(benchmark.without, benchmark.rate, precision, undefined);
+      const holding = await time(benchmark.patch, benchmark.rate, precision, driveOf(benchmark));
+      const without = await time(benchmark.without, benchmark.rate, precision, null);
       for (const { times } of [holding, without]) {
         expect(times).toHaveLength(runs);
         expect(times.filter((value) => !(Number.isFinite(value) && value >= 0))).toStrictEqual([]);
       }
       expect(without.stamped, `${benchmark.setting}: nothing stamped without its box`).toStrictEqual(Array.from({ length: runs }, () => 0));
-      const { driven } = benchmark;
-      if (driven === undefined) {
-        expect(holding.stamped, `${benchmark.setting}: steady`).toStrictEqual(Array.from({ length: runs }, () => 0));
-      } else {
-        // The control that each timed engine was driven, and that its drive is heard: a ramp
-        // is one change, steps one change a block (BLOCKS blocks), stamped on the engines
-        // the timing rendered; the box, heard, renders other samples driven than steady.
-        const changes = "microseconds" in driven ? 1 : blocks;
-        expect(holding.stamped, `${benchmark.setting} in ${precision}: each timed engine driven`).toStrictEqual(Array.from({ length: runs }, () => changes));
-        expect(holding.steady.filter((sample) => sample !== 0), `${benchmark.setting}: its box heard`).not.toStrictEqual([]);
-        expect(holding.heard, `${benchmark.setting} in ${precision}: its drive took effect`).not.toStrictEqual(holding.steady);
-        controls += 1;
+      switch (benchmark.kind) {
+        case "steady":
+          expect(holding.stamped, `${benchmark.setting}: steady`).toStrictEqual(Array.from({ length: runs }, () => 0));
+          break;
+        case "driven": {
+          // The control that each timed engine was driven, and that its drive is heard: a ramp
+          // is one change, steps one change a block (BLOCKS blocks), stamped on the engines
+          // the timing rendered; the box, heard, renders other samples driven than steady.
+          const changes = changesOf(benchmark.drive);
+          expect(holding.stamped, `${benchmark.setting} in ${precision}: each timed engine driven`).toStrictEqual(Array.from({ length: runs }, () => changes));
+          expect(holding.steady.filter((sample) => sample !== 0), `${benchmark.setting}: its box heard`).not.toStrictEqual([]);
+          expect(holding.heard, `${benchmark.setting} in ${precision}: its drive took effect`).not.toStrictEqual(holding.steady);
+          controls += 1;
+          break;
+        }
       }
       slowest.push(Math.max(...holding.times));
       cost[precision] = median(holding.times) - median(without.times);
@@ -292,6 +311,6 @@ test("renders every box benchmark in both precisions within its bound, every tim
     process.stdout.write(`${benchmark.box} ${benchmark.setting} in ${browserName}: binary32 / binary64 cost ratio ${ratio}\n`);
   }
   // Every driven setting was controlled, in both precisions.
-  expect(controls).toBe(2 * BOX_BENCHMARKS.filter(({ driven }) => driven !== undefined).length);
+  expect(controls).toBe(2 * BOX_BENCHMARKS.filter(({ kind }) => kind === "driven").length);
   expect(Math.max(...slowest)).toBeLessThanOrEqual(bound);
 });

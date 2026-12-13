@@ -63,6 +63,8 @@ export function renderBlocks(engine: Renders, blocks: number, before?: (quantum:
 
 /** A parameter stepped, with no ramp, in the middle of each block, to each of its two values in turn: a box by its id, its parameter by its name. */
 export interface StepsTo {
+  /** Its kind. */
+  readonly kind: "steps";
   /** The box, by its id in the patch. */
   readonly box: number;
   /** The parameter, by its name. */
@@ -108,6 +110,8 @@ export function stepper<Handle>(engine: Stamps<Handle>, steps: StepsTo, blockSiz
 
 /** A parameter's change to ramp to, stamped at frame 0 of a timed render: a box by its id, its parameter by its name, the value it ramps to. */
 export interface RampTo {
+  /** Its kind. */
+  readonly kind: "ramp";
   /** The box, by its id in the patch. */
   readonly box: number;
   /** The parameter, by its name. */
@@ -232,11 +236,13 @@ function driving<Handle>(engine: Drivable<Handle>, drive: RampTo | StepsTo, bloc
       engine.change(handle, frame, value, ramp);
     },
   };
-  const before = "values" in drive ? stepper(counted, drive, engine.blockSize) : undefined;
-  if (!("values" in drive)) {
-    stampRamp(counted, drive, coveringRamp(blocks * engine.blockSize, rate));
+  switch (drive.kind) {
+    case "steps":
+      return { before: stepper(counted, drive, engine.blockSize), stamped: () => stamped };
+    case "ramp":
+      stampRamp(counted, drive, coveringRamp(blocks * engine.blockSize, rate));
+      return { before: undefined, stamped: () => stamped };
   }
-  return { before, stamped: () => stamped };
 }
 
 /**

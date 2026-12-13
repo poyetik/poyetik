@@ -14,13 +14,8 @@ interface Patch {
   readonly connections: readonly { readonly from: readonly [number, number]; readonly to: readonly [number, number] }[];
 }
 
-/**
- * The cost of one box at one setting: the instructions of {@link BLOCKS} blocks of a
- * patch holding it, minus those of the same blocks of the same patch without it. So it
- * counts the box's `process` and what the plan does for it each block (gathering its
- * inputs, copying its outputs), which is what a patch pays for it.
- */
-export interface BoxBenchmark {
+/** What every box benchmark gives, steady or driven ({@link BoxBenchmark}). */
+interface BoxSetting {
   /** The box type measured, as patches name it. */
   readonly box: string;
   /** The setting, in words: parameters, rate, connections. */
@@ -31,13 +26,33 @@ export interface BoxBenchmark {
   readonly patch: Patch;
   /** The same patch without it. */
   readonly without: Patch;
-  /**
-   * How one of its parameters is driven, so that it renders by its driven body in every block
-   * counted: a ramp stamped at frame 0, or a step in the middle of each block; none for its
-   * steady body.
-   */
-  readonly driven?: Ramp | Steps;
 }
+
+/** A box benchmark of its steady body: no parameter of it changes while it is counted. */
+export interface Steady extends BoxSetting {
+  /** Its kind. */
+  readonly kind: "steady";
+}
+
+/** A box benchmark of its driven body: one of its parameters driven in every block counted. */
+export interface Driven extends BoxSetting {
+  /** Its kind. */
+  readonly kind: "driven";
+  /** How the parameter is driven: a ramp stamped at frame 0, or a step in the middle of each block. */
+  readonly drive: Drive;
+}
+
+/**
+ * The cost of one box at one setting: the instructions of {@link BLOCKS} blocks of a
+ * patch holding it, minus those of the same blocks of the same patch without it. So it
+ * counts the box's `process` and what the plan does for it each block (gathering its
+ * inputs, copying its outputs), which is what a patch pays for it. Steady or driven by its
+ * kind, so that every consumer switches over both and none can ignore the drive.
+ */
+export type BoxBenchmark = Steady | Driven;
+
+/** How a driven benchmark drives its box: a ramp or steps, by its kind. */
+export type Drive = ({ readonly kind: "ramp" } & Ramp) | ({ readonly kind: "steps" } & Steps);
 
 /**
  * A parameter stepped, with no ramp, in the middle of each block of a benchmark's render
@@ -72,6 +87,7 @@ export const BLOCKS = 64;
  */
 export const BOX_BENCHMARKS: readonly BoxBenchmark[] = [
   {
+    kind: "steady",
     box: "osc~",
     setting: "440 Hz at 48 kHz",
     rate: 48_000,
@@ -79,6 +95,7 @@ export const BOX_BENCHMARKS: readonly BoxBenchmark[] = [
     without: { format: 1, nodes: [], connections: [] },
   },
   {
+    kind: "steady",
     box: "osc~",
     setting: "1000 Hz at 8 kHz",
     rate: 8000,
@@ -86,6 +103,7 @@ export const BOX_BENCHMARKS: readonly BoxBenchmark[] = [
     without: { format: 1, nodes: [], connections: [] },
   },
   {
+    kind: "steady",
     box: "osc~",
     setting: "19999 Hz at 384 kHz",
     rate: 384_000,
@@ -93,6 +111,7 @@ export const BOX_BENCHMARKS: readonly BoxBenchmark[] = [
     without: { format: 1, nodes: [], connections: [] },
   },
   {
+    kind: "steady",
     box: "osc~",
     setting: "0 Hz at 44.1 kHz",
     rate: 44_100,
@@ -100,41 +119,46 @@ export const BOX_BENCHMARKS: readonly BoxBenchmark[] = [
     without: { format: 1, nodes: [], connections: [] },
   },
   {
+    kind: "driven",
     box: "osc~",
     setting: "440 Hz ramped to 880 Hz over its blocks at 48 kHz",
     rate: 48_000,
     patch: { format: 1, nodes: [{ id: 1, box: "osc~", params: { frequency: 440 } }], connections: [] },
     without: { format: 1, nodes: [], connections: [] },
     // 100 ms, past the {@link BLOCKS} blocks of 64 frames at its rate (its test asserts it).
-    driven: { box: 1, name: "frequency", value: 880, microseconds: 100_000n },
+    drive: { kind: "ramp", box: 1, name: "frequency", value: 880, microseconds: 100_000n },
   },
   {
+    kind: "driven",
     box: "osc~",
     setting: "440 Hz ramped to 0 Hz over its blocks at 48 kHz",
     rate: 48_000,
     patch: { format: 1, nodes: [{ id: 1, box: "osc~", params: { frequency: 440 } }], connections: [] },
     without: { format: 1, nodes: [], connections: [] },
     // A ramp to or from 0 Hz is linear, not exponential (spec/measurements.md): its other curve.
-    driven: { box: 1, name: "frequency", value: 0, microseconds: 100_000n },
+    drive: { kind: "ramp", box: 1, name: "frequency", value: 0, microseconds: 100_000n },
   },
   {
+    kind: "driven",
     box: "osc~",
     setting: "440 Hz stepped between 220 Hz and 880 Hz in the middle of each block at 48 kHz",
     rate: 48_000,
     patch: { format: 1, nodes: [{ id: 1, box: "osc~", params: { frequency: 440 } }], connections: [] },
     without: { format: 1, nodes: [], connections: [] },
-    driven: { box: 1, name: "frequency", values: [220, 880] },
+    drive: { kind: "steps", box: 1, name: "frequency", values: [220, 880] },
   },
   {
+    kind: "driven",
     box: "osc~",
     setting: "1000 Hz ramped to 3000 Hz over its blocks at 8 kHz",
     rate: 8000,
     patch: { format: 1, nodes: [{ id: 1, box: "osc~", params: { frequency: 1000 } }], connections: [] },
     without: { format: 1, nodes: [], connections: [] },
     // 600 ms, past the {@link BLOCKS} blocks of 64 frames at its rate (its test asserts it).
-    driven: { box: 1, name: "frequency", value: 3000, microseconds: 600_000n },
+    drive: { kind: "ramp", box: 1, name: "frequency", value: 3000, microseconds: 600_000n },
   },
   {
+    kind: "steady",
     box: "dac~",
     setting: "two inlets fed at 48 kHz",
     rate: 48_000,
@@ -152,6 +176,7 @@ export const BOX_BENCHMARKS: readonly BoxBenchmark[] = [
     without: { format: 1, nodes: [{ id: 1, box: "osc~", params: { frequency: 440 } }], connections: [] },
   },
   {
+    kind: "steady",
     box: "dac~",
     setting: "unconnected at 48 kHz",
     rate: 48_000,
@@ -352,31 +377,55 @@ export function forBenchmark<T>(name: string, work: () => T): T {
   }
 }
 
+/** The drive of `benchmark`: null for a steady one. */
+export function driveOf(benchmark: BoxBenchmark): Drive | null {
+  switch (benchmark.kind) {
+    case "steady":
+      return null;
+    case "driven":
+      return benchmark.drive;
+  }
+}
+
 /**
- * A fresh instance of `patch` at `rate` hertz computed in `precision` and given as binary32,
- * as the `AudioWorklet` renders it, with `driven` stamped, uncounted, when there is one: a
- * ramp at frame 0, or each step of {@link BLOCKS} blocks at once (the engine holds them
- * pending until their frames).
+ * Stamps `drive` on `instance`, uncounted: a ramp at frame 0, or each step of {@link BLOCKS}
+ * blocks at once (the engine holds them pending until their frames).
+ * @throws {CountError} with the engine's explanation when it refuses the parameter or a change.
+ * @throws {RangeError} when a change does not fit the interface ({@link CountedInstance.ramp}).
+ * @throws {ModuleError} when the module answers outside its interface.
  */
-function drivenInstance(module: WebAssembly.Module, patch: Patch, rate: number, precision: Precision, driven?: Ramp | Steps): CountedInstance {
-  const instance = new CountedInstance(module);
-  instance.load(patchBytes(patch), rate, givenAsBinary32(precision));
-  if (driven !== undefined) {
-    if ("microseconds" in driven) {
-      instance.ramp(driven);
-    } else {
+function stampDrive(instance: CountedInstance, drive: Drive): void {
+  switch (drive.kind) {
+    case "ramp":
+      instance.ramp({ box: drive.box, name: drive.name, value: drive.value, microseconds: drive.microseconds });
+      return;
+    case "steps": {
       const block = BigInt(instance.blockSize);
       for (const step of Array.from({ length: BLOCKS }, (_entry, index) => index)) {
-        instance.ramp({ box: driven.box, name: driven.name, value: stepValue(driven.values, step), microseconds: 0n, frame: BigInt(step) * block + block / 2n });
+        instance.ramp({ box: drive.box, name: drive.name, value: stepValue(drive.values, step), microseconds: 0n, frame: BigInt(step) * block + block / 2n });
       }
+      return;
     }
+  }
+}
+
+/**
+ * A fresh instance of `patch` at `rate` hertz computed in `precision` and given as binary32,
+ * as the `AudioWorklet` renders it, with `drive` stamped, uncounted, unless it is null
+ * ({@link stampDrive}).
+ */
+function drivenInstance(module: WebAssembly.Module, patch: Patch, rate: number, precision: Precision, drive: Drive | null): CountedInstance {
+  const instance = new CountedInstance(module);
+  instance.load(patchBytes(patch), rate, givenAsBinary32(precision));
+  if (drive !== null) {
+    stampDrive(instance, drive);
   }
   return instance;
 }
 
 /** The instructions of {@link BLOCKS} blocks of `patch` in a fresh instance ({@link drivenInstance}). */
-function blocksOf(module: WebAssembly.Module, patch: Patch, rate: number, precision: Precision, driven?: Ramp | Steps): bigint {
-  return drivenInstance(module, patch, rate, precision, driven).process(BLOCKS);
+function blocksOf(module: WebAssembly.Module, patch: Patch, rate: number, precision: Precision, drive: Drive | null): bigint {
+  return drivenInstance(module, patch, rate, precision, drive).process(BLOCKS);
 }
 
 /**
@@ -395,8 +444,8 @@ export const DRIVEN_FRAME_FLOOR = 2n;
  */
 export function undrivenBlocks(module: WebAssembly.Module, benchmark: BoxBenchmark, precision: Precision): number[] {
   const perBlock = (instance: CountedInstance): bigint[] => Array.from({ length: BLOCKS }, () => instance.process(1));
-  const steady = perBlock(drivenInstance(module, benchmark.patch, benchmark.rate, precision));
-  const driven = drivenInstance(module, benchmark.patch, benchmark.rate, precision, benchmark.driven);
+  const steady = perBlock(drivenInstance(module, benchmark.patch, benchmark.rate, precision, null));
+  const driven = drivenInstance(module, benchmark.patch, benchmark.rate, precision, driveOf(benchmark));
   return undriven(steady, perBlock(driven), driven.blockSize);
 }
 
@@ -425,8 +474,8 @@ export function stepValue(values: readonly [number, number], block: number): num
  * is not an i64, a module answering outside its interface (a `ModuleError`).
  * @throws {RangeError} naming it when the patch without it costs more than the patch holding it.
  */
-function difference(module: WebAssembly.Module, benchmark: { readonly patch: Patch; readonly without: Patch; readonly rate: number; readonly driven?: Ramp | Steps }, precision: Precision, name: string): number {
-  const [holding, without] = forBenchmark(name, () => [blocksOf(module, benchmark.patch, benchmark.rate, precision, benchmark.driven), blocksOf(module, benchmark.without, benchmark.rate, precision)]);
+function difference(module: WebAssembly.Module, benchmark: { readonly patch: Patch; readonly without: Patch; readonly rate: number }, drive: Drive | null, precision: Precision, name: string): number {
+  const [holding, without] = forBenchmark(name, () => [blocksOf(module, benchmark.patch, benchmark.rate, precision, drive), blocksOf(module, benchmark.without, benchmark.rate, precision, null)]);
   const cost = holding - without;
   if (cost < 0n) {
     throw new RangeError(`${name}: the patch without it costs ${String(-cost)} instructions more than the patch holding it`);
@@ -469,20 +518,21 @@ export function measure(engine: CountedEngine, boxes: readonly BoxBenchmark[], m
   return {
     boxes: boxes.flatMap((benchmark) =>
       PRECISIONS.map((precision) => {
-        const entry = { box: benchmark.box, precision, setting: benchmark.setting, driven: benchmark.driven !== undefined };
-        return { ...entry, instructions: difference(module, benchmark, precision, boxName(entry)) };
+        const drive = driveOf(benchmark);
+        const entry = { box: benchmark.box, precision, setting: benchmark.setting, driven: drive !== null };
+        return { ...entry, instructions: difference(module, benchmark, drive, precision, boxName(entry)) };
       }),
     ),
     mixes: mixes.flatMap((benchmark) =>
       PRECISIONS.map((precision) => {
         const entry = { precision, setting: benchmark.setting };
-        return { ...entry, instructions: difference(module, benchmark, precision, mixName(entry)) };
+        return { ...entry, instructions: difference(module, benchmark, null, precision, mixName(entry)) };
       }),
     ),
     patches: patches.flatMap((benchmark) =>
       PRECISIONS.map((precision) => {
         const entry = { precision, setting: benchmark.setting };
-        return { ...entry, instructions: exact(forBenchmark(patchName(entry), () => blocksOf(module, benchmark.patch, benchmark.rate, precision))) };
+        return { ...entry, instructions: exact(forBenchmark(patchName(entry), () => blocksOf(module, benchmark.patch, benchmark.rate, precision, null))) };
       }),
     ),
     plans: sizes.map((oscillators) => ({
@@ -518,15 +568,15 @@ export function runsOf(name: string, boxes: readonly BoxBenchmark[], mixes: read
   for (const precision of PRECISIONS) {
     const box = boxes.find((benchmark) => boxName({ box: benchmark.box, precision, setting: benchmark.setting }) === name);
     if (box !== undefined) {
-      return { counted: (module) => blocksOf(module, box.patch, box.rate, precision, box.driven), subtracted: (module) => blocksOf(module, box.without, box.rate, precision) };
+      return { counted: (module) => blocksOf(module, box.patch, box.rate, precision, driveOf(box)), subtracted: (module) => blocksOf(module, box.without, box.rate, precision, null) };
     }
     const mix = mixes.find((benchmark) => mixName({ precision, setting: benchmark.setting }) === name);
     if (mix !== undefined) {
-      return { counted: (module) => blocksOf(module, mix.patch, mix.rate, precision), subtracted: (module) => blocksOf(module, mix.without, mix.rate, precision) };
+      return { counted: (module) => blocksOf(module, mix.patch, mix.rate, precision, null), subtracted: (module) => blocksOf(module, mix.without, mix.rate, precision, null) };
     }
     const patch = patches.find((benchmark) => patchName({ precision, setting: benchmark.setting }) === name);
     if (patch !== undefined) {
-      return { counted: (module) => blocksOf(module, patch.patch, patch.rate, precision), subtracted: undefined };
+      return { counted: (module) => blocksOf(module, patch.patch, patch.rate, precision, null), subtracted: undefined };
     }
   }
   const size = sizes.find((oscillators) => planName(oscillators) === name);

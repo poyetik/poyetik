@@ -9,6 +9,7 @@ import {
   boxBoundMs,
   boxName,
   constructionBoundMs,
+  driveOf,
   exact,
   forBenchmark,
   formatBaseline,
@@ -86,32 +87,36 @@ describe("the benchmarks", () => {
   test("drive a box by its driven body in every block counted: ramps past its blocks, one to 0 Hz, a step in the middle of each block", () => {
     // Each ramp, of the 64-frame engine block, lasts past the BLOCKS blocks it counts
     // (frames = microseconds · rate / 10^6), so that the box is driven in every one.
-    expect(BOX_BENCHMARKS.filter(({ driven }) => driven !== undefined).map(({ setting, driven }) => [setting, driven])).toStrictEqual([
-      ["440 Hz ramped to 880 Hz over its blocks at 48 kHz", { box: 1, name: "frequency", value: 880, microseconds: 100_000n }],
-      ["440 Hz ramped to 0 Hz over its blocks at 48 kHz", { box: 1, name: "frequency", value: 0, microseconds: 100_000n }],
-      ["440 Hz stepped between 220 Hz and 880 Hz in the middle of each block at 48 kHz", { box: 1, name: "frequency", values: [220, 880] }],
-      ["1000 Hz ramped to 3000 Hz over its blocks at 8 kHz", { box: 1, name: "frequency", value: 3000, microseconds: 600_000n }],
+    expect(BOX_BENCHMARKS.filter(({ kind }) => kind === "driven").map((benchmark) => [benchmark.setting, driveOf(benchmark)])).toStrictEqual([
+      ["440 Hz ramped to 880 Hz over its blocks at 48 kHz", { kind: "ramp", box: 1, name: "frequency", value: 880, microseconds: 100_000n }],
+      ["440 Hz ramped to 0 Hz over its blocks at 48 kHz", { kind: "ramp", box: 1, name: "frequency", value: 0, microseconds: 100_000n }],
+      ["440 Hz stepped between 220 Hz and 880 Hz in the middle of each block at 48 kHz", { kind: "steps", box: 1, name: "frequency", values: [220, 880] }],
+      ["1000 Hz ramped to 3000 Hz over its blocks at 8 kHz", { kind: "ramp", box: 1, name: "frequency", value: 3000, microseconds: 600_000n }],
     ]);
+    expect(BOX_BENCHMARKS.filter(({ kind }) => kind === "steady").map(driveOf)).toStrictEqual(Array.from({ length: 6 }, () => null));
+    // Every setting whose words say it is driven is of the driven kind, and only those.
+    expect(BOX_BENCHMARKS.filter(({ setting }) => /ramped|stepped/.test(setting)).map(({ kind }) => kind)).toStrictEqual(["driven", "driven", "driven", "driven"]);
     const { blockSize } = new CountedInstance(counted().module);
     expect(blockSize).toBe(64);
-    for (const { rate, driven } of BOX_BENCHMARKS) {
-      if (driven !== undefined && "microseconds" in driven) {
-        expect(driven.microseconds * BigInt(rate)).toBeGreaterThan(BigInt(BLOCKS * blockSize) * 1_000_000n);
+    for (const benchmark of BOX_BENCHMARKS) {
+      const drive = driveOf(benchmark);
+      if (drive?.kind === "ramp") {
+        expect(drive.microseconds * BigInt(benchmark.rate)).toBeGreaterThan(BigInt(BLOCKS * blockSize) * 1_000_000n);
       }
     }
     // Every block of every driven setting, in each precision, dearer than the costliest block
     // of the same patch steady, by the floor of a driven frame.
-    for (const benchmark of BOX_BENCHMARKS.filter(({ driven }) => driven !== undefined)) {
+    for (const benchmark of BOX_BENCHMARKS.filter(({ kind }) => kind === "driven")) {
       for (const precision of ["binary64", "binary32"] as const) {
         expect(undrivenBlocks(counted().module, benchmark, precision), `${benchmark.setting} in ${precision}`).toStrictEqual([]);
       }
     }
     // A setting not driven at all: every block, the costliest included, is undriven.
-    const steadyOne = BOX_BENCHMARKS.find(({ driven }) => driven === undefined);
+    const steadyOne = BOX_BENCHMARKS.find(({ kind }) => kind === "steady");
     expect(steadyOne === undefined ? [] : undrivenBlocks(counted().module, steadyOne, "binary32")).toStrictEqual(Array.from({ length: 64 }, (_entry, block) => block));
     // The cheat a total cannot see: a ramp of 10 ms (480 frames) drives blocks 0 to 7 only.
-    const [first] = BOX_BENCHMARKS.filter(({ driven }) => driven !== undefined);
-    expect(first === undefined ? [] : undrivenBlocks(counted().module, { ...first, driven: { box: 1, name: "frequency", value: 880, microseconds: 10_000n } }, "binary32")).toStrictEqual(
+    const [first] = BOX_BENCHMARKS.filter(({ kind }) => kind === "driven");
+    expect(first === undefined ? [] : undrivenBlocks(counted().module, { ...first, kind: "driven", drive: { kind: "ramp", box: 1, name: "frequency", value: 880, microseconds: 10_000n } }, "binary32")).toStrictEqual(
       Array.from({ length: 56 }, (_entry, block) => block + 8),
     );
     const count = (setting: string): number => {
@@ -149,7 +154,7 @@ describe("the benchmarks", () => {
   });
 
   test("mark each driven setting driven in what it measures, and each steady one not", () => {
-    const flags = measure(counted(), BOX_BENCHMARKS.slice(0, 1).concat(BOX_BENCHMARKS.filter(({ driven }) => driven !== undefined).slice(0, 1)), [], [], []).boxes.map(({ setting, driven }) => [setting, driven]);
+    const flags = measure(counted(), BOX_BENCHMARKS.slice(0, 1).concat(BOX_BENCHMARKS.filter(({ kind }) => kind === "driven").slice(0, 1)), [], [], []).boxes.map(({ setting, driven }) => [setting, driven]);
     expect(flags).toStrictEqual([
       ["440 Hz at 48 kHz", false],
       ["440 Hz at 48 kHz", false],
@@ -418,7 +423,7 @@ test("the whole-patch benchmarks see a cost every patch pays each block, which e
   // The steady boxes only: the stand-in's `engine_change` has no 64-bit arguments, and a
   // driven box's difference is counted by the same subtraction, against the real module
   // ("drive a box by its driven body").
-  const steady = BOX_BENCHMARKS.filter(({ driven }) => driven === undefined);
+  const steady = BOX_BENCHMARKS.filter(({ kind }) => kind === "steady");
   const suite = [steady, MIX_BENCHMARKS, PATCH_BENCHMARKS, [2, 4]] as const;
   const without = measure(standIn(0), ...suite);
   const fixed = measure(standIn(5), ...suite);
