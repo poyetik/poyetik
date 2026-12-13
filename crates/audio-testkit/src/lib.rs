@@ -5,7 +5,8 @@
 //! box type, so a new box cannot escape them. [`measure`] gives the objective measurements
 //! of a signal (`spec/measurements.md`), by which every box proves its audio quality.
 //! The parameter sets and special inputs the laws try are the fingerprint battery's
-//! (`audio-battery`), as is the shared test [`matrix`], re-exported here.
+//! (`audio-battery`), as is the shared test [`matrix`], re-exported here. [`cascade`] is the
+//! reference for the order of messages that the engine's order-equivalence law compares with.
 //!
 //! Every law is checked in both precisions (binary64 and binary32, [`matrix::PRECISIONS`])
 //! and at every sample rate of the shared [`matrix`], with the
@@ -45,6 +46,7 @@
 
 extern crate alloc;
 
+pub mod cascade;
 mod driven;
 pub mod exact;
 mod laws;

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `audio_testkit::cascade`, a reference for the order of messages (`spec/engine-design.md`, decision 4): a graph of test boxes rendered one frame at a time, each message delivered by immediate depth-first recursion, each outlet's cables in their order, the host's events first in its order, a message a box sends while computing a frame reaching the later boxes before they compute it; it refuses a cable to its own box or an earlier one, a cable or an event to a missing box, and an event at or past the render's end. The engine's order-equivalence law will compare with it (#12 step 15).
 - Patch format version 2 opens as a draft (`spec/patch-format.md`, "Version 2, a draft"): a document says its draft (`"format": 2, "draft": 1`), and `audio_patch::read_patch` reads the latest one only when opened for drafts (`audio_patch::Read::Drafts`, which tests alone use), refusing another (`PatchError::OtherDraft`); `parse_patch`, which the engine, the WebAssembly module and `audio-cli` read through, refuses every draft (`PatchError::Draft`). Draft 1 reads parameter values as binary64, rounded once, and states the order of the cables meaningful, which a patch keeps from message ports on (#12 step 15); a version-1 document reads as the same patch as its draft-1 form, a law over random documents (`a_draft_reads_each_version_1_patch_it_migrates_as_version_1_does`; #3 step 7).
 
 ### Changed
