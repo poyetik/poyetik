@@ -1345,7 +1345,7 @@
           "done": false
         },
         {
-          "title": "A setting of xtask for the number of mutation jobs (cargo-mutants' --jobs), for cargo xtask mutants, the default check and cargo xtask check --native: half the cores by default (mutation_jobs), a smaller number given on the command line so that a run on a machine in use stays light, refused below 1, and named in the run's output; xtask refuses CARGO_BUILD_JOBS and offers no other way",
+          "title": "Name in the output of every cargo-mutants run xtask starts (cargo xtask mutants, the default check and its full and native modes) the number of its mutation jobs and the cap they follow (XTASK_JOBS, or the machine's threads), so that a run read from its log says how it was sized",
           "done": false
         },
         {
