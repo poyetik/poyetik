@@ -2,7 +2,10 @@
 //! worked out by hand from decision 4 of `spec/engine-design.md`, on graphs small enough to
 //! follow, one of which tells depth-first delivery from breadth-first.
 
-use super::{Cable, CascadeError, Event, Received, TestBox, Trace, queued, reference};
+use super::{
+    Cable, CascadeError, Event, Limit, Overflow, Received, TestBox, Trace, limited, queued,
+    reference,
+};
 use core::num::NonZeroU64;
 use proptest::prelude::*;
 
@@ -61,6 +64,9 @@ fn delivers_a_message_and_all_it_causes_before_the_next_cable_of_its_outlet() {
                 vec![at(0, 1, 111.0), at(0, 0, 11.0)]
             ],
             samples: samples(&[&[1.0_f64], &[11.0_f64], &[122.0_f64]]),
+            deferred: 0,
+            dropped: 0,
+            unrendered: 0,
         })
     );
 }
@@ -122,7 +128,10 @@ fn delivers_the_host_s_events_by_frame_and_in_its_order_within_one() {
         ),
         Ok(Trace {
             received: vec![vec![at(0, 1, 2.0), at(0, 0, 3.0), at(1, 0, 5.0)]],
-            samples: samples(&[&[5.0_f64, 10.0_f64]])
+            samples: samples(&[&[5.0_f64, 10.0_f64]]),
+            deferred: 0,
+            dropped: 0,
+            unrendered: 0,
         })
     );
 }
@@ -148,6 +157,9 @@ fn delivers_what_a_box_emits_at_a_frame_before_the_boxes_after_it_compute_that_f
                 &[0.0_f64, 3.0_f64, 3.0_f64, 3.0_f64],
                 &[0.0_f64, 0.0_f64, 3.0_f64, 3.0_f64]
             ]),
+            deferred: 0,
+            dropped: 0,
+            unrendered: 0,
         })
     );
 }
@@ -332,6 +344,9 @@ fn tells_traces_apart_by_the_bits_of_their_values() {
     let trace = |message: f64, sample: f64| Trace {
         received: vec![vec![received(message)]],
         samples: vec![vec![0.5_f64, sample]],
+        deferred: 0,
+        dropped: 0,
+        unrendered: 0,
     };
     assert_eq!(
         received(f64::NAN),
@@ -373,5 +388,152 @@ fn tells_traces_apart_by_the_bits_of_their_values() {
             ..trace(0.0_f64, 0.0_f64)
         },
         "a box more"
+    );
+    for counts in [(1, 0, 0), (0, 1, 0), (0, 0, 1)] {
+        let (deferred, dropped, unrendered) = counts;
+        assert_ne!(
+            trace(0.0_f64, 0.0_f64),
+            Trace {
+                deferred,
+                dropped,
+                unrendered,
+                ..trace(0.0_f64, 0.0_f64)
+            },
+            "{counts:?}"
+        );
+    }
+}
+
+/// Decision 592's capacity, worked: box 0 hears the host at frame 0 and relays 11 to boxes 1
+/// and 2; a capacity of one box event a frame delivers the first, box by box, and defers the
+/// second to frame 1, where it reaches box 2 before the host's event of that frame; dropped,
+/// it never reaches it; deferred past the render, it is counted as never delivered.
+#[test]
+fn defers_a_frame_s_box_events_past_its_capacity_before_the_next_frame_s_host_events() {
+    let boxes = [relay(1, &[(1, 0), (2, 0)]), relay(0, &[]), relay(0, &[])];
+    let host = [event(0, 0, 0, 1.0), event(1, 2, 0, 5.0)];
+    let one = |overflow| {
+        Some(Limit {
+            capacity: 1,
+            overflow,
+        })
+    };
+    for frames_a_block in [1, 2, 3] {
+        let at_block = block(frames_a_block);
+        assert_eq!(
+            limited(&boxes, &host, 2, at_block, one(Overflow::Defer)),
+            Ok(Trace {
+                received: vec![
+                    vec![at(0, 0, 1.0)],
+                    vec![at(0, 0, 11.0)],
+                    vec![at(1, 0, 11.0), at(1, 0, 5.0)],
+                ],
+                samples: samples(&[
+                    &[1.0_f64, 1.0_f64],
+                    &[11.0_f64, 11.0_f64],
+                    &[0.0_f64, 16.0_f64]
+                ]),
+                deferred: 1,
+                dropped: 0,
+                unrendered: 0,
+            }),
+            "deferred, {frames_a_block}"
+        );
+        assert_eq!(
+            limited(&boxes, &host, 2, at_block, one(Overflow::Drop)),
+            Ok(Trace {
+                received: vec![
+                    vec![at(0, 0, 1.0)],
+                    vec![at(0, 0, 11.0)],
+                    vec![at(1, 0, 5.0)],
+                ],
+                samples: samples(&[
+                    &[1.0_f64, 1.0_f64],
+                    &[11.0_f64, 11.0_f64],
+                    &[0.0_f64, 5.0_f64]
+                ]),
+                deferred: 0,
+                dropped: 1,
+                unrendered: 0,
+            }),
+            "dropped, {frames_a_block}"
+        );
+        assert_eq!(
+            limited(&boxes, &host[..1], 1, at_block, one(Overflow::Defer)),
+            Ok(Trace {
+                received: vec![vec![at(0, 0, 1.0)], vec![at(0, 0, 11.0)], vec![]],
+                samples: samples(&[&[1.0_f64], &[11.0_f64], &[0.0_f64]]),
+                deferred: 1,
+                dropped: 0,
+                unrendered: 1,
+            }),
+            "deferred past the render, {frames_a_block}"
+        );
+    }
+}
+
+/// Decision 592's law: a frame's capacity defers or drops the same box events at every
+/// block, so that a render under it does not depend on the engine block; and one no frame
+/// reaches changes nothing of the depth-first reference. Over cases drawn deterministically,
+/// counting those that overflowed, so that the law cannot pass by never reaching its regime.
+#[test]
+fn defers_and_drops_alike_at_every_block() {
+    use proptest::strategy::ValueTree as _;
+    use proptest::test_runner::TestRunner;
+    let cases = (
+        graphs(),
+        proptest::collection::vec((0_u64..20, 0_usize..5, 0_u8..=1, 0_u8..8), 0..12),
+        0_u64..=4,
+        proptest::bool::ANY,
+    );
+    let mut runner = TestRunner::deterministic();
+    let mut overflowed = [0_u32; 2];
+    for _ in 0_u32..512 {
+        let (boxes, raw, capacity, drop) = cases.new_tree(&mut runner).expect("a case").current();
+        let events: Vec<Event> = raw
+            .into_iter()
+            .map(|(frame, to, inlet, value)| {
+                event(
+                    frame,
+                    to.checked_rem(boxes.len())
+                        .expect("a graph of at least one box"),
+                    inlet,
+                    f64::from(value),
+                )
+            })
+            .collect();
+        let overflow = if drop {
+            Overflow::Drop
+        } else {
+            Overflow::Defer
+        };
+        let limit = Some(Limit { capacity, overflow });
+        let frames = 24;
+        let alone = limited(&boxes, &events, frames, block(1), limit).expect("a forward graph");
+        for frames_a_block in [2_u64, 3, 5, 8, 16, 64] {
+            assert_eq!(
+                limited(&boxes, &events, frames, block(frames_a_block), limit).as_ref(),
+                Ok(&alone),
+                "{boxes:?} {events:?} {limit:?} at {frames_a_block}"
+            );
+        }
+        if alone.deferred > 0 || alone.dropped > 0 {
+            let place = usize::from(drop);
+            overflowed[place] = overflowed[place].saturating_add(1);
+        }
+        let unlimited = Some(Limit {
+            capacity: u64::MAX,
+            overflow,
+        });
+        assert_eq!(
+            limited(&boxes, &events, frames, block(5), unlimited),
+            reference(&boxes, &events, frames),
+            "a capacity no frame reaches"
+        );
+    }
+    // Deferred and dropped each in at least a fifth of their cases (about 256 each).
+    assert!(
+        overflowed.iter().all(|&count| count >= 50),
+        "{overflowed:?}"
     );
 }

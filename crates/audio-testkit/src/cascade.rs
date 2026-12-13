@@ -6,6 +6,9 @@
 //! order-equivalence law (#12 step 15) holds its render and each box's events to this one.
 //! [`queued`] delivers as the engine will, and a law holds it to [`reference()`] over random
 //! graphs and blocks.
+//! [`limited`] delivers so under a frame's capacity of box events (decision 592), which
+//! defers or drops those past it, counted box by box in the graph's order: a law holds it
+//! alike at every block, and equal to [`reference()`] when no frame reaches it.
 //!
 //! A test box keeps the sum of the values it received, which is its sample at each frame once
 //! the events of that frame have reached it. On each event it relays `sends` events,
@@ -71,6 +74,33 @@ pub struct Trace {
     pub received: Vec<Vec<Received>>,
     /// For each box, its sample at each frame.
     pub samples: Vec<Vec<f64>>,
+    /// How many box events a frame's capacity deferred to the next frame, each deferral counted.
+    pub deferred: u64,
+    /// How many box events a frame's capacity dropped.
+    pub dropped: u64,
+    /// How many box events were still deferred when the render ended, never delivered.
+    pub unrendered: u64,
+}
+
+/// What a frame's capacity does with a box event past it (decision 592).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Overflow {
+    /// Deferred to the next frame, where it is delivered before that frame's host events,
+    /// in cascade order, and counted against its capacity.
+    Defer,
+    /// Dropped, and counted.
+    Drop,
+}
+
+/// The most box events a frame delivers, and what becomes of those past it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limit {
+    /// The box events a frame delivers at most, counted box by box in the graph's order,
+    /// then in cascade order within a box: a box's arrivals are known whole when it runs,
+    /// so that the count is the same at every block.
+    pub capacity: u64,
+    /// What becomes of the box events past it.
+    pub overflow: Overflow,
 }
 
 impl PartialEq for Received {
@@ -88,7 +118,10 @@ impl PartialEq for Trace {
                 .iter()
                 .map(|frames| frames.iter().map(|sample| sample.to_bits()).collect())
         }
-        self.received == other.received && bits(&self.samples).eq(bits(&other.samples))
+        self.received == other.received
+            && bits(&self.samples).eq(bits(&other.samples))
+            && (self.deferred, self.dropped, self.unrendered)
+                == (other.deferred, other.dropped, other.unrendered)
     }
 }
 
@@ -127,15 +160,7 @@ pub fn reference(boxes: &[TestBox], events: &[Event], frames: u64) -> Result<Tra
     if let Some(index) = events.iter().position(|event| event.frame >= frames) {
         return Err(CascadeError::PastTheEnd { index });
     }
-    let mut nodes: Vec<Node<'_>> = boxes
-        .iter()
-        .map(|spec| Node {
-            spec,
-            sum: 0.0,
-            received: Vec::new(),
-            samples: Vec::new(),
-        })
-        .collect();
+    let mut nodes = fresh(boxes);
     for frame in 0..frames {
         for event in events.iter().filter(|event| event.frame == frame) {
             deliver(&mut nodes, None, event.to, event.inlet, event.value, frame)?;
@@ -157,10 +182,31 @@ pub fn reference(boxes: &[TestBox], events: &[Event], frames: u64) -> Result<Tra
         .into_iter()
         .map(|node| (node.received, node.samples))
         .unzip();
-    Ok(Trace { received, samples })
+    Ok(Trace {
+        received,
+        samples,
+        deferred: 0,
+        dropped: 0,
+        unrendered: 0,
+    })
 }
 
-/// The render of [`reference()`], delivered as the engine will.
+/// The render of [`reference()`], delivered as the engine will, every event delivered.
+///
+/// # Errors
+///
+/// As [`limited`].
+pub fn queued(
+    boxes: &[TestBox],
+    events: &[Event],
+    frames: u64,
+    block: NonZeroU64,
+) -> Result<Trace, CascadeError> {
+    limited(boxes, events, frames, block, None)
+}
+
+/// The render of [`reference()`], delivered as the engine will, each frame delivering at most
+/// the box events `limit` allows, if any limit.
 ///
 /// Block by block, box by box in the graph's order, each box handling the events of each frame before computing it, in the
 /// order of their path in the cascade, a key of which each send extends its parent's.
@@ -169,44 +215,24 @@ pub fn reference(boxes: &[TestBox], events: &[Event], frames: u64) -> Result<Tra
 ///
 /// As [`reference()`], every cable and event checked before rendering, whether a box event takes
 /// it or not.
-pub fn queued(
+pub fn limited(
     boxes: &[TestBox],
     events: &[Event],
     frames: u64,
     block: NonZeroU64,
+    limit: Option<Limit>,
 ) -> Result<Trace, CascadeError> {
-    if let Some(index) = events.iter().position(|event| event.frame >= frames) {
-        return Err(CascadeError::PastTheEnd { index });
-    }
-    for (from, spec) in boxes.iter().enumerate() {
-        for cable in &spec.cables {
-            if cable.to <= from {
-                return Err(CascadeError::Backward { from, to: cable.to });
-            }
-        }
-    }
-    let reached = boxes
-        .iter()
-        .flat_map(|spec| spec.cables.iter().map(|cable| cable.to));
-    if let Some(to) = reached
-        .chain(events.iter().map(|event| event.to))
-        .find(|&to| to >= boxes.len())
-    {
-        return Err(CascadeError::NoBox { to });
-    }
-    let mut nodes: Vec<Node<'_>> = boxes
-        .iter()
-        .map(|spec| Node {
-            spec,
-            sum: 0.0,
-            received: Vec::new(),
-            samples: Vec::new(),
-        })
-        .collect();
+    checked(boxes, events, frames)?;
+    let mut nodes = fresh(boxes);
+    let (mut deferred, mut dropped, mut unrendered) = (0_u64, 0_u64, 0_u64);
+    // The box events deferred past a block's last frame, to the next block's first.
+    let mut carried: Vec<Pending> = Vec::new();
     // The blocks are counted once, so that the loop ends whatever happens inside it.
     for number in 0..frames.div_ceil(block.get()) {
         let start = number.saturating_mul(block.get());
         let end = frames.min(start.saturating_add(block.get()));
+        // The box events each frame of the block delivered so far, box by box.
+        let mut counts: Vec<u64> = (start..end).map(|_| 0).collect();
         // The host's events of the block, each keyed first (0) by its place among those of its frame.
         let mut pending: Vec<Pending> = events
             .iter()
@@ -221,11 +247,13 @@ pub fn queued(
                 Pending {
                     to: event.to,
                     frame: event.frame,
-                    key: alloc::vec![0, place],
+                    key: alloc::vec![1, place],
+                    host: true,
                     inlet: event.inlet,
                     value: event.value,
                 }
             })
+            .chain(core::mem::take(&mut carried))
             .collect();
         for (at, node) in nodes.iter_mut().enumerate() {
             let (mut mine, rest): (Vec<Pending>, Vec<Pending>) =
@@ -233,8 +261,19 @@ pub fn queued(
             pending = rest;
             mine.sort_by(|one, other| (one.frame, &one.key).cmp(&(other.frame, &other.key)));
             let mut mine = mine.into_iter().peekable();
-            for frame in start..end {
+            for (frame, count) in (start..end).zip(counts.iter_mut()) {
+                // The events deferred to this frame come first (key 0), in cascade order.
+                let mut later: Vec<Pending> = Vec::new();
                 while let Some(message) = mine.next_if(|message| message.frame == frame) {
+                    let Some(message) = admitted(
+                        message,
+                        limit,
+                        count,
+                        &mut later,
+                        (&mut deferred, &mut dropped),
+                    ) else {
+                        continue;
+                    };
                     node.received.push(Received {
                         frame,
                         inlet: message.inlet,
@@ -255,7 +294,24 @@ pub fn queued(
                     .is_some_and(|every| frame.is_multiple_of(u64::from(every.get())))
                 {
                     // Emitted after every cascade of the host's events at that frame (1), in box order.
-                    pending.extend(sent(node.spec, &[1, at], frame, node.sum));
+                    pending.extend(sent(node.spec, &[2, at], frame, node.sum));
+                }
+                // Deferred within the block: before every event of the next frame; past it,
+                // to the next block's; past the render, never delivered.
+                if frame.saturating_add(1) < end {
+                    // Merged in cascade order with what earlier boxes' deferred events sent
+                    // to the same frame, whose keys open with 0 too.
+                    let following: Vec<Pending> = mine.collect();
+                    later.extend(following);
+                    later.sort_by(|one, other| {
+                        (one.frame, &one.key).cmp(&(other.frame, &other.key))
+                    });
+                    mine = later.into_iter().peekable();
+                } else if frame.saturating_add(1) < frames {
+                    carried.extend(later);
+                } else {
+                    unrendered =
+                        unrendered.saturating_add(u64::try_from(later.len()).unwrap_or(u64::MAX));
                 }
             }
         }
@@ -264,7 +320,76 @@ pub fn queued(
         .into_iter()
         .map(|node| (node.received, node.samples))
         .unzip();
-    Ok(Trace { received, samples })
+    Ok(Trace {
+        received,
+        samples,
+        deferred,
+        dropped,
+        unrendered,
+    })
+}
+
+/// Refuses, before anything renders, an event at or past `frames`, then a cable to its own
+/// box or an earlier one, then a cable or an event to a box the graph lacks, whether a box
+/// event would take it or not.
+fn checked(boxes: &[TestBox], events: &[Event], frames: u64) -> Result<(), CascadeError> {
+    if let Some(index) = events.iter().position(|event| event.frame >= frames) {
+        return Err(CascadeError::PastTheEnd { index });
+    }
+    for (from, spec) in boxes.iter().enumerate() {
+        for cable in &spec.cables {
+            if cable.to <= from {
+                return Err(CascadeError::Backward { from, to: cable.to });
+            }
+        }
+    }
+    let reached = boxes
+        .iter()
+        .flat_map(|spec| spec.cables.iter().map(|cable| cable.to));
+    if let Some(to) = reached
+        .chain(events.iter().map(|event| event.to))
+        .find(|&to| to >= boxes.len())
+    {
+        return Err(CascadeError::NoBox { to });
+    }
+    Ok(())
+}
+
+/// `message` if its frame delivers it: a host event always, a box event while the frame's
+/// `count` of box events is below `limit`'s capacity, counting it; past it, deferred into
+/// `later` at the next frame, its key opened by 0, or dropped, each counted in `overflowed`
+/// (deferred, dropped).
+fn admitted(
+    message: Pending,
+    limit: Option<Limit>,
+    count: &mut u64,
+    later: &mut Vec<Pending>,
+    overflowed: (&mut u64, &mut u64),
+) -> Option<Pending> {
+    if message.host {
+        return Some(message);
+    }
+    if let Some(limit) = limit
+        && *count >= limit.capacity
+    {
+        let (deferred, dropped) = overflowed;
+        match limit.overflow {
+            Overflow::Defer => {
+                *deferred = deferred.saturating_add(1);
+                let mut key = alloc::vec![0];
+                key.extend(message.key);
+                later.push(Pending {
+                    frame: message.frame.saturating_add(1),
+                    key,
+                    ..message
+                });
+            }
+            Overflow::Drop => *dropped = dropped.saturating_add(1),
+        }
+        return None;
+    }
+    *count = count.saturating_add(1);
+    Some(message)
 }
 
 /// An event on its way to a later box, as [`queued`] holds it.
@@ -273,8 +398,11 @@ struct Pending {
     to: usize,
     /// The frame it acts at.
     frame: u64,
-    /// Its path in the cascade: its order among the events of its frame.
+    /// Its path in the cascade: its order among the events of its frame, opened by 0 for an
+    /// event deferred to it, 1 for a host event and 2 for a box's own emission.
     key: Vec<usize>,
+    /// Whether the host gave it, which no frame's capacity counts.
+    host: bool,
     /// The inlet it reaches.
     inlet: u8,
     /// Its value.
@@ -296,6 +424,7 @@ fn sent<'cables>(
             to: cable.to,
             frame,
             key: path,
+            host: false,
             inlet: cable.inlet,
             value,
         }
@@ -318,6 +447,19 @@ struct Node<'graph> {
     received: Vec<Received>,
     /// Its samples so far.
     samples: Vec<f64>,
+}
+
+/// The boxes of the graph `boxes`, before they render.
+fn fresh(boxes: &[TestBox]) -> Vec<Node<'_>> {
+    boxes
+        .iter()
+        .map(|spec| Node {
+            spec,
+            sum: 0.0,
+            received: Vec::new(),
+            samples: Vec::new(),
+        })
+        .collect()
 }
 
 /// Delivers `value` to inlet `inlet` of box `to` at `frame`, from box `from` (the host when
