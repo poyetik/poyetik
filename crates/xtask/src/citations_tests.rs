@@ -965,6 +965,18 @@ fn refuses_an_implementation_order_that_places_a_step_of_a_block_after_a_later_o
         ))),
         "a block that falls"
     );
+    // Two steps of block 4, then one of block 3: named after the last step of block 4 placed.
+    assert_eq!(
+        order_in_blocks(
+            &[None, Some(3), Some(4), Some(4), Some(3)],
+            "## Implementation order\n\n1. **Step 2**, **step 3**, **step 4**, then **step 5**.\n"
+        ),
+        Err(crate::Failure::from(format!(
+            "{at}: its implementation order places step 5 of \u{23}12, in block 3, after step \
+             4, in block 4: a step comes after every step of an earlier block"
+        ))),
+        "named after the last step of the later block"
+    );
     // A done step in no block is passed over: it holds no place among the blocks.
     assert_eq!(
         order_in_blocks(

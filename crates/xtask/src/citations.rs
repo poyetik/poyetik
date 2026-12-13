@@ -386,8 +386,8 @@ fn inside_a_parenthesis(before: &str) -> bool {
 }
 
 /// Where the blocks of the steps the implementation order places, `along` it, fall: a step
-/// of `steps` in a block placed after a step of a later block, each named; a step in no block
-/// is passed over.
+/// of `steps` in a block placed after a step of a later block, each named with the last step
+/// placed of the highest block so far; a step in no block is passed over.
 fn falling_blocks(path: &str, along: &[u64], steps: &[BoardStep]) -> Vec<String> {
     let block_of = |number: u64| {
         usize::try_from(number)
@@ -409,7 +409,6 @@ fn falling_blocks(path: &str, along: &[u64], steps: &[BoardStep]) -> Vec<String>
                  {block}, after step {before}, in block {later}: a step comes after every step \
                  of an earlier block"
             )),
-            Some((later, _)) if block == later => {}
             _ => highest = Some((block, number)),
         }
     }
