@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-13
+
 ### Added
 
 - `cargo xtask check` refuses an implementation order of `spec/engine-design.md` that misses a step of the engine's roadmap card but its first, names one twice or one the card lacks, writes one in a form it cannot read (two steps joined by "or") or places one inside a parenthesis, places a step after a step of a later review block (naming the last step of that block placed before it), or leaves a step not done in no block, a done one exempt (the citation gate, which reads each step's block from the board); the order places steps 38, 39 and 43 to 52, steps 43 and 44 in block 4.

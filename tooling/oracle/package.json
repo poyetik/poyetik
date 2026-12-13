@@ -2,7 +2,7 @@
   "name": "@poyetik/oracle",
   "private": true,
   "license": "MIT OR Apache-2.0",
-  "version": "0.38.0",
+  "version": "0.39.0",
   "type": "module",
   "exports": {
     "./inputs": "./src/inputs.ts",
