@@ -1,0 +1,299 @@
+//! The event laws: a box renders and sends the same, given the same events, by either of its
+//! event bodies (`spec/engine-design.md`, decision 25, "Events in a box's bodies"), as the
+//! driven laws hold its steady and driven bodies equal.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use audio_battery::{BLOCKS, param_sets, splitmix64};
+use audio_core::host::Raw;
+use audio_core::{
+    Arrival, BLOCK_SIZE, Binary32, Binary64, Block, Dispatch, DrivenValues, Emitter, Outbox,
+    ParamValues, PortKind, Sample, SampleRate, Sent, Spec,
+};
+
+use crate::heap_operations_during;
+use crate::laws::{LawSample, check_heap, entry, shown, unbuilt, unlawful};
+use crate::matrix::sample_rates;
+
+/// The most events a block of the laws gives a box: enough for two at one frame and an
+/// answer to each, few enough that a box's declared room stays small.
+const MOST_ARRIVALS: u64 = 4;
+
+/// Checks the event laws of `spec`'s box type, created by `T64` in binary64 and `T32` in
+/// binary32, in engine blocks of [`BLOCK_SIZE`] frames ([`check_event_laws_at`]).
+///
+/// # Errors
+///
+/// Returns [`check_event_laws_at`]'s.
+pub fn check_event_laws<T64, T32>(spec: &Spec) -> Result<(), String>
+where
+    T64: Dispatch<Binary64> + 'static,
+    T32: Dispatch<Binary32> + 'static,
+{
+    check_event_laws_at::<T64, T32, BLOCK_SIZE>(spec)
+}
+
+/// Checks that a box renders and sends the same by either event body, given the same events.
+///
+/// In both precisions, at every sample rate of the matrix and from each parameter set of the
+/// battery, two instances of `spec`'s box type given the same events in the same
+/// blocks, one by its steady event body after its values ([`audio_core::Object::process_events`]),
+/// the other by its driven event body with the same values at every frame
+/// ([`audio_core::BoxInstance::run_driven_events`]), must write the same bits and send the
+/// same events, block after block; no send of either may be refused by its outbox (past the
+/// box's declarations, among others); what they write must be finite and hold no subnormal;
+/// and a box that may play live must make no heap operation.
+///
+/// The events of a block reach its event inlets at frames drawn in order, with values drawn
+/// from -1 to 1, so that a body ignoring them, reading another frame or answering otherwise
+/// differs from the other.
+///
+/// # Errors
+///
+/// Returns the first broken law, with its precision, rate, parameters and block.
+pub fn check_event_laws_at<T64, T32, const N: usize>(spec: &Spec) -> Result<(), String>
+where
+    T64: Dispatch<Binary64, N> + 'static,
+    T32: Dispatch<Binary32, N> + 'static,
+{
+    check_precision::<Binary64, T64, N>(spec).map_err(|law| format!("in binary64, {law}"))?;
+    check_precision::<Binary32, T32, N>(spec).map_err(|law| format!("in binary32, {law}"))
+}
+
+/// The event laws in the precision `S`.
+///
+/// # Errors
+///
+/// As [`check_event_laws_at`].
+fn check_precision<S: LawSample, T: Dispatch<S, N> + 'static, const N: usize>(
+    spec: &Spec,
+) -> Result<(), String> {
+    let sets = param_sets(spec);
+    for (place, rate) in sample_rates().into_iter().enumerate() {
+        for (case, start) in sets.iter().enumerate() {
+            let mut state = u64::try_from(place.wrapping_mul(sets.len()).wrapping_add(case))
+                .unwrap_or(u64::MAX);
+            check_case::<S, T, N>(spec, rate, &sets, case, &mut state)
+                .map_err(|law| format!("at {} Hz, from {:?}, {law}", rate.hz(), shown(start)))?;
+        }
+    }
+    Ok(())
+}
+
+/// One case: [`BLOCKS`] blocks, each of the parameter set after the last's, from set `case`.
+///
+/// # Errors
+///
+/// As [`check_event_laws_at`].
+fn check_case<S: LawSample, T: Dispatch<S, N> + 'static, const N: usize>(
+    spec: &Spec,
+    rate: SampleRate,
+    sets: &[ParamValues],
+    case: usize,
+    state: &mut u64,
+) -> Result<(), String> {
+    let first = sets.get(case).ok_or("no parameter set")?;
+    let mut steady = T::create(rate, first).ok_or_else(|| unbuilt(N))?;
+    let mut driven = T::create(rate, first).ok_or_else(|| unbuilt(N))?;
+    let inlets = event_inlets(spec);
+    for block in 0..BLOCKS {
+        let values = sets
+            .get(
+                case.wrapping_add(block)
+                    .checked_rem(sets.len())
+                    .unwrap_or(0),
+            )
+            .ok_or("no parameter set")?;
+        let arrivals = arrivals::<N>(&inlets, state);
+        let input = input::<S, N>(spec.inlets().len(), state);
+        let driving = constant::<N>(values)?;
+        let mut sides = [
+            Side::for_block(spec, &arrivals),
+            Side::for_block(spec, &arrivals),
+        ];
+        let [by_steady, by_driven] = &mut sides;
+        let (took, operations) = heap_operations_during(|| {
+            let took = steady.receive(values);
+            by_steady.run(spec, &arrivals, |outputs, outbox| {
+                steady.process_events(&input, outputs, &arrivals, outbox);
+            });
+            let ran = by_driven.run(spec, &arrivals, |outputs, outbox| {
+                driven.run_driven_events(&input, outputs, &driving, &arrivals, outbox)
+            });
+            took && ran
+        })?;
+        let at = format!("block {block}, with {:?}", shown(values));
+        if !took {
+            return Err(format!("the instance refused its own values, {at}"));
+        }
+        check_heap(operations, spec.mode()).map_err(|law| format!("{law}, {at}"))?;
+        compare(&sides).map_err(|law| format!("{law}, {at}"))?;
+    }
+    Ok(())
+}
+
+/// The event inlets of `spec`, in order.
+fn event_inlets(spec: &Spec) -> Vec<usize> {
+    spec.inlets()
+        .iter()
+        .enumerate()
+        .filter(|(_, port)| port.kind == PortKind::Event)
+        .map(|(inlet, _)| inlet)
+        .collect()
+}
+
+/// Up to [`MOST_ARRIVALS`] events on `inlets`, at frames of a block of `N` drawn in order,
+/// with values from -1 to 1; none when there is no event inlet.
+fn arrivals<const N: usize>(inlets: &[usize], state: &mut u64) -> Vec<Arrival> {
+    let count = splitmix64(state)
+        .checked_rem(MOST_ARRIVALS.saturating_add(1))
+        .unwrap_or(0);
+    let mut arrivals: Vec<Arrival> = (0..count)
+        .filter_map(|_| {
+            let frame = usize::try_from(splitmix64(state))
+                .unwrap_or(0)
+                .checked_rem(N)
+                .unwrap_or(0);
+            let pick = usize::try_from(splitmix64(state)).unwrap_or(0);
+            let inlet = *inlets.get(pick.checked_rem(inlets.len()).unwrap_or(0))?;
+            Some(Arrival::at(frame, inlet, drawn(state)))
+        })
+        .collect();
+    arrivals.sort_by_key(|arrival| arrival.offset());
+    arrivals
+}
+
+/// A value from -1 to 1, drawn from `state` on a grid of 2^-31.
+fn drawn(state: &mut u64) -> Binary64 {
+    let [first, second, third, fourth, ..] = splitmix64(state).to_be_bytes();
+    let signed = i32::from_be_bytes([first, second, third, fourth]);
+    Binary64::from_raw(f64::from(signed) / 2_147_483_648.0_f64)
+}
+
+/// One block per inlet of samples from -1 to 1.
+fn input<S: Sample, const N: usize>(inlets: usize, state: &mut u64) -> Vec<Block<S, N>> {
+    (0..inlets)
+        .map(|_| core::array::from_fn(|_| S::from_binary64(drawn(state))))
+        .collect()
+}
+
+/// `values` at every frame of a block, as the driven body takes them.
+///
+/// # Errors
+///
+/// Why the values are refused, which values a box type gave itself cannot be.
+fn constant<const N: usize>(values: &ParamValues) -> Result<DrivenValues<N>, String> {
+    let blocks = values.params().iter().map(|&value| [value; N]).collect();
+    DrivenValues::of(values.spec(), blocks).map_err(|error| format!("{error}"))
+}
+
+/// What one body wrote and sent in a block.
+struct Side<S: Sample, const N: usize> {
+    /// Its outputs, set to a NaN before it, which a sample left unwritten keeps.
+    outputs: Vec<Block<S, N>>,
+    /// The room of its sends, as the plan sizes it from the box's declarations.
+    room: Vec<Sent>,
+    /// The counts of its answers, one per arrival.
+    counts: Vec<u16>,
+    /// The sends it kept, as (frame, outlet, value bits, cause).
+    sent: Vec<(usize, usize, u64, audio_core::Cause)>,
+    /// Its first refused send.
+    refused: Option<audio_core::SendError>,
+}
+
+impl<S: LawSample, const N: usize> Side<S, N> {
+    /// A side for `spec`'s box type given `arrivals`, its buffers made before the render.
+    fn for_block(spec: &Spec, arrivals: &[Arrival]) -> Self {
+        let declared = Emitter::of(spec);
+        let answers = usize::from(declared.per_event).saturating_mul(arrivals.len());
+        let own = usize::from(declared.per_frame).saturating_mul(N);
+        Self {
+            outputs: vec![[entry::<S>(); N]; spec.outlets().len()],
+            room: vec![Sent::UNWRITTEN; answers.saturating_add(own)],
+            counts: vec![0; arrivals.len()],
+            sent: Vec::with_capacity(answers.saturating_add(own)),
+            refused: None,
+        }
+    }
+
+    /// Runs `body` with this side's outputs and outbox; what it answers.
+    fn run<R>(
+        &mut self,
+        spec: &Spec,
+        arrivals: &[Arrival],
+        body: impl FnOnce(&mut [Block<S, N>], &mut Outbox<'_, N>) -> R,
+    ) -> R {
+        let mut outbox = Outbox::given(
+            spec.outlets(),
+            Emitter::of(spec),
+            arrivals,
+            &mut self.room,
+            &mut self.counts,
+        );
+        let answer = body(&mut self.outputs, &mut outbox);
+        self.sent.extend(
+            outbox
+                .sent()
+                .iter()
+                .map(|sent| (sent.offset, sent.outlet, sent.value.bits(), sent.cause)),
+        );
+        self.refused = outbox.refused();
+        answer
+    }
+}
+
+/// Checks that both sides wrote lawful samples, the same bits, and sent the same.
+///
+/// # Errors
+///
+/// The first difference, or the first unlawful sample.
+fn compare<S: LawSample, const N: usize>(sides: &[Side<S, N>; 2]) -> Result<(), String> {
+    let [steady, driven] = sides;
+    for (side, name) in [(steady, "steady"), (driven, "driven")] {
+        if let Some((index, sample, _)) = unlawful(&side.outputs) {
+            return Err(format!(
+                "the {name} event body writes {:#018x} at sample {index}: unwritten, not finite \
+                 or subnormal",
+                sample.bits()
+            ));
+        }
+        if let Some(refused) = side.refused {
+            return Err(format!(
+                "the {name} event body's send was refused: {refused}"
+            ));
+        }
+    }
+    let written = |side: &Side<S, N>| -> Vec<u64> {
+        side.outputs
+            .iter()
+            .flatten()
+            .map(|sample| sample.bits())
+            .collect()
+    };
+    let (left, right) = (written(steady), written(driven));
+    if let Some(index) = left
+        .iter()
+        .zip(&right)
+        .position(|(one, other)| one != other)
+    {
+        return Err(format!(
+            "the event bodies write other bits at sample {index}: {:#018x} steady, {:#018x} driven",
+            left.get(index).copied().unwrap_or(0),
+            right.get(index).copied().unwrap_or(0)
+        ));
+    }
+    if steady.sent != driven.sent {
+        return Err(format!(
+            "the event bodies send otherwise: {:?} steady, {:?} driven",
+            steady.sent, driven.sent
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "event_laws_tests.rs"]
+mod tests;

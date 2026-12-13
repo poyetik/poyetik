@@ -48,6 +48,7 @@ extern crate alloc;
 
 pub mod cascade;
 mod driven;
+mod event_laws;
 pub mod exact;
 mod laws;
 pub mod measure;
@@ -58,6 +59,7 @@ pub use alloc_counter::{
 };
 pub use audio_battery::matrix;
 pub use driven::{DrivenCases, check_driven_laws, check_driven_laws_at};
+pub use event_laws::{check_event_laws, check_event_laws_at};
 pub use laws::{check_description, check_laws, check_registry};
 
 use audio_core::host::Raw;
