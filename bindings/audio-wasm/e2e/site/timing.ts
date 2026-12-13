@@ -72,16 +72,19 @@ export interface StepsTo {
 }
 
 /**
- * The middle frame of each block of `blockSize` frames that falls in the render quantum
+ * The middle frame of each block of `blockSize` frames that starts in the render quantum
  * `quantum` ({@link QUANTUM_FRAMES} frames from frame `quantum · QUANTUM_FRAMES`), with
- * its block: none for a quantum inside a longer block but the one holding its middle.
+ * its block: the engine renders a block whole when its first frame is output
+ * ({@link renderBlocks}), so its middle must be stamped before the quantum holding that
+ * first frame, whether the middle falls in it or in a later quantum of a longer block; none
+ * for a quantum inside a longer block.
  */
 export function middlesOf(quantum: number, blockSize: number): { block: number; frame: bigint }[] {
   const start = quantum * QUANTUM_FRAMES;
   const middles: { block: number; frame: bigint }[] = [];
-  // The first block whose middle is at or after the quantum's start, then each next one
-  // while its middle is before the quantum's end.
-  for (let block = Math.floor((start + blockSize / 2 - 1) / blockSize); block * blockSize + blockSize / 2 < start + QUANTUM_FRAMES; block += 1) {
+  // The first block starting at or after the quantum's start, then each next one while it
+  // starts before the quantum's end.
+  for (let block = Math.ceil(start / blockSize); block * blockSize < start + QUANTUM_FRAMES; block += 1) {
     middles.push({ block, frame: BigInt(block * blockSize + blockSize / 2) });
   }
   return middles;
@@ -90,8 +93,9 @@ export function middlesOf(quantum: number, blockSize: number): { block: number; 
 /**
  * What to call before each quantum ({@link renderBlocks}) so that `engine` steps `steps` in
  * the middle of each block of `blockSize` frames: its parameter resolved once, now, then a
- * step of no ramp stamped at the middle of each block of the quantum about to render, so
- * that no more than a quantum's steps are ever pending, however many blocks render.
+ * step of no ramp stamped at the middle of each block the quantum about to render starts
+ * ({@link middlesOf}), so that no more than a quantum's steps are ever pending, however many
+ * blocks render.
  */
 export function stepper<Handle>(engine: Stamps<Handle>, steps: StepsTo, blockSize: number): (quantum: number) => void {
   const handle = engine.param(steps.box, new TextEncoder().encode(steps.name));
@@ -196,4 +200,77 @@ export function watchedPatch(text: string, box: number): string {
   }
   const id = Math.max(...numbers) + 1;
   return JSON.stringify({ ...patch, nodes: [...boxes, { id, box: "dac~" }], connections: [...cables, { from: [box, 0], to: [id, 0] }] });
+}
+
+/** An engine a timing renders and drives: it renders ({@link Renders}) and takes stamped changes ({@link Stamps}). */
+export interface Drivable<Handle> extends Renders, Stamps<Handle> {}
+
+/** What a setting's timing gives: its times, the changes stamped on each timed engine, and its box heard driven and steady. */
+export interface Watched {
+  /** The times of its runs, in milliseconds, the warm-up run apart. */
+  readonly times: number[];
+  /** The changes stamped on the engine of each timed run, the warm-up run apart. */
+  readonly stamped: number[];
+  /** The last quantum of its watched patch rendered with the drive, none for a steady setting. */
+  readonly heard: number[];
+  /** The last quantum of its watched patch rendered steady, none for a steady setting. */
+  readonly steady: number[];
+}
+
+/**
+ * `engine` driven by `drive` over `blocks` of its blocks at `rate` hertz: a ramp stamped at
+ * frame 0 lasting every frame of them ({@link coveringRamp}), or a step in the middle of each
+ * block, stamped before the quantum that renders it ({@link stepper}); with what to call
+ * before each quantum, and how many changes were stamped on it so far.
+ */
+function driving<Handle>(engine: Drivable<Handle>, drive: RampTo | StepsTo, blocks: number, rate: number): { before: ((quantum: number) => void) | undefined; stamped: () => number } {
+  let stamped = 0;
+  const counted: Stamps<Handle> = {
+    param: (box, name) => engine.param(box, name),
+    change: (handle, frame, value, ramp) => {
+      stamped += 1;
+      engine.change(handle, frame, value, ramp);
+    },
+  };
+  const before = "values" in drive ? stepper(counted, drive, engine.blockSize) : undefined;
+  if (!("values" in drive)) {
+    stampRamp(counted, drive, coveringRamp(blocks * engine.blockSize, rate));
+  }
+  return { before, stamped: () => stamped };
+}
+
+/**
+ * Times `runs` renders of `blocks` blocks ({@link renderBlocks}) of a fresh engine of the
+ * timed patch each, from `create`, with `drive` stamped on it when it is given, one warm-up
+ * run first ({@link timeRuns}); counts the changes stamped on each timed engine; then, for a
+ * driven setting, renders the watched patch from `create` driven by the same `drive`, then
+ * steady. The drive is stamped here, on the engines the timing renders, so that the counts
+ * show the timed engines were driven and the watched renders that the drive is heard: a
+ * timing given no drive for a driven setting stamps nothing and hears nothing.
+ */
+export function timeWatched<Handle>(
+  runs: number,
+  clock: Clock,
+  blocks: number,
+  rate: number,
+  create: (patch: "timed" | "watched") => Drivable<Handle>,
+  drive: RampTo | StepsTo | null,
+): Watched {
+  const stamped: number[] = [];
+  const times = timeRuns(runs, () => {
+    const engine = create("timed");
+    const driven = drive === null ? { before: undefined, stamped: () => 0 } : driving(engine, drive, blocks, rate);
+    const time = timed(clock, () => {
+      renderBlocks(engine, blocks, driven.before);
+    });
+    stamped.push(driven.stamped());
+    return time;
+  });
+  if (drive === null) {
+    return { times, stamped: stamped.slice(1), heard: [], steady: [] };
+  }
+  const heardEngine = create("watched");
+  const heard = Array.from(renderBlocks(heardEngine, blocks, driving(heardEngine, drive, blocks, rate).before));
+  const steady = Array.from(renderBlocks(create("watched"), blocks));
+  return { times, stamped: stamped.slice(1), heard, steady };
 }

@@ -10,9 +10,9 @@
 //   "Load an invalid patch" (its refusal shown in "Error") and "Time construction"
 //   ("Construction times");
 // - "Error": why the page could not load, or why the last action failed;
-// - `window.timeRendering(patch, rate, precision, blocks, runs)`: the times of rendering a
-//   patch (JSON text) on the page's own thread, which the per-box end-to-end benchmarks
-//   call (see `timeRendering` below).
+// - `window.timeRendering(patch, rate, precision, blocks, runs, driven)`: the times of
+//   rendering a patch (JSON text) on the page's own thread, with what shows its drive took
+//   effect, which the per-box end-to-end benchmarks call (see `timeRendering` below).
 // While a button's action runs, every button is disabled and its outputs and the error are
 // cleared; a context it opens is closed however it ends, and a live capture shows the
 // engine's own failure first (page.ts).
@@ -22,7 +22,7 @@ import { DEFAULT_LIMITER, DETECTORS, addProcessors, captureEngine, createEngineN
 import { readCase, type Case as CaseRead } from "./case.ts";
 import { fetchOk } from "./fetch.ts";
 import { Actions, closing, FirstFailure, liveCapture, showFailure } from "./page.ts";
-import { PAGE_CLOCK, coveringRamp, renderBlocks, runsOf, stampRamp, stepper, timeEach, timeRuns, timed, watchedPatch, type RampTo, type StepsTo } from "./timing.ts";
+import { PAGE_CLOCK, runsOf, timeEach, timeWatched, watchedPatch, type RampTo, type StepsTo, type Watched } from "./timing.ts";
 
 /** The built `AudioWorklet` module that registers the engine and tap processors. */
 const PROCESSORS = new URL("../../dist/worklet/processors.js", import.meta.url);
@@ -166,33 +166,6 @@ on("construction", ["construction-ms"], async () => {
 });
 
 /**
- * A fresh engine of `patch` (UTF-8 JSON) at `rate` hertz, computed in the precision
- * `computed` and given as binary32, driven by `driven` when it is given: a ramp stamped at
- * frame 0, lasting every frame of `blocks` of its blocks ({@link coveringRamp}), or steps in
- * the middle of each block, stamped by what to call before each quantum ({@link stepper}).
- * How both the timed render and its control set up their engine, so that the control sees
- * what the timing ran.
- */
-function prepared(
-  module: WebAssembly.Module,
-  patch: Uint8Array,
-  rate: number,
-  computed: Precision,
-  blocks: number,
-  driven: RampTo | StepsTo | null,
-): { engine: WasmEngine<Float32Array>; before: ((quantum: number) => void) | undefined } {
-  const engine = WasmEngine.create(module, patch, rate, givenAsBinary32(computed));
-  if (driven === null) {
-    return { engine, before: undefined };
-  }
-  if ("values" in driven) {
-    return { engine, before: stepper(engine, driven, engine.blockSize) };
-  }
-  stampRamp(engine, driven, coveringRamp(blocks * engine.blockSize, rate));
-  return { engine, before: undefined };
-}
-
-/**
  * The precision `asked` names.
  * @throws {Error} when it names none.
  */
@@ -207,37 +180,26 @@ function precisionOf(asked: string): Precision {
 /**
  * Times rendering `blocks` blocks of `patch` (JSON text) at `rate` hertz, computed in the
  * precision `asked` and given as binary32 as to Web Audio, in render quanta of 128 frames
- * (`blocks` counted in the module's own engine blocks), on the page's own thread: a fresh
- * engine each time ({@link prepared}, `driven` stamped first so that the box renders by its
- * driven body), one warm-up render first (compiling the code), then `runs` times in
- * milliseconds. What the end-to-end per-box benchmarks call through `page.evaluate`: the
- * same module, compiled by the browser engine, as in its `AudioWorklet`.
+ * (`blocks` counted in the module's own engine blocks), on the page's own thread, a fresh
+ * engine each time, one warm-up render first, `driven` stamped on each when it is given, then
+ * the box `driven.box` heard driven and steady ({@link timeWatched}): what the end-to-end
+ * per-box benchmarks call through `page.evaluate`, the same module, compiled by the browser
+ * engine, as in its `AudioWorklet`. This only makes the engines; what is timed, stamped and
+ * heard is `timeWatched`'s, measured by its unit tests.
+ * @throws {Error} when `asked` names no precision, or a steady setting is asked for its watched patch.
  */
-async function timeRendering(patch: string, rate: number, asked: string, blocks: number, runs: number, driven: RampTo | StepsTo | null): Promise<number[]> {
-  const chosen = precisionOf(asked);
+async function timeRendering(patch: string, rate: number, asked: string, blocks: number, runs: number, driven: RampTo | StepsTo | null): Promise<Watched> {
+  const computed = givenAsBinary32(precisionOf(asked));
   const module = await WebAssembly.compile(wasm);
-  const bytes = new TextEncoder().encode(patch);
-  const once = (): number => {
-    const { engine, before } = prepared(module, bytes, rate, chosen, blocks, driven);
-    return timed(PAGE_CLOCK, () => {
-      renderBlocks(engine, blocks, before);
-    });
-  };
-  return timeRuns(runs, once);
+  const timedBytes = new TextEncoder().encode(patch);
+  const watchedBytes = driven === null ? undefined : new TextEncoder().encode(watchedPatch(patch, driven.box));
+  return timeWatched(runs, PAGE_CLOCK, blocks, rate, (which) => {
+    const bytes = which === "timed" ? timedBytes : watchedBytes;
+    if (bytes === undefined) {
+      throw new Error("a steady setting has no watched patch");
+    }
+    return WasmEngine.create(module, bytes, rate, computed);
+  }, driven);
 }
 
-/**
- * The last quantum heard of the box `driven.box` of `patch` ({@link watchedPatch}) after
- * `blocks` blocks set up as {@link timeRendering} sets them up, its ramp stamped when
- * `ramped`: the control of the end-to-end per-box benchmarks that a driven setting's ramp
- * takes effect.
- */
-async function renderWatched(patch: string, rate: number, asked: string, blocks: number, driven: RampTo | StepsTo, ramped: boolean): Promise<number[]> {
-  const chosen = precisionOf(asked);
-  const module = await WebAssembly.compile(wasm);
-  const { engine, before } = prepared(module, new TextEncoder().encode(watchedPatch(patch, driven.box)), rate, chosen, blocks, ramped ? driven : null);
-  return Array.from(renderBlocks(engine, blocks, before));
-}
-
-Reflect.set(window, "renderWatched", renderWatched);
 Reflect.set(window, "timeRendering", timeRendering);
