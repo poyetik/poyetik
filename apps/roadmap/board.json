@@ -1,7 +1,7 @@
 {
   "version": 1,
   "title": "Poyetik",
-  "nextId": 58,
+  "nextId": 60,
   "cards": [
     {
       "id": 3,
@@ -183,7 +183,7 @@
           "done": false
         },
         {
-          "title": "Event cables and their explicit order on an outlet, shown when an outlet feeds several inlets, reorderable",
+          "title": "Event cables and their explicit order on an outlet, shown when an outlet feeds several inlets, reorderable; a cable into a parameter by its name; the patch's capacity of box events per frame (auto or fixed, deferred or dropped) set in the patch, its load-time warning shown on the box and the path it names, and the capacity in use beside the computed worst case",
           "done": false
         },
         {
@@ -2010,7 +2010,7 @@
           "block": 3
         },
         {
-          "title": "Events and rates, after step 40, with step 41: every parameter driven by events (by a signal, combined with its events: step 45); a total order of events within a frame, host events first, then box events depth first; MIDI input as timestamped events (MIDI 2.0 packets, MPE); the driven-body law comparing a box's events too, a box with parameters and no outlet included; decision 5's measurements of a driven parameter (zipper noise under its changes, as spec/measurements.md defines it, and the level of its spurs against a derived threshold; a ramp whose last frame is its target; changes across host-buffer boundaries); where the boundary clamps, holds or flushes a value given outside a parameter's domain (a NaN, an infinity, a value beyond its range), each case tested; an event quantum per patch (decision 4: 1 frame by default, on a grid of absolute frames), in the engine and the patch format (#3 step 8), a subpatch's own with step 26",
+          "title": "Events and rates, after step 40, with step 41: every parameter driven by events (by a signal, combined with its events: step 45); a cable addressing a parameter by its name, and each port a signal or events (patch format version 2, draft 2); a total order of events within a frame, host events first, then box events depth first, delivered through a queue per box keyed by the cascade path, held to the order reference at every block; a frame's capacity of box events per patch, auto (the worst case computed in one pass from what boxes declare, per event received and of their own per frame, a delay of events declaring those it holds, capped by a ceiling of memory per frame) or fixed, counted box by box, past it deferred to the next frame or dropped, the backlog bounded, a patch always loading with a warning naming the box and the path, every deferral, drop and overload counted and reported to the error manager with the capacity in use and the worst case, held alike at every block; MIDI input as timestamped events (MIDI 2.0 packets, MPE); the driven-body law comparing a box's events too, a box with parameters and no outlet included; decision 5's measurements of a driven parameter (zipper noise under its changes, as spec/measurements.md defines it, and the level of its spurs against a derived threshold; a ramp whose last frame is its target; changes across host-buffer boundaries); where the boundary clamps, holds or flushes a value given outside a parameter's domain (a NaN, an infinity, a value beyond its range), each case tested; an event quantum per patch (decision 4: 1 frame by default, on a grid of absolute frames), in the engine and the patch format (#3 step 8), a subpatch's own with step 26; the default maximum deferral checked against the timing literature still to read (its 1 ms is a margin below a jitter measured audible)",
           "done": false,
           "block": 4
         },
@@ -2198,6 +2198,11 @@
           "title": "Build-time declarations: each declaration a box or a subpatch makes for the plan's build (a parameter of the build-time kind (if #12 step 49 defines it), an audibility threshold, a count of modes) evaluated by one function of the math layer, which the plan and a compiled patch both call and never compute again, its result recorded in the plan (spec/engine-design.md, decision 25); a law that a plan and its compiled form compare their evaluated sets at an exact tie",
           "done": false,
           "block": 7
+        },
+        {
+          "title": "A full deep review of the event cables and patch format version 2 (step 15's events, the capacity of a frame, the draft's readers), by a session that did not write them, before they merge into main",
+          "done": false,
+          "block": 4
         }
       ]
     },
@@ -3494,6 +3499,26 @@
           "block": 1
         }
       ]
+    },
+    {
+      "id": 58,
+      "title": "A flash check on visual output boxes",
+      "description": "Each visual output box checks what it shows for flashing that may trigger seizures, with a setting per box: off, warn or attenuate; the application reminds of it at export and at build. The thresholds and their sources are settled before the code, as every measured bound is.",
+      "column": "later",
+      "milestone": "",
+      "createdAt": "2026-12-20",
+      "updatedAt": "2026-12-20",
+      "tasks": []
+    },
+    {
+      "id": 59,
+      "title": "Data-matrix cables between boxes",
+      "description": "A cable that carries a typed matrix (element type, rank, planes, a described header), immutable once sent, shared without a copy and copied only on write, as a new port kind of both engines; raw address cables stay out of the box contract. Before the first implementation, a proof measuring copies per frame and the crossings between the CPU and the GPU, and a determinism test comparing in-place and copied runs bit for bit.",
+      "column": "later",
+      "milestone": "",
+      "createdAt": "2026-12-20",
+      "updatedAt": "2026-12-20",
+      "tasks": []
     }
   ]
 }
