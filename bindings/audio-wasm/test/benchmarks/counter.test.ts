@@ -169,14 +169,15 @@ describe("CountedInstance", () => {
 
   test("tells a refused change in the engine's words, as the module places them", () => {
     const functions = engineFunctions().map((func) =>
-      func.name === "engine_change" ? { ...func, body: { i32: 0 } } : func.name === "engine_param" ? { ...func, body: { i32: 7 } } : func.name === "engine_message_ptr" ? { ...func, body: { i32: 60_000 } } : func.name === "engine_message_len" ? { ...func, body: { i32: 3 } } : func,
+      func.name === "engine_change" ? { ...func, body: { i32: 0 } } : func.name === "engine_param" ? { ...func, body: { i32: 7 } } : func.name === "engine_message_ptr" ? { ...func, body: { i32: 1 } } : func.name === "engine_message_len" ? { ...func, body: { i32: 9 } } : func,
     );
     const instance = new CountedInstance(countedModule(handMadeBytes({ memory: true, functions })));
     instance.load(SINE_PATCH, 48_000, "binary64-as-binary32");
-    // Its explanation: 3 bytes far past what the patch's copy wrote, so zeros.
+    // Its explanation: the 9 bytes at address 1, where engine_input (which answers 1) had the
+    // parameter's name written last, so the name itself, read where the module placed it.
     expect(() => {
       instance.ramp({ box: 1, name: "frequency", value: 880, microseconds: 1000n });
-    }).toThrow(new CountError(`the engine refused the change of frequency of box 1 to 880: ${new TextDecoder().decode(new Uint8Array(3))}`));
+    }).toThrow(new CountError("the engine refused the change of frequency of box 1 to 880: frequency"));
   });
 
   test("dies on an answer of engine_change neither 1 nor 0, naming it", () => {
