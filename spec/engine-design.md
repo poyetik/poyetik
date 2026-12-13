@@ -771,7 +771,7 @@ Sub-decisions:
 
 ## Implementation order
 
-Each step lands with its tests, its format or hash version, and its conformance re-bless when bits change. Every step of #12 but its first, the decisions themselves, is placed here exactly once (checked by the citation gate). The order follows dependencies; what changes every reference comes before more references are added.
+Each step lands with its tests, its format or hash version, and its conformance re-bless when bits change. Every step of #12 but its first, the decisions themselves, is placed here exactly once, in bold and outside any parenthesis, and every step not done is in a review block, the blocks never falling along the order (checked by the citation gate, which reads each step's block from the board; it holds the order of the blocks, not which block each item belongs to, which the order does not write). The order follows dependencies; what changes every reference comes before more references are added.
 
 1. **Step 2**, measurements: every later quality claim needs them.
 2. **Step 3**, benchmarks: the cost of the decisions below is measured, not guessed.
