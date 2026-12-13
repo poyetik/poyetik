@@ -45,6 +45,7 @@ mod drive;
 mod error;
 mod events;
 mod flush;
+mod inbox;
 mod limiter;
 #[expect(
     clippy::exhaustive_enums,
@@ -70,6 +71,7 @@ pub use description::PortKind;
 pub use drive::{Change, EventQuantum, ParamRef};
 pub use error::CoreError;
 pub use events::{Emitter, worst_case};
+pub use inbox::{Arrival, Cause, Outbox, SendError, Sent};
 pub use limiter::{Detector, LimiterError, LimiterSettings, Setting, TruePeakLimiter};
 pub use math::{
     ArithmeticMode, ArithmeticOption, Binary32, Binary64, MODE, Precision, RenderFormat, Sample,

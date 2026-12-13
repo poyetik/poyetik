@@ -1,0 +1,313 @@
+//! A box's events in a block: those it received, and the outbox its sends go through
+//! (`spec/engine-design.md`, decision 25, "Events in a box's bodies").
+
+#![cfg_attr(not(test), forbid(clippy::arithmetic_side_effects))]
+
+use core::fmt;
+
+use crate::{Binary64, Emitter, PortKind, PortSpec};
+
+/// An event a box received in a block: at a frame of the block, on one of its inlets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Arrival {
+    /// Its frame, counted from the block's first.
+    offset: usize,
+    /// The inlet it reached.
+    inlet: usize,
+    /// Its value.
+    value: Binary64,
+}
+
+impl Arrival {
+    /// The event of value `value` reaching inlet `inlet` at frame `offset` of its block.
+    #[must_use]
+    pub const fn at(offset: usize, inlet: usize, value: Binary64) -> Self {
+        Self {
+            offset,
+            inlet,
+            value,
+        }
+    }
+
+    /// Its frame, counted from the block's first.
+    #[must_use]
+    pub const fn offset(self) -> usize {
+        self.offset
+    }
+
+    /// The inlet it reached.
+    #[must_use]
+    pub const fn inlet(self) -> usize {
+        self.inlet
+    }
+
+    /// Its value.
+    #[must_use]
+    pub const fn value(self) -> Binary64 {
+        self.value
+    }
+}
+
+/// Why a box sends an event, which places it in the cascade (decision 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Cause {
+    /// For the event it received at this place of its block's arrivals.
+    Received(usize),
+    /// Of its own.
+    Own,
+}
+
+/// An event a box sent in a block, as its outbox keeps it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct Sent {
+    /// Its frame, counted from the block's first.
+    pub offset: usize,
+    /// The event outlet it leaves by.
+    pub outlet: usize,
+    /// Its value.
+    pub value: Binary64,
+    /// Why it was sent.
+    pub cause: Cause,
+}
+
+impl Sent {
+    /// A place of an outbox's room not yet written, never read as a send.
+    pub const UNWRITTEN: Self = Self {
+        offset: 0,
+        outlet: 0,
+        value: Binary64::new(0.0),
+        cause: Cause::Own,
+    };
+}
+
+/// Why an outbox refused a send: the box is stopped for the block, and the plan reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SendError {
+    /// The outlet is not an event outlet of the box, or the box has none of that number.
+    NotEventOutlet {
+        /// The outlet named.
+        outlet: usize,
+    },
+    /// The frame is past the block's last.
+    PastBlock {
+        /// The frame named.
+        offset: usize,
+    },
+    /// The cause is no event the box received in the block.
+    NoCause {
+        /// The place named among the block's arrivals.
+        index: usize,
+    },
+    /// The frame is before its cause's: an event never answers into the past.
+    BeforeCause {
+        /// The frame named.
+        offset: usize,
+        /// Its cause's frame.
+        cause: usize,
+    },
+    /// The frame is before the last send's: a box sends in frame order.
+    OutOfOrder {
+        /// The frame named.
+        offset: usize,
+        /// The last send's frame.
+        after: usize,
+    },
+    /// The send is past what the box declares it sends per event received or of its own at a
+    /// frame, or past the room the plan gave it from those declarations.
+    OverDeclared,
+    /// An earlier send of the block was refused: the box sends nothing more in it.
+    Stopped,
+}
+
+impl fmt::Display for SendError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::NotEventOutlet { outlet } => write!(f, "outlet {outlet} is no event outlet"),
+            Self::PastBlock { offset } => write!(f, "frame {offset} is past the block"),
+            Self::NoCause { index } => write!(f, "event {index} was not received in the block"),
+            Self::BeforeCause { offset, cause } => {
+                write!(f, "frame {offset} is before its cause, at frame {cause}")
+            }
+            Self::OutOfOrder { offset, after } => {
+                write!(
+                    f,
+                    "frame {offset} is before the last send, at frame {after}"
+                )
+            }
+            Self::OverDeclared => f.write_str("past the events the box declares it sends"),
+            Self::Stopped => f.write_str("the box was stopped for the block"),
+        }
+    }
+}
+
+/// Where a box's sends of one block of `N` frames go, each checked against the box contract.
+///
+/// A send names an event outlet and a frame of the block no earlier than its cause's nor the
+/// last send's, within what the box declares; the first refusal stops the box for the block.
+#[derive(Debug)]
+pub struct Outbox<'block, const N: usize> {
+    /// The box's outlets.
+    outlets: &'block [PortSpec],
+    /// What the box declares it sends.
+    declared: Emitter,
+    /// The events it received in the block, in delivery order.
+    arrivals: &'block [Arrival],
+    /// The room its sends are written into, in order.
+    room: &'block mut [Sent],
+    /// The sends it made for each arrival, at the arrival's place.
+    counts: &'block mut [u16],
+    /// How many sends it kept.
+    kept: usize,
+    /// The frame of its last sends of its own, and how many it made there.
+    own: (usize, u16),
+    /// Its first refusal, if any.
+    refused: Option<SendError>,
+}
+
+impl<'block, const N: usize> Outbox<'block, N> {
+    /// The outbox of a box of outlets `outlets` declaring `declared`, which received
+    /// `arrivals` in the block, writing into `room`, counting its answers in `counts` (one per
+    /// arrival, set to zero here).
+    #[must_use]
+    pub fn given(
+        outlets: &'block [PortSpec],
+        declared: Emitter,
+        arrivals: &'block [Arrival],
+        room: &'block mut [Sent],
+        counts: &'block mut [u16],
+    ) -> Self {
+        counts.fill(0);
+        Self {
+            outlets,
+            declared,
+            arrivals,
+            room,
+            counts,
+            kept: 0,
+            own: (0, 0),
+            refused: None,
+        }
+    }
+
+    /// Sends `value` by event outlet `outlet` at frame `offset` of the block, for `cause`.
+    ///
+    /// # Errors
+    ///
+    /// The first [`SendError`] the send breaks, in the order its variants are listed, and
+    /// [`SendError::Stopped`] once one was: nothing is kept of a refused send.
+    pub fn send(
+        &mut self,
+        offset: usize,
+        outlet: usize,
+        value: Binary64,
+        cause: Cause,
+    ) -> Result<(), SendError> {
+        if self.refused.is_some() {
+            return Err(SendError::Stopped);
+        }
+        let own = match self.checked(offset, outlet, cause) {
+            Ok(own) => own,
+            Err(refused) => return Err(self.stopped(refused)),
+        };
+        let Some(slot) = self.room.get_mut(self.kept) else {
+            return Err(self.stopped(SendError::OverDeclared));
+        };
+        *slot = Sent {
+            offset,
+            outlet,
+            value,
+            cause,
+        };
+        self.kept = self.kept.saturating_add(1);
+        self.own = own;
+        if let Cause::Received(index) = cause {
+            // Found: `checked` refused an arrival without its count.
+            let _: Option<()> = self
+                .counts
+                .get_mut(index)
+                .map(|count| *count = count.saturating_add(1));
+        }
+        Ok(())
+    }
+
+    /// Stops the box for the block, refused by `refused`, which it returns.
+    const fn stopped(&mut self, refused: SendError) -> SendError {
+        self.refused = Some(refused);
+        refused
+    }
+
+    /// The count of own sends at `offset` the send would leave, or why it is refused.
+    fn checked(
+        &self,
+        offset: usize,
+        outlet: usize,
+        cause: Cause,
+    ) -> Result<(usize, u16), SendError> {
+        if !self
+            .outlets
+            .get(outlet)
+            .is_some_and(|port| port.kind == PortKind::Event)
+        {
+            return Err(SendError::NotEventOutlet { outlet });
+        }
+        if offset >= N {
+            return Err(SendError::PastBlock { offset });
+        }
+        if let Cause::Received(index) = cause {
+            let arrival = self
+                .arrivals
+                .get(index)
+                .ok_or(SendError::NoCause { index })?;
+            if offset < arrival.offset {
+                return Err(SendError::BeforeCause {
+                    offset,
+                    cause: arrival.offset,
+                });
+            }
+        }
+        if let Some(last) = self.sent().last()
+            && offset < last.offset
+        {
+            return Err(SendError::OutOfOrder {
+                offset,
+                after: last.offset,
+            });
+        }
+        let own = match cause {
+            Cause::Received(index) => {
+                let made = self.counts.get(index).copied().unwrap_or(u16::MAX);
+                if made >= self.declared.per_event {
+                    return Err(SendError::OverDeclared);
+                }
+                self.own
+            }
+            Cause::Own => {
+                let made = if self.own.0 == offset { self.own.1 } else { 0 };
+                if made >= self.declared.per_frame {
+                    return Err(SendError::OverDeclared);
+                }
+                (offset, made.saturating_add(1))
+            }
+        };
+        Ok(own)
+    }
+
+    /// The sends kept so far, in order.
+    #[must_use]
+    pub fn sent(&self) -> &[Sent] {
+        self.room.get(..self.kept).unwrap_or_default()
+    }
+
+    /// The first send refused in the block, if any.
+    #[must_use]
+    pub const fn refused(&self) -> Option<SendError> {
+        self.refused
+    }
+}
+
+#[cfg(test)]
+#[path = "inbox_tests.rs"]
+mod tests;
