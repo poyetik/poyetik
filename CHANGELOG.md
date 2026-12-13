@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-13
+
 ### Added
 
 - A conformance expectation may say how many full-scale sines the engine sums into its sine (`cables`, 2 to 64, its amplitude their count), and the oracle derives the additions' rounding into its bound, a majorant of every order of the additions, decision 28's lanes and tree among them, held against a literal model of that order (`summedSineErrorBound`, `spec/measurements.md`, "A sine summed from cables"). Two limited cases use the limiter's corpus where it was thin: four 1 kHz sines summed to an amplitude of 4 through the precise detector, and a sine at 0.45 of the rate (19,845 Hz at 44.1 kHz, below the oscillator's 20 kHz) through the standard detector.
