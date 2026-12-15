@@ -64,14 +64,14 @@ fn keeps_each_send_in_order_with_its_cause() {
         "for the first, at its frame"
     );
     assert_eq!(
-        outbox.send(3, 1, value(9.0), Cause::Received(0)),
+        outbox.send(2, 1, value(9.0), Cause::Received(0)),
         Ok(()),
-        "for the first, later"
+        "for the first, again"
     );
     assert_eq!(
-        outbox.send(7, 1, value(10.0), Cause::Received(1)),
+        outbox.send(5, 1, value(10.0), Cause::Received(1)),
         Ok(()),
-        "for the second, later"
+        "for the second, at its frame"
     );
     assert_eq!(outbox.refused(), None, "nothing refused");
     assert_eq!(
@@ -90,13 +90,13 @@ fn keeps_each_send_in_order_with_its_cause() {
                 cause: Cause::Received(0)
             },
             Sent {
-                offset: 3,
+                offset: 2,
                 outlet: 1,
                 value: value(9.0),
                 cause: Cause::Received(0)
             },
             Sent {
-                offset: 7,
+                offset: 5,
                 outlet: 1,
                 value: value(10.0),
                 cause: Cause::Received(1)
@@ -113,7 +113,7 @@ fn refuses_each_send_the_box_contract_forbids_and_stops_the_box() {
         per_frame: 1,
     };
     // Each refusal, from a fresh outbox after the sends that set it up.
-    let cases: [(&[Send], Send, SendError); 8] = [
+    let cases: [(&[Send], Send, SendError); 9] = [
         (
             &[],
             (0, 0, Cause::Own),
@@ -133,9 +133,17 @@ fn refuses_each_send_the_box_contract_forbids_and_stops_the_box() {
         (
             &[],
             (4, 1, Cause::Received(1)),
-            SendError::BeforeCause {
+            SendError::AwayFromCause {
                 offset: 4,
                 cause: 5,
+            },
+        ),
+        (
+            &[],
+            (3, 1, Cause::Received(0)),
+            SendError::AwayFromCause {
+                offset: 3,
+                cause: 2,
             },
         ),
         (
@@ -275,7 +283,7 @@ fn counts_a_lost_send_against_the_box_s_declarations() {
         "lost"
     );
     assert_eq!(
-        lost.send(3, 1, value(1.0), Cause::Received(0)),
+        lost.send(2, 1, value(1.0), Cause::Received(0)),
         Err(SendError::OverDeclared),
         "a second answer, counted though the first was lost"
     );
@@ -357,11 +365,11 @@ fn tells_each_refusal_in_words() {
             "event 2 was not received in the block",
         ),
         (
-            SendError::BeforeCause {
+            SendError::AwayFromCause {
                 offset: 1,
                 cause: 4,
             },
-            "frame 1 is before its cause, at frame 4",
+            "frame 1 is not its cause's, frame 4",
         ),
         (
             SendError::OutOfOrder {

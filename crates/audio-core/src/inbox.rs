@@ -101,8 +101,11 @@ pub enum SendError {
         /// The place named among the block's arrivals.
         index: usize,
     },
-    /// The frame is before its cause's: an event never answers into the past.
-    BeforeCause {
+    /// An answer's frame is not its cause's: an event answers at its cause's frame, never into
+    /// the past nor later, so that the worst case of a frame bounds what it delivers at every
+    /// engine block (decision 4); a box delaying events sends them as its own, declared per
+    /// frame.
+    AwayFromCause {
         /// The frame named.
         offset: usize,
         /// Its cause's frame.
@@ -132,8 +135,8 @@ impl fmt::Display for SendError {
             Self::NotEventOutlet { outlet } => write!(f, "outlet {outlet} is no event outlet"),
             Self::PastBlock { offset } => write!(f, "frame {offset} is past the block"),
             Self::NoCause { index } => write!(f, "event {index} was not received in the block"),
-            Self::BeforeCause { offset, cause } => {
-                write!(f, "frame {offset} is before its cause, at frame {cause}")
+            Self::AwayFromCause { offset, cause } => {
+                write!(f, "frame {offset} is not its cause's, frame {cause}")
             }
             Self::OutOfOrder { offset, after } => {
                 write!(
@@ -150,8 +153,8 @@ impl fmt::Display for SendError {
 
 /// Where a box's sends of one block of `N` frames go, each checked against the box contract.
 ///
-/// A send names an event outlet and a frame of the block no earlier than its cause's nor the
-/// last send's, within what the box declares; the first refusal by the box contract stops the
+/// A send names an event outlet and a frame of the block, an answer its cause's, none before
+/// the last send's, within what the box declares; the first refusal by the box contract stops the
 /// box for the block. A send that keeps the contract past the room the plan gave is lost and
 /// counted, the box sending on, the contract judging it as a kept one.
 #[derive(Debug)]
@@ -279,8 +282,8 @@ impl<'block, const N: usize> Outbox<'block, N> {
                 .arrivals
                 .get(index)
                 .ok_or(SendError::NoCause { index })?;
-            if offset < arrival.offset {
-                return Err(SendError::BeforeCause {
+            if offset != arrival.offset {
+                return Err(SendError::AwayFromCause {
                     offset,
                     cause: arrival.offset,
                 });

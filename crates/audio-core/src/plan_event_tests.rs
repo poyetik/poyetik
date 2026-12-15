@@ -232,6 +232,84 @@ impl Create<0> for Metro {
     }
 }
 
+/// A box answering each event it receives at its block's last frame, away from its cause's.
+#[derive(Debug)]
+struct Late;
+
+impl<S: Sample, const N: usize> Object<S, N> for Late {
+    fn process(&mut self, _inputs: &[Block<S, N>], _outputs: &mut [Block<S, N>]) {}
+
+    fn process_events(
+        &mut self,
+        _inputs: &[Block<S, N>],
+        _outputs: &mut [Block<S, N>],
+        received: &[Arrival],
+        outbox: &mut Outbox<'_, N>,
+    ) {
+        for (index, arrival) in received.iter().enumerate() {
+            let _sent = outbox.send(
+                N.saturating_sub(1),
+                0,
+                arrival.value(),
+                Cause::Received(index),
+            );
+        }
+    }
+}
+
+impl Create<0> for Late {
+    const BOX_MODE: crate::BoxMode = crate::BoxMode::LiveCapable;
+    const EVENTS_PER_EVENT: u16 = 1;
+    const PARAMS: &'static [ParamSpec; 0] = &[];
+
+    fn create<S: Sample, const N: usize>(
+        _: SampleRate,
+        _: Values<0>,
+    ) -> impl Driven<S, N, 0> + 'static {
+        Self
+    }
+}
+
+/// A box delaying each event it receives by one frame, across blocks too: lawfully, as one of
+/// its own it declares per frame.
+#[derive(Debug)]
+struct Hold(Option<Binary64>);
+
+impl<S: Sample, const N: usize> Object<S, N> for Hold {
+    fn process(&mut self, _inputs: &[Block<S, N>], _outputs: &mut [Block<S, N>]) {}
+
+    fn process_events(
+        &mut self,
+        _inputs: &[Block<S, N>],
+        _outputs: &mut [Block<S, N>],
+        received: &[Arrival],
+        outbox: &mut Outbox<'_, N>,
+    ) {
+        let mut arrivals = received.iter().peekable();
+        for offset in 0..N {
+            if let Some(held) = self.0.take() {
+                let _sent = outbox.send(offset, 0, held, Cause::Own);
+            }
+            if let Some(arrival) = arrivals.next_if(|arrival| arrival.offset() == offset) {
+                self.0 = Some(arrival.value());
+            }
+        }
+    }
+}
+
+impl Create<0> for Hold {
+    const BOX_MODE: crate::BoxMode = crate::BoxMode::LiveCapable;
+    const EVENTS_PER_FRAME: u16 = 1;
+    const PARAMS: &'static [ParamSpec; 0] = &[];
+
+    fn create<S: Sample, const N: usize>(
+        _: SampleRate,
+        _: Values<0>,
+    ) -> impl Driven<S, N, 0> + 'static {
+        Self(None)
+    }
+}
+
 /// An output box of one inlet.
 #[derive(Debug)]
 struct Out;
@@ -253,8 +331,24 @@ impl Create<0> for Out {
 }
 
 /// The box types of these tests.
-fn registry() -> [Spec; 5] {
+fn registry() -> [Spec; 7] {
     [
+        Spec::new(ObjectSpec::new::<Late, 0>(
+            "late~",
+            "answers each event at its block's last frame",
+            &[EVENTS],
+            &[EVENTS],
+            &[],
+            AlgorithmVersion::FIRST,
+        )),
+        Spec::new(ObjectSpec::new::<Hold, 0>(
+            "hold~",
+            "sends each event one frame later, as its own",
+            &[EVENTS],
+            &[EVENTS],
+            &[],
+            AlgorithmVersion::FIRST,
+        )),
         Spec::new(ObjectSpec::new::<Tally, 1>(
             "still~",
             "a tally of no event port",
@@ -545,7 +639,7 @@ fn refuses_late_host_events_past_one_per_event_inlet_at_the_block_s_first_frame(
 /// The worst case `delivery_of` reports for a chain of `count` tallies, each one's events
 /// cabled into both inlets of the next.
 fn chain_worst_case(count: u32) -> u64 {
-    let tally = registry().get(1).cloned().expect("the tally");
+    let tally = registry().get(3).cloned().expect("the tally");
     let specs: Vec<Spec> = (0..count).map(|_| Spec::clone(&tally)).collect();
     let order: Vec<NodeId> = (1..=count).map(NodeId).collect();
     let cables: Vec<crate::delivery::EventCable> = (1..count)
@@ -970,4 +1064,103 @@ fn builds_no_delivery_for_a_plan_without_event_ports() {
     .expect("a valid plan");
     assert!(plan.events.is_none(), "no delivery");
     assert_eq!(plan.event_report(), EventReport::default());
+}
+
+/// The sink's counts over the first 64 frames of box 1, of type `source`, sending into the sink
+/// (box 2), read by the output (box 3), given the host's `events` into box 1 at the engine
+/// block `N`, and its report.
+fn into_sink<const N: usize>(source: &str, events: &[HostEvent]) -> (Vec<f64>, EventReport) {
+    let node = |id: u32, kind: &str| Node {
+        id: NodeId(id),
+        kind: String::from(kind),
+        params: BTreeMap::new(),
+    };
+    let wire = |from: u32, to: u32| Connection {
+        from: NodeId(from),
+        outlet: 0,
+        to: NodeId(to),
+        inlet: Inlet::Port(0),
+    };
+    let patch = Patch::new(
+        vec![node(1, source), node(2, "sink~"), node(3, "out~")],
+        vec![wire(1, 2), wire(2, 3)],
+    )
+    .expect("a valid patch");
+    let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64, N>>, N> = Plan::build_with(
+        &patch,
+        &registry(),
+        SampleRate::new(48_000).expect("a valid rate"),
+        crate::ExecutionMode::Offline,
+        Delivery::default(),
+    )
+    .expect("a valid plan");
+    let mut counts = Vec::new();
+    let mut rest = events;
+    for _ in 0..64_usize.div_ceil(N) {
+        let mut out = vec![[Binary64::ZERO; N]];
+        let (_, given) = plan.process_with(&mut out, &[], rest);
+        rest = rest.get(given..).unwrap_or_default();
+        counts.extend(out.iter().flatten().map(|sample| sample.raw()));
+    }
+    counts.truncate(64);
+    (counts, plan.event_report())
+}
+
+#[test]
+fn stops_a_box_answering_an_event_away_from_its_frame() {
+    let (counts, report) = into_sink::<BLOCK_SIZE>("late~", &[host(2, 1, 0, 1.0)]);
+    assert_eq!(counts, vec![0.0_f64; 64], "nothing heard");
+    assert_eq!(
+        report,
+        EventReport {
+            capacity: 1,
+            worst_case: 1,
+            stopped: 1,
+            ..EventReport::default()
+        }
+    );
+}
+
+/// The sink's counts of [`into_sink`] through a `hold~`, given events at frames 3, 15, 16,
+/// 40 and 63, each heard one frame later, and its report.
+fn held<const N: usize>() -> (Vec<f64>, EventReport) {
+    let events: Vec<HostEvent> = [3, 15, 16, 40, 63]
+        .into_iter()
+        .map(|frame| host(frame, 1, 0, 1.0))
+        .collect();
+    into_sink::<N>("hold~", &events)
+}
+
+#[test]
+fn delays_events_as_its_own_alike_at_every_block_within_its_worst_case() {
+    assert_eq!(
+        crate::ENGINE_BLOCKS,
+        [16, 32, 64, 128, 256, 512, 1_024],
+        "the blocks below"
+    );
+    // Heard one frame after each event: at 4, 16, 17 and 41, the last past frame 63.
+    let heard = |frame: usize| [4, 16, 17, 41].iter().filter(|&&at| at <= frame).count();
+    let expected: Vec<f64> = (0..64_usize)
+        .map(|frame| f64::from(u32::try_from(heard(frame)).expect("a count")))
+        .collect();
+    for (block, (counts, report)) in [
+        (16_usize, held::<16>()),
+        (32_usize, held::<32>()),
+        (64_usize, held::<64>()),
+        (128_usize, held::<128>()),
+        (256_usize, held::<256>()),
+        (512_usize, held::<512>()),
+        (1_024_usize, held::<1_024>()),
+    ] {
+        assert_eq!(counts, expected, "{block} frames a block");
+        assert_eq!(
+            report,
+            EventReport {
+                capacity: 1,
+                worst_case: 1,
+                ..EventReport::default()
+            },
+            "{block} frames a block: nothing deferred"
+        );
+    }
 }

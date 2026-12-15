@@ -34,12 +34,14 @@ static OUTLETS: [PortSpec; 2] = [port(PortKind::Signal), port(PortKind::Event)];
 const KEPT: u8 = 0;
 /// The driven event body ignores the events, the default.
 const DEAF: u8 = 1;
-/// The driven event body answers a frame late.
+/// The driven event body answers a frame late, which the outbox refuses.
 const LATE: u8 = 2;
 /// Both bodies answer twice an event, past the one they declare.
 const OVER: u8 = 3;
 /// Both bodies leave the last sample of the block unwritten.
 const UNWRITTEN: u8 = 4;
+/// The driven event body answers at its cause's frame with the value negated.
+const OTHER: u8 = 5;
 
 /// A box of one parameter writing, at each frame, the parameter plus the values of the events
 /// received up to that frame and its signal input, and echoing each event at its frame; the
@@ -49,14 +51,15 @@ struct Heard<const CHEAT: u8, const AT: u16 = 1>(f64);
 
 impl<const CHEAT: u8, const AT: u16> Heard<CHEAT, AT> {
     /// Writes into `outputs` the block of `values`, one per frame, `inputs` and `received`
-    /// added, and echoes them into `outbox`, late by `late` frames.
+    /// added, and echoes them into `outbox`, late by `late` frames, their values negated when
+    /// `negated`.
     fn heard<S: Sample, const N: usize>(
         inputs: &[Block<S, N>],
         outputs: &mut [Block<S, N>],
         values: &Block<Binary64, N>,
         received: &[Arrival],
         outbox: &mut Outbox<'_, N>,
-        late: usize,
+        (late, negated): (usize, bool),
     ) {
         let mut heard = 0.0_f64;
         let mut arrivals = received.iter().peekable();
@@ -88,8 +91,13 @@ impl<const CHEAT: u8, const AT: u16> Heard<CHEAT, AT> {
                 .saturating_add(late)
                 .min(N.saturating_sub(1));
             let times = if CHEAT == OVER { 2_u8 } else { 1_u8 };
+            let answer = if negated {
+                Binary64::new(-arrival.value().raw())
+            } else {
+                arrival.value()
+            };
             for _ in 0_u8..times {
-                let _: Result<(), _> = outbox.send(at, 1, arrival.value(), Cause::Received(index));
+                let _: Result<(), _> = outbox.send(at, 1, answer, Cause::Received(index));
             }
         }
     }
@@ -107,7 +115,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Object<S, N> for
             &[Binary64::from_raw(self.0); N],
             &[],
             &mut outbox,
-            0,
+            (0, false),
         );
     }
 
@@ -124,7 +132,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Object<S, N> for
             &[Binary64::from_raw(self.0); N],
             received,
             outbox,
-            0,
+            (0, false),
         );
     }
 }
@@ -148,7 +156,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Driven<S, N, 1>
         let mut counts = [];
         let declared = audio_core::Emitter::of(&HEARD_KEPT);
         let mut outbox = Outbox::given(&OUTLETS, declared, &[], &mut room, &mut counts);
-        Self::heard(inputs, outputs, values, &[], &mut outbox, 0);
+        Self::heard(inputs, outputs, values, &[], &mut outbox, (0, false));
     }
 
     fn process_driven_events(
@@ -161,9 +169,10 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Driven<S, N, 1>
     ) {
         let [values] = params.blocks();
         match CHEAT {
-            DEAF => Self::heard(inputs, outputs, values, &[], outbox, 0),
-            LATE => Self::heard(inputs, outputs, values, received, outbox, 1),
-            _ => Self::heard(inputs, outputs, values, received, outbox, 0),
+            DEAF => Self::heard(inputs, outputs, values, &[], outbox, (0, false)),
+            LATE => Self::heard(inputs, outputs, values, received, outbox, (1, false)),
+            OTHER => Self::heard(inputs, outputs, values, received, outbox, (0, true)),
+            _ => Self::heard(inputs, outputs, values, received, outbox, (0, false)),
         }
     }
 }
@@ -225,7 +234,13 @@ fn refuses_each_way_of_breaking_them() {
         assert!(deaf.contains("the event bodies write other bits"), "{deaf}");
     }
     let late = refused(&heard::<LATE>());
-    assert!(late.contains("the event bodies send otherwise"), "{late}");
+    assert!(
+        late.contains("driven event body's send was refused: frame ")
+            && late.contains(" is not its cause's, frame "),
+        "{late}"
+    );
+    let other = refused(&heard::<OTHER>());
+    assert!(other.contains("the event bodies send otherwise"), "{other}");
     let over = refused(&heard::<OVER>());
     assert!(
         over.contains("event body's send was refused: past the events the box declares"),
