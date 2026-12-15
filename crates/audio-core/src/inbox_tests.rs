@@ -113,7 +113,7 @@ fn refuses_each_send_the_box_contract_forbids_and_stops_the_box() {
         per_frame: 1,
     };
     // Each refusal, from a fresh outbox after the sends that set it up.
-    let cases: [(&[Send], Send, SendError); 9] = [
+    let cases: [(&[Send], Send, SendError); 8] = [
         (
             &[],
             (0, 0, Cause::Own),
@@ -156,16 +156,9 @@ fn refuses_each_send_the_box_contract_forbids_and_stops_the_box() {
             (1, 2, Cause::Own),
             SendError::OverDeclared,
         ),
-        (
-            &[(1, 1, Cause::Own), (2, 1, Cause::Own)],
-            (3, 1, Cause::Own),
-            SendError::OverDeclared,
-        ),
     ];
     for (before, (offset, outlet, cause), refused) in cases {
-        // Three sends of room, so that the last case is refused by its room, not its counts.
-        let room_for = if before.len() == 2 { 2 } else { 8 };
-        let mut sends = room(room_for);
+        let mut sends = room(8);
         let mut counts = [0_u16; 2];
         let mut outbox = Outbox::<8>::given(&OUTLETS, declared, &arrivals, &mut sends, &mut counts);
         for &(at, on, why) in before {
@@ -198,6 +191,94 @@ fn refuses_each_send_the_box_contract_forbids_and_stops_the_box() {
             "{refused:?}: the first refusal kept"
         );
     }
+}
+
+#[test]
+fn loses_a_send_past_its_room_and_sends_on() {
+    // Room for two sends: the third and fourth lost, the box never stopped for them.
+    let arrivals = arrivals();
+    let declared = Emitter {
+        per_event: 1,
+        per_frame: 1,
+    };
+    let mut sends = room(2);
+    let mut counts = [0_u16; 2];
+    let mut outbox = Outbox::<8>::given(&OUTLETS, declared, &arrivals, &mut sends, &mut counts);
+    for (offset, kept) in [(1, Ok(())), (2, Ok(())), (3, Err(SendError::NoRoom))] {
+        assert_eq!(
+            outbox.send(offset, 1, value(1.0), Cause::Own),
+            kept,
+            "own at {offset}"
+        );
+    }
+    assert_eq!(
+        outbox.send(5, 1, value(1.0), Cause::Received(1)),
+        Err(SendError::NoRoom),
+        "an answer within its declarations"
+    );
+    assert_eq!(
+        (outbox.refused(), outbox.lost(), outbox.sent().len()),
+        (None, 2, 2),
+        "lost, not stopped"
+    );
+    // The contract judges a lost send as a kept one: the order from it, then stopped.
+    let breach = SendError::OutOfOrder {
+        offset: 4,
+        after: 5,
+    };
+    assert_eq!(
+        outbox.send(4, 1, value(1.0), Cause::Own),
+        Err(breach),
+        "before the lost answer"
+    );
+    assert_eq!(
+        outbox.send(6, 1, value(1.0), Cause::Own),
+        Err(SendError::Stopped),
+        "stopped by the breach"
+    );
+    assert_eq!(
+        (outbox.refused(), outbox.lost()),
+        (Some(breach), 2),
+        "a refusal loses nothing more"
+    );
+}
+
+#[test]
+fn counts_a_lost_send_against_the_box_s_declarations() {
+    // A second own send of a frame whose first was lost breaks them.
+    let arrivals = arrivals();
+    let declared = Emitter {
+        per_event: 1,
+        per_frame: 1,
+    };
+    let mut sends = room(1);
+    let mut counts = [0_u16; 2];
+    let mut outbox = Outbox::<8>::given(&OUTLETS, declared, &arrivals, &mut sends, &mut counts);
+    assert_eq!(outbox.send(1, 1, value(1.0), Cause::Own), Ok(()), "kept");
+    assert_eq!(
+        outbox.send(2, 1, value(1.0), Cause::Own),
+        Err(SendError::NoRoom),
+        "lost"
+    );
+    assert_eq!(
+        outbox.send(2, 1, value(1.0), Cause::Own),
+        Err(SendError::OverDeclared),
+        "counted though lost"
+    );
+    // An answer's count too.
+    let mut none = room(0);
+    let mut answers = [0_u16; 2];
+    let mut lost = Outbox::<8>::given(&OUTLETS, declared, &arrivals, &mut none, &mut answers);
+    assert_eq!(
+        lost.send(2, 1, value(1.0), Cause::Received(0)),
+        Err(SendError::NoRoom),
+        "lost"
+    );
+    assert_eq!(
+        lost.send(3, 1, value(1.0), Cause::Received(0)),
+        Err(SendError::OverDeclared),
+        "a second answer, counted though the first was lost"
+    );
 }
 
 #[test]
@@ -292,6 +373,10 @@ fn tells_each_refusal_in_words() {
         (
             SendError::OverDeclared,
             "past the events the box declares it sends",
+        ),
+        (
+            SendError::NoRoom,
+            "no room left for the send in the block, an engine limit",
         ),
         (SendError::Stopped, "the box was stopped for the block"),
     ] {

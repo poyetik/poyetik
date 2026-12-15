@@ -141,7 +141,8 @@ pub struct EventReport {
     /// The box events dropped past a frame's capacity.
     pub dropped: u64,
     /// The events dropped as an overload: deferred past the maximum deferral, past the
-    /// capacity times it at once, or past the room the plan reserved.
+    /// capacity times it from a frame, or past the room the plan reserved, a box's sends
+    /// included ([`crate::SendError::NoRoom`]).
     pub overloaded: u64,
     /// The host events refused: to a box or an inlet that takes no event, past one per event
     /// inlet per frame until the control boundary bounds the host's events (#12 step 17), the
@@ -744,7 +745,11 @@ impl Events {
                 answers,
             );
             body(arrivals, &mut outbox);
-            (outbox.refused().is_some(), outbox.sent().len())
+            (
+                outbox.refused().is_some(),
+                outbox.sent().len(),
+                outbox.lost(),
+            )
         });
         for told in Option::into_iter(sent) {
             self.route(place, start, told);
@@ -861,9 +866,10 @@ impl Events {
     }
 
     /// Routes what the box at `place` sent in the block starting at `start`, `sent` saying
-    /// whether its outbox refused a send and how many it kept: each down every cable of its
-    /// outlet, to the box it reaches, under its cause's path.
-    fn route(&mut self, place: u32, start: u64, (refused, kept): (bool, usize)) {
+    /// whether its outbox refused a send, how many it kept and how many it lost for want of
+    /// room, each counted as an overload: each kept one down every cable of its outlet, to the
+    /// box it reaches, under its cause's path.
+    fn route(&mut self, place: u32, start: u64, (refused, kept, lost): (bool, usize, usize)) {
         // The box's cables by outlet: it takes or sends events, as its gathering found.
         let outlets = self
             .boxes
@@ -873,6 +879,10 @@ impl Events {
         if refused {
             self.report.stopped = self.report.stopped.saturating_add(1);
         }
+        self.report.overloaded = self
+            .report
+            .overloaded
+            .saturating_add(u64::try_from(lost).unwrap_or(u64::MAX));
         // Each answer's place among its cause's, counted afresh; each own emission's among
         // the box's own at its frame.
         self.answers.fill(0);

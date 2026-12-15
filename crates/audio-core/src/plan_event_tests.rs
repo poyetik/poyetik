@@ -15,7 +15,7 @@ use crate::{
     AlgorithmVersion, Arrival, BLOCK_SIZE, Binary64, Block, BoxInstance, Capability, Cause, Change,
     Connection, Create, Delivery, Driven, Driving, EventCapacity, EventOverflow, EventQuantum,
     EventReport, HostEvent, Inlet, Node, NodeId, Object, ObjectSpec, Outbox, ParamSpec, Patch,
-    Plan, PortKind, PortSpec, Sample, SampleRate, Spec, Values,
+    Plan, PortKind, PortSpec, Sample, SampleRate, Sent, Spec, Values,
 };
 
 /// A signal port.
@@ -587,6 +587,27 @@ fn overloads_what_sends_past_the_pending_room() {
     delivery(&mut plan).pending = Vec::new();
     let _rendered: (Vec<f64>, usize) = render(&mut plan, &[], &[host(0, 1, 0, 1.0)]);
     assert_eq!(plan.event_report().refused, 1);
+}
+
+#[test]
+fn overloads_what_a_box_sends_past_its_room_and_stops_it_not() {
+    // Room for one send: the echo kept, the two own lost as overloads, the box not stopped,
+    // so that its next answer goes through.
+    let mut plan = plan(Delivery::default());
+    delivery(&mut plan).room = vec![Sent::UNWRITTEN; 1];
+    assert_eq!(
+        render(&mut plan, &[], &[host(2, 1, 0, OWN)]).0,
+        step_at(0.0, 2, 1.0)
+    );
+    let block = u64::try_from(BLOCK_SIZE).expect("a block fits");
+    assert_eq!(
+        render(&mut plan, &[], &[host(block + 3, 1, 0, 1.0)]).0,
+        step_at(1.0, 3, 2.0)
+    );
+    assert_eq!(
+        plan.event_report(),
+        report(|counted| counted.overloaded = 2)
+    );
 }
 
 #[test]

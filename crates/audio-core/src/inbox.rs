@@ -116,8 +116,12 @@ pub enum SendError {
         after: usize,
     },
     /// The send is past what the box declares it sends per event received or of its own at a
-    /// frame, or past the room the plan gave it from those declarations.
+    /// frame.
     OverDeclared,
+    /// The send keeps the box contract, but the room the plan gave the box's sends in the block
+    /// is full: an engine limit, never a breach. The send is lost and counted as an overload
+    /// ([`crate::EventReport::overloaded`]), and the box is not stopped.
+    NoRoom,
     /// An earlier send of the block was refused: the box sends nothing more in it.
     Stopped,
 }
@@ -138,6 +142,7 @@ impl fmt::Display for SendError {
                 )
             }
             Self::OverDeclared => f.write_str("past the events the box declares it sends"),
+            Self::NoRoom => f.write_str("no room left for the send in the block, an engine limit"),
             Self::Stopped => f.write_str("the box was stopped for the block"),
         }
     }
@@ -146,7 +151,9 @@ impl fmt::Display for SendError {
 /// Where a box's sends of one block of `N` frames go, each checked against the box contract.
 ///
 /// A send names an event outlet and a frame of the block no earlier than its cause's nor the
-/// last send's, within what the box declares; the first refusal stops the box for the block.
+/// last send's, within what the box declares; the first refusal by the box contract stops the
+/// box for the block. A send that keeps the contract past the room the plan gave is lost and
+/// counted, the box sending on, the contract judging it as a kept one.
 #[derive(Debug)]
 pub struct Outbox<'block, const N: usize> {
     /// The box's outlets.
@@ -165,6 +172,10 @@ pub struct Outbox<'block, const N: usize> {
     own: (usize, u16),
     /// Its first refusal, if any.
     refused: Option<SendError>,
+    /// The frame of its last send that kept the contract, kept or lost.
+    last: Option<usize>,
+    /// How many sends it lost for want of room.
+    lost: usize,
 }
 
 impl<'block, const N: usize> Outbox<'block, N> {
@@ -189,6 +200,8 @@ impl<'block, const N: usize> Outbox<'block, N> {
             kept: 0,
             own: (0, 0),
             refused: None,
+            last: None,
+            lost: 0,
         }
     }
 
@@ -197,7 +210,8 @@ impl<'block, const N: usize> Outbox<'block, N> {
     /// # Errors
     ///
     /// The first [`SendError`] the send breaks, in the order its variants are listed, and
-    /// [`SendError::Stopped`] once one was: nothing is kept of a refused send.
+    /// [`SendError::Stopped`] once one of the contract's was: nothing is kept of a refused
+    /// send. [`SendError::NoRoom`] stops nothing.
     pub fn send(
         &mut self,
         offset: usize,
@@ -212,16 +226,9 @@ impl<'block, const N: usize> Outbox<'block, N> {
             Ok(own) => own,
             Err(refused) => return Err(self.stopped(refused)),
         };
-        let Some(slot) = self.room.get_mut(self.kept) else {
-            return Err(self.stopped(SendError::OverDeclared));
-        };
-        *slot = Sent {
-            offset,
-            outlet,
-            value,
-            cause,
-        };
-        self.kept = self.kept.saturating_add(1);
+        // The contract's state follows every send it allows, lost or kept, so that whether a
+        // box breaks it never depends on the room.
+        self.last = Some(offset);
         self.own = own;
         if let Cause::Received(index) = cause {
             // Found: `checked` refused an arrival without its count.
@@ -230,6 +237,17 @@ impl<'block, const N: usize> Outbox<'block, N> {
                 .get_mut(index)
                 .map(|count| *count = count.saturating_add(1));
         }
+        let Some(slot) = self.room.get_mut(self.kept) else {
+            self.lost = self.lost.saturating_add(1);
+            return Err(SendError::NoRoom);
+        };
+        *slot = Sent {
+            offset,
+            outlet,
+            value,
+            cause,
+        };
+        self.kept = self.kept.saturating_add(1);
         Ok(())
     }
 
@@ -268,12 +286,12 @@ impl<'block, const N: usize> Outbox<'block, N> {
                 });
             }
         }
-        if let Some(last) = self.sent().last()
-            && offset < last.offset
+        if let Some(last) = self.last
+            && offset < last
         {
             return Err(SendError::OutOfOrder {
                 offset,
-                after: last.offset,
+                after: last,
             });
         }
         let own = match cause {
@@ -305,6 +323,12 @@ impl<'block, const N: usize> Outbox<'block, N> {
     #[must_use]
     pub const fn refused(&self) -> Option<SendError> {
         self.refused
+    }
+
+    /// How many sends it lost for want of room ([`SendError::NoRoom`]).
+    #[must_use]
+    pub const fn lost(&self) -> usize {
+        self.lost
     }
 }
 
