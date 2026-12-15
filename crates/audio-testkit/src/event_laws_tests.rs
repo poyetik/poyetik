@@ -45,9 +45,9 @@ const UNWRITTEN: u8 = 4;
 /// received up to that frame and its signal input, and echoing each event at its frame; the
 /// way `CHEAT` names breaks it.
 #[derive(Debug)]
-struct Heard<const CHEAT: u8, const AT: usize = 1>(f64);
+struct Heard<const CHEAT: u8, const AT: u16 = 1>(f64);
 
-impl<const CHEAT: u8, const AT: usize> Heard<CHEAT, AT> {
+impl<const CHEAT: u8, const AT: u16> Heard<CHEAT, AT> {
     /// Writes into `outputs` the block of `values`, one per frame, `inputs` and `received`
     /// added, and echoes them into `outbox`, late by `late` frames.
     fn heard<S: Sample, const N: usize>(
@@ -95,9 +95,7 @@ impl<const CHEAT: u8, const AT: usize> Heard<CHEAT, AT> {
     }
 }
 
-impl<S: Sample, const N: usize, const CHEAT: u8, const AT: usize> Object<S, N>
-    for Heard<CHEAT, AT>
-{
+impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Object<S, N> for Heard<CHEAT, AT> {
     fn process(&mut self, inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
         let mut room = [];
         let mut counts = [];
@@ -131,7 +129,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: usize> Object<S, N>
     }
 }
 
-impl<S: Sample, const N: usize, const CHEAT: u8, const AT: usize> Driven<S, N, 1>
+impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Driven<S, N, 1>
     for Heard<CHEAT, AT>
 {
     fn set(&mut self, values: Values<1>) {
@@ -170,7 +168,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: usize> Driven<S, N, 1
     }
 }
 
-impl<const CHEAT: u8, const AT: usize> Create<1> for Heard<CHEAT, AT> {
+impl<const CHEAT: u8, const AT: u16> Create<1> for Heard<CHEAT, AT> {
     const BOX_MODE: BoxMode = BoxMode::LiveCapable;
     const EVENTS_PER_EVENT: u16 = 1;
     const PARAMS: &'static [ParamSpec; 1] = &[audio_core::param!("v", "v", 0.25, -1.0, 1.0)];
@@ -186,7 +184,7 @@ impl<const CHEAT: u8, const AT: usize> Create<1> for Heard<CHEAT, AT> {
 
 /// The box type of [`Heard`] breaking the law as `CHEAT` names, its event inlet at `AT`: the
 /// second inlet, or the first.
-fn heard_at<const CHEAT: u8, const AT: usize>() -> Spec {
+fn heard_at<const CHEAT: u8, const AT: u16>() -> Spec {
     let inlets: &'static [PortSpec] = if AT == 0 { &FRONT } else { &INLETS };
     Spec::new(ObjectSpec::new::<Heard<CHEAT, AT>, 1>(
         "heard~",

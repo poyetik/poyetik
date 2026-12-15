@@ -471,7 +471,9 @@ mod tests {
                     from: source.id,
                     outlet: wrap(outlet, outs),
                     to: target.id,
-                    inlet: audio_core::Inlet::Port(wrap(inlet, ins)),
+                    inlet: audio_core::Inlet::Port(
+                        u16::try_from(wrap(inlet, ins)).expect("a u8 wraps below 65536"),
+                    ),
                 })
             })
             .collect();
@@ -598,7 +600,10 @@ mod tests {
                         let sources: Vec<Block<S>> = cables
                             .iter()
                             .filter(|cable| {
-                                cable.to == *id && cable.inlet == audio_core::Inlet::Port(inlet)
+                                cable.to == *id
+                                    && u16::try_from(inlet).is_ok_and(|inlet| {
+                                        cable.inlet == audio_core::Inlet::Port(inlet)
+                                    })
                             })
                             .map(|cable| outputs[&cable.from][cable.outlet])
                             .collect();
@@ -1708,7 +1713,7 @@ mod tests {
             kind: String::from(kind),
             params: BTreeMap::new(),
         };
-        let cable = |inlet: usize| Connection {
+        let cable = |inlet: u16| Connection {
             from: NodeId(1),
             outlet: 0,
             to: NodeId(2),
@@ -2205,7 +2210,7 @@ mod tests {
                 .map(|value| BTreeMap::from([(String::from("value"), f64::from(value))]))
                 .unwrap_or_default(),
         };
-        let wire = |from: u32, to: u32, inlet: usize| Connection {
+        let wire = |from: u32, to: u32, inlet: u16| Connection {
             from: NodeId(from),
             outlet: 0,
             to: NodeId(to),

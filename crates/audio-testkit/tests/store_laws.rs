@@ -113,7 +113,7 @@ mod tests {
             kind: String::from(kind),
             params: alloc::collections::BTreeMap::new(),
         };
-        let cable = |inlet: usize| Connection {
+        let cable = |inlet: u16| Connection {
             from: NodeId(1),
             outlet: 0,
             to: NodeId(2),

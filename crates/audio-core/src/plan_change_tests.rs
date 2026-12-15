@@ -419,7 +419,7 @@ fn node(id: u32, kind: &str) -> Node {
     }
 }
 
-fn wire(from: u32, outlet: usize, to: u32, inlet: usize) -> Connection {
+fn wire(from: u32, outlet: usize, to: u32, inlet: u16) -> Connection {
     Connection {
         from: NodeId(from),
         outlet,

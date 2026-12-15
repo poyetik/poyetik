@@ -337,7 +337,7 @@ trait End {
 
 impl End for PortIndex {
     fn inlet(self) -> Inlet {
-        Inlet::Port(usize::from(self))
+        Inlet::Port(self)
     }
 }
 

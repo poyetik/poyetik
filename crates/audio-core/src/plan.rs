@@ -323,13 +323,13 @@ fn source_slot(
             to.params
                 .spec()
                 .inlets()
-                .get(*index)
-                .ok_or(CoreError::InvalidInlet {
+                .get(usize::from(*index))
+                .ok_or_else(|| CoreError::InvalidInlet {
                     node: connection.to,
-                    inlet: *index,
+                    inlet: usize::from(*index),
                 })?
                 .kind,
-            *index,
+            usize::from(*index),
         ),
         Inlet::Param(name) => {
             let place = to
@@ -357,7 +357,7 @@ fn source_slot(
                 from.params.spec().outlets(),
                 connection.outlet,
             )),
-            signals_before(to.params.spec().inlets(), *index),
+            signals_before(to.params.spec().inlets(), usize::from(*index)),
         )),
         (PortKind::Event, PortKind::Event, _) => Ok(Carried::Events(number)),
         (outlet, inlet, _) => Err(CoreError::Kinds {

@@ -302,7 +302,10 @@ mod tests {
                     from: id(place),
                     outlet,
                     to: TAPS_ID,
-                    inlet: Inlet::Port(place.saturating_mul(OUTLETS).saturating_add(outlet)),
+                    inlet: Inlet::Port(
+                        u16::try_from(place.saturating_mul(OUTLETS).saturating_add(outlet))
+                            .expect("a tap's inlet within a u16"),
+                    ),
                 });
             }
             for cable in &test_box.cables {
@@ -313,7 +316,7 @@ mod tests {
                     inlet: if cable.inlet == LEVEL {
                         Inlet::Param("level".into())
                     } else {
-                        Inlet::Port(usize::from(cable.inlet))
+                        Inlet::Port(u16::from(cable.inlet))
                     },
                 });
             }
@@ -579,7 +582,7 @@ mod tests {
                 HostEvent::at(
                     event.frame,
                     id(event.to),
-                    usize::from(event.inlet),
+                    u16::from(event.inlet),
                     Binary64::from_raw(event.value),
                 )
             })

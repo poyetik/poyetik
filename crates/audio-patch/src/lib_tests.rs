@@ -34,7 +34,7 @@ fn invalid(json: &str) -> String {
     }
 }
 
-fn connection(from: u32, outlet: usize, to: u32, inlet: usize) -> Connection {
+fn connection(from: u32, outlet: usize, to: u32, inlet: u16) -> Connection {
     Connection {
         from: NodeId(from),
         outlet,

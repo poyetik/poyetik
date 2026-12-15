@@ -594,7 +594,7 @@ fn sine_patch(with_copy: bool) -> audio_core::Patch {
         kind: kind.into(),
         params: alloc::collections::BTreeMap::new(),
     };
-    let wire = |from: u32, to: u32, inlet: usize| audio_core::Connection {
+    let wire = |from: u32, to: u32, inlet: u16| audio_core::Connection {
         from: audio_core::NodeId(from),
         outlet: 0,
         to: audio_core::NodeId(to),

@@ -377,7 +377,7 @@ fn echoed(frame: u64, value: f64) -> HostEvent {
 
 /// A host event of `value` to inlet `inlet` of box 1 at `frame`: an inlet takes one host event
 /// a frame.
-fn echoed_into(frame: u64, inlet: usize, value: f64) -> HostEvent {
+fn echoed_into(frame: u64, inlet: u16, value: f64) -> HostEvent {
     HostEvent::at(frame, NodeId(1), inlet, Binary64::new(value))
 }
 

@@ -418,7 +418,7 @@ pub(crate) fn admit(
                 let offset = usize::try_from(frame.saturating_sub(start)).unwrap_or(usize::MAX);
                 admitted
                     .arrivals
-                    .push(Arrival::at(offset, usize::from(event.inlet), event.value));
+                    .push(Arrival::at(offset, event.inlet, event.value));
                 admitted.causes.push((event.path, event.zeros));
                 continue;
             }
@@ -473,7 +473,7 @@ pub struct HostEvent {
     /// The box it reaches.
     pub node: crate::NodeId,
     /// The event inlet it reaches.
-    pub inlet: usize,
+    pub inlet: u16,
     /// Its value.
     pub value: Binary64,
 }
@@ -481,7 +481,7 @@ pub struct HostEvent {
 impl HostEvent {
     /// The event of value `value` reaching inlet `inlet` of `node` at frame `frame`.
     #[must_use]
-    pub const fn at(frame: u64, node: crate::NodeId, inlet: usize, value: Binary64) -> Self {
+    pub const fn at(frame: u64, node: crate::NodeId, inlet: u16, value: Binary64) -> Self {
         Self {
             frame,
             node,
@@ -693,15 +693,16 @@ impl Events {
             let to = self.place_of(event.node);
             let event_box = to.and_then(|to| self.boxes.get(usize::try_from(to).ok()?)?.as_ref());
             let takes = event_box
-                .and_then(|event_box| event_box.spec.inlets().get(event.inlet))
+                .and_then(|event_box| event_box.spec.inlets().get(usize::from(event.inlet)))
                 .is_some_and(|port| port.kind == crate::PortKind::Event);
-            let port = event_box.and_then(|event_box| event_box.first.checked_add(event.inlet));
-            let inlet = u16::try_from(event.inlet).ok();
+            let port = event_box
+                .and_then(|event_box| event_box.first.checked_add(usize::from(event.inlet)));
+            let inlet = event.inlet;
             let last = port.and_then(|port| self.taken.get_mut(port));
             // Its path made only once it is accepted, so that a refused event takes no room.
-            match (to, inlet, last) {
+            match (to, last) {
                 // An inlet's first host event at its frame, frames taken in order.
-                (Some(to), Some(inlet), Some(last))
+                (Some(to), Some(last))
                     if takes
                         && last.is_none_or(|last| last < acting)
                         && self.pending.len() < self.pending.capacity() =>
@@ -827,16 +828,21 @@ impl Events {
             .map_or(0, |event_box| event_box.spec.inlets().len());
         let Admitted { arrivals, causes } = &mut self.admitted;
         self.params.clear();
-        for arrival in arrivals.iter().filter(|arrival| arrival.inlet() >= ports) {
+        for arrival in arrivals
+            .iter()
+            .filter(|arrival| usize::from(arrival.inlet()) >= ports)
+        {
             self.params.push(ParamEvent {
-                place: arrival.inlet().saturating_sub(ports),
+                place: usize::from(arrival.inlet()).saturating_sub(ports),
                 frame: start.saturating_add(u64::try_from(arrival.offset()).unwrap_or(u64::MAX)),
                 value: arrival.value(),
             });
         }
-        let mut ported = arrivals.iter().map(|arrival| arrival.inlet() < ports);
+        let mut ported = arrivals
+            .iter()
+            .map(|arrival| usize::from(arrival.inlet()) < ports);
         causes.retain(|_| ported.next().unwrap_or(true));
-        arrivals.retain(|arrival| arrival.inlet() < ports);
+        arrivals.retain(|arrival| usize::from(arrival.inlet()) < ports);
         &self.params
     }
 

@@ -74,7 +74,7 @@ impl PartialEq for Node {
 )]
 pub enum Inlet {
     /// An inlet, by its index.
-    Port(usize),
+    Port(u16),
     /// A parameter, by its name.
     Param(Box<str>),
 }

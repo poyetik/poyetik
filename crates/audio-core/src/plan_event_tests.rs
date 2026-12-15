@@ -342,7 +342,7 @@ fn plan_on(
 }
 
 /// A host event of `value` to inlet `inlet` of box `node` at `frame`.
-fn host(frame: u64, node: u32, inlet: usize, value: f64) -> HostEvent {
+fn host(frame: u64, node: u32, inlet: u16, value: f64) -> HostEvent {
     HostEvent::at(frame, NodeId(node), inlet, Binary64::new(value))
 }
 

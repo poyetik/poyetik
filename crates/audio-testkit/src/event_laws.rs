@@ -135,19 +135,20 @@ fn check_case<S: LawSample, T: Dispatch<S, N> + 'static, const N: usize>(
     Ok(())
 }
 
-/// The event inlets of `spec`, in order.
-fn event_inlets(spec: &Spec) -> Vec<usize> {
+/// The event inlets of `spec` an event can reach, in order: those a `u16` numbers, as every
+/// event does.
+fn event_inlets(spec: &Spec) -> Vec<u16> {
     spec.inlets()
         .iter()
         .enumerate()
         .filter(|(_, port)| port.kind == PortKind::Event)
-        .map(|(inlet, _)| inlet)
+        .filter_map(|(inlet, _)| u16::try_from(inlet).ok())
         .collect()
 }
 
 /// Up to [`MOST_ARRIVALS`] events on `inlets`, at frames of a block of `N` drawn in order,
 /// with values from -1 to 1; none when there is no event inlet.
-fn arrivals<const N: usize>(inlets: &[usize], state: &mut u64) -> Vec<Arrival> {
+fn arrivals<const N: usize>(inlets: &[u16], state: &mut u64) -> Vec<Arrival> {
     let count = splitmix64(state)
         .checked_rem(MOST_ARRIVALS.saturating_add(1))
         .unwrap_or(0);

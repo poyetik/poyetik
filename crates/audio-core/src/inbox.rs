@@ -13,7 +13,7 @@ pub struct Arrival {
     /// Its frame, counted from the block's first.
     offset: usize,
     /// The inlet it reached.
-    inlet: usize,
+    inlet: u16,
     /// Its value.
     value: Binary64,
 }
@@ -21,7 +21,7 @@ pub struct Arrival {
 impl Arrival {
     /// The event of value `value` reaching inlet `inlet` at frame `offset` of its block.
     #[must_use]
-    pub const fn at(offset: usize, inlet: usize, value: Binary64) -> Self {
+    pub const fn at(offset: usize, inlet: u16, value: Binary64) -> Self {
         Self {
             offset,
             inlet,
@@ -37,7 +37,7 @@ impl Arrival {
 
     /// The inlet it reached.
     #[must_use]
-    pub const fn inlet(self) -> usize {
+    pub const fn inlet(self) -> u16 {
         self.inlet
     }
 
