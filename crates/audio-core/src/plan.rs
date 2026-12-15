@@ -295,7 +295,8 @@ fn resolve<'patch>(
 ///
 /// [`CoreError::UnknownNode`], [`CoreError::InvalidOutlet`] and [`CoreError::InvalidInlet`]
 /// for a box or a port it lacks, [`CoreError::UnknownParam`] for a parameter its box type
-/// lacks, and [`CoreError::Kinds`] for a cable joining a signal to events.
+/// lacks, [`CoreError::InletPastLimit`] for a parameter numbered past a `u16`, and
+/// [`CoreError::Kinds`] for a cable joining a signal to events.
 fn source_slot(
     connection: &Connection,
     nodes: &BTreeMap<NodeId, Resolved<'_>>,
@@ -329,7 +330,7 @@ fn source_slot(
                     inlet: usize::from(*index),
                 })?
                 .kind,
-            usize::from(*index),
+            *index,
         ),
         Inlet::Param(name) => {
             let place = to
@@ -342,10 +343,19 @@ fn source_slot(
                     node: connection.to,
                     name: String::from(&**name),
                 })?;
-            (
-                PortKind::Event,
-                to.params.spec().inlets().len().saturating_add(place),
-            )
+            // Numbered past what a `u16` holds, it would collide with another number.
+            let number = to
+                .params
+                .spec()
+                .inlets()
+                .len()
+                .checked_add(place)
+                .and_then(|number| u16::try_from(number).ok())
+                .ok_or_else(|| CoreError::InletPastLimit {
+                    node: connection.to,
+                    inlet: connection.inlet.clone(),
+                })?;
+            (PortKind::Event, number)
         }
     };
     match (outlet, inlet, &connection.inlet) {
@@ -426,8 +436,8 @@ fn has_event_ports(resolved: &Resolved<'_>) -> bool {
 enum Carried {
     /// A signal: the bus slot it reads and the block it feeds.
     Signal(usize, usize),
-    /// Events, into the inlet of this number.
-    Events(usize),
+    /// Events, into the inlet of this number, a parameter's after every inlet of its box.
+    Events(u16),
 }
 
 /// Sorts boxes so that every box runs after the boxes feeding it (Kahn's algorithm,
@@ -488,7 +498,9 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     /// # Errors
     ///
     /// Returns a [`CoreError`] describing the first problem found: unknown box type or
-    /// parameter, out-of-range parameter, invalid connection or cycle, an offline-only box
+    /// parameter, out-of-range parameter, invalid connection (a cable of events into a
+    /// parameter numbered past a `u16` among them, [`CoreError::InletPastLimit`]) or cycle,
+    /// an offline-only box
     /// in a live plan ([`CoreError::OfflineOnly`]), or a box its instance type cannot create
     /// ([`CoreError::Unbuilt`]).
     ///

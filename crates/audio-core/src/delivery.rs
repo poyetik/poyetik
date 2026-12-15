@@ -492,7 +492,7 @@ impl HostEvent {
 }
 
 /// A cable of events: from a box's outlet into a box's inlet.
-pub(crate) type EventCable = (crate::NodeId, usize, crate::NodeId, usize);
+pub(crate) type EventCable = (crate::NodeId, usize, crate::NodeId, u16);
 
 /// A box of a plan that takes or sends events, as its delivery holds it.
 #[derive(Debug)]
@@ -1043,9 +1043,8 @@ pub(crate) fn delivery_of(
             .get_mut(usize::try_from(from_place).unwrap_or(usize::MAX))
             .and_then(Option::as_mut)
             .and_then(|event_box| event_box.routes.get_mut(outlet));
-        // An inlet of a box type, which a `u16` holds.
         for outlet_cables in Option::into_iter(route) {
-            outlet_cables.push((to_place, u16::try_from(inlet).unwrap_or(u16::MAX)));
+            outlet_cables.push((to_place, inlet));
         }
         let place = |place: u32| {
             usize::try_from(place)

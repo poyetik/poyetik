@@ -648,6 +648,18 @@ fn overloads_a_host_event_past_the_arena_s_room_and_takes_its_inlet_s_frame() {
 }
 
 #[test]
+fn refuses_a_host_event_at_a_parameter_s_number() {
+    // The tally's gain is numbered 2, after its two event inlets, for the cables into it: a
+    // host event takes an event inlet, never that number.
+    let mut plan = plan(Delivery::default());
+    assert_eq!(
+        render(&mut plan, &[], &[host(2, 1, 2, 4.0)]).0,
+        step_at(0.0, 0, 0.0)
+    );
+    assert_eq!(plan.event_report(), report(|counted| counted.refused = 1));
+}
+
+#[test]
 fn overloads_what_sends_past_the_pending_room() {
     // Room for one pending event: the host's, then the echo; the two own past it.
     let mut plan = plan(Delivery::default());

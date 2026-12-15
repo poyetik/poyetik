@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::math::Shown;
-use crate::{Connection, NodeId, Patch, PortKind, SampleRate};
+use crate::{Connection, Inlet, NodeId, Patch, PortKind, SampleRate};
 
 /// Why a sample rate, a patch, a plan or an output stage was rejected.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +33,15 @@ pub enum CoreError {
         node: NodeId,
         /// The unknown box type.
         kind: String,
+    },
+    /// A cable of events ends on an inlet whose number, a parameter's after every inlet of its
+    /// box (decided 2026-12-13), is past the last a `u16` holds: numbered so, it would collide
+    /// with another.
+    InletPastLimit {
+        /// The box.
+        node: NodeId,
+        /// Where the cable ends.
+        inlet: Inlet,
     },
     /// A box sets a parameter its box type does not have.
     UnknownParam {
@@ -151,6 +160,11 @@ impl fmt::Display for CoreError {
                 write!(f, "cannot render {frames} frames: too long for memory")
             }
             Self::UnknownObject { node, kind } => write!(f, "{node}: unknown box type \"{kind}\""),
+            Self::InletPastLimit { node, inlet } => write!(
+                f,
+                "{node}: {inlet} is numbered past {}, the last number of an event inlet",
+                u16::MAX
+            ),
             Self::UnknownParam { node, name } => write!(f, "{node}: unknown parameter \"{name}\""),
             Self::Kinds {
                 connection,

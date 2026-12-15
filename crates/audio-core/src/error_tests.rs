@@ -39,6 +39,13 @@ fn describes_every_error() {
             "box 3: unknown box type \"x~\"",
         ),
         (
+            CoreError::InletPastLimit {
+                node: NodeId(4),
+                inlet: Inlet::Param("gain".into()),
+            },
+            "box 4: parameter \"gain\" is numbered past 65535, the last number of an event inlet",
+        ),
+        (
             CoreError::UnknownParam {
                 node: NodeId(4),
                 name: String::from("gain"),

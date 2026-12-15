@@ -12,9 +12,9 @@ use alloc::vec::Vec;
 use crate::host::Raw as _;
 use crate::{
     AlgorithmVersion, Arrival, BLOCK_SIZE, Binary64, Block, BoxInstance, Capability, Cause, Change,
-    Connection, Create, Delivery, Driven, Driving, EventCapacity, EventQuantum, EventReport,
-    HostEvent, Inlet, Node, NodeId, Object, ObjectSpec, Outbox, ParamKind, ParamSpec, Patch, Plan,
-    PortKind, PortSpec, Sample, SampleRate, Spec, Values,
+    Connection, CoreError, Create, Delivery, Driven, Driving, EventCapacity, EventQuantum,
+    EventReport, HostEvent, Inlet, Node, NodeId, Object, ObjectSpec, Outbox, ParamKind, ParamSpec,
+    Patch, Plan, PortKind, PortSpec, Sample, SampleRate, Spec, Values,
 };
 
 /// A signal port.
@@ -253,6 +253,75 @@ impl Create<1> for Heard {
     }
 }
 
+/// Signal inlets enough for a box type whose parameters are numbered past a `u16`.
+static MANY: [PortSpec; 65_536] = [SIGNAL; 65_536];
+
+/// A box of signal inlets it ignores and two parameters, writing the first plus a hundred times
+/// the second, frame by frame.
+#[derive(Debug)]
+struct Pair(f64, f64);
+
+impl<S: Sample, const N: usize> Object<S, N> for Pair {
+    fn process(&mut self, _inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
+        for output in outputs {
+            output.fill(S::from_binary64(Binary64::new(self.0 + 100.0_f64 * self.1)));
+        }
+    }
+}
+
+impl<S: Sample, const N: usize> Driven<S, N, 2> for Pair {
+    fn set(&mut self, values: Values<2>) {
+        let [first, second] = values.get();
+        (self.0, self.1) = (first.raw(), second.raw());
+    }
+
+    fn process_driven(
+        &mut self,
+        _inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        driving: Driving<'_, N, 2>,
+    ) {
+        let [firsts, seconds] = driving.blocks();
+        for output in outputs {
+            for ((sample, first), second) in output.iter_mut().zip(firsts).zip(seconds) {
+                *sample = S::from_binary64(Binary64::new(first.raw() + 100.0_f64 * second.raw()));
+            }
+        }
+        self.0 = firsts.last().map_or(self.0, |first| first.raw());
+        self.1 = seconds.last().map_or(self.1, |second| second.raw());
+    }
+}
+
+impl Create<2> for Pair {
+    const BOX_MODE: crate::BoxMode = crate::BoxMode::LiveCapable;
+    const PARAMS: &'static [ParamSpec; 2] = &[
+        crate::param!(
+            "a",
+            "the first",
+            0.0_f64,
+            -8.0_f64,
+            8.0_f64,
+            ParamKind::Stepped
+        ),
+        crate::param!(
+            "b",
+            "the second",
+            0.0_f64,
+            -8.0_f64,
+            8.0_f64,
+            ParamKind::Stepped
+        ),
+    ];
+
+    fn create<S: Sample, const N: usize>(
+        _: SampleRate,
+        values: Values<2>,
+    ) -> impl Driven<S, N, 2> + 'static {
+        let [first, second] = values.get();
+        Self(first.raw(), second.raw())
+    }
+}
+
 /// An output box of one inlet.
 #[derive(Debug)]
 struct Out;
@@ -368,6 +437,52 @@ fn plan_into(
         },
     )
     .expect("a valid plan")
+}
+
+/// The plan of an echo (box 1) sending into parameter `param` of a `pair~` of `inlets` signal
+/// inlets (box 2), read by the output (box 3).
+fn pair_plan(
+    inlets: usize,
+    param: &str,
+) -> Result<Plan<Binary64, Box<dyn BoxInstance<Binary64>>>, CoreError> {
+    let node = |id: u32, kind: &str| Node {
+        id: NodeId(id),
+        kind: String::from(kind),
+        params: BTreeMap::new(),
+    };
+    let mut types = registry().to_vec();
+    types.push(Spec::new(ObjectSpec::new::<Pair, 2>(
+        "pair~",
+        "writes its first parameter plus a hundred times its second",
+        MANY.get(..inlets).unwrap_or_default(),
+        &[SIGNAL],
+        &[],
+        AlgorithmVersion::FIRST,
+    )));
+    let patch = Patch::new(
+        vec![node(1, "echo~"), node(2, "pair~"), node(3, "out~")],
+        vec![
+            Connection {
+                from: NodeId(1),
+                outlet: 0,
+                to: NodeId(2),
+                inlet: Inlet::Param(param.into()),
+            },
+            Connection {
+                from: NodeId(2),
+                outlet: 0,
+                to: NodeId(3),
+                inlet: Inlet::Port(0),
+            },
+        ],
+    )?;
+    Plan::build_with(
+        &patch,
+        &types,
+        SampleRate::new(48_000)?,
+        crate::ExecutionMode::Offline,
+        Delivery::default(),
+    )
 }
 
 /// A host event of `value` to the first event inlet of box 1, the echo, at `frame`.
@@ -537,4 +652,34 @@ fn keeps_a_cause_for_each_event_of_a_box_s_ports_alone() {
         .collect();
     assert_eq!(values, [5.0_f64], "the port's event alone");
     assert_eq!(admitted.causes.len(), 1, "one cause, the port's event's");
+}
+
+#[test]
+fn refuses_an_event_cable_into_a_parameter_numbered_past_a_u16() {
+    // A parameter's number follows the box's inlets: past 65535 it would collide with another
+    // number, so the plan is refused, at the limit's first number past it and beyond.
+    for (inlets, param) in [(65_535, "b"), (65_536, "a"), (65_536, "b")] {
+        assert_eq!(
+            pair_plan(inlets, param).err(),
+            Some(CoreError::InletPastLimit {
+                node: NodeId(2),
+                inlet: Inlet::Param(param.into()),
+            }),
+            "{inlets} inlets, into {param}"
+        );
+    }
+}
+
+#[test]
+fn delivers_into_a_parameter_numbered_at_the_limit_and_no_other() {
+    // 65534 inlets: the second parameter numbered 65535, the last a u16 holds.
+    for (param, written) in [("a", 2.0_f64), ("b", 200.0_f64)] {
+        let mut plan = pair_plan(65_534, param).expect("numbered within a u16");
+        assert_eq!(
+            render(&mut plan, &[], &[echoed(10, 2.0)]),
+            levels(&[(10, written)]),
+            "into {param}"
+        );
+        assert_eq!(plan.event_report().refused, 0, "into {param}");
+    }
 }
