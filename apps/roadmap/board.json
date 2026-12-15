@@ -1905,6 +1905,18 @@
         {
           "title": "Weigh the engine module's parts (the delivery of events, core's unstable sort of each box's queue) and the loading and module drift between the last bless and the event delivery (loading 256 oscillators 3,967,766 to 4,022,632 instructions, the module 426,611 to 433,553 bytes), then cut what the measurements show can go. Judge the sort on its worst case, large bursts and many cables into one box, with a stress test of that case: keep core's sort when its cost is negligible, and replace it only for a measured gain, by a sort whose worst case on the audio thread stays bounded.",
           "done": false
+        },
+        {
+          "title": "A history gate on the unviable reviews: an entry added to mutants-unviable.txt whose function was first added by an earlier commit of the range is refused, naming both commits, so that a review lands in the commit that creates its mutant (text only, through git log -S, blind to renames and moves, as its doc states)",
+          "done": false
+        },
+        {
+          "title": "A gate that every public re-export of a test crate is named in its crate doc, with a fixture of a crate root re-exporting an item its doc does not name",
+          "done": false
+        },
+        {
+          "title": "Refuse a commit's unreviewed unviable mutants before the pull request: the step checks of a review block run the unviable gate over the mutants of each commit's changed lines (a build-only cargo-mutants pass, no tests), so that no commit of a block leaves the full check red",
+          "done": false
         }
       ]
     },
