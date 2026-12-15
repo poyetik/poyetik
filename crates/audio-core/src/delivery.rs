@@ -598,6 +598,13 @@ impl Events {
         );
         let backlog = size(limits.backlog);
         let depth = boxes.len().saturating_add(1);
+        // Every entry of a block's arena is one of four kinds, each bounded: the root of an
+        // own send down at least one cable (a send no cable carries makes none), at most
+        // `fanned` a frame; the root of a host event accepted (a refused one makes none), at
+        // most `inlets` a frame; an entry of a send down a cable, one per pending event, at
+        // most `pool`; and a carried path copied in, at most `depth` entries for each of the
+        // `backlog` carried. The first two together are at most `pool`, so the arena's room
+        // holds every entry a block makes, and none is lost within the declarations.
         let arena = pool
             .saturating_mul(2)
             .saturating_add(backlog.saturating_mul(depth));
@@ -690,16 +697,22 @@ impl Events {
                 .is_some_and(|port| port.kind == crate::PortKind::Event);
             let port = event_box.and_then(|event_box| event_box.first.checked_add(event.inlet));
             let inlet = u16::try_from(event.inlet).ok();
-            let path = self.arena.host(place.saturating_sub(1));
             let last = port.and_then(|port| self.taken.get_mut(port));
-            match (to, inlet, path, last) {
+            // Its path made only once it is accepted, so that a refused event takes no room.
+            match (to, inlet, last) {
                 // An inlet's first host event at its frame, frames taken in order.
-                (Some(to), Some(inlet), Some(path), Some(last))
+                (Some(to), Some(inlet), Some(last))
                     if takes
                         && last.is_none_or(|last| last < acting)
                         && self.pending.len() < self.pending.capacity() =>
                 {
+                    // Its inlet's frame taken even if the arena is full, an engine limit, so
+                    // that what the quota refuses never depends on the room.
                     *last = Some(acting);
+                    let Some(path) = self.arena.host(place.saturating_sub(1)) else {
+                        self.report.overloaded = self.report.overloaded.saturating_add(1);
+                        continue;
+                    };
                     self.pending.push(Queued {
                         frame: acting,
                         value: event.value,
@@ -904,6 +917,11 @@ impl Events {
                     (0, u32::from(send))
                 }
             };
+            // A send no cable carries makes no path and is lost to no one: nothing counted.
+            let routes = outlets.get(sent.outlet).map_or(&[][..], Vec::as_slice);
+            if routes.is_empty() {
+                continue;
+            }
             let Some((cause, zeros)) = cause_of(
                 &mut self.arena,
                 sent,
@@ -913,10 +931,15 @@ impl Events {
                 self.report.overloaded = self.report.overloaded.saturating_add(1);
                 continue;
             };
-            let routes = outlets.get(sent.outlet).map_or(&[][..], Vec::as_slice);
             for (cable, &(to, inlet)) in (0_u32..).zip(routes) {
-                match self.arena.sent(cause, send, cable) {
-                    Some(path) if self.pending.len() < self.pending.capacity() => {
+                // The pending room first, so that a send it cannot hold makes no path.
+                let path = if self.pending.len() < self.pending.capacity() {
+                    self.arena.sent(cause, send, cable)
+                } else {
+                    None
+                };
+                match path {
+                    Some(path) => {
                         self.pending.push(Queued {
                             frame: absolute,
                             value: sent.value,

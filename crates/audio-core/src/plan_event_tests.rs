@@ -198,6 +198,40 @@ impl Create<0> for Sink {
     }
 }
 
+/// A box of no inlet sending one event of its own at every frame, down an outlet a test may
+/// leave without a cable.
+#[derive(Debug)]
+struct Metro;
+
+impl<S: Sample, const N: usize> Object<S, N> for Metro {
+    fn process(&mut self, _inputs: &[Block<S, N>], _outputs: &mut [Block<S, N>]) {}
+
+    fn process_events(
+        &mut self,
+        _inputs: &[Block<S, N>],
+        _outputs: &mut [Block<S, N>],
+        _received: &[Arrival],
+        outbox: &mut Outbox<'_, N>,
+    ) {
+        for offset in 0..N {
+            let _sent = outbox.send(offset, 0, Binary64::new(1.0), Cause::Own);
+        }
+    }
+}
+
+impl Create<0> for Metro {
+    const BOX_MODE: crate::BoxMode = crate::BoxMode::LiveCapable;
+    const EVENTS_PER_FRAME: u16 = 1;
+    const PARAMS: &'static [ParamSpec; 0] = &[];
+
+    fn create<S: Sample, const N: usize>(
+        _: SampleRate,
+        _: Values<0>,
+    ) -> impl Driven<S, N, 0> + 'static {
+        Self
+    }
+}
+
 /// An output box of one inlet.
 #[derive(Debug)]
 struct Out;
@@ -219,7 +253,7 @@ impl Create<0> for Out {
 }
 
 /// The box types of these tests.
-fn registry() -> [Spec; 4] {
+fn registry() -> [Spec; 5] {
     [
         Spec::new(ObjectSpec::new::<Tally, 1>(
             "still~",
@@ -242,6 +276,14 @@ fn registry() -> [Spec; 4] {
             "counts events",
             &[EVENTS],
             &[SIGNAL],
+            &[],
+            AlgorithmVersion::FIRST,
+        )),
+        Spec::new(ObjectSpec::new::<Metro, 0>(
+            "metro~",
+            "sends an event every frame",
+            &[],
+            &[EVENTS],
             &[],
             AlgorithmVersion::FIRST,
         )),
@@ -574,6 +616,38 @@ fn overloads_what_sends_past_the_arena_s_room() {
 }
 
 #[test]
+fn makes_no_path_for_a_refused_host_event() {
+    // Room for one path: a refused host event takes none of it, so the next one is kept.
+    let mut plan = plan(Delivery::default());
+    // The block's arena is the last one's spare.
+    delivery(&mut plan).spare = Arena::with_room(1);
+    let events = [host(2, 3, 0, 1.0), host(2, 1, 4, 1.0), host(2, 2, 0, 1.0)];
+    assert_eq!(
+        render(&mut plan, &[], &events).0,
+        step_at(0.0, 2, 1.0),
+        "the sink's own"
+    );
+    assert_eq!(plan.event_report(), report(|counted| counted.refused = 2));
+}
+
+#[test]
+fn overloads_a_host_event_past_the_arena_s_room_and_takes_its_inlet_s_frame() {
+    // No room for a path: the first event lost as an overload, the second into the same
+    // inlet at the same frame still refused by the quota, as were the first kept.
+    let mut plan = plan(Delivery::default());
+    delivery(&mut plan).spare = Arena::with_room(0);
+    let events = [host(2, 1, 0, 1.0), host(2, 1, 0, 1.0)];
+    assert_eq!(render(&mut plan, &[], &events).0, step_at(0.0, 2, 0.0));
+    assert_eq!(
+        plan.event_report(),
+        report(|counted| {
+            counted.overloaded = 1;
+            counted.refused = 1;
+        })
+    );
+}
+
+#[test]
 fn overloads_what_sends_past_the_pending_room() {
     // Room for one pending event: the host's, then the echo; the two own past it.
     let mut plan = plan(Delivery::default());
@@ -763,6 +837,97 @@ fn takes_the_changes_acting_before_the_block_s_end_beside_its_events() {
     let events = [host(5, 1, 0, 1.0_f64), host(end, 1, 0, 1.0_f64)];
     let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
     assert_eq!(plan.process_with(&mut out, &changes, &events), (2, 1));
+}
+
+/// The plan of `metros` boxes of type `metro~` whose outlets have no cable, ids 1 on, before
+/// a `tally~` (id 100) echoing into a `sink~` (id 101), read by the output (id 102), or alone
+/// when `alone`, at the engine block `N`.
+fn unconnected<const N: usize>(
+    metros: u32,
+    alone: bool,
+) -> Plan<Binary64, Box<dyn BoxInstance<Binary64, N>>, N> {
+    let node = |id: u32, kind: &str| Node {
+        id: NodeId(id),
+        kind: String::from(kind),
+        params: BTreeMap::new(),
+    };
+    let wire = |from: u32, outlet: usize, to: u32| Connection {
+        from: NodeId(from),
+        outlet,
+        to: NodeId(to),
+        inlet: Inlet::Port(0),
+    };
+    let mut nodes: Vec<Node> = (1..=metros).map(|id| node(id, "metro~")).collect();
+    let mut wires = Vec::new();
+    if !alone {
+        nodes.extend([node(100, "tally~"), node(101, "sink~"), node(102, "out~")]);
+        wires.extend([wire(100, 1, 101), wire(101, 0, 102)]);
+    }
+    let patch = Patch::new(nodes, wires).expect("a valid patch");
+    Plan::build_with(
+        &patch,
+        &registry(),
+        SampleRate::new(48_000).expect("a valid rate"),
+        crate::ExecutionMode::Offline,
+        Delivery::default(),
+    )
+    .expect("a valid plan")
+}
+
+#[test]
+fn counts_nothing_for_a_send_on_an_outlet_with_no_cable() {
+    // A metronome alone: no room at all, and none needed.
+    let mut plan = unconnected::<BLOCK_SIZE>(1, true);
+    let mut out: Vec<[Binary64; BLOCK_SIZE]> = Vec::new();
+    for _ in 0..3_u8 {
+        let _taken = plan.process_with(&mut out, &[], &[]);
+    }
+    assert_eq!(plan.event_report(), EventReport::default());
+}
+
+/// The sink's count after five host events to the tally, at frames 1 to 5, beside forty
+/// metronomes whose outlets have no cable, at the engine block `N`, and the overloads: forty
+/// sends a frame, past the room the tally's cable needs at 1024 frames a block were each to
+/// take a path.
+fn beside_metronomes<const N: usize>() -> (f64, u64) {
+    let mut plan = unconnected::<N>(40, false);
+    let mut out = vec![[Binary64::ZERO; N]];
+    let events: Vec<HostEvent> = (1..=5).map(|frame| host(frame, 100, 0, 1.0)).collect();
+    let mut rest: &[HostEvent] = &events;
+    // At least the six frames the events need, whole blocks.
+    for _ in 0..6_usize.div_ceil(N) {
+        let (_, given) = plan.process_with(&mut out, &[], rest);
+        rest = rest.get(given..).unwrap_or_default();
+    }
+    let last = out
+        .first()
+        .and_then(|block| block.last())
+        .map_or(f64::NAN, |sample| sample.raw());
+    (last, plan.event_report().overloaded)
+}
+
+#[test]
+fn delivers_within_every_declaration_beside_unconnected_emitters_at_every_block() {
+    assert_eq!(
+        crate::ENGINE_BLOCKS,
+        [16, 32, 64, 128, 256, 512, 1_024],
+        "the blocks below"
+    );
+    for (block, (count, overloaded)) in [
+        (16_usize, beside_metronomes::<16>()),
+        (32_usize, beside_metronomes::<32>()),
+        (64_usize, beside_metronomes::<64>()),
+        (128_usize, beside_metronomes::<128>()),
+        (256_usize, beside_metronomes::<256>()),
+        (512_usize, beside_metronomes::<512>()),
+        (1_024_usize, beside_metronomes::<1_024>()),
+    ] {
+        assert_eq!(
+            (count, overloaded),
+            (5.0_f64, 0),
+            "{block} frames a block: the five echoes, nothing lost"
+        );
+    }
 }
 
 #[test]
