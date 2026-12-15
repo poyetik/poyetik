@@ -568,3 +568,129 @@ fn delivers_a_host_event_at_the_frame_it_acts_at_on_the_quantum() {
     );
     assert_eq!(plan.event_report(), report(|_| {}));
 }
+
+/// The paths of the arrivals of the last box of `plan` that took events, `sink~`, in
+/// delivery order, each with its value.
+fn sink_paths(plan: &mut Plan<Binary64, Box<dyn BoxInstance<Binary64>>>) -> Vec<(u32, f64)> {
+    let events = delivery(plan);
+    events
+        .admitted
+        .causes
+        .iter()
+        .zip(&events.admitted.arrivals)
+        .map(|(&(path, _), arrival)| (path, arrival.value().raw()))
+        .collect()
+}
+
+/// The order `plan`'s arena gives the paths `first` and `second`.
+fn ordered(
+    plan: &mut Plan<Binary64, Box<dyn BoxInstance<Binary64>>>,
+    first: u32,
+    second: u32,
+) -> core::cmp::Ordering {
+    delivery(plan).arena.order(first, second)
+}
+
+#[test]
+fn numbers_the_host_s_events_of_the_block_s_first_frame_in_their_order() {
+    let mut plan = plan(Delivery::default());
+    let _block = render(
+        &mut plan,
+        &[],
+        &[host(0, 1, 0, 1.0_f64), host(0, 1, 0, 2.0_f64)],
+    );
+    let paths = sink_paths(&mut plan);
+    let values: Vec<f64> = paths.iter().map(|&(_, value)| value).collect();
+    assert_eq!(
+        values,
+        [1.0_f64, 2.0_f64],
+        "both echoes, in the host's order"
+    );
+    let [(first, _), (second, _)] = *paths.as_slice() else {
+        panic!("two echoes: {paths:?}");
+    };
+    assert_eq!(ordered(&mut plan, first, second), core::cmp::Ordering::Less);
+}
+
+#[test]
+fn numbers_a_box_s_own_events_of_one_frame_in_their_order() {
+    let mut plan = plan(Delivery::default());
+    let _block = render(&mut plan, &[], &[host(3, 1, 0, OWN)]);
+    // The echo, then the tally's two own events of its frame.
+    let paths = sink_paths(&mut plan);
+    let [_, (first, _), (second, _)] = *paths.as_slice() else {
+        panic!("an echo and two own events: {paths:?}");
+    };
+    assert_eq!(ordered(&mut plan, first, second), core::cmp::Ordering::Less);
+}
+
+#[test]
+fn carries_a_deferred_event_s_path_into_the_next_block_s_arena() {
+    let last = u64::try_from(BLOCK_SIZE - 1).expect("a block fits");
+    let mut plan = plan(limited(EventOverflow::Defer, 1_000));
+    // Two echoes at the block's last frame, the second carried into the next block, where it
+    // comes before a fresh echo at its first frame, having been deferred more often.
+    let _first = render(&mut plan, &[], &two(last));
+    let _second = render(&mut plan, &[], &[host(last + 1, 1, 0, 3.0_f64)]);
+    let paths = sink_paths(&mut plan);
+    let values: Vec<f64> = paths.iter().map(|&(_, value)| value).collect();
+    assert_eq!(
+        values,
+        [2.0_f64, 3.0_f64],
+        "the carried echo, then the fresh one"
+    );
+    let [(carried, _), (fresh, _)] = *paths.as_slice() else {
+        panic!("two echoes: {paths:?}");
+    };
+    // The carried event's path, the host's second event of its frame, after the fresh one's,
+    // the host's first of its own.
+    assert_eq!(
+        ordered(&mut plan, carried, fresh),
+        core::cmp::Ordering::Greater
+    );
+}
+
+#[test]
+fn takes_the_changes_acting_before_the_block_s_end_beside_its_events() {
+    let mut plan = plan(Delivery::default());
+    let gain = plan.param(NodeId(1), "gain").expect("its parameter");
+    let end = u64::try_from(BLOCK_SIZE).expect("a block fits");
+    let changes = [
+        Change::at(0, gain, 2.0, None),
+        Change::at(end - 1, gain, 3.0, None),
+        Change::at(end, gain, 4.0, None),
+    ];
+    let events = [host(5, 1, 0, 1.0_f64), host(end, 1, 0, 1.0_f64)];
+    let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
+    assert_eq!(plan.process_with(&mut out, &changes, &events), (2, 1));
+}
+
+#[test]
+fn builds_no_delivery_for_a_plan_without_event_ports() {
+    let node = |id: u32, kind: &str| Node {
+        id: NodeId(id),
+        kind: String::from(kind),
+        params: BTreeMap::new(),
+    };
+    let patch = Patch::new(
+        vec![node(1, "still~"), node(2, "out~")],
+        vec![Connection {
+            from: NodeId(1),
+            outlet: 0,
+            to: NodeId(2),
+            inlet: Inlet::Port(0),
+        }],
+    )
+    .expect("a valid patch");
+    // A fixed capacity, which a delivery would report.
+    let plan: Plan<Binary64, Box<dyn BoxInstance<Binary64>>> = Plan::build_with(
+        &patch,
+        &registry(),
+        SampleRate::new(48_000).expect("a valid rate"),
+        crate::ExecutionMode::Offline,
+        limited(EventOverflow::Defer, 1_000),
+    )
+    .expect("a valid plan");
+    assert!(plan.events.is_none(), "no delivery");
+    assert_eq!(plan.event_report(), EventReport::default());
+}

@@ -888,7 +888,8 @@ pub(crate) fn delivery_of(
             .chain(spec.outlets())
             .any(|port| port.kind == crate::PortKind::Event)
     };
-    if !specs.iter().any(eventful) {
+    // The plan gives no box type when it has no event port: no delivery, nothing paid.
+    if specs.is_empty() {
         return None;
     }
     let mut places: Vec<(crate::NodeId, u32)> = order.iter().copied().zip(0_u32..).collect();
