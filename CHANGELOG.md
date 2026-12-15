@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-15
+
 ### Added
 
 - Roadmap page: a local build shows a second board file beside `board.json` when the variable `ROADMAP_EXTRA_BOARD` names one: its cards follow the board's in each column, and each card of the page carries a badge of its origin, Public or Extra (`extraBoardPath`, `extraBoardFile`, `pageView`, `Origin`). The second board is read by the CLI's own reader, and an error in it says it is the second board's. The variable set but empty fails the build; unset, the page shows the board alone, no card with an origin or a badge, its block ids as before, and the checks build it so whatever the shell exports. The end-to-end tests audit a page of two boards built from fixtures.
