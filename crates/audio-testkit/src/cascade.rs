@@ -199,6 +199,7 @@ pub fn reference(boxes: &[TestBox], events: &[Event], frames: u64) -> Result<Tra
     if let Some(index) = events.iter().position(|event| event.frame >= frames) {
         return Err(CascadeError::PastTheEnd { index });
     }
+    let events = acted(events);
     let mut nodes = fresh(boxes);
     for frame in 0..frames {
         for event in events.iter().filter(|event| event.frame == frame) {
@@ -264,7 +265,8 @@ pub fn limited(
     limit: Option<Limit>,
 ) -> Result<Trace, CascadeError> {
     checked(boxes, events, frames)?;
-    let taken = taken(events, limit.is_some_and(|limit| limit.one_per_inlet));
+    let acted = acted(events);
+    let taken = taken(&acted, limit.is_some_and(|limit| limit.one_per_inlet));
     let refused = u64::try_from(taken.iter().filter(|&&kept| !kept).count()).unwrap_or(u64::MAX);
     let mut nodes = fresh(boxes);
     let (mut deferred, mut dropped, mut unrendered, mut overloaded) = (0_u64, 0_u64, 0_u64, 0_u64);
@@ -278,7 +280,7 @@ pub fn limited(
         let end = frames.min(start.saturating_add(block.get()));
         // The box events each frame of the block delivered so far, box by box.
         let mut counts: Vec<u64> = (start..end).map(|_| 0).collect();
-        let mut pending: Vec<Pending> = hosted(events, &taken, start..end)
+        let mut pending: Vec<Pending> = hosted(&acted, &taken, start..end)
             .chain(core::mem::take(&mut carried))
             .collect();
         for (at, node) in nodes.iter_mut().enumerate() {
@@ -388,6 +390,23 @@ fn hosted<'events>(
                 value: event.value,
             }
         })
+}
+
+/// `events` at the frames they act at: one given after a later one at that one's frame, as the
+/// engine acts them (`audio_core::Plan::process_with`), so that a frame's events keep the
+/// host's order.
+fn acted(events: &[Event]) -> Vec<Event> {
+    let mut latest = 0_u64;
+    events
+        .iter()
+        .map(|&event| {
+            latest = latest.max(event.frame);
+            Event {
+                frame: latest,
+                ..event
+            }
+        })
+        .collect()
 }
 
 /// Whether each of `events` is taken: every one, or, with `one_per_inlet`, those after no

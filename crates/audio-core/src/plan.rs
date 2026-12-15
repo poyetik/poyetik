@@ -801,7 +801,10 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
 
     /// Runs every box once, as [`Plan::process_changes`] does with `changes`, delivering the
     /// leading host events of `events` acting before the block's end, and returns how many of
-    /// each it took: the caller keeps the rest for a later block, each list sorted by frame.
+    /// each it took: the caller keeps the rest for a later block. A host event acting before
+    /// one given earlier acts at that one's frame, as a change does, so that an unsorted list
+    /// is delivered in the order given, and what follows an event past the block's end waits
+    /// with it.
     ///
     /// A host event reaches an event inlet of a box at the frame it acts at on its patch's grid, as
     /// a change does, the host's events of a frame first, in the order given; one acting before the
@@ -822,9 +825,14 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             .iter()
             .position(|change| self.quantum.acting(change.frame) >= end)
             .unwrap_or(changes.len());
+        let mut latest = 0_u64;
         let given = events
             .iter()
-            .position(|event| self.quantum.acting(event.frame) >= end)
+            .position(|event| {
+                // As the delivery acts them: none before an event given earlier.
+                latest = latest.max(self.quantum.acting(event.frame));
+                latest >= end
+            })
             .unwrap_or(events.len());
         self.render(
             out,

@@ -738,12 +738,15 @@ impl Events {
                 self.report.overloaded = self.report.overloaded.saturating_add(1);
             }
         }
-        let (mut frame, mut place) = (start, 0_u32);
+        let (mut frame, mut place, mut latest) = (start, 0_u32, 0_u64);
         for event in events {
-            // Every event acts before the block's end, as the plan gives them.
-            let on_grid = quantum.acting(event.frame);
-            let acting = on_grid.max(start);
-            if on_grid < start {
+            // Every event acts before the block's end, as the plan gives them. One acting before
+            // an event given earlier acts at that one's frame, as a change does: the frames never
+            // go back, so that a place among a frame's events is exact; it is late only when
+            // that frame is before the block's.
+            latest = latest.max(quantum.acting(event.frame));
+            let acting = latest.max(start);
+            if latest < start {
                 self.report.late = self.report.late.saturating_add(1);
             }
             if acting == frame {

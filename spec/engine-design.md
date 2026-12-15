@@ -157,7 +157,7 @@ Sub-decisions:
   - Held by `audio_testkit::cascade`'s law that a render under a capacity is the same at every block, deferring or dropping, which refuses a capacity counted per block and a deferral to the next block. A policy of overflow per box is kept possible, not built.
 - **Event cables are edges of the graph** like signal cables: an event always flows forward in execution order, and a cycle of events needs an explicit delay (at least one frame), like any cycle. A box that iterates (a counter loop) does it inside itself. So an event cascade is finite by construction.
 - **Order of events within one frame** (a total order, independent of thread count and of the order of boxes in the document):
-  1. **host events**, those the host sends, in the order it gave them;
+  1. **host events**, those the host sends, in the order it gave them: one acting before an event given earlier acts at that one's frame, as a change does, so that an unsorted list is delivered in the host's order and never reordered by frame;
   2. then **box events**, those boxes send, **depth first**: when a box sends an event, it reaches every destination, and everything those destinations send in turn, before the box's next event;
   3. one outlet feeding several inlets with events delivers them in an **explicit order stored in the patch**: the order of that outlet's cables in the patch's cable list, resolved when the plan is built, at no cost while processing. The engine never infers an order from creation history, box ids or position on screen. (Signal cables into one inlet keep their rule: they are summed in a fixed order.);
   4. an event arriving at frame `t` takes effect before the receiving box computes its sample at `t`.

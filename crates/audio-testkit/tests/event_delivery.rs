@@ -401,7 +401,9 @@ mod tests {
                 vec((0..3_usize, 0..count, 0..2_u8, 1..=4_u8), 0..=16),
             )
                 .prop_map(|(at, drawn)| {
-                    let mut events: Vec<Event> = drawn
+                    // In the order drawn, unsorted as a host may give them: one before an
+                    // earlier one acts at that one's frame, in the engine and the reference.
+                    let events: Vec<Event> = drawn
                         .into_iter()
                         .map(|(place, to, inlet, value)| Event {
                             frame: place
@@ -414,8 +416,6 @@ mod tests {
                             value: f64::from(value),
                         })
                         .collect();
-                    // In frame order, the host's order kept within a frame.
-                    events.sort_by_key(|event| event.frame);
                     events
                 });
             (
@@ -631,7 +631,7 @@ mod tests {
 
     #[test]
     fn delivers_the_events_the_reference_delivers_at_each_engine_block() {
-        let shown: [core::cell::Cell<u32>; 6] = Default::default();
+        let shown: [core::cell::Cell<u32>; 7] = Default::default();
         let mut runner = runner(1_024);
         let result = runner.run(&cases(48), |case| {
             let (deferred_16, dropped_16, overloaded_16, refused_16, caught_16) = law::<16>(&case)?;
@@ -657,6 +657,9 @@ mod tests {
                 refused_16 || refused_32,
                 given_16 || given_32,
                 unset_16 || unset_32,
+                case.1
+                    .windows(2)
+                    .any(|pair| matches!(pair, [first, second] if second.frame < first.frame)),
             ]) {
                 count.set(count.get().saturating_add(u32::from(seen)));
             }
@@ -665,8 +668,8 @@ mod tests {
         assert_eq!(result.map_err(|error| error.to_string()), Ok(()));
         // The regimes the law was written for, each reached by a share of the cases: deferrals,
         // drops, overloads past a short deferral, host events refused past one an inlet and a
-        // frame, and events into a level, which the law tells from each broken delivery of them
-        // (given to the box's bodies, never set).
+        // frame, events into a level, which the law tells from each broken delivery of them
+        // (given to the box's bodies, never set), and host events given out of frame order.
         let shown = shown.map(core::cell::Cell::into_inner);
         assert!(shown.iter().all(|&count| count >= 16), "{shown:?}");
     }

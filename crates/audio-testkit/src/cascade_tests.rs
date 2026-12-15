@@ -115,8 +115,10 @@ fn finishes_each_send_s_cascade_before_a_box_s_next_send() {
 }
 
 #[test]
-fn delivers_the_host_s_events_by_frame_and_in_its_order_within_one() {
-    // Given out of frame order: frame 1's event first in the list. Within frame 0, 2 before 3.
+fn delivers_the_host_s_events_in_its_order_one_before_an_earlier_at_its_frame() {
+    // Given out of frame order: frame 1's event first in the list, so the two of frame 0 act
+    // at frame 1 after it, 2 before 3, as the engine acts them (finding C23 of the deep review
+    // of block 4 part 3).
     let boxes = [relay(0, &[])];
     assert_eq!(
         reference(
@@ -129,8 +131,8 @@ fn delivers_the_host_s_events_by_frame_and_in_its_order_within_one() {
             2
         ),
         Ok(Trace {
-            received: vec![vec![at(0, 1, 2.0), at(0, 0, 3.0), at(1, 0, 5.0)]],
-            samples: samples(&[&[5.0_f64, 10.0_f64]]),
+            received: vec![vec![at(1, 0, 5.0), at(1, 1, 2.0), at(1, 0, 3.0)]],
+            samples: samples(&[&[0.0_f64, 10.0_f64]]),
             deferred: 0,
             dropped: 0,
             unrendered: 0,

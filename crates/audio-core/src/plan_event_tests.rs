@@ -310,6 +310,52 @@ impl Create<0> for Hold {
     }
 }
 
+/// A box of two event inlets writing the last value it received, so that a test sees the
+/// order of a frame's events.
+#[derive(Debug)]
+struct Last(f64);
+
+impl<S: Sample, const N: usize> Object<S, N> for Last {
+    fn process(&mut self, _inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
+        for output in outputs {
+            output.fill(S::from_binary64(Binary64::new(self.0)));
+        }
+    }
+
+    fn process_events(
+        &mut self,
+        _inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        received: &[Arrival],
+        _outbox: &mut Outbox<'_, N>,
+    ) {
+        let mut arrivals = received.iter().peekable();
+        for offset in 0..N {
+            while let Some(arrival) = arrivals.next_if(|arrival| arrival.offset() == offset) {
+                self.0 = arrival.value().raw();
+            }
+            for sample in outputs
+                .iter_mut()
+                .filter_map(|output| output.get_mut(offset))
+            {
+                *sample = S::from_binary64(Binary64::new(self.0));
+            }
+        }
+    }
+}
+
+impl Create<0> for Last {
+    const BOX_MODE: crate::BoxMode = crate::BoxMode::LiveCapable;
+    const PARAMS: &'static [ParamSpec; 0] = &[];
+
+    fn create<S: Sample, const N: usize>(
+        _: SampleRate,
+        _: Values<0>,
+    ) -> impl Driven<S, N, 0> + 'static {
+        Self(0.0)
+    }
+}
+
 /// An output box of one inlet.
 #[derive(Debug)]
 struct Out;
@@ -331,7 +377,7 @@ impl Create<0> for Out {
 }
 
 /// The box types of these tests.
-fn registry() -> [Spec; 7] {
+fn registry() -> [Spec; 8] {
     [
         Spec::new(ObjectSpec::new::<Late, 0>(
             "late~",
@@ -378,6 +424,14 @@ fn registry() -> [Spec; 7] {
             "sends an event every frame",
             &[],
             &[EVENTS],
+            &[],
+            AlgorithmVersion::FIRST,
+        )),
+        Spec::new(ObjectSpec::new::<Last, 0>(
+            "last~",
+            "writes the last value it received",
+            &[EVENTS, EVENTS],
+            &[SIGNAL],
             &[],
             AlgorithmVersion::FIRST,
         )),
@@ -604,15 +658,14 @@ fn refuses_a_host_event_past_one_per_event_inlet_per_frame() {
         .for_each(|count| *count = 3.0_f64);
     assert_eq!(render(&mut plan, &[], &first), (expected, 4));
     assert_eq!(plan.event_report(), report(|counted| counted.refused = 1));
-    // Frames taken in order, inlet by inlet: one into the first inlet before the frame of its
-    // last refused, one into the second kept.
+    // Two given after one at frame 5, both acting at it: the first inlet's refused, which took
+    // one at that frame, the second's kept.
     let second = [
         host(block + 5, 1, 0, 1.0),
         host(block + 2, 1, 0, 1.0),
         host(block + 2, 1, 1, 1.0),
     ];
-    let mut next = step_at(3.0, 2, 4.0);
-    next.iter_mut().skip(5).for_each(|count| *count = 5.0_f64);
+    let next = step_at(3.0, 5, 5.0);
     assert_eq!(render(&mut plan, &[], &second), (next, 3));
     assert_eq!(plan.event_report(), report(|counted| counted.refused = 2));
 }
@@ -1163,4 +1216,76 @@ fn delays_events_as_its_own_alike_at_every_block_within_its_worst_case() {
             "{block} frames a block: nothing deferred"
         );
     }
+}
+
+/// What a `last~` (box 1), read by the output (box 2), writes over two blocks given the host's
+/// `events`, and how many events were counted late.
+fn last_of(events: &[HostEvent]) -> (Vec<f64>, u64) {
+    let node = |id: u32, kind: &str| Node {
+        id: NodeId(id),
+        kind: String::from(kind),
+        params: BTreeMap::new(),
+    };
+    let patch = Patch::new(
+        vec![node(1, "last~"), node(2, "out~")],
+        vec![Connection {
+            from: NodeId(1),
+            outlet: 0,
+            to: NodeId(2),
+            inlet: Inlet::Port(0),
+        }],
+    )
+    .expect("a valid patch");
+    let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64>>> = Plan::build_with(
+        &patch,
+        &registry(),
+        SampleRate::new(48_000).expect("a valid rate"),
+        crate::ExecutionMode::Offline,
+        Delivery::default(),
+    )
+    .expect("a valid plan");
+    let mut written = Vec::new();
+    let mut rest = events;
+    for _ in 0..2_u8 {
+        let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
+        let (_, given) = plan.process_with(&mut out, &[], rest);
+        rest = rest.get(given..).unwrap_or_default();
+        written.extend(out.iter().flatten().map(|sample| sample.raw()));
+    }
+    (written, plan.event_report().late)
+}
+
+/// Two blocks of `last~`'s levels from `steps`, each a frame and the level from it on, from 0.
+fn last_levels(steps: &[(usize, f64)]) -> Vec<f64> {
+    (0..BLOCK_SIZE.saturating_mul(2))
+        .map(|frame| {
+            steps
+                .iter()
+                .rev()
+                .find(|&&(from, _)| from <= frame)
+                .map_or(0.0_f64, |&(_, level)| level)
+        })
+        .collect()
+}
+
+#[test]
+fn acts_a_host_event_given_after_a_later_one_at_its_frame_in_the_order_given() {
+    // Frames 5, 6, 5: the third acts at 6, after the second, as a change would.
+    let events = [host(5, 1, 0, 1.0), host(6, 1, 1, 2.0), host(5, 1, 0, 3.0)];
+    assert_eq!(
+        last_of(&events),
+        (last_levels(&[(5, 1.0_f64), (6, 3.0_f64)]), 0)
+    );
+}
+
+#[test]
+fn acts_an_event_given_after_one_past_the_block_at_that_one_s_frame_never_late() {
+    // The first acts past the block, so neither is given in it; the second then acts at the
+    // first's frame, after it, and is not late.
+    let block = u64::try_from(BLOCK_SIZE).expect("a block fits");
+    let events = [host(block + 6, 1, 0, 1.0), host(10, 1, 1, 2.0)];
+    assert_eq!(
+        last_of(&events),
+        (last_levels(&[(BLOCK_SIZE + 6, 2.0_f64)]), 0)
+    );
 }
