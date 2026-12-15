@@ -1,6 +1,6 @@
 ---
 import { BLOCK_END, formatId, type StepWithStatus } from "../lib/board.ts";
-import type { BoardProps as Props, CardView } from "../lib/view.ts";
+import { ORIGIN_LABELS, type BoardProps as Props, type CardView } from "../lib/view.ts";
 
 const { view } = Astro.props;
 ---
@@ -42,10 +42,11 @@ const { view } = Astro.props;
       // and footer. Defined once, rendered for the cards always shown and for those behind
       // "Show all".
       const cardItem = (card: CardView) => (
-        <li class="card" data-id={card.id}>
+        <li class="card" data-id={card.id} data-origin={card.origin ?? undefined}>
           <details class="card-toggle">
             <summary>
               <h3>{card.title}</h3>
+              {card.origin !== null && [" ", <span class="tag milestone origin">{ORIGIN_LABELS[card.origin]}</span>]}
               {column.id === "doing" && card.steps.length > 0 && (
                 <span class="progress">
                   Steps {card.doneSteps} of {card.steps.length}
@@ -68,7 +69,8 @@ const { view } = Astro.props;
                   card.groups.map((group) => {
                     // A plain division, not a region: one landmark per block would crowd the page's;
                     // the list is named by the block's heading instead.
-                    const heading = `block-${String(card.id)}-${String(group.block ?? "none")}`;
+                    // Two boards may number a card alike: the second board's ids say so, unique on the page.
+                    const heading = `block-${card.origin === "extra" ? "extra-" : ""}${String(card.id)}-${String(group.block ?? "none")}`;
                     return (
                       <div class="block" data-block={group.block ?? "none"}>
                         <h4 id={heading}>

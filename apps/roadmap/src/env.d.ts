@@ -15,3 +15,10 @@ declare module "virtual:roadmap-board" {
   const bytes: Uint8Array;
   export default bytes;
 }
+
+/** The bytes of the second board file, or `null` without one, served by the Astro configuration's `extraBoardFile` plugin (`src/lib/board-file.ts`). */
+declare module "virtual:roadmap-extra-board" {
+  /** The file's bytes, exactly as on the disk, or `null` when no second board is given. */
+  const bytes: Uint8Array | null;
+  export default bytes;
+}

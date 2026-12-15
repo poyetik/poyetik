@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Board, Card } from "../src/lib/board.ts";
-import { DONE_SHOWN, toView } from "../src/lib/view.ts";
+import { serializeBoard, UnwrittenBoardError, type Board, type Card } from "../src/lib/board.ts";
+import { DONE_SHOWN, ORIGIN_LABELS, pageView, toView } from "../src/lib/view.ts";
 
 /** Builds a card with id `id` in `column`, last updated `updatedAt`, and no steps. */
 function card(id: number, column: Card["column"], updatedAt: string): Card {
@@ -9,7 +9,7 @@ function card(id: number, column: Card["column"], updatedAt: string): Card {
 
 /** The view expected for a card without steps: the card plus empty step fields. */
 function plain(source: Card | undefined): unknown {
-  return { ...source, steps: [], doneSteps: 0, currentStep: null, groups: [], layout: "one-list" };
+  return { ...source, origin: null, steps: [], doneSteps: 0, currentStep: null, groups: [], layout: "one-list" };
 }
 
 describe("toView", () => {
@@ -217,5 +217,81 @@ describe("toView", () => {
     const view = toView({ version: 1, title: "P", nextId: 1, cards: [] });
     expect(view.lastUpdated).toBeNull();
     expect(view.columns.map((column) => [column.cards, column.shown, column.more])).toStrictEqual(Array.from({ length: 4 }, () => [[], [], []]));
+  });
+});
+
+/** The board titled `title` holding `cards`. */
+function boardOf(title: string, cards: Card[]): Board {
+  return { version: 1, title, nextId: 100, cards };
+}
+
+/** The ids and origins of each column's cards, in display order, as `id:origin`. */
+function placement(view: ReturnType<typeof toView>): string[][] {
+  return view.columns.map((column) => column.cards.map((shown) => `${String(shown.id)}:${String(shown.origin)}`));
+}
+
+describe("toView with a second board", () => {
+  it("shows the second board's cards after the board's in each column, each card with its origin, under the board's title", () => {
+    const own = boardOf("Own", [card(1, "next", "2026-11-01"), card(2, "later", "2026-11-01"), card(3, "next", "2026-11-02")]);
+    // The same ids as the board's: two boards number their cards alike.
+    const extra = boardOf("Second", [card(1, "next", "2026-11-03"), card(3, "doing", "2026-11-01"), card(2, "next", "2026-11-01")]);
+    const view = toView(own, extra);
+    expect(view.title).toBe("Own");
+    expect(placement(view)).toStrictEqual([["2:public"], ["1:public", "3:public", "1:extra", "2:extra"], ["3:extra"], []]);
+    expect(view.lastUpdated).toBe("2026-11-03");
+  });
+
+  it("orders the Done column of both boards together, most recent first, the later in board order first on a day", () => {
+    const own = boardOf("Own", [card(1, "done", "2026-11-02"), card(2, "done", "2026-11-04"), card(3, "done", "2026-11-02")]);
+    const extra = boardOf("Second", [card(1, "done", "2026-11-02"), card(2, "done", "2026-11-03")]);
+    expect(placement(toView(own, extra))[3]).toStrictEqual(["2:public", "2:extra", "1:extra", "3:public", "1:public"]);
+  });
+
+  it("dates the page by the second board's latest card when it is the latest, and by the board's otherwise", () => {
+    const own = boardOf("Own", [card(1, "next", "2026-11-05")]);
+    expect(toView(own, boardOf("Second", [card(1, "next", "2026-11-04")])).lastUpdated).toBe("2026-11-05");
+    expect(toView(own, boardOf("Second", [card(1, "next", "2026-11-06")])).lastUpdated).toBe("2026-11-06");
+    expect(toView(boardOf("Own", []), boardOf("Second", [card(1, "next", "2026-11-06")])).lastUpdated).toBe("2026-11-06");
+  });
+
+  it("marks every card of a board with an empty second board, and none without a second board", () => {
+    const own = boardOf("Own", [card(1, "next", "2026-11-01"), card(2, "done", "2026-11-01")]);
+    expect(placement(toView(own, boardOf("Second", [])))).toStrictEqual([[], ["1:public"], [], ["2:public"]]);
+    expect(placement(toView(own))).toStrictEqual([[], ["1:null"], [], ["2:null"]]);
+    expect(placement(toView(own, undefined))).toStrictEqual([[], ["1:null"], [], ["2:null"]]);
+  });
+
+  it("labels each origin in words", () => {
+    expect(ORIGIN_LABELS).toStrictEqual({ public: "Public", extra: "Extra" });
+  });
+});
+
+describe("pageView", () => {
+  /** The bytes the CLI writes for `board`. */
+  const bytes = (board: Board): Uint8Array => new TextEncoder().encode(serializeBoard(board));
+  const own = boardOf("Own", [card(1, "next", "2026-11-01")]);
+  const extra = boardOf("Second", [card(1, "doing", "2026-11-02")]);
+
+  it("reads the board alone without a second board, as toView shows it", () => {
+    expect(pageView(bytes(own), null)).toStrictEqual(toView(own));
+  });
+
+  it("reads both boards when given a second one", () => {
+    expect(pageView(bytes(own), bytes(extra))).toStrictEqual(toView(own, extra));
+  });
+
+  it("passes the board's own error through as it is", () => {
+    expect(() => pageView(new Uint8Array([0xff]), bytes(extra))).toThrow(new UnwrittenBoardError("not UTF-8 text"));
+  });
+
+  it("says that an error is the second board's, its cause kept", () => {
+    let thrown: unknown;
+    try {
+      pageView(bytes(own), new Uint8Array([0xff]));
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toStrictEqual(new Error("the second board file is not one the roadmap CLI writes: UnwrittenBoardError: not UTF-8 text"));
+    expect(Reflect.get(Object(thrown), "cause")).toStrictEqual(new UnwrittenBoardError("not UTF-8 text"));
   });
 });

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "title": "Poyetik",
-  "nextId": 57,
+  "nextId": 58,
   "cards": [
     {
       "id": 3,
@@ -2666,6 +2666,25 @@
         {
           "title": "Deep review: every finding analyzed and applied, then a fresh review",
           "done": true
+        }
+      ]
+    },
+    {
+      "id": 57,
+      "title": "Roadmap page: a second board on demand",
+      "description": "A local build of the roadmap page may show a second board file beside the public one, named by an environment variable, each card with a badge of its origin; without the variable, the page stays byte for byte the published one.",
+      "column": "doing",
+      "milestone": "",
+      "createdAt": "2026-12-15",
+      "updatedAt": "2026-12-15",
+      "tasks": [
+        {
+          "title": "Read a second board file named by ROADMAP_EXTRA_BOARD with the CLI's own reader, badge each card of the page with its origin, refuse the variable set but empty, keep the page byte for byte the same without it, and audit a page of two boards end to end",
+          "done": true
+        },
+        {
+          "title": "A light review of the change by a fresh reviewer, its decided fixes landed",
+          "done": false
         }
       ]
     }

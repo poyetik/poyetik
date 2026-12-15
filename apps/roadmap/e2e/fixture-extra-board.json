@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "title": "Second fixture",
+  "nextId": 11,
+  "cards": [
+    {
+      "id": 1,
+      "title": "A second board's later card",
+      "description": "",
+      "column": "later",
+      "milestone": "",
+      "createdAt": "2026-11-02",
+      "updatedAt": "2026-11-02",
+      "tasks": []
+    },
+    {
+      "id": 10,
+      "title": "A second board's card numbered as the first board's, its steps in a block",
+      "description": "Its block's heading keeps an id of its own.",
+      "column": "doing",
+      "milestone": "",
+      "createdAt": "2026-11-02",
+      "updatedAt": "2026-11-02",
+      "tasks": [
+        {
+          "title": "First",
+          "done": true,
+          "block": 1
+        },
+        {
+          "title": "Second",
+          "done": false,
+          "block": 1
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "A second board's latest Done card",
+      "description": "",
+      "column": "done",
+      "milestone": "",
+      "createdAt": "2026-11-02",
+      "updatedAt": "2026-12-31",
+      "tasks": []
+    }
+  ]
+}

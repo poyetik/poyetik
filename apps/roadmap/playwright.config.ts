@@ -8,6 +8,8 @@ const PORT = await freePort("ROADMAP_E2E_PORT", "localhost");
 const BASE_URL = `http://localhost:${String(PORT)}/`;
 /** Port of the preview of the page built from the fixture board (e2e/fixture.spec.ts reads it through `ROADMAP_E2E_FIXTURE_PORT`). */
 const FIXTURE_PORT = await freePort("ROADMAP_E2E_FIXTURE_PORT", "localhost");
+/** Port of the preview of the page built from the fixture board and a second board (e2e/extra.spec.ts reads it through `ROADMAP_E2E_EXTRA_PORT`). */
+const EXTRA_PORT = await freePort("ROADMAP_E2E_EXTRA_PORT", "localhost");
 
 // The page is tested on all three engines, Chromium, Firefox and Playwright's WebKit, at desktop
 // and iPhone sizes; Playwright's WebKit is not Safari (#18 step 5).
@@ -19,17 +21,22 @@ export default defineConfig({
   // within any cap only this way.
   ...SHARED,
   use: { baseURL: BASE_URL },
-  // Started in order: the first builds the page and the fixture page, then serves the page; the
-  // second serves the fixture page, built by then.
+  // Started in order: the first builds the page, the fixture page and the page of two boards,
+  // then serves the page; the second and third serve the other two, built by then.
   webServer: [
     {
-      command: `pnpm build && ASTRO_TELEMETRY_DISABLED=1 astro build --config astro.fixture.config.mjs && ASTRO_TELEMETRY_DISABLED=1 astro preview --port ${String(PORT)} --ignore-lock`,
+      command: `pnpm build && ASTRO_TELEMETRY_DISABLED=1 astro build --config astro.fixture.config.mjs && ASTRO_TELEMETRY_DISABLED=1 astro build --config astro.extra.config.mjs && ASTRO_TELEMETRY_DISABLED=1 astro preview --port ${String(PORT)} --ignore-lock`,
       url: BASE_URL,
       reuseExistingServer: false,
     },
     {
       command: `ASTRO_TELEMETRY_DISABLED=1 astro preview --config astro.fixture.config.mjs --port ${String(FIXTURE_PORT)} --ignore-lock`,
       url: `http://localhost:${String(FIXTURE_PORT)}/`,
+      reuseExistingServer: false,
+    },
+    {
+      command: `ASTRO_TELEMETRY_DISABLED=1 astro preview --config astro.extra.config.mjs --port ${String(EXTRA_PORT)} --ignore-lock`,
+      url: `http://localhost:${String(EXTRA_PORT)}/`,
       reuseExistingServer: false,
     },
   ],

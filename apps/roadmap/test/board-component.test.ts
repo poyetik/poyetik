@@ -42,10 +42,13 @@ async function violations(html: string): Promise<string[]> {
   }
 }
 
-/** Renders the Board component for a board holding `cards`, through the same `toView` as the page, checks it has no accessibility violation (see `violations`) and returns its HTML. */
-async function render(cards: Card[]): Promise<string> {
+/**
+ * Renders the Board component for a board holding `cards`, and a second board holding `extra` when given,
+ * through the same `toView` as the page, checks it has no accessibility violation (see `violations`) and returns its HTML.
+ */
+async function render(cards: Card[], extra?: Card[]): Promise<string> {
   const container = await AstroContainer.create();
-  const view = toView({ version: 1, title: "P", nextId: cards.length + 1, cards });
+  const view = toView({ version: 1, title: "P", nextId: cards.length + 1, cards }, extra === undefined ? undefined : { version: 1, title: "E", nextId: extra.length + 1, cards: extra });
   const html = await container.renderToString(BoardComponent, { props: { view } });
   expect(await violations(html)).toStrictEqual([]);
   return html;
@@ -248,5 +251,25 @@ describe("Board.astro", () => {
     expect(html).not.toContain("<script>alert(1)</script>");
     expect(html).not.toContain("<img src=x");
     expect(html).toContain("&lt;script&gt;");
+  });
+
+  it("shows each card's origin beside its title, and keeps the ids of two boards' blocks apart", async () => {
+    const steps = [{ title: "S", done: false, block: 1 }];
+    const html = await render([card(7, "doing", { steps })], [card(7, "doing", { steps }), card(8, "next")]);
+    expect(html).toContain('<li class="card" data-id="7" data-origin="public">');
+    expect(html).toContain('<li class="card" data-id="7" data-origin="extra">');
+    expect(html).toContain('<li class="card" data-id="8" data-origin="extra">');
+    expect(html).toContain('<h3>Card 7</h3> <span class="tag milestone origin">Public</span>');
+    expect(html).toContain('<h3>Card 8</h3> <span class="tag milestone origin">Extra</span>');
+    expect(html).toContain('<h4 id="block-7-1">');
+    expect(html).toContain('<h4 id="block-extra-7-1">');
+    expect(html).toContain('aria-labelledby="block-extra-7-1"');
+  });
+
+  it("says no origin with one board: no badge, no origin attribute, the block ids as ever", async () => {
+    const html = await render([card(7, "doing", { steps: [{ title: "S", done: false, block: 1 }] })]);
+    expect(html).toContain('<li class="card" data-id="7">');
+    expect(html).toContain('<h4 id="block-7-1">');
+    expect(html).not.toContain("origin");
   });
 });

@@ -1,4 +1,4 @@
-import { blockLabel, cardBlocks, COLUMNS, currentStepIndex, withStatus, type Board, type Card, type ColumnId, type StepWithStatus } from "./board.ts";
+import { blockLabel, cardBlocks, COLUMNS, currentStepIndex, parseBoardBytes, withStatus, type Board, type Card, type ColumnId, type StepWithStatus } from "./board.ts";
 
 /** A step prepared for display, with its 1-based number in the card, which a block's list cannot count alone. */
 export interface NumberedStep extends StepWithStatus {
@@ -24,8 +24,19 @@ export interface StepGroup {
  */
 export type StepsLayout = "one-list" | "in-blocks";
 
+/**
+ * Which board a card comes from, on a page that shows two: the board's own (`public`) or the
+ * second board a local build is given (`extra`). The end-to-end tests audit each (a record over this type).
+ */
+export type Origin = "public" | "extra";
+
+/** The badge a card shows of its origin, on a page of two boards. */
+export const ORIGIN_LABELS: Readonly<Record<Origin, string>> = { public: "Public", extra: "Extra" };
+
 /** A card prepared for display. */
 export interface CardView extends Card {
+  /** The board the card comes from, or null on a page that shows one board, where no card says it. */
+  readonly origin: Origin | null;
   /** The card's steps with their status (refining `Card.steps`, since `StepWithStatus` extends `Step`): in the `doing` column, the first one not done is in progress. */
   readonly steps: readonly StepWithStatus[];
   /** Number of steps done, out of `steps.length`. */
@@ -103,12 +114,21 @@ function stepGroups(steps: readonly StepWithStatus[]): StepGroup[] {
   return first.number <= numbered.findIndex((step) => step.block !== undefined) ? [group, ...groups] : [...groups, group];
 }
 
-/** Adds to a card its step statuses, its count of done steps, the title of the step in progress and its review blocks. */
-function toCardView(card: Card): CardView {
+/** A card of the page and the board it comes from, or null on a page of one board. */
+interface Placed {
+  /** The card, as its board holds it. */
+  readonly card: Card;
+  /** Its board, or null on a page of one board. */
+  readonly origin: Origin | null;
+}
+
+/** Adds to a card its origin, its step statuses, its count of done steps, the title of the step in progress and its review blocks. */
+function toCardView({ card, origin }: Placed): CardView {
   const steps = withStatus(card);
   const groups = stepGroups(steps);
   return {
     ...card,
+    origin,
     steps,
     doneSteps: card.steps.filter((step) => step.done).length,
     // Index -1 (nothing in progress) reads `undefined`, hence null.
@@ -119,18 +139,19 @@ function toCardView(card: Card): CardView {
 }
 
 /**
- * The cards of one column in display order: board order, except in the Done column, where the most
- * recently finished come first (latest `updatedAt` first; on the same day, the later in the board first).
+ * The cards of one column in display order: board order, the board's cards before the second
+ * board's, except in the Done column, where the most recently finished come first (latest
+ * `updatedAt` first; on the same day, the later in that order first).
  */
-function columnCards(board: Board, column: ColumnId): Card[] {
-  const cards = board.cards.filter((card) => card.column === column);
+function columnCards(placed: readonly Placed[], column: ColumnId): Placed[] {
+  const cards = placed.filter(({ card }) => card.column === column);
   if (column !== "done") {
     return cards;
   }
   // Each date, most recent first, then that day's cards, the later in the board first. Dates are ISO
   // (YYYY-MM-DD), so the default sort (by code unit, never through a locale) orders them in time.
-  const dates = [...new Set(cards.map((card) => card.updatedAt))].sort().reverse();
-  return dates.flatMap((date) => cards.filter((card) => card.updatedAt === date).reverse());
+  const dates = [...new Set(cards.map(({ card }) => card.updatedAt))].sort().reverse();
+  return dates.flatMap((date) => cards.filter(({ card }) => card.updatedAt === date).reverse());
 }
 
 /**
@@ -138,17 +159,45 @@ function columnCards(board: Board, column: ColumnId): Card[] {
  * (Later, Next, In progress, Done, from left to right), then in board order, except Done, most
  * recent first, of which only the {@link DONE_SHOWN} first are shown until "Show all". Too narrow for four
  * columns, the page stacks them in that order, the order Tab reaches them in.
+ *
+ * Given a second board (`extra`), the page shows its cards too, after the board's in each column,
+ * each card with its origin; the title is the board's. Without one, no card has an origin, and the
+ * view is the board's alone.
  */
-export function toView(board: Board): BoardView {
+export function toView(board: Board, extra?: Board): BoardView {
+  const placed: Placed[] =
+    extra === undefined
+      ? board.cards.map((card) => ({ card, origin: null }))
+      : [...board.cards.map((card) => ({ card, origin: "public" as const })), ...extra.cards.map((card) => ({ card, origin: "extra" as const }))];
   const columns = COLUMNS.map((col) => {
-    const cards = columnCards(board, col.id).map(toCardView);
+    const cards = columnCards(placed, col.id).map(toCardView);
     const limit = col.id === "done" ? DONE_SHOWN : cards.length;
     return { id: col.id, title: col.title, cards, shown: cards.slice(0, limit), more: cards.slice(limit) };
   });
-  const dates = board.cards.map((card) => card.updatedAt).sort();
+  const dates = placed.map(({ card }) => card.updatedAt).sort();
   return {
     title: board.title,
     columns,
     lastUpdated: dates.at(-1) ?? null,
   };
+}
+
+/**
+ * The page's view of the board file's bytes and of the second board's, or `null` without one:
+ * each read by the one reader of the file (`parseBoardBytes`), then {@link toView}.
+ * @throws {Error} `parseBoardBytes`'s errors, the board's as they are, the second board's
+ *   wrapped in an error saying it is the second board's, its cause kept.
+ */
+export function pageView(board: Uint8Array, extra: Uint8Array | null): BoardView {
+  const own = parseBoardBytes(board);
+  if (extra === null) {
+    return toView(own);
+  }
+  let second: Board;
+  try {
+    second = parseBoardBytes(extra);
+  } catch (error) {
+    throw new Error(`the second board file is not one the roadmap CLI writes: ${String(error)}`, { cause: error });
+  }
+  return toView(own, second);
 }

@@ -6,6 +6,7 @@ target/
 node_modules/
 dist/
 dist-fixture/
+dist-extra/
 coverage/
 reports/
 .astro/
