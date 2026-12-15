@@ -90,6 +90,9 @@ pub struct Trace {
     pub dropped: u64,
     /// How many box events were still deferred when the render ended, never delivered.
     pub unrendered: u64,
+    /// How many box events a deferral would have taken past its limits, lost: deferred more
+    /// often than the longest deferral, or past the backlog of the frame they leave.
+    pub overloaded: u64,
 }
 
 /// What a frame's capacity does with a box event past it (decision 592).
@@ -111,6 +114,13 @@ pub struct Limit {
     pub capacity: u64,
     /// What becomes of the box events past it.
     pub overflow: Overflow,
+    /// The most times a box event may be deferred, a frame each time: one deferred once more
+    /// is overloaded, lost and counted (decision 4).
+    pub deferral: u64,
+    /// The most box events deferred from one frame, every box of the graph together: one more
+    /// is overloaded, lost and counted, whatever block the frame falls in (decision 4: the
+    /// capacity times the longest deferral, never a function of the engine block).
+    pub backlog: u64,
 }
 
 impl PartialEq for Received {
@@ -130,8 +140,17 @@ impl PartialEq for Trace {
         }
         self.received == other.received
             && bits(&self.samples).eq(bits(&other.samples))
-            && (self.deferred, self.dropped, self.unrendered)
-                == (other.deferred, other.dropped, other.unrendered)
+            && (
+                self.deferred,
+                self.dropped,
+                self.unrendered,
+                self.overloaded,
+            ) == (
+                other.deferred,
+                other.dropped,
+                other.unrendered,
+                other.overloaded,
+            )
     }
 }
 
@@ -198,6 +217,7 @@ pub fn reference(boxes: &[TestBox], events: &[Event], frames: u64) -> Result<Tra
         deferred: 0,
         dropped: 0,
         unrendered: 0,
+        overloaded: 0,
     })
 }
 
@@ -234,7 +254,9 @@ pub fn limited(
 ) -> Result<Trace, CascadeError> {
     checked(boxes, events, frames)?;
     let mut nodes = fresh(boxes);
-    let (mut deferred, mut dropped, mut unrendered) = (0_u64, 0_u64, 0_u64);
+    let (mut deferred, mut dropped, mut unrendered, mut overloaded) = (0_u64, 0_u64, 0_u64, 0_u64);
+    // The box events deferred from each frame so far, every box together.
+    let mut held: alloc::collections::BTreeMap<u64, u64> = alloc::collections::BTreeMap::new();
     // The box events deferred past a block's last frame, to the next block's first.
     let mut carried: Vec<Pending> = Vec::new();
     // The blocks are counted once, so that the loop ends whatever happens inside it.
@@ -278,9 +300,9 @@ pub fn limited(
                     let Some(message) = admitted(
                         message,
                         limit,
-                        count,
+                        (count, held.entry(frame).or_default()),
                         &mut later,
-                        (&mut deferred, &mut dropped),
+                        (&mut deferred, &mut dropped, &mut overloaded),
                     ) else {
                         continue;
                     };
@@ -339,6 +361,7 @@ pub fn limited(
         deferred,
         dropped,
         unrendered,
+        overloaded,
     })
 }
 
@@ -371,13 +394,14 @@ fn checked(boxes: &[TestBox], events: &[Event], frames: u64) -> Result<(), Casca
 /// `message` if its frame delivers it: a host event always, a box event while the frame's
 /// `count` of box events is below `limit`'s capacity, counting it; past it, deferred into
 /// `later` at the next frame, its key opened by 0, or dropped, each counted in `overflowed`
-/// (deferred, dropped).
+/// (deferred, dropped, overloaded). A deferral past the limit's longest, or past the
+/// backlog of the frame (`held`, the events every box deferred from it so far), overloads.
 fn admitted(
     message: Pending,
     limit: Option<Limit>,
-    count: &mut u64,
+    (count, held): (&mut u64, &mut u64),
     later: &mut Vec<Pending>,
-    overflowed: (&mut u64, &mut u64),
+    overflowed: (&mut u64, &mut u64, &mut u64),
 ) -> Option<Pending> {
     if message.host {
         return Some(message);
@@ -385,9 +409,17 @@ fn admitted(
     if let Some(limit) = limit
         && *count >= limit.capacity
     {
-        let (deferred, dropped) = overflowed;
+        let (deferred, dropped, overloaded) = overflowed;
         match limit.overflow {
             Overflow::Defer => {
+                // The times it was deferred: the zeros its key opens with.
+                let times = message.key.iter().take_while(|&&part| part == 0).count();
+                let times = u64::try_from(times).unwrap_or(u64::MAX).saturating_add(1);
+                if times > limit.deferral || *held >= limit.backlog {
+                    *overloaded = overloaded.saturating_add(1);
+                    return None;
+                }
+                *held = held.saturating_add(1);
                 *deferred = deferred.saturating_add(1);
                 let mut key = alloc::vec![0];
                 key.extend(message.key);

@@ -352,7 +352,7 @@ pub(crate) struct Admitted {
 }
 
 /// The limits a box's admission applies: a frame's capacity, the overflow, the longest
-/// deferral and the most events deferred at once.
+/// deferral and the most events deferred from a frame, every box's together.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Limits {
     /// A frame's capacity of box events.
@@ -361,15 +361,20 @@ pub(crate) struct Limits {
     pub(crate) overflow: EventOverflow,
     /// The longest an event may be deferred, in frames.
     pub(crate) deferral: u64,
-    /// The most events deferred at once.
+    /// The most events deferred from a frame, every box's together.
     pub(crate) backlog: u64,
 }
 
 /// Admits the events `mine` of one box, sorted ([`order`]), over the frames `start..end` of a
 /// block, counting each frame's box events in `counts` (one per frame, shared by the boxes in
-/// execution order); the admitted go into `admitted`, the deferred past the block into
-/// `carried`, and `later` and `next` are the scratch of the events deferred within it. Every
-/// deferral, drop and overload is counted into `report`.
+/// execution order: the box events it delivered, and those deferred from it); the admitted
+/// go into `admitted`, the deferred past the block into `carried`, and `later` and `next` are
+/// the scratch of the events deferred within it. Every deferral, drop and overload is counted
+/// into `report`.
+///
+/// The backlog bounds the events deferred from each frame, every box's together, so that an
+/// overload depends on the frame alone, never on where a block ends (decision 4): `next`,
+/// `later` and `carried`, each holding the events deferred from one frame, never pass it.
 #[expect(
     clippy::too_many_arguments,
     reason = "the buffers are the plan's, preallocated, lent for one box's admission"
@@ -378,7 +383,7 @@ pub(crate) fn admit(
     arena: &Arena,
     mine: &[Queued],
     (start, end): (u64, u64),
-    counts: &mut [u64],
+    counts: &mut [(u64, u64)],
     limits: Limits,
     admitted: &mut Admitted,
     (later, next, carried): (&mut Vec<Queued>, &mut Vec<Queued>, &mut Vec<Queued>),
@@ -388,7 +393,7 @@ pub(crate) fn admit(
     admitted.causes.clear();
     later.clear();
     let mut mine = mine.iter().copied().peekable();
-    for (frame, count) in (start..end).zip(counts.iter_mut()) {
+    for (frame, (count, held)) in (start..end).zip(counts.iter_mut()) {
         next.clear();
         let mut deferred = later.iter().copied().peekable();
         // The events deferred to this frame merged, in order, with the box's own of it.
@@ -418,13 +423,11 @@ pub(crate) fn admit(
             match limits.overflow {
                 EventOverflow::Drop => report.dropped = report.dropped.saturating_add(1),
                 EventOverflow::Defer => {
-                    let held =
-                        u64::try_from(next.len().saturating_add(carried.len())).unwrap_or(u64::MAX);
                     let zeros = event.zeros.saturating_add(1);
-                    // Below the backlog, the room the plan reserved for `next` and `carried`.
-                    if u64::from(zeros) > limits.deferral || held >= limits.backlog {
+                    if u64::from(zeros) > limits.deferral || *held >= limits.backlog {
                         report.overloaded = report.overloaded.saturating_add(1);
                     } else {
+                        *held = held.saturating_add(1);
                         report.deferred = report.deferred.saturating_add(1);
                         next.push(Queued {
                             frame: frame.saturating_add(1),
@@ -437,13 +440,9 @@ pub(crate) fn admit(
         }
         core::mem::swap(later, next);
     }
-    // Deferred past the block's last frame: to the next block's first.
-    // Within the room the backlog reserved, which the deferrals above kept: past it, an
-    // overload.
-    let room = carried.capacity().saturating_sub(carried.len());
-    let past = u64::try_from(later.len().saturating_sub(room)).unwrap_or(u64::MAX);
-    report.overloaded = report.overloaded.saturating_add(past);
-    carried.extend(later.drain(..).take(room));
+    // Deferred past the block's last frame: to the next block's first, every box's within
+    // the backlog of that frame.
+    carried.append(later);
 }
 
 /// The cause in `arena` of an event a box sent, with its deferrals: the path of the arrival it
@@ -538,8 +537,9 @@ pub(crate) struct Events {
     /// The room of the sends of the box gathered last, until it runs: none when it takes and
     /// sends no event.
     pub(crate) gathered: Option<usize>,
-    /// The box events each frame of the block delivered so far, box by box.
-    pub(crate) counts: Vec<u64>,
+    /// For each frame of the block, the box events it delivered so far, box by box, and those
+    /// deferred from it.
+    pub(crate) counts: Vec<(u64, u64)>,
     /// The room of a box's sends.
     pub(crate) room: Vec<Sent>,
     /// The count of a box's answers per arrival.
@@ -612,7 +612,7 @@ impl Events {
             },
             params: Vec::with_capacity(pool),
             gathered: None,
-            counts: alloc::vec![0; frames],
+            counts: alloc::vec![(0, 0); frames],
             room: alloc::vec![Sent::UNWRITTEN; room],
             answers: alloc::vec![0; pool],
             places: Vec::new(),
@@ -644,7 +644,7 @@ impl Events {
         core::mem::swap(&mut self.arena, &mut self.spare);
         self.arena.clear();
         self.pending.clear();
-        self.counts.fill(0);
+        self.counts.fill((0, 0));
         for event in self.carried.drain(..) {
             match self.arena.copied(&self.spare, event.path) {
                 Some(path) if self.pending.len() < self.pending.capacity() => {

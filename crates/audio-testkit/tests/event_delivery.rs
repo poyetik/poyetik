@@ -2,7 +2,7 @@
 //! events, capacities and overflows, at two engine blocks, a plan renders the samples and
 //! delivers the events, in order, that the testkit's reference delivers
 //! ([`audio_testkit::cascade::limited`], decisions 4 and 19 of `spec/engine-design.md`), and
-//! counts the same deferrals and drops, from the first block of a fresh plan without the heap;
+//! counts the same deferrals, drops and overloads, from the first block of a fresh plan without the heap;
 //! a cable may end on a box's parameter, its level ([`audio_testkit::cascade::LEVEL`]), whose
 //! events the plan delivers as changes of it at their frames, counted as any box event and
 //! never given to the box's bodies (decision 4, "Events into a parameter").
@@ -356,8 +356,9 @@ mod tests {
             .collect()
     }
 
-    /// A case of the law: a graph, its host events, a capacity and an overflow.
-    type Case = (Vec<TestBox>, Vec<Event>, u32, bool);
+    /// A case of the law: a graph, its host events, a capacity, an overflow and, if any, a
+    /// longest deferral of a few frames, short enough to overload.
+    type Case = (Vec<TestBox>, Vec<Event>, u32, bool, Option<u8>);
 
     /// Random cases over `frames` frames.
     fn cases(frames: u64) -> impl Strategy<Value = Case> {
@@ -390,45 +391,63 @@ mod tests {
                     })
                     .collect::<Vec<_>>()
             });
-            let events = vec((0..frames, 0..count, 0..2_u8, 1..=4_u8), 0..=6).prop_map(|drawn| {
-                let mut events: Vec<Event> = drawn
-                    .into_iter()
-                    .map(|(frame, to, inlet, value)| Event {
-                        frame,
-                        to,
-                        inlet,
-                        value: f64::from(value),
-                    })
-                    .collect();
-                // In frame order, the host's order kept within a frame.
-                events.sort_by_key(|event| event.frame);
-                events
-            });
-            (boxes, events, 1..=4_u32, proptest::bool::ANY)
+            // Up to sixteen events on up to three frames, so that a frame's events burst past its
+            // capacity and a short deferral overloads.
+            let events = (
+                vec(0..frames, 1..=3),
+                vec((0..3_usize, 0..count, 0..2_u8, 1..=4_u8), 0..=16),
+            )
+                .prop_map(|(at, drawn)| {
+                    let mut events: Vec<Event> = drawn
+                        .into_iter()
+                        .map(|(place, to, inlet, value)| Event {
+                            frame: place
+                                .checked_rem(at.len())
+                                .and_then(|place| at.get(place))
+                                .copied()
+                                .unwrap_or_default(),
+                            to,
+                            inlet,
+                            value: f64::from(value),
+                        })
+                        .collect();
+                    // In frame order, the host's order kept within a frame.
+                    events.sort_by_key(|event| event.frame);
+                    events
+                });
+            (
+                boxes,
+                events,
+                1..=4_u32,
+                proptest::bool::ANY,
+                proptest::option::of(1..=2_u8),
+            )
         })
     }
 
-    /// What a case of the law showed: whether it deferred, whether it dropped, and whether
-    /// each broken delivery of [`broken`] would have failed it.
-    type Shown = (bool, bool, [bool; 2]);
+    /// What a case of the law showed: whether it deferred, whether it dropped, whether it
+    /// overloaded, and whether each broken delivery of [`broken`] would have failed it.
+    type Shown = (bool, bool, bool, [bool; 2]);
 
-    /// The deferrals and drops a plan reported, and the samples it rendered, channel by
+    /// The deferrals, drops and overloads a plan reported, and the samples it rendered, channel by
     /// channel, as the output box reads them.
-    type Rendered<'run> = ((u64, u64), &'run [Vec<f64>]);
+    type Rendered<'run> = ((u64, u64, u64), &'run [Vec<f64>]);
 
     /// The first way `rendered` differs from what `expected` says over `frames` frames, if
-    /// any: the counts of deferrals and drops, then, box by box, its sums, the fold of what its
+    /// any: the counts of deferrals, drops and overloads, then, box by box, its sums, the fold of what its
     /// ports received, in order, and its level, each by its bits.
     fn differs(
         expected: &Trace,
-        ((deferred, dropped), rendered): Rendered<'_>,
+        ((deferred, dropped, overloaded), rendered): Rendered<'_>,
         frames: u64,
     ) -> Option<String> {
-        if (deferred, dropped) != (expected.deferred, expected.dropped) {
+        if (deferred, dropped, overloaded)
+            != (expected.deferred, expected.dropped, expected.overloaded)
+        {
             return Some(format!(
-                "deferred and dropped {:?}, expected {:?}",
-                (deferred, dropped),
-                (expected.deferred, expected.dropped)
+                "deferred, dropped and overloaded {:?}, expected {:?}",
+                (deferred, dropped, overloaded),
+                (expected.deferred, expected.dropped, expected.overloaded)
             ));
         }
         let bits = |values: &[f64]| {
@@ -512,9 +531,12 @@ mod tests {
 
     /// The law on one case at the engine block `N`, over three blocks.
     fn law<const N: usize>(
-        (boxes, events, capacity, drops): &Case,
+        (boxes, events, capacity, drops, short): &Case,
     ) -> Result<Shown, TestCaseError> {
         let frames = u64::try_from(N.saturating_mul(3)).unwrap_or(u64::MAX);
+        // A few frames, or ten times the render, where no event is overloaded for its age or
+        // its backlog.
+        let longest = short.map_or(frames.saturating_mul(10), u64::from);
         let limit = Limit {
             capacity: u64::from(*capacity),
             overflow: if *drops {
@@ -522,6 +544,8 @@ mod tests {
             } else {
                 Overflow::Defer
             },
+            deferral: longest,
+            backlog: u64::from(*capacity).saturating_mul(longest),
         };
         let block = NonZeroU64::new(u64::try_from(N).unwrap_or(1)).unwrap_or(NonZeroU64::MIN);
         let expected = limited(boxes, events, frames, block, Some(limit))
@@ -531,9 +555,10 @@ mod tests {
         } else {
             EventOverflow::Defer
         };
-        // Ten times the render: no event is overloaded for its age.
-        let longest = frames
-            .saturating_mul(10_000_000)
+        // In microseconds: a whole number of frames at the law's rate, so that the plan
+        // defers at most `longest` frames.
+        let longest = longest
+            .saturating_mul(1_000_000)
             .checked_div(u64::from(HZ))
             .and_then(|micros| u32::try_from(micros).ok())
             .unwrap_or(u32::MAX);
@@ -576,27 +601,35 @@ mod tests {
         .map_err(|error| TestCaseError::fail(format!("{error:?}")))?;
         let report = plan.event_report();
         proptest::prop_assert_eq!(
-            (report.overloaded, report.refused, report.stopped),
-            (0, 0, 0),
-            "nothing overloaded, refused or stopped"
+            (report.refused, report.stopped),
+            (0, 0),
+            "nothing refused or stopped"
         );
-        let shown = ((report.deferred, report.dropped), rendered.as_slice());
+        let shown = (
+            (report.deferred, report.dropped, report.overloaded),
+            rendered.as_slice(),
+        );
         if let Some(difference) = differs(&expected, shown, frames) {
             return Err(TestCaseError::fail(difference));
         }
         proptest::prop_assert_eq!(operations, 0, "no heap operation");
         let caught = broken(boxes, events, frames, block, limit, &expected)?
             .map(|broken| differs(&broken, shown, frames).is_some());
-        Ok((report.deferred > 0, report.dropped > 0, caught))
+        Ok((
+            report.deferred > 0,
+            report.dropped > 0,
+            report.overloaded > 0,
+            caught,
+        ))
     }
 
     #[test]
     fn delivers_the_events_the_reference_delivers_at_each_engine_block() {
-        let shown: [core::cell::Cell<u32>; 4] = Default::default();
-        let mut runner = runner(256);
+        let shown: [core::cell::Cell<u32>; 5] = Default::default();
+        let mut runner = runner(1_024);
         let result = runner.run(&cases(48), |case| {
-            let (deferred_16, dropped_16, caught_16) = law::<16>(&case)?;
-            let (deferred_32, dropped_32, caught_32) = law::<32>(&(
+            let (deferred_16, dropped_16, overloaded_16, caught_16) = law::<16>(&case)?;
+            let (deferred_32, dropped_32, overloaded_32, caught_32) = law::<32>(&(
                 case.0.clone(),
                 case.1
                     .iter()
@@ -607,12 +640,14 @@ mod tests {
                     .collect(),
                 case.2,
                 case.3,
+                case.4,
             ))?;
             let [given_16, unset_16] = caught_16;
             let [given_32, unset_32] = caught_32;
             for (count, seen) in shown.iter().zip([
                 deferred_16 || deferred_32,
                 dropped_16 || dropped_32,
+                overloaded_16 || overloaded_32,
                 given_16 || given_32,
                 unset_16 || unset_32,
             ]) {
@@ -622,9 +657,51 @@ mod tests {
         });
         assert_eq!(result.map_err(|error| error.to_string()), Ok(()));
         // The regimes the law was written for, each reached by a share of the cases: deferrals,
-        // drops, and events into a level, which the law tells from each broken delivery of
+        // drops, overloads past a short deferral, and events into a level, which the law tells from each broken delivery of
         // them (given to the box's bodies, never set).
         let shown = shown.map(core::cell::Cell::into_inner);
         assert!(shown.iter().all(|&count| count >= 16), "{shown:?}");
+    }
+
+    /// The backlog shared across engine blocks (finding C02 of the deep review of block 4
+    /// part 3): A relays to X and B to Y, X running before Y; the host gives B eight events at
+    /// frame 3 and A six at frame 15, under a capacity of one box event a frame deferred at
+    /// most eight frames, a backlog of eight. Y defers seven from frame 3 and X five from frame
+    /// 15, none past the backlog of its frame, at every engine block; a backlog counting X's
+    /// carry past a block's end would overload Y's.
+    #[test]
+    fn bounds_each_frame_s_deferrals_alike_at_every_engine_block() {
+        let relay = |to: usize| TestBox {
+            sends: 1,
+            emits_every: None,
+            cables: vec![Cable { to, inlet: 0 }],
+        };
+        let still = TestBox {
+            sends: 0,
+            emits_every: None,
+            cables: Vec::new(),
+        };
+        let boxes = vec![relay(2), relay(3), still.clone(), still];
+        let host = |frame: u64, to: usize, count: u8| {
+            (1..=count).map(move |value| Event {
+                frame,
+                to,
+                inlet: 0,
+                value: f64::from(value),
+            })
+        };
+        let at = |scale: u64| -> Vec<Event> {
+            host(3_u64.saturating_mul(scale), 1, 8)
+                .chain(host(15_u64.saturating_mul(scale), 0, 6))
+                .collect()
+        };
+        let shown_16 =
+            law::<16>(&(boxes.clone(), at(1), 1, false, Some(8))).expect("as the reference");
+        let shown_32 = law::<32>(&(boxes, at(2), 1, false, Some(8))).expect("as the reference");
+        assert_eq!(
+            (shown_16.0, shown_16.2, shown_32.0, shown_32.2),
+            (true, false, true, false),
+            "deferred, nothing overloaded"
+        );
     }
 }

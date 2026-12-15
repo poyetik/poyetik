@@ -67,6 +67,7 @@ fn delivers_a_message_and_all_it_causes_before_the_next_cable_of_its_outlet() {
             deferred: 0,
             dropped: 0,
             unrendered: 0,
+            overloaded: 0,
         })
     );
 }
@@ -132,6 +133,7 @@ fn delivers_the_host_s_events_by_frame_and_in_its_order_within_one() {
             deferred: 0,
             dropped: 0,
             unrendered: 0,
+            overloaded: 0,
         })
     );
 }
@@ -160,6 +162,7 @@ fn delivers_what_a_box_emits_at_a_frame_before_the_boxes_after_it_compute_that_f
             deferred: 0,
             dropped: 0,
             unrendered: 0,
+            overloaded: 0,
         })
     );
 }
@@ -347,6 +350,7 @@ fn tells_traces_apart_by_the_bits_of_their_values() {
         deferred: 0,
         dropped: 0,
         unrendered: 0,
+        overloaded: 0,
     };
     assert_eq!(
         received(f64::NAN),
@@ -389,17 +393,116 @@ fn tells_traces_apart_by_the_bits_of_their_values() {
         },
         "a box more"
     );
-    for counts in [(1, 0, 0), (0, 1, 0), (0, 0, 1)] {
-        let (deferred, dropped, unrendered) = counts;
+    for counts in [(1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)] {
+        let (deferred, dropped, unrendered, overloaded) = counts;
         assert_ne!(
             trace(0.0_f64, 0.0_f64),
             Trace {
                 deferred,
                 dropped,
                 unrendered,
+                overloaded,
                 ..trace(0.0_f64, 0.0_f64)
             },
             "{counts:?}"
+        );
+    }
+}
+
+/// Decision 4's backlog, worked: boxes 0 and 1 relay the host's two events each to boxes 2
+/// and 3, all at frame 3, under a capacity of one box event a frame and a backlog of two.
+/// Box 2, first, takes 11 and defers 21 to frame 4; box 3 finds the frame full and defers 31,
+/// the second event deferred from frame 3, then overloads 41, the third; at frame 4, box 2
+/// takes 21 and box 3 defers 31 again, delivered at frame 5. The backlog counts every box's
+/// deferrals from a frame, so that the same events are lost at every block.
+#[test]
+fn overloads_past_the_backlog_of_the_frame_every_box_defers_from() {
+    let boxes = [
+        relay(1, &[(2, 0)]),
+        relay(1, &[(3, 0)]),
+        relay(0, &[]),
+        relay(0, &[]),
+    ];
+    let host = [
+        event(3, 0, 0, 1.0),
+        event(3, 0, 0, 2.0),
+        event(3, 1, 0, 3.0),
+        event(3, 1, 0, 4.0),
+    ];
+    let limit = Some(Limit {
+        capacity: 1,
+        overflow: Overflow::Defer,
+        deferral: 8,
+        backlog: 2,
+    });
+    for frames_a_block in [1, 2, 3, 4, 5, 8] {
+        assert_eq!(
+            limited(&boxes, &host, 8, block(frames_a_block), limit),
+            Ok(Trace {
+                received: vec![
+                    vec![at(3, 0, 1.0), at(3, 0, 2.0)],
+                    vec![at(3, 0, 3.0), at(3, 0, 4.0)],
+                    vec![at(3, 0, 11.0), at(4, 0, 21.0)],
+                    vec![at(5, 0, 31.0)],
+                ],
+                samples: samples(&[
+                    &[
+                        0.0_f64, 0.0_f64, 0.0_f64, 3.0_f64, 3.0_f64, 3.0_f64, 3.0_f64, 3.0_f64
+                    ],
+                    &[
+                        0.0_f64, 0.0_f64, 0.0_f64, 7.0_f64, 7.0_f64, 7.0_f64, 7.0_f64, 7.0_f64
+                    ],
+                    &[
+                        0.0_f64, 0.0_f64, 0.0_f64, 11.0_f64, 32.0_f64, 32.0_f64, 32.0_f64, 32.0_f64
+                    ],
+                    &[
+                        0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 31.0_f64, 31.0_f64, 31.0_f64
+                    ],
+                ]),
+                deferred: 3,
+                dropped: 0,
+                unrendered: 0,
+                overloaded: 1,
+            }),
+            "{frames_a_block} frames a block"
+        );
+    }
+}
+
+/// Decision 4's longest deferral, worked: box 0 relays the host's four events at frame 0 to
+/// box 1, under a capacity of one box event a frame and at most two deferrals: box 1 takes
+/// 11 at frame 0, 21 at frame 1 and 31 at frame 2, and 41, deferred a third time, is
+/// overloaded.
+#[test]
+fn overloads_an_event_deferred_once_past_the_longest_deferral() {
+    let boxes = [relay(1, &[(1, 0)]), relay(0, &[])];
+    let host = [
+        event(0, 0, 0, 1.0),
+        event(0, 0, 0, 2.0),
+        event(0, 0, 0, 3.0),
+        event(0, 0, 0, 4.0),
+    ];
+    let limit = Some(Limit {
+        capacity: 1,
+        overflow: Overflow::Defer,
+        deferral: 2,
+        backlog: u64::MAX,
+    });
+    for frames_a_block in [1, 2, 3, 4] {
+        assert_eq!(
+            limited(&boxes, &host, 4, block(frames_a_block), limit),
+            Ok(Trace {
+                received: vec![
+                    vec![at(0, 0, 1.0), at(0, 0, 2.0), at(0, 0, 3.0), at(0, 0, 4.0)],
+                    vec![at(0, 0, 11.0), at(1, 0, 21.0), at(2, 0, 31.0)],
+                ],
+                samples: samples(&[&[10.0_f64; 4], &[11.0_f64, 32.0_f64, 63.0_f64, 63.0_f64]]),
+                deferred: 5,
+                dropped: 0,
+                unrendered: 0,
+                overloaded: 1,
+            }),
+            "{frames_a_block} frames a block"
         );
     }
 }
@@ -416,6 +519,8 @@ fn defers_a_frame_s_box_events_past_its_capacity_before_the_next_frame_s_host_ev
         Some(Limit {
             capacity: 1,
             overflow,
+            deferral: u64::MAX,
+            backlog: u64::MAX,
         })
     };
     for frames_a_block in [1, 2, 3] {
@@ -436,6 +541,7 @@ fn defers_a_frame_s_box_events_past_its_capacity_before_the_next_frame_s_host_ev
                 deferred: 1,
                 dropped: 0,
                 unrendered: 0,
+                overloaded: 0,
             }),
             "deferred, {frames_a_block}"
         );
@@ -455,6 +561,7 @@ fn defers_a_frame_s_box_events_past_its_capacity_before_the_next_frame_s_host_ev
                 deferred: 0,
                 dropped: 1,
                 unrendered: 0,
+                overloaded: 0,
             }),
             "dropped, {frames_a_block}"
         );
@@ -466,6 +573,7 @@ fn defers_a_frame_s_box_events_past_its_capacity_before_the_next_frame_s_host_ev
                 deferred: 1,
                 dropped: 0,
                 unrendered: 1,
+                overloaded: 0,
             }),
             "deferred past the render, {frames_a_block}"
         );
@@ -507,7 +615,12 @@ fn defers_and_drops_alike_at_every_block() {
         } else {
             Overflow::Defer
         };
-        let limit = Some(Limit { capacity, overflow });
+        let limit = Some(Limit {
+            capacity,
+            overflow,
+            deferral: u64::MAX,
+            backlog: u64::MAX,
+        });
         let frames = 24;
         let alone = limited(&boxes, &events, frames, block(1), limit).expect("a forward graph");
         for frames_a_block in [2_u64, 3, 5, 8, 16, 64] {
@@ -524,6 +637,8 @@ fn defers_and_drops_alike_at_every_block() {
         let unlimited = Some(Limit {
             capacity: u64::MAX,
             overflow,
+            deferral: u64::MAX,
+            backlog: u64::MAX,
         });
         assert_eq!(
             limited(&boxes, &events, frames, block(5), unlimited),
@@ -565,6 +680,7 @@ fn receives_an_event_into_a_box_s_level_without_summing_or_relaying_it() {
         deferred: 0,
         dropped: 0,
         unrendered: 0,
+        overloaded: 0,
     };
     assert_eq!(
         reference(&boxes, &host, 2),
@@ -586,6 +702,8 @@ fn receives_an_event_into_a_box_s_level_without_summing_or_relaying_it() {
                 Some(Limit {
                     capacity: 2,
                     overflow: Overflow::Defer,
+                    deferral: u64::MAX,
+                    backlog: u64::MAX,
                 })
             ),
             Ok(Trace {
@@ -602,6 +720,7 @@ fn receives_an_event_into_a_box_s_level_without_summing_or_relaying_it() {
                 deferred: 1,
                 dropped: 0,
                 unrendered: 0,
+                overloaded: 0,
             }),
             "the level's event counted, {frames_a_block}"
         );

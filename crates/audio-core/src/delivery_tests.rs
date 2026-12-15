@@ -177,7 +177,12 @@ type Admission = (Vec<(usize, f64)>, Vec<(u64, u16)>, EventReport);
 /// The admission of `mine` over frames 10 to 13 under `limits`, with `carried` held before:
 /// the arrivals as (offset, value), the events carried past the block as (frame, zeros), and
 /// the report.
-fn admitted(arena: &Arena, mine: &[Queued], limits: Limits, counts: &mut [u64; 3]) -> Admission {
+fn admitted(
+    arena: &Arena,
+    mine: &[Queued],
+    limits: Limits,
+    counts: &mut [(u64, u64); 3],
+) -> Admission {
     let mut taken = Admitted {
         arrivals: Vec::with_capacity(16),
         causes: Vec::with_capacity(16),
@@ -235,7 +240,7 @@ fn defers_past_the_capacity_to_the_next_frame_first() {
         event(10, paths[2], 3.0),
         event(11, paths[3], 4.0),
     ];
-    let mut counts = [0, 1, 0];
+    let mut counts = [(0, 0), (1, 0), (0, 0)];
     let (arrivals, carried, report) =
         admitted(&arena, &mine, limits(2, EventOverflow::Defer), &mut counts);
     // The third, deferred to 11, comes first there and fills it: the fourth goes on to 12.
@@ -244,7 +249,7 @@ fn defers_past_the_capacity_to_the_next_frame_first() {
         [(0, 1.0_f64), (0, 2.0_f64), (1, 3.0_f64), (2, 4.0_f64)]
     );
     assert_eq!(carried, []);
-    assert_eq!(counts, [2, 2, 1]);
+    assert_eq!(counts, [(2, 1), (2, 1), (1, 0)]);
     assert_eq!(
         (report.deferred, report.dropped, report.overloaded),
         (2, 0, 0)
@@ -262,7 +267,7 @@ fn drops_past_the_capacity_when_the_patch_says_so() {
         event(10, paths[1], 2.0),
         event(10, paths[2], 3.0),
     ];
-    let mut counts = [0; 3];
+    let mut counts = [(0, 0); 3];
     let (arrivals, carried, report) =
         admitted(&arena, &mine, limits(1, EventOverflow::Drop), &mut counts);
     assert_eq!(arrivals, [(0, 1.0_f64)]);
@@ -288,7 +293,7 @@ fn counts_no_host_event_against_the_capacity() {
         host(10, paths[1], 2.0_f64),
         event(10, paths[2], 3.0),
     ];
-    let mut counts = [0; 3];
+    let mut counts = [(0, 0); 3];
     let (arrivals, _, report) =
         admitted(&arena, &mine, limits(0, EventOverflow::Drop), &mut counts);
     assert_eq!(
@@ -298,7 +303,7 @@ fn counts_no_host_event_against_the_capacity() {
     );
     assert_eq!(
         (counts, report.dropped),
-        ([0; 3], 1),
+        ([(0, 0); 3], 1),
         "the box event dropped"
     );
 }
@@ -323,7 +328,7 @@ fn merges_the_deferred_with_a_frame_s_own_in_order() {
         },
         event(11, paths[3], 4.0),
     ];
-    let mut counts = [0; 3];
+    let mut counts = [(0, 0); 3];
     let (arrivals, carried, report) =
         admitted(&arena, &mine, limits(1, EventOverflow::Defer), &mut counts);
     assert_eq!(arrivals, [(0, 1.0_f64), (1, 3.0_f64), (2, 2.0_f64)]);
@@ -349,7 +354,7 @@ fn delivers_the_deferred_before_a_later_frame_s_own() {
         event(10, paths[1], 2.0),
         event(12, paths[2], 3.0),
     ];
-    let mut counts = [0; 3];
+    let mut counts = [(0, 0); 3];
     let (arrivals, carried, report) =
         admitted(&arena, &mine, limits(1, EventOverflow::Defer), &mut counts);
     assert_eq!(
@@ -364,7 +369,7 @@ fn carries_past_the_block_what_its_last_frame_defers() {
     let (arena, paths) = host_paths();
     // Two at 12, the block's last frame, of capacity 1: one carried to 13.
     let mine = [event(12, paths[0], 1.0), event(12, paths[1], 2.0)];
-    let mut counts = [0; 3];
+    let mut counts = [(0, 0); 3];
     let (arrivals, carried, report) =
         admitted(&arena, &mine, limits(1, EventOverflow::Defer), &mut counts);
     assert_eq!((arrivals, carried), (vec![(2, 1.0_f64)], vec![(13, 1)]));
@@ -382,7 +387,7 @@ fn takes_the_event_deferred_more_often_first() {
         },
         event(12, paths[2], 1.0),
     ];
-    let mut counts = [0; 3];
+    let mut counts = [(0, 0); 3];
     let (arrivals, carried, report) =
         admitted(&arena, &mine, limits(1, EventOverflow::Defer), &mut counts);
     assert_eq!((arrivals, carried), (vec![(2, 2.0_f64)], vec![(13, 1)]));
@@ -397,7 +402,7 @@ fn overloads_past_the_maximum_deferral() {
         zeros: 2,
         ..event(10, paths[3], 2.0)
     }];
-    let mut counts = [0; 3];
+    let mut counts = [(0, 0); 3];
     let (arrivals, carried, report) =
         admitted(&arena, &mine, limits(0, EventOverflow::Defer), &mut counts);
     assert_eq!((arrivals, carried), (vec![], vec![]));
@@ -414,7 +419,7 @@ fn overloads_past_the_backlog() {
         .take(6)
         .map(|&path| event(10, path, 1.0))
         .collect();
-    let mut counts = [0; 3];
+    let mut counts = [(0, 0); 3];
     let wide = Limits {
         deferral: 100,
         ..limits(0, EventOverflow::Defer)
@@ -422,6 +427,25 @@ fn overloads_past_the_backlog() {
     let (arrivals, carried, report) = admitted(&arena, &mine, wide, &mut counts);
     assert_eq!((arrivals, carried), (vec![], vec![(13, 3); 4]));
     assert_eq!((report.deferred, report.overloaded), (12, 2));
+    assert_eq!(counts, [(0, 4); 3], "the backlog deferred from each frame");
+}
+
+#[test]
+fn counts_the_backlog_of_a_frame_with_the_deferrals_of_earlier_boxes() {
+    let (arena, paths) = host_paths();
+    // Earlier boxes deferred three from frame 10, a backlog of 4: of this box's two at 10,
+    // one is deferred, the backlog's last, and the other overloaded; the deferred one goes
+    // on, alone at 11 and 12, and is carried, deferred three times.
+    let mine = [event(10, paths[0], 1.0), event(10, paths[1], 2.0)];
+    let mut counts = [(0, 3), (0, 0), (0, 0)];
+    let wide = Limits {
+        deferral: 100,
+        ..limits(0, EventOverflow::Defer)
+    };
+    let (arrivals, carried, report) = admitted(&arena, &mine, wide, &mut counts);
+    assert_eq!((arrivals, carried), (vec![], vec![(13, 3)]));
+    assert_eq!((report.deferred, report.overloaded), (3, 1));
+    assert_eq!(counts, [(0, 4), (0, 1), (0, 1)]);
 }
 
 #[test]
