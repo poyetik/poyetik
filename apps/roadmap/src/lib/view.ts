@@ -1,3 +1,4 @@
+import { failure } from "./failure.ts";
 import { blockLabel, cardBlocks, COLUMNS, currentStepIndex, parseBoardBytes, withStatus, type Board, type Card, type ColumnId, type StepWithStatus } from "./board.ts";
 
 /** A step prepared for display, with its 1-based number in the card, which a block's list cannot count alone. */
@@ -82,7 +83,7 @@ export interface BoardView {
   readonly title: string;
   /** The columns, in the order of `COLUMNS`, which the page keeps at every width. */
   readonly columns: readonly ColumnView[];
-  /** Date of the most recent card update, or null if the board is empty. */
+  /** Date of the most recent card update, of either board when the page shows two, or null if the page shows no card. */
   readonly lastUpdated: string | null;
 }
 
@@ -161,8 +162,8 @@ function columnCards(placed: readonly Placed[], column: ColumnId): Placed[] {
  * columns, the page stacks them in that order, the order Tab reaches them in.
  *
  * Given a second board (`extra`), the page shows its cards too, after the board's in each column,
- * each card with its origin; the title is the board's. Without one, no card has an origin, and the
- * view is the board's alone.
+ * each card with its origin; the title is the board's, and the date of the last update is the most
+ * recent of both boards' cards. Without one, no card has an origin, and the view is the board's alone.
  */
 export function toView(board: Board, extra?: Board): BoardView {
   const placed: Placed[] =
@@ -197,7 +198,7 @@ export function pageView(board: Uint8Array, extra: Uint8Array | null): BoardView
   try {
     second = parseBoardBytes(extra);
   } catch (error) {
-    throw new Error(`the second board file is not one the roadmap CLI writes: ${String(error)}`, { cause: error });
+    throw new Error(`the second board file is not one the roadmap CLI writes: ${failure(error)}`, { cause: error });
   }
   return toView(own, second);
 }

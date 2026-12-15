@@ -25,7 +25,9 @@ export default defineConfig({
   // then serves the page; the second and third serve the other two, built by then.
   webServer: [
     {
-      command: `pnpm build && ASTRO_TELEMETRY_DISABLED=1 astro build --config astro.fixture.config.mjs && ASTRO_TELEMETRY_DISABLED=1 astro build --config astro.extra.config.mjs && ASTRO_TELEMETRY_DISABLED=1 astro preview --port ${String(PORT)} --ignore-lock`,
+      // `env -u`: the page the checks build is the public board alone, whatever the shell exports
+      // (e2e/board.spec.ts, "whatever the shell exports").
+      command: `env -u ROADMAP_EXTRA_BOARD pnpm build && ASTRO_TELEMETRY_DISABLED=1 astro build --config astro.fixture.config.mjs && ASTRO_TELEMETRY_DISABLED=1 astro build --config astro.extra.config.mjs && ASTRO_TELEMETRY_DISABLED=1 astro preview --port ${String(PORT)} --ignore-lock`,
       url: BASE_URL,
       reuseExistingServer: false,
     },

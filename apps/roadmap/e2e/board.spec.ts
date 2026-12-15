@@ -386,3 +386,14 @@ test("draws a visible focus ring on every keyboard-focused toggle", async ({ pag
     expect(contrast(channels(ring.color), channels(ring.background))).toBeGreaterThanOrEqual(3);
   }
 });
+
+// The checks build the page with `pnpm build`, which reads ROADMAP_EXTRA_BOARD: one exported in
+// the shell would have the checks test a page of two boards and leave the second board's cards in
+// dist/. The web server's command unsets it, and this test holds that whatever the shell exports.
+// Its positive control is e2e/extra.spec.ts, which finds these attributes on the page of two boards.
+test("shows the board's cards alone, none marked with an origin, whatever the shell exports", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("li.card")).toHaveCount(view.columns.flatMap((column) => column.cards).length);
+  await expect(page.locator("li.card[data-origin]")).toHaveCount(0);
+  await expect(page.locator(".tag.origin")).toHaveCount(0);
+});

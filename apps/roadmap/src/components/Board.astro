@@ -46,6 +46,7 @@ const { view } = Astro.props;
           <details class="card-toggle">
             <summary>
               <h3>{card.title}</h3>
+              {/* The origin badge wears the milestone tag's style on purpose: one look for the tags of a card's line. */}
               {card.origin !== null && [" ", <span class="tag milestone origin">{ORIGIN_LABELS[card.origin]}</span>]}
               {column.id === "doing" && card.steps.length > 0 && (
                 <span class="progress">

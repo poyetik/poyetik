@@ -291,7 +291,7 @@ describe("pageView", () => {
     } catch (error) {
       thrown = error;
     }
-    expect(thrown).toStrictEqual(new Error("the second board file is not one the roadmap CLI writes: UnwrittenBoardError: not UTF-8 text"));
+    expect(thrown).toStrictEqual(new Error("the second board file is not one the roadmap CLI writes: not UTF-8 text"));
     expect(Reflect.get(Object(thrown), "cause")).toStrictEqual(new UnwrittenBoardError("not UTF-8 text"));
   });
 });

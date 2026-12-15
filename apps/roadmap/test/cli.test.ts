@@ -3,7 +3,8 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseBoard, serializeBoard, type Board } from "../src/lib/board.ts";
 import { TIME_ZONES, offsetOf } from "./matrix.ts";
-import { HELP, exitAfterStreamFailure, failure, guardStreams, localDate, run, type ErrorSource, type Io, UsageError } from "../src/cli/cli.ts";
+import { failure } from "../src/lib/failure.ts";
+import { HELP, exitAfterStreamFailure, guardStreams, localDate, run, type ErrorSource, type Io, UsageError } from "../src/cli/cli.ts";
 
 /** An empty board titled "Project", as a board file holds one. */
 const EMPTY: Board = { version: 1, title: "Project", nextId: 1, cards: [] };

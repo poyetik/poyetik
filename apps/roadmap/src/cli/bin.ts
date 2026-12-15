@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { BoardError } from "../lib/board.ts";
-import { exitAfterStreamFailure, failure, guardStreams, localDate, run } from "./cli.ts";
+import { failure } from "../lib/failure.ts";
+import { exitAfterStreamFailure, guardStreams, localDate, run } from "./cli.ts";
 import { replaceFile } from "./files.ts";
 
 /** The board file named by the environment, when `ROADMAP_FILE` is set (tests, other boards). */
