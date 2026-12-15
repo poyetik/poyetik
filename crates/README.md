@@ -4,7 +4,7 @@ The **two libraries** (the audio library and the visual library) and the project
 
 | Crate | Contents |
 |---|---|
-| `audio-core` | Box contract and its types across a module boundary, strong types, the math layer (the sample type, binary64 or binary32, and its math functions), the deterministic plan and its execution modes, the output stage with its true-peak limiter, the settings a host states (`no_std`, no `unsafe`) |
+| `audio-core` | Box contract and its types across a module boundary, strong types, the math layer (the sample type, binary64 or binary32, and its math functions), the deterministic plan, its execution modes and its delivery of events, the output stage with its true-peak limiter, the settings a host states (`no_std`, no `unsafe`) |
 | `audio-boxes` | The boxes (`osc~`, `dac~`), each written once for both precisions, and their registry (`no_std`, no `unsafe`, no math function but the math layer's) |
 | `audio-battery` | The fingerprint battery (`spec/engine-design.md`, decision 29): the shared test matrix, the parameter sets and special inputs every box is tried with, and the fingerprint of a box type's outputs over them, which `audio-cli` records and the box laws share (no `unsafe`) |
 | `audio-testkit` | Test bench, for tests only: the laws every registered box must respect, and the objective measurements of a signal (`spec/measurements.md`), and a reference for the order of events (no `unsafe`) |

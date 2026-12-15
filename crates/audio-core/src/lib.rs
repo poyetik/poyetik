@@ -3,7 +3,9 @@
 //! true-peak limiter, the settings a host states, the types of the box contract across a
 //! module boundary (`spec/box-contract.md`), in its `host` module, a store of the box
 //! types a host loads at run time ([`Store`]), and the changes of a box's parameters a plan
-//! applies, each at its frame, ramped along its parameter's kind ([`Change`], [`Ramp`]).
+//! applies, each at its frame, ramped along its parameter's kind ([`Change`], [`Ramp`]), and
+//! the delivery of events down cables of events, a frame admitting at most its capacity of box
+//! events ([`HostEvent`], [`Delivery`], [`EventReport`]).
 //!
 //! The engine computes in binary64 by default and in binary32 as a host setting
 //! ([`Precision`]): the plan and every box are generic over the [`Sample`] type, the
@@ -18,7 +20,7 @@
 //!
 //! Natively, every public function that does float work, building, processing, rendering,
 //! limiting or setting the limiter (among them `Plan::build`, `Plan::process`,
-//! `Plan::process_changes`, `Renderer`,
+//! `Plan::process_changes`, `Plan::process_with`, `Plan::build_with`, `Renderer`,
 //! `OutputStage::apply`, `OutputStage::apply_narrowing`, `OutputStage::limited`,
 //! `OutputStage::set_limiter`, `OutputStage::set_protected`, `TruePeakLimiter::new`,
 //! `TruePeakLimiter::set` and `Detector::coefficients`),
@@ -40,6 +42,7 @@ extern crate alloc;
 
 mod abi;
 mod block;
+mod delivery;
 mod description;
 mod drive;
 mod error;
@@ -67,6 +70,10 @@ mod store;
 mod subnormals;
 
 pub use block::{BLOCK_SIZE, Block, MAX_ENGINE_BLOCK, NAMED_ENGINE_BLOCK};
+pub use delivery::{
+    CEILING_BYTES, Delivery, EventCapacity, EventOverflow, EventReport, HostEvent,
+    MAXIMUM_DEFERRAL_MICROSECONDS, QUEUED_EVENT_BYTES,
+};
 pub use description::PortKind;
 pub use drive::{Change, EventQuantum, ParamRef};
 pub use error::CoreError;

@@ -1,0 +1,458 @@
+//! Tests of the delivery of events: the order of paths, the capacity, and a box's admission,
+//! each against values worked by hand.
+
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cmp::Ordering;
+
+use super::{
+    Admitted, Arena, Delivery, EventCapacity, EventOverflow, EventReport, Limits, Queued, admit,
+    cause_of,
+};
+use crate::host::Raw as _;
+use crate::{Binary64, CEILING_BYTES, Cause, Sent};
+
+#[test]
+fn orders_paths_by_their_steps_from_the_root() {
+    let mut arena = Arena::with_room(16);
+    let first = arena.host(0).expect("room");
+    let second = arena.host(1).expect("room");
+    let own = arena.own(0, 0).expect("room");
+    let to_one = arena.sent(first, 0, 1).expect("room");
+    let to_two = arena.sent(first, 1, 0).expect("room");
+    let deep = arena.sent(to_one, 0, 0).expect("room");
+    let late = arena.sent(second, 0, 0).expect("room");
+    // Host events by their place, every host cascade before to_one box's own emission.
+    assert_eq!(arena.order(first, second), Ordering::Less, "host places");
+    assert_eq!(arena.order(second, own), Ordering::Less, "own after host");
+    // A send's place first, then its cable's.
+    assert_eq!(
+        arena.order(to_one, to_two),
+        Ordering::Less,
+        "send 0 cable 1 before send 1 cable 0"
+    );
+    // A path before every path it opens, and to_one deep one by its topmost difference.
+    assert_eq!(
+        arena.order(first, to_one),
+        Ordering::Less,
+        "to_one cause before its sends"
+    );
+    assert_eq!(
+        arena.order(to_one, deep),
+        Ordering::Less,
+        "to_one cause before its sends' sends"
+    );
+    assert_eq!(
+        arena.order(deep, to_two),
+        Ordering::Less,
+        "the topmost difference decides"
+    );
+    assert_eq!(
+        arena.order(to_two, deep),
+        Ordering::Greater,
+        "and both ways"
+    );
+    assert_eq!(
+        arena.order(deep, late),
+        Ordering::Less,
+        "the root decides first"
+    );
+    assert_eq!(arena.order(late, deep), Ordering::Greater, "both ways");
+    assert_eq!(arena.order(deep, deep), Ordering::Equal, "itself");
+}
+
+#[test]
+fn keeps_a_copied_path_s_order() {
+    let mut old = Arena::with_room(8);
+    let root = old.host(3).expect("room");
+    let one = old.sent(root, 1, 0).expect("room");
+    let leaf = old.sent(one, 0, 2).expect("room");
+    let mut new = Arena::with_room(8);
+    let copy = new.copied(&old, leaf).expect("room");
+    let other = new.host(3).expect("room");
+    let below = new.sent(other, 1, 0).expect("room");
+    let sibling = new.sent(below, 0, 1).expect("room");
+    let after = new.sent(below, 0, 3).expect("room");
+    assert_eq!(
+        new.order(copy, sibling),
+        Ordering::Greater,
+        "cable 2 after cable 1"
+    );
+    assert_eq!(
+        new.order(copy, after),
+        Ordering::Less,
+        "cable 2 before cable 3"
+    );
+    assert_eq!(
+        new.order(below, copy),
+        Ordering::Less,
+        "its cause, made apart, before it"
+    );
+    assert_eq!(new.entries.len(), 7, "three steps copied");
+}
+
+#[test]
+fn refuses_an_entry_past_its_room() {
+    let mut arena = Arena::with_room(2);
+    let root = arena.host(0).expect("room");
+    assert!(arena.sent(root, 0, 0).is_some(), "the second");
+    assert_eq!(arena.sent(root, 0, 1), None, "the third");
+    arena.clear();
+    assert!(arena.host(0).is_some(), "room again once cleared");
+    let mut small = Arena::with_room(1);
+    assert_eq!(
+        small.copied(&arena, 0).map(|_| ()),
+        Some(()),
+        "a root copied"
+    );
+    assert_eq!(small.copied(&arena, 0), None, "no room for a second");
+}
+
+#[test]
+fn takes_its_capacity_from_the_worst_case_or_the_patch() {
+    let auto = Delivery::default();
+    assert_eq!(
+        Delivery::of(
+            EventCapacity::Auto {
+                ceiling: CEILING_BYTES
+            },
+            EventOverflow::Defer,
+            1_000
+        ),
+        auto,
+        "the default, written out"
+    );
+    assert_eq!(auto.capacity_for(0), 0, "no box event, no capacity");
+    assert_eq!(auto.capacity_for(37), 37, "the worst case");
+    assert_eq!(
+        auto.capacity_for(1_024),
+        1_024,
+        "the ceiling's, 32 KiB of 32 bytes"
+    );
+    assert_eq!(auto.capacity_for(1_025), 1_024, "capped");
+    assert_eq!(auto.capacity_for(u64::MAX), 1_024, "capped, however large");
+    let small = Delivery {
+        capacity: EventCapacity::Auto { ceiling: 100 },
+        ..auto
+    };
+    assert_eq!(small.capacity_for(9), 3, "100 bytes hold three");
+    let fixed = Delivery {
+        capacity: EventCapacity::Fixed(5),
+        ..auto
+    };
+    assert_eq!(
+        (fixed.capacity_for(0), fixed.capacity_for(9)),
+        (5, 5),
+        "fixed"
+    );
+    // 1 ms, rounded up: 48 frames at 48 kHz, 45 at 44.1 kHz, 1 at 8 kHz's 8.
+    for (hz, frames) in [
+        (48_000, 48),
+        (44_100, 45),
+        (8_000, 8),
+        (384_000, 384),
+        (999, 1),
+    ] {
+        assert_eq!(auto.deferral_frames(hz), frames, "{hz} Hz");
+    }
+}
+
+/// A box event to box 0 at `frame`, of path `path` and value `value`.
+fn event(frame: u64, path: u32, value: f64) -> Queued {
+    Queued {
+        frame,
+        value: Binary64::new(value),
+        path,
+        to: 0,
+        inlet: 0,
+        zeros: 0,
+        host: false,
+    }
+}
+
+/// An admission's arrivals as (offset, value), the events carried past the block as (frame,
+/// zeros), and its report.
+type Admission = (Vec<(usize, f64)>, Vec<(u64, u16)>, EventReport);
+
+/// The admission of `mine` over frames 10 to 13 under `limits`, with `carried` held before:
+/// the arrivals as (offset, value), the events carried past the block as (frame, zeros), and
+/// the report.
+fn admitted(arena: &Arena, mine: &[Queued], limits: Limits, counts: &mut [u64; 3]) -> Admission {
+    let mut taken = Admitted {
+        arrivals: Vec::with_capacity(16),
+        causes: Vec::with_capacity(16),
+    };
+    let (mut later, mut next, mut carried) = (
+        Vec::with_capacity(16),
+        Vec::with_capacity(16),
+        Vec::with_capacity(16),
+    );
+    let mut report = EventReport::default();
+    admit(
+        arena,
+        mine,
+        (10, 13),
+        counts,
+        limits,
+        &mut taken,
+        (&mut later, &mut next, &mut carried),
+        &mut report,
+    );
+    (
+        taken
+            .arrivals
+            .iter()
+            .map(|arrival| (arrival.offset(), arrival.value().raw()))
+            .collect(),
+        carried
+            .iter()
+            .map(|event| (event.frame, event.zeros))
+            .collect(),
+        report,
+    )
+}
+
+/// Limits of capacity `capacity`, overflow `overflow`, deferral 2 frames and a backlog of 4.
+const fn limits(capacity: u64, overflow: EventOverflow) -> Limits {
+    Limits {
+        capacity,
+        overflow,
+        deferral: 2,
+        backlog: 4,
+    }
+}
+
+#[test]
+fn defers_past_the_capacity_to_the_next_frame_first() {
+    let mut arena = Arena::with_room(16);
+    let paths: Vec<u32> = (0..4)
+        .map(|place| arena.host(place).expect("room"))
+        .collect();
+    // Three at frame 10, one at 11; a capacity of 2, an earlier box having taken one at 11.
+    let mine = [
+        event(10, paths[0], 1.0),
+        event(10, paths[1], 2.0),
+        event(10, paths[2], 3.0),
+        event(11, paths[3], 4.0),
+    ];
+    let mut counts = [0, 1, 0];
+    let (arrivals, carried, report) =
+        admitted(&arena, &mine, limits(2, EventOverflow::Defer), &mut counts);
+    // The third, deferred to 11, comes first there and fills it: the fourth goes on to 12.
+    assert_eq!(
+        arrivals,
+        [(0, 1.0_f64), (0, 2.0_f64), (1, 3.0_f64), (2, 4.0_f64)]
+    );
+    assert_eq!(carried, []);
+    assert_eq!(counts, [2, 2, 1]);
+    assert_eq!(
+        (report.deferred, report.dropped, report.overloaded),
+        (2, 0, 0)
+    );
+}
+
+#[test]
+fn drops_past_the_capacity_when_the_patch_says_so() {
+    let mut arena = Arena::with_room(16);
+    let paths: Vec<u32> = (0..3)
+        .map(|place| arena.host(place).expect("room"))
+        .collect();
+    let mine = [
+        event(10, paths[0], 1.0),
+        event(10, paths[1], 2.0),
+        event(10, paths[2], 3.0),
+    ];
+    let mut counts = [0; 3];
+    let (arrivals, carried, report) =
+        admitted(&arena, &mine, limits(1, EventOverflow::Drop), &mut counts);
+    assert_eq!(arrivals, [(0, 1.0_f64)]);
+    assert_eq!(carried, []);
+    assert_eq!(
+        (report.deferred, report.dropped, report.overloaded),
+        (0, 2, 0)
+    );
+}
+
+#[test]
+fn counts_no_host_event_against_the_capacity() {
+    let mut arena = Arena::with_room(16);
+    let paths: Vec<u32> = (0..3)
+        .map(|place| arena.host(place).expect("room"))
+        .collect();
+    let host = |frame, path, value| Queued {
+        host: true,
+        ..event(frame, path, value)
+    };
+    let mine = [
+        host(10, paths[0], 1.0_f64),
+        host(10, paths[1], 2.0_f64),
+        event(10, paths[2], 3.0),
+    ];
+    let mut counts = [0; 3];
+    let (arrivals, _, report) =
+        admitted(&arena, &mine, limits(0, EventOverflow::Drop), &mut counts);
+    assert_eq!(
+        arrivals,
+        [(0, 1.0_f64), (0, 2.0_f64)],
+        "the host's, past a capacity of 0"
+    );
+    assert_eq!(
+        (counts, report.dropped),
+        ([0; 3], 1),
+        "the box event dropped"
+    );
+}
+
+#[test]
+fn merges_the_deferred_with_a_frame_s_own_in_order() {
+    let mut arena = Arena::with_room(16);
+    let paths: Vec<u32> = (0..4)
+        .map(|place| arena.host(place).expect("room"))
+        .collect();
+    // Capacity 1: at 10, path 2 is deferred to 11 (once). At 11 the frame's own are path 0,
+    // deferred once already, and path 3: path 0 (once, earlier path) comes before path 2
+    // (once, later path), which comes before path 3 (never deferred). Path 0 is taken; path 2
+    // (twice now) and path 3 (once) go to 12, in that order; path 2 is taken there, path 3
+    // carried past the block, deferred twice.
+    let mine = [
+        event(10, paths[1], 1.0),
+        event(10, paths[2], 2.0),
+        Queued {
+            zeros: 1,
+            ..event(11, paths[0], 3.0)
+        },
+        event(11, paths[3], 4.0),
+    ];
+    let mut counts = [0; 3];
+    let (arrivals, carried, report) =
+        admitted(&arena, &mine, limits(1, EventOverflow::Defer), &mut counts);
+    assert_eq!(arrivals, [(0, 1.0_f64), (1, 3.0_f64), (2, 2.0_f64)]);
+    assert_eq!(carried, [(13, 2)]);
+    assert_eq!((report.deferred, report.overloaded), (4, 0));
+}
+
+/// Host paths 0 to 7, in an arena of their own.
+fn host_paths() -> (Arena, Vec<u32>) {
+    let mut arena = Arena::with_room(16);
+    let paths = (0..8)
+        .map(|place| arena.host(place).expect("room"))
+        .collect();
+    (arena, paths)
+}
+
+#[test]
+fn delivers_the_deferred_before_a_later_frame_s_own() {
+    let (arena, paths) = host_paths();
+    // Two at 10 and a capacity of 1: one deferred to 11, where the box's next is at 12.
+    let mine = [
+        event(10, paths[0], 1.0),
+        event(10, paths[1], 2.0),
+        event(12, paths[2], 3.0),
+    ];
+    let mut counts = [0; 3];
+    let (arrivals, carried, report) =
+        admitted(&arena, &mine, limits(1, EventOverflow::Defer), &mut counts);
+    assert_eq!(
+        (arrivals, carried),
+        (vec![(0, 1.0_f64), (1, 2.0_f64), (2, 3.0_f64)], vec![])
+    );
+    assert_eq!((report.deferred, report.overloaded), (1, 0));
+}
+
+#[test]
+fn carries_past_the_block_what_its_last_frame_defers() {
+    let (arena, paths) = host_paths();
+    // Two at 12, the block's last frame, of capacity 1: one carried to 13.
+    let mine = [event(12, paths[0], 1.0), event(12, paths[1], 2.0)];
+    let mut counts = [0; 3];
+    let (arrivals, carried, report) =
+        admitted(&arena, &mine, limits(1, EventOverflow::Defer), &mut counts);
+    assert_eq!((arrivals, carried), (vec![(2, 1.0_f64)], vec![(13, 1)]));
+    assert_eq!((report.deferred, report.overloaded), (1, 0));
+}
+
+#[test]
+fn takes_the_event_deferred_more_often_first() {
+    let (arena, paths) = host_paths();
+    // Sorted: deferred twice, then never.
+    let mine = [
+        Queued {
+            zeros: 2,
+            ..event(12, paths[3], 2.0)
+        },
+        event(12, paths[2], 1.0),
+    ];
+    let mut counts = [0; 3];
+    let (arrivals, carried, report) =
+        admitted(&arena, &mine, limits(1, EventOverflow::Defer), &mut counts);
+    assert_eq!((arrivals, carried), (vec![(2, 2.0_f64)], vec![(13, 1)]));
+    assert_eq!((report.deferred, report.overloaded), (1, 0));
+}
+
+#[test]
+fn overloads_past_the_maximum_deferral() {
+    let (arena, paths) = host_paths();
+    // Deferred twice already: a third deferral is past the maximum of 2.
+    let mine = [Queued {
+        zeros: 2,
+        ..event(10, paths[3], 2.0)
+    }];
+    let mut counts = [0; 3];
+    let (arrivals, carried, report) =
+        admitted(&arena, &mine, limits(0, EventOverflow::Defer), &mut counts);
+    assert_eq!((arrivals, carried), (vec![], vec![]));
+    assert_eq!((report.deferred, report.overloaded), (0, 1));
+}
+
+#[test]
+fn overloads_past_the_backlog() {
+    let (arena, paths) = host_paths();
+    // Six at 10 and a capacity of 0: four deferred at once, the backlog, the other two
+    // overloaded; the four deferred again at 11 and 12, then carried, deferred three times.
+    let mine: Vec<Queued> = paths
+        .iter()
+        .take(6)
+        .map(|&path| event(10, path, 1.0))
+        .collect();
+    let mut counts = [0; 3];
+    let wide = Limits {
+        deferral: 100,
+        ..limits(0, EventOverflow::Defer)
+    };
+    let (arrivals, carried, report) = admitted(&arena, &mine, wide, &mut counts);
+    assert_eq!((arrivals, carried), (vec![], vec![(13, 3); 4]));
+    assert_eq!((report.deferred, report.overloaded), (12, 2));
+}
+
+#[test]
+fn takes_an_answer_s_cause_from_its_arrival_and_an_emission_s_from_its_box() {
+    let mut arena = Arena::with_room(8);
+    let host = arena.host(0).expect("room");
+    let sent = |cause| Sent {
+        cause,
+        ..Sent::UNWRITTEN
+    };
+    let causes = [(host, 3)];
+    assert_eq!(
+        cause_of(&mut arena, &sent(Cause::Received(0)), &causes, (5, 0)),
+        Some((host, 3)),
+        "the arrival's path and deferrals"
+    );
+    assert_eq!(
+        cause_of(&mut arena, &sent(Cause::Received(1)), &causes, (5, 0)),
+        None
+    );
+    let own = cause_of(&mut arena, &sent(Cause::Own), &causes, (5, 2)).expect("room");
+    assert_eq!(own.1, 0, "never deferred");
+    assert_eq!(
+        arena.order(host, own.0),
+        Ordering::Less,
+        "after the host's cascades"
+    );
+    let later = arena.own(6, 0).expect("room");
+    assert_eq!(
+        arena.order(own.0, later),
+        Ordering::Less,
+        "by its box's place"
+    );
+}

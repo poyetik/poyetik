@@ -1058,7 +1058,7 @@ fn rejects_invalid_connections<S: Bits>() {
         kinds(wire(1, 0, 3, 0), PortKind::Signal, PortKind::Event),
         kinds(wire(3, 0, 4, 0), PortKind::Event, PortKind::Signal),
         events(into_param(3, 0, 2, "value")),
-        events(wire(3, 0, 3, 0)),
+        (wire(3, 0, 3, 0), Err(CoreError::Cycle(vec![NodeId(3)]))),
     ] {
         assert_eq!(
             build::<S>(into(), vec![cable.clone()]).map(|_| ()),

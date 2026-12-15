@@ -637,7 +637,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-19",
+      "updatedAt": "2026-12-20",
       "tasks": [
         {
           "title": "Patch reading: the format version is read first, so that a patch of another version is refused for its version, never for a field it names otherwise; and audio-cli, visual-cli and the oracle refuse every file of a folder of cases or patches that is not a .json file, but those operating systems write (.DS_Store, ._*, Thumbs.db, desktop.ini), instead of skipping it in silence",
@@ -1900,6 +1900,10 @@
         },
         {
           "title": "exact_errors_gate holds the WGSL test library's tests (tooling/wgsl/wgsl-test) to comparing an expected error whole, as it does the root workspace's crates",
+          "done": false
+        },
+        {
+          "title": "Weigh the engine module's parts (the delivery of events, core's unstable sort of each box's queue) and the loading and module drift between the last bless and the event delivery (loading 256 oscillators 3,967,766 to 4,022,632 instructions, the module 426,611 to 433,553 bytes), then cut what the measurements show can go. Judge the sort on its worst case, large bursts and many cables into one box, with a stress test of that case: keep core's sort when its cost is negligible, and replace it only for a measured gain, by a sort whose worst case on the audio thread stays bounded.",
           "done": false
         }
       ]

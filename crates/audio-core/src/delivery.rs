@@ -1,0 +1,975 @@
+//! The delivery of events in a plan: each box's queue of the events it receives in a block,
+//! ordered by frame then by their path in the depth-first cascade, each frame admitting at most
+//! its capacity of box events (`spec/engine-design.md`, decisions 4 and 19, "Event cascades").
+//!
+//! A box runs over its whole block, so the events it receives are known whole when it runs:
+//! they come from the host and from earlier boxes, the graph being forward-only. Its queue is
+//! sorted by frame, then by the number of times an event was deferred (more first), then by
+//! its path, which this module keeps in an arena whose entries name their cause, so that no
+//! key copies its path. A frame counts the box events it delivers box by box in execution
+//! order, then in cascade order within a box; past its capacity, an event is deferred to the
+//! next frame, delivered first there, or dropped, as the patch says; the events deferred at
+//! once past the capacity times the maximum deferral, and an event deferred longer than it,
+//! are dropped as an overload. Everything is preallocated when the plan is built, and every
+//! overflow is counted, never allocated around.
+
+#![cfg_attr(not(test), forbid(clippy::arithmetic_side_effects))]
+
+use alloc::vec::Vec;
+use core::cmp::Ordering;
+
+use crate::{Arrival, Binary64, Block, BoxInstance, Cause, DrivenValues, Object, Sample, Sent};
+
+/// The size of one queued event, in bytes, by which a ceiling of memory per frame gives a
+/// capacity (decision 4).
+///
+/// A constant rather than the size of the type, so that the capacity is the same on every
+/// target, whatever its pointer width.
+pub const QUEUED_EVENT_BYTES: u32 = 32;
+
+/// The default ceiling of memory per frame of the automatic capacity, in bytes (decision 4).
+pub const CEILING_BYTES: u32 = 32 * 1024;
+
+/// The default maximum deferral, in microseconds (decision 4): a design margin below the
+/// jitter found to degrade musicians' ratings and timing.
+pub const MAXIMUM_DEFERRAL_MICROSECONDS: u32 = 1_000;
+
+/// How a frame's capacity of box events is set (decision 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EventCapacity {
+    /// The patch's worst case, capped by a ceiling of memory per frame, in bytes.
+    Auto {
+        /// The ceiling, in bytes: the capacity is at most it divided by
+        /// [`QUEUED_EVENT_BYTES`].
+        ceiling: u32,
+    },
+    /// A capacity the user sets, never changed by the engine.
+    Fixed(u32),
+}
+
+/// What happens to a box event past its frame's capacity (decision 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EventOverflow {
+    /// Deferred to the next frame, delivered first there.
+    Defer,
+    /// Dropped.
+    Drop,
+}
+
+/// How a plan delivers its events: a frame's capacity, its overflow, and the longest an event
+/// may be deferred (decision 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Delivery {
+    /// A frame's capacity of box events.
+    pub capacity: EventCapacity,
+    /// What happens past it.
+    pub overflow: EventOverflow,
+    /// The longest an event may be deferred, in microseconds, as frames rounded up at the
+    /// plan's rate.
+    pub maximum_deferral: u32,
+}
+
+impl Default for Delivery {
+    /// The patch's worst case capped at [`CEILING_BYTES`], deferring, at most
+    /// [`MAXIMUM_DEFERRAL_MICROSECONDS`].
+    fn default() -> Self {
+        Self {
+            capacity: EventCapacity::Auto {
+                ceiling: CEILING_BYTES,
+            },
+            overflow: EventOverflow::Defer,
+            maximum_deferral: MAXIMUM_DEFERRAL_MICROSECONDS,
+        }
+    }
+}
+
+impl Delivery {
+    /// The delivery of capacity `capacity`, overflow `overflow` and longest deferral
+    /// `maximum_deferral`, in microseconds.
+    #[must_use]
+    pub const fn of(
+        capacity: EventCapacity,
+        overflow: EventOverflow,
+        maximum_deferral: u32,
+    ) -> Self {
+        Self {
+            capacity,
+            overflow,
+            maximum_deferral,
+        }
+    }
+
+    /// The capacity of a frame for a patch of worst case `worst`.
+    #[must_use]
+    pub fn capacity_for(self, worst: u64) -> u32 {
+        match self.capacity {
+            EventCapacity::Auto { ceiling } => {
+                let most = ceiling.checked_div(QUEUED_EVENT_BYTES).unwrap_or(0);
+                u32::try_from(worst).map_or(most, |worst| worst.min(most))
+            }
+            EventCapacity::Fixed(capacity) => capacity,
+        }
+    }
+
+    /// The longest an event may be deferred, in frames at `hz`, rounded up.
+    #[must_use]
+    pub fn deferral_frames(self, hz: u32) -> u64 {
+        u64::from(self.maximum_deferral)
+            .saturating_mul(u64::from(hz))
+            .div_ceil(1_000_000)
+    }
+}
+
+/// What a plan's delivery counted since it was built: what it deferred, dropped, refused, and
+/// the capacity it runs at against the patch's worst case (decision 4, "Reported, never silent").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct EventReport {
+    /// A frame's capacity of box events.
+    pub capacity: u32,
+    /// The patch's worst case of box events at a frame: past the capacity, events may be
+    /// deferred or dropped, which a load warns of.
+    pub worst_case: u64,
+    /// The box events deferred to a later frame, each time it was.
+    pub deferred: u64,
+    /// The box events dropped past a frame's capacity.
+    pub dropped: u64,
+    /// The events dropped as an overload: deferred past the maximum deferral, past the
+    /// capacity times it at once, or past the room the plan reserved.
+    pub overloaded: u64,
+    /// The host events refused: to a box or an inlet that takes no event, or past the room a
+    /// block reserves for them.
+    pub refused: u64,
+    /// The host events stamped before the block that took them, delivered at its first frame.
+    pub late: u64,
+    /// The blocks in which a box sent an event its contract forbids, which stopped it.
+    pub stopped: u64,
+}
+
+/// A step of an event's path in the cascade (decision 19): a root opens it, each event sent in
+/// turn extends its cause's path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Step {
+    /// A host event, by its place among the host's events of its frame.
+    Host(u32),
+    /// A box's own emission, by the box's place in execution order and the emission's place
+    /// among the box's own at its frame: after every host cascade of the frame.
+    Own(u32, u32),
+    /// An event sent for its cause, by the place of its send among its cause's and of its
+    /// cable among its outlet's.
+    Sent(u32, u32),
+}
+
+/// An entry of the arena: its step and its cause's entry.
+#[derive(Debug, Clone, Copy)]
+struct Entry {
+    /// Its cause's entry, none for a root.
+    parent: Option<u32>,
+    /// Its step.
+    step: Step,
+    /// Its depth: 0 for a root.
+    depth: u32,
+}
+
+/// The paths of a block's events, preallocated: an entry per root and per event sent.
+#[derive(Debug)]
+pub(crate) struct Arena {
+    /// The entries, in the order they were made.
+    entries: Vec<Entry>,
+}
+
+impl Arena {
+    /// An arena of room for `room` entries.
+    pub(crate) fn with_room(room: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(room),
+        }
+    }
+
+    /// Forgets every entry, keeping the room.
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// A new entry of `step` under `parent`, none when the arena is full.
+    fn push(&mut self, parent: Option<u32>, step: Step) -> Option<u32> {
+        if self.entries.len() >= self.entries.capacity() {
+            return None;
+        }
+        let depth = parent
+            .and_then(|parent| self.entry(parent))
+            .map_or(0, |entry| entry.depth.saturating_add(1));
+        let index = u32::try_from(self.entries.len()).ok()?;
+        self.entries.push(Entry {
+            parent,
+            step,
+            depth,
+        });
+        Some(index)
+    }
+
+    /// The entry `index`.
+    fn entry(&self, index: u32) -> Option<Entry> {
+        self.entries.get(usize::try_from(index).ok()?).copied()
+    }
+
+    /// A root for a host event, by its place.
+    pub(crate) fn host(&mut self, place: u32) -> Option<u32> {
+        self.push(None, Step::Host(place))
+    }
+
+    /// A root for a box's own emission.
+    pub(crate) fn own(&mut self, place: u32, emission: u32) -> Option<u32> {
+        self.push(None, Step::Own(place, emission))
+    }
+
+    /// An event sent for `cause`, by its send's place and its cable's.
+    pub(crate) fn sent(&mut self, cause: u32, send: u32, cable: u32) -> Option<u32> {
+        self.push(Some(cause), Step::Sent(send, cable))
+    }
+
+    /// The entry `index`, every index the arena made being one of its entries: a lone root
+    /// for any other, which no path the arena made reaches.
+    fn at(&self, index: u32) -> Entry {
+        self.entry(index).unwrap_or(Entry {
+            parent: None,
+            step: Step::Host(u32::MAX),
+            depth: 0,
+        })
+    }
+
+    /// The order of two paths: by their steps from the root, a path before every path it
+    /// opens. Two entries made apart with the same steps are equal, so that a path copied into
+    /// another arena keeps its order.
+    pub(crate) fn order(&self, first: u32, second: u32) -> Ordering {
+        let (one, other) = (self.at(first), self.at(second));
+        // Brought to one depth, the shallower path compared with the deeper's ancestor there.
+        let (mut left, mut right) = (first, second);
+        for _ in other.depth..one.depth {
+            left = self
+                .entry(left)
+                .and_then(|entry| entry.parent)
+                .unwrap_or(left);
+        }
+        for _ in one.depth..other.depth {
+            right = self
+                .entry(right)
+                .and_then(|entry| entry.parent)
+                .unwrap_or(right);
+        }
+        // The topmost step where they differ decides: walked up to their common ancestor.
+        let mut decided = Ordering::Equal;
+        while left != right {
+            let (up, down) = (self.at(left), self.at(right));
+            match up.step.cmp(&down.step) {
+                Ordering::Equal => {}
+                differ @ (Ordering::Less | Ordering::Greater) => decided = differ,
+            }
+            match (up.parent, down.parent) {
+                (Some(above), Some(beside)) => (left, right) = (above, beside),
+                _ => break,
+            }
+        }
+        decided.then(one.depth.cmp(&other.depth))
+    }
+
+    /// Copies the path of `index` of `from` into this arena, a new entry per step: the copy
+    /// keeps its order against every other path ([`Arena::order`]). None when this arena is
+    /// full.
+    pub(crate) fn copied(&mut self, from: &Self, index: u32) -> Option<u32> {
+        let entry = from.entry(index)?;
+        let parent = match entry.parent {
+            Some(parent) => Some(self.copied_iteratively(from, parent)?),
+            None => None,
+        };
+        self.push(parent, entry.step)
+    }
+
+    /// [`Arena::copied`] of a cause, root first, without recursion: its steps found from the
+    /// leaf up, then made from the root down.
+    fn copied_iteratively(&mut self, from: &Self, index: u32) -> Option<u32> {
+        let depth = from.entry(index)?.depth;
+        let mut made: Option<u32> = None;
+        for level in 0..=depth {
+            // The ancestor of `index` at `level`, found from it.
+            let mut at = index;
+            for _ in level..depth {
+                at = from.entry(at)?.parent?;
+            }
+            made = Some(self.push(made, from.entry(at)?.step)?);
+        }
+        made
+    }
+}
+
+/// An event on its way to a box in a block, as the plan holds it: of fixed-width fields, so
+/// that [`QUEUED_EVENT_BYTES`] bounds its size on every target.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Queued {
+    /// The absolute frame it acts at.
+    pub(crate) frame: u64,
+    /// Its value.
+    pub(crate) value: Binary64,
+    /// Its path, an entry of the block's arena.
+    pub(crate) path: u32,
+    /// The box it reaches, by its place in execution order.
+    pub(crate) to: u32,
+    /// The inlet it reaches.
+    pub(crate) inlet: u16,
+    /// How many times it was deferred: more first, among the events of a frame.
+    pub(crate) zeros: u16,
+    /// Whether the host gave it, which no frame's capacity counts.
+    pub(crate) host: bool,
+}
+
+const _: () = assert!(
+    size_of::<Queued>() <= 32,
+    "a queued event fits the size the capacity is computed with"
+);
+
+/// The order of two queued events: by frame, then deferred more often first, then by path.
+pub(crate) fn order(arena: &Arena, one: &Queued, other: &Queued) -> Ordering {
+    one.frame
+        .cmp(&other.frame)
+        .then(other.zeros.cmp(&one.zeros))
+        .then_with(|| arena.order(one.path, other.path))
+}
+
+/// What a box's admission gives it for a block: its arrivals and, for each, its path and its
+/// deferrals, so that what it sends extends them.
+#[derive(Debug)]
+pub(crate) struct Admitted {
+    /// The events it receives, in delivery order.
+    pub(crate) arrivals: Vec<Arrival>,
+    /// The path and deferrals of each, at the same place.
+    pub(crate) causes: Vec<(u32, u16)>,
+}
+
+/// The limits a box's admission applies: a frame's capacity, the overflow, the longest
+/// deferral and the most events deferred at once.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Limits {
+    /// A frame's capacity of box events.
+    pub(crate) capacity: u64,
+    /// What happens past it.
+    pub(crate) overflow: EventOverflow,
+    /// The longest an event may be deferred, in frames.
+    pub(crate) deferral: u64,
+    /// The most events deferred at once.
+    pub(crate) backlog: u64,
+}
+
+/// Admits the events `mine` of one box, sorted ([`order`]), over the frames `start..end` of a
+/// block, counting each frame's box events in `counts` (one per frame, shared by the boxes in
+/// execution order); the admitted go into `admitted`, the deferred past the block into
+/// `carried`, and `later` and `next` are the scratch of the events deferred within it. Every
+/// deferral, drop and overload is counted into `report`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the buffers are the plan's, preallocated, lent for one box's admission"
+)]
+pub(crate) fn admit(
+    arena: &Arena,
+    mine: &[Queued],
+    (start, end): (u64, u64),
+    counts: &mut [u64],
+    limits: Limits,
+    admitted: &mut Admitted,
+    (later, next, carried): (&mut Vec<Queued>, &mut Vec<Queued>, &mut Vec<Queued>),
+    report: &mut EventReport,
+) {
+    admitted.arrivals.clear();
+    admitted.causes.clear();
+    later.clear();
+    let mut mine = mine.iter().copied().peekable();
+    for (frame, count) in (start..end).zip(counts.iter_mut()) {
+        next.clear();
+        let mut deferred = later.iter().copied().peekable();
+        // The events deferred to this frame merged, in order, with the box's own of it.
+        loop {
+            let event = match (deferred.peek(), mine.peek()) {
+                (Some(one), Some(other))
+                    if other.frame == frame && order(arena, one, other) == Ordering::Greater =>
+                {
+                    mine.next()
+                }
+                (Some(_), _) => deferred.next(),
+                (None, Some(other)) if other.frame == frame => mine.next(),
+                (None, _) => None,
+            };
+            let Some(event) = event else { break };
+            if event.host || *count < limits.capacity {
+                if !event.host {
+                    *count = count.saturating_add(1);
+                }
+                let offset = usize::try_from(frame.saturating_sub(start)).unwrap_or(usize::MAX);
+                admitted
+                    .arrivals
+                    .push(Arrival::at(offset, usize::from(event.inlet), event.value));
+                admitted.causes.push((event.path, event.zeros));
+                continue;
+            }
+            match limits.overflow {
+                EventOverflow::Drop => report.dropped = report.dropped.saturating_add(1),
+                EventOverflow::Defer => {
+                    let held =
+                        u64::try_from(next.len().saturating_add(carried.len())).unwrap_or(u64::MAX);
+                    let zeros = event.zeros.saturating_add(1);
+                    // Below the backlog, the room the plan reserved for `next` and `carried`.
+                    if u64::from(zeros) > limits.deferral || held >= limits.backlog {
+                        report.overloaded = report.overloaded.saturating_add(1);
+                    } else {
+                        report.deferred = report.deferred.saturating_add(1);
+                        next.push(Queued {
+                            frame: frame.saturating_add(1),
+                            zeros,
+                            ..event
+                        });
+                    }
+                }
+            }
+        }
+        core::mem::swap(later, next);
+    }
+    // Deferred past the block's last frame: to the next block's first.
+    // Within the room the backlog reserved, which the deferrals above kept: past it, an
+    // overload.
+    let room = carried.capacity().saturating_sub(carried.len());
+    let past = u64::try_from(later.len().saturating_sub(room)).unwrap_or(u64::MAX);
+    report.overloaded = report.overloaded.saturating_add(past);
+    carried.extend(later.drain(..).take(room));
+}
+
+/// The cause in `arena` of an event a box sent, with its deferrals: the path of the arrival it
+/// answers, or, for one of the box's own, a new root of the box at `place` in execution order
+/// and the emission's place `own` among its own at its frame. Each cable of its outlet then
+/// extends it ([`Arena::sent`]). None when the arena is full, or for an arrival it lacks.
+pub(crate) fn cause_of(
+    arena: &mut Arena,
+    sent: &Sent,
+    causes: &[(u32, u16)],
+    (place, own): (u32, u32),
+) -> Option<(u32, u16)> {
+    match sent.cause {
+        Cause::Received(index) => causes.get(index).copied(),
+        Cause::Own => Some((arena.own(place, own)?, 0)),
+    }
+}
+
+/// An event the host gives a box of a plan, at an absolute frame (decision 4: the host's
+/// events of a frame come first, in the order given).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct HostEvent {
+    /// The absolute frame it acts at, counted from the start of the render.
+    pub frame: u64,
+    /// The box it reaches.
+    pub node: crate::NodeId,
+    /// The event inlet it reaches.
+    pub inlet: usize,
+    /// Its value.
+    pub value: Binary64,
+}
+
+impl HostEvent {
+    /// The event of value `value` reaching inlet `inlet` of `node` at frame `frame`.
+    #[must_use]
+    pub const fn at(frame: u64, node: crate::NodeId, inlet: usize, value: Binary64) -> Self {
+        Self {
+            frame,
+            node,
+            inlet,
+            value,
+        }
+    }
+}
+
+/// A cable of events: from a box's outlet into a box's inlet.
+pub(crate) type EventCable = (crate::NodeId, usize, crate::NodeId, usize);
+
+/// A box of a plan that takes or sends events, as its delivery holds it.
+#[derive(Debug)]
+pub(crate) struct EventBox {
+    /// Its box type, whose ports its outbox checks.
+    pub(crate) spec: crate::Spec,
+    /// What it declares it sends.
+    pub(crate) declared: crate::Emitter,
+    /// For each of its outlets, the cables of events leaving it, in their order, each as the
+    /// box it reaches (by its place in execution order) and the inlet: none for a signal
+    /// outlet.
+    pub(crate) routes: Vec<Vec<(u32, u16)>>,
+}
+
+/// A plan's delivery of events: its limits, its report, and the buffers of a block, all
+/// preallocated when the plan is built.
+#[derive(Debug)]
+pub(crate) struct Events {
+    /// Its limits.
+    pub(crate) limits: Limits,
+    /// What it counted.
+    pub(crate) report: EventReport,
+    /// The boxes of the plan in execution order: those that take or send events.
+    pub(crate) boxes: Vec<Option<EventBox>>,
+    /// The block's arena of paths.
+    pub(crate) arena: Arena,
+    /// The last block's, from which the events deferred past it are copied.
+    pub(crate) spare: Arena,
+    /// The block's events not yet delivered.
+    pub(crate) pending: Vec<Queued>,
+    /// The events deferred past the last block, into this one.
+    pub(crate) carried: Vec<Queued>,
+    /// The scratch of a box's events, its deferrals and its admission.
+    pub(crate) mine: Vec<Queued>,
+    /// The scratch of the events deferred within a block.
+    pub(crate) later: Vec<Queued>,
+    /// The scratch of the events deferred within a block, swapped with `later`.
+    pub(crate) next: Vec<Queued>,
+    /// A box's arrivals and their causes.
+    pub(crate) admitted: Admitted,
+    /// The box events each frame of the block delivered so far, box by box.
+    pub(crate) counts: Vec<u64>,
+    /// The room of a box's sends.
+    pub(crate) room: Vec<Sent>,
+    /// The count of a box's answers per arrival.
+    pub(crate) answers: Vec<u16>,
+    /// Each box and its place in execution order, sorted by box id.
+    pub(crate) places: Vec<(crate::NodeId, u32)>,
+}
+
+impl Events {
+    /// The delivery of a plan of `boxes`, each frame of a block of `frames` frames admitting
+    /// `limits`, room being made for `inlets` host events per frame.
+    pub(crate) fn of(
+        boxes: Vec<Option<EventBox>>,
+        limits: Limits,
+        frames: usize,
+        inlets: u64,
+    ) -> Self {
+        let frames_u64 = u64::try_from(frames).unwrap_or(u64::MAX);
+        // A box receives at most a frame's capacity of box events and every host event of a
+        // frame, so it sends at most its declarations' worth of them down each of its cables,
+        // all held until the boxes they reach run: the room of a block's pending events.
+        let heard = limits.capacity.saturating_add(inlets);
+        let sends = |event_box: &EventBox| {
+            u64::from(event_box.declared.per_event)
+                .saturating_mul(heard)
+                .saturating_add(u64::from(event_box.declared.per_frame))
+        };
+        let mut fanned = 0_u64;
+        for event_box in boxes.iter().flatten() {
+            for cables in &event_box.routes {
+                let count = u64::try_from(cables.len()).unwrap_or(u64::MAX);
+                fanned = fanned.saturating_add(sends(event_box).saturating_mul(count));
+            }
+        }
+        let size = |count: u64| usize::try_from(count).unwrap_or(usize::MAX);
+        let pool = size(
+            inlets
+                .saturating_add(fanned)
+                .saturating_mul(frames_u64)
+                .saturating_add(limits.backlog),
+        );
+        let backlog = size(limits.backlog);
+        let depth = boxes.len().saturating_add(1);
+        let arena = pool
+            .saturating_mul(2)
+            .saturating_add(backlog.saturating_mul(depth));
+        let room = size(
+            boxes
+                .iter()
+                .flatten()
+                .map(sends)
+                .max()
+                .unwrap_or(0)
+                .saturating_mul(frames_u64),
+        );
+        Self {
+            limits,
+            report: EventReport::default(),
+            boxes,
+            arena: Arena::with_room(arena),
+            spare: Arena::with_room(arena),
+            pending: Vec::with_capacity(pool),
+            carried: Vec::with_capacity(backlog),
+            mine: Vec::with_capacity(pool),
+            later: Vec::with_capacity(backlog),
+            next: Vec::with_capacity(backlog),
+            admitted: Admitted {
+                arrivals: Vec::with_capacity(pool),
+                causes: Vec::with_capacity(pool),
+            },
+            counts: alloc::vec![0; frames],
+            room: alloc::vec![Sent::UNWRITTEN; room],
+            answers: alloc::vec![0; pool],
+            places: Vec::new(),
+        }
+    }
+
+    /// Whether the box at `index` in execution order takes or sends events.
+    pub(crate) fn takes(&self, index: usize) -> bool {
+        self.boxes.get(index).is_some_and(Option::is_some)
+    }
+
+    /// The place in execution order of the box `node`, if it takes or sends events.
+    fn place_of(&self, node: crate::NodeId) -> Option<u32> {
+        let found = self
+            .places
+            .binary_search_by_key(&node, |&(id, _)| id)
+            .ok()?;
+        self.places.get(found).map(|&(_, place)| place)
+    }
+
+    /// Opens the block starting at `start`: the events deferred past the last block copied into
+    /// a fresh arena, then `events` of the host, every one acting before the block's end, each
+    /// to its box, at its frame, or at `start` and counted late when it acts before it. An event
+    /// to a box or an inlet that takes none, or past the room, is refused, and counted. Out of
+    /// line, so that a plan without events pays only the check that it has none.
+    #[inline(never)]
+    pub(crate) fn open(&mut self, start: u64, events: &[HostEvent]) {
+        core::mem::swap(&mut self.arena, &mut self.spare);
+        self.arena.clear();
+        self.pending.clear();
+        self.counts.fill(0);
+        for event in self.carried.drain(..) {
+            match self.arena.copied(&self.spare, event.path) {
+                Some(path) if self.pending.len() < self.pending.capacity() => {
+                    self.pending.push(Queued { path, ..event });
+                }
+                _ => self.report.overloaded = self.report.overloaded.saturating_add(1),
+            }
+        }
+        let (mut frame, mut place) = (start, 0_u32);
+        for event in events {
+            // Every event acts before the block's end, as the plan gives them.
+            let acting = event.frame.max(start);
+            if event.frame < start {
+                self.report.late = self.report.late.saturating_add(1);
+            }
+            if acting == frame {
+                place = place.saturating_add(1);
+            } else {
+                (frame, place) = (acting, 1);
+            }
+            let to = self.place_of(event.node);
+            let takes = to
+                .and_then(|to| self.boxes.get(usize::try_from(to).ok()?)?.as_ref())
+                .and_then(|event_box| event_box.spec.inlets().get(event.inlet))
+                .is_some_and(|port| port.kind == crate::PortKind::Event);
+            let inlet = u16::try_from(event.inlet).ok();
+            let path = self.arena.host(place.saturating_sub(1));
+            match (to, inlet, path) {
+                (Some(to), Some(inlet), Some(path))
+                    if takes && self.pending.len() < self.pending.capacity() =>
+                {
+                    self.pending.push(Queued {
+                        frame: acting,
+                        value: event.value,
+                        path,
+                        to,
+                        inlet,
+                        zeros: 0,
+                        host: true,
+                    });
+                }
+                _ => self.report.refused = self.report.refused.saturating_add(1),
+            }
+        }
+    }
+
+    /// Runs the box at `place` over the block `start..end`: its events admitted, given to
+    /// `body` with an outbox of room for its sends, and what it sent queued to the boxes its
+    /// cables reach. A box that takes and sends no event is not run here.
+    pub(crate) fn run<const N: usize>(
+        &mut self,
+        place: u32,
+        (start, end): (u64, u64),
+        body: impl FnOnce(&[Arrival], &mut crate::Outbox<'_, N>),
+    ) {
+        // No branch here, where each body is an instantiation of its own: the gathering and
+        // the routing, which hold them, are not generic.
+        let room_len = self.gather(place, (start, end), N);
+        let event_box = self
+            .boxes
+            .get(usize::try_from(place).unwrap_or(usize::MAX))
+            .and_then(Option::as_ref);
+        let sent = room_len.zip(event_box).map(|(room_len, event_box)| {
+            let arrivals = &self.admitted.arrivals;
+            let room = self.room.get_mut(..room_len).unwrap_or_default();
+            let answered = arrivals.len().min(self.answers.len());
+            let answers = self.answers.get_mut(..answered).unwrap_or_default();
+            let mut outbox = crate::Outbox::given(
+                event_box.spec.outlets(),
+                event_box.declared,
+                arrivals,
+                room,
+                answers,
+            );
+            body(arrivals, &mut outbox);
+            (outbox.refused().is_some(), outbox.sent().len())
+        });
+        for told in Option::into_iter(sent) {
+            self.route(place, start, told);
+        }
+    }
+
+    /// Runs the box `object` at `index` in execution order for the block of `N` frames from
+    /// `start` by its event body ([`Object::process_events`]), on `inputs` into `outputs`. Out
+    /// of line and given scalars and slices only, which a call passes in registers: so that the
+    /// block of a plan pays no stack frame for a call it may never make.
+    #[inline(never)]
+    pub(crate) fn process<S: Sample, O: Object<S, N>, const N: usize>(
+        &mut self,
+        (index, start): (usize, u64),
+        object: &mut O,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+    ) {
+        let place = u32::try_from(index).unwrap_or(u32::MAX);
+        self.run::<N>(
+            place,
+            (start, Self::end_of(start, N)),
+            |arrivals, outbox| {
+                object.process_events(inputs, outputs, arrivals, outbox);
+            },
+        );
+    }
+
+    /// Runs the box `object` at `index` in execution order for the block of `N` frames from
+    /// `start` by its driven event body ([`BoxInstance::run_driven_events`]) with `values`, as
+    /// [`Events::process`] does.
+    #[inline(never)]
+    pub(crate) fn run_driven<S: Sample, O: BoxInstance<S, N>, const N: usize>(
+        &mut self,
+        (index, start): (usize, u64),
+        object: &mut O,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        values: &DrivenValues<N>,
+    ) {
+        let place = u32::try_from(index).unwrap_or(u32::MAX);
+        self.run::<N>(
+            place,
+            (start, Self::end_of(start, N)),
+            |arrivals, outbox| {
+                // Values of the box's own type, as many as its parameters: taken.
+                let _taken: bool =
+                    object.run_driven_events(inputs, outputs, values, arrivals, outbox);
+            },
+        );
+    }
+
+    /// The frame `frames` frames after `start`, the last one at most: a block's end.
+    fn end_of(start: u64, frames: usize) -> u64 {
+        u64::try_from(frames).map_or(u64::MAX, |frames| start.saturating_add(frames))
+    }
+
+    /// Gathers the events of the box at `place` for the block `start..end` of `frames` frames
+    /// and admits them: the room of its sends, none when it takes and sends no event.
+    fn gather(&mut self, place: u32, (start, end): (u64, u64), frames: usize) -> Option<usize> {
+        let event_box = self.boxes.get(usize::try_from(place).ok()?)?.as_ref()?;
+        self.mine.clear();
+        let mine = &mut self.mine;
+        self.pending.retain(|event| {
+            let ours = event.to == place;
+            if ours {
+                mine.push(*event);
+            }
+            !ours
+        });
+        let arena = &self.arena;
+        self.mine
+            .sort_unstable_by(|one, other| order(arena, one, other));
+        admit(
+            &self.arena,
+            &self.mine,
+            (start, end),
+            &mut self.counts,
+            self.limits,
+            &mut self.admitted,
+            (&mut self.later, &mut self.next, &mut self.carried),
+            &mut self.report,
+        );
+        // Within the room the plan reserved, from the same declarations.
+        let wanted = usize::from(event_box.declared.per_event)
+            .saturating_mul(self.admitted.arrivals.len())
+            .saturating_add(usize::from(event_box.declared.per_frame).saturating_mul(frames));
+        Some(wanted.min(self.room.len()))
+    }
+
+    /// Routes what the box at `place` sent in the block starting at `start`, `sent` saying
+    /// whether its outbox refused a send and how many it kept: each down every cable of its
+    /// outlet, to the box it reaches, under its cause's path.
+    fn route(&mut self, place: u32, start: u64, (refused, kept): (bool, usize)) {
+        // The box's cables by outlet: it takes or sends events, as its gathering found.
+        let outlets = self
+            .boxes
+            .get(usize::try_from(place).unwrap_or(usize::MAX))
+            .and_then(Option::as_ref)
+            .map_or(&[][..], |event_box| event_box.routes.as_slice());
+        if refused {
+            self.report.stopped = self.report.stopped.saturating_add(1);
+        }
+        // Each answer's place among its cause's, counted afresh; each own emission's among
+        // the box's own at its frame.
+        self.answers.fill(0);
+        let (mut frame, mut own) = (u64::MAX, 0_u32);
+        for sent in self.room.get(..kept).unwrap_or_default() {
+            let absolute = start.saturating_add(u64::try_from(sent.offset).unwrap_or(u64::MAX));
+            let (emission, send) = match sent.cause {
+                Cause::Own => {
+                    let emission = if absolute == frame { own } else { 0 };
+                    (frame, own) = (absolute, emission.saturating_add(1));
+                    (emission, 0)
+                }
+                Cause::Received(index) => {
+                    let send = self.answers.get_mut(index).map_or(0, |count| {
+                        let send = *count;
+                        *count = count.saturating_add(1);
+                        send
+                    });
+                    (0, u32::from(send))
+                }
+            };
+            let Some((cause, zeros)) = cause_of(
+                &mut self.arena,
+                sent,
+                &self.admitted.causes,
+                (place, emission),
+            ) else {
+                self.report.overloaded = self.report.overloaded.saturating_add(1);
+                continue;
+            };
+            let routes = outlets.get(sent.outlet).map_or(&[][..], Vec::as_slice);
+            for (cable, &(to, inlet)) in (0_u32..).zip(routes) {
+                match self.arena.sent(cause, send, cable) {
+                    Some(path) if self.pending.len() < self.pending.capacity() => {
+                        self.pending.push(Queued {
+                            frame: absolute,
+                            value: sent.value,
+                            path,
+                            to,
+                            inlet,
+                            zeros,
+                            host: false,
+                        });
+                    }
+                    _ => self.report.overloaded = self.report.overloaded.saturating_add(1),
+                }
+            }
+        }
+    }
+}
+
+/// The delivery of a plan whose boxes, in execution order, are of `specs` with ids `order`,
+/// joined by the cables of events `cables` (from a box's outlet into a box's inlet, in the
+/// canonical cable order), each frame of a block of `frames` frames at `hz` admitting what
+/// `delivery` sets; none when no box takes or sends events, which then costs nothing.
+///
+/// The capacity is taken from the worst case of the boxes' declarations (decision 4,
+/// [`crate::worst_case`]), each event inlet counted as receiving one host event per frame
+/// until the control boundary's quota bounds the host's (#12 step 17).
+pub(crate) fn delivery_of(
+    specs: &[crate::Spec],
+    order: &[crate::NodeId],
+    cables: &[EventCable],
+    delivery: Delivery,
+    (hz, frames): (u32, usize),
+) -> Option<Events> {
+    let eventful = |spec: &crate::Spec| {
+        spec.inlets()
+            .iter()
+            .chain(spec.outlets())
+            .any(|port| port.kind == crate::PortKind::Event)
+    };
+    if !specs.iter().any(eventful) {
+        return None;
+    }
+    let mut places: Vec<(crate::NodeId, u32)> = order.iter().copied().zip(0_u32..).collect();
+    places.sort_unstable();
+    let place_of = |node: crate::NodeId| {
+        places
+            .binary_search_by_key(&node, |&(id, _)| id)
+            .ok()
+            .and_then(|found| places.get(found))
+            .map(|&(_, place)| place)
+    };
+    let mut boxes: Vec<Option<EventBox>> = specs
+        .iter()
+        .map(|spec| {
+            eventful(spec).then(|| EventBox {
+                spec: crate::Spec::clone(spec),
+                declared: crate::Emitter::of(spec),
+                routes: spec.outlets().iter().map(|_| Vec::new()).collect(),
+            })
+        })
+        .collect();
+    // The host as a box before every other, sending one event per frame into each event
+    // inlet: its own events then removed from the total, which counts box events alone.
+    let mut emitters = alloc::vec![crate::Emitter {
+        per_event: 0,
+        per_frame: 1,
+    }];
+    let mut joined: Vec<(usize, usize)> = Vec::new();
+    for (&(_, outlet, _, inlet), (from_place, to_place)) in cables
+        .iter()
+        .filter_map(|cable| Some((cable, (place_of(cable.0)?, place_of(cable.2)?))))
+    {
+        let route = boxes
+            .get_mut(usize::try_from(from_place).unwrap_or(usize::MAX))
+            .and_then(Option::as_mut)
+            .and_then(|event_box| event_box.routes.get_mut(outlet));
+        // An inlet of a box type, which a `u16` holds.
+        for outlet_cables in Option::into_iter(route) {
+            outlet_cables.push((to_place, u16::try_from(inlet).unwrap_or(u16::MAX)));
+        }
+        let place = |place: u32| {
+            usize::try_from(place)
+                .unwrap_or(usize::MAX)
+                .saturating_add(1)
+        };
+        joined.push((place(from_place), place(to_place)));
+    }
+    let mut inlets = 0_u64;
+    for (place, slot) in boxes.iter().enumerate() {
+        let declared = slot.as_ref().map_or(
+            crate::Emitter {
+                per_event: 0,
+                per_frame: 0,
+            },
+            |event_box| event_box.declared,
+        );
+        emitters.push(declared);
+        let taking = slot.as_ref().map_or(0, |event_box| {
+            event_box
+                .spec
+                .inlets()
+                .iter()
+                .filter(|port| port.kind == crate::PortKind::Event)
+                .count()
+        });
+        for _ in 0..taking {
+            joined.push((0, place.saturating_add(1)));
+        }
+        inlets = inlets.saturating_add(u64::try_from(taking).unwrap_or(u64::MAX));
+    }
+    let worst = crate::worst_case(&emitters, &joined).saturating_sub(inlets);
+    let capacity = delivery.capacity_for(worst);
+    let deferral = delivery.deferral_frames(hz);
+    let limits = Limits {
+        capacity: u64::from(capacity),
+        overflow: delivery.overflow,
+        deferral,
+        backlog: u64::from(capacity).saturating_mul(deferral),
+    };
+    let mut events = Events::of(boxes, limits, frames, inlets);
+    events.report.capacity = capacity;
+    events.report.worst_case = worst;
+    events.places = places;
+    Some(events)
+}
+#[cfg(test)]
+#[path = "delivery_tests.rs"]
+mod tests;

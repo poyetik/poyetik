@@ -433,7 +433,8 @@ fn sent<'cables>(
 
 /// The value of the `send_index`-th event a test box relays for one of `value`:
 /// `10 · value + 1 + send_index`, which tells the path an event took.
-fn relayed(value: f64, send_index: u8) -> f64 {
+#[must_use]
+pub fn relayed(value: f64, send_index: u8) -> f64 {
     10.0_f64 * value + 1.0_f64 + f64::from(send_index)
 }
 

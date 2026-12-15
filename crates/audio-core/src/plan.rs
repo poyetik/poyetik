@@ -16,6 +16,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::iter;
 
+use crate::delivery::{Delivery, EventCable, EventReport, Events, HostEvent, delivery_of};
 use crate::drive::{Change, Drive, EventQuantum, ParamRef};
 use crate::math::{Lanes, add_two, sum_blocks};
 use crate::object::signals_before;
@@ -54,6 +55,9 @@ struct Running<S: Sample, I, const N: usize> {
     /// (`spec/benchmarks.md`, "A box's parameters driven each block, and a box without
     /// parameters undriven").
     drive: Option<Drive>,
+    /// Whether the box takes or sends events, decided when the plan is built: a box that does
+    /// not runs its own bodies, each block paying one test of this flag for it.
+    takes_events: bool,
 }
 
 /// The sources of a block, in their summing order: the first, then the others. A block with
@@ -211,6 +215,9 @@ pub struct Plan<S: Sample, I, const N: usize = BLOCK_SIZE> {
     /// ([`DrivenValues::lend`]), none when no box has a parameter: one for the whole plan,
     /// its instances running one after another on one thread.
     scratch: Option<DrivenValues<N>>,
+    /// The delivery of its events, none when no box takes or sends events, which then costs
+    /// nothing per block (`spec/engine-design.md`, decisions 4 and 19).
+    events: Option<Events>,
 }
 
 /// A box resolved against the registry.
@@ -280,20 +287,21 @@ fn resolve<'patch>(
     })
 }
 
-/// Checks that a cable joins existing ports of one kind, and returns the bus slot it reads
-/// and the inlet it ends on; a parameter is an event inlet of its box (decided 2026-12-13).
+/// Checks that a cable joins existing ports of one kind, and returns what it carries: the bus
+/// slot a signal cable reads and the block it feeds, or the event inlet an event cable ends
+/// on; a parameter is an event inlet of its box (decided 2026-12-13).
 ///
 /// # Errors
 ///
 /// [`CoreError::UnknownNode`], [`CoreError::InvalidOutlet`] and [`CoreError::InvalidInlet`]
 /// for a box or a port it lacks, [`CoreError::UnknownParam`] for a parameter its box type
 /// lacks, [`CoreError::Kinds`] for a cable joining a signal to events, and
-/// [`CoreError::EventCable`] for one carrying events, which a plan does not deliver yet
-/// (#12 step 15).
+/// [`CoreError::EventCable`] for one carrying events into a parameter, which a plan does not
+/// deliver yet (#12 step 54).
 fn source_slot(
     connection: &Connection,
     nodes: &BTreeMap<NodeId, Resolved<'_>>,
-) -> Result<(usize, usize), CoreError> {
+) -> Result<Carried, CoreError> {
     let from = nodes
         .get(&connection.from)
         .ok_or(CoreError::UnknownNode(connection.from))?;
@@ -342,20 +350,85 @@ fn source_slot(
         // In bounds: the outlet exists, so the slot is below the bus length.
         // An event port has no block (decision 25): a signal outlet's slot is its place among
         // its box's signal outlets, a signal inlet's block its place among the signal inlets.
-        (PortKind::Signal, PortKind::Signal, Inlet::Port(index)) => Ok((
+        (PortKind::Signal, PortKind::Signal, Inlet::Port(index)) => Ok(Carried::Signal(
             from.first_slot.saturating_add(signals_before(
                 from.params.spec().outlets(),
                 connection.outlet,
             )),
             signals_before(to.params.spec().inlets(), *index),
         )),
-        (PortKind::Event, PortKind::Event, _) => Err(CoreError::EventCable(connection.clone())),
+        (PortKind::Event, PortKind::Event, Inlet::Port(index)) => Ok(Carried::Events(*index)),
+        (PortKind::Event, PortKind::Event, Inlet::Param(_)) => {
+            Err(CoreError::EventCable(connection.clone()))
+        }
         (outlet, inlet, _) => Err(CoreError::Kinds {
             connection: connection.clone(),
             outlet,
             inlet,
         }),
     }
+}
+
+/// The slots summed into each connected signal inlet, by box and signal inlet.
+type Inlets = BTreeMap<(NodeId, usize), Sources<usize>>;
+
+/// The slots summed into each connected signal inlet, in the canonical cable order (the first,
+/// then the others), and the cables of events, in that order too.
+///
+/// # Errors
+///
+/// As [`source_slot`], for the first cable it refuses.
+fn routed(
+    connections: &[&Connection],
+    nodes: &BTreeMap<NodeId, Resolved<'_>>,
+) -> Result<(Inlets, Vec<EventCable>), CoreError> {
+    let mut sources: Inlets = BTreeMap::new();
+    let mut event_cables: Vec<EventCable> = Vec::new();
+    for connection in connections {
+        match source_slot(connection, nodes)? {
+            Carried::Signal(slot, inlet) => match sources.entry((connection.to, inlet)) {
+                Entry::Vacant(entry) => drop(entry.insert((slot, Vec::new()))),
+                Entry::Occupied(mut entry) => entry.get_mut().1.push(slot),
+            },
+            Carried::Events(inlet) => {
+                event_cables.push((connection.from, connection.outlet, connection.to, inlet));
+            }
+        }
+    }
+    Ok((sources, event_cables))
+}
+
+/// Each box type of `order`, in that order, for the delivery of events: none for a plan of no
+/// event port, which then pays nothing for them. Every id of the order is a resolved box.
+fn event_specs(order: &[NodeId], nodes: &BTreeMap<NodeId, Resolved<'_>>) -> Vec<Spec> {
+    if !nodes.values().any(has_event_ports) {
+        return Vec::new();
+    }
+    order
+        .iter()
+        .filter_map(|id| nodes.get(id))
+        .map(|resolved| Spec::clone(resolved.params.spec()))
+        .collect()
+}
+
+/// Whether the box `resolved` has an event port, which the delivery of events takes or sends
+/// through.
+fn has_event_ports(resolved: &Resolved<'_>) -> bool {
+    let spec = resolved.params.spec();
+    spec.inlets()
+        .iter()
+        .chain(spec.outlets())
+        .any(|port| port.kind == PortKind::Event)
+}
+
+/// What a cable carries, as the plan reads it: a signal from a bus slot into a signal inlet's
+/// block (its place among the box's signal inlets), or events into an event inlet (its port).
+#[derive(Debug, Clone, Copy)]
+enum Carried {
+    /// A signal: the bus slot it reads and the block it feeds.
+    Signal(usize, usize),
+    /// Events, into the inlet of this number.
+    Events(usize),
 }
 
 /// Sorts boxes so that every box runs after the boxes feeding it (Kahn's algorithm,
@@ -444,6 +517,23 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
         rate: SampleRate,
         mode: ExecutionMode,
     ) -> Result<Self, CoreError> {
+        Self::build_with(patch, registry, rate, mode, Delivery::default())
+    }
+
+    /// Builds the plan as [`Plan::build`] does, delivering its events as `delivery` sets: a
+    /// frame's capacity of box events, what happens past it, and the longest deferral
+    /// (`spec/engine-design.md`, decision 4).
+    ///
+    /// # Errors
+    ///
+    /// As [`Plan::build`].
+    pub fn build_with(
+        patch: &Patch,
+        registry: &[Spec],
+        rate: SampleRate,
+        mode: ExecutionMode,
+        delivery: Delivery,
+    ) -> Result<Self, CoreError> {
         crate::block::engine_block::<N>();
         let mut nodes = BTreeMap::new();
         let mut bus_len = 0_usize;
@@ -453,17 +543,8 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             // Ids are unique in a `Patch`: nothing is replaced.
             drop(nodes.insert(node.id, resolved));
         }
-        // The slots summed into each connected inlet, in the canonical cable order: the
-        // first, then the others.
-        let mut sources: BTreeMap<(NodeId, usize), Sources<usize>> = BTreeMap::new();
         let connections: Vec<&Connection> = patch.connections().collect();
-        for connection in &connections {
-            let (slot, inlet) = source_slot(connection, &nodes)?;
-            match sources.entry((connection.to, inlet)) {
-                Entry::Vacant(entry) => drop(entry.insert((slot, Vec::new()))),
-                Entry::Occupied(mut entry) => entry.get_mut().1.push(slot),
-            }
-        }
+        let (mut sources, event_cables) = routed(&connections, &nodes)?;
         let ids: BTreeSet<NodeId> = nodes.keys().copied().collect();
         let order = execution_order(&ids, &connections)?;
 
@@ -471,6 +552,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
         // count).
         let mut outputs: Vec<(NodeId, usize, usize)> = Vec::new();
         let mut instances: Vec<Running<S, I, N>> = Vec::with_capacity(order.len());
+        let specs = event_specs(&order, &nodes);
         // Every id of the order is a resolved box: `remove` always finds it.
         for resolved in order.iter().filter_map(|id| nodes.remove(id)) {
             let id = resolved.node.id;
@@ -514,6 +596,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
                     first_slot: resolved.first_slot,
                     outlets,
                     drive: Drive::of(resolved.params),
+                    takes_events: false,
                 }
             }));
         }
@@ -553,6 +636,10 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             .map(|drive| drive.values().spec())
             .max_by_key(|spec| spec.params().len())
             .map(|spec| DrivenValues::scratch(spec, spec.params().len()));
+        let events = delivery_of(&specs, &order, &event_cables, delivery, (rate.hz(), N));
+        for (index, instance) in instances.iter_mut().enumerate() {
+            instance.takes_events = events.as_ref().is_some_and(|queue| queue.takes(index));
+        }
         Ok(Self {
             instances,
             bus: vec![S::ZERO; bus_len.saturating_mul(N)],
@@ -564,6 +651,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             quantum: patch.quantum(),
             late: 0,
             scratch,
+            events,
         })
     }
 
@@ -666,7 +754,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     ///
     /// The ramps under way go on, as [`Plan::process_changes`] given no change.
     pub fn process(&mut self, out: &mut [Block<S, N>]) {
-        self.render(out, &[]);
+        self.render(out, &[], &[]);
     }
 
     /// Runs every box once, as [`Plan::process`] does, applying the leading changes of
@@ -696,13 +784,61 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             .position(|change| self.quantum.acting(change.frame) >= end)
             .unwrap_or(changes.len());
         let changes = changes.get(..taken).unwrap_or_default();
-        self.render(out, changes);
+        self.render(out, changes, &[]);
         taken
     }
 
-    /// Renders the next block applying `changes`, every one acting before its end.
-    fn render(&mut self, out: &mut [Block<S, N>], changes: &[Change]) {
+    /// Runs every box once, as [`Plan::process_changes`] does with `changes`, delivering the
+    /// leading host events of `events` acting before the block's end, and returns how many of
+    /// each it took: the caller keeps the rest for a later block, each list sorted by frame.
+    ///
+    /// A host event reaches an event inlet of a box at its frame, the host's events of a frame
+    /// first, in the order given; one acting before the block's first frame is delivered at it
+    /// and counted late; one to a box or an inlet that takes no event is refused and counted
+    /// ([`Plan::event_report`]). Every box event is delivered in decision 4's order through
+    /// each box's queue, a frame admitting at most its capacity (decisions 4 and 19). Does not
+    /// use the heap.
+    pub fn process_with(
+        &mut self,
+        out: &mut [Block<S, N>],
+        changes: &[Change],
+        events: &[HostEvent],
+    ) -> (usize, usize) {
+        let end = frame_after(self.frame, N);
+        let taken = changes
+            .iter()
+            .position(|change| self.quantum.acting(change.frame) >= end)
+            .unwrap_or(changes.len());
+        let given = events
+            .iter()
+            .position(|event| event.frame >= end)
+            .unwrap_or(events.len());
+        self.render(
+            out,
+            changes.get(..taken).unwrap_or_default(),
+            events.get(..given).unwrap_or_default(),
+        );
+        (taken, given)
+    }
+
+    /// What the delivery of events counted since the plan was built, with the capacity it runs
+    /// at and the patch's worst case: all zero for a plan without events.
+    #[must_use]
+    pub fn event_report(&self) -> EventReport {
+        self.events
+            .as_ref()
+            .map_or_else(EventReport::default, |events| events.report)
+    }
+
+    /// Renders the next block applying `changes` and delivering `events`, every one acting
+    /// before its end.
+    fn render(&mut self, out: &mut [Block<S, N>], changes: &[Change], events: &[HostEvent]) {
         let start = self.frame;
+        // A call every plan makes, events or not, the opening in its closure: a generic
+        // function's lines count by its best instantiation (#24 step 87).
+        self.events
+            .iter_mut()
+            .for_each(|delivery| delivery.open(start, events));
         for change in changes {
             if self.quantum.acting(change.frame) < start {
                 self.late = self.late.saturating_add(1);
@@ -738,9 +874,15 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
                     .and_then(|rest| rest.get_mut(..instance.outlets)),
             ) {
                 let given = instance.inputs.as_chunks::<N>().0;
+                // A box that takes or sends events runs its event bodies, through the
+                // delivery; any other, its own bodies, which pay nothing for events.
+                let delivery = instance
+                    .takes_events
+                    .then_some(&mut self.events)
+                    .and_then(Option::as_mut);
                 let Some(drive) = instance.drive.as_mut() else {
                     // A box without parameters: its steady body, unchecked.
-                    instance.object.process(given, slots);
+                    processed(delivery, (index, start), &mut instance.object, given, slots);
                     continue;
                 };
                 // A box with a change or a ramp has a parameter: the plan holds a scratch.
@@ -758,13 +900,19 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
                 };
                 if let Some(scratch) = driven {
                     // Values of the box's own type, as many as its parameters: taken.
-                    let _taken: bool = instance.object.run_driven(given, slots, scratch);
+                    driven_by(
+                        delivery,
+                        (index, start),
+                        &mut instance.object,
+                        (given, slots),
+                        scratch,
+                    );
                 } else {
                     for values in Option::into_iter(drive.untold()) {
                         // Values of the box's own type: taken.
                         let _taken: bool = instance.object.receive(values);
                     }
-                    instance.object.process(given, slots);
+                    processed(delivery, (index, start), &mut instance.object, given, slots);
                 }
             }
         }
@@ -783,6 +931,42 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
                 // A channel beyond `channels` has no source: silence.
                 None => channel.fill(S::ZERO),
             }
+        }
+    }
+}
+
+/// Runs `object`, the box at `index` in execution order, for the block from `start`: through
+/// `delivery` by its event body when it takes or sends events, else by its own body. Inlined
+/// into the block, which it changes in nothing, and a function of its own so that its
+/// coverage is the event tests' (#24 step 87).
+#[inline]
+fn processed<S: Sample, I: Dispatch<S, N>, const N: usize>(
+    delivery: Option<&mut Events>,
+    (index, start): (usize, u64),
+    object: &mut I,
+    given: &[Block<S, N>],
+    slots: &mut [Block<S, N>],
+) {
+    match delivery {
+        Some(queue) => queue.process((index, start), object, given, slots),
+        None => object.process(given, slots),
+    }
+}
+
+/// Runs `object` as [`processed`] does, by its driven bodies with `values`.
+#[inline]
+fn driven_by<S: Sample, I: Dispatch<S, N>, const N: usize>(
+    delivery: Option<&mut Events>,
+    (index, start): (usize, u64),
+    object: &mut I,
+    (given, slots): (&[Block<S, N>], &mut [Block<S, N>]),
+    values: &DrivenValues<N>,
+) {
+    match delivery {
+        Some(queue) => queue.run_driven((index, start), object, given, slots, values),
+        None => {
+            // Values of the box's own type, as many as its parameters: taken.
+            let _taken: bool = object.run_driven(given, slots, values);
         }
     }
 }
@@ -823,3 +1007,7 @@ mod tests;
 #[cfg(test)]
 #[path = "plan_change_tests.rs"]
 mod change_tests;
+
+#[cfg(test)]
+#[path = "plan_event_tests.rs"]
+mod event_tests;

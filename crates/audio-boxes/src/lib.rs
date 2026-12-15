@@ -125,10 +125,13 @@ impl<S: Sample, const N: usize> Object<S, N> for BuiltIn<S, N> {
         received: &[Arrival],
         outbox: &mut Outbox<'_, N>,
     ) {
-        match &mut self.0 {
-            Kind::Osc(instance) => instance.process_events(inputs, outputs, received, outbox),
-            Kind::Dac(instance) => instance.process_events(inputs, outputs, received, outbox),
-            Kind::Other(instance) => instance.process_events(inputs, outputs, received, outbox),
+        // The registry's box types have no event port, so their event bodies are their
+        // defaults, their own bodies: run as such, so that the module holds no second copy of
+        // them for a body a plan never runs for them.
+        if let Kind::Other(instance) = &mut self.0 {
+            instance.process_events(inputs, outputs, received, outbox);
+        } else {
+            self.process(inputs, outputs);
         }
     }
 }
@@ -163,16 +166,11 @@ impl<S: Sample, const N: usize> BoxInstance<S, N> for BuiltIn<S, N> {
         received: &[Arrival],
         outbox: &mut Outbox<'_, N>,
     ) -> bool {
-        match &mut self.0 {
-            Kind::Osc(instance) => {
-                instance.run_driven_events(inputs, outputs, values, received, outbox)
-            }
-            Kind::Dac(instance) => {
-                instance.run_driven_events(inputs, outputs, values, received, outbox)
-            }
-            Kind::Other(instance) => {
-                instance.run_driven_events(inputs, outputs, values, received, outbox)
-            }
+        // As `process_events`: the registry's box types run their driven body.
+        if let Kind::Other(instance) = &mut self.0 {
+            instance.run_driven_events(inputs, outputs, values, received, outbox)
+        } else {
+            self.run_driven(inputs, outputs, values)
         }
     }
 }
