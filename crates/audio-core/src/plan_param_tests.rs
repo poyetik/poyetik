@@ -508,3 +508,27 @@ fn gives_a_box_s_event_bodies_the_events_of_its_ports_alone() {
         .collect();
     assert_eq!(block, expected);
 }
+
+#[test]
+fn keeps_a_cause_for_each_event_of_a_box_s_ports_alone() {
+    let mut plan = plan_into("echo~", "heard~", EventQuantum::FRAME);
+    // An event into its parameter, then one into its port: the event bodies see the second,
+    // and the delivery keeps its cause alone, at its place.
+    let events = [
+        echoed(10, 3.0_f64),
+        HostEvent::at(20, NodeId(2), 0, Binary64::new(5.0_f64)),
+    ];
+    let _block = render(&mut plan, &[], &events);
+    let admitted = &plan
+        .events
+        .as_ref()
+        .expect("a plan of event cables")
+        .admitted;
+    let values: Vec<f64> = admitted
+        .arrivals
+        .iter()
+        .map(|arrival| arrival.value().raw())
+        .collect();
+    assert_eq!(values, [5.0_f64], "the port's event alone");
+    assert_eq!(admitted.causes.len(), 1, "one cause, the port's event's");
+}
