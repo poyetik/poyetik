@@ -93,6 +93,9 @@ pub struct Trace {
     /// How many box events a deferral would have taken past its limits, lost: deferred more
     /// often than the longest deferral, or past the backlog of the frame they leave.
     pub overloaded: u64,
+    /// How many host events an inlet refused, having taken one at their frame or a later one
+    /// ([`Limit::one_per_inlet`]).
+    pub refused: u64,
 }
 
 /// What a frame's capacity does with a box event past it (decision 592).
@@ -121,6 +124,11 @@ pub struct Limit {
     /// is overloaded, lost and counted, whatever block the frame falls in (decision 4: the
     /// capacity times the longest deferral, never a function of the engine block).
     pub backlog: u64,
+    /// Whether an inlet takes at most one host event a frame, as the engine's does until the
+    /// control boundary bounds the host's events (#12 step 17): a host event into an inlet
+    /// that took one, earlier in the host's order, at its frame or a later one is refused and
+    /// counted, the same at every block.
+    pub one_per_inlet: bool,
 }
 
 impl PartialEq for Received {
@@ -145,11 +153,13 @@ impl PartialEq for Trace {
                 self.dropped,
                 self.unrendered,
                 self.overloaded,
+                self.refused,
             ) == (
                 other.deferred,
                 other.dropped,
                 other.unrendered,
                 other.overloaded,
+                other.refused,
             )
     }
 }
@@ -218,6 +228,7 @@ pub fn reference(boxes: &[TestBox], events: &[Event], frames: u64) -> Result<Tra
         dropped: 0,
         unrendered: 0,
         overloaded: 0,
+        refused: 0,
     })
 }
 
@@ -253,6 +264,8 @@ pub fn limited(
     limit: Option<Limit>,
 ) -> Result<Trace, CascadeError> {
     checked(boxes, events, frames)?;
+    let taken = taken(events, limit.is_some_and(|limit| limit.one_per_inlet));
+    let refused = u64::try_from(taken.iter().filter(|&&kept| !kept).count()).unwrap_or(u64::MAX);
     let mut nodes = fresh(boxes);
     let (mut deferred, mut dropped, mut unrendered, mut overloaded) = (0_u64, 0_u64, 0_u64, 0_u64);
     // The box events deferred from each frame so far, every box together.
@@ -265,26 +278,7 @@ pub fn limited(
         let end = frames.min(start.saturating_add(block.get()));
         // The box events each frame of the block delivered so far, box by box.
         let mut counts: Vec<u64> = (start..end).map(|_| 0).collect();
-        // The host's events of the block, each keyed first (0) by its place among those of its frame.
-        let mut pending: Vec<Pending> = events
-            .iter()
-            .enumerate()
-            .filter(|(_, event)| (start..end).contains(&event.frame))
-            .map(|(index, event)| {
-                let place = events
-                    .iter()
-                    .take(index)
-                    .filter(|earlier| earlier.frame == event.frame)
-                    .count();
-                Pending {
-                    to: event.to,
-                    frame: event.frame,
-                    key: alloc::vec![1, place],
-                    host: true,
-                    inlet: event.inlet,
-                    value: event.value,
-                }
-            })
+        let mut pending: Vec<Pending> = hosted(events, &taken, start..end)
             .chain(core::mem::take(&mut carried))
             .collect();
         for (at, node) in nodes.iter_mut().enumerate() {
@@ -362,7 +356,60 @@ pub fn limited(
         dropped,
         unrendered,
         overloaded,
+        refused,
     })
+}
+
+/// The host's events of `events` taken (`taken`) at the frames of `block`, each keyed first
+/// (1) by its place among those of its frame, those refused included.
+fn hosted<'events>(
+    events: &'events [Event],
+    taken: &'events [bool],
+    block: core::ops::Range<u64>,
+) -> impl Iterator<Item = Pending> + 'events {
+    events
+        .iter()
+        .enumerate()
+        .filter(move |&(index, event)| {
+            taken.get(index).copied().unwrap_or(false) && block.contains(&event.frame)
+        })
+        .map(|(index, event)| {
+            let place = events
+                .iter()
+                .take(index)
+                .filter(|earlier| earlier.frame == event.frame)
+                .count();
+            Pending {
+                to: event.to,
+                frame: event.frame,
+                key: alloc::vec![1, place],
+                host: true,
+                inlet: event.inlet,
+                value: event.value,
+            }
+        })
+}
+
+/// Whether each of `events` is taken: every one, or, with `one_per_inlet`, those after no
+/// earlier one, in the host's order, into the same inlet at their frame or a later one.
+fn taken(events: &[Event], one_per_inlet: bool) -> Vec<bool> {
+    let mut last: alloc::collections::BTreeMap<(usize, u8), u64> =
+        alloc::collections::BTreeMap::new();
+    events
+        .iter()
+        .map(|event| {
+            if !one_per_inlet {
+                return true;
+            }
+            let fresh = last
+                .get(&(event.to, event.inlet))
+                .is_none_or(|&frame| frame < event.frame);
+            if fresh {
+                let _earlier = last.insert((event.to, event.inlet), event.frame);
+            }
+            fresh
+        })
+        .collect()
 }
 
 /// Refuses, before anything renders, an event at or past `frames`, then a cable to its own

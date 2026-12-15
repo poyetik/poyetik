@@ -286,8 +286,8 @@ fn registry() -> [Spec; 5] {
         )),
         Spec::new(ObjectSpec::new::<Echo, 0>(
             "echo~",
-            "sends its events on",
-            &[EVENTS],
+            "sends the events of its three inlets on",
+            &[EVENTS, EVENTS, EVENTS],
             &[EVENTS],
             &[],
             AlgorithmVersion::FIRST,
@@ -370,9 +370,15 @@ fn plan_into(
     .expect("a valid plan")
 }
 
-/// A host event of `value` to the event inlet of box 1, the echo, at `frame`.
+/// A host event of `value` to the first event inlet of box 1, the echo, at `frame`.
 fn echoed(frame: u64, value: f64) -> HostEvent {
-    HostEvent::at(frame, NodeId(1), 0, Binary64::new(value))
+    echoed_into(frame, 0, value)
+}
+
+/// A host event of `value` to inlet `inlet` of box 1 at `frame`: an inlet takes one host event
+/// a frame.
+fn echoed_into(frame: u64, inlet: usize, value: f64) -> HostEvent {
+    HostEvent::at(frame, NodeId(1), inlet, Binary64::new(value))
 }
 
 /// The next block of `plan` given `changes` and `events`, as the level it writes.
@@ -460,9 +466,9 @@ fn takes_the_host_s_changes_of_a_frame_first_then_its_box_events() {
     // Two box events of one frame of the next block: the last finite one wins.
     let frame = u64::try_from(BLOCK_SIZE + 10).expect("a frame");
     let tied = [
-        echoed(frame, 7.0_f64),
-        echoed(frame, 1.0_f64),
-        echoed(frame, f64::NAN),
+        echoed_into(frame, 0, 7.0_f64),
+        echoed_into(frame, 1, 1.0_f64),
+        echoed_into(frame, 2, f64::NAN),
     ];
     assert_eq!(
         render(&mut plan, &[], &tied),

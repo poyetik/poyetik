@@ -143,8 +143,9 @@ pub struct EventReport {
     /// The events dropped as an overload: deferred past the maximum deferral, past the
     /// capacity times it at once, or past the room the plan reserved.
     pub overloaded: u64,
-    /// The host events refused: to a box or an inlet that takes no event, or past the room a
-    /// block reserves for them.
+    /// The host events refused: to a box or an inlet that takes no event, past one per event
+    /// inlet per frame until the control boundary bounds the host's events (#12 step 17), the
+    /// same at every engine block, or past the room a block reserves for them.
     pub refused: u64,
     /// The host events stamped before the block that took them, delivered at its first frame.
     pub late: u64,
@@ -503,6 +504,9 @@ pub(crate) struct EventBox {
     /// box it reaches (by its place in execution order) and the inlet: none for a signal
     /// outlet.
     pub(crate) routes: Vec<Vec<(u32, u16)>>,
+    /// The place of its first inlet among those of every box of the plan that takes or sends
+    /// events, in execution order: where the frame of the last host event each took is kept.
+    pub(crate) first: usize,
 }
 
 /// A plan's delivery of events: its limits, its report, and the buffers of a block, all
@@ -546,17 +550,27 @@ pub(crate) struct Events {
     pub(crate) answers: Vec<u16>,
     /// Each box and its place in execution order, sorted by box id.
     pub(crate) places: Vec<(crate::NodeId, u32)>,
+    /// For each inlet of the boxes that take or send events, from each box's
+    /// [`EventBox::first`], the frame the last host event it took acts at: an inlet takes at
+    /// most one host event per frame (decision 4's worst case until #12 step 17), kept across
+    /// blocks so that a refusal depends on the frames alone.
+    pub(crate) taken: Vec<Option<u64>>,
 }
 
 impl Events {
     /// The delivery of a plan of `boxes`, each frame of a block of `frames` frames admitting
     /// `limits`, room being made for `inlets` host events per frame.
     pub(crate) fn of(
-        boxes: Vec<Option<EventBox>>,
+        mut boxes: Vec<Option<EventBox>>,
         limits: Limits,
         frames: usize,
         inlets: u64,
     ) -> Self {
+        let mut ports = 0_usize;
+        for event_box in boxes.iter_mut().flatten() {
+            event_box.first = ports;
+            ports = ports.saturating_add(event_box.spec.inlets().len());
+        }
         let frames_u64 = u64::try_from(frames).unwrap_or(u64::MAX);
         // A box receives at most a frame's capacity of box events and every host event of a
         // frame, so it sends at most its declarations' worth of them down each of its cables,
@@ -616,6 +630,7 @@ impl Events {
             room: alloc::vec![Sent::UNWRITTEN; room],
             answers: alloc::vec![0; pool],
             places: Vec::new(),
+            taken: alloc::vec![None; ports],
         }
     }
 
@@ -636,8 +651,9 @@ impl Events {
     /// Opens the block starting at `start`: the events deferred past the last block copied into
     /// a fresh arena, then `events` of the host, every one acting before the block's end, each
     /// to its box, at the frame it acts at on the grid of `quantum` ([`EventQuantum::acting`]),
-    /// or at `start` and counted late when it acts before it. An event
-    /// to a box or an inlet that takes none, or past the room, is refused, and counted. Out of
+    /// or at `start` and counted late when it acts before it. An event to a box or an inlet
+    /// that takes none, to an inlet that took one at its frame or a later one, or past the
+    /// room, is refused, and counted. Out of
     /// line, so that a plan without events pays only the check that it has none.
     #[inline(never)]
     pub(crate) fn open(&mut self, (start, quantum): (u64, EventQuantum), events: &[HostEvent]) {
@@ -667,16 +683,22 @@ impl Events {
                 (frame, place) = (acting, 1);
             }
             let to = self.place_of(event.node);
-            let takes = to
-                .and_then(|to| self.boxes.get(usize::try_from(to).ok()?)?.as_ref())
+            let event_box = to.and_then(|to| self.boxes.get(usize::try_from(to).ok()?)?.as_ref());
+            let takes = event_box
                 .and_then(|event_box| event_box.spec.inlets().get(event.inlet))
                 .is_some_and(|port| port.kind == crate::PortKind::Event);
+            let port = event_box.and_then(|event_box| event_box.first.checked_add(event.inlet));
             let inlet = u16::try_from(event.inlet).ok();
             let path = self.arena.host(place.saturating_sub(1));
-            match (to, inlet, path) {
-                (Some(to), Some(inlet), Some(path))
-                    if takes && self.pending.len() < self.pending.capacity() =>
+            let last = port.and_then(|port| self.taken.get_mut(port));
+            match (to, inlet, path, last) {
+                // An inlet's first host event at its frame, frames taken in order.
+                (Some(to), Some(inlet), Some(path), Some(last))
+                    if takes
+                        && last.is_none_or(|last| last < acting)
+                        && self.pending.len() < self.pending.capacity() =>
                 {
+                    *last = Some(acting);
                     self.pending.push(Queued {
                         frame: acting,
                         value: event.value,
@@ -902,6 +924,17 @@ impl Events {
     }
 }
 
+/// The box events of the worst case `total`, which counts the host's `inlets` events of a
+/// frame: the host's removed, unless it saturated, the largest count then standing for every
+/// larger one, the box events' alone among them.
+const fn box_events(total: u64, inlets: u64) -> u64 {
+    if total == u64::MAX {
+        total
+    } else {
+        total.saturating_sub(inlets)
+    }
+}
+
 /// The delivery of a plan whose boxes, in execution order, are of `specs` with ids `order`,
 /// joined by the cables of events `cables` (from a box's outlet into a box's inlet, in the
 /// canonical cable order), each frame of a block of `frames` frames at `hz` admitting what
@@ -940,6 +973,7 @@ pub(crate) fn delivery_of(
         spec: crate::Spec::clone(spec),
         declared: crate::Emitter::of(spec),
         routes: spec.outlets().iter().map(|_| Vec::new()).collect(),
+        first: 0,
     };
     let mut boxes: Vec<Option<EventBox>> = specs
         .iter()
@@ -1004,7 +1038,7 @@ pub(crate) fn delivery_of(
         }
         inlets = inlets.saturating_add(u64::try_from(taking).unwrap_or(u64::MAX));
     }
-    let worst = crate::worst_case(&emitters, &joined).saturating_sub(inlets);
+    let worst = box_events(crate::worst_case(&emitters, &joined), inlets);
     let capacity = delivery.capacity_for(worst);
     let deferral = delivery.deferral_frames(hz);
     let limits = Limits {

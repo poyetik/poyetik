@@ -231,8 +231,8 @@ fn registry() -> [Spec; 4] {
         )),
         Spec::new(ObjectSpec::new::<Tally, 1>(
             "tally~",
-            "echoes events",
-            &[EVENTS],
+            "echoes the events of either inlet",
+            &[EVENTS, EVENTS],
             &[SIGNAL, EVENTS],
             &[],
             AlgorithmVersion::FIRST,
@@ -326,11 +326,11 @@ fn step_at(before: f64, from: usize, count: f64) -> Vec<f64> {
         .collect()
 }
 
-/// A report of capacity 3 and worst case 3, the plan's, counting `counted`.
+/// A report of capacity 4 and worst case 4, the plan's, counting `counted`.
 fn report(counted: impl FnOnce(&mut EventReport)) -> EventReport {
     let mut report = EventReport {
-        capacity: 3,
-        worst_case: 3,
+        capacity: 4,
+        worst_case: 4,
         ..EventReport::default()
     };
     counted(&mut report);
@@ -359,7 +359,8 @@ fn delivers_host_events_down_their_cables_at_their_frames() {
         (step_at(2.0, 1, 3.0), 1),
         "the third, at its frame"
     );
-    // One host event per event inlet per frame, echoed once, and two own: three.
+    // One host event per event inlet per frame into the tally's two, each echoed once, and two
+    // own: four.
     assert_eq!(plan.event_report(), report(|_| ()));
 }
 
@@ -392,9 +393,9 @@ fn overflowed(plan: &Plan<Binary64, Box<dyn BoxInstance<Binary64>>>) -> (u64, u6
     (report.deferred, report.dropped, report.overloaded)
 }
 
-/// Two host events to the tally at `frame`.
+/// Two host events to the tally at `frame`, one into each of its inlets.
 fn two(frame: u64) -> [HostEvent; 2] {
-    [host(frame, 1, 0, 2.0), host(frame, 1, 0, 2.0)]
+    [host(frame, 1, 0, 2.0), host(frame, 1, 1, 2.0)]
 }
 
 /// A capacity of 1, overflowing as `overflow`, deferring at most `longest` microseconds.
@@ -429,7 +430,7 @@ fn defers_past_a_frame_s_capacity_to_the_next_frame_and_block() {
     let report = plan.event_report();
     assert_eq!(
         (report.capacity, report.worst_case),
-        (1, 3),
+        (1, 4),
         "a fixed capacity, the worst case reported"
     );
     assert_eq!(overflowed(&plan), (2, 0, 0));
@@ -447,6 +448,81 @@ fn drops_past_a_frame_s_capacity_or_overloads_past_the_deferral() {
         (0, 0, 1),
         "no deferral allowed: an overload"
     );
+}
+
+#[test]
+fn refuses_a_host_event_past_one_per_event_inlet_per_frame() {
+    let mut plan = plan(Delivery::default());
+    let block = u64::try_from(BLOCK_SIZE).expect("a block fits");
+    // At frame 3, one into each inlet and a second into the first, refused; one at frame 4.
+    let first = [
+        host(3, 1, 0, 1.0),
+        host(3, 1, 0, 1.0),
+        host(3, 1, 1, 1.0),
+        host(4, 1, 0, 1.0),
+    ];
+    let mut expected = step_at(0.0, 3, 2.0);
+    expected
+        .iter_mut()
+        .skip(4)
+        .for_each(|count| *count = 3.0_f64);
+    assert_eq!(render(&mut plan, &[], &first), (expected, 4));
+    assert_eq!(plan.event_report(), report(|counted| counted.refused = 1));
+    // Frames taken in order, inlet by inlet: one into the first inlet before the frame of its
+    // last refused, one into the second kept.
+    let second = [
+        host(block + 5, 1, 0, 1.0),
+        host(block + 2, 1, 0, 1.0),
+        host(block + 2, 1, 1, 1.0),
+    ];
+    let mut next = step_at(3.0, 2, 4.0);
+    next.iter_mut().skip(5).for_each(|count| *count = 5.0_f64);
+    assert_eq!(render(&mut plan, &[], &second), (next, 3));
+    assert_eq!(plan.event_report(), report(|counted| counted.refused = 2));
+}
+
+#[test]
+fn refuses_late_host_events_past_one_per_event_inlet_at_the_block_s_first_frame() {
+    let mut plan = plan(Delivery::default());
+    let block = u64::try_from(BLOCK_SIZE).expect("a block fits");
+    let _first: (Vec<f64>, usize) = render(&mut plan, &[], &[]);
+    // Three late, all acting at the block's first frame: one taken; one on time next.
+    let events = [
+        host(1, 1, 0, 1.0),
+        host(2, 1, 0, 1.0),
+        host(3, 1, 0, 1.0),
+        host(block + 1, 1, 0, 1.0),
+    ];
+    assert_eq!(render(&mut plan, &[], &events), (step_at(1.0, 1, 2.0), 4));
+    assert_eq!(
+        plan.event_report(),
+        report(|counted| (counted.refused, counted.late) = (2, 3))
+    );
+}
+
+/// The worst case `delivery_of` reports for a chain of `count` tallies, each one's events
+/// cabled into both inlets of the next.
+fn chain_worst_case(count: u32) -> u64 {
+    let tally = registry().get(1).cloned().expect("the tally");
+    let specs: Vec<Spec> = (0..count).map(|_| Spec::clone(&tally)).collect();
+    let order: Vec<NodeId> = (1..=count).map(NodeId).collect();
+    let cables: Vec<crate::delivery::EventCable> = (1..count)
+        .flat_map(|id| [0, 1].map(|inlet| (NodeId(id), 1, NodeId(id.saturating_add(1)), inlet)))
+        .collect();
+    let delivery = Delivery::of(EventCapacity::Fixed(0), EventOverflow::Drop, 0);
+    crate::delivery::delivery_of(&specs, &order, &cables, delivery, (48_000, 1))
+        .expect("a delivery")
+        .report
+        .worst_case
+}
+
+#[test]
+fn reports_a_saturated_worst_case_as_saturated() {
+    // Two: the first hears the host's event into each inlet and sends two own, 2 + 2 down
+    // each of its two cables.
+    assert_eq!(chain_worst_case(2), 8, "counted, the host's removed");
+    // Each tally doubling what the last sent: past 2^64 well before the sixty-fourth.
+    assert_eq!(chain_worst_case(64), u64::MAX, "saturated, never lowered");
 }
 
 #[test]
@@ -600,7 +676,7 @@ fn numbers_the_host_s_events_of_the_block_s_first_frame_in_their_order() {
     let _block = render(
         &mut plan,
         &[],
-        &[host(0, 1, 0, 1.0_f64), host(0, 1, 0, 2.0_f64)],
+        &[host(0, 1, 0, 1.0_f64), host(0, 1, 1, 2.0_f64)],
     );
     let paths = sink_paths(&mut plan);
     let values: Vec<f64> = paths.iter().map(|&(_, value)| value).collect();

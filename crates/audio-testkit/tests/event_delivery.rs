@@ -426,28 +426,28 @@ mod tests {
     }
 
     /// What a case of the law showed: whether it deferred, whether it dropped, whether it
-    /// overloaded, and whether each broken delivery of [`broken`] would have failed it.
-    type Shown = (bool, bool, bool, [bool; 2]);
+    /// overloaded, whether it refused a host event, and whether each broken delivery of
+    /// [`broken`] would have failed it.
+    type Shown = (bool, bool, bool, bool, [bool; 2]);
 
-    /// The deferrals, drops and overloads a plan reported, and the samples it rendered, channel by
-    /// channel, as the output box reads them.
-    type Rendered<'run> = ((u64, u64, u64), &'run [Vec<f64>]);
+    /// The deferrals, drops, overloads and refused host events a plan reported, and the samples
+    /// it rendered, channel by channel, as the output box reads them.
+    type Rendered<'run> = ((u64, u64, u64, u64), &'run [Vec<f64>]);
 
     /// The first way `rendered` differs from what `expected` says over `frames` frames, if
-    /// any: the counts of deferrals, drops and overloads, then, box by box, its sums, the fold of what its
-    /// ports received, in order, and its level, each by its bits.
-    fn differs(
-        expected: &Trace,
-        ((deferred, dropped, overloaded), rendered): Rendered<'_>,
-        frames: u64,
-    ) -> Option<String> {
-        if (deferred, dropped, overloaded)
-            != (expected.deferred, expected.dropped, expected.overloaded)
-        {
+    /// any: the counts of deferrals, drops, overloads and refused host events, then, box by
+    /// box, its sums, the fold of what its ports received, in order, and its level, each by its
+    /// bits.
+    fn differs(expected: &Trace, (counts, rendered): Rendered<'_>, frames: u64) -> Option<String> {
+        let counted = (
+            expected.deferred,
+            expected.dropped,
+            expected.overloaded,
+            expected.refused,
+        );
+        if counts != counted {
             return Some(format!(
-                "deferred, dropped and overloaded {:?}, expected {:?}",
-                (deferred, dropped, overloaded),
-                (expected.deferred, expected.dropped, expected.overloaded)
+                "deferred, dropped, overloaded and refused {counts:?}, expected {counted:?}"
             ));
         }
         let bits = |values: &[f64]| {
@@ -546,6 +546,7 @@ mod tests {
             },
             deferral: longest,
             backlog: u64::from(*capacity).saturating_mul(longest),
+            one_per_inlet: true,
         };
         let block = NonZeroU64::new(u64::try_from(N).unwrap_or(1)).unwrap_or(NonZeroU64::MIN);
         let expected = limited(boxes, events, frames, block, Some(limit))
@@ -600,13 +601,14 @@ mod tests {
         })
         .map_err(|error| TestCaseError::fail(format!("{error:?}")))?;
         let report = plan.event_report();
-        proptest::prop_assert_eq!(
-            (report.refused, report.stopped),
-            (0, 0),
-            "nothing refused or stopped"
-        );
+        proptest::prop_assert_eq!(report.stopped, 0, "nothing stopped");
         let shown = (
-            (report.deferred, report.dropped, report.overloaded),
+            (
+                report.deferred,
+                report.dropped,
+                report.overloaded,
+                report.refused,
+            ),
             rendered.as_slice(),
         );
         if let Some(difference) = differs(&expected, shown, frames) {
@@ -619,17 +621,18 @@ mod tests {
             report.deferred > 0,
             report.dropped > 0,
             report.overloaded > 0,
+            report.refused > 0,
             caught,
         ))
     }
 
     #[test]
     fn delivers_the_events_the_reference_delivers_at_each_engine_block() {
-        let shown: [core::cell::Cell<u32>; 5] = Default::default();
+        let shown: [core::cell::Cell<u32>; 6] = Default::default();
         let mut runner = runner(1_024);
         let result = runner.run(&cases(48), |case| {
-            let (deferred_16, dropped_16, overloaded_16, caught_16) = law::<16>(&case)?;
-            let (deferred_32, dropped_32, overloaded_32, caught_32) = law::<32>(&(
+            let (deferred_16, dropped_16, overloaded_16, refused_16, caught_16) = law::<16>(&case)?;
+            let (deferred_32, dropped_32, overloaded_32, refused_32, caught_32) = law::<32>(&(
                 case.0.clone(),
                 case.1
                     .iter()
@@ -648,6 +651,7 @@ mod tests {
                 deferred_16 || deferred_32,
                 dropped_16 || dropped_32,
                 overloaded_16 || overloaded_32,
+                refused_16 || refused_32,
                 given_16 || given_32,
                 unset_16 || unset_32,
             ]) {
@@ -657,43 +661,54 @@ mod tests {
         });
         assert_eq!(result.map_err(|error| error.to_string()), Ok(()));
         // The regimes the law was written for, each reached by a share of the cases: deferrals,
-        // drops, overloads past a short deferral, and events into a level, which the law tells from each broken delivery of
-        // them (given to the box's bodies, never set).
+        // drops, overloads past a short deferral, host events refused past one an inlet and a
+        // frame, and events into a level, which the law tells from each broken delivery of them
+        // (given to the box's bodies, never set).
         let shown = shown.map(core::cell::Cell::into_inner);
         assert!(shown.iter().all(|&count| count >= 16), "{shown:?}");
     }
 
     /// The backlog shared across engine blocks (finding C02 of the deep review of block 4
-    /// part 3): A relays to X and B to Y, X running before Y; the host gives B eight events at
-    /// frame 3 and A six at frame 15, under a capacity of one box event a frame deferred at
-    /// most eight frames, a backlog of eight. Y defers seven from frame 3 and X five from frame
-    /// 15, none past the backlog of its frame, at every engine block; a backlog counting X's
-    /// carry past a block's end would overload Y's.
+    /// part 3): A relays to X and B to Y, X running before Y, each relay sending two events
+    /// down each of its cables for each it receives, B into both of Y's inlets and A into
+    /// both of X's and its level. At frame 3 the host gives B one event into each inlet,
+    /// eight box events for Y, and at frame 15 A one, six for X, under a capacity of one box
+    /// event a frame deferred at most eight frames, a backlog of eight. Y defers seven from
+    /// frame 3 and X five from frame 15, none past the backlog of its frame, at every engine
+    /// block; a backlog counting X's carry past a block's end would overload Y's.
     #[test]
     fn bounds_each_frame_s_deferrals_alike_at_every_engine_block() {
-        let relay = |to: usize| TestBox {
-            sends: 1,
+        let relay = |inlets: &[(usize, u8)]| TestBox {
+            sends: 2,
             emits_every: None,
-            cables: vec![Cable { to, inlet: 0 }],
+            cables: inlets
+                .iter()
+                .map(|&(to, inlet)| Cable { to, inlet })
+                .collect(),
         };
         let still = TestBox {
             sends: 0,
             emits_every: None,
             cables: Vec::new(),
         };
-        let boxes = vec![relay(2), relay(3), still.clone(), still];
-        let host = |frame: u64, to: usize, count: u8| {
-            (1..=count).map(move |value| Event {
-                frame,
-                to,
-                inlet: 0,
-                value: f64::from(value),
-            })
+        let boxes = vec![
+            relay(&[(2, 0), (2, 1), (2, LEVEL)]),
+            relay(&[(3, 0), (3, 1)]),
+            still.clone(),
+            still,
+        ];
+        let host = |frame: u64, to: usize, inlet: u8| Event {
+            frame,
+            to,
+            inlet,
+            value: 1.0,
         };
         let at = |scale: u64| -> Vec<Event> {
-            host(3_u64.saturating_mul(scale), 1, 8)
-                .chain(host(15_u64.saturating_mul(scale), 0, 6))
-                .collect()
+            vec![
+                host(3_u64.saturating_mul(scale), 1, 0),
+                host(3_u64.saturating_mul(scale), 1, 1),
+                host(15_u64.saturating_mul(scale), 0, 0),
+            ]
         };
         let shown_16 =
             law::<16>(&(boxes.clone(), at(1), 1, false, Some(8))).expect("as the reference");
@@ -703,5 +718,42 @@ mod tests {
             (true, false, true, false),
             "deferred, nothing overloaded"
         );
+    }
+
+    /// The host's events against a pool of a block (finding C03 of the deep review of block 4
+    /// part 3): twenty host events at frame 0 into one inlet of a box. An inlet takes one a
+    /// frame, so nineteen are refused at every engine block, never as many as a block's pool
+    /// leaves no room for.
+    #[test]
+    fn refuses_alike_at_every_engine_block_past_one_host_event_an_inlet_and_a_frame() {
+        let boxes = vec![TestBox {
+            sends: 0,
+            emits_every: None,
+            cables: Vec::new(),
+        }];
+        let events: Vec<Event> = (1..=20_u8)
+            .map(|value| Event {
+                frame: 0,
+                to: 0,
+                inlet: 0,
+                value: f64::from(value),
+            })
+            .collect();
+        let limit = Limit {
+            capacity: 1,
+            overflow: Overflow::Defer,
+            deferral: 1,
+            backlog: 1,
+            one_per_inlet: true,
+        };
+        for frames_a_block in [16, 32] {
+            let block = NonZeroU64::new(frames_a_block).expect("a block");
+            let trace = limited(&boxes, &events, 48, block, Some(limit)).expect("a render");
+            assert_eq!(trace.refused, 19, "{frames_a_block} frames a block");
+        }
+        let shown_16 = law::<16>(&(boxes.clone(), events.clone(), 1, false, Some(1)))
+            .expect("as the reference");
+        let shown_32 = law::<32>(&(boxes, events, 1, false, Some(1))).expect("as the reference");
+        assert_eq!((shown_16.3, shown_32.3), (true, true), "refused at both");
     }
 }
