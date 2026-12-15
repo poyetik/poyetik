@@ -2,7 +2,10 @@
 //! events, capacities and overflows, at two engine blocks, a plan renders the samples and
 //! delivers the events, in order, that the testkit's reference delivers
 //! ([`audio_testkit::cascade::limited`], decisions 4 and 19 of `spec/engine-design.md`), and
-//! counts the same deferrals and drops, from the first block of a fresh plan without the heap.
+//! counts the same deferrals and drops, from the first block of a fresh plan without the heap;
+//! a cable may end on a box's parameter, its level ([`audio_testkit::cascade::LEVEL`]), whose
+//! events the plan delivers as changes of it at their frames, counted as any box event and
+//! never given to the box's bodies (decision 4, "Events into a parameter").
 
 #![forbid(unsafe_code)]
 
@@ -22,10 +25,12 @@ mod tests {
     use audio_core::{
         AlgorithmVersion, Arrival, Binary64, Block, BoxInstance, Capability, Cause, Connection,
         Create, Delivery, Driven, Driving, EventCapacity, EventOverflow, HostEvent, Inlet, Node,
-        NodeId, Object, ObjectSpec, Outbox, ParamSpec, Patch, Plan, PortKind, PortSpec, Sample,
-        SampleRate, Spec, Values,
+        NodeId, Object, ObjectSpec, Outbox, ParamKind, ParamSpec, Patch, Plan, PortKind, PortSpec,
+        Sample, SampleRate, Spec, Values,
     };
-    use audio_testkit::cascade::{Cable, Event, Limit, Overflow, TestBox, limited, relayed};
+    use audio_testkit::cascade::{
+        Cable, Event, LEVEL, Limit, Overflow, Received, TestBox, Trace, limited, relayed,
+    };
     use audio_testkit::runner::runner;
     use audio_testkit::{heap_operations_during, sample_of as of};
     use proptest::collection::vec;
@@ -47,8 +52,16 @@ mod tests {
         kind: PortKind::Event,
     };
 
-    /// The most boxes of a graph, each read through two inlets of the output box.
+    /// The most boxes of a graph, each read through [`OUTLETS`] inlets of the output box.
     const MOST_BOXES: usize = 4;
+
+    /// The signal outlets of a [`Relay`], each read by the output box: its sum, its fold and
+    /// its level; its event outlet follows them.
+    const OUTLETS: usize = 3;
+
+    /// The bound of a [`Relay`]'s level, either way: far above every value a case sends it, so
+    /// that the level is never clamped.
+    const LEVEL_BOUND: f64 = 1.0e30;
 
     /// The factor of a box's fold of the events it received, which tells their order.
     const FOLD: f64 = 1.5;
@@ -57,10 +70,10 @@ mod tests {
     /// event to be delivered within the render, as the reference does.
     const HZ: u32 = 8_000;
 
-    /// A reference [`TestBox`] as a box type: two event inlets; outlets of its running sum of
-    /// the events it received (the reference's sample), of a fold of them in order, and of its
-    /// events, `sends` relayed for each event received ([`relayed`]) and its sum every `every`
-    /// frames, if not 0.
+    /// A reference [`TestBox`] as a box type: two event inlets and a level, a stepped
+    /// parameter; outlets of its running sum of the events its ports received (the reference's
+    /// sample), of a fold of them in order, of its level, and of its events, `sends` relayed
+    /// for each event received ([`relayed`]) and its sum every `every` frames, if not 0.
     #[derive(Debug)]
     struct Relay {
         /// The events it relays for each it receives.
@@ -73,6 +86,8 @@ mod tests {
         fold: f64,
         /// The first frame of its next block.
         frame: u64,
+        /// Its level, as last set or driven.
+        level: f64,
     }
 
     /// The whole number `value` holds, among those a parameter of [`Relay`] takes.
@@ -83,12 +98,13 @@ mod tests {
     }
 
     impl Relay {
-        /// Runs a block, receiving `received` and sending through `outbox`, if any.
+        /// Runs a block, receiving `received` and sending through `outbox`, if any, its level
+        /// driven frame by frame by `levels`, or kept where none is given.
         fn step<S: Sample, const N: usize>(
             &mut self,
             outputs: &mut [Block<S, N>],
-            received: &[Arrival],
-            mut outbox: Option<&mut Outbox<'_, N>>,
+            (received, mut outbox): (&[Arrival], Option<&mut Outbox<'_, N>>),
+            levels: Option<&Block<Binary64, N>>,
         ) {
             let mut arrivals = received.iter().enumerate().peekable();
             for offset in 0..N {
@@ -102,12 +118,15 @@ mod tests {
                     for send in 0..self.sends {
                         if let Some(outbox) = outbox.as_deref_mut() {
                             let relay = Binary64::from_raw(relayed(value, send));
-                            let _sent = outbox.send(offset, 2, relay, Cause::Received(index));
+                            let _sent = outbox.send(offset, OUTLETS, relay, Cause::Received(index));
                         }
                     }
                 }
-                let (sum, fold) = (self.sum, self.fold);
-                for (outlet, value) in outputs.iter_mut().zip([sum, fold]) {
+                self.level = levels
+                    .and_then(|levels| levels.get(offset))
+                    .map_or(self.level, |level| level.raw());
+                let (sum, fold, level) = (self.sum, self.fold, self.level);
+                for (outlet, value) in outputs.iter_mut().zip([sum, fold, level]) {
                     if let Some(sample) = outlet.get_mut(offset) {
                         *sample = of::<S>(value);
                     }
@@ -117,7 +136,7 @@ mod tests {
                     .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
                 let emits = frame.checked_rem(self.every).is_some_and(|rest| rest == 0);
                 if let (true, Some(outbox)) = (emits, outbox.as_deref_mut()) {
-                    let _sent = outbox.send(offset, 2, Binary64::from_raw(sum), Cause::Own);
+                    let _sent = outbox.send(offset, OUTLETS, Binary64::from_raw(sum), Cause::Own);
                 }
             }
             self.frame = self
@@ -128,7 +147,7 @@ mod tests {
 
     impl<S: Sample, const N: usize> Object<S, N> for Relay {
         fn process(&mut self, _inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
-            self.step(outputs, &[], None);
+            self.step(outputs, (&[], None), None);
         }
 
         fn process_events(
@@ -138,28 +157,44 @@ mod tests {
             received: &[Arrival],
             outbox: &mut Outbox<'_, N>,
         ) {
-            self.step(outputs, received, Some(outbox));
+            self.step(outputs, (received, Some(outbox)), None);
         }
     }
 
-    impl<S: Sample, const N: usize> Driven<S, N, 2> for Relay {
-        fn set(&mut self, _: Values<2>) {}
+    impl<S: Sample, const N: usize> Driven<S, N, 3> for Relay {
+        fn set(&mut self, values: Values<3>) {
+            let [_, _, level] = values.get();
+            self.level = level.raw();
+        }
 
         fn process_driven(
             &mut self,
-            inputs: &[Block<S, N>],
+            _inputs: &[Block<S, N>],
             outputs: &mut [Block<S, N>],
-            _: Driving<'_, N, 2>,
+            driving: Driving<'_, N, 3>,
         ) {
-            Object::<S, N>::process(self, inputs, outputs);
+            let [_, _, levels] = driving.blocks();
+            self.step(outputs, (&[], None), Some(levels));
+        }
+
+        fn process_driven_events(
+            &mut self,
+            _inputs: &[Block<S, N>],
+            outputs: &mut [Block<S, N>],
+            driving: Driving<'_, N, 3>,
+            received: &[Arrival],
+            outbox: &mut Outbox<'_, N>,
+        ) {
+            let [_, _, levels] = driving.blocks();
+            self.step(outputs, (received, Some(outbox)), Some(levels));
         }
     }
 
-    impl Create<2> for Relay {
+    impl Create<3> for Relay {
         const BOX_MODE: audio_core::BoxMode = audio_core::BoxMode::LiveCapable;
         const EVENTS_PER_EVENT: u16 = 2;
         const EVENTS_PER_FRAME: u16 = 1;
-        const PARAMS: &'static [ParamSpec; 2] = &[
+        const PARAMS: &'static [ParamSpec; 3] = &[
             audio_core::param!("sends", "events relayed per event", 0.0, 0.0, 2.0),
             audio_core::param!(
                 "every",
@@ -168,30 +203,39 @@ mod tests {
                 0.0,
                 8.0
             ),
+            audio_core::param!(
+                "level",
+                "set by events",
+                0.0,
+                -LEVEL_BOUND,
+                LEVEL_BOUND,
+                ParamKind::Stepped
+            ),
         ];
 
         fn create<S: Sample, const N: usize>(
             _rate: SampleRate,
-            values: Values<2>,
-        ) -> impl Driven<S, N, 2> + 'static {
-            let [sends, every] = values.get();
+            values: Values<3>,
+        ) -> impl Driven<S, N, 3> + 'static {
+            let [sends, every, level] = values.get();
             Self {
                 sends: whole(sends),
                 every: u64::from(whole(every)),
                 sum: 0.0,
                 fold: 0.0,
                 frame: 0,
+                level: level.raw(),
             }
         }
     }
 
     /// [`Relay`]'s box type.
     static RELAY: LazyLock<Spec> = LazyLock::new(|| {
-        Spec::new(ObjectSpec::new::<Relay, 2>(
+        Spec::new(ObjectSpec::new::<Relay, 3>(
             "relay~",
             "relays events",
             &[EVENTS, EVENTS],
-            &[SIGNAL, SIGNAL, EVENTS],
+            &[SIGNAL, SIGNAL, SIGNAL, EVENTS],
             &[],
             AlgorithmVersion::FIRST,
         ))
@@ -215,12 +259,12 @@ mod tests {
         }
     }
 
-    /// [`Taps`]'s box type: two inlets per box of a graph.
+    /// [`Taps`]'s box type: [`OUTLETS`] inlets per box of a graph.
     static TAPS: LazyLock<Spec> = LazyLock::new(|| {
         Spec::new(ObjectSpec::new::<Taps, 0>(
             "taps~",
             "output",
-            &[SIGNAL; 2 * MOST_BOXES],
+            &[SIGNAL; OUTLETS * MOST_BOXES],
             &[],
             &[Capability::AudioOutput],
             AlgorithmVersion::FIRST,
@@ -253,36 +297,61 @@ mod tests {
                     (String::from("every"), f64::from(every)),
                 ]),
             });
-            for outlet in 0..2 {
+            for outlet in 0..OUTLETS {
                 connections.push(Connection {
                     from: id(place),
                     outlet,
                     to: TAPS_ID,
-                    inlet: Inlet::Port(place.saturating_mul(2).saturating_add(outlet)),
+                    inlet: Inlet::Port(place.saturating_mul(OUTLETS).saturating_add(outlet)),
                 });
             }
             for cable in &test_box.cables {
                 connections.push(Connection {
                     from: id(place),
-                    outlet: 2,
+                    outlet: OUTLETS,
                     to: id(cable.to),
-                    inlet: Inlet::Port(usize::from(cable.inlet)),
+                    inlet: if cable.inlet == LEVEL {
+                        Inlet::Param("level".into())
+                    } else {
+                        Inlet::Port(usize::from(cable.inlet))
+                    },
                 });
             }
         }
         Patch::new(nodes, connections).expect("a valid patch")
     }
 
-    /// The fold [`Relay`] writes at each frame of `frames`, from the events it received.
-    fn folds(received: &[audio_testkit::cascade::Received], frames: u64) -> Vec<f64> {
+    /// The fold [`Relay`] writes at each frame of `frames`, from the events its ports received.
+    fn folds(received: &[Received], frames: u64) -> Vec<f64> {
         let mut fold = 0.0_f64;
-        let mut events = received.iter().peekable();
+        let mut events = received
+            .iter()
+            .filter(|event| event.inlet != LEVEL)
+            .peekable();
         (0..frames)
             .map(|frame| {
                 while let Some(event) = events.next_if(|event| event.frame == frame) {
                     fold = fold * FOLD + event.value + 0.5_f64 * f64::from(event.inlet);
                 }
                 fold
+            })
+            .collect()
+    }
+
+    /// The level [`Relay`] writes at each frame of `frames`: 0, its default, until an event
+    /// into it, then the last such event of each frame.
+    fn levels(received: &[Received], frames: u64) -> Vec<f64> {
+        let mut level = 0.0_f64;
+        let mut events = received
+            .iter()
+            .filter(|event| event.inlet == LEVEL)
+            .peekable();
+        (0..frames)
+            .map(|frame| {
+                while let Some(event) = events.next_if(|event| event.frame == frame) {
+                    level = event.value;
+                }
+                level
             })
             .collect()
     }
@@ -294,7 +363,7 @@ mod tests {
     fn cases(frames: u64) -> impl Strategy<Value = Case> {
         (1..=MOST_BOXES).prop_flat_map(move |count| {
             let boxes = vec(
-                (0..=2_u8, 0..=3_u32, vec((1..=3_usize, 0..2_u8), 0..=2)),
+                (0..=2_u8, 0..=3_u32, vec((1..=3_usize, 0..=LEVEL), 0..=2)),
                 count,
             )
             .prop_map(move |drawn| {
@@ -339,8 +408,107 @@ mod tests {
         })
     }
 
-    /// What a case of the law showed: whether it deferred, whether it dropped.
-    type Shown = (bool, bool);
+    /// What a case of the law showed: whether it deferred, whether it dropped, and whether
+    /// each broken delivery of [`broken`] would have failed it.
+    type Shown = (bool, bool, [bool; 2]);
+
+    /// The deferrals and drops a plan reported, and the samples it rendered, channel by
+    /// channel, as the output box reads them.
+    type Rendered<'run> = ((u64, u64), &'run [Vec<f64>]);
+
+    /// The first way `rendered` differs from what `expected` says over `frames` frames, if
+    /// any: the counts of deferrals and drops, then, box by box, its sums, the fold of what its
+    /// ports received, in order, and its level, each by its bits.
+    fn differs(
+        expected: &Trace,
+        ((deferred, dropped), rendered): Rendered<'_>,
+        frames: u64,
+    ) -> Option<String> {
+        if (deferred, dropped) != (expected.deferred, expected.dropped) {
+            return Some(format!(
+                "deferred and dropped {:?}, expected {:?}",
+                (deferred, dropped),
+                (expected.deferred, expected.dropped)
+            ));
+        }
+        let bits = |values: &[f64]| {
+            values
+                .iter()
+                .map(|value| value.to_bits())
+                .collect::<Vec<_>>()
+        };
+        for (place, (samples, received)) in
+            expected.samples.iter().zip(&expected.received).enumerate()
+        {
+            let channel = |outlet: usize| {
+                rendered
+                    .get(place.saturating_mul(OUTLETS).saturating_add(outlet))
+                    .map(Vec::as_slice)
+                    .unwrap_or_default()
+            };
+            for (outlet, (what, wanted)) in [
+                ("sums", samples.clone()),
+                ("events, in order", folds(received, frames)),
+                ("level", levels(received, frames)),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if bits(channel(outlet)) != bits(&wanted) {
+                    return Some(format!(
+                        "box {place}'s {what}: {:?}, expected {wanted:?}",
+                        channel(outlet)
+                    ));
+                }
+            }
+        }
+        None
+    }
+
+    /// What two broken deliveries of the events into a box's level would render, as the
+    /// reference renders them: their events given to the box's bodies, on its first port,
+    /// as an engine not telling a parameter from a port would; and never set, as an engine
+    /// dropping them after counting them would.
+    fn broken(
+        boxes: &[TestBox],
+        events: &[Event],
+        frames: u64,
+        block: NonZeroU64,
+        limit: Limit,
+        expected: &Trace,
+    ) -> Result<[Trace; 2], TestCaseError> {
+        let to_ports: Vec<TestBox> = boxes
+            .iter()
+            .map(|test_box| TestBox {
+                cables: test_box
+                    .cables
+                    .iter()
+                    .map(|cable| Cable {
+                        inlet: if cable.inlet == LEVEL { 0 } else { cable.inlet },
+                        ..*cable
+                    })
+                    .collect(),
+                ..test_box.clone()
+            })
+            .collect();
+        let given = limited(&to_ports, events, frames, block, Some(limit))
+            .map_err(|error| TestCaseError::fail(format!("{error:?}")))?;
+        let unset = Trace {
+            received: expected
+                .received
+                .iter()
+                .map(|received| {
+                    received
+                        .iter()
+                        .filter(|event| event.inlet != LEVEL)
+                        .copied()
+                        .collect()
+                })
+                .collect(),
+            ..expected.clone()
+        };
+        Ok([given, unset])
+    }
 
     /// The law on one case at the engine block `N`, over three blocks.
     fn law<const N: usize>(
@@ -390,9 +558,9 @@ mod tests {
                 )
             })
             .collect();
-        let mut out = vec![[Binary64::ZERO; N]; 2 * MOST_BOXES];
+        let mut out = vec![[Binary64::ZERO; N]; OUTLETS * MOST_BOXES];
         // Room for the whole render, so that only the plan could use the heap.
-        let mut rendered: Vec<Vec<f64>> = (0..2 * MOST_BOXES)
+        let mut rendered: Vec<Vec<f64>> = (0..OUTLETS * MOST_BOXES)
             .map(|_| Vec::with_capacity(N.saturating_mul(3)))
             .collect();
         let ((), operations) = heap_operations_during(|| {
@@ -412,47 +580,23 @@ mod tests {
             (0, 0, 0),
             "nothing overloaded, refused or stopped"
         );
-        proptest::prop_assert_eq!(
-            (report.deferred, report.dropped),
-            (expected.deferred, expected.dropped),
-            "the same deferrals and drops"
-        );
-        for (place, (samples, received)) in
-            expected.samples.iter().zip(&expected.received).enumerate()
-        {
-            let bits = |values: &[f64]| {
-                values
-                    .iter()
-                    .map(|value| value.to_bits())
-                    .collect::<Vec<_>>()
-            };
-            let sum = rendered
-                .get(place.saturating_mul(2))
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            let fold = rendered
-                .get(place.saturating_mul(2).saturating_add(1))
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            proptest::prop_assert_eq!(bits(sum), bits(samples), "box {}'s sums", place);
-            proptest::prop_assert_eq!(
-                bits(fold),
-                bits(&folds(received, frames)),
-                "box {}'s events, in order",
-                place
-            );
+        let shown = ((report.deferred, report.dropped), rendered.as_slice());
+        if let Some(difference) = differs(&expected, shown, frames) {
+            return Err(TestCaseError::fail(difference));
         }
         proptest::prop_assert_eq!(operations, 0, "no heap operation");
-        Ok((report.deferred > 0, report.dropped > 0))
+        let caught = broken(boxes, events, frames, block, limit, &expected)?
+            .map(|broken| differs(&broken, shown, frames).is_some());
+        Ok((report.deferred > 0, report.dropped > 0, caught))
     }
 
     #[test]
     fn delivers_the_events_the_reference_delivers_at_each_engine_block() {
-        let shown = [core::cell::Cell::new(0_u32), core::cell::Cell::new(0_u32)];
+        let shown: [core::cell::Cell<u32>; 4] = Default::default();
         let mut runner = runner(256);
         let result = runner.run(&cases(48), |case| {
-            let (deferred_16, dropped_16) = law::<16>(&case)?;
-            let (deferred_32, dropped_32) = law::<32>(&(
+            let (deferred_16, dropped_16, caught_16) = law::<16>(&case)?;
+            let (deferred_32, dropped_32, caught_32) = law::<32>(&(
                 case.0.clone(),
                 case.1
                     .iter()
@@ -464,16 +608,22 @@ mod tests {
                 case.2,
                 case.3,
             ))?;
-            for (count, seen) in shown
-                .iter()
-                .zip([deferred_16 || deferred_32, dropped_16 || dropped_32])
-            {
+            let [given_16, unset_16] = caught_16;
+            let [given_32, unset_32] = caught_32;
+            for (count, seen) in shown.iter().zip([
+                deferred_16 || deferred_32,
+                dropped_16 || dropped_32,
+                given_16 || given_32,
+                unset_16 || unset_32,
+            ]) {
                 count.set(count.get().saturating_add(u32::from(seen)));
             }
             Ok(())
         });
         assert_eq!(result.map_err(|error| error.to_string()), Ok(()));
-        // The regimes the law was written for, each reached by a share of the cases.
+        // The regimes the law was written for, each reached by a share of the cases: deferrals,
+        // drops, and events into a level, which the law tells from each broken delivery of
+        // them (given to the box's bodies, never set).
         let shown = shown.map(core::cell::Cell::into_inner);
         assert!(shown.iter().all(|&count| count >= 16), "{shown:?}");
     }

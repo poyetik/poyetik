@@ -16,9 +16,18 @@
 //! with `emits_every` of `k`, it also sends its sum down its cables at each frame that is a
 //! multiple of `k`, once it has computed its sample there. Its values tell which path a
 //! event took, so that an order shows in what a box received.
+//!
+//! A test box also has a parameter, its level, reached as the inlet [`LEVEL`] after its two
+//! event ports, as a cable of events reaches a parameter (decision 4, "Events into a
+//! parameter"): an event there is received, admitted and counted as any of its frame, and
+//! sets the level from its frame on, but the box neither sums nor relays it.
 
 use alloc::vec::Vec;
 use core::num::{NonZeroU32, NonZeroU64};
+
+/// The inlet of a test box's level, after its two event ports (0 and 1): an event reaching it
+/// is received and counted as any other, and neither summed nor relayed.
+pub const LEVEL: u8 = 2;
 
 /// A cable from a test box's one outlet to a later box's inlet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,7 +79,8 @@ pub struct Received {
 /// zero's sign included, the project's identity rule.
 #[derive(Debug, Clone)]
 pub struct Trace {
-    /// For each box, the events it received, in the order it received them.
+    /// For each box, the events it received, in the order it received them, those of its
+    /// level ([`LEVEL`]) included.
     pub received: Vec<Vec<Received>>,
     /// For each box, its sample at each frame.
     pub samples: Vec<Vec<f64>>,
@@ -279,6 +289,9 @@ pub fn limited(
                         inlet: message.inlet,
                         value: message.value,
                     });
+                    if message.inlet == LEVEL {
+                        continue;
+                    }
                     node.sum += message.value;
                     for send_index in 0..node.spec.sends {
                         let value = relayed(message.value, send_index);
@@ -484,6 +497,9 @@ fn deliver(
         inlet,
         value,
     });
+    if inlet == LEVEL {
+        return Ok(());
+    }
     node.sum += value;
     let spec = node.spec;
     for send_index in 0..spec.sends {

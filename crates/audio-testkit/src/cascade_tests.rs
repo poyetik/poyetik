@@ -3,7 +3,7 @@
 //! follow, one of which tells depth-first delivery from breadth-first.
 
 use super::{
-    Cable, CascadeError, Event, Limit, Overflow, Received, TestBox, Trace, limited, queued,
+    Cable, CascadeError, Event, LEVEL, Limit, Overflow, Received, TestBox, Trace, limited, queued,
     reference,
 };
 use core::num::NonZeroU64;
@@ -210,14 +210,14 @@ fn block(frames: u64) -> NonZeroU64 {
 }
 
 /// A graph of up to five test boxes, each relaying 0 to 2 times, emitting every 1 to 4
-/// frames or not, its cables (up to 3) to later boxes only, on inlet 0 or 1.
+/// frames or not, its cables (up to 3) to later boxes only, on inlet 0 or 1 or its level.
 fn graphs() -> impl Strategy<Value = Vec<TestBox>> {
     (1_usize..=5).prop_flat_map(|count| {
         proptest::collection::vec(
             (
                 0_u8..=2,
                 proptest::option::of(1_u32..=4),
-                proptest::collection::vec((0_usize..8, 0_u8..=1), 0..=3),
+                proptest::collection::vec((0_usize..8, 0_u8..=LEVEL), 0..=3),
             ),
             count,
         )
@@ -265,7 +265,7 @@ proptest! {
     #[test]
     fn delivers_box_by_box_what_depth_first_recursion_delivers_at_every_block(
         boxes in graphs(),
-        raw in proptest::collection::vec((0_u64..40, 0_usize..5, 0_u8..=1, 0_u8..8), 0..8),
+        raw in proptest::collection::vec((0_u64..40, 0_usize..5, 0_u8..=LEVEL, 0_u8..8), 0..8),
         frames in 40_u64..=48,
         frames_a_block in proptest::sample::select(vec![1_u64, 2, 3, 5, 8, 16, 64]),
     ) {
@@ -536,4 +536,74 @@ fn defers_and_drops_alike_at_every_block() {
         overflowed.iter().all(|&count| count >= 50),
         "{overflowed:?}"
     );
+}
+
+/// An event into a box's level: received and counted against its frame's capacity, as any
+/// box event, and neither summed nor relayed, by the reference and box by box at any block.
+/// Box 0 relays the host's 1 into box 1's level (11), then into its port (11); box 1 relays
+/// only what reaches its port (111, to box 2). A capacity of two box events a frame is filled
+/// at frame 0 by box 1's two, the level's included, so that box 2's is deferred to frame 1.
+#[test]
+fn receives_an_event_into_a_box_s_level_without_summing_or_relaying_it() {
+    let boxes = [
+        relay(1, &[(1, LEVEL), (1, 0)]),
+        relay(1, &[(2, 0)]),
+        relay(0, &[]),
+    ];
+    let host = [event(0, 0, 0, 1.0)];
+    let heard = Trace {
+        received: vec![
+            vec![at(0, 0, 1.0)],
+            vec![at(0, LEVEL, 11.0), at(0, 0, 11.0)],
+            vec![at(0, 0, 111.0)],
+        ],
+        samples: samples(&[
+            &[1.0_f64, 1.0_f64],
+            &[11.0_f64, 11.0_f64],
+            &[111.0_f64, 111.0_f64],
+        ]),
+        deferred: 0,
+        dropped: 0,
+        unrendered: 0,
+    };
+    assert_eq!(
+        reference(&boxes, &host, 2),
+        Ok(heard.clone()),
+        "depth first"
+    );
+    for frames_a_block in [1, 2] {
+        assert_eq!(
+            queued(&boxes, &host, 2, block(frames_a_block)),
+            Ok(heard.clone()),
+            "box by box, {frames_a_block}"
+        );
+        assert_eq!(
+            limited(
+                &boxes,
+                &host,
+                2,
+                block(frames_a_block),
+                Some(Limit {
+                    capacity: 2,
+                    overflow: Overflow::Defer,
+                })
+            ),
+            Ok(Trace {
+                received: vec![
+                    vec![at(0, 0, 1.0)],
+                    vec![at(0, LEVEL, 11.0), at(0, 0, 11.0)],
+                    vec![at(1, 0, 111.0)],
+                ],
+                samples: samples(&[
+                    &[1.0_f64, 1.0_f64],
+                    &[11.0_f64, 11.0_f64],
+                    &[0.0_f64, 111.0_f64]
+                ]),
+                deferred: 1,
+                dropped: 0,
+                unrendered: 0,
+            }),
+            "the level's event counted, {frames_a_block}"
+        );
+    }
 }
