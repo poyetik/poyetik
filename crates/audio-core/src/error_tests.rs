@@ -146,9 +146,9 @@ fn describes_every_error_of_a_cable_by_its_end() {
                 from: NodeId(3),
                 outlet: 0,
                 to: NodeId(4),
-                inlet: Inlet::Port(0),
+                inlet: Inlet::Param("gain".into()),
             }),
-            "the cable from box 3 outlet 0 to box 4 inlet 0 carries events, which this engine does not deliver yet",
+            "the cable from box 3 outlet 0 to box 4 parameter \"gain\" carries events, which this engine does not deliver yet",
         ),
     ]);
 }

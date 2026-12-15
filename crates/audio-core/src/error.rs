@@ -51,7 +51,8 @@ pub enum CoreError {
         /// What its inlet takes.
         inlet: PortKind,
     },
-    /// A cable carries events, which a plan does not deliver yet (#12 step 15).
+    /// A cable carries events into a parameter, which a plan does not deliver yet (#12 step
+    /// 54).
     EventCable(Connection),
     /// A parameter value its range does not hold once flushed, or not a number.
     ParamOutOfRange {

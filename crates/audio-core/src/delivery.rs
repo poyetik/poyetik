@@ -18,7 +18,9 @@
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use crate::{Arrival, Binary64, Block, BoxInstance, Cause, DrivenValues, Object, Sample, Sent};
+use crate::{
+    Arrival, Binary64, Block, BoxInstance, Cause, DrivenValues, EventQuantum, Object, Sample, Sent,
+};
 
 /// The size of one queued event, in bytes, by which a ceiling of memory per frame gives a
 /// capacity (decision 4).
@@ -624,11 +626,12 @@ impl Events {
 
     /// Opens the block starting at `start`: the events deferred past the last block copied into
     /// a fresh arena, then `events` of the host, every one acting before the block's end, each
-    /// to its box, at its frame, or at `start` and counted late when it acts before it. An event
+    /// to its box, at the frame it acts at on the grid of `quantum` ([`EventQuantum::acting`]),
+    /// or at `start` and counted late when it acts before it. An event
     /// to a box or an inlet that takes none, or past the room, is refused, and counted. Out of
     /// line, so that a plan without events pays only the check that it has none.
     #[inline(never)]
-    pub(crate) fn open(&mut self, start: u64, events: &[HostEvent]) {
+    pub(crate) fn open(&mut self, (start, quantum): (u64, EventQuantum), events: &[HostEvent]) {
         core::mem::swap(&mut self.arena, &mut self.spare);
         self.arena.clear();
         self.pending.clear();
@@ -644,8 +647,9 @@ impl Events {
         let (mut frame, mut place) = (start, 0_u32);
         for event in events {
             // Every event acts before the block's end, as the plan gives them.
-            let acting = event.frame.max(start);
-            if event.frame < start {
+            let on_grid = quantum.acting(event.frame);
+            let acting = on_grid.max(start);
+            if on_grid < start {
                 self.report.late = self.report.late.saturating_add(1);
             }
             if acting == frame {

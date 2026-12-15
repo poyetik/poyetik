@@ -13,9 +13,9 @@ use crate::delivery::Arena;
 use crate::host::Raw as _;
 use crate::{
     AlgorithmVersion, Arrival, BLOCK_SIZE, Binary64, Block, BoxInstance, Capability, Cause, Change,
-    Connection, Create, Delivery, Driven, Driving, EventCapacity, EventOverflow, EventReport,
-    HostEvent, Inlet, Node, NodeId, Object, ObjectSpec, Outbox, ParamSpec, Patch, Plan, PortKind,
-    PortSpec, Sample, SampleRate, Spec, Values,
+    Connection, Create, Delivery, Driven, Driving, EventCapacity, EventOverflow, EventQuantum,
+    EventReport, HostEvent, Inlet, Node, NodeId, Object, ObjectSpec, Outbox, ParamSpec, Patch,
+    Plan, PortKind, PortSpec, Sample, SampleRate, Spec, Values,
 };
 
 /// A signal port.
@@ -259,6 +259,14 @@ fn registry() -> [Spec; 4] {
 /// The plan of box 1, a `tally~`, echoing into box 2, a `sink~`, read by box 3, the output,
 /// beside box 4, a `still~`, delivering as `delivery` sets.
 fn plan(delivery: Delivery) -> Plan<Binary64, Box<dyn BoxInstance<Binary64>>> {
+    plan_on(delivery, EventQuantum::FRAME)
+}
+
+/// [`plan`], its host's events acting on `quantum`.
+fn plan_on(
+    delivery: Delivery,
+    quantum: EventQuantum,
+) -> Plan<Binary64, Box<dyn BoxInstance<Binary64>>> {
     let node = |id: u32, kind: &str| Node {
         id: NodeId(id),
         kind: String::from(kind),
@@ -279,7 +287,8 @@ fn plan(delivery: Delivery) -> Plan<Binary64, Box<dyn BoxInstance<Binary64>>> {
         ],
         vec![wire(1, 1, 2), wire(2, 0, 3)],
     )
-    .expect("a valid patch");
+    .expect("a valid patch")
+    .quantized(quantum);
     Plan::build_with(
         &patch,
         &registry(),
@@ -539,4 +548,23 @@ fn runs_no_box_that_takes_and_sends_no_event() {
         .expect("the output box");
     delivery(&mut plan).run::<BLOCK_SIZE>(place, (0, 128), |_, _| ran = true);
     assert!(!ran, "not run");
+}
+
+#[test]
+fn delivers_a_host_event_at_the_frame_it_acts_at_on_the_quantum() {
+    let quantum = EventQuantum::of(16).expect("a grid");
+    let mut plan = plan_on(Delivery::default(), quantum);
+    let start = u64::try_from(BLOCK_SIZE).expect("a frame");
+    // At frame 5, acting at 16; at 4 frames before the next block, acting at its first: kept
+    // for it, then delivered there on time.
+    let events = [host(5, 1, 0, 1.0_f64), host(start - 4, 1, 0, 1.0_f64)];
+    assert_eq!(
+        render(&mut plan, &[], &events),
+        (step_at(0.0_f64, 16, 1.0_f64), 1)
+    );
+    assert_eq!(
+        render(&mut plan, &[], events.get(1..).unwrap_or_default()),
+        (step_at(1.0_f64, 0, 2.0_f64), 1)
+    );
+    assert_eq!(plan.event_report(), report(|_| {}));
 }
