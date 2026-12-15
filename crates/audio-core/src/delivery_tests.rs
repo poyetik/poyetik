@@ -6,8 +6,8 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use super::{
-    Admitted, Arena, Delivery, EventCapacity, EventOverflow, EventReport, Limits, Queued, admit,
-    cause_of,
+    Admitted, Arena, Bounded, Delivery, EventCapacity, EventOverflow, EventReport, Limits,
+    QUEUED_EVENT_BYTES, QUEUED_EVENT_SIZE, Queued, admit, cause_of,
 };
 use crate::host::Raw as _;
 use crate::{Binary64, CEILING_BYTES, Cause, Sent};
@@ -478,5 +478,50 @@ fn takes_an_answer_s_cause_from_its_arrival_and_an_emission_s_from_its_box() {
         arena.order(own.0, later),
         Ordering::Less,
         "by its box's place"
+    );
+}
+
+#[test]
+fn an_arena_s_room_is_what_it_was_built_with_not_its_capacity() {
+    // An allocator may give more than asked (`Vec::with_capacity`): the room stays as asked.
+    let mut arena = Arena::with_room(4);
+    arena.entries.items.reserve(16);
+    let made: Vec<Option<u32>> = (0..5).map(|place| arena.host(place)).collect();
+    assert_eq!(made, [Some(0), Some(1), Some(2), Some(3), None]);
+}
+
+#[test]
+fn holds_the_room_it_was_built_with_and_makes_an_item_only_for_it() {
+    let mut bounded: Bounded<u8> = Bounded::with_room(2);
+    bounded.items.reserve(16);
+    let mut made = 0_u8;
+    let pushed: Vec<bool> = (0..3_u8)
+        .map(|item| {
+            bounded.push_with(|| {
+                made += 1;
+                Some(item)
+            })
+        })
+        .collect();
+    assert_eq!(
+        (pushed, made, bounded.items.as_slice()),
+        (vec![true, true, false], 2, &[0_u8, 1][..]),
+        "nothing made past the room"
+    );
+    // An item not made takes no room.
+    let mut one: Bounded<u8> = Bounded::with_room(1);
+    assert!(!one.push_with(|| None), "not made");
+    assert!(one.push_with(|| Some(7)), "the room still free");
+    assert_eq!(one.get(0), Some(&7));
+}
+
+#[test]
+fn ties_the_queued_size_to_its_constant() {
+    // The assertion that a queued event fits reads the `usize` twin: lowering the constant
+    // alone would leave it true of a size the capacity no longer counts.
+    assert_eq!(
+        usize::try_from(QUEUED_EVENT_BYTES),
+        Ok(QUEUED_EVENT_SIZE),
+        "one size"
     );
 }

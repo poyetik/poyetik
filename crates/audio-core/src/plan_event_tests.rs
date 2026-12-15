@@ -9,7 +9,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::delivery::Arena;
+use crate::delivery::{Arena, Bounded};
 use crate::host::Raw as _;
 use crate::{
     AlgorithmVersion, Arrival, BLOCK_SIZE, Binary64, Block, BoxInstance, Capability, Cause, Change,
@@ -663,14 +663,14 @@ fn refuses_a_host_event_at_a_parameter_s_number() {
 fn overloads_what_sends_past_the_pending_room() {
     // Room for one pending event: the host's, then the echo; the two own past it.
     let mut plan = plan(Delivery::default());
-    delivery(&mut plan).pending = Vec::with_capacity(1);
+    delivery(&mut plan).pending = Bounded::with_room(1);
     assert_eq!(
         render(&mut plan, &[], &[host(2, 1, 0, OWN)]).0,
         step_at(0.0, 2, 1.0)
     );
     assert_eq!(overflowed(&plan), (0, 0, 2));
     // No room at all: the host's event refused.
-    delivery(&mut plan).pending = Vec::new();
+    delivery(&mut plan).pending = Bounded::with_room(0);
     let _rendered: (Vec<f64>, usize) = render(&mut plan, &[], &[host(0, 1, 0, 1.0)]);
     assert_eq!(plan.event_report().refused, 1);
 }
@@ -705,7 +705,7 @@ fn overloads_what_it_carries_past_the_next_block_s_room() {
         assert_eq!(overflowed(&plan), (1, 0, 0), "one carried");
         // The next block's arena is this one's spare.
         delivery(&mut plan).spare = Arena::with_room(arena);
-        delivery(&mut plan).pending = Vec::with_capacity(pending);
+        delivery(&mut plan).pending = Bounded::with_room(pending);
         assert_eq!(
             render(&mut plan, &[], &[]).0,
             step_at(1.0, 0, 1.0),

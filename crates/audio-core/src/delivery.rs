@@ -179,18 +179,73 @@ struct Entry {
     depth: u32,
 }
 
+/// A buffer preallocated for a room set when the plan is built, which it stores: what it holds
+/// never depends on its allocation, which may exceed what was asked (`Vec::with_capacity`), so
+/// that an overload depends on the patch alone, on every target (decision 4).
+#[derive(Debug)]
+pub(crate) struct Bounded<T> {
+    /// The items, in the order they were pushed.
+    items: Vec<T>,
+    /// How many it holds at most.
+    room: u64,
+}
+
+impl<T> Bounded<T> {
+    /// A buffer of room for `room` items.
+    pub(crate) fn with_room(room: usize) -> Self {
+        Self {
+            items: Vec::with_capacity(room),
+            room: u64::try_from(room).unwrap_or(u64::MAX),
+        }
+    }
+
+    /// Whether it can take one more item.
+    pub(crate) fn has_room(&self) -> bool {
+        u64::try_from(self.items.len()).is_ok_and(|len| len < self.room)
+    }
+
+    /// Pushes the item `make` makes, if it has room for one: `make` runs only then, so that
+    /// what it takes (a path) is taken only for an item kept. Whether an item was pushed.
+    pub(crate) fn push_with(&mut self, make: impl FnOnce() -> Option<T>) -> bool {
+        if !self.has_room() {
+            return false;
+        }
+        make().map(|item| self.items.push(item)).is_some()
+    }
+
+    /// Forgets every item, keeping the room.
+    pub(crate) fn clear(&mut self) {
+        self.items.clear();
+    }
+
+    /// How many items it holds.
+    pub(crate) const fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// The item at `index`, if any.
+    pub(crate) fn get(&self, index: usize) -> Option<&T> {
+        self.items.get(index)
+    }
+
+    /// Keeps the items `keep` keeps, in order.
+    pub(crate) fn retain(&mut self, keep: impl FnMut(&T) -> bool) {
+        self.items.retain(keep);
+    }
+}
+
 /// The paths of a block's events, preallocated: an entry per root and per event sent.
 #[derive(Debug)]
 pub(crate) struct Arena {
     /// The entries, in the order they were made.
-    entries: Vec<Entry>,
+    entries: Bounded<Entry>,
 }
 
 impl Arena {
     /// An arena of room for `room` entries.
     pub(crate) fn with_room(room: usize) -> Self {
         Self {
-            entries: Vec::with_capacity(room),
+            entries: Bounded::with_room(room),
         }
     }
 
@@ -201,19 +256,19 @@ impl Arena {
 
     /// A new entry of `step` under `parent`, none when the arena is full.
     fn push(&mut self, parent: Option<u32>, step: Step) -> Option<u32> {
-        if self.entries.len() >= self.entries.capacity() {
-            return None;
-        }
         let depth = parent
             .and_then(|parent| self.entry(parent))
             .map_or(0, |entry| entry.depth.saturating_add(1));
         let index = u32::try_from(self.entries.len()).ok()?;
-        self.entries.push(Entry {
-            parent,
-            step,
-            depth,
-        });
-        Some(index)
+        self.entries
+            .push_with(|| {
+                Some(Entry {
+                    parent,
+                    step,
+                    depth,
+                })
+            })
+            .then_some(index)
     }
 
     /// The entry `index`.
@@ -330,8 +385,12 @@ pub(crate) struct Queued {
     pub(crate) host: bool,
 }
 
+/// [`QUEUED_EVENT_BYTES`] as a `usize`, for the assertion below, which no cast may write:
+/// the two held equal by a test (`ties_the_queued_size_to_its_constant`).
+const QUEUED_EVENT_SIZE: usize = 32;
+
 const _: () = assert!(
-    size_of::<Queued>() <= 32,
+    size_of::<Queued>() <= QUEUED_EVENT_SIZE,
     "a queued event fits the size the capacity is computed with"
 );
 
@@ -525,7 +584,7 @@ pub(crate) struct Events {
     /// The last block's, from which the events deferred past it are copied.
     pub(crate) spare: Arena,
     /// The block's events not yet delivered.
-    pub(crate) pending: Vec<Queued>,
+    pub(crate) pending: Bounded<Queued>,
     /// The events deferred past the last block, into this one.
     pub(crate) carried: Vec<Queued>,
     /// The scratch of a box's events, its deferrals and its admission.
@@ -623,7 +682,7 @@ impl Events {
             boxes,
             arena: Arena::with_room(arena),
             spare: Arena::with_room(arena),
-            pending: Vec::with_capacity(pool),
+            pending: Bounded::with_room(pool),
             carried: Vec::with_capacity(backlog),
             mine: Vec::with_capacity(pool),
             later: Vec::with_capacity(backlog),
@@ -669,12 +728,14 @@ impl Events {
         self.arena.clear();
         self.pending.clear();
         self.counts.fill((0, 0));
+        let (arena, spare) = (&mut self.arena, &self.spare);
         for event in self.carried.drain(..) {
-            match self.arena.copied(&self.spare, event.path) {
-                Some(path) if self.pending.len() < self.pending.capacity() => {
-                    self.pending.push(Queued { path, ..event });
-                }
-                _ => self.report.overloaded = self.report.overloaded.saturating_add(1),
+            // The pending room first, so that an event it cannot hold makes no path.
+            if !self.pending.push_with(|| {
+                let path = arena.copied(spare, event.path)?;
+                Some(Queued { path, ..event })
+            }) {
+                self.report.overloaded = self.report.overloaded.saturating_add(1);
             }
         }
         let (mut frame, mut place) = (start, 0_u32);
@@ -705,24 +766,25 @@ impl Events {
                 (Some(to), Some(last))
                     if takes
                         && last.is_none_or(|last| last < acting)
-                        && self.pending.len() < self.pending.capacity() =>
+                        && self.pending.has_room() =>
                 {
                     // Its inlet's frame taken even if the arena is full, an engine limit, so
                     // that what the quota refuses never depends on the room.
                     *last = Some(acting);
-                    let Some(path) = self.arena.host(place.saturating_sub(1)) else {
+                    let paths = &mut self.arena;
+                    if !self.pending.push_with(|| {
+                        Some(Queued {
+                            frame: acting,
+                            value: event.value,
+                            path: paths.host(place.saturating_sub(1))?,
+                            to,
+                            inlet,
+                            zeros: 0,
+                            host: true,
+                        })
+                    }) {
                         self.report.overloaded = self.report.overloaded.saturating_add(1);
-                        continue;
-                    };
-                    self.pending.push(Queued {
-                        frame: acting,
-                        value: event.value,
-                        path,
-                        to,
-                        inlet,
-                        zeros: 0,
-                        host: true,
-                    });
+                    }
                 }
                 _ => self.report.refused = self.report.refused.saturating_add(1),
             }
@@ -939,24 +1001,19 @@ impl Events {
             };
             for (cable, &(to, inlet)) in (0_u32..).zip(routes) {
                 // The pending room first, so that a send it cannot hold makes no path.
-                let path = if self.pending.len() < self.pending.capacity() {
-                    self.arena.sent(cause, send, cable)
-                } else {
-                    None
-                };
-                match path {
-                    Some(path) => {
-                        self.pending.push(Queued {
-                            frame: absolute,
-                            value: sent.value,
-                            path,
-                            to,
-                            inlet,
-                            zeros,
-                            host: false,
-                        });
-                    }
-                    _ => self.report.overloaded = self.report.overloaded.saturating_add(1),
+                let arena = &mut self.arena;
+                if !self.pending.push_with(|| {
+                    Some(Queued {
+                        frame: absolute,
+                        value: sent.value,
+                        path: arena.sent(cause, send, cable)?,
+                        to,
+                        inlet,
+                        zeros,
+                        host: false,
+                    })
+                }) {
+                    self.report.overloaded = self.report.overloaded.saturating_add(1);
                 }
             }
         }

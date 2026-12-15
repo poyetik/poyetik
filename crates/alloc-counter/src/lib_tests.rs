@@ -49,6 +49,10 @@ fn kept<R>(action: impl FnOnce() -> R) -> (R, usize) {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a capacity is what this test measures: the allocator's answer, never a room"
+)]
 fn counts_the_bytes_an_action_leaves_reserved() {
     let (held, allocated) = kept(|| Box::new([7_u8; 24]));
     assert_eq!(allocated, 24, "an allocation the result holds");
@@ -88,6 +92,10 @@ fn asked<R>(action: impl FnOnce() -> R) -> (R, usize) {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a capacity is what this test measures: the allocator's answer, never a room"
+)]
 fn counts_the_bytes_an_action_asks_for_releases_aside() {
     let ((), reserved) = asked(|| drop(black_box(Vec::<u8>::with_capacity(1_000))));
     assert_eq!(reserved, 1_000, "an allocation released before the end");
