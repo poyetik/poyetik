@@ -1036,8 +1036,7 @@ fn rejects_invalid_connections<S: Bits>() {
         "const~ has no parameter named level"
     );
     // A cable joins two ports of one kind, a parameter being an event inlet: a signal into
-    // events or events into a signal is refused, naming both kinds, and a cable of events into
-    // a parameter is refused until a plan delivers them (#12 step 54).
+    // events or events into a signal is refused, naming both kinds.
     let kinds = |cable: Connection, outlet, inlet| {
         (
             cable.clone(),
@@ -1048,7 +1047,6 @@ fn rejects_invalid_connections<S: Bits>() {
             }),
         )
     };
-    let events = |cable: Connection| (cable.clone(), Err(CoreError::EventCable(cable)));
     for (cable, refused) in [
         kinds(
             into_param(1, 0, 2, "value"),
@@ -1057,7 +1055,6 @@ fn rejects_invalid_connections<S: Bits>() {
         ),
         kinds(wire(1, 0, 3, 0), PortKind::Signal, PortKind::Event),
         kinds(wire(3, 0, 4, 0), PortKind::Event, PortKind::Signal),
-        events(into_param(3, 0, 2, "value")),
         (wire(3, 0, 3, 0), Err(CoreError::Cycle(vec![NodeId(3)]))),
     ] {
         assert_eq!(

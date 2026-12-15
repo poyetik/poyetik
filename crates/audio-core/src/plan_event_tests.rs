@@ -546,7 +546,10 @@ fn runs_no_box_that_takes_and_sends_no_event() {
         .position(|node| node == NodeId(3))
         .and_then(|place| u32::try_from(place).ok())
         .expect("the output box");
-    delivery(&mut plan).run::<BLOCK_SIZE>(place, (0, 128), |_, _| ran = true);
+    let events = delivery(&mut plan);
+    let index = usize::try_from(place).expect("a place");
+    assert_eq!(events.gather_block(index, 0, BLOCK_SIZE), &[]);
+    events.run::<BLOCK_SIZE>(place, 0, |_, _| ran = true);
     assert!(!ran, "not run");
 }
 

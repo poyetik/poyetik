@@ -51,9 +51,6 @@ pub enum CoreError {
         /// What its inlet takes.
         inlet: PortKind,
     },
-    /// A cable carries events into a parameter, which a plan does not deliver yet (#12 step
-    /// 54).
-    EventCable(Connection),
     /// A parameter value its range does not hold once flushed, or not a number.
     ParamOutOfRange {
         /// The box.
@@ -162,10 +159,6 @@ impl fmt::Display for CoreError {
             } => write!(
                 f,
                 "the cable from {connection} joins an outlet of kind {outlet} to an inlet of kind {inlet}"
-            ),
-            Self::EventCable(connection) => write!(
-                f,
-                "the cable from {connection} carries events, which this engine does not deliver yet"
             ),
             Self::ParamOutOfRange {
                 node,

@@ -281,6 +281,15 @@ impl Drive {
         }
     }
 
+    /// Marks as changed in the block each parameter that one of `events` changes, as
+    /// [`Drive::touch`] does. Inlined into the block, which pays only its test of `events`.
+    #[inline]
+    pub(crate) fn touch_by(&mut self, events: &[ParamEvent]) {
+        for event in events {
+            self.touch(event.place);
+        }
+    }
+
     /// Whether every value holds through the block: no change for the box among the
     /// block's, and no ramp running.
     pub(crate) const fn holds(&self) -> bool {
@@ -303,16 +312,19 @@ impl Drive {
     /// at the place `instance` of the plan, each at the frame it acts at on the grid of
     /// `quantum` ([`EventQuantum::acting`]; one acting before `start` at
     /// the block's first, one acting before a change given earlier in `changes` at that
-    /// change's frame), in the order given: several at one frame, the last finite one given
-    /// wins its value (one that is not finite is ignored), each starting from the value at
-    /// the frame before. Returns whether every value
+    /// change's frame), in the order given, then `events`, the box events into its
+    /// parameters, each a parameter's place, its absolute frame and its value, acting at its
+    /// exact frame in the order given, after the changes of its frame (decision 4, "Events
+    /// into a parameter"): several at one frame, the last finite one wins its value (one that
+    /// is not finite is ignored), each starting from the value at the frame before, a box
+    /// event taking the parameter's own ramp. Returns whether every value
     /// holds through the block, every block constant, so that the box may be given them
     /// ([`Drive::untold`]) and render the block by its steady body, equal to its driven
     /// body by the driven laws.
     pub(crate) fn fill<const N: usize>(
         &mut self,
         blocks: &mut [Block<Binary64, N>],
-        changes: &[Change],
+        (changes, events): (&[Change], &[ParamEvent]),
         (node, instance): (NodeId, usize),
         (start, quantum): (u64, EventQuantum),
         rate: SampleRate,
@@ -333,8 +345,8 @@ impl Drive {
             };
             let mut written = 0_usize;
             let mut last = param.last;
-            for change in changes.iter().filter(|change| change.param == mine) {
-                let at = offset(quantum.acting(change.frame), start, N).max(written);
+            let mut step = |(acting, value, ramp): (u64, f64, Option<u64>)| {
+                let at = offset(acting, start, N).max(written);
                 last = param.write(
                     block.get_mut(written..at).unwrap_or_default(),
                     frame_at(start, written),
@@ -342,14 +354,30 @@ impl Drive {
                     last,
                 );
                 written = at;
-                param.take(
-                    change.value,
-                    change.ramp,
-                    frame_at(start, at),
-                    last,
-                    spec,
-                    rate,
-                );
+                param.take(value, ramp, frame_at(start, at), last, spec, rate);
+            };
+            let hosts = changes.iter().filter(|change| change.param == mine);
+            if events.is_empty() {
+                // No box event: the host's changes alone, at no cost of the merge.
+                for change in hosts {
+                    step((quantum.acting(change.frame), change.value, change.ramp));
+                }
+            } else {
+                // By frame, the host's first at one frame: each box event before a host
+                // change's frame taken before it, the rest after the last.
+                let mut boxes = events
+                    .iter()
+                    .filter(|event| event.place == place)
+                    .map(|event| (event.frame, event.value.raw(), None))
+                    .peekable();
+                for change in hosts {
+                    let acting = quantum.acting(change.frame);
+                    while let Some(event) = boxes.next_if(|event| event.0 < acting) {
+                        step(event);
+                    }
+                    step((acting, change.value, change.ramp));
+                }
+                boxes.for_each(&mut step);
             }
             last = param.write(
                 block.get_mut(written..).unwrap_or_default(),
@@ -373,6 +401,18 @@ impl Drive {
         self.told = false;
         holds
     }
+}
+
+/// A box event into a parameter of its box (decision 4, "Events into a parameter"): the
+/// parameter's place among the box's parameters, the event's absolute frame and its value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ParamEvent {
+    /// The parameter's place among its box's.
+    pub(crate) place: usize,
+    /// The absolute frame the event acts at, its own.
+    pub(crate) frame: u64,
+    /// Its value, taken at the parameter's boundary as a host change's.
+    pub(crate) value: Binary64,
 }
 
 /// The place in a block of `N` frames whose first absolute frame is `start` of the absolute

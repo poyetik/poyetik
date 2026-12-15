@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 use core::iter;
 
 use crate::delivery::{Delivery, EventCable, EventReport, Events, HostEvent, delivery_of};
-use crate::drive::{Change, Drive, EventQuantum, ParamRef};
+use crate::drive::{Change, Drive, EventQuantum, ParamEvent, ParamRef};
 use crate::math::{Lanes, add_two, sum_blocks};
 use crate::object::signals_before;
 use crate::{
@@ -295,9 +295,7 @@ fn resolve<'patch>(
 ///
 /// [`CoreError::UnknownNode`], [`CoreError::InvalidOutlet`] and [`CoreError::InvalidInlet`]
 /// for a box or a port it lacks, [`CoreError::UnknownParam`] for a parameter its box type
-/// lacks, [`CoreError::Kinds`] for a cable joining a signal to events, and
-/// [`CoreError::EventCable`] for one carrying events into a parameter, which a plan does not
-/// deliver yet (#12 step 54).
+/// lacks, and [`CoreError::Kinds`] for a cable joining a signal to events.
 fn source_slot(
     connection: &Connection,
     nodes: &BTreeMap<NodeId, Resolved<'_>>,
@@ -318,8 +316,10 @@ fn source_slot(
             outlet: connection.outlet,
         })?
         .kind;
-    let inlet = match &connection.inlet {
-        Inlet::Port(index) => {
+    // The inlet's kind and its number among the box's inlets, a parameter's after every
+    // port, by its place among the parameters.
+    let (inlet, number) = match &connection.inlet {
+        Inlet::Port(index) => (
             to.params
                 .spec()
                 .inlets()
@@ -328,22 +328,24 @@ fn source_slot(
                     node: connection.to,
                     inlet: *index,
                 })?
-                .kind
-        }
+                .kind,
+            *index,
+        ),
         Inlet::Param(name) => {
-            if !to
+            let place = to
                 .params
                 .spec()
                 .params()
                 .iter()
-                .any(|param| param.name() == &**name)
-            {
-                return Err(CoreError::UnknownParam {
+                .position(|param| param.name() == &**name)
+                .ok_or_else(|| CoreError::UnknownParam {
                     node: connection.to,
                     name: String::from(&**name),
-                });
-            }
-            PortKind::Event
+                })?;
+            (
+                PortKind::Event,
+                to.params.spec().inlets().len().saturating_add(place),
+            )
         }
     };
     match (outlet, inlet, &connection.inlet) {
@@ -357,10 +359,7 @@ fn source_slot(
             )),
             signals_before(to.params.spec().inlets(), *index),
         )),
-        (PortKind::Event, PortKind::Event, Inlet::Port(index)) => Ok(Carried::Events(*index)),
-        (PortKind::Event, PortKind::Event, Inlet::Param(_)) => {
-            Err(CoreError::EventCable(connection.clone()))
-        }
+        (PortKind::Event, PortKind::Event, _) => Ok(Carried::Events(number)),
         (outlet, inlet, _) => Err(CoreError::Kinds {
             connection: connection.clone(),
             outlet,
@@ -876,21 +875,24 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
                 let given = instance.inputs.as_chunks::<N>().0;
                 // A box that takes or sends events runs its event bodies, through the
                 // delivery; any other, its own bodies, which pay nothing for events.
-                let delivery = instance
+                let mut delivery = instance
                     .takes_events
                     .then_some(&mut self.events)
                     .and_then(Option::as_mut);
+                let params = gathered(delivery.as_deref_mut(), index, start, N);
                 let Some(drive) = instance.drive.as_mut() else {
                     // A box without parameters: its steady body, unchecked.
                     processed(delivery, (index, start), &mut instance.object, given, slots);
                     continue;
                 };
+                drive.touch_by(params);
                 // A box with a change or a ramp has a parameter: the plan holds a scratch.
                 let driven = match self.scratch.as_mut() {
                     Some(scratch) if !drive.holds() => {
                         let blocks = scratch.lend(drive.values().spec());
                         let node = (instance.node, index);
-                        if drive.fill(blocks, changes, node, (start, self.quantum), self.rate) {
+                        let set = (changes, params);
+                        if drive.fill(blocks, set, node, (start, self.quantum), self.rate) {
                             None
                         } else {
                             Some(scratch)
@@ -933,6 +935,21 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             }
         }
     }
+}
+
+/// The events into the parameters of the box at `index` in execution order for the block of
+/// `frames` frames from `start`, its events gathered through `delivery` when it takes or
+/// sends events ([`Events::gather_block`]), else none. Not generic, so that its coverage is
+/// the event tests' (#24 step 87). Inlined into the block, where its test of `delivery` is
+/// the one the block makes.
+#[inline]
+fn gathered(
+    delivery: Option<&mut Events>,
+    index: usize,
+    start: u64,
+    frames: usize,
+) -> &[ParamEvent] {
+    delivery.map_or(&[], |queue| queue.gather_block(index, start, frames))
 }
 
 /// Runs `object`, the box at `index` in execution order, for the block from `start`: through
@@ -1011,3 +1028,7 @@ mod change_tests;
 #[cfg(test)]
 #[path = "plan_event_tests.rs"]
 mod event_tests;
+
+#[cfg(test)]
+#[path = "plan_param_tests.rs"]
+mod param_tests;

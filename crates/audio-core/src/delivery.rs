@@ -18,6 +18,7 @@
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
+use crate::drive::ParamEvent;
 use crate::{
     Arrival, Binary64, Block, BoxInstance, Cause, DrivenValues, EventQuantum, Object, Sample, Sent,
 };
@@ -529,8 +530,14 @@ pub(crate) struct Events {
     pub(crate) later: Vec<Queued>,
     /// The scratch of the events deferred within a block, swapped with `later`.
     pub(crate) next: Vec<Queued>,
-    /// A box's arrivals and their causes.
+    /// A box's arrivals and their causes, its event inlets' alone.
     pub(crate) admitted: Admitted,
+    /// A box's events into its parameters, split from its arrivals (decision 4, "Events into
+    /// a parameter").
+    pub(crate) params: Vec<ParamEvent>,
+    /// The room of the sends of the box gathered last, until it runs: none when it takes and
+    /// sends no event.
+    pub(crate) gathered: Option<usize>,
     /// The box events each frame of the block delivered so far, box by box.
     pub(crate) counts: Vec<u64>,
     /// The room of a box's sends.
@@ -603,6 +610,8 @@ impl Events {
                 arrivals: Vec::with_capacity(pool),
                 causes: Vec::with_capacity(pool),
             },
+            params: Vec::with_capacity(pool),
+            gathered: None,
             counts: alloc::vec![0; frames],
             room: alloc::vec![Sent::UNWRITTEN; room],
             answers: alloc::vec![0; pool],
@@ -683,18 +692,19 @@ impl Events {
         }
     }
 
-    /// Runs the box at `place` over the block `start..end`: its events admitted, given to
-    /// `body` with an outbox of room for its sends, and what it sent queued to the boxes its
-    /// cables reach. A box that takes and sends no event is not run here.
+    /// Runs the box at `place` over the block from `start`: its events, gathered and admitted
+    /// before ([`Events::gather_block`]), given to `body` with an outbox of room for its
+    /// sends, and what it sent queued to the boxes its cables reach. A box that takes and
+    /// sends no event, or was not gathered, is not run here.
     pub(crate) fn run<const N: usize>(
         &mut self,
         place: u32,
-        (start, end): (u64, u64),
+        start: u64,
         body: impl FnOnce(&[Arrival], &mut crate::Outbox<'_, N>),
     ) {
         // No branch here, where each body is an instantiation of its own: the gathering and
         // the routing, which hold them, are not generic.
-        let room_len = self.gather(place, (start, end), N);
+        let room_len = self.gathered.take();
         let event_box = self
             .boxes
             .get(usize::try_from(place).unwrap_or(usize::MAX))
@@ -732,13 +742,9 @@ impl Events {
         outputs: &mut [Block<S, N>],
     ) {
         let place = u32::try_from(index).unwrap_or(u32::MAX);
-        self.run::<N>(
-            place,
-            (start, Self::end_of(start, N)),
-            |arrivals, outbox| {
-                object.process_events(inputs, outputs, arrivals, outbox);
-            },
-        );
+        self.run::<N>(place, start, |arrivals, outbox| {
+            object.process_events(inputs, outputs, arrivals, outbox);
+        });
     }
 
     /// Runs the box `object` at `index` in execution order for the block of `N` frames from
@@ -754,15 +760,44 @@ impl Events {
         values: &DrivenValues<N>,
     ) {
         let place = u32::try_from(index).unwrap_or(u32::MAX);
-        self.run::<N>(
-            place,
-            (start, Self::end_of(start, N)),
-            |arrivals, outbox| {
-                // Values of the box's own type, as many as its parameters: taken.
-                let _taken: bool =
-                    object.run_driven_events(inputs, outputs, values, arrivals, outbox);
-            },
-        );
+        self.run::<N>(place, start, |arrivals, outbox| {
+            // Values of the box's own type, as many as its parameters: taken.
+            let _taken: bool = object.run_driven_events(inputs, outputs, values, arrivals, outbox);
+        });
+    }
+
+    /// Gathers and admits the events of the box at `index` in execution order for the block
+    /// of `frames` frames from `start`, before it runs ([`Events::run`]), and returns its
+    /// events into its parameters, split from those of its event inlets, which its event
+    /// bodies alone see: each its parameter's place, its absolute frame and its value, in
+    /// delivery order. Out of line, as [`Events::process`].
+    #[inline(never)]
+    pub(crate) fn gather_block(
+        &mut self,
+        index: usize,
+        start: u64,
+        frames: usize,
+    ) -> &[ParamEvent] {
+        let place = u32::try_from(index).unwrap_or(u32::MAX);
+        self.gathered = self.gather(place, (start, Self::end_of(start, frames)), frames);
+        let ports = self
+            .boxes
+            .get(index)
+            .and_then(Option::as_ref)
+            .map_or(0, |event_box| event_box.spec.inlets().len());
+        let Admitted { arrivals, causes } = &mut self.admitted;
+        self.params.clear();
+        for arrival in arrivals.iter().filter(|arrival| arrival.inlet() >= ports) {
+            self.params.push(ParamEvent {
+                place: arrival.inlet().saturating_sub(ports),
+                frame: start.saturating_add(u64::try_from(arrival.offset()).unwrap_or(u64::MAX)),
+                value: arrival.value(),
+            });
+        }
+        let mut ported = arrivals.iter().map(|arrival| arrival.inlet() < ports);
+        causes.retain(|_| ported.next().unwrap_or(true));
+        arrivals.retain(|arrival| arrival.inlet() < ports);
+        &self.params
     }
 
     /// The frame `frames` frames after `start`, the last one at most: a block's end.
@@ -901,16 +936,25 @@ pub(crate) fn delivery_of(
             .and_then(|found| places.get(found))
             .map(|&(_, place)| place)
     };
+    let made = |spec: &crate::Spec| EventBox {
+        spec: crate::Spec::clone(spec),
+        declared: crate::Emitter::of(spec),
+        routes: spec.outlets().iter().map(|_| Vec::new()).collect(),
+    };
     let mut boxes: Vec<Option<EventBox>> = specs
         .iter()
-        .map(|spec| {
-            eventful(spec).then(|| EventBox {
-                spec: crate::Spec::clone(spec),
-                declared: crate::Emitter::of(spec),
-                routes: spec.outlets().iter().map(|_| Vec::new()).collect(),
-            })
-        })
+        .map(|spec| eventful(spec).then(|| made(spec)))
         .collect();
+    // A box whose parameter a cable of events feeds takes events, its own ports whatever
+    // they are.
+    for &(_, _, to, _) in cables {
+        let place = place_of(to).and_then(|place| usize::try_from(place).ok());
+        for (slot, spec) in
+            Option::into_iter(place.and_then(|place| boxes.get_mut(place).zip(specs.get(place))))
+        {
+            let _taking = slot.get_or_insert_with(|| made(spec));
+        }
+    }
     // The host as a box before every other, sending one event per frame into each event
     // inlet: its own events then removed from the total, which counts box events alone.
     let mut emitters = alloc::vec![crate::Emitter {

@@ -141,15 +141,6 @@ fn describes_every_error_of_a_cable_by_its_end() {
             },
             "the cable from box 3 outlet 2 to box 4 inlet 1 joins an outlet of kind event to an inlet of kind signal",
         ),
-        (
-            CoreError::EventCable(Connection {
-                from: NodeId(3),
-                outlet: 0,
-                to: NodeId(4),
-                inlet: Inlet::Param("gain".into()),
-            }),
-            "the cable from box 3 outlet 0 to box 4 parameter \"gain\" carries events, which this engine does not deliver yet",
-        ),
     ]);
 }
 
