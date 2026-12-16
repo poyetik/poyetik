@@ -1917,6 +1917,10 @@
         {
           "title": "Refuse a commit's unreviewed unviable mutants before the pull request: the step checks of a review block run the unviable gate over the mutants of each commit's changed lines (a build-only cargo-mutants pass, no tests), so that no commit of a block leaves the full check red",
           "done": false
+        },
+        {
+          "title": "Prove a series by mutation at its tip: each review of the unviable register lands no later than the series' last commit, and the review checklist names the commits whose own run was red and why",
+          "done": false
         }
       ]
     },
