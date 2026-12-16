@@ -8,7 +8,7 @@ use core::cmp::Ordering;
 use super::{
     Admitted, Arena, Bounded, Delivery, EventCapacity, EventOverflow, EventReport, ITEM_BYTES,
     Limits, MOST_EVENT_BYTES, QUEUED_EVENT_BYTES, QUEUED_EVENT_SIZE, Queued, admit, cause_of,
-    filled, refused, room_for, within_budget,
+    filled, order, refused, room_for, within_budget,
 };
 use crate::host::Raw as _;
 use crate::{Binary64, CEILING_BYTES, Cause, Sent};
@@ -174,17 +174,17 @@ fn event(frame: u64, path: u32, value: f64) -> Queued {
         path,
         to: 0,
         inlet: 0,
-        zeros: 0,
+        deferrals: 0,
         host: false,
     }
 }
 
 /// An admission's arrivals as (offset, value), the events carried past the block as (frame,
-/// zeros), and its report.
+/// deferrals), and its report.
 type Admission = (Vec<(usize, f64)>, Vec<(u64, u64)>, EventReport);
 
 /// The admission of `mine` over frames 10 to 13 under `limits`, with `carried` held before:
-/// the arrivals as (offset, value), the events carried past the block as (frame, zeros), and
+/// the arrivals as (offset, value), the events carried past the block as (frame, deferrals), and
 /// the report.
 fn admitted(
     arena: &Arena,
@@ -220,7 +220,7 @@ fn admitted(
             .collect(),
         carried
             .iter()
-            .map(|event| (event.frame, u64::from(event.zeros)))
+            .map(|event| (event.frame, u64::from(event.deferrals)))
             .collect(),
         report,
     )
@@ -255,7 +255,7 @@ fn counts_a_deferral_past_a_u16_so_that_its_root_s_frame_stays_known() {
     let mut arena = Arena::with_room(4).expect("a room");
     let path = arena.host(0).expect("room");
     let deferred = Queued {
-        zeros: u16::MAX.into(),
+        deferrals: u16::MAX.into(),
         ..event(12, path, 1.0)
     };
     let mut counts = [(0, 0); 3];
@@ -270,6 +270,68 @@ fn counts_a_deferral_past_a_u16_so_that_its_root_s_frame_stays_known() {
         (arrivals, carried, report.deferred, report.overloaded),
         (Vec::new(), vec![(13, 65_536)], 1, 0)
     );
+}
+
+#[test]
+fn defers_an_event_up_to_a_deferral_past_a_u16_and_overloads_it_one_past() {
+    // The age rule holds past 65,535 deferrals (finding C26 of the deep review of block 4
+    // part 3): at a deferral of 65,535 frames and of 65,536, an event deferred one less than it
+    // is deferred once more, and one deferred as long is overloaded, never carried.
+    for deferral in [65_535_u32, 65_536] {
+        let mut arena = Arena::with_room(4).expect("a room");
+        let path = arena.host(0).expect("room");
+        let long = Limits {
+            capacity: 0,
+            overflow: EventOverflow::Defer,
+            deferral: u64::from(deferral),
+            backlog: 4,
+        };
+        let within = Queued {
+            deferrals: deferral.saturating_sub(1),
+            ..event(12, path, 1.0)
+        };
+        let (arrivals, carried, report) = admitted(&arena, &[within], long, &mut [(0, 0); 3]);
+        assert_eq!(
+            (arrivals, carried, report.deferred, report.overloaded),
+            (Vec::new(), vec![(13, u64::from(deferral))], 1, 0),
+            "deferred {} times at a deferral of {deferral}",
+            deferral.saturating_sub(1)
+        );
+        let past = Queued {
+            deferrals: deferral,
+            ..event(12, path, 1.0)
+        };
+        let (heard, kept, overloaded) = admitted(&arena, &[past], long, &mut [(0, 0); 3]);
+        assert_eq!(
+            (heard, kept, overloaded.deferred, overloaded.overloaded),
+            (Vec::new(), Vec::new(), 0, 1),
+            "deferred {deferral} times at a deferral of {deferral}"
+        );
+    }
+}
+
+#[test]
+fn orders_an_event_deferred_more_first_past_a_u16_whatever_its_path() {
+    // Among a frame's events, one deferred more often comes first, past 65,535 deferrals too
+    // (finding C26 of the deep review of block 4 part 3), even when its path alone would put
+    // it after.
+    let mut arena = Arena::with_room(4).expect("a room");
+    let (first, second) = (arena.host(0).expect("room"), arena.host(1).expect("room"));
+    assert_eq!(
+        arena.order(first, second),
+        Ordering::Less,
+        "the paths alone"
+    );
+    let more = Queued {
+        deferrals: 65_536,
+        ..event(12, second, 1.0)
+    };
+    let fewer = Queued {
+        deferrals: 65_535,
+        ..event(12, first, 2.0)
+    };
+    assert_eq!(order(&arena, &more, &fewer), Ordering::Less);
+    assert_eq!(order(&arena, &fewer, &more), Ordering::Greater);
 }
 
 #[test]
@@ -368,7 +430,7 @@ fn merges_the_deferred_with_a_frame_s_own_in_order() {
         event(10, paths[1], 1.0),
         event(10, paths[2], 2.0),
         Queued {
-            zeros: 1,
+            deferrals: 1,
             ..event(11, paths[0], 3.0)
         },
         event(11, paths[3], 4.0),
@@ -427,7 +489,7 @@ fn takes_the_event_deferred_more_often_first() {
     // Sorted: deferred twice, then never.
     let mine = [
         Queued {
-            zeros: 2,
+            deferrals: 2,
             ..event(12, paths[3], 2.0)
         },
         event(12, paths[2], 1.0),
@@ -444,7 +506,7 @@ fn overloads_past_the_maximum_deferral() {
     let (arena, paths) = host_paths();
     // Deferred twice already: a third deferral is past the maximum of 2.
     let mine = [Queued {
-        zeros: 2,
+        deferrals: 2,
         ..event(10, paths[3], 2.0)
     }];
     let mut counts = [(0, 0); 3];

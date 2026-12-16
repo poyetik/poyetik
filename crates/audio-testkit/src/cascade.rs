@@ -247,6 +247,18 @@ pub fn queued(
     limited(boxes, events, frames, block, None)
 }
 
+/// The head of the key of an event deferred within the block: first among its frame's
+/// events, as decision 4 delivers them.
+const DEFERRED: usize = 0;
+
+/// The head of the key of a host's event: after those deferred, before every box's own
+/// emissions.
+const HOST: usize = 1;
+
+/// The head of the key of a box's own emission: after every cascade of the host's events at
+/// its frame.
+const EMITTED: usize = 2;
+
 /// The render of [`reference()`], delivered as the engine will, each frame delivering at most
 /// the box events `limit` allows, if any limit.
 ///
@@ -324,8 +336,8 @@ pub fn limited(
                     .emits_every
                     .is_some_and(|every| frame.is_multiple_of(u64::from(every.get())))
                 {
-                    // Emitted after every cascade of the host's events at that frame (1), in box order.
-                    pending.extend(sent(node.spec, &[2, at], frame, node.sum));
+                    // Emitted after every cascade of the host's events at that frame, in box order.
+                    pending.extend(sent(node.spec, &[EMITTED, at], frame, node.sum));
                 }
                 // Deferred within the block: before every event of the next frame; past it,
                 // to the next block's; past the render, never delivered.
@@ -384,7 +396,7 @@ fn hosted<'events>(
             Pending {
                 to: event.to,
                 frame: event.frame,
-                key: alloc::vec![1, place],
+                key: alloc::vec![HOST, place],
                 host: true,
                 inlet: event.inlet,
                 value: event.value,
@@ -487,7 +499,7 @@ fn admitted(
                 }
                 *held = held.saturating_add(1);
                 *deferred = deferred.saturating_add(1);
-                let mut key = alloc::vec![0];
+                let mut key = alloc::vec![DEFERRED];
                 key.extend(message.key);
                 later.push(Pending {
                     frame: message.frame.saturating_add(1),

@@ -450,7 +450,7 @@ pub(crate) struct Queued {
     /// How many times it was deferred: more first, among the events of a frame. A `u32`, so
     /// that the longest deferral in frames never saturates it and its frame less it names its
     /// root's frame.
-    pub(crate) zeros: u32,
+    pub(crate) deferrals: u32,
     /// Whether the host gave it, which no frame's capacity counts.
     pub(crate) host: bool,
 }
@@ -610,7 +610,7 @@ struct Shape {
 pub(crate) fn order(arena: &Arena, one: &Queued, other: &Queued) -> Ordering {
     one.frame
         .cmp(&other.frame)
-        .then(other.zeros.cmp(&one.zeros))
+        .then(other.deferrals.cmp(&one.deferrals))
         .then_with(|| arena.order(one.path, other.path))
 }
 
@@ -695,21 +695,21 @@ pub(crate) fn admit(
                 admitted
                     .arrivals
                     .push(Arrival::at(offset, event.inlet, event.value));
-                admitted.causes.push((event.path, event.zeros));
+                admitted.causes.push((event.path, event.deferrals));
                 continue;
             }
             match limits.overflow {
                 EventOverflow::Drop => report.dropped = report.dropped.saturating_add(1),
                 EventOverflow::Defer => {
-                    let zeros = event.zeros.saturating_add(1);
-                    if u64::from(zeros) > limits.deferral || *held >= limits.backlog {
+                    let deferrals = event.deferrals.saturating_add(1);
+                    if u64::from(deferrals) > limits.deferral || *held >= limits.backlog {
                         report.overloaded = report.overloaded.saturating_add(1);
                     } else {
                         *held = held.saturating_add(1);
                         report.deferred = report.deferred.saturating_add(1);
                         next.push(Queued {
                             frame: frame.saturating_add(1),
-                            zeros,
+                            deferrals,
                             ..event
                         });
                     }
@@ -1095,7 +1095,7 @@ impl Events {
                             path: paths.host(place.saturating_sub(1))?,
                             to,
                             inlet,
-                            zeros: 0,
+                            deferrals: 0,
                             host: true,
                         })
                     }) {
@@ -1250,7 +1250,7 @@ impl Events {
             if routes.is_empty() {
                 continue;
             }
-            let Some((cause, zeros)) = cause_of(
+            let Some((cause, deferrals)) = cause_of(
                 &mut self.arena,
                 sent,
                 &self.admitted.causes,
@@ -1269,7 +1269,7 @@ impl Events {
                         path: arena.sent(cause, send, cable)?,
                         to,
                         inlet,
-                        zeros,
+                        deferrals,
                         host: false,
                     })
                 }) {

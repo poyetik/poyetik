@@ -379,13 +379,13 @@ fn source_slot(
         // In bounds: the outlet exists, so the slot is below the bus length.
         // An event port has no block (decision 25): a signal outlet's slot is its place among
         // its box's signal outlets, a signal inlet's block its place among the signal inlets.
-        (PortKind::Signal, PortKind::Signal, Inlet::Port(index)) => Ok(Carried::Signal(
-            from.first_slot.saturating_add(signals_before(
+        (PortKind::Signal, PortKind::Signal, Inlet::Port(index)) => Ok(Carried::Signal {
+            slot: from.first_slot.saturating_add(signals_before(
                 from.params.spec().outlets(),
                 connection.outlet,
             )),
-            signals_before(to.params.spec().inlets(), usize::from(*index)),
-        )),
+            inlet: signals_before(to.params.spec().inlets(), usize::from(*index)),
+        }),
         (PortKind::Event, PortKind::Event, _) => Ok(Carried::Events(number)),
         (outlet, inlet, _) => Err(CoreError::Kinds {
             connection: connection.clone(),
@@ -412,7 +412,7 @@ fn routed(
     let mut event_cables: Vec<EventCable> = Vec::new();
     for connection in connections {
         match source_slot(connection, nodes)? {
-            Carried::Signal(slot, inlet) => match sources.entry((connection.to, inlet)) {
+            Carried::Signal { slot, inlet } => match sources.entry((connection.to, inlet)) {
                 Entry::Vacant(entry) => drop(entry.insert((slot, Vec::new()))),
                 Entry::Occupied(mut entry) => entry.get_mut().1.push(slot),
             },
@@ -467,8 +467,13 @@ fn has_event_ports(resolved: &Resolved<'_>) -> bool {
 /// block (its place among the box's signal inlets), or events into an event inlet (its port).
 #[derive(Debug, Clone, Copy)]
 enum Carried {
-    /// A signal: the bus slot it reads and the block it feeds.
-    Signal(usize, usize),
+    /// A signal.
+    Signal {
+        /// The bus slot it reads.
+        slot: usize,
+        /// The block it feeds: its place among the box's signal inlets.
+        inlet: usize,
+    },
     /// Events, into the inlet of this number, a parameter's after every inlet of its box.
     Events(u16),
 }

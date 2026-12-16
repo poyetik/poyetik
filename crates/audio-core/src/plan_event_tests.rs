@@ -1594,7 +1594,7 @@ fn compared<const N: usize>(patch: &Patch, events: &[HostEvent], capacity: u32) 
         for pair in delivery.mine.windows(2) {
             if let [one, other] = pair {
                 seen.pairs = seen.pairs.saturating_add(1);
-                if one.frame == other.frame && one.zeros == other.zeros {
+                if one.frame == other.frame && one.deferrals == other.deferrals {
                     seen.by_path = seen.by_path.saturating_add(1);
                 }
                 if crate::delivery::order(&delivery.arena, one, other) != core::cmp::Ordering::Less
