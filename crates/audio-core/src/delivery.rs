@@ -177,7 +177,10 @@ pub struct EventReport {
     /// inlet per frame until the control boundary bounds the host's events (#12 step 17), the
     /// same at every engine block, or past the room a block reserves for them.
     pub refused: u64,
-    /// The host events stamped before the block that took them, delivered at its first frame.
+    /// The host events whose frame on the patch's grid ([`crate::EventQuantum::acting`]) is
+    /// before the block that took them, delivered at its first frame: one stamped before the
+    /// block but acting within it is delayed, not late, and one refused or overloaded is
+    /// counted as such alone. The changes applied late are [`crate::Plan::late`].
     pub late: u64,
     /// How many times a box was stopped for a block, sending an event its contract forbids:
     /// once per box and block, so that two boxes stopped in one block count two. A send lost
@@ -992,9 +995,7 @@ impl Events {
             // that frame is before the block's.
             latest = latest.max(quantum.acting(event.frame));
             let acting = latest.max(start);
-            if latest < start {
-                self.report.late = self.report.late.saturating_add(1);
-            }
+            let late = latest < start;
             if acting == frame {
                 place = place.saturating_add(1);
             } else {
@@ -1033,6 +1034,10 @@ impl Events {
                         })
                     }) {
                         self.report.overloaded = self.report.overloaded.saturating_add(1);
+                    } else if late {
+                        // Late only when delivered: a refused or overloaded event is counted
+                        // as such alone.
+                        self.report.late = self.report.late.saturating_add(1);
                     }
                 }
                 _ => self.report.refused = self.report.refused.saturating_add(1),

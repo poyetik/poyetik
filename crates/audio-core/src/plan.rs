@@ -211,6 +211,9 @@ pub struct Plan<S: Sample, I, const N: usize = BLOCK_SIZE> {
     /// The changes applied after the frame they act at, at the first frame still to be
     /// processed.
     late: u64,
+    /// The host events it took and refused for want of any box taking events, when it has no
+    /// delivery: a plan with one counts them in its delivery's report.
+    unrouted: u64,
     /// The driven scratch, as many blocks as the largest parameter count of its boxes
     /// ([`DrivenValues::lend`]), none when no box has a parameter: one for the whole plan,
     /// its instances running one after another on one thread.
@@ -671,6 +674,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             frame: 0,
             quantum: patch.quantum(),
             late: 0,
+            unrouted: 0,
             scratch,
             events,
         })
@@ -749,7 +753,8 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     /// How many changes were applied after the frame they act at on its patch's grid
     /// ([`EventQuantum::acting`]), each at the first frame still to be processed (decision 4
     /// of `spec/engine-design.md`, "Late events"): a change stamped before a block but acting
-    /// within it or later is delayed, not late.
+    /// within it or later is delayed, not late. The host events delivered late are
+    /// [`EventReport::late`].
     #[must_use]
     pub const fn late(&self) -> u64 {
         self.late
@@ -849,6 +854,13 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             changes.get(..taken).unwrap_or_default(),
             events.get(..given).unwrap_or_default(),
         );
+        if self.events.is_none() {
+            // No box takes an event: each taken is refused, counted as a delivery counts one
+            // to an inlet that takes none.
+            self.unrouted = self
+                .unrouted
+                .saturating_add(u64::try_from(given).unwrap_or(u64::MAX));
+        }
         (taken, given)
     }
 
@@ -861,12 +873,17 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     }
 
     /// What the delivery of events counted since the plan was built, with the capacity it runs
-    /// at and the patch's worst case: all zero for a plan without events.
+    /// at and the patch's worst case: for a plan without events, all zero but the host events
+    /// it refused, every one it took.
     #[must_use]
     pub fn event_report(&self) -> EventReport {
-        self.events
-            .as_ref()
-            .map_or_else(EventReport::default, |events| events.report)
+        self.events.as_ref().map_or_else(
+            || EventReport {
+                refused: self.unrouted,
+                ..EventReport::default()
+            },
+            |events| events.report,
+        )
     }
 
     /// Renders the next block applying `changes` and delivering `events`, every one acting

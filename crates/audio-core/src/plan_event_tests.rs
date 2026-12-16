@@ -675,7 +675,8 @@ fn refuses_late_host_events_past_one_per_event_inlet_at_the_block_s_first_frame(
     let mut plan = plan(Delivery::default());
     let block = u64::try_from(BLOCK_SIZE).expect("a block fits");
     let _first: (Vec<f64>, usize) = render(&mut plan, &[], &[]);
-    // Three late, all acting at the block's first frame: one taken; one on time next.
+    // Three late, all acting at the block's first frame: one taken, counted late, the two
+    // refused counted refused alone (finding C56); one on time next.
     let events = [
         host(1, 1, 0, 1.0),
         host(2, 1, 0, 1.0),
@@ -685,7 +686,7 @@ fn refuses_late_host_events_past_one_per_event_inlet_at_the_block_s_first_frame(
     assert_eq!(render(&mut plan, &[], &events), (step_at(1.0, 1, 2.0), 4));
     assert_eq!(
         plan.event_report(),
-        report(|counted| (counted.refused, counted.late) = (2, 3))
+        report(|counted| (counted.refused, counted.late) = (2, 1))
     );
 }
 
@@ -940,6 +941,8 @@ fn delivers_a_host_event_at_the_frame_it_acts_at_on_the_quantum() {
         render(&mut plan, &[], events.get(1..).unwrap_or_default()),
         (step_at(1.0_f64, 0, 2.0_f64), 1)
     );
+    // Stamped before the block, acting at its first frame: delayed, not late (finding C59 of
+    // the deep review of block 4 part 3), a late event being one acting before the block.
     assert_eq!(plan.event_report(), report(|_| {}));
 }
 
@@ -1158,6 +1161,63 @@ fn builds_no_delivery_for_a_plan_without_event_ports() {
     .expect("a valid plan");
     assert!(plan.events.is_none(), "no delivery");
     assert_eq!(plan.event_report(), EventReport::default());
+}
+
+#[test]
+fn refuses_and_counts_every_host_event_a_plan_without_event_ports_takes() {
+    // A plan without event ports takes the host's events and refuses each, counted in its
+    // report as a plan with event ports counts one to an inlet that takes none (finding C10
+    // of the deep review of block 4 part 3), a late one refused, never late (finding C56).
+    let node = |id: u32, kind: &str| Node {
+        id: NodeId(id),
+        kind: String::from(kind),
+        params: BTreeMap::new(),
+    };
+    let patch = Patch::new(
+        vec![node(1, "still~"), node(2, "out~")],
+        vec![Connection {
+            from: NodeId(1),
+            outlet: 0,
+            to: NodeId(2),
+            inlet: Inlet::Port(0),
+        }],
+    )
+    .expect("a valid patch");
+    let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64>>> = Plan::build_with(
+        &patch,
+        &registry(),
+        SampleRate::new(48_000).expect("a valid rate"),
+        crate::ExecutionMode::Offline,
+        limited(EventOverflow::Defer, 1_000),
+    )
+    .expect("a valid plan");
+    let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
+    let (_, first) = plan.process_with(&mut out, &[], &[host(0, 1, 0, 1.0), host(0, 2, 0, 1.0)]);
+    assert_eq!(first, 2, "both taken");
+    let (_, second) = plan.process_with(&mut out, &[], &[host(0, 1, 0, 1.0)]);
+    assert_eq!(second, 1, "a late one taken");
+    assert_eq!(
+        plan.event_report(),
+        EventReport {
+            refused: 3,
+            ..EventReport::default()
+        }
+    );
+}
+
+#[test]
+fn counts_a_refused_late_host_event_refused_and_never_late() {
+    // A late host event to a box that takes none is refused, not delivered: counted refused
+    // alone (finding C56), as one accepted is counted late alone.
+    let mut plan = plan(Delivery::default());
+    let _first = render(&mut plan, &[], &[]);
+    let (_, given) = render(&mut plan, &[], &[host(1, 3, 0, 1.0), host(2, 2, 0, 1.0)]);
+    assert_eq!(given, 2, "both taken");
+    assert_eq!(
+        plan.event_report(),
+        report(|counted| (counted.refused, counted.late) = (1, 1)),
+        "the output's refused, the sink's late"
+    );
 }
 
 /// The sink's counts over the first 64 frames of box 1, of type `source`, sending into the sink
