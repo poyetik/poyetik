@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.40.1] - 2026-12-16
+
 ### Fixed
 
 - xtask: a Stryker run no longer gets `VITEST_MAX_WORKERS`, which a cap (`XTASK_JOBS`) set for every command and xtask's own environment could pass on. Under it, Stryker's Vitest runner ran some mutants where the tests did not see them, so they survived at random, and a local check under a cap reported survivors CI never saw. Stryker is capped by its `--concurrency` alone.
