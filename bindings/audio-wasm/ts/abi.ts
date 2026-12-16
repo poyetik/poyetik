@@ -188,7 +188,7 @@ export type ValueType = "i32" | "i64" | "f64";
 /**
  * The parameters of every engine function, as the C interface types them (`ffi.rs`); each
  * returns an `i32`. Complete by its type: a name of {@link FUNCTIONS} missing here, or one
- * not among them, does not compile. Its types are linked against the built engine's own
+ * not among them, does not compile (`test/types/abi-params.ts`, through its own clause). Its types are linked against the built engine's own
  * exports by `abi.test.ts`.
  */
 export const PARAMS = {
@@ -212,8 +212,11 @@ export const PARAMS = {
   engine_change: ["i32", "i64", "f64", "i32", "i64"],
 } as const satisfies Readonly<Record<EngineFunction, readonly ValueType[]>>;
 
-/** The engine functions taking `N` parameters: a reader of arity `N` takes no other name, so a name read with the wrong arity does not compile. */
-type NamesOfArity<N extends number> = { [K in EngineFunction]: (typeof PARAMS)[K]["length"] extends N ? K : never }[EngineFunction];
+/**
+ * The engine functions taking `N` parameters: a reader of arity `N` takes no other name, so a
+ * name read with the wrong arity does not compile (`test/types/abi-arity.ts`).
+ */
+export type NamesOfArity<N extends number> = { [K in EngineFunction]: (typeof PARAMS)[K]["length"] extends N ? K : never }[EngineFunction];
 
 /** Thrown when the module does not have the expected interface. */
 export class ModuleError extends Error {

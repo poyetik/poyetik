@@ -13,7 +13,7 @@ const FIXTURES = fileURLToPath(new URL("types/", import.meta.url));
 // which took 0.6 to 1.5 s plain on a loaded 10-core Mac, alone or beside the package's
 // other files, and more on a loaded machine (Vitest's default is 5 s). 60 s leaves a
 // margin of 40 times the slowest plain run.
-test("only a node created with the marker channel can be captured from the start of its engine, a node offers what its stage's mode sets live, its refusals heard, a loaded patch's stage is the copy of its mode, a render quantum is no literal, a box benchmark's drive is given for its driven kind as well as its steady one, and a hand-made module takes only the engine's names and the forms it means", () => {
+test("only a node created with the marker channel can be captured from the start of its engine, a node offers what its stage's mode sets live, its refusals heard, a loaded patch's stage is the copy of its mode, a render quantum is no literal, a box benchmark's drive is given for its driven kind as well as its steady one, the engine's parameters are complete and read at their arity, and a hand-made module takes only the engine's names and the forms it means", () => {
   const config = ts.getParsedCommandLineOfConfigFile(fileURLToPath(new URL("../tsconfig.json", import.meta.url)), {}, {
     ...ts.sys,
     onUnRecoverableConfigFileDiagnostic: () => undefined,
@@ -26,11 +26,14 @@ test("only a node created with the marker channel can be captured from the start
   const reported = Object.fromEntries(
     files.map((name) => [name, ts.getPreEmitDiagnostics(program, program.getSourceFile(`${FIXTURES}${name}`)).map((diagnostic) => diagnostic.code)]),
   );
-  // TS2345: an argument not assignable to the parameter; TS2322: a value not assignable to
+  // TS1360: a value that does not satisfy the type of its `satisfies`; TS2353: an object
+  // literal naming a property its type lacks; TS2345: an argument not assignable to the parameter; TS2322: a value not assignable to
   // the type; TS2339: no such property; TS2554: another number of arguments than an overload
   // naming its type parameter takes; TS2366: a function lacking a return for a case of its
   // switch.
   expect(reported).toStrictEqual({
+    "abi-arity.ts": [2322, 2322],
+    "abi-params.ts": [1360, 2353],
     "benchmark-both-kinds.ts": [],
     "benchmark-steady-only.ts": [2366],
     "explicit-mode-without-output.ts": [2554, 2554],

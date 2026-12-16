@@ -56,7 +56,7 @@ test("imports one function from env, f, and exports each of its own after it", (
   expect([answer(instance, "engine_abi_version"), answer(instance, "engine_lookahead_pending")]).toStrictEqual([INTERFACE, 0]);
 });
 
-test("imports nothing unless asked (imports: false does not compile, test/types/hand-made-imports.ts)", () => {
+test("imports nothing unless asked (imports: false does not compile, test/types/hand-made-forms.ts)", () => {
   const module = handMadeModule({ memory: true, functions: engineFunctions() });
   expect(WebAssembly.Module.imports(module)).toStrictEqual([]);
   const instance = new WebAssembly.Instance(module, {});
