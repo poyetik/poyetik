@@ -101,7 +101,7 @@ bindings/audio-wasm: @types/audioworklet (devDependencies) -- types of the Audio
 bindings/audio-wasm: @types/node (devDependencies) -- types of the Node.js APIs of the scripts and the tests
 bindings/audio-wasm: @vitest/coverage-v8 (devDependencies) -- coverage of the unit tests
 bindings/audio-wasm: eslint (devDependencies) -- runs the shared lint policy
-bindings/audio-wasm: typescript (devDependencies) -- type checking, the build of the glue, and the syntax trees the testing gate reads
+bindings/audio-wasm: typescript (devDependencies) -- type checking, the build of the glue, and the compiler that checks the type fixtures of test/types/
 bindings/audio-wasm: vitest (devDependencies) -- unit tests in Node
 tooling/config: @eslint/js (dependencies) -- the recommended JavaScript rules the policy starts from
 tooling/config: eslint-plugin-jsdoc (dependencies) -- requires the documentation of every named item
@@ -114,7 +114,7 @@ tooling/config: eslint (devDependencies) -- runs the policy on its fixtures
 tooling/config: typescript (devDependencies) -- type checking and the compiler fixtures
 tooling/config: vitest (devDependencies) -- tests proving each rule rejects what it forbids
 tooling/config: eslint (peerDependencies) -- the policy is an ESLint configuration, run by each package's ESLint
-tooling/config: typescript (peerDependencies) -- the policy's type-checked rules use each package's TypeScript
+tooling/config: typescript (peerDependencies) -- the policy's type-checked rules use each package's TypeScript, and its own rules (imports.ts, inferred.ts) parse each file with it at run time
 tooling/oracle: @stryker-mutator/core (devDependencies) -- mutation testing
 tooling/oracle: @stryker-mutator/vitest-runner (devDependencies) -- runs the mutants with Vitest
 tooling/oracle: @types/node (devDependencies) -- types of the Node.js APIs the oracle uses (files, SHA-256)
