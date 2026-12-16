@@ -1925,6 +1925,10 @@
         {
           "title": "Settle the memory budget of a plan's delivery of events, provisionally a quarter of wasm32's address space (1 GiB, audio_core::MOST_EVENT_BYTES), from the reservations of real event patches at every rate and engine block, before #3 step 8",
           "done": false
+        },
+        {
+          "title": "Hold bindings/audio-wasm's offline renders to a bound that does not break under load: 'renderOffline > renders up to the frames the marker counts, and refuses more before rendering' (test/web.test.ts) took 5,929 ms against vitest's 5,000 ms limit while a mutation run held the machine (2026-12-16), then passed on a retry; size its work or its limit from a measured distribution under the concurrent check's load, or make it independent of time",
+          "done": false
         }
       ]
     },
