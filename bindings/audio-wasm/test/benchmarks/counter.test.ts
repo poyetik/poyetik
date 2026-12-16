@@ -122,9 +122,7 @@ describe("CountedInstance", () => {
 
   test("refuses a box, a frame, a duration or a name the interface cannot carry, before writing into the module", () => {
     // engine_input and engine_param trap: reaching either is a trap, never the refusal.
-    const functions = engineFunctions().map((func) =>
-      func.name === "engine_input" || func.name === "engine_param" ? { ...func, body: "trap" as const } : func.name === "engine_max_patch_bytes" ? { ...func, body: { i32: 4 } } : func,
-    );
+    const functions = engineFunctions({ engine_input: "trap", engine_param: "trap", engine_max_patch_bytes: { i32: 4 } });
     const instance = new CountedInstance(countedModule(handMadeBytes({ memory: true, functions })));
     const change = { box: 1, name: "f", value: 880, microseconds: 1000n };
     for (const [refused, error] of [
@@ -150,9 +148,7 @@ describe("CountedInstance", () => {
   });
 
   test("refuses a patch longer than the module reads before writing it", () => {
-    const functions = engineFunctions().map((func) =>
-      func.name === "engine_input" ? { ...func, body: "trap" as const } : func.name === "engine_max_patch_bytes" ? { ...func, body: { i32: 4 } } : func,
-    );
+    const functions = engineFunctions({ engine_input: "trap", engine_max_patch_bytes: { i32: 4 } });
     const instance = new CountedInstance(countedModule(handMadeBytes({ memory: true, functions })));
     expect(() => instance.load(new Uint8Array(5), 48_000, "binary32")).toThrow(new CountError("the engine refused the patch: patch too large: 5 bytes (at most 4)"));
     expect(() => instance.load(new Uint8Array(4), 48_000, "binary32")).toThrow(new WebAssembly.RuntimeError("unreachable"));
@@ -169,9 +165,7 @@ describe("CountedInstance", () => {
   });
 
   test("tells a refused change in the engine's words, as the module places them", () => {
-    const functions = engineFunctions().map((func) =>
-      func.name === "engine_change" ? { ...func, body: { i32: 0 } } : func.name === "engine_param" ? { ...func, body: { i32: 7 } } : func.name === "engine_message_ptr" ? { ...func, body: { i32: 1 } } : func.name === "engine_message_len" ? { ...func, body: { i32: 9 } } : func,
-    );
+    const functions = engineFunctions({ engine_change: { i32: 0 }, engine_param: { i32: 7 }, engine_message_ptr: { i32: 1 }, engine_message_len: { i32: 9 } });
     const instance = new CountedInstance(countedModule(handMadeBytes({ memory: true, functions })));
     instance.load(SINE_PATCH, 48_000, "binary64-as-binary32");
     // Its explanation: the 9 bytes at address 1, where engine_input (which answers 1) had the
@@ -182,7 +176,7 @@ describe("CountedInstance", () => {
   });
 
   test("dies on an answer of engine_change neither 1 nor 0, naming it", () => {
-    const functions = engineFunctions().map((func) => (func.name === "engine_change" ? { ...func, body: { i32: 2 } } : func.name === "engine_param" ? { ...func, body: { i32: 7 } } : func));
+    const functions = engineFunctions({ engine_change: { i32: 2 }, engine_param: { i32: 7 } });
     const instance = new CountedInstance(countedModule(handMadeBytes({ memory: true, functions })));
     instance.load(SINE_PATCH, 48_000, "binary64-as-binary32");
     expect(() => {
@@ -191,9 +185,7 @@ describe("CountedInstance", () => {
   });
 
   test("dies on an explanation of a refused change outside the module memory, naming it", () => {
-    const functions = engineFunctions().map((func) =>
-      func.name === "engine_change" ? { ...func, body: { i32: 0 } } : func.name === "engine_param" ? { ...func, body: { i32: 7 } } : func.name === "engine_message_ptr" ? { ...func, body: { i32: 65_535 } } : func.name === "engine_message_len" ? { ...func, body: { i32: 3 } } : func,
-    );
+    const functions = engineFunctions({ engine_change: { i32: 0 }, engine_param: { i32: 7 }, engine_message_ptr: { i32: 65_535 }, engine_message_len: { i32: 3 } });
     const instance = new CountedInstance(countedModule(handMadeBytes({ memory: true, functions })));
     instance.load(SINE_PATCH, 48_000, "binary64-as-binary32");
     expect(() => {
@@ -203,7 +195,7 @@ describe("CountedInstance", () => {
 
   test("loads only a sample rate the C interface carries, refused as WasmEngine.create refuses it, before the module sees it", () => {
     // engine_input and engine_load trap: reaching either is a trap, never the refusal.
-    const functions = engineFunctions().map((func) => (func.name === "engine_input" || func.name === "engine_load" ? { ...func, body: "trap" as const } : func));
+    const functions = engineFunctions({ engine_input: "trap", engine_load: "trap" });
     const instance = new CountedInstance(countedModule(handMadeBytes({ memory: true, functions })));
     for (const rate of [48_000.5, 2 ** 32 + 8000, -1]) {
       const refused = new RangeError(`the sample rate must be a whole number of hertz, not ${String(rate)}`);

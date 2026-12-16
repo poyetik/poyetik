@@ -489,7 +489,7 @@ describe("WasmEngine", () => {
 
   test("checks the interface identity and version before anything else", () => {
     expect(ABI_VERSION).toBe(0x5059_0006);
-    // engineFunctions gives every function the same result: here, the version answered.
+    // sameBody gives every function the same result: here, the version answered.
     // Far from ours, then one step from ours in the version both ways (version 5, without
     // the parameter commands, among them), and in the identity both ways.
     for (const [answer, shown] of [
