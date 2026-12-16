@@ -179,8 +179,25 @@ pub struct EventReport {
     pub refused: u64,
     /// The host events stamped before the block that took them, delivered at its first frame.
     pub late: u64,
-    /// The blocks in which a box sent an event its contract forbids, which stopped it.
+    /// How many times a box was stopped for a block, sending an event its contract forbids:
+    /// once per box and block, so that two boxes stopped in one block count two. A send lost
+    /// for want of room stops nothing and counts as an overload instead.
     pub stopped: u64,
+    /// The first stop since the plan was built, with its box and refusal: the later ones are
+    /// counted in [`EventReport::stopped`] alone.
+    pub first_stop: Option<FirstStop>,
+}
+
+/// A box stopped for a block, as a plan's report keeps its first ([`EventReport::first_stop`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FirstStop {
+    /// The box stopped.
+    pub node: crate::NodeId,
+    /// The first frame of the block it was stopped in, counted from the plan's first.
+    pub frame: u64,
+    /// The send its contract refused, which stopped it.
+    pub refusal: crate::SendError,
 }
 
 /// A step of an event's path in the cascade (decision 19): a root opens it, each event sent in
@@ -693,6 +710,8 @@ pub(crate) type EventCable = (crate::NodeId, usize, crate::NodeId, u16);
 /// A box of a plan that takes or sends events, as its delivery holds it.
 #[derive(Debug)]
 pub(crate) struct EventBox {
+    /// Its id in the patch, which a report names it by.
+    pub(crate) node: crate::NodeId,
     /// Its box type, whose ports its outbox checks.
     pub(crate) spec: crate::Spec,
     /// What it declares it sends.
@@ -704,6 +723,19 @@ pub(crate) struct EventBox {
     /// The place of its first inlet among those of every box of the plan that takes or sends
     /// events, in execution order: where the frame of the last host event each took is kept.
     pub(crate) first: usize,
+}
+
+impl EventBox {
+    /// The box `node` of type `spec`, its cables and first inlet yet to be set.
+    fn of(spec: &crate::Spec, node: crate::NodeId) -> Self {
+        Self {
+            node,
+            spec: crate::Spec::clone(spec),
+            declared: crate::Emitter::of(spec),
+            routes: spec.outlets().iter().map(|_| Vec::new()).collect(),
+            first: 0,
+        }
+    }
 }
 
 /// A plan's delivery of events: its limits, its report, and the buffers of a block, all
@@ -1042,7 +1074,7 @@ impl Events {
                 &mut ledger,
             );
             body(arrivals, &mut outbox);
-            (ledger.refused().is_some(), ledger.kept(), ledger.lost())
+            (ledger.refused(), ledger.kept(), ledger.lost())
         });
         for told in Option::into_iter(sent) {
             self.route(place, start, told);
@@ -1164,18 +1196,28 @@ impl Events {
     }
 
     /// Routes what the box at `place` sent in the block starting at `start`, `sent` saying
-    /// whether its outbox refused a send, how many it kept and how many it lost for want of
-    /// room, each counted as an overload: each kept one down every cable of its outlet, to the
-    /// box it reaches, under its cause's path.
-    fn route(&mut self, place: u32, start: u64, (refused, kept, lost): (bool, usize, usize)) {
+    /// which send its outbox refused, if one did, how many it kept and how many it lost for
+    /// want of room, each counted as an overload: each kept one down every cable of its
+    /// outlet, to the box it reaches, under its cause's path.
+    fn route(
+        &mut self,
+        place: u32,
+        start: u64,
+        (refused, kept, lost): (Option<crate::SendError>, usize, usize),
+    ) {
         // The box's cables by outlet: it takes or sends events, as its gathering found.
-        let outlets = self
+        let event_box = self
             .boxes
             .get(usize::try_from(place).unwrap_or(usize::MAX))
-            .and_then(Option::as_ref)
-            .map_or(&[][..], |event_box| event_box.routes.as_slice());
-        if refused {
+            .and_then(Option::as_ref);
+        let outlets = event_box.map_or(&[][..], |event_box| event_box.routes.as_slice());
+        if let Some((refusal, event_box)) = refused.zip(event_box) {
             self.report.stopped = self.report.stopped.saturating_add(1);
+            let _first: &mut FirstStop = self.report.first_stop.get_or_insert(FirstStop {
+                node: event_box.node,
+                frame: start,
+                refusal,
+            });
         }
         self.report.overloaded = self
             .report
@@ -1297,15 +1339,10 @@ pub(crate) fn delivery_of(
             .and_then(|found| places.get(found))
             .map(|&(_, place)| place)
     };
-    let made = |spec: &crate::Spec| EventBox {
-        spec: crate::Spec::clone(spec),
-        declared: crate::Emitter::of(spec),
-        routes: spec.outlets().iter().map(|_| Vec::new()).collect(),
-        first: 0,
-    };
     let mut boxes: Vec<Option<EventBox>> = specs
         .iter()
-        .map(|spec| eventful(spec).then(|| made(spec)))
+        .zip(order)
+        .map(|(spec, &node)| eventful(spec).then(|| EventBox::of(spec, node)))
         .collect();
     // A box whose parameter a cable of events feeds takes events, its own ports whatever
     // they are.
@@ -1314,7 +1351,7 @@ pub(crate) fn delivery_of(
         for (slot, spec) in
             Option::into_iter(place.and_then(|place| boxes.get_mut(place).zip(specs.get(place))))
         {
-            let _taking = slot.get_or_insert_with(|| made(spec));
+            let _taking = slot.get_or_insert_with(|| EventBox::of(spec, to));
         }
     }
     // The host as a box before every other, sending one event per frame into each event

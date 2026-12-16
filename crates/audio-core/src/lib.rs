@@ -71,7 +71,7 @@ mod subnormals;
 
 pub use block::{BLOCK_SIZE, Block, MAX_ENGINE_BLOCK, NAMED_ENGINE_BLOCK};
 pub use delivery::{
-    CEILING_BYTES, Delivery, EventCapacity, EventOverflow, EventReport, HostEvent,
+    CEILING_BYTES, Delivery, EventCapacity, EventOverflow, EventReport, FirstStop, HostEvent,
     MAXIMUM_DEFERRAL_MICROSECONDS, MOST_DEFERRAL_MICROSECONDS, MOST_FIXED_CAPACITY,
     QUEUED_EVENT_BYTES,
 };

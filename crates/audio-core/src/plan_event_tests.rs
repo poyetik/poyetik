@@ -15,7 +15,7 @@ use crate::{
     AlgorithmVersion, Arrival, BLOCK_SIZE, Binary64, Block, BoxInstance, Capability, Cause, Change,
     Connection, CoreError, Create, Delivery, Driven, Driving, EventCapacity, EventOverflow,
     EventQuantum, EventReport, HostEvent, Inlet, Node, NodeId, Object, ObjectSpec, Outbox,
-    ParamSpec, Patch, Plan, PortKind, PortSpec, Sample, SampleRate, Sent, Spec, Values,
+    ParamSpec, Patch, Plan, PortKind, PortSpec, Sample, SampleRate, SendError, Sent, Spec, Values,
 };
 
 /// A signal port.
@@ -754,7 +754,18 @@ fn delivers_a_box_s_own_events_after_its_answers_and_stops_a_cheat() {
         .skip(4)
         .for_each(|count| *count = 4.0_f64);
     assert_eq!(block, expected, "the echo and two own, then one echo kept");
-    assert_eq!(plan.event_report(), report(|counted| counted.stopped = 1));
+    assert_eq!(
+        plan.event_report(),
+        report(|counted| {
+            counted.stopped = 1;
+            counted.first_stop = Some(crate::FirstStop {
+                node: NodeId(1),
+                frame: 0,
+                refusal: SendError::OverDeclared,
+            });
+        }),
+        "a second echo of the negative event, past the one it declares"
+    );
 }
 
 #[test]
@@ -1199,6 +1210,14 @@ fn stops_a_box_answering_an_event_away_from_its_frame() {
             capacity: 1,
             worst_case: 1,
             stopped: 1,
+            first_stop: Some(crate::FirstStop {
+                node: NodeId(1),
+                frame: 0,
+                refusal: SendError::AwayFromCause {
+                    offset: 63,
+                    cause: 2
+                },
+            }),
             ..EventReport::default()
         }
     );
@@ -1987,4 +2006,148 @@ fn routes_only_what_was_sent_through_the_outbox_it_lent() {
         "the one lawful send: {by_swap:?}"
     );
     assert_eq!(by_swap.stopped, 0, "nothing refused");
+}
+
+/// A box answering the event it receives with one send its contract forbids, of the kind
+/// `KIND` names: an outlet that is not an event outlet (0), a frame past the block (1), a cause
+/// it never received (2), a frame away from its cause's (3), a frame before its last send's
+/// (4), or past what it declares (5); then a lawful send, which the stop refuses.
+#[derive(Debug)]
+struct Breaking<const KIND: u8>;
+
+impl<S: Sample, const N: usize, const KIND: u8> Object<S, N> for Breaking<KIND> {
+    fn process(&mut self, _inputs: &[Block<S, N>], _outputs: &mut [Block<S, N>]) {}
+
+    fn process_events(
+        &mut self,
+        _inputs: &[Block<S, N>],
+        _outputs: &mut [Block<S, N>],
+        received: &[Arrival],
+        outbox: &mut Outbox<'_, N>,
+    ) {
+        let Some(arrival) = received.first() else {
+            return;
+        };
+        let at = arrival.offset();
+        let one = Binary64::new(1.0);
+        let answer = Cause::Received(0);
+        let _broken = match KIND {
+            0 => outbox.send(at, 5, one, answer),
+            1 => outbox.send(N, 0, one, Cause::Own),
+            2 => outbox.send(at, 0, one, Cause::Received(7)),
+            3 => outbox.send(at.saturating_add(1), 0, one, answer),
+            4 => outbox
+                .send(at.saturating_add(1), 0, one, Cause::Own)
+                .and_then(|()| outbox.send(at, 0, one, answer)),
+            _ => outbox
+                .send(at, 0, one, Cause::Own)
+                .and_then(|()| outbox.send(at, 0, one, Cause::Own)),
+        };
+        let _refused = outbox.send(N.saturating_sub(1), 0, one, Cause::Own);
+    }
+}
+
+impl<const KIND: u8> Create<0> for Breaking<KIND> {
+    const BOX_MODE: crate::BoxMode = crate::BoxMode::LiveCapable;
+    const EVENTS_PER_EVENT: u16 = 1;
+    const EVENTS_PER_FRAME: u16 = 1;
+    const PARAMS: &'static [ParamSpec; 0] = &[];
+
+    fn create<S: Sample, const N: usize>(
+        _: SampleRate,
+        _: Values<0>,
+    ) -> impl Driven<S, N, 0> + 'static {
+        Self
+    }
+}
+
+/// The report of two blocks of a [`Breaking`] box of `KIND`, box 5, sending into a sink, given
+/// a host event at frame 2 of each block.
+fn broken<const KIND: u8>() -> EventReport {
+    let mut specs = registry().to_vec();
+    specs.push(Spec::new(ObjectSpec::new::<Breaking<KIND>, 0>(
+        "breaking~",
+        "breaks its contract",
+        &[EVENTS],
+        &[EVENTS],
+        &[],
+        AlgorithmVersion::FIRST,
+    )));
+    let node = |id: u32, kind: &str| Node {
+        id: NodeId(id),
+        kind: String::from(kind),
+        params: BTreeMap::new(),
+    };
+    let wire = |from: u32, to: u32| Connection {
+        from: NodeId(from),
+        outlet: 0,
+        to: NodeId(to),
+        inlet: Inlet::Port(0),
+    };
+    let patch = Patch::new(
+        vec![node(5, "breaking~"), node(6, "sink~"), node(7, "out~")],
+        vec![wire(5, 6), wire(6, 7)],
+    )
+    .expect("a valid patch");
+    let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64>>> = Plan::build_with(
+        &patch,
+        &specs,
+        SampleRate::new(48_000).expect("a valid rate"),
+        crate::ExecutionMode::Offline,
+        Delivery::default(),
+    )
+    .expect("a valid plan");
+    let block = u64::try_from(BLOCK_SIZE).expect("a block");
+    for start in [0, block] {
+        let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
+        let (_, given) =
+            plan.process_with(&mut out, &[], &[host(start.saturating_add(2), 5, 0, 1.0)]);
+        assert_eq!(given, 1, "the host's event taken");
+    }
+    plan.event_report()
+}
+
+#[test]
+fn reports_the_first_stop_with_its_box_its_block_and_its_refusal_for_every_kind() {
+    // A stopped box reaches the plan's user with its cause, never as a bare count (finding
+    // C68 of the deep review of block 4 part 3): the first stop since the plan was built,
+    // with the box, the first frame of its block and the refusal, kept through the later
+    // ones, and each stop counted once per box and block.
+    let first = |refusal: SendError| crate::FirstStop {
+        node: NodeId(5),
+        frame: 0,
+        refusal,
+    };
+    for (kind, report, refusal) in [
+        (0_u8, broken::<0>(), SendError::NotEventOutlet { outlet: 5 }),
+        (
+            1,
+            broken::<1>(),
+            SendError::PastBlock { offset: BLOCK_SIZE },
+        ),
+        (2, broken::<2>(), SendError::NoCause { index: 7 }),
+        (
+            3,
+            broken::<3>(),
+            SendError::AwayFromCause {
+                offset: 3,
+                cause: 2,
+            },
+        ),
+        (
+            4,
+            broken::<4>(),
+            SendError::OutOfOrder {
+                offset: 2,
+                after: 3,
+            },
+        ),
+        (5, broken::<5>(), SendError::OverDeclared),
+    ] {
+        assert_eq!(
+            (report.first_stop, report.stopped),
+            (Some(first(refusal)), 2),
+            "kind {kind}"
+        );
+    }
 }
