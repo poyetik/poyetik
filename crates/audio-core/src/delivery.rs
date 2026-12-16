@@ -1016,11 +1016,6 @@ impl Events {
         }
     }
 
-    /// Whether the box at `index` in execution order takes or sends events.
-    pub(crate) fn takes(&self, index: usize) -> bool {
-        self.boxes.get(index).is_some_and(Option::is_some)
-    }
-
     /// The place in execution order of the box `node`, if it takes or sends events.
     fn place_of(&self, node: crate::NodeId) -> Option<u32> {
         let found = self

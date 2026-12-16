@@ -57,9 +57,6 @@ struct Running<S: Sample, I, const N: usize> {
     /// (`spec/benchmarks.md`, "A box's parameters driven each block, and a box without
     /// parameters undriven").
     drive: Option<Drive>,
-    /// Whether the box takes or sends events, decided when the plan is built: a box that does
-    /// not runs its own bodies, each block paying one test of this flag for it.
-    takes_events: bool,
 }
 
 /// The sources of a block, in their summing order: the first, then the others. A block with
@@ -647,7 +644,6 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
                     first_slot: resolved.first_slot,
                     outlets,
                     drive: Drive::of(resolved.params),
-                    takes_events: false,
                 }
             }));
         }
@@ -680,9 +676,6 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             .max_by_key(|spec| spec.params().len())
             .map(|spec| DrivenValues::scratch(spec, spec.params().len()));
         let events = delivery_of(&specs, &order, &event_cables, delivery, (rate.hz(), N))?;
-        for (index, instance) in instances.iter_mut().enumerate() {
-            instance.takes_events = events.as_ref().is_some_and(|queue| queue.takes(index));
-        }
         Ok(Self {
             instances,
             bus: vec![S::ZERO; bus_len.saturating_mul(N)],
@@ -953,12 +946,9 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             ) {
                 let given = instance.inputs.as_chunks::<N>().0;
                 // A box that takes or sends events runs its event bodies, through the
-                // delivery; any other, its own bodies, which pay nothing for events.
-                let delivery = instance
-                    .takes_events
-                    .then_some(&mut self.events)
-                    .and_then(Option::as_mut);
-                let gathered = gathered(delivery, index, start, N);
+                // delivery, which gathers no other: that one runs its own bodies, paying one
+                // lookup of its place in a plan with a delivery, and nothing in one without.
+                let gathered = gathered(self.events.as_mut(), index, start, N);
                 let params = params_of(gathered.as_ref());
                 let Some(drive) = instance.drive.as_mut() else {
                     // A box without parameters: its steady body, unchecked.
