@@ -236,10 +236,11 @@ const SYNTAX: readonly { readonly selector: string; readonly message: string }[]
   },
   // A file named in an error by its URL's `pathname`, which a URL encodes (a space as `%20`,
   // an accent as its bytes, a drive as `/C:/`), not by the path a user opens: anywhere in what
-  // an error class (a name ending in `Error`, bare or through a namespace) is constructed with.
-  // A message written elsewhere (a stream, a log) is beyond the rule, left to review.
+  // an error class (a name ending in `Error`, bare or through a namespace) is constructed with,
+  // by `new` or called without it, which constructs a built-in error the same way. A message
+  // written elsewhere (a stream, a log) is beyond the rule, left to review.
   {
-    selector: "NewExpression:matches([callee.name=/Error$/], [callee.property.name=/Error$/]) MemberExpression[property.name='pathname']",
+    selector: ":matches(NewExpression, CallExpression):matches([callee.name=/Error$/], [callee.property.name=/Error$/]) MemberExpression[property.name='pathname']",
     message: "Name a file by the path a user opens, `fileURLToPath(url)`, never by a URL's `pathname`, which a URL encodes (CLAUDE.md: a message names a file by the path a user opens).",
   },
   // A rejection's reason, dropped by a callback that takes none, is lost without a word.
