@@ -1767,7 +1767,15 @@
           "done": false
         },
         {
-          "title": "Run 11's fixes: their light review by a fresh reviewer, after the week's reset",
+          "title": "The light review of the fixes of the first deep review of #24 step 42, by a fresh reviewer",
+          "done": true
+        },
+        {
+          "title": "Lint the front matter of Astro files with the shared policy (an Astro ESLint plugin, with its dependency register line), so that the import rule and every other rule reach the roadmap page's imports",
+          "done": false
+        },
+        {
+          "title": "Measure @poyetik/config's imports.ts and inferred.ts without merging the native copy's V8 ranges into the text Vite transformed: a branch the native copy runs lands on other code (an if's else counted -4 in references() once the rule reported a subpath import), so coverage depends on where the code sits",
           "done": false
         }
       ]
