@@ -1629,6 +1629,18 @@
         {
           "title": "Run Stryker without VITEST_MAX_WORKERS: under a cap, xtask set it for every command, Stryker's included, and Stryker's Vitest runner then let mutants survive at random, so local mutation results under a cap differed from CI's; a Stryker run gets no such variable, capped or not, and a test holds it",
           "done": true
+        },
+        {
+          "title": "Sines summed from cables, typed: make a summed sine's cables unrepresentable outside the oracle's case parser, and key a linked sine by its cables as well as its frequency, so that two sums of different cables are never read as one",
+          "done": false
+        },
+        {
+          "title": "Sines summed from cables, judged: judge a plain sine summed from cables (not only a limited one) in the oracle, and hold a summed sine's plan to audio-testkit's Rust plans derived apart",
+          "done": false
+        },
+        {
+          "title": "Sines summed from cables, stated: name in the conformance corpus the sums each unmeasured case stands for, sweep the cables up to MAX_CABLES in the oracle's tests and name that limit in prose, and say which sums of sines no plan bounds",
+          "done": false
         }
       ]
     },
