@@ -1641,6 +1641,110 @@
         {
           "title": "Sines summed from cables, stated: name in the conformance corpus the sums each unmeasured case stands for, sweep the cables up to MAX_CABLES in the oracle's tests and name that limit in prose, and say which sums of sines no plan bounds",
           "done": false
+        },
+        {
+          "title": "cargo xtask apt-install: escape apt's output, keep apt's own error lines when an install fails, run apt, curl and xz in the C locale without the user's configuration, name why a package of the closure missed the snapshot copy (installed already, absent, malformed line, unreadable download), refuse a host other than Linux before any work, retry only transient errors of the live archive, and say what the apt check proves and which packages it took from elsewhere",
+          "done": false
+        },
+        {
+          "title": "The pre-push hook and the light check: say that the hook runs the light check and no mutant (an exhaustive test over every action that mutates), check nothing for a push that only deletes, say why the light check could not narrow a change with a runnable merge-base hint, and read --package in one place",
+          "done": false
+        },
+        {
+          "title": "cargo xtask check --native and its messages: name the host it ran on, lint the aarch64 test code of the crates built in host mode, keep a failing optimized law's name and message, tell a git that ended otherwise from an unresolved revision, and give the pnpm mismatch, cargo update and git rm hints that run as written from any directory",
+          "done": false
+        },
+        {
+          "title": "Mutation runs and CI: record the doc-test pass's field-deletion mutants and their cost, say that the final part reads the unviable mutants of every mutation part and the oracle's report, derive the mutation jobs' CI timeout from the slowest part measured, and run last the tests the shards measured slow (measured on an idle machine first)",
+          "done": false
+        },
+        {
+          "title": "The zero-tests gate: state what it reads and what it leaves to review, refuse every floating-point comparison line of the IR it does not read, read its register's reasons in the names gate, and hold the crate types of the modules it rests on",
+          "done": false
+        },
+        {
+          "title": "The changelog, commit and text gates: read a denied breaking phrase as no claim, give the unpaired-quote refusal only remedies it accepts, record the duplicate-entry thresholds' measured distribution, refuse every skip marker GitHub documents in a commit message, and say which finding ids the citations gate reads",
+          "done": false
+        },
+        {
+          "title": "The decimals, tied-versions, vendored and other gates: refuse a decimal below binary64's range as such, word every gate summary as a requirement, read the README pin and package.json as the gate states, read the npm fields and root file names from their constants, give the vendored gate's problems their remedies and causes and unpack each check in its own directory, read the vendored crates' reason and removal step, escape the proof record's tool versions, read the CPU reference's dependencies on every target, name the least odd entry below a directory, route the older quote chains through one quoting helper, and record the review of the vendored GPU patch's unsafe sites",
+          "done": false
+        },
+        {
+          "title": "xtask's tests: assert the exact directories searched, whole commands, and one helper per shape",
+          "done": false
+        },
+        {
+          "title": "The roadmap and the docs: correct the glossary and the xtask README against the code, measure the order in which Tab reaches the roadmap's columns, state that xtask's contract is its command line, and cite the removal step of each pnpm override",
+          "done": false
+        },
+        {
+          "title": "The test crates: alloc-counter's doc names the bytes it counts and its place among the crates allowed unsafe code, its measure of reserved heap gets a seam its tests can drive, and fpenv's tests pin binary32 rounding at both edges of each half",
+          "done": false
+        },
+        {
+          "title": "The zero-tests gate reads the rounding intrinsics (floor, ceil, trunc, round, rint, nearbyint), or their methods are refused outside the math layer",
+          "done": false
+        },
+        {
+          "title": "The zero-tests gate sees the standard library's code a module links: a linked function defined in no IR it reads is refused unless listed",
+          "done": false
+        },
+        {
+          "title": "The zero-tests gate keys its reviews of functions that are not inlined by their call pairs, so that a review rests on the callers it read",
+          "done": false
+        },
+        {
+          "title": "The hints gate requires a git path interpolated into a hint to come from the one quoting helper",
+          "done": false
+        },
+        {
+          "title": "The shared safe-message vectors hold invisible characters (zero-width, bidirectional controls), each escaped, so that two messages that differ never read the same",
+          "done": false
+        },
+        {
+          "title": "The TypeScript mutation runs rerun their timed-out mutants alone with a larger timeout, so that a timeout counts as killed only when it repeats",
+          "done": false
+        },
+        {
+          "title": "Measure the mutation runs' timeouts under the cap of XTASK_JOBS, then either record their cost or stop scaling them by the job count under a cap",
+          "done": false
+        },
+        {
+          "title": "CI's apt install holds every package of the closure to the snapshot copy, not only those the copy's pocket holds",
+          "done": false
+        },
+        {
+          "title": "The light and native checks print one counted series of steps, as the default and full checks do",
+          "done": false
+        },
+        {
+          "title": "A gate refuses cfg(target_arch) in a crate the per-target lint does not cover",
+          "done": false
+        },
+        {
+          "title": "Measure the doc-test pass's field-deletion mutants, then keep them out of it when cargo-mutants' filters allow",
+          "done": false
+        },
+        {
+          "title": "Measure the harness that breaks calls at both ends of its range, then remove its duplicate cases",
+          "done": false
+        },
+        {
+          "title": "The install remedies of the cargo-installed tools are hints that run as written, each followed by a test",
+          "done": false
+        },
+        {
+          "title": "A periodic read-only check of the repository's GitHub Actions settings (actions pinned by commit, allowed actions limited to those the workflow names), run with admin scope outside the checks",
+          "done": false
+        },
+        {
+          "title": "Rebalance the oracle's two mutation halves from the mutants a full run counted",
+          "done": false
+        },
+        {
+          "title": "A ColumnState type keys the roadmap's column fixtures, so that a new column state does not compile without its fixture",
+          "done": false
         }
       ]
     },
