@@ -2331,3 +2331,195 @@ fn refuses_a_delivery_past_its_memory_budget_before_reserving_it() {
         "past the budget"
     );
 }
+
+/// What two metronomes cabled into one sink deliver over `frames` frames at `hz`, a frame's
+/// capacity of 1 deferring at most `micros` microseconds: the sink's count at every frame,
+/// and the report.
+fn metronomes_at(hz: u32, micros: u32, frames: usize) -> (Vec<f64>, EventReport) {
+    let node = |id: u32, kind: &str| Node {
+        id: NodeId(id),
+        kind: String::from(kind),
+        params: BTreeMap::new(),
+    };
+    let wire = |from: u32, to: u32| Connection {
+        from: NodeId(from),
+        outlet: 0,
+        to: NodeId(to),
+        inlet: Inlet::Port(0),
+    };
+    let patch = Patch::new(
+        vec![
+            node(1, "metro~"),
+            node(2, "metro~"),
+            node(3, "sink~"),
+            node(4, "out~"),
+        ],
+        vec![wire(1, 3), wire(2, 3), wire(3, 4)],
+    )
+    .expect("a valid patch");
+    let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64>>> = Plan::build_with(
+        &patch,
+        &registry(),
+        SampleRate::new(hz).expect("a valid rate"),
+        crate::ExecutionMode::Offline,
+        Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, micros),
+    )
+    .expect("a valid plan");
+    let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
+    let mut counts = Vec::new();
+    for _ in 0..frames.div_ceil(BLOCK_SIZE) {
+        let _taken = plan.process_with(&mut out, &[], &[]);
+        counts.extend(out.iter().flatten().map(|sample| sample.raw()));
+    }
+    (counts, plan.event_report())
+}
+
+#[test]
+fn defers_an_event_at_most_the_deferral_at_each_rate_of_the_matrix() {
+    // The maximum deferral is a time, so a delivery at `hz` deferring at most 1 ms must deliver
+    // exactly as one at 48 kHz deferring at most the same count of frames, ⌈hz / 1000⌉,
+    // counted here apart from the engine (finding C15 of the deep review of block 4 part 3):
+    // a plan reading 48 kHz for every rate defers 48 frames everywhere and fails at every
+    // other rate. 2,048 frames are past twice the longest deferral, 384 frames at 384 kHz, so
+    // that every rate overloads.
+    const FRAMES: usize = 2_048;
+    let mut overloads = Vec::new();
+    for hz in matrix_rates() {
+        let frames = u64::from(hz).div_ceil(1_000);
+        // The microseconds whose frames at 48 kHz, rounded up, are `frames`: the greatest
+        // whole count at or below frames × 10^6 / 48,000 = frames × 125 / 6, whose frames
+        // are past frames - 1 since it falls short of that by less than 1 µs, 0.048 frames.
+        let micros = u32::try_from(frames * 125 / 6).expect("below a second");
+        let (counts, report) = metronomes_at(hz, 1_000, FRAMES);
+        let (expected, at_48) = metronomes_at(48_000, micros, FRAMES);
+        assert_eq!(counts, expected, "the sink's counts at {hz} Hz");
+        assert_eq!(
+            (report.deferred, report.dropped, report.overloaded),
+            (at_48.deferred, at_48.dropped, at_48.overloaded),
+            "the counts at {hz} Hz, {frames} frames of deferral"
+        );
+        assert!(report.overloaded > 0, "an overload reached at {hz} Hz");
+        overloads.push(report.overloaded);
+    }
+    // The control: the overloads follow the rate, so that the sweep sees it.
+    overloads.dedup();
+    assert!(
+        overloads.len() > 1,
+        "the overloads differ across rates: {overloads:?}"
+    );
+}
+
+/// The frames rendered by [`grid_counts`].
+const GRID_FRAMES: usize = 256;
+
+/// The stamps and inlets of the host events [`grid_counts`] gives the tally, in time order,
+/// several falling on one grid frame and one inlet at the coarser quanta.
+const GRID_EVENTS: [(u64, u16); 12] = [
+    (0, 0),
+    (3, 1),
+    (9, 0),
+    (20, 1),
+    (33, 0),
+    (64, 1),
+    (70, 0),
+    (71, 0),
+    (130, 1),
+    (200, 0),
+    (250, 1),
+    (255, 0),
+];
+
+/// The sink's counts over [`GRID_FRAMES`] frames of [`plan_on`]'s patch at the engine block
+/// `N`, its host's events acting on `quantum`, given [`GRID_EVENTS`], with what the report
+/// refused.
+fn grid_counts<const N: usize>(quantum: u64) -> (Vec<f64>, u64) {
+    let node = |id: u32, kind: &str| Node {
+        id: NodeId(id),
+        kind: String::from(kind),
+        params: BTreeMap::new(),
+    };
+    let wire = |from: u32, outlet: usize, to: u32| Connection {
+        from: NodeId(from),
+        outlet,
+        to: NodeId(to),
+        inlet: Inlet::Port(0),
+    };
+    let patch = Patch::new(
+        vec![node(1, "tally~"), node(2, "sink~"), node(3, "out~")],
+        vec![wire(1, 1, 2), wire(2, 0, 3)],
+    )
+    .expect("a valid patch")
+    .quantized(EventQuantum::of(quantum).expect("a grid"));
+    let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64, N>>, N> = Plan::build_with(
+        &patch,
+        &registry(),
+        SampleRate::new(48_000).expect("a valid rate"),
+        crate::ExecutionMode::Offline,
+        Delivery::default(),
+    )
+    .expect("a valid plan");
+    let events: Vec<HostEvent> = GRID_EVENTS
+        .iter()
+        .map(|&(frame, inlet)| host(frame, 1, inlet, 2.0))
+        .collect();
+    let mut rest: &[HostEvent] = &events;
+    let mut out = vec![[Binary64::ZERO; N]];
+    let mut counts = Vec::new();
+    for _ in 0..GRID_FRAMES.div_ceil(N) {
+        let given = plan.process_with(&mut out, &[], rest).events;
+        rest = rest.get(given..).unwrap_or_default();
+        counts.extend(out.iter().flatten().map(|sample| sample.raw()));
+    }
+    counts.truncate(GRID_FRAMES);
+    (counts, plan.event_report().refused)
+}
+
+/// What [`grid_counts`] must give on `quantum`, counted apart from the engine from decision
+/// 4's words: each event acts at `quantum · ⌈t / quantum⌉`, one a frame into each event
+/// inlet, a later one into the same inlet at the same frame refused, and the tally echoes
+/// each it takes once, at that frame.
+fn grid_reference(quantum: u64) -> (Vec<f64>, u64) {
+    let mut taken: Vec<(u64, u16)> = Vec::new();
+    let mut refused = 0_u64;
+    for &(stamp, inlet) in &GRID_EVENTS {
+        let acting = stamp.div_ceil(quantum).saturating_mul(quantum);
+        if taken.contains(&(acting, inlet)) {
+            refused = refused.saturating_add(1);
+        } else {
+            taken.push((acting, inlet));
+        }
+    }
+    let counts = (0..GRID_FRAMES)
+        .map(|frame| {
+            let frame = u64::try_from(frame).expect("a frame");
+            let heard = taken.iter().filter(|&&(acting, _)| acting <= frame).count();
+            f64::from(u32::try_from(heard).expect("a count"))
+        })
+        .collect();
+    (counts, refused)
+}
+
+#[test]
+fn acts_the_host_s_events_on_their_grid_alike_at_every_engine_block() {
+    // The event quantum's engine-block law (decision 4), for the host's events: on grids of
+    // 1, 7, 16 and 100 frames, every engine block of 16, 32 and 64 frames renders the
+    // reference's counts and refusals (finding C15 of the deep review of block 4 part 3).
+    let mut refusals = Vec::new();
+    for quantum in [1_u64, 7, 16, 100] {
+        let expected = grid_reference(quantum);
+        assert_eq!(grid_counts::<16>(quantum), expected, "on {quantum}: 16");
+        assert_eq!(grid_counts::<32>(quantum), expected, "on {quantum}: 32");
+        assert_eq!(grid_counts::<64>(quantum), expected, "on {quantum}: 64");
+        refusals.push(expected.1);
+    }
+    // The control: the grids move the events and refuse some, so that the sweep sees them.
+    assert_eq!(
+        refusals.first(),
+        Some(&0),
+        "none refused on one frame's grid"
+    );
+    assert!(
+        refusals.iter().any(|&refused| refused > 0),
+        "some refused on a coarser grid: {refusals:?}"
+    );
+}
