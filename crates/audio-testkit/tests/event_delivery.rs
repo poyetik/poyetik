@@ -23,10 +23,10 @@ mod tests {
 
     use audio_core::host::Raw as _;
     use audio_core::{
-        AlgorithmVersion, Arrival, Binary64, Block, BoxInstance, Capability, Cause, Connection,
-        Create, Delivery, Driven, Driving, EventCapacity, EventOverflow, HostEvent, Inlet, Node,
-        NodeId, Object, ObjectSpec, Outbox, ParamKind, ParamSpec, Patch, Plan, PortKind, PortSpec,
-        Sample, SampleRate, Spec, Values,
+        AlgorithmVersion, Arrival, Binary32, Binary64, Block, BoxInstance, Capability, Cause,
+        Connection, Create, Delivery, Driven, Driving, EventCapacity, EventOverflow, HostEvent,
+        Inlet, Node, NodeId, Object, ObjectSpec, Outbox, ParamKind, ParamSpec, Patch, Plan,
+        PortKind, PortSpec, Sample, SampleRate, Spec, Values,
     };
     use audio_testkit::cascade::{
         Cable, Event, LEVEL, Limit, Overflow, Received, TestBox, Trace, limited, relayed,
@@ -433,24 +433,31 @@ mod tests {
     /// [`broken`] would have failed it.
     type Shown = (bool, bool, bool, bool, [bool; 2]);
 
-    /// The deferrals, drops, overloads and refused host events a plan reported, and the samples
-    /// it rendered, channel by channel, as the output box reads them.
-    type Rendered<'run> = ((u64, u64, u64, u64), &'run [Vec<f64>]);
+    /// The deferrals, drops, overloads, refused and late host events a plan reported, and the
+    /// samples it rendered, channel by channel, as the output box reads them, in binary64.
+    type Rendered<'run> = ((u64, u64, u64, u64, u64), &'run [Vec<f64>]);
 
     /// The first way `rendered` differs from what `expected` says over `frames` frames, if
-    /// any: the counts of deferrals, drops, overloads and refused host events, then, box by
-    /// box, its sums, the fold of what its ports received, in order, and its level, each by its
-    /// bits.
-    fn differs(expected: &Trace, (counts, rendered): Rendered<'_>, frames: u64) -> Option<String> {
+    /// any: the counts of deferrals, drops, overloads, refused host events and late ones, none
+    /// in an offline render given every event at once, then, box by box, its sums, the fold of
+    /// what its ports received, in order, and its level, each by its bits once `rounded` to
+    /// the precision the plan renders in, as [`Relay`] writes them.
+    fn differs(
+        expected: &Trace,
+        (counts, rendered): Rendered<'_>,
+        frames: u64,
+        rounded: fn(f64) -> f64,
+    ) -> Option<String> {
         let counted = (
             expected.deferred,
             expected.dropped,
             expected.overloaded,
             expected.refused,
+            0,
         );
         if counts != counted {
             return Some(format!(
-                "deferred, dropped, overloaded and refused {counts:?}, expected {counted:?}"
+                "deferred, dropped, overloaded, refused and late {counts:?}, expected {counted:?}"
             ));
         }
         let bits = |values: &[f64]| {
@@ -476,6 +483,7 @@ mod tests {
             .into_iter()
             .enumerate()
             {
+                let wanted: Vec<f64> = wanted.into_iter().map(rounded).collect();
                 if bits(channel(outlet)) != bits(&wanted) {
                     return Some(format!(
                         "box {place}'s {what}: {:?}, expected {wanted:?}",
@@ -532,9 +540,43 @@ mod tests {
         Ok([given, unset])
     }
 
-    /// The law on one case at the engine block `N`, over three blocks.
-    fn law<const N: usize>(
+    /// The rate and the event quantum a case of the law renders at.
+    #[derive(Debug, Clone, Copy)]
+    struct Setting {
+        /// The sample rate, in hertz.
+        hz: u32,
+        /// The grid of the host's events, in frames.
+        quantum: u64,
+    }
+
+    /// The setting of the law's fixed cases: [`HZ`], and every event at its own frame.
+    const AT_FRAMES: Setting = Setting { hz: HZ, quantum: 1 };
+
+    /// `events` as the host's events act on the grid of `quantum` over `frames` frames,
+    /// counted apart from the engine from decision 4's words: each moved to
+    /// `quantum · ⌈t / quantum⌉`, and the list cut at the first one acting at or past
+    /// `frames`, after which every event acts past the render (one acting before an event
+    /// given earlier acts at that one's frame), so that no block takes it.
+    fn gridded(events: &[Event], quantum: u64, frames: u64) -> Vec<Event> {
+        let mut latest = 0_u64;
+        events
+            .iter()
+            .map(|event| Event {
+                frame: event.frame.div_ceil(quantum).saturating_mul(quantum),
+                ..*event
+            })
+            .take_while(|event| {
+                latest = latest.max(event.frame);
+                latest < frames
+            })
+            .collect()
+    }
+
+    /// The law on one case at the engine block `N`, over three blocks, rendering in the
+    /// precision `S` at `setting`'s rate, the host's events on its grid.
+    fn law<S: Sample, const N: usize>(
         (boxes, events, capacity, drops, short): &Case,
+        setting: Setting,
     ) -> Result<Shown, TestCaseError> {
         let frames = u64::try_from(N.saturating_mul(3)).unwrap_or(u64::MAX);
         // A few frames, or ten times the render, where no event is overloaded for its age or
@@ -552,24 +594,29 @@ mod tests {
             one_per_inlet: true,
         };
         let block = NonZeroU64::new(u64::try_from(N).unwrap_or(1)).unwrap_or(NonZeroU64::MIN);
-        let expected = limited(boxes, events, frames, block, Some(limit))
+        let acting = gridded(events, setting.quantum, frames);
+        let expected = limited(boxes, &acting, frames, block, Some(limit))
             .map_err(|error| TestCaseError::fail(format!("{error:?}")))?;
         let overflow = if *drops {
             EventOverflow::Drop
         } else {
             EventOverflow::Defer
         };
-        // In microseconds: a whole number of frames at the law's rate, so that the plan
-        // defers at most `longest` frames.
+        // In microseconds: the greatest whole count at or below `longest` frames at the
+        // case's rate, short of it by less than a microsecond, under 0.384 frames at every
+        // rate of the matrix, so that the plan, rounding frames up, defers at most `longest`.
         let longest = longest
             .saturating_mul(1_000_000)
-            .checked_div(u64::from(HZ))
+            .checked_div(u64::from(setting.hz))
             .and_then(|micros| u32::try_from(micros).ok())
             .unwrap_or(u32::MAX);
         let delivery = Delivery::of(EventCapacity::Fixed(*capacity), overflow, longest);
-        let rate = SampleRate::new(HZ).map_err(|error| TestCaseError::fail(error.to_string()))?;
-        let mut plan = Plan::<Binary64, Box<dyn BoxInstance<Binary64, N>>, N>::build_with(
-            &patch(boxes),
+        let rate =
+            SampleRate::new(setting.hz).map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let quantum = audio_core::EventQuantum::of(setting.quantum)
+            .ok_or_else(|| TestCaseError::fail("a quantum of no frame"))?;
+        let mut plan = Plan::<S, Box<dyn BoxInstance<S, N>>, N>::build_with(
+            &patch(boxes).quantized(quantum),
             &[Spec::clone(&RELAY), Spec::clone(&TAPS)],
             rate,
             audio_core::ExecutionMode::Offline,
@@ -587,7 +634,7 @@ mod tests {
                 )
             })
             .collect();
-        let mut out = vec![[Binary64::ZERO; N]; OUTLETS * MOST_BOXES];
+        let mut out = vec![[S::ZERO; N]; OUTLETS * MOST_BOXES];
         // Room for the whole render, so that only the plan could use the heap.
         let mut rendered: Vec<Vec<f64>> = (0..OUTLETS * MOST_BOXES)
             .map(|_| Vec::with_capacity(N.saturating_mul(3)))
@@ -598,7 +645,7 @@ mod tests {
                 let given = plan.process_with(&mut out, &[], rest).events;
                 rest = rest.get(given..).unwrap_or_default();
                 for (channel, samples) in rendered.iter_mut().zip(&out) {
-                    channel.extend(samples.iter().map(|sample| sample.raw()));
+                    channel.extend(samples.iter().map(|sample| sample.to_binary64().raw()));
                 }
             }
         })
@@ -611,15 +658,17 @@ mod tests {
                 report.dropped,
                 report.overloaded,
                 report.refused,
+                report.late,
             ),
             rendered.as_slice(),
         );
-        if let Some(difference) = differs(&expected, shown, frames) {
+        let rounded: fn(f64) -> f64 = |value| of::<S>(value).to_binary64().raw();
+        if let Some(difference) = differs(&expected, shown, frames, rounded) {
             return Err(TestCaseError::fail(difference));
         }
         proptest::prop_assert_eq!(operations, 0, "no heap operation");
-        let caught = broken(boxes, events, frames, block, limit, &expected)?
-            .map(|broken| differs(&broken, shown, frames).is_some());
+        let caught = broken(boxes, &acting, frames, block, limit, &expected)?
+            .map(|broken| differs(&broken, shown, frames, rounded).is_some());
         Ok((
             report.deferred > 0,
             report.dropped > 0,
@@ -776,10 +825,11 @@ mod tests {
                 report.dropped,
                 report.overloaded,
                 report.refused,
+                report.late,
             ),
             rendered.as_slice(),
         );
-        if let Some(difference) = differs(&expected, shown, frames) {
+        if let Some(difference) = differs(&expected, shown, frames, |value| value) {
             return Err(TestCaseError::fail(difference));
         }
         Ok(())
@@ -825,34 +875,105 @@ mod tests {
         );
     }
 
-    #[test]
-    fn delivers_the_events_the_reference_delivers_at_each_engine_block() {
-        let shown: [core::cell::Cell<u32>; 7] = Default::default();
-        let mut runner = runner(1_024);
-        let result = runner.run(&cases(48), |case| {
-            let (deferred_16, dropped_16, overloaded_16, refused_16, caught_16) = law::<16>(&case)?;
-            let (deferred_32, dropped_32, overloaded_32, refused_32, caught_32) = law::<32>(&(
+    /// The grids of the host's events the law draws, in frames: each frame, a grid that
+    /// divides every engine block, and grids that divide none.
+    const QUANTA: [u64; 4] = [1, 2, 5, 7];
+
+    /// The engine blocks the law draws beside 16 frames, each case's events spread over its
+    /// render in proportion.
+    const BLOCKS: [usize; 3] = [32, 64, 128];
+
+    /// The law at 16 frames a block and at `BLOCKS[block]`, the case's events spread in
+    /// proportion, rendering in `S`.
+    fn at_blocks<S: Sample>(
+        case: &Case,
+        setting: Setting,
+        block: usize,
+    ) -> Result<[Shown; 2], TestCaseError> {
+        let spread = |scale: u64| -> Case {
+            (
                 case.0.clone(),
                 case.1
                     .iter()
                     .map(|event| Event {
-                        frame: event.frame.saturating_mul(2),
+                        frame: event.frame.saturating_mul(scale),
                         ..*event
                     })
                     .collect(),
                 case.2,
                 case.3,
                 case.4,
-            ))?;
+            )
+        };
+        let first = law::<S, 16>(case, setting)?;
+        let second = match block {
+            0 => law::<S, 32>(&spread(2), setting)?,
+            1 => law::<S, 64>(&spread(4), setting)?,
+            _ => law::<S, 128>(&spread(8), setting)?,
+        };
+        Ok([first, second])
+    }
+
+    /// The event law (findings C15 and C83 of the deep review of block 4 part 3): over random
+    /// graphs, capacities, overflows and short deferrals, a plan renders and reports what the
+    /// reference renders and counts, late events included, at 16 frames a block and at an
+    /// engine block drawn from [`BLOCKS`], in a precision drawn, at a rate of the test matrix
+    /// drawn and with the host's events on a grid drawn from [`QUANTA`], gridded apart from
+    /// the engine. Each value of each dimension is reached by a counted share of the cases,
+    /// so that a plan reading one rate, one grid or one precision for all fails.
+    #[test]
+    fn delivers_the_events_the_reference_delivers_at_each_engine_block() {
+        let shown: [core::cell::Cell<u32>; 7] = Default::default();
+        let rates: [core::cell::Cell<u32>; 8] = Default::default();
+        let quanta: [core::cell::Cell<u32>; 4] = Default::default();
+        let blocks: [core::cell::Cell<u32>; 3] = Default::default();
+        let precisions: [core::cell::Cell<u32>; 2] = Default::default();
+        assert_eq!(
+            rates.len(),
+            audio_testkit::matrix::SAMPLE_RATES.len(),
+            "a count per rate"
+        );
+        let tick = |cells: &[core::cell::Cell<u32>], at: usize| {
+            if let Some(cell) = cells.get(at) {
+                cell.set(cell.get().saturating_add(1));
+            }
+        };
+        let mut runner = runner(1_024);
+        let drawn = (
+            cases(48),
+            0..audio_testkit::matrix::SAMPLE_RATES.len(),
+            0..QUANTA.len(),
+            0..BLOCKS.len(),
+            proptest::bool::ANY,
+        );
+        let result = runner.run(&drawn, |(case, rate, quantum, block, narrow)| {
+            let setting = Setting {
+                hz: audio_testkit::matrix::SAMPLE_RATES
+                    .get(rate)
+                    .copied()
+                    .unwrap_or(HZ),
+                quantum: QUANTA.get(quantum).copied().unwrap_or(1),
+            };
+            let [at_16, at_other] = if narrow {
+                at_blocks::<Binary32>(&case, setting, block)?
+            } else {
+                at_blocks::<Binary64>(&case, setting, block)?
+            };
+            tick(&rates, rate);
+            tick(&quanta, quantum);
+            tick(&blocks, block);
+            tick(&precisions, usize::from(narrow));
+            let (deferred_16, dropped_16, overloaded_16, refused_16, caught_16) = at_16;
+            let (deferred_2, dropped_2, overloaded_2, refused_2, caught_2) = at_other;
             let [given_16, unset_16] = caught_16;
-            let [given_32, unset_32] = caught_32;
+            let [given_2, unset_2] = caught_2;
             for (count, seen) in shown.iter().zip([
-                deferred_16 || deferred_32,
-                dropped_16 || dropped_32,
-                overloaded_16 || overloaded_32,
-                refused_16 || refused_32,
-                given_16 || given_32,
-                unset_16 || unset_32,
+                deferred_16 || deferred_2,
+                dropped_16 || dropped_2,
+                overloaded_16 || overloaded_2,
+                refused_16 || refused_2,
+                given_16 || given_2,
+                unset_16 || unset_2,
                 case.1
                     .windows(2)
                     .any(|pair| matches!(pair, [first, second] if second.frame < first.frame)),
@@ -868,6 +989,19 @@ mod tests {
         // (given to the box's bodies, never set), and host events given out of frame order.
         let shown = shown.map(core::cell::Cell::into_inner);
         assert!(shown.iter().all(|&count| count >= 16), "{shown:?}");
+        // Every rate, grid, engine block and precision, each by a share of the cases. The
+        // runner's seed fixes the draws; of 1,024 drawn uniformly, a rate is drawn 128 times
+        // on average, a grid 256, a block 341 and a precision 512, and 64, half the least,
+        // leaves room for another seed: fewer for a rate has a chance below exp(-16), under
+        // 10^-6 (a Chernoff bound on a binomial of 1,024 draws at 1/8).
+        let counts: Vec<u32> = rates
+            .iter()
+            .chain(&quanta)
+            .chain(&blocks)
+            .chain(&precisions)
+            .map(core::cell::Cell::get)
+            .collect();
+        assert!(counts.iter().all(|&count| count >= 64), "{counts:?}");
     }
 
     /// The backlog shared across engine blocks (finding C02 of the deep review of block 4
@@ -912,9 +1046,10 @@ mod tests {
                 host(15_u64.saturating_mul(scale), 0, 0),
             ]
         };
-        let shown_16 =
-            law::<16>(&(boxes.clone(), at(1), 1, false, Some(8))).expect("as the reference");
-        let shown_32 = law::<32>(&(boxes, at(2), 1, false, Some(8))).expect("as the reference");
+        let shown_16 = law::<Binary64, 16>(&(boxes.clone(), at(1), 1, false, Some(8)), AT_FRAMES)
+            .expect("as the reference");
+        let shown_32 = law::<Binary64, 32>(&(boxes, at(2), 1, false, Some(8)), AT_FRAMES)
+            .expect("as the reference");
         assert_eq!(
             (shown_16.0, shown_16.2, shown_32.0, shown_32.2),
             (true, false, true, false),
@@ -953,9 +1088,13 @@ mod tests {
             let trace = limited(&boxes, &events, 48, block, Some(limit)).expect("a render");
             assert_eq!(trace.refused, 19, "{frames_a_block} frames a block");
         }
-        let shown_16 = law::<16>(&(boxes.clone(), events.clone(), 1, false, Some(1)))
+        let shown_16 = law::<Binary64, 16>(
+            &(boxes.clone(), events.clone(), 1, false, Some(1)),
+            AT_FRAMES,
+        )
+        .expect("as the reference");
+        let shown_32 = law::<Binary64, 32>(&(boxes, events, 1, false, Some(1)), AT_FRAMES)
             .expect("as the reference");
-        let shown_32 = law::<32>(&(boxes, events, 1, false, Some(1))).expect("as the reference");
         assert_eq!((shown_16.3, shown_32.3), (true, true), "refused at both");
     }
 }
