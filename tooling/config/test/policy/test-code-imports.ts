@@ -12,3 +12,6 @@ export const url = new URL("./e.test.ts", import.meta.url);
 
 /** A barrel of test code, by a package's subpath with a query. */
 export const asset: unknown = await import("@poyetik/x/testing?url");
+
+/** A subpath import, whose target only a package's imports field says. */
+export const aliased: unknown = await import("#testing/a");

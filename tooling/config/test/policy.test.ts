@@ -99,7 +99,7 @@ test("each rule of the policy rejects what it forbids, and only that", async () 
     uninferred: ["poyetik/inferred-type-parameters"],
     // Code that is no test code opening test code, once in each form; what only looks like
     // it, accepted; and test code opening test code, accepted (imports.ts).
-    "test-code-imports": Array<string>(6).fill("poyetik/test-code-imports"),
+    "test-code-imports": Array<string>(7).fill("poyetik/test-code-imports"),
     "test-code-near-misses": [],
     "testing/test-code-imports": [],
     shadow: ["@typescript-eslint/no-shadow"],

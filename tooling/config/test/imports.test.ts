@@ -192,6 +192,12 @@ describe.each(COPIES)("the %s copy", (_name, copy) => {
       }
     });
 
+    test("a subpath import, whatever it names, since a package's imports field maps it where the rule cannot read", () => {
+      for (const specifier of ["#testing/hand-made", "#internal", "#a/b.ts", "#"]) {
+        expect(copy.opensTestCode(code, specifier), specifier).toBe(true);
+      }
+    });
+
     test("follows the globs it is given, never a fixed list", () => {
       const other = copy.testCode(["**/fixtures/**", "**/*.bench.*"]);
       expect(["./fixtures/a.ts", "./b.bench.ts", "./test/c.ts", "./d.test.ts"].map((specifier) => copy.opensTestCode(other, specifier))).toStrictEqual([true, true, false, false]);
@@ -206,10 +212,16 @@ describe.each(COPIES)("the %s copy", (_name, copy) => {
     test("reports each reference that opens test code on its literal, from its first column to its last, and only those", () => {
       const text = ['import { a } from "./a.ts";', 'const b = <div>{await import(', '  "../testing/b.ts")}</div>;', 'export * from "./c.test";'].join("\n");
       const expected = [
-        { ruleId: "poyetik/test-code-imports", message: 'Import test code only from test code (TEST_FILES): "../testing/b.ts" opens test code, which nothing that ships may carry.', line: 3, column: 3, endLine: 3, endColumn: 20 },
-        { ruleId: "poyetik/test-code-imports", message: 'Import test code only from test code (TEST_FILES): "./c.test" opens test code, which nothing that ships may carry.', line: 4, column: 15, endLine: 4, endColumn: 25 },
+        { ruleId: "poyetik/test-code-imports", message: 'Import test code only from test code (TEST_FILES): "../testing/b.ts" opens test code, or is a subpath import whose target this rule cannot read; nothing that ships may carry test code.', line: 3, column: 3, endLine: 3, endColumn: 20 },
+        { ruleId: "poyetik/test-code-imports", message: 'Import test code only from test code (TEST_FILES): "./c.test" opens test code, or is a subpath import whose target this rule cannot read; nothing that ships may carry test code.', line: 4, column: 15, endLine: 4, endColumn: 25 },
       ];
       expect(reported(copy.testCodeRule(GLOBS), text)).toStrictEqual(expected);
+    });
+
+    test("reports a subpath import, whose target it cannot read", () => {
+      expect(reported(copy.testCodeRule(GLOBS), 'export * from "#d";')).toStrictEqual([
+        { ruleId: "poyetik/test-code-imports", message: 'Import test code only from test code (TEST_FILES): "#d" opens test code, or is a subpath import whose target this rule cannot read; nothing that ships may carry test code.', line: 1, column: 15, endLine: 1, endColumn: 19 },
+      ]);
     });
   });
 });

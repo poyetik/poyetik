@@ -20,9 +20,9 @@ import ts from "typescript";
 /** The rule's name in the policy's plugin, `poyetik/test-code-imports`. */
 export const TEST_CODE_RULE = "test-code-imports";
 
-/** What the rule says of `specifier`, a module reference of code that is no test code, which opens test code. */
+/** What the rule says of `specifier`, a module reference of code that is no test code, which opens test code or may (a subpath import). */
 export function testCodeMessage(specifier: string): string {
-  return `Import test code only from test code (TEST_FILES): ${JSON.stringify(specifier)} opens test code, which nothing that ships may carry.`;
+  return `Import test code only from test code (TEST_FILES): ${JSON.stringify(specifier)} opens test code, or is a subpath import whose target this rule cannot read; nothing that ships may carry test code.`;
 }
 
 /** A literal module reference of a source: what it names, and its literal in the syntax tree. */
@@ -130,11 +130,14 @@ function opened(specifier: string): readonly string[] {
 /**
  * Whether `specifier` opens test code as `code` names it: a segment of its path is a test
  * directory (a barrel `./testing` included), or its last segment is a test file's name
- * (`a.test.ts`, or `a.test` written without its extension).
+ * (`a.test.ts`, or `a.test` written without its extension); or may open it unseen: a subpath
+ * import (`#testing/a`), which a package's `imports` field maps where the rule cannot read,
+ * refused whatever it names.
  */
 export function opensTestCode(code: TestCode, specifier: string): boolean {
   const segments = opened(specifier);
   return (
+    specifier.startsWith("#") ||
     segments.some((segment) => code.directories.includes(segment)) ||
     segments.slice(-1).some((name) => code.markers.some((marker) => name.includes(`.${marker}.`) || name.endsWith(`.${marker}`)))
   );
