@@ -468,12 +468,13 @@ const KEYBOARD_STATES: Readonly<Record<"opened" | "playing" | "the widest count"
     controls: 1,
     reach: async (page) => {
       await page.route("**/engine-128*.wasm", (route) => route.fulfill({ status: 200, contentType: "application/wasm", body: replacingEngine(1, OUTPUTS, "saturated") }));
+      await trackAudio(page);
       await page.goto("./?muted");
       await page.getByRole("button", { name: "Start" }).click();
-      await expect(page.getByTestId("replaced")).toHaveText(REPLACED);
+      await firstReport(page);
       await page.getByRole("button", { name: "Stop" }).click();
       await expect(page.getByRole("status")).toHaveText("Stopped");
-      await expect(page.getByTestId("replaced").locator("xpath=following-sibling::*[1]")).toHaveText("At least 4,294,967,295 invalid samples (not a number, or infinite), the first on channel 2 (channels counted from 1); the engine counts no further.");
+      await expect(page.getByTestId("replaced").locator("xpath=following-sibling::*[1]")).toHaveText(noticePattern("At least", "4,294,967,295", "; the engine counts no further\\."));
     },
   },
   "both failed": {
@@ -1718,12 +1719,12 @@ const OUTPUTS = 4;
  * and renders silence, one frame at a time (`engine_block_size`'s default answer, 1) on each
  * of its `outputs` channels (`engine_channels`), from {@link SILENT_BLOCK}, while its output
  * stage reports one more replaced sample at each read of its report, on channel `channel`
- * (counted from 0): what no real box makes the engine do: not yet (#24 step 280), a defect of a box; or, `saturated`,
- * a report of the count past which the engine counts no further (`MAX_REPLACED_COUNT`) at
- * every read. Given
- * channel 1 of 4 channels, every plausible misreading of the page shows another number than
- * the right one, "channel 2": the channel count or the last channel counted from 1 (4), the
- * last channel counted from 0 (3), the raw channel (1).
+ * (counted from 0), as a defect of a box would make it, which no real box does yet (#24 step
+ * 280); or, `saturated`, a report of the count past which the engine counts no further
+ * (`MAX_REPLACED_COUNT`) at every read. Given channel 1 of 4 channels, every plausible
+ * misreading of the page shows another number than the right one, "channel 2": the channel
+ * count or the last channel counted from 1 (4), the last channel counted from 0 (3), the raw
+ * channel (1).
  */
 function replacingEngine(channel: number, outputs: number, saturated?: "saturated"): Buffer {
   const report = saturated === undefined ? { countingReport: [7, 0, channel] as const } : { report: [MAX_REPLACED_COUNT, 7, 0, channel] as const };
@@ -1740,8 +1741,9 @@ function replacingEngine(channel: number, outputs: number, saturated?: "saturate
  * (`p1`) or `-` when it has none, then its text. The record lives in the document: a
  * navigation or a reload after the first `goto` starts it afresh, so a test that navigates
  * again records only the new document. Beside it, under `noticed`, each text the paragraph
- * right after the region comes to while the region holds one, the notice of the count, in order: every report the page
- * showed, however briefly, which no poll of the page can promise to see.
+ * right after the region comes to while the region holds one, the notice of the count, in
+ * order: every report the page showed, however briefly, which no poll of the page can promise
+ * to see.
  */
 async function recordTheLiveRegion(page: Page): Promise<void> {
   await page.addInitScript(() => {
@@ -1781,12 +1783,13 @@ async function recordTheLiveRegion(page: Page): Promise<void> {
  * The notice of replaced samples {@link replacingEngine} on channel 2 makes the page show, as
  * an anchored pattern: opening with `prefix` ("So far" while it plays, "At least" once
  * stopped), then the count `count` matches, captured (any digits grouped by commas unless
- * given), each word of the sentence typed once here; for the count "1", the sentence of one
- * sample, which is no first of several.
+ * given), each word of the sentence typed once here, then `end`, a pattern (a period, unless given: the
+ * saturated count's clause); for the count "1", the sentence of one sample, which is no first
+ * of several.
  */
-function noticePattern(prefix: "So far" | "At least", count = "[\\d,]+"): RegExp {
+function noticePattern(prefix: "So far" | "At least", count = "[\\d,]+", end = "\\."): RegExp {
   const [noun, where] = count === "1" ? ["sample", "on"] : ["samples", "the first on"];
-  return new RegExp(`^${prefix} (${count}) invalid ${noun} \\(not a number, or infinite\\), ${where} channel 2 \\(channels counted from 1\\)\\.$`, "u");
+  return new RegExp(`^${prefix} (${count}) invalid ${noun} \\(not a number, or infinite\\), ${where} channel 2 \\(channels counted from 1\\)${end}$`, "u");
 }
 
 /**
@@ -1814,41 +1817,88 @@ interface Report {
 
 /**
  * The wall time, in milliseconds, a wait for a report may take: a guard against an audio clock
- * that stops only, since {@link nextReport} fails first, by the audio clock, on a report that
- * does not come while it runs.
+ * that stops only, since {@link byTheAudioClock} fails first, by the audio clock, on a report
+ * that does not come while it runs. A test that waits on it sets its own timeout from it
+ * ({@link reportsTimeout}), so that the guard, not the tool's timeout, names a stopped clock.
  */
 const HANG_GUARD = 30_000;
 
 /**
- * Waits for the next report after `last`, the audio clock bounding the wait: the output stage
- * reports at most once per `REPLACED_REPORT_SECONDS` of audio, so it posts the next report by
- * `last.at` plus that interval and one render quantum (`last.at` being no earlier than the last
- * report's coming); the page receives it after a delay the audio clock cannot bound, allowed
- * one more interval. Past that, the wait fails, naming the audio time it waited. Needs
- * {@link trackAudio}.
+ * Playwright's own timeout of a test, 30 s, which every other test of this file keeps: the
+ * share of a test's time that waits on no report, added to its reports' guards.
  */
-async function nextReport(page: Page, last: Report): Promise<Report> {
-  const rate = await page.evaluate(() => Number(Reflect.get(Object(Reflect.get(window, "audio")), "sampleRate")));
-  const overdue = last.at + 2 * REPLACED_REPORT_SECONDS + RENDER_QUANTUM / rate;
-  let report = last;
+const UNREPORTED_TIME = 30_000;
+
+/** The timeout of a test that waits for `reports` reports, each under {@link HANG_GUARD}. */
+function reportsTimeout(reports: number): number {
+  return reports * HANG_GUARD + UNREPORTED_TIME;
+}
+
+/** The sample rate of the page's audio context. Needs {@link trackAudio}. */
+async function sampleRate(page: Page): Promise<number> {
+  return page.evaluate(() => Number(Reflect.get(Object(Reflect.get(window, "audio")), "sampleRate")));
+}
+
+/**
+ * Waits until `came` holds, the audio clock bounding the wait: past `due` (in seconds of the
+ * page's audio clock, when the output stage posts it at the latest), the page receives a report
+ * after a delay the audio clock cannot bound, allowed one more `REPLACED_REPORT_SECONDS`; past
+ * that, the wait fails, naming `what` and the audio time it waited. Returns the audio clock read
+ * once `came` held. Needs {@link trackAudio}.
+ */
+async function byTheAudioClock(page: Page, what: string, came: () => Promise<boolean>, due: number): Promise<number> {
+  const late = due + REPLACED_REPORT_SECONDS;
+  let at = 0;
   let verdict = "pending";
   await expect
     .poll(
       async () => {
-        const count = await saidCount(page);
-        report = { count, at: await clockNow(page) };
-        if (count > last.count) {
-          verdict = "reported";
-        } else if (report.at > overdue) {
-          verdict = `no report of more than ${String(last.count)} after ${(report.at - last.at).toFixed(3)} s of audio, due within REPLACED_REPORT_SECONDS (${String(REPLACED_REPORT_SECONDS)} s) and a render quantum, and as much again to come`;
+        const done = await came();
+        at = await clockNow(page);
+        if (done) {
+          verdict = "came";
+        } else if (at > late) {
+          verdict = `no ${what} by ${at.toFixed(3)} s of audio, due by ${due.toFixed(3)} s and allowed REPLACED_REPORT_SECONDS (${String(REPLACED_REPORT_SECONDS)} s) more to come`;
         }
         return verdict;
       },
       { timeout: HANG_GUARD },
     )
     .not.toBe("pending");
-  expect(verdict).toBe("reported");
-  return report;
+  expect(verdict).toBe("came");
+  return at;
+}
+
+/**
+ * Waits for the first report of a start, the live region saying {@link REPLACED}: the output
+ * stage tells the first replacement at once, and the hand-made engine replaces from its first
+ * render quantum, so it posts the report by one render quantum after the clock read here.
+ * Needs {@link trackAudio}.
+ */
+async function firstReport(page: Page): Promise<void> {
+  const due = (await clockNow(page)) + RENDER_QUANTUM / (await sampleRate(page));
+  await byTheAudioClock(page, "first report", async () => (await page.getByTestId("replaced").textContent()) === REPLACED, due);
+}
+
+/**
+ * Waits for the next report after `last`: the output stage reports at most once per
+ * `REPLACED_REPORT_SECONDS` of audio, so it posts the next report by `last.at` plus that
+ * interval and one render quantum (`last.at` being no earlier than the last report's coming).
+ * Needs {@link trackAudio}.
+ */
+async function nextReport(page: Page, last: Report): Promise<Report> {
+  let count = last.count;
+  const due = last.at + REPLACED_REPORT_SECONDS + RENDER_QUANTUM / (await sampleRate(page));
+  const at = await byTheAudioClock(
+    page,
+    `report of more than ${String(last.count)}`,
+    async () => {
+      count = await saidCount(page);
+      return count > last.count;
+    },
+    due,
+  );
+  return { count, at };
 }
 
 /**
@@ -1877,6 +1927,8 @@ const GROUPED_FROM = 1000;
 const REPORTS_TO_GROUPED = Math.ceil(GROUPED_FROM / ((Math.min(...SAMPLE_RATES) * REPLACED_REPORT_SECONDS) / RENDER_QUANTUM));
 
 test("says once per start that the engine replaced invalid samples, the count beside it growing unannounced", async ({ page, browserName }) => {
+  // The first report, every report to the grouped count, and the restart's.
+  test.setTimeout(reportsTimeout(REPORTS_TO_GROUPED + 2));
   expect(SILENT_BLOCK % Float64Array.BYTES_PER_ELEMENT).toBe(0);
   expect(SILENT_BLOCK + OUTPUTS * Float64Array.BYTES_PER_ELEMENT).toBeLessThanOrEqual(FREE_END);
   // Each module the page fetches for its engine is the hand-made one, counted as served.
@@ -1891,6 +1943,35 @@ test("says once per start that the engine replaced invalid samples, the count be
   // Before the start: nothing served yet, and the recorder running, the region empty.
   await expect(page.getByTestId("replaced")).toHaveText("");
   expect([served, await recorded(page, "said")]).toStrictEqual([0, ["r1:-:"]]);
+  // The recorder first shown to see what the test asserts absent after: a paragraph replaced
+  // by an equal one, then the region itself, each a new state though its text is the same;
+  // the page's own region put back, empty, as it was. Each change waits for the recorder's
+  // microtask, queued before its own, so that each is recorded apart.
+  await page.getByTestId("replaced").evaluate(async (region) => {
+    const recordedApart = (): Promise<void> => new Promise((resolve) => {
+      queueMicrotask(resolve);
+    });
+    const paragraph = document.createElement("p");
+    paragraph.textContent = "x";
+    region.append(paragraph);
+    await recordedApart();
+    const equal = paragraph.cloneNode(true);
+    paragraph.replaceWith(equal);
+    await recordedApart();
+    region.replaceChildren();
+    await recordedApart();
+    const copy = region.cloneNode(true);
+    region.replaceWith(copy);
+    await recordedApart();
+    copy.parentNode?.replaceChild(region, copy);
+    await recordedApart();
+  });
+  const control = ["r1:-:", "r1:p1:x", "r1:p2:x", "r1:-:", "r2:-:", "r1:-:"];
+  expect(await recorded(page, "said")).toStrictEqual(control);
+  // The notice beside it recorded too while the region held the control's paragraph: the
+  // element after the region, whatever the page shows there before a report.
+  const beside = await page.getByTestId("replaced").locator("xpath=following-sibling::*[1]").textContent();
+  expect(await recorded(page, "noticed")).toStrictEqual([beside]);
   // Played by the keyboard: the focus stays on the button through every report, as a user
   // who acts by the keyboard needs it to.
   const button = page.getByRole("button", { name: /^(?:Start|Stop)$/u });
@@ -1898,7 +1979,7 @@ test("says once per start that the engine replaced invalid samples, the count be
   await page.keyboard.press("Enter");
   await expect(page.getByRole("status")).toHaveText("Playing");
   expect(served, "the hand-made module was served").toBe(1);
-  await expect(page.getByTestId("replaced")).toHaveText(REPLACED);
+  await firstReport(page);
   await expect(button).toBeFocused();
   // The count beside it, outside every live region, grows while the tone plays, each report
   // coming in its time by the audio clock, until its digits are grouped, in English whatever the
@@ -1912,12 +1993,12 @@ test("says once per start that the engine replaced invalid samples, the count be
   await expect(notice).toHaveCount(1);
   expect(await notice.evaluate((element, regions) => element.closest(regions)?.outerHTML ?? null, LIVE_REGIONS)).toBeNull();
   // Every report shown, in order: the first, of one sample, in its own sentence, then the others.
-  const noticed = (await recorded(page, "noticed")).map((text) => String(text));
+  const noticed = (await recorded(page, "noticed")).slice(1).map((text) => String(text));
   const told = noticed.map((text) => (noticePattern("So far", "1").test(text) ? "one" : noticePattern("So far").test(text) ? "more" : text));
   expect(told).toStrictEqual(["one", ...noticed.slice(1).map(() => "more")]);
   await auditsTheReport(page);
   // Announced once: one region, one paragraph, kept while the count grew.
-  expect(await recorded(page, "said")).toStrictEqual(["r1:-:", `r1:p1:${REPLACED}`]);
+  expect(await recorded(page, "said")).toStrictEqual([...control, `r1:p3:${REPLACED}`]);
   await expect(button).toBeFocused();
   // Stopped, the count is a lower bound, and nothing more is announced.
   await page.keyboard.press("Enter");
@@ -1925,30 +2006,17 @@ test("says once per start that the engine replaced invalid samples, the count be
   await expect(button).toBeFocused();
   await expect(page.getByText(noticePattern("At least"))).toHaveCount(1);
   await auditsTheReport(page);
-  expect(await recorded(page, "said")).toStrictEqual(["r1:-:", `r1:p1:${REPLACED}`]);
+  expect(await recorded(page, "said")).toStrictEqual([...control, `r1:p3:${REPLACED}`]);
   // Started again: the last start's report forgotten, the sentence announced once more.
   await page.keyboard.press("Enter");
   await expect(page.getByRole("status")).toHaveText("Playing");
   // The second start compiles the module the first fetched: none served again (observed in
   // every browser project, 2026-12-12).
   expect(served, "the hand-made module was served once, for both starts").toBe(1);
-  await expect(page.getByTestId("replaced")).toHaveText(REPLACED);
+  await firstReport(page);
   await expect(button).toBeFocused();
   await auditsTheReport(page);
-  const again = ["r1:-:", `r1:p1:${REPLACED}`, "r1:-:", `r1:p2:${REPLACED}`];
-  await expect.poll(() => recorded(page, "said")).toStrictEqual(again);
-  // The recorder sees what it asserts absent: a paragraph replaced by an equal one, then the
-  // region itself, each a new state though its text is the same.
-  await page.getByTestId("replaced").evaluate((region) => {
-    const paragraph = region.firstElementChild;
-    if (paragraph === null) {
-      throw new Error("the live region holds no paragraph");
-    }
-    paragraph.replaceWith(paragraph.cloneNode(true));
-  });
-  await expect.poll(() => recorded(page, "said")).toStrictEqual([...again, `r1:p3:${REPLACED}`]);
-  await page.getByTestId("replaced").evaluate((region) => {
-    region.replaceWith(region.cloneNode(true));
-  });
-  await expect.poll(() => recorded(page, "said")).toStrictEqual([...again, `r1:p3:${REPLACED}`, `r2:p4:${REPLACED}`]);
+  // Read at once: the recorder's microtask ran in the task that changed the region, before
+  // the report was seen.
+  expect(await recorded(page, "said")).toStrictEqual([...control, `r1:p3:${REPLACED}`, "r1:-:", `r1:p4:${REPLACED}`]);
 });
