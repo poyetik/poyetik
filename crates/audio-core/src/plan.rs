@@ -407,6 +407,22 @@ fn routed(
     Ok((sources, event_cables))
 }
 
+/// The sources of each output channel of `outputs`, (box id, instance index, inlet count)
+/// sorted by box id, as (instance index, inlet): each output box gives its inlets 0, 1, … in
+/// order, so channel `c` is opened by the first box with a `c`-th inlet.
+fn channels_of(outputs: &[(NodeId, usize, usize)]) -> Vec<Sources<(usize, usize)>> {
+    let mut channels: Vec<Sources<(usize, usize)>> = Vec::new();
+    for &(_, index, inlets) in outputs {
+        for inlet in 0..inlets {
+            match channels.get_mut(inlet) {
+                Some((_, rest)) => rest.push((index, inlet)),
+                None => channels.push(((index, inlet), Vec::new())),
+            }
+        }
+    }
+    channels
+}
+
 /// Each box type of `order`, in that order, for the delivery of events: none for a plan of no
 /// event port, which then pays nothing for them. Every id of the order is a resolved box.
 fn event_specs(order: &[NodeId], nodes: &BTreeMap<NodeId, Resolved<'_>>) -> Vec<Spec> {
@@ -537,7 +553,8 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     ///
     /// # Errors
     ///
-    /// As [`Plan::build`].
+    /// [`CoreError::CapacityPastLimit`] or [`CoreError::DeferralPastLimit`] for a delivery
+    /// set past its ranges, before anything else, then as [`Plan::build`].
     pub fn build_with(
         patch: &Patch,
         registry: &[Spec],
@@ -546,6 +563,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
         delivery: Delivery,
     ) -> Result<Self, CoreError> {
         crate::block::engine_block::<N>();
+        let delivery = delivery.checked()?;
         let mut nodes = BTreeMap::new();
         let mut bus_len = 0_usize;
         for node in patch.nodes() {
@@ -618,15 +636,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
         // opened by its first source, so it has one, and there are as many as the widest
         // output box has inlets (each output box gives its inlets 0, 1, … in order, so
         // channel `c` is the `c`-th opened).
-        let mut channels: Vec<Sources<(usize, usize)>> = Vec::new();
-        for &(_, index, inlets) in &outputs {
-            for inlet in 0..inlets {
-                match channels.get_mut(inlet) {
-                    Some((_, rest)) => rest.push((index, inlet)),
-                    None => channels.push(((index, inlet), Vec::new())),
-                }
-            }
-        }
+        let channels = channels_of(&outputs);
         // A channel is a sum when it reads several output boxes, or one output box inlet fed
         // by several cables; one cable, or none (silence), is not.
         let channel_sums = channels

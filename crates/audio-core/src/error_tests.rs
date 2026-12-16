@@ -32,6 +32,14 @@ fn describes_every_error() {
             "cannot render 9 frames: too long for memory",
         ),
         (
+            CoreError::CapacityPastLimit(70_000),
+            "a frame's capacity of 70000 box events is past its range, at most 65535",
+        ),
+        (
+            CoreError::DeferralPastLimit(2_000_000),
+            "a deferral of 2000000 microseconds is past its range, at most 1000000",
+        ),
+        (
             CoreError::UnknownObject {
                 node: NodeId(3),
                 kind: String::from("x~"),

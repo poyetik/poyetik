@@ -37,6 +37,14 @@ pub const CEILING_BYTES: u32 = 32 * 1024;
 /// jitter found to degrade musicians' ratings and timing.
 pub const MAXIMUM_DEFERRAL_MICROSECONDS: u32 = 1_000;
 
+/// The largest capacity a frame may be set to, in box events (decision 4, decided
+/// 2026-12-15): a plan refuses one past it ([`crate::CoreError::CapacityPastLimit`]).
+pub const MOST_FIXED_CAPACITY: u32 = 65_535;
+
+/// The longest an event may be deferred, in microseconds (decision 4, decided 2026-12-15): a
+/// plan refuses a delivery deferring longer ([`crate::CoreError::DeferralPastLimit`]).
+pub const MOST_DEFERRAL_MICROSECONDS: u32 = 1_000_000;
+
 /// How a frame's capacity of box events is set (decision 4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -47,7 +55,8 @@ pub enum EventCapacity {
         /// [`QUEUED_EVENT_BYTES`].
         ceiling: u32,
     },
-    /// A capacity the user sets, never changed by the engine.
+    /// A capacity the user sets, never changed by the engine, at most
+    /// [`MOST_FIXED_CAPACITY`].
     Fixed(u32),
 }
 
@@ -71,7 +80,7 @@ pub struct Delivery {
     /// What happens past it.
     pub overflow: EventOverflow,
     /// The longest an event may be deferred, in microseconds, as frames rounded up at the
-    /// plan's rate.
+    /// plan's rate: at most [`MOST_DEFERRAL_MICROSECONDS`].
     pub maximum_deferral: u32,
 }
 
@@ -103,6 +112,26 @@ impl Delivery {
             overflow,
             maximum_deferral,
         }
+    }
+
+    /// The delivery itself when its settings are within their ranges, checked before a plan
+    /// reads anything else of it.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::CoreError::CapacityPastLimit`] for a fixed capacity past
+    /// [`MOST_FIXED_CAPACITY`], then [`crate::CoreError::DeferralPastLimit`] for a deferral
+    /// past [`MOST_DEFERRAL_MICROSECONDS`].
+    pub(crate) const fn checked(self) -> Result<Self, crate::CoreError> {
+        if let EventCapacity::Fixed(capacity) = self.capacity
+            && capacity > MOST_FIXED_CAPACITY
+        {
+            return Err(crate::CoreError::CapacityPastLimit(capacity));
+        }
+        if self.maximum_deferral > MOST_DEFERRAL_MICROSECONDS {
+            return Err(crate::CoreError::DeferralPastLimit(self.maximum_deferral));
+        }
+        Ok(self)
     }
 
     /// The capacity of a frame for a patch of worst case `worst`.

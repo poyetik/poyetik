@@ -27,6 +27,12 @@ pub enum CoreError {
     /// An offline render asks for more samples than memory can hold: the frames it asks
     /// for, as asked, on every target.
     RenderTooLong(u64),
+    /// A delivery sets a frame's capacity past [`crate::MOST_FIXED_CAPACITY`]: the capacity
+    /// set.
+    CapacityPastLimit(u32),
+    /// A delivery defers events longer than [`crate::MOST_DEFERRAL_MICROSECONDS`]: the
+    /// deferral set, in microseconds.
+    DeferralPastLimit(u32),
     /// A box uses a box type that is not in the registry.
     UnknownObject {
         /// The box.
@@ -135,6 +141,31 @@ pub enum CoreError {
     },
 }
 
+/// A delivery setting with a range: its name, its unit and the most it may be.
+type Range = (&'static str, &'static str, u32);
+
+/// A frame's capacity, in box events, at most [`crate::MOST_FIXED_CAPACITY`].
+const CAPACITY_RANGE: Range = (
+    "a frame's capacity",
+    "box events",
+    crate::MOST_FIXED_CAPACITY,
+);
+
+/// The longest deferral, in microseconds, at most [`crate::MOST_DEFERRAL_MICROSECONDS`].
+const DEFERRAL_RANGE: Range = (
+    "a deferral",
+    "microseconds",
+    crate::MOST_DEFERRAL_MICROSECONDS,
+);
+
+/// Writes that the delivery setting of `range` is set to `value`, past it.
+fn past(formatter: &mut fmt::Formatter<'_>, (what, unit, most): Range, value: u32) -> fmt::Result {
+    write!(
+        formatter,
+        "{what} of {value} {unit} is past its range, at most {most}"
+    )
+}
+
 impl fmt::Display for CoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -159,6 +190,8 @@ impl fmt::Display for CoreError {
             Self::RenderTooLong(frames) => {
                 write!(f, "cannot render {frames} frames: too long for memory")
             }
+            Self::CapacityPastLimit(capacity) => past(f, CAPACITY_RANGE, *capacity),
+            Self::DeferralPastLimit(deferral) => past(f, DEFERRAL_RANGE, *deferral),
             Self::UnknownObject { node, kind } => write!(f, "{node}: unknown box type \"{kind}\""),
             Self::InletPastLimit { node, inlet } => write!(
                 f,

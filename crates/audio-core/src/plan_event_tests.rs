@@ -13,9 +13,9 @@ use crate::delivery::{Arena, Bounded};
 use crate::host::Raw as _;
 use crate::{
     AlgorithmVersion, Arrival, BLOCK_SIZE, Binary64, Block, BoxInstance, Capability, Cause, Change,
-    Connection, Create, Delivery, Driven, Driving, EventCapacity, EventOverflow, EventQuantum,
-    EventReport, HostEvent, Inlet, Node, NodeId, Object, ObjectSpec, Outbox, ParamSpec, Patch,
-    Plan, PortKind, PortSpec, Sample, SampleRate, Sent, Spec, Values,
+    Connection, CoreError, Create, Delivery, Driven, Driving, EventCapacity, EventOverflow,
+    EventQuantum, EventReport, HostEvent, Inlet, Node, NodeId, Object, ObjectSpec, Outbox,
+    ParamSpec, Patch, Plan, PortKind, PortSpec, Sample, SampleRate, Sent, Spec, Values,
 };
 
 /// A signal port.
@@ -1507,4 +1507,111 @@ fn orders_every_box_event_of_a_frame_strictly_at_every_block() {
     }
     // The regime the law was written for, reached: many pairs ordered by their paths alone.
     assert!(total.by_path >= 1_000, "{total:?}");
+}
+
+/// The report of a plan of a `metro~` sending into a sink read by the output, built at `hz`
+/// under `delivery`; with `events` false, of an output alone, which takes no event.
+fn built_under(delivery: Delivery, hz: u32, events: bool) -> Result<EventReport, CoreError> {
+    let node = |id: u32, kind: &str| Node {
+        id: NodeId(id),
+        kind: String::from(kind),
+        params: BTreeMap::new(),
+    };
+    let wire = |from: u32, to: u32| Connection {
+        from: NodeId(from),
+        outlet: 0,
+        to: NodeId(to),
+        inlet: Inlet::Port(0),
+    };
+    let patch = if events {
+        Patch::new(
+            vec![node(1, "metro~"), node(2, "sink~"), node(3, "out~")],
+            vec![wire(1, 2), wire(2, 3)],
+        )
+    } else {
+        Patch::new(vec![node(3, "out~")], Vec::new())
+    }?;
+    Plan::<Binary64, Box<dyn BoxInstance<Binary64>>>::build_with(
+        &patch,
+        &registry(),
+        SampleRate::new(hz)?,
+        crate::ExecutionMode::Offline,
+        delivery,
+    )
+    .map(|plan| plan.event_report())
+}
+
+/// The rates of the shared test matrix.
+fn matrix_rates() -> Vec<u32> {
+    let json: serde_json::Value =
+        serde_json::from_str(include_str!("../../../conformance/test-matrix.json"))
+            .expect("valid JSON");
+    json["sample_rates"]
+        .as_array()
+        .expect("a list of rates")
+        .iter()
+        .map(|hz| u32::try_from(hz.as_u64().expect("a whole number")).expect("a u32"))
+        .collect()
+}
+
+#[test]
+fn refuses_a_fixed_capacity_past_its_range_before_anything_else() {
+    // At most 65,535 box events a frame (decided 2026-12-15), whatever the rest of the
+    // delivery: one past it refused, with or without events, before the deferral's range
+    // (finding C06 of the deep review of block 4 part 3).
+    assert_eq!(crate::MOST_FIXED_CAPACITY, 65_535);
+    let fixed = |capacity: u32, deferral: u32| {
+        Delivery::of(
+            EventCapacity::Fixed(capacity),
+            EventOverflow::Defer,
+            deferral,
+        )
+    };
+    for events in [true, false] {
+        assert_eq!(
+            built_under(fixed(65_536, 0), 48_000, events),
+            Err(CoreError::CapacityPastLimit(65_536)),
+            "one past, events {events}"
+        );
+        assert_eq!(
+            built_under(fixed(u32::MAX, u32::MAX), 48_000, events),
+            Err(CoreError::CapacityPastLimit(u32::MAX)),
+            "both past, events {events}"
+        );
+    }
+    assert_eq!(
+        built_under(fixed(65_535, 0), 48_000, true).map(|report| report.capacity),
+        Ok(65_535),
+        "at the limit"
+    );
+}
+
+#[test]
+fn refuses_a_deferral_past_its_range_at_every_rate() {
+    // At most a second (decided 2026-12-15): one microsecond past it refused at every rate of
+    // the matrix, with or without events; at it, the plan builds.
+    assert_eq!(crate::MOST_DEFERRAL_MICROSECONDS, 1_000_000);
+    let deferring =
+        |deferral: u32| Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, deferral);
+    let rates = matrix_rates();
+    assert_eq!(
+        rates,
+        [
+            8_000, 11_025, 16_000, 22_050, 44_100, 48_000, 96_000, 384_000
+        ]
+    );
+    for hz in rates {
+        for events in [true, false] {
+            assert_eq!(
+                built_under(deferring(1_000_001), hz, events),
+                Err(CoreError::DeferralPastLimit(1_000_001)),
+                "{hz} Hz, events {events}"
+            );
+        }
+        assert_eq!(
+            built_under(deferring(1_000_000), hz, true).map(|report| report.capacity),
+            Ok(1),
+            "{hz} Hz, at the limit"
+        );
+    }
 }
