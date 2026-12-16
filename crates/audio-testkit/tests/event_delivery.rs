@@ -691,6 +691,140 @@ mod tests {
         );
     }
 
+    /// The worst case of a frame of `boxes`, computed apart from the engine from decision 4's
+    /// words: in plan order (every cable runs forward), a relay hears one host event a frame on
+    /// each of its two event inlets and what every cable into one of them carries, and sends
+    /// [`Relay`]'s declared events for each event it hears and its own a frame; a frame's box
+    /// events are what every cable carries, a cable into a level counted once and never heard.
+    fn worst_case(boxes: &[TestBox]) -> u64 {
+        let per_event = u64::from(<Relay as Create<3>>::EVENTS_PER_EVENT);
+        let own = u64::from(<Relay as Create<3>>::EVENTS_PER_FRAME);
+        let mut heard = vec![2_u64; boxes.len()];
+        let mut total = 0_u64;
+        for (place, test_box) in boxes.iter().enumerate() {
+            let sent = heard
+                .get(place)
+                .copied()
+                .unwrap_or_default()
+                .saturating_mul(per_event)
+                .saturating_add(own);
+            for cable in &test_box.cables {
+                total = total.saturating_add(sent);
+                if cable.inlet != LEVEL
+                    && let Some(to) = heard.get_mut(cable.to)
+                {
+                    *to = to.saturating_add(sent);
+                }
+            }
+        }
+        total
+    }
+
+    /// The default delivery on one graph at the engine block `N`, over three blocks, given
+    /// `events`, at most one a frame into each event inlet: its worst case and capacity are
+    /// [`worst_case`]'s, capped by the ceiling, it neither defers, drops, overloads, refuses
+    /// nor stops anything, and it renders what the reference renders with no limit.
+    fn auto<const N: usize>(boxes: &[TestBox], events: &[Event]) -> Result<(), TestCaseError> {
+        let frames = u64::try_from(N.saturating_mul(3)).unwrap_or(u64::MAX);
+        let block = NonZeroU64::new(u64::try_from(N).unwrap_or(1)).unwrap_or(NonZeroU64::MIN);
+        let expected = limited(boxes, events, frames, block, None)
+            .map_err(|error| TestCaseError::fail(format!("{error:?}")))?;
+        let rate = SampleRate::new(HZ).map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let mut plan = Plan::<Binary64, Box<dyn BoxInstance<Binary64, N>>, N>::build_with(
+            &patch(boxes),
+            &[Spec::clone(&RELAY), Spec::clone(&TAPS)],
+            rate,
+            audio_core::ExecutionMode::Offline,
+            Delivery::default(),
+        )
+        .map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let host: Vec<HostEvent> = events
+            .iter()
+            .map(|event| {
+                HostEvent::at(
+                    event.frame,
+                    id(event.to),
+                    u16::from(event.inlet),
+                    Binary64::from_raw(event.value),
+                )
+            })
+            .collect();
+        let mut out = vec![[Binary64::ZERO; N]; OUTLETS * MOST_BOXES];
+        let mut rendered: Vec<Vec<f64>> = (0..OUTLETS * MOST_BOXES)
+            .map(|_| Vec::with_capacity(N.saturating_mul(3)))
+            .collect();
+        let mut rest: &[HostEvent] = &host;
+        for _ in 0..3_u8 {
+            let given = plan.process_with(&mut out, &[], rest).events;
+            rest = rest.get(given..).unwrap_or_default();
+            for (channel, samples) in rendered.iter_mut().zip(&out) {
+                channel.extend(samples.iter().map(|sample| sample.raw()));
+            }
+        }
+        let report = plan.event_report();
+        let worst = worst_case(boxes);
+        let ceiling = u64::from(audio_core::CEILING_BYTES / audio_core::QUEUED_EVENT_BYTES);
+        proptest::prop_assert_eq!(
+            (report.worst_case, u64::from(report.capacity)),
+            (worst, worst.min(ceiling)),
+            "the worst case and the capacity"
+        );
+        proptest::prop_assert_eq!(report.stopped, 0, "nothing stopped");
+        let shown = (
+            (
+                report.deferred,
+                report.dropped,
+                report.overloaded,
+                report.refused,
+            ),
+            rendered.as_slice(),
+        );
+        if let Some(difference) = differs(&expected, shown, frames) {
+            return Err(TestCaseError::fail(difference));
+        }
+        Ok(())
+    }
+
+    /// The auto capacity (finding C16 of the deep review of block 4 part 3): under the default
+    /// delivery, a plan's worst case is the one decision 4 defines, counted apart from the
+    /// engine, its capacity that worst case below the ceiling, and below the ceiling nothing
+    /// is ever deferred, dropped or overloaded, at every engine block: the plan renders what
+    /// the reference renders with no limit. Refuses a worst case leaving out the cables into a
+    /// level, or hearing them, and the host's events left out of what a box hears.
+    #[test]
+    fn delivers_all_below_the_ceiling_at_the_worst_case_under_the_default_at_every_engine_block() {
+        let (into_levels, below) = (core::cell::Cell::new(0_u32), core::cell::Cell::new(0_u32));
+        let mut runner = runner(1_024);
+        let result = runner.run(&cases(48), |(boxes, mut events, _, _, _)| {
+            // At most one host event a frame into each event inlet, as decision 19 takes them.
+            events.sort_by_key(|event| (event.frame, event.to, event.inlet));
+            events.dedup_by_key(|event| (event.frame, event.to, event.inlet));
+            auto::<16>(&boxes, &events)?;
+            auto::<32>(&boxes, &events)?;
+            auto::<64>(&boxes, &events)?;
+            let levels = boxes
+                .iter()
+                .any(|test_box| test_box.cables.iter().any(|cable| cable.inlet == LEVEL));
+            into_levels.set(into_levels.get().saturating_add(u32::from(levels)));
+            let ceiling = u64::from(audio_core::CEILING_BYTES / audio_core::QUEUED_EVENT_BYTES);
+            below.set(
+                below
+                    .get()
+                    .saturating_add(u32::from(worst_case(&boxes) < ceiling)),
+            );
+            Ok(())
+        });
+        assert_eq!(result.map_err(|error| error.to_string()), Ok(()));
+        // The control: an eighth of the cases at least are graphs with a cable into a level,
+        // which the worst case counts once and never as heard (54 of the first 256 drawn), and
+        // as many below the ceiling, which defer nothing.
+        let (into_levels, below) = (into_levels.into_inner(), below.into_inner());
+        assert!(
+            into_levels >= 128 && below >= 128,
+            "{into_levels} into levels, {below} below"
+        );
+    }
+
     #[test]
     fn delivers_the_events_the_reference_delivers_at_each_engine_block() {
         let shown: [core::cell::Cell<u32>; 7] = Default::default();

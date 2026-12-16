@@ -717,25 +717,35 @@ fn counts_a_parameter_s_events_once_never_as_heard() {
     let tally = registry().get(3).cloned().expect("the tally");
     let specs: Vec<Spec> = (0_u8..3).map(|_| Spec::clone(&tally)).collect();
     let order: Vec<NodeId> = (1..=3).map(NodeId).collect();
-    let delivery = Delivery::of(EventCapacity::Fixed(0), EventOverflow::Drop, 0);
-    let worst = |cables: &[crate::delivery::EventCable]| {
-        crate::delivery::delivery_of(&specs, &order, cables, delivery, (48_000, 1))
-            .expect("a delivery in its budget")
-            .expect("a delivery")
-            .report
-            .worst_case
-    };
-    assert_eq!(
-        worst(&[(NodeId(1), 1, NodeId(2), 2), (NodeId(2), 1, NodeId(3), 0)]),
-        8,
-        "into a parameter"
-    );
-    // The control: the same cable into an event inlet, heard and answered, 4 + 8.
-    assert_eq!(
-        worst(&[(NodeId(1), 1, NodeId(2), 0), (NodeId(2), 1, NodeId(3), 0)]),
-        12,
-        "into an event inlet"
-    );
+    // Under a fixed capacity, which ignores the worst case, and under the default, whose
+    // capacity is the worst case below the ceiling (finding C16 of the same review).
+    for (delivery, capacity) in [
+        (
+            Delivery::of(EventCapacity::Fixed(0), EventOverflow::Drop, 0),
+            [0, 0],
+        ),
+        (Delivery::default(), [8, 12]),
+    ] {
+        let worst = |cables: &[crate::delivery::EventCable]| {
+            let report =
+                crate::delivery::delivery_of(&specs, &order, cables, delivery, (48_000, 1))
+                    .expect("a delivery in its budget")
+                    .expect("a delivery")
+                    .report;
+            (report.worst_case, report.capacity)
+        };
+        assert_eq!(
+            worst(&[(NodeId(1), 1, NodeId(2), 2), (NodeId(2), 1, NodeId(3), 0)]),
+            (8, capacity[0]),
+            "into a parameter under {delivery:?}"
+        );
+        // The control: the same cable into an event inlet, heard and answered, 4 + 8.
+        assert_eq!(
+            worst(&[(NodeId(1), 1, NodeId(2), 0), (NodeId(2), 1, NodeId(3), 0)]),
+            (12, capacity[1]),
+            "into an event inlet under {delivery:?}"
+        );
+    }
 }
 
 #[test]
