@@ -502,7 +502,7 @@ fn render(
     events: &[HostEvent],
 ) -> (Vec<f64>, usize) {
     let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
-    let (_, given) = plan.process_with(&mut out, changes, events);
+    let given = plan.process_with(&mut out, changes, events).events;
     (
         out.iter().flatten().map(|sample| sample.raw()).collect(),
         given,
@@ -1039,7 +1039,12 @@ fn takes_the_changes_acting_before_the_block_s_end_beside_its_events() {
     ];
     let events = [host(5, 1, 0, 1.0_f64), host(end, 1, 0, 1.0_f64)];
     let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
-    assert_eq!(plan.process_with(&mut out, &changes, &events), (2, 1));
+    let taken = plan.process_with(&mut out, &changes, &events);
+    assert_eq!(
+        (taken.changes, taken.events),
+        (2, 1),
+        "the changes, then the events"
+    );
 }
 
 /// The plan of `metros` boxes of type `metro~` whose outlets have no cable, ids 1 on, before
@@ -1099,7 +1104,7 @@ fn beside_metronomes<const N: usize>() -> (f64, u64) {
     let mut rest: &[HostEvent] = &events;
     // At least the six frames the events need, whole blocks.
     for _ in 0..6_usize.div_ceil(N) {
-        let (_, given) = plan.process_with(&mut out, &[], rest);
+        let given = plan.process_with(&mut out, &[], rest).events;
         rest = rest.get(given..).unwrap_or_default();
     }
     let last = out
@@ -1192,9 +1197,13 @@ fn refuses_and_counts_every_host_event_a_plan_without_event_ports_takes() {
     )
     .expect("a valid plan");
     let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
-    let (_, first) = plan.process_with(&mut out, &[], &[host(0, 1, 0, 1.0), host(0, 2, 0, 1.0)]);
+    let first = plan
+        .process_with(&mut out, &[], &[host(0, 1, 0, 1.0), host(0, 2, 0, 1.0)])
+        .events;
     assert_eq!(first, 2, "both taken");
-    let (_, second) = plan.process_with(&mut out, &[], &[host(0, 1, 0, 1.0)]);
+    let second = plan
+        .process_with(&mut out, &[], &[host(0, 1, 0, 1.0)])
+        .events;
     assert_eq!(second, 1, "a late one taken");
     assert_eq!(
         plan.event_report(),
@@ -1252,7 +1261,7 @@ fn into_sink<const N: usize>(source: &str, events: &[HostEvent]) -> (Vec<f64>, E
     let mut rest = events;
     for _ in 0..64_usize.div_ceil(N) {
         let mut out = vec![[Binary64::ZERO; N]];
-        let (_, given) = plan.process_with(&mut out, &[], rest);
+        let given = plan.process_with(&mut out, &[], rest).events;
         rest = rest.get(given..).unwrap_or_default();
         counts.extend(out.iter().flatten().map(|sample| sample.raw()));
     }
@@ -1357,7 +1366,7 @@ fn last_of(events: &[HostEvent]) -> (Vec<f64>, u64) {
     let mut rest = events;
     for _ in 0..2_u8 {
         let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
-        let (_, given) = plan.process_with(&mut out, &[], rest);
+        let given = plan.process_with(&mut out, &[], rest).events;
         rest = rest.get(given..).unwrap_or_default();
         written.extend(out.iter().flatten().map(|sample| sample.raw()));
     }
@@ -1535,7 +1544,7 @@ fn compared<const N: usize>(patch: &Patch, events: &[HostEvent], capacity: u32) 
     let mut rest = events;
     for _ in 0..96_usize.div_ceil(N) {
         let mut out = vec![[Binary64::ZERO; N]];
-        let (_, given) = plan.process_with(&mut out, &[], rest);
+        let given = plan.process_with(&mut out, &[], rest).events;
         rest = rest.get(given..).unwrap_or_default();
         let Some(delivery) = plan.events.as_ref() else {
             continue;
@@ -1892,7 +1901,7 @@ fn flood_report<const N: usize>(patch: &Patch, events: &[HostEvent], capacity: u
     let mut out = [[Binary64::ZERO; N]; 0];
     let mut rest = events;
     for _ in 0..FLOODED_FRAMES.div_ceil(u64::try_from(N).expect("a block")) {
-        let (_, given) = plan.process_with(&mut out, &[], rest);
+        let given = plan.process_with(&mut out, &[], rest).events;
         rest = rest.get(given..).unwrap_or_default();
     }
     assert!(rest.is_empty(), "every host event given");
@@ -2160,8 +2169,9 @@ fn broken<const KIND: u8>() -> EventReport {
     let block = u64::try_from(BLOCK_SIZE).expect("a block");
     for start in [0, block] {
         let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
-        let (_, given) =
-            plan.process_with(&mut out, &[], &[host(start.saturating_add(2), 5, 0, 1.0)]);
+        let given = plan
+            .process_with(&mut out, &[], &[host(start.saturating_add(2), 5, 0, 1.0)])
+            .events;
         assert_eq!(given, 1, "the host's event taken");
     }
     plan.event_report()

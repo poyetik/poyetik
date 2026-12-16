@@ -94,7 +94,7 @@ pub use object::{
 };
 pub use output::{AsComputed, FirstReplaced, LimiterMode, OutputStage, Replaced, StageError};
 pub use patch::{Connection, Inlet, Node, NodeId, Patch};
-pub use plan::Plan;
+pub use plan::{Plan, Taken};
 pub use ramp::{MAX_RAMP_FRAMES, MAX_RAMP_MICROSECONDS, Ramp, RampError, ramp_frames};
 pub use rate::SampleRate;
 pub use render::{Endless, Lasting, Length, Renderer};

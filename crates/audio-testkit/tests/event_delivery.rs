@@ -595,7 +595,7 @@ mod tests {
         let ((), operations) = heap_operations_during(|| {
             let mut rest: &[HostEvent] = &host;
             for _ in 0..3_u8 {
-                let (_, given) = plan.process_with(&mut out, &[], rest);
+                let given = plan.process_with(&mut out, &[], rest).events;
                 rest = rest.get(given..).unwrap_or_default();
                 for (channel, samples) in rendered.iter_mut().zip(&out) {
                     channel.extend(samples.iter().map(|sample| sample.raw()));

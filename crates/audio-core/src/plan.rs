@@ -223,6 +223,18 @@ pub struct Plan<S: Sample, I, const N: usize = BLOCK_SIZE> {
     events: Option<Events>,
 }
 
+/// How many of the changes and of the host events given a block took ([`Plan::process_with`]):
+/// the caller keeps the rest for a later block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+#[non_exhaustive]
+pub struct Taken {
+    /// The leading changes taken.
+    pub changes: usize,
+    /// The leading host events taken.
+    pub events: usize,
+}
+
 /// A box resolved against the registry.
 #[derive(Debug)]
 struct Resolved<'patch> {
@@ -816,7 +828,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
 
     /// Runs every box once, as [`Plan::process_changes`] does with `changes`, delivering the
     /// leading host events of `events` acting before the block's end, and returns how many of
-    /// each it took: the caller keeps the rest for a later block. A host event acting before
+    /// each it took ([`Taken`]): the caller keeps the rest for a later block. A host event acting before
     /// one given earlier acts at that one's frame, as a change does, so that an unsorted list
     /// is delivered in the order given, and what follows an event past the block's end waits
     /// with it.
@@ -834,7 +846,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
         out: &mut [Block<S, N>],
         changes: &[Change],
         events: &[HostEvent],
-    ) -> (usize, usize) {
+    ) -> Taken {
         let end = frame_after(self.frame, N);
         let taken = changes
             .iter()
@@ -861,7 +873,10 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
                 .unrouted
                 .saturating_add(u64::try_from(given).unwrap_or(u64::MAX));
         }
-        (taken, given)
+        Taken {
+            changes: taken,
+            events: given,
+        }
     }
 
     /// The bytes the plan's delivery of events reserves, counted at the largest size each of
