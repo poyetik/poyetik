@@ -151,6 +151,71 @@ impl fmt::Display for SendError {
     }
 }
 
+/// Why an outbox could not be made ([`Outbox::given`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OutboxError {
+    /// Fewer answer counts than events received: a box answering an event without its count
+    /// would be refused as past what it declares, a lawful box stopped.
+    FewerCounts {
+        /// The answer counts given.
+        counts: usize,
+        /// The events received.
+        arrivals: usize,
+    },
+}
+
+impl fmt::Display for OutboxError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::FewerCounts { counts, arrivals } => write!(
+                formatter,
+                "{counts} answer counts for {arrivals} events received, one per event needed"
+            ),
+        }
+    }
+}
+
+/// What a box's sends left in a block: how many it kept, its first refusal and how many it
+/// lost for want of room, with the state its contract judges each send by.
+///
+/// The ledger is kept by whoever lends the outbox, never by the outbox, so that a body replacing or
+/// swapping the outbox it was lent changes nothing its lender reads: the lender's ledger
+/// counts exactly the sends made through the outbox it lent, into its own room.
+#[derive(Debug, Default)]
+pub struct Ledger {
+    /// How many sends it kept.
+    kept: usize,
+    /// The frame of its last sends of its own, and how many it made there.
+    own: (usize, u16),
+    /// Its first refusal, if any.
+    refused: Option<SendError>,
+    /// The frame of its last send that kept the contract, kept or lost.
+    last: Option<usize>,
+    /// How many sends it lost for want of room.
+    lost: usize,
+}
+
+impl Ledger {
+    /// How many sends were kept, the first of the room lent with it.
+    #[must_use]
+    pub const fn kept(&self) -> usize {
+        self.kept
+    }
+
+    /// The first send refused in the block, if any.
+    #[must_use]
+    pub const fn refused(&self) -> Option<SendError> {
+        self.refused
+    }
+
+    /// How many sends were lost for want of room ([`SendError::NoRoom`]).
+    #[must_use]
+    pub const fn lost(&self) -> usize {
+        self.lost
+    }
+}
+
 /// Where a box's sends of one block of `N` frames go, each checked against the box contract.
 ///
 /// A send names an event outlet and a frame of the block, an answer an arrival of the block at
@@ -170,42 +235,59 @@ pub struct Outbox<'block, const N: usize> {
     room: &'block mut [Sent],
     /// The sends it made for each arrival, at the arrival's place.
     counts: &'block mut [u16],
-    /// How many sends it kept.
-    kept: usize,
-    /// The frame of its last sends of its own, and how many it made there.
-    own: (usize, u16),
-    /// Its first refusal, if any.
-    refused: Option<SendError>,
-    /// The frame of its last send that kept the contract, kept or lost.
-    last: Option<usize>,
-    /// How many sends it lost for want of room.
-    lost: usize,
+    /// What its sends left, its lender's ([`Ledger`]).
+    ledger: &'block mut Ledger,
 }
 
 impl<'block, const N: usize> Outbox<'block, N> {
     /// The outbox of a box of outlets `outlets` declaring `declared`, which received
-    /// `arrivals` in the block, writing into `room`, counting its answers in `counts` (one per
-    /// arrival, set to zero here).
-    #[must_use]
+    /// `arrivals` in the block, writing into `room`, counting its answers in the first of
+    /// `counts` (one per arrival, set to zero here; any past them are left as they are) and
+    /// what its sends leave in `ledger`, set afresh here.
+    ///
+    /// # Errors
+    ///
+    /// [`OutboxError::FewerCounts`] when `counts` holds fewer than one per arrival.
     pub fn given(
         outlets: &'block [PortSpec],
         declared: Emitter,
         arrivals: &'block [Arrival],
         room: &'block mut [Sent],
         counts: &'block mut [u16],
+        ledger: &'block mut Ledger,
+    ) -> Result<Self, OutboxError> {
+        let given = counts.len();
+        let Some(counts) = counts.get_mut(..arrivals.len()) else {
+            return Err(OutboxError::FewerCounts {
+                counts: given,
+                arrivals: arrivals.len(),
+            });
+        };
+        Ok(Self::lent(
+            outlets, declared, arrivals, room, counts, ledger,
+        ))
+    }
+
+    /// [`Outbox::given`] where `counts` holds one per arrival by construction, the plan's:
+    /// counts past the arrivals are never read, and fewer only refuse answers to the
+    /// arrivals they lack.
+    pub(crate) fn lent(
+        outlets: &'block [PortSpec],
+        declared: Emitter,
+        arrivals: &'block [Arrival],
+        room: &'block mut [Sent],
+        counts: &'block mut [u16],
+        ledger: &'block mut Ledger,
     ) -> Self {
         counts.fill(0);
+        *ledger = Ledger::default();
         Self {
             outlets,
             declared,
             arrivals,
             room,
             counts,
-            kept: 0,
-            own: (0, 0),
-            refused: None,
-            last: None,
-            lost: 0,
+            ledger,
         }
     }
 
@@ -223,7 +305,7 @@ impl<'block, const N: usize> Outbox<'block, N> {
         value: Binary64,
         cause: Cause,
     ) -> Result<(), SendError> {
-        if self.refused.is_some() {
+        if self.ledger.refused.is_some() {
             return Err(SendError::Stopped);
         }
         let own = match self.checked(offset, outlet, cause) {
@@ -232,8 +314,8 @@ impl<'block, const N: usize> Outbox<'block, N> {
         };
         // The contract's state follows every send it allows, lost or kept, so that whether a
         // box breaks it never depends on the room.
-        self.last = Some(offset);
-        self.own = own;
+        self.ledger.last = Some(offset);
+        self.ledger.own = own;
         if let Cause::Received(index) = cause {
             // Found: `checked` refused an arrival without its count.
             let _: Option<()> = self
@@ -241,8 +323,8 @@ impl<'block, const N: usize> Outbox<'block, N> {
                 .get_mut(index)
                 .map(|count| *count = count.saturating_add(1));
         }
-        let Some(slot) = self.room.get_mut(self.kept) else {
-            self.lost = self.lost.saturating_add(1);
+        let Some(slot) = self.room.get_mut(self.ledger.kept) else {
+            self.ledger.lost = self.ledger.lost.saturating_add(1);
             return Err(SendError::NoRoom);
         };
         *slot = Sent {
@@ -251,13 +333,13 @@ impl<'block, const N: usize> Outbox<'block, N> {
             value,
             cause,
         };
-        self.kept = self.kept.saturating_add(1);
+        self.ledger.kept = self.ledger.kept.saturating_add(1);
         Ok(())
     }
 
     /// Stops the box for the block, refused by `refused`, which it returns.
     const fn stopped(&mut self, refused: SendError) -> SendError {
-        self.refused = Some(refused);
+        self.ledger.refused = Some(refused);
         refused
     }
 
@@ -290,7 +372,7 @@ impl<'block, const N: usize> Outbox<'block, N> {
                 });
             }
         }
-        if let Some(last) = self.last
+        if let Some(last) = self.ledger.last
             && offset < last
         {
             return Err(SendError::OutOfOrder {
@@ -304,10 +386,11 @@ impl<'block, const N: usize> Outbox<'block, N> {
                 if made >= self.declared.per_event {
                     return Err(SendError::OverDeclared);
                 }
-                self.own
+                self.ledger.own
             }
             Cause::Own => {
-                let made = if self.own.0 == offset { self.own.1 } else { 0 };
+                let (frame, made) = self.ledger.own;
+                let made = if frame == offset { made } else { 0 };
                 if made >= self.declared.per_frame {
                     return Err(SendError::OverDeclared);
                 }
@@ -320,19 +403,19 @@ impl<'block, const N: usize> Outbox<'block, N> {
     /// The sends kept so far, in order.
     #[must_use]
     pub fn sent(&self) -> &[Sent] {
-        self.room.get(..self.kept).unwrap_or_default()
+        self.room.get(..self.ledger.kept).unwrap_or_default()
     }
 
     /// The first send refused in the block, if any.
     #[must_use]
     pub const fn refused(&self) -> Option<SendError> {
-        self.refused
+        self.ledger.refused
     }
 
     /// How many sends it lost for want of room ([`SendError::NoRoom`]).
     #[must_use]
     pub const fn lost(&self) -> usize {
-        self.lost
+        self.ledger.lost
     }
 }
 

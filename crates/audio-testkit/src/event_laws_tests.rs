@@ -108,7 +108,10 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Object<S, N> for
         let mut room = [];
         let mut counts = [];
         let declared = audio_core::Emitter::of(&HEARD_KEPT);
-        let mut outbox = Outbox::given(&OUTLETS, declared, &[], &mut room, &mut counts);
+        let mut ledger = audio_core::Ledger::default();
+        let mut outbox =
+            Outbox::given(&OUTLETS, declared, &[], &mut room, &mut counts, &mut ledger)
+                .expect("one count per arrival");
         Self::heard(
             inputs,
             outputs,
@@ -155,7 +158,10 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Driven<S, N, 1>
         let mut room = [];
         let mut counts = [];
         let declared = audio_core::Emitter::of(&HEARD_KEPT);
-        let mut outbox = Outbox::given(&OUTLETS, declared, &[], &mut room, &mut counts);
+        let mut ledger = audio_core::Ledger::default();
+        let mut outbox =
+            Outbox::given(&OUTLETS, declared, &[], &mut room, &mut counts, &mut ledger)
+                .expect("one count per arrival");
         Self::heard(inputs, outputs, values, &[], &mut outbox, (0, false));
     }
 
@@ -341,4 +347,47 @@ fn draws_values_from_minus_one_to_one_and_a_block_per_inlet() {
     distinct.sort_unstable();
     distinct.dedup();
     assert!(distinct.len() > 1, "drawn, not constant: {bits:?}");
+}
+
+#[test]
+fn reads_what_a_box_sent_through_the_outbox_it_lent_and_for_its_arrivals_alone() {
+    // The law reads a box's sends from the ledger it lent, never from the outbox a body may
+    // replace (finding C34 of the deep review of block 4 part 3), and refuses to run a side
+    // given more arrivals than it was made for (finding C35).
+    let arrivals = [Arrival::at(3, 1, Binary64::new(0.5))];
+    let mut side =
+        super::Side::<Binary64, { audio_core::BLOCK_SIZE }>::for_block(&HEARD_KEPT, &arrivals);
+    let ran = side.run(&HEARD_KEPT, &arrivals, |_outputs, outbox| {
+        let lawful = outbox.send(3, 1, Binary64::new(0.25), Cause::Received(0));
+        let mut other = Outbox::given(
+            &OUTLETS,
+            audio_core::Emitter::of(&HEARD_KEPT),
+            Box::leak(Box::new(arrivals)),
+            Box::leak(vec![audio_core::Sent::UNWRITTEN; 4].into_boxed_slice()),
+            Box::leak(Box::new([0_u16; 1])),
+            Box::leak(Box::default()),
+        )
+        .expect("a count for its arrival");
+        core::mem::swap(outbox, &mut other);
+        let replaced = outbox.send(3, 1, Binary64::new(0.75), Cause::Received(0));
+        (lawful, replaced)
+    });
+    assert_eq!(
+        ran,
+        Ok((Ok(()), Ok(()))),
+        "both sends kept, each by its outbox"
+    );
+    assert_eq!(
+        side.sent,
+        [(3, 1, 0.25_f64.to_bits(), Cause::Received(0))],
+        "the lent outbox's send alone"
+    );
+    let mut made_for_none =
+        super::Side::<Binary64, { audio_core::BLOCK_SIZE }>::for_block(&HEARD_KEPT, &[]);
+    assert_eq!(
+        made_for_none.run(&HEARD_KEPT, &arrivals, |_outputs, _outbox| ()),
+        Err(String::from(
+            "the law's outbox: 0 answer counts for 1 events received, one per event needed"
+        )),
+    );
 }

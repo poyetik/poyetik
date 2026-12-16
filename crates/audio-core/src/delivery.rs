@@ -1030,19 +1030,19 @@ impl Events {
             let room = self.room.get_mut(..room_len).unwrap_or_default();
             let answered = arrivals.len().min(self.answers.len());
             let answers = self.answers.get_mut(..answered).unwrap_or_default();
-            let mut outbox = crate::Outbox::given(
+            // What the box sent is read from the ledger the plan lent, never from the outbox
+            // its body may have replaced (finding C34 of the deep review of block 4 part 3).
+            let mut ledger = crate::Ledger::default();
+            let mut outbox = crate::Outbox::lent(
                 event_box.spec.outlets(),
                 event_box.declared,
-                arrivals,
+                arrivals.get(..answered).unwrap_or_default(),
                 room,
                 answers,
+                &mut ledger,
             );
             body(arrivals, &mut outbox);
-            (
-                outbox.refused().is_some(),
-                outbox.sent().len(),
-                outbox.lost(),
-            )
+            (ledger.refused().is_some(), ledger.kept(), ledger.lost())
         });
         for told in Option::into_iter(sent) {
             self.route(place, start, told);

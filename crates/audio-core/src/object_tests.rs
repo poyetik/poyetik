@@ -2355,13 +2355,16 @@ fn heard_by(
     let received = two_events();
     let mut room = [crate::Sent::UNWRITTEN; 4];
     let mut counts = [0_u16; 2];
+    let mut ledger = crate::Ledger::default();
     let mut outbox = crate::Outbox::given(
         spec.outlets(),
         crate::Emitter::of(spec),
         &received,
         &mut room,
         &mut counts,
-    );
+        &mut ledger,
+    )
+    .expect("one count per arrival");
     let mut out = vec![[Binary64::new(-7.0); crate::BLOCK_SIZE]; 2];
     let ran = body(&mut out, &received, &mut outbox);
     let sent = outbox

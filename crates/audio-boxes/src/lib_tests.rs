@@ -538,7 +538,16 @@ fn with_outbox<R>(
     let mut room = [audio_core::Sent::UNWRITTEN; 0];
     let mut counts = [0_u16; 0];
     let emits = audio_core::Emitter::of(spec);
-    let mut outbox = audio_core::Outbox::given(spec.outlets(), emits, &[], &mut room, &mut counts);
+    let mut ledger = audio_core::Ledger::default();
+    let mut outbox = audio_core::Outbox::given(
+        spec.outlets(),
+        emits,
+        &[],
+        &mut room,
+        &mut counts,
+        &mut ledger,
+    )
+    .expect("one count per arrival");
     body(&mut outbox)
 }
 

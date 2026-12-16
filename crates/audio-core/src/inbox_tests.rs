@@ -1,6 +1,6 @@
 //! Tests of a box's events in a block: each send checked against a refusal worked by hand.
 
-use super::{Arrival, Cause, Outbox, SendError, Sent};
+use super::{Arrival, Cause, Ledger, Outbox, OutboxError, SendError, Sent};
 use crate::{Binary64, Emitter, PortKind, PortSpec};
 use alloc::borrow::Cow;
 
@@ -43,6 +43,7 @@ fn keeps_each_send_in_order_with_its_cause() {
     let arrivals = arrivals();
     let mut sends = room(8);
     let mut counts = [0_u16; 2];
+    let mut ledger = Ledger::default();
     let mut outbox = Outbox::<8>::given(
         &OUTLETS,
         Emitter {
@@ -52,7 +53,9 @@ fn keeps_each_send_in_order_with_its_cause() {
         &arrivals,
         &mut sends,
         &mut counts,
-    );
+        &mut ledger,
+    )
+    .expect("one count per arrival");
     assert_eq!(
         outbox.send(0, 1, value(7.0), Cause::Own),
         Ok(()),
@@ -168,7 +171,16 @@ fn refuses_each_send_the_box_contract_forbids_and_stops_the_box() {
     for (before, (offset, outlet, cause), refused) in cases {
         let mut sends = room(8);
         let mut counts = [0_u16; 2];
-        let mut outbox = Outbox::<8>::given(&OUTLETS, declared, &arrivals, &mut sends, &mut counts);
+        let mut ledger = Ledger::default();
+        let mut outbox = Outbox::<8>::given(
+            &OUTLETS,
+            declared,
+            &arrivals,
+            &mut sends,
+            &mut counts,
+            &mut ledger,
+        )
+        .expect("one count per arrival");
         for &(at, on, why) in before {
             assert_eq!(
                 outbox.send(at, on, value(1.0), why),
@@ -211,7 +223,16 @@ fn loses_a_send_past_its_room_and_sends_on() {
     };
     let mut sends = room(2);
     let mut counts = [0_u16; 2];
-    let mut outbox = Outbox::<8>::given(&OUTLETS, declared, &arrivals, &mut sends, &mut counts);
+    let mut ledger = Ledger::default();
+    let mut outbox = Outbox::<8>::given(
+        &OUTLETS,
+        declared,
+        &arrivals,
+        &mut sends,
+        &mut counts,
+        &mut ledger,
+    )
+    .expect("one count per arrival");
     for (offset, kept) in [(1, Ok(())), (2, Ok(())), (3, Err(SendError::NoRoom))] {
         assert_eq!(
             outbox.send(offset, 1, value(1.0), Cause::Own),
@@ -261,7 +282,16 @@ fn counts_a_lost_send_against_the_box_s_declarations() {
     };
     let mut sends = room(1);
     let mut counts = [0_u16; 2];
-    let mut outbox = Outbox::<8>::given(&OUTLETS, declared, &arrivals, &mut sends, &mut counts);
+    let mut ledger = Ledger::default();
+    let mut outbox = Outbox::<8>::given(
+        &OUTLETS,
+        declared,
+        &arrivals,
+        &mut sends,
+        &mut counts,
+        &mut ledger,
+    )
+    .expect("one count per arrival");
     assert_eq!(outbox.send(1, 1, value(1.0), Cause::Own), Ok(()), "kept");
     assert_eq!(
         outbox.send(2, 1, value(1.0), Cause::Own),
@@ -276,7 +306,16 @@ fn counts_a_lost_send_against_the_box_s_declarations() {
     // An answer's count too.
     let mut none = room(0);
     let mut answers = [0_u16; 2];
-    let mut lost = Outbox::<8>::given(&OUTLETS, declared, &arrivals, &mut none, &mut answers);
+    let mut answered = Ledger::default();
+    let mut lost = Outbox::<8>::given(
+        &OUTLETS,
+        declared,
+        &arrivals,
+        &mut none,
+        &mut answers,
+        &mut answered,
+    )
+    .expect("one count per arrival");
     assert_eq!(
         lost.send(2, 1, value(1.0), Cause::Received(0)),
         Err(SendError::NoRoom),
@@ -297,7 +336,16 @@ fn counts_the_own_sends_of_each_frame_apart() {
         per_event: 0,
         per_frame: 2,
     };
-    let mut outbox = Outbox::<8>::given(&OUTLETS, declared, &[], &mut sends, &mut counts);
+    let mut ledger = Ledger::default();
+    let mut outbox = Outbox::<8>::given(
+        &OUTLETS,
+        declared,
+        &[],
+        &mut sends,
+        &mut counts,
+        &mut ledger,
+    )
+    .expect("one count per arrival");
     for offset in [0, 0, 1, 1, 6] {
         assert_eq!(
             outbox.send(offset, 1, value(1.0), Cause::Own),
@@ -328,7 +376,9 @@ fn reads_an_arrival_as_given() {
 
 #[test]
 fn refuses_an_answer_past_the_counts_the_plan_gave() {
-    // One count for two arrivals: the second's answers have no count, so none is kept.
+    // One count for two arrivals, which the crate's own path, unchecked, may be lent: the
+    // second's answers have no count, so none is kept (a public outbox refuses such counts,
+    // `refuses_fewer_counts_than_arrivals_and_takes_as_many_or_more`).
     let arrivals = arrivals();
     let mut sends = room(8);
     let mut counts = [0_u16; 1];
@@ -336,7 +386,15 @@ fn refuses_an_answer_past_the_counts_the_plan_gave() {
         per_event: 4,
         per_frame: 0,
     };
-    let mut outbox = Outbox::<8>::given(&OUTLETS, declared, &arrivals, &mut sends, &mut counts);
+    let mut ledger = Ledger::default();
+    let mut outbox = Outbox::<8>::lent(
+        &OUTLETS,
+        declared,
+        &arrivals,
+        &mut sends,
+        &mut counts,
+        &mut ledger,
+    );
     assert_eq!(
         outbox.send(2, 1, value(1.0), Cause::Received(0)),
         Ok(()),
@@ -390,4 +448,129 @@ fn tells_each_refusal_in_words() {
     ] {
         assert_eq!(alloc::format!("{refused}"), told);
     }
+}
+
+#[test]
+fn refuses_fewer_counts_than_arrivals_and_takes_as_many_or_more() {
+    // A short `counts` would refuse a lawful answer as past what the box declares (finding
+    // C35 of the deep review of block 4 part 3): the outbox is refused instead, naming both
+    // lengths, and counts past the arrivals are left untouched.
+    let arrivals = arrivals();
+    let declared = Emitter {
+        per_event: 1,
+        per_frame: 0,
+    };
+    let (mut sends, mut ledger) = (room(4), Ledger::default());
+    let mut short = [9_u16; 1];
+    assert_eq!(
+        Outbox::<8>::given(
+            &OUTLETS,
+            declared,
+            &arrivals,
+            &mut sends,
+            &mut short,
+            &mut ledger
+        )
+        .map(|_| ()),
+        Err(OutboxError::FewerCounts {
+            counts: 1,
+            arrivals: 2
+        }),
+        "one count for two arrivals"
+    );
+    assert_eq!(short, [9], "nothing set of a refused outbox");
+    assert_eq!(
+        alloc::format!(
+            "{}",
+            OutboxError::FewerCounts {
+                counts: 1,
+                arrivals: 2
+            }
+        ),
+        "1 answer counts for 2 events received, one per event needed",
+    );
+    for size in [2_usize, 3] {
+        let mut counts = [9_u16; 3];
+        let mut outbox = Outbox::<8>::given(
+            &OUTLETS,
+            declared,
+            &arrivals,
+            &mut sends,
+            counts.get_mut(..size).expect("a size"),
+            &mut ledger,
+        )
+        .expect("as many counts as arrivals, or more");
+        assert_eq!(
+            outbox.send(5, 1, value(1.0), Cause::Received(1)),
+            Ok(()),
+            "the last arrival answered with {size} counts"
+        );
+        assert_eq!(
+            outbox.send(5, 1, value(1.0), Cause::Received(1)),
+            Err(SendError::OverDeclared),
+            "once, as declared"
+        );
+        assert_eq!(counts[..2], [0, 1], "its counts set afresh and counted");
+        assert_eq!(counts[2], 9, "a count past the arrivals untouched");
+    }
+    let mut none = [0_u16; 0];
+    assert!(
+        Outbox::<8>::given(&OUTLETS, declared, &[], &mut sends, &mut none, &mut ledger).is_ok(),
+        "no arrival, no count"
+    );
+}
+
+#[test]
+fn starts_every_outbox_on_a_fresh_ledger() {
+    // A ledger lent again keeps nothing of the block before: neither its sends, its
+    // refusal, nor its losses.
+    let declared = Emitter {
+        per_event: 0,
+        per_frame: 1,
+    };
+    let mut ledger = Ledger::default();
+    let mut none = [0_u16; 0];
+    let mut full = room(1);
+    let mut first = Outbox::<8>::given(&OUTLETS, declared, &[], &mut full, &mut none, &mut ledger)
+        .expect("no arrival");
+    assert_eq!(first.send(1, 1, value(1.0), Cause::Own), Ok(()), "kept");
+    assert_eq!(
+        first.send(2, 1, value(1.0), Cause::Own),
+        Err(SendError::NoRoom),
+        "lost"
+    );
+    assert_eq!(
+        first.send(0, 1, value(1.0), Cause::Own),
+        Err(SendError::OutOfOrder {
+            offset: 0,
+            after: 2
+        }),
+        "refused"
+    );
+    assert_eq!(
+        (ledger.kept(), ledger.lost(), ledger.refused()),
+        (
+            1,
+            1,
+            Some(SendError::OutOfOrder {
+                offset: 0,
+                after: 2
+            })
+        ),
+        "what the block left"
+    );
+    let mut again = room(1);
+    let mut second =
+        Outbox::<8>::given(&OUTLETS, declared, &[], &mut again, &mut none, &mut ledger)
+            .expect("no arrival");
+    assert_eq!(
+        second.send(0, 1, value(1.0), Cause::Own),
+        Ok(()),
+        "at frame 0 again"
+    );
+    assert_eq!(
+        (ledger.kept(), ledger.lost(), ledger.refused()),
+        (1, 0, None),
+        "the second block's alone"
+    );
 }

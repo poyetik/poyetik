@@ -1865,3 +1865,126 @@ fn places_an_answer_among_its_cause_s_afresh_at_every_block() {
         assert!(arena.contains(first), "at frame {frame}: {arena}");
     }
 }
+
+/// The outlets of the outbox [`Replacing`] makes for itself: one of events.
+static REPLACED_OUTLETS: [PortSpec; 1] = [EVENTS];
+
+/// A box leaving the outbox the engine lent it for one of its own, declaring far more, and
+/// sending three events of its own through it at frames 1 to 3: by assignment, sending
+/// nothing before (`SWAP` false), or by a swap after one lawful send through the lent one at
+/// frame 0 (`SWAP` true).
+#[derive(Debug)]
+struct Replacing<const SWAP: bool>;
+
+impl<S: Sample, const N: usize, const SWAP: bool> Object<S, N> for Replacing<SWAP> {
+    fn process(&mut self, _inputs: &[Block<S, N>], _outputs: &mut [Block<S, N>]) {}
+
+    fn process_events(
+        &mut self,
+        _inputs: &[Block<S, N>],
+        _outputs: &mut [Block<S, N>],
+        _received: &[Arrival],
+        outbox: &mut Outbox<'_, N>,
+    ) {
+        if SWAP {
+            let _lawful = outbox.send(0, 0, Binary64::new(1.0), Cause::Own);
+        }
+        let mut other = Outbox::given(
+            &REPLACED_OUTLETS,
+            crate::Emitter {
+                per_event: 0,
+                per_frame: 8,
+            },
+            &[],
+            Box::leak(vec![Sent::UNWRITTEN; 8].into_boxed_slice()),
+            Box::leak(Box::new([0_u16; 0])),
+            Box::leak(Box::default()),
+        )
+        .expect("no arrival to count");
+        if SWAP {
+            core::mem::swap(outbox, &mut other);
+        } else {
+            *outbox = other;
+        }
+        for offset in 1..4 {
+            let _replaced = outbox.send(offset, 0, Binary64::new(1.0), Cause::Own);
+        }
+    }
+}
+
+impl<const SWAP: bool> Create<0> for Replacing<SWAP> {
+    const BOX_MODE: crate::BoxMode = crate::BoxMode::LiveCapable;
+    const EVENTS_PER_FRAME: u16 = 1;
+    const PARAMS: &'static [ParamSpec; 0] = &[];
+
+    fn create<S: Sample, const N: usize>(
+        _: SampleRate,
+        _: Values<0>,
+    ) -> impl Driven<S, N, 0> + 'static {
+        Self
+    }
+}
+
+/// How many events a sink counts at the end of a block in which a [`Replacing`] box of
+/// `SWAP` sends into it, with the plan's report.
+fn heard_past_a_replaced_outbox<const SWAP: bool>() -> (f64, EventReport) {
+    let mut specs = registry().to_vec();
+    specs.push(Spec::new(ObjectSpec::new::<Replacing<SWAP>, 0>(
+        "replacing~",
+        "sends through an outbox of its own",
+        &[],
+        &[EVENTS],
+        &[],
+        AlgorithmVersion::FIRST,
+    )));
+    let node = |id: u32, kind: &str| Node {
+        id: NodeId(id),
+        kind: String::from(kind),
+        params: BTreeMap::new(),
+    };
+    let wire = |from: u32, to: u32| Connection {
+        from: NodeId(from),
+        outlet: 0,
+        to: NodeId(to),
+        inlet: Inlet::Port(0),
+    };
+    let patch = Patch::new(
+        vec![node(1, "replacing~"), node(2, "sink~"), node(3, "out~")],
+        vec![wire(1, 2), wire(2, 3)],
+    )
+    .expect("a valid patch");
+    let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64>>> = Plan::build_with(
+        &patch,
+        &specs,
+        SampleRate::new(48_000).expect("a valid rate"),
+        crate::ExecutionMode::Offline,
+        Delivery::default(),
+    )
+    .expect("a valid plan");
+    let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
+    let _ = plan.process_with(&mut out, &[], &[]);
+    let last = out[0][BLOCK_SIZE - 1].raw();
+    (last, plan.event_report())
+}
+
+#[test]
+fn routes_only_what_was_sent_through_the_outbox_it_lent() {
+    // The engine counts a box's sends in state it owns, lent to the outbox, never in the
+    // outbox a body may replace (finding C34 of the deep review of block 4 part 3): an
+    // outbox assigned over the lent one, or swapped with it, sends nothing to the plan's
+    // boxes, and what went through the lent one is routed whole.
+    let (assigned, by_assignment) = heard_past_a_replaced_outbox::<false>();
+    assert_eq!(
+        assigned.to_bits(),
+        0.0_f64.to_bits(),
+        "nothing sent: {by_assignment:?}"
+    );
+    assert_eq!(by_assignment.stopped, 0, "nothing refused");
+    let (swapped, by_swap) = heard_past_a_replaced_outbox::<true>();
+    assert_eq!(
+        swapped.to_bits(),
+        1.0_f64.to_bits(),
+        "the one lawful send: {by_swap:?}"
+    );
+    assert_eq!(by_swap.stopped, 0, "nothing refused");
+}

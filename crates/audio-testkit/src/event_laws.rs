@@ -10,8 +10,8 @@ use alloc::vec::Vec;
 use audio_battery::{BLOCKS, param_sets, splitmix64};
 use audio_core::host::Raw;
 use audio_core::{
-    Arrival, BLOCK_SIZE, Binary32, Binary64, Block, Dispatch, DrivenValues, Emitter, Outbox,
-    ParamValues, PortKind, Sample, SampleRate, Sent, Spec,
+    Arrival, BLOCK_SIZE, Binary32, Binary64, Block, Dispatch, DrivenValues, Emitter, Ledger,
+    Outbox, ParamValues, PortKind, Sample, SampleRate, Sent, Spec,
 };
 
 use crate::heap_operations_during;
@@ -117,14 +117,15 @@ fn check_case<S: LawSample, T: Dispatch<S, N> + 'static, const N: usize>(
         let [by_steady, by_driven] = &mut sides;
         let (took, operations) = heap_operations_during(|| {
             let took = steady.receive(values);
-            by_steady.run(spec, &arrivals, |outputs, outbox| {
+            let by_steady = by_steady.run(spec, &arrivals, |outputs, outbox| {
                 steady.process_events(&input, outputs, &arrivals, outbox);
             });
             let ran = by_driven.run(spec, &arrivals, |outputs, outbox| {
                 driven.run_driven_events(&input, outputs, &driving, &arrivals, outbox)
             });
-            took && ran
+            by_steady.and(ran).map(|ran| took && ran)
         })?;
+        let took = took?;
         let at = format!("block {block}, with {:?}", shown(values));
         if !took {
             return Err(format!("the instance refused its own values, {at}"));
@@ -220,29 +221,37 @@ impl<S: LawSample, const N: usize> Side<S, N> {
         }
     }
 
-    /// Runs `body` with this side's outputs and outbox; what it answers.
+    /// Runs `body` with this side's outputs and outbox; what it answers. What the box sent is
+    /// read from the ledger this side lent, never from the outbox its body may replace.
+    ///
+    /// # Errors
+    ///
+    /// The outbox's refusal, in words, when `arrivals` are more than this side was made for.
     fn run<R>(
         &mut self,
         spec: &Spec,
         arrivals: &[Arrival],
         body: impl FnOnce(&mut [Block<S, N>], &mut Outbox<'_, N>) -> R,
-    ) -> R {
+    ) -> Result<R, String> {
+        let mut ledger = Ledger::default();
         let mut outbox = Outbox::given(
             spec.outlets(),
             Emitter::of(spec),
             arrivals,
             &mut self.room,
             &mut self.counts,
-        );
+            &mut ledger,
+        )
+        .map_err(|refused| format!("the law's outbox: {refused}"))?;
         let answer = body(&mut self.outputs, &mut outbox);
         self.sent.extend(
-            outbox
-                .sent()
+            self.room
                 .iter()
+                .take(ledger.kept())
                 .map(|sent| (sent.offset, sent.outlet, sent.value.bits(), sent.cause)),
         );
-        self.refused = outbox.refused();
-        answer
+        self.refused = ledger.refused();
+        Ok(answer)
     }
 }
 
