@@ -46,6 +46,13 @@ test("refuses an answer that is not an integer in [-2^31, 2^32), in every body t
       const reporting = engineFunctions({ engine_replaced: { report: words } });
       expect(() => handMadeBytes({ memory: true, functions: reporting }), `${String(value)} at ${String(index)}`).toThrow(new RangeError(`engine_replaced's report word ${String(index)} is ${String(value)}, not an integer in [-2^31, 2^32)`));
     }
+    // A counting report's words follow its count: words 1 to 3.
+    for (const index of [0, 1, 2] as const) {
+      const words: [number, number, number] = [0, 0, 0];
+      words[index] = value;
+      const counting = engineFunctions({ engine_replaced: { countingReport: words } });
+      expect(() => handMadeBytes({ memory: true, functions: counting }), `${String(value)} at ${String(index)}, counting`).toThrow(new RangeError(`engine_replaced's report word ${String(index + 1)} is ${String(value)}, not an integer in [-2^31, 2^32)`));
+    }
   }
 });
 
