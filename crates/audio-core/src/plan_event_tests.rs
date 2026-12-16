@@ -701,6 +701,7 @@ fn chain_worst_case(count: u32) -> u64 {
         .collect();
     let delivery = Delivery::of(EventCapacity::Fixed(0), EventOverflow::Drop, 0);
     crate::delivery::delivery_of(&specs, &order, &cables, delivery, (48_000, 1))
+        .expect("a delivery in its budget")
         .expect("a delivery")
         .report
         .worst_case
@@ -719,6 +720,7 @@ fn counts_a_parameter_s_events_once_never_as_heard() {
     let delivery = Delivery::of(EventCapacity::Fixed(0), EventOverflow::Drop, 0);
     let worst = |cables: &[crate::delivery::EventCable]| {
         crate::delivery::delivery_of(&specs, &order, cables, delivery, (48_000, 1))
+            .expect("a delivery in its budget")
             .expect("a delivery")
             .report
             .worst_case
@@ -795,8 +797,8 @@ fn delivery(
 fn overloads_what_sends_past_the_arena_s_room() {
     // Room for the host's event alone: its echo's path past it, and its two own events' roots.
     let mut plan = plan(Delivery::default());
-    delivery(&mut plan).arena = Arena::with_room(1);
-    delivery(&mut plan).spare = Arena::with_room(1);
+    delivery(&mut plan).arena = Arena::with_room(1).expect("a room");
+    delivery(&mut plan).spare = Arena::with_room(1).expect("a room");
     assert_eq!(
         render(&mut plan, &[], &[host(2, 1, 0, OWN)]).0,
         step_at(0.0, 0, 0.0)
@@ -809,7 +811,7 @@ fn makes_no_path_for_a_refused_host_event() {
     // Room for one path: a refused host event takes none of it, so the next one is kept.
     let mut plan = plan(Delivery::default());
     // The block's arena is the last one's spare.
-    delivery(&mut plan).spare = Arena::with_room(1);
+    delivery(&mut plan).spare = Arena::with_room(1).expect("a room");
     let events = [host(2, 3, 0, 1.0), host(2, 1, 4, 1.0), host(2, 2, 0, 1.0)];
     assert_eq!(
         render(&mut plan, &[], &events).0,
@@ -824,7 +826,7 @@ fn overloads_a_host_event_past_the_arena_s_room_and_takes_its_inlet_s_frame() {
     // No room for a path: the first event lost as an overload, the second into the same
     // inlet at the same frame still refused by the quota, as were the first kept.
     let mut plan = plan(Delivery::default());
-    delivery(&mut plan).spare = Arena::with_room(0);
+    delivery(&mut plan).spare = Arena::with_room(0).expect("a room");
     let events = [host(2, 1, 0, 1.0), host(2, 1, 0, 1.0)];
     assert_eq!(render(&mut plan, &[], &events).0, step_at(0.0, 2, 0.0));
     assert_eq!(
@@ -852,14 +854,14 @@ fn refuses_a_host_event_at_a_parameter_s_number() {
 fn overloads_what_sends_past_the_pending_room() {
     // Room for one pending event: the host's, then the echo; the two own past it.
     let mut plan = plan(Delivery::default());
-    delivery(&mut plan).pending = Bounded::with_room(1);
+    delivery(&mut plan).pending = Bounded::with_room(1).expect("a room");
     assert_eq!(
         render(&mut plan, &[], &[host(2, 1, 0, OWN)]).0,
         step_at(0.0, 2, 1.0)
     );
     assert_eq!(overflowed(&plan), (0, 0, 2));
     // No room at all: the host's event refused.
-    delivery(&mut plan).pending = Bounded::with_room(0);
+    delivery(&mut plan).pending = Bounded::with_room(0).expect("a room");
     let _rendered: (Vec<f64>, usize) = render(&mut plan, &[], &[host(0, 1, 0, 1.0)]);
     assert_eq!(plan.event_report().refused, 1);
 }
@@ -893,8 +895,8 @@ fn overloads_what_it_carries_past_the_next_block_s_room() {
         let _rendered: (Vec<f64>, usize) = render(&mut plan, &[], &two(last));
         assert_eq!(overflowed(&plan), (1, 0, 0), "one carried");
         // The next block's arena is this one's spare.
-        delivery(&mut plan).spare = Arena::with_room(arena);
-        delivery(&mut plan).pending = Bounded::with_room(pending);
+        delivery(&mut plan).spare = Arena::with_room(arena).expect("a room");
+        delivery(&mut plan).pending = Bounded::with_room(pending).expect("a room");
         assert_eq!(
             render(&mut plan, &[], &[]).0,
             step_at(1.0, 0, 1.0),
@@ -1878,9 +1880,8 @@ fn flooded(state: &mut u64) -> (Patch, Vec<HostEvent>, u32) {
     )
 }
 
-/// The report of [`FLOODED_FRAMES`] of `patch`, in blocks of `N` frames, given `events`
-/// under `capacity`, dropping past it and deferring nothing.
-fn flood_report<const N: usize>(patch: &Patch, events: &[HostEvent], capacity: u32) -> EventReport {
+/// The test registry with the flood.
+fn flood_specs() -> Vec<Spec> {
     let mut specs = registry().to_vec();
     specs.push(Spec::new(ObjectSpec::new::<Flood, 0>(
         "flood~",
@@ -1890,9 +1891,15 @@ fn flood_report<const N: usize>(patch: &Patch, events: &[HostEvent], capacity: u
         &[],
         AlgorithmVersion::FIRST,
     )));
+    specs
+}
+
+/// The report of [`FLOODED_FRAMES`] of `patch`, in blocks of `N` frames, given `events`
+/// under `capacity`, dropping past it and deferring nothing.
+fn flood_report<const N: usize>(patch: &Patch, events: &[HostEvent], capacity: u32) -> EventReport {
     let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64, N>>, N> = Plan::build_with(
         patch,
-        &specs,
+        &flood_specs(),
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         Delivery::of(EventCapacity::Fixed(capacity), EventOverflow::Drop, 0),
@@ -2220,4 +2227,57 @@ fn reports_the_first_stop_with_its_box_its_block_and_its_refusal_for_every_kind(
             "kind {kind}"
         );
     }
+}
+
+/// The bytes the delivery of 64 floods reserves at `hz` and the default delivery, each cabled
+/// to the next four, or its refusal.
+fn relays_at(hz: u32) -> Result<u64, CoreError> {
+    let nodes = (1..=64)
+        .map(|id| Node {
+            id: NodeId(id),
+            kind: String::from("flood~"),
+            params: BTreeMap::new(),
+        })
+        .collect();
+    let mut cables = Vec::new();
+    for from in 1..=64_u32 {
+        for to in from.saturating_add(1)..=from.saturating_add(4).min(64) {
+            cables.push(Connection {
+                from: NodeId(from),
+                outlet: 0,
+                to: NodeId(to),
+                inlet: Inlet::Port(0),
+            });
+        }
+    }
+    Plan::<Binary64, Box<dyn BoxInstance<Binary64>>>::build_with(
+        &Patch::new(nodes, cables)?,
+        &flood_specs(),
+        SampleRate::new(hz)?,
+        crate::ExecutionMode::Offline,
+        Delivery::default(),
+    )
+    .map(|plan| plan.event_bytes())
+}
+
+#[test]
+fn refuses_a_delivery_past_its_memory_budget_before_reserving_it() {
+    // Worked by hand (finding C06 of the deep review of block 4 part 3): 64 floods (2 events
+    // for each received, 1 of their own), each cabled to the next four, 246 cables, at the
+    // engine block of 64 frames. Their worst case saturates, so the capacity is the
+    // ceiling's 1,024. Down the cables, 3 * 246 for the host's events and their own, and
+    // the capacity once, for the widest reached box, 2 * 4 * 1,024: 8,930. 64 inlets; a
+    // chain of 63 cables, a path of 64 entries; a room of (2 * 1,025 + 1) * 64 sends.
+    assert_eq!(BLOCK_SIZE, 64, "the block below");
+    // At 48 kHz, a backlog of 1,024 * 48: a pool of (64 + 8,930) * 64 + 49,152 = 624,768, an
+    // arena of 2 * 624,768 + 49,152 * 64 = 4,395,264, so 2 * 4,395,264 * 24
+    // + 624,768 * 122 + 3 * 49,152 * 32 + 64 * 16 + 131,264 * 40 + 64 * 16 + 64 * 12 bytes.
+    assert_eq!(relays_at(48_000), Ok(297_166_336), "within the budget");
+    // At 384 kHz, a backlog of 1,024 * 384 = 393,216: a pool of 968,832, an arena of
+    // 27,103,488, past the budget of 2^30 bytes, refused before anything is reserved.
+    assert_eq!(
+        relays_at(384_000),
+        Err(CoreError::EventMemoryPastBudget(1_462_167_040)),
+        "past the budget"
+    );
 }

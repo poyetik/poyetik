@@ -9,6 +9,29 @@ use super::CoreError;
 use crate::{Connection, Inlet, NodeId, PortKind};
 
 #[test]
+fn describes_every_error_of_a_delivery() {
+    let cases = [
+        (
+            CoreError::CapacityPastLimit(70_000),
+            "a frame's capacity of 70000 box events is past its range, at most 65535",
+        ),
+        (
+            CoreError::DeferralPastLimit(2_000_000),
+            "a deferral of 2000000 microseconds is past its range, at most 1000000",
+        ),
+        (
+            CoreError::EventMemoryPastBudget(1_073_741_825),
+            "the delivery of events would reserve 1073741825 bytes, past its budget of 1073741824 bytes",
+        ),
+        (
+            CoreError::EventMemoryRefused(5_000),
+            "the memory refused the 5000 bytes of the delivery of events",
+        ),
+    ];
+    described(cases);
+}
+
+#[test]
 fn describes_every_error() {
     let cases = [
         (
@@ -30,14 +53,6 @@ fn describes_every_error() {
         (
             CoreError::RenderTooLong(9),
             "cannot render 9 frames: too long for memory",
-        ),
-        (
-            CoreError::CapacityPastLimit(70_000),
-            "a frame's capacity of 70000 box events is past its range, at most 65535",
-        ),
-        (
-            CoreError::DeferralPastLimit(2_000_000),
-            "a deferral of 2000000 microseconds is past its range, at most 1000000",
         ),
         (
             CoreError::UnknownObject {

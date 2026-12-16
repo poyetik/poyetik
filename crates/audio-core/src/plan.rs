@@ -672,7 +672,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             .map(|drive| drive.values().spec())
             .max_by_key(|spec| spec.params().len())
             .map(|spec| DrivenValues::scratch(spec, spec.params().len()));
-        let events = delivery_of(&specs, &order, &event_cables, delivery, (rate.hz(), N));
+        let events = delivery_of(&specs, &order, &event_cables, delivery, (rate.hz(), N))?;
         for (index, instance) in instances.iter_mut().enumerate() {
             instance.takes_events = events.as_ref().is_some_and(|queue| queue.takes(index));
         }

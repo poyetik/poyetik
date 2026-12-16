@@ -7,14 +7,15 @@ use core::cmp::Ordering;
 
 use super::{
     Admitted, Arena, Bounded, Delivery, EventCapacity, EventOverflow, EventReport, ITEM_BYTES,
-    Limits, QUEUED_EVENT_BYTES, QUEUED_EVENT_SIZE, Queued, admit, cause_of,
+    Limits, MOST_EVENT_BYTES, QUEUED_EVENT_BYTES, QUEUED_EVENT_SIZE, Queued, admit, cause_of,
+    filled, refused, room_for, within_budget,
 };
 use crate::host::Raw as _;
 use crate::{Binary64, CEILING_BYTES, Cause, Sent};
 
 #[test]
 fn orders_paths_by_their_steps_from_the_root() {
-    let mut arena = Arena::with_room(16);
+    let mut arena = Arena::with_room(16).expect("a room");
     let first = arena.host(0).expect("room");
     let second = arena.host(1).expect("room");
     let own = arena.own(0, 0).expect("room");
@@ -63,13 +64,13 @@ fn orders_paths_by_their_steps_from_the_root() {
 
 #[test]
 fn keeps_a_copied_path_s_order() {
-    let mut old = Arena::with_room(8);
+    let mut old = Arena::with_room(8).expect("a room");
     let root = old.host(3).expect("room");
     let one = old.sent(root, 1, 0).expect("room");
     let leaf = old.sent(one, 0, 2).expect("room");
-    let mut new = Arena::with_room(8);
+    let mut new = Arena::with_room(8).expect("a room");
     let copy = new
-        .copied(&old, leaf, &mut Bounded::with_room(3))
+        .copied(&old, leaf, &mut Bounded::with_room(3).expect("a room"))
         .expect("room");
     let other = new.host(3).expect("room");
     let below = new.sent(other, 1, 0).expect("room");
@@ -95,22 +96,22 @@ fn keeps_a_copied_path_s_order() {
 
 #[test]
 fn refuses_an_entry_past_its_room() {
-    let mut arena = Arena::with_room(2);
+    let mut arena = Arena::with_room(2).expect("a room");
     let root = arena.host(0).expect("room");
     assert!(arena.sent(root, 0, 0).is_some(), "the second");
     assert_eq!(arena.sent(root, 0, 1), None, "the third");
     arena.clear();
     assert!(arena.host(0).is_some(), "room again once cleared");
-    let mut small = Arena::with_room(1);
+    let mut small = Arena::with_room(1).expect("a room");
     assert_eq!(
         small
-            .copied(&arena, 0, &mut Bounded::with_room(1))
+            .copied(&arena, 0, &mut Bounded::with_room(1).expect("a room"))
             .map(|_| ()),
         Some(()),
         "a root copied"
     );
     assert_eq!(
-        small.copied(&arena, 0, &mut Bounded::with_room(1)),
+        small.copied(&arena, 0, &mut Bounded::with_room(1).expect("a room")),
         None,
         "no room for a second"
     );
@@ -251,7 +252,7 @@ fn counts_a_deferral_past_a_u16_so_that_its_root_s_frame_stays_known() {
     // deferred once more counts 65,536, never stuck at 65,535, so that its frame less its
     // deferrals keeps naming its root's frame and the order of a frame's events stays total
     // (finding C08 of the deep review of block 4 part 3).
-    let mut arena = Arena::with_room(4);
+    let mut arena = Arena::with_room(4).expect("a room");
     let path = arena.host(0).expect("room");
     let deferred = Queued {
         zeros: u16::MAX.into(),
@@ -273,7 +274,7 @@ fn counts_a_deferral_past_a_u16_so_that_its_root_s_frame_stays_known() {
 
 #[test]
 fn defers_past_the_capacity_to_the_next_frame_first() {
-    let mut arena = Arena::with_room(16);
+    let mut arena = Arena::with_room(16).expect("a room");
     let paths: Vec<u32> = (0..4)
         .map(|place| arena.host(place).expect("room"))
         .collect();
@@ -302,7 +303,7 @@ fn defers_past_the_capacity_to_the_next_frame_first() {
 
 #[test]
 fn drops_past_the_capacity_when_the_patch_says_so() {
-    let mut arena = Arena::with_room(16);
+    let mut arena = Arena::with_room(16).expect("a room");
     let paths: Vec<u32> = (0..3)
         .map(|place| arena.host(place).expect("room"))
         .collect();
@@ -324,7 +325,7 @@ fn drops_past_the_capacity_when_the_patch_says_so() {
 
 #[test]
 fn counts_no_host_event_against_the_capacity() {
-    let mut arena = Arena::with_room(16);
+    let mut arena = Arena::with_room(16).expect("a room");
     let paths: Vec<u32> = (0..3)
         .map(|place| arena.host(place).expect("room"))
         .collect();
@@ -354,7 +355,7 @@ fn counts_no_host_event_against_the_capacity() {
 
 #[test]
 fn merges_the_deferred_with_a_frame_s_own_in_order() {
-    let mut arena = Arena::with_room(16);
+    let mut arena = Arena::with_room(16).expect("a room");
     let paths: Vec<u32> = (0..4)
         .map(|place| arena.host(place).expect("room"))
         .collect();
@@ -382,7 +383,7 @@ fn merges_the_deferred_with_a_frame_s_own_in_order() {
 
 /// Host paths 0 to 7, in an arena of their own.
 fn host_paths() -> (Arena, Vec<u32>) {
-    let mut arena = Arena::with_room(16);
+    let mut arena = Arena::with_room(16).expect("a room");
     let paths = (0..8)
         .map(|place| arena.host(place).expect("room"))
         .collect();
@@ -494,7 +495,7 @@ fn counts_the_backlog_of_a_frame_with_the_deferrals_of_earlier_boxes() {
 
 #[test]
 fn takes_an_answer_s_cause_from_its_arrival_and_an_emission_s_from_its_box() {
-    let mut arena = Arena::with_room(8);
+    let mut arena = Arena::with_room(8).expect("a room");
     let host = arena.host(0).expect("room");
     let sent = |cause| Sent {
         cause,
@@ -528,7 +529,7 @@ fn takes_an_answer_s_cause_from_its_arrival_and_an_emission_s_from_its_box() {
 #[test]
 fn an_arena_s_room_is_what_it_was_built_with_not_its_capacity() {
     // An allocator may give more than asked (`Vec::with_capacity`): the room stays as asked.
-    let mut arena = Arena::with_room(4);
+    let mut arena = Arena::with_room(4).expect("a room");
     arena.entries.items.reserve(16);
     let made: Vec<Option<u32>> = (0..5).map(|place| arena.host(place)).collect();
     assert_eq!(made, [Some(0), Some(1), Some(2), Some(3), None]);
@@ -536,7 +537,7 @@ fn an_arena_s_room_is_what_it_was_built_with_not_its_capacity() {
 
 #[test]
 fn holds_the_room_it_was_built_with_and_makes_an_item_only_for_it() {
-    let mut bounded: Bounded<u8> = Bounded::with_room(2);
+    let mut bounded: Bounded<u8> = Bounded::with_room(2).expect("a room");
     bounded.items.reserve(16);
     let mut made = 0_u8;
     let pushed: Vec<bool> = (0..3_u8)
@@ -553,7 +554,7 @@ fn holds_the_room_it_was_built_with_and_makes_an_item_only_for_it() {
         "nothing made past the room"
     );
     // An item not made takes no room.
-    let mut one: Bounded<u8> = Bounded::with_room(1);
+    let mut one: Bounded<u8> = Bounded::with_room(1).expect("a room");
     assert!(!one.push_with(|| None), "not made");
     assert!(one.push_with(|| Some(7)), "the room still free");
     assert_eq!(one.get(0), Some(&7));
@@ -594,7 +595,7 @@ fn counts_each_item_at_its_size_on_a_target_of_64_bit_pointers() {
 
 /// An arena holding one path of `length` entries, a root then sends, and its leaf.
 fn chain_of(length: u32) -> (Arena, u32) {
-    let mut arena = Arena::with_room(usize::try_from(length).expect("a length"));
+    let mut arena = Arena::with_room(usize::try_from(length).expect("a length")).expect("a room");
     let mut leaf = arena.host(7).expect("room");
     for place in 1..length {
         leaf = arena
@@ -610,17 +611,17 @@ fn copies_a_path_as_long_as_its_scratch_and_none_longer_untouched() {
     // longest path, then made root first (finding C22 of the deep review of block 4 part 3):
     // a path of that length is copied whole, entry by entry, and one longer makes nothing.
     let (old, leaf) = chain_of(40);
-    let mut new = Arena::with_room(40);
+    let mut new = Arena::with_room(40).expect("a room");
     let copy = new
-        .copied(&old, leaf, &mut Bounded::with_room(40))
+        .copied(&old, leaf, &mut Bounded::with_room(40).expect("a room"))
         .expect("a path of the scratch's length");
     assert_eq!(copy, 39, "its leaf last");
     for index in 0..40 {
         assert_eq!(new.entry(index), old.entry(index), "entry {index} copied");
     }
-    let mut untouched = Arena::with_room(40);
+    let mut untouched = Arena::with_room(40).expect("a room");
     assert_eq!(
-        untouched.copied(&old, leaf, &mut Bounded::with_room(39)),
+        untouched.copied(&old, leaf, &mut Bounded::with_room(39).expect("a room")),
         None,
         "one step past the scratch"
     );
@@ -630,16 +631,53 @@ fn copies_a_path_as_long_as_its_scratch_and_none_longer_untouched() {
 #[test]
 fn copies_a_path_into_an_arena_full_at_its_last_step_and_none_past() {
     let (old, leaf) = chain_of(12);
-    let mut exact = Arena::with_room(12);
+    let mut exact = Arena::with_room(12).expect("a room");
     assert_eq!(
-        exact.copied(&old, leaf, &mut Bounded::with_room(12)),
+        exact.copied(&old, leaf, &mut Bounded::with_room(12).expect("a room")),
         Some(11),
         "room for every step"
     );
-    let mut short = Arena::with_room(11);
+    let mut short = Arena::with_room(11).expect("a room");
     assert_eq!(
-        short.copied(&old, leaf, &mut Bounded::with_room(12)),
+        short.copied(&old, leaf, &mut Bounded::with_room(12).expect("a room")),
         None,
         "no room for the leaf"
     );
+}
+
+#[test]
+fn takes_a_reservation_at_its_budget_and_refuses_one_byte_past_it() {
+    assert_eq!(MOST_EVENT_BYTES, 1_073_741_824, "a quarter of 4 GiB");
+    assert_eq!(within_budget(1_073_741_824), Ok(1_073_741_824));
+    assert_eq!(
+        within_budget(1_073_741_825),
+        Err(crate::CoreError::EventMemoryPastBudget(1_073_741_825))
+    );
+    assert_eq!(within_budget(0), Ok(0));
+}
+
+#[test]
+fn tells_a_room_the_allocator_refuses_by_the_bytes_of_the_delivery() {
+    // A room no allocator grants: its refusal names the delivery's bytes, never the room's.
+    let refusal = Vec::<u64>::new()
+        .try_reserve_exact(usize::MAX)
+        .expect_err("a room past the address space");
+    assert_eq!(
+        refused(5_000)(refusal),
+        crate::CoreError::EventMemoryRefused(5_000)
+    );
+}
+
+#[test]
+fn reserves_each_room_it_is_asked_before_the_plan_runs() {
+    // A room reserved when the plan is built, so that the audio thread never grows it: empty,
+    // of room for every item asked, or filled with as many copies as asked.
+    let mut room = room_for::<u64>(9).expect("a small room");
+    assert!(room.is_empty(), "nothing in it");
+    // Nine pushes into a room for nine never move it, which an empty vector's growth would.
+    let reserved = room.as_ptr();
+    room.extend(0..9);
+    assert_eq!(room.as_ptr(), reserved, "grown, never reserved");
+    assert_eq!(filled(3, 7_u8), Ok(vec![7, 7, 7]));
+    assert_eq!(filled(0, 7_u8), Ok(Vec::new()));
 }

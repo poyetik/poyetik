@@ -15,6 +15,7 @@
 
 #![cfg_attr(not(test), forbid(clippy::arithmetic_side_effects))]
 
+use alloc::collections::TryReserveError;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
@@ -36,6 +37,17 @@ pub const CEILING_BYTES: u32 = 32 * 1024;
 /// The default maximum deferral, in microseconds (decision 4): a design margin below the
 /// jitter found to degrade musicians' ratings and timing.
 pub const MAXIMUM_DEFERRAL_MICROSECONDS: u32 = 1_000;
+
+/// The most bytes a plan's delivery of events may reserve.
+///
+/// They are counted at the largest size each of its items takes on any target
+/// ([`crate::Plan::event_bytes`]), so that a patch loads or is refused alike everywhere: a
+/// plan past it is refused ([`crate::CoreError::EventMemoryPastBudget`]) before anything is
+/// reserved. A quarter of
+/// the 4 GiB a 32-bit WebAssembly memory can address, so that the delivery never takes the
+/// whole of a module's memory; provisional (decision 4, decided 2026-12-15), settled by
+/// #24 step 320.
+pub const MOST_EVENT_BYTES: u64 = 1 << 30;
 
 /// The largest capacity a frame may be set to, in box events (decision 4, decided
 /// 2026-12-15): a plan refuses one past it ([`crate::CoreError::CapacityPastLimit`]).
@@ -241,11 +253,15 @@ pub(crate) struct Bounded<T> {
 
 impl<T> Bounded<T> {
     /// A buffer of room for `room` items.
-    pub(crate) fn with_room(room: usize) -> Self {
-        Self {
-            items: Vec::with_capacity(room),
+    ///
+    /// # Errors
+    ///
+    /// The allocator's refusal of the room.
+    pub(crate) fn with_room(room: usize) -> Result<Self, TryReserveError> {
+        Ok(Self {
+            items: room_for(room)?,
             room: u64::try_from(room).unwrap_or(u64::MAX),
-        }
+        })
     }
 
     /// Whether it can take one more item.
@@ -292,10 +308,14 @@ pub(crate) struct Arena {
 
 impl Arena {
     /// An arena of room for `room` entries.
-    pub(crate) fn with_room(room: usize) -> Self {
-        Self {
-            entries: Bounded::with_room(room),
-        }
+    ///
+    /// # Errors
+    ///
+    /// The allocator's refusal of the room.
+    pub(crate) fn with_room(room: usize) -> Result<Self, TryReserveError> {
+        Ok(Self {
+            entries: Bounded::with_room(room)?,
+        })
     }
 
     /// Forgets every entry, keeping the room.
@@ -525,6 +545,46 @@ fn reservation(
         .saturating_add(room.saturating_mul(items.sent))
         .saturating_add(ports.saturating_mul(items.taken))
         .saturating_add(depth.saturating_mul(items.step))
+}
+
+/// An empty vector of room for `room` items, reserved exactly.
+///
+/// # Errors
+///
+/// The allocator's refusal of the room.
+fn room_for<T>(room: usize) -> Result<Vec<T>, TryReserveError> {
+    let mut items = Vec::new();
+    items.try_reserve_exact(room)?;
+    Ok(items)
+}
+
+/// A vector of `count` copies of `value`, reserved exactly.
+///
+/// # Errors
+///
+/// The allocator's refusal of the room.
+fn filled<T: Clone>(count: usize, value: T) -> Result<Vec<T>, TryReserveError> {
+    let mut items = room_for(count)?;
+    items.resize(count, value);
+    Ok(items)
+}
+
+/// The bytes `reserved` a delivery reserves, when they are within [`MOST_EVENT_BYTES`].
+///
+/// # Errors
+///
+/// [`crate::CoreError::EventMemoryPastBudget`] past it.
+const fn within_budget(reserved: u64) -> Result<u64, crate::CoreError> {
+    if reserved > MOST_EVENT_BYTES {
+        Err(crate::CoreError::EventMemoryPastBudget(reserved))
+    } else {
+        Ok(reserved)
+    }
+}
+
+/// The error of a delivery of `bytes` the allocator refused.
+const fn refused(bytes: u64) -> impl Fn(TryReserveError) -> crate::CoreError {
+    move |_| crate::CoreError::EventMemoryRefused(bytes)
 }
 
 /// What the boxes of a delivery send at most at a frame, and how long a path grows
@@ -797,12 +857,18 @@ pub(crate) struct Events {
 impl Events {
     /// The delivery of a plan of `boxes`, each frame of a block of `frames` frames admitting
     /// `limits`, room being made for `inlets` host events per frame.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::CoreError::EventMemoryPastBudget`] when its buffers would take more than
+    /// [`MOST_EVENT_BYTES`], checked before any is reserved, and
+    /// [`crate::CoreError::EventMemoryRefused`] when the allocator refuses one of them.
     pub(crate) fn of(
         mut boxes: Vec<Option<EventBox>>,
         limits: Limits,
         frames: usize,
         inlets: u64,
-    ) -> Self {
+    ) -> Result<Self, crate::CoreError> {
         let mut ports = 0_usize;
         for event_box in boxes.iter_mut().flatten() {
             event_box.first = ports;
@@ -847,31 +913,32 @@ impl Events {
             wide(backlog),
             (frames_u64, wide(room), wide(ports), wide(depth)),
         );
-        Self {
+        let refusal = refused(within_budget(reserved)?);
+        Ok(Self {
             limits,
             report: EventReport::default(),
             boxes,
-            arena: Arena::with_room(arena),
-            spare: Arena::with_room(arena),
-            pending: Bounded::with_room(pool),
-            carried: Vec::with_capacity(backlog),
-            mine: Vec::with_capacity(pool),
-            later: Vec::with_capacity(backlog),
-            next: Vec::with_capacity(backlog),
+            arena: Arena::with_room(arena).map_err(&refusal)?,
+            spare: Arena::with_room(arena).map_err(&refusal)?,
+            pending: Bounded::with_room(pool).map_err(&refusal)?,
+            carried: room_for(backlog).map_err(&refusal)?,
+            mine: room_for(pool).map_err(&refusal)?,
+            later: room_for(backlog).map_err(&refusal)?,
+            next: room_for(backlog).map_err(&refusal)?,
             admitted: Admitted {
-                arrivals: Vec::with_capacity(pool),
-                causes: Vec::with_capacity(pool),
+                arrivals: room_for(pool).map_err(&refusal)?,
+                causes: room_for(pool).map_err(&refusal)?,
             },
-            params: Vec::with_capacity(pool),
+            params: room_for(pool).map_err(&refusal)?,
             gathered: None,
-            counts: alloc::vec![(0, 0); frames],
-            room: alloc::vec![Sent::UNWRITTEN; room],
-            answers: alloc::vec![0; pool],
+            counts: filled(frames, (0, 0)).map_err(&refusal)?,
+            room: filled(room, Sent::UNWRITTEN).map_err(&refusal)?,
+            answers: filled(pool, 0).map_err(&refusal)?,
             places: Vec::new(),
-            taken: alloc::vec![None; ports],
-            steps: Bounded::with_room(depth),
+            taken: filled(ports, None).map_err(&refusal)?,
+            steps: Bounded::with_room(depth).map_err(&refusal)?,
             reserved,
-        }
+        })
     }
 
     /// What `boxes` send at most at a frame, each and down their cables together, and the
@@ -1315,6 +1382,11 @@ pub(crate) fn reach(ports: usize, inlet: u16) -> crate::Reach {
 /// canonical cable order), each frame of a block of `frames` frames at `hz` admitting what
 /// `delivery` sets; none when no box takes or sends events, which then costs nothing.
 ///
+/// # Errors
+///
+/// What [`Events::of`] refuses: a delivery past [`MOST_EVENT_BYTES`], or memory the
+/// allocator refuses.
+///
 /// The capacity is taken from the worst case of the boxes' declarations (decision 4,
 /// [`crate::worst_case`]), each event inlet counted as receiving one host event per frame
 /// until the control boundary's quota bounds the host's (#12 step 17).
@@ -1324,7 +1396,7 @@ pub(crate) fn delivery_of(
     cables: &[EventCable],
     delivery: Delivery,
     (hz, frames): (u32, usize),
-) -> Option<Events> {
+) -> Result<Option<Events>, crate::CoreError> {
     let eventful = |spec: &crate::Spec| {
         spec.inlets()
             .iter()
@@ -1333,7 +1405,7 @@ pub(crate) fn delivery_of(
     };
     // The plan gives no box type when it has no event port: no delivery, nothing paid.
     if specs.is_empty() {
-        return None;
+        return Ok(None);
     }
     let mut places: Vec<(crate::NodeId, u32)> = order.iter().copied().zip(0_u32..).collect();
     places.sort_unstable();
@@ -1420,11 +1492,11 @@ pub(crate) fn delivery_of(
         deferral,
         backlog: u64::from(capacity).saturating_mul(deferral),
     };
-    let mut events = Events::of(boxes, limits, frames, inlets);
+    let mut events = Events::of(boxes, limits, frames, inlets)?;
     events.report.capacity = capacity;
     events.report.worst_case = worst;
     events.places = places;
-    Some(events)
+    Ok(Some(events))
 }
 #[cfg(test)]
 #[path = "delivery_tests.rs"]

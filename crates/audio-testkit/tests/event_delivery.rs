@@ -32,7 +32,7 @@ mod tests {
         Cable, Event, LEVEL, Limit, Overflow, Received, TestBox, Trace, limited, relayed,
     };
     use audio_testkit::runner::runner;
-    use audio_testkit::{heap_operations_during, sample_of as of};
+    use audio_testkit::{heap_bytes_during, heap_operations_during, sample_of as of};
     use proptest::collection::vec;
     use proptest::strategy::Strategy;
     use proptest::test_runner::TestCaseError;
@@ -627,6 +627,68 @@ mod tests {
             report.refused > 0,
             caught,
         ))
+    }
+
+    /// The reservation `boxes` make deferring at most a millisecond under `capacity`, as the
+    /// plan reports it, and the bytes its build kept on the heap.
+    fn kept<const N: usize>(
+        boxes: &[TestBox],
+        capacity: u32,
+    ) -> Result<(u64, usize), TestCaseError> {
+        let patch = patch(boxes);
+        let specs = [Spec::clone(&RELAY), Spec::clone(&TAPS)];
+        let rate = SampleRate::new(HZ).map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let delivery = Delivery::of(EventCapacity::Fixed(capacity), EventOverflow::Defer, 1_000);
+        let (plan, bytes) = heap_bytes_during(|| {
+            Plan::<Binary64, Box<dyn BoxInstance<Binary64, N>>, N>::build_with(
+                &patch,
+                &specs,
+                rate,
+                audio_core::ExecutionMode::Offline,
+                delivery,
+            )
+        })
+        .map_err(|error| TestCaseError::fail(format!("{error:?}")))?;
+        let plan = plan.map_err(|error| TestCaseError::fail(error.to_string()))?;
+        Ok((plan.event_bytes(), bytes))
+    }
+
+    /// The memory of a plan's delivery (finding C06 of the deep review of block 4 part 3): two
+    /// builds of one graph under two capacities keep on the heap exactly the difference of the
+    /// bytes their plans report, at every engine block, so that the report counts every buffer
+    /// that grows with the capacity at its size on this 64-bit host, and each is within the
+    /// budget. Refuses a buffer left out of the count, or counted at another size.
+    #[test]
+    fn keeps_on_the_heap_the_bytes_its_delivery_reports_at_every_capacity() {
+        let varied = core::cell::Cell::new(0_u32);
+        let mut runner = runner(256);
+        let result = runner.run(&(cases(48), 1..=4_u32), |((boxes, _, one, _, _), other)| {
+            for (reported, bytes) in [
+                (kept::<16>(&boxes, one)?, kept::<16>(&boxes, other)?),
+                (kept::<64>(&boxes, one)?, kept::<64>(&boxes, other)?),
+            ]
+            .map(|((first, first_bytes), (second, second_bytes))| {
+                (
+                    i128::from(second) - i128::from(first),
+                    i128::try_from(second_bytes).unwrap_or(i128::MAX)
+                        - i128::try_from(first_bytes).unwrap_or(i128::MAX),
+                )
+            }) {
+                proptest::prop_assert_eq!(bytes, reported, "kept and reported apart");
+            }
+            for (reported, _) in [kept::<16>(&boxes, one)?, kept::<64>(&boxes, other)?] {
+                proptest::prop_assert!(reported <= audio_core::MOST_EVENT_BYTES);
+            }
+            varied.set(varied.get().saturating_add(u32::from(one != other)));
+            Ok(())
+        });
+        assert_eq!(result.map_err(|error| error.to_string()), Ok(()));
+        // The control: most cases compare two capacities, whose reservations differ.
+        assert!(
+            varied.get() >= 128,
+            "{} cases of two capacities",
+            varied.get()
+        );
     }
 
     #[test]

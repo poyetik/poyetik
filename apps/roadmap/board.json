@@ -1921,6 +1921,10 @@
         {
           "title": "Prove a series by mutation at its tip: each review of the unviable register lands no later than the series' last commit, and the review checklist names the commits whose own run was red and why",
           "done": false
+        },
+        {
+          "title": "Settle the memory budget of a plan's delivery of events, provisionally a quarter of wasm32's address space (1 GiB, audio_core::MOST_EVENT_BYTES), from the reservations of real event patches at every rate and engine block, before #3 step 8",
+          "done": false
         }
       ]
     },
