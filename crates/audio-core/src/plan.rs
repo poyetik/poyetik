@@ -16,7 +16,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::iter;
 
-use crate::delivery::{Delivery, EventCable, EventReport, Events, HostEvent, delivery_of};
+use crate::delivery::{
+    Delivery, EventCable, EventReport, Events, Gathered, HostEvent, delivery_of,
+};
 use crate::drive::{Change, Drive, EventQuantum, ParamEvent, ParamRef};
 use crate::math::{Lanes, add_two, sum_blocks};
 use crate::object::signals_before;
@@ -947,14 +949,15 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
                 let given = instance.inputs.as_chunks::<N>().0;
                 // A box that takes or sends events runs its event bodies, through the
                 // delivery; any other, its own bodies, which pay nothing for events.
-                let mut delivery = instance
+                let delivery = instance
                     .takes_events
                     .then_some(&mut self.events)
                     .and_then(Option::as_mut);
-                let params = gathered(delivery.as_deref_mut(), index, start, N);
+                let gathered = gathered(delivery, index, start, N);
+                let params = params_of(gathered.as_ref());
                 let Some(drive) = instance.drive.as_mut() else {
                     // A box without parameters: its steady body, unchecked.
-                    processed(delivery, (index, start), &mut instance.object, given, slots);
+                    processed(gathered, start, &mut instance.object, given, slots);
                     continue;
                 };
                 drive.touch_by(params);
@@ -975,8 +978,8 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
                 if let Some(scratch) = driven {
                     // Values of the box's own type, as many as its parameters: taken.
                     driven_by(
-                        delivery,
-                        (index, start),
+                        gathered,
+                        start,
                         &mut instance.object,
                         (given, slots),
                         scratch,
@@ -986,7 +989,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
                         // Values of the box's own type: taken.
                         let _taken: bool = instance.object.receive(values);
                     }
-                    processed(delivery, (index, start), &mut instance.object, given, slots);
+                    processed(gathered, start, &mut instance.object, given, slots);
                 }
             }
         }
@@ -1009,35 +1012,42 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     }
 }
 
-/// The events into the parameters of the box at `index` in execution order for the block of
-/// `frames` frames from `start`, its events gathered through `delivery` when it takes or
-/// sends events ([`Events::gather_block`]), else none. Not generic, so that its coverage is
-/// the event tests' (#24 step 87). Inlined into the block, where its test of `delivery` is
-/// the one the block makes.
+/// The box at `index` in execution order gathered for the block of `frames` frames from
+/// `start` through `delivery` when it takes or sends events ([`Events::gather_block`]), which
+/// alone runs it through the delivery, else none. Not generic, so that its coverage is the
+/// event tests' (#24 step 87). Inlined into the block, where its test of `delivery` is the
+/// one the block makes.
 #[inline]
 fn gathered(
     delivery: Option<&mut Events>,
     index: usize,
     start: u64,
     frames: usize,
-) -> &[ParamEvent] {
-    delivery.map_or(&[], |queue| queue.gather_block(index, start, frames))
+) -> Option<Gathered<'_>> {
+    delivery.and_then(|queue| queue.gather_block(index, start, frames))
 }
 
-/// Runs `object`, the box at `index` in execution order, for the block from `start`: through
-/// `delivery` by its event body when it takes or sends events, else by its own body. Inlined
-/// into the block, which it changes in nothing, and a function of its own so that its
-/// coverage is the event tests' (#24 step 87).
+/// The events into the parameters of the box `gathered`, none for a box not gathered. Not
+/// generic, as [`gathered`].
+#[inline]
+fn params_of<'events>(gathered: Option<&'events Gathered<'_>>) -> &'events [ParamEvent] {
+    gathered.map_or(&[], Gathered::params)
+}
+
+/// Runs `object` for the block from `start`: through the delivery by its event body when it
+/// was `gathered`, it alone, else by its own body. Inlined into the block, which it changes
+/// in nothing, and a function of its own so that its coverage is the event tests' (#24 step
+/// 87).
 #[inline]
 fn processed<S: Sample, I: Dispatch<S, N>, const N: usize>(
-    delivery: Option<&mut Events>,
-    (index, start): (usize, u64),
+    gathered: Option<Gathered<'_>>,
+    start: u64,
     object: &mut I,
     given: &[Block<S, N>],
     slots: &mut [Block<S, N>],
 ) {
-    match delivery {
-        Some(queue) => queue.process((index, start), object, given, slots),
+    match gathered {
+        Some(gathered) => gathered.process(start, object, given, slots),
         None => object.process(given, slots),
     }
 }
@@ -1045,14 +1055,14 @@ fn processed<S: Sample, I: Dispatch<S, N>, const N: usize>(
 /// Runs `object` as [`processed`] does, by its driven bodies with `values`.
 #[inline]
 fn driven_by<S: Sample, I: Dispatch<S, N>, const N: usize>(
-    delivery: Option<&mut Events>,
-    (index, start): (usize, u64),
+    gathered: Option<Gathered<'_>>,
+    start: u64,
     object: &mut I,
     (given, slots): (&[Block<S, N>], &mut [Block<S, N>]),
     values: &DrivenValues<N>,
 ) {
-    match delivery {
-        Some(queue) => queue.run_driven((index, start), object, given, slots, values),
+    match gathered {
+        Some(gathered) => gathered.run_driven(start, object, given, slots, values),
         None => {
             // Values of the box's own type, as many as its parameters: taken.
             let _taken: bool = object.run_driven(given, slots, values);

@@ -910,21 +910,61 @@ fn overloads_what_it_carries_past_the_next_block_s_room() {
     }
 }
 
+/// The place in execution order of the box `id` of `plan`.
+fn place_of(plan: &Plan<Binary64, Box<dyn BoxInstance<Binary64>>>, id: u32) -> usize {
+    plan.execution_order()
+        .position(|node| node == NodeId(id))
+        .expect("a box of the plan")
+}
+
 #[test]
-fn runs_no_box_that_takes_and_sends_no_event() {
+fn gathers_no_box_that_takes_and_sends_no_event() {
+    // No box gathered, so none the delivery could run: the output box runs its own bodies.
     let mut plan = plan(Delivery::default());
-    let mut ran = false;
-    // The output box, by its place in execution order.
-    let place = plan
-        .execution_order()
-        .position(|node| node == NodeId(3))
-        .and_then(|place| u32::try_from(place).ok())
-        .expect("the output box");
-    let events = delivery(&mut plan);
-    let index = usize::try_from(place).expect("a place");
-    assert_eq!(events.gather_block(index, 0, BLOCK_SIZE), &[]);
-    events.run::<BLOCK_SIZE>(place, 0, |_, _| ran = true);
-    assert!(!ran, "not run");
+    let index = place_of(&plan, 3);
+    let gathered = delivery(&mut plan).gather_block(index, 0, BLOCK_SIZE);
+    assert!(gathered.is_none(), "gathered: {gathered:?}");
+}
+
+#[test]
+fn runs_a_gathered_box_with_its_own_events_and_routes_what_it_sends_as_its_own() {
+    // A box runs through the delivery only as gathered, consumed by its run, so that it runs
+    // with its own events and its sends leave from its own place (finding C80 of the deep
+    // review of block 4 part 3): the sink, gathered first, has nothing; the tally gets the
+    // host's event at frame 5 and answers it, and the sink, gathered again, gets the answer
+    // down the tally's cable.
+    let mut plan = plan(Delivery::default());
+    let (tally, sink) = (place_of(&plan, 1), place_of(&plan, 2));
+    let queue = delivery(&mut plan);
+    queue.open((0, EventQuantum::FRAME), &[host(5, 1, 0, 1.0)]);
+    let mut heard = Vec::new();
+    let mut hear = |events: &mut crate::delivery::Events, place: usize| {
+        let gathered = events
+            .gather_block(place, 0, BLOCK_SIZE)
+            .expect("an event box");
+        gathered.run::<BLOCK_SIZE>(0, |arrivals, outbox| {
+            heard.push((
+                place,
+                arrivals
+                    .iter()
+                    .copied()
+                    .map(Arrival::offset)
+                    .collect::<Vec<_>>(),
+            ));
+            for arrival in arrivals.iter().filter(|_| place == tally) {
+                let answer =
+                    outbox.send(arrival.offset(), 1, Binary64::new(1.0), Cause::Received(0));
+                assert_eq!(answer, Ok(()), "answered at {}", arrival.offset());
+            }
+        });
+    };
+    hear(queue, sink);
+    hear(queue, tally);
+    hear(queue, sink);
+    assert_eq!(
+        heard,
+        vec![(sink, vec![]), (tally, vec![5]), (sink, vec![5])]
+    );
 }
 
 #[test]

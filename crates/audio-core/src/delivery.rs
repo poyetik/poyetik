@@ -830,9 +830,8 @@ pub(crate) struct Events {
     /// A box's events into its parameters, split from its arrivals (decision 4, "Events into
     /// a parameter").
     pub(crate) params: Vec<ParamEvent>,
-    /// The room of the sends of the box gathered last, until it runs: none when it takes and
-    /// sends no event.
-    pub(crate) gathered: Option<usize>,
+    /// The room of the sends of the box gathered last, which its [`Gathered`] runs with.
+    pub(crate) granted: usize,
     /// For each frame of the block, the box events it delivered so far, box by box, and those
     /// deferred from it.
     pub(crate) counts: Vec<(u64, u64)>,
@@ -930,7 +929,7 @@ impl Events {
                 causes: room_for(pool).map_err(&refusal)?,
             },
             params: room_for(pool).map_err(&refusal)?,
-            gathered: None,
+            granted: 0,
             counts: filled(frames, (0, 0)).map_err(&refusal)?,
             room: filled(room, Sent::UNWRITTEN).map_err(&refusal)?,
             answers: filled(pool, 0).map_err(&refusal)?,
@@ -1112,98 +1111,21 @@ impl Events {
         }
     }
 
-    /// Runs the box at `place` over the block from `start`: its events, gathered and admitted
-    /// before ([`Events::gather_block`]), given to `body` with an outbox of room for its
-    /// sends, and what it sent queued to the boxes its cables reach. A box that takes and
-    /// sends no event, or was not gathered, is not run here.
-    pub(crate) fn run<const N: usize>(
-        &mut self,
-        place: u32,
-        start: u64,
-        body: impl FnOnce(&[Arrival], &mut crate::Outbox<'_, N>),
-    ) {
-        // No branch here, where each body is an instantiation of its own: the gathering and
-        // the routing, which hold them, are not generic.
-        let room_len = self.gathered.take();
-        let event_box = self
-            .boxes
-            .get(usize::try_from(place).unwrap_or(usize::MAX))
-            .and_then(Option::as_ref);
-        let sent = room_len.zip(event_box).map(|(room_len, event_box)| {
-            let arrivals = &self.admitted.arrivals;
-            let room = self.room.get_mut(..room_len).unwrap_or_default();
-            let answered = arrivals.len().min(self.answers.len());
-            let answers = self.answers.get_mut(..answered).unwrap_or_default();
-            // What the box sent is read from the ledger the plan lent, never from the outbox
-            // its body may have replaced (finding C34 of the deep review of block 4 part 3).
-            let mut ledger = crate::Ledger::default();
-            let mut outbox = crate::Outbox::lent(
-                event_box.spec.outlets(),
-                event_box.declared,
-                arrivals.get(..answered).unwrap_or_default(),
-                room,
-                answers,
-                &mut ledger,
-            );
-            body(arrivals, &mut outbox);
-            (ledger.refused(), ledger.kept(), ledger.lost())
-        });
-        for told in Option::into_iter(sent) {
-            self.route(place, start, told);
-        }
-    }
-
-    /// Runs the box `object` at `index` in execution order for the block of `N` frames from
-    /// `start` by its event body ([`Object::process_events`]), on `inputs` into `outputs`. Out
-    /// of line and given scalars and slices only, which a call passes in registers: so that the
-    /// block of a plan pays no stack frame for a call it may never make.
-    #[inline(never)]
-    pub(crate) fn process<S: Sample, O: Object<S, N>, const N: usize>(
-        &mut self,
-        (index, start): (usize, u64),
-        object: &mut O,
-        inputs: &[Block<S, N>],
-        outputs: &mut [Block<S, N>],
-    ) {
-        let place = u32::try_from(index).unwrap_or(u32::MAX);
-        self.run::<N>(place, start, |arrivals, outbox| {
-            object.process_events(inputs, outputs, arrivals, outbox);
-        });
-    }
-
-    /// Runs the box `object` at `index` in execution order for the block of `N` frames from
-    /// `start` by its driven event body ([`BoxInstance::run_driven_events`]) with `values`, as
-    /// [`Events::process`] does.
-    #[inline(never)]
-    pub(crate) fn run_driven<S: Sample, O: BoxInstance<S, N>, const N: usize>(
-        &mut self,
-        (index, start): (usize, u64),
-        object: &mut O,
-        inputs: &[Block<S, N>],
-        outputs: &mut [Block<S, N>],
-        values: &DrivenValues<N>,
-    ) {
-        let place = u32::try_from(index).unwrap_or(u32::MAX);
-        self.run::<N>(place, start, |arrivals, outbox| {
-            // Values of the box's own type, as many as its parameters: taken.
-            let _taken: bool = object.run_driven_events(inputs, outputs, values, arrivals, outbox);
-        });
-    }
-
     /// Gathers and admits the events of the box at `index` in execution order for the block
-    /// of `frames` frames from `start`, before it runs ([`Events::run`]), and returns its
-    /// events into its parameters, split from those of its event inlets, which its event
-    /// bodies alone see: each its parameter's place, its absolute frame and its value, in
-    /// delivery order. Out of line, as [`Events::process`].
+    /// of `frames` frames from `start`, and splits its events into its parameters
+    /// ([`Gathered::params`]) from those of its event inlets, which its event bodies alone
+    /// see: the box gathered, which alone can run it ([`Gathered::process`]), or none for a
+    /// box that takes and sends no event, which runs its own bodies. Out of line, as
+    /// [`Gathered::process`].
     #[inline(never)]
     pub(crate) fn gather_block(
         &mut self,
         index: usize,
         start: u64,
         frames: usize,
-    ) -> &[ParamEvent] {
+    ) -> Option<Gathered<'_>> {
         let place = u32::try_from(index).unwrap_or(u32::MAX);
-        self.gathered = self.gather(place, (start, Self::end_of(start, frames)), frames);
+        self.granted = self.gather(place, (start, Self::end_of(start, frames)), frames)?;
         let ports = self
             .boxes
             .get(index)
@@ -1226,7 +1148,10 @@ impl Events {
             .map(|arrival| reach(ports, arrival.inlet()) == crate::Reach::Inlet);
         causes.retain(|_| ported.next().unwrap_or(true));
         arrivals.retain(|arrival| reach(ports, arrival.inlet()) == crate::Reach::Inlet);
-        &self.params
+        Some(Gathered {
+            events: self,
+            place,
+        })
     }
 
     /// The frame `frames` frames after `start`, the last one at most: a block's end.
@@ -1498,6 +1423,103 @@ pub(crate) fn delivery_of(
     events.places = places;
     Ok(Some(events))
 }
+
+/// A box's events gathered and admitted for its block ([`Events::gather_block`]), until it
+/// runs: the only way to run a box through the delivery, consumed by its run, so that a box
+/// runs only once gathered, and only with its own events, its own room and its own place
+/// (finding C80 of the deep review of block 4 part 3). Neither `Clone` nor `Copy`, its fields
+/// private: no other module can make one. Two scalars, which a call passes in registers.
+#[derive(Debug)]
+pub(crate) struct Gathered<'events> {
+    /// The delivery that gathered the box, held until it runs.
+    events: &'events mut Events,
+    /// The box's place in execution order.
+    place: u32,
+}
+
+impl Gathered<'_> {
+    /// The box's events into its parameters, split from its arrivals: each its parameter's
+    /// place, its absolute frame and its value, in delivery order.
+    pub(crate) fn params(&self) -> &[ParamEvent] {
+        &self.events.params
+    }
+
+    /// Runs the box over the block from `start`: its events given to `body` with an outbox of
+    /// the room gathered for its sends, and what it sent queued to the boxes its cables
+    /// reach.
+    pub(crate) fn run<const N: usize>(
+        self,
+        start: u64,
+        body: impl FnOnce(&[Arrival], &mut crate::Outbox<'_, N>),
+    ) {
+        // No branch here, where each body is an instantiation of its own: the gathering and
+        // the routing, which hold them, are not generic.
+        let Self { events, place } = self;
+        // Its box is an event box: gathered.
+        let event_box = events
+            .boxes
+            .get(usize::try_from(place).unwrap_or(usize::MAX))
+            .and_then(Option::as_ref);
+        let sent = event_box.map(|event_box| {
+            let arrivals = &events.admitted.arrivals;
+            let room = events.room.get_mut(..events.granted).unwrap_or_default();
+            let answered = arrivals.len().min(events.answers.len());
+            let answers = events.answers.get_mut(..answered).unwrap_or_default();
+            // What the box sent is read from the ledger the plan lent, never from the outbox
+            // its body may have replaced (finding C34 of the deep review of block 4 part 3).
+            let mut ledger = crate::Ledger::default();
+            let mut outbox = crate::Outbox::lent(
+                event_box.spec.outlets(),
+                event_box.declared,
+                arrivals.get(..answered).unwrap_or_default(),
+                room,
+                answers,
+                &mut ledger,
+            );
+            body(arrivals, &mut outbox);
+            (ledger.refused(), ledger.kept(), ledger.lost())
+        });
+        for told in Option::into_iter(sent) {
+            events.route(place, start, told);
+        }
+    }
+
+    /// Runs the box `object` gathered for the block of `N` frames from `start` by its event
+    /// body ([`Object::process_events`]), on `inputs` into `outputs`. Out of line and given
+    /// scalars and slices only, which a call passes in registers: so that the block of a plan
+    /// pays no stack frame for a call it may never make.
+    #[inline(never)]
+    pub(crate) fn process<S: Sample, O: Object<S, N>, const N: usize>(
+        self,
+        start: u64,
+        object: &mut O,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+    ) {
+        self.run::<N>(start, |arrivals, outbox| {
+            object.process_events(inputs, outputs, arrivals, outbox);
+        });
+    }
+
+    /// Runs the box `object` gathered for the block of `N` frames from `start` by its driven
+    /// event body ([`BoxInstance::run_driven_events`]) with `values`, as
+    /// [`Gathered::process`] does.
+    #[inline(never)]
+    pub(crate) fn run_driven<S: Sample, O: BoxInstance<S, N>, const N: usize>(
+        self,
+        start: u64,
+        object: &mut O,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        values: &DrivenValues<N>,
+    ) {
+        self.run::<N>(start, |arrivals, outbox| {
+            // Values of the box's own type, as many as its parameters: taken.
+            let _taken: bool = object.run_driven_events(inputs, outputs, values, arrivals, outbox);
+        });
+    }
+}
+
 #[cfg(test)]
 #[path = "delivery_tests.rs"]
 mod tests;
