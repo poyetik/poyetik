@@ -379,8 +379,10 @@ pub(crate) struct Queued {
     pub(crate) to: u32,
     /// The inlet it reaches.
     pub(crate) inlet: u16,
-    /// How many times it was deferred: more first, among the events of a frame.
-    pub(crate) zeros: u16,
+    /// How many times it was deferred: more first, among the events of a frame. A `u32`, so
+    /// that the longest deferral in frames never saturates it and its frame less it names its
+    /// root's frame.
+    pub(crate) zeros: u32,
     /// Whether the host gave it, which no frame's capacity counts.
     pub(crate) host: bool,
 }
@@ -395,6 +397,13 @@ const _: () = assert!(
 );
 
 /// The order of two queued events: by frame, then deferred more often first, then by path.
+///
+/// Total over the events a box receives in a block (decision 4): an answer acts at its cause's
+/// frame ([`crate::SendError::AwayFromCause`]), so a frame less an event's deferrals is its
+/// root's frame, where each root is unique (a host event's place among its frame's, a box's own
+/// emission's box and place) and each send extends its cause's path by a distinct step. No two
+/// distinct events compare equal, so no sort's tie-break decides them: held over drawn patches
+/// at every engine block by `orders_every_box_event_of_a_frame_strictly_at_every_block`.
 pub(crate) fn order(arena: &Arena, one: &Queued, other: &Queued) -> Ordering {
     one.frame
         .cmp(&other.frame)
@@ -409,7 +418,7 @@ pub(crate) struct Admitted {
     /// The events it receives, in delivery order.
     pub(crate) arrivals: Vec<Arrival>,
     /// The path and deferrals of each, at the same place.
-    pub(crate) causes: Vec<(u32, u16)>,
+    pub(crate) causes: Vec<(u32, u32)>,
 }
 
 /// The limits a box's admission applies: a frame's capacity, the overflow, the longest
@@ -513,9 +522,9 @@ pub(crate) fn admit(
 pub(crate) fn cause_of(
     arena: &mut Arena,
     sent: &Sent,
-    causes: &[(u32, u16)],
+    causes: &[(u32, u32)],
     (place, own): (u32, u32),
-) -> Option<(u32, u16)> {
+) -> Option<(u32, u32)> {
     match sent.cause {
         Cause::Received(index) => causes.get(index).copied(),
         Cause::Own => Some((arena.own(place, own)?, 0)),

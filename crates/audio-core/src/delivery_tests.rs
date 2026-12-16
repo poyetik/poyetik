@@ -172,7 +172,7 @@ fn event(frame: u64, path: u32, value: f64) -> Queued {
 
 /// An admission's arrivals as (offset, value), the events carried past the block as (frame,
 /// zeros), and its report.
-type Admission = (Vec<(usize, f64)>, Vec<(u64, u16)>, EventReport);
+type Admission = (Vec<(usize, f64)>, Vec<(u64, u64)>, EventReport);
 
 /// The admission of `mine` over frames 10 to 13 under `limits`, with `carried` held before:
 /// the arrivals as (offset, value), the events carried past the block as (frame, zeros), and
@@ -211,7 +211,7 @@ fn admitted(
             .collect(),
         carried
             .iter()
-            .map(|event| (event.frame, event.zeros))
+            .map(|event| (event.frame, u64::from(event.zeros)))
             .collect(),
         report,
     )
@@ -225,6 +225,42 @@ const fn limits(capacity: u64, overflow: EventOverflow) -> Limits {
         deferral: 2,
         backlog: 4,
     }
+}
+
+#[test]
+fn fits_the_longest_deferral_in_frames_below_the_deferral_count_s_last_value() {
+    // The longest deferral any delivery states, at the highest rate: below u32::MAX, which a
+    // queued event's count of deferrals would otherwise stop at, and past u16::MAX.
+    let longest = Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, u32::MAX)
+        .deferral_frames(crate::SampleRate::MAX);
+    assert_eq!(longest, 1_649_267_442);
+    assert!(longest < u64::from(u32::MAX) && longest > u64::from(u16::MAX));
+}
+
+#[test]
+fn counts_a_deferral_past_a_u16_so_that_its_root_s_frame_stays_known() {
+    // A deferral of a second at 384 kHz is 384,000 frames: an event deferred 65,535 times
+    // deferred once more counts 65,536, never stuck at 65,535, so that its frame less its
+    // deferrals keeps naming its root's frame and the order of a frame's events stays total
+    // (finding C08 of the deep review of block 4 part 3).
+    let mut arena = Arena::with_room(4);
+    let path = arena.host(0).expect("room");
+    let deferred = Queued {
+        zeros: u16::MAX.into(),
+        ..event(12, path, 1.0)
+    };
+    let mut counts = [(0, 0); 3];
+    let long = Limits {
+        capacity: 0,
+        overflow: EventOverflow::Defer,
+        deferral: 384_000,
+        backlog: 4,
+    };
+    let (arrivals, carried, report) = admitted(&arena, &[deferred], long, &mut counts);
+    assert_eq!(
+        (arrivals, carried, report.deferred, report.overloaded),
+        (Vec::new(), vec![(13, 65_536)], 1, 0)
+    );
 }
 
 #[test]

@@ -1289,3 +1289,192 @@ fn acts_an_event_given_after_one_past_the_block_at_that_one_s_frame_never_late()
         (last_levels(&[(BLOCK_SIZE + 6, 2.0_f64)]), 0)
     );
 }
+
+/// The next value of a seeded xorshift generator, so that the totality law draws the same
+/// patches on every run and target.
+fn drawn(state: &mut u64) -> u64 {
+    *state ^= *state << 13_u32;
+    *state ^= *state >> 7_u32;
+    *state ^= *state << 17_u32;
+    *state
+}
+
+/// A number below `below` drawn from `state`.
+fn below(state: &mut u64, below: u64) -> u64 {
+    drawn(state).checked_rem(below).unwrap_or(0)
+}
+
+/// What the totality law saw over every block of one patch: the adjacent pairs of the sink's
+/// sorted block it compared, those of one frame deferred alike (which only their paths
+/// order), and those not in strict order.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Compared {
+    /// The adjacent pairs compared.
+    pairs: u64,
+    /// Those of one frame and one count of deferrals.
+    by_path: u64,
+    /// Those not strictly ordered: none, for a total order.
+    tied: u64,
+}
+
+/// A patch drawn from `state`: two to five boxes among `metro~`, `hold~` and `tally~`, each
+/// cabled into the sink (the last box with events in execution order, so that the block it
+/// sorts last is the one [`Events::mine`](crate::delivery::Events) keeps) and at random into
+/// later ones, the sink read by the output; with up to twelve host events into their event
+/// inlets, unsorted, of distinct values, over 96 frames, and a capacity of one to three.
+fn drawn_patch(state: &mut u64) -> (Patch, Vec<HostEvent>, u32) {
+    let kinds = ["metro~", "hold~", "tally~"];
+    let count = 2_u32.saturating_add(u32::try_from(below(state, 4)).unwrap_or(0));
+    let sink = count.saturating_add(1);
+    let out = sink.saturating_add(1);
+    let mut nodes = Vec::new();
+    let mut cables = Vec::new();
+    // The event outlet and the event inlets of each box drawn, by its id.
+    let mut ports: Vec<(u32, usize, &[u16])> = Vec::new();
+    for id in 1..=count {
+        let kind = kinds
+            .get(usize::try_from(below(state, 3)).unwrap_or(0))
+            .copied()
+            .unwrap_or("tally~");
+        let (outlet, inlets): (usize, &[u16]) = match kind {
+            "metro~" => (0, &[]),
+            "hold~" => (0, &[0]),
+            _ => (1, &[0, 1]),
+        };
+        ports.push((id, outlet, inlets));
+        nodes.push(Node {
+            id: NodeId(id),
+            kind: String::from(kind),
+            params: BTreeMap::new(),
+        });
+    }
+    for &(from, outlet, _) in &ports {
+        for &(to, _, inlets) in ports.iter().filter(|&&(to, _, _)| to > from) {
+            for &inlet in inlets {
+                if below(state, 3) == 0 {
+                    cables.push(Connection {
+                        from: NodeId(from),
+                        outlet,
+                        to: NodeId(to),
+                        inlet: Inlet::Port(inlet),
+                    });
+                }
+            }
+        }
+        cables.push(Connection {
+            from: NodeId(from),
+            outlet,
+            to: NodeId(sink),
+            inlet: Inlet::Port(0),
+        });
+    }
+    nodes.push(Node {
+        id: NodeId(sink),
+        kind: String::from("sink~"),
+        params: BTreeMap::new(),
+    });
+    nodes.push(Node {
+        id: NodeId(out),
+        kind: String::from("out~"),
+        params: BTreeMap::new(),
+    });
+    cables.push(Connection {
+        from: NodeId(sink),
+        outlet: 0,
+        to: NodeId(out),
+        inlet: Inlet::Port(0),
+    });
+    // Into the event inlets of the boxes drawn and the sink's.
+    let targets: Vec<(u32, u16)> = ports
+        .iter()
+        .flat_map(|&(id, _, inlets)| inlets.iter().map(move |&inlet| (id, inlet)))
+        .chain([(sink, 0)])
+        .collect();
+    let given = below(state, 13);
+    let events = (0..given)
+        .filter_map(|index| {
+            let place = usize::try_from(below(state, u64::try_from(targets.len()).ok()?)).ok()?;
+            let &(node, inlet) = targets.get(place)?;
+            let value = f64::from(u32::try_from(index).ok()?);
+            Some(host(below(state, 96), node, inlet, value + 1.0_f64))
+        })
+        .collect();
+    let capacity = 1_u32.saturating_add(u32::try_from(below(state, 3)).unwrap_or(0));
+    (
+        Patch::new(nodes, cables).expect("a valid patch"),
+        events,
+        capacity,
+    )
+}
+
+/// The law on `patch` at the engine block `N` over 96 frames: after each block, every
+/// adjacent pair of the sink's sorted block strictly ordered.
+fn compared<const N: usize>(patch: &Patch, events: &[HostEvent], capacity: u32) -> Compared {
+    let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64, N>>, N> = Plan::build_with(
+        patch,
+        &registry(),
+        SampleRate::new(48_000).expect("a valid rate"),
+        crate::ExecutionMode::Offline,
+        Delivery::of(
+            EventCapacity::Fixed(capacity),
+            EventOverflow::Defer,
+            crate::MAXIMUM_DEFERRAL_MICROSECONDS,
+        ),
+    )
+    .expect("a valid plan");
+    let mut seen = Compared::default();
+    let mut rest = events;
+    for _ in 0..96_usize.div_ceil(N) {
+        let mut out = vec![[Binary64::ZERO; N]];
+        let (_, given) = plan.process_with(&mut out, &[], rest);
+        rest = rest.get(given..).unwrap_or_default();
+        let Some(delivery) = plan.events.as_ref() else {
+            continue;
+        };
+        for pair in delivery.mine.windows(2) {
+            if let [one, other] = pair {
+                seen.pairs = seen.pairs.saturating_add(1);
+                if one.frame == other.frame && one.zeros == other.zeros {
+                    seen.by_path = seen.by_path.saturating_add(1);
+                }
+                if crate::delivery::order(&delivery.arena, one, other) != core::cmp::Ordering::Less
+                {
+                    seen.tied = seen.tied.saturating_add(1);
+                }
+            }
+        }
+    }
+    seen
+}
+
+#[test]
+fn orders_every_box_event_of_a_frame_strictly_at_every_block() {
+    assert_eq!(
+        crate::ENGINE_BLOCKS,
+        [16, 32, 64, 128, 256, 512, 1_024],
+        "the blocks below"
+    );
+    // Decision 4's order of a frame's events is total: no two events a box receives compare
+    // equal, so that no sort's tie-break decides them (finding C08 of the deep review of
+    // block 4 part 3), over drawn patches at every engine block.
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut total = Compared::default();
+    for _ in 0..64_u8 {
+        let (patch, events, capacity) = drawn_patch(&mut state);
+        for seen in [
+            compared::<16>(&patch, &events, capacity),
+            compared::<32>(&patch, &events, capacity),
+            compared::<64>(&patch, &events, capacity),
+            compared::<128>(&patch, &events, capacity),
+            compared::<256>(&patch, &events, capacity),
+            compared::<512>(&patch, &events, capacity),
+            compared::<1_024>(&patch, &events, capacity),
+        ] {
+            assert_eq!(seen.tied, 0, "{patch:?} {events:?} {capacity}: {seen:?}");
+            total.pairs = total.pairs.saturating_add(seen.pairs);
+            total.by_path = total.by_path.saturating_add(seen.by_path);
+        }
+    }
+    // The regime the law was written for, reached: many pairs ordered by their paths alone.
+    assert!(total.by_path >= 1_000, "{total:?}");
+}
