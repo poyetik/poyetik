@@ -1652,7 +1652,7 @@ fn reserved_by(nodes: &[(u32, &str)], cables: &[(u32, usize, u32, u16)]) -> u64 
 }
 
 #[test]
-fn reserves_for_the_longest_chain_and_what_each_box_hears() {
+fn reserves_for_the_longest_chain_and_the_capacity_the_boxes_share() {
     // Worked by hand (finding C06 of the deep review of block 4 part 3), per item: a path's
     // entry 24 bytes, a queued event 32, an arrival 24, a cause 8, an event into a parameter
     // 24, an answer count 2, a frame's counts 16, a send 40, an inlet's last host frame 16.
@@ -1677,4 +1677,173 @@ fn reserves_for_the_longest_chain_and_what_each_box_hears() {
         162_288,
         "a tally fed by nothing"
     );
+    // The metro into two tallies, each into the sink: the tallies, both reached, share the
+    // frame's capacity of 2, so together they send for it what one sends for an event down
+    // its one cable, 1 * 2, never 2 each. Down the cables: the metro's 1 down two, each
+    // tally's own 1 * 2 + 2, and the capacity's 2: 12, where each box counting the capacity
+    // gives 14 (325,520 bytes). Five inlets, a pool of (5 + 12) * 64 + 96 = 1,184; two cables
+    // deep, an arena of 2 * 1,184 + 96 * 3 = 2,656; a room of (1 * (2 + 2) + 2) * 64 sends.
+    let shared = [
+        (1, "metro~"),
+        (2, "sink~"),
+        (3, "out~"),
+        (4, "tally~"),
+        (5, "tally~"),
+    ];
+    let fanned = [
+        (1, 0, 4, 0),
+        (1, 0, 5, 0),
+        (4, 1, 2, 0),
+        (5, 1, 2, 0),
+        (2, 0, 3, 0),
+    ];
+    assert_eq!(
+        reserved_by(&shared, &fanned),
+        297_616,
+        "two tallies sharing the capacity"
+    );
+}
+
+/// A box sending every event its declarations allow, so that a law fills a delivery's room:
+/// one of its own every frame and two for each event it receives, all at their frame.
+#[derive(Debug)]
+struct Flood;
+
+impl<S: Sample, const N: usize> Object<S, N> for Flood {
+    fn process(&mut self, _inputs: &[Block<S, N>], _outputs: &mut [Block<S, N>]) {}
+
+    fn process_events(
+        &mut self,
+        _inputs: &[Block<S, N>],
+        _outputs: &mut [Block<S, N>],
+        received: &[Arrival],
+        outbox: &mut Outbox<'_, N>,
+    ) {
+        let mut arrivals = received.iter().enumerate().peekable();
+        for offset in 0..N {
+            let _own = outbox.send(offset, 0, Binary64::new(1.0), Cause::Own);
+            while let Some((index, arrival)) =
+                arrivals.next_if(|(_, arrival)| arrival.offset() == offset)
+            {
+                for _ in 0..2_u8 {
+                    let _answer = outbox.send(offset, 0, arrival.value(), Cause::Received(index));
+                }
+            }
+        }
+    }
+}
+
+impl Create<0> for Flood {
+    const BOX_MODE: crate::BoxMode = crate::BoxMode::LiveCapable;
+    const EVENTS_PER_EVENT: u16 = 2;
+    const EVENTS_PER_FRAME: u16 = 1;
+    const PARAMS: &'static [ParamSpec; 0] = &[];
+
+    fn create<S: Sample, const N: usize>(
+        _: SampleRate,
+        _: Values<0>,
+    ) -> impl Driven<S, N, 0> + 'static {
+        Self
+    }
+}
+
+/// The frames a flood law renders, whatever its engine block.
+const FLOODED_FRAMES: u64 = 256;
+
+/// A patch of 2 to 7 floods drawn from `state`, each cabled to each later one with even odds,
+/// with a host event into every flood at every one of [`FLOODED_FRAMES`], and a capacity of
+/// 1 to 6.
+fn flooded(state: &mut u64) -> (Patch, Vec<HostEvent>, u32) {
+    let node = |id: u32, kind: &str| Node {
+        id: NodeId(id),
+        kind: String::from(kind),
+        params: BTreeMap::new(),
+    };
+    let wire = |from: u32, to: u32| Connection {
+        from: NodeId(from),
+        outlet: 0,
+        to: NodeId(to),
+        inlet: Inlet::Port(0),
+    };
+    let count = 2_u32.saturating_add(u32::try_from(below(state, 6)).unwrap_or(0));
+    let nodes = (1..=count)
+        .map(|id| node(id, "flood~"))
+        .chain([node(count.saturating_add(1), "out~")])
+        .collect();
+    let mut cables = Vec::new();
+    for from in 1..=count {
+        for to in from.saturating_add(1)..=count {
+            if below(state, 2) == 0 {
+                cables.push(wire(from, to));
+            }
+        }
+    }
+    let events = (0..FLOODED_FRAMES)
+        .flat_map(|frame| (1..=count).map(move |id| host(frame, id, 0, 1.0)))
+        .collect();
+    let capacity = 1_u32.saturating_add(u32::try_from(below(state, 6)).unwrap_or(0));
+    (
+        Patch::new(nodes, cables).expect("a valid patch"),
+        events,
+        capacity,
+    )
+}
+
+/// The report of [`FLOODED_FRAMES`] of `patch`, in blocks of `N` frames, given `events`
+/// under `capacity`, dropping past it and deferring nothing.
+fn flood_report<const N: usize>(patch: &Patch, events: &[HostEvent], capacity: u32) -> EventReport {
+    let mut specs = registry().to_vec();
+    specs.push(Spec::new(ObjectSpec::new::<Flood, 0>(
+        "flood~",
+        "sends every event its declarations allow",
+        &[EVENTS],
+        &[EVENTS],
+        &[],
+        AlgorithmVersion::FIRST,
+    )));
+    let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64, N>>, N> = Plan::build_with(
+        patch,
+        &specs,
+        SampleRate::new(48_000).expect("a valid rate"),
+        crate::ExecutionMode::Offline,
+        Delivery::of(EventCapacity::Fixed(capacity), EventOverflow::Drop, 0),
+    )
+    .expect("a valid plan");
+    let mut out = [[Binary64::ZERO; N]; 0];
+    let mut rest = events;
+    for _ in 0..FLOODED_FRAMES.div_ceil(u64::try_from(N).expect("a block")) {
+        let (_, given) = plan.process_with(&mut out, &[], rest);
+        rest = rest.get(given..).unwrap_or_default();
+    }
+    assert!(rest.is_empty(), "every host event given");
+    plan.event_report()
+}
+
+#[test]
+fn overloads_nothing_when_every_box_sends_all_it_declares_at_every_block() {
+    // The delivery's room holds every event the declarations allow (finding C06 of the deep
+    // review of block 4 part 3): the boxes a cable reaches share a frame's capacity, so their
+    // answers together are bounded by the widest of them, never one capacity each, and the
+    // room must still hold them all. Floods send all they declare, every inlet takes a host
+    // event every frame, and the capacity binds: nothing may be overloaded, only dropped.
+    let mut state = 0x5DEE_CE66_D1CE_4E5B_u64;
+    let mut binding = 0_u32;
+    for _ in 0..64_u8 {
+        let (patch, events, capacity) = flooded(&mut state);
+        for (block, report) in [
+            (16_usize, flood_report::<16>(&patch, &events, capacity)),
+            (64_usize, flood_report::<64>(&patch, &events, capacity)),
+        ] {
+            assert_eq!(
+                (report.overloaded, report.stopped, report.refused),
+                (0, 0, 0),
+                "nothing overloaded at {block} frames a block: {report:?}"
+            );
+            if report.dropped > 0 {
+                binding = binding.saturating_add(1);
+            }
+        }
+    }
+    // The control: the capacity bound the boxes' answers in most cases.
+    assert!(binding >= 96, "the capacity bound {binding} cases of 128");
 }

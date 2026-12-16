@@ -498,6 +498,18 @@ fn reservation(arena: u64, pool: u64, backlog: u64, (frames, room, ports): (u64,
         .saturating_add(ports.saturating_mul(items.taken))
 }
 
+/// What the boxes of a delivery send at most at a frame, and how long a path grows
+/// ([`Events::shape`]).
+#[derive(Debug)]
+struct Shape {
+    /// What each box sends at most at a frame, 0 for a box without events.
+    sends: Vec<u64>,
+    /// What every box together sends at most down its cables at a frame.
+    fanned: u64,
+    /// The most entries of a path.
+    depth: usize,
+}
+
 /// The order of two queued events: by frame, then deferred more often first, then by path.
 ///
 /// Total over the events a box receives in a block (decision 4): an answer acts at its cause's
@@ -745,14 +757,11 @@ impl Events {
             ports = ports.saturating_add(event_box.spec.inlets().len());
         }
         let frames_u64 = u64::try_from(frames).unwrap_or(u64::MAX);
-        let (sends, depth) = Self::shape(&boxes, limits.capacity);
-        let mut fanned = 0_u64;
-        for (event_box, sent) in boxes.iter().zip(&sends) {
-            for cables in event_box.iter().flat_map(|event_box| &event_box.routes) {
-                let count = u64::try_from(cables.len()).unwrap_or(u64::MAX);
-                fanned = fanned.saturating_add(sent.saturating_mul(count));
-            }
-        }
+        let Shape {
+            sends,
+            fanned,
+            depth,
+        } = Self::shape(&boxes, limits.capacity);
         let size = |count: u64| usize::try_from(count).unwrap_or(usize::MAX);
         let pool = size(
             inlets
@@ -812,42 +821,57 @@ impl Events {
         }
     }
 
-    /// What each of `boxes` sends at most at a frame, and the most entries of a path, from
-    /// a frame's capacity `capacity`.
+    /// What `boxes` send at most at a frame, each and down their cables together, and the
+    /// most entries of a path, from a frame's capacity `capacity`.
     ///
-    /// A box hears at most one host event a frame into each of its event inlets, and a frame's
-    /// capacity of box events when a cable of events reaches one of them; never the events
-    /// into its parameters, which it does not answer. It sends what its declarations give for
-    /// them, and its own, down each of its cables, all held until the boxes they reach run. A
-    /// path holds a root and an entry per cable it crosses: at most the longest chain of
-    /// cables, each answered at an event inlet but the last, plus one.
-    fn shape(boxes: &[Option<EventBox>], capacity: u64) -> (Vec<u64>, usize) {
+    /// A box hears at most one host event a frame into each of its event inlets, and box
+    /// events only when a cable of events reaches one of them; never the events into its
+    /// parameters, which it does not answer. The box events a frame admits are at most its
+    /// capacity, every box's together (decision 4's counting), so a box alone hears at most
+    /// the capacity, and all of them together send for it at most what the one sending the
+    /// most for an event down its cables would. Each sends its own too, all held until the
+    /// boxes they reach run. Every cable reaches a later box (a plan refuses a cycle), so one
+    /// pass in plan order knows what a box hears before it reads the box. A path holds a root
+    /// and an entry per cable it crosses: at most the longest chain of cables, each answered
+    /// at an event inlet but the last, plus one.
+    fn shape(boxes: &[Option<EventBox>], capacity: u64) -> Shape {
         let mut reached = alloc::vec![false; boxes.len()];
         let mut chain = alloc::vec![0_usize; boxes.len()];
         let mut longest = 0_usize;
         let mut sends = Vec::with_capacity(boxes.len());
+        // Down the cables: what the boxes send for the host's events and their own, and the
+        // most a box reached by a cable sends for one event.
+        let mut fanned = 0_u64;
+        let mut widest = 0_u64;
         for (place, slot) in boxes.iter().enumerate() {
             let Some(event_box) = slot else {
                 sends.push(0);
                 continue;
             };
+            let mut cables = 0_u64;
+            for outlet in &event_box.routes {
+                cables = cables.saturating_add(u64::try_from(outlet.len()).unwrap_or(u64::MAX));
+            }
+            let per_event = u64::from(event_box.declared.per_event);
+            let per_frame = u64::from(event_box.declared.per_frame);
             let event_inlets = event_box
                 .spec
                 .inlets()
                 .iter()
                 .filter(|port| port.kind == crate::PortKind::Event)
                 .count();
-            let from_boxes = if reached.get(place).copied().unwrap_or(false) {
-                capacity
-            } else {
-                0
-            };
-            let heard = from_boxes.saturating_add(u64::try_from(event_inlets).unwrap_or(u64::MAX));
-            sends.push(
-                u64::from(event_box.declared.per_event)
-                    .saturating_mul(heard)
-                    .saturating_add(u64::from(event_box.declared.per_frame)),
-            );
+            let event_inlets = u64::try_from(event_inlets).unwrap_or(u64::MAX);
+            let hears_boxes = reached.get(place).copied().unwrap_or(false);
+            let from_boxes = if hears_boxes { capacity } else { 0 };
+            let heard = from_boxes.saturating_add(event_inlets);
+            sends.push(per_event.saturating_mul(heard).saturating_add(per_frame));
+            let own = per_event
+                .saturating_mul(event_inlets)
+                .saturating_add(per_frame);
+            fanned = fanned.saturating_add(own.saturating_mul(cables));
+            if hears_boxes {
+                widest = widest.max(per_event.saturating_mul(cables));
+            }
             let crossed = chain.get(place).copied().unwrap_or(0).saturating_add(1);
             for &(to, inlet) in event_box.routes.iter().flatten() {
                 longest = longest.max(crossed);
@@ -866,7 +890,11 @@ impl Events {
                 }
             }
         }
-        (sends, longest.saturating_add(1))
+        Shape {
+            sends,
+            fanned: fanned.saturating_add(widest.saturating_mul(capacity)),
+            depth: longest.saturating_add(1),
+        }
     }
 
     /// Whether the box at `index` in execution order takes or sends events.
