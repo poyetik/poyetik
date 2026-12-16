@@ -1745,6 +1745,10 @@
         {
           "title": "A ColumnState type keys the roadmap's column fixtures, so that a new column state does not compile without its fixture",
           "done": false
+        },
+        {
+          "title": "A light review of the fixes of the audio hardening review released in 0.38.0, by fresh read-only reviewers, each finding verified against the code, its admissible findings fixed or filed as steps",
+          "done": false
         }
       ]
     },
