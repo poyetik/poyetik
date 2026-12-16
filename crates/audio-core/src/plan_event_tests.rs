@@ -706,6 +706,36 @@ fn chain_worst_case(count: u32) -> u64 {
 }
 
 #[test]
+fn counts_a_parameter_s_events_once_never_as_heard() {
+    // Three tallies: the first's events into the second's parameter (its inlet 2, after its
+    // two event inlets), the second's into the third. The first, hearing the host's event into
+    // each inlet, sends 1 * 2 + 2 = 4 into the parameter, counted once; the second never
+    // answers them, hearing the host's two alone, and sends 4 to the third: 8, the host's
+    // removed (finding C74 of the deep review of block 4 part 3).
+    let tally = registry().get(3).cloned().expect("the tally");
+    let specs: Vec<Spec> = (0_u8..3).map(|_| Spec::clone(&tally)).collect();
+    let order: Vec<NodeId> = (1..=3).map(NodeId).collect();
+    let delivery = Delivery::of(EventCapacity::Fixed(0), EventOverflow::Drop, 0);
+    let worst = |cables: &[crate::delivery::EventCable]| {
+        crate::delivery::delivery_of(&specs, &order, cables, delivery, (48_000, 1))
+            .expect("a delivery")
+            .report
+            .worst_case
+    };
+    assert_eq!(
+        worst(&[(NodeId(1), 1, NodeId(2), 2), (NodeId(2), 1, NodeId(3), 0)]),
+        8,
+        "into a parameter"
+    );
+    // The control: the same cable into an event inlet, heard and answered, 4 + 8.
+    assert_eq!(
+        worst(&[(NodeId(1), 1, NodeId(2), 0), (NodeId(2), 1, NodeId(3), 0)]),
+        12,
+        "into an event inlet"
+    );
+}
+
+#[test]
 fn reports_a_saturated_worst_case_as_saturated() {
     // Two: the first hears the host's event into each inlet and sends two own, 2 + 2 down
     // each of its two cables.

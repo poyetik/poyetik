@@ -25,20 +25,41 @@ impl Emitter {
     }
 }
 
+/// What the events of a cable reach at the box it ends on, as the worst case reads them
+/// (decision 4, "Events into a parameter").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum Reach {
+    /// An event inlet: the box's event bodies receive them, and it answers each as it declares.
+    Inlet,
+    /// A parameter: they change one of the box's values, which never answers them.
+    Parameter,
+}
+
 /// The most box events one frame carries across the event cables `cables` between the boxes
-/// `emitters`, each cable `(from, to)` naming two boxes by their place in execution order.
+/// `emitters`.
+///
+/// Each cable `(from, to, reach)` names two boxes by their place in execution order and what
+/// its events reach.
 ///
 /// One pass in that order: a box sends its own events and, for each box event that reaches
-/// it, as many as it declares per event received; each of its event cables carries at most
-/// what it sends, all of it reaching the box the cable names. The sum of what every cable
+/// one of its event inlets, as many as it declares per event received; each of its event
+/// cables carries at most what it sends, counted once, which the box the cable names answers
+/// only when they reach an event inlet ([`Reach::Inlet`]), never a parameter. The sum of what every cable
 /// carries is the worst case, in saturating arithmetic: the largest count stands for every
 /// larger one. A cable that is not forward (to its own box or an earlier one), or that names a
 /// box the list lacks, which a plan never gives, still counts what it carries, which reaches
 /// no box that answers later. Host events are not counted: their quota is decision 19's.
 #[must_use]
-pub fn worst_case(emitters: &[Emitter], cables: &[(usize, usize)]) -> u64 {
+pub fn worst_case(emitters: &[Emitter], cables: &[(usize, usize, Reach)]) -> u64 {
     let mut arrivals: alloc::vec::Vec<u64> = emitters.iter().map(|_| 0).collect();
-    let mut by_source: alloc::vec::Vec<(usize, usize)> = cables.to_vec();
+    // Each cable by its source, then its place in `cables`: a sort of pairs, the same code as
+    // the plan's other sorts of pairs, rather than one of triples of its own.
+    let mut by_source: alloc::vec::Vec<(usize, usize)> = cables
+        .iter()
+        .enumerate()
+        .map(|(index, &(from, _, _))| (from, index))
+        .collect();
     by_source.sort_unstable();
     let mut sorted = by_source.iter().peekable();
     let mut total = 0_u64;
@@ -47,10 +68,12 @@ pub fn worst_case(emitters: &[Emitter], cables: &[(usize, usize)]) -> u64 {
         let sends = u64::from(emitter.per_event)
             .saturating_mul(heard)
             .saturating_add(u64::from(emitter.per_frame));
-        while let Some(&(_, to)) = sorted.next_if(|&&(from, _)| from <= place) {
-            total = total.saturating_add(sends);
-            if let Some(arrived) = arrivals.get_mut(to) {
-                *arrived = arrived.saturating_add(sends);
+        while let Some(&(_, index)) = sorted.next_if(|&&(from, _)| from <= place) {
+            for &(_, to, reach) in Option::into_iter(cables.get(index)) {
+                total = total.saturating_add(sends);
+                if let (Reach::Inlet, Some(arrived)) = (reach, arrivals.get_mut(to)) {
+                    *arrived = arrived.saturating_add(sends);
+                }
             }
         }
     }

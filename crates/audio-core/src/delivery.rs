@@ -904,7 +904,7 @@ impl Events {
         self.params.clear();
         for arrival in arrivals
             .iter()
-            .filter(|arrival| usize::from(arrival.inlet()) >= ports)
+            .filter(|arrival| reach(ports, arrival.inlet()) == crate::Reach::Parameter)
         {
             self.params.push(ParamEvent {
                 place: usize::from(arrival.inlet()).saturating_sub(ports),
@@ -914,9 +914,9 @@ impl Events {
         }
         let mut ported = arrivals
             .iter()
-            .map(|arrival| usize::from(arrival.inlet()) < ports);
+            .map(|arrival| reach(ports, arrival.inlet()) == crate::Reach::Inlet);
         causes.retain(|_| ported.next().unwrap_or(true));
-        arrivals.retain(|arrival| usize::from(arrival.inlet()) < ports);
+        arrivals.retain(|arrival| reach(ports, arrival.inlet()) == crate::Reach::Inlet);
         &self.params
     }
 
@@ -1043,6 +1043,17 @@ const fn box_events(total: u64, inlets: u64) -> u64 {
     }
 }
 
+/// What the events into `inlet` of a box of `ports` ports reach: a parameter when numbered
+/// after every port, the one classification the worst case and a box's admission share, so that
+/// the two never count apart (decision 4, "Events into a parameter").
+pub(crate) fn reach(ports: usize, inlet: u16) -> crate::Reach {
+    if usize::from(inlet) < ports {
+        crate::Reach::Inlet
+    } else {
+        crate::Reach::Parameter
+    }
+}
+
 /// The delivery of a plan whose boxes, in execution order, are of `specs` with ids `order`,
 /// joined by the cables of events `cables` (from a box's outlet into a box's inlet, in the
 /// canonical cable order), each frame of a block of `frames` frames at `hz` admitting what
@@ -1103,7 +1114,7 @@ pub(crate) fn delivery_of(
         per_event: 0,
         per_frame: 1,
     }];
-    let mut joined: Vec<(usize, usize)> = Vec::new();
+    let mut joined: Vec<(usize, usize, crate::Reach)> = Vec::new();
     for (&(_, outlet, _, inlet), (from_place, to_place)) in cables
         .iter()
         .filter_map(|cable| Some((cable, (place_of(cable.0)?, place_of(cable.2)?))))
@@ -1120,7 +1131,11 @@ pub(crate) fn delivery_of(
                 .unwrap_or(usize::MAX)
                 .saturating_add(1)
         };
-        joined.push((place(from_place), place(to_place)));
+        let ports = boxes
+            .get(usize::try_from(to_place).unwrap_or(usize::MAX))
+            .and_then(Option::as_ref)
+            .map_or(0, |event_box| event_box.spec.inlets().len());
+        joined.push((place(from_place), place(to_place), reach(ports, inlet)));
     }
     let mut inlets = 0_u64;
     for (place, slot) in boxes.iter().enumerate() {
@@ -1141,7 +1156,7 @@ pub(crate) fn delivery_of(
                 .count()
         });
         for _ in 0..taking {
-            joined.push((0, place.saturating_add(1)));
+            joined.push((0, place.saturating_add(1), crate::Reach::Inlet));
         }
         inlets = inlets.saturating_add(u64::try_from(taking).unwrap_or(u64::MAX));
     }
