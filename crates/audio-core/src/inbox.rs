@@ -153,8 +153,9 @@ impl fmt::Display for SendError {
 
 /// Where a box's sends of one block of `N` frames go, each checked against the box contract.
 ///
-/// A send names an event outlet and a frame of the block, an answer its cause's, none before
-/// the last send's, within what the box declares; the first refusal by the box contract stops the
+/// A send names an event outlet and a frame of the block, an answer an arrival of the block at
+/// its frame, none before the last send's, within what the box declares ([`SendError`] lists
+/// the refusals); the first refusal by the box contract stops the
 /// box for the block. A send that keeps the contract past the room the plan gave is lost and
 /// counted, the box sending on, the contract judging it as a kept one.
 #[derive(Debug)]
