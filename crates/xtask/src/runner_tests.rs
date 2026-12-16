@@ -1512,8 +1512,9 @@ fn starts_a_mutation_run_and_a_stryker_run_with_what_the_cap_adds_to_them() {
     );
     assert_eq!(
         capped.capture(&shown(crate::Sizing::Stryker)),
-        Ok("a|--|b|--concurrency|6|6 6 6 6".to_owned()),
-        "a Stryker run: its concurrency at the end"
+        Ok("a|--|b|--concurrency|6|6 6 6 unset".to_owned()),
+        "a Stryker run: its concurrency at the end, and no Vitest workers, under which some \
+         mutants ran where the tests did not see them, and survived (observed 2026-12-15)"
     );
     let mut uncapped = SystemRunner {
         jobs: Ok(None),
@@ -1531,6 +1532,47 @@ fn starts_a_mutation_run_and_a_stryker_run_with_what_the_cap_adds_to_them() {
         Ok("a|--|b|".to_owned()),
         "no cap, nothing added"
     );
+}
+
+#[test]
+fn starts_a_stryker_run_without_vitest_workers_inherited_or_capped() {
+    // Vitest's workers, as xtask's own environment may hold them (the preflight accepts the
+    // variable): the runner's variables stand for it, set on every command it starts.
+    const INHERITED: [(&str, &str); 1] = [("VITEST_MAX_WORKERS", "5")];
+    let shown = |sizing| {
+        Cmd::new(
+            "sh",
+            &[
+                "-c",
+                "printf '%s %s' \"${VITEST_MAX_WORKERS-unset}\" \"${CARGO_BUILD_JOBS-unset}\"",
+            ],
+            Dir::Root,
+        )
+        .sized(sizing)
+    };
+    for jobs in [Ok(None), Ok(Some(threads(3)))] {
+        let mut runner = SystemRunner {
+            env: &INHERITED,
+            jobs: jobs.clone(),
+            ..system(fixture("coverage-locality"))
+        };
+        let builds = if jobs == Ok(None) {
+            std::env::var("CARGO_BUILD_JOBS").unwrap_or_else(|_| "unset".to_owned())
+        } else {
+            "3".to_owned()
+        };
+        assert_eq!(
+            runner.capture(&shown(crate::Sizing::Stryker)),
+            Ok(format!("unset {builds}")),
+            "{jobs:?}: a Stryker run, its other width variables kept"
+        );
+        let workers = if jobs == Ok(None) { "5" } else { "3" };
+        assert_eq!(
+            runner.capture(&shown(crate::Sizing::Plain)),
+            Ok(format!("{workers} {builds}")),
+            "{jobs:?}: any other command keeps them, the control that the variable reaches it"
+        );
+    }
 }
 
 #[test]

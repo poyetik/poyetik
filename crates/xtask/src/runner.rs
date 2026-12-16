@@ -320,7 +320,8 @@ pub(crate) static CLOCK_ORIGIN: OnceLock<Instant> = OnceLock::new();
 /// mutation jobs, and the timeouts derived from them
 /// ([`mutant_timeout_args`](crate::mutant_timeout_args)), are derived from it as
 /// they are from the machine, and every command gets [`WIDTH_VARIABLES`] set to its share
-/// ([`width`]), which xtask sets for its commands alone. A tool that reads none of them
+/// ([`width`]), but a Stryker run, which gets no [`VITEST_WORKERS`], and xtask sets them for its
+/// commands alone. A tool that reads none of them
 /// sizes itself as its own default has it, under a cap too: llvm-cov's report (its
 /// `-num-threads`, whose default uses every thread, as its documentation states), esbuild
 /// and cargo-deny (not observed). A value it cannot read is refused by the commands that
@@ -332,7 +333,8 @@ pub const JOBS_VARIABLE: &str = "XTASK_JOBS";
 ///
 /// Cargo's build jobs, the test threads of libtest and of nextest, and the workers of
 /// Vitest (read by its configuration's defaults, Vitest 5). None changes what a tool computes or checks, only how many of its
-/// units run at once. Stryker reads no such variable: its cap is an argument
+/// units run at once, but Vitest's workers under Stryker ([`VITEST_WORKERS`]), which a Stryker
+/// run never gets: its cap is an argument
 /// ([`stryker_command`](crate::steps::stryker_command)).
 ///
 /// In xtask's own environment, the preflight refuses those of a family of
@@ -345,8 +347,18 @@ pub const WIDTH_VARIABLES: [&str; 4] = [
     "CARGO_BUILD_JOBS",
     "RUST_TEST_THREADS",
     "NEXTEST_TEST_THREADS",
-    "VITEST_MAX_WORKERS",
+    VITEST_WORKERS,
 ];
+
+/// Vitest's workers, one of [`WIDTH_VARIABLES`], removed from the environment of every Stryker
+/// run ([`Sizing::Stryker`]), capped or not, whatever xtask's own environment holds.
+///
+/// Stryker's Vitest runner runs the tests of each mutant in workers it sizes itself, its
+/// cap being `--concurrency` ([`width_args`]). Vitest given workers by this variable ran some
+/// mutants where the tests did not see them active, so they survived, a different set at each
+/// run (observed 2026-12-15 on `tooling/wasm-build`: none survived without the variable, and 39,
+/// then 40, did with it at 4).
+pub const VITEST_WORKERS: &str = "VITEST_MAX_WORKERS";
 
 /// The cap `value` of [`JOBS_VARIABLE`] sets on a machine of `machine` threads: none when
 /// the variable is unset.
@@ -898,7 +910,8 @@ impl SystemRunner {
     /// The command `cmd` as it starts: its program, arguments and variables, and under a cap
     /// ([`JOBS_VARIABLE`]) the [`WIDTH_VARIABLES`] at its [`width`] and its [`width_args`];
     /// a cap that could not be read sets none, since only a command that starts no tool of the
-    /// checks runs under one ([`SystemRunner::jobs`]).
+    /// checks runs under one ([`SystemRunner::jobs`]). A Stryker run never has
+    /// [`VITEST_WORKERS`], capped or not.
     fn started(&self, cmd: &Cmd) -> Command {
         let mut started = command(cmd.program, &cmd.dir.under(&self.root), self.env);
         let _set = started.envs(cmd.env.iter().map(|(name, value)| (*name, value.as_str())));
@@ -909,6 +922,9 @@ impl SystemRunner {
                 .envs(WIDTH_VARIABLES.map(|name| (name, shown.as_str())));
         } else {
             let _own = started.args(&cmd.args);
+        }
+        if matches!(cmd.sizing, Sizing::Stryker) {
+            let _unset = started.env_remove(VITEST_WORKERS);
         }
         started
     }

@@ -625,7 +625,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-13",
+      "updatedAt": "2026-12-16",
       "tasks": [
         {
           "title": "Patch reading: the format version is read first, so that a patch of another version is refused for its version, never for a field it names otherwise; and audio-cli, visual-cli and the oracle refuse every file of a folder of cases or patches that is not a .json file, but those operating systems write (.DS_Store, ._*, Thumbs.db, desktop.ini), instead of skipping it in silence",
@@ -1625,6 +1625,10 @@
         {
           "title": "Engine::param and Plan::param tell a box the patch lacks from a parameter its box lacks, with a ParamError naming which, the C interface's refusal message changed with it (Breaking)",
           "done": false
+        },
+        {
+          "title": "Run Stryker without VITEST_MAX_WORKERS: under a cap, xtask set it for every command, Stryker's included, and Stryker's Vitest runner then let mutants survive at random, so local mutation results under a cap differed from CI's; a Stryker run gets no such variable, capped or not, and a test holds it",
+          "done": true
         }
       ]
     },
