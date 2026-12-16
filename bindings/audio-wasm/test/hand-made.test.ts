@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { ALTERNATE_SLOT, COUNT_SLOT, engineFunctions, FREE_ADDRESS, handMadeBytes, handMadeModule, INPUT_ADDRESS, REPORT_ADDRESS, sameBody, type HandMadeBody } from "./fixtures.ts";
+import { ALTERNATE_SLOT, COUNT_SLOT, engineFunctions, FREE_ADDRESS, FREE_END, handMadeBytes, handMadeModule, INPUT_ADDRESS, REPORT_ADDRESS, sameBody, type HandMadeBody } from "./fixtures.ts";
 
 /**
  * The interface's identity and version a hand-made module answers by default, written as the
@@ -113,16 +113,30 @@ test("names the first address no body keeps, 1056, past the report's four words"
   expect(REPORT_ADDRESS).toBe(1040);
 });
 
+test("ends the free room at 2048, where an alternate body writes its sample, the only write past the free address", () => {
+  expect(FREE_END).toBe(2048);
+  const bodies: readonly HandMadeBody[] = ["counting", "alternate", "nan", { countingReport: [5, 1, 2] }, { report: [7, 5, 1, 2] }];
+  const past = bodies.map((body) => {
+    const instance = new WebAssembly.Instance(handMadeModule({ memory: true, functions: [{ name: "engine_process", params: ["i32"], body }] }), {});
+    for (let call = 0; call !== 3; call += 1) {
+      answer(instance, "engine_process");
+    }
+    return written(instance, FREE_ADDRESS);
+  });
+  // 0.25 in binary32, 0x3e800000, little-endian: its two high bytes only, 0x80 then 0x3e.
+  expect(past).toStrictEqual([[], [2050, 2051], [], [], []]);
+});
+
 test("answers as its largest patch the room between the input and the lowest kept word", () => {
   const instance = new WebAssembly.Instance(handMadeModule({ memory: true, functions: engineFunctions() }), {});
   expect(answer(instance, "engine_input")).toBe(INPUT_ADDRESS);
   expect(answer(instance, "engine_max_patch_bytes")).toBe(Math.min(ALTERNATE_SLOT, COUNT_SLOT, REPORT_ADDRESS) - INPUT_ADDRESS);
 });
 
-/** The addresses in [from, 2048) of `instance`'s memory whose byte is not zero; 2048 is below `alternate`'s sample. */
+/** The addresses at or past `from` in the whole memory of `instance` whose byte is not zero. */
 function written(instance: WebAssembly.Instance, from: number): number[] {
   const memory = instance.exports["memory"];
-  const bytes = memory instanceof WebAssembly.Memory ? new Uint8Array(memory.buffer, 0, 2048) : new Uint8Array(2048).fill(1);
+  const bytes = memory instanceof WebAssembly.Memory ? new Uint8Array(memory.buffer) : new Uint8Array(1).fill(1);
   return [...bytes.keys()].filter((address) => address >= from && bytes[address] !== 0);
 }
 
@@ -133,7 +147,7 @@ test("keeps no word at or past the free address, in any body that keeps or write
     for (let call = 0; call !== 3; call += 1) {
       answer(instance, "engine_process");
     }
-    expect(written(instance, FREE_ADDRESS), JSON.stringify(body)).toStrictEqual([]);
+    expect(written(instance, FREE_ADDRESS).filter((address) => address < FREE_END), JSON.stringify(body)).toStrictEqual([]);
   }
   // The control: the same scan from the report's address sees the words a report body wrote.
   const reporting = new WebAssembly.Instance(handMadeModule({ memory: true, functions: [{ name: "engine_process", params: ["i32"], body: { report: [7, 5, 1, 2] } }] }), {});

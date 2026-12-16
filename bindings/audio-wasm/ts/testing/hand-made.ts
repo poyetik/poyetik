@@ -28,11 +28,20 @@ export const COUNT_SLOT = 1032;
  */
 export const REPORT_ADDRESS = 1040;
 
-/** The first address no body of a hand-made module writes or keeps: the end of its report, where a test may place its own blocks. */
+/**
+ * The first address of the free room of a hand-made module, which no body writes or keeps:
+ * the end of its report. A test may place its own blocks there, up to {@link FREE_END}.
+ */
 export const FREE_ADDRESS = REPORT_ADDRESS + 16;
 
 /** The two block addresses an `alternate` body returns in turn, the first also where it writes its sample. */
 const ALTERNATE_BLOCKS = [2048, 4096] as const;
+
+/**
+ * The end of the free room that opens at {@link FREE_ADDRESS}, excluded: the first block of
+ * an `alternate` body, where it writes its sample.
+ */
+export const FREE_END = ALTERNATE_BLOCKS[0];
 
 /** Encodes a WebAssembly name. */
 function encodedName(text: string): number[] {

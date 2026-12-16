@@ -6,7 +6,7 @@ import { PageModule } from "@poyetik/web-page/page";
 import { CSP } from "../csp.ts";
 import { type SquareNow, clockSamples, recordRepaints, squareNow as readSquare } from "./audio-clock.ts";
 import { displayCorpus } from "@poyetik/visual-wasm/testing/display-corpus";
-import { engineFunctions, FREE_ADDRESS, handMadeBytes } from "@poyetik/audio-wasm/testing/hand-made";
+import { engineFunctions, FREE_ADDRESS, FREE_END, handMadeBytes } from "@poyetik/audio-wasm/testing/hand-made";
 import { encodeOnGpu } from "./display-encoding.ts";
 import { BUFFER, BYTES, DISPLAY_BINDINGS, ERROR_FILTERS, WORKGROUPS, displayGroups, displayParams } from "../src/gpu-square.ts";
 import { keepGpuCanvases } from "./gpu-canvas.ts";
@@ -467,7 +467,7 @@ const KEYBOARD_STATES: Readonly<Record<"opened" | "playing" | "the widest count"
   "the widest count": {
     controls: 1,
     reach: async (page) => {
-      await page.route("**/engine-128*.wasm", (route) => route.fulfill({ status: 200, contentType: "application/wasm", body: replacingEngine(1, 4, "saturated") }));
+      await page.route("**/engine-128*.wasm", (route) => route.fulfill({ status: 200, contentType: "application/wasm", body: replacingEngine(1, OUTPUTS, "saturated") }));
       await page.goto("./?muted");
       await page.getByRole("button", { name: "Start" }).click();
       await expect(page.getByTestId("replaced")).toHaveText(REPLACED);
@@ -1703,11 +1703,15 @@ test("encodes the display corpus on the browser's GPU to the native bytes, every
 });
 
 /**
- * Where the hand-made engine of {@link replacingEngine} says it rendered: the first address
- * no body of a hand-made module writes or keeps (`FREE_ADDRESS`), whose memory is zeros,
- * silence; the test asserts it aligned for a binary64 sample, the widest the page reads.
+ * Where the hand-made engine of {@link replacingEngine} says it rendered: the start of the
+ * room no body of a hand-made module writes or keeps (`FREE_ADDRESS` to `FREE_END`), whose
+ * memory is zeros, silence; the test asserts it aligned for a binary64 sample, the widest the
+ * page reads, and the samples of every channel within the room.
  */
 const SILENT_BLOCK = FREE_ADDRESS;
+
+/** How many channels the hand-made engine of the replaced-samples tests renders: see {@link replacingEngine}. */
+const OUTPUTS = 4;
 
 /**
  * A hand-made engine module (`@poyetik/audio-wasm/testing/hand-made`) that loads any patch
@@ -1874,11 +1878,12 @@ const REPORTS_TO_GROUPED = Math.ceil(GROUPED_FROM / ((Math.min(...SAMPLE_RATES) 
 
 test("says once per start that the engine replaced invalid samples, the count beside it growing unannounced", async ({ page, browserName }) => {
   expect(SILENT_BLOCK % Float64Array.BYTES_PER_ELEMENT).toBe(0);
+  expect(SILENT_BLOCK + OUTPUTS * Float64Array.BYTES_PER_ELEMENT).toBeLessThanOrEqual(FREE_END);
   // Each module the page fetches for its engine is the hand-made one, counted as served.
   let served = 0;
   await page.route("**/engine-128*.wasm", (route) => {
     served += 1;
-    return route.fulfill({ status: 200, contentType: "application/wasm", body: replacingEngine(1, 4) });
+    return route.fulfill({ status: 200, contentType: "application/wasm", body: replacingEngine(1, OUTPUTS) });
   });
   await recordTheLiveRegion(page);
   await trackAudio(page);
