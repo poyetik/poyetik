@@ -1655,34 +1655,35 @@ fn reserved_by(nodes: &[(u32, &str)], cables: &[(u32, usize, u32, u16)]) -> u64 
 fn reserves_for_the_longest_chain_and_the_capacity_the_boxes_share() {
     // Worked by hand (finding C06 of the deep review of block 4 part 3), per item: a path's
     // entry 24 bytes, a queued event 32, an arrival 24, a cause 8, an event into a parameter
-    // 24, an answer count 2, a frame's counts 16, a send 40, an inlet's last host frame 16.
+    // 24, an answer count 2, a frame's counts 16, a send 40, an inlet's last host frame 16, a
+    // step of a carried path copied 12 (one per entry of the longest path, finding C22).
     assert_eq!(BLOCK_SIZE, 64, "the block below");
     // A metro (sending 1 of its own a frame) into a sink, read by the output. The sink's one
     // inlet takes one host event a frame; the metro hears nothing and sends 1 down its
     // cable: a pool of (1 + 1) * 64 + 96 = 224. The longest chain is one cable: a path of two
     // entries at most, so an arena of 2 * 224 + 96 * 2 = 640, never sized by every box. A
     // room of 1 * 64 sends; one port. 2 * 640 * 24 + 224 * (32 + 32 + 24 + 8 + 24 + 2)
-    // + 3 * 96 * 32 + 64 * 16 + 64 * 40 + 16.
+    // + 3 * 96 * 32 + 64 * 16 + 64 * 40 + 16 + 2 * 12.
     let metro = [(1, "metro~"), (2, "sink~"), (3, "out~")];
     let wires = [(1, 0, 2, 0), (2, 0, 3, 0)];
-    assert_eq!(reserved_by(&metro, &wires), 70_864, "a metro into a sink");
+    assert_eq!(reserved_by(&metro, &wires), 70_888, "a metro into a sink");
     // A tally beside it, fed by no cable, into the sink too: it hears only the host's event
     // into each of its two inlets, never a frame's capacity, and sends 1 * 2 + 2 = 4. Three
     // inlets, a pool of (3 + 1 + 4) * 64 + 96 = 608, an arena of 2 * 608 + 96 * 2 = 1,408, a
-    // room of 4 * 64, three ports.
+    // room of 4 * 64, three ports, a path of two steps.
     let beside = [(1, "metro~"), (2, "sink~"), (3, "out~"), (4, "tally~")];
     let tallied = [(1, 0, 2, 0), (2, 0, 3, 0), (4, 1, 2, 0)];
     assert_eq!(
         reserved_by(&beside, &tallied),
-        162_288,
+        162_312,
         "a tally fed by nothing"
     );
     // The metro into two tallies, each into the sink: the tallies, both reached, share the
     // frame's capacity of 2, so together they send for it what one sends for an event down
     // its one cable, 1 * 2, never 2 each. Down the cables: the metro's 1 down two, each
     // tally's own 1 * 2 + 2, and the capacity's 2: 12, where each box counting the capacity
-    // gives 14 (325,520 bytes). Five inlets, a pool of (5 + 12) * 64 + 96 = 1,184; two cables
-    // deep, an arena of 2 * 1,184 + 96 * 3 = 2,656; a room of (1 * (2 + 2) + 2) * 64 sends.
+    // gives 14 (325,556 bytes). Five inlets, a pool of (5 + 12) * 64 + 96 = 1,184; two cables
+    // deep, an arena of 2 * 1,184 + 96 * 3 = 2,656; a room of (1 * (2 + 2) + 2) * 64 sends, a path of three steps.
     let shared = [
         (1, "metro~"),
         (2, "sink~"),
@@ -1699,7 +1700,7 @@ fn reserves_for_the_longest_chain_and_the_capacity_the_boxes_share() {
     ];
     assert_eq!(
         reserved_by(&shared, &fanned),
-        297_616,
+        297_652,
         "two tallies sharing the capacity"
     );
 }

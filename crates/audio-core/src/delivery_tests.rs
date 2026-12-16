@@ -68,7 +68,9 @@ fn keeps_a_copied_path_s_order() {
     let one = old.sent(root, 1, 0).expect("room");
     let leaf = old.sent(one, 0, 2).expect("room");
     let mut new = Arena::with_room(8);
-    let copy = new.copied(&old, leaf).expect("room");
+    let copy = new
+        .copied(&old, leaf, &mut Bounded::with_room(3))
+        .expect("room");
     let other = new.host(3).expect("room");
     let below = new.sent(other, 1, 0).expect("room");
     let sibling = new.sent(below, 0, 1).expect("room");
@@ -101,11 +103,17 @@ fn refuses_an_entry_past_its_room() {
     assert!(arena.host(0).is_some(), "room again once cleared");
     let mut small = Arena::with_room(1);
     assert_eq!(
-        small.copied(&arena, 0).map(|_| ()),
+        small
+            .copied(&arena, 0, &mut Bounded::with_room(1))
+            .map(|_| ()),
         Some(()),
         "a root copied"
     );
-    assert_eq!(small.copied(&arena, 0), None, "no room for a second");
+    assert_eq!(
+        small.copied(&arena, 0, &mut Bounded::with_room(1)),
+        None,
+        "no room for a second"
+    );
 }
 
 #[test]
@@ -577,8 +585,61 @@ fn counts_each_item_at_its_size_on_a_target_of_64_bit_pointers() {
         (items.answer, size_of::<u16>()),
         (items.count, size_of::<(u64, u64)>()),
         (items.taken, size_of::<Option<u64>>()),
+        (items.step, size_of::<super::Step>()),
     ];
     for (counted, size) in sizes {
         assert_eq!(counted, u64::try_from(size).expect("a size"));
     }
+}
+
+/// An arena holding one path of `length` entries, a root then sends, and its leaf.
+fn chain_of(length: u32) -> (Arena, u32) {
+    let mut arena = Arena::with_room(usize::try_from(length).expect("a length"));
+    let mut leaf = arena.host(7).expect("room");
+    for place in 1..length {
+        leaf = arena
+            .sent(leaf, place, place.saturating_add(1))
+            .expect("room");
+    }
+    (arena, leaf)
+}
+
+#[test]
+fn copies_a_path_as_long_as_its_scratch_and_none_longer_untouched() {
+    // A carried path is copied in one walk up its steps into a scratch as long as the plan's
+    // longest path, then made root first (finding C22 of the deep review of block 4 part 3):
+    // a path of that length is copied whole, entry by entry, and one longer makes nothing.
+    let (old, leaf) = chain_of(40);
+    let mut new = Arena::with_room(40);
+    let copy = new
+        .copied(&old, leaf, &mut Bounded::with_room(40))
+        .expect("a path of the scratch's length");
+    assert_eq!(copy, 39, "its leaf last");
+    for index in 0..40 {
+        assert_eq!(new.entry(index), old.entry(index), "entry {index} copied");
+    }
+    let mut untouched = Arena::with_room(40);
+    assert_eq!(
+        untouched.copied(&old, leaf, &mut Bounded::with_room(39)),
+        None,
+        "one step past the scratch"
+    );
+    assert_eq!(untouched.entries.len(), 0, "nothing made of it");
+}
+
+#[test]
+fn copies_a_path_into_an_arena_full_at_its_last_step_and_none_past() {
+    let (old, leaf) = chain_of(12);
+    let mut exact = Arena::with_room(12);
+    assert_eq!(
+        exact.copied(&old, leaf, &mut Bounded::with_room(12)),
+        Some(11),
+        "room for every step"
+    );
+    let mut short = Arena::with_room(11);
+    assert_eq!(
+        short.copied(&old, leaf, &mut Bounded::with_room(12)),
+        None,
+        "no room for the leaf"
+    );
 }

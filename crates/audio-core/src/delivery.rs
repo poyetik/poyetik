@@ -186,7 +186,7 @@ pub struct EventReport {
 /// A step of an event's path in the cascade (decision 19): a root opens it, each event sent in
 /// turn extends its cause's path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Step {
+pub(crate) enum Step {
     /// A host event, by its place among the host's events of its frame.
     Host(u32),
     /// A box's own emission, by the box's place in execution order and the emission's place
@@ -198,7 +198,7 @@ enum Step {
 }
 
 /// An entry of the arena: its step and its cause's entry.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Entry {
     /// Its cause's entry, none for a root.
     parent: Option<u32>,
@@ -366,29 +366,28 @@ impl Arena {
     }
 
     /// Copies the path of `index` of `from` into this arena, a new entry per step: the copy
-    /// keeps its order against every other path ([`Arena::order`]). None when this arena is
-    /// full.
-    pub(crate) fn copied(&mut self, from: &Self, index: u32) -> Option<u32> {
-        let entry = from.entry(index)?;
-        let parent = match entry.parent {
-            Some(parent) => Some(self.copied_iteratively(from, parent)?),
-            None => None,
-        };
-        self.push(parent, entry.step)
-    }
-
-    /// [`Arena::copied`] of a cause, root first, without recursion: its steps found from the
-    /// leaf up, then made from the root down.
-    fn copied_iteratively(&mut self, from: &Self, index: u32) -> Option<u32> {
-        let depth = from.entry(index)?.depth;
-        let mut made: Option<u32> = None;
-        for level in 0..=depth {
-            // The ancestor of `index` at `level`, found from it.
-            let mut at = index;
-            for _ in level..depth {
-                at = from.entry(at)?.parent?;
+    /// keeps its order against every other path ([`Arena::order`]). Its steps are read once,
+    /// from the leaf up, into `steps`, then made from the root down, so that a path of `d`
+    /// steps costs `d` reads and `d` entries. None when `steps` cannot hold the path, which
+    /// then makes nothing, or when this arena is full.
+    pub(crate) fn copied(
+        &mut self,
+        from: &Self,
+        index: u32,
+        steps: &mut Bounded<Step>,
+    ) -> Option<u32> {
+        steps.clear();
+        let mut at = Some(index);
+        while let Some(here) = at {
+            let entry = from.entry(here)?;
+            if !steps.push_with(|| Some(entry.step)) {
+                return None;
             }
-            made = Some(self.push(made, from.entry(at)?.step)?);
+            at = entry.parent;
+        }
+        let mut made = None;
+        for level in (0..steps.len()).rev() {
+            made = Some(self.push(made, *steps.get(level)?)?);
         }
         made
     }
@@ -437,6 +436,7 @@ const ITEM_BYTES: ItemBytes = ItemBytes {
     answer: 2,
     count: 16,
     taken: 16,
+    step: 12,
 };
 
 /// The bytes per item of a delivery's buffers ([`ITEM_BYTES`]).
@@ -458,6 +458,8 @@ struct ItemBytes {
     count: u64,
     /// An inlet's last host frame.
     taken: u64,
+    /// A step of a carried path being copied ([`Step`]).
+    step: u64,
 }
 
 const _: () = assert!(
@@ -468,15 +470,21 @@ const _: () = assert!(
         && size_of::<(u32, u32)>() <= 8
         && size_of::<u16>() <= 2
         && size_of::<(u64, u64)>() <= 16
-        && size_of::<Option<u64>>() <= 16,
+        && size_of::<Option<u64>>() <= 16
+        && size_of::<Step>() <= 12,
     "every item fits the bytes the reservation counts for it"
 );
 
 /// The bytes a delivery reserves for `arena` entries in each of its two arenas, `pool` events
-/// a block, `backlog` carried, `frames` frames a block, `room` sends of a box and `ports`
-/// inlets, at [`ITEM_BYTES`] each, in saturating `u64`: the largest count stands for every
+/// a block, `backlog` carried, `frames` frames a block, `room` sends of a box, `ports` inlets
+/// and `depth` steps of a carried path, at [`ITEM_BYTES`] each, in saturating `u64`: the largest count stands for every
 /// larger one.
-fn reservation(arena: u64, pool: u64, backlog: u64, (frames, room, ports): (u64, u64, u64)) -> u64 {
+fn reservation(
+    arena: u64,
+    pool: u64,
+    backlog: u64,
+    (frames, room, ports, depth): (u64, u64, u64, u64),
+) -> u64 {
     let items = ITEM_BYTES;
     let queued = u64::from(QUEUED_EVENT_BYTES);
     // Per event of a block: pending, the box's own, its arrival, cause, event into a
@@ -496,6 +504,7 @@ fn reservation(arena: u64, pool: u64, backlog: u64, (frames, room, ports): (u64,
         .saturating_add(frames.saturating_mul(items.count))
         .saturating_add(room.saturating_mul(items.sent))
         .saturating_add(ports.saturating_mul(items.taken))
+        .saturating_add(depth.saturating_mul(items.step))
 }
 
 /// What the boxes of a delivery send at most at a frame, and how long a path grows
@@ -738,6 +747,9 @@ pub(crate) struct Events {
     /// most one host event per frame (decision 4's worst case until #12 step 17), kept across
     /// blocks so that a refusal depends on the frames alone.
     pub(crate) taken: Vec<Option<u64>>,
+    /// The steps of a carried path, read from its leaf up as it is copied: as many as the
+    /// plan's longest path has entries.
+    pub(crate) steps: Bounded<Step>,
     /// The bytes its buffers reserve, at [`ITEM_BYTES`] each ([`reservation`]).
     pub(crate) reserved: u64,
 }
@@ -793,7 +805,7 @@ impl Events {
             wide(arena),
             wide(pool),
             wide(backlog),
-            (frames_u64, wide(room), wide(ports)),
+            (frames_u64, wide(room), wide(ports), wide(depth)),
         );
         Self {
             limits,
@@ -817,6 +829,7 @@ impl Events {
             answers: alloc::vec![0; pool],
             places: Vec::new(),
             taken: alloc::vec![None; ports],
+            steps: Bounded::with_room(depth),
             reserved,
         }
     }
@@ -924,11 +937,11 @@ impl Events {
         self.arena.clear();
         self.pending.clear();
         self.counts.fill((0, 0));
-        let (arena, spare) = (&mut self.arena, &self.spare);
+        let (arena, spare, steps) = (&mut self.arena, &self.spare, &mut self.steps);
         for event in self.carried.drain(..) {
             // The pending room first, so that an event it cannot hold makes no path.
             if !self.pending.push_with(|| {
-                let path = arena.copied(spare, event.path)?;
+                let path = arena.copied(spare, event.path, steps)?;
                 Some(Queued { path, ..event })
             }) {
                 self.report.overloaded = self.report.overloaded.saturating_add(1);
