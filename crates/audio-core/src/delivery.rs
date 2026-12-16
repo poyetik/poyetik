@@ -425,6 +425,79 @@ const _: () = assert!(
     "a queued event fits the size the capacity is computed with"
 );
 
+/// The bytes a delivery reserves per item of each of its buffers, the largest of every
+/// target's (those of 64-bit pointers), so that what it reserves, and a budget refusing it,
+/// depend on the patch alone (decision 4). A queued event's is [`QUEUED_EVENT_BYTES`].
+const ITEM_BYTES: ItemBytes = ItemBytes {
+    entry: 24,
+    arrival: 24,
+    param: 24,
+    sent: 40,
+    cause: 8,
+    answer: 2,
+    count: 16,
+    taken: 16,
+};
+
+/// The bytes per item of a delivery's buffers ([`ITEM_BYTES`]).
+#[derive(Debug, Clone, Copy)]
+struct ItemBytes {
+    /// A path's entry ([`Entry`]).
+    entry: u64,
+    /// An arrival ([`Arrival`]).
+    arrival: u64,
+    /// An event into a parameter ([`ParamEvent`]).
+    param: u64,
+    /// A box's send ([`Sent`]).
+    sent: u64,
+    /// A cause: a path and its deferrals.
+    cause: u64,
+    /// An answer count.
+    answer: u64,
+    /// A frame's counts.
+    count: u64,
+    /// An inlet's last host frame.
+    taken: u64,
+}
+
+const _: () = assert!(
+    size_of::<Entry>() <= 24
+        && size_of::<Arrival>() <= 24
+        && size_of::<ParamEvent>() <= 24
+        && size_of::<Sent>() <= 40
+        && size_of::<(u32, u32)>() <= 8
+        && size_of::<u16>() <= 2
+        && size_of::<(u64, u64)>() <= 16
+        && size_of::<Option<u64>>() <= 16,
+    "every item fits the bytes the reservation counts for it"
+);
+
+/// The bytes a delivery reserves for `arena` entries in each of its two arenas, `pool` events
+/// a block, `backlog` carried, `frames` frames a block, `room` sends of a box and `ports`
+/// inlets, at [`ITEM_BYTES`] each, in saturating `u64`: the largest count stands for every
+/// larger one.
+fn reservation(arena: u64, pool: u64, backlog: u64, (frames, room, ports): (u64, u64, u64)) -> u64 {
+    let items = ITEM_BYTES;
+    let queued = u64::from(QUEUED_EVENT_BYTES);
+    // Per event of a block: pending, the box's own, its arrival, cause, event into a
+    // parameter and answer count.
+    let per_event = queued
+        .saturating_mul(2)
+        .saturating_add(items.arrival)
+        .saturating_add(items.cause)
+        .saturating_add(items.param)
+        .saturating_add(items.answer);
+    arena
+        .saturating_mul(2)
+        .saturating_mul(items.entry)
+        .saturating_add(pool.saturating_mul(per_event))
+        // Carried, deferred within the block, and its swap.
+        .saturating_add(backlog.saturating_mul(3).saturating_mul(queued))
+        .saturating_add(frames.saturating_mul(items.count))
+        .saturating_add(room.saturating_mul(items.sent))
+        .saturating_add(ports.saturating_mul(items.taken))
+}
+
 /// The order of two queued events: by frame, then deferred more often first, then by path.
 ///
 /// Total over the events a box receives in a block (decision 4): an answer acts at its cause's
@@ -653,6 +726,8 @@ pub(crate) struct Events {
     /// most one host event per frame (decision 4's worst case until #12 step 17), kept across
     /// blocks so that a refusal depends on the frames alone.
     pub(crate) taken: Vec<Option<u64>>,
+    /// The bytes its buffers reserve, at [`ITEM_BYTES`] each ([`reservation`]).
+    pub(crate) reserved: u64,
 }
 
 impl Events {
@@ -670,20 +745,12 @@ impl Events {
             ports = ports.saturating_add(event_box.spec.inlets().len());
         }
         let frames_u64 = u64::try_from(frames).unwrap_or(u64::MAX);
-        // A box receives at most a frame's capacity of box events and every host event of a
-        // frame, so it sends at most its declarations' worth of them down each of its cables,
-        // all held until the boxes they reach run: the room of a block's pending events.
-        let heard = limits.capacity.saturating_add(inlets);
-        let sends = |event_box: &EventBox| {
-            u64::from(event_box.declared.per_event)
-                .saturating_mul(heard)
-                .saturating_add(u64::from(event_box.declared.per_frame))
-        };
+        let (sends, depth) = Self::shape(&boxes, limits.capacity);
         let mut fanned = 0_u64;
-        for event_box in boxes.iter().flatten() {
-            for cables in &event_box.routes {
+        for (event_box, sent) in boxes.iter().zip(&sends) {
+            for cables in event_box.iter().flat_map(|event_box| &event_box.routes) {
                 let count = u64::try_from(cables.len()).unwrap_or(u64::MAX);
-                fanned = fanned.saturating_add(sends(event_box).saturating_mul(count));
+                fanned = fanned.saturating_add(sent.saturating_mul(count));
             }
         }
         let size = |count: u64| usize::try_from(count).unwrap_or(usize::MAX);
@@ -694,7 +761,6 @@ impl Events {
                 .saturating_add(limits.backlog),
         );
         let backlog = size(limits.backlog);
-        let depth = boxes.len().saturating_add(1);
         // Every entry of a block's arena is one of four kinds, each bounded: the root of an
         // own send down at least one cable (a send no cable carries makes none), at most
         // `fanned` a frame; the root of a host event accepted (a refused one makes none), at
@@ -706,13 +772,19 @@ impl Events {
             .saturating_mul(2)
             .saturating_add(backlog.saturating_mul(depth));
         let room = size(
-            boxes
+            sends
                 .iter()
-                .flatten()
-                .map(sends)
+                .copied()
                 .max()
                 .unwrap_or(0)
                 .saturating_mul(frames_u64),
+        );
+        let wide = |count: usize| u64::try_from(count).unwrap_or(u64::MAX);
+        let reserved = reservation(
+            wide(arena),
+            wide(pool),
+            wide(backlog),
+            (frames_u64, wide(room), wide(ports)),
         );
         Self {
             limits,
@@ -736,7 +808,65 @@ impl Events {
             answers: alloc::vec![0; pool],
             places: Vec::new(),
             taken: alloc::vec![None; ports],
+            reserved,
         }
+    }
+
+    /// What each of `boxes` sends at most at a frame, and the most entries of a path, from
+    /// a frame's capacity `capacity`.
+    ///
+    /// A box hears at most one host event a frame into each of its event inlets, and a frame's
+    /// capacity of box events when a cable of events reaches one of them; never the events
+    /// into its parameters, which it does not answer. It sends what its declarations give for
+    /// them, and its own, down each of its cables, all held until the boxes they reach run. A
+    /// path holds a root and an entry per cable it crosses: at most the longest chain of
+    /// cables, each answered at an event inlet but the last, plus one.
+    fn shape(boxes: &[Option<EventBox>], capacity: u64) -> (Vec<u64>, usize) {
+        let mut reached = alloc::vec![false; boxes.len()];
+        let mut chain = alloc::vec![0_usize; boxes.len()];
+        let mut longest = 0_usize;
+        let mut sends = Vec::with_capacity(boxes.len());
+        for (place, slot) in boxes.iter().enumerate() {
+            let Some(event_box) = slot else {
+                sends.push(0);
+                continue;
+            };
+            let event_inlets = event_box
+                .spec
+                .inlets()
+                .iter()
+                .filter(|port| port.kind == crate::PortKind::Event)
+                .count();
+            let from_boxes = if reached.get(place).copied().unwrap_or(false) {
+                capacity
+            } else {
+                0
+            };
+            let heard = from_boxes.saturating_add(u64::try_from(event_inlets).unwrap_or(u64::MAX));
+            sends.push(
+                u64::from(event_box.declared.per_event)
+                    .saturating_mul(heard)
+                    .saturating_add(u64::from(event_box.declared.per_frame)),
+            );
+            let crossed = chain.get(place).copied().unwrap_or(0).saturating_add(1);
+            for &(to, inlet) in event_box.routes.iter().flatten() {
+                longest = longest.max(crossed);
+                let to = usize::try_from(to).unwrap_or(usize::MAX);
+                let ports = boxes
+                    .get(to)
+                    .and_then(Option::as_ref)
+                    .map_or(0, |target| target.spec.inlets().len());
+                if reach(ports, inlet) == crate::Reach::Inlet {
+                    for fed in Option::into_iter(reached.get_mut(to)) {
+                        *fed = true;
+                    }
+                    for length in Option::into_iter(chain.get_mut(to)) {
+                        *length = (*length).max(crossed);
+                    }
+                }
+            }
+        }
+        (sends, longest.saturating_add(1))
     }
 
     /// Whether the box at `index` in execution order takes or sends events.

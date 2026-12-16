@@ -852,6 +852,14 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
         (taken, given)
     }
 
+    /// The bytes the plan's delivery of events reserves, counted at the largest size each of
+    /// its items takes on any target, so the same on every target: 0 for a plan without
+    /// events.
+    #[must_use]
+    pub fn event_bytes(&self) -> u64 {
+        self.events.as_ref().map_or(0, |events| events.reserved)
+    }
+
     /// What the delivery of events counted since the plan was built, with the capacity it runs
     /// at and the patch's worst case: all zero for a plan without events.
     #[must_use]

@@ -1615,3 +1615,66 @@ fn refuses_a_deferral_past_its_range_at_every_rate() {
         );
     }
 }
+
+/// The bytes the delivery of a plan of `nodes` (id, kind) and `cables` (from, outlet, to,
+/// inlet) reserves at 48 kHz and the engine block of [`BLOCK_SIZE`] frames, under a fixed
+/// capacity of 2 deferring at most 1 ms (48 frames, a backlog of 96).
+fn reserved_by(nodes: &[(u32, &str)], cables: &[(u32, usize, u32, u16)]) -> u64 {
+    let patch = Patch::new(
+        nodes
+            .iter()
+            .map(|&(id, kind)| Node {
+                id: NodeId(id),
+                kind: String::from(kind),
+                params: BTreeMap::new(),
+            })
+            .collect(),
+        cables
+            .iter()
+            .map(|&(from, outlet, to, inlet)| Connection {
+                from: NodeId(from),
+                outlet,
+                to: NodeId(to),
+                inlet: Inlet::Port(inlet),
+            })
+            .collect(),
+    )
+    .expect("a valid patch");
+    Plan::<Binary64, Box<dyn BoxInstance<Binary64>>>::build_with(
+        &patch,
+        &registry(),
+        SampleRate::new(48_000).expect("a valid rate"),
+        crate::ExecutionMode::Offline,
+        Delivery::of(EventCapacity::Fixed(2), EventOverflow::Defer, 1_000),
+    )
+    .expect("a valid plan")
+    .event_bytes()
+}
+
+#[test]
+fn reserves_for_the_longest_chain_and_what_each_box_hears() {
+    // Worked by hand (finding C06 of the deep review of block 4 part 3), per item: a path's
+    // entry 24 bytes, a queued event 32, an arrival 24, a cause 8, an event into a parameter
+    // 24, an answer count 2, a frame's counts 16, a send 40, an inlet's last host frame 16.
+    assert_eq!(BLOCK_SIZE, 64, "the block below");
+    // A metro (sending 1 of its own a frame) into a sink, read by the output. The sink's one
+    // inlet takes one host event a frame; the metro hears nothing and sends 1 down its
+    // cable: a pool of (1 + 1) * 64 + 96 = 224. The longest chain is one cable: a path of two
+    // entries at most, so an arena of 2 * 224 + 96 * 2 = 640, never sized by every box. A
+    // room of 1 * 64 sends; one port. 2 * 640 * 24 + 224 * (32 + 32 + 24 + 8 + 24 + 2)
+    // + 3 * 96 * 32 + 64 * 16 + 64 * 40 + 16.
+    let metro = [(1, "metro~"), (2, "sink~"), (3, "out~")];
+    let wires = [(1, 0, 2, 0), (2, 0, 3, 0)];
+    assert_eq!(reserved_by(&metro, &wires), 70_864, "a metro into a sink");
+    // A tally beside it, fed by no cable, into the sink too: it hears only the host's event
+    // into each of its two inlets, never a frame's capacity, and sends 1 * 2 + 2 = 4. Three
+    // inlets, a pool of (3 + 1 + 4) * 64 + 96 = 608, an arena of 2 * 608 + 96 * 2 = 1,408, a
+    // room of 4 * 64, three ports.
+    let beside = [(1, "metro~"), (2, "sink~"), (3, "out~"), (4, "tally~")];
+    let tallied = [(1, 0, 2, 0), (2, 0, 3, 0), (4, 1, 2, 0)];
+    assert_eq!(
+        reserved_by(&beside, &tallied),
+        162_288,
+        "a tally fed by nothing"
+    );
+}
