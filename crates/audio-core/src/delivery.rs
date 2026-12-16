@@ -585,6 +585,11 @@ pub(crate) fn admit(
     admitted.arrivals.clear();
     admitted.causes.clear();
     later.clear();
+    // A box given no event in the block has nothing to admit or defer: its frames are not
+    // walked, so that an idle box costs no turn per frame.
+    if mine.is_empty() {
+        return;
+    }
     let mut mine = mine.iter().copied().peekable();
     for (frame, (count, held)) in (start..end).zip(counts.iter_mut()) {
         next.clear();
@@ -1176,9 +1181,13 @@ impl Events {
             .report
             .overloaded
             .saturating_add(u64::try_from(lost).unwrap_or(u64::MAX));
-        // Each answer's place among its cause's, counted afresh; each own emission's among
-        // the box's own at its frame.
-        self.answers.fill(0);
+        // Each answer's place among its cause's, counted afresh for the block's arrivals
+        // alone, the only causes an answer names (the outbox refuses any other), so that the
+        // work follows the events, never the room reserved for them; each own emission's
+        // among the box's own at its frame.
+        for count in self.answers.iter_mut().take(self.admitted.arrivals.len()) {
+            *count = 0;
+        }
         let (mut frame, mut own) = (u64::MAX, 0_u32);
         for sent in self.room.get(..kept).unwrap_or_default() {
             let absolute = start.saturating_add(u64::try_from(sent.offset).unwrap_or(u64::MAX));

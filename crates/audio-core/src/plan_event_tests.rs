@@ -1848,3 +1848,20 @@ fn overloads_nothing_when_every_box_sends_all_it_declares_at_every_block() {
     // The control: the capacity bound the boxes' answers in most cases.
     assert!(binding >= 96, "the capacity bound {binding} cases of 128");
 }
+
+#[test]
+fn places_an_answer_among_its_cause_s_afresh_at_every_block() {
+    // The answer counts are zeroed for the block's arrivals alone, never the whole room
+    // (finding C21 of the deep review of block 4 part 3), but always those: the tally's echo
+    // of the host's event at the second block is its cause's first send, as at the first.
+    let mut plan = plan(Delivery::default());
+    let block = u64::try_from(BLOCK_SIZE).expect("a block");
+    let first = "items: [Entry { parent: None, step: Host(0), depth: 0 }, \
+                 Entry { parent: Some(0), step: Sent(0, 0), depth: 1 }]";
+    for frame in [0, block] {
+        let (_samples, given) = render(&mut plan, &[], &[host(frame, 1, 0, 1.0)]);
+        assert_eq!(given, 1, "the host's event taken");
+        let arena = alloc::format!("{:?}", delivery(&mut plan).arena);
+        assert!(arena.contains(first), "at frame {frame}: {arena}");
+    }
+}
