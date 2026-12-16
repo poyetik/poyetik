@@ -62,6 +62,18 @@ test("readExports reads exactly the functions FUNCTIONS names, and the memory", 
   expect([...read].sort()).toStrictEqual(["memory", ...FUNCTIONS].sort());
 });
 
+test("the built engine exports exactly the functions FUNCTIONS names and its memory, each list against the other", () => {
+  const names = WebAssembly.Module.exports(new WebAssembly.Module(wasmBytes())).map((each) => each.name);
+  const named: readonly string[] = ["memory", ...FUNCTIONS];
+  const unmatched = (exports: readonly string[], listed: readonly string[]): [string[], string[]] => [exports.filter((each) => !listed.includes(each)), listed.filter((each) => !exports.includes(each))];
+  expect(unmatched(names, named)).toStrictEqual([[], []]);
+  // The control: an export the list lacks, and a listed name the module lacks, each seen.
+  expect([unmatched(names, named.slice(1)), unmatched(names.slice(1), named)]).toStrictEqual([
+    [["memory"], []],
+    [[], [names[0]]],
+  ]);
+});
+
 test.each(FUNCTIONS)("%s has the parameters PARAMS gives it, as the built engine exports it", (each) => {
   expect(link(PARAMS[each], exported(each))).toBeNull();
 });
