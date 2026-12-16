@@ -359,8 +359,11 @@ fn fixed(pattern: &str) -> &str {
 /// for subpath `./testing/` followed by that helper's name, so that no other name (a
 /// barrel `./testing`, a renamed subpath) imports it; a testing helper built into the
 /// outputs is refused, as the decision on finding M3 of that review serves each as its
-/// source, never built, so that no test module is among a package's build outputs; a subpath `./testing` or under
-/// `./testing/` leads to a testing helper only; and a pattern that can name a
+/// source, never built, so that no test module is among a package's build outputs; a
+/// subpath `./testing` or under `./testing/` leads to a testing helper only; a module of any
+/// other `testing/` (at the package's root, or deeper in a home, `ts/sub/testing/`), under
+/// any subpath, is refused, since neither coverage nor mutation testing measures it (finding
+/// B-2 of the light review of the fixes of that review); and a pattern that can name a
 /// testing helper, by its subpath or by a target, is refused, since the helpers it exports
 /// would be named by no line of the manifest. Each line names what to change. Its lines
 /// quote a path and a subpath as the manifests hold them: a control character in either is a
@@ -371,6 +374,7 @@ fn fixed(pattern: &str) -> &str {
 /// Returns every such export, naming its manifest, its subpath and the file at fault, or why
 /// a manifest cannot be read.
 pub fn testing_helpers_gate(manifests: &[(&str, &str)]) -> Result<(), Failure> {
+    let [sources, typescript, outputs] = TESTING_HOMES;
     let mut problems = Vec::new();
     for (path, manifest) in manifests {
         let json: serde_json::Value = serde_json::from_str(manifest)
@@ -401,6 +405,13 @@ pub fn testing_helpers_gate(manifests: &[(&str, &str)]) -> Result<(), Failure> {
                         "{path}: {subpath} exports the testing helper {file}, which only \
                          {TESTING_SUBPATH}{name} may export: export it there instead"
                     )),
+                    None if file.split('/').any(|segment| segment == "testing") => {
+                        found.push(format!(
+                            "{path}: {subpath} exports {file}, a module of a testing/ outside \
+                             {sources}/ and {typescript}/: move it under {sources}/testing/ or \
+                             {typescript}/testing/"
+                        ));
+                    }
                     None if format!("{subpath}/").starts_with(TESTING_SUBPATH) => {
                         found.push(format!(
                             "{path}: {subpath} exports {file}, which is no testing helper: \
@@ -415,13 +426,12 @@ pub fn testing_helpers_gate(manifests: &[(&str, &str)]) -> Result<(), Failure> {
         found.sort();
         problems.extend(found);
     }
-    let [sources, typescript, outputs] = TESTING_HOMES;
     verdict(
         &format!(
             "a package exports each testing helper under {TESTING_SUBPATH}<name>, <name> its \
              path below a testing/ of {sources}/ or {typescript}/ without its extension, as \
              its source, never built into {outputs}/, and exports nothing else there nor any \
-             pattern that can reach one"
+             pattern that can reach one, nor a module of another testing/"
         ),
         problems,
     )

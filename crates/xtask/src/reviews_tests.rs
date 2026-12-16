@@ -2028,6 +2028,9 @@ fn holds_each_testing_helper_to_the_export_of_its_name() {
         "./testing/r": "./ts/test/r.ts",
         "./testing/t/*": "./dist/web.js",
         "./u": "./ts/testing/*.ts",
+        "./v": "./testing/v.ts",
+        "./w": "./ts/sub/testing/w.ts",
+        "./testing/x": "./src/a/testing/x.ts",
     }));
     let root = manifest(serde_json::json!({ "default": "./src/testing/s.ts" }));
     // Each line as a user reads it, its remedy included (finding M29 of that review).
@@ -2041,6 +2044,14 @@ fn holds_each_testing_helper_to_the_export_of_its_name() {
         format!(
             "a/package.json: {subpath} exports the testing helper {file}, which only \
              ./testing/{name} may export: export it there instead"
+        )
+    };
+    // A module of another testing/ (finding B-2 of the light review of the fixes of the first
+    // deep review of #24 step 42): at the root, deeper in a home, under any subpath.
+    let outside = |subpath: &str, file: &str| {
+        format!(
+            "a/package.json: {subpath} exports {file}, a module of a testing/ outside src/ \
+             and ts/: move it under src/testing/ or ts/testing/"
         )
     };
     let elsewhere = |subpath: &str, file: &str| {
@@ -2059,7 +2070,8 @@ fn holds_each_testing_helper_to_the_export_of_its_name() {
             summary: "a package exports each testing helper under ./testing/<name>, <name> its \
                       path below a testing/ of src/ or ts/ without its extension, as its source, \
                       never built into dist/, and exports nothing else there nor any pattern \
-                      that can reach one: 13 problems, listed above"
+                      that can reach one, nor a module of another testing/: 16 problems, listed \
+                      above"
                 .to_owned(),
             details: vec![
                 pattern("./*"),
@@ -2073,7 +2085,10 @@ fn holds_each_testing_helper_to_the_export_of_its_name() {
                 pattern("./testing/p/*"),
                 elsewhere("./testing/r", "./ts/test/r.ts"),
                 pattern("./testing/t/*"),
+                outside("./testing/x", "./src/a/testing/x.ts"),
                 pattern("./u"),
+                outside("./v", "./testing/v.ts"),
+                outside("./w", "./ts/sub/testing/w.ts"),
                 "b/package.json: . exports the testing helper ./src/testing/s.ts, which only \
                  ./testing/s may export: export it there instead"
                     .to_owned(),
@@ -2136,7 +2151,7 @@ fn refuses_a_testing_helper_built_into_the_outputs() {
             summary: "a package exports each testing helper under ./testing/<name>, <name> its \
                       path below a testing/ of src/ or ts/ without its extension, as its source, \
                       never built into dist/, and exports nothing else there nor any pattern \
-                      that can reach one: 5 problems, listed above"
+                      that can reach one, nor a module of another testing/: 5 problems, listed above"
                 .to_owned(),
             details: vec![
                 built(
