@@ -344,16 +344,19 @@ test("sums in decision 28's order, which differs from the sequential sum", () =>
 
 test("rounds the sum of cables in decision 28's order within its term", () => {
   // Binary32 samples in [-1, 1], as a sine box gives, k of one sample summed in decision 28's
-  // order, each sum rounded to binary32; k·s is exact in binary64 (24 bits and at most 6 more),
-  // so each distance is exact. The additions' term, `2^-24·(3 + … + k)` of a full-scale sine,
+  // order, each sum rounded to binary32; k·s is exact in binary64 (24 bits and at most
+  // ⌈log2 MAX_CABLES⌉ more, within its 53, asserted first), so each distance is exact. The additions' term, `2^-24·(3 + … + k)` of a full-scale sine,
   // a majorant of every order (`summedSineErrorBound`), holds every one. The edges: ±1, the
   // zeros and the smallest normal. Controls: the sum of three already rounds, and the order
   // read differs from the sequential sum at some count and sample.
   const draw = splitMix(0x5eedn);
   const samples = [1, -1, 0, -0, 2 ** -126, -(2 ** -126), ...Array.from({ length: 4096 }, () => Math.fround(2 * draw() - 1))];
+  // Every count the parser accepts, to its limit, read from the constant after it is pinned.
+  expect(MAX_CABLES).toBe(64);
+  expect(24 + Math.ceil(Math.log2(MAX_CABLES))).toBeLessThanOrEqual(53);
   let rounded = false;
   let ordered = false;
-  for (let cables = 2; cables <= 64; cables++) {
+  for (let cables = 2; cables <= MAX_CABLES; cables++) {
     const term = 2 ** -24 * ((cables * (cables + 1)) / 2 - 3);
     for (const sample of samples) {
       const terms = Array.from({ length: cables }, () => sample);
@@ -366,7 +369,7 @@ test("rounds the sum of cables in decision 28's order within its term", () => {
   }
   expect(rounded).toBe(true);
   expect(ordered).toBe(true);
-  // 63 counts of 4,102 samples, each summed in that order and bounded: 1.6 s plain (measured
+  // MAX_CABLES - 1 counts of 4,102 samples, each summed in that order and bounded: 1.6 s plain (measured
   // 2026-12-13 on the maintainer's Mac, at a load near 12), slow under Stryker's instrumentation:
   // given its time.
 }, 60_000);
