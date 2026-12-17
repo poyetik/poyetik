@@ -152,17 +152,19 @@ impl Default for Breadth {
     }
 }
 
-/// The stack a level of depth may take, at most: 64 KiB, at least twice what a level of each
-/// construct took in a debug build of `Kernel::new` on an Apple M2 Pro (2026-11-30): 25,693
-/// bytes a level of an expression, 40,495 bytes a link of `else if` (four levels, about
-/// 10.1 KB each), 2,662 bytes or less a declaration, and 40,501 bytes a brace, which counts
-/// [`WEIGHT_BRACE`] levels for it (the WGSL tools workspace's README, "Measurements",
+/// The stack a level of depth may take, at most: 64 KiB, of which each construct took at
+/// most half a level in a debug build of `Kernel::new` on an Apple M2 Pro (2026-11-30),
+/// counted in as many levels as keep it so (its weight): 25,693 bytes a level of an
+/// expression, 40,495 bytes a link of `else if` ([`LEVELS_A_LINK`] levels, about 10.1 KB
+/// each), 2,662 bytes or less a declaration, and 40,501 bytes a brace, more than half a
+/// level, which counts [`WEIGHT_BRACE`] (the WGSL tools workspace's README, "Measurements",
 /// "Stack a level": the figures, their date and machine, and what was not measured, among
 /// them `x86_64`, Windows and the coverage build). A source is given the stack of the levels
 /// its constructs reach, added ([`scan`]): sources mixing them read on less than half of it
-/// (margins of 3.8 and 3.5 measured with a brace counting one level, 5.1 and 4.7 under
-/// [`WEIGHT_BRACE`]), where the stack of their largest construct alone would leave 1.29 and
-/// 1.19, each rounded down.
+/// (margins of 3.8 and 3.5 with a brace counting one level, 5.1 and 4.7 under
+/// [`WEIGHT_BRACE`]), where the stack of their largest construct alone would leave 1.2 and
+/// 1.1 with a brace counting one level, 2.5 and 2.3 under [`WEIGHT_BRACE`], each rounded
+/// down to tenths.
 pub(crate) const STACK_PER_LEVEL: usize = 64 * 1024;
 
 /// The levels of [`STACK_PER_LEVEL`] one level of an expression counts for: one, its
@@ -211,14 +213,15 @@ pub(crate) const WEIGHT_DECLARATION: u32 = 1;
 
 /// The fewest levels of stack naga's thread is given, whatever little a source reaches:
 /// 2 MiB, the stack Rust gives a thread by default, on which the harness ran naga before it
-/// gave it a thread of its own, every shader of the project's tests included. More than
-/// twice the largest stack measured at depth 0 rounded up to whole levels (118,039 bytes,
-/// `Kernel::new` before a chain of `else if`: 4 levels), so that it bounds the fixed cost;
-/// and 15 times, rounded down, the most an ordinary source's parse and validation by naga
-/// took on CI's `x86_64` Linux runner, 133 KiB for two `else if` links, where the Mac's took
-/// 113 (the WGSL tools workspace's README, "Measurements", "Stack of a source's base").
-/// `Kernel::new`'s own fixed cost on Linux, wgpu's writer and lavapipe's compile on this
-/// thread included, is not measured.
+/// gave it a thread of its own, every shader of the project's tests included. Each ratio is
+/// over the call its record measured: 17.7 times, rounded down to tenths, the most
+/// `Kernel::new` took at depth 0 on an Apple M2 Pro (118,039 bytes, before a chain of
+/// `else if`), so that it bounds that fixed cost; and 15.3 times, rounded down to tenths, the
+/// most an ordinary source's parse and validation by naga took on CI's `x86_64` Linux
+/// runner, 133 KiB for two `else if` links, where the Mac's took 113 (the WGSL tools
+/// workspace's README, "Measurements", "Stack of a source's base"). `Kernel::new`'s own
+/// fixed cost on Linux, wgpu's writer and lavapipe's compile on this thread included, is not
+/// measured (#46 step 48).
 pub(crate) const FLOOR: Stack = Stack(32);
 
 /// The stack naga's thread is given, in levels of [`STACK_PER_LEVEL`]: those a source

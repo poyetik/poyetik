@@ -228,18 +228,27 @@ fn says_where_the_first_limit_is_passed() {
 }
 
 #[test]
-fn states_the_floor_s_margin_over_linux_as_the_record_and_the_constant_give_it() {
-    // From the record's figure ("Stack of a source's base", the WGSL tools workspace's
-    // README: run 48022898963 on CI's x86_64 Linux) and `FLOOR`, rounded down as its doc
-    // says: the 133 KiB of two `else if` links, the most an ordinary source took there.
+fn states_the_floor_s_margins_over_each_call_as_the_records_and_the_constant_give_them() {
+    // Finding M26 of the fourth catch-up review of the WGSL trains: each ratio of `FLOOR` is
+    // over the call its record measured, rounded down to tenths: naga's parse and validation
+    // on CI's `x86_64` Linux (`LINUX_FIXED`), and `Kernel::new` at depth 0 on an Apple M2 Pro
+    // (`MEASURED`'s "depth 0"); `Kernel::new` on Linux is not measured.
     let floor = u64::try_from(super::FLOOR.bytes()).expect("a size");
-    assert_eq!(floor / (133 * 1_024), 15, "15 times");
-    assert!(
-        include_str!("depth.rs").contains(
-            "/// and 15 times, rounded down, the most an ordinary source's parse and validation"
-        ),
-        "the doc states the ratio"
+    let [.., (_, kernel)] = MEASURED;
+    let tenths = |over: u64| floor * 10 / over;
+    assert_eq!(
+        tenths(LINUX_FIXED),
+        153,
+        "15.3 times naga's parse and validation on Linux"
     );
+    assert_eq!(tenths(kernel), 177, "17.7 times Kernel::new on the Mac");
+    let doc = include_str!("depth.rs");
+    for stated in [
+        "and 15.3 times, rounded down to tenths, the\n/// most an ordinary source's parse and validation",
+        "17.7 times, rounded down to tenths, the most\n/// `Kernel::new` took at depth 0",
+    ] {
+        assert!(doc.contains(stated), "the doc states {stated:?}");
+    }
 }
 
 #[test]
@@ -382,6 +391,12 @@ const MEASURED: [(&str, u64); 5] = [
     ("depth 0", 118_039),
 ];
 
+/// The mixes whose stack was measured (2026-11-30, the same build and machine as
+/// [`MEASURED`]; the WGSL tools workspace's README, "Stack a level, by construct", cites this
+/// table): their braces, operators and links of `else if`, nested in one source, and the
+/// stack `Kernel::new` read them on, in bytes.
+const MIXES: [(u64, u64, u64, u64); 2] = [(125, 127, 31, 6_430_000), (32, 32, 8, 1_750_000)];
+
 /// The most an ordinary source's parse and validation by naga took on a raw thread of CI's
 /// `x86_64` Linux runner, in bytes (2026-12-08, run 48022898963, by 1 KiB: two `else if`
 /// links; the README's "Stack of a source's base"); not `Kernel::new`'s fixed cost there.
@@ -418,33 +433,30 @@ fn derives_each_weight_and_the_floor_from_the_measured_table() {
         .map(u64::from),
         "each weight, from its measured bytes"
     );
-    // Finding S4: the mixes' margins under the code's sizing, a brace at two levels, from
-    // their measured stacks (6.43 and 1.75 MB), in tenths rounded down.
-    // Finding B5 of the deep review of the WGSL proof suite's third block: every margin the docs state, each in
-    // hundredths rounded down: on the sum with a brace at one level, with a brace at the
-    // code's two, and on the largest construct alone.
-    let mixes = [((125, 127, 31), 6_430_000_u64), ((32, 32, 8), 1_750_000)];
-    let margin = |levels: u64, read: u64| levels * level * 100 / read;
-    let margins = mixes.map(
-        |((braces, operators, links), read): ((u64, u64, u64), u64)| {
-            [
-                margin(braces + operators + links * 4, read),
-                margin(
-                    braces * u64::from(super::WEIGHT_BRACE) + operators + links * 4,
-                    read,
-                ),
-                margin(operators.max(braces).max(links * 4), read),
-            ]
-        },
-    );
-    assert_eq!(margins, [[383, 510, 129], [359, 479, 119]], "the margins");
+    // Finding B5 of the deep review of the WGSL proof suite's third block and finding M25 of
+    // the fourth catch-up review of the WGSL trains: every margin the docs state, from
+    // `MIXES`, each the stack given over the stack read, in tenths rounded down: given the
+    // sum of the constructs' levels, a brace at one level and at the code's
+    // `WEIGHT_BRACE`, and given the levels of the largest construct alone, both ways.
+    let margin = |levels: u64, read: u64| levels * level * 10 / read;
+    let margins = MIXES.map(|(braces, operators, links, read)| {
+        let chain = links * u64::from(super::LEVELS_A_LINK);
+        let weighed = braces * u64::from(super::WEIGHT_BRACE);
+        [
+            margin(braces + operators + chain, read),
+            margin(weighed + operators + chain, read),
+            margin(operators.max(braces).max(chain), read),
+            margin(operators.max(weighed).max(chain), read),
+        ]
+    });
+    assert_eq!(margins, [[38, 51, 12, 25], [35, 47, 11, 23]], "the margins");
     let doc_text = include_str!("depth.rs");
-    assert!(
-        doc_text.contains(
-            "(margins of 3.8 and 3.5 measured with a brace counting one level, 5.1 and 4.7 under"
-        ) && doc_text.contains("1.29 and\n/// 1.19, each rounded down"),
-        "the doc states them"
-    );
+    for stated in [
+        "(margins of 3.8 and 3.5 with a brace counting one level, 5.1 and 4.7 under",
+        "would leave 1.2 and\n/// 1.1 with a brace counting one level, 2.5 and 2.3 under [`WEIGHT_BRACE`], each rounded\n/// down to tenths.",
+    ] {
+        assert!(doc_text.contains(stated), "the doc states {stated:?}");
+    }
     let floor = u64::try_from(super::FLOOR.bytes()).expect("a size");
     assert!(floor >= 2 * fixed, "twice the Mac's fixed cost");
     assert!(floor >= 2 * LINUX_FIXED, "twice Linux's");

@@ -2136,10 +2136,9 @@ fn refuses_a_kernel_whose_tier_is_malformed() {
 #[test]
 fn compiles_a_mixed_kernel_on_the_sum_of_its_constructs_levels() {
     // #46 step 35: a kernel nesting an expression and a chain of `else if` in braces is given
-    // the levels of all of them added, never the largest alone (on which the mixes measured
-    // kept a margin of 1.19 to 1.29, against 3.5 to 3.8 on the sum with a brace at one level
-    // and 4.7 to 5.1 under the code's sizing: the WGSL tools' README, "Stack a level, by
-    // construct"); within the bracket nesting Metal's compiler takes.
+    // the levels of all of them added, never the largest alone (the margins of the mixes
+    // measured, each way: `STACK_PER_LEVEL`'s doc and the depth tests that derive them);
+    // within the bracket nesting Metal's compiler takes.
     let links = (1..=8_u32)
         .map(|index| format!(" else if x == {index}u {{ x = 2u; }}"))
         .collect::<Vec<_>>()
