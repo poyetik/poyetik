@@ -106,7 +106,11 @@ export function kindOf(refusal: string): RefusalKind {
   return kind;
 }
 
-/** The oracle's plan of `input`, as the file writes it: the plan's fields, or its refusal's kind. */
+/**
+ * The oracle's plan of `input`, as the file writes it: the plan's fields, or its refusal's kind.
+ * @throws {TypeError} When the oracle's refusal opens with the words of no kind ({@link kindOf}).
+ * @throws {RangeError} When `limitedPlan` throws one, from the release it derives.
+ */
 export function planOf(input: SettlingInput): SettlingPlan {
   const output = { mode: "protected", lookahead: input.lookahead_ms, detector: input.detector } as const;
   const sine: Sine = input.cables === undefined ? { frequency: input.frequency, amplitude: input.amplitude, phase: input.phase } : { frequency: input.frequency, phase: input.phase, cables: input.cables };
@@ -305,7 +309,13 @@ export function matrixRates(matrix: unknown): readonly number[] {
   });
 }
 
-/** The file's text for the rates of the test matrix `matrix`, each plan the oracle's. */
+/**
+ * The file's text for the rates of the test matrix `matrix`, each plan the oracle's.
+ * @throws {TypeError} When `matrix` holds no list of whole positive rates ({@link matrixRates}),
+ * or a refusal of no known kind ({@link planOf}).
+ * @throws {RangeError} When a case's probe does not hold its start plus the tail
+ * ({@link vectorOf}), or a plan's release throws one ({@link planOf}).
+ */
 export function settlingVectors(matrix: unknown): string {
   return vectorsText(chosen(matrixRates(matrix)).map((choice) => vectorOf(choice, planOf)));
 }

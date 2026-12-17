@@ -693,6 +693,7 @@ export function limitedError(within: Range, allowed: Allowance): number {
  * 7. the case must not end before the start, the frames left must be measurable, and the
  *    range must leave the fundamental a margin
  *    above its error in every format (`hasMargin`).
+ * @throws {RangeError} When {@link released} refuses the release it is asked for.
  */
 export function limitedPlan(output: ProtectedOutput, rate: number, frames: number, sine: Sine, margin: number): LimitedPlan | string {
   const interpolator = interpolatorOf(output.detector);
