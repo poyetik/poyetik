@@ -542,7 +542,7 @@ fn paired<'values, T: Copy>(
 /// declaring the exact tier included. Only [`Outputs::check`](crate::Outputs::check) and
 /// [`Buffers::check`](crate::Buffers::check), which know what computed the values, hold
 /// values proven exact to bit for bit; carrying a proof to bare values is roadmap #46
-/// step 38.
+/// step 47.
 ///
 /// # Errors
 ///
