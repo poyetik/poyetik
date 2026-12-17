@@ -371,10 +371,11 @@ pub fn parse_patch(json: &str) -> Result<Patch, PatchError> {
 /// a draft when `read` is [`Read::Released`], [`PatchError::OtherDraft`] for a draft other
 /// than [`DRAFT`], and [`PatchError::Patch`] for a duplicate box or cable or too many of
 /// them.
-// Inlined, so that `parse_patch`'s constant `Read::Released` leaves the draft's reader out
-// of every program that reads only released patches: the WebAssembly engine's module is
-// smaller by the draft's reader, for no cost (spec/benchmarks.md, "The draft's reader left
-// out of the engine").
+// Inlined, so that `parse_patch`'s constant `Read::Released` may leave the draft's reader out
+// of every program that reads only released patches: it did on 2026-12-12, the WebAssembly
+// engine's module smaller by the draft's reader, for no cost (spec/benchmarks.md, "The
+// draft's reader left out of the engine"). An inlining hint is no guarantee, and nothing
+// asserts the reader's absence: only the module size's tolerance would see it return.
 #[inline]
 pub fn read_patch(json: &str, read: Read) -> Result<Patch, PatchError> {
     if json.len() > MAX_PATCH_BYTES {
