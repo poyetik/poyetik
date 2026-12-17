@@ -83,8 +83,8 @@ fn keeps_one_run_per_stretch_of_consecutive_images() {
     }
     assert_eq!(
         spans(&log),
-        vec![(5, 7), (9, 9), (9, 9), (3, 4)],
-        "a run per stretch"
+        vec![(5, 7), (9, 9), (3, 4)],
+        "a run per stretch, a held image logged once"
     );
     assert!(
         log.runs()
@@ -117,7 +117,7 @@ fn gives_each_image_shown_its_setup_context_and_instant_in_order() {
     );
     let mut log = set_up_in(ntsc);
     log.set_up(fast);
-    let shown = [(1, 2), (1, 3), (1, 3), (2, 999), (2, 1000), (1, 4), (1, 0)];
+    let shown = [(1, 2), (1, 3), (2, 999), (2, 1000), (1, 4), (1, 0)];
     for (setup, index) in shown {
         log.record(Setup::from(setup), ImageIndex(index));
     }
@@ -133,8 +133,8 @@ fn gives_each_image_shown_its_setup_context_and_instant_in_order() {
         })
         .collect();
     assert_eq!(log.images().collect::<Vec<_>>(), expected, "in order");
-    let Some(Shown::Image(image)) = log.images().nth(3) else {
-        panic!("a fourth image");
+    let Some(Shown::Image(image)) = log.images().nth(2) else {
+        panic!("a third image");
     };
     assert_eq!(
         (image.setup(), image.context(), image.at()),
@@ -366,11 +366,7 @@ fn drains_the_runs_in_order_and_logs_the_next_without_the_heap() {
         .drain()
         .map(|run| (run.first().0, run.last().0))
         .collect();
-    assert_eq!(
-        drained,
-        vec![(0, 1), (5, 5), (9, 9), (9, 9), (2, 2)],
-        "in order"
-    );
+    assert_eq!(drained, vec![(0, 1), (5, 5), (9, 9), (2, 2)], "in order");
     assert_eq!(spans(&log), vec![], "none left");
     // Image 3 follows image 2, drained: it starts a run, in the room the drained runs left.
     let ((), operations) = heap_operations_during(|| {
@@ -379,8 +375,8 @@ fn drains_the_runs_in_order_and_logs_the_next_without_the_heap() {
         }
     })
     .expect("the counting allocator is installed");
-    assert_eq!(operations, 0, "five runs started in reserved room");
-    assert_eq!(spans(&log), vec![(3, 4), (8, 8), (8, 8), (1, 1)], "logged");
+    assert_eq!(operations, 0, "three runs started in reserved room");
+    assert_eq!(spans(&log), vec![(3, 4), (8, 8), (1, 1)], "logged");
 }
 
 #[test]
@@ -414,4 +410,59 @@ fn numbers_each_setup_after_the_last_and_saturates() {
     let mut log = ShownLog::new();
     log.set_up(live(30, 1));
     assert_eq!(log.last_setup(), Setup::from(1), "a log's first setup is 1");
+}
+
+#[test]
+fn logs_a_held_image_once() {
+    // An hour of a 24 images a second film on a 60 Hz display, as a 3:2 pulldown shows it:
+    // each image held for two refreshes, then three, in turn. The cadence is the test's own.
+    let cadence = [2_u64, 3];
+    let refreshes = 60_u64 * 3600;
+    let mut log = set_up_in(live(24, 1));
+    let mut shown = 0_u64;
+    let mut index = 0_u64;
+    log.record(Setup::from(1), ImageIndex(0));
+    let ((), operations) = heap_operations_during(|| {
+        for held in cadence.iter().cycle() {
+            for _ in 0..*held {
+                if shown == refreshes {
+                    return;
+                }
+                log.record(Setup::from(1), ImageIndex(index));
+                shown = shown.checked_add(1).expect("an hour of refreshes");
+            }
+            index = index.checked_add(1).expect("an hour of images");
+        }
+    })
+    .expect("the counting allocator is installed");
+    assert_eq!(operations, 0, "an hour logged without the heap");
+    // Two images every five refreshes: 86,400 images, the last 86,399.
+    assert_eq!(spans(&log), vec![(0, 86_399)], "one run");
+    // A still image shown for an hour at 60 Hz: one run of one image.
+    let mut still = set_up_in(live(60, 1));
+    for _ in 0..216_000_u32 {
+        still.record(Setup::from(1), ImageIndex(0));
+    }
+    assert_eq!(spans(&still), vec![(0, 0)], "one image");
+}
+
+#[test]
+fn logs_a_steady_drop_in_the_room_a_drain_keeps() {
+    // Every other image at 60 Hz, for an hour, drained each second: each image starts a run,
+    // sixty a second, in the room the first second reserved.
+    let mut log = set_up_in(live(120, 1));
+    let mut index = 0_u64;
+    let mut second = |drained: &mut ShownLog| {
+        for _ in 0..60_u32 {
+            drained.record(Setup::from(1), ImageIndex(index));
+            index = index.checked_add(2).expect("an hour of images");
+        }
+        drained.drain().count()
+    };
+    assert_eq!(second(&mut log), 60, "the first second's runs");
+    let (drained, operations) =
+        heap_operations_during(|| (1..3600_u32).map(|_| second(&mut log)).sum::<usize>())
+            .expect("the counting allocator is installed");
+    assert_eq!(drained, 60 * 3599, "every later second's runs");
+    assert_eq!(operations, 0, "logged and drained without the heap");
 }

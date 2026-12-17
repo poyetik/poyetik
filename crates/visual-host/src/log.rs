@@ -54,8 +54,8 @@ impl From<u64> for Setup {
 /// ([`Instant::of_image`]); an instant off the grid has no run (#35 step 25).
 ///
 /// A run, not an instant per image, so that a session showing every image in turn, the common
-/// case, is one entry however long it lasts; a dropped, held, repeated or sought image starts the
-/// next. A run holds its setup's context, so that a run drained from the log
+/// case, is one entry however long it lasts, its held images logged once ([`ShownLog::record`]);
+/// a dropped, repeated or sought image starts the next. A run holds its setup's context, so that a run drained from the log
 /// ([`ShownLog::drain`]) says alone what made its images, and what the log lost just before it
 /// ([`Run::lost_before`]), so that a replay knows where its gaps are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -247,9 +247,11 @@ impl ShownLog {
         self.setup
     }
 
-    /// Logs image `index` as shown, rendered under setup `setup`: the last run grows when the
-    /// image follows its last one under the same setup, nothing lost since, else a run starts.
-    /// An image of a setup the log does not hold (never made, or lost) is counted lost.
+    /// Logs image `index` as shown, rendered under setup `setup`. When nothing was lost since the
+    /// last run started and the image is of that run's setup, an image held (the run's last one
+    /// again) logs nothing more, being the same image, the same bits, and an image that follows
+    /// the run's last one grows the run; any other image starts a run. An image of a setup the
+    /// log does not hold (never made, or lost) is counted lost.
     pub fn record(&mut self, setup: Setup, index: ImageIndex) {
         self.record_with(setup, index, |runs| runs.try_reserve(1));
     }
@@ -274,10 +276,15 @@ impl ShownLog {
         if self.pending == 0
             && let Some(run) = self.runs.last_mut()
             && run.setup == setup
-            && run.last.0.checked_add(1) == Some(index.0)
         {
-            run.last = index;
-            return;
+            // A held image: the same image of the same setup, the same bits, logged once.
+            if run.last == index {
+                return;
+            }
+            if run.last.0.checked_add(1) == Some(index.0) {
+                run.last = index;
+                return;
+            }
         }
         match reserve(&mut self.runs) {
             Ok(()) => {

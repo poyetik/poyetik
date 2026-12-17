@@ -753,6 +753,9 @@ fn replays_a_live_session_from_its_log_bit_for_bit() {
     assert!(set_up_with(&mut view, first), "valid values");
     // A stretch, a dropped image, a held one, a seek back, the last index.
     let mut live = show_live(&mut view, &[10, 11, 12, 14, 14, 2, u64::MAX]);
+    // The held image is the same image, logged once.
+    let held = live.remove(4);
+    assert_eq!(live.get(3), Some(&held), "a held image, the same bits");
     // The same square at another rate: its images are other instants. Image 15 is rendered
     // before the setup and reaches the screen after it, under the setup that rendered it.
     let (ahead, bits) = render_live(&mut view, 15);
@@ -785,7 +788,6 @@ fn replays_a_live_session_from_its_log_bit_for_bit() {
         vec![
             (1, 10, 12),
             (1, 14, 14),
-            (1, 14, 14),
             (1, 2, 2),
             (1, u64::MAX, u64::MAX),
             (1, 15, 15),
@@ -793,13 +795,13 @@ fn replays_a_live_session_from_its_log_bit_for_bit() {
             (2, 0, 0),
             (3, 1, 3)
         ],
-        "a run per stretch and per setup, the image rendered ahead under its own"
+        "a run per stretch and per setup, a held image logged once, the image rendered ahead \
+         under its own"
     );
     let shown = [
         (1, 10),
         (1, 11),
         (1, 12),
-        (1, 14),
         (1, 14),
         (1, 2),
         (1, u64::MAX),
@@ -828,6 +830,21 @@ fn replays_a_live_session_from_its_log_bit_for_bit() {
         again,
         "no bits for the gap, then the images shown, again"
     );
+}
+
+/// Adds image `index` of `setup`, shown with `bits`, to what a session showed, `shown` and
+/// `live`, unless it is held (the image shown last, under the same setup), which a log gives
+/// once: the session's own rule, written apart from the log's.
+fn shown_once(
+    shown: &mut Vec<(u64, u64)>,
+    live: &mut Vec<Vec<u32>>,
+    image: (u64, u64),
+    bits: Vec<u32>,
+) {
+    if shown.last() != Some(&image) {
+        shown.push(image);
+        live.push(bits);
+    }
 }
 
 /// One setup of a drawn session and what it shows: its terms, whether an image of the setup
@@ -863,15 +880,16 @@ fn replays_any_session_from_its_log_bit_for_bit() {
             setups.push(terms);
             if let Some((index, (setup, bits))) = rendered_ahead {
                 view.log_shown(setup, index);
-                live.push(bits);
-                shown.push((setup, index));
+                shown_once(&mut shown, &mut live, (setup, index), bits);
             }
             let setup = view.log().last_setup().number();
             for (start, length, holds) in stretches {
                 let last = start.saturating_add(length.saturating_sub(1));
                 let indices: Vec<u64> = (start..=last).chain((0..holds).map(|_| last)).collect();
-                live.extend(show_live(&mut view, &indices));
-                shown.extend(indices.iter().map(|&index| (setup, index)));
+                let bits = show_live(&mut view, &indices);
+                for (&index, image) in indices.iter().zip(bits) {
+                    shown_once(&mut shown, &mut live, (setup, index), image);
+                }
             }
         }
         visual_testkit::proptest::prop_assert_eq!(
