@@ -44,6 +44,12 @@
 //! a trap (a bug, or a host's own failure, a stack overflow) aborts the call in progress and
 //! leaves this instance in an unknown state: the caller must not use it again.
 //!
+//! A call that reserves on the heap may grow the module's memory, which keeps every address
+//! but detaches every JavaScript view over the memory: [`visual_setup`], which allocates the
+//! square's images, and [`visual_encode_values`] are such calls (the logging of the images
+//! shown, which grows its log on the heap, is exported by #35 step 15, which names it here too);
+//! a caller makes its views again after one.
+//!
 //! The only `unsafe` here is `#[unsafe(no_mangle)]`, which gives each function a fixed
 //! export name, and the tests that use the pointers exactly as JavaScript does.
 

@@ -921,3 +921,44 @@ fn logs_a_shown_image_without_the_heap_while_it_follows_the_last() {
     .expect("the counting allocator is installed");
     assert_eq!(operations, 0, "sixty images shown in turn");
 }
+
+#[test]
+fn logs_a_run_start_on_the_heap_only_without_room() {
+    let mut view = View::new();
+    assert!(set_up(&mut view), "valid values");
+    // Every other image: each starts a run, the first in a log with no room yet.
+    let operations: Vec<usize> = (0..64_u64)
+        .map(|run| {
+            let index = run.checked_mul(2).expect("a small index");
+            let ((), operations) = heap_operations_during(|| view.log_shown(1, index))
+                .expect("the counting allocator is installed");
+            operations
+        })
+        .collect();
+    assert_eq!(
+        operations.first(),
+        Some(&1),
+        "the first run, one reservation"
+    );
+    let reserved: Vec<&usize> = operations.iter().filter(|&&count| count > 1).collect();
+    assert_eq!(
+        reserved,
+        Vec::<&usize>::new(),
+        "at most one reservation a start"
+    );
+    let grown = operations
+        .iter()
+        .skip(1)
+        .filter(|&&count| count == 1)
+        .count();
+    let free = operations.iter().filter(|&&count| count == 0).count();
+    assert!(
+        grown > 0,
+        "the log grows when its room is full: {operations:?}"
+    );
+    assert!(
+        free > grown,
+        "most runs start in room already reserved: {operations:?}"
+    );
+    assert_eq!(view.log().runs().len(), 64, "every run logged");
+}

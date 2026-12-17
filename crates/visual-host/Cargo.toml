@@ -1,6 +1,6 @@
 [package]
 name = "visual-host"
-description = "The square a host shows, set up from raw values, then rendered, encoded for display, placed for a GPU or hashed without the heap once set up; the log of the images shown; values encoded into heap buffers; the WGSL shaders by kind, which the visual library's C interface forwards to, tested natively"
+description = "The square a host shows: set up from raw values, rendered, encoded for display, placed for a GPU or hashed, without the heap once set up; values encoded for display and a log of the images shown, for replay, on the heap, fallibly; WGSL shaders by kind; what a C interface forwards to, tested natively"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
