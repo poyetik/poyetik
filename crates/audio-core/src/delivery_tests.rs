@@ -23,7 +23,7 @@ fn orders_paths_by_their_steps_from_the_root() {
     let to_two = arena.sent(first, 1, 0).expect("room");
     let deep = arena.sent(to_one, 0, 0).expect("room");
     let late = arena.sent(second, 0, 0).expect("room");
-    // Host events by their place, every host cascade before to_one box's own emission.
+    // Host events by their place, every host cascade before a box's own emission.
     assert_eq!(arena.order(first, second), Ordering::Less, "host places");
     assert_eq!(arena.order(second, own), Ordering::Less, "own after host");
     // A send's place first, then its cable's.
@@ -32,16 +32,16 @@ fn orders_paths_by_their_steps_from_the_root() {
         Ordering::Less,
         "send 0 cable 1 before send 1 cable 0"
     );
-    // A path before every path it opens, and to_one deep one by its topmost difference.
+    // A path before every path it opens, and a deep one by its topmost difference.
     assert_eq!(
         arena.order(first, to_one),
         Ordering::Less,
-        "to_one cause before its sends"
+        "a cause before its sends"
     );
     assert_eq!(
         arena.order(to_one, deep),
         Ordering::Less,
-        "to_one cause before its sends' sends"
+        "a cause before its sends' sends"
     );
     assert_eq!(
         arena.order(deep, to_two),
@@ -158,7 +158,8 @@ fn takes_its_capacity_from_the_worst_case_or_the_patch() {
         (5, 5),
         "fixed"
     );
-    // 1 ms, rounded up: 48 frames at 48 kHz, 45 at 44.1 kHz, 1 at 8 kHz's 8.
+    // 1 ms, rounded up to a whole frame: ceil(hz / 1,000), exact at the rates that are
+    // multiples of 1,000, rounded up at 44.1 kHz and at 999 Hz.
     for (hz, frames) in [
         (48_000, 48),
         (44_100, 45),

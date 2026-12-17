@@ -177,3 +177,5 @@ retire `cut their processing only at the grid` -- a box's events act at their ex
 retire `on which a patch or a subpatch applies its events` -- the event quantum is the grid of the host's events and changes alone, a box's events acting at their exact frame (decision 609)
 retire `no earlier than its cause's` -- an answer acts at its cause's frame alone, `SendError::AwayFromCause`: a later answer made a frame's worst case no bound (finding C07 of the deep review of block 4 part 3)
 retire `at a frame before its cause's` -- an answer acts at its cause's frame alone, `SendError::AwayFromCause`: a later answer made a frame's worst case no bound (finding C07 of the deep review of block 4 part 3)
+retire `8 kHz's 8` -- a comment retyping the deferral's rounding table, wrongly: it states the rule, ceil(hz / 1,000), the table being its one source (finding C54 of the deep review of the event delivery)
+retire `to_one cause` -- a search-and-replace of the variable `a` into prose: "a cause before its sends" (finding C89 of the deep review of block 4 part 3)
