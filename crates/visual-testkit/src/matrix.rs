@@ -43,8 +43,10 @@ pub const SHUTTERS: [(u32, u32); 4] = [(0, 1), (1, 2), (1, 1), (1, 3)];
 /// Instants on no image grid of the matrix, as reduced `(numerator, denominator)` seconds.
 ///
 /// A seventh, a numerator near the largest ([`Instant::NUMERATOR_BOUND`]) over 7, the largest
-/// numerator over a denominator near the largest, the smallest step over the largest denominator, and a numerator past 2⁶⁴ over a
-/// prime; a box renders any instant, not only an image's (`spec/visual-design.md`, section 11).
+/// numerator over a denominator near the largest, the smallest step over the largest
+/// denominator, and a numerator past 2⁶⁴ over a prime; a stateless box, every box until #35
+/// step 8, renders any instant, not only an image's (`spec/visual-design.md`, sections 11 and
+/// 14).
 /// Each denominator has a prime factor that divides neither its numerator nor any rate's
 /// numerator (7, 2³¹ − 1, 17, 999 983), so no rate of the matrix reaches it; a test checks it.
 pub const INSTANTS: [(u128, u32); 5] = [

@@ -250,18 +250,24 @@ fn check_values(image: &Image, place: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Checks every law on the box `make` creates, at every image rate, size and index of
-/// the shared visual matrix, then at 64 random ones (`RANDOM_CASES`).
+/// Checks every law on the box `make` creates over the shared visual matrix, then at 64 random
+/// cases (`RANDOM_CASES`).
 ///
-/// The random ones come from a fixed seed: a rate (its terms up to 32 bits), a size (each
-/// side up to 64 pixels) and from two to eight indices, in the order drawn, so that a box
+/// Over the matrix: at every image rate, size and index, each image's instant also under every
+/// shutter of the matrix and at another of its rates, and at the matrix's instants on no image
+/// grid.
+///
+/// The random cases come from a fixed seed: a rate (its terms up to 32 bits), a size (each
+/// side up to 64 pixels), from two to eight indices, in the order drawn, a shutter and an
+/// instant, the instant rendered under the drawn shutter as in the live context, so that a box
 /// right only at the values of the matrix is caught.
 ///
 /// # Errors
 ///
-/// Returns the first law broken, naming it and where (rate, size, image index); off the
-/// matrix, at the simplest random case found to break it, after "Test failed: ", with the
-/// images drawn in their order. Also fails when
+/// Returns the first law broken, naming it and where: the rate, the size, and the image index
+/// or the instant, with the render context when the law renders in another; off the matrix,
+/// at the simplest random case found to break it, after "Test failed: ", with the images drawn
+/// in their order. Also fails when
 /// [`crate::CountingAllocator`] is not installed, since the no-heap law could not be
 /// checked, and when the machine cannot hold an image a law renders into (the library's
 /// [`visual_core::VisualError::OutOfMemory`]), naming the pass and the place.
@@ -637,7 +643,8 @@ fn place_instant(rate: ImageRate, size: ImageSize, instant: Instant) -> String {
 /// (overwrite); a fourth renders them in the reverse order with the same bits (random access
 /// and history off the grid); and a fresh instance per context of `contexts` renders and traces
 /// each as in the live context (temporal support off the grid, [`check_instants_elsewhere`]).
-/// A box renders any instant, not only an image's.
+/// A stateless box, every box until #35 step 8, renders any instant, not only an image's; a
+/// stateful one is asked only the instants of its grid (`spec/visual-design.md`, section 14).
 fn check_instants(
     make: &Factory<'_>,
     seams: Seams,

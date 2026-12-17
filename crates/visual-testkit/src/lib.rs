@@ -6,7 +6,9 @@
 //! audio boxes' does (#35 step 23), for nothing yet checks that a new box is listed.
 //!
 //! Every law is checked at every image rate, image size and image index of the shared
-//! visual [`matrix`] (`conformance/visual/test-matrix.json`).
+//! visual [`matrix`] (`conformance/visual/test-matrix.json`), each image's instant also under
+//! every shutter of the matrix and at another of its rates, and at the matrix's instants on no
+//! image grid; then at random cases from a fixed seed, as [`check_laws`] says.
 //!
 //! The laws:
 //! - **determinism**: two fresh instances render bit-identical images;
@@ -29,7 +31,13 @@
 //!   must install as its global allocator);
 //! - **pure trace**: tracing a point (the first subpixel, the center and the last
 //!   subpixel) twice gives the same answer, from a fresh instance or one that rendered
-//!   other images.
+//!   other images;
+//! - **temporal support**: a box renders its instant alone (`spec/visual-design.md`,
+//!   section 11), so each image's instant renders and traces under every shutter of the
+//!   matrix and at another of its rates as in its own context;
+//! - **any instant**: the matrix's instants on no image grid, and one drawn at random, are
+//!   held to every law above but size change, since a stateless box, every box until #35
+//!   step 8, renders any instant, not only an image's (`spec/visual-design.md`, section 14).
 
 #![forbid(unsafe_code)]
 #![doc(test(attr(forbid(unsafe_code))))]
