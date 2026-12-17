@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::math::Shown;
-use crate::{Connection, Inlet, NodeId, Patch, PortKind, SampleRate};
+use crate::{Connection, NodeId, Patch, PortKind, SampleRate};
 
 /// Why a sample rate, a patch, a plan or an output stage was rejected.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,14 +46,13 @@ pub enum CoreError {
         /// The unknown box type.
         kind: String,
     },
-    /// A cable of events ends on an inlet whose number, a parameter's after every inlet of its
-    /// box (decided 2026-12-13), is past the last a `u16` holds: numbered so, it would collide
-    /// with another.
+    /// A cable of events ends on a parameter whose number, after every inlet of its box
+    /// (decided 2026-12-13), is past the last a `u16` holds: numbered so, it would collide with
+    /// another. A cable from a signal outlet to a parameter is refused before, as joining two
+    /// kinds ([`CoreError::Kinds`]).
     InletPastLimit {
-        /// The box.
-        node: NodeId,
-        /// Where the cable ends.
-        inlet: Inlet,
+        /// The cable, ending on the parameter.
+        connection: Connection,
     },
     /// A box sets a parameter its box type does not have.
     UnknownParam {
@@ -218,9 +217,9 @@ impl fmt::Display for CoreError {
             Self::EventMemoryPastBudget(bytes) => past_budget(f, *bytes),
             Self::EventMemoryRefused(bytes) => refused_memory(f, *bytes),
             Self::UnknownObject { node, kind } => write!(f, "{node}: unknown box type \"{kind}\""),
-            Self::InletPastLimit { node, inlet } => write!(
+            Self::InletPastLimit { connection } => write!(
                 f,
-                "{node}: {inlet} is numbered past {}, the last number of an event inlet",
+                "the cable from {connection} ends on a number past {}, the last of an event inlet",
                 u16::MAX
             ),
             Self::UnknownParam { node, name } => write!(f, "{node}: unknown parameter \"{name}\""),

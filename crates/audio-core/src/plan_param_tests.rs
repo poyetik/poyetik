@@ -486,6 +486,15 @@ fn pair_plan(
     inlets: usize,
     param: &str,
 ) -> Result<Plan<Binary64, Box<dyn BoxInstance<Binary64>>>, CoreError> {
+    pair_plan_from("echo~", inlets, param)
+}
+
+/// [`pair_plan`], box 1 of type `source`.
+fn pair_plan_from(
+    source: &str,
+    inlets: usize,
+    param: &str,
+) -> Result<Plan<Binary64, Box<dyn BoxInstance<Binary64>>>, CoreError> {
     let mut types = registry().to_vec();
     types.push(Spec::new(ObjectSpec::new::<Pair, 2>(
         "pair~",
@@ -496,7 +505,7 @@ fn pair_plan(
         AlgorithmVersion::FIRST,
     )));
     let patch = Patch::new(
-        vec![node(1, "echo~"), node(2, "pair~"), node(3, "out~")],
+        vec![node(1, source), node(2, "pair~"), node(3, "out~")],
         vec![
             Connection {
                 from: NodeId(1),
@@ -723,8 +732,34 @@ fn refuses_an_event_cable_into_a_parameter_numbered_past_a_u16() {
         assert_eq!(
             pair_plan(inlets, param).err(),
             Some(CoreError::InletPastLimit {
-                node: NodeId(2),
-                inlet: Inlet::Param(param.into()),
+                connection: Connection {
+                    from: NodeId(1),
+                    outlet: 0,
+                    to: NodeId(2),
+                    inlet: Inlet::Param(param.into()),
+                },
+            }),
+            "{inlets} inlets, into {param}"
+        );
+    }
+}
+
+#[test]
+fn refuses_a_signal_cable_into_a_parameter_by_its_kinds_whatever_its_number() {
+    // A parameter takes events: a signal cabled to one joins two kinds, which the plan names
+    // before reading the parameter's number, within the limit or past it.
+    for (inlets, param) in [(1, "a"), (65_536, "b")] {
+        assert_eq!(
+            pair_plan_from("level~", inlets, param).err(),
+            Some(CoreError::Kinds {
+                connection: Connection {
+                    from: NodeId(1),
+                    outlet: 0,
+                    to: NodeId(2),
+                    inlet: Inlet::Param(param.into()),
+                },
+                outlet: crate::PortKind::Signal,
+                inlet: crate::PortKind::Event,
             }),
             "{inlets} inlets, into {param}"
         );

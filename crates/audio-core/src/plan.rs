@@ -357,6 +357,15 @@ fn source_slot(
                     node: connection.to,
                     name: String::from(&**name),
                 })?;
+            // A parameter takes events: a signal cabled to one joins two kinds, the cause named
+            // before its number is read.
+            if outlet != PortKind::Event {
+                return Err(CoreError::Kinds {
+                    connection: connection.clone(),
+                    outlet,
+                    inlet: PortKind::Event,
+                });
+            }
             // Numbered past what a `u16` holds, it would collide with another number.
             let number = to
                 .params
@@ -366,8 +375,7 @@ fn source_slot(
                 .checked_add(place)
                 .and_then(|number| u16::try_from(number).ok())
                 .ok_or_else(|| CoreError::InletPastLimit {
-                    node: connection.to,
-                    inlet: connection.inlet.clone(),
+                    connection: connection.clone(),
                 })?;
             (PortKind::Event, number)
         }

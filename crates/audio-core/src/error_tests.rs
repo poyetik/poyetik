@@ -67,10 +67,15 @@ fn errors_of_a_patch() -> Vec<(CoreError, &'static str)> {
         ),
         (
             CoreError::InletPastLimit {
-                node: NodeId(4),
-                inlet: Inlet::Param("gain".into()),
+                connection: Connection {
+                    from: NodeId(1),
+                    outlet: 0,
+                    to: NodeId(4),
+                    inlet: Inlet::Param("gain".into()),
+                },
             },
-            "box 4: parameter \"gain\" is numbered past 65535, the last number of an event inlet",
+            "the cable from box 1 outlet 0 to box 4 parameter \"gain\" ends on a number past \
+             65535, the last of an event inlet",
         ),
         (
             CoreError::UnknownParam {
