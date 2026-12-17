@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.40.4] - 2026-12-17
+
 ### Changed
 
 - The patch reader and both command-line tools take `serde`, `serde_core` and `serde_derive` 1.0.230, pinned exactly as bit-defining dependencies, since 1.0.229 was yanked upstream (serde-rs/serde#3141: its crates declared different minimum compilers, which broke Cargo's fallback resolver, serde-rs/serde#3088), which made the supply-chain check refuse every tree. Against 1.0.229 it drops the code and the cfgs of compilers before Rust 1.71 and the derive's `#[automatically_derived]` on inherent impls; on the pinned toolchain no cfg the code reads changes, and the build scripts and the derive are reviewed again at the new version (`build-time-code.txt`).
