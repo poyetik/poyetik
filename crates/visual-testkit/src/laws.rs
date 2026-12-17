@@ -575,16 +575,20 @@ fn check_contexts(
             )?;
             if !same_bits(&image, reference) {
                 return Err(format!(
-                    "temporal support: a box that renders its instant alone renders other bits in the context of {named} at {at}"
+                    "temporal support: a box that renders its instant alone renders other bits in the context of {named} than in its own, at {at}, instant {}/{}",
+                    instant.numerator(),
+                    instant.denominator()
                 ));
             }
             for point in points(size) {
                 let own = trace_at_image(elsewhere.as_ref(), rate, *index, point);
                 if elsewhere.trace(instant, &context, point) != own {
                     return Err(format!(
-                        "temporal support: ({}, {}) traces differently in the context of {named} at {at}",
+                        "temporal support: ({}, {}) traces differently in the context of {named} than in its own, at {at}, instant {}/{}",
                         point.x(),
-                        point.y()
+                        point.y(),
+                        instant.numerator(),
+                        instant.denominator()
                     ));
                 }
             }
@@ -745,14 +749,14 @@ fn check_instants_elsewhere(
             )?;
             if !same_bits(&image, reference) {
                 return Err(format!(
-                    "temporal support: a box that renders its instant alone renders other bits in the context of {named} at {at}"
+                    "temporal support: a box that renders its instant alone renders other bits in the context of {named} than in its own, at {at}"
                 ));
             }
             for point in points(size) {
                 if elsewhere.trace(*instant, other, point) != first.trace(*instant, &context, point)
                 {
                     return Err(format!(
-                        "temporal support: ({}, {}) traces differently in the context of {named} at {at}",
+                        "temporal support: ({}, {}) traces differently in the context of {named} than in its own, at {at}",
                         point.x(),
                         point.y()
                     ));

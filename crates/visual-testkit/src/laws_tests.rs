@@ -664,19 +664,19 @@ const SIZE_FAULTS: [(Fault, &str); 3] = [
 const CONTEXT_FAULTS: [(Fault, &str); 13] = [
     (
         Fault::ReadsTheShutter,
-        "temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, image 0",
+        "temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/2 than in its own, at rate 1/1, size 1x1, image 0, instant 0/1",
     ),
     (
         Fault::TraceReadsTheShutter,
-        "temporal support: (0, 0) traces differently in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, image 0",
+        "temporal support: (0, 0) traces differently in the context of rate 1/1, shutter 1/2 than in its own, at rate 1/1, size 1x1, image 0, instant 0/1",
     ),
     (
         Fault::ReadsTheRate,
-        "temporal support: a box that renders its instant alone renders other bits in the context of rate 24000/1001, shutter 0/1 at rate 1/1, size 1x1, image 0",
+        "temporal support: a box that renders its instant alone renders other bits in the context of rate 24000/1001, shutter 0/1 than in its own, at rate 1/1, size 1x1, image 0, instant 0/1",
     ),
     (
         Fault::TraceReadsTheRate,
-        "temporal support: (0, 0) traces differently in the context of rate 24000/1001, shutter 0/1 at rate 1/1, size 1x1, image 0",
+        "temporal support: (0, 0) traces differently in the context of rate 24000/1001, shutter 0/1 than in its own, at rate 1/1, size 1x1, image 0, instant 0/1",
     ),
     (
         Fault::NotANumberOffTheGrid,
@@ -700,7 +700,7 @@ const CONTEXT_FAULTS: [(Fault, &str); 13] = [
     ),
     (
         Fault::ReadsTheShutterOffTheGrid,
-        "temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, instant 1/7",
+        "temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/2 than in its own, at rate 1/1, size 1x1, instant 1/7",
     ),
     (
         Fault::AllocatesOffTheGrid,
@@ -712,7 +712,7 @@ const CONTEXT_FAULTS: [(Fault, &str); 13] = [
     ),
     (
         Fault::TraceReadsTheShutterOffTheGrid,
-        "temporal support: (0, 0) traces differently in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, instant 1/7",
+        "temporal support: (0, 0) traces differently in the context of rate 1/1, shutter 1/2 than in its own, at rate 1/1, size 1x1, instant 1/7",
     ),
 ];
 
@@ -831,7 +831,7 @@ const OFF_THE_MATRIX_FAULTS: [(Fault, &str); 5] = [
     ),
     (
         Fault::ReadsTheShutterOffTheMatrix,
-        "Test failed: temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/4294967295 at rate 1/1, size 1x1, instant 0/1, images drawn [0, 0].",
+        "Test failed: temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/4294967295 than in its own, at rate 1/1, size 1x1, instant 0/1, images drawn [0, 0].",
     ),
     (
         Fault::NotANumberOffTheMatrixInstants,
