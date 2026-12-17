@@ -112,6 +112,11 @@ enum Fault {
     AllocatesForwardAfterGoingBack,
     /// It allocates while rendering the image it rendered last again.
     AllocatesRepeatingAnImage,
+    /// It allocates while rendering an instant on no image grid of the matrix.
+    AllocatesOffTheGrid,
+    /// It leaves the first value of every image as it was, at an instant on no image grid of
+    /// the matrix only.
+    KeepsAValueOffTheGrid,
     /// Its first value is 1 once it has rendered an image, at an index of the matrix neither
     /// its first nor its last: only an instance rendering such an image alone shows it.
     ChangesInTheMiddleAfterRendering,
@@ -123,6 +128,9 @@ enum Fault {
     TraceReadsTheShutter,
     /// It reads its context's rate: one value changes at the rates of 1001 in their denominator.
     ReadsTheRate,
+    /// Its trace reads its context's rate: it traces another shape at the rates of 1001 in their
+    /// denominator, and renders as [`Good`] does.
+    TraceReadsTheRate,
     /// A NaN at an instant no rate of the matrix reaches.
     NotANumberOffTheGrid,
     /// Each instance renders its own value at an instant no rate of the matrix reaches.
@@ -223,6 +231,7 @@ impl Faulty {
             }
             Fault::AllocatesForwardAfterGoingBack => came_back && forward,
             Fault::AllocatesRepeatingAnImage => last == Some(index),
+            Fault::AllocatesOffTheGrid => off_the_grid(at),
             Fault::Stateful
             | Fault::PerInstance
             | Fault::Allocates
@@ -231,6 +240,7 @@ impl Faulty {
             | Fault::AlphaAbove
             | Fault::AlphaBelow
             | Fault::KeepsAValue
+            | Fault::KeepsAValueOffTheGrid
             | Fault::ImpureTrace
             | Fault::ImpureTraceAtCenter
             | Fault::TraceAfterRendering
@@ -254,6 +264,7 @@ impl Faulty {
             | Fault::AllocatesUnderAnOpenShutter
             | Fault::TraceReadsTheShutter
             | Fault::ReadsTheRate
+            | Fault::TraceReadsTheRate
             | Fault::NotANumberOffTheGrid
             | Fault::PerInstanceOffTheGrid
             | Fault::TracesPerInstanceOffTheGrid
@@ -305,6 +316,8 @@ impl Faulty {
             | Fault::AlphaAbove
             | Fault::AlphaBelow
             | Fault::KeepsAValue
+            | Fault::KeepsAValueOffTheGrid
+            | Fault::AllocatesOffTheGrid
             | Fault::ImpureTrace
             | Fault::ImpureTraceAtCenter
             | Fault::TraceAfterRendering
@@ -326,6 +339,7 @@ impl Faulty {
             | Fault::AllocatesUnderAnOpenShutter
             | Fault::TraceReadsTheShutter
             | Fault::ReadsTheRate
+            | Fault::TraceReadsTheRate
             | Fault::NotANumberOffTheGrid
             | Fault::PerInstanceOffTheGrid
             | Fault::TracesPerInstanceOffTheGrid
@@ -351,6 +365,8 @@ impl Faulty {
             | Fault::NotANumber(_)
             | Fault::Infinite
             | Fault::KeepsAValue
+            | Fault::KeepsAValueOffTheGrid
+            | Fault::AllocatesOffTheGrid
             | Fault::ImpureTrace
             | Fault::ImpureTraceAtCenter
             | Fault::TraceAfterRendering
@@ -380,6 +396,7 @@ impl Faulty {
             | Fault::AllocatesUnderAnOpenShutter
             | Fault::TraceReadsTheShutter
             | Fault::ReadsTheRate
+            | Fault::TraceReadsTheRate
             | Fault::NotANumberOffTheGrid
             | Fault::PerInstanceOffTheGrid
             | Fault::TracesPerInstanceOffTheGrid
@@ -389,6 +406,25 @@ impl Faulty {
             | Fault::TraceReadsTheShutterOffTheGrid
             | Fault::ReadsTheShutterOffTheMatrix
             | Fault::NotANumberOffTheMatrixInstants => None,
+        }
+    }
+}
+
+impl Faulty {
+    /// [`Good`]'s trace, or another shape when `point` belongs to a size other than `rendered`,
+    /// a size it rendered: a trace that depends on the sizes rendered before.
+    fn trace_at_size(
+        &self,
+        rendered: Option<(u32, u32)>,
+        at: Instant,
+        context: &RenderContext,
+        point: SubpixelPoint,
+    ) -> Trace {
+        let size = point.size();
+        if rendered.is_some_and(|sized| sized != (size.width(), size.height())) {
+            Trace::Shape(9)
+        } else {
+            self.good.trace(at, context, point)
         }
     }
 }
@@ -432,6 +468,7 @@ impl VisualBox for Faulty {
             Fault::Subnormal => (index == 59).then_some(f32::from_bits(1)),
             Fault::NegativeZero => (index == 59).then_some(-0.0),
             Fault::KeepsAValue => kept,
+            Fault::KeepsAValueOffTheGrid => kept.filter(|_| off_the_grid(at)),
             Fault::AlphaAbove
             | Fault::AlphaBelow
             | Fault::ImpureTrace
@@ -460,7 +497,9 @@ impl VisualBox for Faulty {
             | Fault::TraceReadsTheShutter
             | Fault::TracesPerInstanceOffTheGrid
             | Fault::TraceReadsTheShutterOffTheGrid
-            | Fault::ImpureTraceOffTheGrid => None,
+            | Fault::ImpureTraceOffTheGrid
+            | Fault::AllocatesOffTheGrid
+            | Fault::TraceReadsTheRate => None,
             Fault::StatefulOffTheGrid => {
                 off_the_grid(at).then(|| f32::from(u16::try_from(self.rendered).unwrap_or(0)))
             }
@@ -525,31 +564,12 @@ impl VisualBox for Faulty {
             }
             Fault::TraceAfterRendering => Trace::Shape(u32::from(self.rendered > 0)),
             Fault::TraceAfterSixImages => Trace::Shape(u32::from(self.rendered >= 6)),
-            Fault::TraceFromTheLastSize => {
-                let size = point.size();
-                if self
-                    .last_size
-                    .is_some_and(|last| last != (size.width(), size.height()))
-                {
-                    Trace::Shape(9)
-                } else {
-                    self.good.trace(at, context, point)
-                }
-            }
-            Fault::TraceAfterAnotherSize => {
-                let size = point.size();
-                if self
-                    .first_size
-                    .is_some_and(|first| first != (size.width(), size.height()))
-                {
-                    Trace::Shape(9)
-                } else {
-                    self.good.trace(at, context, point)
-                }
-            }
+            Fault::TraceFromTheLastSize => self.trace_at_size(self.last_size, at, context, point),
+            Fault::TraceAfterAnotherSize => self.trace_at_size(self.first_size, at, context, point),
             Fault::TracesPerInstanceOffTheGrid if off_the_grid(at) => Trace::Shape(self.instance),
             Fault::ImpureTraceOffTheGrid if off_the_grid(at) => Trace::Shape(count),
             Fault::TraceReadsTheShutter if !context.shutter().is_closed() => Trace::Shape(7),
+            Fault::TraceReadsTheRate if context.rate().denominator() == 1001 => Trace::Shape(7),
             Fault::TraceReadsTheShutterOffTheGrid
                 if off_the_grid(at) && !context.shutter().is_closed() =>
             {
@@ -563,6 +583,8 @@ impl VisualBox for Faulty {
             | Fault::AlphaAbove
             | Fault::AlphaBelow
             | Fault::KeepsAValue
+            | Fault::KeepsAValueOffTheGrid
+            | Fault::AllocatesOffTheGrid
             | Fault::AllocatesSeekingBack
             | Fault::AllocatesAfterAnotherSize
             | Fault::AllocatesInItsSecondInstance
@@ -584,6 +606,7 @@ impl VisualBox for Faulty {
             | Fault::ReadsTheShutter
             | Fault::AllocatesUnderAnOpenShutter
             | Fault::ReadsTheRate
+            | Fault::TraceReadsTheRate
             | Fault::NotANumberOffTheGrid
             | Fault::PerInstanceOffTheGrid
             | Fault::TracesPerInstanceOffTheGrid
@@ -638,7 +661,7 @@ const SIZE_FAULTS: [(Fault, &str); 3] = [
 /// The faults of a box that reads its context or fails off the grid, each with the whole message of
 /// the law that refuses it: the contexts' and the off-grid instants' laws come last, at the first
 /// context or instant that shows it.
-const CONTEXT_FAULTS: [(Fault, &str); 10] = [
+const CONTEXT_FAULTS: [(Fault, &str); 13] = [
     (
         Fault::ReadsTheShutter,
         "temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, image 0",
@@ -652,12 +675,16 @@ const CONTEXT_FAULTS: [(Fault, &str); 10] = [
         "temporal support: a box that renders its instant alone renders other bits in the context of rate 24000/1001, shutter 0/1 at rate 1/1, size 1x1, image 0",
     ),
     (
+        Fault::TraceReadsTheRate,
+        "temporal support: (0, 0) traces differently in the context of rate 24000/1001, shutter 0/1 at rate 1/1, size 1x1, image 0",
+    ),
+    (
         Fault::NotANumberOffTheGrid,
         "finite values: a value is NaN or infinite at rate 1/1, size 1x1, instant 1/7",
     ),
     (
         Fault::PerInstanceOffTheGrid,
-        "determinism: two fresh instances differ, the second over other values, at rate 1/1, size 1x1, instant 1/7",
+        "determinism: two fresh instances differ at rate 1/1, size 1x1, instant 1/7",
     ),
     (
         Fault::TracesPerInstanceOffTheGrid,
@@ -674,6 +701,14 @@ const CONTEXT_FAULTS: [(Fault, &str); 10] = [
     (
         Fault::ReadsTheShutterOffTheGrid,
         "temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, instant 1/7",
+    ),
+    (
+        Fault::AllocatesOffTheGrid,
+        "no heap operation: 2 while rendering at rate 1/1, size 1x1, instant 1/7",
+    ),
+    (
+        Fault::KeepsAValueOffTheGrid,
+        "overwrite: a value kept from before rendering at rate 1/1, size 1x1, instant 1/7",
     ),
     (
         Fault::TraceReadsTheShutterOffTheGrid,
@@ -1042,8 +1077,9 @@ fn refuses_each_allocation_and_count_where_it_comes() {
     // is the first pass's image of other values, the allocation 4n + 1 the jumping pass's,
     // and the allocation 6n the first image rendered alone; then the contexts pass one an
     // index and context (each shutter of the matrix, then the next rate), the allocation 7n its
-    // first; then the off-grid instants two an instant, the allocation (7 + c)n its first image,
-    // c the contexts an index renders in, and (7 + c)n + 1 that instant's image of other values.
+    // first; then the off-grid instants three an instant, the allocation (7 + c)n its first
+    // image, c the contexts an index renders in, (7 + c)n + 1 the second instance's image and
+    // (7 + c)n + 2 that instant's image of other values.
     let indices = u32::try_from(crate::matrix::image_indices().len()).expect("a count");
     let contexts = u32::try_from(crate::matrix::shutters().len() + 1).expect("a count");
     let off_grid_first = (7 + contexts) * indices;
@@ -1058,11 +1094,8 @@ fn refuses_each_allocation_and_count_where_it_comes() {
             first.as_str(),
         ),
         (off_grid_first, "", off_grid),
-        (
-            off_grid_first + 1,
-            ", a second instance over other values,",
-            off_grid,
-        ),
+        (off_grid_first + 1, ", a second instance,", off_grid),
+        (off_grid_first + 2, " over other values", off_grid),
     ] {
         ALLOCATIONS.store(0, Ordering::Relaxed);
         REFUSED.store(refused, Ordering::Relaxed);

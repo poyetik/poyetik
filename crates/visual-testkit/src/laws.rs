@@ -607,11 +607,12 @@ fn place_instant(rate: ImageRate, size: ImageSize, instant: Instant) -> String {
 }
 
 /// Checks the laws at `instants`, on no image grid, at one rate's live context and size: two
-/// fresh instances render each with the same bits, finite and over other values, with no heap
-/// operation, and trace each point alike, the first twice; a third renders them in the reverse
-/// order with the same bits (random access and history off the grid); and a fresh instance per
-/// context of `contexts` renders and traces each as in the live context (temporal support off
-/// the grid). A box renders any instant, not only an image's.
+/// fresh instances render each with the same bits, finite, with no heap operation, and trace
+/// each point alike, the first twice; a third renders each over other values with the same bits
+/// (overwrite); a fourth renders them in the reverse order with the same bits (random access
+/// and history off the grid); and a fresh instance per context of `contexts` renders and traces
+/// each as in the live context (temporal support off the grid, [`check_instants_elsewhere`]).
+/// A box renders any instant, not only an image's.
 fn check_instants(
     make: &Factory<'_>,
     seams: Seams,
@@ -622,6 +623,9 @@ fn check_instants(
 ) -> Result<(), String> {
     let context = RenderContext::live(rate);
     let (mut first, mut second) = (make(), make());
+    // Renders the same instants in the same order as `first`, each into an image filled with
+    // NaN first: only what rendering leaves unwritten can differ.
+    let mut third = make();
     let mut references = Vec::new();
     for &instant in instants {
         let at = place_instant(rate, size, instant);
@@ -636,7 +640,7 @@ fn check_instants(
             "",
         )?;
         check_values(&image, &at)?;
-        let mut again = dirty(seams, size, &at, ", a second instance over other values,")?;
+        let mut again = allocated(seams, size, &at, ", a second instance,")?;
         render_in(
             seams,
             &context,
@@ -644,11 +648,24 @@ fn check_instants(
             &mut again,
             instant,
             &at,
-            ", a second instance over other values,",
+            ", a second instance,",
         )?;
         if !same_bits(&again, &image) {
+            return Err(format!("determinism: two fresh instances differ at {at}"));
+        }
+        let mut over = dirty(seams, size, &at, " over other values")?;
+        render_in(
+            seams,
+            &context,
+            third.as_mut(),
+            &mut over,
+            instant,
+            &at,
+            " over other values",
+        )?;
+        if !same_bits(&over, &image) {
             return Err(format!(
-                "determinism: two fresh instances differ, the second over other values, at {at}"
+                "overwrite: a value kept from before rendering at {at}"
             ));
         }
         for point in points(size) {
@@ -686,11 +703,35 @@ fn check_instants(
             ));
         }
     }
+    check_instants_elsewhere(
+        make,
+        seams,
+        rate,
+        size,
+        &references,
+        contexts,
+        first.as_ref(),
+    )
+}
+
+/// The temporal support law off the grid, for [`check_instants`]: a fresh instance per context
+/// of `contexts` renders each instant of `references` with its bits, rendered in the rate's
+/// live context, and traces each point as `first` does there.
+fn check_instants_elsewhere(
+    make: &Factory<'_>,
+    seams: Seams,
+    rate: ImageRate,
+    size: ImageSize,
+    references: &[(Instant, Image)],
+    contexts: &[RenderContext],
+    first: &dyn VisualBox,
+) -> Result<(), String> {
+    let context = RenderContext::live(rate);
     for other in contexts {
         let named = describe(other);
         let how = format!(", in the context of {named},");
         let mut elsewhere = make();
-        for (instant, reference) in &references {
+        for (instant, reference) in references {
             let at = place_instant(rate, size, *instant);
             let mut image = allocated(seams, size, &at, &how)?;
             render_in(
