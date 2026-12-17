@@ -5,19 +5,9 @@ use visual_core::{
 };
 
 use super::{check_laws, from_both_ends};
-use crate::matrix::{IMAGE_INDICES, IMAGE_RATES, IMAGE_SIZES, INSTANTS};
-
-/// The image index an instant is at the rate of `context`, rounded down: exact for the instants of
-/// the rate's own images; the laws also render instants of another rate's images and instants on
-/// no grid, where the planted faults keyed on an index read this floor (the numerator, below 2⁹⁶,
-/// times the rate's numerator, below 2³², fits 128 bits).
-fn index_of(at: Instant, context: &RenderContext) -> ImageIndex {
-    let rate = context.rate();
-    let seconds_times_rate = at.numerator().saturating_mul(u128::from(rate.numerator()));
-    let divisor = u128::from(at.denominator()).saturating_mul(u128::from(rate.denominator()));
-    let images = seconds_times_rate.checked_div(divisor).unwrap_or(0);
-    ImageIndex(u64::try_from(images).unwrap_or(u64::MAX))
-}
+use crate::matrix::{
+    IMAGE_INDICES, IMAGE_RATES, IMAGE_SIZES, INSTANTS, floor_index, image_rates, on_grid,
+};
 
 /// A correct box: every value derived from its instant alone (both of its terms), alpha 1, as a
 /// box that renders its instant alone must, whatever its context.
@@ -156,9 +146,17 @@ enum Fault {
     NotANumberOffTheMatrixInstants,
 }
 
+/// The rates of the matrix, checked one by one with no heap operation, since the faults read
+/// them while the laws count the heap.
+fn rates() -> impl Iterator<Item = ImageRate> {
+    IMAGE_RATES
+        .iter()
+        .filter_map(|&(numerator, denominator)| ImageRate::new(numerator, denominator).ok())
+}
+
 /// Whether no rate of the matrix reaches `at`.
 fn off_the_grid(at: Instant) -> bool {
-    !IMAGE_RATES.iter().any(|&rate| on_grid(at, rate))
+    !rates().any(|rate| on_grid(at, rate))
 }
 
 /// Whether `at` is the instant of an index of the matrix at a rate of the matrix.
@@ -170,16 +168,6 @@ fn of_the_matrix(at: Instant) -> bool {
                 .any(|&index| Instant::of_image(rate, ImageIndex(index)) == at)
         })
     })
-}
-
-/// Whether `at` is the instant of an image at `numerator / denominator` images per second.
-fn on_grid(at: Instant, (numerator, denominator): (u32, u32)) -> bool {
-    let images = at.numerator().checked_mul(u128::from(numerator));
-    let period = u128::from(at.denominator()).checked_mul(u128::from(denominator));
-    images
-        .zip(period)
-        .and_then(|(images, period)| images.checked_rem(period))
-        == Some(0)
 }
 
 /// A box with one fault, otherwise like [`Good`].
@@ -195,8 +183,8 @@ struct Faulty {
     instance: u32,
     /// Traces so far.
     traced: AtomicU32,
-    /// The last image rendered, if any.
-    last: Option<ImageIndex>,
+    /// The last image rendered, if any, as [`floor_index`] gives it.
+    last: Option<u128>,
     /// Whether it ever rendered an image before the last one it rendered.
     went_back: bool,
     /// The size of the first image it rendered.
@@ -211,7 +199,7 @@ impl Faulty {
     fn before(
         &mut self,
         at: Instant,
-        index: ImageIndex,
+        index: u128,
         rate: ImageRate,
         output: &Image,
     ) -> Option<bool> {
@@ -295,11 +283,8 @@ impl Faulty {
         first_size: (u32, u32),
     ) -> bool {
         match self.fault {
-            Fault::NotANumberAtTheHighestRate => IMAGE_RATES.last().is_some_and(|&highest| {
-                on_grid(at, highest)
-                    && !IMAGE_RATES
-                        .iter()
-                        .any(|&other| other != highest && on_grid(at, other))
+            Fault::NotANumberAtTheHighestRate => rates().last().is_some_and(|highest| {
+                on_grid(at, highest) && !rates().any(|other| other != highest && on_grid(at, other))
             }),
             Fault::NotANumberWhenWidest => size.width() == visual_core::ImageSize::MAX_SIDE,
             Fault::NotANumberWhenTallest => size.height() == visual_core::ImageSize::MAX_SIDE,
@@ -309,9 +294,7 @@ impl Faulty {
             Fault::NotANumberOffTheMatrixSizes => {
                 !IMAGE_SIZES.contains(&(size.width(), size.height()))
             }
-            Fault::NotANumberOffTheMatrixIndices => {
-                on_grid(at, (rate.numerator(), rate.denominator())) && !of_the_matrix(at)
-            }
+            Fault::NotANumberOffTheMatrixIndices => on_grid(at, rate) && !of_the_matrix(at),
             Fault::NotANumberForwardAfterGoingBack => after_going_back,
             Fault::NotANumberAfterAnotherSize => first_size != (size.width(), size.height()),
             Fault::Stateful
@@ -412,7 +395,7 @@ impl Faulty {
 
 impl VisualBox for Faulty {
     fn render(&mut self, at: Instant, context: &RenderContext, output: &mut Image) {
-        let index = index_of(at, context);
+        let index = floor_index(at, context.rate());
         if self.fault == Fault::AllocatesUnderAnOpenShutter && !context.shutter().is_closed() {
             drop(core::hint::black_box(vec![0_u8; 16]));
         }
@@ -439,15 +422,15 @@ impl VisualBox for Faulty {
             Fault::Stateful => Some(f32::from(u16::try_from(self.rendered).unwrap_or(0))),
             Fault::PerInstance => Some(f32::from(u16::try_from(self.instance).unwrap_or(0))),
             Fault::Allocates => {
-                if index.0 >= 2 {
+                if index >= 2 {
                     drop(core::hint::black_box(vec![0_u8; 16]));
                 }
                 None
             }
-            Fault::NotANumber(_) => (index.0 == 59).then_some(f32::NAN),
-            Fault::Infinite => (index.0 == 59).then_some(f32::INFINITY),
-            Fault::Subnormal => (index.0 == 59).then_some(f32::from_bits(1)),
-            Fault::NegativeZero => (index.0 == 59).then_some(-0.0),
+            Fault::NotANumber(_) => (index == 59).then_some(f32::NAN),
+            Fault::Infinite => (index == 59).then_some(f32::INFINITY),
+            Fault::Subnormal => (index == 59).then_some(f32::from_bits(1)),
+            Fault::NegativeZero => (index == 59).then_some(-0.0),
             Fault::KeepsAValue => kept,
             Fault::AlphaAbove
             | Fault::AlphaBelow
@@ -497,8 +480,8 @@ impl VisualBox for Faulty {
                 off_the_grid(at).then(|| f32::from(u16::try_from(self.instance).unwrap_or(0)))
             }
             Fault::ChangesInTheMiddleAfterRendering => (self.rendered > 1
-                && IMAGE_INDICES.first() != Some(&index.0)
-                && IMAGE_INDICES.last() != Some(&index.0))
+                && IMAGE_INDICES.first().map(|&start| u128::from(start)) != Some(index)
+                && IMAGE_INDICES.last().map(|&end| u128::from(end)) != Some(index))
             .then_some(1.0),
         };
         if let (Some(value), Some(slot)) = (changed, first) {
@@ -1004,7 +987,7 @@ fn refuses_each_allocation_and_count_where_it_comes() {
     let room = "image 1x1 does not fit in this machine's memory: 16 bytes are needed";
     // Every refusal below comes at the first rate, size and index of the matrix.
     let first = super::place(
-        *crate::matrix::image_rates().first().expect("a rate"),
+        *image_rates().first().expect("a rate"),
         *crate::matrix::image_sizes().first().expect("a size"),
         *crate::matrix::image_indices().first().expect("an index"),
     );

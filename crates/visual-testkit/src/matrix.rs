@@ -55,6 +55,27 @@ pub const INSTANTS: [(u128, u32); 5] = [
     ((1 << 64) + 1, 999_983),
 ];
 
+/// The index of the image at or before `at` at `rate`: the instant times the rate, rounded down.
+///
+/// A 128-bit number, since an instant past the last image of a slow rate is past every
+/// [`ImageIndex`]; the instant's numerator, below 2⁹⁶, times the rate's numerator, below 2³²,
+/// fits.
+#[must_use]
+pub fn floor_index(at: Instant, rate: ImageRate) -> u128 {
+    let images = at.numerator().saturating_mul(u128::from(rate.numerator()));
+    let period = u128::from(at.denominator()).saturating_mul(u128::from(rate.denominator()));
+    images.checked_div(period).unwrap_or(0)
+}
+
+/// Whether `at` is the instant of an image at `rate`: whether the instant times the rate is a
+/// whole number of images.
+#[must_use]
+pub fn on_grid(at: Instant, rate: ImageRate) -> bool {
+    let images = at.numerator().saturating_mul(u128::from(rate.numerator()));
+    let period = u128::from(at.denominator()).saturating_mul(u128::from(rate.denominator()));
+    images.checked_rem(period) == Some(0)
+}
+
 /// [`INSTANTS`] as checked instants.
 #[must_use]
 pub fn instants() -> Vec<Instant> {

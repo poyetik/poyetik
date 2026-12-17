@@ -37,11 +37,6 @@ fn render_at(square: &mut Square, rate: ImageRate, index: ImageIndex, image: &mu
     );
 }
 
-/// The live context of `rate`, the one a view's square renders in.
-fn live(rate: ImageRate) -> RenderContext {
-    RenderContext::live(rate)
-}
-
 /// The same square built directly, and an image of its size.
 fn direct() -> (Square, Image, ImageRate) {
     let rate = ImageRate::new(24_000, 1001).expect("a valid rate");
@@ -137,8 +132,8 @@ fn hashes_the_images_it_renders() {
     let (mut square, mut image, rate) = direct();
     for (first, count) in [(0, 0), (0, 1), (24, 30), (u64::from(u32::MAX), 3)] {
         let range = ImageRange::new(ImageIndex(first), count).expect("a valid range");
-        let expected =
-            hash_sequence(&mut square, &live(rate), range, &mut image).expect("a closed shutter");
+        let expected = hash_sequence(&mut square, &RenderContext::live(rate), range, &mut image)
+            .expect("a closed shutter");
         assert_eq!(
             view.hash(first, count),
             Some(&expected.bytes()),
@@ -195,7 +190,7 @@ fn renders_displays_and_hashes_across_the_visual_matrix() {
                 assert_eq!(
                     view.hash(index.0, 1),
                     Some(
-                        &hash_sequence(&mut square, &live(rate), range, &mut image)
+                        &hash_sequence(&mut square, &RenderContext::live(rate), range, &mut image)
                             .expect("a closed shutter")
                             .bytes()
                     ),
@@ -216,8 +211,8 @@ fn refuses_images_past_the_largest_index() {
     let (mut square, mut image, rate) = direct();
     for (first, count) in [(u64::MAX, 1), (u64::MAX - 4, 5)] {
         let range = ImageRange::new(ImageIndex(first), count).expect("a valid range");
-        let expected =
-            hash_sequence(&mut square, &live(rate), range, &mut image).expect("a closed shutter");
+        let expected = hash_sequence(&mut square, &RenderContext::live(rate), range, &mut image)
+            .expect("a closed shutter");
         assert_eq!(
             view.hash(first, count),
             Some(&expected.bytes()),
@@ -718,7 +713,7 @@ fn expected_shown(setups: &[Terms], shown: &[(u64, u64)]) -> Vec<(u64, RenderCon
             let rate = ImageRate::new(numerator, denominator).expect("a valid rate");
             (
                 setup,
-                live(rate),
+                RenderContext::live(rate),
                 Instant::of_image(rate, ImageIndex(index)),
             )
         })

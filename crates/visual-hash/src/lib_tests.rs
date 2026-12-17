@@ -250,14 +250,18 @@ fn hashes_a_rendered_sequence_as_adding_each_image() {
         for offset in 0..count {
             let mut one = Image::try_new(size).expect("room for the image");
             let index = ImageIndex(first + offset);
-            Ramp(0.5).render(Instant::of_image(sixty(), index), &live(sixty()), &mut one);
+            Ramp(0.5).render(
+                Instant::of_image(sixty(), index),
+                &RenderContext::live(sixty()),
+                &mut one,
+            );
             separately.add(&one).expect("same size");
         }
         let mut image = Image::try_new(size).expect("room for the image");
         assert_eq!(
             hash_sequence(
                 &mut Ramp(0.5),
-                &live(sixty()),
+                &RenderContext::live(sixty()),
                 ImageRange::new(ImageIndex(first), count).expect("a valid range"),
                 &mut image
             ),
@@ -269,7 +273,7 @@ fn hashes_a_rendered_sequence_as_adding_each_image() {
     let at = |visual: &mut Ramp, into: &mut Image, first: u64| {
         hash_sequence(
             visual,
-            &live(sixty()),
+            &RenderContext::live(sixty()),
             ImageRange::new(ImageIndex(first), 2).expect("a valid range"),
             into,
         )
@@ -285,17 +289,12 @@ fn hashes_a_rendered_sequence_as_adding_each_image() {
         base,
         hash_sequence(
             &mut Ramp(0.5),
-            &live(ImageRate::new(30, 1).expect("a valid rate")),
+            &RenderContext::live(ImageRate::new(30, 1).expect("a valid rate")),
             ImageRange::new(ImageIndex(1), 2).expect("a valid range"),
             &mut image
         ),
         "another rate"
     );
-}
-
-/// The live context of `rate`: its shutter closed.
-fn live(rate: ImageRate) -> RenderContext {
-    RenderContext::live(rate)
 }
 
 #[test]
@@ -310,7 +309,12 @@ fn hashes_a_live_sequence_as_the_checked_one_in_the_live_context() {
             let range = ImageRange::new(ImageIndex(first), count).expect("a valid range");
             assert_eq!(
                 Ok(hash_live_sequence(&mut Ramp(0.5), rate, range, &mut image)),
-                hash_sequence(&mut Ramp(0.5), &live(rate), range, &mut image),
+                hash_sequence(
+                    &mut Ramp(0.5),
+                    &RenderContext::live(rate),
+                    range,
+                    &mut image
+                ),
                 "{count} images from {first} at {numerator}/{denominator}"
             );
             compared += 1;

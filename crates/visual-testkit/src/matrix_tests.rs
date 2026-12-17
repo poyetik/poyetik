@@ -1,11 +1,66 @@
 //! Tests of `matrix.rs`.
 
-use visual_core::{ImageRate, ImageSize};
+use visual_core::{ImageIndex, ImageRate, ImageSize, Instant};
 
 use super::{
     HINT_DIRECTORIES, HINT_REPOSITORY, HINT_STAGED, IMAGE_INDICES, IMAGE_RATES, IMAGE_SIZES,
-    INSTANTS, SHUTTERS, image_indices, image_rates, image_sizes, instants, shutters,
+    INSTANTS, SHUTTERS, floor_index, image_indices, image_rates, image_sizes, instants, on_grid,
+    shutters,
 };
+
+/// The rate `numerator / denominator`, which the fixtures below write valid.
+fn rate(numerator: u32, denominator: u32) -> ImageRate {
+    ImageRate::new(numerator, denominator).expect("a valid rate")
+}
+
+/// The instant `numerator / denominator` seconds, which the fixtures below write valid.
+fn instant(numerator: u128, denominator: u32) -> Instant {
+    Instant::new(numerator, denominator).expect("a valid instant")
+}
+
+#[test]
+fn floors_each_image_s_instant_to_its_own_index() {
+    for rate in image_rates() {
+        for index in IMAGE_INDICES {
+            assert_eq!(
+                floor_index(Instant::of_image(rate, ImageIndex(index)), rate),
+                u128::from(index),
+                "image {index} at {rate:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn floors_an_instant_off_the_grid_exactly_past_two_to_the_64() {
+    assert_eq!(
+        floor_index(instant(1, 7), rate(60, 1)),
+        8,
+        "a seventh at 60/s"
+    );
+    // (2⁹⁶ − 2) / 7 s at 1000/s: past every 64-bit index, computed apart (`bc`).
+    assert_eq!(
+        floor_index(instant((1 << 96) - 2, 7), rate(1000, 1)),
+        11_318_308_930_609_191_084_791_992_904_857,
+        "past 2^64 images"
+    );
+}
+
+#[test]
+fn tells_an_image_s_instant_from_one_off_the_grid() {
+    assert!(
+        on_grid(
+            Instant::of_image(rate(24_000, 1001), ImageIndex(59)),
+            rate(24_000, 1001)
+        ),
+        "an image's instant"
+    );
+    assert!(!on_grid(instant(1, 7), rate(60, 1)), "a seventh at 60/s");
+    assert!(
+        !on_grid(instant((1 << 96) - 1, u32::MAX - 1), rate(1, 1)),
+        "the largest numerator at 1/s"
+    );
+}
 
 #[test]
 fn every_shutter_is_valid_and_both_ends_are_included() {
@@ -37,19 +92,7 @@ fn every_instant_is_valid_and_on_no_image_grid_of_the_matrix() {
     // On a rate's grid, an instant times the rate is a whole number of images.
     for at in instants() {
         for rate in image_rates() {
-            // Below 2⁹⁶ × 2³² and 2³² × 2³²: neither product overflows.
-            let images = at
-                .numerator()
-                .checked_mul(u128::from(rate.numerator()))
-                .expect("below 2^128");
-            let period = u128::from(at.denominator())
-                .checked_mul(u128::from(rate.denominator()))
-                .expect("below 2^64");
-            assert_ne!(
-                images.checked_rem(period),
-                Some(0),
-                "{at:?} at {rate:?}: off the grid"
-            );
+            assert!(!on_grid(at, rate), "{at:?} at {rate:?}: off the grid");
         }
     }
 }
