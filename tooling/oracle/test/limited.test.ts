@@ -700,7 +700,7 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
     expect(margined.start).toBeLessThan(without.start);
   });
 
-  test("settles the slow stage below the steady need just short of refusing it", () => {
+  test("settles where the slow stage's peak falls under the steady need, a little louder than 0.8906", () => {
     // A little louder than 0.8906: the slow stage's peak falls under the steady need.
     const plan = planOf(1000, 0.8925, Math.PI / 2, 20_000);
     // Computed apart (Python, its own estimates of the onset, from the smallest error).
