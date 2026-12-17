@@ -727,9 +727,12 @@ fn expected_shown(setups: &[Terms], shown: &[(u64, u64)]) -> Vec<Mark> {
 /// An image of a log as its setup's number, its context and its instant, or a gap as its count.
 type Mark = Result<(u64, RenderContext, Instant), u64>;
 
-/// Each image of `log` and each gap, in order, as [`Mark`]s.
-fn triples(log: &ShownLog) -> Vec<Mark> {
+/// Each image of `log` and each gap, in order, as [`Mark`]s, at most `most` of them: a test
+/// reads one more than it expects, so that a log that gives too many, or never ends, fails it in
+/// a bounded time.
+fn triples(log: &ShownLog, most: usize) -> Vec<Mark> {
     log.images()
+        .take(most)
         .map(|item| match item {
             Shown::Image(shown) => Ok((shown.setup().number(), shown.context(), shown.at())),
             Shown::Lost(lost) => Err(lost),
@@ -817,8 +820,9 @@ fn replays_a_live_session_from_its_log_bit_for_bit() {
     // The image of no setup, a gap before the first run.
     let mut expected = vec![Err(1)];
     expected.extend(expected_shown(&setups, &shown));
+    let most = expected.len().checked_add(1).expect("a short session");
     assert_eq!(
-        triples(view.log()),
+        triples(view.log(), most),
         expected,
         "the gap, then each image's setup, context and instant"
     );
@@ -892,10 +896,11 @@ fn replays_any_session_from_its_log_bit_for_bit() {
                 }
             }
         }
-        visual_testkit::proptest::prop_assert_eq!(
-            triples(view.log()),
-            expected_shown(&setups, &shown)
-        );
+        // The log is read first, bounded by the session drawn, so that a log that never ends
+        // fails here rather than in the replay.
+        let expected = expected_shown(&setups, &shown);
+        let most = expected.len().checked_add(1).expect("a short session");
+        visual_testkit::proptest::prop_assert_eq!(triples(view.log(), most), expected);
         visual_testkit::proptest::prop_assert_eq!(view.log().lost(), 0);
         visual_testkit::proptest::prop_assert_eq!(replay(&view, &setups), live);
         Ok(())
