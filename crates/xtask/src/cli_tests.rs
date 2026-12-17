@@ -1480,7 +1480,7 @@ fn refuses_a_shared_target_to_the_native_check_before_its_gpu_mutants() {
          ▶ [2/2] No mutant left in place in the GPU workspace\n  done in 1.5 s\n\
          ✔ all 2 checks passed in 3.0 s\n  \
          the changes of cccccccccccccccccccccccccccccccccccccccc since \
-         fed4560000000000000000000000000000000000 (merge base with origin/main)\n  \
+         fed4560000000000000000000000000000000000 (merge base with origin/main), on aarch64-apple-darwin\n  \
          no change reaches the Rust tests part: not run\n  \
          no change reaches the audio part: not run\n  \
          no change reaches the visual part: not run\n  \
@@ -2832,7 +2832,7 @@ fn runs_the_native_parts_the_changes_since_main_reach() {
     let (base, head) = (MAIN_BASE.1.trim(), "c".repeat(40));
     assert!(
         said.contains(&format!(
-            "  the changes of {head} since {base} (merge base with origin/main)\n  no change \
+            "  the changes of {head} since {base} (merge base with origin/main), on aarch64-apple-darwin\n  no change \
              reaches the Rust tests part: not run\n  no change reaches the audio part: not run\n  \
              no change reaches the visual part: not run\n  crates/visual-gpu/src/lib.rs changed: \
              the GPU part runs\n▶ [1/8] "
@@ -2901,7 +2901,7 @@ fn says_when_no_native_part_is_reached() {
         format!(
             "▶ [1/2] Tools and platform\n  done in 1.5 s\n▶ [2/2] No mutant left in place in the \
              GPU workspace\n  done in 1.5 s\n✔ all 2 checks passed in 3.0 s\n  the changes of \
-             {head} since {base} (merge base with origin/main)\n  no change reaches the Rust \
+             {head} since {base} (merge base with origin/main), on aarch64-apple-darwin\n  no change reaches the Rust \
              tests part: not run\n  no change reaches the audio part: not run\n  no change \
              reaches the visual part: not run\n  no change reaches the GPU part: not run\n✔ no \
              change since the merge base reaches a native part: \

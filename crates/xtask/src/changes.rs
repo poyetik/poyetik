@@ -1833,14 +1833,15 @@ pub(crate) fn native_reached(
 }
 
 /// The parts of `cargo xtask check --native` the changes of `commit` since the merge base
-/// with `main` ([`main_base`]) reach ([`native_reached`]), each part said on `out` with the
-/// path that selects it and why, or as not run. Its caller refuses a working tree with
+/// with `main` ([`main_base`]) reach ([`native_reached`]), said first with the host they are
+/// checked on (`rustc -vV`), then each part on `out` with the path that selects it and why, or
+/// as not run. Its caller refuses a working tree with
 /// changes not committed first, so the changes are the committed work's.
 ///
 /// # Errors
 ///
-/// Returns why the base, the changes or the crates cannot be read, or stdout cannot be
-/// written.
+/// Returns why the base, the changes, the crates or the host cannot be read, or stdout cannot
+/// be written.
 pub(crate) fn native_parts(
     runner: &mut dyn Runner,
     out: &mut dyn Write,
@@ -1850,9 +1851,13 @@ pub(crate) fn native_parts(
     let changed = changed_since(runner, &base)?;
     let builds = crate_builds(&crates_metadata(runner)?)?;
     let reach = reach(runner, &base, changed.iter().map(String::as_str), &builds);
+    // What the native check proves is this host's: said with what it checks.
+    let host = crate::proof_record::rustc_host(runner)?;
     say(
         out,
-        &format!("  the changes of {commit} since {base} (merge base with {against})"),
+        &safe_message(&format!(
+            "  the changes of {commit} since {base} (merge base with {against}), on {host}"
+        )),
     )?;
     let mut parts = Vec::new();
     for part in NativePart::ALL {

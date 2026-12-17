@@ -3927,11 +3927,48 @@ fn native_said(fake: &mut Fake) -> (Result<Vec<crate::NativePart>, String>, Stri
 const NATIVE_COMMIT: &str = "c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffe";
 
 #[test]
+fn names_the_host_the_native_check_ran_on() {
+    // Finding B29 of the fifth catch-up review of xtask and CI: the native check said what it
+    // checked, never on which host, which is what it proves beyond CI.
+    let base = MAIN_BASE.1.trim();
+    let mut linux = crate::tests::native_fake(&[]);
+    let _host = linux.files.insert(
+        format!("capture {}", HOST.0),
+        HOST.1.replace(
+            "host: aarch64-apple-darwin",
+            "host: x86_64-unknown-linux-gnu",
+        ),
+    );
+    let (_, said) = native_said(&mut linux);
+    assert_eq!(
+        said.lines().next(),
+        Some(
+            format!(
+                "  the changes of {NATIVE_COMMIT} since {base} (merge base with origin/main), \
+                 on x86_64-unknown-linux-gnu"
+            )
+            .as_str()
+        )
+    );
+    let mut hostless = crate::tests::native_fake(&[]);
+    let _gone = hostless.files.remove(&format!("capture {}", HOST.0));
+    assert_eq!(
+        native_said(&mut hostless),
+        (
+            Err("cannot read the host of rustc: `rustc -vV` exited with code 1: failed".to_owned()),
+            String::new()
+        )
+    );
+}
+
+#[test]
 fn says_which_native_parts_the_changes_since_main_reach() {
     use crate::NativePart::{Audio, Gpu, Tests, Visual};
     let base = MAIN_BASE.1.trim();
-    let head =
-        format!("  the changes of {NATIVE_COMMIT} since {base} (merge base with origin/main)\n");
+    let head = format!(
+        "  the changes of {NATIVE_COMMIT} since {base} (merge base with origin/main), on \
+         aarch64-apple-darwin\n"
+    );
     // Why a lock that cannot be narrowed selects every part, as the default check says it.
     let unreadable_lock: String = ["Rust tests", "audio", "visual", "GPU"]
         .map(|part| {

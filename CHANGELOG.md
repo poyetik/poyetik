@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `cargo xtask check --native` names the host it checks on, the target triple `rustc -vV` gives, in its line saying what it checks, since what it proves beyond CI is that host's; a rustc that cannot be read, or names its host other than once, fails the check before any part runs.
+
 ## [0.43.0] - 2026-12-19
 
 ### Added

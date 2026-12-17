@@ -266,6 +266,45 @@ impl PartialEq for ProofTools {
 /// (macOS and Linux): `cc`, which runs the system's linker, or the toolchain's own.
 pub const LINKER_DRIVER: &str = "cc";
 
+/// What `rustc -vV` says of the compiler and its host.
+///
+/// # Errors
+///
+/// Returns why rustc cannot be run.
+fn rustc_verbose(runner: &mut dyn Runner) -> Result<String, Failure> {
+    runner
+        .capture(&Cmd::new("rustc", &["-vV"], Dir::Root))
+        .map_err(|failure| Failure::from(format!("cannot read the host of rustc: {failure}")))
+}
+
+/// The value of `key` in `verbose`, what `rustc -vV` says: each key on exactly one line, as
+/// rustc writes it, since a record is evidence, never a choice among answers.
+///
+/// # Errors
+///
+/// Returns that `verbose` names `key` twice, or no value of it.
+fn rustc_named<'text>(verbose: &'text str, key: &str) -> Result<&'text str, Failure> {
+    let mut values = verbose
+        .lines()
+        .filter_map(|line| line.strip_prefix(key)?.strip_prefix(": "))
+        .map(str::trim);
+    match (values.next(), values.next()) {
+        (Some(_), Some(_)) => Err(Failure::from(format!("`rustc -vV` names {key} twice"))),
+        (Some(value), None) if !value.is_empty() => Ok(value),
+        _ => Err(Failure::from(format!("`rustc -vV` names no {key}"))),
+    }
+}
+
+/// The host rustc builds for: the target triple of the machine a check runs on.
+///
+/// # Errors
+///
+/// Returns why rustc cannot be run, or names its host other than once.
+pub(crate) fn rustc_host(runner: &mut dyn Runner) -> Result<String, Failure> {
+    let verbose = rustc_verbose(runner)?;
+    rustc_named(&verbose, "host").map(str::to_owned)
+}
+
 /// The tools and the host a record holds ([`ProofTools`]).
 ///
 /// # Errors
@@ -278,22 +317,8 @@ pub(crate) fn proof_tools(runner: &mut dyn Runner) -> Result<ProofTools, Failure
     let release = toolchain_channel(&toolchain)
         .map(str::to_owned)
         .ok_or_else(|| Failure::from(format!("{RUST_TOOLCHAIN_FILE} pins no channel")))?;
-    let verbose = runner
-        .capture(&Cmd::new("rustc", &["-vV"], Dir::Root))
-        .map_err(|failure| Failure::from(format!("cannot read the host of rustc: {failure}")))?;
-    // Each key on exactly one line, as rustc writes it: a record is evidence, never a
-    // choice among answers.
-    let named = |key: &str| {
-        let mut values = verbose
-            .lines()
-            .filter_map(|line| line.strip_prefix(key)?.strip_prefix(": "))
-            .map(str::trim);
-        match (values.next(), values.next()) {
-            (Some(_), Some(_)) => Err(Failure::from(format!("`rustc -vV` names {key} twice"))),
-            (Some(value), None) if !value.is_empty() => Ok(value),
-            _ => Err(Failure::from(format!("`rustc -vV` names no {key}"))),
-        }
-    };
+    let verbose = rustc_verbose(runner)?;
+    let named = |key: &str| rustc_named(&verbose, key);
     let host = named("host")?;
     let compiler = format!("{} LLVM {}", named("commit-hash")?, named("LLVM version")?);
     let linker = version_line(runner, LINKER_DRIVER, &[], "the linker driver")?;
