@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use visual_core::{ImageIndex, ImageRate, Instant, RenderContext, Shutter};
 use visual_testkit::heap_operations_during;
 
-use super::{Run, Setup, ShownLog};
+use super::{Run, Setup, Shown, ShownImage, ShownLog};
 
 /// The live context of `numerator / denominator` images per second.
 fn live(numerator: u32, denominator: u32) -> RenderContext {
@@ -25,6 +25,23 @@ fn spans(log: &ShownLog) -> Vec<(u64, u64)> {
         .iter()
         .map(|run| (run.first().0, run.last().0))
         .collect()
+}
+
+/// The images and gaps of `log`, an image as (setup, index at a 30 Hz rate's grid) and a gap as
+/// its count, for the logs of 30 images a second.
+fn marks(log: &ShownLog) -> Vec<Result<(u64, Instant), u64>> {
+    log.images()
+        .map(|item| match item {
+            Shown::Image(image) => Ok((image.setup().number(), image.at())),
+            Shown::Lost(lost) => Err(lost),
+        })
+        .collect()
+}
+
+/// Image `index` of setup `setup` at 30 images a second, as [`marks`] gives it.
+fn at30(setup: u64, index: u64) -> (u64, Instant) {
+    let rate = ImageRate::new(30, 1).expect("a valid rate");
+    (setup, Instant::of_image(rate, ImageIndex(index)))
 }
 
 /// Refuses a run's room, as a full memory would.
@@ -104,22 +121,30 @@ fn gives_each_image_shown_its_setup_context_and_instant_in_order() {
     for (setup, index) in shown {
         log.record(Setup::from(setup), ImageIndex(index));
     }
-    let expected: Vec<(u64, RenderContext, Instant)> = shown
+    let expected: Vec<Shown> = shown
         .iter()
         .map(|&(setup, index)| {
             let context = if setup == 1 { ntsc } else { fast };
-            (
-                setup,
+            Shown::Image(ShownImage {
+                setup: Setup::from(setup),
                 context,
-                Instant::of_image(context.rate(), ImageIndex(index)),
-            )
+                at: Instant::of_image(context.rate(), ImageIndex(index)),
+            })
         })
         .collect();
-    let images: Vec<(u64, RenderContext, Instant)> = log
-        .images()
-        .map(|image| (image.setup().number(), image.context(), image.at()))
-        .collect();
-    assert_eq!(images, expected, "in order");
+    assert_eq!(log.images().collect::<Vec<_>>(), expected, "in order");
+    let Some(Shown::Image(image)) = log.images().nth(3) else {
+        panic!("a fourth image");
+    };
+    assert_eq!(
+        (image.setup(), image.context(), image.at()),
+        (
+            Setup::from(2),
+            fast,
+            Instant::of_image(fast.rate(), ImageIndex(999))
+        ),
+        "an image's own setup, context and instant"
+    );
     let run = log.runs().first().expect("a run");
     assert_eq!(
         run.instants().collect::<Vec<_>>(),
@@ -176,8 +201,18 @@ fn starts_a_run_at_each_setup() {
     assert_eq!(spans(&log), vec![(4, 4), (5, 6), (7, 7)], "a run per setup");
     let setups: Vec<u64> = log.runs().iter().map(|run| run.setup().number()).collect();
     assert_eq!(setups, vec![1, 2, 4], "each run's setup");
-    let shown: Vec<u64> = log.images().map(|image| image.setup().number()).collect();
-    assert_eq!(shown, vec![1, 2, 2, 4], "each image's setup");
+    let shown: Vec<Result<u64, u64>> = log
+        .images()
+        .map(|item| match item {
+            Shown::Image(image) => Ok(image.setup().number()),
+            Shown::Lost(lost) => Err(lost),
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        vec![Ok(1), Ok(2), Ok(2), Ok(4)],
+        "each image's setup"
+    );
 }
 
 #[test]
@@ -208,10 +243,94 @@ fn counts_an_image_the_memory_cannot_log_and_spans_no_gap() {
     log.record_with(Setup::from(1), ImageIndex(9), refuse);
     assert_eq!(spans(&log), vec![(1, 2)], "the runs logged");
     assert_eq!(log.lost(), 2, "the images lost");
-    // Image 3 follows image 2, but images were lost in between: it starts a run.
+    // After a refusal, a run still grows without the heap, but none can: each image that would
+    // start one is counted, until the host drains the runs.
+    log.record_with(Setup::from(1), ImageIndex(10), refuse);
+    assert_eq!(
+        (spans(&log), log.lost()),
+        (vec![(1, 2)], 3),
+        "a start after a loss needs room again"
+    );
+    // Image 3 follows image 2, but images were lost in between: it starts a run, which says
+    // how many.
     log.record(Setup::from(1), ImageIndex(3));
     log.record(Setup::from(1), ImageIndex(4));
     assert_eq!(spans(&log), vec![(1, 2), (3, 4)], "no run across a loss");
+    let lost: Vec<u64> = log.runs().iter().map(Run::lost_before).collect();
+    assert_eq!(lost, vec![0, 3], "each run's gap before it");
+}
+
+#[test]
+fn marks_where_the_memory_could_not_log() {
+    // Two starts refused between two runs: one gap, of two, before the second.
+    let mut log = set_up_in(live(30, 1));
+    log.record(Setup::from(1), ImageIndex(1));
+    log.record(Setup::from(1), ImageIndex(2));
+    log.record_with(Setup::from(1), ImageIndex(7), refuse);
+    log.record_with(Setup::from(1), ImageIndex(9), refuse);
+    log.record(Setup::from(1), ImageIndex(10));
+    assert_eq!(
+        marks(&log),
+        vec![Ok(at30(1, 1)), Ok(at30(1, 2)), Err(2), Ok(at30(1, 10))],
+        "the gap in its place"
+    );
+    // A loss after the last run: a gap at the end.
+    log.record_with(Setup::from(1), ImageIndex(12), refuse);
+    assert_eq!(
+        marks(&log),
+        vec![
+            Ok(at30(1, 1)),
+            Ok(at30(1, 2)),
+            Err(2),
+            Ok(at30(1, 10)),
+            Err(1)
+        ],
+        "the gap at the end"
+    );
+    // Across a setup: the loss before it, before its first run; the setup's own loss and its
+    // images counted with it.
+    log.set_up(live(30, 1));
+    log.set_up_with(live(30, 1), refuse_setup);
+    log.record(Setup::from(3), ImageIndex(13));
+    log.record(Setup::from(2), ImageIndex(14));
+    assert_eq!(
+        marks(&log),
+        vec![
+            Ok(at30(1, 1)),
+            Ok(at30(1, 2)),
+            Err(2),
+            Ok(at30(1, 10)),
+            Err(3),
+            Ok(at30(2, 14))
+        ],
+        "a loss before a setup, the setup's own and its image's"
+    );
+    // Two losses with a run between: two gaps, the count starting again.
+    log.record_with(Setup::from(2), ImageIndex(20), refuse);
+    log.record(Setup::from(2), ImageIndex(21));
+    log.record_with(Setup::from(2), ImageIndex(30), refuse);
+    log.record(Setup::from(2), ImageIndex(31));
+    assert_eq!(
+        marks(&log).get(6..),
+        Some(&[Err(1), Ok(at30(2, 21)), Err(1), Ok(at30(2, 31))][..]),
+        "a gap each"
+    );
+    assert_eq!(log.lost(), 7, "every loss counted in all");
+}
+
+#[test]
+fn starts_a_run_after_a_loss_rather_than_grow_across_it() {
+    let mut log = set_up_in(live(30, 1));
+    log.record(Setup::from(1), ImageIndex(1));
+    log.record(Setup::from(1), ImageIndex(2));
+    log.record_with(Setup::from(1), ImageIndex(5), refuse);
+    log.record(Setup::from(1), ImageIndex(3));
+    assert_eq!(spans(&log), vec![(1, 2), (3, 3)], "a run of its own");
+    assert_eq!(
+        marks(&log),
+        vec![Ok(at30(1, 1)), Ok(at30(1, 2)), Err(1), Ok(at30(1, 3))],
+        "after the gap"
+    );
 }
 
 #[test]

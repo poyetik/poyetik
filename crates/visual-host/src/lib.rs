@@ -28,7 +28,7 @@ mod log;
 mod view;
 
 pub use encoding::Encoding;
-pub use log::{Run, Setup, ShownImage, ShownLog};
+pub use log::{Run, Setup, Shown, ShownImage, ShownLog};
 pub use view::{SetupError, ShaderKind, View, image_index, shader};
 
 #[cfg(test)]

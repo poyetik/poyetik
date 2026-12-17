@@ -56,7 +56,8 @@ impl From<u64> for Setup {
 /// A run, not an instant per image, so that a session showing every image in turn, the common
 /// case, is one entry however long it lasts; a dropped, held, repeated or sought image starts the
 /// next. A run holds its setup's context, so that a run drained from the log
-/// ([`ShownLog::drain`]) says alone what made its images.
+/// ([`ShownLog::drain`]) says alone what made its images, and what the log lost just before it
+/// ([`Run::lost_before`]), so that a replay knows where its gaps are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Run {
     /// The setup the images were rendered under ([`ShownLog::set_up`]).
@@ -67,6 +68,8 @@ pub struct Run {
     first: ImageIndex,
     /// The last image shown: `first` or after it.
     last: ImageIndex,
+    /// The images and setups lost between the run before and this one.
+    lost_before: u64,
 }
 
 impl Run {
@@ -95,6 +98,13 @@ impl Run {
         self.last
     }
 
+    /// The images and setups the log lost between the run before and this one ([`ShownLog::lost`]
+    /// counts them all): 0 when none was, so that a replay knows where its gaps are.
+    #[must_use]
+    pub const fn lost_before(&self) -> u64 {
+        self.lost_before
+    }
+
     /// The instant of each image of the run, in the order shown.
     pub fn instants(&self) -> impl Iterator<Item = Instant> {
         let context = self.context;
@@ -102,8 +112,20 @@ impl Run {
     }
 }
 
-/// An image shown ([`ShownLog::images`]): its setup, its context and its instant, what an
-/// offline render needs, with the setup's boxes and image size, to give its bits again.
+/// What a log gives back of a session, in order ([`ShownLog::images`]): each image shown, and
+/// each gap where the log lost images or setups, so that a replay knows not only that it is
+/// incomplete but where.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Shown {
+    /// An image shown.
+    Image(ShownImage),
+    /// A gap: the number of images and setups the log lost there (one or more).
+    Lost(u64),
+}
+
+/// An image shown ([`Shown::Image`]): its setup, its context and its instant, what an offline
+/// render needs, with the setup's boxes and image size, to give its bits again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShownImage {
     /// The setup it was rendered under.
@@ -151,13 +173,17 @@ type Contexts = Vec<(Setup, RenderContext)>;
 ///
 /// # Memory
 ///
-/// The log grows only when a run starts ([`ShownLog::record`] says when) or a setup is made, by a fallible reservation: an image or a
-/// setup the memory cannot log is counted ([`ShownLog::lost`]), never a panic, so that a replay
-/// knows it is incomplete; and no run then spans the gap. A run takes 40 bytes and a setup 24:
-/// a host showing a held or dropped image at every refresh of a 240 Hz display logs at most 240
-/// runs a second, 34.6 MB an hour. A host bounds it by draining the runs ([`ShownLog::drain`])
-/// as often as it stores or sends them: draining keeps the room reserved, so a log drained
-/// before it fills logs every later run without the heap.
+/// The log grows only when a run starts ([`ShownLog::record`] says when) or a setup is made, by
+/// a fallible reservation, `size_of::<Run>()` bytes a run and `size_of::<(Setup,
+/// RenderContext)>()` a setup: at most one run each time the display refreshes. An image or a
+/// setup the memory cannot log is counted, never a panic, and the next run says how many were
+/// lost before it ([`Run::lost_before`]), so that a replay knows where the log is incomplete;
+/// no run spans the gap. A run grows without the heap; a reservation the memory refuses is not
+/// tried smaller (each smaller one would copy the whole log on the way to the screen), so that
+/// from there each run that starts is counted lost until the host drains the runs
+/// ([`ShownLog::drain`]). A host bounds the log by draining it as often as it stores or sends the
+/// runs: draining keeps the room reserved, so a log drained before it fills logs every later run
+/// without the heap.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ShownLog {
     /// The runs, in the order shown, since the last drain.
@@ -169,9 +195,9 @@ pub struct ShownLog {
     lost: u64,
     /// The last setup ([`ShownLog::set_up`]); 0 before the first.
     setup: Setup,
-    /// Whether something was lost since the last run started: the next image then starts a run,
-    /// so that no run spans what was lost.
-    broken: bool,
+    /// The images and setups lost since the last run started: the next image then starts a run,
+    /// which carries the count, so that no run spans what was lost and a replay knows where.
+    pending: u64,
 }
 
 impl ShownLog {
@@ -189,7 +215,7 @@ impl ShownLog {
             contexts: Vec::new(),
             lost: 0,
             setup: Setup(0),
-            broken: false,
+            pending: 0,
         }
     }
 
@@ -245,7 +271,7 @@ impl ShownLog {
             self.lose();
             return;
         };
-        if !self.broken
+        if self.pending == 0
             && let Some(run) = self.runs.last_mut()
             && run.setup == setup
             && run.last.0.checked_add(1) == Some(index.0)
@@ -260,18 +286,19 @@ impl ShownLog {
                     context,
                     first: index,
                     last: index,
+                    lost_before: self.pending,
                 });
-                self.broken = false;
+                self.pending = 0;
             }
             Err(_) => self.lose(),
         }
     }
 
     /// Counts something the log could not hold, and keeps the next image from growing a run
-    /// across it.
+    /// across it: the next run carries the count.
     const fn lose(&mut self) {
         self.lost = self.lost.saturating_add(1);
-        self.broken = true;
+        self.pending = self.pending.saturating_add(1);
     }
 
     /// The runs, in the order shown, since the last drain.
@@ -294,14 +321,26 @@ impl ShownLog {
         self.lost
     }
 
-    /// Each image shown since the last drain, in order ([`ShownImage`]).
-    pub fn images(&self) -> impl Iterator<Item = ShownImage> {
-        self.runs.iter().flat_map(|run| {
-            let (setup, context) = (run.setup, run.context);
-            run.instants()
-                .map(move |at| ShownImage { setup, context, at })
-        })
+    /// Each image shown since the last drain, in order, and each gap where the log lost images
+    /// or setups ([`Shown`]): a gap before the run it precedes, and one at the end for what was
+    /// lost since the last run started.
+    pub fn images(&self) -> impl Iterator<Item = Shown> {
+        self.runs
+            .iter()
+            .flat_map(|run| {
+                let (setup, context) = (run.setup, run.context);
+                gap(run.lost_before).into_iter().chain(
+                    run.instants()
+                        .map(move |at| Shown::Image(ShownImage { setup, context, at })),
+                )
+            })
+            .chain(gap(self.pending))
     }
+}
+
+/// A gap of `lost` images and setups, none when `lost` is 0.
+fn gap(lost: u64) -> Option<Shown> {
+    (lost > 0).then_some(Shown::Lost(lost))
 }
 
 #[cfg(test)]

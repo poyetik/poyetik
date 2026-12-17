@@ -19,7 +19,7 @@ use visual_hash::{ImageHasher, hash_sequence};
 use visual_testkit::heap_operations_during;
 
 use super::{SetupError, ShaderKind, View, image_index, shader};
-use crate::ShownLog;
+use crate::{Shown, ShownLog};
 
 /// The square every test sets up: 7 × 5 images at 24000/1001 images per second, a side
 /// of 0.6 of the height, a sweep every 1.001 s.
@@ -679,11 +679,14 @@ fn show_live(view: &mut View, indices: &[u64]) -> Vec<Vec<u32>> {
 
 /// Renders every image of `view`'s log offline, each with a fresh square of the terms of its
 /// setup, `setups[n - 1]` for setup `n` (rate aside, which the log's context gives), and returns
-/// the bits of each, in order.
+/// the bits of each, in order; a gap of the log gives no bits, which no image is.
 fn replay(view: &View, setups: &[Terms]) -> Vec<Vec<u32>> {
     view.log()
         .images()
-        .map(|shown| {
+        .map(|item| {
+            let Shown::Image(shown) = item else {
+                return Vec::new();
+            };
             let ((width, height), _, side, cycle) = *usize::try_from(shown.setup().number())
                 .ok()
                 .and_then(|after| after.checked_sub(1))
@@ -702,7 +705,7 @@ fn replay(view: &View, setups: &[Terms]) -> Vec<Vec<u32>> {
 /// What the log of a session must give back, computed from the session alone, not from the
 /// log: for each image shown, its setup's number, that setup's live context and the image's
 /// instant at that setup's rate.
-fn expected_shown(setups: &[Terms], shown: &[(u64, u64)]) -> Vec<(u64, RenderContext, Instant)> {
+fn expected_shown(setups: &[Terms], shown: &[(u64, u64)]) -> Vec<Mark> {
     shown
         .iter()
         .map(|&(setup, index)| {
@@ -712,19 +715,25 @@ fn expected_shown(setups: &[Terms], shown: &[(u64, u64)]) -> Vec<(u64, RenderCon
                 .and_then(|slot| setups.get(slot))
                 .expect("a setup made");
             let rate = ImageRate::new(numerator, denominator).expect("a valid rate");
-            (
+            Ok((
                 setup,
                 RenderContext::live(rate),
                 Instant::of_image(rate, ImageIndex(index)),
-            )
+            ))
         })
         .collect()
 }
 
-/// Each image of `log` as its setup's number, its context and its instant, in order.
-fn triples(log: &ShownLog) -> Vec<(u64, RenderContext, Instant)> {
+/// An image of a log as its setup's number, its context and its instant, or a gap as its count.
+type Mark = Result<(u64, RenderContext, Instant), u64>;
+
+/// Each image of `log` and each gap, in order, as [`Mark`]s.
+fn triples(log: &ShownLog) -> Vec<Mark> {
     log.images()
-        .map(|shown| (shown.setup().number(), shown.context(), shown.at()))
+        .map(|item| match item {
+            Shown::Image(shown) => Ok((shown.setup().number(), shown.context(), shown.at())),
+            Shown::Lost(lost) => Err(lost),
+        })
         .collect()
 }
 
@@ -803,13 +812,22 @@ fn replays_a_live_session_from_its_log_bit_for_bit() {
         (3, 3),
     ];
     let setups = [first, faster, other];
+    // The image of no setup, a gap before the first run.
+    let mut expected = vec![Err(1)];
+    expected.extend(expected_shown(&setups, &shown));
     assert_eq!(
         triples(view.log()),
-        expected_shown(&setups, &shown),
-        "each image's setup, context and instant"
+        expected,
+        "the gap, then each image's setup, context and instant"
     );
     assert_eq!(view.log().lost(), 1, "only the image of no setup lost");
-    assert_eq!(replay(&view, &setups), live, "the images shown, again");
+    let mut again = vec![Vec::new()];
+    again.extend(live);
+    assert_eq!(
+        replay(&view, &setups),
+        again,
+        "no bits for the gap, then the images shown, again"
+    );
 }
 
 /// One setup of a drawn session and what it shows: its terms, whether an image of the setup
