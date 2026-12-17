@@ -121,3 +121,6 @@ retire `coverage over a linear sweep` -- the square's edges move in subpixel ste
 retire `The C interface and the page will call` -- the step that calls the shown log is worded once, as section 11 and section 17 have it: "the C interface, the drivers and the page" (deep review of #35 step 21, M2c-07)
 retire `are section 11 of that specification (#35 step 21)` -- a shutter configurable per output and boxes that integrate over it are #35 step 30, which builds them; step 21 builds neither (deep review of #35 step 21, M2c-07)
 retire `placement_at` -- the square's placement takes an instant under its name, `Square::placement`: no sibling by index remains for a suffix to tell apart (deep review of #35 step 21, M2c-78)
+retire `the instant replaced` -- a doc states the square's two formulas as they stand, the index one the equality law's permanent oracle, never the history of the step that moved the contract (deep review of #35 step 21, M2c-77, M2c-78)
+retire `until the contract mov` -- the index formula is the equality law's permanent oracle, independent of the instant's reduction: no step removes it (deep review of #35 step 21, M2c-77)
+retire `function of its index` -- a visual box renders its instant in a context (section 11): the contract is no function of an image index (deep review of #35 step 21, M2c-25)

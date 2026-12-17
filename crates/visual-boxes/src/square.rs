@@ -142,10 +142,11 @@ impl Square {
     }
 
     /// The square's placement in an image of `size` when `elapsed / period` cycles have passed:
-    /// [`Square::placement`]'s body, which its tests also run with the elapsed cycles and the
-    /// period of the index formula the instant replaced (#35 step 21): over the instant of image
-    /// `n`, those are the index's own divided by their common divisor, so the remainder's share
-    /// of the period, and the placement, are the same.
+    /// [`Square::placement`]'s body. Its tests also give it the elapsed cycles and the period of
+    /// the index formula (index × rate denominator × cycle denominator over rate numerator ×
+    /// cycle numerator): over the instant of image `n`, the instant's are the index formula's
+    /// divided by their common divisor, so the remainder's share of the period, and the
+    /// placement, are the same.
     fn placed(&self, elapsed: u128, period: NonZeroU128, size: ImageSize) -> Placement {
         let unit = SUBPIXELS;
         // At most 16 384 × 4096 = 2²⁶ (ImageSize::MAX_SIDE): never saturates.

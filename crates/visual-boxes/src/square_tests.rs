@@ -78,10 +78,11 @@ fn square(rate: ImageRate, side: u32, seconds: (u32, u32)) -> Rated {
     }
 }
 
-/// Where the index formula the instant replaced (#35 step 21) placed the square in image
-/// `index` at `rate`: index × rate denominator × cycle denominator over rate numerator × cycle
-/// numerator, through the square's own body: the oracle of the equality law, which holds that
-/// moving the contract to instants changed no bit.
+/// Where the index formula places the square in image `index` at `rate`: index × rate
+/// denominator × cycle denominator over rate numerator × cycle numerator, through the square's
+/// own body. The equality law's oracle, for good: it does not go through the instant's
+/// reduction, so the law holds that placing by the instant gives the bits placing by the index
+/// gives.
 fn placed_by_index(
     visual: &Square,
     rate: ImageRate,
@@ -853,8 +854,8 @@ fn holds_its_properties_at_random_terms_sizes_and_indices() {
     );
 }
 
-/// Whether the square placed by the instant of image `index` is where its index places it: the
-/// two formulas of #35 step 21, the index one kept as the oracle until the contract moves.
+/// Whether the square placed by the instant of image `index` is where the index formula places
+/// it ([`placed_by_index`], the law's oracle).
 fn placed_alike((rate, side, cycle, index, (width, height)): Drawn) -> Result<(), TestCaseError> {
     let fail = |what: &str| {
         TestCaseError::fail(format!(
