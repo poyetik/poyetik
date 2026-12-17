@@ -114,6 +114,9 @@ fn check_precision<
                 })?,
             );
         }
+        let first = sets.first().ok_or("no parameter set")?;
+        check_special::<S, T, N>(spec, rate, first)
+            .map_err(|law| format!("at {} Hz, special values, {law}", rate.hz()))?;
         let mut state = u64::try_from(place).unwrap_or(u64::MAX);
         both_sides = both_sides.saturating_add(
             check_moving::<S, T, F, N, R>(spec, rate, &mut state)
@@ -160,6 +163,60 @@ fn reached(moves: bool, both_sides: usize) -> Result<(), String> {
     } else {
         Ok(())
     }
+}
+
+/// The special-values pass at `rate`, from `values`: each value of
+/// [`audio_battery::matrix::SPECIAL_INPUTS_BINARY64`] (signed zeros, the smallest subnormals
+/// and normals, full scale) given once as an event, spread over a block and over the event
+/// inlets, which both bodies must write and send alike by their bits. An event's value reaches
+/// an event inlet raw, neither flushed nor clamped (`spec/engine-design.md`, decision 4), so a
+/// body that changes a zero's sign or flushes a subnormal it echoes differs from the other.
+///
+/// # Errors
+///
+/// As [`check_event_laws_at`].
+fn check_special<S: LawSample, T: Dispatch<S, N> + 'static, const N: usize>(
+    spec: &Spec,
+    rate: SampleRate,
+    values: &ParamValues,
+) -> Result<(), String> {
+    let inlets = event_inlets(spec);
+    if inlets.is_empty() {
+        return Ok(());
+    }
+    let specials = audio_battery::matrix::SPECIAL_INPUTS_BINARY64;
+    let count = specials.len();
+    let arrivals: Vec<Arrival> = specials
+        .iter()
+        .enumerate()
+        .filter_map(|(place, &value)| {
+            let frame = place.saturating_mul(N).checked_div(count)?;
+            let inlet = *inlets.get(place.checked_rem(inlets.len())?)?;
+            Some(Arrival::at(frame, inlet, Binary64::from_raw(value)))
+        })
+        .collect();
+    let mut steady = T::create(rate, values).ok_or_else(|| unbuilt(N))?;
+    let mut driven = T::create(rate, values).ok_or_else(|| unbuilt(N))?;
+    let input: Vec<Block<S, N>> = (0..spec.signal_inlets()).map(|_| [S::ZERO; N]).collect();
+    let driving = constant::<N>(values)?;
+    let mut sides = [
+        Side::for_block(spec, &arrivals),
+        Side::for_block(spec, &arrivals),
+    ];
+    let [by_steady, by_driven] = &mut sides;
+    if !steady.receive(values) {
+        return Err(String::from("the instance refused its own values"));
+    }
+    by_steady.run(spec, &arrivals, |outputs, outbox| {
+        steady.process_events(&input, outputs, &arrivals, outbox);
+    })?;
+    let ran = by_driven.run(spec, &arrivals, |outputs, outbox| {
+        driven.run_driven_events(&input, outputs, &driving, &arrivals, outbox)
+    })?;
+    if !ran {
+        return Err(String::from("the instance refused its own values"));
+    }
+    compare(&sides)
 }
 
 /// The values of `spec`'s box type with its parameter `param` at one end of its range, the

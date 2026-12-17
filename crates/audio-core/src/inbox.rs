@@ -5,10 +5,12 @@
 
 use core::fmt;
 
+use crate::host::Raw as _;
 use crate::{Binary64, Emitter, PortKind, PortSpec};
 
-/// An event a box received in a block: at a frame of the block, on one of its inlets.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// An event a box received in a block: at a frame of the block, on one of its inlets. Two are
+/// equal when every field is, the value by its bits ([`crate::Change`]'s identity rule).
+#[derive(Debug, Clone, Copy)]
 pub struct Arrival {
     /// Its frame, counted from the block's first.
     offset: usize,
@@ -16,6 +18,15 @@ pub struct Arrival {
     inlet: u16,
     /// Its value.
     value: Binary64,
+}
+
+/// Equal by bits: a zero's sign and a NaN's payload count, as a box may carry them to its
+/// samples.
+impl PartialEq for Arrival {
+    fn eq(&self, other: &Self) -> bool {
+        let key = |arrival: &Self| (arrival.offset, arrival.inlet, arrival.value.raw().to_bits());
+        key(self) == key(other)
+    }
 }
 
 impl Arrival {
@@ -59,7 +70,7 @@ pub enum Cause {
 }
 
 /// An event a box sent in a block, as its outbox keeps it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct Sent {
     /// Its frame, counted from the block's first.
@@ -70,6 +81,21 @@ pub struct Sent {
     pub value: Binary64,
     /// Why it was sent.
     pub cause: Cause,
+}
+
+/// Equal by bits, as [`Arrival`].
+impl PartialEq for Sent {
+    fn eq(&self, other: &Self) -> bool {
+        let key = |sent: &Self| {
+            (
+                sent.offset,
+                sent.outlet,
+                sent.value.raw().to_bits(),
+                sent.cause,
+            )
+        };
+        key(self) == key(other)
+    }
 }
 
 impl Sent {

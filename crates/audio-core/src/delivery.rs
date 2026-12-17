@@ -20,6 +20,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use crate::drive::ParamEvent;
+use crate::host::Raw as _;
 use crate::{
     Arrival, Binary64, Block, BoxInstance, Cause, DrivenValues, EventQuantum, Object, Sample, Sent,
 };
@@ -748,7 +749,7 @@ pub(crate) fn cause_of(
 
 /// An event the host gives a box of a plan, at an absolute frame (decision 4: the host's
 /// events of a frame come first, in the order given).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct HostEvent {
     /// The absolute frame it is stamped at, counted from the start of the render: it acts at
@@ -761,6 +762,21 @@ pub struct HostEvent {
     pub inlet: u16,
     /// Its value.
     pub value: Binary64,
+}
+
+/// Equal by bits, as [`crate::Arrival`].
+impl PartialEq for HostEvent {
+    fn eq(&self, other: &Self) -> bool {
+        let key = |event: &Self| {
+            (
+                event.frame,
+                event.node,
+                event.inlet,
+                event.value.raw().to_bits(),
+            )
+        };
+        key(self) == key(other)
+    }
 }
 
 impl HostEvent {

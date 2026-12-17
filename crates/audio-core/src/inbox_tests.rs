@@ -582,3 +582,21 @@ fn starts_every_outbox_on_a_fresh_ledger() {
         "the second block's alone"
     );
 }
+
+#[test]
+fn tells_events_apart_by_the_bits_of_their_values() {
+    // The project's identity rule: a zero's sign counts, and a NaN equals itself by its bits.
+    let zero = Arrival::at(3, 1, Binary64::new(0.0));
+    let negative_zero = Arrival::at(3, 1, Binary64::new(-0.0));
+    let nan = Arrival::at(3, 1, Binary64::new(f64::NAN));
+    assert_ne!(zero, negative_zero, "an arrival's zero by its sign");
+    assert_eq!(nan, nan, "an arrival's NaN by its bits");
+    let sent = |value: f64| Sent {
+        offset: 2,
+        outlet: 0,
+        value: Binary64::new(value),
+        cause: Cause::Own,
+    };
+    assert_ne!(sent(0.0_f64), sent(-0.0_f64), "a send's zero by its sign");
+    assert_eq!(sent(f64::NAN), sent(f64::NAN), "a send's NaN by its bits");
+}

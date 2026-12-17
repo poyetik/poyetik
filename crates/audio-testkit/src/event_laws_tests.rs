@@ -47,6 +47,9 @@ const OTHER: u8 = 5;
 const FROZEN: u8 = 6;
 /// Both event bodies ignore the events, agreeing with each other: a deaf box.
 const IGNORING: u8 = 7;
+/// The driven event body echoes its events with a zero's sign made positive: what only a
+/// comparison of the values' bits sees.
+const CANON: u8 = 8;
 
 /// A box of one parameter writing, at each frame, the parameter plus the values of the events
 /// it received so far and its signal input, and echoing each event at its frame; the way
@@ -58,7 +61,7 @@ struct Heard<const CHEAT: u8, const AT: u16 = 1>(f64, f64);
 impl<const CHEAT: u8, const AT: u16> Heard<CHEAT, AT> {
     /// Writes into `outputs` the block of `values`, one per frame, `inputs` and `received`
     /// added, and echoes them into `outbox`, late by `late` frames, their values negated when
-    /// `negated`.
+    /// `negated`, a zero's sign made positive when `canon`.
     fn heard<S: Sample, const N: usize>(
         heard: &mut f64,
         inputs: &[Block<S, N>],
@@ -66,7 +69,7 @@ impl<const CHEAT: u8, const AT: u16> Heard<CHEAT, AT> {
         values: &Block<Binary64, N>,
         received: &[Arrival],
         outbox: &mut Outbox<'_, N>,
-        (late, negated): (usize, bool),
+        (late, negated, canon): (usize, bool, bool),
     ) {
         let mut arrivals = received.iter().peekable();
         let signal = inputs.first();
@@ -74,6 +77,10 @@ impl<const CHEAT: u8, const AT: u16> Heard<CHEAT, AT> {
             while let Some(arrival) = arrivals.next_if(|arrival| arrival.offset() <= frame) {
                 if arrival.inlet() == AT {
                     *heard += arrival.value().raw();
+                    // No subnormal state kept, as a lawful box flushes it (decision 11).
+                    if *heard != 0.0_f64 && !heard.is_normal() {
+                        *heard = 0.0_f64.copysign(*heard);
+                    }
                 }
             }
             let input = signal
@@ -99,6 +106,8 @@ impl<const CHEAT: u8, const AT: u16> Heard<CHEAT, AT> {
             let times = if CHEAT == OVER { 2_u8 } else { 1_u8 };
             let answer = if negated {
                 Binary64::new(-arrival.value().raw())
+            } else if canon {
+                Binary64::from_raw(arrival.value().raw() + 0.0_f64)
             } else {
                 arrival.value()
             };
@@ -125,7 +134,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Object<S, N> for
             &[Binary64::from_raw(self.0); N],
             &[],
             &mut outbox,
-            (0, false),
+            (0, false, false),
         );
     }
 
@@ -144,7 +153,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Object<S, N> for
             &[Binary64::from_raw(self.0); N],
             received,
             outbox,
-            (0, false),
+            (0, false, false),
         );
     }
 }
@@ -178,7 +187,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Driven<S, N, 1>
             values,
             &[],
             &mut outbox,
-            (0, false),
+            (0, false, false),
         );
     }
 
@@ -199,7 +208,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Driven<S, N, 1>
                 values,
                 &[],
                 outbox,
-                (0, false),
+                (0, false, false),
             ),
             LATE => Self::heard(
                 &mut self.1,
@@ -208,7 +217,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Driven<S, N, 1>
                 values,
                 received,
                 outbox,
-                (1, false),
+                (1, false, false),
             ),
             OTHER => Self::heard(
                 &mut self.1,
@@ -217,7 +226,16 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Driven<S, N, 1>
                 values,
                 received,
                 outbox,
-                (0, true),
+                (0, true, false),
+            ),
+            CANON => Self::heard(
+                &mut self.1,
+                inputs,
+                outputs,
+                values,
+                received,
+                outbox,
+                (0, false, true),
             ),
             FROZEN => {
                 let first = values.first().copied().unwrap_or(Binary64::ZERO);
@@ -228,7 +246,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Driven<S, N, 1>
                     &[first; N],
                     received,
                     outbox,
-                    (0, false),
+                    (0, false, false),
                 );
             }
             _ => Self::heard(
@@ -238,7 +256,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Driven<S, N, 1>
                 values,
                 received,
                 outbox,
-                (0, false),
+                (0, false, false),
             ),
         }
     }
@@ -590,4 +608,23 @@ fn refuses_a_box_deaf_to_its_events_by_both_bodies() {
     );
     assert_eq!(not_deaf(true, 1), Ok(()), "one block heard");
     assert_eq!(not_deaf(false, 0), Ok(()), "no event inlet to hear by");
+}
+
+#[test]
+fn refuses_a_body_changing_a_zero_s_sign_it_echoes() {
+    // A zero's sign made positive in the driven body's echo, which only the special values'
+    // pass, giving -0 as an event, and a comparison by bits can see.
+    assert_eq!(
+        laws_of(&heard::<CANON>()),
+        Err(String::from(
+            "in binary64, at 8000 Hz, special values, the event bodies send otherwise: [(0, 1, 0, \
+             Received(0)), (8, 1, 9223372036854775808, Received(1)), (16, 1, 1, Received(2)), (24, 1, \
+             9223372036854775809, Received(3)), (32, 1, 4503599627370496, Received(4)), (40, 1, \
+             9227875636482146304, Received(5)), (48, 1, 4607182418800017408, Received(6)), (56, 1, \
+             13830554455654793216, Received(7))] steady, [(0, 1, 0, Received(0)), (8, 1, 0, \
+             Received(1)), (16, 1, 1, Received(2)), (24, 1, 9223372036854775809, Received(3)), (32, \
+             1, 4503599627370496, Received(4)), (40, 1, 9227875636482146304, Received(5)), (48, 1, \
+             4607182418800017408, Received(6)), (56, 1, 13830554455654793216, Received(7))] driven"
+        ))
+    );
 }

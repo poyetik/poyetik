@@ -405,7 +405,7 @@ impl Drive {
 
 /// A box event into a parameter of its box (decision 4, "Events into a parameter"): the
 /// parameter's place among the box's parameters, the event's absolute frame and its value.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct ParamEvent {
     /// The parameter's place among its box's.
     pub(crate) place: usize,
@@ -413,6 +413,14 @@ pub(crate) struct ParamEvent {
     pub(crate) frame: u64,
     /// Its value, taken at the parameter's boundary as a host change's.
     pub(crate) value: Binary64,
+}
+
+/// Equal by bits, as [`crate::Arrival`].
+impl PartialEq for ParamEvent {
+    fn eq(&self, other: &Self) -> bool {
+        let key = |event: &Self| (event.place, event.frame, event.value.raw().to_bits());
+        key(self) == key(other)
+    }
 }
 
 /// The place in a block of `N` frames whose first absolute frame is `start` of the absolute
