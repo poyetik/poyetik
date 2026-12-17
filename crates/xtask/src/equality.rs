@@ -185,6 +185,113 @@ pub fn float_equality_gate(sources: &[RustSource], reviewed: &str) -> Result<(),
     )
 }
 
+/// The index of the name of the item whose first word after `pub` and its qualifiers is at
+/// `at`: the word after an item word ([`ITEM_WORDS`]), after `static mut`, or after
+/// `unsafe trait`; `None` when `at` opens no item.
+fn item_name(tokens: &[Token], at: usize) -> Option<usize> {
+    let word = tokens.get(at)?;
+    let after = tokens.get(at.saturating_add(1));
+    if word.is_ident("static") && after.is_some_and(|after| after.is_ident("mut")) {
+        return Some(at.saturating_add(2));
+    }
+    if word.is_ident("unsafe") && after.is_some_and(|after| after.is_ident("trait")) {
+        return Some(at.saturating_add(2));
+    }
+    ITEM_WORDS
+        .iter()
+        .any(|item| word.is_ident(item))
+        .then_some(at.saturating_add(1))
+}
+
+/// The module a `self` at `index` of a `use` tree names: the identifier before the `::` that
+/// precedes the innermost group holding it (`a` in `a::{self, B}`); `None` at the top level.
+fn group_parent(tree: &[Token], index: usize) -> Option<&Token> {
+    let mut depth = 0_usize;
+    let open = (0..index).rev().find(|&at| {
+        let closes = tree
+            .get(at)
+            .is_some_and(|token| token.kind == TokenKind::Close);
+        if closes {
+            depth = depth.saturating_add(1);
+            return false;
+        }
+        let opens = tree
+            .get(at)
+            .is_some_and(|token| token.kind == TokenKind::Open);
+        if opens {
+            if depth == 0 {
+                return true;
+            }
+            depth = depth.saturating_sub(1);
+        }
+        false
+    })?;
+    let parent = tree.get(open.checked_sub(3)?)?;
+    (parent.kind == TokenKind::Ident).then_some(parent)
+}
+
+/// The names of the macros the sources of a library crate under `src` export at its root,
+/// `#[macro_export] macro_rules! name` in any source but test code (`*_tests.rs`), which no
+/// user sees, at any depth (the attribute exports the macro at the root wherever it is
+/// declared): the attribute with or without its arguments (`local_inner_macros`), then any
+/// attributes and doc comments before `macro_rules!`.
+///
+/// # Errors
+///
+/// Returns a `#[macro_export]` followed by anything but `macro_rules! name`, whose exported
+/// name is not read.
+fn exported_macros(path: &str, tokens: &[Token]) -> Result<Vec<String>, String> {
+    let mut names = Vec::new();
+    for (at, token) in tokens.iter().enumerate() {
+        let exports = token.is_punct('#')
+            && tokens
+                .get(at.saturating_add(1))
+                .is_some_and(|open| open.opens('['))
+            && tokens
+                .get(at.saturating_add(2))
+                .is_some_and(|word| word.is_ident("macro_export"));
+        if !exports {
+            continue;
+        }
+        // Past the attribute's group (`#[macro_export]`, `#[macro_export(local_inner_macros)]`),
+        // then past every attribute and doc comment that follows it, as `float_type` reads them.
+        let mut next = close_of(tokens, at.saturating_add(1)).saturating_add(1);
+        loop {
+            match tokens.get(next) {
+                Some(comment) if matches!(comment.kind, TokenKind::Doc { .. }) => {
+                    next = next.saturating_add(1);
+                }
+                Some(hash)
+                    if hash.is_punct('#')
+                        && tokens
+                            .get(next.saturating_add(1))
+                            .is_some_and(|open| open.opens('[')) =>
+                {
+                    next = close_of(tokens, next.saturating_add(1)).saturating_add(1);
+                }
+                _ => break,
+            }
+        }
+        let rules = tokens
+            .get(next)
+            .is_some_and(|word| word.is_ident("macro_rules"))
+            && tokens
+                .get(next.saturating_add(1))
+                .is_some_and(|bang| bang.is_punct('!'));
+        match tokens.get(next.saturating_add(2)) {
+            Some(name) if rules && name.kind == TokenKind::Ident => names.push(name.text.clone()),
+            _ => {
+                return Err(format!(
+                    "{path}:{}: a `#[macro_export]` not followed by `macro_rules! name`, whose \
+                     exported name is not read",
+                    token.line
+                ));
+            }
+        }
+    }
+    Ok(names)
+}
+
 /// The refusal of a `pub` at `line` of `path` whose exported name [`exported_names`] does
 /// not read.
 fn unread(path: &str, line: usize) -> String {
@@ -195,8 +302,10 @@ fn unread(path: &str, line: usize) -> String {
 }
 
 /// The names the root of a crate, `tokens`, exports by name: each `pub` item at its top
-/// level (`pub(…)` is not exported), each leaf a `pub use` names, or its alias, and the
-/// crate a `pub extern crate` names, or its alias.
+/// level (`pub(…)` is not exported; `static mut` and `unsafe trait` read past their second
+/// word; `_` no name), each leaf a `pub use` names, or its alias (a group's `self` naming
+/// the module the group follows; `as _` no name), and the crate a `pub extern crate`
+/// names, or its alias.
 ///
 /// # Errors
 ///
@@ -246,11 +355,19 @@ fn exported_names(path: &str, tokens: &[Token]) -> Result<Vec<String>, String> {
                     ));
                 }
                 let followed = tree.get(index.saturating_add(1));
+                let last =
+                    !followed.is_some_and(|after| after.is_punct(':') || after.is_ident("as"));
                 let leaf_name = leaf.kind == TokenKind::Ident
-                    && !["self", "crate", "super", "as"].contains(&leaf.text.as_str())
-                    && !followed.is_some_and(|after| after.is_punct(':') || after.is_ident("as"));
+                    && !["self", "crate", "super", "as", "_"].contains(&leaf.text.as_str())
+                    && last;
                 if leaf_name {
                     names.push(leaf.text.clone());
+                } else if leaf.is_ident("self") && last {
+                    // `self` in a group names the module the group follows: `a::{self, B}`;
+                    // with no module before its group (`{self}`), it is not read.
+                    let parent =
+                        group_parent(tree, index).ok_or_else(|| unread(path, leaf.line))?;
+                    names.push(parent.text.clone());
                 }
             }
             at = end;
@@ -273,12 +390,14 @@ fn exported_names(path: &str, tokens: &[Token]) -> Result<Vec<String>, String> {
                 names.push(exported.text.clone());
             }
             at = next.saturating_add(2);
-        } else if ITEM_WORDS.iter().any(|item| word.is_ident(item)) {
+        } else if let Some(at_name) = item_name(tokens, next) {
             let name = tokens
-                .get(next.saturating_add(1))
+                .get(at_name)
                 .ok_or_else(|| unread(path, token.line))?;
-            names.push(name.text.clone());
-            at = next.saturating_add(1);
+            if name.text != "_" {
+                names.push(name.text.clone());
+            }
+            at = at_name;
         } else {
             return Err(unread(path, token.line));
         }
@@ -292,18 +411,20 @@ fn exported_names(path: &str, tokens: &[Token]) -> Result<Vec<String>, String> {
 /// A name two crates export (as the plan's instance trait and `audio_wasm::Instance` once
 /// were) reads alike in a user's code and means two things. Each crate holding
 /// [`CrateRole::Library`] is read at its root, `src/lib.rs` among `sources`: the names of its
-/// top-level `pub` items, of its `pub use` leaves and of its `pub extern crate`
-/// (`exported_names`), any other `pub` refused; a name two of them
-/// export is refused unless reviewed in `reviewed` ([`SHARED_NAMES_REVIEWED`] in the check). A
-/// name exported only from a
-/// public module of a crate (`audio_core::host::Raw`) is read as that module's, not the
-/// crate's: review only.
+/// top-level `pub` items (`static mut` and `unsafe trait` included, `_` exporting no name),
+/// of its `pub use` leaves (a group's `self` naming its module, `as _` no name) and of its
+/// `pub extern crate` (`exported_names`), any other `pub` refused; and the macros any of its
+/// sources but test code exports (`#[macro_export]`, `exported_macros`), in one table with
+/// every other name, since a user's code reads them alike. A name two of them export is
+/// refused unless reviewed in `reviewed` ([`SHARED_NAMES_REVIEWED`] in the check). A name
+/// exported only from a public module of a crate (`audio_core::host::Raw`) is read as that
+/// module's, not the crate's: review only.
 ///
 /// # Errors
 ///
 /// Returns every name two crates export, unreviewed, every crate whose root is not among
-/// `sources`, every glob re-export at a root, and every `pub` at a root whose name it does
-/// not read.
+/// `sources`, every glob re-export at a root, every `pub` at a root whose name it does not
+/// read, and every `#[macro_export]` whose macro's name it does not read.
 pub fn exported_names_gate(
     sources: &[RustSource],
     reviewed: &[(&str, &str)],
@@ -323,16 +444,23 @@ pub fn exported_names_gate(
             ));
             continue;
         };
-        match exported_names(&root, &source.tokens) {
-            Ok(names) => {
-                for name in names {
-                    let crates = exporters.entry(name).or_default();
-                    if !crates.contains(&krate.name) {
-                        crates.push(krate.name);
+        let src = format!("{}/src/", krate.dir);
+        let macros = sources
+            .iter()
+            .filter(|other| other.path.starts_with(&src) && !other.path.ends_with("_tests.rs"))
+            .map(|other| exported_macros(&other.path, &other.tokens));
+        for read in core::iter::once(exported_names(&root, &source.tokens)).chain(macros) {
+            match read {
+                Ok(names) => {
+                    for name in names {
+                        let crates = exporters.entry(name).or_default();
+                        if !crates.contains(&krate.name) {
+                            crates.push(krate.name);
+                        }
                     }
                 }
+                Err(problem) => problems.push(problem),
             }
-            Err(problem) => problems.push(problem),
         }
     }
     for (name, crates) in exporters {

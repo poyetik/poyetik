@@ -334,6 +334,142 @@ fn refuses_a_name_two_crates_of_the_audio_library_export() {
     }
 }
 
+/// Finding C16 of the deep review of catch-up run 10: the forms of export the gate read wrongly
+/// or not at all, each read as the name it exports.
+#[test]
+fn refuses_a_name_two_crates_export_through_self_static_mut_unsafe_trait_or_a_macro() {
+    for (core, host, name, what) in [
+        (
+            "pub use crate::a::{self, B};",
+            "pub mod a;",
+            "a",
+            "a module re-exported as `self` in a group",
+        ),
+        (
+            "pub use crate::x::{a::{self, B}};",
+            "pub mod a;",
+            "a",
+            "`self` in a nested group",
+        ),
+        (
+            "pub use crate::a::{b::{C}, self};",
+            "pub mod a;",
+            "a",
+            "`self` after a nested group, which the walk back steps over",
+        ),
+        (
+            "pub use crate::{a::{self, B}, c};",
+            "pub mod a;",
+            "a",
+            "`self` in a group nested in another",
+        ),
+        (
+            "pub use crate::x::a::{self as m};",
+            "pub mod m;",
+            "m",
+            "`self` aliased",
+        ),
+        (
+            "pub static mut RATE: u32 = 1;",
+            "pub const RATE: u32 = 1;",
+            "RATE",
+            "a mutable static",
+        ),
+        (
+            "pub unsafe trait Instance {}",
+            "pub struct Instance;",
+            "Instance",
+            "an unsafe trait",
+        ),
+        (
+            "#[macro_export]\nmacro_rules! param { () => {}; }",
+            "pub fn param() {}",
+            "param",
+            "an exported macro and a function: one table for every name (maintainer, run 10's \
+             report, decision 3)",
+        ),
+    ] {
+        assert_eq!(names(core, host), names_refused(&[&shared(name)]), "{what}");
+    }
+}
+
+/// Finding C16-a of the deep review of catch-up run 10: a macro a library crate exports at its
+/// root, `#[macro_export]` in any of its sources but test code, is read as the crate's name.
+#[test]
+fn reads_the_macros_a_library_crate_exports_from_any_of_its_sources() {
+    let with = |core_extra: (&str, &str), host_extra: (&str, &str)| {
+        let mut sources = roots("", "");
+        sources.push((core_extra.0.to_owned(), core_extra.1.to_owned()));
+        sources.push((host_extra.0.to_owned(), host_extra.1.to_owned()));
+        exported_names_gate(&parsed(&sources), &crate::SHARED_NAMES_REVIEWED)
+    };
+    let exported = "#[macro_export]\nmacro_rules! param { () => {}; }";
+    assert_eq!(
+        with(
+            ("crates/audio-core/src/object.rs", exported),
+            ("crates/audio-host/src/run.rs", exported)
+        ),
+        names_refused(&[&shared("param")]),
+        "the same macro exported from a module of each crate"
+    );
+    for (form, what) in [
+        (
+            "mod m {\n    #[macro_export]\n    macro_rules! param { () => {}; }\n}",
+            "inside a module, which the attribute still exports at the root",
+        ),
+        (
+            "#[macro_export(local_inner_macros)]\nmacro_rules! param { () => {}; }",
+            "the attribute with its arguments",
+        ),
+        (
+            "#[macro_export]\n/// A doc.\n#[doc(hidden)]\nmacro_rules! param { () => {}; }",
+            "a doc comment and an attribute between",
+        ),
+    ] {
+        assert_eq!(
+            with(
+                ("crates/audio-core/src/object.rs", form),
+                ("crates/audio-host/src/run.rs", exported)
+            ),
+            names_refused(&[&shared("param")]),
+            "{what}"
+        );
+    }
+    assert_eq!(
+        with(
+            ("crates/audio-core/src/object.rs", exported),
+            (
+                "crates/audio-host/src/run.rs",
+                "macro_rules! param { () => {}; }"
+            )
+        ),
+        Ok(()),
+        "one exported, one not"
+    );
+    assert_eq!(
+        with(
+            ("crates/audio-core/src/object.rs", exported),
+            ("crates/audio-host/src/run_tests.rs", exported)
+        ),
+        Ok(()),
+        "one in test code, which no user sees"
+    );
+    assert_eq!(
+        with(
+            (
+                "crates/audio-core/src/object.rs",
+                "#[macro_export]\npub fn param() {}"
+            ),
+            ("crates/audio-host/src/run.rs", "")
+        ),
+        names_refused(&[
+            "crates/audio-core/src/object.rs:1: a `#[macro_export]` not followed by \
+             `macro_rules! name`, whose exported name is not read"
+        ]),
+        "another item after the attribute"
+    );
+}
+
 #[test]
 fn accepts_names_one_crate_exports() {
     for (core, host, what) in [
@@ -380,6 +516,16 @@ fn accepts_names_one_crate_exports() {
             "pub struct alloc;",
             "an extern crate with no name",
         ),
+        (
+            "pub use crate::a::A as _;",
+            "pub use crate::b::B as _;",
+            "two re-exports with no name (finding C16-b of the deep review of catch-up run 10)",
+        ),
+        (
+            "pub const _: () = ();",
+            "pub const _: () = ();",
+            "two unnamed constants",
+        ),
     ] {
         assert_eq!(names(core, host), Ok(()), "{what}");
     }
@@ -425,6 +571,11 @@ fn refuses_what_it_cannot_read() {
             "pub extern \"C\"",
             1_usize,
             "a `pub extern \"C\"` at the end of the file",
+        ),
+        (
+            "pub use {self};",
+            1_usize,
+            "a `self` with no module before its group",
         ),
     ] {
         assert_eq!(
