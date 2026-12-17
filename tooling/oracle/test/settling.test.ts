@@ -127,6 +127,16 @@ describe("the limited-settling vectors' generator", () => {
     expect(BUDGET).toBe(30);
   });
 
+  test("takes the probe's own plan when its start plus the tail is the probe, asking it once", () => {
+    // A start whose tail ends exactly at the probe: the fewest frames that hold it are the
+    // probe's, whatever the counts below it say, and its plan is already asked.
+    const seen: number[] = [];
+    const vector = vectorOf(named("8000-standard-lowest-0.5ms"), startingAt(() => PROBE - TAIL, seen));
+    expect(vector.input.frames).toBe(PROBE);
+    expect("start" in vector.plan ? vector.plan.start : vector.plan).toBe(PROBE - TAIL);
+    expect(seen).toStrictEqual([PROBE]);
+  });
+
   test("never asks a plan at or past the probe after it, the probe holding the case's end", () => {
     // A start that holds over the probe and over no count below it but the last before it,
     // every plan at or past the probe after it refused: the next count up from the start plus

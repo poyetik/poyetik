@@ -230,7 +230,7 @@ export function chosen(rates: readonly number[]): readonly Chosen[] {
  * them, and a later start follows from smaller ones): with more frames it starts no later, so a
  * case's frames hold its start plus the tail from some count on: the start over {@link PROBE}
  * frames plus the tail when that holds it (a count below it never does, as no plan of fewer
- * frames starts earlier); else the first count above it, by gaps of {@link TAIL} doubled each
+ * frames starts earlier), the probe's own plan when that count is the probe; else the first count above it, by gaps of {@link TAIL} doubled each
  * step below {@link PROBE}, that holds it, or {@link PROBE} itself, already planned and holding
  * it, when none below it does (no plan at or past {@link PROBE} is asked again, so the search
  * ends whatever a plan of more frames says), then a bisection of the last gap: each plan asked
@@ -252,6 +252,10 @@ export function vectorOf(choice: Chosen, plan: (input: SettlingInput) => Settlin
   const holds = holdsItsTail;
   if (!holds(probed)) {
     throw new RangeError(`${choice.name}: ${String(PROBE)} frames do not hold its start plus ${String(TAIL)}`);
+  }
+  // A start whose tail ends at the probe: the probe's frames are the fewest, already planned.
+  if (probed.plan.start + TAIL >= PROBE) {
+    return probed;
   }
   // Most starts do not move: their start plus the tail holds them, one plan more.
   const first = at(probed.plan.start + TAIL);
