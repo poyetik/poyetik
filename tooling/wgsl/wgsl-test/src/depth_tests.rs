@@ -1608,11 +1608,27 @@ fn lowered_expression(choices: &mut Choices, budget: usize, lets: &[&str]) -> St
         return choices.of(&leaves).to_owned();
     }
     let below = budget.saturating_sub(1);
-    match choices.below(7) {
+    let mut words = vec!["\u{2118}", "e\u{301}", "a\u{203f}b", "x"];
+    words.extend_from_slice(lets);
+    match choices.below(9) {
         0 => format!("o[{}]", lowered_expression(choices, below, lets)),
         1 => format!("l[{} & 3u]", lowered_expression(choices, below, lets)),
         2 => format!("(*p)[{} & 3u]", lowered_expression(choices, below, lets)),
         3 => format!("~({})", lowered_expression(choices, below, lets)),
+        // A `<` right after a word, in an argument list a comma continues and no `>` closes:
+        // naga's lexer discovers no template there, and the scan, which keeps a template it
+        // may discover open, keeps counting across the comma only if it reads the word as
+        // naga does (finding L4-6 of the same light review).
+        5 => {
+            let word = choices.of(&words);
+            format!(
+                "select({}, {}, any(vec2<bool>({word} < {}, true)))",
+                lowered_expression(choices, below, lets),
+                lowered_expression(choices, below, lets),
+                lowered_expression(choices, below, lets)
+            )
+        }
+        6 => format!("bitcast<u32>({})", lowered_expression(choices, below, lets)),
         4 => format!(
             "max({}, {})",
             lowered_expression(choices, below, lets),
@@ -1629,18 +1645,47 @@ fn lowered_expression(choices: &mut Choices, budget: usize, lets: &[&str]) -> St
     }
 }
 
+/// The blanks and comments the naga-height law puts between tokens: [`TRIVIA`], and comments
+/// holding characters no word holds or starts with, which naga skips.
+const LAW_TRIVIA: [&str; 2] = [
+    "/* \u{b7} \u{203f} \u{b9} \u{301} */",
+    "// \u{2118}\u{b7}\n",
+];
+
+/// The deepest nesting of indices in `expression`: `[` inside `[`, never two side by side.
+fn nested_indices(expression: &str) -> u32 {
+    let (mut open, mut deepest) = (0_u32, 0_u32);
+    for character in expression.chars() {
+        match character {
+            '[' => {
+                open = open.saturating_add(1);
+                deepest = deepest.max(open);
+            }
+            ']' => open = open.saturating_sub(1),
+            _ => {}
+        }
+    }
+    deepest
+}
+
 /// The law against naga itself: for every source drawn, naga's own tree of it (lowered,
 /// its height computed in arena order, a `let`'s name a leaf as naga's writers read it) is
-/// at most the scan's count plus one, so that the scan refuses it under a depth two below
-/// that height. Seeded; the sources hold storage bindings, references, nested indices,
-/// identifiers `char::is_alphanumeric` misses (findings M04 and M05 of the fourth catch-up
-/// deep review of the WGSL trains) and chains of `let`, each reading the ones before
-/// (finding L4-1 of the light review of that review's fixes), each counted so that the law
-/// cannot pass by never reaching it.
+/// at most the scan's count plus one, so that the scan refuses it at a depth two and three
+/// below that height, and accepts it at the most depth; and some sources reach the bound
+/// exactly, accepted at a depth one below their height. Seeded; the sources hold storage
+/// bindings, references, nested indices, identifiers `char::is_alphanumeric` misses
+/// (findings M04 and M05 of the fourth catch-up deep review of the WGSL trains), chains of
+/// `let`, each reading the ones before, a `<` right after such a word in an argument list a
+/// comma continues, a template, and blanks and comments, some holding characters no word
+/// holds, between every two tokens (findings L4-1, L4-6 and L4-12 of the light review of
+/// that review's fixes), each counted so that the law cannot pass by never reaching it.
+/// Planted, the old word rule (`char::is_alphanumeric` to start and continue a word) fails
+/// it, which the light review found it could not.
 #[test]
 fn never_counts_less_than_naga_lowers_whatever_the_source() {
     let mut choices = Choices(0x2545_f491_4f6c_dd1d);
     let (mut indices, mut nested, mut words, mut chained) = (0_u32, 0_u32, 0_u32, 0_u32);
+    let (mut templated, mut at_bound) = (0_u32, 0_u32);
     let mut failures = Vec::new();
     let names = ["k0", "k1", "k2"];
     for _ in 0..400_u32 {
@@ -1654,7 +1699,20 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
             reads_a_let |= before.iter().any(|earlier| value.contains(earlier));
             writeln!(lets, "let {name} = {value};").expect("written");
         }
-        let expression = lowered_expression(&mut choices, budget, &names[..count]);
+        let written = lowered_expression(&mut choices, budget, &names[..count]);
+        let mut expression = String::new();
+        for piece in written.split(' ') {
+            if !expression.is_empty() {
+                let gap = choices.below(TRIVIA.len() + LAW_TRIVIA.len());
+                expression.push_str(
+                    TRIVIA
+                        .get(gap)
+                        .or_else(|| LAW_TRIVIA.get(gap - TRIVIA.len()))
+                        .expect("a gap"),
+                );
+            }
+            expression.push_str(piece);
+        }
         let source = format!(
             "@group(0) @binding(0) var<storage, read_write> o: array<u32>;\n\
              fn f(\u{2118}: u32, e\u{301}: u32, a\u{203f}b: u32, x: u32) -> u32 {{\n\
@@ -1664,19 +1722,39 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
         let module = naga::front::wgsl::parse_str(&source).expect("a source naga lowers");
         let height = usize::try_from(crate::height::of(&module).expressions()).expect("a height");
         indices += u32::from(expression.contains('['));
-        nested += u32::from(expression.contains("o[o[") || expression.matches('[').count() > 1);
+        nested += u32::from(nested_indices(&expression) > 1);
+        templated += u32::from(
+            ["\u{2118} <", "e\u{301} <", "a\u{203f}b <"]
+                .iter()
+                .any(|word| written.contains(word)),
+        );
         words += u32::from(!expression.is_ascii());
-        let depth = u32::try_from(height.saturating_sub(2)).expect("a depth");
-        if depth > 0 && scan(&source, depth, Breadth::MOST).is_ok() {
-            failures.push(format!(
-                "height {height} accepted at depth {depth}: {source:?}"
-            ));
+        for under in [2_usize, 3] {
+            let depth = u32::try_from(height.saturating_sub(under)).expect("a depth");
+            if depth > 0 && scan(&source, depth, Breadth::MOST).is_ok() {
+                failures.push(format!(
+                    "height {height} accepted at depth {depth}: {source:?}"
+                ));
+            }
         }
+        if let Err(deep) = scan(&source, Depth::MOST.levels(), Breadth::MOST) {
+            failures.push(format!("refused at the most depth, {deep:?}: {source:?}"));
+        }
+        let one_below = u32::try_from(height.saturating_sub(1)).expect("a depth");
+        at_bound += u32::from(one_below > 0 && scan(&source, one_below, Breadth::MOST).is_ok());
     }
     assert!(
-        indices >= 100 && nested >= 50 && words >= 100 && chained >= 50,
+        indices >= 100
+            && nested >= 50
+            && words >= 100
+            && chained >= 50
+            && templated >= 50
+            // The bound is reached exactly only by a source of operators alone, brackets and
+            // calls each counting a level naga's tree does not have: one shows it reached.
+            && at_bound >= 1,
         "reached: {indices} with an index, {nested} nested, {words} with a word naga reads, \
-         {chained} with a let reading another"
+         {chained} with a let reading another, {templated} with a < after such a word, \
+         {at_bound} at the bound"
     );
     let shown: Vec<&String> = failures.iter().take(3).collect();
     assert_eq!(
