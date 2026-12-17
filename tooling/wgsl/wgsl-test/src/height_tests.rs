@@ -1,0 +1,166 @@
+//! Tests of naga's height: known trees measured exactly, chains of `if` along `else`
+//! branches told from other nestings, trees taller than any recursion would hold, and the
+//! refusals of `validate` passed on.
+
+use super::{NagaHeight, naga_height, naga_height_within};
+use crate::{Breadth, Depth, Stage};
+
+/// The heights of `source`, which must be valid.
+fn height(source: &str) -> (u32, u32) {
+    let measured: NagaHeight = naga_height(source).expect("a valid source");
+    (measured.expressions(), measured.branches())
+}
+
+/// A storage array the kernels index.
+const STORAGE: &str = "@group(0) @binding(0) var<storage, read_write> o: array<u32>;\n";
+
+#[test]
+fn measures_each_expression_as_naga_lowers_it() {
+    assert_eq!(height("fn f() -> u32 { return 1u; }").0, 1, "a literal");
+    assert_eq!(
+        height("fn f(x: u32) -> u32 { return x + x; }").0,
+        2,
+        "an addition"
+    );
+    assert_eq!(
+        height("fn f(x: u32) -> u32 { return x + x + x; }").0,
+        3,
+        "a chain, left to right"
+    );
+    // Nested indices on a storage array: a load of an access each, 2n + 1 tall (finding M05
+    // of the fourth catch-up deep review of the WGSL trains, its probe: 8 gave 17, 32 gave 65).
+    for (count, tall) in [(1_usize, 3_u32), (8, 17), (32, 65)] {
+        let nested = format!("{}0u{}", "o[".repeat(count), "]".repeat(count));
+        assert_eq!(
+            height(&format!("{STORAGE}fn f() -> u32 {{ return {nested}; }}")).0,
+            tall,
+            "{count} nested indices"
+        );
+    }
+    // The tallest of every function and entry point.
+    assert_eq!(
+        height(
+            "fn f(x: u32) -> u32 { return x; }\n\
+             @compute @workgroup_size(1) fn main() { var x = 1u; x = x + x + x + x; }"
+        )
+        .0,
+        5,
+        "an entry point's own expressions: a load of x, three additions, the store's value"
+    );
+}
+
+#[test]
+fn counts_the_chains_of_if_along_their_else_branches_alone() {
+    let body = |statements: &str| format!("fn f(x: u32) {{ {statements} }}");
+    assert_eq!(height(&body("var y = x;")).1, 0, "no if");
+    assert_eq!(height(&body("if x == 0u { }")).1, 1, "an if alone");
+    assert_eq!(
+        height(&body(
+            "if x == 0u { } else if x == 1u { } else if x == 2u { }"
+        ))
+        .1,
+        3,
+        "a chain of two else if"
+    );
+    assert_eq!(
+        height(&body(
+            "if x == 0u { } else { if x == 1u { } else { if x == 2u { } } }"
+        ))
+        .1,
+        3,
+        "the same chain written with braces, which naga's tree does not tell apart"
+    );
+    assert_eq!(
+        height(&body("if x == 0u { if x == 1u { if x == 2u { } } }")).1,
+        1,
+        "nested in the branches taken, no chain"
+    );
+    assert_eq!(
+        height(&body(
+            "loop { if x == 0u { break; } else if x == 1u { break; } }"
+        ))
+        .1,
+        2,
+        "a chain inside a loop, which starts none"
+    );
+}
+
+#[test]
+fn measures_trees_taller_than_a_recursion_would_hold() {
+    // At the default depth's limit, as tall as naga builds them, on the caller's stack of a
+    // test thread: the walks hold no recursion.
+    let chain = format!(
+        "fn f(x: u32) -> u32 {{ return x{}; }}",
+        " + x".repeat(4_096)
+    );
+    assert_eq!(height(&chain).0, 4_097, "4,096 additions");
+    let links = " else if x == 1u { }".repeat(1_024);
+    assert_eq!(
+        height(&format!("fn f(x: u32) {{ if x == 0u {{ }}{links} }}")).1,
+        1_025,
+        "1,024 links"
+    );
+}
+
+#[test]
+fn passes_on_what_validation_refuses() {
+    let refused = |source: &str| naga_height(source).map_err(|invalid| invalid.stage());
+    assert_eq!(refused("fn f( {"), Err(Stage::Parse), "a parse error");
+    assert_eq!(
+        refused("fn f() { loop { } }"),
+        Err(Stage::Validation),
+        "a rule broken: a loop with no way out"
+    );
+    let eight = Depth::at_most(8).expect("a depth");
+    assert_eq!(
+        naga_height_within(
+            &format!("fn f(x: u32) -> u32 {{ return x{}; }}", " + x".repeat(9)),
+            eight,
+            Breadth::DEFAULT
+        )
+        .map_err(|invalid| invalid.stage()),
+        Err(Stage::Depth),
+        "too deep for the depth given"
+    );
+    assert_eq!(
+        naga_height_within(
+            &format!("fn f(x: u32) -> u32 {{ return x{}; }}", " + x".repeat(8)),
+            eight,
+            Breadth::DEFAULT
+        )
+        .map(NagaHeight::expressions),
+        Ok(9),
+        "within it, measured"
+    );
+}
+
+#[test]
+fn bounds_the_chains_by_the_links_of_the_depth_and_naga_s_braces() {
+    // `Depth::branches`, from the scan's own constants: a quarter of the depth as `else if`,
+    // the first `if`, and one more a brace naga nests.
+    for levels in [1_u32, 4, 16, 4_096, Depth::MOST.levels()] {
+        let depth = Depth::at_most(levels).expect("a depth");
+        assert_eq!(
+            depth.branches(),
+            levels / 4 + 1 + crate::depth::BRACES,
+            "at {levels} levels"
+        );
+    }
+    // Why the braces count (finding D16-n4 of the fourth catch-up deep review of the WGSL
+    // trains, its bound widened): naga's tree cannot tell `else { if … }` from `else if`,
+    // and the scan bounds the first by its braces, not its links. A chain of 10 written so is
+    // accepted within a depth of 16, whose quarter alone would allow 5 `if`.
+    let sixteen = Depth::at_most(16).expect("a depth");
+    let mut chain = String::from("x = 0u;");
+    for link in 0..10_u32 {
+        chain = format!("if x == {link}u {{ x = 1u; }} else {{ {chain} }}");
+    }
+    let source = format!("fn f(y: u32) -> u32 {{ var x = y; {chain} return x; }}");
+    let measured = naga_height_within(&source, sixteen, Breadth::DEFAULT).map(NagaHeight::branches);
+    assert_eq!(measured, Ok(10), "accepted, a chain of 10");
+    assert_eq!(
+        (16_u32 / 4 + 1 < 10, 10_u32 <= sixteen.branches()),
+        (true, true),
+        "past a quarter of the depth, within the bound"
+    );
+}

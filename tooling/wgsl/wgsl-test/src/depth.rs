@@ -62,6 +62,20 @@ impl Depth {
         self.0
     }
 
+    /// The longest chain of `if` along their `else` branches that naga's tree of a source
+    /// within this depth may hold ([`NagaHeight::branches`](crate::NagaHeight::branches)): a
+    /// quarter of the depth, rounded down, as links of `else if`, the first `if`, and one
+    /// more for each brace naga lets nest (its limit on nested braces), as `else { if … }`,
+    /// which naga's tree does not tell from `else if` and the scan bounds by its braces.
+    #[must_use]
+    pub const fn branches(self) -> u32 {
+        let links = match self.0.checked_div(4) {
+            Some(links) => links,
+            None => 0,
+        };
+        links.saturating_add(1).saturating_add(BRACES)
+    }
+
     /// The stack naga is given for a source this deep, in bytes: a base of 256 KiB, then
     /// 64 KiB a level, reserved, and used only by a source that deep.
     #[must_use]

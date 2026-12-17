@@ -241,6 +241,22 @@ fn validate_spawned(
     breadth: Breadth,
     spawn: Spawn,
 ) -> Result<(), Invalid> {
+    checked_spawned(source, depth, breadth, spawn).map(drop)
+}
+
+/// The module naga makes of `source` once it is scanned within `depth` and `breadth`,
+/// parsed and validated on a thread whose stack the depth sizes, started by `spawn`: the
+/// one path of [`validate_within`] and [`naga_height_within`](crate::naga_height_within).
+///
+/// # Errors
+///
+/// Returns what [`validate_within`] returns, [`Stage::Thread`] when `spawn` refuses.
+pub(crate) fn checked_spawned(
+    source: &str,
+    depth: Depth,
+    breadth: Breadth,
+    spawn: Spawn,
+) -> Result<Module, Invalid> {
     scanned(source, depth, breadth)?;
     // Replaced by the validation's outcome, as the thread's work stores it: an error until
     // then, never a validation it has not made.
@@ -252,7 +268,7 @@ fn validate_spawned(
     on_deep_stack(
         depth,
         &mut || {
-            outcome = naga_checked(source).map(drop);
+            outcome = naga_checked(source).map(|(module, _)| module);
         },
         spawn,
     )

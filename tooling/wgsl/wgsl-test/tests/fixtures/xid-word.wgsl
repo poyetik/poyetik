@@ -1,0 +1,6 @@
+// A word naga's lexer reads though it is no alphanumeric character, `℘` (U+2118, an
+// Other_ID_Start), before a `<` (finding M04 of the fourth catch-up deep review of the WGSL
+// trains): a seed of the validate fuzz target.
+fn f(℘: u32, y: u32) -> bool {
+    return ℘ < y;
+}

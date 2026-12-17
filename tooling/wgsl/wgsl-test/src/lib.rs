@@ -20,7 +20,9 @@
 //! [`Stage::Breadth`]): at most [`Depth::DEFAULT`] and [`Breadth::DEFAULT`] by default, up to
 //! [`Depth::MOST`] and [`Breadth::MOST`] where a test asks ([`validate_within`], and
 //! [`Gpu::reading_at_most`] and [`Gpu::reading_broad_at_most`] for a device's kernels), naga
-//! then reading it on a stack sized for its depth.
+//! then reading it on a stack sized for its depth. How tall naga's own tree of a valid
+//! shader is ([`naga_height`]: its tallest expression, and its longest chain of `else if`)
+//! is measured after, without recursion, so that the scan's bound can be held to it.
 //!
 //! Its harness runs a compute kernel from a test ([`Kernel`], roadmap #46 step 3): the
 //! buffers the kernel binds are read from its shader ([`Binding`]), each buffer a test gives
@@ -76,6 +78,7 @@ extern crate alloc;
 pub mod cli;
 mod compare;
 mod depth;
+mod height;
 mod layout;
 mod mapped;
 mod queue;
@@ -89,6 +92,7 @@ mod tests;
 
 pub use compare::{Inputs, Mismatch, Place, Tolerance, Value, Values, compare};
 pub use depth::{Breadth, Depth};
+pub use height::{NagaHeight, naga_height, naga_height_within};
 pub use layout::{Access, Binding, Scalar, Size};
 pub use run::{
     Bound, BufferId, Buffers, Data, Given, Gpu, Kernel, Limits, Outputs, RunError, Step, Workgroups,

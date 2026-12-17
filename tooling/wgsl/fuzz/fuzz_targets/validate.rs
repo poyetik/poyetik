@@ -1,6 +1,9 @@
 //! `validate` over any source, and `validate_within` at small limits derived from it: it
-//! never panics or aborts, and a source accepted within limits at most the defaults is
-//! accepted at them.
+//! never panics or aborts, a source accepted within limits at most the defaults is accepted
+//! at them, and naga's own tree of a source accepted within a depth is no taller than the
+//! depth promises (findings M05 and D16-n4 of the fourth catch-up deep review of the WGSL
+//! trains): its tallest expression at most the depth and one, its chains of `if` along their
+//! `else` branches at most `Depth::branches`.
 //!
 //! The input is the source itself, so that a shader is a seed as it is written; the limits
 //! come from its length and its bytes, so that every input is also tried within limits
@@ -9,7 +12,7 @@
 #![forbid(unsafe_code)]
 
 use libfuzzer_sys::fuzz_target;
-use wgsl_test::{Breadth, Depth, validate, validate_within};
+use wgsl_test::{Breadth, Depth, naga_height_within, validate, validate_within};
 
 /// The largest depth tried: small, so that the limits refuse many inputs and the scan that
 /// enforces them is fuzzed as much as naga.
@@ -38,6 +41,22 @@ fuzz_target!(|data: &[u8]| {
         assert!(
             at_defaults.is_ok(),
             "accepted within smaller limits, refused at the defaults"
+        );
+        let measured = naga_height_within(source, depth, breadth);
+        assert!(measured.is_ok(), "accepted, then refused: {measured:?}");
+        let Ok(height) = measured else {
+            return;
+        };
+        let levels = depth.levels();
+        assert!(
+            height.expressions() <= levels.saturating_add(1),
+            "naga's tallest expression {} past a depth of {levels}",
+            height.expressions()
+        );
+        assert!(
+            height.branches() <= depth.branches(),
+            "a chain of {} if past a depth of {levels}",
+            height.branches()
         );
     }
 });

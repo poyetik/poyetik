@@ -1304,3 +1304,77 @@ fn refuses_ordinary_shaders_under_the_small_depths_its_doc_names() {
         "the least depths"
     );
 }
+
+/// An expression of type `u32` drawn from `choices`, at most `budget` levels of the grammar
+/// tall, for the naga-height law: parameters named by XID identifiers, literals, indices of
+/// a storage array, of a local array and through a reference to it, and operators.
+fn lowered_expression(choices: &mut Choices, budget: usize) -> String {
+    if budget <= 1 {
+        return choices
+            .of(&["\u{2118}", "e\u{301}", "a\u{203f}b", "x", "1u"])
+            .to_owned();
+    }
+    let below = budget.saturating_sub(1);
+    match choices.below(7) {
+        0 => format!("o[{}]", lowered_expression(choices, below)),
+        1 => format!("l[{} & 3u]", lowered_expression(choices, below)),
+        2 => format!("(*p)[{} & 3u]", lowered_expression(choices, below)),
+        3 => format!("~({})", lowered_expression(choices, below)),
+        4 => format!(
+            "max({}, {})",
+            lowered_expression(choices, below),
+            lowered_expression(choices, below)
+        ),
+        _ => {
+            let operator = choices.of(&["+", "*", "&", "|", "^"]);
+            format!(
+                "({} {operator} {})",
+                lowered_expression(choices, below),
+                lowered_expression(choices, below)
+            )
+        }
+    }
+}
+
+/// The law against naga itself: for every source drawn, naga's own tree of it (lowered,
+/// its height computed in arena order) is at most the scan's count plus one, so that the
+/// scan refuses it under a depth two below that height. Seeded; the sources hold storage
+/// bindings, references, nested indices and identifiers `char::is_alphanumeric` misses
+/// (findings M04 and M05 of the fourth catch-up deep review of the WGSL trains), each
+/// counted so that the law cannot pass by never reaching it.
+#[test]
+fn never_counts_less_than_naga_lowers_whatever_the_source() {
+    let mut choices = Choices(0x2545_f491_4f6c_dd1d);
+    let (mut indices, mut nested, mut words, mut failures) = (0_u32, 0_u32, 0_u32, Vec::new());
+    for _ in 0..400_u32 {
+        let budget = 3 + choices.below(12);
+        let expression = lowered_expression(&mut choices, budget);
+        let source = format!(
+            "@group(0) @binding(0) var<storage, read_write> o: array<u32>;\n\
+             fn f(\u{2118}: u32, e\u{301}: u32, a\u{203f}b: u32, x: u32) -> u32 {{\n\
+             var l: array<u32, 4>;\nlet p = &l;\nreturn {expression};\n}}\n"
+        );
+        let module = naga::front::wgsl::parse_str(&source).expect("a source naga lowers");
+        let height = usize::try_from(crate::height::of(&module).expressions()).expect("a height");
+        indices += u32::from(expression.contains('['));
+        nested += u32::from(expression.contains("o[o[") || expression.matches('[').count() > 1);
+        words += u32::from(!expression.is_ascii());
+        let depth = u32::try_from(height.saturating_sub(2)).expect("a depth");
+        if depth > 0 && scan(&source, depth, Breadth::MOST) == Ok(()) {
+            failures.push(format!(
+                "height {height} accepted at depth {depth}: {source:?}"
+            ));
+        }
+    }
+    assert!(
+        indices >= 100 && nested >= 50 && words >= 100,
+        "reached: {indices} with an index, {nested} nested, {words} with a word naga reads"
+    );
+    let shown: Vec<&String> = failures.iter().take(3).collect();
+    assert_eq!(
+        failures.len(),
+        0,
+        "{} failures, the first: {shown:#?}",
+        failures.len()
+    );
+}
