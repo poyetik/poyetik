@@ -10,7 +10,7 @@
 use core::num::{NonZeroU32, NonZeroU128};
 
 use proptest::prelude::{Just, Strategy, any, prop_oneof};
-use visual_core::{ImageRate, ImageSize};
+use visual_core::{ImageRate, ImageSize, Instant};
 
 /// The most images per second, the library's: the fastest numerator is this times the
 /// denominator.
@@ -145,8 +145,8 @@ pub fn shutter_terms() -> impl Strategy<Value = (u32, u32)> {
         .prop_map(|(numerator, denominator)| reduced(numerator, denominator))
 }
 
-/// The largest numerator of an instant, 2⁹⁶ − 1 (`visual-core`'s bound).
-const LARGEST_INSTANT: u128 = (1_u128 << 96_u32) - 1;
+/// The largest numerator of an instant, below [`Instant::NUMERATOR_BOUND`].
+const LARGEST_INSTANT: u128 = Instant::NUMERATOR_BOUND - 1;
 
 /// The terms of a valid instant, reduced: a numerator below 2⁹⁶ (0, 1, the largest, just past
 /// 2⁶⁴, small ones and any, often) over any `u32` denominator, its edges often.
