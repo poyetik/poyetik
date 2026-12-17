@@ -313,19 +313,27 @@ pub(crate) fn limiter<S: crate::Sample>(channels: usize) -> crate::TruePeakLimit
     limiter_at(channels, -1.0_f64)
 }
 
-/// The place of `refused`'s variant among [`crate::SendError`]'s, by an exhaustive match, so
-/// that a test naming each refusal cannot leave a new one out: it does not compile without a
-/// place.
+/// The place of `refused`'s variant among [`crate::SendError`]'s, a breach by its own
+/// ([`breach_place`]), by an exhaustive match, so that a test naming each refusal cannot leave
+/// a new one out: it does not compile without a place.
 pub(crate) const fn send_error_place(refused: &crate::SendError) -> usize {
     match refused {
-        crate::SendError::NotEventOutlet { .. } => 0,
-        crate::SendError::PastBlock { .. } => 1,
-        crate::SendError::NoCause { .. } => 2,
-        crate::SendError::AwayFromCause { .. } => 3,
-        crate::SendError::OutOfOrder { .. } => 4,
-        crate::SendError::OverDeclared => 5,
+        crate::SendError::Breach(breach) => breach_place(breach),
         crate::SendError::NoRoom => 6,
         crate::SendError::Stopped => 7,
+    }
+}
+
+/// The place of `breach`'s variant among [`crate::Breach`]'s, in the order an outbox checks
+/// them, by an exhaustive match.
+pub(crate) const fn breach_place(breach: &crate::Breach) -> usize {
+    match breach {
+        crate::Breach::NotEventOutlet { .. } => 0,
+        crate::Breach::PastBlock { .. } => 1,
+        crate::Breach::NoCause { .. } => 2,
+        crate::Breach::AwayFromCause { .. } => 3,
+        crate::Breach::OutOfOrder { .. } => 4,
+        crate::Breach::OverDeclared => 5,
     }
 }
 

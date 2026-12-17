@@ -1,6 +1,6 @@
 //! Tests of a box's events in a block: each send checked against a refusal worked by hand.
 
-use super::{Arrival, Cause, Ledger, Outbox, OutboxError, SendError, Sent};
+use super::{Arrival, Breach, Cause, Ledger, Outbox, OutboxError, SendError, Sent};
 use crate::{Binary64, Emitter, PortKind, PortSpec};
 use alloc::borrow::Cow;
 
@@ -116,27 +116,27 @@ fn refuses_each_send_the_box_contract_forbids_and_stops_the_box() {
         per_frame: 1,
     };
     // Each refusal, from a fresh outbox after the sends that set it up.
-    let cases: [(&[Send], Send, SendError); 9] = [
+    let cases: [(&[Send], Send, Breach); 9] = [
         (
             &[],
             (0, 0, Cause::Own),
-            SendError::NotEventOutlet { outlet: 0 },
+            Breach::NotEventOutlet { outlet: 0 },
         ),
         (
             &[],
             (0, 3, Cause::Own),
-            SendError::NotEventOutlet { outlet: 3 },
+            Breach::NotEventOutlet { outlet: 3 },
         ),
-        (&[], (8, 1, Cause::Own), SendError::PastBlock { offset: 8 }),
+        (&[], (8, 1, Cause::Own), Breach::PastBlock { offset: 8 }),
         (
             &[],
             (5, 1, Cause::Received(2)),
-            SendError::NoCause { index: 2 },
+            Breach::NoCause { index: 2 },
         ),
         (
             &[],
             (4, 1, Cause::Received(1)),
-            SendError::AwayFromCause {
+            Breach::AwayFromCause {
                 offset: 4,
                 cause: 5,
             },
@@ -144,7 +144,7 @@ fn refuses_each_send_the_box_contract_forbids_and_stops_the_box() {
         (
             &[],
             (3, 1, Cause::Received(0)),
-            SendError::AwayFromCause {
+            Breach::AwayFromCause {
                 offset: 3,
                 cause: 2,
             },
@@ -152,7 +152,7 @@ fn refuses_each_send_the_box_contract_forbids_and_stops_the_box() {
         (
             &[(3, 1, Cause::Own)],
             (2, 1, Cause::Received(0)),
-            SendError::OutOfOrder {
+            Breach::OutOfOrder {
                 offset: 2,
                 after: 3,
             },
@@ -160,12 +160,12 @@ fn refuses_each_send_the_box_contract_forbids_and_stops_the_box() {
         (
             &[(2, 1, Cause::Received(0))],
             (2, 2, Cause::Received(0)),
-            SendError::OverDeclared,
+            Breach::OverDeclared,
         ),
         (
             &[(1, 1, Cause::Own)],
             (1, 2, Cause::Own),
-            SendError::OverDeclared,
+            Breach::OverDeclared,
         ),
     ];
     for (before, (offset, outlet, cause), refused) in cases {
@@ -190,7 +190,7 @@ fn refuses_each_send_the_box_contract_forbids_and_stops_the_box() {
         }
         assert_eq!(
             outbox.send(offset, outlet, value(3.0), cause),
-            Err(refused),
+            Err(SendError::Breach(refused)),
             "{refused:?}"
         );
         assert_eq!(outbox.refused(), Some(refused), "{refused:?}: told");
@@ -251,10 +251,10 @@ fn loses_a_send_past_its_room_and_sends_on() {
         "lost, not stopped"
     );
     // The contract judges a lost send as a kept one: the order from it, then stopped.
-    let breach = SendError::OutOfOrder {
+    let breach = SendError::Breach(Breach::OutOfOrder {
         offset: 4,
         after: 5,
-    };
+    });
     assert_eq!(
         outbox.send(4, 1, value(1.0), Cause::Own),
         Err(breach),
@@ -267,7 +267,7 @@ fn loses_a_send_past_its_room_and_sends_on() {
     );
     assert_eq!(
         (outbox.refused(), outbox.lost()),
-        (Some(breach), 2),
+        (breach_of(breach), 2),
         "a refusal loses nothing more"
     );
 }
@@ -300,7 +300,7 @@ fn counts_a_lost_send_against_the_box_s_declarations() {
     );
     assert_eq!(
         outbox.send(2, 1, value(1.0), Cause::Own),
-        Err(SendError::OverDeclared),
+        Err(SendError::Breach(Breach::OverDeclared)),
         "counted though lost"
     );
     // An answer's count too.
@@ -323,7 +323,7 @@ fn counts_a_lost_send_against_the_box_s_declarations() {
     );
     assert_eq!(
         lost.send(2, 1, value(1.0), Cause::Received(0)),
-        Err(SendError::OverDeclared),
+        Err(SendError::Breach(Breach::OverDeclared)),
         "a second answer, counted though the first was lost"
     );
 }
@@ -360,7 +360,7 @@ fn counts_the_own_sends_of_each_frame_apart() {
     );
     assert_eq!(
         outbox.send(6, 1, value(1.0), Cause::Own),
-        Err(SendError::OverDeclared),
+        Err(SendError::Breach(Breach::OverDeclared)),
         "a third at 6"
     );
 }
@@ -402,7 +402,7 @@ fn refuses_an_answer_past_the_counts_the_plan_gave() {
     );
     assert_eq!(
         outbox.send(5, 1, value(1.0), Cause::Received(1)),
-        Err(SendError::OverDeclared),
+        Err(SendError::Breach(Breach::OverDeclared)),
         "the second's"
     );
 }
@@ -411,33 +411,33 @@ fn refuses_an_answer_past_the_counts_the_plan_gave() {
 fn tells_each_refusal_in_words() {
     let each = [
         (
-            SendError::NotEventOutlet { outlet: 3 },
+            SendError::Breach(Breach::NotEventOutlet { outlet: 3 }),
             "outlet 3 is no event outlet",
         ),
         (
-            SendError::PastBlock { offset: 9 },
+            SendError::Breach(Breach::PastBlock { offset: 9 }),
             "frame 9 is past the block",
         ),
         (
-            SendError::NoCause { index: 2 },
+            SendError::Breach(Breach::NoCause { index: 2 }),
             "event 2 was not received in the block",
         ),
         (
-            SendError::AwayFromCause {
+            SendError::Breach(Breach::AwayFromCause {
                 offset: 1,
                 cause: 4,
-            },
+            }),
             "frame 1 is not its cause's, frame 4",
         ),
         (
-            SendError::OutOfOrder {
+            SendError::Breach(Breach::OutOfOrder {
                 offset: 2,
                 after: 6,
-            },
+            }),
             "frame 2 is before the last send, at frame 6",
         ),
         (
-            SendError::OverDeclared,
+            SendError::Breach(Breach::OverDeclared),
             "past the events the box declares it sends",
         ),
         (
@@ -515,7 +515,7 @@ fn refuses_fewer_counts_than_arrivals_and_takes_as_many_or_more() {
         );
         assert_eq!(
             outbox.send(5, 1, value(1.0), Cause::Received(1)),
-            Err(SendError::OverDeclared),
+            Err(SendError::Breach(Breach::OverDeclared)),
             "once, as declared"
         );
         assert_eq!(counts[..2], [0, 1], "its counts set afresh and counted");
@@ -549,10 +549,10 @@ fn starts_every_outbox_on_a_fresh_ledger() {
     );
     assert_eq!(
         first.send(0, 1, value(1.0), Cause::Own),
-        Err(SendError::OutOfOrder {
+        Err(SendError::Breach(Breach::OutOfOrder {
             offset: 0,
             after: 2
-        }),
+        })),
         "refused"
     );
     assert_eq!(
@@ -560,7 +560,7 @@ fn starts_every_outbox_on_a_fresh_ledger() {
         (
             1,
             1,
-            Some(SendError::OutOfOrder {
+            Some(Breach::OutOfOrder {
                 offset: 0,
                 after: 2
             })
@@ -599,4 +599,149 @@ fn tells_events_apart_by_the_bits_of_their_values() {
     };
     assert_ne!(sent(0.0_f64), sent(-0.0_f64), "a send's zero by its sign");
     assert_eq!(sent(f64::NAN), sent(f64::NAN), "a send's NaN by its bits");
+}
+
+/// The breach `refused` holds, none for a refusal that is no breach: what stopped the box.
+const fn breach_of(refused: SendError) -> Option<Breach> {
+    if let SendError::Breach(breach) = refused {
+        Some(breach)
+    } else {
+        None
+    }
+}
+
+/// What a send breaks, by the box contract's rules as decision 25 lists them, each checked
+/// apart from the outbox: every rule the send `(offset, outlet, cause)` breaks, in its
+/// order, after the lawful sends `before`, in blocks of 8 frames, with [`arrivals`] and
+/// [`OUTLETS`], declaring one answer per event and one send of its own a frame.
+fn broken_rules(before: &[Send], (offset, outlet, cause): Send) -> alloc::vec::Vec<Breach> {
+    let arrivals = arrivals();
+    let mut broken = alloc::vec::Vec::new();
+    let event_outlet = OUTLETS
+        .get(outlet)
+        .is_some_and(|port| port.kind == PortKind::Event);
+    if !event_outlet {
+        broken.push(Breach::NotEventOutlet { outlet });
+    }
+    if offset >= 8 {
+        broken.push(Breach::PastBlock { offset });
+    }
+    if let Cause::Received(index) = cause {
+        match arrivals.get(index) {
+            None => broken.push(Breach::NoCause { index }),
+            Some(arrival) if arrival.offset() != offset => broken.push(Breach::AwayFromCause {
+                offset,
+                cause: arrival.offset(),
+            }),
+            Some(_) => {}
+        }
+    }
+    if let Some(&(last, _, _)) = before.last()
+        && offset < last
+    {
+        broken.push(Breach::OutOfOrder {
+            offset,
+            after: last,
+        });
+    }
+    let made = before
+        .iter()
+        .filter(|&&(at, _, why)| match (why, cause) {
+            (Cause::Received(one), Cause::Received(other)) => one == other,
+            (Cause::Own, Cause::Own) => at == offset,
+            _ => false,
+        })
+        .count();
+    if made >= 1 {
+        broken.push(Breach::OverDeclared);
+    }
+    broken
+}
+
+#[test]
+fn reports_the_first_rule_a_send_breaks_in_the_order_they_are_listed() {
+    // Every send of every outlet, frame and cause after each lawful start, against the rules
+    // checked apart in the test: the outbox reports the first a send breaks, in the order
+    // `Breach` lists them, however many it breaks.
+    let starts: [&[Send]; 4] = [
+        &[],
+        &[(3, 1, Cause::Own)],
+        &[(2, 1, Cause::Received(0))],
+        &[(5, 2, Cause::Received(1))],
+    ];
+    let causes = [
+        Cause::Own,
+        Cause::Received(0),
+        Cause::Received(1),
+        Cause::Received(2),
+    ];
+    let arrivals = arrivals();
+    let mut several = 0_u32;
+    for before in starts {
+        for outlet in 0..4 {
+            for offset in 0..10 {
+                for cause in causes {
+                    let send = (offset, outlet, cause);
+                    let mut sends = room(8);
+                    let mut counts = [0_u16; 2];
+                    let mut ledger = Ledger::default();
+                    let mut outbox = Outbox::<8>::given(
+                        &OUTLETS,
+                        Emitter {
+                            per_event: 1,
+                            per_frame: 1,
+                        },
+                        &arrivals,
+                        &mut sends,
+                        &mut counts,
+                        &mut ledger,
+                    )
+                    .expect("one count per arrival");
+                    for &(at, on, why) in before {
+                        assert_eq!(outbox.send(at, on, value(1.0), why), Ok(()), "a start");
+                    }
+                    let broken = broken_rules(before, send);
+                    if broken.len() > 1 {
+                        several = several.saturating_add(1);
+                    }
+                    let expected = broken
+                        .first()
+                        .map_or(Ok(()), |&first| Err(SendError::Breach(first)));
+                    assert_eq!(
+                        outbox.send(offset, outlet, value(3.0), cause),
+                        expected,
+                        "{send:?} after {before:?}, breaking {broken:?}"
+                    );
+                }
+            }
+        }
+    }
+    // The regime the test is for: sends breaking several rules at once, at least 100 of the
+    // 640 (388 measured on 2026-12-17).
+    assert!(several >= 100, "{several}");
+}
+
+#[test]
+fn converts_each_breach_into_the_send_error_that_carries_it() {
+    let each = [
+        Breach::NotEventOutlet { outlet: 3 },
+        Breach::PastBlock { offset: 9 },
+        Breach::NoCause { index: 2 },
+        Breach::AwayFromCause {
+            offset: 1,
+            cause: 4,
+        },
+        Breach::OutOfOrder {
+            offset: 5,
+            after: 7,
+        },
+        Breach::OverDeclared,
+    ];
+    for breach in each {
+        assert_eq!(
+            SendError::from(breach),
+            SendError::Breach(breach),
+            "{breach:?}"
+        );
+    }
 }

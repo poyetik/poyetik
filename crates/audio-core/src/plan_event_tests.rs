@@ -13,10 +13,10 @@ use crate::delivery::{Arena, Bounded};
 use crate::host::Raw as _;
 use crate::tests::splitmix::Draws;
 use crate::{
-    AlgorithmVersion, Arrival, BLOCK_SIZE, Binary64, Block, BoxInstance, Capability, Cause, Change,
-    Connection, CoreError, Create, Delivery, Driven, Driving, EventCapacity, EventOverflow,
+    AlgorithmVersion, Arrival, BLOCK_SIZE, Binary64, Block, BoxInstance, Breach, Capability, Cause,
+    Change, Connection, CoreError, Create, Delivery, Driven, Driving, EventCapacity, EventOverflow,
     EventQuantum, EventReport, HostEvent, Inlet, Node, NodeId, Object, ObjectSpec, Outbox,
-    ParamSpec, Patch, Plan, PortSpec, Sample, SampleRate, SendError, Sent, Spec, Values,
+    ParamSpec, Patch, Plan, PortSpec, Sample, SampleRate, Sent, Spec, Values,
 };
 
 /// The value of an event to which [`Tally`] also sends two of its own.
@@ -730,7 +730,7 @@ fn delivers_a_box_s_own_events_after_its_answers_and_stops_a_cheat() {
             counted.first_stop = Some(crate::FirstStop {
                 node: NodeId(1),
                 frame: 0,
-                refusal: SendError::OverDeclared,
+                refusal: Breach::OverDeclared,
             });
         }),
         "a second echo of the negative event, past the one it declares"
@@ -1416,7 +1416,7 @@ fn stops_a_box_answering_an_event_away_from_its_frame() {
             first_stop: Some(crate::FirstStop {
                 node: NodeId(1),
                 frame: 0,
-                refusal: SendError::AwayFromCause {
+                refusal: Breach::AwayFromCause {
                     offset: 63,
                     cause: 2
                 },
@@ -2356,23 +2356,19 @@ fn reports_the_first_stop_with_its_box_its_block_and_its_refusal_for_every_kind(
     // C68 of the deep review of block 4 part 3): the first stop since the plan was built,
     // with the box, the first frame of its block and the refusal, kept through the later
     // ones, and each stop counted once per box and block.
-    let first = |refusal: SendError| crate::FirstStop {
+    let first = |refusal: Breach| crate::FirstStop {
         node: NodeId(5),
         frame: 0,
         refusal,
     };
     let each = [
-        (0_u8, broken::<0>(), SendError::NotEventOutlet { outlet: 5 }),
-        (
-            1,
-            broken::<1>(),
-            SendError::PastBlock { offset: BLOCK_SIZE },
-        ),
-        (2, broken::<2>(), SendError::NoCause { index: 7 }),
+        (0_u8, broken::<0>(), Breach::NotEventOutlet { outlet: 5 }),
+        (1, broken::<1>(), Breach::PastBlock { offset: BLOCK_SIZE }),
+        (2, broken::<2>(), Breach::NoCause { index: 7 }),
         (
             3,
             broken::<3>(),
-            SendError::AwayFromCause {
+            Breach::AwayFromCause {
                 offset: 3,
                 cause: 2,
             },
@@ -2380,12 +2376,12 @@ fn reports_the_first_stop_with_its_box_its_block_and_its_refusal_for_every_kind(
         (
             4,
             broken::<4>(),
-            SendError::OutOfOrder {
+            Breach::OutOfOrder {
                 offset: 2,
                 after: 3,
             },
         ),
-        (5, broken::<5>(), SendError::OverDeclared),
+        (5, broken::<5>(), Breach::OverDeclared),
     ];
     for &(kind, report, refusal) in &each {
         assert_eq!(
@@ -2394,11 +2390,10 @@ fn reports_the_first_stop_with_its_box_its_block_and_its_refusal_for_every_kind(
             "kind {kind}"
         );
     }
-    // Every refusal of the box contract there, by its place: all but the engine's limit, no
-    // room (6), which stops no box, and a send after a stop (7), which a stop comes before.
+    // Every breach of the box contract there, by its place.
     let mut places: Vec<usize> = each
         .iter()
-        .map(|(_, _, refusal)| crate::tests::send_error_place(refusal))
+        .map(|(_, _, refusal)| crate::tests::breach_place(refusal))
         .collect();
     places.sort_unstable();
     assert_eq!(places, [0, 1, 2, 3, 4, 5]);

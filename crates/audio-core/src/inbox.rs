@@ -108,10 +108,14 @@ impl Sent {
     };
 }
 
-/// Why an outbox refused a send: the box is stopped for the block, and the plan reports it.
+/// How a send breaks the box contract (`spec/engine-design.md`, decision 25): the box is
+/// stopped for the block, and the plan reports it.
+///
+/// The order of its variants is the order an outbox checks a send in: the first one a send
+/// breaks is the one it reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum SendError {
+pub enum Breach {
     /// The outlet is not an event outlet of the box, or the box has none of that number.
     NotEventOutlet {
         /// The outlet named.
@@ -147,15 +151,9 @@ pub enum SendError {
     /// The send is past what the box declares it sends per event received or of its own at a
     /// frame.
     OverDeclared,
-    /// The send keeps the box contract, but the room the plan gave the box's sends in the block
-    /// is full: an engine limit, never a breach. The send is lost and counted as an overload
-    /// ([`crate::EventReport::overloaded`]), and the box is not stopped.
-    NoRoom,
-    /// An earlier send of the block was refused: the box sends nothing more in it.
-    Stopped,
 }
 
-impl fmt::Display for SendError {
+impl fmt::Display for Breach {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
             Self::NotEventOutlet { outlet } => write!(f, "outlet {outlet} is no event outlet"),
@@ -171,6 +169,38 @@ impl fmt::Display for SendError {
                 )
             }
             Self::OverDeclared => f.write_str("past the events the box declares it sends"),
+        }
+    }
+}
+
+/// Why an outbox refused a send: a breach of the box contract, which stops the box for the
+/// block; no room left, an engine limit, which stops nothing; or a send after a breach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SendError {
+    /// The send breaks the box contract: the box is stopped for the block, and the plan
+    /// reports it ([`crate::FirstStop`]). Nothing is kept of it.
+    Breach(Breach),
+    /// The send keeps the box contract, but the room the plan gave the box's sends in the block
+    /// is full: an engine limit, never a breach. The send is lost and counted as an overload
+    /// ([`crate::EventReport::overloaded`]); the contract counts it as made, and the box is not
+    /// stopped.
+    NoRoom,
+    /// A send of the block broke the contract: the box sends nothing more in it, and nothing
+    /// more is reported.
+    Stopped,
+}
+
+impl From<Breach> for SendError {
+    fn from(breach: Breach) -> Self {
+        Self::Breach(breach)
+    }
+}
+
+impl fmt::Display for SendError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Breach(breach) => breach.fmt(f),
             Self::NoRoom => f.write_str("no room left for the send in the block, an engine limit"),
             Self::Stopped => f.write_str("the box was stopped for the block"),
         }
@@ -214,8 +244,8 @@ pub struct Ledger {
     kept: usize,
     /// The frame of its last sends of its own, and how many it made there.
     own: (usize, u16),
-    /// Its first refusal, if any.
-    refused: Option<SendError>,
+    /// Its first breach of the contract, if any.
+    refused: Option<Breach>,
     /// The frame of its last send that kept the contract, kept or lost.
     last: Option<usize>,
     /// How many sends it lost for want of room.
@@ -229,9 +259,9 @@ impl Ledger {
         self.kept
     }
 
-    /// The first send refused in the block, if any.
+    /// The first breach of the contract in the block, if any: what stopped the box.
     #[must_use]
-    pub const fn refused(&self) -> Option<SendError> {
+    pub const fn refused(&self) -> Option<Breach> {
         self.refused
     }
 
@@ -321,9 +351,10 @@ impl<'block, const N: usize> Outbox<'block, N> {
     ///
     /// # Errors
     ///
-    /// The first [`SendError`] the send breaks, in the order its variants are listed, and
-    /// [`SendError::Stopped`] once one of the contract's was: nothing is kept of a refused
-    /// send. [`SendError::NoRoom`] stops nothing.
+    /// [`SendError::Breach`] with the first [`Breach`] the send breaks, in the order its
+    /// variants are listed, nothing kept of it; [`SendError::Stopped`] once a send of the block
+    /// breached; [`SendError::NoRoom`] when the room is full, the send lost but counted as made
+    /// by the contract, stopping nothing.
     pub fn send(
         &mut self,
         offset: usize,
@@ -363,36 +394,28 @@ impl<'block, const N: usize> Outbox<'block, N> {
         Ok(())
     }
 
-    /// Stops the box for the block, refused by `refused`, which it returns.
-    const fn stopped(&mut self, refused: SendError) -> SendError {
+    /// Stops the box for the block, for the breach `refused`, which it returns as a refusal.
+    const fn stopped(&mut self, refused: Breach) -> SendError {
         self.ledger.refused = Some(refused);
-        refused
+        SendError::Breach(refused)
     }
 
     /// The count of own sends at `offset` the send would leave, or why it is refused.
-    fn checked(
-        &self,
-        offset: usize,
-        outlet: usize,
-        cause: Cause,
-    ) -> Result<(usize, u16), SendError> {
+    fn checked(&self, offset: usize, outlet: usize, cause: Cause) -> Result<(usize, u16), Breach> {
         if !self
             .outlets
             .get(outlet)
             .is_some_and(|port| port.kind == PortKind::Event)
         {
-            return Err(SendError::NotEventOutlet { outlet });
+            return Err(Breach::NotEventOutlet { outlet });
         }
         if offset >= N {
-            return Err(SendError::PastBlock { offset });
+            return Err(Breach::PastBlock { offset });
         }
         if let Cause::Received(index) = cause {
-            let arrival = self
-                .arrivals
-                .get(index)
-                .ok_or(SendError::NoCause { index })?;
+            let arrival = self.arrivals.get(index).ok_or(Breach::NoCause { index })?;
             if offset != arrival.offset {
-                return Err(SendError::AwayFromCause {
+                return Err(Breach::AwayFromCause {
                     offset,
                     cause: arrival.offset,
                 });
@@ -401,7 +424,7 @@ impl<'block, const N: usize> Outbox<'block, N> {
         if let Some(last) = self.ledger.last
             && offset < last
         {
-            return Err(SendError::OutOfOrder {
+            return Err(Breach::OutOfOrder {
                 offset,
                 after: last,
             });
@@ -410,7 +433,7 @@ impl<'block, const N: usize> Outbox<'block, N> {
             Cause::Received(index) => {
                 let made = self.counts.get(index).copied().unwrap_or(u16::MAX);
                 if made >= self.declared.per_event {
-                    return Err(SendError::OverDeclared);
+                    return Err(Breach::OverDeclared);
                 }
                 self.ledger.own
             }
@@ -418,7 +441,7 @@ impl<'block, const N: usize> Outbox<'block, N> {
                 let (frame, made) = self.ledger.own;
                 let made = if frame == offset { made } else { 0 };
                 if made >= self.declared.per_frame {
-                    return Err(SendError::OverDeclared);
+                    return Err(Breach::OverDeclared);
                 }
                 (offset, made.saturating_add(1))
             }
@@ -432,9 +455,9 @@ impl<'block, const N: usize> Outbox<'block, N> {
         self.room.get(..self.ledger.kept).unwrap_or_default()
     }
 
-    /// The first send refused in the block, if any.
+    /// The first breach of the contract in the block, if any: what stopped the box.
     #[must_use]
-    pub const fn refused(&self) -> Option<SendError> {
+    pub const fn refused(&self) -> Option<Breach> {
         self.ledger.refused
     }
 

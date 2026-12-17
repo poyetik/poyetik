@@ -551,7 +551,7 @@ struct Side<S: Sample, const N: usize> {
     /// The sends it kept, as (frame, outlet, value bits, cause).
     sent: Vec<(usize, usize, u64, Cause)>,
     /// Its first refused send.
-    refused: Option<audio_core::SendError>,
+    refused: Option<audio_core::Breach>,
 }
 
 impl<S: LawSample, const N: usize> Side<S, N> {

@@ -218,7 +218,7 @@ pub struct FirstStop {
     /// The first frame of the block it was stopped in, counted from the plan's first.
     pub frame: u64,
     /// The send its contract refused, which stopped it.
-    pub refusal: crate::SendError,
+    pub refusal: crate::Breach,
 }
 
 /// A step of an event's path in the cascade (decision 19): a root opens it, each event sent in
@@ -608,7 +608,7 @@ struct Shape {
 /// The order of two queued events: by frame, then deferred more often first, then by path.
 ///
 /// Total over the events a box receives in a block (decision 4): an answer acts at its cause's
-/// frame ([`crate::SendError::AwayFromCause`]), so a frame less an event's deferrals is its
+/// frame ([`crate::Breach::AwayFromCause`]), so a frame less an event's deferrals is its
 /// root's frame, where each root is unique (a host event's place among its frame's, a box's own
 /// emission's box and place) and each send extends its cause's path by a distinct step. No two
 /// distinct events compare equal, so no sort's tie-break decides them: held by
@@ -1220,7 +1220,7 @@ impl Events {
         &mut self,
         place: u32,
         start: u64,
-        (refused, kept, lost): (Option<crate::SendError>, usize, usize),
+        (refused, kept, lost): (Option<crate::Breach>, usize, usize),
     ) {
         // The box's cables by outlet: it takes or sends events, as its gathering found.
         let event_box = self
