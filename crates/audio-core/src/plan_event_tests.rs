@@ -737,12 +737,165 @@ fn delivers_a_box_s_own_events_after_its_answers_and_stops_a_cheat() {
     );
 }
 
+/// A box of one event inlet and a continuous gain, writing at each frame how many events it
+/// received so far in its block times its gain: its steady event body by the gain it holds,
+/// its driven event body by the gain at each frame, so that a ramped block tells which body
+/// rendered it (finding C51 of the deep review of the event delivery).
+#[derive(Debug)]
+struct Ramped(f64);
+
+impl Ramped {
+    /// Writes into `outputs` the count of `received` up to each frame times `gains` there.
+    fn write<S: Sample, const N: usize>(
+        outputs: &mut [Block<S, N>],
+        received: &[Arrival],
+        gains: impl Fn(usize) -> f64,
+    ) {
+        for (frame, gain) in (0..N).map(|frame| (frame, gains(frame))) {
+            let count = received
+                .iter()
+                .filter(|arrival| arrival.offset() <= frame)
+                .count();
+            let value = f64::from(u32::try_from(count).unwrap_or(u32::MAX)) * gain;
+            for output in outputs.iter_mut() {
+                if let Some(sample) = output.get_mut(frame) {
+                    *sample = S::from_binary64(Binary64::new(value));
+                }
+            }
+        }
+    }
+}
+
+impl<S: Sample, const N: usize> Object<S, N> for Ramped {
+    fn process(&mut self, _inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
+        Self::write(outputs, &[], |_| self.0);
+    }
+
+    fn process_events(
+        &mut self,
+        _inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        received: &[Arrival],
+        _outbox: &mut Outbox<'_, N>,
+    ) {
+        Self::write(outputs, received, |_| self.0);
+    }
+}
+
+impl<S: Sample, const N: usize> Driven<S, N, 1> for Ramped {
+    fn set(&mut self, values: Values<1>) {
+        let [gain] = values.get();
+        self.0 = gain.raw();
+    }
+
+    fn process_driven(
+        &mut self,
+        _inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        driving: Driving<'_, N, 1>,
+    ) {
+        let [gains] = driving.blocks();
+        Self::write(outputs, &[], |frame| {
+            gains.get(frame).map_or(0.0_f64, |gain| gain.raw())
+        });
+    }
+
+    fn process_driven_events(
+        &mut self,
+        _inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        driving: Driving<'_, N, 1>,
+        received: &[Arrival],
+        _outbox: &mut Outbox<'_, N>,
+    ) {
+        let [gains] = driving.blocks();
+        Self::write(outputs, received, |frame| {
+            gains.get(frame).map_or(0.0_f64, |gain| gain.raw())
+        });
+    }
+}
+
+impl Create<1> for Ramped {
+    const BOX_MODE: crate::BoxMode = crate::BoxMode::LiveCapable;
+    const PARAMS: &'static [ParamSpec; 1] = &[crate::param!(
+        "gain",
+        "gain",
+        1.0,
+        0.0,
+        8.0,
+        crate::ParamKind::linear(1_000)
+    )];
+
+    fn create<S: Sample, const N: usize>(
+        _: SampleRate,
+        values: Values<1>,
+    ) -> impl Driven<S, N, 1> + 'static {
+        let [gain] = values.get();
+        Self(gain.raw())
+    }
+}
+
 #[test]
-fn delivers_events_through_the_driven_bodies_of_a_driven_block() {
+fn renders_a_ramped_block_by_the_driven_event_body() {
+    // A ramp of the gain from 1 to 2 over its own 1 ms, from frame 0, and one host event at
+    // frame 6: the driven event body writes the event times the gain at each frame, strictly
+    // between 1 and 2 from frame 6 to the ramp's end; the steady one, the gain it held, 1
+    // (finding C51 of the deep review of the event delivery).
+    let mut types = registry().to_vec();
+    types.push(Spec::new(ObjectSpec::new::<Ramped, 1>(
+        "ramped~",
+        "its events counted times its gain",
+        &[EVENTS],
+        &[SIGNAL],
+        &[],
+        AlgorithmVersion::FIRST,
+    )));
+    let patch = Patch::new(
+        vec![node(1, "ramped~"), node(2, "out~")],
+        vec![wire(1, 0, 2, 0)],
+    )
+    .expect("a valid patch");
+    let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64>>> = Plan::build_with(
+        &patch,
+        &types,
+        SampleRate::new(48_000).expect("a valid rate"),
+        crate::ExecutionMode::Offline,
+        Delivery::default(),
+    )
+    .expect("a valid plan");
+    let gain = plan.param(NodeId(1), "gain").expect("its gain");
+    let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
+    let _taken = plan.process_with(
+        &mut out,
+        &[Change::at(0, gain, 2.0, None)],
+        &[host(6, 1, 0, 1.0)],
+    );
+    let written: Vec<f64> = out.iter().flatten().map(|sample| sample.raw()).collect();
+    assert_eq!(written.get(..6), Some(&[0.0_f64; 6][..]), "no event yet");
+    // The ramp's 48 frames at 48 kHz: frames 6 to 46 are inside it, 47 its target.
+    let outside: Vec<f64> = written
+        .get(6..47)
+        .unwrap_or_default()
+        .iter()
+        .copied()
+        .filter(|&value| !(1.0_f64 < value && value < 2.0_f64))
+        .collect();
+    assert_eq!(
+        outside,
+        Vec::<f64>::new(),
+        "the gain at each frame, strictly between its ends"
+    );
+    assert_eq!(written.get(47).copied(), Some(2.0_f64), "the ramp's target");
+}
+
+#[test]
+fn delivers_events_in_a_driven_block() {
     let mut plan = plan(Delivery::default());
     let gain = plan.param(NodeId(1), "gain").expect("its parameter");
     let still = plan.param(NodeId(4), "gain").expect("its parameter");
-    // Ramped, so that the block is driven, for a box of events and one of none.
+    // Ramped, so that the block is driven, for a box of events and one of none. The tally's
+    // two event bodies render alike, so this holds the delivery alone:
+    // `renders_a_ramped_block_by_the_driven_event_body` tells which body ran.
     let changes = [
         Change::at(0, gain, 2.0, Some(1_000)),
         Change::at(0, still, 2.0, Some(1_000)),
