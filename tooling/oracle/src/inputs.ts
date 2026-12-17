@@ -84,7 +84,8 @@ export type ChannelExpectation =
    */
   | { readonly limited: Sine }
   /**
-   * A signal the oracle derives no bound for (a sum of sines through the limiter), with the
+   * A signal the oracle derives no bound for (sines of different frequencies summed through
+   * the limiter, whose gain follows their beating; never cables of one sine), with the
    * reason in words: the render is held to its reference hash and, through a protected
    * output stage, to silence over the limiter's latency and every sample to the ceiling, and its signal is not measured.
    */
@@ -347,10 +348,10 @@ export function parseReferences(value: unknown): Map<string, ReadonlyMap<RenderF
 
 /**
  * Reads one channel expectation: an object with exactly one of a `sine`, a `limited` sine
- * or an `unmeasured` signal. A sine has exactly a frequency, an amplitude and a phase, its
- * frequency lying in [0, 4 × `rate`) and its amplitude exact in binary32, the domain
- * `sineErrorBound` is derived for, and may say how many cables it is summed from
- * ({@link parseSine}); an unmeasured signal is the reason the oracle derives no
+ * or an `unmeasured` signal. A sine has a frequency, an amplitude and a phase, and optionally
+ * the cables it is summed from ({@link parseSine}), and no other field, its frequency lying in
+ * [0, 4 × `rate`) and its amplitude exact in binary32, the domain `sineErrorBound` is derived
+ * for; an unmeasured signal is the reason the oracle derives no
  * bound for it, in words (a string holding more than white space).
  */
 function parseChannel(value: unknown, rate: number, where: string): ChannelExpectation {

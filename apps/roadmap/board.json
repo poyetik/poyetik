@@ -1632,15 +1632,15 @@
         },
         {
           "title": "Sines summed from cables, typed: make a summed sine's cables unrepresentable outside the oracle's case parser, and key a linked sine by its cables as well as its frequency, so that two sums of different cables are never read as one",
-          "done": false
+          "done": true
         },
         {
           "title": "Sines summed from cables, judged: judge a plain sine summed from cables (not only a limited one) in the oracle, and hold a summed sine's plan to audio-testkit's Rust plans derived apart",
-          "done": false
+          "done": true
         },
         {
           "title": "Sines summed from cables, stated: name in the conformance corpus the sums each unmeasured case stands for, sweep the cables up to MAX_CABLES in the oracle's tests and name that limit in prose, and say which sums of sines no plan bounds",
-          "done": false
+          "done": true
         },
         {
           "title": "cargo xtask apt-install: escape apt's output, keep apt's own error lines when an install fails, run apt, curl and xz in the C locale without the user's configuration, name why a package of the closure missed the snapshot copy (installed already, absent, malformed line, unreadable download), refuse a host other than Linux before any work, retry only transient errors of the live archive, and say what the apt check proves and which packages it took from elsewhere",
