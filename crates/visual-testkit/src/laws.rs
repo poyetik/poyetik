@@ -370,10 +370,10 @@ fn check_sizes(
     Ok(())
 }
 
-/// Checks every law at one rate and size, over `indices`, in their order, and returns the
-/// images one instance rendered at each index in that order, each the bits a fresh instance
-/// renders alone there (the history law): the references of the size change law
-/// ([`check_sizes`]).
+/// Checks every law at one rate and size, over `indices`, in their order, then the laws of time
+/// ([`check_time`]), and returns the images one instance rendered at each index in that order,
+/// each the bits a fresh instance renders alone there (the history law): the references of the
+/// size change law ([`check_sizes`]).
 fn check_at(
     make: &Factory<'_>,
     seams: Seams,
@@ -484,8 +484,22 @@ fn check_at(
         }
     }
     check_alone(make, seams, rate, size, &references)?;
-    check_contexts(make, seams, rate, size, &references)?;
+    check_time(make, seams, rate, size, &references)?;
     Ok(references.into_iter().map(|(_, image)| image).collect())
+}
+
+/// Checks the laws of time at one rate and size: the temporal support law over the images'
+/// instants ([`check_contexts`]), then the laws at the matrix's instants on no image grid
+/// ([`check_instants`]), in that order.
+fn check_time(
+    make: &Factory<'_>,
+    seams: Seams,
+    rate: ImageRate,
+    size: ImageSize,
+    references: &[(ImageIndex, Image)],
+) -> Result<(), String> {
+    check_contexts(make, seams, rate, size, references)?;
+    check_instants(make, seams, rate, size, &instants(), &other_contexts(rate))
 }
 
 /// The contexts an image's instant is rendered in besides its own: its rate under every shutter
@@ -527,9 +541,8 @@ fn describe(context: &RenderContext) -> String {
 /// context renders no more images than the passes before it, so that a box whose bits change
 /// with its history is refused by the history laws' names, not this one's.
 ///
-/// It runs after every other law of [`check_at`], then runs [`check_instants`] at the matrix's
-/// instants on no image grid, so that a box breaking another law is refused by that law's name
-/// first.
+/// It runs after every other law of [`check_at`] on the images, and before [`check_instants`],
+/// so that a box breaking another law is refused by that law's name first.
 fn check_contexts(
     make: &Factory<'_>,
     seams: Seams,
@@ -577,7 +590,7 @@ fn check_contexts(
             }
         }
     }
-    check_instants(make, seams, rate, size, &instants(), &other_contexts(rate))
+    Ok(())
 }
 
 /// Where instant `instant` is rendered, for a law's message: the rate, the size and the instant.
