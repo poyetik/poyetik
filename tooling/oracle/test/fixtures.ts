@@ -203,3 +203,16 @@ export function memoryPieces(bytes: Uint8Array, size = bytes.length, extra = new
     },
   };
 }
+
+/**
+ * 2π less its binary64 rounding `2 * Math.PI`, to the nearest double: the low part of 2π in
+ * double-double. That double lies above the difference, so it is also `|fl(2π) − 2π|` rounded
+ * up ({@link TAU_ERROR}); both held exactly against 2π's digits by `measure.test.ts`.
+ */
+export const TWO_PI_LOW = 2.4492935982947064e-16;
+
+/**
+ * `|fl(2π) − 2π|`, rounded up: the bound the measurement tests take for the error of `2 * Math.PI`.
+ * The same double as {@link TWO_PI_LOW}, the difference lying just below it.
+ */
+export const TAU_ERROR = TWO_PI_LOW;

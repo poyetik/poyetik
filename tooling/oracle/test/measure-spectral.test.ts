@@ -2,7 +2,8 @@
 // Fourier transform at coherent sampling, where the fit's least squares and the transform's
 // bins agree exactly (`spec/measurements.md`, "Independence of the checks").
 import { describe, expect, test } from "vitest";
-import { measure, type Harmonics, MeasureError } from "../src/measure.ts";
+import { HARMONICS, measure, type Harmonics, MeasureError } from "../src/measure.ts";
+import { TAU_ERROR } from "./fixtures.ts";
 import { splitMix } from "./split-mix.ts";
 
 /** Frames of every signal: a power of two, so that `m·n mod N` and the division by N are exact. */
@@ -13,12 +14,10 @@ const RATE = 48_000;
 const BIN = 64;
 /** The fundamental, in hertz: `BIN · RATE / FRAMES`, exact. */
 const FUNDAMENTAL = (BIN * RATE) / FRAMES;
-/** The harmonic fit's highest order (`HARMONICS` of the measurements). */
+/** The harmonic fit's highest order: `HARMONICS` of the measurements, held equal to it below. */
 const HIGHEST = 10;
 /** The unit roundoff of binary64. */
 const UNIT = 2 ** -53;
-/** `|fl(2π) − 2π|`, rounded up. */
-const TAU_ERROR = 2.449293598294707e-16;
 
 /** A sum of binary64 terms, compensated (Neumaier, 1974): within `2u` of the sum plus `N²u²` of the sum of magnitudes. */
 class Compensated {
@@ -144,6 +143,10 @@ const SIGNALS: readonly Signal[] = [
 ];
 
 describe("an independent algorithm", () => {
+  test("fits the harmonics to the order the measurements ship", () => {
+    expect(HIGHEST).toBe(HARMONICS);
+  });
+
   test.each(SIGNALS.map((signal) => [signal.name, signal] as const))("reads %s's levels as the transform does", (_name, signal) => {
     const samples = samplesOf(signal);
     const measured = measure(samples, RATE, FUNDAMENTAL);

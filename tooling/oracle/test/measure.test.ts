@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
+import { TAU_ERROR, TWO_PI_LOW } from "./fixtures.ts";
 import {
   at,
   basis,
@@ -426,6 +427,31 @@ describe("the fits", () => {
     expect(at(two.coefficients, 1)).toBeCloseTo(2, 15);
   });
 
+  test("takes 2π's low part as the nearest double to 2π less its rounding, and that double as the error rounded up, by 2π's digits", () => {
+    // 2π·10^59, truncated, from π's first 60 digits: 2π lies in [P, P + 2]·10^-59.
+    const twoPi = 2n * 314_159_265_358_979_323_846_264_338_327_950_288_419_716_939_937_510_582_097_494n;
+    const ten = 10n ** 59n;
+    // Each double at hand times 2^200, an exact integer: 2π's double has an ulp of 2^-50, and
+    // these low parts one of 2^-104.
+    const scaled = (value: number): bigint => BigInt(value * 2 ** 200);
+    const below = (value: number): number => {
+      const view = new DataView(new ArrayBuffer(8));
+      view.setFloat64(0, value);
+      view.setBigUint64(0, view.getBigUint64(0) - 1n);
+      return view.getFloat64(0);
+    };
+    const high = scaled(2 * Math.PI);
+    const scale = 2n ** 200n;
+    // At or above the difference: 2 * Math.PI plus it reaches 2π's upper end.
+    expect((high + scaled(TWO_PI_LOW)) * ten >= (twoPi + 2n) * scale).toBe(true);
+    // And the double below it falls short of 2π's lower end: it is the error rounded up.
+    expect((high + scaled(below(TWO_PI_LOW))) * ten < twoPi * scale).toBe(true);
+    // Nearest too: its distance to the difference is under half its ulp, 2^-105 (measured from
+    // 2π's lower end, which only lengthens it).
+    expect((high + scaled(TWO_PI_LOW)) * ten - twoPi * scale < 2n ** 95n * ten).toBe(true);
+    expect(TAU_ERROR).toBe(TWO_PI_LOW);
+  });
+
   test("bounds its own error by the floor, term by term", () => {
     // The derivation of `spec/measurements.md`, "Error of the measurements": each amplitude,
     // root mean square and spur bounded from the constants, for the sine fit (3 unknowns) and
@@ -786,8 +812,6 @@ describe("the floor of a render within an error of a sine", () => {
   }, 60_000);
 });
 
-/** `|fl(2π) - 2π|`, rounded up: `2π` is 6.283185307179586476925286766559…, its double 6.283185307179586231995926937088…. */
-const TAU_ERROR = 2.449293598294707e-16;
 
 /**
  * The bounds of `spec/measurements.md`, "Error of the measurements", each relative to

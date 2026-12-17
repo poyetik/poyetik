@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { amplitudeOf, cablesOf, channel, ideal, inputErrorBound, isCables, MAX_CABLES, MAX_EXACT_FRAMES, sineError, sineErrorBound, summedSineErrorBound } from "../src/signal.ts";
 import { splitMix } from "./split-mix.ts";
 import { parseWav } from "../src/wav.ts";
-import { makeWav, sineSamples } from "./fixtures.ts";
+import { makeWav, sineSamples, TWO_PI_LOW } from "./fixtures.ts";
 
 /** The render format the engine's binary32 samples of a binary64 sine have: what `oscillator` below produces. */
 const GIVEN = "binary64-as-binary32";
@@ -182,8 +182,6 @@ test("accepts a correct oscillator of a subnormal amplitude", () => {
   expect(sineError(samples, 8000, sine)).toBeLessThanOrEqual(sineErrorBound(amplitude, 8000, GIVEN));
 });
 
-/** 2π less its binary64 rounding, `2 * Math.PI`: the low part of 2π in double-double. */
-const TWO_PI_LOW = 2.4492935982947064e-16;
 
 /**
  * The reference's own terms of `sineErrorBound`'s evaluation term, for |a| = 1, written as
