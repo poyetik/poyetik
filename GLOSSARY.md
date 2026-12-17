@@ -68,7 +68,7 @@ The visual library, standalone (it depends on no other part); its design decisio
 | **render context** | What an output renders in, given to a box with each instant: its image rate and its shutter | `RenderContext` (`visual-core`) |
 | **shutter** | The share of the image period over which an image integrates, an exact fraction from 0 (closed: the instant alone) to 1; configurable per output | `Shutter` (`visual-core`) |
 | **temporal support** | What of time a visual box reads, which it declares: a point (its instant alone, refused under an open shutter), or an interval it integrates over | `TemporalSupport`, `VisualBox::temporal_support` |
-| **shown log** | The images a live host showed, in order, each under the setup that rendered it, as runs of consecutive images: what an offline render reads to give a live session's images again, bit for bit | `ShownLog`, `Run` (`visual-host`) |
+| **shown log** | The images a live host showed, in order, each under the setup that rendered it, as runs of consecutive images: what an offline render reads to give a live session's images again, bit for bit | `ShownLog`, `Run`, `Setup`, `ShownImage` (`visual-host`) |
 | **visual box** | One processing unit of a visual patch: renders an image as a pure function of its instant, its parameters and the size of its output, reading of its render context only what its temporal support declares | `VisualBox` (`visual-core`), the boxes in `visual-boxes` |
 | **subpixel unit** | 1/4096 of a pixel side, the unit of every coordinate of an image | `SUBPIXELS`, `SubpixelPoint` |
 | **coverage** | The area of a pixel a shape covers, an integer from 0 to 2²⁴, converted exactly to light intensity | `coverage_to_intensity` |

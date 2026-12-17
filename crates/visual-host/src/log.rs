@@ -9,6 +9,44 @@ use alloc::vec::Vec;
 
 use visual_core::{ImageIndex, Instant, RenderContext};
 
+/// A setup of a log ([`ShownLog::set_up`]), by its number: 1 for the first, each next one more,
+/// 0 for none, so that a replay finds the boxes and the image size each image was rendered with.
+///
+/// A type of its own, not a bare integer, so that a setup and an image index cannot be swapped:
+/// [`ShownLog::record`] takes one of each, and a bare number does not compile there.
+///
+/// ```compile_fail,E0308
+/// use visual_core::ImageIndex;
+/// use visual_host::ShownLog;
+///
+/// let mut log = ShownLog::new();
+/// log.record(1, ImageIndex(2));
+/// ```
+///
+/// Any number is a setup (one a log never made, or could not hold, is counted lost when an image
+/// names it), so a host turns the raw number it was given into one with [`Setup::from`].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Setup(u64);
+
+impl Setup {
+    /// The setup's number: 1 for the first, 0 for none.
+    #[must_use]
+    pub const fn number(self) -> u64 {
+        self.0
+    }
+
+    /// The setup after this one, saturating at 2⁶⁴ − 1, which no host reaches.
+    const fn next(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+}
+
+impl From<u64> for Setup {
+    fn from(number: u64) -> Self {
+        Self(number)
+    }
+}
+
 /// Images shown one after the other: every image from `first` to `last`, consecutive, at its
 /// context's rate and under its shutter, under one setup.
 ///
@@ -22,7 +60,7 @@ use visual_core::{ImageIndex, Instant, RenderContext};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Run {
     /// The setup the images were rendered under ([`ShownLog::set_up`]).
-    setup: u64,
+    setup: Setup,
     /// The context the images were rendered in: their setup's.
     context: RenderContext,
     /// The first image shown.
@@ -32,10 +70,10 @@ pub struct Run {
 }
 
 impl Run {
-    /// The setup the images were rendered under, its number ([`ShownLog::set_up`]), so that a
-    /// replay renders them with that setup's boxes and image size.
+    /// The setup the images were rendered under ([`ShownLog::set_up`]), so that a replay renders
+    /// them with that setup's boxes and image size.
     #[must_use]
-    pub const fn setup(&self) -> u64 {
+    pub const fn setup(&self) -> Setup {
         self.setup
     }
 
@@ -64,8 +102,40 @@ impl Run {
     }
 }
 
-/// Each setup a log holds: its number and the context it renders in, numbers increasing.
-type Contexts = Vec<(u64, RenderContext)>;
+/// An image shown ([`ShownLog::images`]): its setup, its context and its instant, what an
+/// offline render needs, with the setup's boxes and image size, to give its bits again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShownImage {
+    /// The setup it was rendered under.
+    setup: Setup,
+    /// The context it was rendered in: its setup's.
+    context: RenderContext,
+    /// Its instant.
+    at: Instant,
+}
+
+impl ShownImage {
+    /// The setup it was rendered under.
+    #[must_use]
+    pub const fn setup(&self) -> Setup {
+        self.setup
+    }
+
+    /// The context it was rendered in: its setup's.
+    #[must_use]
+    pub const fn context(&self) -> RenderContext {
+        self.context
+    }
+
+    /// Its instant.
+    #[must_use]
+    pub const fn at(&self) -> Instant {
+        self.at
+    }
+}
+
+/// Each setup a log holds and the context it renders in, setups increasing.
+type Contexts = Vec<(Setup, RenderContext)>;
 
 /// The images a live host showed, in order, as runs ([`Run`]), and its setups.
 ///
@@ -81,8 +151,7 @@ type Contexts = Vec<(u64, RenderContext)>;
 ///
 /// # Memory
 ///
-/// The log grows only when a run starts (an image that does not follow the last of the same
-/// setup, a held image included) or a setup is made, by a fallible reservation: an image or a
+/// The log grows only when a run starts ([`ShownLog::record`] says when) or a setup is made, by a fallible reservation: an image or a
 /// setup the memory cannot log is counted ([`ShownLog::lost`]), never a panic, so that a replay
 /// knows it is incomplete; and no run then spans the gap. A run takes 40 bytes and a setup 24:
 /// a host showing a held or dropped image at every refresh of a 240 Hz display logs at most 240
@@ -98,8 +167,8 @@ pub struct ShownLog {
     /// The images and setups shown that the memory could not log, or logged under a setup the
     /// log does not hold.
     lost: u64,
-    /// The number of the last setup ([`ShownLog::set_up`]); 0 before the first.
-    setups: u64,
+    /// The last setup ([`ShownLog::set_up`]); 0 before the first.
+    setup: Setup,
     /// Whether something was lost since the last run started: the next image then starts a run,
     /// so that no run spans what was lost.
     broken: bool,
@@ -119,14 +188,14 @@ impl ShownLog {
             runs: Vec::new(),
             contexts: Vec::new(),
             lost: 0,
-            setups: 0,
+            setup: Setup(0),
             broken: false,
         }
     }
 
-    /// Logs the next setup, which renders in `context`, and numbers it ([`ShownLog::setups`]): 1
-    /// for the first, each next one more (saturating at 2⁶⁴ − 1, which no host reaches). The
-    /// image size or the boxes may differ from here on, so no run spans two setups.
+    /// Logs the next setup, which renders in `context` ([`ShownLog::last_setup`], numbered as
+    /// [`Setup`] says). The image size or the boxes may differ from here on, so no run spans two
+    /// setups.
     pub fn set_up(&mut self, context: RenderContext) {
         self.set_up_with(context, |contexts| contexts.try_reserve(1));
     }
@@ -138,24 +207,24 @@ impl ShownLog {
         context: RenderContext,
         reserve: fn(&mut Contexts) -> Result<(), TryReserveError>,
     ) {
-        self.setups = self.setups.saturating_add(1);
+        self.setup = self.setup.next();
         match reserve(&mut self.contexts) {
-            Ok(()) => self.contexts.push((self.setups, context)),
+            Ok(()) => self.contexts.push((self.setup, context)),
             Err(_) => self.lose(),
         }
     }
 
-    /// The number of the last setup ([`ShownLog::set_up`]), 0 before the first: what a host
-    /// gives [`ShownLog::record`] for an image it renders now.
+    /// The last setup ([`ShownLog::set_up`]), 0 before the first: what a host gives
+    /// [`ShownLog::record`] for an image it renders now.
     #[must_use]
-    pub const fn setups(&self) -> u64 {
-        self.setups
+    pub const fn last_setup(&self) -> Setup {
+        self.setup
     }
 
     /// Logs image `index` as shown, rendered under setup `setup`: the last run grows when the
     /// image follows its last one under the same setup, nothing lost since, else a run starts.
     /// An image of a setup the log does not hold (never made, or lost) is counted lost.
-    pub fn record(&mut self, setup: u64, index: ImageIndex) {
+    pub fn record(&mut self, setup: Setup, index: ImageIndex) {
         self.record_with(setup, index, |runs| runs.try_reserve(1));
     }
 
@@ -163,13 +232,13 @@ impl ShownLog {
     /// tests refuse it, as a full memory would, which no test machine reaches otherwise.
     fn record_with(
         &mut self,
-        setup: u64,
+        setup: Setup,
         index: ImageIndex,
         reserve: fn(&mut Vec<Run>) -> Result<(), TryReserveError>,
     ) {
         let held = self
             .contexts
-            .binary_search_by_key(&setup, |&(number, _)| number)
+            .binary_search_by_key(&setup, |&(held, _)| held)
             .ok()
             .and_then(|found| self.contexts.get(found));
         let Some(&(_, context)) = held else {
@@ -225,13 +294,12 @@ impl ShownLog {
         self.lost
     }
 
-    /// Each image shown since the last drain, in order: its setup ([`Run::setup`]), its context
-    /// and its instant, what an offline render needs, with the setup's boxes and image size, to
-    /// give its bits again.
-    pub fn shown(&self) -> impl Iterator<Item = (u64, RenderContext, Instant)> {
+    /// Each image shown since the last drain, in order ([`ShownImage`]).
+    pub fn images(&self) -> impl Iterator<Item = ShownImage> {
         self.runs.iter().flat_map(|run| {
             let (setup, context) = (run.setup, run.context);
-            run.instants().map(move |at| (setup, context, at))
+            run.instants()
+                .map(move |at| ShownImage { setup, context, at })
         })
     }
 }

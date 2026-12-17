@@ -10,7 +10,7 @@ use visual_core::{
 };
 use visual_hash::hash_live_sequence;
 
-use crate::log::ShownLog;
+use crate::log::{Setup, ShownLog};
 
 /// A WGSL shader of the library, which a GPU host compiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -164,7 +164,7 @@ impl fmt::Write for Message {
 /// image ready on the side: its fallback renders into the output's own image
 /// (`spec/visual-design.md`, section 16; roadmap #35 step 28).
 #[derive(Debug)]
-struct Shown {
+struct Prepared {
     /// The square.
     square: Square,
     /// The setup's image rate: the square renders in its live context, its shutter closed, which
@@ -176,7 +176,7 @@ struct Shown {
     display: DisplayImage,
 }
 
-impl Shown {
+impl Prepared {
     /// `square` with an image and a display image of `size`.
     ///
     /// # Errors
@@ -186,7 +186,7 @@ impl Shown {
         Self::try_new_with(square, rate, size, Image::try_new, DisplayImage::try_new)
     }
 
-    /// [`Shown::try_new`], its image allocated by `image` and its display image by
+    /// [`Prepared::try_new`], its image allocated by `image` and its display image by
     /// `display`: the seam through which a test refuses each allocation.
     ///
     /// # Errors
@@ -214,7 +214,7 @@ impl Shown {
         RenderContext::live(self.rate)
     }
 
-    /// Renders image `index` into the image, in [`Shown::context`].
+    /// Renders image `index` into the image, in [`Prepared::context`].
     fn render(&mut self, index: ImageIndex) {
         let context = self.context();
         self.square
@@ -226,7 +226,7 @@ impl Shown {
 #[derive(Debug)]
 pub struct View {
     /// The square, its image and its display image, once set up.
-    shown: Option<Shown>,
+    prepared: Option<Prepared>,
     /// The bytes of the last image hash computed.
     hash: [u8; 32],
     /// The last placement asked for: left, right, top, bottom, in subpixel units.
@@ -254,7 +254,7 @@ impl View {
     /// cargo-mutants never mutates a function named `new`.
     const fn empty() -> Self {
         Self {
-            shown: None,
+            prepared: None,
             hash: [0; 32],
             placed: [0; 4],
             message: Message::EMPTY,
@@ -275,8 +275,8 @@ impl View {
     /// if the memory cannot even hold it again, every call then refused until a setup
     /// succeeds.
     ///
-    /// Each setup that succeeds is logged ([`ShownLog::set_up`]) and numbered, 1 for the first:
-    /// the number [`ShownLog::setups`] gives a host for the images it renders until the next.
+    /// Each setup that succeeds is logged ([`ShownLog::set_up`]) and numbered as [`Setup`] says:
+    /// the number [`ShownLog::last_setup`] gives a host for the images it renders until the next.
     /// A refused setup is not numbered: the square set up again keeps the number it had.
     pub fn setup(
         &mut self,
@@ -286,10 +286,10 @@ impl View {
         side: u32,
         cycle: (u32, u32),
     ) -> Result<(), SetupError> {
-        self.setup_with(width, height, rate, side, cycle, Shown::try_new)
+        self.setup_with(width, height, rate, side, cycle, Prepared::try_new)
     }
 
-    /// [`View::setup`], its images allocated by `make` ([`Shown::try_new`]): the seam
+    /// [`View::setup`], its images allocated by `make` ([`Prepared::try_new`]): the seam
     /// through which the tests refuse an allocation, as a memory full would, which no test
     /// machine reaches otherwise (the largest image fits in its memory).
     ///
@@ -304,31 +304,31 @@ impl View {
         rate: (u32, u32),
         side: u32,
         cycle: (u32, u32),
-        make: fn(Square, ImageRate, ImageSize) -> Result<Shown, VisualError>,
+        make: fn(Square, ImageRate, ImageSize) -> Result<Prepared, VisualError>,
     ) -> Result<(), SetupError> {
         // The images replaced are released before the next ones are allocated, so that the
         // two sets are never held at once; a refusal, a value or images the memory cannot
         // hold, sets the previous square up again, at its size, in the memory just freed.
         let previous = self
-            .shown
+            .prepared
             .take()
-            .map(|shown| (shown.square, shown.rate, shown.image.size()));
+            .map(|prepared| (prepared.square, prepared.rate, prepared.image.size()));
         let checked = Self::checked(width, height, rate, side, cycle).and_then(
             |(square, checked_rate, image_size)| {
                 make(square, checked_rate, image_size).map_err(SetupError::Size)
             },
         );
         match checked {
-            Ok(shown) => {
+            Ok(prepared) => {
                 // Another square or size from here on: the log numbers this setup, and no run
                 // spans it.
-                self.log.set_up(shown.context());
-                self.shown = Some(shown);
+                self.log.set_up(prepared.context());
+                self.prepared = Some(prepared);
                 self.message = Message::EMPTY;
                 Ok(())
             }
             Err(error) => {
-                self.shown =
+                self.prepared =
                     previous.and_then(|(square, kept, size)| make(square, kept, size).ok());
                 self.message = Message::of(error);
                 Err(error)
@@ -362,27 +362,27 @@ impl View {
     /// The number of values of an image: width × height × 4; 0 when no square is set up.
     #[must_use]
     pub fn render_len(&self) -> usize {
-        self.shown
+        self.prepared
             .as_ref()
-            .map_or(0, |shown| shown.image.values().len())
+            .map_or(0, |prepared| prepared.image.values().len())
     }
 
     /// The number of bytes of an image encoded for display: width × height × 4; 0 when no
     /// square is set up.
     #[must_use]
     pub fn display_len(&self) -> usize {
-        self.shown
+        self.prepared
             .as_ref()
-            .map_or(0, |shown| shown.display.bytes().len())
+            .map_or(0, |prepared| prepared.display.bytes().len())
     }
 
     /// Renders image `index` and returns its values (four per pixel, row by row from the
     /// top); empty when no square is set up.
     pub fn render(&mut self, index: u64) -> &[f32] {
-        match &mut self.shown {
-            Some(shown) => {
-                shown.render(ImageIndex(index));
-                shown.image.values()
+        match &mut self.prepared {
+            Some(prepared) => {
+                prepared.render(ImageIndex(index));
+                prepared.image.values()
             }
             None => &[],
         }
@@ -392,13 +392,13 @@ impl View {
     /// 8-bit sRGB color then straight alpha, row by row from the top, as a canvas holds
     /// them; empty when no square is set up.
     pub fn display(&mut self, index: u64) -> &[u8] {
-        match &mut self.shown {
-            Some(shown) => {
-                shown.render(ImageIndex(index));
-                // Of one size by construction (`Shown::try_new`): the encoding never
+        match &mut self.prepared {
+            Some(prepared) => {
+                prepared.render(ImageIndex(index));
+                // Of one size by construction (`Prepared::try_new`): the encoding never
                 // refuses them, and the bytes are those of this image.
-                match shown.display.encode(&shown.image) {
-                    Ok(()) | Err(_) => shown.display.bytes(),
+                match prepared.display.encode(&prepared.image) {
+                    Ok(()) | Err(_) => prepared.display.bytes(),
                 }
             }
             None => &[],
@@ -409,24 +409,24 @@ impl View {
     /// left, right, top and bottom edges in subpixel units, exact; `None` when no square is
     /// set up.
     pub fn placement(&mut self, index: u64) -> Option<&[u32; 4]> {
-        let shown = self.shown.as_ref()?;
-        let at = shown.context().instant_of(ImageIndex(index));
-        let placed = shown.square.placement_at(at, shown.image.size());
+        let prepared = self.prepared.as_ref()?;
+        let at = prepared.context().instant_of(ImageIndex(index));
+        let placed = prepared.square.placement_at(at, prepared.image.size());
         self.placed = [placed.left(), placed.right(), placed.top(), placed.bottom()];
         Some(&self.placed)
     }
 
     /// Logs image `index` as shown, rendered under setup `setup` (`spec/visual-design.md`,
-    /// section 11): a host reads the setup's number ([`ShownLog::setups`]) when it renders an
+    /// section 11): a host reads the setup's number ([`ShownLog::last_setup`]) when it renders an
     /// image, and calls this when the image reaches the screen, so that an offline render of
     /// the log gives the images shown, bit for bit, an image rendered ahead of a setup included.
     /// An image of a setup the log does not hold (0, before any, or one the memory could not
     /// log) is counted lost ([`ShownLog::lost`]).
-    pub fn shown(&mut self, setup: u64, index: u64) {
-        self.log.record(setup, ImageIndex(index));
+    pub fn log_shown(&mut self, setup: u64, index: u64) {
+        self.log.record(Setup::from(setup), ImageIndex(index));
     }
 
-    /// The images logged as shown ([`View::shown`]), in order.
+    /// The images logged as shown ([`View::log_shown`]), in order.
     #[must_use]
     pub const fn log(&self) -> &ShownLog {
         &self.log
@@ -438,11 +438,16 @@ impl View {
     /// that could pass for a hash.
     pub fn hash(&mut self, first: u64, count: u64) -> Option<&[u8; 32]> {
         let range = ImageRange::new(ImageIndex(first), count).ok()?;
-        let shown = self.shown.as_mut()?;
+        let prepared = self.prepared.as_mut()?;
         // The live sequence cannot refuse: `None` is the answer for no square or no such range
         // only.
-        self.hash =
-            hash_live_sequence(&mut shown.square, shown.rate, range, &mut shown.image).bytes();
+        self.hash = hash_live_sequence(
+            &mut prepared.square,
+            prepared.rate,
+            range,
+            &mut prepared.image,
+        )
+        .bytes();
         Some(&self.hash)
     }
 }

@@ -19,6 +19,7 @@ use visual_hash::{ImageHasher, hash_sequence};
 use visual_testkit::heap_operations_during;
 
 use super::{SetupError, ShaderKind, View, image_index, shader};
+use crate::ShownLog;
 
 /// The square every test sets up: 7 × 5 images at 24000/1001 images per second, a side
 /// of 0.6 of the height, a sweep every 1.001 s.
@@ -483,7 +484,7 @@ fn no_memory(
     _square: Square,
     _rate: ImageRate,
     size: ImageSize,
-) -> Result<super::Shown, VisualError> {
+) -> Result<super::Prepared, VisualError> {
     Err(VisualError::OutOfMemory {
         width: size.width(),
         height: size.height(),
@@ -498,7 +499,7 @@ fn six_pixels(
     square: Square,
     rate: ImageRate,
     size: ImageSize,
-) -> Result<super::Shown, VisualError> {
+) -> Result<super::Prepared, VisualError> {
     if size.pixels() > 6 {
         return Err(VisualError::OutOfMemory {
             width: size.width(),
@@ -506,7 +507,7 @@ fn six_pixels(
             of: Holding::DisplayEncoding,
         });
     }
-    super::Shown::try_new(square, rate, size)
+    super::Prepared::try_new(square, rate, size)
 }
 
 /// What a view shows of its square at image 1: its placement, the hash of that image and
@@ -618,18 +619,18 @@ fn sets_up_a_square_only_when_both_its_images_are_allocated() {
     let no_image = |asked| Err(refused(asked, Holding::Image));
     let no_display = |asked| Err(refused(asked, Holding::DisplayEncoding));
     assert_eq!(
-        super::Shown::try_new_with(square(), direct().2, size, no_image, no_display).map(|_| ()),
+        super::Prepared::try_new_with(square(), direct().2, size, no_image, no_display).map(|_| ()),
         Err(refused(size, Holding::Image)),
         "the image first"
     );
     assert_eq!(
-        super::Shown::try_new_with(square(), direct().2, size, Image::try_new, no_display)
+        super::Prepared::try_new_with(square(), direct().2, size, Image::try_new, no_display)
             .map(|_| ()),
         Err(refused(size, Holding::DisplayEncoding)),
         "then its display encoding"
     );
     assert_eq!(
-        super::Shown::try_new_with(
+        super::Prepared::try_new_with(
             square(),
             direct().2,
             size,
@@ -654,7 +655,7 @@ fn set_up_with(view: &mut View, terms: Terms) -> bool {
 /// Renders image `index` live on `view`, under its current setup, and returns the setup's
 /// number and the bits rendered: what a host holds until the image reaches the screen.
 fn render_live(view: &mut View, index: u64) -> (u64, Vec<u32>) {
-    let setup = view.log().setups();
+    let setup = view.log().last_setup().number();
     let bits = view
         .render(index)
         .iter()
@@ -670,7 +671,7 @@ fn show_live(view: &mut View, indices: &[u64]) -> Vec<Vec<u32>> {
         .iter()
         .map(|&index| {
             let (setup, bits) = render_live(view, index);
-            view.shown(setup, index);
+            view.log_shown(setup, index);
             bits
         })
         .collect()
@@ -681,9 +682,9 @@ fn show_live(view: &mut View, indices: &[u64]) -> Vec<Vec<u32>> {
 /// the bits of each, in order.
 fn replay(view: &View, setups: &[Terms]) -> Vec<Vec<u32>> {
     view.log()
-        .shown()
-        .map(|(setup, context, at)| {
-            let ((width, height), _, side, cycle) = *usize::try_from(setup)
+        .images()
+        .map(|shown| {
+            let ((width, height), _, side, cycle) = *usize::try_from(shown.setup().number())
                 .ok()
                 .and_then(|after| after.checked_sub(1))
                 .and_then(|slot| setups.get(slot))
@@ -692,7 +693,7 @@ fn replay(view: &View, setups: &[Terms]) -> Vec<Vec<u32>> {
             let mut square = Square::new(side, cycle).expect("a valid side");
             let image_size = ImageSize::new(width, height).expect("a valid size");
             let mut image = Image::try_new(image_size).expect("room for the image");
-            square.render(at, &context, &mut image);
+            square.render(shown.at(), &shown.context(), &mut image);
             image.values().iter().map(|value| value.to_bits()).collect()
         })
         .collect()
@@ -720,6 +721,13 @@ fn expected_shown(setups: &[Terms], shown: &[(u64, u64)]) -> Vec<(u64, RenderCon
         .collect()
 }
 
+/// Each image of `log` as its setup's number, its context and its instant, in order.
+fn triples(log: &ShownLog) -> Vec<(u64, RenderContext, Instant)> {
+    log.images()
+        .map(|shown| (shown.setup().number(), shown.context(), shown.at()))
+        .collect()
+}
+
 #[test]
 fn replays_a_live_session_from_its_log_bit_for_bit() {
     let mut view = View::new();
@@ -727,7 +735,7 @@ fn replays_a_live_session_from_its_log_bit_for_bit() {
     let faster: Terms = ((7, 5), (60, 1), 39_322, (1001, 1000));
     let other: Terms = ((9, 4), (60, 1), 1000, (7, 3));
     // Before any setup, an image shown is of no setup the log holds: counted lost.
-    view.shown(view.log().setups(), 3);
+    view.log_shown(view.log().last_setup().number(), 3);
     assert_eq!(
         (view.log().runs().len(), view.log().lost()),
         (0, 1),
@@ -740,7 +748,7 @@ fn replays_a_live_session_from_its_log_bit_for_bit() {
     // before the setup and reaches the screen after it, under the setup that rendered it.
     let (ahead, bits) = render_live(&mut view, 15);
     assert!(set_up_with(&mut view, faster), "valid values");
-    view.shown(ahead, 15);
+    view.log_shown(ahead, 15);
     live.push(bits);
     live.extend(show_live(&mut view, &[13, 14, 0]));
     // Another side, size and cycle at the same rate, from the image that follows: a run of
@@ -761,7 +769,7 @@ fn replays_a_live_session_from_its_log_bit_for_bit() {
         .log()
         .runs()
         .iter()
-        .map(|run| (run.setup(), run.first().0, run.last().0))
+        .map(|run| (run.setup().number(), run.first().0, run.last().0))
         .collect();
     assert_eq!(
         runs,
@@ -796,7 +804,7 @@ fn replays_a_live_session_from_its_log_bit_for_bit() {
     ];
     let setups = [first, faster, other];
     assert_eq!(
-        view.log().shown().collect::<Vec<_>>(),
+        triples(view.log()),
         expected_shown(&setups, &shown),
         "each image's setup, context and instant"
     );
@@ -829,18 +837,18 @@ fn replays_any_session_from_its_log_bit_for_bit() {
         let mut live: Vec<Vec<u32>> = Vec::new();
         let mut shown: Vec<(u64, u64)> = Vec::new();
         for (terms, ahead, stretches) in segments {
-            let before = view.log().setups();
+            let before = view.log().last_setup().number();
             let rendered_ahead = ahead
                 .filter(|_| before > 0)
                 .map(|index| (index, render_live(&mut view, index)));
             visual_testkit::proptest::prop_assert!(set_up_with(&mut view, terms), "valid values");
             setups.push(terms);
             if let Some((index, (setup, bits))) = rendered_ahead {
-                view.shown(setup, index);
+                view.log_shown(setup, index);
                 live.push(bits);
                 shown.push((setup, index));
             }
-            let setup = view.log().setups();
+            let setup = view.log().last_setup().number();
             for (start, length, holds) in stretches {
                 let last = start.saturating_add(length.saturating_sub(1));
                 let indices: Vec<u64> = (start..=last).chain((0..holds).map(|_| last)).collect();
@@ -849,7 +857,7 @@ fn replays_any_session_from_its_log_bit_for_bit() {
             }
         }
         visual_testkit::proptest::prop_assert_eq!(
-            view.log().shown().collect::<Vec<_>>(),
+            triples(view.log()),
             expected_shown(&setups, &shown)
         );
         visual_testkit::proptest::prop_assert_eq!(view.log().lost(), 0);
@@ -863,10 +871,10 @@ fn replays_any_session_from_its_log_bit_for_bit() {
 fn logs_a_shown_image_without_the_heap_while_it_follows_the_last() {
     let mut view = View::new();
     assert!(set_up(&mut view), "valid values");
-    view.shown(1, 40);
+    view.log_shown(1, 40);
     let ((), operations) = heap_operations_during(|| {
         for index in 41..=100 {
-            view.shown(1, index);
+            view.log_shown(1, index);
         }
     })
     .expect("the counting allocator is installed");

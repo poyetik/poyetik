@@ -6,7 +6,7 @@
 //! any values for display, into buffers it reserves on the heap, fallibly, at each
 //! [`Encoding::values`], never while it encodes; and [`shader`] gives the library's WGSL
 //! shaders by their kind ([`ShaderKind`]), for a GPU drawing the square or encoding for display;
-//! and [`ShownLog`] logs the images a host says it showed ([`View::shown`]), each under the
+//! and [`ShownLog`] logs the images a host says it showed ([`View::log_shown`]), each under the
 //! setup that rendered it, with their instants, so that an offline render gives them again,
 //! bit for bit.
 //!
@@ -28,7 +28,7 @@ mod log;
 mod view;
 
 pub use encoding::Encoding;
-pub use log::{Run, ShownLog};
+pub use log::{Run, Setup, ShownImage, ShownLog};
 pub use view::{SetupError, ShaderKind, View, image_index, shader};
 
 #[cfg(test)]

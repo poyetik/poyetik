@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use visual_core::{ImageIndex, ImageRate, Instant, RenderContext, Shutter};
 use visual_testkit::heap_operations_during;
 
-use super::{Run, ShownLog};
+use super::{Run, Setup, ShownLog};
 
 /// The live context of `numerator / denominator` images per second.
 fn live(numerator: u32, denominator: u32) -> RenderContext {
@@ -33,7 +33,7 @@ fn refuse(_: &mut Vec<Run>) -> Result<(), TryReserveError> {
 }
 
 /// Refuses a setup's room, as a full memory would.
-fn refuse_setup(_: &mut Vec<(u64, RenderContext)>) -> Result<(), TryReserveError> {
+fn refuse_setup(_: &mut Vec<(Setup, RenderContext)>) -> Result<(), TryReserveError> {
     Vec::<u8>::new().try_reserve(usize::MAX)
 }
 
@@ -49,11 +49,11 @@ fn holds_nothing_when_new() {
     let log = ShownLog::new();
     assert_eq!(log, ShownLog::default(), "the default");
     assert_eq!(
-        (log.runs(), log.lost(), log.setups()),
+        (log.runs(), log.lost(), log.last_setup().number()),
         (&[][..], 0, 0),
         "nothing logged"
     );
-    assert_eq!(log.shown().count(), 0, "nothing shown");
+    assert_eq!(log.images().count(), 0, "nothing shown");
 }
 
 #[test]
@@ -62,7 +62,7 @@ fn keeps_one_run_per_stretch_of_consecutive_images() {
     let mut log = set_up_in(ntsc);
     // A stretch, a dropped image, a held one, a seek back.
     for index in [5, 6, 7, 9, 9, 3, 4] {
-        log.record(1, ImageIndex(index));
+        log.record(Setup::from(1), ImageIndex(index));
     }
     assert_eq!(
         spans(&log),
@@ -72,7 +72,7 @@ fn keeps_one_run_per_stretch_of_consecutive_images() {
     assert!(
         log.runs()
             .iter()
-            .all(|run| (run.setup(), run.context()) == (1, ntsc)),
+            .all(|run| (run.setup().number(), run.context()) == (1, ntsc)),
         "each run's setup and context"
     );
     assert_eq!(log.lost(), 0, "nothing lost");
@@ -82,7 +82,7 @@ fn keeps_one_run_per_stretch_of_consecutive_images() {
 fn starts_a_run_after_the_last_index() {
     let mut log = set_up_in(live(1, 1));
     for index in [u64::MAX - 1, u64::MAX, 0, 1] {
-        log.record(1, ImageIndex(index));
+        log.record(Setup::from(1), ImageIndex(index));
     }
     assert_eq!(
         spans(&log),
@@ -102,7 +102,7 @@ fn gives_each_image_shown_its_setup_context_and_instant_in_order() {
     log.set_up(fast);
     let shown = [(1, 2), (1, 3), (1, 3), (2, 999), (2, 1000), (1, 4), (1, 0)];
     for (setup, index) in shown {
-        log.record(setup, ImageIndex(index));
+        log.record(Setup::from(setup), ImageIndex(index));
     }
     let expected: Vec<(u64, RenderContext, Instant)> = shown
         .iter()
@@ -115,7 +115,11 @@ fn gives_each_image_shown_its_setup_context_and_instant_in_order() {
             )
         })
         .collect();
-    assert_eq!(log.shown().collect::<Vec<_>>(), expected, "in order");
+    let images: Vec<(u64, RenderContext, Instant)> = log
+        .images()
+        .map(|image| (image.setup().number(), image.context(), image.at()))
+        .collect();
+    assert_eq!(images, expected, "in order");
     let run = log.runs().first().expect("a run");
     assert_eq!(
         run.instants().collect::<Vec<_>>(),
@@ -132,74 +136,81 @@ fn logs_an_image_rendered_before_a_setup_under_its_own_setup() {
     let first = live(60, 1);
     let second = live(24_000, 1001);
     let mut log = set_up_in(first);
-    log.record(1, ImageIndex(4));
+    log.record(Setup::from(1), ImageIndex(4));
     log.set_up(second);
     // Image 5, rendered under the first setup, reaches the screen after the second.
-    log.record(1, ImageIndex(5));
-    log.record(2, ImageIndex(6));
-    log.record(2, ImageIndex(7));
+    log.record(Setup::from(1), ImageIndex(5));
+    log.record(Setup::from(2), ImageIndex(6));
+    log.record(Setup::from(2), ImageIndex(7));
     let runs: Vec<(u64, RenderContext, u64, u64)> = log
         .runs()
         .iter()
-        .map(|run| (run.setup(), run.context(), run.first().0, run.last().0))
+        .map(|run| {
+            (
+                run.setup().number(),
+                run.context(),
+                run.first().0,
+                run.last().0,
+            )
+        })
         .collect();
     assert_eq!(
         runs,
         vec![(1, first, 4, 5), (2, second, 6, 7)],
         "each image under the setup that rendered it"
     );
-    assert_eq!(log.setups(), 2, "two setups");
+    assert_eq!(log.last_setup().number(), 2, "two setups");
 }
 
 #[test]
 fn starts_a_run_at_each_setup() {
     let context = live(60, 1);
     let mut log = set_up_in(context);
-    log.record(1, ImageIndex(4));
+    log.record(Setup::from(1), ImageIndex(4));
     log.set_up(context);
-    log.record(2, ImageIndex(5));
-    log.record(2, ImageIndex(6));
+    log.record(Setup::from(2), ImageIndex(5));
+    log.record(Setup::from(2), ImageIndex(6));
     log.set_up(context);
     log.set_up(context);
-    log.record(4, ImageIndex(7));
+    log.record(Setup::from(4), ImageIndex(7));
     assert_eq!(spans(&log), vec![(4, 4), (5, 6), (7, 7)], "a run per setup");
-    let setups: Vec<u64> = log.runs().iter().map(Run::setup).collect();
+    let setups: Vec<u64> = log.runs().iter().map(|run| run.setup().number()).collect();
     assert_eq!(setups, vec![1, 2, 4], "each run's setup");
-    let shown: Vec<u64> = log.shown().map(|(setup, _, _)| setup).collect();
+    let shown: Vec<u64> = log.images().map(|image| image.setup().number()).collect();
     assert_eq!(shown, vec![1, 2, 2, 4], "each image's setup");
 }
 
 #[test]
 fn counts_an_image_of_a_setup_it_does_not_hold() {
     let mut log = ShownLog::new();
-    log.record(0, ImageIndex(1));
+    log.record(Setup::from(0), ImageIndex(1));
     assert_eq!((spans(&log), log.lost()), (vec![], 1), "before any setup");
     log.set_up(live(30, 1));
-    log.record(1, ImageIndex(2));
-    log.record(2, ImageIndex(3));
+    log.record(Setup::from(1), ImageIndex(2));
+    log.record(Setup::from(2), ImageIndex(3));
     assert_eq!(
         (spans(&log), log.lost()),
         (vec![(2, 2)], 2),
         "a setup not made"
     );
     // Lost in between: image 3 of setup 1 starts a run rather than claim it followed image 2.
-    log.record(1, ImageIndex(3));
+    log.record(Setup::from(1), ImageIndex(3));
     assert_eq!(spans(&log), vec![(2, 2), (3, 3)], "no run across a loss");
 }
 
 #[test]
 fn counts_an_image_the_memory_cannot_log_and_spans_no_gap() {
     let mut log = set_up_in(live(30, 1));
-    log.record(1, ImageIndex(1));
+    log.record(Setup::from(1), ImageIndex(1));
     // A run that grows needs no room; one that starts does.
-    log.record_with(1, ImageIndex(2), refuse);
-    log.record_with(1, ImageIndex(7), refuse);
-    log.record_with(1, ImageIndex(9), refuse);
+    log.record_with(Setup::from(1), ImageIndex(2), refuse);
+    log.record_with(Setup::from(1), ImageIndex(7), refuse);
+    log.record_with(Setup::from(1), ImageIndex(9), refuse);
     assert_eq!(spans(&log), vec![(1, 2)], "the runs logged");
     assert_eq!(log.lost(), 2, "the images lost");
     // Image 3 follows image 2, but images were lost in between: it starts a run.
-    log.record(1, ImageIndex(3));
-    log.record(1, ImageIndex(4));
+    log.record(Setup::from(1), ImageIndex(3));
+    log.record(Setup::from(1), ImageIndex(4));
     assert_eq!(spans(&log), vec![(1, 2), (3, 4)], "no run across a loss");
 }
 
@@ -207,21 +218,21 @@ fn counts_an_image_the_memory_cannot_log_and_spans_no_gap() {
 fn counts_a_setup_the_memory_cannot_log_and_its_images() {
     let context = live(30, 1);
     let mut log = set_up_in(context);
-    log.record(1, ImageIndex(1));
+    log.record(Setup::from(1), ImageIndex(1));
     log.set_up_with(context, refuse_setup);
     assert_eq!(
-        (log.setups(), log.lost()),
+        (log.last_setup().number(), log.lost()),
         (2, 1),
         "the setup numbered, lost"
     );
-    log.record(2, ImageIndex(2));
+    log.record(Setup::from(2), ImageIndex(2));
     assert_eq!(
         (spans(&log), log.lost()),
         (vec![(1, 1)], 2),
         "its image lost"
     );
     log.set_up(context);
-    log.record(3, ImageIndex(3));
+    log.record(Setup::from(3), ImageIndex(3));
     assert_eq!(spans(&log), vec![(1, 1), (3, 3)], "logging goes on");
 }
 
@@ -230,7 +241,7 @@ fn drains_the_runs_in_order_and_logs_the_next_without_the_heap() {
     let context = live(60, 1);
     let mut log = set_up_in(context);
     for index in [0, 1, 5, 9, 9, 2] {
-        log.record(1, ImageIndex(index));
+        log.record(Setup::from(1), ImageIndex(index));
     }
     let drained: Vec<(u64, u64)> = log
         .drain()
@@ -245,7 +256,7 @@ fn drains_the_runs_in_order_and_logs_the_next_without_the_heap() {
     // Image 3 follows image 2, drained: it starts a run, in the room the drained runs left.
     let ((), operations) = heap_operations_during(|| {
         for index in [3, 4, 8, 8, 1] {
-            log.record(1, ImageIndex(index));
+            log.record(Setup::from(1), ImageIndex(index));
         }
     })
     .expect("the counting allocator is installed");
@@ -256,13 +267,32 @@ fn drains_the_runs_in_order_and_logs_the_next_without_the_heap() {
 #[test]
 fn grows_a_run_without_the_heap() {
     let mut log = set_up_in(live(60, 1));
-    log.record(1, ImageIndex(0));
+    log.record(Setup::from(1), ImageIndex(0));
     let ((), operations) = heap_operations_during(|| {
         for index in 1..=1000 {
-            log.record(1, ImageIndex(index));
+            log.record(Setup::from(1), ImageIndex(index));
         }
     })
     .expect("the counting allocator is installed");
     assert_eq!(operations, 0, "a thousand images in one run");
     assert_eq!(spans(&log), vec![(0, 1000)], "one run");
+}
+
+#[test]
+fn numbers_each_setup_after_the_last_and_saturates() {
+    assert_eq!(Setup::default().number(), 0, "none");
+    assert_eq!(
+        Setup::from(0).next(),
+        Setup::from(1),
+        "the first after none"
+    );
+    assert_eq!(Setup::from(41).next().number(), 42, "the next");
+    assert_eq!(
+        Setup::from(u64::MAX).next(),
+        Setup::from(u64::MAX),
+        "the last stays"
+    );
+    let mut log = ShownLog::new();
+    log.set_up(live(30, 1));
+    assert_eq!(log.last_setup(), Setup::from(1), "a log's first setup is 1");
 }
