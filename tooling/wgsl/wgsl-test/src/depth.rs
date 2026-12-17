@@ -72,11 +72,9 @@ impl Depth {
     /// which naga's tree does not tell from `else if` and the scan bounds by its braces.
     #[must_use]
     pub const fn branches(self) -> u32 {
-        let links = match self.0.checked_div(4) {
-            Some(links) => links,
-            None => 0,
-        };
-        links.saturating_add(1).saturating_add(BRACES)
+        links_within(self.0)
+            .saturating_add(1)
+            .saturating_add(BRACES)
     }
 
     /// The most stack naga's thread is given for a source within this depth, in bytes: the
@@ -171,8 +169,36 @@ pub(crate) const STACK_PER_LEVEL: usize = 64 * 1024;
 /// 25,693 bytes within half of a level.
 pub(crate) const WEIGHT_EXPRESSION: u32 = 1;
 
-/// The levels one of the four levels of a link of `else if` counts for: one, a link's
-/// 40,495 bytes about 10.1 KB a level.
+/// The levels of a link of `else if`: four, the ratio of a depth to the longest chain it
+/// allows ([`links_within`]), so that a chain at its limit counts the depth's levels.
+pub(crate) const LEVELS_A_LINK: u32 = 4;
+
+/// The longest chain of `else if` a source within `depth` may hold: a [`LEVELS_A_LINK`]th
+/// of it, rounded down.
+pub(crate) const fn links_within(depth: u32) -> u32 {
+    depth / LEVELS_A_LINK
+}
+
+/// The levels of stack constructs reach, the one weighing of [`scan`] and of
+/// [`Stack::ceiling`]: an `expression` of so many levels, a chain of so many `links` of
+/// `else if` at [`LEVELS_A_LINK`] levels each, so many `braces` open and so many
+/// declarations (`declared`), each times its weight, added, as one source may nest them all
+/// (an expression inside a chain inside braces). Each is within the depth, so that the sum is
+/// within about three times it, far from `u32::MAX`.
+pub(crate) const fn weighed(expression: u32, links: u32, braces: u32, declared: u32) -> u32 {
+    expression
+        .saturating_mul(WEIGHT_EXPRESSION)
+        .saturating_add(
+            links
+                .saturating_mul(LEVELS_A_LINK)
+                .saturating_mul(WEIGHT_LINK_LEVEL),
+        )
+        .saturating_add(braces.saturating_mul(WEIGHT_BRACE))
+        .saturating_add(declared.saturating_mul(WEIGHT_DECLARATION))
+}
+
+/// The levels one of the [`LEVELS_A_LINK`] levels of a link of `else if` counts for: one,
+/// a link's 40,495 bytes about 10.1 KB a level.
 pub(crate) const WEIGHT_LINK_LEVEL: u32 = 1;
 
 /// The levels a brace open counts for: two, its 40,501 bytes more than half a level (a
@@ -208,21 +234,11 @@ impl Stack {
     }
 
     /// The most levels a source within `depth` reaches, each construct at its limit at once,
-    /// as [`scan`] counts and weighs them: its deepest expression and its declarations, each
-    /// at most `depth`, four levels a link of a chain of `else if` of at most a quarter of
-    /// it, and [`BRACES`] braces; at least [`FLOOR`].
+    /// weighed as [`scan`] weighs what it read ([`weighed`]): its deepest expression and its
+    /// declarations, each at most `depth`, a chain of `else if` of at most
+    /// [`links_within`] `depth`, and [`BRACES`] braces; at least [`FLOOR`].
     pub(crate) fn ceiling(depth: u32) -> Self {
-        Self::of(
-            depth
-                .saturating_mul(WEIGHT_EXPRESSION)
-                .saturating_add(
-                    (depth / 4)
-                        .saturating_mul(4)
-                        .saturating_mul(WEIGHT_LINK_LEVEL),
-                )
-                .saturating_add(BRACES.saturating_mul(WEIGHT_BRACE))
-                .saturating_add(depth.saturating_mul(WEIGHT_DECLARATION)),
-        )
+        Self::of(weighed(depth, links_within(depth), BRACES, depth))
     }
 
     /// In bytes: 64 KiB a level, as many as `usize` holds.
@@ -579,7 +595,7 @@ impl Counts {
     fn new(depth: u32) -> Self {
         Self {
             depth,
-            else_ifs: depth / 4,
+            else_ifs: links_within(depth),
             top: Bracket::default(),
             brackets: Vec::new(),
             below: 0,
@@ -591,23 +607,15 @@ impl Counts {
         }
     }
 
-    /// The levels of stack the source read so far reaches: its deepest expression, four
-    /// levels a link of its longest chain of `else if` (the limit's own ratio), its braces and
-    /// its declarations, each times its weight, added, as one source may nest them all
-    /// (an expression inside a chain inside braces). Each is within the depth, so that the
-    /// sum is within about three times it, far from `u32::MAX`.
+    /// The levels of stack the source read so far reaches ([`weighed`]): its deepest
+    /// expression, its longest chain of `else if`, its most braces open and its declarations.
     const fn reached(&self) -> u32 {
-        self.most
-            .expression
-            .saturating_mul(WEIGHT_EXPRESSION)
-            .saturating_add(
-                self.most
-                    .links
-                    .saturating_mul(4)
-                    .saturating_mul(WEIGHT_LINK_LEVEL),
-            )
-            .saturating_add(self.most.braces.saturating_mul(WEIGHT_BRACE))
-            .saturating_add(self.declared.saturating_mul(WEIGHT_DECLARATION))
+        weighed(
+            self.most.expression,
+            self.most.links,
+            self.most.braces,
+            self.declared,
+        )
     }
 
     /// Counts `token`, at byte `at`, which follows `previous`, the token before it.

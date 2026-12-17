@@ -546,6 +546,66 @@ fn gives_a_depth_the_stack_of_every_limit_at_once() {
     );
 }
 
+/// A source at every limit of `depth` at once, with `more` of each construct past it: `depth`
+/// declarations (`f` and constants), an expression of `depth` levels (one an operator), a
+/// chain of a quarter of `depth` links of `else if`, and naga's 127 braces open at once
+/// (`f`'s body, 125 blocks and the chain's own block).
+fn at_every_limit(depth: usize, more: [usize; 4]) -> String {
+    let [expression, declarations, links, braces] = more;
+    let mut source = String::new();
+    for index in 1..depth.saturating_add(declarations) {
+        writeln!(source, "const c{index} = 1u;").expect("written");
+    }
+    source.push_str("fn f() { ");
+    source.push_str(&"{ ".repeat(braces.saturating_add(125)));
+    let operators = " + 1u".repeat(depth.saturating_add(expression));
+    write!(source, "let y = 1u{operators};").expect("written");
+    source.push_str(" if true {}");
+    source.push_str(&" else if true {}".repeat((depth / 4).saturating_add(links)));
+    source.push_str(&" }".repeat(braces.saturating_add(125)));
+    source.push_str(" }\n");
+    source
+}
+
+#[test]
+fn reaches_its_ceiling_with_every_limit_at_once_and_no_more() {
+    // Finding M24 of the fourth catch-up review of the WGSL trains: `Stack::ceiling` and the
+    // levels a scan reaches are one weighing, so a source at every limit at once reaches the
+    // ceiling exactly (the levels by hand: `gives_a_depth_the_stack_of_every_limit_at_once`),
+    // and one more of any construct is refused as that construct; a weight added to the
+    // levels reached alone fails here, and so does the failing version of the sizing
+    // (finding C9 of the deep review of the WGSL proof suite's third block), by its largest
+    // construct alone, which gives 254, 254 and 4,096 levels at these depths; that the stack
+    // of the largest construct alone still holds the measured mixes is their margins' test,
+    // `derives_each_weight_and_the_floor_from_the_measured_table`.
+    for (depth, ceiling) in [(1_usize, 256_u32), (5, 268), (4_096, 12_542)] {
+        let at = u32::try_from(depth).expect("a depth");
+        assert_eq!(
+            scan(&at_every_limit(depth, [0; 4]), at, Breadth::MOST),
+            Ok(ceiling),
+            "every limit at once at depth {depth}"
+        );
+        assert_eq!(
+            super::Stack::ceiling(at).0,
+            ceiling,
+            "the ceiling of {depth}"
+        );
+        for (more, construct) in [
+            ([1, 0, 0, 0], Construct::Expression),
+            ([0, 1, 0, 0], Construct::Declarations),
+            ([0, 0, 1, 0], Construct::ElseIf),
+            ([0, 0, 0, 1], Construct::Braces),
+        ] {
+            assert_eq!(
+                scan(&at_every_limit(depth, more), at, Breadth::MOST)
+                    .map_err(|deep| deep.construct),
+                Err(construct),
+                "one more past every limit at depth {depth}"
+            );
+        }
+    }
+}
+
 /// A deterministic source of choices for the law below: xorshift64, seeded, so that a
 /// failing case is the same on every run and every machine.
 struct Choices(u64);
