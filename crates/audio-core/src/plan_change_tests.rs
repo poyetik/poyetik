@@ -1291,3 +1291,63 @@ fn delays_a_change_to_its_grid_frame_and_counts_it_late_only_past_it() {
     assert_eq!(plan.late(), 1, "late");
     assert_eq!(late[0], vec![9.0_f64; 64], "at the block's first frame");
 }
+
+/// What `plan` outputs over `blocks` blocks, its channels' bits in a row, and the changes
+/// each block took, given `changes` through [`Plan::process_with`] with no host event, as
+/// [`rendered`] gives them through [`Plan::process_changes`].
+fn rendered_with<const N: usize>(
+    plan: &mut Plan<Binary64, Made<N>, N>,
+    changes: &[Change],
+    blocks: usize,
+) -> ([Vec<f64>; 2], Vec<usize>) {
+    let mut channels = [Vec::new(), Vec::new()];
+    let mut taken = Vec::new();
+    let mut pending = changes;
+    for _ in 0..blocks {
+        let mut out = [[Binary64::new(99.0); N]; 2];
+        let took = plan.process_with(&mut out, pending, &[]).changes;
+        pending = pending.get(took..).expect("taken from the pending ones");
+        taken.push(took);
+        for (channel, block) in channels.iter_mut().zip(&out) {
+            channel.extend(block.iter().map(|sample| sample.raw()));
+        }
+    }
+    (channels, taken)
+}
+
+#[test]
+fn takes_and_renders_the_same_changes_with_host_events_or_without() {
+    // The two entry points split a block's changes alike: given no host event,
+    // `process_with` takes and renders what `process_changes` does, block by block, bit for
+    // bit, for changes late, at the block's end, past it and out of order, on the frame's
+    // grid and a coarser one, by a step and a ramp.
+    for quantum in [EventQuantum::FRAME, EventQuantum::of(24).expect("a grid")] {
+        for kind in ["step~", "linear~"] {
+            let mut alone = quantized::<64>(kind, quantum);
+            let mut beside = quantized::<64>(kind, quantum);
+            let value = value_of(&alone);
+            let changes = [
+                at(0, value, 2.0),
+                at(63, value, 3.0),
+                at(64, value, 4.0),
+                at(40, value, 5.0),
+                at(130, value, 6.0),
+                at(129, value, 7.0),
+                at(300, value, 8.0),
+            ];
+            let (expected, expected_taken) = rendered(&mut alone, &changes, 6);
+            let (channels, taken) = rendered_with(&mut beside, &changes, 6);
+            assert_eq!(taken, expected_taken, "{kind} on {quantum:?}: taken");
+            for (channel, wanted) in channels.iter().zip(&expected) {
+                assert_eq!(
+                    bits(channel),
+                    bits(wanted),
+                    "{kind} on {quantum:?}: rendered"
+                );
+            }
+            assert_eq!(beside.late(), alone.late(), "{kind} on {quantum:?}: late");
+            // The regime the test is for: a change taken late, after an earlier block.
+            assert!(alone.late() > 0, "{kind} on {quantum:?}: one late");
+        }
+    }
+}

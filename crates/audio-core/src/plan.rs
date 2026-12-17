@@ -875,14 +875,13 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             .iter()
             .position(|change| self.quantum.acting(change.frame) >= end)
             .unwrap_or(changes.len());
-        let mut latest = 0_u64;
+        // As the changes are split above (`process_changes`, whose split this repeats, held
+        // equal by `takes_and_renders_the_same_changes_with_host_events_or_without`): the
+        // first host event acting at the end or later. What follows it acts at its frame or
+        // later (the delivery's running maximum), so it waits with it.
         let given = events
             .iter()
-            .position(|event| {
-                // As the delivery acts them: none before an event given earlier.
-                latest = latest.max(self.quantum.acting(event.frame));
-                latest >= end
-            })
+            .position(|event| self.quantum.acting(event.frame) >= end)
             .unwrap_or(events.len());
         self.render(
             out,
