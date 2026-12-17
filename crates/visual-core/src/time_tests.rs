@@ -10,7 +10,7 @@ use alloc::string::ToString as _;
 
 use super::{Instant, RenderContext, Shutter, gcd_wide};
 use crate::{Image, ImageIndex, ImageRate, VisualBox, VisualError};
-use visual_testkit::proptest::prelude::{prop_assert, prop_assert_eq};
+use visual_testkit::proptest::prelude::prop_assert_eq;
 
 /// The largest numerator an instant accepts: 2⁹⁶ − 1.
 const LARGEST: u128 = (1 << 96) - 1;
@@ -173,31 +173,51 @@ fn every_image_of_every_rate_is_an_instant_the_last_one_included() {
     }
 }
 
+/// Asserts that image `first` at `rate` is its exact value, reduced and in range, and that it
+/// orders against image `second` as the indices do.
+fn assert_exact_and_ordered(rate: ImageRate, first: u64, second: u64) {
+    let one = Instant::of_image(rate, ImageIndex(first));
+    let other = Instant::of_image(rate, ImageIndex(second));
+    // The exact value: index × denominator / numerator, compared by cross-multiplication; below
+    // 2⁹⁶ × 2³² on each side, so neither product overflows.
+    let exact = u128::from(first)
+        .checked_mul(u128::from(rate.denominator()))
+        .expect("below 2^96");
+    assert_eq!(
+        one.numerator()
+            .checked_mul(u128::from(rate.numerator()))
+            .expect("below 2^128"),
+        exact
+            .checked_mul(u128::from(one.denominator()))
+            .expect("below 2^128"),
+        "image {first} at {rate:?}"
+    );
+    assert_eq!(
+        gcd_wide(one.numerator(), u128::from(one.denominator())),
+        1,
+        "image {first} at {rate:?}: reduced"
+    );
+    assert_eq!(
+        one.cmp(&other),
+        first.cmp(&second),
+        "images {first} and {second} at {rate:?}"
+    );
+    assert!(one.numerator() <= LARGEST, "image {first} at {rate:?}");
+}
+
 #[test]
 fn instants_of_any_images_and_rates_are_exact_and_order_by_value() {
+    // Every rate the generator draws is valid, so every case is checked; the edges of the
+    // indices (0, 1, the largest) come often, and a pair of equal indices among them, so that an
+    // order that never answers `Equal` fails.
+    use visual_testkit::generate::{rate_terms, u64_edges};
     let mut runner = visual_testkit::runner::runner(512);
-    let rates = (1_u32..=u32::MAX, 1_u32..=u32::MAX);
     let found = runner.run(
-        &(rates, 0_u64..=u64::MAX, 0_u64..=u64::MAX),
-        |((top, bottom), first, second)| {
-            // Random terms, reduced; a pair that is not a supported rate (below one image a second, or
-            // above a thousand) is skipped: the extremes have tests of their own above.
-            let common = u32::try_from(gcd_wide(u128::from(top), u128::from(bottom)))
-                .expect("a u32's divisor");
-            let Ok(at_rate) = ImageRate::new(top / common, bottom / common) else {
-                return Ok(());
-            };
-            let one = Instant::of_image(at_rate, ImageIndex(first));
-            let other = Instant::of_image(at_rate, ImageIndex(second));
-            // The exact value: index × denominator / numerator, compared by cross-multiplication.
-            let exact = u128::from(first) * u128::from(at_rate.denominator());
-            prop_assert_eq!(
-                one.numerator() * u128::from(at_rate.numerator()),
-                exact * u128::from(one.denominator())
-            );
-            prop_assert_eq!(gcd_wide(one.numerator(), u128::from(one.denominator())), 1);
-            prop_assert_eq!(one.cmp(&other), first.cmp(&second));
-            prop_assert!(one.numerator() <= LARGEST);
+        &(rate_terms(), u64_edges(), u64_edges()),
+        |((numerator, denominator), first, second)| {
+            let rate = ImageRate::new(numerator, denominator).expect("a valid rate");
+            assert_exact_and_ordered(rate, first, second);
+            assert_exact_and_ordered(rate, first, first);
             Ok(())
         },
     );
@@ -206,6 +226,24 @@ fn instants_of_any_images_and_rates_are_exact_and_order_by_value() {
         Ok(()),
         "exact instants"
     );
+}
+
+#[test]
+fn instants_of_the_matrix_are_exact_and_order_by_value() {
+    // Every rate of the matrix crossed with every pair of its indices, equal pairs included; the
+    // rates built here from their terms, since this crate's tests see the testkit's own copy of
+    // its types.
+    let mut checked = 0_u32;
+    for (numerator, denominator) in visual_testkit::matrix::IMAGE_RATES {
+        let rate = ImageRate::new(numerator, denominator).expect("a valid rate");
+        for first in visual_testkit::matrix::IMAGE_INDICES {
+            for second in visual_testkit::matrix::IMAGE_INDICES {
+                assert_exact_and_ordered(rate, first, second);
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 7 * 6 * 6, "every rate and pair of the matrix");
 }
 
 #[test]
