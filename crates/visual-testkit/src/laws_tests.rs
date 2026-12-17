@@ -152,6 +152,12 @@ enum Fault {
     /// A NaN at an instant on no image grid of the matrix that the matrix's instants do not
     /// hold.
     NotANumberOffTheMatrixInstants,
+    /// Its first render gives its own value, at an instant on no image grid but the matrix's
+    /// first and last, with which every other order starts: only an instance rendering another
+    /// instant alone shows it.
+    FirstRenderOffTheGrid,
+    /// It writes nothing when asked again for the instant on no image grid it rendered last.
+    SkipsARepeatOffTheGrid,
 }
 
 /// The rates of the matrix, checked one by one with no heap operation, since the faults read
@@ -178,6 +184,19 @@ fn of_the_matrix(at: Instant) -> bool {
     })
 }
 
+/// Whether `at` is an instant on no image grid between the matrix's first and last, with which
+/// every order of the laws but an instant rendered alone starts.
+fn amid_the_instants(at: Instant) -> bool {
+    let terms = (at.numerator(), at.denominator());
+    off_the_grid(at) && INSTANTS.first() != Some(&terms) && INSTANTS.last() != Some(&terms)
+}
+
+/// Whether image `index` is between the matrix's first and last indices.
+fn amid_the_indices(index: u128) -> bool {
+    IMAGE_INDICES.first().map(|&start| u128::from(start)) != Some(index)
+        && IMAGE_INDICES.last().map(|&end| u128::from(end)) != Some(index)
+}
+
 /// A box with one fault, otherwise like [`Good`].
 #[derive(Debug)]
 struct Faulty {
@@ -193,6 +212,8 @@ struct Faulty {
     traced: AtomicU32,
     /// The last image rendered, if any, as [`floor_index`] gives it.
     last: Option<u128>,
+    /// The instant of the last image rendered, if any.
+    last_at: Option<Instant>,
     /// Whether it ever rendered an image before the last one it rendered.
     went_back: bool,
     /// The size of the first image it rendered.
@@ -212,6 +233,10 @@ impl Faulty {
         output: &Image,
     ) -> Option<bool> {
         let last = self.last.replace(index);
+        let repeat = self.last_at.replace(at) == Some(at);
+        if self.fault == Fault::SkipsARepeatOffTheGrid && repeat && off_the_grid(at) {
+            return None;
+        }
         let forward = last.is_some_and(|before| index > before);
         let came_back = self.went_back;
         self.went_back |= last.is_some_and(|before| index < before);
@@ -270,6 +295,8 @@ impl Faulty {
             | Fault::TracesPerInstanceOffTheGrid
             | Fault::ImpureTraceOffTheGrid
             | Fault::StatefulOffTheGrid
+            | Fault::FirstRenderOffTheGrid
+            | Fault::SkipsARepeatOffTheGrid
             | Fault::ReadsTheShutterOffTheGrid
             | Fault::TraceReadsTheShutterOffTheGrid
             | Fault::ReadsTheShutterOffTheMatrix
@@ -345,6 +372,8 @@ impl Faulty {
             | Fault::TracesPerInstanceOffTheGrid
             | Fault::ImpureTraceOffTheGrid
             | Fault::StatefulOffTheGrid
+            | Fault::FirstRenderOffTheGrid
+            | Fault::SkipsARepeatOffTheGrid
             | Fault::ReadsTheShutterOffTheGrid
             | Fault::TraceReadsTheShutterOffTheGrid
             | Fault::ReadsTheShutterOffTheMatrix
@@ -354,6 +383,89 @@ impl Faulty {
 }
 
 impl Faulty {
+    /// The value its fault writes in the first value of an image it just rendered at `at` in
+    /// `context`, image `index` of its rate, if any: `kept` is the value the image held before.
+    fn changed(
+        &self,
+        at: Instant,
+        context: &RenderContext,
+        index: u128,
+        kept: Option<f32>,
+    ) -> Option<f32> {
+        match self.fault {
+            Fault::Stateful => Some(f32::from(u16::try_from(self.rendered).unwrap_or(0))),
+            Fault::PerInstance => Some(f32::from(u16::try_from(self.instance).unwrap_or(0))),
+            Fault::Allocates => {
+                if index >= 2 {
+                    drop(core::hint::black_box(vec![0_u8; 16]));
+                }
+                None
+            }
+            Fault::NotANumber(_) => (index == 59).then_some(f32::NAN),
+            Fault::Infinite => (index == 59).then_some(f32::INFINITY),
+            Fault::Subnormal => (index == 59).then_some(f32::from_bits(1)),
+            Fault::NegativeZero => (index == 59).then_some(-0.0),
+            Fault::KeepsAValue => kept,
+            Fault::KeepsAValueOffTheGrid => kept.filter(|_| off_the_grid(at)),
+            Fault::AlphaAbove
+            | Fault::AlphaBelow
+            | Fault::ImpureTrace
+            | Fault::ImpureTraceAtCenter
+            | Fault::TraceAfterRendering
+            | Fault::TraceAfterSixImages
+            | Fault::AllocatesSeekingBack
+            | Fault::AllocatesAfterAnotherSize
+            | Fault::AllocatesInItsSecondInstance
+            | Fault::AllocatesOverOtherValues
+            | Fault::AllocatesForwardAfterGoingBack
+            | Fault::AllocatesRepeatingAnImage
+            | Fault::SkipsARepeat
+            | Fault::NotANumberAtTheHighestRate
+            | Fault::NotANumberWhenWidest
+            | Fault::NotANumberWhenTallest
+            | Fault::ImpureTraceAtTheLastSubpixel
+            | Fault::NotANumberOffTheMatrixRates
+            | Fault::NotANumberOffTheMatrixSizes
+            | Fault::NotANumberOffTheMatrixIndices
+            | Fault::NotANumberForwardAfterGoingBack
+            | Fault::NotANumberAfterAnotherSize
+            | Fault::TraceAfterAnotherSize
+            | Fault::TraceFromTheLastSize
+            | Fault::AllocatesUnderAnOpenShutter
+            | Fault::TraceReadsTheShutter
+            | Fault::TracesPerInstanceOffTheGrid
+            | Fault::TraceReadsTheShutterOffTheGrid
+            | Fault::ImpureTraceOffTheGrid
+            | Fault::AllocatesOffTheGrid
+            | Fault::SkipsARepeatOffTheGrid
+            | Fault::TraceReadsTheRate => None,
+            Fault::StatefulOffTheGrid => {
+                off_the_grid(at).then(|| f32::from(u16::try_from(self.rendered).unwrap_or(0)))
+            }
+            Fault::FirstRenderOffTheGrid => {
+                (self.rendered == 1 && amid_the_instants(at)).then_some(0.75)
+            }
+            Fault::ReadsTheShutterOffTheGrid => {
+                (off_the_grid(at) && !context.shutter().is_closed()).then_some(0.75)
+            }
+            Fault::ReadsTheShutterOffTheMatrix => {
+                (context.shutter().denominator() > 3).then_some(0.75)
+            }
+            Fault::NotANumberOffTheMatrixInstants => (off_the_grid(at)
+                && !INSTANTS.contains(&(at.numerator(), at.denominator())))
+            .then_some(f32::NAN),
+            Fault::ReadsTheShutter => (!context.shutter().is_closed()).then_some(0.75),
+            Fault::ReadsTheRate => (context.rate().denominator() == 1001).then_some(0.75),
+            Fault::NotANumberOffTheGrid => off_the_grid(at).then_some(f32::NAN),
+            Fault::PerInstanceOffTheGrid => {
+                off_the_grid(at).then(|| f32::from(u16::try_from(self.instance).unwrap_or(0)))
+            }
+            Fault::ChangesInTheMiddleAfterRendering => {
+                (self.rendered > 1 && amid_the_indices(index)).then_some(1.0)
+            }
+        }
+    }
+
     /// The alpha its fault writes in the last value of every image, if any.
     const fn alpha(&self) -> Option<f32> {
         match self.fault {
@@ -402,6 +514,8 @@ impl Faulty {
             | Fault::TracesPerInstanceOffTheGrid
             | Fault::ImpureTraceOffTheGrid
             | Fault::StatefulOffTheGrid
+            | Fault::FirstRenderOffTheGrid
+            | Fault::SkipsARepeatOffTheGrid
             | Fault::ReadsTheShutterOffTheGrid
             | Fault::TraceReadsTheShutterOffTheGrid
             | Fault::ReadsTheShutterOffTheMatrix
@@ -454,75 +568,7 @@ impl VisualBox for Faulty {
             .rows_mut()
             .next()
             .and_then(|row| row.get_mut(channel));
-        let changed = match self.fault {
-            Fault::Stateful => Some(f32::from(u16::try_from(self.rendered).unwrap_or(0))),
-            Fault::PerInstance => Some(f32::from(u16::try_from(self.instance).unwrap_or(0))),
-            Fault::Allocates => {
-                if index >= 2 {
-                    drop(core::hint::black_box(vec![0_u8; 16]));
-                }
-                None
-            }
-            Fault::NotANumber(_) => (index == 59).then_some(f32::NAN),
-            Fault::Infinite => (index == 59).then_some(f32::INFINITY),
-            Fault::Subnormal => (index == 59).then_some(f32::from_bits(1)),
-            Fault::NegativeZero => (index == 59).then_some(-0.0),
-            Fault::KeepsAValue => kept,
-            Fault::KeepsAValueOffTheGrid => kept.filter(|_| off_the_grid(at)),
-            Fault::AlphaAbove
-            | Fault::AlphaBelow
-            | Fault::ImpureTrace
-            | Fault::ImpureTraceAtCenter
-            | Fault::TraceAfterRendering
-            | Fault::TraceAfterSixImages
-            | Fault::AllocatesSeekingBack
-            | Fault::AllocatesAfterAnotherSize
-            | Fault::AllocatesInItsSecondInstance
-            | Fault::AllocatesOverOtherValues
-            | Fault::AllocatesForwardAfterGoingBack
-            | Fault::AllocatesRepeatingAnImage
-            | Fault::SkipsARepeat
-            | Fault::NotANumberAtTheHighestRate
-            | Fault::NotANumberWhenWidest
-            | Fault::NotANumberWhenTallest
-            | Fault::ImpureTraceAtTheLastSubpixel
-            | Fault::NotANumberOffTheMatrixRates
-            | Fault::NotANumberOffTheMatrixSizes
-            | Fault::NotANumberOffTheMatrixIndices
-            | Fault::NotANumberForwardAfterGoingBack
-            | Fault::NotANumberAfterAnotherSize
-            | Fault::TraceAfterAnotherSize
-            | Fault::TraceFromTheLastSize
-            | Fault::AllocatesUnderAnOpenShutter
-            | Fault::TraceReadsTheShutter
-            | Fault::TracesPerInstanceOffTheGrid
-            | Fault::TraceReadsTheShutterOffTheGrid
-            | Fault::ImpureTraceOffTheGrid
-            | Fault::AllocatesOffTheGrid
-            | Fault::TraceReadsTheRate => None,
-            Fault::StatefulOffTheGrid => {
-                off_the_grid(at).then(|| f32::from(u16::try_from(self.rendered).unwrap_or(0)))
-            }
-            Fault::ReadsTheShutterOffTheGrid => {
-                (off_the_grid(at) && !context.shutter().is_closed()).then_some(0.75)
-            }
-            Fault::ReadsTheShutterOffTheMatrix => {
-                (context.shutter().denominator() > 3).then_some(0.75)
-            }
-            Fault::NotANumberOffTheMatrixInstants => (off_the_grid(at)
-                && !INSTANTS.contains(&(at.numerator(), at.denominator())))
-            .then_some(f32::NAN),
-            Fault::ReadsTheShutter => (!context.shutter().is_closed()).then_some(0.75),
-            Fault::ReadsTheRate => (context.rate().denominator() == 1001).then_some(0.75),
-            Fault::NotANumberOffTheGrid => off_the_grid(at).then_some(f32::NAN),
-            Fault::PerInstanceOffTheGrid => {
-                off_the_grid(at).then(|| f32::from(u16::try_from(self.instance).unwrap_or(0)))
-            }
-            Fault::ChangesInTheMiddleAfterRendering => (self.rendered > 1
-                && IMAGE_INDICES.first().map(|&start| u128::from(start)) != Some(index)
-                && IMAGE_INDICES.last().map(|&end| u128::from(end)) != Some(index))
-            .then_some(1.0),
-        };
+        let changed = self.changed(at, context, index, kept);
         if let (Some(value), Some(slot)) = (changed, first) {
             *slot = value;
         }
@@ -612,6 +658,8 @@ impl VisualBox for Faulty {
             | Fault::TracesPerInstanceOffTheGrid
             | Fault::ImpureTraceOffTheGrid
             | Fault::StatefulOffTheGrid
+            | Fault::FirstRenderOffTheGrid
+            | Fault::SkipsARepeatOffTheGrid
             | Fault::ReadsTheShutterOffTheGrid
             | Fault::TraceReadsTheShutterOffTheGrid
             | Fault::ReadsTheShutterOffTheMatrix
@@ -634,6 +682,7 @@ fn verdict(fault: Fault) -> Result<(), String> {
             instance: made.fetch_add(1, Ordering::Relaxed),
             traced: AtomicU32::new(0),
             last: None,
+            last_at: None,
             went_back: false,
             first_size: None,
             last_size: None,
@@ -661,7 +710,15 @@ const SIZE_FAULTS: [(Fault, &str); 3] = [
 /// The faults of a box that reads its context or fails off the grid, each with the whole message of
 /// the law that refuses it: the contexts' and the off-grid instants' laws come last, at the first
 /// context or instant that shows it.
-const CONTEXT_FAULTS: [(Fault, &str); 13] = [
+const CONTEXT_FAULTS: [(Fault, &str); 15] = [
+    (
+        Fault::FirstRenderOffTheGrid,
+        "history: rendering the instants before it changes the bits at rate 1/1, size 1x1, instant 79228162514264337593543950334/7",
+    ),
+    (
+        Fault::SkipsARepeatOffTheGrid,
+        "random access: rendering the instants in another order, each twice, changes the bits at rate 1/1, size 1x1, instant 1/7",
+    ),
     (
         Fault::ReadsTheShutter,
         "temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/2 than in its own, at rate 1/1, size 1x1, image 0, instant 0/1",

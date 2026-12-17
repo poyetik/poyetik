@@ -640,9 +640,10 @@ fn place_instant(rate: ImageRate, size: ImageSize, instant: Instant) -> String {
 /// Checks the laws at `instants`, on no image grid, at one rate's live context and size: two
 /// fresh instances render each with the same bits, finite, with no heap operation, and trace
 /// each point alike, the first twice; a third renders each over other values with the same bits
-/// (overwrite); a fourth renders them in the reverse order with the same bits (random access
-/// and history off the grid); and a fresh instance per context of `contexts` renders and traces
-/// each as in the live context (temporal support off the grid, [`check_instants_elsewhere`]).
+/// (overwrite); other instances render them in other orders, and alone, with the same bits
+/// (random access and history off the grid, [`check_instants_orders`]); and a fresh instance
+/// per context of `contexts` renders and traces each as in the live context (temporal support
+/// off the grid, [`check_instants_elsewhere`]).
 /// A stateless box, every box until #35 step 8, renders any instant, not only an image's; a
 /// stateful one is asked only the instants of its grid (`spec/visual-design.md`, section 14).
 fn check_instants(
@@ -706,6 +707,31 @@ fn check_instants(
         }
         references.push((instant, image));
     }
+    check_instants_orders(make, seams, rate, size, &references)?;
+    check_instants_elsewhere(
+        make,
+        seams,
+        rate,
+        size,
+        &references,
+        contexts,
+        first.as_ref(),
+    )
+}
+
+/// Random access and history off the grid, for [`check_instants`], in the rate's live
+/// context: an instance renders each instant of `references` in the reverse order; a fresh
+/// instance per instant renders it alone; and an instance renders them jumping between both
+/// ends, each twice in a row, the second time over other values; each with the bits of
+/// `references`, rendered in order.
+fn check_instants_orders(
+    make: &Factory<'_>,
+    seams: Seams,
+    rate: ImageRate,
+    size: ImageSize,
+    references: &[(Instant, Image)],
+) -> Result<(), String> {
+    let context = RenderContext::live(rate);
     let mut reversed = make();
     for (instant, reference) in references.iter().rev() {
         let at = place_instant(rate, size, *instant);
@@ -726,15 +752,54 @@ fn check_instants(
             ));
         }
     }
-    check_instants_elsewhere(
-        make,
-        seams,
-        rate,
-        size,
-        &references,
-        contexts,
-        first.as_ref(),
-    )
+    for (instant, reference) in references {
+        let at = place_instant(rate, size, *instant);
+        let here = Pass::at(&at);
+        let mut alone = make();
+        let mut image = allocated(seams, size, here.with(", alone,"))?;
+        render_instant(
+            seams,
+            &context,
+            alone.as_mut(),
+            &mut image,
+            *instant,
+            here.with(", alone,"),
+        )?;
+        if !same_bits(&image, reference) {
+            return Err(format!(
+                "history: rendering the instants before it changes the bits at {at}"
+            ));
+        }
+    }
+    let mut jumping = make();
+    for (instant, reference) in from_both_ends(&references.iter().collect::<Vec<_>>()) {
+        let at = place_instant(rate, size, *instant);
+        let here = Pass::at(&at);
+        let mut once = allocated(seams, size, here.with(", jumping between instants,"))?;
+        render_instant(
+            seams,
+            &context,
+            jumping.as_mut(),
+            &mut once,
+            *instant,
+            here.with(", jumping between instants,"),
+        )?;
+        let mut twice = dirty(seams, size, here.with(", the same instant again,"))?;
+        render_instant(
+            seams,
+            &context,
+            jumping.as_mut(),
+            &mut twice,
+            *instant,
+            here.with(", the same instant again,"),
+        )?;
+        if !same_bits(&once, reference) || !same_bits(&twice, reference) {
+            return Err(format!(
+                "random access: rendering the instants in another order, each twice, changes the bits at {at}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The temporal support law off the grid, for [`check_instants`]: a fresh instance per context
