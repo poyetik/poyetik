@@ -2861,6 +2861,10 @@
         {
           "title": "The tier reader splits lines as WGSL does: a line feed, a lone carriage return, CR LF, and WGSL's other line breaks (U+000B, U+000C, U+0085, U+2028, U+2029), so that the first line of code and every position are the ones naga sees, a fixture for each break",
           "done": false
+        },
+        {
+          "title": "#46 step 7's coverage measure settled, a gap found while working on the WGSL trains: the root's coverage gate counts lines, functions and branches, not regions, while #46 step 7 asks for 100% region coverage under the same gate as the root's, and no decision says which of the two it means; regions come to the root's gate with #45 step 3; the decision on #46 step 7 is the maintainer's, and #46 step 7 stays open with its text until it is made",
+          "done": false
         }
       ]
     },
