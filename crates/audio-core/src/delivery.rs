@@ -1394,7 +1394,8 @@ pub(crate) fn delivery_of(
         for outlet_cables in Option::into_iter(route) {
             outlet_cables.push((to_place, inlet));
         }
-        let place = |place: u32| {
+        // A box's place in the worst case's list, after the host's.
+        let after_host = |place: u32| {
             usize::try_from(place)
                 .unwrap_or(usize::MAX)
                 .saturating_add(1)
@@ -1403,7 +1404,11 @@ pub(crate) fn delivery_of(
             .get(usize::try_from(to_place).unwrap_or(usize::MAX))
             .and_then(Option::as_ref)
             .map_or(0, |event_box| event_box.spec.inlets().len());
-        joined.push((place(from_place), place(to_place), reach(ports, inlet)));
+        joined.push((
+            after_host(from_place),
+            after_host(to_place),
+            reach(ports, inlet),
+        ));
     }
     let mut inlets = 0_u64;
     for (place, slot) in boxes.iter().enumerate() {

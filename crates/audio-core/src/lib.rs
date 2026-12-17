@@ -78,7 +78,8 @@ pub use delivery::{
 pub use description::PortKind;
 pub use drive::{Change, EventQuantum, ParamRef};
 pub use error::CoreError;
-pub use events::{Emitter, Reach, worst_case};
+pub use events::Emitter;
+pub(crate) use events::{Reach, worst_case};
 pub use inbox::{Arrival, Breach, Cause, Ledger, Outbox, OutboxError, SendError, Sent};
 pub use limiter::{Detector, LimiterError, LimiterSettings, Setting, TruePeakLimiter};
 pub use math::{
