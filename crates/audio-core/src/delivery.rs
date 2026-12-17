@@ -605,8 +605,10 @@ struct Shape {
 /// frame ([`crate::SendError::AwayFromCause`]), so a frame less an event's deferrals is its
 /// root's frame, where each root is unique (a host event's place among its frame's, a box's own
 /// emission's box and place) and each send extends its cause's path by a distinct step. No two
-/// distinct events compare equal, so no sort's tie-break decides them: held over drawn patches
-/// at every engine block by `orders_every_box_event_of_a_frame_strictly_at_every_block`.
+/// distinct events compare equal, so no sort's tie-break decides them: held by
+/// `orders_every_box_event_of_a_frame_strictly_at_every_block` over the queue of the last box
+/// with events of drawn patches, a sink, a tally or a hold in turn, at every rate of the test
+/// matrix in binary64, at the patcher's engine blocks; the queues before it are not observed.
 pub(crate) fn order(arena: &Arena, one: &Queued, other: &Queued) -> Ordering {
     one.frame
         .cmp(&other.frame)

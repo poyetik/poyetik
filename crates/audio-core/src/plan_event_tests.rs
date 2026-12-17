@@ -1402,6 +1402,9 @@ struct Compared {
     by_path: u64,
     /// Those not strictly ordered: none, for a total order.
     tied: u64,
+    /// The adjacent events of the box's admitted block out of decision 4's order, by frame,
+    /// then deferred more first, then by path: none.
+    misordered: u64,
 }
 
 /// An order of two events a box receives at one frame, as the engine's
@@ -1420,12 +1423,16 @@ fn by_frame_and_deferrals(
         .then(other.deferrals.cmp(&one.deferrals))
 }
 
+/// The kinds the totality law observes last in turn: the box whose block the delivery keeps
+/// sorted after the others ([`Events::mine`](crate::delivery::Events)).
+const LASTS: [&str; 3] = ["sink~", "tally~", "hold~"];
+
 /// A patch drawn from `state`: two to five boxes among `metro~`, `hold~` and `tally~`, each
 /// cabled into the sink (the last box with events in execution order, so that the block it
 /// sorts last is the one [`Events::mine`](crate::delivery::Events) keeps) and at random into
 /// later ones, the sink read by the output; with up to twelve host events into their event
 /// inlets, unsorted, of distinct values, over 96 frames, and a capacity of one to three.
-fn drawn_patch(state: &mut Draws) -> (Patch, Vec<HostEvent>, u32) {
+fn drawn_patch(state: &mut Draws, last: &str) -> (Patch, Vec<HostEvent>, u32) {
     let kinds = ["metro~", "hold~", "tally~"];
     let count = 2_u32.saturating_add(u32::try_from(below(state, 4)).unwrap_or(0));
     let sink = count.saturating_add(1);
@@ -1471,22 +1478,12 @@ fn drawn_patch(state: &mut Draws) -> (Patch, Vec<HostEvent>, u32) {
             inlet: Inlet::Port(0),
         });
     }
-    nodes.push(Node {
-        id: NodeId(sink),
-        kind: String::from("sink~"),
-        params: BTreeMap::new(),
-    });
-    nodes.push(Node {
-        id: NodeId(out),
-        kind: String::from("out~"),
-        params: BTreeMap::new(),
-    });
-    cables.push(Connection {
-        from: NodeId(sink),
-        outlet: 0,
-        to: NodeId(out),
-        inlet: Inlet::Port(0),
-    });
+    nodes.push(node(sink, last));
+    nodes.push(node(out, "out~"));
+    // A hold has no signal outlet: the output then reads nothing.
+    if last != "hold~" {
+        cables.push(wire(sink, 0, out, 0));
+    }
     // Into the event inlets of the boxes drawn and the sink's.
     let targets: Vec<(u32, u16)> = ports
         .iter()
@@ -1513,7 +1510,7 @@ fn drawn_patch(state: &mut Draws) -> (Patch, Vec<HostEvent>, u32) {
 /// The law on `patch` at the engine block `N` over 96 frames: after each block, every
 /// adjacent pair of the sink's sorted block strictly ordered.
 fn compared<const N: usize>(
-    patch: &Patch,
+    (patch, hz): (&Patch, u32),
     events: &[HostEvent],
     capacity: u32,
     order: Order,
@@ -1521,7 +1518,7 @@ fn compared<const N: usize>(
     let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64, N>>, N> = Plan::build_with(
         patch,
         &registry(),
-        SampleRate::new(48_000).expect("a valid rate"),
+        SampleRate::new(hz).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         Delivery::of(
             EventCapacity::Fixed(capacity),
@@ -1550,6 +1547,26 @@ fn compared<const N: usize>(
                 }
             }
         }
+        // What the box's admission gave it, in decision 4's order (finding C20 of the deep
+        // review of the event delivery).
+        let admitted = &delivery.admitted;
+        let keyed: Vec<(usize, u32, u32)> = admitted
+            .arrivals
+            .iter()
+            .zip(&admitted.causes)
+            .map(|(arrival, &(path, deferrals))| (arrival.offset(), deferrals, path))
+            .collect();
+        for pair in keyed.windows(2) {
+            if let [(at, more, path), (next_at, next_more, next_path)] = *pair {
+                let ordered = at
+                    .cmp(&next_at)
+                    .then(next_more.cmp(&more))
+                    .then_with(|| delivery.arena.order(path, next_path));
+                if ordered != core::cmp::Ordering::Less {
+                    seen.misordered = seen.misordered.saturating_add(1);
+                }
+            }
+        }
     }
     seen
 }
@@ -1563,27 +1580,49 @@ fn orders_every_box_event_of_a_frame_strictly_at_every_block() {
     );
     // Decision 4's order of a frame's events is total: no two events a box receives compare
     // equal, so that no sort's tie-break decides them (finding C08 of the deep review of
-    // block 4 part 3), over drawn patches at every engine block.
+    // block 4 part 3), over drawn patches at every engine block; and a box's admission gives
+    // it its events in that order. The queue observed is the last box's with events: a sink,
+    // a tally or a hold in turn, and each patch renders at the next rate of the matrix
+    // (finding C20 of the deep review of the event delivery).
+    let rates = crate::tests::matrix_rates();
     let mut state = Draws(0x9e37_79b9_7f4a_7c15);
     let mut total = Compared::default();
-    for _ in 0..64_u8 {
-        let (patch, events, capacity) = drawn_patch(&mut state);
+    let mut lasts = [0_u64; 3];
+    for drawn in 0..64_usize {
+        let last = drawn.checked_rem(LASTS.len()).unwrap_or(0);
+        let kind = LASTS.get(last).copied().unwrap_or("sink~");
+        let hz = rates
+            .get(drawn.checked_rem(rates.len()).unwrap_or(0))
+            .copied()
+            .unwrap_or(48_000);
+        let (patch, events, capacity) = drawn_patch(&mut state, kind);
+        let patch = (&patch, hz);
         for seen in [
-            compared::<16>(&patch, &events, capacity, crate::delivery::order),
-            compared::<32>(&patch, &events, capacity, crate::delivery::order),
-            compared::<64>(&patch, &events, capacity, crate::delivery::order),
-            compared::<128>(&patch, &events, capacity, crate::delivery::order),
-            compared::<256>(&patch, &events, capacity, crate::delivery::order),
-            compared::<512>(&patch, &events, capacity, crate::delivery::order),
-            compared::<1_024>(&patch, &events, capacity, crate::delivery::order),
+            compared::<16>(patch, &events, capacity, crate::delivery::order),
+            compared::<32>(patch, &events, capacity, crate::delivery::order),
+            compared::<64>(patch, &events, capacity, crate::delivery::order),
+            compared::<128>(patch, &events, capacity, crate::delivery::order),
+            compared::<256>(patch, &events, capacity, crate::delivery::order),
+            compared::<512>(patch, &events, capacity, crate::delivery::order),
+            compared::<1_024>(patch, &events, capacity, crate::delivery::order),
         ] {
-            assert_eq!(seen.tied, 0, "{patch:?} {events:?} {capacity}: {seen:?}");
+            assert_eq!(
+                (seen.tied, seen.misordered),
+                (0, 0),
+                "{patch:?} {events:?} {capacity}: {seen:?}"
+            );
             total.pairs = total.pairs.saturating_add(seen.pairs);
             total.by_path = total.by_path.saturating_add(seen.by_path);
+            if let Some(count) = lasts.get_mut(last) {
+                *count = count.saturating_add(seen.by_path);
+            }
         }
     }
-    // The regime the law was written for, reached: many pairs ordered by their paths alone.
+    // The regime the law was written for, reached: many pairs ordered by their paths alone,
+    // at each kind of last box as well (measured on 2026-12-17, sink, tally, hold: 35,271,
+    // 48,822 and 28,281).
     assert!(total.by_path >= 1_000, "{total:?}");
+    assert!(lasts.iter().all(|&count| count >= 1_000), "{lasts:?}");
 }
 
 #[test]
@@ -1594,9 +1633,13 @@ fn refuses_the_totality_law_s_kept_cheat() {
     // engine block of 16 frames, as the law's every block draws the same patches.
     let mut state = Draws(0x9e37_79b9_7f4a_7c15);
     let (mut tied, mut by_path) = (0_u64, 0_u64);
-    for _ in 0..64_u8 {
-        let (patch, events, capacity) = drawn_patch(&mut state);
-        let seen = compared::<16>(&patch, &events, capacity, by_frame_and_deferrals);
+    for drawn in 0..64_usize {
+        let kind = LASTS
+            .get(drawn.checked_rem(LASTS.len()).unwrap_or(0))
+            .copied()
+            .unwrap_or("sink~");
+        let (patch, events, capacity) = drawn_patch(&mut state, kind);
+        let seen = compared::<16>((&patch, 48_000), &events, capacity, by_frame_and_deferrals);
         tied = tied.saturating_add(seen.tied);
         by_path = by_path.saturating_add(seen.by_path);
     }
