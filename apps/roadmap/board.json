@@ -1919,7 +1919,7 @@
           "done": false
         },
         {
-          "title": "Refuse a commit's unreviewed unviable mutants before the pull request: the step checks of a review block run the unviable gate over the mutants of each commit's changed lines (a build-only cargo-mutants pass, no tests), so that no commit of a block leaves the full check red",
+          "title": "The light check and a block's step checks refuse an unviable mutant of the changed lines that `mutants-unviable.txt` does not review, so that no commit of a block leaves the full check red: they run cargo-mutants' `--check` mode (cargo-mutants 27.1.0) on the lines changed since the merge base (`--in-diff`, both workspaces), with no test run, and read the unviable mutants into `unviable_reviews_gate`'s refusal of unreviewed ones; its cost is measured and dated in `crates/xtask/README.md` before it lands (a cargo check per mutant of the changes), and a fixture holds a `const fn` with no Default review refused (the case of run 2c's V2-2 and pass 4b's A5-4).",
           "done": false
         },
         {
