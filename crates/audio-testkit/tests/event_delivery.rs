@@ -1085,7 +1085,7 @@ mod tests {
     /// relay's level is, at each frame, the last of the host's changes of it acting at that
     /// frame, then the last box event into it of that frame, as written in this test from
     /// decision 4's words, and everything else is as the reference renders it. `changes` are
-    /// in frame order, as a caller's queue gives them (decision 23).
+    /// in frame order, as a caller's queue gives them (decision 19).
     fn changed<const N: usize>(
         boxes: &[TestBox],
         events: &[Event],
