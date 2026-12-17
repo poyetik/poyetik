@@ -131,8 +131,8 @@ fn refuses_libm_outside_the_math_layer_and_the_measurements() {
     };
     let refused = |name: &str| {
         Err(Failure::from(format!(
-            "{MATH_LAYER}: {name} depends on libm: its arithmetic must go through the math \
-             layer of audio-core"
+            "{MATH_LAYER}: {name} depends on libm: only the crates of CrateRole::Libm \
+             (audio-core, audio-testkit) may depend on it"
         )))
     };
     assert_eq!(
@@ -631,8 +631,8 @@ fn reads_what_real_cargo_metadata_says_of_libm() {
         found(
             MATH_LAYER,
             &[
-                "audio-cli depends on libm: its arithmetic must go through the math layer of \
-               audio-core"
+                "audio-cli depends on libm: only the crates of CrateRole::Libm (audio-core, \
+                 audio-testkit) may depend on it"
                     .to_owned()
             ]
         ),
@@ -840,8 +840,8 @@ fn resolved(packages: &[&str], members: &[&str], edges: &[&str]) -> String {
 /// The refusal of `start` reaching libm through `path`.
 fn through(start: &str, path: &str) -> String {
     format!(
-        "{start} reaches libm through {path}: its arithmetic must go through the math layer of \
-         audio-core"
+        "{start} reaches libm through {path}: only the crates of CrateRole::Libm (audio-core, \
+         audio-testkit) may reach it"
     )
 }
 
@@ -885,12 +885,6 @@ fn refuses_libm_reached_through_another_crate() {
     ];
     let members = ["c", "b", "x"];
     let gate = |edges: &[&str]| crate::indirect_math_gate(&resolved(&packages, &members, edges));
-    let through = |start: &str, path: &str| {
-        format!(
-            "{start} reaches libm through {path}: its arithmetic must go through the math layer \
-             of audio-core"
-        )
-    };
     assert_eq!(
         gate(&["c>m:n", "b>c:n"]),
         Ok(()),
@@ -925,6 +919,22 @@ fn refuses_libm_reached_through_another_crate() {
         ]),
         "every crate, the math layer's crate not entered"
     );
+    // A crate of the visual library: the remedy names the rule, never a dependency on the
+    // audio library, which the visual library may not have (finding C19 of the deep review of
+    // catch-up run 10).
+    let visual = resolved(
+        &["m:libm", "n:num-traits", "v:visual-core"],
+        &["v"],
+        &["v>n:n", "n>m:n"],
+    );
+    assert_eq!(
+        crate::indirect_math_gate(&visual),
+        indirect_refused(&[
+            "visual-core reaches libm through visual-core -> num-traits -> libm: only the crates \
+             of CrateRole::Libm (audio-core, audio-testkit) may reach it"
+        ]),
+        "a crate of the visual library"
+    );
     // A crate named as the math layer's but of another project is entered.
     let impostor = resolved(
         &["m:libm", "i:audio-core", "b:audio-boxes"],
@@ -936,20 +946,23 @@ fn refuses_libm_reached_through_another_crate() {
         indirect_refused(&[&through("audio-boxes", "audio-boxes -> audio-core -> libm")]),
         "a crate of another project named as the math layer's"
     );
-    for (metadata, what) in [
-        (
-            r#"{"workspace_members":[],"resolve":{"nodes":[]}}"#,
-            "no packages",
-        ),
-        (r#"{"packages":[],"resolve":{"nodes":[]}}"#, "no members"),
-        (r#"{"packages":[],"workspace_members":[]}"#, "no graph"),
-    ] {
-        assert_eq!(
-            crate::indirect_math_gate(metadata),
-            failed("cargo metadata resolves no dependency graph"),
-            "{what}"
-        );
-    }
+    // One message per missing key, each naming its cause (finding C19 of the deep review of
+    // catch-up run 10), the first the one `cargo_packages` gives.
+    assert_eq!(
+        crate::indirect_math_gate(r#"{"workspace_members":[],"resolve":{"nodes":[]}}"#),
+        failed("cargo metadata lists no packages"),
+        "no packages"
+    );
+    assert_eq!(
+        crate::indirect_math_gate(r#"{"packages":[],"resolve":{"nodes":[]}}"#),
+        failed("cargo metadata lists no workspace members"),
+        "no members"
+    );
+    assert_eq!(
+        crate::indirect_math_gate(r#"{"packages":[],"workspace_members":[]}"#),
+        failed("cargo metadata resolves no dependency graph"),
+        "no graph"
+    );
     assert_eq!(
         crate::indirect_math_gate("[").map_err(|failure| failure.summary),
         Err("invalid cargo metadata: EOF while parsing a list at line 1 column 1".to_owned()),

@@ -2552,7 +2552,7 @@ fn math_layer_rules() -> Vec<Rule> {
         (
             "math_layer_gate",
             Action::MathLayerGate,
-            "step: box arithmetic only through the math layer (audio-core, audio-testkit only may depend on libm; box code names no raw float, libm, host or delivery, and computes no float; no iterator reduction outside the math layer; code comes in by `mod` alone): x depends on libm: its arithmetic must go through the math layer of audio-core",
+            "step: box arithmetic only through the math layer (audio-core, audio-testkit only may depend on libm; box code names no raw float, libm, host or delivery, and computes no float; no iterator reduction outside the math layer; code comes in by `mod` alone): x depends on libm: only the crates of CrateRole::Libm (audio-core, audio-testkit) may depend on it",
             |fake| swap(fake, &metadata(), "serde_json", "libm"),
         ),
         (
@@ -2571,7 +2571,7 @@ fn math_layer_rules() -> Vec<Rule> {
         (
             "indirect_math_gate",
             Action::MathLayerGate,
-            "step: no crate reaches libm but through the crates of CrateRole::Libm: audio-boxes reaches libm through audio-boxes -> num-traits -> libm: its arithmetic must go through the math layer of audio-core",
+            "step: no crate reaches libm but through the crates of CrateRole::Libm: audio-boxes reaches libm through audio-boxes -> num-traits -> libm: only the crates of CrateRole::Libm (audio-core, audio-testkit) may reach it",
             |fake| {
                 swap(
                     fake,

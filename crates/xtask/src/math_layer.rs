@@ -223,8 +223,9 @@ pub(crate) fn math_layer_crates(metadata: &str) -> Result<Vec<String>, Failure> 
             });
         if reaches_libm && !crates_in(CrateRole::Libm).contains(&name) {
             problems.push(format!(
-                "{name} depends on libm: its arithmetic must go through the math layer of \
-                 audio-core"
+                "{name} depends on libm: only the crates of CrateRole::Libm ({}) may depend on \
+                 it",
+                crates_in(CrateRole::Libm).join(", ")
             ));
         }
     }
@@ -299,8 +300,8 @@ pub fn box_dependencies_gate(metadata: &str) -> Result<(), Failure> {
 ///
 /// # Errors
 ///
-/// Returns every crate that reaches `libm` so, or why the metadata cannot be read or holds no
-/// resolved graph.
+/// Returns every crate that reaches `libm` so, or why the metadata cannot be read: not JSON,
+/// or without its packages, its workspace members or its resolved graph, each named.
 pub fn indirect_math_gate(resolved: &str) -> Result<(), Failure> {
     /// The name of the package `id`, or the id itself when the metadata names none.
     fn named<'a>(names: &'a BTreeMap<String, String>, id: &'a str) -> &'a str {
@@ -308,7 +309,7 @@ pub fn indirect_math_gate(resolved: &str) -> Result<(), Failure> {
     }
     let json: serde_json::Value = serde_json::from_str(resolved)
         .map_err(|error| Failure::from(format!("invalid cargo metadata: {error}")))?;
-    let unresolved = || Failure::from("cargo metadata resolves no dependency graph".to_owned());
+    let missing = |what: &'static str| move || Failure::from(format!("cargo metadata {what}"));
     let text = |value: &serde_json::Value, key: &str| {
         value
             .get(key)
@@ -318,14 +319,14 @@ pub fn indirect_math_gate(resolved: &str) -> Result<(), Failure> {
     let names: BTreeMap<String, String> = json
         .get("packages")
         .and_then(serde_json::Value::as_array)
-        .ok_or_else(unresolved)?
+        .ok_or_else(missing("lists no packages"))?
         .iter()
         .filter_map(|package| Some((text(package, "id")?, text(package, "name")?)))
         .collect();
     let members: Vec<String> = json
         .get("workspace_members")
         .and_then(serde_json::Value::as_array)
-        .ok_or_else(unresolved)?
+        .ok_or_else(missing("lists no workspace members"))?
         .iter()
         .filter_map(|member| member.as_str().map(str::to_owned))
         .collect();
@@ -333,7 +334,7 @@ pub fn indirect_math_gate(resolved: &str) -> Result<(), Failure> {
         .get("resolve")
         .and_then(|resolve| resolve.get("nodes"))
         .and_then(serde_json::Value::as_array)
-        .ok_or_else(unresolved)?
+        .ok_or_else(missing("resolves no dependency graph"))?
         .iter()
         .filter_map(|node| {
             let deps = node
@@ -394,9 +395,10 @@ pub fn indirect_math_gate(resolved: &str) -> Result<(), Failure> {
         if let Some(path) = found {
             let shown: Vec<&str> = path.iter().map(|id| named(&names, id)).collect();
             problems.push(format!(
-                "{start} reaches libm through {}: its arithmetic must go through the math layer \
-                 of audio-core",
-                shown.join(" -> ")
+                "{start} reaches libm through {}: only the crates of CrateRole::Libm ({}) may \
+                 reach it",
+                shown.join(" -> "),
+                layer.join(", ")
             ));
         }
     }
