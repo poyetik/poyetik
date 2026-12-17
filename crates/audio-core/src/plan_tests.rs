@@ -23,9 +23,10 @@ use crate::{
 /// of `audio-testkit` run).
 type Virtual<S> = Box<dyn BoxInstance<S>>;
 
-const PORT: PortSpec = PortSpec {
+/// A signal port, shared by the plan's test modules.
+pub(super) const SIGNAL: PortSpec = PortSpec {
     name: Cow::Borrowed("x"),
-    description: Cow::Borrowed("test port"),
+    description: Cow::Borrowed("test signal"),
     kind: PortKind::Signal,
 };
 
@@ -105,7 +106,7 @@ const CONST: ObjectSpec = ObjectSpec::new::<ConstValue, 1>(
     "const~",
     "constant",
     &[],
-    &[PORT],
+    &[SIGNAL],
     &[],
     AlgorithmVersion::FIRST,
 );
@@ -134,8 +135,14 @@ impl Create<0> for Ramp {
         Self(0.0)
     }
 }
-const RAMP: ObjectSpec =
-    ObjectSpec::new::<Ramp, 0>("ramp~", "ramp", &[], &[PORT], &[], AlgorithmVersion::FIRST);
+const RAMP: ObjectSpec = ObjectSpec::new::<Ramp, 0>(
+    "ramp~",
+    "ramp",
+    &[],
+    &[SIGNAL],
+    &[],
+    AlgorithmVersion::FIRST,
+);
 
 /// Outputs on outlet 0 the sum of its inlets, and on outlet 1 ten times that sum.
 #[derive(Debug)]
@@ -177,15 +184,16 @@ impl Create<0> for Add {
 const ADD: ObjectSpec = ObjectSpec::new::<Add, 0>(
     "add~",
     "sum",
-    &[PORT, PORT],
-    &[PORT, PORT],
+    &[SIGNAL, SIGNAL],
+    &[SIGNAL, SIGNAL],
     &[],
     AlgorithmVersion::FIRST,
 );
 
-/// Sends its two inlets to the engine output.
+/// An output box doing nothing, whose inlets are the render's channels, shared by the plan's
+/// test modules.
 #[derive(Debug)]
-struct Out;
+pub(super) struct Out;
 impl<S: Sample, const N: usize> Object<S, N> for Out {
     fn process(&mut self, _inputs: &[Block<S, N>], _outputs: &mut [Block<S, N>]) {}
 }
@@ -203,7 +211,7 @@ impl Create<0> for Out {
 const OUT: ObjectSpec = ObjectSpec::new::<Out, 0>(
     "out~",
     "output",
-    &[PORT, PORT],
+    &[SIGNAL, SIGNAL],
     &[],
     &[Capability::AudioOutput],
     AlgorithmVersion::FIRST,
@@ -213,7 +221,7 @@ const OUT: ObjectSpec = ObjectSpec::new::<Out, 0>(
 const MONO_OUT: ObjectSpec = ObjectSpec::new::<Out, 0>(
     "mono~",
     "mono output",
-    &[PORT],
+    &[SIGNAL],
     &[],
     &[Capability::AudioOutput],
     AlgorithmVersion::FIRST,
@@ -244,7 +252,7 @@ const RATE: ObjectSpec = ObjectSpec::new::<Rate, 0>(
     "rate~",
     "sample rate",
     &[],
-    &[PORT],
+    &[SIGNAL],
     &[],
     AlgorithmVersion::FIRST,
 );
@@ -273,14 +281,14 @@ impl Create<0> for Pass {
 const PASS: ObjectSpec = ObjectSpec::new::<Pass, 0>(
     "pass~",
     "identity",
-    &[PORT],
-    &[PORT],
+    &[SIGNAL],
+    &[SIGNAL],
     &[],
     AlgorithmVersion::FIRST,
 );
 
-/// An event port.
-const EVENTS: PortSpec = PortSpec {
+/// An event port, shared by the plan's test modules.
+pub(super) const EVENTS: PortSpec = PortSpec {
     name: Cow::Borrowed("e"),
     description: Cow::Borrowed("test events"),
     kind: PortKind::Event,
@@ -302,8 +310,8 @@ const RELAY: ObjectSpec = ObjectSpec::new::<Pass, 0>(
 const MIXED: ObjectSpec = ObjectSpec::new::<Pass, 0>(
     "mixed~",
     "signal and events",
-    &[EVENTS, PORT],
-    &[EVENTS, PORT],
+    &[EVENTS, SIGNAL],
+    &[EVENTS, SIGNAL],
     &[],
     AlgorithmVersion::FIRST,
 );
@@ -314,7 +322,7 @@ const LEVEL: ObjectSpec = ObjectSpec::new::<ConstLevel, 1>(
     "level~",
     "a constant level",
     &[],
-    &[PORT],
+    &[SIGNAL],
     &[],
     AlgorithmVersion::FIRST,
 );
@@ -324,7 +332,7 @@ const ABOVE: ObjectSpec = ObjectSpec::new::<ConstAbove, 1>(
     "above~",
     "constant",
     &[],
-    &[PORT],
+    &[SIGNAL],
     &[],
     AlgorithmVersion::FIRST,
 );
@@ -358,7 +366,7 @@ const NON_FINITE: ObjectSpec = ObjectSpec::new::<NonFinite, 0>(
     "nonfinite~",
     "non-finite samples",
     &[],
-    &[PORT],
+    &[SIGNAL],
     &[],
     AlgorithmVersion::FIRST,
 );
@@ -392,7 +400,7 @@ const HUGE: ObjectSpec = ObjectSpec::new::<Huge, 0>(
     "huge~",
     "finite samples beyond binary32",
     &[],
-    &[PORT],
+    &[SIGNAL],
     &[],
     AlgorithmVersion::FIRST,
 );
@@ -430,7 +438,7 @@ const HUGE_AT: ObjectSpec = ObjectSpec::new::<HugeAt, 0>(
     "huge-at~",
     "finite samples beyond binary32 at fixed frames",
     &[],
-    &[PORT],
+    &[SIGNAL],
     &[],
     AlgorithmVersion::FIRST,
 );
@@ -503,7 +511,7 @@ const HEAVY: ObjectSpec = ObjectSpec::new::<Heavy, 0>(
     "heavy~",
     "0.5, offline only",
     &[],
-    &[PORT],
+    &[SIGNAL],
     &[],
     AlgorithmVersion::FIRST,
 );
@@ -533,7 +541,8 @@ fn rate() -> SampleRate {
     SampleRate::new(48_000).expect("valid sample rate")
 }
 
-fn node(id: u32, kind: &str) -> Node {
+/// A box `kind` of id `id` and no parameter set, shared by the plan's test modules.
+pub(super) fn node(id: u32, kind: &str) -> Node {
     Node {
         id: NodeId(id),
         kind: String::from(kind),
@@ -553,7 +562,9 @@ fn with_param64(mut target: Node, name: &str, value: f64) -> Node {
     target
 }
 
-fn wire(from: u32, outlet: usize, to: u32, inlet: u16) -> Connection {
+/// A cable from outlet `outlet` of box `from` to inlet `inlet` of box `to`, shared by the
+/// plan's test modules.
+pub(super) fn wire(from: u32, outlet: usize, to: u32, inlet: u16) -> Connection {
     Connection {
         from: NodeId(from),
         outlet,
@@ -2121,7 +2132,7 @@ fn renders_a_product_then_a_sum_in_the_mode_of_the_build<S: Bits>() {
         "product~",
         "a product then a sum",
         &[],
-        &[PORT],
+        &[SIGNAL],
         &[],
         AlgorithmVersion::FIRST,
     );

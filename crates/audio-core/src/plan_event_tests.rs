@@ -2,34 +2,21 @@
 //! cables of events, refusals, lateness, a frame's capacity, a box's own emissions, a stopped
 //! box, and the event bodies of a driven block.
 
-use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::tests::{EVENTS, Out, SIGNAL, node, wire};
 use crate::delivery::{Arena, Bounded};
 use crate::host::Raw as _;
+use crate::tests::splitmix::Draws;
 use crate::{
     AlgorithmVersion, Arrival, BLOCK_SIZE, Binary64, Block, BoxInstance, Capability, Cause, Change,
     Connection, CoreError, Create, Delivery, Driven, Driving, EventCapacity, EventOverflow,
     EventQuantum, EventReport, HostEvent, Inlet, Node, NodeId, Object, ObjectSpec, Outbox,
-    ParamSpec, Patch, Plan, PortKind, PortSpec, Sample, SampleRate, SendError, Sent, Spec, Values,
-};
-
-/// A signal port.
-const SIGNAL: PortSpec = PortSpec {
-    name: Cow::Borrowed("x"),
-    description: Cow::Borrowed("test signal"),
-    kind: PortKind::Signal,
-};
-
-/// An event port.
-const EVENTS: PortSpec = PortSpec {
-    name: Cow::Borrowed("e"),
-    description: Cow::Borrowed("test events"),
-    kind: PortKind::Event,
+    ParamSpec, Patch, Plan, PortSpec, Sample, SampleRate, SendError, Sent, Spec, Values,
 };
 
 /// The value of an event to which [`Tally`] also sends two of its own.
@@ -356,26 +343,6 @@ impl Create<0> for Last {
     }
 }
 
-/// An output box of one inlet.
-#[derive(Debug)]
-struct Out;
-
-impl<S: Sample, const N: usize> Object<S, N> for Out {
-    fn process(&mut self, _inputs: &[Block<S, N>], _outputs: &mut [Block<S, N>]) {}
-}
-
-impl Create<0> for Out {
-    const BOX_MODE: crate::BoxMode = crate::BoxMode::LiveCapable;
-    const PARAMS: &'static [ParamSpec; 0] = &[];
-
-    fn create<S: Sample, const N: usize>(
-        _: SampleRate,
-        _: Values<0>,
-    ) -> impl Driven<S, N, 0> + 'static {
-        Self
-    }
-}
-
 /// The box types of these tests.
 fn registry() -> [Spec; 8] {
     [
@@ -457,17 +424,6 @@ fn plan_on(
     delivery: Delivery,
     quantum: EventQuantum,
 ) -> Plan<Binary64, Box<dyn BoxInstance<Binary64>>> {
-    let node = |id: u32, kind: &str| Node {
-        id: NodeId(id),
-        kind: String::from(kind),
-        params: BTreeMap::new(),
-    };
-    let wire = |from: u32, outlet: usize, to: u32| Connection {
-        from: NodeId(from),
-        outlet,
-        to: NodeId(to),
-        inlet: Inlet::Port(0),
-    };
     let patch = Patch::new(
         vec![
             node(1, "tally~"),
@@ -475,7 +431,7 @@ fn plan_on(
             node(3, "out~"),
             node(4, "still~"),
         ],
-        vec![wire(1, 1, 2), wire(2, 0, 3)],
+        vec![wire(1, 1, 2, 0), wire(2, 0, 3, 0)],
     )
     .expect("a valid patch")
     .quantized(quantum);
@@ -1111,22 +1067,11 @@ fn unconnected<const N: usize>(
     metros: u32,
     alone: bool,
 ) -> Plan<Binary64, Box<dyn BoxInstance<Binary64, N>>, N> {
-    let node = |id: u32, kind: &str| Node {
-        id: NodeId(id),
-        kind: String::from(kind),
-        params: BTreeMap::new(),
-    };
-    let wire = |from: u32, outlet: usize, to: u32| Connection {
-        from: NodeId(from),
-        outlet,
-        to: NodeId(to),
-        inlet: Inlet::Port(0),
-    };
     let mut nodes: Vec<Node> = (1..=metros).map(|id| node(id, "metro~")).collect();
     let mut wires = Vec::new();
     if !alone {
         nodes.extend([node(100, "tally~"), node(101, "sink~"), node(102, "out~")]);
-        wires.extend([wire(100, 1, 101), wire(101, 0, 102)]);
+        wires.extend([wire(100, 1, 101, 0), wire(101, 0, 102, 0)]);
     }
     let patch = Patch::new(nodes, wires).expect("a valid patch");
     Plan::build_with(
@@ -1197,11 +1142,6 @@ fn delivers_within_every_declaration_beside_unconnected_emitters_at_every_block(
 
 #[test]
 fn builds_no_delivery_for_a_plan_without_event_ports() {
-    let node = |id: u32, kind: &str| Node {
-        id: NodeId(id),
-        kind: String::from(kind),
-        params: BTreeMap::new(),
-    };
     let patch = Patch::new(
         vec![node(1, "still~"), node(2, "out~")],
         vec![Connection {
@@ -1230,11 +1170,6 @@ fn refuses_and_counts_every_host_event_a_plan_without_event_ports_takes() {
     // A plan without event ports takes the host's events and refuses each, counted in its
     // report as a plan with event ports counts one to an inlet that takes none (finding C10
     // of the deep review of block 4 part 3), a late one refused, never late (finding C56).
-    let node = |id: u32, kind: &str| Node {
-        id: NodeId(id),
-        kind: String::from(kind),
-        params: BTreeMap::new(),
-    };
     let patch = Patch::new(
         vec![node(1, "still~"), node(2, "out~")],
         vec![Connection {
@@ -1290,20 +1225,9 @@ fn counts_a_refused_late_host_event_refused_and_never_late() {
 /// (box 2), read by the output (box 3), given the host's `events` into box 1 at the engine
 /// block `N`, and its report.
 fn into_sink<const N: usize>(source: &str, events: &[HostEvent]) -> (Vec<f64>, EventReport) {
-    let node = |id: u32, kind: &str| Node {
-        id: NodeId(id),
-        kind: String::from(kind),
-        params: BTreeMap::new(),
-    };
-    let wire = |from: u32, to: u32| Connection {
-        from: NodeId(from),
-        outlet: 0,
-        to: NodeId(to),
-        inlet: Inlet::Port(0),
-    };
     let patch = Patch::new(
         vec![node(1, source), node(2, "sink~"), node(3, "out~")],
-        vec![wire(1, 2), wire(2, 3)],
+        vec![wire(1, 0, 2, 0), wire(2, 0, 3, 0)],
     )
     .expect("a valid patch");
     let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64, N>>, N> = Plan::build_with(
@@ -1396,11 +1320,6 @@ fn delays_events_as_its_own_alike_at_every_block_within_its_worst_case() {
 /// What a `last~` (box 1), read by the output (box 2), writes over two blocks given the host's
 /// `events`, and how many events were counted late.
 fn last_of(events: &[HostEvent]) -> (Vec<f64>, u64) {
-    let node = |id: u32, kind: &str| Node {
-        id: NodeId(id),
-        kind: String::from(kind),
-        params: BTreeMap::new(),
-    };
     let patch = Patch::new(
         vec![node(1, "last~"), node(2, "out~")],
         vec![Connection {
@@ -1465,18 +1384,11 @@ fn acts_an_event_given_after_one_past_the_block_at_that_one_s_frame_never_late()
     );
 }
 
-/// The next value of a seeded xorshift generator, so that the totality law draws the same
-/// patches on every run and target.
-fn drawn(state: &mut u64) -> u64 {
-    *state ^= *state << 13_u32;
-    *state ^= *state >> 7_u32;
-    *state ^= *state << 17_u32;
-    *state
-}
-
-/// A number below `below` drawn from `state`.
-fn below(state: &mut u64, below: u64) -> u64 {
-    drawn(state).checked_rem(below).unwrap_or(0)
+/// A number below `below` drawn from `state`, the crate's one generator (finding C38 of the
+/// deep review of the event delivery), so that the laws draw the same patches on every run
+/// and target.
+fn below(state: &mut Draws, below: u64) -> u64 {
+    state.next().checked_rem(below).unwrap_or(0)
 }
 
 /// What the totality law saw over every block of one patch: the adjacent pairs of the sink's
@@ -1513,7 +1425,7 @@ fn by_frame_and_deferrals(
 /// sorts last is the one [`Events::mine`](crate::delivery::Events) keeps) and at random into
 /// later ones, the sink read by the output; with up to twelve host events into their event
 /// inlets, unsorted, of distinct values, over 96 frames, and a capacity of one to three.
-fn drawn_patch(state: &mut u64) -> (Patch, Vec<HostEvent>, u32) {
+fn drawn_patch(state: &mut Draws) -> (Patch, Vec<HostEvent>, u32) {
     let kinds = ["metro~", "hold~", "tally~"];
     let count = 2_u32.saturating_add(u32::try_from(below(state, 4)).unwrap_or(0));
     let sink = count.saturating_add(1);
@@ -1652,7 +1564,7 @@ fn orders_every_box_event_of_a_frame_strictly_at_every_block() {
     // Decision 4's order of a frame's events is total: no two events a box receives compare
     // equal, so that no sort's tie-break decides them (finding C08 of the deep review of
     // block 4 part 3), over drawn patches at every engine block.
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut state = Draws(0x9e37_79b9_7f4a_7c15);
     let mut total = Compared::default();
     for _ in 0..64_u8 {
         let (patch, events, capacity) = drawn_patch(&mut state);
@@ -1680,7 +1592,7 @@ fn refuses_the_totality_law_s_kept_cheat() {
     // over the law's own drawn patches, an order of a frame's events by their frame and
     // deferrals alone, their paths left out, leaves pairs tied, which the law refuses; at the
     // engine block of 16 frames, as the law's every block draws the same patches.
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut state = Draws(0x9e37_79b9_7f4a_7c15);
     let (mut tied, mut by_path) = (0_u64, 0_u64);
     for _ in 0..64_u8 {
         let (patch, events, capacity) = drawn_patch(&mut state);
@@ -1690,7 +1602,7 @@ fn refuses_the_totality_law_s_kept_cheat() {
     }
     // Every pair only its path would order is tied, and nothing else: as many as the law
     // counts ordered by their paths alone, at least the law's own floor at this one block
-    // (9,507 measured on 2026-12-17).
+    // (8,891 measured on 2026-12-17, from the crate's one generator).
     assert_eq!(
         tied, by_path,
         "every pair of one frame and one count of deferrals tied"
@@ -1701,21 +1613,10 @@ fn refuses_the_totality_law_s_kept_cheat() {
 /// The report of a plan of a `metro~` sending into a sink read by the output, built at `hz`
 /// under `delivery`; with `events` false, of an output alone, which takes no event.
 fn built_under(delivery: Delivery, hz: u32, events: bool) -> Result<EventReport, CoreError> {
-    let node = |id: u32, kind: &str| Node {
-        id: NodeId(id),
-        kind: String::from(kind),
-        params: BTreeMap::new(),
-    };
-    let wire = |from: u32, to: u32| Connection {
-        from: NodeId(from),
-        outlet: 0,
-        to: NodeId(to),
-        inlet: Inlet::Port(0),
-    };
     let patch = if events {
         Patch::new(
             vec![node(1, "metro~"), node(2, "sink~"), node(3, "out~")],
-            vec![wire(1, 2), wire(2, 3)],
+            vec![wire(1, 0, 2, 0), wire(2, 0, 3, 0)],
         )
     } else {
         Patch::new(vec![node(3, "out~")], Vec::new())
@@ -1728,19 +1629,6 @@ fn built_under(delivery: Delivery, hz: u32, events: bool) -> Result<EventReport,
         delivery,
     )
     .map(|plan| plan.event_report())
-}
-
-/// The rates of the shared test matrix.
-fn matrix_rates() -> Vec<u32> {
-    let json: serde_json::Value =
-        serde_json::from_str(include_str!("../../../conformance/test-matrix.json"))
-            .expect("valid JSON");
-    json["sample_rates"]
-        .as_array()
-        .expect("a list of rates")
-        .iter()
-        .map(|hz| u32::try_from(hz.as_u64().expect("a whole number")).expect("a u32"))
-        .collect()
 }
 
 #[test]
@@ -1782,7 +1670,7 @@ fn refuses_a_deferral_past_its_range_at_every_rate() {
     assert_eq!(crate::MOST_DEFERRAL_MICROSECONDS, 1_000_000);
     let deferring =
         |deferral: u32| Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, deferral);
-    let rates = matrix_rates();
+    let rates = crate::tests::matrix_rates();
     assert_eq!(
         rates,
         [
@@ -1943,18 +1831,7 @@ const FLOODED_FRAMES: u64 = 256;
 /// A patch of 2 to 7 floods drawn from `state`, each cabled to each later one with even odds,
 /// with a host event into every flood at every one of [`FLOODED_FRAMES`], and a capacity of
 /// 1 to 6.
-fn flooded(state: &mut u64) -> (Patch, Vec<HostEvent>, u32) {
-    let node = |id: u32, kind: &str| Node {
-        id: NodeId(id),
-        kind: String::from(kind),
-        params: BTreeMap::new(),
-    };
-    let wire = |from: u32, to: u32| Connection {
-        from: NodeId(from),
-        outlet: 0,
-        to: NodeId(to),
-        inlet: Inlet::Port(0),
-    };
+fn flooded(state: &mut Draws) -> (Patch, Vec<HostEvent>, u32) {
     let count = 2_u32.saturating_add(u32::try_from(below(state, 6)).unwrap_or(0));
     let nodes = (1..=count)
         .map(|id| node(id, "flood~"))
@@ -1964,7 +1841,7 @@ fn flooded(state: &mut u64) -> (Patch, Vec<HostEvent>, u32) {
     for from in 1..=count {
         for to in from.saturating_add(1)..=count {
             if below(state, 2) == 0 {
-                cables.push(wire(from, to));
+                cables.push(wire(from, 0, to, 0));
             }
         }
     }
@@ -2021,7 +1898,7 @@ fn overloads_nothing_when_every_box_sends_all_it_declares_at_every_block() {
     // answers together are bounded by the widest of them, never one capacity each, and the
     // room must still hold them all. Floods send all they declare, every inlet takes a host
     // event every frame, and the capacity binds: nothing may be overloaded, only dropped.
-    let mut state = 0x5DEE_CE66_D1CE_4E5B_u64;
+    let mut state = Draws(0x5DEE_CE66_D1CE_4E5B);
     let mut binding = 0_u32;
     for _ in 0..64_u8 {
         let (patch, events, capacity) = flooded(&mut state);
@@ -2137,20 +2014,9 @@ fn heard_past_a_replaced_outbox<const SWAP: bool>() -> (f64, EventReport) {
         &[],
         AlgorithmVersion::FIRST,
     )));
-    let node = |id: u32, kind: &str| Node {
-        id: NodeId(id),
-        kind: String::from(kind),
-        params: BTreeMap::new(),
-    };
-    let wire = |from: u32, to: u32| Connection {
-        from: NodeId(from),
-        outlet: 0,
-        to: NodeId(to),
-        inlet: Inlet::Port(0),
-    };
     let patch = Patch::new(
         vec![node(1, "replacing~"), node(2, "sink~"), node(3, "out~")],
-        vec![wire(1, 2), wire(2, 3)],
+        vec![wire(1, 0, 2, 0), wire(2, 0, 3, 0)],
     )
     .expect("a valid patch");
     let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64>>> = Plan::build_with(
@@ -2262,20 +2128,9 @@ fn broken<const KIND: u8>() -> EventReport {
         &[],
         AlgorithmVersion::FIRST,
     )));
-    let node = |id: u32, kind: &str| Node {
-        id: NodeId(id),
-        kind: String::from(kind),
-        params: BTreeMap::new(),
-    };
-    let wire = |from: u32, to: u32| Connection {
-        from: NodeId(from),
-        outlet: 0,
-        to: NodeId(to),
-        inlet: Inlet::Port(0),
-    };
     let patch = Patch::new(
         vec![node(5, "breaking~"), node(6, "sink~"), node(7, "out~")],
-        vec![wire(5, 6), wire(6, 7)],
+        vec![wire(5, 0, 6, 0), wire(6, 0, 7, 0)],
     )
     .expect("a valid patch");
     let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64>>> = Plan::build_with(
@@ -2399,17 +2254,6 @@ fn refuses_a_delivery_past_its_memory_budget_before_reserving_it() {
 /// capacity of 1 deferring at most `micros` microseconds: the sink's count at every frame,
 /// and the report.
 fn metronomes_at(hz: u32, micros: u32, frames: usize) -> (Vec<f64>, EventReport) {
-    let node = |id: u32, kind: &str| Node {
-        id: NodeId(id),
-        kind: String::from(kind),
-        params: BTreeMap::new(),
-    };
-    let wire = |from: u32, to: u32| Connection {
-        from: NodeId(from),
-        outlet: 0,
-        to: NodeId(to),
-        inlet: Inlet::Port(0),
-    };
     let patch = Patch::new(
         vec![
             node(1, "metro~"),
@@ -2417,7 +2261,7 @@ fn metronomes_at(hz: u32, micros: u32, frames: usize) -> (Vec<f64>, EventReport)
             node(3, "sink~"),
             node(4, "out~"),
         ],
-        vec![wire(1, 3), wire(2, 3), wire(3, 4)],
+        vec![wire(1, 0, 3, 0), wire(2, 0, 3, 0), wire(3, 0, 4, 0)],
     )
     .expect("a valid patch");
     let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64>>> = Plan::build_with(
@@ -2447,7 +2291,7 @@ fn defers_an_event_at_most_the_deferral_at_each_rate_of_the_matrix() {
     // that every rate overloads.
     const FRAMES: usize = 2_048;
     let mut overloads = Vec::new();
-    for hz in matrix_rates() {
+    for hz in crate::tests::matrix_rates() {
         let frames = u64::from(hz).div_ceil(1_000);
         // The microseconds whose frames at 48 kHz, rounded up, are `frames`: the greatest
         // whole count at or below frames × 10^6 / 48,000 = frames × 125 / 6, whose frames
@@ -2496,20 +2340,9 @@ const GRID_EVENTS: [(u64, u16); 12] = [
 /// `N`, its host's events acting on `quantum`, given [`GRID_EVENTS`], with what the report
 /// refused.
 fn grid_counts<const N: usize>(quantum: u64) -> (Vec<f64>, u64) {
-    let node = |id: u32, kind: &str| Node {
-        id: NodeId(id),
-        kind: String::from(kind),
-        params: BTreeMap::new(),
-    };
-    let wire = |from: u32, outlet: usize, to: u32| Connection {
-        from: NodeId(from),
-        outlet,
-        to: NodeId(to),
-        inlet: Inlet::Port(0),
-    };
     let patch = Patch::new(
         vec![node(1, "tally~"), node(2, "sink~"), node(3, "out~")],
-        vec![wire(1, 1, 2), wire(2, 0, 3)],
+        vec![wire(1, 1, 2, 0), wire(2, 0, 3, 0)],
     )
     .expect("a valid patch")
     .quantized(EventQuantum::of(quantum).expect("a grid"));
@@ -2599,7 +2432,10 @@ fn refuses_the_rate_and_grid_laws_kept_cheats() {
     // from the render the deferral law expects at every other rate of the matrix.
     let at_48 = metronomes_at(48_000, 1_000, 2_048);
     let mut refused = 0_usize;
-    for hz in matrix_rates().into_iter().filter(|&hz| hz != 48_000) {
+    for hz in crate::tests::matrix_rates()
+        .into_iter()
+        .filter(|&hz| hz != 48_000)
+    {
         let frames = u64::from(hz).div_ceil(1_000);
         let micros = u32::try_from(frames.saturating_mul(125) / 6).expect("below a second");
         let expected = metronomes_at(48_000, micros, 2_048);
@@ -2615,7 +2451,7 @@ fn refuses_the_rate_and_grid_laws_kept_cheats() {
     }
     assert_eq!(
         refused,
-        matrix_rates().len().saturating_sub(1),
+        crate::tests::matrix_rates().len().saturating_sub(1),
         "every other rate"
     );
     // A grid counted from each block's start, `start + quantum · ⌈(t - start) / quantum⌉`, the

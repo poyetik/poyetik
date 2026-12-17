@@ -4,25 +4,19 @@
 //! frame, and on its second which body rendered the block (0 the steady body, 1 the driven
 //! one), so that a render shows both.
 
-use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::tests::SIGNAL;
 use crate::host::Raw as _;
 use crate::{
     AlgorithmVersion, Binary64, Block, BoxInstance, Capability, Change, Connection, Create,
     Dispatch, Driven, DrivenValues, Driving, EventQuantum, Inlet, Node, NodeId, Object, ObjectSpec,
-    ParamKind, ParamRef, ParamSpec, ParamValues, Patch, Plan, PortSpec, Sample, SampleRate, Spec,
-    Typed, Values,
-};
-
-const PORT: PortSpec = PortSpec {
-    name: Cow::Borrowed("x"),
-    description: Cow::Borrowed("test port"),
-    kind: crate::PortKind::Signal,
+    ParamKind, ParamRef, ParamSpec, ParamValues, Patch, Plan, Sample, SampleRate, Spec, Typed,
+    Values,
 };
 
 /// The rate of these tests: a millisecond is 48 frames.
@@ -186,7 +180,7 @@ const COUNT: ObjectSpec = ObjectSpec::new::<CountedType, 1>(
     "count~",
     "count",
     &[],
-    &[PORT, PORT],
+    &[SIGNAL, SIGNAL],
     &[],
     AlgorithmVersion::FIRST,
 );
@@ -211,7 +205,7 @@ macro_rules! probe {
             $kind,
             "probe",
             &[],
-            &[PORT, PORT],
+            &[SIGNAL, SIGNAL],
             &[],
             AlgorithmVersion::FIRST,
         );
@@ -301,7 +295,7 @@ impl Create<0> for Sink {
 const SINK: ObjectSpec = ObjectSpec::new::<Sink, 0>(
     "out~",
     "output",
-    &[PORT, PORT],
+    &[SIGNAL, SIGNAL],
     &[],
     &[Capability::AudioOutput],
     AlgorithmVersion::FIRST,
@@ -310,7 +304,7 @@ const PAIR: ObjectSpec = ObjectSpec::new::<PairType, 2>(
     "pair~",
     "pair",
     &[],
-    &[PORT, PORT],
+    &[SIGNAL, SIGNAL],
     &[],
     AlgorithmVersion::FIRST,
 );

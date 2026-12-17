@@ -313,9 +313,15 @@ pub(crate) fn limiter<S: crate::Sample>(channels: usize) -> crate::TruePeakLimit
     limiter_at(channels, -1.0_f64)
 }
 
+/// The sample rates of the shared test matrix in hertz, as [`rates`] reads them.
+pub(crate) fn matrix_rates() -> Vec<u32> {
+    rates().into_iter().map(crate::SampleRate::hz).collect()
+}
+
 /// Deterministic draws of 64-bit patterns, without a dependency: `SplitMix64` (Steele, Lea
 /// and Flood, 2014), as `spec/measurements.md` defines it. The one copy of this crate's
-/// tests (the math layer's, the reduction tests and the limiter's draw from it); `audio-core`
+/// tests (the math layer's, the reduction tests, the limiter's and the plan's event laws
+/// draw from it); `audio-core`
 /// cannot use the battery's (`audio_battery::splitmix64`), which depends on it.
 pub(crate) mod splitmix {
     /// The state of the generator.

@@ -2,33 +2,17 @@
 //! of the parameter at its exact frame, through the parameter's boundary, after the host's
 //! changes of its frame, whatever the patch's event quantum.
 
-use alloc::borrow::Cow;
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
-use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::tests::{EVENTS, Out, SIGNAL, node};
 use crate::host::Raw as _;
 use crate::{
     AlgorithmVersion, Arrival, BLOCK_SIZE, Binary32, Binary64, Block, BoxInstance, Capability,
     Cause, Change, Connection, CoreError, Create, Delivery, Driven, Driving, EventCapacity,
-    EventQuantum, EventReport, HostEvent, Inlet, Node, NodeId, Object, ObjectSpec, Outbox,
-    ParamKind, ParamSpec, Patch, Plan, PortKind, PortSpec, Sample, SampleRate, Spec, Values,
-};
-
-/// A signal port.
-const SIGNAL: PortSpec = PortSpec {
-    name: Cow::Borrowed("x"),
-    description: Cow::Borrowed("test signal"),
-    kind: PortKind::Signal,
-};
-
-/// An event port.
-const EVENTS: PortSpec = PortSpec {
-    name: Cow::Borrowed("e"),
-    description: Cow::Borrowed("test events"),
-    kind: PortKind::Event,
+    EventQuantum, EventReport, HostEvent, Inlet, NodeId, Object, ObjectSpec, Outbox, ParamKind,
+    ParamSpec, Patch, Plan, PortSpec, Sample, SampleRate, Spec, Values,
 };
 
 /// The frame of each block at which [`Clock`] sends.
@@ -322,26 +306,6 @@ impl Create<2> for Pair {
     }
 }
 
-/// An output box of one inlet.
-#[derive(Debug)]
-struct Out;
-
-impl<S: Sample, const N: usize> Object<S, N> for Out {
-    fn process(&mut self, _inputs: &[Block<S, N>], _outputs: &mut [Block<S, N>]) {}
-}
-
-impl Create<0> for Out {
-    const BOX_MODE: crate::BoxMode = crate::BoxMode::LiveCapable;
-    const PARAMS: &'static [ParamSpec; 0] = &[];
-
-    fn create<S: Sample, const N: usize>(
-        _: SampleRate,
-        _: Values<0>,
-    ) -> impl Driven<S, N, 0> + 'static {
-        Self
-    }
-}
-
 /// A box of no event port that writes its one parameter, continuous, frame by frame: linear
 /// over [`GLIDE_MICROSECONDS`] for `CURVE` 0, exponential over [`SWELL_MICROSECONDS`] for 1.
 #[derive(Debug)]
@@ -484,11 +448,6 @@ fn plan_into(
     receiver: &str,
     quantum: EventQuantum,
 ) -> Plan<Binary64, Box<dyn BoxInstance<Binary64>>> {
-    let node = |id: u32, kind: &str| Node {
-        id: NodeId(id),
-        kind: String::from(kind),
-        params: BTreeMap::new(),
-    };
     let patch = Patch::new(
         vec![node(1, source), node(2, receiver), node(3, "out~")],
         vec![
@@ -527,11 +486,6 @@ fn pair_plan(
     inlets: usize,
     param: &str,
 ) -> Result<Plan<Binary64, Box<dyn BoxInstance<Binary64>>>, CoreError> {
-    let node = |id: u32, kind: &str| Node {
-        id: NodeId(id),
-        kind: String::from(kind),
-        params: BTreeMap::new(),
-    };
     let mut types = registry().to_vec();
     types.push(Spec::new(ObjectSpec::new::<Pair, 2>(
         "pair~",
@@ -800,11 +754,6 @@ fn glide_plan<S: Sample>(
     cabled: bool,
     quantum: EventQuantum,
 ) -> Plan<S, Box<dyn BoxInstance<S>>> {
-    let node = |id: u32, kind: &str| Node {
-        id: NodeId(id),
-        kind: String::from(kind),
-        params: BTreeMap::new(),
-    };
     let mut types = registry().to_vec();
     types.push(Spec::new(ObjectSpec::new::<Glide<0>, 1>(
         "glide~",
