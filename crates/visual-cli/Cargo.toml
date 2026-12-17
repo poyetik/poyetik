@@ -17,7 +17,7 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 visual-boxes = { path = "../visual-boxes" }
 visual-core = { path = "../visual-core" }
