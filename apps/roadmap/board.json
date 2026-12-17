@@ -2660,7 +2660,7 @@
       "column": "doing",
       "milestone": "M3 Visuals",
       "createdAt": "2026-11-25",
-      "updatedAt": "2026-12-07",
+      "updatedAt": "2026-12-10",
       "tasks": [
         {
           "title": "The suite's Cargo workspace, tooling/wgsl/: its own lockfile and supply-chain policy, package fields and lints identical to the root's, wgpu and naga pinned to the GPU renderer's versions, all checked; known to xtask as a third workspace (lints, tests, coverage, mutants, supply chain)",
@@ -2800,6 +2800,10 @@
         },
         {
           "title": "Size naga's thread from the depth a source reaches, once the stack a brace and a declaration take and the fixed stack naga and wgpu take at depth 0 are measured (by a probe that runs validate and Kernel::new on sources of rising depth in a debug build): the sum of the levels each construct reaches, never above the depth's stack, at least a floor derived from that fixed stack, with a mixed source at a reduced reach run through Kernel::new and shown to fail on a version sized by the most of them, so that a system that commits a thread's stack validates an ordinary shader",
+          "done": false
+        },
+        {
+          "title": "The stack a level of a chain of nested indices measured where naga's writers recurse on its tree's height, Metal and DirectX 12 (two levels an index, a load of an access): the corpus's index chain at the limit run under the depth's stack on an Apple GPU and on WARP, its stack a level in the depth tests' table beside the other constructs, and the README's figures updated",
           "done": false
         }
       ]

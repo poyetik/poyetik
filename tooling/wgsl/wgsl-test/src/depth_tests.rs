@@ -753,16 +753,18 @@ fn refuses_each_divergence_the_deep_reviews_found() {
 #[test]
 fn bounds_what_it_holds_by_the_depth_and_naga_s_braces() {
     // Brackets nested count as levels, so that the stack of brackets never holds more than
-    // the depth: refused at the ninth under a depth of 8, as soon as it opens.
-    for open in ["(", "["] {
+    // the depth: refused, as soon as it opens, at the ninth `(` under a depth of 8, and at the
+    // fifth `[`, an index counting two (finding M05 of the fourth catch-up deep review of the
+    // WGSL trains).
+    for (open, counted) in [("(", 8), ("[", 4)] {
         let source = returning(&format!("{}x", open.repeat(9)));
         assert_eq!(
             at8(&source),
             Err(Deep {
                 construct: Construct::Expression,
                 limit: 8,
-                // The ninth bracket of the nesting.
-                at: source.find(&open.repeat(9)).expect("the nesting") + 8,
+                // The bracket of the nesting that passes the depth.
+                at: source.find(&open.repeat(9)).expect("the nesting") + counted,
             }),
             "{open} nested"
         );
@@ -1255,5 +1257,50 @@ fn reads_every_word_naga_reads_however_it_is_written() {
         scan(&segments("x"), 16, Breadth::MOST).map_err(|deep| deep.construct),
         Err(Construct::Expression),
         "the ASCII word's chain refused, as an expression too deep"
+    );
+}
+
+#[test]
+fn counts_a_nested_index_as_the_two_levels_naga_builds() {
+    // Finding M05 (A16-1) of the fourth catch-up deep review of the WGSL trains: naga lowers
+    // `o[i]` on a storage array to a load of an access, two levels of its tree, so that n
+    // nested indices are 2n + 1 tall (the review's probe: 8 gave 17, 32 gave 65), where the
+    // scan counted n + 1. Under a depth of 8, four nested indices (counted 8, height 9) are
+    // accepted and five (counted 10, height 11) refused, where the scan counted 5 and accepted
+    // them; one index alone holds its two levels too.
+    let nested = |count: usize| format!("{}0u{}", "o[".repeat(count), "]".repeat(count));
+    assert_eq!(at8(&returning(&nested(4))), Ok(()), "four, height 9");
+    assert_eq!(
+        passed(&returning(&nested(5))),
+        Construct::Expression,
+        "five, height 11"
+    );
+    assert_eq!(
+        passed(&returning(&format!("o[0u]{}", " + x".repeat(7)))),
+        Construct::Expression,
+        "an index's two levels and seven additions, counted 9, past the depth"
+    );
+    assert_eq!(
+        at8(&returning(&format!("o[0u]{}", " + x".repeat(6)))),
+        Ok(()),
+        "and six, counted 8, within it"
+    );
+}
+
+#[test]
+fn refuses_ordinary_shaders_under_the_small_depths_its_doc_names() {
+    // `Depth`'s doc: below 4 levels any `else if`, and below 5 a kernel binding a storage
+    // array and writing to it, its templates and its index (two levels, finding M05 of the
+    // fourth catch-up deep review of the WGSL trains) counted.
+    let least =
+        |source: &str| (1..=16_u32).find(|&depth| scan(source, depth, Breadth::MOST).is_ok());
+    let kernel = "@group(0) @binding(0) var<storage, read_write> o: array<u32>;\n\
+                  @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: \
+                  vec3<u32>) { o[id.x] = id.x; }";
+    let else_if = "fn f(x: u32) -> u32 { if x == 0u { return 0u; } else if x == 1u { return 1u; } return 2u; }";
+    assert_eq!(
+        (least(else_if), least(kernel)),
+        (Some(4), Some(5)),
+        "the least depths"
     );
 }

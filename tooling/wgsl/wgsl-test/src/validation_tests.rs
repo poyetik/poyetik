@@ -550,6 +550,45 @@ fn deep_kernel(levels: usize) -> String {
     )
 }
 
+/// A kernel writing `x` through `count` nested indices of a local array, each a load of an
+/// access in naga's tree.
+fn index_chain(count: usize) -> String {
+    format!(
+        "@compute @workgroup_size(1) fn main() {{ var x = 0u; var a = array<u32, 1>(); \
+         x = {}0u{}; }}",
+        "a[".repeat(count),
+        "]".repeat(count)
+    )
+}
+
+#[test]
+fn compiles_the_deepest_index_chain_naga_parses_as_its_backend_does() {
+    // naga's parser stops at a recursion of 200 (naga 30.0.2, `Parser::track_recursion`), so
+    // that no chain of nested indices reaches the depth's limit: the deepest it parses, two
+    // levels of its tree an index (finding M05 of the fourth catch-up deep review of the WGSL
+    // trains), compiled and run by the backend's own compiler; one more refused by naga's
+    // parse.
+    let deepest = (1..=200_usize)
+        .take_while(|&count| validate(&index_chain(count)).is_ok())
+        .last()
+        .expect("a chain naga parses");
+    assert_eq!(
+        validate(&index_chain(deepest + 1)).map_err(|refused| refused.stage()),
+        Err(Stage::Parse),
+        "one more, past naga's own limit"
+    );
+    let gpu =
+        crate::Gpu::open(wgpu::Backends::all(), crate::Limits::WebGpu).expect("a GPU of its own");
+    let compiled = crate::Kernel::new(&gpu, &index_chain(deepest), "main")
+        .and_then(|kernel| kernel.run(&[], crate::Workgroups(1, 1, 1)).map(drop));
+    assert_eq!(
+        compiled,
+        Ok(()),
+        "{deepest} nested indices on {}: compiled, and run",
+        gpu.adapter()
+    );
+}
+
 #[test]
 fn compiles_a_kernel_deeper_than_the_default_stack_holds_as_its_backend_does() {
     let _alone = deep_stack_alone();

@@ -27,7 +27,7 @@ mod tests;
 /// declarations and type constructors at most this many in all. So that a small depth
 /// refuses ordinary shaders too: below 4 levels any `else if`, and below 5 a kernel binding
 /// a storage array (`var<storage, read_write> o: array<u32>`) and writing to it, its
-/// templates and its index counted as levels.
+/// templates and its index (two levels, a load of an access in naga's tree) counted.
 ///
 /// naga reads a source on a stack of 256 KiB, its base, and 64 KiB a level of it
 /// ([`Depth::stack`]): reserved, and used only by a source that deep. A system that commits a thread's stack when it reserves
@@ -389,7 +389,7 @@ enum Token<'source> {
     Greater,
     /// `(`: a bracket of one level of its own (a call, or parentheses).
     Open,
-    /// `[`: an index, so a level, and a bracket.
+    /// `[`: an index, two levels of naga's tree (a load of an access), and a bracket.
     Index,
     /// `)` or `]`.
     Close,
@@ -424,7 +424,7 @@ const DECLARING: [&str; 9] = [
 #[derive(Debug, Clone, Copy, Default)]
 struct Bracket {
     /// Its own level: one for `(`, naga's call (or the parentheses it holds), none for an
-    /// index, whose level is its item's, and for the source.
+    /// index, whose two levels are its item's, and for the source.
     own: u32,
     /// The levels of the current item, outside its brackets.
     levels: u32,
@@ -525,7 +525,10 @@ impl Counts {
                 self.level(at)
             }
             Token::Open => self.open(1, at),
+            // An index is two levels of naga's tree, a load of an access (finding M05 of the
+            // fourth catch-up deep review of the WGSL trains): counted so, its bracket on top.
             Token::Index => {
+                self.level(at)?;
                 self.level(at)?;
                 self.open(0, at)
             }

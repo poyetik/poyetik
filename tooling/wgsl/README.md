@@ -100,8 +100,10 @@ shared with other work.
   levels in a debug build (each rounded down to a tenth), declarations and braces not measured, and an
   expression at the depth's limit inside a chain at its own needs 1.82 times less than the
   depth's stack. Not measured: x86_64, Windows, the coverage build, the SPIR-V and HLSL back
-  ends, `Kernel::new` on inferred types and constants (the run was cut by its time limit), and
-  the drop of a kernel's module by wgpu. The tests at the limits, which the coverage step and
+  ends, `Kernel::new` on inferred types and constants (the run was cut by its time limit),
+  the drop of a kernel's module by wgpu, and the stack a level of a chain of nested indices,
+  which the MSL and HLSL writers recurse on as naga's tree, two levels an index (#46 step
+  36). The tests at the limits, which the coverage step and
   CI's lavapipe run too, observe on each platform that the stack holds.
 - **Stack of a source's base** (2026-12-08). CI's first run of the suite on its x86_64 Linux
   runner (run 48002960240) aborted the unit tests with a stack overflow of naga's thread, in
