@@ -998,14 +998,15 @@ fn overloads_what_sends_past_the_pending_room() {
         step_at(0.0, 2, 1.0)
     );
     assert_eq!(overflowed(&plan), (0, 0, 2));
-    // No room at all: the host's event refused.
+    // No room at all: the host's event, which the quota accepts, an overload, an engine
+    // limit, never refused as the host's fault.
     delivery(&mut plan).pending = Bounded::with_room(0).expect("a room");
     let _rendered: (Vec<f64>, usize) = render(&mut plan, &[], &[host(0, 1, 0, 1.0)]);
     // The whole report (finding C50 of the deep review of the event delivery): the two
-    // overloads of the first block kept, the host's event refused, never late as well.
+    // overloads of the first block kept, the host's event a third, never late as well.
     assert_eq!(
         plan.event_report(),
-        report(|counted| (counted.overloaded, counted.refused) = (2, 1))
+        report(|counted| (counted.overloaded, counted.refused) = (3, 0))
     );
 }
 

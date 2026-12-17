@@ -185,10 +185,17 @@ pub struct EventReport {
     /// The events dropped as an overload: deferred past the maximum deferral, past the
     /// capacity times it from a frame, or past the room the plan reserved, a box's sends
     /// included ([`crate::SendError::NoRoom`]).
+    ///
+    /// Counted one per event lost where it is lost: an event past the deferral or the backlog,
+    /// a host event past the room, a send the outbox lost for want of room (its cables not
+    /// followed) and a send whose path has no room count one each; a send the pending room
+    /// cannot hold counts one per cable it did not go down. Within what the boxes declare, the
+    /// rooms never fill, and the count is of events past the deferral or the backlog.
     pub overloaded: u64,
     /// The host events refused: to a box or an inlet that takes no event, past one per event
     /// inlet per frame until the control boundary bounds the host's events (#12 step 17), the
-    /// same at every engine block, or past the room a block reserves for them.
+    /// same at every engine block; one the quota accepts past the room a block reserves is an
+    /// overload ([`EventReport::overloaded`]), an engine limit, never refused.
     pub refused: u64,
     /// The host events that act before the block that took them, delivered at its first
     /// frame. An event acts at its frame on the patch's grid ([`crate::EventQuantum::acting`]),
@@ -1060,8 +1067,8 @@ impl Events {
     /// a fresh arena, then `events` of the host, every one acting before the block's end, each
     /// to its box, at the frame it acts at on the grid of `quantum` ([`EventQuantum::acting`]),
     /// or at `start` and counted late when it acts before it. An event to a box or an inlet
-    /// that takes none, to an inlet that took one at its frame or a later one, or past the
-    /// room, is refused, and counted. Out of
+    /// that takes none, or to an inlet that took one at its frame or a later one, is refused,
+    /// and counted; one the quota accepts past the room is an overload, an engine limit. Out of
     /// line, so that a plan without events pays only the check that it has none.
     #[inline(never)]
     pub(crate) fn open(&mut self, (start, quantum): (u64, EventQuantum), events: &[HostEvent]) {
@@ -1105,13 +1112,9 @@ impl Events {
             // Its path made only once it is accepted, so that a refused event takes no room.
             match (to, last) {
                 // An inlet's first host event at its frame, frames taken in order.
-                (Some(to), Some(last))
-                    if takes
-                        && last.is_none_or(|last| last < acting)
-                        && self.pending.has_room() =>
-                {
-                    // Its inlet's frame taken even if the arena is full, an engine limit, so
-                    // that what the quota refuses never depends on the room.
+                (Some(to), Some(last)) if takes && last.is_none_or(|last| last < acting) => {
+                    // Its inlet's frame taken even if the arena or the pending room is full, an
+                    // engine limit, so that what the quota refuses never depends on the room.
                     *last = Some(acting);
                     let paths = &mut self.arena;
                     if !self.pending.push_with(|| {
