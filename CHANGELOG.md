@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The checks lint for each of `NATIVE_TARGETS` the crates whose tests force a host's floating-point mode (`HOST_MODE_PACKAGES`: `audio-core`, `audio-boxes`, `visual-cli`) beside the native shell and `fpenv` (`native_linted`), their tests included, and the loaded-files gate checks them for each target: their test code for one architecture alone was linted on no host but its own, and aarch64's on none in CI.
 - `cargo xtask check --native` names the host it checks on, the target triple `rustc -vV` gives, in its line saying what it checks, since what it proves beyond CI is that host's; a rustc that cannot be read, or names its host other than once, fails the check before any part runs.
 
 ## [0.43.0] - 2026-12-19

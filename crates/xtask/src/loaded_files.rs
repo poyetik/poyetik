@@ -13,8 +13,8 @@ use crate::{
     vendored::VENDORED_CRATES,
     workflow::{NODE_VERSION_FILE, WORKFLOW, workflow_gate},
     workspace::{
-        CargoWorkspace, NATIVE_PACKAGES, NATIVE_TARGETS, PORTABILITY_PACKAGES, PORTABILITY_TARGETS,
-        RUST_CRATES, RustCrate, WASM_PACKAGES, WASM_TARGET, package_args,
+        CargoWorkspace, NATIVE_TARGETS, PORTABILITY_PACKAGES, PORTABILITY_TARGETS, RUST_CRATES,
+        RustCrate, WASM_PACKAGES, WASM_TARGET, package_args,
     },
 };
 
@@ -203,7 +203,8 @@ pub struct LoadedCommand {
 /// files as the first build's, since an optimization level sets no `cfg`), the crates of
 /// both libraries for each of [`PORTABILITY_TARGETS`] ([`PORTABILITY_PACKAGES`], with [`WASM_PACKAGES`] for
 /// [`WASM_TARGET`]) and the native crates, their tests included, for each of
-/// [`NATIVE_TARGETS`] ([`NATIVE_PACKAGES`]), each checked (`cargo check`: type-checked, no
+/// [`NATIVE_TARGETS`] (`native_linted`: [`NATIVE_PACKAGES`](crate::NATIVE_PACKAGES), then
+/// [`HOST_MODE_PACKAGES`](crate::HOST_MODE_PACKAGES)), each checked (`cargo check`: type-checked, no
 /// code generated), every build of theirs read. So a module only another target, the fused
 /// math layer or a test build compiles is in the compiler's record too. Cargo's messages
 /// are JSON on stdout, the compiler's diagnostics rendered on stderr, so that a build that
@@ -285,11 +286,12 @@ pub fn loaded_files_commands() -> Vec<LoadedCommand> {
             Some(target),
         ));
     }
+    let linted = crate::steps::native_linted();
     for target in NATIVE_TARGETS {
         commands.push(cargo(
             &[
                 vec!["check"],
-                package_args(&NATIVE_PACKAGES),
+                package_args(&linted),
                 vec![
                     "--lib", "--bins", "--tests", "--locked", "--target", target, JSON,
                 ],

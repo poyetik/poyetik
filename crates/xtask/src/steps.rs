@@ -1492,22 +1492,40 @@ pub(crate) fn portability_steps() -> Vec<Step> {
         .collect()
 }
 
-/// The native shell (`audio-cli`) and the floating-point mode it uses
-/// (`fpenv`), whose code differs by architecture, linted then built for each of
-/// [`NATIVE_TARGETS`].
+/// The crates linted for each of [`NATIVE_TARGETS`], their tests included: those whose code
+/// differs by architecture, the native shell and its floating-point mode
+/// ([`NATIVE_PACKAGES`]), then every crate whose tests force a host's mode
+/// ([`HOST_MODE_PACKAGES`], which [`host_mode_crates_gate`] keeps listed), whose tests hold
+/// code for one architecture alone that no other host's Clippy sees. Each once, in that
+/// order. The loaded-files gate checks the same crates for each target.
+#[must_use]
+pub(crate) fn native_linted() -> Vec<&'static str> {
+    let mut linted = NATIVE_PACKAGES.to_vec();
+    linted.extend(
+        HOST_MODE_PACKAGES
+            .iter()
+            .filter(|krate| !NATIVE_PACKAGES.contains(krate)),
+    );
+    linted
+}
+
+/// The crates whose code differs by architecture ([`native_linted`]) linted for each of
+/// [`NATIVE_TARGETS`], then the native shell (`audio-cli`) and the floating-point mode it uses
+/// (`fpenv`) built for each.
 ///
 /// Clippy type-checks every target of theirs, tests included, without generating code, so
 /// it never assembles inline assembly; the build of their libraries generates and assembles
 /// it (an invalid instruction or register of the other architecture fails there), and
 /// needs no linker of the other target, since a library is not linked.
 pub(crate) fn native_lint_steps() -> Vec<Step> {
+    let linted = native_linted();
     let lints = NATIVE_TARGETS.iter().map(|&target| {
         run(
-            &format!("Native shell lints ({target})"),
+            &format!("Native lints ({target})"),
             "cargo",
             &[
                 vec!["clippy"],
-                package_args(&NATIVE_PACKAGES),
+                package_args(&linted),
                 vec!["--all-targets", "--locked", "--target", target],
             ]
             .concat(),
