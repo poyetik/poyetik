@@ -1007,8 +1007,8 @@ mod tests {
         });
         assert_eq!(result.map_err(|error| error.to_string()), Ok(()));
         // The control: an eighth of the cases at least are graphs with a cable into a level,
-        // which the worst case counts once and never as heard (54 of the first 256 drawn), and
-        // as many below the ceiling, which defer nothing.
+        // which the worst case counts once and never as heard, and as many below the ceiling,
+        // which defer nothing.
         let (into_levels, below) = (into_levels.into_inner(), below.into_inner());
         assert!(
             into_levels >= 128 && below >= 128,

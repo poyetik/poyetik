@@ -243,8 +243,9 @@ const fn limits(capacity: u64, overflow: EventOverflow) -> Limits {
 
 #[test]
 fn fits_the_longest_deferral_in_frames_below_the_deferral_count_s_last_value() {
-    // The longest deferral any delivery states, at the highest rate: below u32::MAX, which a
-    // queued event's count of deferrals would otherwise stop at, and past u16::MAX.
+    // The longest deferral the field's type holds, at the highest rate, past any a plan
+    // accepts: below u32::MAX, which a queued event's count of deferrals would otherwise stop
+    // at, and past u16::MAX.
     let longest = Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, u32::MAX)
         .deferral_frames(crate::SampleRate::MAX);
     assert_eq!(longest, 1_649_267_442);
