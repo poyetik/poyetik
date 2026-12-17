@@ -323,6 +323,54 @@ describe("an empty corpus", () => {
   });
 });
 
+describe("judge, a sine summed from cables", () => {
+  /**
+   * One channel at 8 kHz of four full-scale 1 kHz sines summed, in every format, with
+   * frame 0, where the sum is exactly 0, set to `spike` in the binary32 render: a distance
+   * from the ideal sum the binary32 bound of one sine of amplitude 4 refuses and the sum's
+   * allows (signal.ts: `sineErrorBound(4, 64, "binary32") = 1.1926e-6`,
+   * `summedSineErrorBound(4, 64, "binary32") = 1.4906e-6`, probed 2026-12-17).
+   */
+  const summedCorpus = (expected: object, spike: number): Corpus => {
+    const samples = Array.from({ length: FRAMES }, (_value, frame) => 4 * Math.sin((2 * Math.PI * 1000 * frame) / RATE));
+    const wavs = new Map<string, Uint8Array>();
+    const references: Record<string, string> = {};
+    for (const format of RENDER_FORMATS) {
+      const rounded = format === "binary32" ? samples.map((sample, frame) => Math.fround(frame === 0 ? spike : sample)) : samples.map(Math.fround);
+      const wav = format === "binary64" ? makeWav({ rate: RATE, channels: 1, samples, bits: 64 }) : makeWav({ rate: RATE, channels: 1, samples: rounded });
+      wavs.set(`summed.${format}`, wav);
+      references[format] = renderHash(parseWav(wav), format, STRICT);
+    }
+    return {
+      cases: new Map([["summed", JSON.stringify({ sample_rate: RATE, frames: FRAMES })]]),
+      references: { summed: references },
+      expectations: { summed: { sample_rate: RATE, frames: FRAMES, channels: [{ sine: expected }] } },
+      wavs,
+      ...WHERE,
+    };
+  };
+  /** The spike: strictly between the two bounds, and a binary32 value. */
+  const SPIKE = Math.fround(1.35e-6);
+
+  test("holds a plain sine summed from cables to the sum's bound, not one sine's", () => {
+    // The two bounds the spike lies between, as signal.ts derives them term by term for 64 frames.
+    expect(SPIKE).toBeGreaterThan(1.1926e-6);
+    expect(SPIKE).toBeLessThan(1.4906e-6);
+    const summed = judge(summedCorpus({ frequency: 1000, amplitude: 4, phase: 0, cables: 4 }, SPIKE));
+    expect(summed.failures).toBe(0);
+    expect(summed.lines[2]).toMatch(/^ok {7}summed binary32 [0-9a-f]{64} \(1 channel\(s\), sine error 1\.35e-6; THD\+N -\d+\.\d dB, SFDR \d+\.\d dB, THD -\d+\.\d dB, aliasing none, SNR \d+\.\d dB\)$/);
+    const single = judge(summedCorpus({ frequency: 1000, amplitude: 4, phase: 0 }, SPIKE));
+    expect(single.failures).toBe(1);
+    expect(single.lines[2]).toBe(`FAIL     summed binary32: channel 0: off the expected sine by 1.35e-6 (at most 1.19e-6): ${DEFECT}`);
+  });
+
+  test("refuses a sum off by more than the sum's bound", () => {
+    const verdict = judge(summedCorpus({ frequency: 1000, amplitude: 4, phase: 0, cables: 4 }, Math.fround(1.6e-6)));
+    expect(verdict.failures).toBe(1);
+    expect(verdict.lines[2]).toBe(`FAIL     summed binary32: channel 0: off the expected sine by 1.60e-6 (at most 1.49e-6): ${DEFECT}`);
+  });
+});
+
 describe("judge, a limited case", () => {
   /** {@link LIMITED_FRAMES} frames at 48 kHz of a 1 kHz sine limited to `amplitude`, after 78 frames of latency, in every format. */
   const limited = (amplitude: number): { readonly wavs: Map<string, Uint8Array>; readonly references: Record<string, string> } => {
