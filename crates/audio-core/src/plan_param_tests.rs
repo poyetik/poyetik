@@ -461,6 +461,16 @@ fn plan_into(
     receiver: &str,
     quantum: EventQuantum,
 ) -> Plan<Binary64, Box<dyn BoxInstance<Binary64>>> {
+    plan_capped(source, receiver, quantum, 3)
+}
+
+/// [`plan_into`], each frame holding `capacity` box events.
+fn plan_capped(
+    source: &str,
+    receiver: &str,
+    quantum: EventQuantum,
+    capacity: u32,
+) -> Plan<Binary64, Box<dyn BoxInstance<Binary64>>> {
     let patch = Patch::new(
         vec![node(1, source), node(2, receiver), node(3, "out~")],
         vec![
@@ -486,7 +496,7 @@ fn plan_into(
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         Delivery {
-            capacity: EventCapacity::Fixed(3),
+            capacity: EventCapacity::Fixed(capacity),
             ..Delivery::default()
         },
     )
@@ -586,13 +596,42 @@ fn changes_a_parameter_at_the_frame_of_each_event_it_receives() {
         render(&mut plan, &[], &events),
         levels(&[(10, 3.0_f64), (40, -5.0_f64)])
     );
-    // Held into the next block, and counted as box events, nothing deferred or refused.
+    // Held into the next block; nothing deferred, dropped, overloaded, refused, late or
+    // stopped, under a capacity of 3 against a worst case of 3: the echo's three event inlets
+    // each take one host event a frame and send one event on for each.
     assert_eq!(render(&mut plan, &[], &[]), levels(&[(0, -5.0_f64)]));
     assert_eq!(
         plan.event_report(),
         EventReport {
-            capacity: plan.event_report().capacity,
-            worst_case: plan.event_report().worst_case,
+            capacity: 3,
+            worst_case: 3,
+            ..EventReport::default()
+        }
+    );
+}
+
+#[test]
+fn counts_the_events_into_a_parameter_against_the_frame_s_capacity() {
+    // Three host events at frame 10, one into each inlet of the echo, which sends each on
+    // into the level, under a capacity of 2 box events a frame: the first two act at frame
+    // 10, the second winning, and the third, past the capacity, is deferred to frame 11, as
+    // any box event (decision 4, "Overflow").
+    let mut plan = plan_capped("echo~", "level~", EventQuantum::FRAME, 2);
+    let events = [
+        echoed_into(10, 0, 1.0_f64),
+        echoed_into(10, 1, 2.0_f64),
+        echoed_into(10, 2, 4.0_f64),
+    ];
+    assert_eq!(
+        render(&mut plan, &[], &events),
+        levels(&[(10, 2.0_f64), (11, 4.0_f64)])
+    );
+    assert_eq!(
+        plan.event_report(),
+        EventReport {
+            capacity: 2,
+            worst_case: 3,
+            deferred: 1,
             ..EventReport::default()
         }
     );
@@ -601,23 +640,43 @@ fn changes_a_parameter_at_the_frame_of_each_event_it_receives() {
 #[test]
 fn takes_an_event_into_a_parameter_through_the_parameter_s_boundary() {
     let mut plan = plan("echo~", EventQuantum::FRAME);
-    // Clamped to the range, one not finite ignored, one below 2^-126 a zero of its sign.
+    // Clamped to the range, each value not finite ignored, one below 2^-126 a zero of its
+    // sign, and each zero kept with its sign.
     let events = [
         echoed(10, 50.0_f64),
+        echoed(15, f64::INFINITY),
         echoed(20, f64::NAN),
+        echoed(25, f64::NEG_INFINITY),
         echoed(30, -1.0e-320_f64),
         echoed(40, -50.0_f64),
+        echoed(50, -0.0_f64),
+        echoed(60, 0.0_f64),
     ];
     let block = render(&mut plan, &[], &events);
     assert_eq!(
         block,
-        levels(&[(10, 8.0_f64), (30, -0.0_f64), (40, -8.0_f64)])
+        levels(&[
+            (10, 8.0_f64),
+            (30, -0.0_f64),
+            (40, -8.0_f64),
+            (50, -0.0_f64),
+            (60, 0.0_f64)
+        ])
     );
+    let signs = |from: usize, to: usize| {
+        block.get(from..to).map(|zeros| {
+            zeros
+                .iter()
+                .map(|zero| zero.is_sign_negative())
+                .collect::<Vec<bool>>()
+        })
+    };
+    assert_eq!(signs(30, 40), Some(vec![true; 10]), "the subnormal's zero");
+    assert_eq!(signs(50, 60), Some(vec![true; 10]), "an exact -0");
     assert_eq!(
-        block
-            .get(30..40)
-            .map(|zeros| zeros.iter().all(|zero| zero.is_sign_negative())),
-        Some(true)
+        signs(60, BLOCK_SIZE),
+        Some(vec![false; BLOCK_SIZE.saturating_sub(60)]),
+        "an exact +0"
     );
 }
 
