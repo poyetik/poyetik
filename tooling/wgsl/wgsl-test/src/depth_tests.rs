@@ -1598,54 +1598,69 @@ fn refuses_ordinary_shaders_under_the_small_depths_its_doc_names() {
 }
 
 /// An expression of type `u32` drawn from `choices`, at most `budget` levels of the grammar
-/// tall, for the naga-height law: parameters named by XID identifiers, literals, indices of
-/// a storage array, of a local array and through a reference to it, and operators.
-fn lowered_expression(choices: &mut Choices, budget: usize) -> String {
+/// tall, for the naga-height law: parameters named by XID identifiers, literals, the names
+/// of the `lets` before it, indices of a storage array, of a local array and through a
+/// reference to it, and operators.
+fn lowered_expression(choices: &mut Choices, budget: usize, lets: &[&str]) -> String {
     if budget <= 1 {
-        return choices
-            .of(&["\u{2118}", "e\u{301}", "a\u{203f}b", "x", "1u"])
-            .to_owned();
+        let mut leaves = vec!["\u{2118}", "e\u{301}", "a\u{203f}b", "x", "1u"];
+        leaves.extend_from_slice(lets);
+        return choices.of(&leaves).to_owned();
     }
     let below = budget.saturating_sub(1);
     match choices.below(7) {
-        0 => format!("o[{}]", lowered_expression(choices, below)),
-        1 => format!("l[{} & 3u]", lowered_expression(choices, below)),
-        2 => format!("(*p)[{} & 3u]", lowered_expression(choices, below)),
-        3 => format!("~({})", lowered_expression(choices, below)),
+        0 => format!("o[{}]", lowered_expression(choices, below, lets)),
+        1 => format!("l[{} & 3u]", lowered_expression(choices, below, lets)),
+        2 => format!("(*p)[{} & 3u]", lowered_expression(choices, below, lets)),
+        3 => format!("~({})", lowered_expression(choices, below, lets)),
         4 => format!(
             "max({}, {})",
-            lowered_expression(choices, below),
-            lowered_expression(choices, below)
+            lowered_expression(choices, below, lets),
+            lowered_expression(choices, below, lets)
         ),
         _ => {
             let operator = choices.of(&["+", "*", "&", "|", "^"]);
             format!(
                 "({} {operator} {})",
-                lowered_expression(choices, below),
-                lowered_expression(choices, below)
+                lowered_expression(choices, below, lets),
+                lowered_expression(choices, below, lets)
             )
         }
     }
 }
 
 /// The law against naga itself: for every source drawn, naga's own tree of it (lowered,
-/// its height computed in arena order) is at most the scan's count plus one, so that the
-/// scan refuses it under a depth two below that height. Seeded; the sources hold storage
-/// bindings, references, nested indices and identifiers `char::is_alphanumeric` misses
-/// (findings M04 and M05 of the fourth catch-up deep review of the WGSL trains), each
-/// counted so that the law cannot pass by never reaching it.
+/// its height computed in arena order, a `let`'s name a leaf as naga's writers read it) is
+/// at most the scan's count plus one, so that the scan refuses it under a depth two below
+/// that height. Seeded; the sources hold storage bindings, references, nested indices,
+/// identifiers `char::is_alphanumeric` misses (findings M04 and M05 of the fourth catch-up
+/// deep review of the WGSL trains) and chains of `let`, each reading the ones before
+/// (finding L4-1 of the light review of that review's fixes), each counted so that the law
+/// cannot pass by never reaching it.
 #[test]
 fn never_counts_less_than_naga_lowers_whatever_the_source() {
     let mut choices = Choices(0x2545_f491_4f6c_dd1d);
-    let (mut indices, mut nested, mut words, mut failures) = (0_u32, 0_u32, 0_u32, Vec::new());
+    let (mut indices, mut nested, mut words, mut chained) = (0_u32, 0_u32, 0_u32, 0_u32);
+    let mut failures = Vec::new();
+    let names = ["k0", "k1", "k2"];
     for _ in 0..400_u32 {
         let budget = 3 + choices.below(12);
-        let expression = lowered_expression(&mut choices, budget);
+        let mut lets = String::new();
+        let mut reads_a_let = false;
+        let count = choices.below(names.len() + 1);
+        for (index, name) in names.iter().enumerate().take(count) {
+            let before = &names[..index];
+            let value = lowered_expression(&mut choices, budget, before);
+            reads_a_let |= before.iter().any(|earlier| value.contains(earlier));
+            writeln!(lets, "let {name} = {value};").expect("written");
+        }
+        let expression = lowered_expression(&mut choices, budget, &names[..count]);
         let source = format!(
             "@group(0) @binding(0) var<storage, read_write> o: array<u32>;\n\
              fn f(\u{2118}: u32, e\u{301}: u32, a\u{203f}b: u32, x: u32) -> u32 {{\n\
-             var l: array<u32, 4>;\nlet p = &l;\nreturn {expression};\n}}\n"
+             var l: array<u32, 4>;\nlet p = &l;\n{lets}return {expression};\n}}\n"
         );
+        chained += u32::from(reads_a_let);
         let module = naga::front::wgsl::parse_str(&source).expect("a source naga lowers");
         let height = usize::try_from(crate::height::of(&module).expressions()).expect("a height");
         indices += u32::from(expression.contains('['));
@@ -1659,8 +1674,9 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
         }
     }
     assert!(
-        indices >= 100 && nested >= 50 && words >= 100,
-        "reached: {indices} with an index, {nested} nested, {words} with a word naga reads"
+        indices >= 100 && nested >= 50 && words >= 100 && chained >= 50,
+        "reached: {indices} with an index, {nested} nested, {words} with a word naga reads, \
+         {chained} with a let reading another"
     );
     let shown: Vec<&String> = failures.iter().take(3).collect();
     assert_eq!(

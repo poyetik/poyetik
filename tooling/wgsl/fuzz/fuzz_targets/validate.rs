@@ -1,9 +1,10 @@
-//! `validate` over any source, and `validate_within` at small limits derived from it: it
-//! never panics or aborts, a source accepted within limits at most the defaults is accepted
-//! at them, and naga's own tree of a source accepted within a depth is no taller than the
-//! depth promises (findings M05 and D16-n4 of the fourth catch-up deep review of the WGSL
-//! trains): its tallest expression at most the depth and one, its chains of `if` along their
-//! `else` branches at most `Depth::branches`.
+//! `validate` over any source, and `validate_within` at small limits derived from it: it never
+//! panics or aborts, a source accepted within limits at most the defaults is accepted at them, and
+//! naga's own tree of a source accepted within a depth is no taller than the depth promises
+//! (findings M05 and D16-n4 of the fourth catch-up deep review of the WGSL trains): its tallest
+//! expression at most the depth and one, a name a `let` gives read as a leaf, as naga's writers
+//! read it (finding L4-1 of the light review of that review's fixes), its chains of `if` along
+//! their `else` branches at most `Depth::branches`.
 //!
 //! The input is the source itself, so that a shader is a seed as it is written; the limits
 //! come from its length and its bytes, so that every input is also tried within limits

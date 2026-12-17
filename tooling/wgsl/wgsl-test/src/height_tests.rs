@@ -2,6 +2,8 @@
 //! branches told from other nestings, trees taller than any recursion would hold, and the
 //! refusals of `validate` passed on.
 
+use core::fmt::Write as _;
+
 use super::{NagaHeight, naga_height, naga_height_within};
 use crate::{Breadth, Depth, Stage};
 
@@ -99,6 +101,38 @@ fn measures_trees_taller_than_a_recursion_would_hold() {
         height(&format!("fn f(x: u32) {{ if x == 0u {{ }}{links} }}")).1,
         1_025,
         "1,024 links"
+    );
+}
+
+#[test]
+fn reads_a_let_s_name_as_naga_s_writers_read_it() {
+    // Finding L4-1 of the light review of the fourth catch-up review's fixes of the WGSL
+    // trains: naga's `let` keeps its initializer's handle, and each later use reads that
+    // handle again, so its arena alone makes a chain of n lets n + 1 tall; naga's writers
+    // print a name a `let` gives where it is read, a leaf, which is the height they recurse
+    // over and the one measured. A chain of lets each an addition of the one before is 2
+    // tall, accepted at a depth of 1.
+    let chain = |lets: usize| {
+        let mut body = String::from("let a0 = x + x;");
+        for index in 1..lets {
+            write!(body, " let a{index} = a{} + a{};", index - 1, index - 1).expect("written");
+        }
+        format!("fn f(x: u32) -> u32 {{ {body} return a{}; }}", lets - 1)
+    };
+    let one = Depth::at_most(1).expect("a depth");
+    for lets in [1_usize, 3, 100] {
+        assert_eq!(
+            naga_height_within(&chain(lets), one, Breadth::DEFAULT).map(NagaHeight::expressions),
+            Ok(2),
+            "a chain of {lets} lets"
+        );
+    }
+    // A name read inside an expression is a leaf of it, and the expression it names keeps
+    // its own height: three additions over a `let` of two.
+    assert_eq!(
+        height("fn f(x: u32) -> u32 { let a = x + x + x; return a + a + a + a; }").0,
+        4,
+        "a let's own height, and three additions over its name"
     );
 }
 

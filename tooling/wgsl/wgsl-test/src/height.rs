@@ -1,8 +1,9 @@
-//! How tall naga's own tree of a shader is: the height of its tallest expression, as naga
-//! lowers it, and the longest chain of `if` statements nested along their `else` branches.
-//! Both are computed without recursion, so that a tree of any height is measured on any
-//! stack: an expression's height in the order of naga's arena of expressions, where every
-//! operand comes before what reads it, and the chains of `if` with a stack of blocks.
+//! How tall naga's own tree of a shader is: the height of its tallest expression, as naga lowers it
+//! and its writers recurse over it (a name a `let` gives read as a leaf), and the longest chain of
+//! `if` statements nested along their `else` branches. Both are computed without recursion, so that
+//! a tree of any height is measured on any stack: an expression's height in the order of naga's
+//! arena of expressions, where every operand comes before what reads it, and the chains of `if`
+//! with a stack of blocks.
 //!
 //! The depth scan ([`Depth`]) bounds these from the source, before naga reads
 //! it; this reads naga's tree after, so that the scan's bound can be held to it (its tests'
@@ -12,7 +13,7 @@
 #[path = "height_tests.rs"]
 mod tests;
 
-use naga::{Arena, Block, Expression, Handle, Module, Statement};
+use naga::{Block, Expression, Function, Handle, Module, Statement};
 
 use crate::depth::spawned;
 use crate::validation::checked_spawned;
@@ -29,9 +30,11 @@ pub struct NagaHeight {
 
 impl NagaHeight {
     /// The height of the tallest expression of any of its functions and entry points, as
-    /// naga lowers it: a literal, a variable or an argument is 1, and every other expression
-    /// one more than its tallest operand (`o[i]` on a storage array is a load of an access,
-    /// so 3 for a literal index).
+    /// naga lowers it and its writers recurse over it: a literal, a variable or an argument is
+    /// 1, and every other expression one more than its tallest operand (`o[i]` on a storage
+    /// array is a load of an access, so 3 for a literal index), an operand a `let` names
+    /// counting 1, since naga's writers print its name where it is read; the expression the
+    /// `let` names keeps its own height.
     #[must_use]
     pub const fn expressions(self) -> u32 {
         self.expressions
@@ -80,7 +83,7 @@ pub(crate) fn of(module: &Module) -> NagaHeight {
         .chain(module.entry_points.iter().map(|entry| &entry.function));
     let (mut expressions, mut branches) = (0_u32, 0_u32);
     for function in functions {
-        expressions = expressions.max(arena_height(&function.expressions));
+        expressions = expressions.max(arena_height(function));
         branches = branches.max(longest_chain(&function.body));
     }
     NagaHeight {
@@ -89,15 +92,23 @@ pub(crate) fn of(module: &Module) -> NagaHeight {
     }
 }
 
-/// The height of naga's tree of the expressions of `arena`, one function's: each one more
-/// than its tallest operand, computed in the arena's order, where every operand comes
+/// The height of naga's tree of the expressions of `function`: each one more than its
+/// tallest operand, an operand its `let` statements name a leaf of 1, as naga's writers read
+/// its name, computed in the order of its arena of expressions, where every operand comes
 /// before what reads it, so with no recursion.
-fn arena_height(arena: &Arena<Expression>) -> u32 {
-    let mut heights: Vec<u32> = Vec::with_capacity(arena.len());
-    for (_, expression) in arena.iter() {
+fn arena_height(function: &Function) -> u32 {
+    let named = &function.named_expressions;
+    let mut heights: Vec<u32> = Vec::with_capacity(function.expressions.len());
+    for (_, expression) in function.expressions.iter() {
         let tallest = operands(expression)
             .into_iter()
-            .filter_map(|operand| heights.get(operand.index()).copied())
+            .filter_map(|operand| {
+                if named.contains_key(&operand) {
+                    Some(1)
+                } else {
+                    heights.get(operand.index()).copied()
+                }
+            })
             .max()
             .unwrap_or(0);
         heights.push(tallest.saturating_add(1));

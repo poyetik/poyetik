@@ -9,13 +9,14 @@
 //! reads the source's tokens once, with no recursion, and refuses a source past a depth, so
 //! that naga never meets one (finding C6 of the first deep review of WGSL block 1 (#46)).
 //!
-//! For a source naga parses, every expression naga lowers is at most the expression count
-//! plus one deep, every chain of `else if` at most the chain count long and every walk of
-//! declarations at most the declaration count deep, whatever follows: a source within them
-//! may be refused for less, never accepted for more. The scan reads WGSL's tokens as naga
-//! 30.0.2 reads them (its blanks, its line breaks, its nested block comments, numbers never
-//! past naga's), a count goes down only where naga's tree returns, and a law over generated
-//! sources holds it to naga (`never_counts_less_than_naga_recurses_whatever_the_source`).
+//! For a source naga parses, every expression naga lowers is at most the expression count plus one
+//! deep as naga's writers recurse over it, a name a `let` gives read as a leaf, every chain of
+//! `else if` at most the chain count long and every walk of declarations at most the declaration
+//! count deep, whatever follows: a source within them may be refused for less, never accepted for
+//! more. The scan reads WGSL's tokens as naga 30.0.2 reads them (its blanks, its line breaks, its
+//! nested block comments, numbers never past naga's), a count goes down only where naga's tree
+//! returns, and a law over generated sources holds it to naga
+//! (`never_counts_less_than_naga_recurses_whatever_the_source`).
 
 #[cfg(test)]
 #[path = "depth_tests.rs"]
