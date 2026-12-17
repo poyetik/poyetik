@@ -6,7 +6,7 @@
 /// What a box declares it sends (decision 25), as the worst case reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct Emitter {
+pub struct Declared {
     /// The most events it sends for each one it receives
     /// ([`crate::Create::EVENTS_PER_EVENT`]).
     pub per_event: u16,
@@ -14,7 +14,7 @@ pub struct Emitter {
     pub per_frame: u16,
 }
 
-impl Emitter {
+impl Declared {
     /// What the box type `spec` declares it sends.
     #[must_use]
     pub const fn of(spec: &crate::ObjectSpec) -> Self {
@@ -36,7 +36,7 @@ pub(crate) enum Reach {
 }
 
 /// The most box events one frame carries across the event cables `cables` between the boxes
-/// `emitters`.
+/// `declarations`.
 ///
 /// Each cable `(from, to, reach)` names two boxes by their place in execution order and what
 /// its events reach.
@@ -52,8 +52,8 @@ pub(crate) enum Reach {
 /// neither. Host events are counted only as a plan counts them, as a box before every other
 /// (`delivery_of`): their quota is decision 19's.
 #[must_use]
-pub(crate) fn worst_case(emitters: &[Emitter], cables: &[(usize, usize, Reach)]) -> u64 {
-    let mut arrivals: alloc::vec::Vec<u64> = emitters.iter().map(|_| 0).collect();
+pub(crate) fn worst_case(declarations: &[Declared], cables: &[(usize, usize, Reach)]) -> u64 {
+    let mut arrivals: alloc::vec::Vec<u64> = declarations.iter().map(|_| 0).collect();
     // Each cable by its source, then its place in `cables`: a sort of pairs, the same code as
     // the plan's other sorts of pairs, rather than one of triples of its own.
     let mut by_source: alloc::vec::Vec<(usize, usize)> = cables
@@ -64,11 +64,11 @@ pub(crate) fn worst_case(emitters: &[Emitter], cables: &[(usize, usize, Reach)])
     by_source.sort_unstable();
     let mut sorted = by_source.iter().peekable();
     let mut total = 0_u64;
-    for (place, emitter) in emitters.iter().enumerate() {
+    for (place, declared) in declarations.iter().enumerate() {
         let heard = arrivals.get(place).copied().unwrap_or_default();
-        let sends = u64::from(emitter.per_event)
+        let sends = u64::from(declared.per_event)
             .saturating_mul(heard)
-            .saturating_add(u64::from(emitter.per_frame));
+            .saturating_add(u64::from(declared.per_frame));
         while let Some(&(_, index)) = sorted.next_if(|&&(from, _)| from <= place) {
             for &(_, to, reach) in Option::into_iter(cables.get(index)) {
                 total = total.saturating_add(sends);

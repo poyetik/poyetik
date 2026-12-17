@@ -1670,13 +1670,9 @@ fn holds_the_owned_texts_of_a_spec_loaded_at_run_time() {
     assert_eq!(
         spec.events_per_event(),
         7,
-        "its type's emissions per event received"
+        "its type's sends per event received"
     );
-    assert_eq!(
-        spec.events_per_frame(),
-        3,
-        "its type's own emissions per frame"
-    );
+    assert_eq!(spec.events_per_frame(), 3, "its type's own sends per frame");
     assert_eq!(
         spec.params(),
         [crate::param!("v", "v", 1.0, 0.0, 1_000.0)],
@@ -2146,8 +2142,8 @@ fn holds_the_events_its_type_sends_per_event_received() {
     assert_eq!(told.events_per_event(), 7, "as Told declares");
     assert_eq!(told.events_per_frame(), 3, "as Told declares, of its own");
     assert_eq!(
-        crate::Emitter::of(&told),
-        crate::Emitter {
+        crate::Declared::of(&told),
+        crate::Declared {
             per_event: 7,
             per_frame: 3
         },
@@ -2358,7 +2354,7 @@ fn heard_by(
     let mut ledger = crate::Ledger::default();
     let mut outbox = crate::Outbox::given(
         spec.outlets(),
-        crate::Emitter::of(spec),
+        crate::Declared::of(spec),
         &received,
         &mut room,
         &mut counts,

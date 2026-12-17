@@ -9,11 +9,11 @@ use super::{
 use core::num::NonZeroU64;
 use proptest::prelude::*;
 
-/// A box that relays each event it receives `sends` times and emits nothing of itself.
+/// A box that relays each event it receives `sends` times and sends nothing of itself.
 fn relay(sends: u8, cables: &[(usize, u8)]) -> TestBox {
     TestBox {
         sends,
-        emits_every: None,
+        sends_every: None,
         cables: cables
             .iter()
             .map(|&(to, inlet)| Cable { to, inlet })
@@ -143,14 +143,14 @@ fn delivers_the_host_s_events_in_its_order_one_before_an_earlier_at_its_frame() 
 }
 
 #[test]
-fn delivers_what_a_box_emits_at_a_frame_before_the_boxes_after_it_compute_that_frame() {
-    // Box 0 emits its sum every 2 frames, at frames 0 and 2, after computing its own sample;
+fn delivers_what_a_box_sends_at_a_frame_before_the_boxes_after_it_compute_that_frame() {
+    // Box 0 sends its sum every 2 frames, at frames 0 and 2, after computing its own sample;
     // box 1 takes it before computing its sample of that frame. Box 0's event at frame 1
     // raises its sum to 3 from frame 1 on.
     let boxes = [
         TestBox {
             sends: 0,
-            emits_every: core::num::NonZeroU32::new(2),
+            sends_every: core::num::NonZeroU32::new(2),
             cables: vec![Cable { to: 1, inlet: 0 }],
         },
         relay(0, &[]),
@@ -217,7 +217,7 @@ fn block(frames: u64) -> NonZeroU64 {
     NonZeroU64::new(frames).expect("a block of at least one frame")
 }
 
-/// A graph of up to five test boxes, each relaying 0 to 2 times, emitting every 1 to 4
+/// A graph of up to five test boxes, each relaying 0 to 2 times, sending every 1 to 4
 /// frames or not, its cables (up to 3) to later boxes only, on inlet 0 or 1 or its level.
 fn graphs() -> impl Strategy<Value = Vec<TestBox>> {
     (1_usize..=5).prop_flat_map(|count| {
@@ -239,7 +239,7 @@ fn graphs() -> impl Strategy<Value = Vec<TestBox>> {
                         .expect("a box of the graph");
                     TestBox {
                         sends,
-                        emits_every: every.and_then(core::num::NonZeroU32::new),
+                        sends_every: every.and_then(core::num::NonZeroU32::new),
                         cables: if later == 0 {
                             Vec::new()
                         } else {
@@ -878,7 +878,7 @@ fn cheat_cases() -> impl Strategy<Value = CheatCase> {
 /// part 3): each mistake [`Cheat`] names, which the laws were once shown by hand to refuse,
 /// is refused by its law in a counted share of the same cases, so that a later change that
 /// weakens a law fails here. The order law (`queued` against the depth-first `reference`)
-/// refuses the queue ordered by frame alone, emissions before the host's events and paths
+/// refuses the queue ordered by frame alone, own sends before the host's events and paths
 /// ordered by their deepest difference; the block law (`limited` alike at every block)
 /// refuses a capacity counted per block and a deferral to the next block, at some block
 /// of 2 to 64 frames; and the engine's law refuses deferred events delivered last and the
@@ -889,7 +889,7 @@ fn refuses_each_kept_cheat_of_its_laws() {
     const FRAMES: u64 = 24;
     let order = [
         Cheat::ByFrameAlone,
-        Cheat::EmissionsBeforeHost,
+        Cheat::OwnBeforeHost,
         Cheat::DeepestDifference,
     ];
     let blocks = [Cheat::CapacityPerBlock, Cheat::DeferToNextBlock];

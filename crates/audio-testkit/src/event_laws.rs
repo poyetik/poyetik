@@ -10,8 +10,8 @@ use alloc::vec::Vec;
 use audio_battery::{BLOCKS, param_sets, splitmix64};
 use audio_core::host::{ParamBounds as _, Raw};
 use audio_core::{
-    Arrival, BLOCK_SIZE, Binary32, Binary64, Block, Cause, Dispatch, DrivenValues, Emitter, Ledger,
-    Outbox, ParamValues, PortKind, Sample, SampleRate, Sent, Spec,
+    Arrival, BLOCK_SIZE, Binary32, Binary64, Block, Cause, Declared, Dispatch, DrivenValues,
+    Ledger, Outbox, ParamValues, PortKind, Sample, SampleRate, Sent, Spec,
 };
 
 use crate::heap_operations_during;
@@ -561,7 +561,7 @@ struct Side<S: Sample, const N: usize> {
 impl<S: LawSample, const N: usize> Side<S, N> {
     /// A side for `spec`'s box type given `arrivals`, its buffers made before the render.
     fn for_block(spec: &Spec, arrivals: &[Arrival]) -> Self {
-        let declared = Emitter::of(spec);
+        let declared = Declared::of(spec);
         let answers = usize::from(declared.per_event).saturating_mul(arrivals.len());
         let own = usize::from(declared.per_frame).saturating_mul(N);
         Self {
@@ -588,7 +588,7 @@ impl<S: LawSample, const N: usize> Side<S, N> {
         let mut ledger = Ledger::default();
         let mut outbox = Outbox::given(
             spec.outlets(),
-            Emitter::of(spec),
+            Declared::of(spec),
             arrivals,
             &mut self.room,
             &mut self.counts,

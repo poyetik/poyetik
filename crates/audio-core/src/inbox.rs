@@ -6,7 +6,7 @@
 use core::fmt;
 
 use crate::host::Raw as _;
-use crate::{Binary64, Emitter, PortKind, PortSpec};
+use crate::{Binary64, Declared, PortKind, PortSpec};
 
 /// An event a box received in a block: at a frame of the block, on one of its inlets. Two are
 /// equal when every field is, the value by its bits ([`crate::Change`]'s identity rule).
@@ -285,7 +285,7 @@ pub struct Outbox<'block, const N: usize> {
     /// The box's outlets.
     outlets: &'block [PortSpec],
     /// What the box declares it sends.
-    declared: Emitter,
+    declared: Declared,
     /// The events it received in the block, in delivery order.
     arrivals: &'block [Arrival],
     /// The room its sends are written into, in order.
@@ -307,7 +307,7 @@ impl<'block, const N: usize> Outbox<'block, N> {
     /// [`OutboxError::FewerCounts`] when `counts` holds fewer than one per arrival.
     pub fn given(
         outlets: &'block [PortSpec],
-        declared: Emitter,
+        declared: Declared,
         arrivals: &'block [Arrival],
         room: &'block mut [Sent],
         counts: &'block mut [u16],
@@ -330,7 +330,7 @@ impl<'block, const N: usize> Outbox<'block, N> {
     /// arrivals they lack.
     pub(crate) fn lent(
         outlets: &'block [PortSpec],
-        declared: Emitter,
+        declared: Declared,
         arrivals: &'block [Arrival],
         room: &'block mut [Sent],
         counts: &'block mut [u16],

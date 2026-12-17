@@ -1,7 +1,7 @@
 //! Tests of a box's events in a block: each send checked against a refusal worked by hand.
 
 use super::{Arrival, Breach, Cause, Ledger, Outbox, OutboxError, SendError, Sent};
-use crate::{Binary64, Emitter, PortKind, PortSpec};
+use crate::{Binary64, Declared, PortKind, PortSpec};
 use alloc::borrow::Cow;
 
 /// A port of kind `kind`.
@@ -46,7 +46,7 @@ fn keeps_each_send_in_order_with_its_cause() {
     let mut ledger = Ledger::default();
     let mut outbox = Outbox::<8>::given(
         &OUTLETS,
-        Emitter {
+        Declared {
             per_event: 2,
             per_frame: 1,
         },
@@ -111,7 +111,7 @@ fn keeps_each_send_in_order_with_its_cause() {
 #[test]
 fn refuses_each_send_the_box_contract_forbids_and_stops_the_box() {
     let arrivals = arrivals();
-    let declared = Emitter {
+    let declared = Declared {
         per_event: 1,
         per_frame: 1,
     };
@@ -217,7 +217,7 @@ fn refuses_each_send_the_box_contract_forbids_and_stops_the_box() {
 fn loses_a_send_past_its_room_and_sends_on() {
     // Room for two sends: the third and fourth lost, the box never stopped for them.
     let arrivals = arrivals();
-    let declared = Emitter {
+    let declared = Declared {
         per_event: 1,
         per_frame: 1,
     };
@@ -276,7 +276,7 @@ fn loses_a_send_past_its_room_and_sends_on() {
 fn counts_a_lost_send_against_the_box_s_declarations() {
     // A second own send of a frame whose first was lost breaks them.
     let arrivals = arrivals();
-    let declared = Emitter {
+    let declared = Declared {
         per_event: 1,
         per_frame: 1,
     };
@@ -332,7 +332,7 @@ fn counts_a_lost_send_against_the_box_s_declarations() {
 fn counts_the_own_sends_of_each_frame_apart() {
     let mut sends = room(8);
     let mut counts = [0_u16; 0];
-    let declared = Emitter {
+    let declared = Declared {
         per_event: 0,
         per_frame: 2,
     };
@@ -382,7 +382,7 @@ fn refuses_an_answer_past_the_counts_the_plan_gave() {
     let arrivals = arrivals();
     let mut sends = room(8);
     let mut counts = [0_u16; 1];
-    let declared = Emitter {
+    let declared = Declared {
         per_event: 4,
         per_frame: 0,
     };
@@ -464,7 +464,7 @@ fn refuses_fewer_counts_than_arrivals_and_takes_as_many_or_more() {
     // C35 of the deep review of block 4 part 3): the outbox is refused instead, naming both
     // lengths, and counts past the arrivals are left untouched.
     let arrivals = arrivals();
-    let declared = Emitter {
+    let declared = Declared {
         per_event: 1,
         per_frame: 0,
     };
@@ -532,7 +532,7 @@ fn refuses_fewer_counts_than_arrivals_and_takes_as_many_or_more() {
 fn starts_every_outbox_on_a_fresh_ledger() {
     // A ledger lent again keeps nothing of the block before: neither its sends, its
     // refusal, nor its losses.
-    let declared = Emitter {
+    let declared = Declared {
         per_event: 0,
         per_frame: 1,
     };
@@ -687,7 +687,7 @@ fn reports_the_first_rule_a_send_breaks_in_the_order_they_are_listed() {
                     let mut ledger = Ledger::default();
                     let mut outbox = Outbox::<8>::given(
                         &OUTLETS,
-                        Emitter {
+                        Declared {
                             per_event: 1,
                             per_frame: 1,
                         },

@@ -1,5 +1,5 @@
 //! Tests of a plan's delivery of events: host events to event inlets, their cascade down
-//! cables of events, refusals, lateness, a frame's capacity, a box's own emissions, a stopped
+//! cables of events, refusals, lateness, a frame's capacity, a box's own sends, a stopped
 //! box, and the event bodies of a driven block.
 
 use alloc::boxed::Box;
@@ -1289,7 +1289,7 @@ fn beside_metronomes<const N: usize>() -> (f64, u64) {
 }
 
 #[test]
-fn delivers_within_every_declaration_beside_unconnected_emitters_at_every_block() {
+fn delivers_within_every_declaration_beside_unconnected_senders_at_every_block() {
     assert_eq!(
         crate::ENGINE_BLOCKS,
         [16, 32, 64, 128, 256, 512, 1_024],
@@ -2195,7 +2195,7 @@ impl<S: Sample, const N: usize, const SWAP: bool> Object<S, N> for Replacing<SWA
         }
         let mut other = Outbox::given(
             &REPLACED_OUTLETS,
-            crate::Emitter {
+            crate::Declared {
                 per_event: 0,
                 per_frame: 8,
             },

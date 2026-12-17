@@ -130,3 +130,11 @@ forbid processor model -> CPU model -- GLOSSARY.md: the machine's central proces
 forbid processor's default -> CPU's default -- GLOSSARY.md: the machine's central processor is the CPU; a processor is the audio worklet's
 forbid processor that runs -> CPU that runs -- GLOSSARY.md: the machine's central processor is the CPU; a processor is the audio worklet's
 forbid in step with the sound -> moving on the audio clock -- spec/limitations.md: the image follows the audio clock, ahead of what is heard by the output latency, never in step with the sound
+forbid emit -> send in crates/audio-*/ spec/engine-design.md -- GLOSSARY.md, "send": one word for what a box does with an event; kept elsewhere: compilers and tools emit code and output
+forbid emits -> sends in crates/audio-*/ spec/engine-design.md -- GLOSSARY.md, "send": one word for what a box does with an event; kept elsewhere: compilers and tools emit code and output
+forbid emitted -> sent in crates/audio-*/ spec/engine-design.md -- GLOSSARY.md, "send": one word for what a box does with an event; kept elsewhere: compilers and tools emit code and output
+forbid emitting -> sending in crates/audio-*/ spec/engine-design.md -- GLOSSARY.md, "send": one word for what a box does with an event; kept elsewhere: compilers and tools emit code and output
+forbid emission -> send in crates/audio-*/ spec/engine-design.md -- GLOSSARY.md, "send": one word for what a box does with an event; kept elsewhere: compilers and tools emit code and output
+forbid emissions -> sends in crates/audio-*/ spec/engine-design.md -- GLOSSARY.md, "send": one word for what a box does with an event; kept elsewhere: compilers and tools emit code and output
+forbid emitter -> sender in crates/audio-*/ spec/engine-design.md -- GLOSSARY.md, "send": one word for what a box does with an event; kept elsewhere: compilers and tools emit code and output
+forbid emitters -> senders in crates/audio-*/ spec/engine-design.md -- GLOSSARY.md, "send": one word for what a box does with an event; kept elsewhere: compilers and tools emit code and output

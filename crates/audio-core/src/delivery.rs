@@ -227,7 +227,7 @@ pub struct FirstStop {
 pub(crate) enum Step {
     /// A host event, by its place among the host's events of its frame.
     Host(u32),
-    /// A box's own emission, by the box's place in execution order and the emission's place
+    /// A box's own send, by the box's place in execution order and the own send's place
     /// among the box's own at its frame: after every host cascade of the frame.
     Own(u32, u32),
     /// An event sent for its cause, by the place of its send among its cause's and of its
@@ -356,9 +356,9 @@ impl Arena {
         self.push(None, Step::Host(place))
     }
 
-    /// A root for a box's own emission.
-    pub(crate) fn own(&mut self, place: u32, emission: u32) -> Option<u32> {
-        self.push(None, Step::Own(place, emission))
+    /// A root for a box's own send.
+    pub(crate) fn own(&mut self, place: u32, own_place: u32) -> Option<u32> {
+        self.push(None, Step::Own(place, own_place))
     }
 
     /// An event sent for `cause`, by its send's place and its cable's.
@@ -610,7 +610,7 @@ struct Shape {
 /// Total over the events a box receives in a block (decision 4): an answer acts at its cause's
 /// frame ([`crate::Breach::AwayFromCause`]), so a frame less an event's deferrals is its
 /// root's frame, where each root is unique (a host event's place among its frame's, a box's own
-/// emission's box and place) and each send extends its cause's path by a distinct step. No two
+/// own send's box and place) and each send extends its cause's path by a distinct step. No two
 /// distinct events compare equal, so no sort's tie-break decides them: held by
 /// `orders_every_box_event_of_a_frame_strictly_at_every_block` over the queue of the last box
 /// with events of drawn patches, a sink, a tally or a hold in turn, at every rate of the test
@@ -733,7 +733,7 @@ pub(crate) fn admit(
 
 /// The cause in `arena` of an event a box sent, with its deferrals: the path of the arrival it
 /// answers, or, for one of the box's own, a new root of the box at `place` in execution order
-/// and the emission's place `own` among its own at its frame. Each cable of its outlet then
+/// and the own send's place `own` among its own at its frame. Each cable of its outlet then
 /// extends it ([`Arena::sent`]). None when the arena is full, or for an arrival it lacks.
 pub(crate) fn cause_of(
     arena: &mut Arena,
@@ -803,7 +803,7 @@ pub(crate) struct EventBox {
     /// Its box type, whose ports its outbox checks.
     pub(crate) spec: crate::Spec,
     /// What it declares it sends.
-    pub(crate) declared: crate::Emitter,
+    pub(crate) declared: crate::Declared,
     /// For each of its outlets, the cables of events leaving it, in their order, each as the
     /// box it reaches (by its place in execution order) and the inlet: none for a signal
     /// outlet.
@@ -819,7 +819,7 @@ impl EventBox {
         Self {
             node,
             spec: crate::Spec::clone(spec),
-            declared: crate::Emitter::of(spec),
+            declared: crate::Declared::of(spec),
             routes: spec.outlets().iter().map(|_| Vec::new()).collect(),
             first: 0,
         }
@@ -1242,7 +1242,7 @@ impl Events {
             .saturating_add(u64::try_from(lost).unwrap_or(u64::MAX));
         // Each answer's place among its cause's, counted afresh for the block's arrivals
         // alone, the only causes an answer names (the outbox refuses any other), so that the
-        // work follows the events, never the room reserved for them; each own emission's
+        // work follows the events, never the room reserved for them; each own send's
         // among the box's own at its frame.
         for count in self.answers.iter_mut().take(self.admitted.arrivals.len()) {
             *count = 0;
@@ -1250,11 +1250,11 @@ impl Events {
         let (mut frame, mut own) = (u64::MAX, 0_u32);
         for sent in self.room.get(..kept).unwrap_or_default() {
             let absolute = start.saturating_add(u64::from(sent.offset));
-            let (emission, send) = match sent.cause {
+            let (own_place, send) = match sent.cause {
                 Cause::Own => {
-                    let emission = if absolute == frame { own } else { 0 };
-                    (frame, own) = (absolute, emission.saturating_add(1));
-                    (emission, 0)
+                    let own_place = if absolute == frame { own } else { 0 };
+                    (frame, own) = (absolute, own_place.saturating_add(1));
+                    (own_place, 0)
                 }
                 Cause::Received(index) => {
                     let send =
@@ -1279,7 +1279,7 @@ impl Events {
                 &mut self.arena,
                 sent,
                 &self.admitted.causes,
-                (place, emission),
+                (place, own_place),
             ) else {
                 self.report.overloaded = self.report.overloaded.saturating_add(1);
                 continue;
@@ -1383,7 +1383,7 @@ pub(crate) fn delivery_of(
     }
     // The host as a box before every other, sending one event per frame into each event
     // inlet: its own events then removed from the total, which counts box events alone.
-    let mut emitters = alloc::vec![crate::Emitter {
+    let mut declarations = alloc::vec![crate::Declared {
         per_event: 0,
         per_frame: 1,
     }];
@@ -1418,13 +1418,13 @@ pub(crate) fn delivery_of(
     let mut inlets = 0_u64;
     for (place, slot) in boxes.iter().enumerate() {
         let declared = slot.as_ref().map_or(
-            crate::Emitter {
+            crate::Declared {
                 per_event: 0,
                 per_frame: 0,
             },
             |event_box| event_box.declared,
         );
-        emitters.push(declared);
+        declarations.push(declared);
         let taking = slot.as_ref().map_or(0, |event_box| {
             event_box
                 .spec
@@ -1438,7 +1438,7 @@ pub(crate) fn delivery_of(
         }
         inlets = inlets.saturating_add(u64::try_from(taking).unwrap_or(u64::MAX));
     }
-    let worst = box_events(crate::worst_case(&emitters, &joined), inlets);
+    let worst = box_events(crate::worst_case(&declarations, &joined), inlets);
     let capacity = delivery.capacity_for(worst);
     let deferral = delivery.deferral_frames(hz);
     let limits = Limits {

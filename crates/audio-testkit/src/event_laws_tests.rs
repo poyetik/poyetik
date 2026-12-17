@@ -123,7 +123,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Object<S, N> for
     fn process(&mut self, inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
         let mut room = [];
         let mut counts = [];
-        let declared = audio_core::Emitter::of(&HEARD_KEPT);
+        let declared = audio_core::Declared::of(&HEARD_KEPT);
         let mut ledger = audio_core::Ledger::default();
         let mut outbox =
             Outbox::given(&OUTLETS, declared, &[], &mut room, &mut counts, &mut ledger)
@@ -176,7 +176,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Driven<S, N, 1>
         let [values] = params.blocks();
         let mut room = [];
         let mut counts = [];
-        let declared = audio_core::Emitter::of(&HEARD_KEPT);
+        let declared = audio_core::Declared::of(&HEARD_KEPT);
         let mut ledger = audio_core::Ledger::default();
         let mut outbox =
             Outbox::given(&OUTLETS, declared, &[], &mut room, &mut counts, &mut ledger)
@@ -480,7 +480,7 @@ fn reads_what_a_box_sent_through_the_outbox_it_lent_and_for_its_arrivals_alone()
         let lawful = outbox.send(3, 1, Binary64::new(0.25), Cause::Received(0));
         let mut other = Outbox::given(
             &OUTLETS,
-            audio_core::Emitter::of(&HEARD_KEPT),
+            audio_core::Declared::of(&HEARD_KEPT),
             Box::leak(Box::new(arrivals)),
             Box::leak(vec![audio_core::Sent::UNWRITTEN; 4].into_boxed_slice()),
             Box::leak(Box::new([0_u16; 1])),

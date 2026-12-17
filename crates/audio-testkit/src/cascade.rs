@@ -13,7 +13,7 @@
 //! A test box keeps the sum of the values it received, which is its sample at each frame once
 //! the events of that frame have reached it. On each event it relays `sends` events,
 //! the `s`-th (from 0) of value `10 · value + 1 + s`, each down its cables in their order;
-//! with `emits_every` of `k`, it also sends its sum down its cables at each frame that is a
+//! with `sends_every` of `k`, it also sends its sum down its cables at each frame that is a
 //! multiple of `k`, once it has computed its sample there. Its values tell which path a
 //! event took, so that an order shows in what a box received.
 //!
@@ -38,13 +38,13 @@ pub struct Cable {
     pub inlet: u8,
 }
 
-/// A test box of the reference: what it relays and emits, and its outlet's cables in order.
+/// A test box of the reference: what it relays and sends, and its outlet's cables in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestBox {
     /// How many events it sends for each one it receives.
     pub sends: u8,
     /// Every how many frames it sends its sum, if it does.
-    pub emits_every: Option<NonZeroU32>,
+    pub sends_every: Option<NonZeroU32>,
     /// Its outlet's cables, in the order it delivers them.
     pub cables: Vec<Cable>,
 }
@@ -210,7 +210,7 @@ pub fn reference(boxes: &[TestBox], events: &[Event], frames: u64) -> Result<Tra
             node.samples.push(node.sum);
             let (spec, sum) = (node.spec, node.sum);
             if spec
-                .emits_every
+                .sends_every
                 .is_some_and(|every| frame.is_multiple_of(u64::from(every.get())))
             {
                 send(&mut nodes, at, spec, sum, frame)?;
@@ -252,12 +252,12 @@ pub fn queued(
 const DEFERRED: usize = 0;
 
 /// The head of the key of a host's event: after those deferred, before every box's own
-/// emissions.
+/// sends.
 const HOST: usize = 1;
 
-/// The head of the key of a box's own emission: after every cascade of the host's events at
+/// The head of the key of a box's own send: after every cascade of the host's events at
 /// its frame.
-const EMITTED: usize = 2;
+const OWN_SENT: usize = 2;
 
 /// A mistake a law of the event delivery must refuse, kept so that each law shows it still
 /// would (`CLAUDE.md`, "A law comes with the cheat it catches").
@@ -270,9 +270,9 @@ pub enum Cheat {
     /// A box's events ordered by their frame alone, in the order they reached it, where
     /// decision 4 orders a frame's by their path in the cascade.
     ByFrameAlone,
-    /// A box's own emissions delivered before the host's events of their frame, where
+    /// A box's own sends delivered before the host's events of their frame, where
     /// decision 4 delivers them after every cascade of the host's.
-    EmissionsBeforeHost,
+    OwnBeforeHost,
     /// A frame's capacity counted once for its whole block, where decision 4 counts it per
     /// frame, so that what a frame admits depends on the engine block.
     CapacityPerBlock,
@@ -341,12 +341,12 @@ fn ordered(cheat: Option<Cheat>, one: &Pending, other: &Pending) -> core::cmp::O
     }
 }
 
-/// The head of an emission's key: [`EMITTED`], or, cheating, [`DEFERRED`], before the host's.
-fn emitted(cheat: Option<Cheat>) -> usize {
-    if cheat == Some(Cheat::EmissionsBeforeHost) {
+/// The head of an own send's key: [`OWN_SENT`], or, cheating, [`DEFERRED`], before the host's.
+fn own_sent(cheat: Option<Cheat>) -> usize {
+    if cheat == Some(Cheat::OwnBeforeHost) {
         DEFERRED
     } else {
-        EMITTED
+        OWN_SENT
     }
 }
 
@@ -354,7 +354,7 @@ fn emitted(cheat: Option<Cheat>) -> usize {
 /// other event.
 fn deferred_head(cheat: Option<Cheat>) -> usize {
     if cheat == Some(Cheat::DeferredLast) {
-        EMITTED.saturating_add(1)
+        OWN_SENT.saturating_add(1)
     } else {
         DEFERRED
     }
@@ -443,11 +443,11 @@ fn run(
                 node.samples.push(node.sum);
                 if node
                     .spec
-                    .emits_every
+                    .sends_every
                     .is_some_and(|every| frame.is_multiple_of(u64::from(every.get())))
                 {
-                    // Emitted after every cascade of the host's events at that frame, in box order.
-                    pending.extend(sent(node.spec, &[emitted(cheat), at], frame, node.sum));
+                    // Sent after every cascade of the host's events at that frame, in box order.
+                    pending.extend(sent(node.spec, &[own_sent(cheat), at], frame, node.sum));
                 }
                 // Deferred within the block: before every event of the next frame; past it,
                 // to the next block's; past the render, never delivered.
@@ -635,7 +635,7 @@ struct Pending {
     /// The frame it acts at.
     frame: u64,
     /// Its path in the cascade: its order among the events of its frame, opened by 0 for an
-    /// event deferred to it, 1 for a host event and 2 for a box's own emission.
+    /// event deferred to it, 1 for a host event and 2 for a box's own send.
     key: Vec<usize>,
     /// Whether the host gave it, which no frame's capacity counts.
     host: bool,

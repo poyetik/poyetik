@@ -88,7 +88,7 @@ mod tests {
     struct Relay {
         /// The events it relays for each it receives.
         sends: u8,
-        /// Every how many frames it emits its sum, 0 for never.
+        /// Every how many frames it sends its sum, 0 for never.
         every: u64,
         /// The sum of the values it received.
         sum: f64,
@@ -149,8 +149,8 @@ mod tests {
                 let frame = self
                     .frame
                     .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
-                let emits = frame.checked_rem(self.every).is_some_and(|rest| rest == 0);
-                if let (true, Some(outbox)) = (emits, outbox.as_deref_mut()) {
+                let due = frame.checked_rem(self.every).is_some_and(|rest| rest == 0);
+                if let (true, Some(outbox)) = (due, outbox.as_deref_mut()) {
                     let _sent = outbox.send(
                         narrow(offset),
                         EVENT_OUTLET,
@@ -216,13 +216,7 @@ mod tests {
         const EVENTS_PER_FRAME: u16 = 1;
         const PARAMS: &'static [ParamSpec; 3] = &[
             audio_core::param!("sends", "events relayed per event", 0.0, 0.0, 2.0),
-            audio_core::param!(
-                "every",
-                "frames between emissions, 0 for none",
-                0.0,
-                0.0,
-                8.0
-            ),
+            audio_core::param!("every", "frames between sends, 0 for none", 0.0, 0.0, 8.0),
             audio_core::param!(
                 "level",
                 "set by events",
@@ -308,7 +302,7 @@ mod tests {
         }];
         let mut connections = Vec::new();
         for (place, test_box) in boxes.iter().enumerate() {
-            let every = test_box.emits_every.map_or(0, NonZeroU32::get);
+            let every = test_box.sends_every.map_or(0, NonZeroU32::get);
             nodes.push(Node {
                 id: id(place),
                 kind: String::from("relay~"),
@@ -425,7 +419,7 @@ mod tests {
                         cables.dedup();
                         TestBox {
                             sends,
-                            emits_every: NonZeroU32::new(every),
+                            sends_every: NonZeroU32::new(every),
                             cables: cables
                                 .into_iter()
                                 .map(|(to, inlet)| Cable { to, inlet })
@@ -1414,14 +1408,14 @@ mod tests {
         assert!(counts.iter().all(|&count| count >= 64), "{counts:?}");
     }
 
-    /// A flood of `count` relays, each relaying twice what it hears and emitting every frame,
+    /// A flood of `count` relays, each relaying twice what it hears and sending every frame,
     /// cabled to every later box on its first two inlets, and a host event into each event
     /// inlet of each box at every frame of `frames`.
     fn flood(count: usize, frames: u64) -> (Vec<TestBox>, Vec<Event>) {
         let boxes = (0..count)
             .map(|place| TestBox {
                 sends: 2,
-                emits_every: NonZeroU32::new(1),
+                sends_every: NonZeroU32::new(1),
                 cables: (place.saturating_add(1)..count)
                     .flat_map(|to| [0_u8, 1].map(|inlet| Cable { to, inlet }))
                     .collect(),
@@ -1496,7 +1490,7 @@ mod tests {
     fn bounds_each_frame_s_deferrals_alike_at_every_engine_block() {
         let relay = |inlets: &[(usize, u8)]| TestBox {
             sends: 2,
-            emits_every: None,
+            sends_every: None,
             cables: inlets
                 .iter()
                 .map(|&(to, inlet)| Cable { to, inlet })
@@ -1504,7 +1498,7 @@ mod tests {
         };
         let still = TestBox {
             sends: 0,
-            emits_every: None,
+            sends_every: None,
             cables: Vec::new(),
         };
         let boxes = vec![
@@ -1568,7 +1562,7 @@ mod tests {
     fn refuses_alike_at_every_engine_block_past_one_host_event_an_inlet_and_a_frame() {
         let boxes = vec![TestBox {
             sends: 0,
-            emits_every: None,
+            sends_every: None,
             cables: Vec::new(),
         }];
         let events: Vec<Event> = (1..=20_u8)

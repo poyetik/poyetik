@@ -168,7 +168,7 @@ pub fn check_description(spec: &ObjectSpec) -> Result<(), String> {
 ///
 /// The declarations, when the box type has no event outlet.
 fn sends_through_an_outlet(spec: &ObjectSpec) -> Result<(), String> {
-    let declared = audio_core::Emitter::of(spec);
+    let declared = audio_core::Declared::of(spec);
     let sends = declared.per_event > 0 || declared.per_frame > 0;
     let outlet = spec
         .outlets()

@@ -23,7 +23,7 @@ fn orders_paths_by_their_steps_from_the_root() {
     let to_two = arena.sent(first, 1, 0).expect("room");
     let deep = arena.sent(to_one, 0, 0).expect("room");
     let late = arena.sent(second, 0, 0).expect("room");
-    // Host events by their place, every host cascade before a box's own emission.
+    // Host events by their place, every host cascade before a box's own send.
     assert_eq!(arena.order(first, second), Ordering::Less, "host places");
     assert_eq!(arena.order(second, own), Ordering::Less, "own after host");
     // A send's place first, then its cable's.
@@ -561,7 +561,7 @@ fn counts_the_backlog_of_a_frame_with_the_deferrals_of_earlier_boxes() {
 }
 
 #[test]
-fn takes_an_answer_s_cause_from_its_arrival_and_an_emission_s_from_its_box() {
+fn takes_an_answer_s_cause_from_its_arrival_and_an_own_send_s_from_its_box() {
     let mut arena = Arena::with_room(8).expect("a room");
     let host = arena.host(0).expect("room");
     let sent = |cause| Sent {
