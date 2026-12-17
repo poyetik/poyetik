@@ -70,10 +70,14 @@ function samplesOf(signal: Signal): Float64Array {
   });
 }
 
-/** What the transform reads of `samples`: the amplitude at a bin, the DC, the mean square, and the sum of magnitudes the error bounds scale with. */
+/** What the transform reads of `samples`: the amplitude at a bin, the DC, the mean square, the peak, and the sum of magnitudes the error bounds scale with. */
 interface Spectral {
   /** The amplitude of the component at `bin`: `2|X[bin]|/N`. */
   readonly amplitude: (bin: number) => number;
+  /** The cosine's and the sine's coefficients of the component at `bin`, a bin strictly between 0 and N/2: `2·Re X[bin]/N` and `−2·Im X[bin]/N`. */
+  readonly coefficients: (bin: number) => readonly [number, number];
+  /** The largest absolute sample. */
+  readonly peak: number;
   /** The mean, `X[0]/N`. */
   readonly dc: number;
   /** The mean square, the power of the whole signal (Parseval). */
@@ -103,6 +107,11 @@ function spectral(samples: Float64Array): Spectral {
       const [re, im] = component(bin);
       return (2 * Math.hypot(re, im)) / FRAMES;
     },
+    coefficients: (bin) => {
+      const [re, im] = component(bin);
+      return [(2 * re) / FRAMES, (-2 * im) / FRAMES];
+    },
+    peak: samples.reduce((largest, sample) => Math.max(largest, Math.abs(sample)), 0),
     dc: component(0)[0] / FRAMES,
     meanSquare: squares.value() / FRAMES,
     magnitudes: magnitudes.value(),
@@ -115,15 +124,17 @@ function spectral(samples: Float64Array): Spectral {
  *   roundings, `|fl(2π) − 2π|`) and the cosine's and the product's (`u` each); the compensated sum
  *   adds `2u` of its value and `N²u²` of the magnitudes; both components so, then `2/N`, `hypot`
  *   and the product (`3u` of the amplitude);
+ * - a coefficient: a component's error times `2/N`, a power of two, exact;
  * - the DC: the same sum with no angle (`cos 0 = 1` exactly);
  * - the mean square: each square `u`, the sum `2u` and `N²u²`, the division exact (N a power of two).
  */
-function spectralErrors(read: Spectral, amplitude: number): { amplitude: number; dc: number; meanSquare: number } {
+function spectralErrors(read: Spectral, amplitude: number): { amplitude: number; coefficient: number; dc: number; meanSquare: number } {
   const perTerm = 2 * Math.PI * UNIT + TAU_ERROR + 2 * UNIT;
   const summed = 2 * UNIT + FRAMES * FRAMES * UNIT * UNIT;
   const component = read.magnitudes * (perTerm + summed);
   return {
     amplitude: ((2 * Math.SQRT2) / FRAMES) * component + 3 * UNIT * amplitude,
+    coefficient: (2 / FRAMES) * component,
     dc: (read.magnitudes * summed) / FRAMES,
     meanSquare: (UNIT + summed) * read.meanSquare,
   };
@@ -142,86 +153,162 @@ const SIGNALS: readonly Signal[] = [
   { name: "a quiet tone in loud noise", dc: 0, tones: [[1, 0.05, 0.9]], noise: 0.02, seed: 42n },
 ];
 
+/**
+ * The largest floor a fit of the orders 0 to `highest` can give `read`'s samples, found apart
+ * from the measurements: `2^-36 · (peak + Σ|c|)` (`spec/measurements.md`, "Error of the
+ * measurements", its `FLOOR` written here as the spec gives it, never read from the code).
+ * At coherent sampling a fit's exact coefficients are the transform's (the DC `X[0]/N`, each
+ * harmonic's two `2·X/N`), each read within its error; the fit's own `K` coefficients err by `δ`
+ * each, `K·δ` below the harmonic fit's residual bound, at most half of `FLOOR` of the exact
+ * `peak + Σ|c|` (`measure.test.ts`, "bounds its own error by the floor, term by term"); and the
+ * fit's sum and this one round `K + 2` times each, upward here within `2(K + 2)u`.
+ */
+function floorCap(read: Spectral, errors: { coefficient: number }, highest: number): number {
+  const floor = 2 ** -36;
+  const unknowns = 2 * highest + 1;
+  const harmonics = Array.from({ length: highest }, (_empty, index) => read.coefficients((index + 1) * BIN));
+  const coefficients = harmonics.reduce((total, [cosine, sine]) => total + Math.abs(cosine) + Math.abs(sine), Math.abs(read.dc));
+  const exact = read.peak + coefficients + unknowns * errors.coefficient;
+  return floor * exact * (1 + floor / 2) * (1 + 2 * (unknowns + 2) * UNIT);
+}
+
+/** A level of a fit against the transform's reading of it: their difference, and the bound it lies within when both read the same signal. */
+interface Comparison {
+  /** The absolute difference of the two readings. */
+  readonly difference: number;
+  /** The sum of both readings' error bounds. */
+  readonly bound: number;
+}
+
+/** What both algorithms read of one signal. */
+interface Readings {
+  /** The fits' levels. */
+  readonly measured: ReturnType<typeof measure>;
+  /** The harmonic fit's levels. */
+  readonly levels: Harmonics;
+  /** The transform's reading. */
+  readonly read: Spectral;
+  /** The transform's amplitude of each harmonic, the fundamental first. */
+  readonly amplitudes: readonly number[];
+  /** The transform's fundamental amplitude. */
+  readonly fundamental: number;
+  /** The transform's error bounds. */
+  readonly errors: ReturnType<typeof spectralErrors>;
+}
+
+/** What both algorithms read of `signal`. */
+function readingsOf(signal: Signal): Readings {
+  const samples = samplesOf(signal);
+  const measured = measure(samples, RATE, FUNDAMENTAL);
+  const harmonics = measured.harmonics;
+  if (harmonics instanceof MeasureError) {
+    throw harmonics;
+  }
+  const read = spectral(samples);
+  const amplitudes = Array.from({ length: HIGHEST }, (_empty, index) => read.amplitude((index + 1) * BIN));
+  const fundamental = amplitudes[0] ?? 0;
+  return { measured, levels: harmonics, read, amplitudes, fundamental, errors: spectralErrors(read, fundamental) };
+}
+
+/**
+ * THD+N: the sine fit's residual power against the transform's mean square less `read`'s DC
+ * power and the fundamental's. The fit's residual root mean square is within its floor, so its
+ * power within `2·r·floor + floor²`; the transform's within the sum of its terms' errors; both
+ * through the round trips.
+ */
+function thdPlusN({ measured, fundamental, errors }: Readings, read: Spectral): Comparison {
+  const floor = measured.sine.floor;
+  const fundamentalPower = (fundamental * fundamental) / 2;
+  const residual = read.meanSquare - read.dc * read.dc - fundamentalPower;
+  const [ratio, roundTrip] = fromDecibels(measured.thdPlusN);
+  const fitted = ((measured.fundamental * measured.fundamental) / 2) * ratio;
+  const rms = Math.sqrt(Math.max(fitted, residual, 0));
+  const fitError = 2 * rms * floor + floor * floor + fitted * (roundTrip + 6 * UNIT) + measured.fundamental * floor * ratio;
+  const spectralError = errors.meanSquare + 2 * Math.abs(read.dc) * errors.dc + errors.dc ** 2 + fundamental * errors.amplitude + errors.amplitude ** 2 + 4 * UNIT * read.meanSquare;
+  return { difference: Math.abs(fitted - residual), bound: fitError + spectralError };
+}
+
+/** The error of the power of each of `amplitudes`, read within the harmonic fit's floor plus the transform's bound: `2·a·e + e²`. */
+function powerErrors({ levels, errors }: Readings, amplitudes: readonly number[]): number[] {
+  const each = levels.quality.floor + errors.amplitude;
+  return amplitudes.map((amplitude) => 2 * amplitude * each + each ** 2);
+}
+
+/**
+ * THD: the harmonic fit's harmonics' power over its fundamental's, against the same ratio of
+ * `amplitudes`, each power within its share of the bounds, compared as ratios; null when the
+ * fit gives no THD or `amplitudes` hold no harmonic power.
+ */
+function thd(readings: Readings, amplitudes: readonly number[]): Comparison | null {
+  const { levels, fundamental } = readings;
+  const fundamentalPower = (fundamental * fundamental) / 2;
+  const harmonicPower = amplitudes.slice(1).reduce((total, amplitude) => total + (amplitude * amplitude) / 2, 0);
+  if (levels.thd === null || !(harmonicPower > 0)) {
+    return null;
+  }
+  const [fundamentalError = 0, ...harmonicErrors] = powerErrors(readings, amplitudes);
+  const harmonicError = harmonicErrors.reduce((total, error) => total + error, 0);
+  const [measured, roundTrip] = fromDecibels(levels.thd);
+  const expected = harmonicPower / fundamentalPower;
+  const relative = harmonicError / harmonicPower + fundamentalError / fundamentalPower + roundTrip + 8 * UNIT;
+  return { difference: Math.abs(measured - expected), bound: relative * expected };
+}
+
+/** SNR: the harmonic fit's residual power against the mean square less the DC's and every harmonic's, each within its share of the bounds. */
+function snr(readings: Readings): Comparison {
+  const { levels, read, amplitudes, fundamental, errors } = readings;
+  const harmonicFloor = levels.quality.floor;
+  const fundamentalPower = (fundamental * fundamental) / 2;
+  const allHarmonics = amplitudes.reduce((total, amplitude) => total + (amplitude * amplitude) / 2, 0);
+  const [fundamentalError = 0, ...harmonicErrors] = powerErrors(readings, amplitudes);
+  const harmonicError = harmonicErrors.reduce((total, error) => total + error, 0);
+  const harmonicResidual = read.meanSquare - read.dc * read.dc - allHarmonics;
+  const [ratio, roundTrip] = fromDecibels(levels.snr);
+  const fittedResidual = fundamentalPower / ratio;
+  const residualError =
+    2 * Math.sqrt(Math.max(fittedResidual, harmonicResidual, 0)) * harmonicFloor + harmonicFloor ** 2 + errors.meanSquare + 2 * Math.abs(read.dc) * errors.dc + harmonicError + fundamentalError + 4 * UNIT * read.meanSquare;
+  return { difference: Math.abs(fittedResidual - harmonicResidual), bound: residualError + fittedResidual * (roundTrip + fundamentalError / fundamentalPower + 8 * UNIT) };
+}
+
 describe("an independent algorithm", () => {
   test("fits the harmonics to the order the measurements ship", () => {
     expect(HIGHEST).toBe(HARMONICS);
   });
 
   test.each(SIGNALS.map((signal) => [signal.name, signal] as const))("reads %s's levels as the transform does", (_name, signal) => {
-    const samples = samplesOf(signal);
-    const measured = measure(samples, RATE, FUNDAMENTAL);
-    const read = spectral(samples);
-    const amplitudes = Array.from({ length: HIGHEST }, (_empty, index) => read.amplitude((index + 1) * BIN));
-    const fundamental = amplitudes[0] ?? 0;
-    const errors = spectralErrors(read, fundamental);
+    const readings = readingsOf(signal);
+    const { measured, levels, read, fundamental, errors } = readings;
 
-    // The fundamental's amplitude: the fit within its floor, the transform within its bound.
+    // Both fits' floors, which every bound below scales with, within what the transform finds
+    // apart from the measurements.
+    expect(measured.sine.floor).toBeLessThanOrEqual(floorCap(read, errors, 1));
+    expect(levels.quality.floor).toBeLessThanOrEqual(floorCap(read, errors, HIGHEST));
+
+    // The fundamental's amplitude: the fit within its floor, the transform within its bound,
+    // the whole below 10^-10 of the amplitude, the spec's figure.
     const floor = measured.sine.floor;
     expect(Math.abs(measured.fundamental - fundamental)).toBeLessThanOrEqual(floor + errors.amplitude);
-    // Tight enough to bite: the bound is below 10^-10 of the amplitude.
     expect(floor + errors.amplitude).toBeLessThan(1e-10 * fundamental);
 
-    // THD+N: the sine fit's residual power against the mean square less the DC's and the
-    // fundamental's. The fit's residual root mean square is within its floor, so its power within
-    // `2·r·floor + floor²`; the transform's sum of its terms' errors; both through the round trips.
-    const fundamentalPower = (fundamental * fundamental) / 2;
-    const residual = read.meanSquare - read.dc * read.dc - fundamentalPower;
-    const [ratio, roundTrip] = fromDecibels(measured.thdPlusN);
-    const fitted = ((measured.fundamental * measured.fundamental) / 2) * ratio;
-    const rms = Math.sqrt(Math.max(fitted, residual, 0));
-    const fitError = 2 * rms * floor + floor * floor + fitted * (roundTrip + 6 * UNIT) + measured.fundamental * floor * ratio;
-    const spectralError = errors.meanSquare + 2 * Math.abs(read.dc) * errors.dc + errors.dc ** 2 + fundamental * errors.amplitude + errors.amplitude ** 2 + 4 * UNIT * read.meanSquare;
-    expect(Math.abs(fitted - residual)).toBeLessThanOrEqual(fitError + spectralError);
-
-    // THD and SNR of the harmonic fit: its harmonics' powers and its residual, read at the
-    // harmonics' bins, each power within its share of the bounds above, compared as ratios.
-    const harmonics = measured.harmonics;
-    if (harmonics instanceof MeasureError) {
-      throw harmonics;
-    }
-    const levels: Harmonics = harmonics;
-    const harmonicFloor = levels.quality.floor;
-    const powers = amplitudes.map((amplitude) => (amplitude * amplitude) / 2);
-    const harmonicPower = powers.slice(1).reduce((total, power) => total + power, 0);
-    const harmonicError = amplitudes.slice(1).reduce((total, amplitude) => total + 2 * amplitude * (harmonicFloor + errors.amplitude) + (harmonicFloor + errors.amplitude) ** 2, 0);
-    const fundamentalError = 2 * fundamental * (harmonicFloor + errors.amplitude) + (harmonicFloor + errors.amplitude) ** 2;
-    if (levels.thd !== null && harmonicPower > 0) {
-      const [thd, thdRoundTrip] = fromDecibels(levels.thd);
-      const expected = harmonicPower / fundamentalPower;
-      const relative = harmonicError / harmonicPower + fundamentalError / fundamentalPower + thdRoundTrip + 8 * UNIT;
-      expect(Math.abs(thd - expected)).toBeLessThanOrEqual(relative * expected);
-    }
-    const allHarmonics = powers.reduce((total, power) => total + power, 0);
-    const harmonicResidual = read.meanSquare - read.dc * read.dc - allHarmonics;
-    const [snr, snrRoundTrip] = fromDecibels(levels.snr);
-    const fittedResidual = fundamentalPower / snr;
-    const residualError =
-      2 * Math.sqrt(Math.max(fittedResidual, harmonicResidual, 0)) * harmonicFloor + harmonicFloor ** 2 + errors.meanSquare + 2 * Math.abs(read.dc) * errors.dc + harmonicError + fundamentalError + 4 * UNIT * read.meanSquare;
-    expect(Math.abs(fittedResidual - harmonicResidual)).toBeLessThanOrEqual(residualError + fittedResidual * (snrRoundTrip + fundamentalError / fundamentalPower + 8 * UNIT));
+    const levelsOf = [thdPlusN(readings, read), thd(readings, readings.amplitudes), snr(readings)];
+    expect(levelsOf.filter((comparison) => comparison !== null && !(comparison.difference <= comparison.bound))).toStrictEqual([]);
   });
 
-  test("bites: a residual that kept the DC, or dropped a harmonic, lies outside the bounds", () => {
-    // The control: the same comparisons against a transform reading that forgets the DC (THD+N),
-    // or a harmonic (THD), are refused; the bounds are far tighter than either difference.
+  test("bites: the floors' caps refuse a doubled floor, and the comparisons a reading that kept the DC or dropped a harmonic", () => {
+    // The control: the same caps and comparisons, given a floor doubled, a transform reading
+    // that forgets the DC (THD+N) or a harmonic (THD), refuse it.
     const signal = SIGNALS[1];
     if (signal === undefined) {
       throw new Error("the signal with DC and harmonics");
     }
-    const samples = samplesOf(signal);
-    const measured = measure(samples, RATE, FUNDAMENTAL);
-    const read = spectral(samples);
-    const fundamental = read.amplitude(BIN);
-    const fundamentalPower = (fundamental * fundamental) / 2;
-    const [ratio] = fromDecibels(measured.thdPlusN);
-    const fitted = ((measured.fundamental * measured.fundamental) / 2) * ratio;
-    const withDc = read.meanSquare - fundamentalPower;
-    expect(Math.abs(fitted - withDc)).toBeGreaterThan(1e6 * measured.sine.floor * Math.sqrt(fitted));
-    const harmonics = measured.harmonics;
-    if (harmonics instanceof MeasureError || harmonics.thd === null) {
-      throw new Error("the harmonic fit's levels");
-    }
-    const [thd] = fromDecibels(harmonics.thd);
-    const dropped = (read.amplitude(2 * BIN) ** 2 / 2 + read.amplitude(3 * BIN) ** 2 / 2) / fundamentalPower;
-    expect(Math.abs(thd - dropped) / thd).toBeGreaterThan(1e-6);
+    const readings = readingsOf(signal);
+    const { measured, levels, read, errors, amplitudes } = readings;
+    expect(2 * measured.sine.floor).toBeGreaterThan(floorCap(read, errors, 1));
+    expect(2 * levels.quality.floor).toBeGreaterThan(floorCap(read, errors, HIGHEST));
+    const withDc = thdPlusN(readings, { ...read, dc: 0 });
+    expect(withDc.difference).toBeGreaterThan(withDc.bound);
+    // The signal's harmonics are of orders 2, 3 and 7: the reading drops the seventh.
+    const dropped = thd(readings, amplitudes.map((amplitude, index) => (index === 6 ? 0 : amplitude)));
+    expect(dropped !== null && dropped.difference > dropped.bound).toBe(true);
   });
 });
