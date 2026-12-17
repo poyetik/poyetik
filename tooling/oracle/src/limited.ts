@@ -476,8 +476,9 @@ export interface LimitedPlan {
  *   product by `f` and its quotient, within `2.4u·ω`; each `ω·tap` rounded once more, within
  *   `3.4u·ω·tap`, and a cosine or sine moves by no more than its angle: at most
  *   `3.4u·π·(T - 1)` a coefficient of magnitude 1, `3.4·π·(T - 1)·u·H` in all, with `ω ≤ π`;
- * - `G`, the largest root of a sum of two squares (`Math.hypot`, Kahan's, within `3u`
- *   relative): `3u·H`;
+ * - `G`, the largest root of a sum of two squares (`Math.hypot`, V8's MathHypot, within
+ *   `3.25u` relative for two arguments, derived from its code and measured where the
+ *   spectral check uses it): `3.25u·H`;
  * - `R`, scanned: each candidate `g·|sin(t + (ψ - s))|` moves by its phase `ψ` (`Math.atan2`,
  *   within an ulp of a value at most π, `4u`), its shift `s = ω·frame` below `3π` (`3.4u` of
  *   it, `10.2π·u`), their difference below `4π` (`4π·u`), the point `t = (π / SCAN)·point`
@@ -485,11 +486,11 @@ export interface LimitedPlan {
  *   `(6 + 21.6π)·u·g`; the interval's ends, of gain 1, by their angles `ω·delay`, below
  *   `π·T/2` (`3.4u` of it): `1.7π·T·u`; the minimum of maxima moves by no more, and the
  *   scan's correction subtracted rounds once, `u·R ≤ u·H`.
- * So `(T + 1 + 3.4π·(T - 1) + 3 + 7 + 21.6π)·u·H + 1.7π·T·u`, both `G`'s and `R`'s steps
+ * So `(T + 1 + 3.4π·(T - 1) + 3.25 + 7 + 21.6π)·u·H + 1.7π·T·u`, both `G`'s and `R`'s steps
  * counted together.
  */
 export function responseError(taps: number, spreading: number): number {
-  return (taps + 1 + 3.4 * Math.PI * (taps - 1) + 3 + 7 + 21.6 * Math.PI) * UNIT * spreading + 1.7 * Math.PI * taps * UNIT;
+  return (taps + 1 + 3.4 * Math.PI * (taps - 1) + 3.25 + 7 + 21.6 * Math.PI) * UNIT * spreading + 1.7 * Math.PI * taps * UNIT;
 }
 
 /**

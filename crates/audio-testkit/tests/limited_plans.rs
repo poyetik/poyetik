@@ -597,9 +597,10 @@ mod tests {
             libm::pow(2.0_f64, -1022.0_f64)
         };
         let roundings = libm::ceil(taps / 16.0_f64) + 4.0_f64;
-        // The oracle's response, its angles, `G`'s root and `R`'s scan (its `responseError`).
+        // The oracle's response, its angles, `G`'s root (`Math.hypot`, within `3.25u`) and
+        // `R`'s scan (its `responseError`).
         let response =
-            (taps + 1.0_f64 + 3.4_f64 * PI * (taps - 1.0_f64) + 3.0_f64 + 7.0_f64 + 21.6_f64 * PI)
+            (taps + 1.0_f64 + 3.4_f64 * PI * (taps - 1.0_f64) + 3.25_f64 + 7.0_f64 + 21.6_f64 * PI)
                 * UNIT
                 * spreading
                 + 1.7_f64 * PI * taps * UNIT;
@@ -837,8 +838,9 @@ mod tests {
     /// - a sine or cosine of `libm` and of JavaScript, each within an ulp of exact, at most
     ///   1: `4u` apart;
     /// - a phase's response, `T` products and their sum: `T·e_c + 4u·H + 2·T·u·H`;
-    /// - `G`, the largest root of a sum of two squares (Kahan's, within `3u` relative on
-    ///   either side): `√2·e_r + 6u·G`;
+    /// - `G`, the largest root of a sum of two squares (`Math.hypot`, V8's `MathHypot`, and
+    ///   this file's copy of it, `hypot`, each within `3.25u` relative for two arguments):
+    ///   `√2·e_r + 6.5u·G`;
     /// - `R`: each candidate's `g·|sin(t + ψ)|` moves by its gain's bound, by its phase's
     ///   (`atan2` within an ulp of `π` on either side, `4πu·g`, and the response's own,
     ///   `√2·e_r`), by the two roundings of its angle on either side (`8u·a·g`) and by its
@@ -859,7 +861,7 @@ mod tests {
         };
         let trigonometric = 4.0_f64 * UNIT;
         let response = taps * coefficient + trigonometric * spread + 2.0_f64 * taps * UNIT * spread;
-        let largest = SQRT_2 * response + 6.0_f64 * UNIT * gain;
+        let largest = SQRT_2 * response + 6.5_f64 * UNIT * gain;
         let read = largest
             + SQRT_2 * response
             + gain * (4.0_f64 * PI * UNIT + 8.0_f64 * UNIT * angle + trigonometric)
@@ -1905,6 +1907,24 @@ mod tests {
             ["a plan, where the vector holds the refusal no-margin"],
             "a plan where a refusal is held"
         );
+    }
+
+    #[test]
+    fn credits_each_side_s_hypot_the_3_25u_its_code_bounds() {
+        // `G` is the root of a sum of two squares on either side, JavaScript's `Math.hypot`
+        // (V8's MathHypot) and this file's copy of it (`hypot`), each at most `3.25u`
+        // relative for two arguments: `6.5u` of the gain apart. Read as the difference of
+        // the gain's bound at two gains a power of two apart, the response's term cancelling.
+        for name in ["mastering", "precise", "standard"] {
+            let interpolator = interpolator(name);
+            let low = bounds_of(&interpolator, 1.0_f64, 1.0_f64, 0.0_f64).gain;
+            let high = bounds_of(&interpolator, 1.0_f64, 2.0_f64, 0.0_f64).gain;
+            let per_gain = (high - low) / UNIT;
+            assert!(
+                (per_gain - 6.5_f64).abs() < 1e-6_f64,
+                "{name}: the gain's bound grows by {per_gain}u a unit of gain, not 6.5u"
+            );
+        }
     }
 
     #[test]

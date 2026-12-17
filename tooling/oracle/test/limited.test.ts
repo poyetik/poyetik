@@ -15,6 +15,7 @@ import {
   needMargin,
   peakCeiling,
   RELEASE_MS,
+  responseError,
   SCAN,
   allowance,
   besselI0,
@@ -320,8 +321,11 @@ describe("the allowance of each render format", () => {
     const interpolator = detector === "standard" ? interpolatorOf("standard") : detector === "precise" ? interpolatorOf("precise") : interpolatorOf("mastering");
     RENDER_FORMATS.forEach((format, index) => {
       // The literals predate the release's remainder t = (43L + 3)u (catch-up run 10, C02),
+      // and Math.hypot's credit of 3.25u, 3u when they were computed (#24 step 291): its 0.25u
+      // of the response, a unit of spread, scaled by the amplitude over the ceiling. Both
       // written apart here and taken off.
-      expect((controlError(interpolator, { amplitude }, 4000, format, lookahead, rate) - (43 * lookahead + 3) * 2 ** -53) / (expected[index] ?? 0)).toBeCloseTo(1, 12);
+      const hypot = (0.25 * 2 ** -53 * spread(interpolator) * amplitude) / CEILING;
+      expect((controlError(interpolator, { amplitude }, 4000, format, lookahead, rate) - (43 * lookahead + 3) * 2 ** -53 - hypot) / (expected[index] ?? 0)).toBeCloseTo(1, 12);
     });
   });
 
@@ -787,8 +791,10 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
       ["binary32", 2.054_395_166_790_329_4e-6, 1.840_394_788_646_794_3e-6],
     ] as const) {
       // The literals predate the release's remainder t = (43·72 + 3)u (catch-up run 10, C02),
-      // which widens both sides by A·t, A = 1: written apart here and taken off.
-      const remainder = 3099 * 2 ** -53;
+      // which widens both sides by A·t, A = 1, and Math.hypot's credit of 3.25u, 3u when they
+      // were computed (#24 step 291), which widens both by its 0.25u of the response a unit of
+      // spread, over the ceiling: written apart here and taken off.
+      const remainder = 3099 * 2 ** -53 + (0.25 * 2 ** -53 * spread(interpolatorOf("standard"))) / CEILING;
       expect((plan.allowances[format].below - remainder) / below, format).toBeCloseTo(1, 12);
       expect((plan.allowances[format].above - remainder) / above, format).toBeCloseTo(1, 12);
     }
@@ -1079,4 +1085,20 @@ describe("both release stages, planted at their worst held need", () => {
       expect(cases.some((chosen) => chosen.within.slice(frames(chosen)).includes(false)), name).toBe(true);
     }
   }, 60_000);
+});
+
+describe("the response's error", () => {
+  test("credits Math.hypot the 3.25u its code bounds, beside each other step, per unit of spread", () => {
+    // The derivation of `responseError`'s doc, written apart: per unit of spread `H`, the
+    // response's `T + 1` roundings, its angles' `3.4π·(T - 1)`, `G`'s Math.hypot (V8's
+    // MathHypot, at most 3.25u for two arguments, measured where the spectral check uses it),
+    // `R`'s 7 and `21.6π`. The spread's coefficient read as the difference of two spreads, a
+    // power of two apart, so that each term is exact to a few ulps of the whole.
+    const unit = 2 ** -53;
+    for (const taps of [4, 31, 48]) {
+      const perSpread = (responseError(taps, 4) - responseError(taps, 2)) / (2 * unit);
+      const expected = taps + 1 + 3.4 * Math.PI * (taps - 1) + 3.25 + 7 + 21.6 * Math.PI;
+      expect(Math.abs(perSpread - expected)).toBeLessThan(1e-9 * expected);
+    }
+  });
 });
