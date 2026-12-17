@@ -73,48 +73,69 @@ fn same_bits(left: &Image, right: &Image) -> bool {
         .eq(right.values().iter().map(|value| value.to_bits()))
 }
 
-/// Renders image `index` of `visual` into `image`, refusing any heap operation: the only
-/// way the laws render, so that every pass is held to the no-heap law. `how` says how the
-/// pass renders, after "while rendering" (empty for the first pass).
-fn render_into(
+/// Where a law renders and how the pass renders there, for its messages: named fields, so that
+/// the two texts cannot be swapped unseen.
+#[derive(Clone, Copy)]
+struct Pass<'a> {
+    /// Where: the rate, the size and the image or instant, as [`place`] and [`place_instant`]
+    /// write them.
+    place: &'a str,
+    /// How the pass renders, after "while rendering" (empty for the first pass).
+    how: &'a str,
+}
+
+impl<'a> Pass<'a> {
+    /// The first pass at `place`, the one "while rendering" says nothing more of.
+    const fn at(place: &'a str) -> Self {
+        Self { place, how: "" }
+    }
+
+    /// The pass `how` at this place.
+    const fn with(self, how: &'a str) -> Self {
+        Self { how, ..self }
+    }
+}
+
+/// Renders image `index` of `visual` into `image` in the rate's live context
+/// ([`render_instant`]).
+fn render_image(
     seams: Seams,
     rate: ImageRate,
     visual: &mut dyn VisualBox,
     image: &mut Image,
     index: ImageIndex,
-    at: &str,
-    how: &str,
+    pass: Pass<'_>,
 ) -> Result<(), String> {
     let context = RenderContext::live(rate);
-    render_in(
+    render_instant(
         seams,
         &context,
         visual,
         image,
         context.instant_of(index),
-        at,
-        how,
+        pass,
     )
 }
 
-/// [`render_into`] at `instant` in `context`, which may be another rate's or have its shutter
-/// open, and `instant` on no image grid.
-fn render_in(
+/// Renders `instant` of `visual` into `image` in `context`, which may be another rate's or have
+/// its shutter open, and `instant` on no image grid, refusing any heap operation: the only way
+/// the laws render, so that every pass is held to the no-heap law.
+fn render_instant(
     seams: Seams,
     context: &RenderContext,
     visual: &mut dyn VisualBox,
     image: &mut Image,
     instant: Instant,
-    at: &str,
-    how: &str,
+    pass: Pass<'_>,
 ) -> Result<(), String> {
+    let Pass { place, how } = pass;
     let operations = (seams.count)(&mut || visual.render(instant, context, image))
-        .map_err(|error| format!("{error} while rendering{how} at {at}"))?;
+        .map_err(|error| format!("{error} while rendering{how} at {place}"))?;
     if operations == 0 {
         Ok(())
     } else {
         Err(format!(
-            "no heap operation: {operations} while rendering{how} at {at}"
+            "no heap operation: {operations} while rendering{how} at {place}"
         ))
     }
 }
@@ -131,39 +152,39 @@ fn trace_at_image(
     visual.trace(context.instant_of(index), &context, point)
 }
 
-/// Renders image `index` of `visual` into a fresh image of `size` ([`render_into`]).
-fn render(
+/// Renders image `index` of `visual` into a fresh image of `size` ([`render_image`]).
+fn render_fresh(
     seams: Seams,
     rate: ImageRate,
     visual: &mut dyn VisualBox,
     size: ImageSize,
     index: ImageIndex,
-    at: &str,
-    how: &str,
+    pass: Pass<'_>,
 ) -> Result<Image, String> {
-    let mut image = allocated(seams, size, at, how)?;
-    render_into(seams, rate, visual, &mut image, index, at, how)?;
+    let mut image = allocated(seams, size, pass)?;
+    render_image(seams, rate, visual, &mut image, index, pass)?;
     Ok(image)
 }
 
-/// An image of `size` for the pass `how` to render into at `at`, allocated by `seams`.
+/// An image of `size` for `pass` to render into, allocated by `seams`.
 ///
 /// # Errors
 ///
 /// Returns why the machine cannot hold it, then the pass and the place, as a law broken
 /// names them.
-fn allocated(seams: Seams, size: ImageSize, at: &str, how: &str) -> Result<Image, String> {
-    (seams.image)(size).map_err(|error| format!("{error} while rendering{how} at {at}"))
+fn allocated(seams: Seams, size: ImageSize, pass: Pass<'_>) -> Result<Image, String> {
+    let Pass { place, how } = pass;
+    (seams.image)(size).map_err(|error| format!("{error} while rendering{how} at {place}"))
 }
 
-/// An image of `size` whose every value is NaN, for the pass `how` to render into at `at`:
-/// what rendering leaves unwritten shows.
+/// An image of `size` whose every value is NaN, for `pass` to render into: what rendering
+/// leaves unwritten shows.
 ///
 /// # Errors
 ///
 /// As [`allocated`].
-fn dirty(seams: Seams, size: ImageSize, at: &str, how: &str) -> Result<Image, String> {
-    let mut image = allocated(seams, size, at, how)?;
+fn dirty(seams: Seams, size: ImageSize, pass: Pass<'_>) -> Result<Image, String> {
+    let mut image = allocated(seams, size, pass)?;
     for row in image.rows_mut() {
         row.fill(f32::NAN);
     }
@@ -201,26 +222,28 @@ fn points(size: ImageSize) -> impl Iterator<Item = SubpixelPoint> {
 /// The bits of -0 as a 32-bit float: its sign bit alone.
 const NEGATIVE_ZERO: u32 = 1 << 31_u32;
 
-/// Checks the law of finite values on one rendered image: every value finite, none
-/// subnormal and none -0, and alpha within `[0, 1]` too.
-fn check_values(image: &Image, at: &str) -> Result<(), String> {
+/// Checks the law of finite values on one rendered image, rendered at `place`: every value
+/// finite, none subnormal and none -0, and alpha within `[0, 1]` too.
+fn check_values(image: &Image, place: &str) -> Result<(), String> {
     for pixel in image.values().as_chunks::<{ Image::CHANNELS }>().0 {
         let &[red, green, blue, alpha] = pixel;
         if !(red.is_finite() && green.is_finite() && blue.is_finite() && alpha.is_finite()) {
-            return Err(format!("finite values: a value is NaN or infinite at {at}"));
+            return Err(format!(
+                "finite values: a value is NaN or infinite at {place}"
+            ));
         }
         // No subnormal value and no -0 (`spec/visual-design.md`, section 3): a target that
         // flushes subnormals to zero, or signs zero differently, then cannot change an
         // image's bits, nor its hash.
         if pixel.iter().any(|value| value.is_subnormal()) {
-            return Err(format!("finite values: a subnormal value at {at}"));
+            return Err(format!("finite values: a subnormal value at {place}"));
         }
         if pixel.iter().any(|value| value.to_bits() == NEGATIVE_ZERO) {
-            return Err(format!("finite values: a negative zero at {at}"));
+            return Err(format!("finite values: a negative zero at {place}"));
         }
         if !(0.0..=1.0).contains(&alpha) {
             return Err(format!(
-                "finite values: alpha {alpha} outside [0, 1] at {at}"
+                "finite values: alpha {alpha} outside [0, 1] at {place}"
             ));
         }
     }
@@ -331,14 +354,14 @@ fn check_sizes(
         for (size, reference) in at_sizes {
             let size = *size;
             let at = place(rate, size, index);
-            let image = render(
+            let here = Pass::at(&at);
+            let image = render_fresh(
                 seams,
                 rate,
                 switching.as_mut(),
                 size,
                 index,
-                &at,
-                ", after another size,",
+                here.with(", after another size,"),
             )?;
             let fresh = make();
             if !same_bits(&image, reference) {
@@ -389,29 +412,28 @@ fn check_at(
     let mut references = Vec::new();
     for &index in indices {
         let at = place(rate, size, index);
-        let image = render(seams, rate, first.as_mut(), size, index, &at, "")?;
+        let here = Pass::at(&at);
+        let image = render_fresh(seams, rate, first.as_mut(), size, index, here)?;
         check_values(&image, &at)?;
-        let again = render(
+        let again = render_fresh(
             seams,
             rate,
             second.as_mut(),
             size,
             index,
-            &at,
-            ", a second instance,",
+            here.with(", a second instance,"),
         )?;
         if !same_bits(&again, &image) {
             return Err(format!("determinism: two fresh instances differ at {at}"));
         }
-        let mut over = dirty(seams, size, &at, " over other values")?;
-        render_into(
+        let mut over = dirty(seams, size, here.with(" over other values"))?;
+        render_image(
             seams,
             rate,
             third.as_mut(),
             &mut over,
             index,
-            &at,
-            " over other values",
+            here.with(" over other values"),
         )?;
         if !same_bits(&over, &image) {
             return Err(format!(
@@ -423,14 +445,14 @@ fn check_at(
     let mut shuffled = make();
     for (index, reference) in references.iter().rev() {
         let at = place(rate, size, *index);
-        let image = render(
+        let here = Pass::at(&at);
+        let image = render_fresh(
             seams,
             rate,
             shuffled.as_mut(),
             size,
             *index,
-            &at,
-            ", other images first,",
+            here.with(", other images first,"),
         )?;
         if !same_bits(&image, reference) {
             return Err(format!(
@@ -458,24 +480,23 @@ fn check_at(
     let mut jumping = make();
     for (index, reference) in from_both_ends(&references.iter().collect::<Vec<_>>()) {
         let at = place(rate, size, *index);
-        let once = render(
+        let here = Pass::at(&at);
+        let once = render_fresh(
             seams,
             rate,
             jumping.as_mut(),
             size,
             *index,
-            &at,
-            ", jumping between images,",
+            here.with(", jumping between images,"),
         )?;
-        let mut twice = dirty(seams, size, &at, ", the same image again,")?;
-        render_into(
+        let mut twice = dirty(seams, size, here.with(", the same image again,"))?;
+        render_image(
             seams,
             rate,
             jumping.as_mut(),
             &mut twice,
             *index,
-            &at,
-            ", the same image again,",
+            here.with(", the same image again,"),
         )?;
         if !same_bits(&once, reference) || !same_bits(&twice, reference) {
             return Err(format!(
@@ -562,16 +583,16 @@ fn check_contexts(
         }
         for (index, reference) in references {
             let at = place(rate, size, *index);
+            let here = Pass::at(&at);
             let instant = Instant::of_image(rate, *index);
-            let mut image = allocated(seams, size, &at, &how)?;
-            render_in(
+            let mut image = allocated(seams, size, here.with(&how))?;
+            render_instant(
                 seams,
                 &context,
                 elsewhere.as_mut(),
                 &mut image,
                 instant,
-                &at,
-                &how,
+                here.with(&how),
             )?;
             if !same_bits(&image, reference) {
                 return Err(format!(
@@ -633,39 +654,30 @@ fn check_instants(
     let mut references = Vec::new();
     for &instant in instants {
         let at = place_instant(rate, size, instant);
-        let mut image = allocated(seams, size, &at, "")?;
-        render_in(
-            seams,
-            &context,
-            first.as_mut(),
-            &mut image,
-            instant,
-            &at,
-            "",
-        )?;
+        let here = Pass::at(&at);
+        let mut image = allocated(seams, size, here)?;
+        render_instant(seams, &context, first.as_mut(), &mut image, instant, here)?;
         check_values(&image, &at)?;
-        let mut again = allocated(seams, size, &at, ", a second instance,")?;
-        render_in(
+        let mut again = allocated(seams, size, here.with(", a second instance,"))?;
+        render_instant(
             seams,
             &context,
             second.as_mut(),
             &mut again,
             instant,
-            &at,
-            ", a second instance,",
+            here.with(", a second instance,"),
         )?;
         if !same_bits(&again, &image) {
             return Err(format!("determinism: two fresh instances differ at {at}"));
         }
-        let mut over = dirty(seams, size, &at, " over other values")?;
-        render_in(
+        let mut over = dirty(seams, size, here.with(" over other values"))?;
+        render_instant(
             seams,
             &context,
             third.as_mut(),
             &mut over,
             instant,
-            &at,
-            " over other values",
+            here.with(" over other values"),
         )?;
         if !same_bits(&over, &image) {
             return Err(format!(
@@ -690,16 +702,16 @@ fn check_instants(
     let mut reversed = make();
     for (instant, reference) in references.iter().rev() {
         let at = place_instant(rate, size, *instant);
+        let here = Pass::at(&at);
         let how = ", other instants first,";
-        let mut image = allocated(seams, size, &at, how)?;
-        render_in(
+        let mut image = allocated(seams, size, here.with(how))?;
+        render_instant(
             seams,
             &context,
             reversed.as_mut(),
             &mut image,
             *instant,
-            &at,
-            how,
+            here.with(how),
         )?;
         if !same_bits(&image, reference) {
             return Err(format!(
@@ -737,15 +749,15 @@ fn check_instants_elsewhere(
         let mut elsewhere = make();
         for (instant, reference) in references {
             let at = place_instant(rate, size, *instant);
-            let mut image = allocated(seams, size, &at, &how)?;
-            render_in(
+            let here = Pass::at(&at);
+            let mut image = allocated(seams, size, here.with(&how))?;
+            render_instant(
                 seams,
                 other,
                 elsewhere.as_mut(),
                 &mut image,
                 *instant,
-                &at,
-                &how,
+                here.with(&how),
             )?;
             if !same_bits(&image, reference) {
                 return Err(format!(
@@ -781,8 +793,16 @@ fn check_alone(
 ) -> Result<(), String> {
     for (index, reference) in references {
         let at = place(rate, size, *index);
+        let here = Pass::at(&at);
         let mut alone = make();
-        let image = render(seams, rate, alone.as_mut(), size, *index, &at, ", alone,")?;
+        let image = render_fresh(
+            seams,
+            rate,
+            alone.as_mut(),
+            size,
+            *index,
+            here.with(", alone,"),
+        )?;
         if !same_bits(&image, reference) {
             return Err(format!(
                 "history: rendering the images before it changes the bits at {at}"
