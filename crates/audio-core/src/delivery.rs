@@ -781,6 +781,12 @@ impl PartialEq for HostEvent {
 
 impl HostEvent {
     /// The event of value `value` reaching inlet `inlet` of `node` at frame `frame`.
+    ///
+    /// Its value is a [`Binary64`], an event's payload, where [`crate::Change::at`] takes an
+    /// `f64`, a host's number: a change's value is filtered at its parameter's boundary, while
+    /// an event's reaches an event inlet as given, bit for bit, neither flushed, clamped nor
+    /// refused (`spec/engine-design.md`, decision 4, "Values reach event inlets raw"); only
+    /// one reaching a parameter passes that parameter's boundary, as a change does.
     #[must_use]
     pub const fn at(frame: u64, node: crate::NodeId, inlet: u16, value: Binary64) -> Self {
         Self {

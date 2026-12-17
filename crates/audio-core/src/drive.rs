@@ -121,7 +121,9 @@ impl Change {
     /// boundary (decision 5, "Input domain"): one that is not finite is ignored, the
     /// parameter going on as if it had never come (a running ramp running on to its
     /// target), a finite one outside the range is clamped to it, and one below 2^-126 in
-    /// magnitude is a zero of its sign.
+    /// magnitude is a zero of its sign. It is an `f64`, a host's number, where an event's
+    /// value is a [`crate::Binary64`] ([`crate::HostEvent::at`]), a payload delivered as
+    /// given.
     #[must_use]
     pub const fn at(frame: u64, param: ParamRef, value: f64, ramp: Option<u64>) -> Self {
         Self {
