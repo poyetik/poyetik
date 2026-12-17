@@ -29,7 +29,8 @@ mod tests {
         PortKind, PortSpec, Sample, SampleRate, Spec, Values,
     };
     use audio_testkit::cascade::{
-        Cable, Event, LEVEL, Limit, Overflow, Received, TestBox, Trace, limited, relayed,
+        Cable, Cheat, Event, LEVEL, Limit, Overflow, Received, TestBox, Trace, cheated, limited,
+        relayed,
     };
     use audio_testkit::runner::runner;
     use audio_testkit::{heap_bytes_during, heap_operations_during, sample_of as of};
@@ -450,8 +451,18 @@ mod tests {
 
     /// What a case of the law showed: whether it deferred, whether it dropped, whether it
     /// overloaded, whether it refused a host event, and whether each broken delivery of
-    /// [`broken`] would have failed it.
-    type Shown = (bool, bool, bool, bool, [bool; 2]);
+    /// [`broken`], then each of [`ENGINE_CHEATS`], would have failed it.
+    type Shown = (bool, bool, bool, bool, [bool; 5]);
+
+    /// The engine's mistakes the law keeps as cheats (finding C17 of the deep review of block
+    /// 4 part 3), rendered by the reference as [`cheated`] makes them: deferred events
+    /// delivered last, the host's events counted against the capacity, and paths ordered by
+    /// their deepest difference.
+    const ENGINE_CHEATS: [Cheat; 3] = [
+        Cheat::DeferredLast,
+        Cheat::HostCounted,
+        Cheat::DeepestDifference,
+    ];
 
     /// The deferrals, drops, overloads, refused and late host events a plan reported, and the
     /// samples it rendered, channel by channel, as the output box reads them, in binary64.
@@ -593,6 +604,28 @@ mod tests {
             .collect()
     }
 
+    /// Whether the law refuses each of its counterexamples, as `refuses` tells: the broken
+    /// deliveries of a level ([`broken`]), then each of [`ENGINE_CHEATS`], each rendered by
+    /// the reference over `boxes` given `acting`, `frames` frames in blocks of `block`, under
+    /// `limit`.
+    fn caught(
+        boxes: &[TestBox],
+        (acting, frames, block, limit): (&[Event], u64, NonZeroU64, Limit),
+        expected: &Trace,
+        refuses: &dyn Fn(&Trace) -> bool,
+    ) -> Result<[bool; 5], TestCaseError> {
+        let [given, unset] =
+            broken(boxes, acting, frames, block, limit, expected)?.map(|broken| refuses(&broken));
+        let mut cheats = [false; 3];
+        for (seen, cheat) in cheats.iter_mut().zip(ENGINE_CHEATS) {
+            let render = cheated(boxes, acting, frames, block, Some(limit), cheat)
+                .map_err(|error| TestCaseError::fail(format!("{error:?}")))?;
+            *seen = refuses(&render);
+        }
+        let [last, counted, deepest] = cheats;
+        Ok([given, unset, last, counted, deepest])
+    }
+
     /// The law on one case at the engine block `N`, over three blocks, rendering in the
     /// precision `S` at `setting`'s rate, the host's events on its grid.
     fn law<S: Sample, const N: usize>(
@@ -689,8 +722,9 @@ mod tests {
             return Err(TestCaseError::fail(difference));
         }
         proptest::prop_assert_eq!(operations, 0, "no heap operation");
-        let caught = broken(boxes, &acting, frames, block, limit, &expected)?
-            .map(|broken| differs(&broken, shown, frames, rounded, &unchanged).is_some());
+        let refuses =
+            |render: &Trace| differs(render, shown, frames, rounded, &unchanged).is_some();
+        let caught = caught(boxes, (&acting, frames, block, limit), &expected, &refuses)?;
         Ok((
             report.deferred > 0,
             report.dropped > 0,
@@ -1207,7 +1241,7 @@ mod tests {
     /// so that a plan reading one rate, one grid or one precision for all fails.
     #[test]
     fn delivers_the_events_the_reference_delivers_at_each_engine_block() {
-        let shown: [core::cell::Cell<u32>; 7] = Default::default();
+        let shown: [core::cell::Cell<u32>; 10] = Default::default();
         let rates: [core::cell::Cell<u32>; 8] = Default::default();
         let quanta: [core::cell::Cell<u32>; 4] = Default::default();
         let blocks: [core::cell::Cell<u32>; 3] = Default::default();
@@ -1249,8 +1283,8 @@ mod tests {
             tick(&precisions, usize::from(narrow));
             let (deferred_16, dropped_16, overloaded_16, refused_16, caught_16) = at_16;
             let (deferred_2, dropped_2, overloaded_2, refused_2, caught_2) = at_other;
-            let [given_16, unset_16] = caught_16;
-            let [given_2, unset_2] = caught_2;
+            let [given_16, unset_16, last_16, counted_16, deepest_16] = caught_16;
+            let [given_2, unset_2, last_2, counted_2, deepest_2] = caught_2;
             for (count, seen) in shown.iter().zip([
                 deferred_16 || deferred_2,
                 dropped_16 || dropped_2,
@@ -1258,6 +1292,9 @@ mod tests {
                 refused_16 || refused_2,
                 given_16 || given_2,
                 unset_16 || unset_2,
+                last_16 || last_2,
+                counted_16 || counted_2,
+                deepest_16 || deepest_2,
                 case.1
                     .windows(2)
                     .any(|pair| matches!(pair, [first, second] if second.frame < first.frame)),
@@ -1270,7 +1307,8 @@ mod tests {
         // The regimes the law was written for, each reached by a share of the cases: deferrals,
         // drops, overloads past a short deferral, host events refused past one an inlet and a
         // frame, events into a level, which the law tells from each broken delivery of them
-        // (given to the box's bodies, never set), and host events given out of frame order.
+        // (given to the box's bodies, never set), each kept engine cheat refused, and host
+        // events given out of frame order.
         let shown = shown.map(core::cell::Cell::into_inner);
         assert!(shown.iter().all(|&count| count >= 16), "{shown:?}");
         // Every rate, grid, engine block and precision, each by a share of the cases. The

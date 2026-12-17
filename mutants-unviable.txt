@@ -4,6 +4,9 @@
 # wrong implementation impossible, and that no legitimate variant of it escapes the tests.
 # Format: `<file>.rs: <mutant> -- <reason>` (line numbers are ignored).
 # `cargo xtask check` fails on any unreviewed mutant and on any stale entry.
+crates/audio-testkit/src/cascade.rs: replace cheated -> Result<Trace, CascadeError> with Ok(Default::default()) -- Trace has no Default: a trace is always a render's; the honest render in place of the cheat's is killed by refuses_each_kept_cheat_of_its_laws
+crates/audio-testkit/src/cascade.rs: replace ordered -> core::cmp::Ordering with Default::default() -- core::cmp::Ordering has no Default; an order without a cheat's arm is killed by refuses_each_kept_cheat_of_its_laws
+crates/audio-testkit/src/cascade.rs: replace run -> Result<Trace, CascadeError> with Ok(Default::default()) -- Trace has no Default: a trace is always a render's; a wrong render is killed by defers_a_frame_s_box_events_past_its_capacity_before_the_next_frame_s_host_events
 crates/audio-core/src/object.rs: replace <impl Dispatch<S, N> for Box<dyn BoxInstance<S, N>>>::create -> Option<Self> with Some(Default::default()) -- Box<dyn BoxInstance<S>> has no Default: no box type can be inferred behind it; a wrong instance is killed by the plan tests, every one of which builds its boxes through it, settles_a_constant_at_its_exact_gain_whichever_way_it_is_given among them
 crates/audio-core/src/math.rs: replace Binary64::as_parameter -> Self with Default::default() -- Binary64 deliberately has no Default (no implicit sample value); a wrong value is killed by gives_parameters_in_order_none_below_the_smallest_normal_binary32
 crates/audio-core/src/object.rs: replace <impl Deref for Params<'_>>::deref -> &[Binary64] with Vec::leak(vec![Default::default()]) -- Binary64 has no Default; an empty or other slice is killed by gives_parameters_in_order_none_below_the_smallest_normal_binary32, which reads every value through it, in order

@@ -259,6 +259,52 @@ const HOST: usize = 1;
 /// its frame.
 const EMITTED: usize = 2;
 
+/// A mistake a law of the event delivery must refuse, kept so that each law shows it still
+/// would (`CLAUDE.md`, "A law comes with the cheat it catches").
+///
+/// [`cheated`] renders as [`limited`] does, but for the one mistake named. The laws'
+/// counterexamples, never a reference: no law compares the engine with a cheated render as
+/// an expected one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cheat {
+    /// A box's events ordered by their frame alone, in the order they reached it, where
+    /// decision 4 orders a frame's by their path in the cascade.
+    ByFrameAlone,
+    /// A box's own emissions delivered before the host's events of their frame, where
+    /// decision 4 delivers them after every cascade of the host's.
+    EmissionsBeforeHost,
+    /// A frame's capacity counted once for its whole block, where decision 4 counts it per
+    /// frame, so that what a frame admits depends on the engine block.
+    CapacityPerBlock,
+    /// An event deferred past its frame's capacity to the next block's first frame, where
+    /// decision 4 defers it to the next frame, whatever block that falls in.
+    DeferToNextBlock,
+    /// An event deferred to a frame delivered after that frame's others, where decision 4
+    /// delivers it first.
+    DeferredLast,
+    /// The host's events counted against a frame's capacity, which counts box events alone.
+    HostCounted,
+    /// Two paths in the cascade ordered by their deepest difference, where decision 4 orders
+    /// them by their first.
+    DeepestDifference,
+}
+
+/// The render of [`limited`] but for the mistake `cheat`, the counterexample a law keeps.
+///
+/// # Errors
+///
+/// As [`limited`].
+pub fn cheated(
+    boxes: &[TestBox],
+    events: &[Event],
+    frames: u64,
+    block: NonZeroU64,
+    limit: Option<Limit>,
+    cheat: Cheat,
+) -> Result<Trace, CascadeError> {
+    run(boxes, events, frames, block, (limit, Some(cheat)))
+}
+
 /// The render of [`reference()`], delivered as the engine will, each frame delivering at most
 /// the box events `limit` allows, if any limit.
 ///
@@ -276,6 +322,49 @@ pub fn limited(
     block: NonZeroU64,
     limit: Option<Limit>,
 ) -> Result<Trace, CascadeError> {
+    run(boxes, events, frames, block, (limit, None))
+}
+
+/// The order of two pending events of a box: by frame, then by their path in the cascade,
+/// unless `cheat` orders them otherwise.
+fn ordered(cheat: Option<Cheat>, one: &Pending, other: &Pending) -> core::cmp::Ordering {
+    match cheat {
+        Some(Cheat::ByFrameAlone) => one.frame.cmp(&other.frame),
+        Some(Cheat::DeepestDifference) => one
+            .frame
+            .cmp(&other.frame)
+            .then_with(|| one.key.iter().rev().cmp(other.key.iter().rev())),
+        _ => (one.frame, &one.key).cmp(&(other.frame, &other.key)),
+    }
+}
+
+/// The head of an emission's key: [`EMITTED`], or, cheating, [`DEFERRED`], before the host's.
+fn emitted(cheat: Option<Cheat>) -> usize {
+    if cheat == Some(Cheat::EmissionsBeforeHost) {
+        DEFERRED
+    } else {
+        EMITTED
+    }
+}
+
+/// The head of a deferred event's key: [`DEFERRED`], or, cheating, after its frame's every
+/// other event.
+fn deferred_head(cheat: Option<Cheat>) -> usize {
+    if cheat == Some(Cheat::DeferredLast) {
+        EMITTED.saturating_add(1)
+    } else {
+        DEFERRED
+    }
+}
+
+/// [`limited`], or [`cheated`] with `cheat`.
+fn run(
+    boxes: &[TestBox],
+    events: &[Event],
+    frames: u64,
+    block: NonZeroU64,
+    (limit, cheat): (Option<Limit>, Option<Cheat>),
+) -> Result<Trace, CascadeError> {
     checked(boxes, events, frames)?;
     let acted = acted(events);
     let taken = taken(&acted, limit.is_some_and(|limit| limit.one_per_inlet));
@@ -290,8 +379,10 @@ pub fn limited(
     for number in 0..frames.div_ceil(block.get()) {
         let start = number.saturating_mul(block.get());
         let end = frames.min(start.saturating_add(block.get()));
-        // The box events each frame of the block delivered so far, box by box.
+        // The box events each frame of the block delivered so far, box by box; or, cheating,
+        // the block's together.
         let mut counts: Vec<u64> = (start..end).map(|_| 0).collect();
+        let mut block_count = 0_u64;
         let mut pending: Vec<Pending> = hosted(&acted, &taken, start..end)
             .chain(core::mem::take(&mut carried))
             .collect();
@@ -299,14 +390,19 @@ pub fn limited(
             let (mut mine, rest): (Vec<Pending>, Vec<Pending>) =
                 pending.into_iter().partition(|message| message.to == at);
             pending = rest;
-            mine.sort_by(|one, other| (one.frame, &one.key).cmp(&(other.frame, &other.key)));
+            mine.sort_by(|one, other| ordered(cheat, one, other));
             let mut mine = mine.into_iter().peekable();
             for (frame, count) in (start..end).zip(counts.iter_mut()) {
                 // The events deferred to this frame come first (key 0), in cascade order.
                 let mut later: Vec<Pending> = Vec::new();
                 while let Some(message) = mine.next_if(|message| message.frame == frame) {
+                    let count = if cheat == Some(Cheat::CapacityPerBlock) {
+                        &mut block_count
+                    } else {
+                        &mut *count
+                    };
                     let Some(message) = admitted(
-                        message,
+                        (message, cheat),
                         limit,
                         (count, held.entry(frame).or_default()),
                         &mut later,
@@ -337,21 +433,24 @@ pub fn limited(
                     .is_some_and(|every| frame.is_multiple_of(u64::from(every.get())))
                 {
                     // Emitted after every cascade of the host's events at that frame, in box order.
-                    pending.extend(sent(node.spec, &[EMITTED, at], frame, node.sum));
+                    pending.extend(sent(node.spec, &[emitted(cheat), at], frame, node.sum));
                 }
                 // Deferred within the block: before every event of the next frame; past it,
                 // to the next block's; past the render, never delivered.
-                if frame.saturating_add(1) < end {
+                if frame.saturating_add(1) < end && cheat != Some(Cheat::DeferToNextBlock) {
                     // Merged in cascade order with what earlier boxes' deferred events sent
                     // to the same frame, whose keys open with 0 too.
                     let following: Vec<Pending> = mine.collect();
                     later.extend(following);
-                    later.sort_by(|one, other| {
-                        (one.frame, &one.key).cmp(&(other.frame, &other.key))
-                    });
+                    later.sort_by(|one, other| ordered(cheat, one, other));
                     mine = later.into_iter().peekable();
                 } else if frame.saturating_add(1) < frames {
-                    carried.extend(later);
+                    // To the next block's first frame: the next frame at the block's last, or,
+                    // cheating, wherever in the block it was deferred from.
+                    carried.extend(later.into_iter().map(|message| Pending {
+                        frame: end,
+                        ..message
+                    }));
                 } else {
                     unrendered =
                         unrendered.saturating_add(u64::try_from(later.len()).unwrap_or(u64::MAX));
@@ -475,13 +574,13 @@ fn checked(boxes: &[TestBox], events: &[Event], frames: u64) -> Result<(), Casca
 /// (deferred, dropped, overloaded). A deferral past the limit's longest, or past the
 /// backlog of the frame (`held`, the events every box deferred from it so far), overloads.
 fn admitted(
-    message: Pending,
+    (message, cheat): (Pending, Option<Cheat>),
     limit: Option<Limit>,
     (count, held): (&mut u64, &mut u64),
     later: &mut Vec<Pending>,
     overflowed: (&mut u64, &mut u64, &mut u64),
 ) -> Option<Pending> {
-    if message.host {
+    if message.host && cheat != Some(Cheat::HostCounted) {
         return Some(message);
     }
     if let Some(limit) = limit
@@ -499,7 +598,7 @@ fn admitted(
                 }
                 *held = held.saturating_add(1);
                 *deferred = deferred.saturating_add(1);
-                let mut key = alloc::vec![DEFERRED];
+                let mut key = alloc::vec![deferred_head(cheat)];
                 key.extend(message.key);
                 later.push(Pending {
                     frame: message.frame.saturating_add(1),

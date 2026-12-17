@@ -3,8 +3,8 @@
 //! follow, one of which tells depth-first delivery from breadth-first.
 
 use super::{
-    Cable, CascadeError, Event, LEVEL, Limit, Overflow, Received, TestBox, Trace, limited, queued,
-    reference,
+    Cable, CascadeError, Cheat, Event, LEVEL, Limit, Overflow, Received, TestBox, Trace, cheated,
+    limited, queued, reference,
 };
 use core::num::NonZeroU64;
 use proptest::prelude::*;
@@ -808,4 +808,137 @@ fn receives_an_event_into_a_box_s_level_without_summing_or_relaying_it() {
             "the level's event counted, {frames_a_block}"
         );
     }
+}
+
+/// The cases of [`refuses_each_kept_cheat_of_its_laws`]: a graph, its host events, a capacity
+/// and an overflow.
+type CheatCase = (Vec<TestBox>, Vec<Event>, u64, bool);
+
+/// The cases the kept cheats are drawn over, as the laws draw theirs.
+fn cheat_cases() -> impl Strategy<Value = CheatCase> {
+    (
+        graphs(),
+        proptest::collection::vec((0_u64..20, 0_usize..5, 0_u8..=LEVEL, 0_u8..8), 0..12),
+        0_u64..=4,
+        proptest::bool::ANY,
+    )
+        .prop_map(|(boxes, raw, capacity, drop)| {
+            let events = raw
+                .into_iter()
+                .map(|(frame, to, inlet, value)| {
+                    event(
+                        frame,
+                        to.checked_rem(boxes.len())
+                            .expect("a graph of at least one box"),
+                        inlet,
+                        f64::from(value),
+                    )
+                })
+                .collect();
+            (boxes, events, capacity, drop)
+        })
+}
+
+/// The kept cheats of the reference's two laws (finding C17 of the deep review of block 4
+/// part 3): each mistake [`Cheat`] names, which the laws were once shown by hand to refuse,
+/// is refused by its law in a counted share of the same cases, so that a later change that
+/// weakens a law fails here. The order law (`queued` against the depth-first `reference`)
+/// refuses the queue ordered by frame alone, emissions before the host's events and paths
+/// ordered by their deepest difference; the block law (`limited` alike at every block)
+/// refuses a capacity counted per block and a deferral to the next block, at some block
+/// of 2 to 64 frames; and the engine's law refuses deferred events delivered last and the
+/// host's events counted against the capacity, which `limited` at one block shows here by
+/// differing from itself honest.
+#[test]
+fn refuses_each_kept_cheat_of_its_laws() {
+    const FRAMES: u64 = 24;
+    let order = [
+        Cheat::ByFrameAlone,
+        Cheat::EmissionsBeforeHost,
+        Cheat::DeepestDifference,
+    ];
+    let blocks = [Cheat::CapacityPerBlock, Cheat::DeferToNextBlock];
+    let engine = [Cheat::DeferredLast, Cheat::HostCounted];
+    let refused: [core::cell::Cell<u32>; 7] = Default::default();
+    let tick = |count: &core::cell::Cell<u32>| count.set(count.get().saturating_add(1));
+    let mut runner = crate::runner::runner(512);
+    let result = runner.run(&cheat_cases(), |(boxes, events, capacity, drop)| {
+        let limit = Some(Limit {
+            capacity,
+            overflow: if drop {
+                Overflow::Drop
+            } else {
+                Overflow::Defer
+            },
+            deferral: u64::MAX,
+            backlog: u64::MAX,
+            one_per_inlet: false,
+        });
+        let honest = reference(&boxes, &events, FRAMES);
+        for (count, cheat) in refused.iter().zip(order) {
+            if cheated(&boxes, &events, FRAMES, block(5), None, cheat) != honest {
+                tick(count);
+            }
+        }
+        let alone = limited(&boxes, &events, FRAMES, block(1), limit);
+        for (count, cheat) in refused.iter().skip(order.len()).zip(blocks) {
+            if [2_u64, 3, 5, 8, 16, 64].into_iter().any(|frames_a_block| {
+                cheated(&boxes, &events, FRAMES, block(frames_a_block), limit, cheat) != alone
+            }) {
+                tick(count);
+            }
+        }
+        let skip = order.len().saturating_add(blocks.len());
+        for (count, cheat) in refused.iter().skip(skip).zip(engine) {
+            if cheated(&boxes, &events, FRAMES, block(1), limit, cheat) != alone {
+                tick(count);
+            }
+        }
+        Ok(())
+    });
+    assert_eq!(result.map_err(|error| error.to_string()), Ok(()));
+    // Each cheat refused in at least 16 of the 512 cases, as the engine's law counts its
+    // regimes; measured on 2026-12-17, in the order of `refused`: 143, 136, 213, 237, 120, 57
+    // and 377.
+    let refused = refused.map(core::cell::Cell::into_inner);
+    assert!(refused.iter().all(|&count| count >= 16), "{refused:?}");
+}
+
+/// The cheat of a deferral to the next block delivers each event deferred past a frame's
+/// capacity at the next block's first frame, wherever in its block it was deferred from:
+/// worked by hand on the graph of
+/// `defers_a_frame_s_box_events_past_its_capacity_before_the_next_frame_s_host_events`, at
+/// a block of 3 frames, where box 2's event deferred from frame 0 comes at frame 3, never at
+/// frame 1 as decision 4 delivers it, nor lost to a frame the next block never reaches.
+#[test]
+fn delivers_an_event_the_cheat_defers_at_the_next_block_s_first_frame() {
+    let boxes = [relay(1, &[(1, 0), (2, 0)]), relay(0, &[]), relay(0, &[])];
+    let host = [event(0, 0, 0, 1.0), event(1, 2, 0, 5.0)];
+    let limit = Some(Limit {
+        capacity: 1,
+        overflow: Overflow::Defer,
+        deferral: u64::MAX,
+        backlog: u64::MAX,
+        one_per_inlet: false,
+    });
+    assert_eq!(
+        cheated(&boxes, &host, 4, block(3), limit, Cheat::DeferToNextBlock),
+        Ok(Trace {
+            received: vec![
+                vec![at(0, 0, 1.0)],
+                vec![at(0, 0, 11.0)],
+                vec![at(1, 0, 5.0), at(3, 0, 11.0)],
+            ],
+            samples: samples(&[
+                &[1.0_f64, 1.0_f64, 1.0_f64, 1.0_f64],
+                &[11.0_f64, 11.0_f64, 11.0_f64, 11.0_f64],
+                &[0.0_f64, 5.0_f64, 5.0_f64, 16.0_f64]
+            ]),
+            deferred: 1,
+            dropped: 0,
+            unrendered: 0,
+            overloaded: 0,
+            refused: 0,
+        })
+    );
 }
