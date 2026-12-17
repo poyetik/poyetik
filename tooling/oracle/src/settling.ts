@@ -236,6 +236,8 @@ export function chosen(rates: readonly number[]): readonly Chosen[] {
  * ends whatever a plan of more frames says), then a bisection of the last gap: each plan asked
  * fits a short signal, where a bisection from {@link PROBE} would fit long ones.
  * @throws {RangeError} When {@link PROBE} frames do not hold the start plus the tail.
+ * @throws {Error} Whatever `plan` throws, passed on unchanged: {@link planOf}'s TypeError and
+ * RangeError, named in its doc.
  */
 export function vectorOf(choice: Chosen, plan: (input: SettlingInput) => SettlingPlan): SettlingVector {
   const at = (frames: number): SettlingVector => {
@@ -295,7 +297,9 @@ function holdsItsTail(vector: SettlingVector): boolean {
  * Whether `input`'s frames are the fewest that hold its start plus {@link TAIL}, as
  * {@link vectorOf} promises, each start given by `plan`: its plan over them holds it, and its
  * plan over one frame fewer does not. Not that they equal the start plus the tail: one frame
- * fewer may start later, so that the fewest frames hold the tail with frames to spare.
+ * fewer may start later, so that the fewest frames hold the tail with frames to spare. One
+ * frame fewer stands for every count below only under {@link vectorOf}'s premise, that a plan
+ * of more frames starts no later: then no count below holds it either.
  */
 export function isFewest(input: SettlingInput, plan: (input: SettlingInput) => SettlingPlan): boolean {
   const at = (frames: number): SettlingVector => ({ name: "", input: { ...input, frames }, plan: plan({ ...input, frames }) });
