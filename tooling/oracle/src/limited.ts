@@ -560,13 +560,25 @@ export function releaseRemainder(lookahead: number): number {
 }
 
 /**
+ * The lowest ceiling the engine compares a need with, in any render format: its binary64
+ * ceiling lies within `3u` of `10^(-1/20)` and the oracle's within `2u`, so the engine's is at
+ * least the oracle's times `1 - 5u` to first order, `1 - 6u` also covering the product's
+ * rounding (as {@link peakCeiling} counts them from above); a binary32 render, or one given as
+ * binary32, compares with its ceiling rounded toward zero in binary32 (`ceiling_of` in
+ * `audio-core`'s limiter), which rounding keeps at or below that bound.
+ */
+export function lowestCeiling(): number {
+  return towardZero32(ceiling() * (1 - 6 * UNIT));
+}
+
+/**
  * Whether the held need is exactly zero once the onset has left the window: every estimate of
  * the steady sine, at most its peak `peak` plus the estimate's error `error`, lies at or below
- * the engine's ceiling, the oracle's lowered by `4u` (the engine's own rounding of it). Taken
+ * the lowest ceiling the engine compares it with in any format ({@link lowestCeiling}). Taken
  * at the largest error over the formats, so that it holds for every one.
  */
 export function heldIsZero(peak: number, error: number): boolean {
-  return peak + error <= ceiling() * (1 - 4 * UNIT);
+  return peak + error <= lowestCeiling();
 }
 
 /** The largest error of the peak estimate of `sine` over `frames` frames through `interpolator`, over the render formats ({@link estimateError}): what decides whether the held need is zero in every one. */

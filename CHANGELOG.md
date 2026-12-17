@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The oracle's `heldIsZero` takes the held need as zero only where the steady peak plus the largest estimate error lies at or below the lowest ceiling the engine compares a need with in any render format (`lowestCeiling`: the engine's binary64 ceiling at its lowest, rounded toward zero in binary32 as a binary32 render's is), where it took the oracle's ceiling less `4u`, above which a binary32 render's held need could still exceed zero; `audio-testkit`'s twin of the plans compares the same.
+
 ## [0.48.2] - 2026-12-27
 
 ## [0.48.1] - 2026-12-26

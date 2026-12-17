@@ -434,6 +434,24 @@ mod tests {
         libm::pow(10.0_f64, CEILING_DBTP / 20.0_f64)
     }
 
+    /// The lowest ceiling the engine compares a need with, in any render format (the oracle's
+    /// `lowestCeiling`): the engine's binary64 ceiling at least `ceiling()·(1 - 6u)` (`3u` and
+    /// `2u` apart, and the product's rounding), rounded toward zero in binary32 as a binary32
+    /// render's ceiling is. Written apart from the oracle's bit step: in [1/2, 1), where the
+    /// ceiling lies, binary32's step is `2^-24`, so rounding toward zero is a floor at that
+    /// step, and both scalings by `2^24` are exact.
+    fn lowest_ceiling() -> f64 {
+        let step = 16_777_216.0_f64;
+        libm::floor(ceiling() * (1.0_f64 - 6.0_f64 * UNIT) * step) / step
+    }
+
+    /// Whether the held need is exactly zero once the onset has left the window (the oracle's
+    /// `heldIsZero`): the steady peak plus the largest estimate error over the formats at or
+    /// below the lowest ceiling the engine compares it with.
+    fn held_is_zero(peak: f64, error: f64) -> bool {
+        peak + error <= lowest_ceiling()
+    }
+
     /// Frames of `milliseconds` at `rate`, rounded to the nearest, halves up, at least one.
     fn frames_of(milliseconds: f64, rate: f64) -> f64 {
         let exact = (milliseconds * rate) / 1000.0_f64;
@@ -1114,9 +1132,7 @@ mod tests {
         let largest_estimate = Format::ALL.into_iter().fold(0.0_f64, |max, format| {
             max.larger(estimate_error(&interpolator, input, format))
         });
-        let excess = if steady == 0.0_f64
-            && magnitude * high + largest_estimate <= ceiling() * (1.0_f64 - 4.0_f64 * UNIT)
-        {
+        let excess = if steady == 0.0_f64 && held_is_zero(magnitude * high, largest_estimate) {
             0.0_f64
         } else {
             held_excess_bound(smallest, input.rate, lookahead)
@@ -1536,6 +1552,22 @@ mod tests {
                 other.clone()
             }
         }
+    }
+
+    #[test]
+    fn takes_the_held_need_as_zero_only_at_or_below_the_binary32_ceiling() {
+        // Light review of catch-up run 10, finding L1-1: the old threshold, the binary64
+        // ceiling less 4u, took a held need above a binary32 render's ceiling as zero.
+        let lowest = 0.891_250_908_374_786_4_f64;
+        assert_eq!(lowest_ceiling().to_bits(), lowest.to_bits());
+        assert!(held_is_zero(lowest, 0.0_f64));
+        assert!(held_is_zero(lowest - 1e-3_f64, 1e-3_f64));
+        assert!(!held_is_zero(f64::from_bits(lowest.to_bits() + 1), 0.0_f64));
+        assert!(held_is_zero(f64::from_bits(lowest.to_bits() - 1), 0.0_f64));
+        assert!(!held_is_zero(lowest - 1e-3_f64, 2e-3_f64));
+        let old = ceiling() * (1.0_f64 - 4.0_f64 * UNIT);
+        assert!(!held_is_zero(old, 0.0_f64));
+        assert!(!held_is_zero(f64::midpoint(old, lowest), 0.0_f64));
     }
 
     #[test]

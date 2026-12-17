@@ -1025,20 +1025,34 @@ function planted(rate: number, ms: number, zero: boolean): Planted {
 }
 
 describe("the zero held need", () => {
-  test("is zero exactly while the steady peak plus the error stays at or below the ceiling less 4u, a tie included", () => {
-    const at = ceiling() * (1 - 4 * 2 ** -53);
-    expect(heldIsZero(at - 1e-3, 1e-3)).toBe(true);
-    expect(heldIsZero(at, 0)).toBe(true);
-    // One ulp either side of the tie.
+  /** `value` moved by `steps` units in the last place of binary64, through its bits. */
+  const ulps = (value: number, steps: bigint): number => {
     const view = new DataView(new ArrayBuffer(8));
-    view.setFloat64(0, at);
-    view.setBigUint64(0, view.getBigUint64(0) + 1n);
-    expect(heldIsZero(view.getFloat64(0), 0)).toBe(false);
-    view.setFloat64(0, at);
-    view.setBigUint64(0, view.getBigUint64(0) - 1n);
-    expect(heldIsZero(view.getFloat64(0), 0)).toBe(true);
+    view.setFloat64(0, value);
+    view.setBigUint64(0, view.getBigUint64(0) + steps);
+    return view.getFloat64(0);
+  };
+
+  test("is zero exactly while the steady peak plus the error stays at or below the lowest ceiling the engine holds in any format, a tie included", () => {
+    // The lowest ceiling: the engine's binary64 ceiling at least the oracle's times 1 - 6u
+    // (3u + 2u apart, and the product's rounding), rounded toward zero in binary32, as the
+    // engine compares a binary32 render's needs (`ceiling_of`). Written apart: in [1/2, 1),
+    // binary32's step is 2^-24, so rounding toward zero is a floor at that step.
+    const lowest = Math.floor(ceiling() * (1 - 6 * 2 ** -53) * 2 ** 24) / 2 ** 24;
+    expect(lowest).toBe(0.891_250_908_374_786_4);
+    expect(heldIsZero(lowest - 1e-3, 1e-3)).toBe(true);
+    expect(heldIsZero(lowest, 0)).toBe(true);
+    expect(heldIsZero(ulps(lowest, 1n), 0)).toBe(false);
+    expect(heldIsZero(ulps(lowest, -1n), 0)).toBe(true);
     // The error counts: the same peak, with an error that crosses the ceiling, is not zero.
-    expect(heldIsZero(at - 1e-3, 2e-3)).toBe(false);
+    expect(heldIsZero(lowest - 1e-3, 2e-3)).toBe(false);
+  });
+
+  test("is not zero between the binary32 ceiling and the binary64 one, where a binary32 render's need can be above zero (light review of catch-up run 10, finding L1-1)", () => {
+    // The old threshold, the oracle's ceiling less 4u, and a point halfway into the window.
+    const binary64 = ceiling() * (1 - 4 * 2 ** -53);
+    expect(heldIsZero(binary64, 0)).toBe(false);
+    expect(heldIsZero((binary64 + 0.891_250_908_374_786_4) / 2, 0)).toBe(false);
   });
 });
 
