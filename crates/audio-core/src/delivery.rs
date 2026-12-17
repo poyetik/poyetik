@@ -528,16 +528,73 @@ const _: () = assert!(
     "every item fits the bytes the reservation counts for it"
 );
 
-/// The bytes a delivery reserves for `arena` entries in each of its two arenas, `pool` events
-/// a block, `backlog` carried, `frames` frames a block, `room` sends of a box, `ports` inlets
-/// and `depth` steps of a carried path, at [`ITEM_BYTES`] each, in saturating `u64`: the largest count stands for every
-/// larger one.
-fn reservation(
-    arena: u64,
-    pool: u64,
+/// What a delivery is sized from: the counts of its patch, its rate and its engine block.
+#[derive(Debug, Clone, Copy)]
+struct Counts {
+    /// The host events a frame may bring: one per event inlet.
+    inlets: u64,
+    /// What every box together sends at most down its cables at a frame ([`Shape::fanned`]).
+    fanned: u64,
+    /// What the box sending the most sends at most at a frame.
+    most_sends: u64,
+    /// The most entries of a path ([`Shape::depth`]).
+    depth: u64,
+    /// The inlets of the boxes that take or send events.
+    ports: u64,
+    /// The frames of a block.
+    frames: u64,
+    /// The events carried from one block to the next ([`Limits::backlog`]).
     backlog: u64,
-    (frames, room, ports, depth): (u64, u64, u64, u64),
-) -> u64 {
+}
+
+/// The room of each of a delivery's buffers, in items, and the bytes they take at
+/// [`ITEM_BYTES`] each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Sizes {
+    /// The events a block holds pending.
+    pool: u64,
+    /// The events carried from one block to the next.
+    backlog: u64,
+    /// The entries of each of the two arenas.
+    arena: u64,
+    /// The sends of a box.
+    room: u64,
+    /// The bytes every buffer takes together.
+    bytes: u64,
+}
+
+/// The sizes of a delivery of `counts`, each count past `largest` taken as `largest`, the most
+/// a `usize` of the target holds, in saturating arithmetic: the largest count stands for
+/// every larger one.
+fn sizes(counts: Counts, largest: u64) -> Sizes {
+    let Counts {
+        inlets,
+        fanned,
+        most_sends,
+        depth,
+        ports,
+        frames,
+        backlog,
+    } = counts;
+    let narrow = |count: u64| count.min(largest);
+    let pool = narrow(
+        inlets
+            .saturating_add(fanned)
+            .saturating_mul(frames)
+            .saturating_add(backlog),
+    );
+    let backlog = narrow(backlog);
+    // Every entry of a block's arena is one of four kinds, each bounded: the root of an own
+    // send down at least one cable (a send no cable carries makes none), at most `fanned` a
+    // frame; the root of a host event accepted (a refused one makes none), at most `inlets`
+    // a frame; an entry of a send down a cable, one per pending event, at most `pool`; and a
+    // carried path copied in, at most `depth` entries for each of the `backlog` carried. The
+    // first two together are at most `pool`, so the arena's room holds every entry a block
+    // makes, and none is lost within the declarations.
+    let arena = narrow(
+        narrow(pool.saturating_mul(2)).saturating_add(narrow(backlog.saturating_mul(depth))),
+    );
+    let room = narrow(most_sends.saturating_mul(frames));
     let items = ITEM_BYTES;
     let queued = u64::from(QUEUED_EVENT_BYTES);
     // Per event of a block: pending, the box's own, its arrival, cause, event into a
@@ -548,7 +605,7 @@ fn reservation(
         .saturating_add(items.cause)
         .saturating_add(items.param)
         .saturating_add(items.answer);
-    arena
+    let bytes = arena
         .saturating_mul(2)
         .saturating_mul(items.entry)
         .saturating_add(pool.saturating_mul(per_event))
@@ -557,7 +614,14 @@ fn reservation(
         .saturating_add(frames.saturating_mul(items.count))
         .saturating_add(room.saturating_mul(items.sent))
         .saturating_add(ports.saturating_mul(items.taken))
-        .saturating_add(depth.saturating_mul(items.step))
+        .saturating_add(depth.saturating_mul(items.step));
+    Sizes {
+        pool,
+        backlog,
+        arena,
+        room,
+        bytes,
+    }
 }
 
 /// An empty vector of room for `room` items, reserved exactly.
@@ -609,7 +673,7 @@ struct Shape {
     /// What every box together sends at most down its cables at a frame.
     fanned: u64,
     /// The most entries of a path.
-    depth: usize,
+    depth: u64,
 }
 
 /// The order of two queued events: by frame, then deferred more often first, then by path.
@@ -887,7 +951,7 @@ pub(crate) struct Events {
     /// The steps of a carried path, read from its leaf up as it is copied: as many as the
     /// plan's longest path has entries.
     pub(crate) steps: Bounded<Step>,
-    /// The bytes its buffers reserve, at [`ITEM_BYTES`] each ([`reservation`]).
+    /// The bytes its buffers reserve, at [`ITEM_BYTES`] each ([`sizes`]).
     pub(crate) reserved: u64,
 }
 
@@ -911,44 +975,37 @@ impl Events {
             event_box.first = ports;
             ports = ports.saturating_add(event_box.spec.inlets().len());
         }
-        let frames_u64 = u64::try_from(frames).unwrap_or(u64::MAX);
+        let wide = |count: usize| u64::try_from(count).unwrap_or(u64::MAX);
         let Shape {
             sends,
             fanned,
             depth,
         } = Self::shape(&boxes, limits.capacity);
+        let Sizes {
+            pool,
+            backlog,
+            arena,
+            room,
+            bytes: reserved,
+        } = sizes(
+            Counts {
+                inlets,
+                fanned,
+                most_sends: sends.iter().copied().max().unwrap_or(0),
+                depth,
+                ports: wide(ports),
+                frames: wide(frames),
+                backlog: limits.backlog,
+            },
+            wide(usize::MAX),
+        );
         let size = |count: u64| usize::try_from(count).unwrap_or(usize::MAX);
-        let pool = size(
-            inlets
-                .saturating_add(fanned)
-                .saturating_mul(frames_u64)
-                .saturating_add(limits.backlog),
-        );
-        let backlog = size(limits.backlog);
-        // Every entry of a block's arena is one of four kinds, each bounded: the root of an
-        // own send down at least one cable (a send no cable carries makes none), at most
-        // `fanned` a frame; the root of a host event accepted (a refused one makes none), at
-        // most `inlets` a frame; an entry of a send down a cable, one per pending event, at
-        // most `pool`; and a carried path copied in, at most `depth` entries for each of the
-        // `backlog` carried. The first two together are at most `pool`, so the arena's room
-        // holds every entry a block makes, and none is lost within the declarations.
-        let arena = pool
-            .saturating_mul(2)
-            .saturating_add(backlog.saturating_mul(depth));
-        let room = size(
-            sends
-                .iter()
-                .copied()
-                .max()
-                .unwrap_or(0)
-                .saturating_mul(frames_u64),
-        );
-        let wide = |count: usize| u64::try_from(count).unwrap_or(u64::MAX);
-        let reserved = reservation(
-            wide(arena),
-            wide(pool),
-            wide(backlog),
-            (frames_u64, wide(room), wide(ports), wide(depth)),
+        let (pool, backlog, arena, room, depth) = (
+            size(pool),
+            size(backlog),
+            size(arena),
+            size(room),
+            size(depth),
         );
         let refusal = refused(within_budget(reserved)?);
         Ok(Self {
@@ -1050,7 +1107,7 @@ impl Events {
         Shape {
             sends,
             fanned: fanned.saturating_add(widest.saturating_mul(capacity)),
-            depth: longest.saturating_add(1),
+            depth: u64::try_from(longest).unwrap_or(u64::MAX).saturating_add(1),
         }
     }
 

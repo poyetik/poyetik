@@ -6,9 +6,9 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use super::{
-    Admitted, Arena, Bounded, Delivery, EventCapacity, EventOverflow, EventReport, ITEM_BYTES,
-    Limits, MAX_EVENT_BYTES, QUEUED_EVENT_BYTES, QUEUED_EVENT_SIZE, Queued, admit, cause_of,
-    filled, order, refused, room_for, within_budget,
+    Admitted, Arena, Bounded, Counts, Delivery, EventCapacity, EventOverflow, EventReport,
+    ITEM_BYTES, Limits, MAX_EVENT_BYTES, QUEUED_EVENT_BYTES, QUEUED_EVENT_SIZE, Queued, Sizes,
+    admit, cause_of, filled, order, refused, room_for, sizes, within_budget,
 };
 use crate::host::Raw as _;
 use crate::{Binary64, Cause, DEFAULT_CEILING_BYTES, Sent};
@@ -711,6 +711,47 @@ fn copies_a_path_into_an_arena_full_at_its_last_step_and_none_past() {
         None,
         "no room for the leaf"
     );
+}
+
+/// The counts of a `hold~` cabled into a `sink~` at 384 kHz, 64 frames a block, a frame's
+/// capacity of 65,535 deferring at most a second: two event inlets, one event fanned a
+/// frame, a path of two entries, a box sending at most one event a frame, and a backlog of
+/// 65,535 * 384,000 events.
+const HELD_AT_A_SECOND: Counts = Counts {
+    inlets: 2,
+    fanned: 1,
+    most_sends: 1,
+    depth: 2,
+    ports: 2,
+    frames: 64,
+    backlog: 25_165_440_000,
+};
+
+#[test]
+fn counts_the_bytes_of_counts_clamped_to_the_pointer_width() {
+    // `audio-core`'s unit tests cannot build for a 32-bit target (#24 step 159), so the
+    // width is given to the sizing as the most a `usize` holds, both widths as literals.
+    // Worked by hand: a pool of (2 + 1) * 64 + 25,165,440,000 = 25,165,440,192, an arena of
+    // 2 * 25,165,440,192 + 25,165,440,000 * 2 = 100,661,760,384, a room of 64 sends; so
+    // 100,661,760,384 * 48 + 25,165,440,192 * 114 + 25,165,440,000 * 96 + 64 * 16 + 64 * 24
+    // + 2 * 16 + 2 * 12 bytes.
+    let wide = sizes(HELD_AT_A_SECOND, u64::MAX);
+    assert_eq!(
+        wide,
+        Sizes {
+            pool: 25_165_440_192,
+            backlog: 25_165_440_000,
+            arena: 100_661_760_384,
+            room: 64,
+            bytes: 10_116_506_922_936,
+        },
+        "at 64 bits"
+    );
+    // Each count clamped to 4,294,967,295 before the bytes are counted: a pool, a backlog
+    // and an arena of that many, so 4,294,967,295 * (48 + 114 + 96) + 2,616 bytes, which a
+    // 64-bit target never reports for the same patch.
+    let narrow = sizes(HELD_AT_A_SECOND, u64::from(u32::MAX));
+    assert_eq!(narrow.bytes, 1_108_101_564_726, "at 32 bits");
 }
 
 #[test]
