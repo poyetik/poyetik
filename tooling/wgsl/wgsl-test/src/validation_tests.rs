@@ -484,8 +484,25 @@ fn refuses_a_source_too_broad_for_naga_before_naga_reads_it() {
 /// kernel at the depth limit may meet, after naga's writer has run.
 const METAL_REFUSES: &str = "fatal error: bracket nesting level exceeded maximum of 256";
 
+/// Holds the deep-stack tests of this program apart, across processes as within one: an
+/// exclusive lock on the test program's own file, which every process of it opens and none
+/// writes, held until the guard drops. Under the WGSL tools' mutant limit each test process may
+/// take 10 GiB of address space, and the deep-stack tests take most of it on lavapipe, so that
+/// two of them beside each other, nextest running each test in a process of its own, could
+/// pass the runner's memory, and the kernel would end the run instead of an allocation failing
+/// (finding M3 of the light review of WGSL train A's post-review changes). The lock is
+/// advisory: it holds only among processes of this same test program that take it, which
+/// both deep-stack tests do, never against another program or one that does not ask.
+fn deep_stack_alone() -> std::fs::File {
+    let program = std::fs::File::open(std::env::current_exe().expect("the test program"))
+        .expect("the test program, opened");
+    program.lock().expect("the deep-stack tests' lock");
+    program
+}
+
 #[test]
 fn compiles_each_construct_at_its_limit_as_its_backend_does() {
+    let _alone = deep_stack_alone();
     // Every construct of the corpus through the kernel's naga walks and the driver's
     // compiler, on a device as broad as the corpus. On Metal (measured on an Apple M2 Pro,
     // 2026-11-27), the four nested deepest in its translation are refused by its own
@@ -535,6 +552,7 @@ fn deep_kernel(levels: usize) -> String {
 
 #[test]
 fn compiles_a_kernel_deeper_than_the_default_stack_holds_as_its_backend_does() {
+    let _alone = deep_stack_alone();
     // Deeper than 256 MiB hold in a debug build (25,785 bytes a level, measured 2026-11-25,
     // so about 10,400 levels): compiled on the larger stack of its depth, naga's writer
     // included, then refused by Metal's own compiler (measured on an Apple M2 Pro,
@@ -903,4 +921,54 @@ fn says_each_construct_past_its_limit_whole() {
             "{said}"
         );
     }
+}
+
+#[test]
+fn keeps_the_deep_stack_tests_apart_across_processes() {
+    // A child of this program takes the deep-stack tests' lock and says so, then waits for a
+    // line to drop it: while it holds it, this process cannot take it; once it has dropped
+    // it, this process can.
+    const CHILD: &str = "WGSL_TEST_DEEP_STACK_CHILD";
+    let name = "validation::tests::keeps_the_deep_stack_tests_apart_across_processes";
+    if std::env::var_os(CHILD).is_some() {
+        let _alone = deep_stack_alone();
+        let mut stdout = std::io::stdout();
+        std::io::Write::write_all(&mut stdout, b"held\n").expect("said");
+        std::io::Write::flush(&mut stdout).expect("said at once");
+        let mut line = String::new();
+        let _read = std::io::stdin().read_line(&mut line).expect("the release");
+        return;
+    }
+    let mut child = std::process::Command::new(std::env::current_exe().expect("the test program"))
+        .args([name, "--exact", "--nocapture", "--test-threads=1"])
+        .env(CHILD, "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("the child runs");
+    let mut out = std::io::BufReader::new(child.stdout.take().expect("its output"));
+    let mut said = String::new();
+    // libtest writes the test's name before what the test prints, on the same line.
+    while !said.trim_end().ends_with("held") {
+        said.clear();
+        let read = std::io::BufRead::read_line(&mut out, &mut said).expect("its output");
+        assert_ne!(read, 0, "the child ended before it held the lock");
+    }
+    let program = std::fs::File::open(std::env::current_exe().expect("the test program"))
+        .expect("the test program, opened");
+    assert!(
+        matches!(program.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
+        "held by the child, not taken here"
+    );
+    std::io::Write::write_all(&mut child.stdin.take().expect("its input"), b"release\n")
+        .expect("the release sent");
+    assert!(
+        child.wait().expect("the child ends").success(),
+        "the child ended normally"
+    );
+    assert_eq!(
+        program.try_lock().map_err(|error| error.to_string()),
+        Ok(()),
+        "taken here once the child dropped it"
+    );
 }

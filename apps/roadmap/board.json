@@ -1887,7 +1887,7 @@
           "done": false
         },
         {
-          "title": "Derive WGSL_MUTANT_MEMORY_LIMIT's margin from measurements: the address space of the WGSL tools' tests at the depth limit under lavapipe on CI's Linux runner over several runs of the probe (its run-to-run spread), and the peak when nextest runs them beside each other in one mutant's tests (each process now allowed the limit), then bound it (a margin from the spread, and the deep-stack tests kept from overlapping, which the nextest configuration gate does not allow today)",
+          "title": "Derive WGSL_MUTANT_MEMORY_LIMIT's margin from measurements: the address space of the WGSL tools' tests at the depth limit under lavapipe on CI's Linux runner over several runs of the probe, its run-to-run spread giving the margin; and move the deep-stack tests' separation from their lock on the test program (deep_stack_alone) to a nextest test group of one thread, once the nextest configuration gate allows one",
           "done": false
         }
       ]

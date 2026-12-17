@@ -1743,9 +1743,12 @@ pub const MUTANT_TEST_RUNNER: &str = "--cargo-arg=--config=target.'cfg(target_os
 /// 5% are 9,946 MiB: 10 GiB). The 5% is chosen, not derived: the two runs gave one figure,
 /// and its spread from run to run is roadmap #24 step 311. A mutant inflating a size within
 /// one test program still fails its allocation, as the root's limit makes it fail. The limit
-/// is each program's: nextest runs several at once in one mutant's tests, so that two of the
-/// deep-stack tests beside each other may together exceed the 16 GB runner, which the same
-/// step measures and bounds.
+/// is each program's: nextest runs several at once in one mutant's tests, so the deep-stack
+/// tests, which take most of it (`compiles_each_construct_at_its_limit_as_its_backend_does`
+/// and `compiles_a_kernel_deeper_than_the_default_stack_holds_as_its_backend_does`, in
+/// wgsl-test's validation tests), hold an advisory lock on their test program
+/// (`deep_stack_alone`) that keeps them apart across processes, so that no two of them
+/// together approach the 16 GB runner.
 pub const WGSL_MUTANT_MEMORY_LIMIT: u64 = 10 << 30;
 
 /// The test runner of the WGSL tools' mutant builds on Linux: [`WGSL_MUTANT_MEMORY_LIMIT`],
