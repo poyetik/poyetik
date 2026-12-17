@@ -10,7 +10,7 @@ use audio_core::{
     Values,
 };
 
-use super::{check_event_laws, check_event_laws_at, reached};
+use super::{check_event_laws, check_event_laws_at, not_deaf, reached};
 
 /// A port of kind `kind`.
 const fn port(kind: PortKind) -> PortSpec {
@@ -45,6 +45,8 @@ const OTHER: u8 = 5;
 /// The driven event body reads the block's first value for every frame (finding C03 of the
 /// deep review of the event delivery): what held values cannot show.
 const FROZEN: u8 = 6;
+/// Both event bodies ignore the events, agreeing with each other: a deaf box.
+const IGNORING: u8 = 7;
 
 /// A box of one parameter writing, at each frame, the parameter plus the values of the events
 /// it received so far and its signal input, and echoing each event at its frame; the way
@@ -134,6 +136,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Object<S, N> for
         received: &[Arrival],
         outbox: &mut Outbox<'_, N>,
     ) {
+        let received = if CHEAT == IGNORING { &[] } else { received };
         Self::heard(
             &mut self.1,
             inputs,
@@ -189,7 +192,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Driven<S, N, 1>
     ) {
         let [values] = params.blocks();
         match CHEAT {
-            DEAF => Self::heard(
+            DEAF | IGNORING => Self::heard(
                 &mut self.1,
                 inputs,
                 outputs,
@@ -565,4 +568,26 @@ fn refuses_a_fine_block_that_does_not_divide_the_engine_block() {
         >(&HEARD_KEPT),
         Err(String::from("a fine block of 48 frames does not divide 64"))
     );
+}
+
+#[test]
+fn refuses_a_box_deaf_to_its_events_by_both_bodies() {
+    // Both bodies ignoring the events agree with each other, which the other laws hold; the
+    // box hears nothing it is given, which this one refuses.
+    assert_eq!(
+        laws_of(&heard::<IGNORING>()),
+        Err(String::from(
+            "in binary64, the event bodies ignore their events: given them, they write and send \
+             as given none"
+        ))
+    );
+    assert_eq!(
+        not_deaf(true, 0),
+        Err(String::from(
+            "the event bodies ignore their events: given them, they write and send as given none"
+        )),
+        "a box with an event inlet hearing nothing"
+    );
+    assert_eq!(not_deaf(true, 1), Ok(()), "one block heard");
+    assert_eq!(not_deaf(false, 0), Ok(()), "no event inlet to hear by");
 }

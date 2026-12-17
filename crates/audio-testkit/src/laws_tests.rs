@@ -1081,3 +1081,57 @@ fn renders_a_fresh_instance_of_the_box_type_of_its_values() {
         "its own: one block of +0 from silence, without the heap"
     );
 }
+
+/// A box type sending one event of its own a frame, as it declares: it needs an event outlet.
+#[derive(Debug)]
+struct Chatty;
+
+impl<S: Sample, const N: usize> Object<S, N> for Chatty {
+    fn process(&mut self, _inputs: &[Block<S, N>], _outputs: &mut [Block<S, N>]) {}
+}
+
+impl Create<0> for Chatty {
+    const BOX_MODE: audio_core::BoxMode = audio_core::BoxMode::LiveCapable;
+    const EVENTS_PER_FRAME: u16 = 1;
+    const PARAMS: &'static [ParamSpec; 0] = &[];
+
+    fn create<S: Sample, const N: usize>(_: SampleRate, _: Values<0>) -> impl Driven<S, N, 0> {
+        Self
+    }
+}
+
+/// An event outlet.
+static EVENT_OUT: [PortSpec; 1] = [PortSpec {
+    name: Cow::Borrowed("events"),
+    description: Cow::Borrowed("the events it sends"),
+    kind: audio_core::PortKind::Event,
+}];
+
+#[test]
+fn refuses_a_declaration_of_sends_without_an_event_outlet() {
+    // The plan would reserve room for sends no cable could carry.
+    let silent = ObjectSpec::new::<Chatty, 0>(
+        "chatty~",
+        "sends an event a frame",
+        &[IN],
+        &[OUT],
+        &[],
+        AlgorithmVersion::FIRST,
+    );
+    assert_eq!(
+        check_description(&silent),
+        Err(String::from(
+            "it declares 0 events sent per event received and 1 of its own a frame, but has no \
+             event outlet"
+        ))
+    );
+    let sending = ObjectSpec::new::<Chatty, 0>(
+        "chatty~",
+        "sends an event a frame",
+        &[IN],
+        &EVENT_OUT,
+        &[],
+        AlgorithmVersion::FIRST,
+    );
+    assert_eq!(check_description(&sending), Ok(()), "an event outlet");
+}

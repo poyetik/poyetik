@@ -103,12 +103,16 @@ fn check_precision<
 ) -> Result<(), String> {
     let sets = param_sets(spec);
     let mut both_sides = 0_usize;
+    let mut heard = 0_usize;
     for (place, rate) in sample_rates().into_iter().enumerate() {
         for (case, start) in sets.iter().enumerate() {
             let mut state = u64::try_from(place.wrapping_mul(sets.len()).wrapping_add(case))
                 .unwrap_or(u64::MAX);
-            check_case::<S, T, N>(spec, rate, &sets, case, &mut state)
-                .map_err(|law| format!("at {} Hz, from {:?}, {law}", rate.hz(), shown(start)))?;
+            heard = heard.saturating_add(
+                check_case::<S, T, N>(spec, rate, &sets, case, &mut state).map_err(|law| {
+                    format!("at {} Hz, from {:?}, {law}", rate.hz(), shown(start))
+                })?,
+            );
         }
         let mut state = u64::try_from(place).unwrap_or(u64::MAX);
         both_sides = both_sides.saturating_add(
@@ -120,7 +124,25 @@ fn check_precision<
     // of two fine blocks or more.
     let within = N > R;
     let among_events = !spec.params().is_empty() && !event_inlets(spec).is_empty();
-    reached(within && among_events, both_sides)
+    reached(within && among_events, both_sides)?;
+    not_deaf(!event_inlets(spec).is_empty(), heard)
+}
+
+/// The law that a box hears its events: one with an event inlet (`listens`) writes or sends
+/// otherwise, given its events, than given none, in at least one block of the battery
+/// (`heard` of them), so that events reaching it are not lost silently.
+///
+/// # Errors
+///
+/// When none did.
+fn not_deaf(listens: bool, heard: usize) -> Result<(), String> {
+    if listens && heard == 0 {
+        Err(String::from(
+            "the event bodies ignore their events: given them, they write and send as given none",
+        ))
+    } else {
+        Ok(())
+    }
 }
 
 /// The moving case's control: when the values move within a block (`moves`), at least one
@@ -328,7 +350,8 @@ fn fine_steady<S: LawSample, F: Dispatch<S, R>, const N: usize, const R: usize>(
     Ok(whole)
 }
 
-/// One case: [`BLOCKS`] blocks, each of the parameter set after the last's, from set `case`.
+/// One case: [`BLOCKS`] blocks, each of the parameter set after the last's, from set `case`;
+/// how many blocks the box wrote or sent otherwise given its events than given none.
 ///
 /// # Errors
 ///
@@ -339,10 +362,12 @@ fn check_case<S: LawSample, T: Dispatch<S, N> + 'static, const N: usize>(
     sets: &[ParamValues],
     case: usize,
     state: &mut u64,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     let first = sets.get(case).ok_or("no parameter set")?;
     let mut steady = T::create(rate, first).ok_or_else(|| unbuilt(N))?;
     let mut driven = T::create(rate, first).ok_or_else(|| unbuilt(N))?;
+    let mut quiet = T::create(rate, first).ok_or_else(|| unbuilt(N))?;
+    let mut heard = 0_usize;
     let inlets = event_inlets(spec);
     for block in 0..BLOCKS {
         let values = sets
@@ -377,8 +402,29 @@ fn check_case<S: LawSample, T: Dispatch<S, N> + 'static, const N: usize>(
         }
         check_heap(operations, spec.mode()).map_err(|law| format!("{law}, {at}"))?;
         compare(&sides).map_err(|law| format!("{law}, {at}"))?;
+        // The same block given no event: what the events changed.
+        let mut silent = Side::<S, N>::for_block(spec, &[]);
+        if !quiet.receive(values) {
+            return Err(format!("the instance refused its own values, {at}"));
+        }
+        silent.run(spec, &[], |outputs, outbox| {
+            quiet.process_events(&input, outputs, &[], outbox);
+        })?;
+        let [given, _] = &sides;
+        if written(given) != written(&silent) || given.sent != silent.sent {
+            heard = heard.saturating_add(1);
+        }
     }
-    Ok(())
+    Ok(heard)
+}
+
+/// What `side` wrote, by its bits.
+fn written<S: LawSample, const N: usize>(side: &Side<S, N>) -> Vec<u64> {
+    side.outputs
+        .iter()
+        .flatten()
+        .map(|sample| sample.bits())
+        .collect()
 }
 
 /// The event inlets of `spec` an event can reach, in order: those a `u16` numbers, as every
@@ -521,13 +567,6 @@ fn compare<S: LawSample, const N: usize>(sides: &[Side<S, N>; 2]) -> Result<(), 
             ));
         }
     }
-    let written = |side: &Side<S, N>| -> Vec<u64> {
-        side.outputs
-            .iter()
-            .flatten()
-            .map(|sample| sample.bits())
-            .collect()
-    };
     let (left, right) = (written(steady), written(driven));
     if let Some(index) = left
         .iter()

@@ -158,7 +158,31 @@ pub fn check_description(spec: &ObjectSpec) -> Result<(), String> {
             ));
         }
     }
-    Ok(())
+    sends_through_an_outlet(spec)
+}
+
+/// Checks that a box type declaring sends has an event outlet to send them through: the plan
+/// reserves room for what it declares, which no cable could carry otherwise.
+///
+/// # Errors
+///
+/// The declarations, when the box type has no event outlet.
+fn sends_through_an_outlet(spec: &ObjectSpec) -> Result<(), String> {
+    let declared = audio_core::Emitter::of(spec);
+    let sends = declared.per_event > 0 || declared.per_frame > 0;
+    let outlet = spec
+        .outlets()
+        .iter()
+        .any(|port| port.kind == audio_core::PortKind::Event);
+    if sends && !outlet {
+        Err(format!(
+            "it declares {} events sent per event received and {} of its own a frame, but has no \
+             event outlet",
+            declared.per_event, declared.per_frame
+        ))
+    } else {
+        Ok(())
+    }
 }
 
 /// Checks that a patch can write each default and bound of the box type's parameters.
