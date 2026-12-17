@@ -2900,7 +2900,7 @@
           "done": false
         },
         {
-          "title": "The WebAssembly instant entry: a C entry that renders at an exact instant, so that instants rendered in WebAssembly are proven equal to the native renders, bit for bit (beside step 15's C interface)",
+          "title": "The WebAssembly instant entry: a C entry that renders the square at an exact instant (its numerator as four 32-bit words, its denominator), beside step 15's C interface, with a WebAssembly test over the visual test matrix's instants on no image grid that compares their renders with the native ones bit for bit, so that off-grid instants and the 128-bit paths near 2^128 are proven in WebAssembly too",
           "done": false
         },
         {

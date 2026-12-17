@@ -157,10 +157,11 @@ fn matches_the_shared_json_matrix() {
         serde_json::json!(SHUTTERS),
         "same shutters"
     );
-    // Numerators past 2⁶⁴, as decimal strings, so that no reader rounds them.
-    let as_text: Vec<[String; 2]> = INSTANTS
+    // Integers wider than 32 bits as decimal strings, so that no reader rounds them, every
+    // other as a number (`spec/visual-design.md`, section 7, "The matrix's file").
+    let as_text: Vec<serde_json::Value> = INSTANTS
         .iter()
-        .map(|(numerator, denominator)| [numerator.to_string(), denominator.to_string()])
+        .map(|(numerator, denominator)| serde_json::json!([numerator.to_string(), denominator]))
         .collect();
     assert_eq!(
         json["instants"],
@@ -177,10 +178,11 @@ fn matches_the_shared_json_matrix() {
         serde_json::json!(IMAGE_SIZES),
         "same sizes"
     );
+    let indices: Vec<String> = IMAGE_INDICES.iter().map(ToString::to_string).collect();
     assert_eq!(
         json["image_indices"],
-        serde_json::json!(IMAGE_INDICES),
-        "same indices"
+        serde_json::json!(indices),
+        "same indices, as decimal strings"
     );
 }
 

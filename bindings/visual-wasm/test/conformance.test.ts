@@ -12,6 +12,7 @@ import { VISUAL_MODULE } from "../scripts/module.ts";
 import { MAX_INDEX } from "../ts/driver.ts";
 import { caseHashes, type Drive, encodedCorpus, firstDifference, largestImageIn, TEST_SQUARE, parseVisualReferences, visualConformance } from "../ts/testing/conformance.ts";
 import { displayCorpus, notAsBlessWrites } from "../ts/testing/display-corpus.ts";
+import { readVisualMatrix, type VisualMatrix } from "../ts/testing/visual-matrix.ts";
 import { VisualModule, VisualSetupError } from "../ts/visual.ts";
 import { TestDriver } from "./test-driver.ts";
 
@@ -40,37 +41,9 @@ test("gives every case its reference hash, as the native renderer does", async (
   // what the test checks.
 }, 60_000);
 
-/** The pairs of integers of `value`, or none when it is not a list of such pairs. */
-function pairs(value: unknown): (readonly [number, number])[] | undefined {
-  if (!Array.isArray(value)) {
-    return undefined;
-  }
-  const read: (readonly [number, number])[] = [];
-  for (const pair of value.values()) {
-    const first: unknown = Reflect.get(Object(pair), 0);
-    const second: unknown = Reflect.get(Object(pair), 1);
-    if (!Array.isArray(pair) || pair.length !== 2 || typeof first !== "number" || typeof second !== "number" || !Number.isSafeInteger(first) || !Number.isSafeInteger(second)) {
-      return undefined;
-    }
-    read.push([first, second]);
-  }
-  return read;
-}
-
-/**
- * The shared visual matrix (`conformance/visual/test-matrix.json`): its rates and sizes as
- * pairs, its indices read from the text, exact past 2^53.
- */
-function visualMatrix(): { rates: (readonly [number, number])[]; sizes: (readonly [number, number])[]; indices: bigint[] } {
-  const text = readFileSync(new URL("test-matrix.json", conformance()), "utf8");
-  const json: unknown = JSON.parse(text);
-  const rates = pairs(Reflect.get(Object(json), "image_rates"));
-  const sizes = pairs(Reflect.get(Object(json), "image_sizes"));
-  const indices = /"image_indices": \[(?<digits>[\d, ]+)\]/u.exec(text)?.groups?.["digits"]?.split(", ").map((digits) => BigInt(digits));
-  if (rates === undefined || sizes === undefined || indices === undefined) {
-    throw new Error("test-matrix.json is not the visual matrix");
-  }
-  return { rates, sizes, indices };
+/** The shared visual matrix, read whole (`ts/testing/visual-matrix.ts`). */
+function visualMatrix(): VisualMatrix {
+  return readVisualMatrix(readFileSync(new URL("test-matrix.json", conformance()), "utf8"));
 }
 
 /** Subpixel units per pixel (`visual_core::SUBPIXELS`). */
@@ -106,6 +79,9 @@ test("renders every value of the square as the spec places it, across the visual
   // its rates and image indices (exact past 2^53) included, not only the corpus.
   const side = 39_322;
   const cycle = [1001, 1000] as const;
+  // The shutters and the instants on no image grid are the laws' (`visual-testkit`): the C
+  // interface renders an image by its index, and an entry that renders at an instant is #35
+  // step 31.
   const { rates, sizes, indices } = visualMatrix();
   expect([rates.length, sizes.length, indices.length], "the whole matrix read").toStrictEqual([7, 6, 6]);
   expect(indices.at(-1), "exact past 2^53").toBe(18_446_744_073_709_551_615n);
