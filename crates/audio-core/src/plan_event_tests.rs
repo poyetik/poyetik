@@ -651,7 +651,8 @@ fn refuses_late_host_events_past_one_per_event_inlet_at_the_block_s_first_frame(
     let block = u64::try_from(BLOCK_SIZE).expect("a block fits");
     let _first: (Vec<f64>, usize) = render(&mut plan, &[], &[]);
     // Three late, all acting at the block's first frame: one taken, counted late, the two
-    // refused counted refused alone (finding C56); one on time next.
+    // refused counted refused alone (finding C56 of the deep review of block 4 part 3); one
+    // on time next.
     let events = [
         host(1, 1, 0, 1.0),
         host(2, 1, 0, 1.0),
