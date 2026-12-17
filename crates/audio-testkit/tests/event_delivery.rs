@@ -451,8 +451,9 @@ mod tests {
 
     /// What a case of the law showed: whether it deferred, whether it dropped, whether it
     /// overloaded, whether it refused a host event, and whether each broken delivery of
-    /// [`broken`], then each of [`ENGINE_CHEATS`], would have failed it.
-    type Shown = (bool, bool, bool, bool, [bool; 5]);
+    /// [`broken`], each of [`ENGINE_CHEATS`] and each dimension's cheat ([`caught`]) would
+    /// have failed it.
+    type Shown = (bool, bool, bool, bool, [bool; 8]);
 
     /// The engine's mistakes the law keeps as cheats (finding C17 of the deep review of block
     /// 4 part 3), rendered by the reference as [`cheated`] makes them: deferred events
@@ -604,26 +605,81 @@ mod tests {
             .collect()
     }
 
+    /// The host's events of `events`, as a plan takes them.
+    fn host_events(events: &[Event]) -> Vec<HostEvent> {
+        events
+            .iter()
+            .map(|event| {
+                HostEvent::at(
+                    event.frame,
+                    id(event.to),
+                    u16::from(event.inlet),
+                    Binary64::from_raw(event.value),
+                )
+            })
+            .collect()
+    }
+
+    /// [`gridded`] as a broken grid would move `events`: counted from the start of each block
+    /// of `block` frames, `start + quantum · ⌈(t - start) / quantum⌉`.
+    fn gridded_from_block(events: &[Event], quantum: u64, block: u64, frames: u64) -> Vec<Event> {
+        let mut latest = 0_u64;
+        events
+            .iter()
+            .map(|event| {
+                let start = event.frame.div_euclid(block).saturating_mul(block);
+                let past = event.frame.saturating_sub(start).div_ceil(quantum);
+                Event {
+                    frame: start.saturating_add(past.saturating_mul(quantum)),
+                    ..*event
+                }
+            })
+            .take_while(|event| {
+                latest = latest.max(event.frame);
+                latest < frames
+            })
+            .collect()
+    }
+
+    /// Whether the law refuses a render of the reference: whether it differs from the plan's.
+    type Refuses<'law> = &'law dyn Fn(&Trace) -> bool;
+
     /// Whether the law refuses each of its counterexamples, as `refuses` tells: the broken
-    /// deliveries of a level ([`broken`]), then each of [`ENGINE_CHEATS`], each rendered by
-    /// the reference over `boxes` given `acting`, `frames` frames in blocks of `block`, under
-    /// `limit`.
+    /// deliveries of a level ([`broken`]), each of [`ENGINE_CHEATS`], each rendered by the
+    /// reference over `boxes` given `acting`, `frames` frames in blocks of `block`, under
+    /// `limit`; then the dimensions' cheats (finding C02 of the deep review of the event
+    /// delivery): the reference deferring as at 48 kHz the `micros` the plan was given at
+    /// `setting`'s rate, the host's `events` gridded from each block's start, and, when the
+    /// plan renders `narrow` (binary32), its render compared unrounded, as `unrounded` tells.
     fn caught(
         boxes: &[TestBox],
-        (acting, frames, block, limit): (&[Event], u64, NonZeroU64, Limit),
+        (events, acting, frames, block, limit): (&[Event], &[Event], u64, NonZeroU64, Limit),
+        (micros, setting, narrow): (u32, Setting, bool),
         expected: &Trace,
-        refuses: &dyn Fn(&Trace) -> bool,
-    ) -> Result<[bool; 5], TestCaseError> {
+        (refuses, unrounded): (Refuses<'_>, Refuses<'_>),
+    ) -> Result<[bool; 8], TestCaseError> {
+        let fail =
+            |error: audio_testkit::cascade::CascadeError| TestCaseError::fail(format!("{error:?}"));
         let [given, unset] =
             broken(boxes, acting, frames, block, limit, expected)?.map(|broken| refuses(&broken));
         let mut cheats = [false; 3];
         for (seen, cheat) in cheats.iter_mut().zip(ENGINE_CHEATS) {
-            let render = cheated(boxes, acting, frames, block, Some(limit), cheat)
-                .map_err(|error| TestCaseError::fail(format!("{error:?}")))?;
+            let render = cheated(boxes, acting, frames, block, Some(limit), cheat).map_err(fail)?;
             *seen = refuses(&render);
         }
         let [last, counted, deepest] = cheats;
-        Ok([given, unset, last, counted, deepest])
+        let at_48 = u64::from(micros).saturating_mul(48_000).div_ceil(1_000_000);
+        let deferring_at_48 = Limit {
+            deferral: at_48,
+            backlog: limit.capacity.saturating_mul(at_48),
+            ..limit
+        };
+        let rate =
+            refuses(&limited(boxes, acting, frames, block, Some(deferring_at_48)).map_err(fail)?);
+        let from_block = gridded_from_block(events, setting.quantum, block.get(), frames);
+        let grid = refuses(&limited(boxes, &from_block, frames, block, Some(limit)).map_err(fail)?);
+        let rounding = narrow && unrounded(expected);
+        Ok([given, unset, last, counted, deepest, rate, grid, rounding])
     }
 
     /// The law on one case at the engine block `N`, over three blocks, rendering in the
@@ -677,17 +733,7 @@ mod tests {
             delivery,
         )
         .map_err(|error| TestCaseError::fail(error.to_string()))?;
-        let host: Vec<HostEvent> = events
-            .iter()
-            .map(|event| {
-                HostEvent::at(
-                    event.frame,
-                    id(event.to),
-                    u16::from(event.inlet),
-                    Binary64::from_raw(event.value),
-                )
-            })
-            .collect();
+        let host = host_events(events);
         let mut out = vec![[S::ZERO; N]; OUTLETS * MOST_BOXES];
         // Room for the whole render, so that only the plan could use the heap.
         let mut rendered: Vec<Vec<f64>> = (0..OUTLETS * MOST_BOXES)
@@ -724,7 +770,16 @@ mod tests {
         proptest::prop_assert_eq!(operations, 0, "no heap operation");
         let refuses =
             |render: &Trace| differs(render, shown, frames, rounded, &unchanged).is_some();
-        let caught = caught(boxes, (&acting, frames, block, limit), &expected, &refuses)?;
+        let unrounded =
+            |render: &Trace| differs(render, shown, frames, |value| value, &unchanged).is_some();
+        let narrow = rounded(0.1).to_bits() != 0.1_f64.to_bits();
+        let caught = caught(
+            boxes,
+            (events, &acting, frames, block, limit),
+            (longest, setting, narrow),
+            &expected,
+            (&refuses, &unrounded),
+        )?;
         Ok((
             report.deferred > 0,
             report.dropped > 0,
@@ -802,8 +857,18 @@ mod tests {
     /// [`Relay`]'s declared events for each event it hears and its own a frame; a frame's box
     /// events are what every cable carries, a cable into a level counted once and never heard.
     fn worst_case(boxes: &[TestBox]) -> u64 {
-        let per_event = u64::from(<Relay as Create<3>>::EVENTS_PER_EVENT);
-        let own = u64::from(<Relay as Create<3>>::EVENTS_PER_FRAME);
+        worst_case_with(
+            boxes,
+            (
+                u64::from(<Relay as Create<3>>::EVENTS_PER_EVENT),
+                u64::from(<Relay as Create<3>>::EVENTS_PER_FRAME),
+            ),
+        )
+    }
+
+    /// [`worst_case`] for boxes sending `per_event` events for each they hear and `own` of
+    /// their own a frame: [`Relay`]'s declarations, or, for the auto arm's kept cheat, others.
+    fn worst_case_with(boxes: &[TestBox], (per_event, own): (u64, u64)) -> u64 {
         let mut heard = vec![2_u64; boxes.len()];
         let mut total = 0_u64;
         for (place, test_box) in boxes.iter().enumerate() {
@@ -829,7 +894,7 @@ mod tests {
     /// `events`, at most one a frame into each event inlet: its worst case and capacity are
     /// [`worst_case`]'s, capped by the ceiling, it neither defers, drops, overloads, refuses
     /// nor stops anything, and it renders what the reference renders with no limit.
-    fn auto<const N: usize>(boxes: &[TestBox], events: &[Event]) -> Result<(), TestCaseError> {
+    fn auto<const N: usize>(boxes: &[TestBox], events: &[Event]) -> Result<bool, TestCaseError> {
         let frames = u64::try_from(N.saturating_mul(3)).unwrap_or(u64::MAX);
         let block = NonZeroU64::new(u64::try_from(N).unwrap_or(1)).unwrap_or(NonZeroU64::MIN);
         let expected = limited(boxes, events, frames, block, None)
@@ -843,17 +908,7 @@ mod tests {
             Delivery::default(),
         )
         .map_err(|error| TestCaseError::fail(error.to_string()))?;
-        let host: Vec<HostEvent> = events
-            .iter()
-            .map(|event| {
-                HostEvent::at(
-                    event.frame,
-                    id(event.to),
-                    u16::from(event.inlet),
-                    Binary64::from_raw(event.value),
-                )
-            })
-            .collect();
+        let host = host_events(events);
         let mut out = vec![[Binary64::ZERO; N]; OUTLETS * MOST_BOXES];
         let mut rendered: Vec<Vec<f64>> = (0..OUTLETS * MOST_BOXES)
             .map(|_| Vec::with_capacity(N.saturating_mul(3)))
@@ -889,7 +944,13 @@ mod tests {
         if let Some(difference) = differs(&expected, shown, frames, |value| value, &unchanged) {
             return Err(TestCaseError::fail(difference));
         }
-        Ok(())
+        // The kept cheat (finding C02 of the deep review of the event delivery): a worst case
+        // not read from the declarations, one event relayed for each heard, differs from the
+        // plan's wherever a relay relays what it hears down a cable.
+        Ok(worst_case_with(
+            boxes,
+            (1, u64::from(<Relay as Create<3>>::EVENTS_PER_FRAME)),
+        ) != report.worst_case)
     }
 
     /// The auto capacity (finding C16 of the deep review of block 4 part 3): under the default
@@ -897,18 +958,27 @@ mod tests {
     /// engine, its capacity that worst case below the ceiling, and below the ceiling nothing
     /// is ever deferred, dropped or overloaded, at every engine block: the plan renders what
     /// the reference renders with no limit. Refuses a worst case leaving out the cables into a
-    /// level, or hearing them, and the host's events left out of what a box hears.
+    /// level, or hearing them, and the host's events left out of what a box hears; and keeps
+    /// its cheat, a worst case not read from the declarations, refused in a counted share.
     #[test]
     fn delivers_all_below_the_ceiling_at_the_worst_case_under_the_default_at_every_engine_block() {
         let (into_levels, below) = (core::cell::Cell::new(0_u32), core::cell::Cell::new(0_u32));
+        let cheat_refused = core::cell::Cell::new(0_u32);
         let mut runner = runner(1_024);
         let result = runner.run(&cases(48), |(boxes, mut events, _, _, _)| {
             // At most one host event a frame into each event inlet, as decision 19 takes them.
             events.sort_by_key(|event| (event.frame, event.to, event.inlet));
             events.dedup_by_key(|event| (event.frame, event.to, event.inlet));
-            auto::<16>(&boxes, &events)?;
-            auto::<32>(&boxes, &events)?;
-            auto::<64>(&boxes, &events)?;
+            let refused = [
+                auto::<16>(&boxes, &events)?,
+                auto::<32>(&boxes, &events)?,
+                auto::<64>(&boxes, &events)?,
+            ];
+            cheat_refused.set(
+                cheat_refused
+                    .get()
+                    .saturating_add(u32::from(refused.contains(&true))),
+            );
             let levels = boxes
                 .iter()
                 .any(|test_box| test_box.cables.iter().any(|cable| cable.inlet == LEVEL));
@@ -930,6 +1000,9 @@ mod tests {
             into_levels >= 128 && below >= 128,
             "{into_levels} into levels, {below} below"
         );
+        // The kept cheat refused in as large a share.
+        let cheat_refused = cheat_refused.into_inner();
+        assert!(cheat_refused >= 128, "{cheat_refused} refused");
     }
 
     /// A change the host gives a parameter of the relay at `to`: its level, or its `every`,
@@ -975,17 +1048,7 @@ mod tests {
         events: &[Event],
         changes: &[audio_core::Change],
     ) -> Vec<Vec<f64>> {
-        let host: Vec<HostEvent> = events
-            .iter()
-            .map(|event| {
-                HostEvent::at(
-                    event.frame,
-                    id(event.to),
-                    u16::from(event.inlet),
-                    Binary64::from_raw(event.value),
-                )
-            })
-            .collect();
+        let host = host_events(events);
         let mut out = vec![[Binary64::ZERO; N]; OUTLETS * MOST_BOXES];
         let mut rendered: Vec<Vec<f64>> = (0..OUTLETS * MOST_BOXES)
             .map(|_| Vec::with_capacity(N.saturating_mul(3)))
@@ -1241,7 +1304,7 @@ mod tests {
     /// so that a plan reading one rate, one grid or one precision for all fails.
     #[test]
     fn delivers_the_events_the_reference_delivers_at_each_engine_block() {
-        let shown: [core::cell::Cell<u32>; 10] = Default::default();
+        let shown: [core::cell::Cell<u32>; 13] = Default::default();
         let rates: [core::cell::Cell<u32>; 8] = Default::default();
         let quanta: [core::cell::Cell<u32>; 4] = Default::default();
         let blocks: [core::cell::Cell<u32>; 3] = Default::default();
@@ -1283,22 +1346,23 @@ mod tests {
             tick(&precisions, usize::from(narrow));
             let (deferred_16, dropped_16, overloaded_16, refused_16, caught_16) = at_16;
             let (deferred_2, dropped_2, overloaded_2, refused_2, caught_2) = at_other;
-            let [given_16, unset_16, last_16, counted_16, deepest_16] = caught_16;
-            let [given_2, unset_2, last_2, counted_2, deepest_2] = caught_2;
-            for (count, seen) in shown.iter().zip([
+            let caught: Vec<bool> = caught_16
+                .iter()
+                .zip(caught_2)
+                .map(|(seen_16, seen_other)| *seen_16 || seen_other)
+                .collect();
+            let unsorted = case
+                .1
+                .windows(2)
+                .any(|pair| matches!(pair, [first, second] if second.frame < first.frame));
+            let regimes = [
                 deferred_16 || deferred_2,
                 dropped_16 || dropped_2,
                 overloaded_16 || overloaded_2,
                 refused_16 || refused_2,
-                given_16 || given_2,
-                unset_16 || unset_2,
-                last_16 || last_2,
-                counted_16 || counted_2,
-                deepest_16 || deepest_2,
-                case.1
-                    .windows(2)
-                    .any(|pair| matches!(pair, [first, second] if second.frame < first.frame)),
-            ]) {
+                unsorted,
+            ];
+            for (count, seen) in shown.iter().zip(regimes.into_iter().chain(caught)) {
                 count.set(count.get().saturating_add(u32::from(seen)));
             }
             Ok(())
@@ -1306,9 +1370,10 @@ mod tests {
         assert_eq!(result.map_err(|error| error.to_string()), Ok(()));
         // The regimes the law was written for, each reached by a share of the cases: deferrals,
         // drops, overloads past a short deferral, host events refused past one an inlet and a
-        // frame, events into a level, which the law tells from each broken delivery of them
-        // (given to the box's bodies, never set), each kept engine cheat refused, and host
-        // events given out of frame order.
+        // frame, host events given out of frame order, events into a level, which the law
+        // tells from each broken delivery of them (given to the box's bodies, never set), each
+        // kept engine cheat refused, and each dimension's cheat refused (the reference
+        // deferring as at 48 kHz, the grid from each block's start, binary32 unrounded).
         let shown = shown.map(core::cell::Cell::into_inner);
         assert!(shown.iter().all(|&count| count >= 16), "{shown:?}");
         // Every rate, grid, engine block and precision, each by a share of the cases. The
