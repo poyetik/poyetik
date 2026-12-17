@@ -542,6 +542,58 @@ fn reads_a_draft_s_cable_ending_on_a_parameter_by_its_name() {
 
 #[test]
 fn reads_a_draft_s_values_once_to_binary64() {
+    // The hard cases of rounding once to the nearest binary64, ties to even (spec/
+    // patch-format.md), in a draft only: exact ties both ways, and texts just past a tie, which
+    // tell a correctly rounded reader from a nearly correct one (finding C48 of the deep review
+    // of the event delivery). Each expected value is given by its bits, derived here: 2^53 is
+    // exponent 1023 + 53 = 0x434 with fraction 0, and each binary64 above it is 2 apart; 1.0 is
+    // 0x3ff0_0000_0000_0000 and the next 2^-52 above it; the least subnormal is bits 1, 2^-1074.
+    let missed: Vec<(&str, Result<u64, PatchError>)> = [
+        // 2^53 + 1, the tie between 2^53 (even) and 2^53 + 2: 2^53.
+        ("9007199254740993", 0x4340_0000_0000_0000_u64),
+        // Just above that tie: 2^53 + 2.
+        (
+            "9007199254740993.00000000000000000001",
+            0x4340_0000_0000_0001,
+        ),
+        // 2^53 + 3, the tie between 2^53 + 2 (odd) and 2^53 + 4 (even): up, 2^53 + 4.
+        ("9007199254740995", 0x4340_0000_0000_0002),
+        // 1 + 2^-53, written exactly, the tie between 1.0 (even) and the next: 1.0.
+        (
+            "1.00000000000000011102230246251565404236316680908203125",
+            0x3ff0_0000_0000_0000,
+        ),
+        // One last digit above it: the next binary64 after 1.0.
+        (
+            "1.00000000000000011102230246251565404236316680908203126",
+            0x3ff0_0000_0000_0001,
+        ),
+        // Either side of 2^-1075, the tie between 0 and the least subnormal, whose exact
+        // decimal begins 2.47032822920623272: below it, 0; above it, 2^-1074.
+        ("2.4703282292062327e-324", 0),
+        ("2.4703282292062328e-324", 1),
+        // Either side of 3 · 2^-1075, the tie between bits 1 (odd) and bits 2, whose exact
+        // decimal begins 7.41098468761869816: below it, bits 1; above it, bits 2.
+        ("7.4109846876186981e-324", 1),
+        ("7.4109846876186982e-324", 2),
+    ]
+    .into_iter()
+    .filter_map(|(text, bits)| {
+        let read = read_patch(
+            &format!(
+                r#"{{"format":2,"draft":2,"nodes":[{{"id":1,"box":"x","params":{{"a":{text}}}}}],"connections":[]}}"#
+            ),
+            Read::Drafts,
+        )
+        .map(|patch| patch.nodes().next().expect("one box").params["a"].to_bits());
+        (read != Ok(bits)).then_some((text, read))
+    })
+    .collect();
+    assert_eq!(
+        missed,
+        Vec::new(),
+        "each hard case read to its bits in a draft"
+    );
     // Each number of a draft is rounded once, from its decimal value to the nearest
     // binary64; version 1 reads the same text as binary32, then widens it.
     for (text, draft, released) in [
