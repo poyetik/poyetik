@@ -186,7 +186,7 @@ fn event(frame: u64, path: u32, value: f64) -> Queued {
 
 /// An admission's arrivals as (offset, value), the events carried past the block as (frame,
 /// deferrals), and its report.
-type Admission = (Vec<(usize, f64)>, Vec<(u64, u64)>, EventReport);
+type Admission = (Vec<(u32, f64)>, Vec<(u64, u64)>, EventReport);
 
 /// The admission of `mine` over frames 10 to 13 under `limits`, with `carried` held before:
 /// the arrivals as (offset, value), the events carried past the block as (frame, deferrals), and

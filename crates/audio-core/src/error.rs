@@ -86,7 +86,8 @@ pub enum CoreError {
     },
     /// A connection refers to a box that does not exist.
     UnknownNode(NodeId),
-    /// A connection starts from an outlet the box does not have.
+    /// A connection starts from an outlet the box does not have, or numbered past what a `u16`
+    /// holds, the patch format's range.
     InvalidOutlet {
         /// The box.
         node: NodeId,

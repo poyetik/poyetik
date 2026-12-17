@@ -2198,7 +2198,7 @@ fn echo<const N: usize>(received: &[crate::Arrival], outbox: &mut crate::Outbox<
             arrival.offset(),
             1,
             arrival.value(),
-            crate::Cause::Received(index),
+            crate::Cause::Received(crate::tests::narrow(index)),
         );
         assert_eq!(sent, Ok(()), "echoed");
     }
@@ -2351,7 +2351,7 @@ fn heard_by(
         &[crate::Arrival],
         &mut crate::Outbox<'_, { crate::BLOCK_SIZE }>,
     ) -> bool,
-) -> Option<(Binary64, Vec<(usize, Binary64)>)> {
+) -> Option<(Binary64, Vec<(u32, Binary64)>)> {
     let received = two_events();
     let mut room = [crate::Sent::UNWRITTEN; 4];
     let mut counts = [0_u16; 2];

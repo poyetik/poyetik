@@ -36,7 +36,12 @@ impl<S: Sample, const N: usize> Object<S, N> for Echo {
         outbox: &mut Outbox<'_, N>,
     ) {
         for (index, arrival) in received.iter().enumerate() {
-            let _sent = outbox.send(arrival.offset(), 0, arrival.value(), Cause::Received(index));
+            let _sent = outbox.send(
+                arrival.offset(),
+                0,
+                arrival.value(),
+                Cause::Received(crate::tests::narrow(index)),
+            );
         }
     }
 }
@@ -68,7 +73,12 @@ impl<S: Sample, const N: usize> Object<S, N> for Clock {
         _received: &[Arrival],
         outbox: &mut Outbox<'_, N>,
     ) {
-        let _sent = outbox.send(TICK, 0, Binary64::new(TICKED), Cause::Own);
+        let _sent = outbox.send(
+            crate::tests::narrow(TICK),
+            0,
+            Binary64::new(TICKED),
+            Cause::Own,
+        );
     }
 }
 
@@ -239,6 +249,9 @@ impl Create<1> for Heard {
 
 /// Signal inlets enough for a box type whose parameters are numbered past a `u16`.
 static MANY: [PortSpec; 65_536] = [SIGNAL; 65_536];
+
+/// One event outlet more than a `u16` numbers.
+static WIDE: [PortSpec; 65_537] = [EVENTS; 65_537];
 
 /// A box of signal inlets it ignores and two parameters, writing the first plus a hundred times
 /// the second, frame by frame.
@@ -1032,4 +1045,57 @@ fn anchors(what: &str, given: &[f64], boxes: Steps<'_>, (start, ramp): (f64, usi
 fn takes_a_continuous_parameter_s_own_ramp_for_a_box_event_in_either_precision() {
     takes_the_own_ramp_in::<Binary64>();
     takes_the_own_ramp_in::<Binary32>();
+}
+
+#[test]
+fn refuses_a_cable_from_an_outlet_numbered_past_a_u16_and_builds_with_the_last() {
+    // An outlet is numbered within a `u16`, the patch format's range: a box type built in
+    // code may have more, whose cables a plan refuses, the box's own outlet notwithstanding,
+    // while it builds with a cable from the last a `u16` numbers.
+    let mut types = registry().to_vec();
+    types.push(Spec::new(ObjectSpec::new::<Clock, 0>(
+        "wide~",
+        "sends one event a block, by one outlet of many",
+        &[],
+        &WIDE,
+        &[],
+        AlgorithmVersion::FIRST,
+    )));
+    let plan = |outlet: usize| {
+        let patch = Patch::new(
+            vec![node(1, "wide~"), node(2, "heard~"), node(3, "out~")],
+            vec![
+                Connection {
+                    from: NodeId(1),
+                    outlet,
+                    to: NodeId(2),
+                    inlet: Inlet::Port(0),
+                },
+                Connection {
+                    from: NodeId(2),
+                    outlet: 0,
+                    to: NodeId(3),
+                    inlet: Inlet::Port(0),
+                },
+            ],
+        )
+        .expect("a valid patch");
+        Plan::<Binary64, Box<dyn BoxInstance<Binary64>>>::build_with(
+            &patch,
+            &types,
+            SampleRate::new(48_000).expect("a rate"),
+            crate::ExecutionMode::Offline,
+            Delivery::default(),
+        )
+        .map(|_| ())
+    };
+    assert_eq!(plan(65_535), Ok(()), "the last outlet a u16 numbers");
+    assert_eq!(
+        plan(65_536),
+        Err(CoreError::InvalidOutlet {
+            node: NodeId(1),
+            outlet: 65_536,
+        }),
+        "one past it, the box's own"
+    );
 }

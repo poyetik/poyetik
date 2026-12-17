@@ -31,7 +31,7 @@ fn room(size: usize) -> alloc::vec::Vec<Sent> {
 }
 
 /// A send: its frame, its outlet and its cause.
-type Send = (usize, usize, Cause);
+type Send = (u32, u16, Cause);
 
 /// Two arrivals, at frames 2 and 5.
 fn arrivals() -> [Arrival; 2] {
@@ -618,7 +618,7 @@ fn broken_rules(before: &[Send], (offset, outlet, cause): Send) -> alloc::vec::V
     let arrivals = arrivals();
     let mut broken = alloc::vec::Vec::new();
     let event_outlet = OUTLETS
-        .get(outlet)
+        .get(usize::from(outlet))
         .is_some_and(|port| port.kind == PortKind::Event);
     if !event_outlet {
         broken.push(Breach::NotEventOutlet { outlet });
@@ -627,7 +627,7 @@ fn broken_rules(before: &[Send], (offset, outlet, cause): Send) -> alloc::vec::V
         broken.push(Breach::PastBlock { offset });
     }
     if let Cause::Received(index) = cause {
-        match arrivals.get(index) {
+        match arrivals.get(crate::inbox::place(index)) {
             None => broken.push(Breach::NoCause { index }),
             Some(arrival) if arrival.offset() != offset => broken.push(Breach::AwayFromCause {
                 offset,
@@ -678,8 +678,8 @@ fn reports_the_first_rule_a_send_breaks_in_the_order_they_are_listed() {
     let arrivals = arrivals();
     let mut several = 0_u32;
     for before in starts {
-        for outlet in 0..4 {
-            for offset in 0..10 {
+        for outlet in 0..4_u16 {
+            for offset in 0..10_u32 {
                 for cause in causes {
                     let send = (offset, outlet, cause);
                     let mut sends = room(8);

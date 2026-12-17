@@ -45,17 +45,27 @@ impl Tally {
         let mut arrivals = received.iter().enumerate().peekable();
         for offset in 0..N {
             while let Some((index, arrival)) =
-                arrivals.next_if(|(_, arrival)| arrival.offset() == offset)
+                arrivals.next_if(|(_, arrival)| arrival.offset() == crate::tests::narrow(offset))
             {
                 let value = arrival.value();
                 self.sum += value.raw();
-                let _echoed = outbox.send(offset, 1, value, Cause::Received(index));
+                let _echoed = outbox.send(
+                    crate::tests::narrow(offset),
+                    1,
+                    value,
+                    Cause::Received(crate::tests::narrow(index)),
+                );
                 if value.raw() < 0.0_f64 {
-                    let _cheat = outbox.send(offset, 1, value, Cause::Received(index));
+                    let _cheat = outbox.send(
+                        crate::tests::narrow(offset),
+                        1,
+                        value,
+                        Cause::Received(crate::tests::narrow(index)),
+                    );
                 }
                 if value.raw().to_bits() == OWN.to_bits() {
                     for _ in 0..2_u8 {
-                        let _own = outbox.send(offset, 1, value, Cause::Own);
+                        let _own = outbox.send(crate::tests::narrow(offset), 1, value, Cause::Own);
                     }
                 }
             }
@@ -158,7 +168,7 @@ impl<S: Sample, const N: usize> Object<S, N> for Sink {
         let mut arrivals = received.iter().peekable();
         for offset in 0..N {
             while arrivals
-                .next_if(|arrival| arrival.offset() == offset)
+                .next_if(|arrival| arrival.offset() == crate::tests::narrow(offset))
                 .is_some()
             {
                 self.0 += 1.0_f64;
@@ -201,7 +211,12 @@ impl<S: Sample, const N: usize> Object<S, N> for Metro {
         outbox: &mut Outbox<'_, N>,
     ) {
         for offset in 0..N {
-            let _sent = outbox.send(offset, 0, Binary64::new(1.0), Cause::Own);
+            let _sent = outbox.send(
+                crate::tests::narrow(offset),
+                0,
+                Binary64::new(1.0),
+                Cause::Own,
+            );
         }
     }
 }
@@ -235,10 +250,10 @@ impl<S: Sample, const N: usize> Object<S, N> for Late {
     ) {
         for (index, arrival) in received.iter().enumerate() {
             let _sent = outbox.send(
-                N.saturating_sub(1),
+                crate::tests::narrow(N.saturating_sub(1)),
                 0,
                 arrival.value(),
-                Cause::Received(index),
+                Cause::Received(crate::tests::narrow(index)),
             );
         }
     }
@@ -275,9 +290,11 @@ impl<S: Sample, const N: usize> Object<S, N> for Hold {
         let mut arrivals = received.iter().peekable();
         for offset in 0..N {
             if let Some(held) = self.0.take() {
-                let _sent = outbox.send(offset, 0, held, Cause::Own);
+                let _sent = outbox.send(crate::tests::narrow(offset), 0, held, Cause::Own);
             }
-            if let Some(arrival) = arrivals.next_if(|arrival| arrival.offset() == offset) {
+            if let Some(arrival) =
+                arrivals.next_if(|arrival| arrival.offset() == crate::tests::narrow(offset))
+            {
                 self.0 = Some(arrival.value());
             }
         }
@@ -318,7 +335,9 @@ impl<S: Sample, const N: usize> Object<S, N> for Last {
     ) {
         let mut arrivals = received.iter().peekable();
         for offset in 0..N {
-            while let Some(arrival) = arrivals.next_if(|arrival| arrival.offset() == offset) {
+            while let Some(arrival) =
+                arrivals.next_if(|arrival| arrival.offset() == crate::tests::narrow(offset))
+            {
                 self.0 = arrival.value().raw();
             }
             for sample in outputs
@@ -754,7 +773,7 @@ impl Ramped {
         for (frame, gain) in (0..N).map(|frame| (frame, gains(frame))) {
             let count = received
                 .iter()
-                .filter(|arrival| arrival.offset() <= frame)
+                .filter(|arrival| arrival.offset() <= crate::tests::narrow(frame))
                 .count();
             let value = f64::from(u32::try_from(count).unwrap_or(u32::MAX)) * gain;
             for output in outputs.iter_mut() {
@@ -1705,7 +1724,7 @@ fn compared<const N: usize>(
         // What the box's admission gave it, in decision 4's order (finding C20 of the deep
         // review of the event delivery).
         let admitted = &delivery.admitted;
-        let keyed: Vec<(usize, u32, u32)> = admitted
+        let keyed: Vec<(u32, u32, u32)> = admitted
             .arrivals
             .iter()
             .zip(&admitted.causes)
@@ -1929,19 +1948,19 @@ fn reserved_by(nodes: &[(u32, &str)], cables: &[(u32, usize, u32, u16)]) -> u64 
 #[test]
 fn reserves_for_the_longest_chain_and_the_capacity_the_boxes_share() {
     // Worked by hand (finding C06 of the deep review of block 4 part 3), per item: a path's
-    // entry 24 bytes, a queued event 32, an arrival 24, a cause 8, an event into a parameter
-    // 24, an answer count 2, a frame's counts 16, a send 40, an inlet's last host frame 16, a
+    // entry 24 bytes, a queued event 32, an arrival 16, a cause 8, an event into a parameter
+    // 24, an answer count 2, a frame's counts 16, a send 24, an inlet's last host frame 16, a
     // step of a carried path copied 12 (one per entry of the longest path, finding C22).
     assert_eq!(BLOCK_SIZE, 64, "the block below");
     // A metro (sending 1 of its own a frame) into a sink, read by the output. The sink's one
     // inlet takes one host event a frame; the metro hears nothing and sends 1 down its
     // cable: a pool of (1 + 1) * 64 + 96 = 224. The longest chain is one cable: a path of two
     // entries at most, so an arena of 2 * 224 + 96 * 2 = 640, never sized by every box. A
-    // room of 1 * 64 sends; one port. 2 * 640 * 24 + 224 * (32 + 32 + 24 + 8 + 24 + 2)
-    // + 3 * 96 * 32 + 64 * 16 + 64 * 40 + 16 + 2 * 12.
+    // room of 1 * 64 sends; one port. 2 * 640 * 24 + 224 * (32 + 32 + 16 + 8 + 24 + 2)
+    // + 3 * 96 * 32 + 64 * 16 + 64 * 24 + 16 + 2 * 12.
     let metro = [(1, "metro~"), (2, "sink~"), (3, "out~")];
     let wires = [(1, 0, 2, 0), (2, 0, 3, 0)];
-    assert_eq!(reserved_by(&metro, &wires), 70_888, "a metro into a sink");
+    assert_eq!(reserved_by(&metro, &wires), 68_072, "a metro into a sink");
     // A tally beside it, fed by no cable, into the sink too: it hears only the host's event
     // into each of its two inlets, never a frame's capacity, and sends 1 * 2 + 2 = 4. Three
     // inlets, a pool of (3 + 1 + 4) * 64 + 96 = 608, an arena of 2 * 608 + 96 * 2 = 1,408, a
@@ -1950,14 +1969,14 @@ fn reserves_for_the_longest_chain_and_the_capacity_the_boxes_share() {
     let tallied = [(1, 0, 2, 0), (2, 0, 3, 0), (4, 1, 2, 0)];
     assert_eq!(
         reserved_by(&beside, &tallied),
-        162_312,
+        153_352,
         "a tally fed by nothing"
     );
     // The metro into two tallies, each into the sink: the tallies, both reached, share the
     // frame's capacity of 2, so together they send for it what one sends for an event down
     // its one cable, 1 * 2, never 2 each. Down the cables: the metro's 1 down two, each
     // tally's own 1 * 2 + 2, and the capacity's 2: 12, where each box counting the capacity
-    // gives 14 (325,556 bytes). Five inlets, a pool of (5 + 12) * 64 + 96 = 1,184; two cables
+    // gives 14 (308,916 bytes). Five inlets, a pool of (5 + 12) * 64 + 96 = 1,184; two cables
     // deep, an arena of 2 * 1,184 + 96 * 3 = 2,656; a room of (1 * (2 + 2) + 2) * 64 sends, a path of three steps.
     let shared = [
         (1, "metro~"),
@@ -1975,7 +1994,7 @@ fn reserves_for_the_longest_chain_and_the_capacity_the_boxes_share() {
     ];
     assert_eq!(
         reserved_by(&shared, &fanned),
-        297_652,
+        282_036,
         "two tallies sharing the capacity"
     );
 }
@@ -1997,12 +2016,22 @@ impl<S: Sample, const N: usize> Object<S, N> for Flood {
     ) {
         let mut arrivals = received.iter().enumerate().peekable();
         for offset in 0..N {
-            let _own = outbox.send(offset, 0, Binary64::new(1.0), Cause::Own);
+            let _own = outbox.send(
+                crate::tests::narrow(offset),
+                0,
+                Binary64::new(1.0),
+                Cause::Own,
+            );
             while let Some((index, arrival)) =
-                arrivals.next_if(|(_, arrival)| arrival.offset() == offset)
+                arrivals.next_if(|(_, arrival)| arrival.offset() == crate::tests::narrow(offset))
             {
                 for _ in 0..2_u8 {
-                    let _answer = outbox.send(offset, 0, arrival.value(), Cause::Received(index));
+                    let _answer = outbox.send(
+                        crate::tests::narrow(offset),
+                        0,
+                        arrival.value(),
+                        Cause::Received(crate::tests::narrow(index)),
+                    );
                 }
             }
         }
@@ -2182,7 +2211,12 @@ impl<S: Sample, const N: usize, const SWAP: bool> Object<S, N> for Replacing<SWA
             *outbox = other;
         }
         for offset in 1..4 {
-            let _replaced = outbox.send(offset, 0, Binary64::new(1.0), Cause::Own);
+            let _replaced = outbox.send(
+                crate::tests::narrow(offset),
+                0,
+                Binary64::new(1.0),
+                Cause::Own,
+            );
         }
     }
 }
@@ -2286,7 +2320,7 @@ impl<S: Sample, const N: usize, const KIND: u8> Object<S, N> for Breaking<KIND> 
         let answer = Cause::Received(0);
         let _broken = match KIND {
             0 => outbox.send(at, 5, one, answer),
-            1 => outbox.send(N, 0, one, Cause::Own),
+            1 => outbox.send(crate::tests::narrow(N), 0, one, Cause::Own),
             2 => outbox.send(at, 0, one, Cause::Received(7)),
             3 => outbox.send(at.saturating_add(1), 0, one, answer),
             4 => outbox
@@ -2296,7 +2330,12 @@ impl<S: Sample, const N: usize, const KIND: u8> Object<S, N> for Breaking<KIND> 
                 .send(at, 0, one, Cause::Own)
                 .and_then(|()| outbox.send(at, 0, one, Cause::Own)),
         };
-        let _refused = outbox.send(N.saturating_sub(1), 0, one, Cause::Own);
+        let _refused = outbox.send(
+            crate::tests::narrow(N.saturating_sub(1)),
+            0,
+            one,
+            Cause::Own,
+        );
     }
 }
 
@@ -2363,7 +2402,13 @@ fn reports_the_first_stop_with_its_box_its_block_and_its_refusal_for_every_kind(
     };
     let each = [
         (0_u8, broken::<0>(), Breach::NotEventOutlet { outlet: 5 }),
-        (1, broken::<1>(), Breach::PastBlock { offset: BLOCK_SIZE }),
+        (
+            1,
+            broken::<1>(),
+            Breach::PastBlock {
+                offset: crate::tests::narrow(BLOCK_SIZE),
+            },
+        ),
         (2, broken::<2>(), Breach::NoCause { index: 7 }),
         (
             3,
@@ -2441,13 +2486,13 @@ fn refuses_a_delivery_past_its_memory_budget_before_reserving_it() {
     assert_eq!(BLOCK_SIZE, 64, "the block below");
     // At 48 kHz, a backlog of 1,024 * 48: a pool of (64 + 8,930) * 64 + 49,152 = 624,768, an
     // arena of 2 * 624,768 + 49,152 * 64 = 4,395,264, so 2 * 4,395,264 * 24
-    // + 624,768 * 122 + 3 * 49,152 * 32 + 64 * 16 + 131,264 * 40 + 64 * 16 + 64 * 12 bytes.
-    assert_eq!(relays_at(48_000), Ok(297_166_336), "within the budget");
+    // + 624,768 * 114 + 3 * 49,152 * 32 + 64 * 16 + 131,264 * 24 + 64 * 16 + 64 * 12 bytes.
+    assert_eq!(relays_at(48_000), Ok(290_067_968), "within the budget");
     // At 384 kHz, a backlog of 1,024 * 384 = 393,216: a pool of 968,832, an arena of
     // 27,103,488, past the budget of 2^30 bytes, refused before anything is reserved.
     assert_eq!(
         relays_at(384_000),
-        Err(CoreError::EventMemoryPastBudget(1_462_167_040)),
+        Err(CoreError::EventMemoryPastBudget(1_452_316_160)),
         "past the budget"
     );
 }

@@ -10,7 +10,7 @@ use audio_core::{
     Values,
 };
 
-use super::{check_event_laws, check_event_laws_at, not_deaf, reached};
+use super::{check_event_laws, check_event_laws_at, narrow, not_deaf, reached};
 
 /// A port of kind `kind`.
 const fn port(kind: PortKind) -> PortSpec {
@@ -74,7 +74,8 @@ impl<const CHEAT: u8, const AT: u16> Heard<CHEAT, AT> {
         let mut arrivals = received.iter().peekable();
         let signal = inputs.first();
         for (frame, value) in values.iter().enumerate() {
-            while let Some(arrival) = arrivals.next_if(|arrival| arrival.offset() <= frame) {
+            while let Some(arrival) = arrivals.next_if(|arrival| arrival.offset() <= narrow(frame))
+            {
                 if arrival.inlet() == AT {
                     *heard += arrival.value().raw();
                     // No subnormal state kept, as a lawful box flushes it (decision 11).
@@ -101,8 +102,8 @@ impl<const CHEAT: u8, const AT: u16> Heard<CHEAT, AT> {
         {
             let at = arrival
                 .offset()
-                .saturating_add(late)
-                .min(N.saturating_sub(1));
+                .saturating_add(narrow(late))
+                .min(narrow(N.saturating_sub(1)));
             let times = if CHEAT == OVER { 2_u8 } else { 1_u8 };
             let answer = if negated {
                 Binary64::new(-arrival.value().raw())
@@ -112,7 +113,7 @@ impl<const CHEAT: u8, const AT: u16> Heard<CHEAT, AT> {
                 arrival.value()
             };
             for _ in 0_u8..times {
-                let _: Result<(), _> = outbox.send(at, 1, answer, Cause::Received(index));
+                let _: Result<(), _> = outbox.send(at, 1, answer, Cause::Received(narrow(index)));
             }
         }
     }

@@ -476,3 +476,9 @@ fn tells_boxes_apart_by_every_field_a_value_by_its_bits() {
         "1 + 2^-40"
     );
 }
+
+/// `count`, a frame or a place of a block's events, as the `u32` an event carries: past its
+/// range, its largest value, which no test's block or list reaches.
+pub(crate) fn narrow(count: usize) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
+}

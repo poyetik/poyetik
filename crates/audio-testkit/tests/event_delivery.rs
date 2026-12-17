@@ -60,6 +60,15 @@ mod tests {
     /// its level; its event outlet follows them.
     const OUTLETS: usize = 3;
 
+    /// The event outlet of a graph's box, after its [`OUTLETS`] signal outlets.
+    const EVENT_OUTLET: u16 = 3;
+
+    /// `count`, a frame or a place of a block's events, as the `u32` an event carries: past
+    /// its range, its largest value, which no block of the test reaches.
+    fn narrow(count: usize) -> u32 {
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
     /// The bound of a [`Relay`]'s level, either way: far above every value a case sends it, so
     /// that the level is never clamped.
     const LEVEL_BOUND: f64 = 1.0e30;
@@ -110,7 +119,7 @@ mod tests {
             let mut arrivals = received.iter().enumerate().peekable();
             for offset in 0..N {
                 while let Some((index, arrival)) =
-                    arrivals.next_if(|(_, arrival)| arrival.offset() == offset)
+                    arrivals.next_if(|(_, arrival)| arrival.offset() == narrow(offset))
                 {
                     let value = arrival.value().raw();
                     let inlet = u8::try_from(arrival.inlet()).unwrap_or(u8::MAX);
@@ -119,7 +128,12 @@ mod tests {
                     for send in 0..self.sends {
                         if let Some(outbox) = outbox.as_deref_mut() {
                             let relay = Binary64::from_raw(relayed(value, send));
-                            let _sent = outbox.send(offset, OUTLETS, relay, Cause::Received(index));
+                            let _sent = outbox.send(
+                                narrow(offset),
+                                EVENT_OUTLET,
+                                relay,
+                                Cause::Received(narrow(index)),
+                            );
                         }
                     }
                 }
@@ -137,7 +151,12 @@ mod tests {
                     .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
                 let emits = frame.checked_rem(self.every).is_some_and(|rest| rest == 0);
                 if let (true, Some(outbox)) = (emits, outbox.as_deref_mut()) {
-                    let _sent = outbox.send(offset, OUTLETS, Binary64::from_raw(sum), Cause::Own);
+                    let _sent = outbox.send(
+                        narrow(offset),
+                        EVENT_OUTLET,
+                        Binary64::from_raw(sum),
+                        Cause::Own,
+                    );
                 }
             }
             self.frame = self

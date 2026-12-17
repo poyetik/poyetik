@@ -12,8 +12,9 @@ use crate::{Binary64, Emitter, PortKind, PortSpec};
 /// equal when every field is, the value by its bits ([`crate::Change`]'s identity rule).
 #[derive(Debug, Clone, Copy)]
 pub struct Arrival {
-    /// Its frame, counted from the block's first.
-    offset: usize,
+    /// Its frame, counted from the block's first, within [`crate::MAX_ENGINE_BLOCK`] on every
+    /// target.
+    offset: u32,
     /// The inlet it reached.
     inlet: u16,
     /// Its value.
@@ -32,7 +33,7 @@ impl PartialEq for Arrival {
 impl Arrival {
     /// The event of value `value` reaching inlet `inlet` at frame `offset` of its block.
     #[must_use]
-    pub const fn at(offset: usize, inlet: u16, value: Binary64) -> Self {
+    pub const fn at(offset: u32, inlet: u16, value: Binary64) -> Self {
         Self {
             offset,
             inlet,
@@ -42,7 +43,7 @@ impl Arrival {
 
     /// Its frame, counted from the block's first.
     #[must_use]
-    pub const fn offset(self) -> usize {
+    pub const fn offset(self) -> u32 {
         self.offset
     }
 
@@ -64,7 +65,7 @@ impl Arrival {
 #[non_exhaustive]
 pub enum Cause {
     /// For the event it received at this place of its block's arrivals.
-    Received(usize),
+    Received(u32),
     /// Of its own.
     Own,
 }
@@ -74,9 +75,9 @@ pub enum Cause {
 #[non_exhaustive]
 pub struct Sent {
     /// Its frame, counted from the block's first.
-    pub offset: usize,
-    /// The event outlet it leaves by.
-    pub outlet: usize,
+    pub offset: u32,
+    /// The event outlet it leaves by, among the box's outlets.
+    pub outlet: u16,
     /// Its value.
     pub value: Binary64,
     /// Why it was sent.
@@ -119,17 +120,17 @@ pub enum Breach {
     /// The outlet is not an event outlet of the box, or the box has none of that number.
     NotEventOutlet {
         /// The outlet named.
-        outlet: usize,
+        outlet: u16,
     },
     /// The frame is past the block's last.
     PastBlock {
         /// The frame named.
-        offset: usize,
+        offset: u32,
     },
     /// The cause is no event the box received in the block.
     NoCause {
         /// The place named among the block's arrivals.
-        index: usize,
+        index: u32,
     },
     /// An answer's frame is not its cause's: an event answers at its cause's frame, never into
     /// the past nor later, so that the worst case of a frame bounds what it delivers at every
@@ -137,16 +138,16 @@ pub enum Breach {
     /// frame.
     AwayFromCause {
         /// The frame named.
-        offset: usize,
+        offset: u32,
         /// Its cause's frame.
-        cause: usize,
+        cause: u32,
     },
     /// The frame is before the last send's: a box sends in frame order.
     OutOfOrder {
         /// The frame named.
-        offset: usize,
+        offset: u32,
         /// The last send's frame.
-        after: usize,
+        after: u32,
     },
     /// The send is past what the box declares it sends per event received or of its own at a
     /// frame.
@@ -243,11 +244,11 @@ pub struct Ledger {
     /// How many sends it kept.
     kept: usize,
     /// The frame of its last sends of its own, and how many it made there.
-    own: (usize, u16),
+    own: (u32, u16),
     /// Its first breach of the contract, if any.
     refused: Option<Breach>,
     /// The frame of its last send that kept the contract, kept or lost.
-    last: Option<usize>,
+    last: Option<u32>,
     /// How many sends it lost for want of room.
     lost: usize,
 }
@@ -355,10 +356,28 @@ impl<'block, const N: usize> Outbox<'block, N> {
     /// variants are listed, nothing kept of it; [`SendError::Stopped`] once a send of the block
     /// breached; [`SendError::NoRoom`] when the room is full, the send lost but counted as made
     /// by the contract, stopping nothing.
+    ///
+    /// A frame is a `u32` and an outlet a `u16` on every target, the patch format's range and
+    /// within [`crate::MAX_ENGINE_BLOCK`]: a pointer-wide one is refused by the compiler, a
+    /// frame
+    ///
+    /// ```compile_fail,E0308
+    /// fn send(outbox: &mut audio_core::Outbox<'_, 64>, frame: usize) {
+    ///     let _sent = outbox.send(frame, 0, audio_core::Binary64::new(1.0), audio_core::Cause::Own);
+    /// }
+    /// ```
+    ///
+    /// as an outlet:
+    ///
+    /// ```compile_fail,E0308
+    /// fn send(outbox: &mut audio_core::Outbox<'_, 64>, outlet: usize) {
+    ///     let _sent = outbox.send(0, outlet, audio_core::Binary64::new(1.0), audio_core::Cause::Own);
+    /// }
+    /// ```
     pub fn send(
         &mut self,
-        offset: usize,
-        outlet: usize,
+        offset: u32,
+        outlet: u16,
         value: Binary64,
         cause: Cause,
     ) -> Result<(), SendError> {
@@ -377,7 +396,7 @@ impl<'block, const N: usize> Outbox<'block, N> {
             // Found: `checked` refused an arrival without its count.
             let _: Option<()> = self
                 .counts
-                .get_mut(index)
+                .get_mut(place(index))
                 .map(|count| *count = count.saturating_add(1));
         }
         let Some(slot) = self.room.get_mut(self.ledger.kept) else {
@@ -401,19 +420,23 @@ impl<'block, const N: usize> Outbox<'block, N> {
     }
 
     /// The count of own sends at `offset` the send would leave, or why it is refused.
-    fn checked(&self, offset: usize, outlet: usize, cause: Cause) -> Result<(usize, u16), Breach> {
+    fn checked(&self, offset: u32, outlet: u16, cause: Cause) -> Result<(u32, u16), Breach> {
         if !self
             .outlets
-            .get(outlet)
+            .get(usize::from(outlet))
             .is_some_and(|port| port.kind == PortKind::Event)
         {
             return Err(Breach::NotEventOutlet { outlet });
         }
-        if offset >= N {
+        // A block too long for a `u32` holds every frame a `u32` names.
+        if u32::try_from(N).is_ok_and(|frames| offset >= frames) {
             return Err(Breach::PastBlock { offset });
         }
         if let Cause::Received(index) = cause {
-            let arrival = self.arrivals.get(index).ok_or(Breach::NoCause { index })?;
+            let arrival = self
+                .arrivals
+                .get(place(index))
+                .ok_or(Breach::NoCause { index })?;
             if offset != arrival.offset {
                 return Err(Breach::AwayFromCause {
                     offset,
@@ -431,7 +454,7 @@ impl<'block, const N: usize> Outbox<'block, N> {
         }
         let own = match cause {
             Cause::Received(index) => {
-                let made = self.counts.get(index).copied().unwrap_or(u16::MAX);
+                let made = self.counts.get(place(index)).copied().unwrap_or(u16::MAX);
                 if made >= self.declared.per_event {
                     return Err(Breach::OverDeclared);
                 }
@@ -471,3 +494,8 @@ impl<'block, const N: usize> Outbox<'block, N> {
 #[cfg(test)]
 #[path = "inbox_tests.rs"]
 mod tests;
+
+/// The place `index` names in a list, past every list's end where a `usize` cannot hold it.
+pub(crate) fn place(index: u32) -> usize {
+    usize::try_from(index).unwrap_or(usize::MAX)
+}

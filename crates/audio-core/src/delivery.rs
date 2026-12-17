@@ -475,9 +475,9 @@ const _: () = assert!(
 /// depend on the patch alone (decision 4). A queued event's is [`QUEUED_EVENT_BYTES`].
 const ITEM_BYTES: ItemBytes = ItemBytes {
     entry: 24,
-    arrival: 24,
+    arrival: 16,
     param: 24,
-    sent: 40,
+    sent: 24,
     cause: 8,
     answer: 2,
     count: 16,
@@ -699,7 +699,7 @@ pub(crate) fn admit(
                 if !event.host {
                     *count = count.saturating_add(1);
                 }
-                let offset = usize::try_from(frame.saturating_sub(start)).unwrap_or(usize::MAX);
+                let offset = u32::try_from(frame.saturating_sub(start)).unwrap_or(u32::MAX);
                 admitted
                     .arrivals
                     .push(Arrival::at(offset, event.inlet, event.value));
@@ -742,7 +742,7 @@ pub(crate) fn cause_of(
     (place, own): (u32, u32),
 ) -> Option<(u32, u32)> {
     match sent.cause {
-        Cause::Received(index) => causes.get(index).copied(),
+        Cause::Received(index) => causes.get(crate::inbox::place(index)).copied(),
         Cause::Own => Some((arena.own(place, own)?, 0)),
     }
 }
@@ -793,7 +793,7 @@ impl HostEvent {
 }
 
 /// A cable of events: from a box's outlet into a box's inlet.
-pub(crate) type EventCable = (crate::NodeId, usize, crate::NodeId, u16);
+pub(crate) type EventCable = (crate::NodeId, u16, crate::NodeId, u16);
 
 /// A box of a plan that takes or sends events, as its delivery holds it.
 #[derive(Debug)]
@@ -1159,7 +1159,7 @@ impl Events {
         {
             self.params.push(ParamEvent {
                 place: usize::from(arrival.inlet()).saturating_sub(ports),
-                frame: start.saturating_add(u64::try_from(arrival.offset()).unwrap_or(u64::MAX)),
+                frame: start.saturating_add(u64::from(arrival.offset())),
                 value: arrival.value(),
             });
         }
@@ -1249,7 +1249,7 @@ impl Events {
         }
         let (mut frame, mut own) = (u64::MAX, 0_u32);
         for sent in self.room.get(..kept).unwrap_or_default() {
-            let absolute = start.saturating_add(u64::try_from(sent.offset).unwrap_or(u64::MAX));
+            let absolute = start.saturating_add(u64::from(sent.offset));
             let (emission, send) = match sent.cause {
                 Cause::Own => {
                     let emission = if absolute == frame { own } else { 0 };
@@ -1257,16 +1257,21 @@ impl Events {
                     (emission, 0)
                 }
                 Cause::Received(index) => {
-                    let send = self.answers.get_mut(index).map_or(0, |count| {
-                        let send = *count;
-                        *count = count.saturating_add(1);
-                        send
-                    });
+                    let send =
+                        self.answers
+                            .get_mut(crate::inbox::place(index))
+                            .map_or(0, |count| {
+                                let send = *count;
+                                *count = count.saturating_add(1);
+                                send
+                            });
                     (0, u32::from(send))
                 }
             };
             // A send no cable carries makes no path and is lost to no one: nothing counted.
-            let routes = outlets.get(sent.outlet).map_or(&[][..], Vec::as_slice);
+            let routes = outlets
+                .get(usize::from(sent.outlet))
+                .map_or(&[][..], Vec::as_slice);
             if routes.is_empty() {
                 continue;
             }
@@ -1390,7 +1395,7 @@ pub(crate) fn delivery_of(
         let route = boxes
             .get_mut(usize::try_from(from_place).unwrap_or(usize::MAX))
             .and_then(Option::as_mut)
-            .and_then(|event_box| event_box.routes.get_mut(outlet));
+            .and_then(|event_box| event_box.routes.get_mut(usize::from(outlet)));
         for outlet_cables in Option::into_iter(route) {
             outlet_cables.push((to_place, inlet));
         }

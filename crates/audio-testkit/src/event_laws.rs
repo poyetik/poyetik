@@ -192,7 +192,7 @@ fn check_special<S: LawSample, T: Dispatch<S, N> + 'static, const N: usize>(
         .filter_map(|(place, &value)| {
             let frame = place.saturating_mul(N).checked_div(count)?;
             let inlet = *inlets.get(place.checked_rem(inlets.len())?)?;
-            Some(Arrival::at(frame, inlet, Binary64::from_raw(value)))
+            Some(Arrival::at(narrow(frame), inlet, Binary64::from_raw(value)))
         })
         .collect();
     let mut steady = T::create(rate, values).ok_or_else(|| unbuilt(N))?;
@@ -284,8 +284,12 @@ fn check_moving<
         };
         let arrivals = arrivals::<N>(&inlets, state);
         let input = input::<S, N>(spec.signal_inlets(), state);
-        if arrivals.iter().any(|arrival| arrival.offset() < moved)
-            && arrivals.iter().any(|arrival| arrival.offset() >= moved)
+        if arrivals
+            .iter()
+            .any(|arrival| arrival.offset() < narrow(moved))
+            && arrivals
+                .iter()
+                .any(|arrival| arrival.offset() >= narrow(moved))
         {
             both_sides = both_sides.saturating_add(1);
         }
@@ -358,10 +362,10 @@ fn fine_steady<S: LawSample, F: Dispatch<S, R>, const N: usize, const R: usize>(
         let end = start.saturating_add(R);
         let part: Vec<Arrival> = arrivals
             .iter()
-            .filter(|arrival| (start..end).contains(&arrival.offset()))
+            .filter(|arrival| (start..end).contains(&widen(arrival.offset())))
             .map(|arrival| {
                 Arrival::at(
-                    arrival.offset().saturating_sub(start),
+                    arrival.offset().saturating_sub(narrow(start)),
                     arrival.inlet(),
                     arrival.value(),
                 )
@@ -395,11 +399,11 @@ fn fine_steady<S: LawSample, F: Dispatch<S, R>, const N: usize, const R: usize>(
                 // A cause's place among the block's arrivals: its place among its fine
                 // block's, after the earlier fine blocks'.
                 let cause = if let Cause::Received(index) = cause {
-                    Cause::Received(index.saturating_add(base))
+                    Cause::Received(index.saturating_add(narrow(base)))
                 } else {
                     cause
                 };
-                (offset.saturating_add(start), outlet, bits, cause)
+                (offset.saturating_add(narrow(start)), outlet, bits, cause)
             }));
         whole.refused = whole.refused.or(side.refused);
         base = base.saturating_add(part.len());
@@ -509,7 +513,7 @@ fn arrivals<const N: usize>(inlets: &[u16], state: &mut u64) -> Vec<Arrival> {
                 .unwrap_or(0);
             let pick = usize::try_from(splitmix64(state)).unwrap_or(0);
             let inlet = *inlets.get(pick.checked_rem(inlets.len()).unwrap_or(0))?;
-            Some(Arrival::at(frame, inlet, drawn(state)))
+            Some(Arrival::at(narrow(frame), inlet, drawn(state)))
         })
         .collect();
     arrivals.sort_by_key(|arrival| arrival.offset());
@@ -549,7 +553,7 @@ struct Side<S: Sample, const N: usize> {
     /// The counts of its answers, one per arrival.
     counts: Vec<u16>,
     /// The sends it kept, as (frame, outlet, value bits, cause).
-    sent: Vec<(usize, usize, u64, Cause)>,
+    sent: Vec<(u32, u16, u64, Cause)>,
     /// Its first refused send.
     refused: Option<audio_core::Breach>,
 }
@@ -648,3 +652,14 @@ fn compare<S: LawSample, const N: usize>(sides: &[Side<S, N>; 2]) -> Result<(), 
 #[cfg(test)]
 #[path = "event_laws_tests.rs"]
 mod tests;
+
+/// `count` as an event's frame or place, a `u32`: past its range, its largest value, which a
+/// law's blocks and arrivals never reach.
+fn narrow(count: usize) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+/// An event's frame or place `count` as an index.
+fn widen(count: u32) -> usize {
+    usize::try_from(count).unwrap_or(usize::MAX)
+}

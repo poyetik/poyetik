@@ -321,16 +321,21 @@ fn source_slot(
     let to = nodes
         .get(&connection.to)
         .ok_or(CoreError::UnknownNode(connection.to))?;
-    let outlet = from
-        .params
-        .spec()
-        .outlets()
-        .get(connection.outlet)
+    // An outlet is numbered within a `u16`, the patch format's range, so that the events of
+    // one carry its number at one width on every target.
+    let (outlet_number, outlet) = u16::try_from(connection.outlet)
+        .ok()
+        .and_then(|number| {
+            from.params
+                .spec()
+                .outlets()
+                .get(usize::from(number))
+                .map(|port| (number, port.kind))
+        })
         .ok_or(CoreError::InvalidOutlet {
             node: connection.from,
             outlet: connection.outlet,
-        })?
-        .kind;
+        })?;
     // The inlet's kind and its number among the box's inlets, a parameter's after every
     // port, by its place among the parameters.
     let (inlet, number) = match &connection.inlet {
@@ -391,7 +396,10 @@ fn source_slot(
             )),
             inlet: signals_before(to.params.spec().inlets(), usize::from(*index)),
         }),
-        (PortKind::Event, PortKind::Event, _) => Ok(Carried::Events(number)),
+        (PortKind::Event, PortKind::Event, _) => Ok(Carried::Events {
+            outlet: outlet_number,
+            inlet: number,
+        }),
         (outlet, inlet, _) => Err(CoreError::KindMismatch {
             connection: connection.clone(),
             outlet,
@@ -421,8 +429,8 @@ fn routed(
                 Entry::Vacant(entry) => drop(entry.insert((slot, Vec::new()))),
                 Entry::Occupied(mut entry) => entry.get_mut().1.push(slot),
             },
-            Carried::Events(inlet) => {
-                event_cables.push((connection.from, connection.outlet, connection.to, inlet));
+            Carried::Events { outlet, inlet } => {
+                event_cables.push((connection.from, outlet, connection.to, inlet));
             }
         }
     }
@@ -479,8 +487,13 @@ enum Carried {
         /// The block it feeds: its place among the box's signal inlets.
         inlet: usize,
     },
-    /// Events, into the inlet of this number, a parameter's after every inlet of its box.
-    Events(u16),
+    /// Events.
+    Events {
+        /// The outlet they leave by.
+        outlet: u16,
+        /// The inlet they reach, a parameter's number after every inlet of its box.
+        inlet: u16,
+    },
 }
 
 /// Sorts boxes so that every box runs after the boxes feeding it (Kahn's algorithm,
