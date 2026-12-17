@@ -10,7 +10,7 @@
       "column": "next",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-07",
-      "updatedAt": "2026-12-13",
+      "updatedAt": "2026-12-20",
       "tasks": [
         {
           "title": "Version 1: boxes, parameters and cables (spec/patch-format.md, read by audio-patch)",
@@ -66,6 +66,10 @@
         },
         {
           "title": "Version 1's reader refuses a parameter value that rounds to infinity in binary32, naming its box and parameter, so that a file is never read as something it does not say; tested at both signs on the exact edge: 3.4028235677973366e38 and 340282356779733661637539395458142568447.0 read as f32::MAX, 340282356779733661637539395458142568448.0 (the midpoint 2^128 - 2^103, a tie rounded to even, so to infinity), 3.4028235677973367e38 and 3.5e38 refused, each negated alike; the oracle's reader refuses the same values, from the same vectors",
+          "done": false
+        },
+        {
+          "title": "Keep the draft's reader out of the engine by its structure, not an inlining hint: `parse_patch` reads released patches through a private shared prefix and never names the draft's reader, `read_patch` choosing between the two, with no public signature changed; the engine module's size measured before and after in one slot, and the record of \"The draft's reader left out of the engine\" rewritten from that measurement",
           "done": false
         }
       ]
@@ -1923,11 +1927,27 @@
           "done": false
         },
         {
-          "title": "Settle the memory budget of a plan's delivery of events, provisionally a quarter of wasm32's address space (1 GiB, audio_core::MAX_EVENT_BYTES), from the reservations of real event patches at every rate and engine block, before #3 step 8",
+          "title": "Settle the default of a plan's event-memory budget (the common one, provisionally a quarter of wasm32's address space, 1 GiB, audio_core::MAX_EVENT_BYTES), which a host may change, from the reservations of real event patches at every rate and engine block, and whether the delivery's reservation should stop growing with the engine block, before #3 step 8",
           "done": false
         },
         {
           "title": "Hold bindings/audio-wasm's offline renders to a bound that does not break under load: 'renderOffline > renders up to the frames the marker counts, and refuses more before rendering' (test/web.test.ts) took 5,929 ms against vitest's 5,000 ms limit while a mutation run held the machine (2026-12-16), then passed on a retry; size its work or its limit from a measured distribution under the concurrent check's load, or make it independent of time",
+          "done": false
+        },
+        {
+          "title": "Make the delivery's memory budget a host setting that warns: `Plan::build_with` takes the budget (the common 1 GiB by default, or a number the host sets); a delivery past it, judged at the largest engine block the build holds and at the rate, loads with a warning in the plan's report naming the need, the budget and the block; a delivery is refused only at the target's real limit, what it addresses or what its allocator refuses; held by laws that the warning is the same at every size the build holds, that a render is the same under two budgets that load it, and at the budget and one byte past it",
+          "done": false
+        },
+        {
+          "title": "Resolve an automatic event-memory budget in each shell (the native renderer, the WebAssembly engine, the plugin wrappers as they land) once before a plan is built, from what its context can give, never while it plays, the core taking only the resolved number",
+          "done": false
+        },
+        {
+          "title": "Record, in an export and in an offline render's report, the event-memory budget a plan was built with and its delivery's need, so that whether it loaded or warned can be replayed",
+          "done": false
+        },
+        {
+          "title": "Measure what each determinism rule costs a native machine, against an engine free of it, in both precisions, so that decision 33's claim covers them: the deterministic FFT without fused multiply-add or run-time CPU dispatch, the software flush of subnormal numbers, binary64 against binary32, the pure-Rust math library against the platform's, the fixed order of sums; each cost dated in `spec/benchmarks.md`",
           "done": false
         }
       ]
@@ -2236,6 +2256,16 @@
           "title": "Deliver the events of a cable into a parameter: each event a change of the parameter at its frame, through the driven bodies, the plan refusing such a cable until then",
           "done": true,
           "block": 4
+        },
+        {
+          "title": "Decide whether the host's changes given out of order act at one running maximum over the whole list, as its events do, so that an unsorted list renders the same at every engine block: a change of one parameter given at frame 70, then a change of another at frame 10, rendered at engine blocks of 64 and 128 frames, its failing test",
+          "done": false,
+          "block": 5
+        },
+        {
+          "title": "Measure a box with many parameters and dense events into them, at two parameter counts, with a scaling law that fails when a box's work grows as its parameters times the events into them; if it does, group the box events and the host's changes by parameter once per block, in a stable order that keeps each frame's order, the event laws and conformance unchanged",
+          "done": false,
+          "block": 7
         }
       ]
     },
