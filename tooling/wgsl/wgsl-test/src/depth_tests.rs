@@ -357,7 +357,18 @@ enum Family {
     NestedComment,
     /// A blank other than ASCII between `else` and `if`.
     ElseBlank,
+    /// A template list on a name naga reads as a word, though no character of it but the
+    /// first need be alphanumeric (finding M04 of the fourth catch-up deep review of the
+    /// WGSL trains).
+    NonAsciiWord,
 }
+
+/// The names the law puts a template list on: one naga resolves, then words naga's lexer
+/// reads as identifiers (`XID_Start` or `_`, then `XID_Continue`) though a test of
+/// `char::is_alphanumeric` would not: `℘` (U+2118, an `Other_ID_Start`), a letter and a
+/// combining accent (U+0301), a name joined by `‿` (U+203F, connector punctuation), and a
+/// Greek letter, alphanumeric, the control among them.
+const TEMPLATE_NAMES: [&str; 5] = ["array", "\u{2118}", "e\u{301}", "a\u{203f}b", "\u{3bb}"];
 
 /// An expression the law renders, which knows the height naga's tree of it has: a leaf is 1,
 /// and each operation one more than its tallest operand; parentheses make none.
@@ -375,8 +386,8 @@ enum Expr {
     Index(Box<Self>),
     /// A built-in call.
     Call(&'static str, Vec<Self>),
-    /// A constructor of a template-elaborated type.
-    Template(Box<Self>),
+    /// A template list on a name, then a call: `<name><u32, 1>(...)`.
+    Template(&'static str, Box<Self>),
     /// Parentheses.
     Paren(Box<Self>),
 }
@@ -396,7 +407,7 @@ impl Expr {
             Self::Prefix(_, inner)
             | Self::Member(inner)
             | Self::Index(inner)
-            | Self::Template(inner) => inner.height().saturating_add(1),
+            | Self::Template(_, inner) => inner.height().saturating_add(1),
             Self::Call(_, arguments) => arguments
                 .iter()
                 .map(Self::height)
@@ -459,8 +470,8 @@ impl Expr {
                 }
                 out.push(")".to_owned());
             }
-            Self::Template(inner) => {
-                for token in ["array", "<", "u32", ",", "1", ">", "("] {
+            Self::Template(name, inner) => {
+                for token in [*name, "<", "u32", ",", "1", ">", "("] {
                     out.push(token.to_owned());
                 }
                 inner.tokens(out);
@@ -512,7 +523,10 @@ fn expression(choices: &mut Choices, budget: usize) -> Expr {
                 (0..count).map(|_| expression(choices, below)).collect(),
             )
         }
-        5 => Expr::Template(Box::new(expression(choices, below))),
+        5 => Expr::Template(
+            choices.of(&TEMPLATE_NAMES),
+            Box::new(expression(choices, below)),
+        ),
         6 => Expr::Paren(Box::new(expression(choices, budget))),
         _ => Expr::Chain(
             "+",
@@ -561,8 +575,11 @@ fn structural(expression: &Expr, families: &mut Vec<Family>) {
             }
             structural(inner, families);
         }
-        Expr::Template(inner) => {
+        Expr::Template(name, inner) => {
             families.push(Family::TemplateComma);
+            if !name.is_ascii() {
+                families.push(Family::NonAsciiWord);
+            }
             structural(inner, families);
         }
         Expr::Prefix(_, inner) | Expr::Index(inner) | Expr::Paren(inner) => {
@@ -660,6 +677,7 @@ fn never_counts_less_than_naga_recurses_whatever_the_source() {
         Family::LineBreak,
         Family::NestedComment,
         Family::ElseBlank,
+        Family::NonAsciiWord,
     ] {
         assert!(
             counted(family) >= 50,
@@ -1196,5 +1214,46 @@ fn counts_the_edges_naga_reads_without_a_bracket_or_a_template() {
         scanned("fn f() {} const N = 7".to_owned()),
         scanned("fn f() {} const N = 7 ".to_owned()),
         "a number at the end of the source"
+    );
+}
+
+#[test]
+fn reads_every_word_naga_reads_however_it_is_written() {
+    // Finding M04 of the fourth catch-up deep review of the WGSL trains: naga's lexer starts a
+    // word at `_` or any XID_Start character and continues it with XID_Continue ones. The
+    // characters `char::is_alphanumeric` misses there are the Other_ID_Start ones naga reads
+    // as a word's start (U+1885, U+1886, U+2118, U+212E), and the marks and
+    // connectors of XID_Continue (U+00B7, U+0301, U+203F) inside one. Each word opens a
+    // template, `<word><y, z>`, whose comma must not reset the count: 300 segments of 13
+    // additions are a chain far past a depth of 16.
+    let segments = |word: &str| {
+        let segment = format!("{} + {word}<y, z>", " + x".repeat(13));
+        format!(
+            "fn f(x: u32, y: u32, z: u32) -> u32 {{ return x{}; }}",
+            segment.repeat(300)
+        )
+    };
+    // Of the six Other_ID_Start characters, U+309B and U+309C are left out of XID_Start
+    // (their compatibility forms begin with a space), so that naga refuses them as it starts a
+    // word, and the scan need not read them: the other four.
+    let mut words: Vec<String> = ['\u{1885}', '\u{1886}', '\u{2118}', '\u{212e}']
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    words.extend(["a\u{b7}b", "e\u{301}", "a\u{203f}b"].map(str::to_owned));
+    let accepted: Vec<&String> = words
+        .iter()
+        .filter(|word| scan(&segments(word), 16, Breadth::MOST).is_ok())
+        .collect();
+    assert_eq!(
+        accepted,
+        Vec::<&String>::new(),
+        "every word read, every chain refused"
+    );
+    // The control: an ASCII word, which the scan always read, is refused the same way.
+    assert_eq!(
+        scan(&segments("x"), 16, Breadth::MOST).map_err(|deep| deep.construct),
+        Err(Construct::Expression),
+        "the ASCII word's chain refused, as an expression too deep"
     );
 }

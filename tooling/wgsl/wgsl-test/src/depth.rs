@@ -688,9 +688,11 @@ fn next_token<'source>(
             ('{', _) => Some((Token::Brace, 1)),
             ('}', _) => Some((Token::Unbrace, 1)),
             (digit, _) if digit.is_ascii_digit() => Some(number(rest)),
-            (letter, _) if letter == '_' || letter.is_alphanumeric() => {
+            // A word as naga's lexer reads one, with the very crate and version it uses:
+            // `_` or an XID_Start character, then XID_Continue characters.
+            (letter, _) if letter == '_' || unicode_ident::is_xid_start(letter) => {
                 let length = rest
-                    .find(|next: char| !(next == '_' || next.is_alphanumeric()))
+                    .find(|next: char| !unicode_ident::is_xid_continue(next))
                     .unwrap_or(rest.len());
                 Some((Token::Word(rest.get(..length).unwrap_or(rest)), length))
             }

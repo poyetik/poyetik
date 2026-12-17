@@ -932,6 +932,7 @@ dependencies = [
  "libc",
  "naga",
  "serde_json",
+ "unicode-ident",
  "wgpu",
 ]
 

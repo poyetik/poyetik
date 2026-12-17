@@ -103,6 +103,26 @@ mod tests {
     }
 
     #[test]
+    fn refuses_templates_on_an_identifier_naga_reads_as_a_letter_in_a_child() {
+        // Finding M04 (A4-1) of the fourth catch-up deep review of the WGSL trains, reproduced
+        // by its probe: `℘` (U+2118) is XID_Start, a letter to naga's lexer, but no
+        // alphanumeric character, so a scan reading words as `char::is_alphanumeric` skipped
+        // it, missed `℘<y, z>` as a template, and let each comma reset its count. The probe's
+        // source: one left-associative chain of 1,800 segments, each 13 `+ x` and a
+        // `+ ℘<y, z>`, 25,200 operators for naga, accepted at the default depth, and naga's
+        // thread overflowed.
+        let segment = format!("{} + \u{2118}<y, z>", " + x".repeat(13));
+        let source = format!(
+            "fn f(x: u32, y: u32, z: u32) -> u32 {{ return x{}; }}\n",
+            segment.repeat(1_800)
+        );
+        refused_in_child(
+            "tests::refuses_templates_on_an_identifier_naga_reads_as_a_letter_in_a_child",
+            &source,
+        );
+    }
+
+    #[test]
     fn naga_alone_aborts_on_a_deep_chain_in_a_child() {
         // The control: the same depth, read by naga with no scan on a stack of 4 MiB, aborts
         // the child, so that a child the scan protects is known to have been at risk.
