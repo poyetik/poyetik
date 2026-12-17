@@ -236,24 +236,45 @@ fn refuses_each_way_of_breaking_them() {
     let refused = |spec: &Spec| laws_of(spec).err().unwrap_or_default();
     // Deaf to the events of its event inlet, first or second: refused only when the events
     // reach the event inlets, never the signal ones.
-    for deaf in [refused(&heard::<DEAF>()), refused(&heard_at::<DEAF, 0>())] {
-        assert!(deaf.contains("the event bodies write other bits"), "{deaf}");
-    }
-    let late = refused(&heard::<LATE>());
-    assert!(
-        late.contains("driven event body's send was refused: frame ")
-            && late.contains(" is not its cause's, frame "),
-        "{late}"
+    // Each message whole, as the user reads it (finding C50 of the deep review of the event
+    // delivery): the laws' runner is seeded, so each case and its words are fixed.
+    let deaf = "in binary64, at 8000 Hz, from [-1.0], the event bodies write other bits at \
+                sample 39: 0xbfde61df21800000 steady, 0x3fd94112d6000000 driven, block 3, with \
+                [1.0]";
+    assert_eq!(
+        refused(&heard::<DEAF>()),
+        deaf,
+        "deaf to its first event inlet"
     );
-    let other = refused(&heard::<OTHER>());
-    assert!(other.contains("the event bodies send otherwise"), "{other}");
-    let over = refused(&heard::<OVER>());
-    assert!(
-        over.contains("event body's send was refused: past the events the box declares"),
-        "{over}"
+    assert_eq!(
+        refused(&heard_at::<DEAF, 0>()),
+        deaf,
+        "deaf to its second event inlet"
     );
-    let unwritten = refused(&heard::<UNWRITTEN>());
-    assert!(unwritten.contains("event body writes 0x7ff"), "{unwritten}");
+    assert_eq!(
+        refused(&heard::<LATE>()),
+        "in binary64, at 8000 Hz, from [-1.0], the driven event body's send was refused: frame \
+         40 is not its cause's, frame 39, block 3, with [1.0]"
+    );
+    assert_eq!(
+        refused(&heard::<OTHER>()),
+        "in binary64, at 8000 Hz, from [-1.0], the event bodies send otherwise: [(39, 1, \
+         13829377398321184768, Received(0)), (44, 1, 13824854534763053056, Received(1)), (46, 1, \
+         13826093893101289472, Received(2)), (48, 1, 13822077115022966784, Received(3))] steady, \
+         [(39, 1, 4606005361466408960, Received(0)), (44, 1, 4601482497908277248, Received(1)), \
+         (46, 1, 4602721856246513664, Received(2)), (48, 1, 4598705078168190976, Received(3))] \
+         driven, block 3, with [1.0]"
+    );
+    assert_eq!(
+        refused(&heard::<OVER>()),
+        "in binary64, at 8000 Hz, from [-1.0], the steady event body's send was refused: past \
+         the events the box declares it sends, block 3, with [1.0]"
+    );
+    assert_eq!(
+        refused(&heard::<UNWRITTEN>()),
+        "in binary64, at 8000 Hz, from [-1.0], the steady event body writes 0x7ff80000deadbeef \
+         at sample 63: unwritten, not finite or subnormal, block 0, with [-1.0]"
+    );
 }
 
 /// [`Heard`] through the virtual table, refusing every value it is given, as an instance of

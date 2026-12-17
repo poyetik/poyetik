@@ -98,10 +98,14 @@ fn keeps_a_copied_path_s_order() {
 fn refuses_an_entry_past_its_room() {
     let mut arena = Arena::with_room(2).expect("a room");
     let root = arena.host(0).expect("room");
-    assert!(arena.sent(root, 0, 0).is_some(), "the second");
+    assert_eq!(arena.sent(root, 0, 0), Some(1), "the second");
     assert_eq!(arena.sent(root, 0, 1), None, "the third");
     arena.clear();
-    assert!(arena.host(0).is_some(), "room again once cleared");
+    assert_eq!(
+        arena.host(0),
+        Some(0),
+        "room again once cleared, from the first"
+    );
     let mut small = Arena::with_room(1).expect("a room");
     assert_eq!(
         small

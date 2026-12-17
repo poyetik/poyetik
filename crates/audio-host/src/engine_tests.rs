@@ -404,8 +404,10 @@ fn refuses_a_draft_of_the_next_patch_format() {
         r#"{{"format":2,"draft":{},"nodes":[],"connections":[]}}"#,
         audio_patch::DRAFT
     );
-    assert!(
-        audio_patch::read_patch(&draft, audio_patch::Read::Drafts).is_ok(),
+    // The patch itself, empty (finding C29 of the deep review of the event delivery).
+    assert_eq!(
+        audio_patch::read_patch(&draft, audio_patch::Read::Drafts),
+        Ok(audio_core::Patch::new(Vec::new(), Vec::new()).expect("an empty patch")),
         "a draft its reader reads opened for drafts"
     );
     for format in RenderFormat::ALL {

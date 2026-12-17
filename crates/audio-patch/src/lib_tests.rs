@@ -43,28 +43,33 @@ fn connection(from: u32, outlet: usize, to: u32, inlet: u16) -> Connection {
     }
 }
 
-#[test]
-fn reads_the_specification_example() {
+/// The patch [`EXAMPLE`] holds, built apart from the reader.
+fn example_patch() -> Result<Patch, PatchError> {
     let mut params = BTreeMap::new();
     let _: Option<f64> = params.insert(String::from("frequency"), 440.0_f64);
+    Patch::new(
+        vec![
+            Node {
+                id: NodeId(1),
+                kind: String::from("osc~"),
+                params,
+            },
+            Node {
+                id: NodeId(2),
+                kind: String::from("dac~"),
+                params: BTreeMap::new(),
+            },
+        ],
+        vec![connection(1, 0, 2, 0), connection(1, 0, 2, 1)],
+    )
+    .map_err(PatchError::Patch)
+}
+
+#[test]
+fn reads_the_specification_example() {
     assert_eq!(
         parse_patch(EXAMPLE),
-        Patch::new(
-            vec![
-                Node {
-                    id: NodeId(1),
-                    kind: String::from("osc~"),
-                    params
-                },
-                Node {
-                    id: NodeId(2),
-                    kind: String::from("dac~"),
-                    params: BTreeMap::new()
-                },
-            ],
-            vec![connection(1, 0, 2, 0), connection(1, 0, 2, 1)],
-        )
-        .map_err(PatchError::Patch),
+        example_patch(),
         "the example of spec/patch-format.md"
     );
 }
@@ -388,7 +393,13 @@ fn reads_a_draft_only_when_opened_for_drafts() {
         read_patch(DRAFT_EXAMPLE, Read::Drafts),
         parse_patch(EXAMPLE)
     );
-    assert!(parse_patch(EXAMPLE).is_ok(), "the example is a patch");
+    // The patch itself (finding C29 of the deep review of the event delivery): both readers
+    // could otherwise agree on an error.
+    assert_eq!(
+        parse_patch(EXAMPLE),
+        example_patch(),
+        "the example is its patch"
+    );
     // Opened for drafts, the released format reads as it does otherwise.
     assert_eq!(read_patch(EXAMPLE, Read::Drafts), parse_patch(EXAMPLE));
 }

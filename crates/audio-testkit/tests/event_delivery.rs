@@ -1433,6 +1433,29 @@ mod tests {
                 host(15_u64.saturating_mul(scale), 0, 0),
             ]
         };
+        // The counts the doc states, exactly (finding C50 of the deep review of the event
+        // delivery), in the reference the law holds the plan to, at both blocks: seven
+        // deferred from frame 3 and five from frame 15, each frame's backlog, none overloaded.
+        // The report counts each deferral, an event deferred again counted again: frames 4
+        // to 10 deliver one a frame of the seven, deferring the rest, 7 + 6 + ... + 1 = 28,
+        // and frames 16 to 20 the five, 5 + 4 + ... + 1 = 15: 43.
+        let limit = Limit {
+            capacity: 1,
+            overflow: Overflow::Defer,
+            deferral: 8,
+            backlog: 8,
+            one_per_inlet: true,
+        };
+        for (scale, frames_a_block) in [(1_u64, 16_u64), (2, 32)] {
+            let block = NonZeroU64::new(frames_a_block).expect("a block");
+            let frames = frames_a_block.saturating_mul(3);
+            let trace = limited(&boxes, &at(scale), frames, block, Some(limit)).expect("a render");
+            assert_eq!(
+                (trace.deferred, trace.overloaded),
+                (28 + 15, 0),
+                "seven and five deferred, none overloaded, at {frames_a_block} frames a block"
+            );
+        }
         let shown_16 = law::<Binary64, 16>(&(boxes.clone(), at(1), 1, false, Some(8)), AT_FRAMES)
             .expect("as the reference");
         let shown_32 = law::<Binary64, 32>(&(boxes, at(2), 1, false, Some(8)), AT_FRAMES)

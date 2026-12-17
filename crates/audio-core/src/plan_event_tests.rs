@@ -873,7 +873,12 @@ fn overloads_what_sends_past_the_pending_room() {
     // No room at all: the host's event refused.
     delivery(&mut plan).pending = Bounded::with_room(0).expect("a room");
     let _rendered: (Vec<f64>, usize) = render(&mut plan, &[], &[host(0, 1, 0, 1.0)]);
-    assert_eq!(plan.event_report().refused, 1);
+    // The whole report (finding C50 of the deep review of the event delivery): the two
+    // overloads of the first block kept, the host's event refused, never late as well.
+    assert_eq!(
+        plan.event_report(),
+        report(|counted| (counted.overloaded, counted.refused) = (2, 1))
+    );
 }
 
 #[test]
@@ -2045,13 +2050,19 @@ fn places_an_answer_among_its_cause_s_afresh_at_every_block() {
     // of the host's event at the second block is its cause's first send, as at the first.
     let mut plan = plan(Delivery::default());
     let block = u64::try_from(BLOCK_SIZE).expect("a block");
-    let first = "items: [Entry { parent: None, step: Host(0), depth: 0 }, \
-                 Entry { parent: Some(0), step: Sent(0, 0), depth: 1 }]";
+    // The arena's whole list of entries, exactly (finding C50 of the deep review of the event
+    // delivery), its room, a size the plan computes, left out.
+    let first = "Arena { entries: Bounded { items: [Entry { parent: None, step: Host(0), \
+                 depth: 0 }, Entry { parent: Some(0), step: Sent(0, 0), depth: 1 }]";
     for frame in [0, block] {
         let (_samples, given) = render(&mut plan, &[], &[host(frame, 1, 0, 1.0)]);
         assert_eq!(given, 1, "the host's event taken");
         let arena = alloc::format!("{:?}", delivery(&mut plan).arena);
-        assert!(arena.contains(first), "at frame {frame}: {arena}");
+        assert_eq!(
+            arena.split(", room: ").next(),
+            Some(first),
+            "at frame {frame}: {arena}"
+        );
     }
 }
 
@@ -2168,14 +2179,22 @@ fn routes_only_what_was_sent_through_the_outbox_it_lent() {
         0.0_f64.to_bits(),
         "nothing sent: {by_assignment:?}"
     );
-    assert_eq!(by_assignment.stopped, 0, "nothing refused");
+    // The whole report (finding C50 of the deep review of the event delivery): the box sends
+    // one event of its own a frame down one cable, the sink none, so a worst case of 1 and a
+    // capacity of 1, and nothing deferred, dropped, overloaded, refused, late or stopped.
+    let quiet = EventReport {
+        capacity: 1,
+        worst_case: 1,
+        ..EventReport::default()
+    };
+    assert_eq!(by_assignment, quiet, "nothing refused");
     let (swapped, by_swap) = heard_past_a_replaced_outbox::<true>();
     assert_eq!(
         swapped.to_bits(),
         1.0_f64.to_bits(),
         "the one lawful send: {by_swap:?}"
     );
-    assert_eq!(by_swap.stopped, 0, "nothing refused");
+    assert_eq!(by_swap, quiet, "nothing refused");
 }
 
 /// A box answering the event it receives with one send its contract forbids, of the kind
