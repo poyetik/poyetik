@@ -192,8 +192,9 @@ const fn default_ignorable(character: char) -> bool {
 /// Its code fixes the fields after it in a description (`spec/box-contract.md`, section 4).
 /// A description declares an audio signal alone, with no field; a later minor version adds a
 /// kind, every other code being refused: [`RESERVED_PORT_KINDS`] as reserved, the others as
-/// unknown. A built-in box also has event ports, which a description declares once their
-/// payloads are defined (#12 step 16).
+/// unknown. A box type built into the engine may have event ports (none of the registry's
+/// does yet, held by `audio-boxes`'s guard beside its `Kind`), which a description declares
+/// once their payloads are defined (#12 step 16).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PortKind {
@@ -221,8 +222,8 @@ impl fmt::Display for PortKind {
 /// for exact integers, a 64-bit integer per frame whose arithmetic wraps (decision 25,
 /// "Every built-in box opens into its definition"), defined with its leaves by #12 step 19,
 /// and 4 for physical ports, an effort and a flow or waves in a typed domain (decision 3,
-/// "Physical cables"), defined by #12 step 26, and 5 for events, a built-in box's
-/// [`PortKind::Event`], whose payloads #12 step 16 defines.
+/// "Physical cables"), defined by #12 step 26, and 5 for events, [`PortKind::Event`], which a
+/// box type built into the engine may have, whose payloads #12 step 16 defines.
 pub const RESERVED_PORT_KINDS: &[u8] = &[1, 2, 3, 4, 5];
 
 /// The codes of an instantaneous response reserved for a later minor version of the box

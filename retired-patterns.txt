@@ -193,3 +193,6 @@ retire `applies its changes (decision 4` -- the event quantum is the grid of the
 retire `or past the room a block reserves for them` -- a host event the quota accepts past the room is an overload, an engine limit, never refused as the host's fault (finding C23 of the deep review of the event delivery)
 retire `host events come first, then box events` -- the events deferred into a frame come before its host events (finding C19 of the deep review of the event delivery)
 retire `delivered first at its frame |` -- the events deferred into a frame come before its host events (finding C19 of the deep review of the event delivery)
+retire `built-in boxes have` -- a box type built into the engine may have event ports, and none of the registry's does yet (finding C84 of the deep review of block 4 part 3)
+retire `A built-in box also has event ports` -- a box type built into the engine may have event ports, and none of the registry's does yet (finding C84 of the deep review of block 4 part 3)
+retire `events, a built-in box's` -- a box type built into the engine may have event ports, and none of the registry's does yet (finding C65 of the deep review of the event delivery)

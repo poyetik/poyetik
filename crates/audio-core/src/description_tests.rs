@@ -272,7 +272,8 @@ fn refuses_any_byte_after_the_last() {
 /// inlet and on an outlet as reserved, not as unknown (decided 2026-11-25: code 1 waits for
 /// #12 step 19, code 2 for #12 step 42; decided 2026-11-28: code 3, exact integers, waits for
 /// #12 step 19; decided 2026-11-30: code 4, physical ports, waits for #12 step 26; decided
-/// 2026-12-13: code 5, events, which built-in boxes have, waits for its payloads, #12 step 16).
+/// 2026-12-13: code 5, events, which a box type built into the engine may have, waits for its
+/// payloads, #12 step 16).
 #[test]
 fn refuses_the_port_kinds_a_later_version_defines_as_reserved() {
     assert_eq!(
