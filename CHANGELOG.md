@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The playground builds and serves its page with Vite 8.3.7, the release that fixes the remote code execution of a development server exposed to the network (GHSA-p4f5-76q4-ffq7, critical, Vite 8.3.0 to 8.3.6); no script or configuration of the playground serves it beyond localhost, and `pnpm audit` refused every check while the lock held 8.3.6. Vite brings rolldown 1.2.19 with it.
+
 ## [0.40.2] - 2026-12-16
 
 ## [0.40.1] - 2026-12-16
