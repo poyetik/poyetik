@@ -177,6 +177,7 @@ const INVALID_CORPUS: readonly (readonly [string, string])[] = [
   ["rate-denominator-0", "<name>: rate is not a reduced rate from 1 to 1000 images per second"],
   ["rate-not-a-pair", "<name>: rate is not a pair of numbers"],
   ["rate-not-reduced", "<name>: rate is not a reduced rate from 1 to 1000 images per second"],
+  ["shutter-field", "<name>: unknown field shutter"],
   ["side-above-a-full-square", "<name>: square.side is above 65536, a square taller than the image"],
   ["side-negative-zero", "<name>: square.side is negative zero, which an unsigned integer refuses"],
   ["square-as-an-array", "<name>: square is not an object"],

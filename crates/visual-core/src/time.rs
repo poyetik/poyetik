@@ -169,7 +169,9 @@ impl Shutter {
         denominator: NonZeroU32::MIN,
     };
 
-    /// Half open (film's 180°): the editing and offline preset.
+    /// Half open (film's 180°): the editing and offline preset `spec/visual-design.md` decides
+    /// (section 11), which no tool applies yet: every render is closed until an output exposes
+    /// the shutter (#35 step 30), and a box that renders its instant alone refuses it.
     pub const HALF: Self = Self {
         numerator: 1,
         denominator: NonZeroU32::MIN.saturating_add(1),

@@ -677,7 +677,7 @@ pub(crate) const UNTRACKED_CODE: (&str, &str) = (
      conformance/test-matrix.json spec/box-contract.md spec/measurement-vectors.json spec/benchmark-baseline.json spec/safe-message-vectors.json \
      spec/render-hash-vectors.json conformance/cases/ conformance/patches/ conformance/live.json \
      conformance/live-references.json conformance/invalid/live/ spec/image-hash-vectors.json \
-     conformance/visual/test-matrix.json conformance/visual/ bindings/visual-wasm/benchmarks/suite.ts \
+     conformance/visual/test-matrix.json spec/visual-design.md conformance/visual/ bindings/visual-wasm/benchmarks/suite.ts \
      conformance/visual/display.json spec/benchmarks.md spec/gpu-time-baseline.txt spec/gpu-time-runs.txt \
      spec/exp-ln-vectors.json spec/limited-settling-vectors.json conformance/ \
      bindings/audio-wasm/ts/blocks.ts .githooks/ .github/workflows/quality.yml \

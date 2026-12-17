@@ -42,6 +42,8 @@ The hash is written as 64 lowercase hexadecimal digits, the first byte of the di
 
 The tag names the version of the scheme. Any change to the hashed bytes (their order, a field, a width, the hash function) takes a new tag (`image-hash/2`, …), never reused, and changes every reference hash, with a commit that says why. An image hash is only compared with a hash of the same version.
 
+Version 1 records no shutter (`spec/visual-design.md`, section 11): every sequence it hashes is closed, since the visual library refuses an open shutter over a box that renders its instant alone, and every box so far does. Whether the render context's shutter enters the header is decided with the next version (#35 step 22).
+
 ## Worked example
 
 The vector `one-pixel-white` of `image-hash-vectors.json`: 30000/1001 images per second, 1 × 1 pixel, encoding 1, one image whose pixel is opaque white.

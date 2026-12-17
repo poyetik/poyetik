@@ -1,6 +1,8 @@
 //! The log of the images a live host shows (`spec/visual-design.md`, section 11): the instant of
 //! each, in the order shown, so that an offline render of a live session gives the same images,
-//! bit for bit, whatever the host's clock did (drops, repeats, seeks).
+//! bit for bit, whatever the host's clock did (drops, repeats, seeks). It holds the images of
+//! an output's grid only, as runs of image indices: an image an event triggers at an instant off
+//! every grid is logged from #35 step 25, which extends it.
 
 use alloc::collections::TryReserveError;
 use alloc::vec::Vec;
@@ -9,6 +11,9 @@ use visual_core::{ImageIndex, Instant, RenderContext};
 
 /// Images shown one after the other: every image from `first` to `last`, consecutive, at its
 /// context's rate and under its shutter, under one setup.
+///
+/// A run holds images of its context's grid only, each at the instant of its index
+/// ([`Instant::of_image`]); an instant off the grid has no run (#35 step 25).
 ///
 /// A run, not an instant per image, so that a session showing every image in turn, the common
 /// case, is one entry however long it lasts; a dropped, held, repeated or sought image starts the

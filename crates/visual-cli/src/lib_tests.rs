@@ -1472,6 +1472,10 @@ const INVALID_CORPUS: &[(&str, &str)] = &[
         "rate: invalid image rate 120/2: a reduced fraction from 1 to 1000 images per second is required",
     ),
     (
+        "shutter-field",
+        "unknown field `shutter`, expected one of `rate`, `width`, `height`, `first`, `images`, `square` at line 7 column 11",
+    ),
+    (
         "side-above-a-full-square",
         "square: side: invalid square side 65537: at most 65536, a square as tall as the image (a side is in 65536ths of the image height)",
     ),

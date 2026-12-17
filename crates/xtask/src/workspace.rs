@@ -571,6 +571,7 @@ pub const RUST_CRATES: [RustCrate; 22] = [
         test_data: &[
             "conformance/test-matrix.json",
             "conformance/visual/test-matrix.json",
+            "spec/visual-design.md",
         ],
         roles: &[CrateRole::VisualLibraryTests, CrateRole::SharedTests],
         workspace: CargoWorkspace::Root,
