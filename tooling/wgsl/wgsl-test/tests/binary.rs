@@ -196,6 +196,48 @@ mod tests {
     }
 
     #[test]
+    fn validates_every_fixture_its_tier_declared_but_the_two_invalid_on_purpose() {
+        // Finding L4-2 of the light review of the fixes of the fourth catch-up deep review
+        // of the WGSL trains: two seeds of the fuzz corpus declared no tier, which only the
+        // full check's shader step refused. Every fixture is read here, so that a file added
+        // without its tier fails the crate's own tests.
+        let invalid = ["endless.wgsl", "invalid.wgsl"];
+        let mut names: Vec<String> = std::fs::read_dir(fixtures())
+            .expect("the fixtures")
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .into_string()
+                    .expect("a UTF-8 name")
+            })
+            .filter(|name| {
+                std::path::Path::new(name)
+                    .extension()
+                    .is_some_and(|extension| extension == "wgsl")
+            })
+            .collect();
+        names.sort();
+        for seed in [
+            "let-chain.wgsl",
+            "nested-index.wgsl",
+            "valid.wgsl",
+            "xid-word.wgsl",
+        ] {
+            assert!(
+                names.iter().any(|name| name == seed),
+                "{seed} read: {names:?}"
+            );
+        }
+        for name in &names {
+            let (code, out, err) = binary(&["validate", name]);
+            assert!(!out.contains(": tier: "), "{name} declares its tier: {out}");
+            let refused = invalid.contains(&name.as_str());
+            assert_eq!(code, Some(i32::from(refused)), "{name}: {out}{err}");
+        }
+    }
+
+    #[test]
     fn prints_its_usage_and_refuses_a_usage_error_with_code_2() {
         let (code, out, err) = binary(&["help"]);
         assert_eq!((code, err.as_str()), (Some(0_i32), ""), "help succeeds");
