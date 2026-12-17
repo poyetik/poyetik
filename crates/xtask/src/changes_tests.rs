@@ -5142,3 +5142,39 @@ fn runs_every_untracked_listing_within_half_a_message() {
         .collect();
     assert_eq!(over, Vec::<&&str>::new(), "every listing within the bound");
 }
+
+#[test]
+fn voids_a_proof_record_of_the_wgsl_tools_when_their_copy_changed_since() {
+    // Finding V7 of the light review of WGSL train A's post-review changes: a change to the
+    // WGSL tools' vendored copy reaches their crates (`Widening::Vendored`), so that a proof
+    // record made before it no longer proves them, and their mutants run; one made after it
+    // still does.
+    let change = one_line_change("tooling/wgsl/vendor/wgpu-hal/src/metal/mod.rs");
+    let wgsl = crate::apart_mutants_command(crate::ApartWorkspace::Wgsl).line();
+    let run = |since_commit: &str| {
+        let mut fake = proven_fake(&proof_record(PROVEN[2]), since_commit);
+        drop(
+            fake.files
+                .insert(diff_since(PROVEN[2]), format!("{}{change}", since_base())),
+        );
+        drop(fake.files.insert(
+            format!("{}/mutants.out/unviable.txt", crate::WGSL_MUTANTS_OUT),
+            String::new(),
+        ));
+        let said = mutate_changes(&mut fake);
+        (
+            said.contains(&proven_line("wgsl-test")),
+            fake.ran.contains(&wgsl),
+        )
+    };
+    assert_eq!(
+        run(""),
+        (true, false),
+        "changed before the record: proven by it, not mutated again"
+    );
+    assert_eq!(
+        run(&change),
+        (false, true),
+        "changed since the record: no longer proven, its workspace mutated whole"
+    );
+}
