@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.40.3] - 2026-12-17
+
 ### Security
 
 - The playground builds and serves its page with Vite 8.3.7, the release that fixes the remote code execution of a development server exposed to the network (GHSA-p4f5-76q4-ffq7, critical, Vite 8.3.0 to 8.3.6); no script or configuration of the playground serves it beyond localhost, and `pnpm audit` refused every check while the lock held 8.3.6. The faulty code is in rolldown, fixed in 1.2.17: every copy of rolldown, the one under the playground's Vite and the one under the roadmap's Astro, whose `astro dev` serves through Vite too, is 1.2.19; the roadmap's `@astrojs/check` keeps `@emnapi/runtime` 1.11.3 beside the 2.0 beta that rolldown's WebAssembly binding brings, the two versions mixed in it crashing `astro check`.
