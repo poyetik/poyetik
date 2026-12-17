@@ -7,6 +7,7 @@
 
 import { DETECTORS, LOOKAHEAD_MS } from "./inputs.ts";
 import { framesOf, limitedPlan, needMargin, type Detector } from "./limited.ts";
+import { cablesOf, type Cables, type Sine } from "./signal.ts";
 
 /** The scheme the file names. */
 export const SCHEME = "limited-settling/1";
@@ -40,6 +41,8 @@ export interface SettlingInput {
   readonly amplitude: number;
   /** The sine's phase at frame 0, in radians. */
   readonly phase: number;
+  /** How many full-scale sines it is summed from, one per cable, its amplitude their count; absent for one sine. */
+  readonly cables?: Cables;
   /** The frames rendered. */
   readonly frames: number;
 }
@@ -106,7 +109,8 @@ export function kindOf(refusal: string): RefusalKind {
 /** The oracle's plan of `input`, as the file writes it: the plan's fields, or its refusal's kind. */
 export function planOf(input: SettlingInput): SettlingPlan {
   const output = { mode: "protected", lookahead: input.lookahead_ms, detector: input.detector } as const;
-  const plan = limitedPlan(output, input.rate, input.frames, { frequency: input.frequency, amplitude: input.amplitude, phase: input.phase }, needMargin(output, input.rate));
+  const sine: Sine = input.cables === undefined ? { frequency: input.frequency, amplitude: input.amplitude, phase: input.phase } : { frequency: input.frequency, phase: input.phase, cables: input.cables };
+  const plan = limitedPlan(output, input.rate, input.frames, sine, needMargin(output, input.rate));
   if (typeof plan === "string") {
     return { refused: kindOf(plan) };
   }
@@ -137,8 +141,10 @@ function inTurn<T>(values: readonly [T, ...T[]], index: number): T {
  * through the mastering detector, at 0.90625, the steady sine needing one, where the held need's
  * excess weighs most (the lookahead longest); and at 44.1 kHz, 1.5 ms through the precise
  * detector, at 0.875, the steady sine needing none, and at 0.884765625, the steady sine needing a
- * little; then one refusal of each kind, and a case whose slow stage decides a start past its end,
- * at fixed frames.
+ * little; then a sine summed from four cables at the conformance case's parameters (48 kHz,
+ * 1.5 ms through the precise detector, 1 kHz, phase 0), whose plan takes the sum's bound; then
+ * one refusal of each kind, and a case whose slow stage decides a start past its end, at fixed
+ * frames.
  */
 export function chosen(rates: readonly number[]): readonly Chosen[] {
   const cases: Chosen[] = [];
@@ -196,6 +202,11 @@ export function chosen(rates: readonly number[]): readonly Chosen[] {
     {
       name: "44100-precise-slow-release-above-steady-from-its-peak-1.5ms",
       input: { rate: 44_100, detector: "precise", lookahead_ms: 1.5, frequency: 1000, amplitude: 0.884765625, phase: Math.PI / 2 },
+      frames: undefined,
+    },
+    {
+      name: "48000-precise-from-4-cables-1.5ms",
+      input: { rate: 48_000, detector: "precise", lookahead_ms: 1.5, frequency: 1000, amplitude: 4, phase: 0, cables: cablesOf(4) },
       frames: undefined,
     },
     refused("refused-dc", 48_000, 1, 0, 4000),

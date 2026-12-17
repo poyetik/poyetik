@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
+import { limitedPlan, needMargin } from "../src/limited.ts";
 import { PROBE, REFUSALS, REFUSAL_KINDS, SCHEME, TAIL, asRecord, chosen, kindOf, matrixRates, planOf, readVectors, settlingVectors, vectorOf, vectorsText, type Chosen, type SettlingInput, type SettlingPlan } from "../src/settling.ts";
+import { cablesOf, type Sine } from "../src/signal.ts";
 
 /** The rates of the test matrix, as literals (`conformance/test-matrix.json`, read whole by the vectors' test). */
 const RATES = [8000, 11_025, 16_000, 22_050, 44_100, 48_000, 96_000, 384_000];
@@ -22,16 +24,39 @@ function input48k(frequency: number, amplitude: number, phase: number, frames: n
 }
 
 describe("the limited-settling vectors' generator", () => {
-  test("chooses three sines per rate and detector, the five slow releases, then one refusal of each kind and one ending before it settles, each named once", () => {
+  test("chooses the conformance case's sum of four cables, its amplitude their count", () => {
+    expect(named("48000-precise-from-4-cables-1.5ms").input).toStrictEqual({ rate: 48_000, detector: "precise", lookahead_ms: 1.5, frequency: 1000, amplitude: 4, phase: 0, cables: 4 });
+  });
+
+  test("plans a sine summed from cables with the sum's bound, one of its amplitude with one sine's", () => {
+    const single = { rate: 48_000, detector: "precise", lookahead_ms: 1.5, frequency: 1000, amplitude: 4, phase: 0, frames: 4800 } as const;
+    const output = { mode: "protected", lookahead: 1.5, detector: "precise" } as const;
+    const plan = (sine: Sine): unknown => {
+      const planned = limitedPlan(output, 48_000, 4800, sine, needMargin(output, 48_000));
+      if (typeof planned === "string") {
+        return planned;
+      }
+      const { start, latency, frequency, within, onset, steady, allowances } = planned;
+      return { start, latency, frequency, within, onset, steady, allowances };
+    };
+    const summed = planOf({ ...single, cables: cablesOf(4) });
+    expect(summed).toStrictEqual(plan({ frequency: 1000, phase: 0, cables: cablesOf(4) }));
+    expect(planOf(single)).toStrictEqual(plan({ frequency: 1000, amplitude: 4, phase: 0 }));
+    // The sum's bound is wider: its allowances differ, its start does not.
+    expect(summed).not.toStrictEqual(planOf(single));
+  });
+
+  test("chooses three sines per rate and detector, the five slow releases, a sum of cables, then one refusal of each kind and one ending before it settles, each named once", () => {
     const all = chosen(RATES);
-    expect(all).toHaveLength(RATES.length * 3 * 3 + 5 + 6);
+    expect(all).toHaveLength(RATES.length * 3 * 3 + 5 + 1 + 6);
     expect(BY_NAME.size).toBe(all.length);
-    expect(all.slice(-11).map((choice) => [choice.name, choice.frames])).toStrictEqual([
+    expect(all.slice(-12).map((choice) => [choice.name, choice.frames])).toStrictEqual([
       ["48000-standard-slow-release-from-its-peak-1.5ms", undefined],
       ["48000-standard-slow-release-above-steady-from-its-peak-1.5ms", undefined],
       ["8000-mastering-slow-release-above-steady-from-its-peak-5ms", undefined],
       ["44100-precise-slow-release-from-its-peak-1.5ms", undefined],
       ["44100-precise-slow-release-above-steady-from-its-peak-1.5ms", undefined],
+      ["48000-precise-from-4-cables-1.5ms", undefined],
       ["refused-dc", 4000],
       ["refused-nyquist", 4000],
       ["refused-period", 4000],
@@ -191,7 +216,7 @@ describe("the limited-settling vectors' generator", () => {
 
   // Each plan scans the under-read and conditions a fit, the bisection of a slow release up to
   // twenty of them: slow under Stryker's instrumentation, given its time.
-  test("writes, for one rate, its nine cases, the five slow releases and the six refusals, each planned by the oracle and read back as written", () => {
+  test("writes, for one rate, its nine cases, the five slow releases, the sum of cables and the six refusals, each planned by the oracle and read back as written", () => {
     const vectors = readVectors(settlingVectors({ sample_rates: [8000] }));
     const names = vectors.map((vector): unknown => (typeof vector === "object" && vector !== null ? Reflect.get(vector, "name") : undefined));
     expect(names).toStrictEqual([
@@ -209,6 +234,7 @@ describe("the limited-settling vectors' generator", () => {
       "8000-mastering-slow-release-above-steady-from-its-peak-5ms",
       "44100-precise-slow-release-from-its-peak-1.5ms",
       "44100-precise-slow-release-above-steady-from-its-peak-1.5ms",
+      "48000-precise-from-4-cables-1.5ms",
       "refused-dc",
       "refused-nyquist",
       "refused-period",

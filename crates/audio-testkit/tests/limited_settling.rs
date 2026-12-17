@@ -26,6 +26,11 @@
 //! `|A|·2^-48` in every format (`sineErrorBound`, which counts the oracle's own reference
 //! computed the same way), holds.
 //!
+//! A vector of a sine summed from `cables` (its `amplitude` their count) is fed as one sine
+//! of that amplitude: its error is within one sine's bound, below the sum's, which its plan's
+//! allowances count, so the check stays sound, if looser than for a real sum; the engine's
+//! sum itself is held by the conformance corpus, whose case it plans.
+//!
 //! # Its law and its control
 //!
 //! For each vector and format, the frame from which every sample holds (`settled`: the frame
@@ -156,6 +161,14 @@ mod tests {
                     amplitude: number(input, "amplitude"),
                     phase: number(input, "phase"),
                 };
+                if let Some(cables) = input.get("cables") {
+                    assert_eq!(
+                        cables.as_f64().map(f64::to_bits),
+                        Some(case.amplitude.to_bits()),
+                        "{}: a sum's amplitude is its cables' count",
+                        case.name
+                    );
+                }
                 (case, vector["plan"].clone())
             })
             .collect()

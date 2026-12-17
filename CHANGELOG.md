@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The limited-settling vectors hold a sine summed from cables (`cables`, its `amplitude` their count), at the conformance case's parameters: the oracle plans it with the sum's bound, and `audio-testkit`'s `limited_plans` derives its plan again in Rust (`summed_sine_error_bound`).
 - `audio_testkit::first_difference`: the first index at which two sequences of bits differ, with the value of each there (`None` past the end of the shorter), so that a failing comparison of two renders shows the sample that diverged rather than the whole of either (`audio-host`'s renders at every engine block).
 
 ### Fixed

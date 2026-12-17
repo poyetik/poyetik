@@ -2851,6 +2851,44 @@
       }
     },
     {
+      "name": "48000-precise-from-4-cables-1.5ms",
+      "input": {
+        "rate": 48000,
+        "detector": "precise",
+        "lookahead_ms": 1.5,
+        "frequency": 1000,
+        "amplitude": 4,
+        "phase": 0,
+        "cables": 4,
+        "frames": 4271
+      },
+      "plan": {
+        "start": 175,
+        "latency": 88,
+        "frequency": 1000,
+        "within": {
+          "lowest": 0.883980973187571,
+          "highest": 0.8854038613304268
+        },
+        "onset": 0.7785121814906708,
+        "steady": 0.7790047567031072,
+        "allowances": {
+          "binary64": {
+            "below": 3.2385406197691696e-10,
+            "above": 3.2180730680543293e-10
+          },
+          "binary64-as-binary32": {
+            "below": 1.5847678029315156e-7,
+            "above": 5.3095989944164744e-8
+          },
+          "binary32": {
+            "below": 0.00004198443737414757,
+            "above": 0.000041773508218720466
+          }
+        }
+      }
+    },
+    {
       "name": "refused-dc",
       "input": {
         "rate": 48000,

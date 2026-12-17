@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { DETECTORS, LOOKAHEAD_MS } from "../src/inputs.ts";
 import { REFUSALS, TAIL, chosen, matrixRates, planOf, readVectors, type SettlingInput } from "../src/settling.ts";
+import { isCables } from "../src/signal.ts";
 import { upTo } from "./repository.ts";
 
 /**
@@ -90,7 +91,15 @@ function detector(json: unknown): (typeof DETECTORS)[number] {
 /** A vector's input, read as the generator writes it. */
 function inputOf(vector: unknown): SettlingInput {
   const input = field(vector, "input");
-  return { rate: num(input, "rate"), detector: detector(input), lookahead_ms: num(input, "lookahead_ms"), frequency: num(input, "frequency"), amplitude: num(input, "amplitude"), phase: num(input, "phase"), frames: num(input, "frames") };
+  const read = { rate: num(input, "rate"), detector: detector(input), lookahead_ms: num(input, "lookahead_ms"), frequency: num(input, "frequency"), amplitude: num(input, "amplitude"), phase: num(input, "phase") };
+  const cables = field(input, "cables");
+  if (cables === undefined) {
+    return { ...read, frames: num(input, "frames") };
+  }
+  if (!isCables(cables)) {
+    throw new TypeError("a count of cables out of the parser's range");
+  }
+  return { ...read, cables, frames: num(input, "frames") };
 }
 
 describe("the shared limited-settling vectors", { timeout: 60_000 }, () => {

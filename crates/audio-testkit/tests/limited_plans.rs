@@ -248,6 +248,9 @@ mod tests {
         amplitude: f64,
         /// In radians, at frame 0.
         phase: f64,
+        /// How many full-scale sines it is summed from, its amplitude their count; `None`
+        /// for one sine.
+        cables: Option<f64>,
         /// The case's frames.
         frames: f64,
     }
@@ -525,6 +528,46 @@ mod tests {
         }
     }
 
+    /// The bound of the error of a sum of `cables` full-scale sines in the precision of
+    /// `format` (the oracle's `summedSineErrorBound`): each cable's error, the additions'
+    /// `u·(1 + e)·(3 + 4 + … + k)` in any order of two-input additions, and, given as
+    /// binary32, the sum's rounding at delivery.
+    fn summed_sine_error_bound(cables: f64, frames: f64, format: Format) -> f64 {
+        let accumulated =
+            TAU * frames * libm::pow(2.0_f64, -52.0_f64) + libm::pow(2.0_f64, -48.0_f64);
+        let (cable, unit) = if format == Format::Binary32 {
+            (
+                libm::pow(2.0_f64, -22.0_f64)
+                    + libm::pow(2.0_f64, -25.0_f64)
+                    + libm::pow(2.0_f64, -33.0_f64)
+                    + accumulated,
+                libm::pow(2.0_f64, -24.0_f64),
+            )
+        } else {
+            (
+                libm::pow(2.0_f64, -54.0_f64) + accumulated,
+                libm::pow(2.0_f64, -53.0_f64),
+            )
+        };
+        // 3 + 4 + … + k: the sum 1 + 2 + … + k less 1 + 2.
+        let partials = cables * (cables + 1.0_f64) / 2.0_f64 - 3.0_f64;
+        let delivered = if format == Format::Binary64AsBinary32 {
+            libm::pow(2.0_f64, libm::ceil(libm::log2(cables)) - 25.0_f64)
+        } else {
+            0.0_f64
+        };
+        cables * cable + unit * (1.0_f64 + cable) * partials + delivered
+    }
+
+    /// The bound of the error of `input`'s sine in the precision of `format`: one sine's, or
+    /// its cables' sum's.
+    fn input_error_bound(input: &Input, format: Format) -> f64 {
+        input.cables.map_or_else(
+            || sine_error_bound(input.amplitude, input.frames, format),
+            |cables| summed_sine_error_bound(cables, input.frames, format),
+        )
+    }
+
     /// Whether `value` is a binary32 value, a normal one or zero: its significand fits 24
     /// bits and its exponent binary32's normal range.
     fn is_binary32(value: f64) -> bool {
@@ -568,7 +611,7 @@ mod tests {
         let summed = ((roundings + 1.0_f64) * format.computing_unit() + narrowed) * spreading
             + response
             + coefficients;
-        spreading * sine_error_bound(magnitude, input.frames, format.computing())
+        spreading * input_error_bound(input, format.computing())
             + summed * magnitude
             + 2.0_f64 * taps * smallest
     }
@@ -726,7 +769,7 @@ mod tests {
             libm::pow(2.0_f64, -126.0_f64)
         };
         let magnitude = input.amplitude.abs();
-        let sine = sine_error_bound(magnitude, input.frames, format.computing());
+        let sine = input_error_bound(input, format.computing());
         (
             sine + magnitude * (error + margin)
                 + within.0 * (5.0_f64 * UNIT + 2.0_f64 * given)
@@ -1043,7 +1086,7 @@ mod tests {
         let error_bound = |format: Format| {
             let estimated = estimate_error(&interpolator, input, format);
             let unit = format.computing_unit();
-            let sensitivity = sine_error_bound(magnitude, input.frames, format.computing())
+            let sensitivity = input_error_bound(input, format.computing())
                 + ((libm::ceil(taps / 16.0_f64) + 5.0_f64) * unit
                     + BINARY32_UNIT
                     + (taps + 1.0_f64) * UNIT)
@@ -1284,6 +1327,15 @@ mod tests {
                         frequency: number(input, "frequency"),
                         amplitude: number(input, "amplitude"),
                         phase: number(input, "phase"),
+                        cables: input.get("cables").map(|cables| {
+                            let count = cables.as_f64().expect("a count of cables");
+                            assert_eq!(
+                                count.to_bits(),
+                                number(input, "amplitude").to_bits(),
+                                "a sum's amplitude is its cables' count"
+                            );
+                            count
+                        }),
                         frames: number(input, "frames"),
                     },
                     vector["plan"].clone(),
