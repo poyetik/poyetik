@@ -189,10 +189,15 @@ pub struct EventReport {
     /// inlet per frame until the control boundary bounds the host's events (#12 step 17), the
     /// same at every engine block, or past the room a block reserves for them.
     pub refused: u64,
-    /// The host events whose frame on the patch's grid ([`crate::EventQuantum::acting`]) is
-    /// before the block that took them, delivered at its first frame: one stamped before the
-    /// block but acting within it is delayed, not late, and one refused or overloaded is
-    /// counted as such alone. The changes applied late are [`crate::Plan::late`].
+    /// The host events that act before the block that took them, delivered at its first
+    /// frame. An event acts at its frame on the patch's grid ([`crate::EventQuantum::acting`]),
+    /// or at the frame an event given before it in the same call acts at, when that is later
+    /// (the running maximum, so that an unsorted list keeps the host's order): an event given
+    /// after one acting within or past the block is never late, whatever its own frame, and
+    /// one stamped before the block but acting within it is delayed, not late. So the count
+    /// is the same at every engine block for the events given at once. One refused or
+    /// overloaded is counted as such alone. The changes applied late are counted by another
+    /// rule, each by its own frame on the grid ([`crate::Plan::late`]).
     pub late: u64,
     /// How many times a box was stopped for a block, sending an event its contract forbids:
     /// once per box and block, so that two boxes stopped in one block count two. A send lost
@@ -746,7 +751,9 @@ pub(crate) fn cause_of(
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct HostEvent {
-    /// The absolute frame it acts at, counted from the start of the render.
+    /// The absolute frame it is stamped at, counted from the start of the render: it acts at
+    /// that frame on the patch's grid, or later, at the frame an event given before it in the
+    /// same call acts at ([`EventReport::late`]).
     pub frame: u64,
     /// The box it reaches.
     pub node: crate::NodeId,

@@ -1528,7 +1528,9 @@ fn acts_a_host_event_given_after_a_later_one_at_its_frame_in_the_order_given() {
 #[test]
 fn acts_an_event_given_after_one_past_the_block_at_that_one_s_frame_never_late() {
     // The first acts past the block, so neither is given in it; the second then acts at the
-    // first's frame, after it, and is not late.
+    // first's frame, after it, and is not late: an event counts late by the running maximum
+    // of the frames given before it in its call, never by its own frame alone
+    // (`EventReport::late`; finding C16 of the deep review of the event delivery).
     let block = u64::try_from(BLOCK_SIZE).expect("a block fits");
     let events = [host(block + 6, 1, 0, 1.0), host(10, 1, 1, 2.0)];
     assert_eq!(
@@ -2662,4 +2664,109 @@ fn refuses_the_rate_and_grid_laws_kept_cheats() {
         from_block,
         "a grid of 7 counted from each block of 16"
     );
+}
+
+#[test]
+fn counts_a_late_change_by_its_own_frame_and_a_late_event_by_the_running_maximum() {
+    // The two counters' rules on one unsorted list, given in the second block: a change or an
+    // event at the block's frame 6, then one stamped at frame 10, in the first block. Both
+    // second ones act at the first's frame, after it; the change is counted late by its own
+    // frame (`Plan::late`), the event not, by the running maximum (`EventReport::late`)
+    // (finding C16 of the deep review of the event delivery).
+    let block = u64::try_from(BLOCK_SIZE).expect("a block fits");
+    let mut plan = plan(Delivery::default());
+    let gain = plan.param(NodeId(1), "gain").expect("its parameter");
+    let _first: (Vec<f64>, usize) = render(&mut plan, &[], &[]);
+    let changes = [
+        Change::at(block + 6, gain, 2.0, None),
+        Change::at(10, gain, 3.0, None),
+    ];
+    let events = [host(block + 6, 1, 0, 1.0), host(10, 1, 1, 1.0)];
+    let _second: (Vec<f64>, usize) = render(&mut plan, &changes, &events);
+    assert_eq!(
+        (plan.late(), plan.event_report().late),
+        (1, 0),
+        "the change counted late by its own frame, the event not"
+    );
+}
+
+/// The late count of a plan of the tally at the engine block `N`, given `events` at once over
+/// three blocks.
+fn late_at<const N: usize>(events: &[HostEvent]) -> u64 {
+    let patch = Patch::new(
+        vec![node(1, "tally~"), node(2, "sink~"), node(3, "out~")],
+        vec![wire(1, 1, 2, 0), wire(2, 0, 3, 0)],
+    )
+    .expect("a valid patch");
+    let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64, N>>, N> = Plan::build_with(
+        &patch,
+        &registry(),
+        SampleRate::new(48_000).expect("a valid rate"),
+        crate::ExecutionMode::Offline,
+        Delivery::default(),
+    )
+    .expect("a valid plan");
+    let mut out = vec![[Binary64::ZERO; N]];
+    let mut rest = events;
+    for _ in 0..3_u8 {
+        let given = plan.process_with(&mut out, &[], rest).events;
+        rest = rest.get(given..).unwrap_or_default();
+    }
+    plan.event_report().late
+}
+
+/// The late count the cheat of the late events' block law gives: each event late when its own
+/// frame is before the block that took it, the block where the running maximum acts, in
+/// blocks of `block` frames.
+fn late_by_own_frame(events: &[HostEvent], block: u64) -> u64 {
+    let mut latest = 0_u64;
+    let mut late = 0_u64;
+    for event in events {
+        latest = latest.max(event.frame);
+        let start = latest.div_euclid(block).saturating_mul(block);
+        if event.frame < start {
+            late = late.saturating_add(1);
+        }
+    }
+    late
+}
+
+#[test]
+fn counts_the_late_events_given_at_once_alike_at_every_engine_block() {
+    // Unsorted host events given at once, into the tally's two inlets at distinct frames:
+    // the report's late count, by the running maximum, is the same at every engine block,
+    // none (finding C16 of the deep review of the event delivery). The kept cheat, each event
+    // late by its own frame, counts differently from one block to another in a share of the
+    // cases.
+    let mut state = Draws(0x1a7e_0016_c0de_d1ce);
+    let mut cheat = 0_u32;
+    for _ in 0..128_u8 {
+        let count = 2_u64.saturating_add(below(&mut state, 6));
+        let events: Vec<HostEvent> = (0..count)
+            .map(|place| {
+                let inlet = u16::try_from(place.checked_rem(2).unwrap_or(0)).unwrap_or(0);
+                host(below(&mut state, 192), 1, inlet, 1.0)
+            })
+            .collect();
+        for (block, late) in [
+            (16_usize, late_at::<16>(&events)),
+            (32, late_at::<32>(&events)),
+            (64, late_at::<64>(&events)),
+        ] {
+            assert_eq!(late, 0, "{events:?} at {block} frames a block");
+        }
+        let own: Vec<u64> = [16_u64, 32, 64]
+            .into_iter()
+            .map(|block| late_by_own_frame(&events, block))
+            .collect();
+        if own
+            .windows(2)
+            .any(|pair| matches!(pair, [one, other] if one != other))
+        {
+            cheat = cheat.saturating_add(1);
+        }
+    }
+    // The cheat refused, its count following the block, in at least 16 of the 128 cases (35
+    // measured on 2026-12-17).
+    assert!(cheat >= 16, "{cheat} cases of 128");
 }

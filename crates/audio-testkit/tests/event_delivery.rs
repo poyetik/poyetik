@@ -1297,7 +1297,10 @@ mod tests {
 
     /// The event law (findings C15 and C83 of the deep review of block 4 part 3): over random
     /// graphs, capacities, overflows and short deferrals, a plan renders and reports what the
-    /// reference renders and counts, late events included, at 16 frames a block and at an
+    /// reference renders and counts, and no event late (an offline render given every event at
+    /// once has none, so the law holds no late count: `audio-core`'s
+    /// `counts_the_late_events_given_at_once_alike_at_every_engine_block` does), at 16 frames
+    /// a block and at an
     /// engine block drawn from [`BLOCKS`], in a precision drawn, at a rate of the test matrix
     /// drawn and with the host's events on a grid drawn from [`QUANTA`], gridded apart from
     /// the engine. Each value of each dimension is reached by a counted share of the cases,

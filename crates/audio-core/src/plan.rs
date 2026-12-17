@@ -765,8 +765,9 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     /// How many changes were applied after the frame they act at on its patch's grid
     /// ([`EventQuantum::acting`]), each at the first frame still to be processed (decision 4
     /// of `spec/engine-design.md`, "Late events"): a change stamped before a block but acting
-    /// within it or later is delayed, not late. The host events delivered late are
-    /// [`EventReport::late`].
+    /// within it or later is delayed, not late. Each change is counted by its own frame on the
+    /// grid, even one applied at a later change's frame; the host events delivered late are
+    /// counted by another rule, the running maximum ([`EventReport::late`]).
     #[must_use]
     pub const fn late(&self) -> u64 {
         self.late
