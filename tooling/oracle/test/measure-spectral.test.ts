@@ -23,16 +23,17 @@ const UNIT = 2 ** -53;
 /*
  * The platform's mathematical functions, as V8 12.4.254.21 (Node 22.23.4's) implements them:
  * `Math.log10` and `**` are ports of fdlibm (`src/base/ieee754.cc`, `log10` and `pow`), whose
- * sources state no bound but "nearly rounded"; so each credit below is one ulp, measured at
+ * sources state no bound but "nearly rounded"; so each credit below is `2u` relative (one ulp
+ * at the least, nearly two at the most, as a result's ulp lies between `u` and `2u` of it), measured at
  * every input the tests reach (the tests "measures … at every input"), not assumed. `Math.hypot`
  * is a Torque builtin (`src/builtins/math.tq`, `MathHypot`), whose bound is derived from its
  * code and measured the same way.
  */
 
-/** The relative error credited to `Math.log10`: one ulp, at most `2u` of the result; measured where used. */
+/** The relative error credited to `Math.log10`: `2u` of the result, measured where used. */
 const LOG10_CREDIT = 2 * UNIT;
 
-/** The relative error credited to `**`: one ulp, at most `2u` of the result; measured where used. */
+/** The relative error credited to `**`: `2u` of the result, measured where used. */
 const POW_CREDIT = 2 * UNIT;
 
 /**
@@ -176,7 +177,8 @@ function spectral(samples: Float64Array): Spectral {
 /**
  * The error bounds of {@link spectral}, absolute:
  * - an amplitude: each product `x·cos θ` errs by `|x|` times the angle's error (`2π·u` for its
- *   roundings, `|fl(2π) − 2π|`) and the cosine's and the product's (`u` each); the compensated sum
+ *   roundings, `|fl(2π) − 2π|`) and the cosine's and the product's (`u` each: the cosine's and
+ *   the sine's credited, no source stating a bound, measured by #24 step 304); the compensated sum
  *   adds `2u` of its value and `N²u²` of the magnitudes; both components so, then `hypot`
  *   ({@link HYPOT_CREDIT} of the amplitude), the ×2 and the division by N exact;
  * - a coefficient: a component's error times `2/N`, a power of two, exact;
@@ -225,7 +227,11 @@ const SIGNALS: readonly Signal[] = [
  * harmonic's two `2·X/N`), each read within its error; the fit's own `K` coefficients err by `δ`
  * each, `K·δ` below the harmonic fit's residual bound, at most half of `FLOOR` of the exact
  * `peak + Σ|c|` (`measure.test.ts`, "bounds its own error by the floor, term by term"); and the
- * fit's sum and this one round `K + 2` times each, upward here within `2(K + 2)u`.
+ * fit's floor rounds `K` times (its sum of the `K` coefficients from zero, `K - 1`, the peak's
+ * addition, the product by `FLOOR`, a power of two, exact) and this cap `K + 4` times (its sum
+ * of the coefficients from the DC's, `K - 1`, the product of the unknowns by the error, the two
+ * additions, and the products by `1 + FLOOR/2` and by the rounding factor, each exact itself,
+ * `FLOOR` by a power of two), `2K + 4` in all: the `2(K + 2)u` it counts, upward.
  */
 function floorCap(read: Spectral, errors: { coefficient: number }, highest: number): number {
   const floor = 2 ** -36;
@@ -319,9 +325,9 @@ function thd(readings: Readings, amplitudes: readonly number[]): Comparison | nu
   return { difference: Math.abs(measured - expected), bound: relative * expected };
 }
 
-/** SNR: the harmonic fit's residual power against the mean square less the DC's and every harmonic's, each within its share of the bounds. */
-function snr(readings: Readings): Comparison {
-  const { levels, read, amplitudes, fundamental, errors } = readings;
+/** SNR: the harmonic fit's residual power against `read`'s mean square less its DC's power and every harmonic's, each within its share of the bounds. */
+function snr(readings: Readings, read: Spectral): Comparison {
+  const { levels, amplitudes, fundamental, errors } = readings;
   const harmonicFloor = levels.quality.floor;
   const fundamentalPower = (fundamental * fundamental) / 2;
   const allHarmonics = amplitudes.reduce((total, amplitude) => total + (amplitude * amplitude) / 2, 0);
@@ -335,6 +341,7 @@ function snr(readings: Readings): Comparison {
     harmonicFloor ** 2 +
     errors.meanSquare +
     2 * Math.abs(read.dc) * errors.dc +
+    errors.dc ** 2 +
     harmonicError +
     fundamentalError +
     residualRoundings(HIGHEST) * UNIT * read.meanSquare * SECOND_ORDER;
@@ -365,13 +372,13 @@ describe("an independent algorithm", () => {
     const powers = readings.amplitudes.reduce((total, amplitude) => total + (amplitude * amplitude) / 2, read.dc * read.dc);
     expect(powers).toBeLessThanOrEqual(read.meanSquare * SECOND_ORDER);
 
-    const levelsOf = [thdPlusN(readings, read), thd(readings, readings.amplitudes), snr(readings)];
+    const levelsOf = [thdPlusN(readings, read), thd(readings, readings.amplitudes), snr(readings, read)];
     expect(levelsOf.filter((comparison) => comparison !== null && !(comparison.difference <= comparison.bound))).toStrictEqual([]);
   });
 
   test("bites: the floors' caps refuse a doubled floor, and the comparisons a reading that kept the DC or dropped a harmonic", () => {
     // The control: the same caps and comparisons, given a floor doubled, a transform reading
-    // that forgets the DC (THD+N) or a harmonic (THD), refuse it.
+    // that forgets the DC (THD+N, SNR) or a harmonic (THD), refuse it.
     const signal = SIGNALS[1];
     if (signal === undefined) {
       throw new Error("the signal with DC and harmonics");
@@ -382,6 +389,8 @@ describe("an independent algorithm", () => {
     expect(2 * levels.quality.floor).toBeGreaterThan(floorCap(read, errors, HIGHEST));
     const withDc = thdPlusN(readings, { ...read, dc: 0 });
     expect(withDc.difference).toBeGreaterThan(withDc.bound);
+    const noiseWithDc = snr(readings, { ...read, dc: 0 });
+    expect(noiseWithDc.difference).toBeGreaterThan(noiseWithDc.bound);
     // The signal's harmonics are of orders 2, 3 and 7: the reading drops the seventh.
     const dropped = thd(readings, amplitudes.map((amplitude, index) => (index === 6 ? 0 : amplitude)));
     expect(dropped !== null && dropped.difference > dropped.bound).toBe(true);
@@ -390,7 +399,12 @@ describe("an independent algorithm", () => {
 
 /** The fixed point's `ln 10`, and the bound of its error and of a product by it with a factor below `2^10`, in units of `2^-PRECISION`. */
 const LN_10 = ln(10);
-/** The error of {@link LN_10} times a factor below `2^10`, plus the error of the logarithm it is compared with and two truncations. */
+/**
+ * The error of each test's reference, in units of `2^-PRECISION`: the logarithm's own
+ * ({@link LN_ERROR}), {@link LN_10}'s times a factor below `2^10` (the exponent of `**`; the
+ * `log10` test divides by it a logarithm below `2^10` times it, so within the same), and one
+ * truncation, the shift of the product or the quotient; one more to spare.
+ */
 const REFERENCE = (2n ** 10n + 1n) * LN_ERROR + 2n;
 
 /** `credit`, a multiple of `2^-55` (a quarter of `u`), as that multiple: exact, read from the constant the comparisons use. */
@@ -481,11 +495,11 @@ describe("the platform's functions, measured at every input the comparisons reac
   });
 
   test("measures Math.hypot within its derived credit at every amplitude the transform reads", () => {
+    // The amplitudes the comparisons use, read with no spy, the same values the spy then sees.
+    const unspied = SIGNALS.map((signal) => readingsOf(signal).amplitudes);
     const spy = vi.spyOn(Math, "hypot");
     try {
-      for (const signal of SIGNALS) {
-        readingsOf(signal);
-      }
+      expect(SIGNALS.map((signal) => readingsOf(signal).amplitudes)).toStrictEqual(unspied);
       const calls = callsOf(spy);
       // One amplitude per harmonic and signal: the positive control.
       expect(calls).toHaveLength(HIGHEST * SIGNALS.length);
