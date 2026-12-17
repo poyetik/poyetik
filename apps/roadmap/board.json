@@ -744,7 +744,7 @@
           "done": false
         },
         {
-          "title": "Pinned versions: pnpm is not checked against packageManager, @types/node is not tied to the Node floor, the target list is typed twice, and the README retypes the pinned tool versions; tie each to its source with a test. Decide and record the remaining hardening options (build-script bans, strict dependency builds (pnpm's strictDepBuilds needs no pnpm newer than the pinned 10.18.3), cargo-deny's bans of executables and interpreted scripts in build code (the third-party build scripts and procedural macros are reviewed since #34, build-time-code.txt, but refused only once xtask's own tree has built and the static steps have run, and in CI beside the parts that build: whether the gate runs first in the order and the CI build jobs wait for it), the provenance of npm packages (pnpm's trust policy, which needs a pnpm newer than the pinned 10.18.3), pnpm's blockExoticSubdeps, a hardened CI runner such as harden-runner, workflow static analysis (zizmor or actionlint), repository rules, Dependabot for the pins)",
+          "title": "Pinned versions: pnpm is not checked against packageManager, @types/node is not tied to the Node floor, the target list is typed twice, and the README retypes the pinned tool versions; tie each to its source with a test. Decide and record the remaining hardening options (build-script bans, strict dependency builds (pnpm's strictDepBuilds needs no pnpm newer than the pinned 10.18.3), cargo-deny's bans of executables and interpreted scripts in build code (the third-party build scripts and procedural macros are reviewed since #34, build-time-code.txt, but refused only once xtask's own tree has built and the static steps have run, and in CI beside the parts that build: whether the gate runs first in the order and the CI build jobs wait for it), the provenance of npm packages (pnpm's trust policy, which needs pnpm 10.21 or newer, past the pinned 10.18.3), pnpm's blockExoticSubdeps (pnpm 10.26 or newer), a hardened CI runner such as harden-runner, workflow static analysis (zizmor or actionlint), repository rules, Dependabot for the pins)",
           "done": false
         },
         {
@@ -2284,7 +2284,7 @@
           "done": false
         },
         {
-          "title": "Exact evaluation, by closed form at any frame and by incremental integer step, with the law that the closed form at frame n equals n steps, bit for bit, for every segment kind: a property test over random segments and frames, and the corners",
+          "title": "Exact evaluation, by closed form at any frame, and at an instant by decision 19's rule (the nearest frame of the time map's own rate, a tie to the later, so that every reader of an instant reads the same frame; its tie fixture: 80 images/s at 44.1 kHz puts image 2 at frame 1102.5, read as 1103), and by incremental integer step, with the law that the closed form at frame n equals n steps, bit for bit, for every segment kind: a property test over random segments and frames, and the corners",
           "done": false
         },
         {
