@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
 use core::hint::black_box;
 use std::sync::{Barrier, BarrierWaitResult};
 
@@ -200,4 +202,69 @@ fn counts_per_thread() {
         );
     });
     assert!(here < 2_000, "this thread's heap operations: {here}");
+}
+
+/// Every read of an allocation's capacity `clippy.toml` bans, each under its own reviewed
+/// expectation, so that an entry of the ban that stops firing fails the build as an
+/// unfulfilled expectation: the allocator gives each collection at least the room asked, which
+/// is why a capacity is no room to store.
+#[test]
+fn gives_every_collection_at_least_the_room_asked_as_each_banned_read_shows() {
+    const ASKED: usize = 5;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a capacity is what this test measures: the allocator's answer, never a room"
+    )]
+    let vec = Vec::<u8>::with_capacity(ASKED).capacity();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a capacity is what this test measures: the allocator's answer, never a room"
+    )]
+    let spare = Vec::<u8>::with_capacity(ASKED).spare_capacity_mut().len();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a capacity is what this test measures: the allocator's answer, never a room"
+    )]
+    let string = String::with_capacity(ASKED).capacity();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a capacity is what this test measures: the allocator's answer, never a room"
+    )]
+    let deque = alloc::collections::VecDeque::<u8>::with_capacity(ASKED).capacity();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a capacity is what this test measures: the allocator's answer, never a room"
+    )]
+    let heap = alloc::collections::BinaryHeap::<u8>::with_capacity(ASKED).capacity();
+    #[expect(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "a capacity is what this test measures: the allocator's answer, never a room; \
+                  the map is built and read here only, never iterated"
+    )]
+    let map = std::collections::HashMap::<u8, u8>::with_capacity(ASKED).capacity();
+    #[expect(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "a capacity is what this test measures: the allocator's answer, never a room; \
+                  the set is built and read here only, never iterated"
+    )]
+    let set = std::collections::HashSet::<u8>::with_capacity(ASKED).capacity();
+    let short: Vec<(&str, usize)> = [
+        ("Vec", vec),
+        ("Vec's spare room", spare),
+        ("String", string),
+        ("VecDeque", deque),
+        ("BinaryHeap", heap),
+        ("HashMap", map),
+        ("HashSet", set),
+    ]
+    .into_iter()
+    .filter(|&(_, room)| room < ASKED)
+    .collect();
+    assert_eq!(
+        short,
+        Vec::<(&str, usize)>::new(),
+        "each at least the room asked"
+    );
 }
