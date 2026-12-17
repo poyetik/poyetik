@@ -191,3 +191,5 @@ retire `in any order across frames` -- the reference acts an event given after a
 retire `The grid its changes act on` -- the event quantum is the grid of the host's events too (finding C43 of the deep review of the event delivery)
 retire `applies its changes (decision 4` -- the event quantum is the grid of the host's events too (finding C43 of the deep review of the event delivery)
 retire `or past the room a block reserves for them` -- a host event the quota accepts past the room is an overload, an engine limit, never refused as the host's fault (finding C23 of the deep review of the event delivery)
+retire `host events come first, then box events` -- the events deferred into a frame come before its host events (finding C19 of the deep review of the event delivery)
+retire `delivered first at its frame |` -- the events deferred into a frame come before its host events (finding C19 of the deep review of the event delivery)

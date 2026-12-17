@@ -857,7 +857,8 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     /// with it.
     ///
     /// A host event reaches an event inlet of a box at the frame it acts at on its patch's grid, as
-    /// a change does, the host's events of a frame first, in the order given; one acting before the
+    /// a change does, the host's events of a frame first among those that arise at it, after the events
+    /// deferred into it, in the order given; one acting before the
     /// block's first frame is delivered at it and counted late; one to a box or an inlet that takes
     /// no event is refused and counted ([`Plan::event_report`]), and so is one to an inlet that
     /// took one at its frame or a later one: an event inlet takes at most one host event per frame,
