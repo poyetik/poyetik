@@ -249,7 +249,7 @@ export function vectorOf(choice: Chosen, plan: (input: SettlingInput) => Settlin
   if (!("start" in probed.plan)) {
     return probed;
   }
-  const holds = (vector: SettlingVector): boolean => "start" in vector.plan && vector.plan.start + TAIL <= vector.input.frames;
+  const holds = holdsItsTail;
   if (!holds(probed)) {
     throw new RangeError(`${choice.name}: ${String(PROBE)} frames do not hold its start plus ${String(TAIL)}`);
   }
@@ -280,6 +280,22 @@ export function vectorOf(choice: Chosen, plan: (input: SettlingInput) => Settlin
     }
   }
   return held;
+}
+
+/** Whether `vector`'s plan starts early enough for its frames to hold the start plus {@link TAIL}; a refusal holds nothing. */
+function holdsItsTail(vector: SettlingVector): boolean {
+  return "start" in vector.plan && vector.plan.start + TAIL <= vector.input.frames;
+}
+
+/**
+ * Whether `input`'s frames are the fewest that hold its start plus {@link TAIL}, as
+ * {@link vectorOf} promises, each start given by `plan`: its plan over them holds it, and its
+ * plan over one frame fewer does not. Not that they equal the start plus the tail: one frame
+ * fewer may start later, so that the fewest frames hold the tail with frames to spare.
+ */
+export function isFewest(input: SettlingInput, plan: (input: SettlingInput) => SettlingPlan): boolean {
+  const at = (frames: number): SettlingVector => ({ name: "", input: { ...input, frames }, plan: plan({ ...input, frames }) });
+  return holdsItsTail(at(input.frames)) && !holdsItsTail(at(input.frames - 1));
 }
 
 /** The file's text for `vectors`, as it is committed: two-space JSON and a final newline. */

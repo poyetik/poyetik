@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { DETECTORS, LOOKAHEAD_MS } from "../src/inputs.ts";
-import { REFUSALS, TAIL, chosen, matrixRates, planOf, readVectors, type SettlingInput } from "../src/settling.ts";
+import { REFUSALS, chosen, isFewest, matrixRates, planOf, readVectors, type SettlingInput } from "../src/settling.ts";
 import { isCables } from "../src/signal.ts";
 import { upTo } from "./repository.ts";
 
@@ -127,16 +127,16 @@ describe("the shared limited-settling vectors", { timeout: 60_000 }, () => {
     expect(readVectors(`${JSON.stringify({ scheme: "limited-settling/1", vectors: [] }, null, 2)}\n`)).toStrictEqual([]);
   });
 
-  test("holds the cases the generator chooses for the matrix, each rendered past its start by the tail", () => {
+  test("holds the cases the generator chooses for the matrix, each at its fixed frames or at the fewest that hold its start plus the tail", () => {
     const choices = chosen(matrixRates(MATRIX));
     expect(vectors.map((vector) => text(vector, "name"))).toStrictEqual(choices.map((choice) => choice.name));
     // Compared as JSON text, so that the order of the fields is the generator's too.
     expect(
       vectors.filter((vector, index) => {
         const choice = choices[index];
-        const start = field(field(vector, "plan"), "start");
-        const frames = choice?.frames ?? (typeof start === "number" ? start + TAIL : undefined);
-        return choice === undefined || frames === undefined || JSON.stringify(field(vector, "input")) !== JSON.stringify({ ...choice.input, frames });
+        const input = inputOf(vector);
+        const fixed = choice?.frames === undefined ? isFewest(input, planOf) : input.frames === choice.frames;
+        return choice === undefined || !fixed || JSON.stringify(field(vector, "input")) !== JSON.stringify({ ...choice.input, frames: input.frames });
       }),
     ).toStrictEqual([]);
   });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { limitedPlan, needMargin } from "../src/limited.ts";
-import { PROBE, REFUSALS, REFUSAL_KINDS, SCHEME, TAIL, asRecord, chosen, kindOf, matrixRates, planOf, readVectors, settlingVectors, vectorOf, vectorsText, type Chosen, type SettlingInput, type SettlingPlan } from "../src/settling.ts";
+import { PROBE, REFUSALS, REFUSAL_KINDS, SCHEME, TAIL, asRecord, chosen, isFewest, kindOf, matrixRates, planOf, readVectors, settlingVectors, vectorOf, vectorsText, type Chosen, type SettlingInput, type SettlingPlan } from "../src/settling.ts";
 import { cablesOf, type Sine } from "../src/signal.ts";
 
 /** The rates of the test matrix, as literals (`conformance/test-matrix.json`, read whole by the vectors' test). */
@@ -177,6 +177,25 @@ describe("the limited-settling vectors' generator", () => {
     // And every count after the start plus the tail lies above it: the search only goes up.
     expect(seen.slice(2).filter((frames) => frames <= startOf(PROBE) + TAIL)).toStrictEqual([]);
   });
+
+  test("judges a case by its fewest frames, a start that jumps past its frames less the tail included", () => {
+    // 700 Hz at 48 kHz from its peak, amplitude 0.8 (found by a scan of the grid around the
+    // slow-release cases, 2026-12-17): its fewest frames hold its start plus the tail with a
+    // frame to spare, since one frame fewer starts later, so its frames are not its start plus
+    // the tail, which the judge must not require.
+    const choice: Chosen = { name: "jump", input: { rate: 48_000, detector: "standard", lookahead_ms: 1.5, frequency: 700, amplitude: 0.8, phase: Math.PI / 2 }, frames: undefined };
+    const vector = vectorOf(choice, planOf);
+    expect(vector.input.frames).toBe(65_784);
+    expect(vector.plan).toStrictEqual(planOf(vector.input));
+    expect("start" in vector.plan ? vector.plan.start : vector.plan).toBe(61_687);
+    expect(isFewest(vector.input, planOf)).toBe(true);
+    // One frame more holds but is not the fewest; one fewer does not hold.
+    expect(isFewest({ ...vector.input, frames: 65_785 }, planOf)).toBe(false);
+    expect(isFewest({ ...vector.input, frames: 65_783 }, planOf)).toBe(false);
+    // A refusal holds nothing.
+    expect(isFewest(input48k(48_000, 1, 0, 4000), planOf)).toBe(false);
+    // Each judgement plans a long signal twice, slow under Stryker's instrumentation: given its time.
+  }, 60_000);
 
   test("refuses a case whose probe does not hold its start plus the tail", () => {
     expect(() => vectorOf(named("8000-standard-lowest-0.5ms"), startingAt(() => PROBE, []))).toThrow(
