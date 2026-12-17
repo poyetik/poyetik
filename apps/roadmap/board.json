@@ -2660,7 +2660,7 @@
       "column": "doing",
       "milestone": "M3 Visuals",
       "createdAt": "2026-11-25",
-      "updatedAt": "2026-12-10",
+      "updatedAt": "2026-12-17",
       "tasks": [
         {
           "title": "The suite's Cargo workspace, tooling/wgsl/: its own lockfile and supply-chain policy, package fields and lints identical to the root's, wgpu and naga pinned to the GPU renderer's versions, all checked; known to xtask as a third workspace (lints, tests, coverage, mutants, supply chain)",
@@ -2804,6 +2804,38 @@
         },
         {
           "title": "The stack a level of a chain of nested indices measured where naga's writers recurse on its tree's height, Metal and DirectX 12 (two levels an index, a load of an access): the corpus's index chain at the limit run under the depth's stack on an Apple GPU and on WARP, its stack a level in the depth tests' table beside the other constructs, and the README's figures updated",
+          "done": false
+        },
+        {
+          "title": "Commit train C's fixes of the WGSL trains' second-block review, then have those fixes reviewed afresh by readers who did not write them",
+          "done": false
+        },
+        {
+          "title": "Reword the WGSL trains' commit messages that the fourth catch-up review of the WGSL trains found wrong, once no branch is built on them",
+          "done": false
+        },
+        {
+          "title": "Apply the code fixes the fourth catch-up review of the WGSL trains decided, each with its test first",
+          "done": false
+        },
+        {
+          "title": "File the roadmap changes those fixes call for in one roadmap commit",
+          "done": false
+        },
+        {
+          "title": "Run the WGSL suite on Windows (DirectX 12) once before the merge, and set its version after that run",
+          "done": false
+        },
+        {
+          "title": "Review the WGSL trains' work since that review, the public naga_height measure included, in a full review of its own",
+          "done": false
+        },
+        {
+          "title": "Review the fixes of the fourth catch-up review of the WGSL trains in a light review by fresh readers",
+          "done": false
+        },
+        {
+          "title": "Check that every fix that review decided landed, each named with its commit",
           "done": false
         }
       ]
