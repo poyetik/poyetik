@@ -285,6 +285,21 @@ fn gives_a_stack_the_levels_reached_at_least_the_floor() {
 }
 
 #[test]
+fn states_the_floor_as_2_mib_where_the_docs_name_it() {
+    // Finding M27 of the fourth catch-up review of the WGSL trains: the public docs cannot
+    // link the crate-private `FLOOR`, so they state its size, which this holds to it.
+    assert_eq!(super::FLOOR.bytes(), 2 << 20_u32, "2 MiB");
+    for (file, text) in [
+        ("depth.rs", include_str!("depth.rs")),
+        ("lib.rs", include_str!("lib.rs")),
+        ("run.rs", include_str!("run.rs")),
+        ("validation.rs", include_str!("validation.rs")),
+    ] {
+        assert!(text.contains("at least 2 MiB"), "{file} states the floor");
+    }
+}
+
+#[test]
 fn says_a_stack_the_system_will_not_reserve_as_a_refused_thread() {
     // The system's own refusal, not the tests' seam: 256 TiB, more than any address space
     // a test machine gives, is refused as a thread, never an abort, and the work never runs.
@@ -553,7 +568,7 @@ fn gives_a_depth_the_stack_of_every_limit_at_once() {
     assert_eq!(3_237_871_616_usize >> 30_u32, 3, "about 3 GiB");
     let doc = include_str!("depth.rs");
     assert!(
-        doc.contains("about 784 MiB at\n/// [`Depth::DEFAULT`] and 3 GiB at [`Depth::MOST`]"),
+        doc.contains("about 784 MiB at [`Depth::DEFAULT`] and 3 GiB at\n/// [`Depth::MOST`]"),
         "the doc states both"
     );
 }

@@ -31,29 +31,30 @@
 //! and a kernel whose shader declares the exact tier has its outputs compared bit for bit,
 //! a tolerance refused on values proven exact.
 //!
-//! Its harness runs a compute kernel from a test ([`Kernel`], roadmap #46 step 3): the
-//! buffers the kernel binds are read from its shader ([`Binding`]), each buffer a test gives
-//! ([`Data`]) is checked against its binding before anything reaches the GPU, one dispatch
-//! runs, and every buffer the kernel may write comes back bit for bit ([`Outputs`]). Every
-//! failure wgpu reports is a [`RunError`], never a panic. Two limits remain, both wgpu's: it
-//! panics itself when the device is lost while it waits for the GPU, and on Metal it takes a
-//! command buffer the system aborted as completed, so a run the system stops (a kernel that
-//! never ends) may be read back as if it had finished. The tests of a program share one device
-//! ([`Gpu::shared`]), on the APIs wgpu's own `WGPU_BACKEND` variable lists when a test is run
-//! by hand, every API under `cargo xtask`, whose preflight refuses it, under WebGPU's
-//! default limits ([`Limits::WebGpu`]), so that a kernel its tests prove fits the limits
-//! every browser grants (whether a browser's own WGSL compiler accepts it is roadmap #46 step
-//! 23). A test may also prove its kernels on every adapter of the machine ([`Gpu::every`]),
-//! and every report of a device names its adapter (roadmap #46 step 5):
-//! the harness needs no display, so it runs headless, on a CI runner's software GPU
-//! (lavapipe, which xtask's workflow installs) as on a real one. What proves each of wgpu's
-//! APIs: Vulkan runs on lavapipe in CI, Metal on the maintainer's Mac (`cargo xtask check
-//! --native`), and DirectX 12 on WARP, Microsoft's software adapter, in CI's Windows job
-//! (`cargo xtask check --full --part windows`), whose first green run is roadmap #53 step 2:
-//! until then DirectX 12 is only type-checked, by the Windows lints of `cargo xtask check`.
-//! On DirectX 12, the harness compiles shaders with FXC, chosen explicitly, never searching
-//! the DLL search path for DXC's library, as the GPU renderer does (the choice tested on
-//! Windows is roadmap #53 step 3).
+//! Its harness runs a compute kernel from a test ([`Kernel`], roadmap #46 step 3): the buffers the
+//! kernel binds are read from its shader ([`Binding`]), each buffer a test gives ([`Data`]) is
+//! checked against its binding before anything reaches the GPU, one dispatch runs, and every buffer
+//! the kernel may write comes back bit for bit ([`Outputs`]). Every failure wgpu reports is a
+//! [`RunError`], never a panic.
+//!
+//! Two limits remain, both wgpu's: it panics itself when the device is lost while it waits for the
+//! GPU, and on Metal it takes a command buffer the system aborted as completed, so a run the system
+//! stops (a kernel that never ends) may be read back as if it had finished.
+//!
+//! The tests of a program share one device ([`Gpu::shared`]), on the APIs wgpu's own `WGPU_BACKEND`
+//! variable lists when a test is run by hand, every API under `cargo xtask`, whose preflight
+//! refuses it, under WebGPU's default limits ([`Limits::WebGpu`]), so that a kernel its tests prove
+//! fits the limits every browser grants (whether a browser's own WGSL compiler accepts it is
+//! roadmap #46 step 23). A test may also prove its kernels on every adapter of the machine
+//! ([`Gpu::every`]), and every report of a device names its adapter (roadmap #46 step 5): the
+//! harness needs no display, so it runs headless, on a CI runner's software GPU (lavapipe, which
+//! xtask's workflow installs) as on a real one. What proves each of wgpu's APIs: Vulkan runs on
+//! lavapipe in CI, Metal on the maintainer's Mac (`cargo xtask check --native`), and DirectX 12 on
+//! WARP, Microsoft's software adapter, in CI's Windows job (`cargo xtask check --full --part
+//! windows`), whose first green run is roadmap #53 step 2: until then DirectX 12 is only
+//! type-checked, by the Windows lints of `cargo xtask check`. On DirectX 12, the harness compiles
+//! shaders with FXC, chosen explicitly, never searching the DLL search path for DXC's library, as
+//! the GPU renderer does (the choice tested on Windows is roadmap #53 step 3).
 //!
 //! Kernels chain on buffers that stay on the GPU ([`Buffers`], roadmap #46 step 6): buffers
 //! made once, bound to each kernel that uses them, then passes and copies ([`Step`]) in one

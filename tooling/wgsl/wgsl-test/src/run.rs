@@ -625,12 +625,12 @@ impl Gpu {
         })
     }
 
-    /// The same device, whose runs end with [`RunError::TimedOut`] when the GPU has not
-    /// finished after `limit`, for kernels heavier or lighter than the default allows (60,000
-    /// polls of a millisecond, until roadmap #22 step 10 sets it from CI's lavapipe). From then on every call on the device is
-    /// [`RunError::Abandoned`], and its queue is kept until the program ends, since wgpu would
-    /// wait for the GPU to drop it: its memory stays held, and a kernel that never ends keeps
-    /// the GPU busy, on a software GPU one core of the machine; what that costs on each
+    /// The same device, whose runs end with [`RunError::TimedOut`] when the GPU has not finished
+    /// after `limit`, for kernels heavier or lighter than the default allows (60,000 polls of a
+    /// millisecond, until roadmap #22 step 10 sets it from CI's lavapipe). From then on every call
+    /// on the device is [`RunError::Abandoned`], and its queue is kept until the program ends,
+    /// since wgpu would wait for the GPU to drop it: its memory stays held, and a kernel that never
+    /// ends keeps the GPU busy, on a software GPU one core of the machine; what that costs on each
     /// software GPU CI runs is measured by roadmap #22 step 10.
     ///
     /// The limit counts the polls of the wait itself, each asked to last a millisecond, at
@@ -1232,13 +1232,13 @@ impl Outputs {
     ///
     /// # Errors
     ///
-    /// Returns [`Mismatch::NotWritten`] when the kernel does not write that binding, and
-    /// otherwise, as [`Mismatch::In`] naming the binding ([`Place::Binding`]): [`Mismatch::BadTolerance`] for a tolerance other
-    /// than exact on values proven [`Tier::Exact`] (put by the test, or
-    /// computed from such values by kernels whose shaders all declare that tier),
-    /// [`Mismatch::Kinds`] when the reference is not of the scalar the shader declares (raw
-    /// bytes compare with any binding, and are the only reference of a binding of mixed
-    /// members), or what [`compare`](crate::compare()) returns.
+    /// Returns [`Mismatch::NotWritten`] when the kernel does not write that binding, and otherwise,
+    /// as [`Mismatch::In`] naming the binding ([`Place::Binding`]): [`Mismatch::BadTolerance`] for
+    /// a tolerance other than exact on values proven [`Tier::Exact`] (put by the test, or computed
+    /// from such values by kernels whose shaders all declare that tier), [`Mismatch::Kinds`] when
+    /// the reference is not of the scalar the shader declares (raw bytes compare with any binding,
+    /// and are the only reference of a binding of mixed members), or what
+    /// [`compare`](crate::compare()) returns.
     pub fn check(
         &self,
         group: u32,

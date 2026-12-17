@@ -2,13 +2,12 @@
 //! the binary only wires to the process: the binary's own, not an interface for others, and
 //! so hidden from the library's documentation.
 //!
-//! Exit codes: 0 on success, 1 when a file is refused (not read, no proof tier declared,
-//! too large, too deep, too broad, not WGSL, not a valid module, or naga panicked on it) or the system refuses the
-//! thread naga reads it on, 2 for a usage error. Each problem is
-//! one line on stdout, in one of three forms: `<file>:<line>:<column>: <stage>: <message>`,
-//! `<file>: <stage>: <message>` where naga gives no position, and `<file>: cannot read:
-//! <reason>`; then one `error:` line sums them up on stderr; a closed stdout is not an error
-//! and changes no exit code.
+//! Exit codes: 0 on success, 1 when a file is refused (not read, no proof tier declared, too large,
+//! too deep, too broad, not WGSL, not a valid module, or naga panicked on it) or the system refuses
+//! the thread naga reads it on, 2 for a usage error. Each problem is one line on stdout, in one of
+//! three forms: `<file>:<line>:<column>: <stage>: <message>`, `<file>: <stage>: <message>` where
+//! naga gives no position, and `<file>: cannot read: <reason>`; then one `error:` line sums them up
+//! on stderr; a closed stdout is not an error and changes no exit code.
 
 use std::ffi::OsString;
 use std::io::{self, Read, Write};

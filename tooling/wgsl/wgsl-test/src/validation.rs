@@ -72,7 +72,9 @@ pub enum Stage {
     /// more functions, or more tokens in one function's body or in the module outside every
     /// function, than its [`Breadth`] allows.
     Breadth,
-    /// The system refused the thread of the large stack naga reads a source on.
+    /// The system refused the thread naga reads a source on, whose stack the levels the source
+    /// reaches size ([`Depth::stack`](crate::Depth::stack) gives the most a source within its
+    /// depth is given).
     Thread,
     /// The source is not WGSL: naga's parser refused it.
     Parse,
@@ -219,14 +221,14 @@ fn addressable(bytes: u64) -> Result<(), Invalid> {
 /// does not check: "Some obviously infinite loops have an empty behavior set, and are
 /// therefore invalid" (the WGSL specification, "Statements Behavior Analysis").
 ///
-/// naga reads it on a thread of its own, whose stack is sized from the levels the source
-/// reaches, at least 2 MiB ([`Depth::stack`] gives the most a source within the depth is
-/// given; each level at least twice the stack measured for it), so that no source within the
-/// depth exhausts the caller's: each source that once did is validated
-/// in a process of its own by the crate's tests (`tests/depth.rs`), beside a control that
-/// aborts without the scan. The depth bounds the stack, and [`Breadth::DEFAULT`] the time:
-/// naga's parse grows with the square of a source's functions and of a function's
-/// expressions (the WGSL tools workspace's README, "Measurements").
+/// naga reads it on a thread of its own, whose stack is sized from the levels the source reaches,
+/// at least 2 MiB ([`Depth::stack`] gives the most a source within the depth is given; each
+/// construct measured at most half the stack of the levels it counts), so that no source within the
+/// depth exhausts the caller's: each source that once did is validated in a process of its own by
+/// the crate's tests (`tests/depth.rs`), beside a control that aborts without the scan. The depth
+/// bounds the stack, and [`Breadth::DEFAULT`] the time: naga's parse grows with the square of a
+/// source's functions and of a function's expressions (the WGSL tools workspace's README,
+/// "Measurements").
 ///
 /// # Errors
 ///
@@ -382,10 +384,10 @@ fn by_naga(source: &str) -> Result<(Module, ModuleInfo), Invalid> {
     Ok((module, info))
 }
 
-/// The source at `span`, as a refusal ends with it after `: at`, between backticks: its first
-/// line only, made safe to show; nothing when there is no span or it holds no text. naga's messages name
-/// what they refuse by their arena handles (`Function [0]`, `Some([3])`), which the source
-/// itself says in its own words.
+/// The source at `span`, as a refusal ends with it after `: at`, between backticks: its first line
+/// only, made safe to show; nothing when there is no span or it holds no text. naga's messages name
+/// what they refuse by their arena handles (`Function [0]`, `Some([3])`), which the source itself
+/// says in its own words.
 fn excerpt(source: &str, span: Option<Span>) -> String {
     span.and_then(Span::to_range)
         .and_then(|range| source.get(range))

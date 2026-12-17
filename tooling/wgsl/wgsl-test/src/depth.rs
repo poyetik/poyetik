@@ -29,15 +29,14 @@ mod tests;
 /// a storage array (`var<storage, read_write> o: array<u32>`) and writing to it, its
 /// templates and its index (two levels, a load of an access in naga's tree) counted.
 ///
-/// naga reads a source on a stack of 64 KiB a level it reaches, at least 2 MiB: the levels
-/// of its deepest expression, of its longest chain of `else if`, of its braces and of its
-/// declarations, added, as a source may nest them all, a brace counting two levels. A source
-/// at every limit of this depth at once reaches about three times its levels and 254 more for
-/// its braces, a third of them for its chain at four a link: about 784 MiB at
-/// [`Depth::DEFAULT`] and 3 GiB at [`Depth::MOST`], reserved, not used,
-/// until a source that deep comes, and refused as a thread the system will not give (never
-/// an abort, on a 64-bit host) where the system will not reserve it. A depth bounds the stack, not the time,
-/// which a [`Breadth`] bounds.
+/// naga reads a source on a stack of 64 KiB a level it reaches, at least 2 MiB: the levels of its
+/// deepest expression, of its longest chain of `else if`, of its braces and of its declarations,
+/// added, as a source may nest them all, a brace counting two levels. A source at every limit of
+/// this depth at once reaches about three times its levels and 254 more for its braces, a third of
+/// them for its chain at four a link: about 784 MiB at [`Depth::DEFAULT`] and 3 GiB at
+/// [`Depth::MOST`], reserved, not used, until a source that deep comes, and refused as a thread the
+/// system will not give (never an abort, on a 64-bit host) where the system will not reserve it. A
+/// depth bounds the stack, not the time, which a [`Breadth`] bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Depth(u32);
 

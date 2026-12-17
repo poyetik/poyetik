@@ -20,10 +20,10 @@ mod tests;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Tier {
-    /// The same bits on every target, compared bit for bit with a reference: a
-    /// [`Tolerance`](crate::Tolerance) other than exact is refused by the checks of what it
-    /// writes from values proven exact too (those the test put, or that kernels declaring
-    /// this tier computed from them).
+    /// The same bits on every target, compared bit for bit with a reference. A check of what
+    /// such a kernel writes from values proven exact (those the test put, or that kernels
+    /// declaring this tier computed from them) refuses a
+    /// [`Tolerance`](crate::Tolerance) other than exact.
     Exact,
     /// Within a tolerance stated, with its derivation, before the run.
     Measured,
