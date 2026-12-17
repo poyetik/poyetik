@@ -45,6 +45,7 @@ dependencies = [
 name = "audio-core"
 version = "0.46.0"
 dependencies = [
+ "alloc-counter",
  "fpenv",
  "libm",
  "serde_json",

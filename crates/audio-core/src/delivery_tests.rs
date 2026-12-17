@@ -643,7 +643,9 @@ fn ties_the_queued_size_to_its_constant() {
 #[test]
 fn counts_each_item_at_its_size_on_a_target_of_64_bit_pointers() {
     // The tests run on 64-bit hosts alone, whose sizes are the largest: each item is counted
-    // at its size there, never more, so that the reservation is that of 64-bit targets.
+    // at its size there, never more, so that the reservation is that of 64-bit targets. Each
+    // buffer's item is read by the name its field holds, never a stand-in (finding C67 of the
+    // deep review of the event delivery).
     assert_eq!(size_of::<usize>(), 8, "a 64-bit host");
     let items = ITEM_BYTES;
     let sizes = [
@@ -651,10 +653,10 @@ fn counts_each_item_at_its_size_on_a_target_of_64_bit_pointers() {
         (items.arrival, size_of::<crate::Arrival>()),
         (items.param, size_of::<crate::drive::ParamEvent>()),
         (items.sent, size_of::<Sent>()),
-        (items.cause, size_of::<(u32, u32)>()),
-        (items.answer, size_of::<u16>()),
-        (items.count, size_of::<(u64, u64)>()),
-        (items.taken, size_of::<Option<u64>>()),
+        (items.cause, size_of::<super::Lineage>()),
+        (items.answer, size_of::<super::AnswerCount>()),
+        (items.count, size_of::<super::FrameCount>()),
+        (items.taken, size_of::<super::LastHost>()),
         (items.step, size_of::<super::Step>()),
     ];
     for (counted, size) in sizes {

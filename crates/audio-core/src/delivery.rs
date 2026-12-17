@@ -553,6 +553,19 @@ const ITEM_BYTES: ItemBytes = ItemBytes {
     step: 12,
 };
 
+/// An arrival's path, by its leaf in the arena, and its deferrals ([`Admitted::causes`]): one
+/// name for the field, the reservation's count and its check.
+pub(crate) type Lineage = (u32, u32);
+
+/// A frame's box events delivered so far and those deferred from it ([`Events::counts`]).
+pub(crate) type FrameCount = (u64, u64);
+
+/// The answers a box sent for one arrival ([`Events::answers`]).
+pub(crate) type AnswerCount = u16;
+
+/// The frame the last host event an inlet took acts at, if any ([`Events::taken`]).
+pub(crate) type LastHost = Option<u64>;
+
 /// The bytes per item of a delivery's buffers ([`ITEM_BYTES`]).
 #[derive(Debug, Clone, Copy)]
 struct ItemBytes {
@@ -581,10 +594,10 @@ const _: () = assert!(
         && size_of::<Arrival>() <= 24
         && size_of::<ParamEvent>() <= 24
         && size_of::<Sent>() <= 40
-        && size_of::<(u32, u32)>() <= 8
-        && size_of::<u16>() <= 2
-        && size_of::<(u64, u64)>() <= 16
-        && size_of::<Option<u64>>() <= 16
+        && size_of::<Lineage>() <= 8
+        && size_of::<AnswerCount>() <= 2
+        && size_of::<FrameCount>() <= 16
+        && size_of::<LastHost>() <= 16
         && size_of::<Step>() <= 12,
     "every item fits the bytes the reservation counts for it"
 );
@@ -775,7 +788,7 @@ pub(crate) struct Admitted {
     /// The events it receives, in delivery order.
     pub(crate) arrivals: Vec<Arrival>,
     /// The path and deferrals of each, at the same place.
-    pub(crate) causes: Vec<(u32, u32)>,
+    pub(crate) causes: Vec<Lineage>,
 }
 
 /// The limits a box's admission applies: a frame's capacity, the overflow, the longest
@@ -1011,18 +1024,18 @@ pub(crate) struct Events {
     pub(crate) granted: usize,
     /// For each frame of the block, the box events it delivered so far, box by box, and those
     /// deferred from it.
-    pub(crate) counts: Vec<(u64, u64)>,
+    pub(crate) counts: Vec<FrameCount>,
     /// The room of a box's sends.
     pub(crate) room: Vec<Sent>,
     /// The count of a box's answers per arrival.
-    pub(crate) answers: Vec<u16>,
+    pub(crate) answers: Vec<AnswerCount>,
     /// Each box and its place in execution order, sorted by box id.
     pub(crate) places: Vec<(crate::NodeId, u32)>,
     /// For each inlet of the boxes that take or send events, from each box's
     /// [`EventBox::first`], the frame the last host event it took acts at: an inlet takes at
     /// most one host event per frame (decision 4's worst case until #12 step 17), kept across
     /// blocks so that a refusal depends on the frames alone.
-    pub(crate) taken: Vec<Option<u64>>,
+    pub(crate) taken: Vec<LastHost>,
     /// The steps of a carried path, read from its leaf up as it is copied: as many as the
     /// plan's longest path has entries.
     pub(crate) steps: Bounded<Step>,
@@ -1503,6 +1516,50 @@ pub(crate) fn delivery_of(
     (hz, frames): (u32, usize),
     grant: &mut Grant<'_>,
 ) -> Result<Option<Events>, crate::CoreError> {
+    let Some(Shaped {
+        boxes,
+        places,
+        limits,
+        inlets,
+        capacity,
+        worst,
+    }) = shaped(specs, order, cables, delivery, hz)
+    else {
+        return Ok(None);
+    };
+    let mut events = Events::of(boxes, limits, (frames, inlets), budget, grant)?;
+    events.report.capacity = capacity;
+    events.report.worst_case = worst;
+    events.places = places;
+    Ok(Some(events))
+}
+
+/// What a delivery is built from, before its buffers ([`shaped`]).
+#[derive(Debug)]
+pub(crate) struct Shaped {
+    /// The boxes that take or send events, at their places in execution order.
+    pub(crate) boxes: Vec<Option<EventBox>>,
+    /// Each box and its place in execution order, sorted by box id.
+    pub(crate) places: Vec<(crate::NodeId, u32)>,
+    /// The limits each frame admits.
+    pub(crate) limits: Limits,
+    /// The host events a frame may bring, one per event inlet.
+    pub(crate) inlets: u64,
+    /// A frame's capacity of box events.
+    pub(crate) capacity: u32,
+    /// The patch's worst case of box events at a frame.
+    pub(crate) worst: u64,
+}
+
+/// The boxes, places and limits of the delivery [`delivery_of`] builds from the same
+/// arguments, its tables apart from its buffers; none when no box takes or sends events.
+pub(crate) fn shaped(
+    specs: &[crate::Spec],
+    order: &[crate::NodeId],
+    cables: &[EventCable],
+    delivery: Delivery,
+    hz: u32,
+) -> Option<Shaped> {
     let eventful = |spec: &crate::Spec| {
         spec.inlets()
             .iter()
@@ -1511,7 +1568,7 @@ pub(crate) fn delivery_of(
     };
     // The plan gives no box type when it has no event port: no delivery, nothing paid.
     if specs.is_empty() {
-        return Ok(None);
+        return None;
     }
     let mut places: Vec<(crate::NodeId, u32)> = order.iter().copied().zip(0_u32..).collect();
     places.sort_unstable();
@@ -1595,19 +1652,31 @@ pub(crate) fn delivery_of(
         inlets = inlets.saturating_add(u64::try_from(taking).unwrap_or(u64::MAX));
     }
     let worst = box_events(crate::worst_case(&declarations, &joined), inlets);
+    let (capacity, limits) = limits_of(delivery, worst, hz);
+    Some(Shaped {
+        boxes,
+        places,
+        limits,
+        inlets,
+        capacity,
+        worst,
+    })
+}
+
+/// A frame's capacity of box events under `delivery`, for a patch whose worst case is
+/// `worst`, and the limits it gives at `hz`.
+fn limits_of(delivery: Delivery, worst: u64, hz: u32) -> (u32, Limits) {
     let capacity = delivery.capacity_for(worst);
     let deferral = delivery.deferral_frames(hz);
-    let limits = Limits {
-        capacity: u64::from(capacity),
-        overflow: delivery.overflow,
-        deferral,
-        backlog: u64::from(capacity).saturating_mul(deferral),
-    };
-    let mut events = Events::of(boxes, limits, (frames, inlets), budget, grant)?;
-    events.report.capacity = capacity;
-    events.report.worst_case = worst;
-    events.places = places;
-    Ok(Some(events))
+    (
+        capacity,
+        Limits {
+            capacity: u64::from(capacity),
+            overflow: delivery.overflow,
+            deferral,
+            backlog: u64::from(capacity).saturating_mul(deferral),
+        },
+    )
 }
 
 /// A box's events gathered and admitted for its block ([`Events::gather_block`]), until it

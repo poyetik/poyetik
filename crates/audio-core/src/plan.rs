@@ -922,7 +922,8 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
 
     /// The bytes the plan's delivery of events reserves, counted at the largest size each of
     /// its items takes on any target, so the same on every target: 0 for a plan without
-    /// events.
+    /// events. They are its buffers', equal to what the heap keeps for them on a 64-bit target
+    /// and at most that on a 32-bit one; the per-box tables of the plan's structure are apart.
     #[must_use]
     pub fn event_bytes(&self) -> u64 {
         self.events.as_ref().map_or(0, |events| events.reserved)

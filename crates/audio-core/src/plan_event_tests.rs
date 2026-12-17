@@ -2472,6 +2472,92 @@ fn reports_the_first_stop_with_its_box_its_block_and_its_refusal_for_every_kind(
     assert_eq!(places, [0, 1, 2, 3, 4, 5]);
 }
 
+/// The kinds the delivery's memory law draws, by their place in [`registry`]: a `metro~`, a
+/// `hold~`, a `tally~` and a `sink~`, each with its event outlet, if any, and its event inlets.
+const DRAWN_KINDS: [(usize, Option<u16>, &[u16]); 4] = [
+    (5, Some(0), &[]),
+    (1, Some(0), &[0]),
+    (3, Some(1), &[0, 1]),
+    (4, None, &[0]),
+];
+
+#[test]
+fn keeps_on_the_heap_exactly_the_bytes_it_reserves() {
+    // What `Events::of` keeps on the heap is its buffers alone, the per-box tables being built
+    // before it (`shaped`), and decision 4 holds them equal to what it reserves, at every size
+    // of `ENGINE_BLOCKS`, on this 64-bit host: every term of the count is seen, never only the
+    // difference between two capacities, which a buffer left out of the count, not growing
+    // with the capacity, passes (finding C05 of the deep review of the event delivery).
+    assert_eq!(size_of::<usize>(), 8, "a 64-bit host");
+    let kinds = registry();
+    let mut state = Draws::new();
+    for case in 0_u32..32 {
+        // Two to six boxes, a capacity of one to eight, a deferral of one to 1,000
+        // microseconds at 48 kHz: what any of them reserves is a few megabytes.
+        let count = 2_usize.saturating_add(usize::try_from(below(&mut state, 5)).unwrap_or(0));
+        let drawn: Vec<(usize, Option<u16>, &[u16])> = (0..count)
+            .map(|_| {
+                DRAWN_KINDS
+                    .get(usize::try_from(below(&mut state, 4)).unwrap_or(0))
+                    .copied()
+                    .unwrap_or((4, None, &[0]))
+            })
+            .collect();
+        let specs: Vec<Spec> = drawn
+            .iter()
+            .map(|&(kind, _, _)| kinds.get(kind).cloned().expect("a kind"))
+            .collect();
+        let order: Vec<NodeId> = (1..=u32::try_from(count).expect("a count"))
+            .map(NodeId)
+            .collect();
+        let mut cables = Vec::new();
+        // Each event outlet cabled at random into each event inlet of a later box.
+        for (from, &(_, sent, _)) in (1_u32..).zip(&drawn) {
+            for (to, &(_, _, inlets)) in (1_u32..).zip(&drawn).filter(|&(to, _)| to > from) {
+                for (outlet, &inlet) in inlets.iter().filter_map(|inlet| sent.zip(Some(inlet))) {
+                    if below(&mut state, 2) == 0 {
+                        cables.push((NodeId(from), outlet, NodeId(to), inlet));
+                    }
+                }
+            }
+        }
+        let capacity = 1_u32.saturating_add(u32::try_from(below(&mut state, 8)).unwrap_or(0));
+        let overflow = if below(&mut state, 2) == 0 {
+            EventOverflow::Defer
+        } else {
+            EventOverflow::Drop
+        };
+        let micros = 1_u32.saturating_add(u32::try_from(below(&mut state, 1_000)).unwrap_or(0));
+        let delivery = Delivery::of(EventCapacity::Fixed(capacity), overflow, micros);
+        for frames in crate::ENGINE_BLOCKS {
+            let crate::delivery::Shaped {
+                boxes,
+                limits,
+                inlets,
+                ..
+            } = crate::delivery::shaped(&specs, &order, &cables, delivery, 48_000)
+                .expect("boxes with events");
+            let (events, kept) = alloc_counter::heap_bytes_during(|| {
+                crate::delivery::Events::of(
+                    boxes,
+                    limits,
+                    (frames, inlets),
+                    EventBudget::COMMON,
+                    &mut || Ok(()),
+                )
+            })
+            .expect("the heap counted");
+            let events = events.expect("every room granted");
+            assert_eq!(
+                u64::try_from(kept),
+                Ok(events.reserved),
+                "case {case}, {count} boxes, {} cables, at {frames} frames",
+                cables.len()
+            );
+        }
+    }
+}
+
 /// The delivery of one `metro~` cabled into a `sink~` read by the output, a frame's capacity
 /// of 1 deferring at most a millisecond at 48 kHz, in blocks of 64 frames, each reservation
 /// stood before by `grant`.

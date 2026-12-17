@@ -1,5 +1,10 @@
 //! What the unit tests of several modules of the crate share.
 
+/// The test binary counts heap operations, so that the delivery's memory law can hold what the
+/// heap keeps.
+#[global_allocator]
+static ALLOCATOR: alloc_counter::CountingAllocator = alloc_counter::CountingAllocator;
+
 use alloc::vec;
 use alloc::vec::Vec;
 

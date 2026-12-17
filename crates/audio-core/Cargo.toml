@@ -23,6 +23,10 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 # compares its private control state, visible to the unit tests only. fpenv builds on
 # x86_64 and aarch64 only, so this crate's unit tests do too (#24 step 159).
 fpenv = { path = "../fpenv" }
+# Counts what the heap keeps, so that the delivery's law holds the bytes it reserves exactly
+# (a test crate of the library, decision 32). Its cost on this crate's unit tests was
+# measured as none above the spread between runs (2026-12-17).
+alloc-counter = { path = "../alloc-counter" }
 
 [lints]
 workspace = true
