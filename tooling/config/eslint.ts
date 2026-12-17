@@ -490,10 +490,12 @@ export const TEST_FILES: readonly string[] = ["**/test/**", "**/testing/**", "**
  * nothing: each may import test code, which nothing else but test code may
  * ({@link TEST_FILES}, `imports.ts`):
  * - each package's Playwright configuration, which reads its matrix of projects or fixtures;
- * - the roadmap's fixture build (`astro.fixture.config.mjs`), which only its Playwright
- *   configuration builds, from the end-to-end fixture board, into a directory of its own.
+ * - the roadmap's fixture builds, which only its Playwright configuration builds and serves,
+ *   each from end-to-end fixture boards into a directory of its own: the page of the fixture
+ *   board (`astro.fixture.config.mjs`), and the page of two boards
+ *   (`astro.extra.config.mjs`).
  */
-export const RUNNER_CONFIGS: readonly string[] = ["**/playwright.config.ts", "**/astro.fixture.config.mjs"];
+export const RUNNER_CONFIGS: readonly string[] = ["**/playwright.config.ts", "**/astro.fixture.config.mjs", "**/astro.extra.config.mjs"];
 
 /**
  * The files of test code allowed a timer, each reviewed for its reason; nowhere else in

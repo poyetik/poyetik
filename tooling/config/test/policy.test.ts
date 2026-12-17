@@ -271,7 +271,7 @@ test("lets exactly test code and the reviewed configurations of its runners impo
     .map((config) => [config.files ?? "everywhere", config.rules?.["poyetik/test-code-imports"]]);
   expect(entries).toStrictEqual([
     ["everywhere", "error"],
-    [[...TESTS, "**/playwright.config.ts", "**/astro.fixture.config.mjs"], "off"],
+    [[...TESTS, "**/playwright.config.ts", "**/astro.fixture.config.mjs", "**/astro.extra.config.mjs"], "off"],
   ]);
 });
 
