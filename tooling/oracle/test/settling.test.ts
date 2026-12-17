@@ -96,13 +96,54 @@ describe("the limited-settling vectors' generator", () => {
     expect([...BY_NAME.keys()].filter((name) => /^(96000|384000)-.*-lowest-5ms$/u.test(name))).toStrictEqual([]);
   });
 
-  /** A plan that starts at `startOf(frames)`, every other field fixed. */
+  /**
+   * The most plans a search may ask ({@link vectorOf}): the probe and its start plus the tail,
+   * 8 steps upward by doubled gaps (`TAIL·2^8 > PROBE`) and 20 of bisection (`2^20 > PROBE`),
+   * asserted where the budget is used. A search asking more fails at once, a mutant that loops
+   * among them, rather than running until a time limit.
+   */
+  const BUDGET = 2 + 8 + 20;
+
+  /**
+   * A plan that starts at `startOf(frames)`, every other field fixed, or that is refused once
+   * `refusedFrom` frames are asked after the probe; past {@link BUDGET} plans, an error.
+   */
   const startingAt =
-    (startOf: (frames: number) => number, seen: number[]) =>
+    (startOf: (frames: number) => number, seen: number[], refusedFrom = Number.POSITIVE_INFINITY) =>
     (input: SettlingInput): SettlingPlan => {
       seen.push(input.frames);
+      if (seen.length > BUDGET) {
+        throw new Error(`more than ${String(BUDGET)} plans asked`);
+      }
+      if (seen.length > 1 && input.frames >= refusedFrom) {
+        return { refused: "not-measurable" };
+      }
       return { start: startOf(input.frames), latency: 7, frequency: input.frequency, within: { lowest: 0.5, highest: 0.5 }, onset: 0, steady: 0, allowances: {} };
     };
+
+  test("asks at most its budget of plans, derived from the tail and the probe", () => {
+    expect(TAIL * 2 ** 8).toBeGreaterThan(PROBE);
+    expect(2 ** 20).toBeGreaterThan(PROBE);
+    expect(BUDGET).toBe(30);
+  });
+
+  test("never asks a plan at or past the probe after it, the probe holding the case's end", () => {
+    // A start that holds over the probe and over no count below it but the last before it,
+    // every plan at or past the probe after it refused: the next count up from the start plus
+    // the tail is the probe itself, which the search must not ask again.
+    const startOf = (frames: number): number => (frames < PROBE ? PROBE - 2 * TAIL + 1 : PROBE - 2 * TAIL);
+    const seen: number[] = [];
+    const vector = vectorOf(named("8000-standard-lowest-0.5ms"), startingAt(startOf, seen, PROBE));
+    // The fewest frames that hold it, by a scan apart.
+    let fewest = PROBE - TAIL;
+    while (startOf(fewest) + TAIL > fewest) {
+      fewest += 1;
+    }
+    expect(fewest).toBe(995_905);
+    expect(vector.input.frames).toBe(fewest);
+    // The probe, its start plus the tail, then a bisection up to the probe.
+    expect(seen).toStrictEqual([1_000_000, 995_904, 997_952, 996_928, 996_416, 996_160, 996_032, 995_968, 995_936, 995_920, 995_912, 995_908, 995_906, 995_905]);
+  });
 
   test("renders a case past its start by the tail, found from a plan over the probe's frames", () => {
     const seen: number[] = [];
@@ -124,12 +165,11 @@ describe("the limited-settling vectors' generator", () => {
       fewest += 1;
     }
     expect(vector.input.frames).toBe(fewest);
+    expect(fewest).toBe(64_908);
     expect(vector.plan).toStrictEqual(startingAt(startOf, [])({ ...vector.input }));
-    // The probe, the start plus the tail, then one plan a halving of the interval between
-    // that count and the probe, 20 at most (2^20 > PROBE).
-    expect(seen.slice(0, 2)).toStrictEqual([PROBE, startOf(PROBE) + TAIL]);
-    expect(seen.length).toBeLessThanOrEqual(2 + 20);
-    expect(2 ** 20).toBeGreaterThan(PROBE);
+    // The probe, the start plus the tail, upward by doubled gaps until one holds, then a
+    // bisection of the last gap.
+    expect(seen).toStrictEqual([1_000_000, 36_096, 40_192, 48_384, 64_768, 97_536, 81_152, 72_960, 68_864, 66_816, 65_792, 65_280, 65_024, 64_896, 64_960, 64_928, 64_912, 64_904, 64_908, 64_906, 64_907]);
     // Every plan after the probe fits a short signal: none asks more than twice the fewest
     // frames, as an upward search by doubling gaps does, where a bisection from the probe would
     // ask hundreds of thousands.

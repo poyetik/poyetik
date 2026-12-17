@@ -227,9 +227,10 @@ export function chosen(rates: readonly number[]): readonly Chosen[] {
  * case's frames hold its start plus the tail from some count on: the start over {@link PROBE}
  * frames plus the tail when that holds it (a count below it never does, as no plan of fewer
  * frames starts earlier); else the first count above it, by gaps of {@link TAIL} doubled each
- * step, that holds it (at the latest past {@link PROBE}, whose start no longer count starts
- * after), then a bisection of the last gap: each plan asked fits a short signal, where a
- * bisection from {@link PROBE} would fit long ones.
+ * step below {@link PROBE}, that holds it, or {@link PROBE} itself, already planned and holding
+ * it, when none below it does (no plan at or past {@link PROBE} is asked again, so the search
+ * ends whatever a plan of more frames says), then a bisection of the last gap: each plan asked
+ * fits a short signal, where a bisection from {@link PROBE} would fit long ones.
  * @throws {RangeError} When {@link PROBE} frames do not hold the start plus the tail.
  */
 export function vectorOf(choice: Chosen, plan: (input: SettlingInput) => SettlingPlan): SettlingVector {
@@ -254,13 +255,17 @@ export function vectorOf(choice: Chosen, plan: (input: SettlingInput) => Settlin
     return first;
   }
   // Upward from that count, by gaps of the tail doubled each step, so that each plan's fit
-  // stays short, until one holds, at the latest past the probe (more frames start no later
-  // than the probe's, which holds); then a bisection of the last gap.
-  let [below, gap] = [first.input.frames, TAIL];
-  let held = at(below + gap);
-  while (!holds(held)) {
-    [below, gap] = [held.input.frames, gap * 2];
-    held = at(below + gap);
+  // stays short, until one holds below the probe, or else the probe itself, which holds; then
+  // a bisection of the last gap.
+  let below = first.input.frames;
+  let held = probed;
+  for (let gap = TAIL; below + gap < PROBE; gap *= 2) {
+    const next = at(below + gap);
+    if (holds(next)) {
+      held = next;
+      break;
+    }
+    below = next.input.frames;
   }
   while (held.input.frames - below > 1) {
     const middle = at(Math.floor((below + held.input.frames) / 2));
