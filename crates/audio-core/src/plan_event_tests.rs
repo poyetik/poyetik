@@ -2361,7 +2361,7 @@ fn reports_the_first_stop_with_its_box_its_block_and_its_refusal_for_every_kind(
         frame: 0,
         refusal,
     };
-    for (kind, report, refusal) in [
+    let each = [
         (0_u8, broken::<0>(), SendError::NotEventOutlet { outlet: 5 }),
         (
             1,
@@ -2386,13 +2386,22 @@ fn reports_the_first_stop_with_its_box_its_block_and_its_refusal_for_every_kind(
             },
         ),
         (5, broken::<5>(), SendError::OverDeclared),
-    ] {
+    ];
+    for &(kind, report, refusal) in &each {
         assert_eq!(
             (report.first_stop, report.stopped),
             (Some(first(refusal)), 2),
             "kind {kind}"
         );
     }
+    // Every refusal of the box contract there, by its place: all but the engine's limit, no
+    // room (6), which stops no box, and a send after a stop (7), which a stop comes before.
+    let mut places: Vec<usize> = each
+        .iter()
+        .map(|(_, _, refusal)| crate::tests::send_error_place(refusal))
+        .collect();
+    places.sort_unstable();
+    assert_eq!(places, [0, 1, 2, 3, 4, 5]);
 }
 
 /// The bytes the delivery of 64 floods reserves at `hz` and the default delivery, each cabled

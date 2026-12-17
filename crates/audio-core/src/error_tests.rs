@@ -8,9 +8,9 @@ use alloc::vec::Vec;
 use super::CoreError;
 use crate::{Connection, Inlet, NodeId, PortKind};
 
-#[test]
-fn describes_every_error_of_a_delivery() {
-    let cases = [
+/// The errors of a delivery, each with its message.
+fn errors_of_a_delivery() -> Vec<(CoreError, &'static str)> {
+    vec![
         (
             CoreError::CapacityPastLimit(70_000),
             "a frame's capacity of 70000 box events is past its range, at most 65535",
@@ -27,13 +27,17 @@ fn describes_every_error_of_a_delivery() {
             CoreError::EventMemoryRefused(5_000),
             "the memory refused the 5000 bytes of the delivery of events",
         ),
-    ];
-    described(cases);
+    ]
 }
 
 #[test]
-fn describes_every_error() {
-    let cases = [
+fn describes_every_error_of_a_delivery() {
+    described(errors_of_a_delivery());
+}
+
+/// The errors of a patch and its plan, each with its message.
+fn errors_of_a_patch() -> Vec<(CoreError, &'static str)> {
+    vec![
         (
             CoreError::InvalidSampleRate(5),
             "invalid sample rate: 5 Hz (supported: 8000 to 384000 Hz)",
@@ -119,14 +123,18 @@ fn describes_every_error() {
             CoreError::Cycle(vec![NodeId(1), NodeId(9)]),
             "cycle without delay: boxes in it or after it: box 1, box 9",
         ),
-    ];
-    described(cases);
+    ]
 }
 
 #[test]
-fn describes_every_error_of_a_cable_by_its_end() {
-    // A cable ends on an inlet by its index or on a parameter by its name, and says which.
-    described([
+fn describes_every_error() {
+    described(errors_of_a_patch());
+}
+
+/// The errors of a cable by its end, each with its message: a cable ends on an inlet by its
+/// index or on a parameter by its name, and says which.
+fn errors_of_a_cable() -> Vec<(CoreError, &'static str)> {
+    vec![
         (
             CoreError::DuplicateConnection(Connection {
                 from: NodeId(1),
@@ -171,11 +179,16 @@ fn describes_every_error_of_a_cable_by_its_end() {
             },
             "the cable from box 3 outlet 2 to box 4 inlet 1 joins an outlet of kind event to an inlet of kind signal",
         ),
-    ]);
+    ]
+}
+
+#[test]
+fn describes_every_error_of_a_cable_by_its_end() {
+    described(errors_of_a_cable());
 }
 
 /// Asserts that each error reads as its message, and that no message repeats a word.
-fn described<const N: usize>(cases: [(CoreError, &str); N]) {
+fn described(cases: Vec<(CoreError, &str)>) {
     for (error, message) in cases {
         assert_eq!(error.to_string(), message, "message of {error:?}");
         assert!(!repeats_a_word(message), "{message} repeats a word");
@@ -211,9 +224,9 @@ fn is_a_standard_error() {
     assert!(error.source().is_none(), "no underlying cause");
 }
 
-#[test]
-fn describes_the_errors_of_hosts_and_modes() {
-    let cases = [
+/// The errors of hosts and modes, each with its message.
+fn errors_of_hosts_and_modes() -> Vec<(CoreError, &'static str)> {
+    vec![
         (
             CoreError::TooManyChannels {
                 direction: crate::Direction::Inputs,
@@ -248,11 +261,12 @@ fn describes_the_errors_of_hosts_and_modes() {
             CoreError::UsedStage,
             "the output stage applied a block already: a render starts with a new one",
         ),
-    ];
-    for (error, message) in cases {
-        assert_eq!(error.to_string(), message, "message of {error:?}");
-        assert!(!repeats_a_word(message), "{message} repeats a word");
-    }
+    ]
+}
+
+#[test]
+fn describes_the_errors_of_hosts_and_modes() {
+    described(errors_of_hosts_and_modes());
 }
 
 /// A refused value said by its bits when it is a NaN, its payload and its sign included,
@@ -270,4 +284,51 @@ fn says_a_refused_nan_by_its_bits() {
         .to_string(),
         "box 5: parameter \"gain\": NaN (0xFFF8000000000001) is not within [-0.0, 0.1]"
     );
+}
+
+/// The place of `error`'s variant among [`CoreError`]'s, by an exhaustive match: a new variant
+/// does not compile without a place.
+const fn place(error: &CoreError) -> usize {
+    match error {
+        CoreError::InvalidSampleRate(_) => 0,
+        CoreError::DuplicateNode(_) => 1,
+        CoreError::DuplicateConnection(_) => 2,
+        CoreError::TooManyNodes(_) => 3,
+        CoreError::TooManyConnections(_) => 4,
+        CoreError::RenderTooLong(_) => 5,
+        CoreError::CapacityPastLimit(_) => 6,
+        CoreError::DeferralPastLimit(_) => 7,
+        CoreError::EventMemoryPastBudget(_) => 8,
+        CoreError::EventMemoryRefused(_) => 9,
+        CoreError::UnknownObject { .. } => 10,
+        CoreError::InletPastLimit { .. } => 11,
+        CoreError::UnknownParam { .. } => 12,
+        CoreError::Kinds { .. } => 13,
+        CoreError::ParamOutOfRange { .. } => 14,
+        CoreError::UnknownNode(_) => 15,
+        CoreError::InvalidOutlet { .. } => 16,
+        CoreError::InvalidInlet { .. } => 17,
+        CoreError::Cycle(_) => 18,
+        CoreError::TooManyChannels { .. } => 19,
+        CoreError::OfflineOnly { .. } => 20,
+        CoreError::Unbuilt { .. } => 21,
+        CoreError::StageChannels { .. } => 22,
+        CoreError::UsedStage => 23,
+        CoreError::PastTheEnd { .. } => 24,
+    }
+}
+
+#[test]
+fn describes_every_variant_in_one_of_its_tests() {
+    // The tests named "every" together hold each variant of the error, by its place.
+    let mut places: Vec<usize> = errors_of_a_delivery()
+        .iter()
+        .chain(&errors_of_a_patch())
+        .chain(&errors_of_a_cable())
+        .chain(&errors_of_hosts_and_modes())
+        .map(|(error, _)| place(error))
+        .collect();
+    places.sort_unstable();
+    places.dedup();
+    assert_eq!(places, (0..25).collect::<Vec<usize>>());
 }

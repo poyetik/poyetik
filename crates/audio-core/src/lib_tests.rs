@@ -313,6 +313,22 @@ pub(crate) fn limiter<S: crate::Sample>(channels: usize) -> crate::TruePeakLimit
     limiter_at(channels, -1.0_f64)
 }
 
+/// The place of `refused`'s variant among [`crate::SendError`]'s, by an exhaustive match, so
+/// that a test naming each refusal cannot leave a new one out: it does not compile without a
+/// place.
+pub(crate) const fn send_error_place(refused: &crate::SendError) -> usize {
+    match refused {
+        crate::SendError::NotEventOutlet { .. } => 0,
+        crate::SendError::PastBlock { .. } => 1,
+        crate::SendError::NoCause { .. } => 2,
+        crate::SendError::AwayFromCause { .. } => 3,
+        crate::SendError::OutOfOrder { .. } => 4,
+        crate::SendError::OverDeclared => 5,
+        crate::SendError::NoRoom => 6,
+        crate::SendError::Stopped => 7,
+    }
+}
+
 /// The sample rates of the shared test matrix in hertz, as [`rates`] reads them.
 pub(crate) fn matrix_rates() -> Vec<u32> {
     rates().into_iter().map(crate::SampleRate::hz).collect()

@@ -409,7 +409,7 @@ fn refuses_an_answer_past_the_counts_the_plan_gave() {
 
 #[test]
 fn tells_each_refusal_in_words() {
-    for (refused, told) in [
+    let each = [
         (
             SendError::NotEventOutlet { outlet: 3 },
             "outlet 3 is no event outlet",
@@ -445,9 +445,17 @@ fn tells_each_refusal_in_words() {
             "no room left for the send in the block, an engine limit",
         ),
         (SendError::Stopped, "the box was stopped for the block"),
-    ] {
-        assert_eq!(alloc::format!("{refused}"), told);
+    ];
+    for (refused, told) in &each {
+        assert_eq!(alloc::format!("{refused}"), *told);
     }
+    // Each refusal there, by its place.
+    let mut places: alloc::vec::Vec<usize> = each
+        .iter()
+        .map(|(refused, _)| crate::tests::send_error_place(refused))
+        .collect();
+    places.sort_unstable();
+    assert_eq!(places, (0..8).collect::<alloc::vec::Vec<usize>>());
 }
 
 #[test]
