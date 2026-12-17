@@ -287,6 +287,9 @@ pub enum Cheat {
     /// Two paths in the cascade ordered by their deepest difference, where decision 4 orders
     /// them by their first.
     DeepestDifference,
+    /// The events deferred from a frame counted with every other frame's of its block, where
+    /// decision 4 bounds each frame's backlog, whatever block the frame falls in.
+    BacklogPerBlock,
 }
 
 /// The render of [`limited`] but for the mistake `cheat`, the counterexample a law keeps.
@@ -357,6 +360,16 @@ fn deferred_head(cheat: Option<Cheat>) -> usize {
     }
 }
 
+/// The frame whose backlog an event deferred from `frame` counts against: its own, or,
+/// cheating, its block's first, `start`.
+fn backlog_of(cheat: Option<Cheat>, frame: u64, start: u64) -> u64 {
+    if cheat == Some(Cheat::BacklogPerBlock) {
+        start
+    } else {
+        frame
+    }
+}
+
 /// [`limited`], or [`cheated`] with `cheat`.
 fn run(
     boxes: &[TestBox],
@@ -401,10 +414,11 @@ fn run(
                     } else {
                         &mut *count
                     };
+                    let backlog = held.entry(backlog_of(cheat, frame, start)).or_default();
                     let Some(message) = admitted(
                         (message, cheat),
                         limit,
-                        (count, held.entry(frame).or_default()),
+                        (count, backlog),
                         &mut later,
                         (&mut deferred, &mut dropped, &mut overloaded),
                     ) else {

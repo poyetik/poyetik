@@ -661,7 +661,12 @@ fn defers_a_frame_s_box_events_past_its_capacity_before_the_next_frame_s_host_ev
 /// Decision 592's law: a frame's capacity defers or drops the same box events at every
 /// block, so that a render under it does not depend on the engine block; and one no frame
 /// reaches changes nothing of the depth-first reference. Over cases drawn deterministically,
-/// counting those that overflowed, so that the law cannot pass by never reaching its regime.
+/// with a finite longest deferral, a backlog up to the capacity times it, and the per-inlet
+/// quota or none (finding C21 of the deep review of the event delivery), counting the cases
+/// of each regime, so that the law cannot pass by never reaching one: deferred, dropped,
+/// overloaded by age (the backlog not binding), overloaded with the backlog binding, and
+/// refused by the quota. Keeps the cheat of a backlog counted per block, refused at some block
+/// in a counted share.
 #[test]
 fn defers_and_drops_alike_at_every_block() {
     use proptest::strategy::ValueTree as _;
@@ -671,11 +676,16 @@ fn defers_and_drops_alike_at_every_block() {
         proptest::collection::vec((0_u64..20, 0_usize..5, 0_u8..=1, 0_u8..8), 0..12),
         0_u64..=4,
         proptest::bool::ANY,
+        (0_u64..=6, 0_u64..=4, proptest::bool::ANY),
     );
     let mut runner = TestRunner::deterministic();
-    let mut overflowed = [0_u32; 2];
+    // Deferred, dropped, overloaded by age, overloaded with the backlog binding, refused, and
+    // the per-block backlog's cheat refused.
+    let mut seen = [0_u32; 6];
+    let tick = |count: &mut u32| *count = count.saturating_add(1);
     for _ in 0_u32..512 {
-        let (boxes, raw, capacity, drop) = cases.new_tree(&mut runner).expect("a case").current();
+        let (boxes, raw, capacity, drop, (deferral, share, one_per_inlet)) =
+            cases.new_tree(&mut runner).expect("a case").current();
         let events: Vec<Event> = raw
             .into_iter()
             .map(|(frame, to, inlet, value)| {
@@ -693,25 +703,52 @@ fn defers_and_drops_alike_at_every_block() {
         } else {
             Overflow::Defer
         };
+        // A backlog of the full capacity times the deferral, or a quarter of it to all of it.
+        let full = capacity.saturating_mul(deferral);
+        let backlog = full.saturating_mul(share).div_ceil(4);
         let limit = Some(Limit {
             capacity,
             overflow,
-            deferral: u64::MAX,
-            backlog: u64::MAX,
-            one_per_inlet: false,
+            deferral,
+            backlog,
+            one_per_inlet,
         });
         let frames = 24;
         let alone = limited(&boxes, &events, frames, block(1), limit).expect("a forward graph");
-        for frames_a_block in [2_u64, 3, 5, 8, 16, 64] {
+        let blocks = [2_u64, 3, 5, 8, 16, 64];
+        for frames_a_block in blocks {
             assert_eq!(
                 limited(&boxes, &events, frames, block(frames_a_block), limit).as_ref(),
                 Ok(&alone),
                 "{boxes:?} {events:?} {limit:?} at {frames_a_block}"
             );
         }
-        if alone.deferred > 0 || alone.dropped > 0 {
-            let place = usize::from(drop);
-            overflowed[place] = overflowed[place].saturating_add(1);
+        let [deferred, dropped, by_age, by_backlog, refused, cheat] = &mut seen;
+        if alone.deferred > 0 {
+            tick(deferred);
+        }
+        if alone.dropped > 0 {
+            tick(dropped);
+        }
+        if alone.overloaded > 0 {
+            tick(if backlog < full { by_backlog } else { by_age });
+        }
+        if alone.refused > 0 {
+            tick(refused);
+        }
+        if blocks.into_iter().any(|frames_a_block| {
+            cheated(
+                &boxes,
+                &events,
+                frames,
+                block(frames_a_block),
+                limit,
+                Cheat::BacklogPerBlock,
+            )
+            .as_ref()
+                != Ok(&alone)
+        }) {
+            tick(cheat);
         }
         let unlimited = Some(Limit {
             capacity: u64::MAX,
@@ -726,11 +763,9 @@ fn defers_and_drops_alike_at_every_block() {
             "a capacity no frame reaches"
         );
     }
-    // Deferred and dropped each in at least a fifth of their cases (about 256 each).
-    assert!(
-        overflowed.iter().all(|&count| count >= 50),
-        "{overflowed:?}"
-    );
+    // Each regime and the cheat in at least 16 of the 512 cases, as the engine's law counts
+    // its regimes; measured on 2026-12-17, in the order of `seen`: 63, 133, 56, 47, 146 and 54.
+    assert!(seen.iter().all(|&count| count >= 16), "{seen:?}");
 }
 
 /// An event into a box's level: received and counted against its frame's capacity, as any
