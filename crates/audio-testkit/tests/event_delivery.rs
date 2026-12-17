@@ -1394,6 +1394,76 @@ mod tests {
         assert!(counts.iter().all(|&count| count >= 64), "{counts:?}");
     }
 
+    /// A flood of `count` relays, each relaying twice what it hears and emitting every frame,
+    /// cabled to every later box on its first two inlets, and a host event into each event
+    /// inlet of each box at every frame of `frames`.
+    fn flood(count: usize, frames: u64) -> (Vec<TestBox>, Vec<Event>) {
+        let boxes = (0..count)
+            .map(|place| TestBox {
+                sends: 2,
+                emits_every: NonZeroU32::new(1),
+                cables: (place.saturating_add(1)..count)
+                    .flat_map(|to| [0_u8, 1].map(|inlet| Cable { to, inlet }))
+                    .collect(),
+            })
+            .collect();
+        let events = (0..frames)
+            .flat_map(|frame| {
+                (0..count).flat_map(move |to| {
+                    [0_u8, 1].map(|inlet| Event {
+                        frame,
+                        to,
+                        inlet,
+                        value: 1.0,
+                    })
+                })
+            })
+            .collect();
+        (boxes, events)
+    }
+
+    /// The flood under deferral: every box sends all it declares and every event inlet takes a
+    /// host event at every frame, past a capacity of 1 to 4, deferring at most 1 or 2 frames
+    /// or longer than the render, at 16 and 32 frames a block. The plan renders and counts
+    /// what the reference does: the reference holds no room, so an event the plan's rooms
+    /// could not hold would show as a difference. That the rooms the backlog sizes fill is
+    /// not shown here: their peak occupancy needs a formula of its own, kept for the step that
+    /// changes the delivery's sizing.
+    #[test]
+    fn defers_a_flood_as_the_reference_does_at_every_engine_block() {
+        let mut overloaded = 0_u32;
+        let mut deferred = 0_u32;
+        // The corners: two relays and four, a capacity of 1 and of 4, a deferral of 1 frame and
+        // one longer than the render.
+        for count in [2_usize, 4] {
+            for capacity in [1_u32, 4] {
+                for short in [Some(1_u8), None] {
+                    let (boxes_16, events_16) = flood(count, 48);
+                    let at_16 = law::<Binary64, 16>(
+                        &(boxes_16, events_16, capacity, false, short),
+                        AT_FRAMES,
+                    )
+                    .expect("as the reference at 16 frames a block");
+                    let (boxes_32, events_32) = flood(count, 96);
+                    let at_32 = law::<Binary64, 32>(
+                        &(boxes_32, events_32, capacity, false, short),
+                        AT_FRAMES,
+                    )
+                    .expect("as the reference at 32 frames a block");
+                    deferred = deferred.saturating_add(u32::from(at_16.0 && at_32.0));
+                    overloaded = overloaded.saturating_add(u32::from(at_16.2 && at_32.2));
+                }
+            }
+        }
+        // Every flood defers, its demand past any capacity of 4; at least the four deferring at
+        // most 1 frame overload (6 of the 8 measured on 2026-12-17, two of the long deferrals
+        // overloading by their backlog too).
+        assert!(
+            deferred == 8 && overloaded >= 4,
+            "{deferred} deferred, {overloaded} overloaded"
+        );
+    }
+
     /// The backlog shared across engine blocks (finding C02 of the deep review of block 4
     /// part 3): A relays to X and B to Y, X running before Y, each relay sending two events
     /// down each of its cables for each it receives, B into both of Y's inlets and A into
