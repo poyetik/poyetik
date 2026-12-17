@@ -1553,7 +1553,8 @@ impl Gathered<'_> {
         values: &DrivenValues<N>,
     ) {
         self.run::<N>(start, |arrivals, outbox| {
-            // Values of the box's own type, as many as its parameters: taken.
+            // Values of the box's own type, as many as its parameters: taken (held by
+            // `plan::param_tests::hands_each_box_only_values_it_takes_at_every_rate`).
             let _taken: bool = object.run_driven_events(inputs, outputs, values, arrivals, outbox);
         });
     }

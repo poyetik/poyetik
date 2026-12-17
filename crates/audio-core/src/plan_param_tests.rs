@@ -1099,3 +1099,293 @@ fn refuses_a_cable_from_an_outlet_numbered_past_a_u16_and_builds_with_the_last()
         "one past it, the box's own"
     );
 }
+
+/// An instance type that turns a refusal of the plan's values into NaN on every output from
+/// then on: wrapping the instances a plan builds, a law comparing bits or asserting finite
+/// output sees any value the plan hands a box that the box refuses, which the plan itself
+/// discards uncounted ([`BoxInstance::receive`], [`BoxInstance::run_driven`],
+/// [`BoxInstance::run_driven_events`]).
+#[derive(Debug)]
+struct Poisoning<I> {
+    /// The instance the plan would hold.
+    inner: I,
+    /// Whether it refused values once.
+    refused: bool,
+}
+
+impl<I> Poisoning<I> {
+    /// Notes `taken`, then fills `outputs` with NaN once anything was refused.
+    fn after<S: Sample, const N: usize>(&mut self, taken: bool, outputs: &mut [Block<S, N>]) {
+        self.refused = self.refused || !taken;
+        if self.refused {
+            for output in outputs {
+                output.fill(S::from_binary64(Binary64::new(f64::NAN)));
+            }
+        }
+    }
+}
+
+impl<S: Sample, I: BoxInstance<S, N>, const N: usize> Object<S, N> for Poisoning<I> {
+    fn process(&mut self, inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
+        self.inner.process(inputs, outputs);
+        self.after(true, outputs);
+    }
+
+    fn process_events(
+        &mut self,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        received: &[Arrival],
+        outbox: &mut Outbox<'_, N>,
+    ) {
+        self.inner.process_events(inputs, outputs, received, outbox);
+        self.after(true, outputs);
+    }
+}
+
+impl<S: Sample, I: BoxInstance<S, N>, const N: usize> BoxInstance<S, N> for Poisoning<I> {
+    fn receive(&mut self, values: &crate::ParamValues) -> bool {
+        let taken = self.inner.receive(values);
+        self.refused = self.refused || !taken;
+        taken
+    }
+
+    fn run_driven(
+        &mut self,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        values: &crate::DrivenValues<N>,
+    ) -> bool {
+        let taken = self.inner.run_driven(inputs, outputs, values);
+        self.after(taken, outputs);
+        taken
+    }
+
+    fn run_driven_events(
+        &mut self,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        values: &crate::DrivenValues<N>,
+        received: &[Arrival],
+        outbox: &mut Outbox<'_, N>,
+    ) -> bool {
+        let taken = self
+            .inner
+            .run_driven_events(inputs, outputs, values, received, outbox);
+        self.after(taken, outputs);
+        taken
+    }
+}
+
+impl<S: Sample, I: crate::Dispatch<S, N>, const N: usize> crate::Dispatch<S, N> for Poisoning<I> {
+    fn create(rate: SampleRate, values: &crate::ParamValues) -> Option<Self> {
+        I::create(rate, values).map(|inner| Self {
+            inner,
+            refused: false,
+        })
+    }
+}
+
+/// The cheats [`Poisoning`] must show: an instance that refuses, writing nothing, the values
+/// the plan hands it one way, as an instance of another box type would, and takes them the
+/// two others: by [`BoxInstance::receive`] when `WAY` is [`RECEIVE`], by
+/// [`BoxInstance::run_driven`] when it is [`RUN_DRIVEN`], by [`BoxInstance::run_driven_events`]
+/// when it is [`RUN_DRIVEN_EVENTS`].
+#[derive(Debug)]
+struct Refusing<I, const WAY: u8>(I);
+
+/// [`Refusing`] by [`BoxInstance::receive`].
+const RECEIVE: u8 = 0;
+
+/// [`Refusing`] by [`BoxInstance::run_driven`].
+const RUN_DRIVEN: u8 = 1;
+
+/// [`Refusing`] by [`BoxInstance::run_driven_events`].
+const RUN_DRIVEN_EVENTS: u8 = 2;
+
+impl<S: Sample, I: BoxInstance<S, N>, const N: usize, const WAY: u8> Object<S, N>
+    for Refusing<I, WAY>
+{
+    fn process(&mut self, inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
+        self.0.process(inputs, outputs);
+    }
+
+    fn process_events(
+        &mut self,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        received: &[Arrival],
+        outbox: &mut Outbox<'_, N>,
+    ) {
+        self.0.process_events(inputs, outputs, received, outbox);
+    }
+}
+
+impl<S: Sample, I: BoxInstance<S, N>, const N: usize, const WAY: u8> BoxInstance<S, N>
+    for Refusing<I, WAY>
+{
+    fn receive(&mut self, values: &crate::ParamValues) -> bool {
+        WAY != RECEIVE && self.0.receive(values)
+    }
+
+    fn run_driven(
+        &mut self,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        values: &crate::DrivenValues<N>,
+    ) -> bool {
+        WAY != RUN_DRIVEN && self.0.run_driven(inputs, outputs, values)
+    }
+
+    fn run_driven_events(
+        &mut self,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        values: &crate::DrivenValues<N>,
+        received: &[Arrival],
+        outbox: &mut Outbox<'_, N>,
+    ) -> bool {
+        WAY != RUN_DRIVEN_EVENTS
+            && self
+                .0
+                .run_driven_events(inputs, outputs, values, received, outbox)
+    }
+}
+
+impl<S: Sample, I: crate::Dispatch<S, N>, const N: usize, const WAY: u8> crate::Dispatch<S, N>
+    for Refusing<I, WAY>
+{
+    fn create(rate: SampleRate, values: &crate::ParamValues) -> Option<Self> {
+        I::create(rate, values).map(Self)
+    }
+}
+
+/// Four blocks at `hz` of a plan holding its instances as `I`: an echo (box 1) sending a host
+/// event into the level of box 2, which the host also changes, and box 4, a level the host
+/// alone changes, both read by the outputs (boxes 3 and 5), which sum into one channel. Box 2
+/// runs by its driven event body in the first and third blocks and takes its values held in
+/// the second and fourth; box 4 runs by its driven body in the third block alone and takes
+/// its values held in the fourth. The channel's samples, block after block.
+fn rendered_as<I: crate::Dispatch<Binary64>>(hz: u32) -> Vec<f64> {
+    let cable = |from: u32, to: u32, inlet: Inlet| Connection {
+        from: NodeId(from),
+        outlet: 0,
+        to: NodeId(to),
+        inlet,
+    };
+    let patch = Patch::new(
+        vec![
+            node(1, "echo~"),
+            node(2, "level~"),
+            node(3, "out~"),
+            node(4, "level~"),
+            node(5, "out~"),
+        ],
+        vec![
+            cable(1, 2, Inlet::Param("level".into())),
+            cable(2, 3, Inlet::Port(0)),
+            cable(4, 5, Inlet::Port(0)),
+        ],
+    )
+    .expect("a valid patch");
+    let mut plan = Plan::<Binary64, I>::build_with(
+        &patch,
+        &registry(),
+        SampleRate::new(hz).expect("a rate of the matrix"),
+        crate::ExecutionMode::Offline,
+        Delivery::default(),
+    )
+    .expect("a valid plan");
+    let level = |id: u32| plan.param(NodeId(id), "level").expect("a level");
+    let (second, fourth) = (level(2), level(4));
+    let block = u64::try_from(BLOCK_SIZE).expect("a block in frames");
+    let third = block.saturating_mul(2);
+    let given: [(Vec<Change>, Vec<HostEvent>); 4] = [
+        (
+            vec![Change::at(5, second, 1.0_f64, None)],
+            vec![echoed(10, 3.0_f64)],
+        ),
+        (Vec::new(), Vec::new()),
+        (
+            vec![Change::at(third.saturating_add(30), fourth, -4.0_f64, None)],
+            vec![echoed(third.saturating_add(40), 5.0_f64)],
+        ),
+        (Vec::new(), Vec::new()),
+    ];
+    assert_eq!(plan.channels(), 1, "one channel the outputs sum into");
+    let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
+    let mut rendered = Vec::new();
+    for (changes, events) in &given {
+        let taken = plan.process_with(&mut out, changes, events);
+        assert_eq!(
+            (taken.changes, taken.events),
+            (changes.len(), events.len()),
+            "every change and event of the block taken"
+        );
+        rendered.extend(out.iter().flatten().map(|sample| sample.raw()));
+    }
+    rendered
+}
+
+#[test]
+fn hands_each_box_only_values_it_takes_at_every_rate() {
+    type Bare = Box<dyn BoxInstance<Binary64>>;
+    // The plan discards whether an instance took the values it hands it: a box's driven
+    // event body, its driven body and its values given after a driven block. Each instance
+    // wrapped so that a refusal writes NaN from then on, every output is the one a plan of
+    // the bare instances writes, bit for bit, and the levels decision 4 gives: none refused.
+    let block = BLOCK_SIZE;
+    let third = block.saturating_mul(2);
+    let levels = |steps: &[(usize, f64)]| -> Vec<f64> {
+        (0..block.saturating_mul(4))
+            .map(|frame| {
+                steps
+                    .iter()
+                    .rev()
+                    .find(|&&(from, _)| from <= frame)
+                    .map_or(0.0_f64, |&(_, level)| level)
+            })
+            .collect()
+    };
+    // Box 2's 1 from frame 5, 3 from 10 and 5 from 40 frames into the third block, plus
+    // box 4's -4 from 30 frames into it.
+    let expected = levels(&[
+        (5, 1.0_f64),
+        (10, 3.0_f64),
+        (third.saturating_add(30), -1.0_f64),
+        (third.saturating_add(40), 1.0_f64),
+    ]);
+    for hz in crate::tests::matrix_rates() {
+        let bare = rendered_as::<Box<dyn BoxInstance<Binary64>>>(hz);
+        let watched = rendered_as::<Poisoning<Box<dyn BoxInstance<Binary64>>>>(hz);
+        let bits =
+            |output: &[f64]| -> Vec<u64> { output.iter().map(|sample| sample.to_bits()).collect() };
+        assert_eq!(
+            bits(&watched),
+            bits(&bare),
+            "{hz} Hz, as the bare instances"
+        );
+        assert_eq!(watched, expected, "{hz} Hz, the levels");
+        // The cheats, an instance refusing the values one way: NaN from the first block a box
+        // is handed them that way, the second block's values held for box 2, the third's
+        // driven body for box 4, the first's driven event body for box 2.
+        let first_nan = |output: Vec<f64>| output.iter().position(|sample| sample.is_nan());
+        assert_eq!(
+            first_nan(rendered_as::<Poisoning<Refusing<Bare, RECEIVE>>>(hz)),
+            Some(block),
+            "{hz} Hz, refused when given after a driven block"
+        );
+        assert_eq!(
+            first_nan(rendered_as::<Poisoning<Refusing<Bare, RUN_DRIVEN>>>(hz)),
+            Some(third),
+            "{hz} Hz, refused by the driven body"
+        );
+        assert_eq!(
+            first_nan(rendered_as::<Poisoning<Refusing<Bare, RUN_DRIVEN_EVENTS>>>(
+                hz
+            )),
+            Some(0),
+            "{hz} Hz, refused by the driven event body"
+        );
+    }
+}

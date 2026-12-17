@@ -2217,7 +2217,9 @@ impl<S: Sample, const N: usize, T: Object<S, N>> Driven<S, N, 0> for T {
 /// A box instance as the engine holds it, its box type's number of parameters forgotten.
 ///
 /// The parameters come as the values a plan checked, which carry their box type, and an
-/// instance takes only those of its own.
+/// instance takes only those of its own. A plan hands each instance only values of its own box
+/// type, as many as its parameters; an instance that refuses them breaks its contract, and the
+/// plan reports nothing of it, as it reports nothing of the arrivals an instance ignores.
 pub trait BoxInstance<S: Sample, const N: usize = BLOCK_SIZE>: Object<S, N> {
     /// Gives the parameters the values `values` ([`Driven::set`]); false, with nothing done,
     /// when they were checked against another box type than the instance's, whose ranges

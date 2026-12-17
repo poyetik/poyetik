@@ -1005,7 +1005,8 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
                     );
                 } else {
                     for values in Option::into_iter(drive.untold()) {
-                        // Values of the box's own type: taken.
+                        // Values of the box's own type: taken (held by
+                        // `plan::param_tests::hands_each_box_only_values_it_takes_at_every_rate`).
                         let _taken: bool = instance.object.receive(values);
                     }
                     processed(gathered, start, &mut instance.object, given, slots);
@@ -1083,7 +1084,8 @@ fn driven_by<S: Sample, I: Dispatch<S, N>, const N: usize>(
     match gathered {
         Some(gathered) => gathered.run_driven(start, object, given, slots, values),
         None => {
-            // Values of the box's own type, as many as its parameters: taken.
+            // Values of the box's own type, as many as its parameters: taken (held by
+            // `plan::param_tests::hands_each_box_only_values_it_takes_at_every_rate`).
             let _taken: bool = object.run_driven(given, slots, values);
         }
     }
