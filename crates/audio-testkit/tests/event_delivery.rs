@@ -341,19 +341,39 @@ mod tests {
             .collect()
     }
 
-    /// The level [`Relay`] writes at each frame of `frames`: 0, its default, until an event
-    /// into it, then the last such event of each frame.
-    fn levels(received: &[Received], frames: u64) -> Vec<f64> {
+    /// The level [`Relay`] writes at each frame of `frames`: 0, its default, until a change of
+    /// it, then, at each frame, the last of the host's changes acting at it (`host`: a frame
+    /// and a value each, in frame order), then the last event into it of that frame (decision
+    /// 4, "Events into a parameter": the host's changes of a frame first, then its box
+    /// events); or, when not `host_first`, the box events first, as a broken merge would.
+    fn levels(
+        received: &[Received],
+        host: &[(u64, f64)],
+        host_first: bool,
+        frames: u64,
+    ) -> Vec<f64> {
         let mut level = 0.0_f64;
         let mut events = received
             .iter()
             .filter(|event| event.inlet == LEVEL)
             .peekable();
+        let mut changes = host.iter().peekable();
         (0..frames)
             .map(|frame| {
+                let mut of_box = None;
                 while let Some(event) = events.next_if(|event| event.frame == frame) {
-                    level = event.value;
+                    of_box = Some(event.value);
                 }
+                let mut of_host = None;
+                while let Some(&(_, value)) = changes.next_if(|change| change.0 == frame) {
+                    of_host = Some(value);
+                }
+                let (first, second) = if host_first {
+                    (of_host, of_box)
+                } else {
+                    (of_box, of_host)
+                };
+                level = second.or(first).unwrap_or(level);
                 level
             })
             .collect()
@@ -447,6 +467,7 @@ mod tests {
         (counts, rendered): Rendered<'_>,
         frames: u64,
         rounded: fn(f64) -> f64,
+        level_of: &dyn Fn(usize, &[Received]) -> Vec<f64>,
     ) -> Option<String> {
         let counted = (
             expected.deferred,
@@ -478,7 +499,7 @@ mod tests {
             for (outlet, (what, wanted)) in [
                 ("sums", samples.clone()),
                 ("events, in order", folds(received, frames)),
-                ("level", levels(received, frames)),
+                ("level", level_of(place, received)),
             ]
             .into_iter()
             .enumerate()
@@ -663,12 +684,13 @@ mod tests {
             rendered.as_slice(),
         );
         let rounded: fn(f64) -> f64 = |value| of::<S>(value).to_binary64().raw();
-        if let Some(difference) = differs(&expected, shown, frames, rounded) {
+        let unchanged = |_: usize, received: &[Received]| levels(received, &[], true, frames);
+        if let Some(difference) = differs(&expected, shown, frames, rounded, &unchanged) {
             return Err(TestCaseError::fail(difference));
         }
         proptest::prop_assert_eq!(operations, 0, "no heap operation");
         let caught = broken(boxes, &acting, frames, block, limit, &expected)?
-            .map(|broken| differs(&broken, shown, frames, rounded).is_some());
+            .map(|broken| differs(&broken, shown, frames, rounded, &unchanged).is_some());
         Ok((
             report.deferred > 0,
             report.dropped > 0,
@@ -811,6 +833,7 @@ mod tests {
             }
         }
         let report = plan.event_report();
+        let unchanged = |_: usize, received: &[Received]| levels(received, &[], true, frames);
         let worst = worst_case(boxes);
         let ceiling = u64::from(audio_core::CEILING_BYTES / audio_core::QUEUED_EVENT_BYTES);
         proptest::prop_assert_eq!(
@@ -829,7 +852,7 @@ mod tests {
             ),
             rendered.as_slice(),
         );
-        if let Some(difference) = differs(&expected, shown, frames, |value| value) {
+        if let Some(difference) = differs(&expected, shown, frames, |value| value, &unchanged) {
             return Err(TestCaseError::fail(difference));
         }
         Ok(())
@@ -873,6 +896,267 @@ mod tests {
             into_levels >= 128 && below >= 128,
             "{into_levels} into levels, {below} below"
         );
+    }
+
+    /// A change the host gives a parameter of the relay at `to`: its level, or its `every`,
+    /// which a relay reads only when created, so that a change of it changes nothing.
+    #[derive(Debug, Clone, Copy)]
+    struct HostChange {
+        /// The frame it is stamped at.
+        frame: u64,
+        /// The box, by its place in the graph.
+        to: usize,
+        /// Whether it sets the level, else `every`.
+        level: bool,
+        /// Its value, within both parameters' ranges.
+        value: f64,
+        /// Its ramp, in microseconds, which a stepped level ignores.
+        ramp: Option<u64>,
+    }
+
+    /// What a case of [`changed`] showed: whether a host change and a box event met at one
+    /// frame of one level, and whether each broken merge of the two would have failed it:
+    /// the box events of a frame taken before its host changes, and the host's changes of
+    /// another parameter of the box given to its level.
+    type Merged = [bool; 3];
+
+    /// `events` with at most one into each event inlet at each frame of the grid of
+    /// `quantum`, as decision 19 takes them: the first of each, `events` being in frame order.
+    fn one_a_frame(events: &[Event], quantum: u64) -> Vec<Event> {
+        let mut kept = alloc::collections::BTreeSet::new();
+        events
+            .iter()
+            .filter(|event| {
+                let at = event.frame.div_ceil(quantum).saturating_mul(quantum);
+                kept.insert((at, event.to, event.inlet))
+            })
+            .copied()
+            .collect()
+    }
+
+    /// Three blocks of `plan` given the host's `events` and `changes`, each block taking what
+    /// acts in it: the samples, channel by channel, as the output box reads them.
+    fn with_changes<const N: usize>(
+        plan: &mut Plan<Binary64, Box<dyn BoxInstance<Binary64, N>>, N>,
+        events: &[Event],
+        changes: &[audio_core::Change],
+    ) -> Vec<Vec<f64>> {
+        let host: Vec<HostEvent> = events
+            .iter()
+            .map(|event| {
+                HostEvent::at(
+                    event.frame,
+                    id(event.to),
+                    u16::from(event.inlet),
+                    Binary64::from_raw(event.value),
+                )
+            })
+            .collect();
+        let mut out = vec![[Binary64::ZERO; N]; OUTLETS * MOST_BOXES];
+        let mut rendered: Vec<Vec<f64>> = (0..OUTLETS * MOST_BOXES)
+            .map(|_| Vec::with_capacity(N.saturating_mul(3)))
+            .collect();
+        let (mut later, mut rest): (&[audio_core::Change], &[HostEvent]) = (changes, &host);
+        for _ in 0..3_u8 {
+            let taken = plan.process_with(&mut out, later, rest);
+            later = later.get(taken.changes..).unwrap_or_default();
+            rest = rest.get(taken.events..).unwrap_or_default();
+            for (channel, samples) in rendered.iter_mut().zip(&out) {
+                channel.extend(samples.iter().map(|sample| sample.raw()));
+            }
+        }
+        rendered
+    }
+
+    /// The host's changes beside box events into one level (finding C14 of the deep review of
+    /// block 4 part 3): under the default delivery, which defers nothing, at the engine block
+    /// `N` over three blocks, the host's events and `changes` on the grid of `quantum`, each
+    /// relay's level is, at each frame, the last of the host's changes of it acting at that
+    /// frame, then the last box event into it of that frame, as written in this test from
+    /// decision 4's words, and everything else is as the reference renders it. `changes` are
+    /// in frame order, as a caller's queue gives them (decision 23).
+    fn changed<const N: usize>(
+        boxes: &[TestBox],
+        events: &[Event],
+        changes: &[HostChange],
+        quantum: u64,
+    ) -> Result<Merged, TestCaseError> {
+        let frames = u64::try_from(N.saturating_mul(3)).unwrap_or(u64::MAX);
+        let block = NonZeroU64::new(u64::try_from(N).unwrap_or(1)).unwrap_or(NonZeroU64::MIN);
+        let events = one_a_frame(events, quantum);
+        let events = events.as_slice();
+        let acting = gridded(events, quantum, frames);
+        let expected = limited(boxes, &acting, frames, block, None)
+            .map_err(|error| TestCaseError::fail(format!("{error:?}")))?;
+        let rate = SampleRate::new(HZ).map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let grid = audio_core::EventQuantum::of(quantum)
+            .ok_or_else(|| TestCaseError::fail("a quantum of no frame"))?;
+        let mut plan = Plan::<Binary64, Box<dyn BoxInstance<Binary64, N>>, N>::build_with(
+            &patch(boxes).quantized(grid),
+            &[Spec::clone(&RELAY), Spec::clone(&TAPS)],
+            rate,
+            audio_core::ExecutionMode::Offline,
+            Delivery::default(),
+        )
+        .map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let given: Vec<audio_core::Change> = changes
+            .iter()
+            .filter_map(|change| {
+                let name = if change.level { "level" } else { "every" };
+                plan.param(id(change.to), name).map(|param| {
+                    audio_core::Change::at(change.frame, param, change.value, change.ramp)
+                })
+            })
+            .collect();
+        proptest::prop_assert_eq!(given.len(), changes.len(), "every change has its parameter");
+        let rendered = with_changes(&mut plan, events, &given);
+        let report = plan.event_report();
+        proptest::prop_assert_eq!(report.stopped, 0, "nothing stopped");
+        let shown = (
+            (
+                report.deferred,
+                report.dropped,
+                report.overloaded,
+                report.refused,
+                report.late,
+            ),
+            rendered.as_slice(),
+        );
+        // The host's changes of the box at `place`, each at the frame it acts at on the grid,
+        // those of its level alone or, as a merge without its filter by parameter, them all.
+        let of_host = |place: usize, every_parameter: bool| -> Vec<(u64, f64)> {
+            changes
+                .iter()
+                .filter(|change| change.to == place && (change.level || every_parameter))
+                .map(|change| {
+                    (
+                        change.frame.div_ceil(quantum).saturating_mul(quantum),
+                        change.value,
+                    )
+                })
+                .collect()
+        };
+        let merged = |host_first: bool, every_parameter: bool| {
+            move |place: usize, received: &[Received]| {
+                levels(
+                    received,
+                    &of_host(place, every_parameter),
+                    host_first,
+                    frames,
+                )
+            }
+        };
+        if let Some(difference) = differs(
+            &expected,
+            shown,
+            frames,
+            |value| value,
+            &merged(true, false),
+        ) {
+            return Err(TestCaseError::fail(difference));
+        }
+        // The kept cheats, as the reference renders them: each must differ from the plan's
+        // render in a counted share of the cases.
+        let boxes_first = differs(
+            &expected,
+            shown,
+            frames,
+            |value| value,
+            &merged(false, false),
+        );
+        let unfiltered = differs(&expected, shown, frames, |value| value, &merged(true, true));
+        let met = expected
+            .received
+            .iter()
+            .enumerate()
+            .any(|(place, received)| {
+                of_host(place, false).iter().any(|&(frame, _)| {
+                    received
+                        .iter()
+                        .any(|event| event.inlet == LEVEL && event.frame == frame)
+                })
+            });
+        Ok([met, boxes_first.is_some(), unfiltered.is_some()])
+    }
+
+    /// Rule 1 of "Events into a parameter" (decision 4; finding C14 of the deep review of block
+    /// 4 part 3), as a law over random graphs, host events and host changes of the relays'
+    /// levels, with and without a ramp, which a stepped level ignores, and of another of their
+    /// parameters, on a grid drawn from [`QUANTA`], at engine blocks of 16 and 32 frames: the
+    /// host's changes of a frame first, then its box events, each parameter its own. Keeps two
+    /// cheats, as [`changed`] renders them, each refused in a counted share of the cases: the
+    /// box events of a frame before its host changes, and a merge without its filter by
+    /// parameter. A deferred box event's order against its frame's host changes is not drawn:
+    /// the default delivery defers nothing here.
+    #[test]
+    fn takes_the_host_s_changes_of_a_frame_first_then_its_box_events_at_every_engine_block() {
+        let shown: [core::cell::Cell<u32>; 3] = Default::default();
+        let mut runner = runner(1_024);
+        let drawn = cases(48).prop_flat_map(|(boxes, events, _, _, _)| {
+            let count = boxes.len();
+            (
+                proptest::strategy::Just(boxes),
+                proptest::strategy::Just(events),
+                vec(
+                    (
+                        0..48_u64,
+                        0..count,
+                        proptest::bool::weighted(0.75),
+                        5..=8_u8,
+                        proptest::option::of(500..=2_000_u64),
+                    ),
+                    0..=8,
+                ),
+                0..QUANTA.len(),
+            )
+        });
+        let result = runner.run(&drawn, |(boxes, mut events, drawn, quantum)| {
+            // At most one host event a frame into each event inlet, as decision 19 takes them.
+            events.sort_by_key(|event| (event.frame, event.to, event.inlet));
+            events.dedup_by_key(|event| (event.frame, event.to, event.inlet));
+            let mut changes: Vec<HostChange> = drawn
+                .into_iter()
+                .map(|(frame, to, level, value, ramp)| HostChange {
+                    frame,
+                    to,
+                    level,
+                    value: f64::from(value),
+                    ramp,
+                })
+                .collect();
+            changes.sort_by_key(|change| change.frame);
+            let quantum = QUANTA.get(quantum).copied().unwrap_or(1);
+            let twice = |frame: u64| frame.saturating_mul(2);
+            let seen_16 = changed::<16>(&boxes, &events, &changes, quantum)?;
+            let seen_32 = changed::<32>(
+                &boxes,
+                &events
+                    .iter()
+                    .map(|event| Event {
+                        frame: twice(event.frame),
+                        ..*event
+                    })
+                    .collect::<Vec<_>>(),
+                &changes
+                    .iter()
+                    .map(|change| HostChange {
+                        frame: twice(change.frame),
+                        ..*change
+                    })
+                    .collect::<Vec<_>>(),
+                quantum,
+            )?;
+            for (count, (at_16, at_32)) in shown.iter().zip(seen_16.into_iter().zip(seen_32)) {
+                count.set(count.get().saturating_add(u32::from(at_16 || at_32)));
+            }
+            Ok(())
+        });
+        assert_eq!(result.map_err(|error| error.to_string()), Ok(()));
+        // The regime and the cheats, each reached by a share of the cases: a host change and a
+        // box event at one frame of one level, the box events taken first refused, and the
+        // merge without its filter refused.
+        let shown = shown.map(core::cell::Cell::into_inner);
+        assert!(shown.iter().all(|&count| count >= 16), "{shown:?}");
     }
 
     /// The grids of the host's events the law draws, in frames: each frame, a grid that
