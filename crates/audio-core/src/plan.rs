@@ -712,6 +712,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             &event_cables,
             (delivery, budget),
             (rate.hz(), N),
+            &mut || Ok(()),
         )?;
         Ok(Self {
             instances,

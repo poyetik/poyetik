@@ -4,6 +4,7 @@
 # wrong implementation impossible, and that no legitimate variant of it escapes the tests.
 # Format: `<file>.rs: <mutant> -- <reason>` (line numbers are ignored).
 # `cargo xtask check` fails on any unreviewed mutant and on any stale entry.
+crates/audio-core/src/delivery.rs: replace granted -> Result<T, TryReserveError> with Ok(Default::default()) -- granted is generic over T with no Default bound, whose values are a reservation's; a reservation the grant is not asked for is killed by refuses_each_reservation_the_allocator_refuses_by_the_delivery_s_bytes
 crates/audio-core/src/delivery.rs: replace EventBudget::of -> Self with Default::default() -- EventBudget::of is a const fn, where Default::default() cannot be called, and EventBudget has no Default: a budget is always set in bytes; a budget of other bytes is killed by takes_the_common_budget_by_default and warns_of_a_need_one_byte_past_its_budget_and_not_at_it
 crates/audio-core/src/delivery.rs: replace past -> Option<PastBudget> with Some(Default::default()) -- past is a const fn, where Default::default() cannot be called, and PastBudget has no Default: a need past its budget is always measured; no warning where one is due is killed by warns_of_a_need_one_byte_past_its_budget_and_not_at_it
 crates/audio-core/src/delivery.rs: replace sizes -> Sizes with Default::default() -- Sizes has no Default: every size is computed from a delivery's counts; wrong sizes are killed by reserves_the_same_bytes_at_both_pointer_widths

@@ -717,6 +717,23 @@ const fn past(need: u64, budget: EventBudget, block: u32) -> Option<PastBudget> 
     }
 }
 
+/// What stands before each reservation of a delivery, the seam of its allocator's refusal:
+/// a plan's grants every one, a test's may refuse any, as an allocator would.
+pub(crate) type Grant<'grant> = dyn FnMut() -> Result<(), TryReserveError> + 'grant;
+
+/// A reservation made by `reserve` once `grant` grants it.
+///
+/// # Errors
+///
+/// The grant's refusal, or the allocator's.
+fn granted<T>(
+    grant: &mut Grant<'_>,
+    reserve: impl FnOnce() -> Result<T, TryReserveError>,
+) -> Result<T, TryReserveError> {
+    grant()?;
+    reserve()
+}
+
 /// The error of a delivery of `bytes` the allocator refused.
 const fn refused(bytes: u64) -> impl Fn(TryReserveError) -> crate::CoreError {
     move |_| crate::CoreError::EventMemoryRefused(bytes)
@@ -1022,12 +1039,14 @@ impl Events {
     ///
     /// [`crate::CoreError::EventMemoryRefused`] when the allocator refuses one of its buffers,
     /// or a room past what the target addresses: the target's real limit, which may depend on
-    /// the machine and the engine block. A budget never refuses.
+    /// the machine and the engine block. A budget never refuses. `grant` stands before each
+    /// reservation, and its refusal is told the same way.
     pub(crate) fn of(
         mut boxes: Vec<Option<EventBox>>,
         limits: Limits,
         (frames, inlets): (usize, u64),
         budget: EventBudget,
+        grant: &mut Grant<'_>,
     ) -> Result<Self, crate::CoreError> {
         let mut ports = 0_usize;
         for event_box in boxes.iter_mut().flatten() {
@@ -1080,25 +1099,25 @@ impl Events {
                 ..EventReport::default()
             },
             boxes,
-            arena: Arena::with_room(arena).map_err(&refusal)?,
-            spare: Arena::with_room(arena).map_err(&refusal)?,
-            pending: Bounded::with_room(pool).map_err(&refusal)?,
-            carried: room_for(backlog).map_err(&refusal)?,
-            mine: room_for(pool).map_err(&refusal)?,
-            later: room_for(backlog).map_err(&refusal)?,
-            next: room_for(backlog).map_err(&refusal)?,
+            arena: granted(grant, || Arena::with_room(arena)).map_err(&refusal)?,
+            spare: granted(grant, || Arena::with_room(arena)).map_err(&refusal)?,
+            pending: granted(grant, || Bounded::with_room(pool)).map_err(&refusal)?,
+            carried: granted(grant, || room_for(backlog)).map_err(&refusal)?,
+            mine: granted(grant, || room_for(pool)).map_err(&refusal)?,
+            later: granted(grant, || room_for(backlog)).map_err(&refusal)?,
+            next: granted(grant, || room_for(backlog)).map_err(&refusal)?,
             admitted: Admitted {
-                arrivals: room_for(pool).map_err(&refusal)?,
-                causes: room_for(pool).map_err(&refusal)?,
+                arrivals: granted(grant, || room_for(pool)).map_err(&refusal)?,
+                causes: granted(grant, || room_for(pool)).map_err(&refusal)?,
             },
-            params: room_for(pool).map_err(&refusal)?,
+            params: granted(grant, || room_for(pool)).map_err(&refusal)?,
             granted: 0,
-            counts: filled(frames, (0, 0)).map_err(&refusal)?,
-            room: filled(room, Sent::UNWRITTEN).map_err(&refusal)?,
-            answers: filled(pool, 0).map_err(&refusal)?,
+            counts: granted(grant, || filled(frames, (0, 0))).map_err(&refusal)?,
+            room: granted(grant, || filled(room, Sent::UNWRITTEN)).map_err(&refusal)?,
+            answers: granted(grant, || filled(pool, 0)).map_err(&refusal)?,
             places: Vec::new(),
-            taken: filled(ports, None).map_err(&refusal)?,
-            steps: Bounded::with_room(depth).map_err(&refusal)?,
+            taken: granted(grant, || filled(ports, None)).map_err(&refusal)?,
+            steps: granted(grant, || Bounded::with_room(depth)).map_err(&refusal)?,
             reserved,
         })
     }
@@ -1475,13 +1494,14 @@ pub(crate) fn reach(ports: usize, inlet: u16) -> crate::Reach {
 /// # Errors
 ///
 /// What [`Events::of`] refuses: memory the allocator refuses, or past what the target
-/// addresses.
+/// addresses, `grant` standing before each reservation.
 pub(crate) fn delivery_of(
     specs: &[crate::Spec],
     order: &[crate::NodeId],
     cables: &[EventCable],
     (delivery, budget): (Delivery, EventBudget),
     (hz, frames): (u32, usize),
+    grant: &mut Grant<'_>,
 ) -> Result<Option<Events>, crate::CoreError> {
     let eventful = |spec: &crate::Spec| {
         spec.inlets()
@@ -1583,7 +1603,7 @@ pub(crate) fn delivery_of(
         deferral,
         backlog: u64::from(capacity).saturating_mul(deferral),
     };
-    let mut events = Events::of(boxes, limits, (frames, inlets), budget)?;
+    let mut events = Events::of(boxes, limits, (frames, inlets), budget, grant)?;
     events.report.capacity = capacity;
     events.report.worst_case = worst;
     events.places = places;

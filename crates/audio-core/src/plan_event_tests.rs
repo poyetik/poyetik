@@ -683,6 +683,7 @@ fn chain_worst_case(count: u32) -> u64 {
         &cables,
         (delivery, EventBudget::COMMON),
         (48_000, 1),
+        &mut || Ok(()),
     )
     .expect("a delivery in its budget")
     .expect("a delivery")
@@ -716,6 +717,7 @@ fn counts_a_parameter_s_events_once_never_as_heard() {
                 cables,
                 (delivery, EventBudget::COMMON),
                 (48_000, 1),
+                &mut || Ok(()),
             )
             .expect("a delivery in its budget")
             .expect("a delivery")
@@ -2468,6 +2470,79 @@ fn reports_the_first_stop_with_its_box_its_block_and_its_refusal_for_every_kind(
         .collect();
     places.sort_unstable();
     assert_eq!(places, [0, 1, 2, 3, 4, 5]);
+}
+
+/// The delivery of one `metro~` cabled into a `sink~` read by the output, a frame's capacity
+/// of 1 deferring at most a millisecond at 48 kHz, in blocks of 64 frames, each reservation
+/// stood before by `grant`.
+fn metronome_delivery(
+    grant: &mut crate::delivery::Grant<'_>,
+) -> Result<Option<crate::delivery::Events>, CoreError> {
+    let kinds = registry();
+    let specs: Vec<Spec> = [5, 4, 7]
+        .iter()
+        .map(|&kind| kinds.get(kind).cloned().expect("a kind"))
+        .collect();
+    let order: Vec<NodeId> = (1..=3).map(NodeId).collect();
+    crate::delivery::delivery_of(
+        &specs,
+        &order,
+        &[(NodeId(1), 0, NodeId(2), 0)],
+        (
+            Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, 1_000),
+            EventBudget::COMMON,
+        ),
+        (48_000, 64),
+        grant,
+    )
+}
+
+#[test]
+fn refuses_each_reservation_the_allocator_refuses_by_the_delivery_s_bytes() {
+    // A refusal needs a `TryReserveError`, which only a failed reservation makes: a room past
+    // the address space, a token the delivery discards, naming its own bytes. The delivery of
+    // `warns_alike_at_every_size_the_patcher_offers` at 64 frames reserves 460 * 64 + 19,336
+    // = 48,776 bytes in 15 rooms: two arenas, the pending events, the carried, the box's
+    // own, the two deferred, the arrivals, their causes, the events into parameters, the
+    // counts, the sends, the answers, the inlets' last host frames, and a carried path's steps.
+    let token = || {
+        Vec::<u8>::new()
+            .try_reserve_exact(usize::MAX)
+            .expect_err("a room past the address space")
+    };
+    for refused_at in 0_u32..15 {
+        let mut asked = 0_u32;
+        let refusal = metronome_delivery(&mut || {
+            let this = asked;
+            asked = asked.saturating_add(1);
+            if this == refused_at {
+                Err(token())
+            } else {
+                Ok(())
+            }
+        })
+        .err();
+        assert_eq!(
+            (refusal, asked),
+            (
+                Some(CoreError::EventMemoryRefused(48_776)),
+                refused_at.saturating_add(1)
+            ),
+            "refused at reservation {refused_at}, asking no more"
+        );
+    }
+    let mut asked = 0_u32;
+    let built = metronome_delivery(&mut || {
+        asked = asked.saturating_add(1);
+        Ok(())
+    })
+    .expect("every reservation granted")
+    .expect("a delivery");
+    assert_eq!(
+        (built.reserved, asked),
+        (48_776, 15),
+        "each room asked once"
+    );
 }
 
 /// One `metro~` cabled into a `sink~` read by the output, at `hz`, a frame's capacity of 1
