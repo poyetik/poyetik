@@ -2533,10 +2533,11 @@ fn metronomes_at(hz: u32, micros: u32, frames: usize) -> (Vec<f64>, EventReport)
 #[test]
 fn defers_an_event_at_most_the_deferral_at_each_rate_of_the_matrix() {
     // The maximum deferral is a time, so a delivery at `hz` deferring at most 1 ms must deliver
-    // exactly as one at 48 kHz deferring at most the same count of frames, ⌈hz / 1000⌉,
-    // counted here apart from the engine (finding C15 of the deep review of block 4 part 3):
-    // a plan reading 48 kHz for every rate defers 48 frames everywhere and fails at every
-    // other rate. 2,048 frames are past twice the longest deferral, 384 frames at 384 kHz, so
+    // exactly as one at 48 kHz deferring at most the same count of frames, ⌈hz / 1000⌉, the
+    // frames and their microseconds computed here apart from the engine, the counts compared
+    // with the engine's own at 48 kHz, whose rounding `delivery_tests.rs` pins by literals
+    // (finding C15 of the deep review of block 4 part 3): a plan reading 48 kHz for every
+    // rate defers 48 frames everywhere and fails at every other rate. 2,048 frames are past twice the longest deferral, 384 frames at 384 kHz, so
     // that every rate overloads.
     const FRAMES: usize = 2_048;
     let mut overloads = Vec::new();
