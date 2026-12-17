@@ -98,6 +98,39 @@ pub type EngineRenderer<S, D, const N: usize = BLOCK_SIZE, L = Endless> =
 #[derive(Debug)]
 pub struct BuiltIn<S: Sample, const N: usize = BLOCK_SIZE>(Kind<S, N>);
 
+/// Whether every port of `spec` carries a signal: the premise of [`BuiltIn`]'s event bodies,
+/// which run a built-in box type's own bodies.
+const fn signal_only(spec: &audio_core::ObjectSpec) -> bool {
+    signals_only(spec.inlets()) && signals_only(spec.outlets())
+}
+
+/// Whether every port of `ports` carries a signal.
+const fn signals_only(mut ports: &[audio_core::PortSpec]) -> bool {
+    while let [port, rest @ ..] = ports {
+        if !matches!(port.kind, audio_core::PortKind::Signal) {
+            return false;
+        }
+        ports = rest;
+    }
+    true
+}
+
+/// The built-in box types' specs, read by the premise below: a static, never dropped, where
+/// a constant's temporary would need a destructor at compile time.
+static BUILT_IN: [audio_core::ObjectSpec; 2] = [OSC, DAC];
+
+// The premise of `BuiltIn`'s event bodies, held where the compiler sees it: no built-in box
+// type has an event port, or it would lose its events through them. A `const _` is always
+// evaluated.
+const _: () = {
+    let [osc, dac] = &BUILT_IN;
+    assert!(
+        signal_only(osc) && signal_only(dac),
+        "a built-in box type with an event port: BuiltIn::process_events and \
+         BuiltIn::run_driven_events must forward its event bodies first"
+    );
+};
+
 /// Which box type an instance is of.
 #[derive(Debug)]
 enum Kind<S: Sample, const N: usize> {
@@ -125,13 +158,16 @@ impl<S: Sample, const N: usize> Object<S, N> for BuiltIn<S, N> {
         received: &[Arrival],
         outbox: &mut Outbox<'_, N>,
     ) {
-        // The registry's box types have no event port, so their event bodies are their
-        // defaults, their own bodies: run as such, so that the module holds no second copy of
-        // them for a body a plan never runs for them.
-        if let Kind::Other(instance) = &mut self.0 {
-            instance.process_events(inputs, outputs, received, outbox);
-        } else {
-            self.process(inputs, outputs);
+        // The registry's box types have no event port (held at compile time beside `Kind`), so their event
+        // bodies are their defaults, their own bodies: run as such, so that the module holds no
+        // second copy of them for a body a plan never runs for them. A new built-in box type
+        // chooses here; one with an event port forwards its event bodies (#12 step 16), or the
+        // bypass is measured again (`spec/benchmarks.md`).
+        match self.0 {
+            Kind::Other(ref mut instance) => {
+                instance.process_events(inputs, outputs, received, outbox);
+            }
+            Kind::Osc(_) | Kind::Dac(_) => self.process(inputs, outputs),
         }
     }
 }
@@ -167,10 +203,11 @@ impl<S: Sample, const N: usize> BoxInstance<S, N> for BuiltIn<S, N> {
         outbox: &mut Outbox<'_, N>,
     ) -> bool {
         // As `process_events`: the registry's box types run their driven body.
-        if let Kind::Other(instance) = &mut self.0 {
-            instance.run_driven_events(inputs, outputs, values, received, outbox)
-        } else {
-            self.run_driven(inputs, outputs, values)
+        match self.0 {
+            Kind::Other(ref mut instance) => {
+                instance.run_driven_events(inputs, outputs, values, received, outbox)
+            }
+            Kind::Osc(_) | Kind::Dac(_) => self.run_driven(inputs, outputs, values),
         }
     }
 }

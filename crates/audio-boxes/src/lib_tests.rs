@@ -19,7 +19,7 @@ use audio_core::{
 use audio_testkit::DrivenCases;
 use audio_testkit::matrix::{ENGINE_BLOCK_SIZES, SPECIAL_INPUTS_BINARY64, sample_rates};
 
-use super::{BuiltIn, Kind, registry};
+use super::{BuiltIn, Kind, registry, signal_only};
 
 #[test]
 fn every_box_passes_the_generic_laws() {
@@ -710,4 +710,91 @@ fn refuses_a_box_type_of_its_virtual_table_outside_the_engine_blocks<S: Raw>() {
 fn refuses_a_box_type_of_its_virtual_table_outside_the_engine_blocks_in_either_precision() {
     refuses_a_box_type_of_its_virtual_table_outside_the_engine_blocks::<Binary64>();
     refuses_a_box_type_of_its_virtual_table_outside_the_engine_blocks::<Binary32>();
+}
+
+/// A port of `kind`, for the guard's fixtures.
+const fn port_of(kind: audio_core::PortKind) -> PortSpec {
+    PortSpec {
+        name: Cow::Borrowed("p"),
+        description: Cow::Borrowed("a port"),
+        kind,
+    }
+}
+
+/// A signal port, for the guard's fixtures.
+static SIGNAL_PORT: [PortSpec; 1] = [port_of(audio_core::PortKind::Signal)];
+
+/// An event port, for the guard's fixtures.
+static EVENT_PORT: [PortSpec; 1] = [port_of(audio_core::PortKind::Event)];
+
+#[test]
+fn holds_the_built_in_event_bodies_premise_for_every_registered_box() {
+    // `BuiltIn` runs a built-in box type's own bodies for its event bodies, so every registered
+    // box type carries a signal at each port, as the compile-time guard beside `Kind` holds
+    // for the built-in box types it names.
+    for spec in registry() {
+        assert!(
+            signal_only(&spec),
+            "{}: an event port: BuiltIn::process_events and BuiltIn::run_driven_events must \
+             forward its event bodies first",
+            spec.name()
+        );
+    }
+    // The guard's own check refuses an event inlet and an event outlet.
+    for (inlets, outlets, expected, what) in [
+        (&SIGNAL_PORT, &SIGNAL_PORT, true, "signals alone"),
+        (&EVENT_PORT, &SIGNAL_PORT, false, "an event inlet"),
+        (&SIGNAL_PORT, &EVENT_PORT, false, "an event outlet"),
+    ] {
+        let spec = ObjectSpec::new::<super::dac::Dac, 0>(
+            "probe~",
+            "a probe",
+            inlets,
+            outlets,
+            &[],
+            AlgorithmVersion::FIRST,
+        );
+        assert_eq!(signal_only(&spec), expected, "{what}");
+    }
+}
+
+#[test]
+fn every_box_holds_the_event_laws_through_either_instance_type() {
+    // The event laws for every registered box, through the engine's instance type and through
+    // its factory: wiring, today, since no registered box takes an event, which the control
+    // counts; the first box type with an event inlet (#12 step 16) makes it a law.
+    let mut event_inlets = 0_usize;
+    for spec in registry() {
+        event_inlets = event_inlets.saturating_add(
+            spec.inlets()
+                .iter()
+                .filter(|port| port.kind == audio_core::PortKind::Event)
+                .count(),
+        );
+        assert_eq!(
+            audio_testkit::check_event_laws::<
+                BuiltIn<Binary64>,
+                BuiltIn<Binary64, 16>,
+                BuiltIn<Binary32>,
+                BuiltIn<Binary32, 16>,
+                16,
+            >(&spec),
+            Ok(()),
+            "{}: through BuiltIn",
+            spec.name()
+        );
+        assert_eq!(
+            audio_testkit::check_event_laws::<
+                Box<dyn BoxInstance<Binary64>>,
+                Box<dyn BoxInstance<Binary64, 16>>,
+                Box<dyn BoxInstance<Binary32>>,
+                Box<dyn BoxInstance<Binary32, 16>>,
+                16,
+            >(&spec),
+            Ok(()),
+            "{}: through its factory",
+            spec.name()
+        );
+    }
+    assert_eq!(event_inlets, 0, "no registered box takes an event yet");
 }
