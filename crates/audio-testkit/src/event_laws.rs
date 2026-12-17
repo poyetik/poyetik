@@ -8,9 +8,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use audio_battery::{BLOCKS, param_sets, splitmix64};
-use audio_core::host::Raw;
+use audio_core::host::{ParamBounds as _, Raw};
 use audio_core::{
-    Arrival, BLOCK_SIZE, Binary32, Binary64, Block, Dispatch, DrivenValues, Emitter, Ledger,
+    Arrival, BLOCK_SIZE, Binary32, Binary64, Block, Cause, Dispatch, DrivenValues, Emitter, Ledger,
     Outbox, ParamValues, PortKind, Sample, SampleRate, Sent, Spec,
 };
 
@@ -22,18 +22,23 @@ use crate::matrix::sample_rates;
 /// answer to each, few enough that a box's declared room stays small.
 const MOST_ARRIVALS: u64 = 4;
 
-/// Checks the event laws of `spec`'s box type, created by `T64` in binary64 and `T32` in
-/// binary32, in engine blocks of [`BLOCK_SIZE`] frames ([`check_event_laws_at`]).
+/// Checks the event laws of `spec`'s box type in engine blocks of [`BLOCK_SIZE`] frames
+/// ([`check_event_laws_at`]).
+///
+/// Its instances are created by `T64` in binary64 and `T32` in binary32, and by `F64` and
+/// `F32` in the fine blocks of `R` frames the moving values' reference renders in.
 ///
 /// # Errors
 ///
 /// Returns [`check_event_laws_at`]'s.
-pub fn check_event_laws<T64, T32>(spec: &Spec) -> Result<(), String>
+pub fn check_event_laws<T64, F64, T32, F32, const R: usize>(spec: &Spec) -> Result<(), String>
 where
     T64: Dispatch<Binary64> + 'static,
+    F64: Dispatch<Binary64, R> + 'static,
     T32: Dispatch<Binary32> + 'static,
+    F32: Dispatch<Binary32, R> + 'static,
 {
-    check_event_laws_at::<T64, T32, BLOCK_SIZE>(spec)
+    check_event_laws_at::<T64, F64, T32, F32, BLOCK_SIZE, R>(spec)
 }
 
 /// Checks that a box renders and sends the same by either event body, given the same events.
@@ -51,16 +56,35 @@ where
 /// from -1 to 1, so that a body ignoring them, reading another frame or answering otherwise
 /// differs from the other.
 ///
+/// Then with values that move, as the driven laws move them (finding C03 of the deep review
+/// of the event delivery): each block moves one parameter, in turn, from one end of its range
+/// to the other at a frame drawn on the grid of `R` frames, after the block's first fine block
+/// when the block holds two. The driven event body takes the values frame by frame; the
+/// reference is the steady event body run block of `R` frames by block, given the values of
+/// each before it, its events re-framed into each and its sends re-framed back, which must
+/// write and send the same. A driven event body reading one value for the block differs. The
+/// law counts the blocks with an event on each side of the motion, and fails when the box has
+/// event inlets and parameters and none came.
+///
 /// # Errors
 ///
-/// Returns the first broken law, with its precision, rate, parameters and block.
-pub fn check_event_laws_at<T64, T32, const N: usize>(spec: &Spec) -> Result<(), String>
+/// Returns the first broken law, with its precision, rate, parameters and block; an `R` not
+/// dividing `N` is refused.
+pub fn check_event_laws_at<T64, F64, T32, F32, const N: usize, const R: usize>(
+    spec: &Spec,
+) -> Result<(), String>
 where
     T64: Dispatch<Binary64, N> + 'static,
+    F64: Dispatch<Binary64, R> + 'static,
     T32: Dispatch<Binary32, N> + 'static,
+    F32: Dispatch<Binary32, R> + 'static,
 {
-    check_precision::<Binary64, T64, N>(spec).map_err(|law| format!("in binary64, {law}"))?;
-    check_precision::<Binary32, T32, N>(spec).map_err(|law| format!("in binary32, {law}"))
+    if N.checked_rem(R) != Some(0) {
+        return Err(format!("a fine block of {R} frames does not divide {N}"));
+    }
+    check_precision::<Binary64, T64, F64, N, R>(spec)
+        .map_err(|law| format!("in binary64, {law}"))?;
+    check_precision::<Binary32, T32, F32, N, R>(spec).map_err(|law| format!("in binary32, {law}"))
 }
 
 /// The event laws in the precision `S`.
@@ -68,10 +92,17 @@ where
 /// # Errors
 ///
 /// As [`check_event_laws_at`].
-fn check_precision<S: LawSample, T: Dispatch<S, N> + 'static, const N: usize>(
+fn check_precision<
+    S: LawSample,
+    T: Dispatch<S, N> + 'static,
+    F: Dispatch<S, R> + 'static,
+    const N: usize,
+    const R: usize,
+>(
     spec: &Spec,
 ) -> Result<(), String> {
     let sets = param_sets(spec);
+    let mut both_sides = 0_usize;
     for (place, rate) in sample_rates().into_iter().enumerate() {
         for (case, start) in sets.iter().enumerate() {
             let mut state = u64::try_from(place.wrapping_mul(sets.len()).wrapping_add(case))
@@ -79,8 +110,222 @@ fn check_precision<S: LawSample, T: Dispatch<S, N> + 'static, const N: usize>(
             check_case::<S, T, N>(spec, rate, &sets, case, &mut state)
                 .map_err(|law| format!("at {} Hz, from {:?}, {law}", rate.hz(), shown(start)))?;
         }
+        let mut state = u64::try_from(place).unwrap_or(u64::MAX);
+        both_sides = both_sides.saturating_add(
+            check_moving::<S, T, F, N, R>(spec, rate, &mut state)
+                .map_err(|law| format!("at {} Hz, moving, {law}", rate.hz()))?,
+        );
     }
-    Ok(())
+    // The values move within a block, among events: a parameter, an event inlet, and a block
+    // of two fine blocks or more.
+    let within = N > R;
+    let among_events = !spec.params().is_empty() && !event_inlets(spec).is_empty();
+    reached(within && among_events, both_sides)
+}
+
+/// The moving case's control: when the values move within a block (`moves`), at least one
+/// block had an event on each side of its motion (`both_sides` of them), so that the case
+/// cannot pass by never reaching its regime.
+///
+/// # Errors
+///
+/// When none did.
+fn reached(moves: bool, both_sides: usize) -> Result<(), String> {
+    if moves && both_sides == 0 {
+        Err(String::from(
+            "the moving values met no block with an event on each side of their motion",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// The values of `spec`'s box type with its parameter `param` at one end of its range, the
+/// upper one when `upper`, the others at their defaults.
+///
+/// # Errors
+///
+/// Why the values are refused, which a range's own ends cannot be.
+fn at_end(spec: &Spec, param: usize, upper: bool) -> Result<ParamValues, String> {
+    let values: Vec<Binary64> = spec
+        .params()
+        .iter()
+        .enumerate()
+        .map(|(index, range)| {
+            let value = match (index == param, upper) {
+                (true, true) => range.maximum(),
+                (true, false) => range.minimum(),
+                (false, _) => range.default_value(),
+            };
+            Binary64::new(value)
+        })
+        .collect();
+    ParamValues::of(spec, &values).map_err(|error| format!("{error}"))
+}
+
+/// The moving case at `rate`, [`BLOCKS`] blocks; how many had an event on each side of their
+/// motion.
+///
+/// # Errors
+///
+/// As [`check_event_laws_at`].
+fn check_moving<
+    S: LawSample,
+    T: Dispatch<S, N> + 'static,
+    F: Dispatch<S, R> + 'static,
+    const N: usize,
+    const R: usize,
+>(
+    spec: &Spec,
+    rate: SampleRate,
+    state: &mut u64,
+) -> Result<usize, String> {
+    let count = spec.params().len();
+    if count == 0 {
+        return Ok(0);
+    }
+    let fine = N.checked_div(R).unwrap_or(1).max(1);
+    let first = at_end(spec, 0, false)?;
+    let mut driven = T::create(rate, &first).ok_or_else(|| unbuilt(N))?;
+    let mut steady = F::create(rate, &first).ok_or_else(|| unbuilt(R))?;
+    let inlets = event_inlets(spec);
+    let mut before = first;
+    let mut both_sides = 0_usize;
+    for block in 0..BLOCKS {
+        let param = block.checked_rem(count).unwrap_or(0);
+        let after = at_end(spec, param, block.is_multiple_of(2))?;
+        // On the grid of `R`, after the first fine block when the block holds two.
+        let drawn_at = usize::try_from(splitmix64(state)).unwrap_or(0);
+        let moved = if fine > 1 {
+            R.saturating_mul(
+                1_usize.saturating_add(drawn_at.checked_rem(fine.saturating_sub(1)).unwrap_or(0)),
+            )
+        } else {
+            0
+        };
+        let arrivals = arrivals::<N>(&inlets, state);
+        let input = input::<S, N>(spec.signal_inlets(), state);
+        if arrivals.iter().any(|arrival| arrival.offset() < moved)
+            && arrivals.iter().any(|arrival| arrival.offset() >= moved)
+        {
+            both_sides = both_sides.saturating_add(1);
+        }
+        let at = format!(
+            "block {block}, moving parameter {param} at frame {moved}, from {:?} to {:?}",
+            shown(&before),
+            shown(&after)
+        );
+        let driving = moving::<N>((&before, &after), moved)?;
+        let mut by_driven = Side::<S, N>::for_block(spec, &arrivals);
+        let ran = by_driven.run(spec, &arrivals, |outputs, outbox| {
+            driven.run_driven_events(&input, outputs, &driving, &arrivals, outbox)
+        })?;
+        if !ran {
+            return Err(format!("the instance refused its own values, {at}"));
+        }
+        let by_steady = fine_steady::<S, F, N, R>(
+            spec,
+            &mut steady,
+            (&input, &arrivals),
+            (&before, &after, moved),
+        )
+        .map_err(|law| format!("{law}, {at}"))?;
+        compare(&[by_steady, by_driven]).map_err(|law| format!("{law}, {at}"))?;
+        before = after;
+    }
+    Ok(both_sides)
+}
+
+/// `before` at the frames of a block of `N` before `moved`, `after` from it, as the driven
+/// body takes them.
+///
+/// # Errors
+///
+/// Why the values are refused, which values a box type gave itself cannot be.
+fn moving<const N: usize>(
+    (before, after): (&ParamValues, &ParamValues),
+    moved: usize,
+) -> Result<DrivenValues<N>, String> {
+    let blocks = before
+        .params()
+        .iter()
+        .zip(after.params().iter())
+        .map(|(&from, &to)| core::array::from_fn(|frame| if frame < moved { from } else { to }))
+        .collect();
+    DrivenValues::of(before.spec(), blocks).map_err(|error| format!("{error}"))
+}
+
+/// The reference of the moving case: `steady` run by its steady event body, block of `R`
+/// frames by block, given `before` for those before `moved` and `after` from it, each block
+/// given its part of `input` and of `arrivals`, re-framed to it; what it wrote and sent,
+/// re-framed back into the block of `N`.
+///
+/// # Errors
+///
+/// The instance refusing its own values, or the outbox refusing a fine block's arrivals.
+fn fine_steady<S: LawSample, F: Dispatch<S, R>, const N: usize, const R: usize>(
+    spec: &Spec,
+    steady: &mut F,
+    (input, arrivals): (&[Block<S, N>], &[Arrival]),
+    (before, after, moved): (&ParamValues, &ParamValues, usize),
+) -> Result<Side<S, N>, String> {
+    let mut whole = Side::<S, N>::for_block(spec, arrivals);
+    let mut base = 0_usize;
+    for start in (0..N).step_by(R.max(1)) {
+        let values = if start < moved { before } else { after };
+        if !steady.receive(values) {
+            return Err(String::from("the instance refused its own values"));
+        }
+        let end = start.saturating_add(R);
+        let part: Vec<Arrival> = arrivals
+            .iter()
+            .filter(|arrival| (start..end).contains(&arrival.offset()))
+            .map(|arrival| {
+                Arrival::at(
+                    arrival.offset().saturating_sub(start),
+                    arrival.inlet(),
+                    arrival.value(),
+                )
+            })
+            .collect();
+        let fine_input: Vec<Block<S, R>> = input
+            .iter()
+            .map(|block| {
+                core::array::from_fn(|frame| {
+                    block
+                        .get(start.saturating_add(frame))
+                        .copied()
+                        .unwrap_or(S::ZERO)
+                })
+            })
+            .collect();
+        let mut side = Side::<S, R>::for_block(spec, &part);
+        side.run(spec, &part, |outputs, outbox| {
+            steady.process_events(&fine_input, outputs, &part, outbox);
+        })?;
+        for (block, fine) in whole.outputs.iter_mut().zip(&side.outputs) {
+            for (frame, sample) in fine.iter().enumerate() {
+                if let Some(place) = block.get_mut(start.saturating_add(frame)) {
+                    *place = *sample;
+                }
+            }
+        }
+        whole
+            .sent
+            .extend(side.sent.iter().map(|&(offset, outlet, bits, cause)| {
+                // A cause's place among the block's arrivals: its place among its fine
+                // block's, after the earlier fine blocks'.
+                let cause = if let Cause::Received(index) = cause {
+                    Cause::Received(index.saturating_add(base))
+                } else {
+                    cause
+                };
+                (offset.saturating_add(start), outlet, bits, cause)
+            }));
+        whole.refused = whole.refused.or(side.refused);
+        base = base.saturating_add(part.len());
+    }
+    Ok(whole)
 }
 
 /// One case: [`BLOCKS`] blocks, each of the parameter set after the last's, from set `case`.
@@ -201,7 +446,7 @@ struct Side<S: Sample, const N: usize> {
     /// The counts of its answers, one per arrival.
     counts: Vec<u16>,
     /// The sends it kept, as (frame, outlet, value bits, cause).
-    sent: Vec<(usize, usize, u64, audio_core::Cause)>,
+    sent: Vec<(usize, usize, u64, Cause)>,
     /// Its first refused send.
     refused: Option<audio_core::SendError>,
 }

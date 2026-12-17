@@ -10,7 +10,7 @@ use audio_core::{
     Values,
 };
 
-use super::check_event_laws;
+use super::{check_event_laws, check_event_laws_at, reached};
 
 /// A port of kind `kind`.
 const fn port(kind: PortKind) -> PortSpec {
@@ -42,18 +42,23 @@ const OVER: u8 = 3;
 const UNWRITTEN: u8 = 4;
 /// The driven event body answers at its cause's frame with the value negated.
 const OTHER: u8 = 5;
+/// The driven event body reads the block's first value for every frame (finding C03 of the
+/// deep review of the event delivery): what held values cannot show.
+const FROZEN: u8 = 6;
 
 /// A box of one parameter writing, at each frame, the parameter plus the values of the events
-/// received up to that frame and its signal input, and echoing each event at its frame; the
-/// way `CHEAT` names breaks it.
+/// it received so far and its signal input, and echoing each event at its frame; the way
+/// `CHEAT` names breaks it. Its sum of the events heard runs across blocks, so that it renders
+/// the same whatever blocks it is run in, as the moving case's reference needs.
 #[derive(Debug)]
-struct Heard<const CHEAT: u8, const AT: u16 = 1>(f64);
+struct Heard<const CHEAT: u8, const AT: u16 = 1>(f64, f64);
 
 impl<const CHEAT: u8, const AT: u16> Heard<CHEAT, AT> {
     /// Writes into `outputs` the block of `values`, one per frame, `inputs` and `received`
     /// added, and echoes them into `outbox`, late by `late` frames, their values negated when
     /// `negated`.
     fn heard<S: Sample, const N: usize>(
+        heard: &mut f64,
         inputs: &[Block<S, N>],
         outputs: &mut [Block<S, N>],
         values: &Block<Binary64, N>,
@@ -61,19 +66,18 @@ impl<const CHEAT: u8, const AT: u16> Heard<CHEAT, AT> {
         outbox: &mut Outbox<'_, N>,
         (late, negated): (usize, bool),
     ) {
-        let mut heard = 0.0_f64;
         let mut arrivals = received.iter().peekable();
         let signal = inputs.first();
         for (frame, value) in values.iter().enumerate() {
             while let Some(arrival) = arrivals.next_if(|arrival| arrival.offset() <= frame) {
                 if arrival.inlet() == AT {
-                    heard += arrival.value().raw();
+                    *heard += arrival.value().raw();
                 }
             }
             let input = signal
                 .and_then(|block| block.get(frame))
                 .map_or(0.0_f64, |sample| sample.to_binary64().raw());
-            let sample = S::from_binary64(Binary64::from_raw(value.raw() + heard + input));
+            let sample = S::from_binary64(Binary64::from_raw(value.raw() + *heard + input));
             for output in outputs.iter_mut() {
                 let ends = CHEAT == UNWRITTEN && frame.saturating_add(1) == N;
                 if let (false, Some(place)) = (ends, output.get_mut(frame)) {
@@ -113,6 +117,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Object<S, N> for
             Outbox::given(&OUTLETS, declared, &[], &mut room, &mut counts, &mut ledger)
                 .expect("one count per arrival");
         Self::heard(
+            &mut self.1,
             inputs,
             outputs,
             &[Binary64::from_raw(self.0); N],
@@ -130,6 +135,7 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Object<S, N> for
         outbox: &mut Outbox<'_, N>,
     ) {
         Self::heard(
+            &mut self.1,
             inputs,
             outputs,
             &[Binary64::from_raw(self.0); N],
@@ -162,7 +168,15 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Driven<S, N, 1>
         let mut outbox =
             Outbox::given(&OUTLETS, declared, &[], &mut room, &mut counts, &mut ledger)
                 .expect("one count per arrival");
-        Self::heard(inputs, outputs, values, &[], &mut outbox, (0, false));
+        Self::heard(
+            &mut self.1,
+            inputs,
+            outputs,
+            values,
+            &[],
+            &mut outbox,
+            (0, false),
+        );
     }
 
     fn process_driven_events(
@@ -175,10 +189,54 @@ impl<S: Sample, const N: usize, const CHEAT: u8, const AT: u16> Driven<S, N, 1>
     ) {
         let [values] = params.blocks();
         match CHEAT {
-            DEAF => Self::heard(inputs, outputs, values, &[], outbox, (0, false)),
-            LATE => Self::heard(inputs, outputs, values, received, outbox, (1, false)),
-            OTHER => Self::heard(inputs, outputs, values, received, outbox, (0, true)),
-            _ => Self::heard(inputs, outputs, values, received, outbox, (0, false)),
+            DEAF => Self::heard(
+                &mut self.1,
+                inputs,
+                outputs,
+                values,
+                &[],
+                outbox,
+                (0, false),
+            ),
+            LATE => Self::heard(
+                &mut self.1,
+                inputs,
+                outputs,
+                values,
+                received,
+                outbox,
+                (1, false),
+            ),
+            OTHER => Self::heard(
+                &mut self.1,
+                inputs,
+                outputs,
+                values,
+                received,
+                outbox,
+                (0, true),
+            ),
+            FROZEN => {
+                let first = values.first().copied().unwrap_or(Binary64::ZERO);
+                Self::heard(
+                    &mut self.1,
+                    inputs,
+                    outputs,
+                    &[first; N],
+                    received,
+                    outbox,
+                    (0, false),
+                );
+            }
+            _ => Self::heard(
+                &mut self.1,
+                inputs,
+                outputs,
+                values,
+                received,
+                outbox,
+                (0, false),
+            ),
         }
     }
 }
@@ -193,7 +251,7 @@ impl<const CHEAT: u8, const AT: u16> Create<1> for Heard<CHEAT, AT> {
         values: Values<1>,
     ) -> impl Driven<S, N, 1> + 'static {
         let [value] = values.get();
-        Self(value.raw())
+        Self(value.raw(), 0.0)
     }
 }
 
@@ -221,9 +279,13 @@ static HEARD_KEPT: std::sync::LazyLock<Spec> = std::sync::LazyLock::new(heard::<
 
 /// The event laws of `spec`, its instances created through the virtual table.
 fn laws_of(spec: &Spec) -> Result<(), String> {
-    check_event_laws::<Box<dyn BoxInstance<Binary64>>, Box<dyn BoxInstance<audio_core::Binary32>>>(
-        spec,
-    )
+    check_event_laws::<
+        Box<dyn BoxInstance<Binary64>>,
+        Box<dyn BoxInstance<Binary64, 16>>,
+        Box<dyn BoxInstance<audio_core::Binary32>>,
+        Box<dyn BoxInstance<audio_core::Binary32, 16>>,
+        16,
+    >(spec)
 }
 
 #[test]
@@ -269,6 +331,14 @@ fn refuses_each_way_of_breaking_them() {
         refused(&heard::<OVER>()),
         "in binary64, at 8000 Hz, from [-1.0], the steady event body's send was refused: past \
          the events the box declares it sends, block 3, with [1.0]"
+    );
+    // A driven event body reading one value for its block, which held values cannot show
+    // (finding C03 of the deep review of the event delivery): refused by the moving case.
+    assert_eq!(
+        refused(&heard::<FROZEN>()),
+        "in binary64, at 8000 Hz, moving, the event bodies write other bits at sample 32: \
+         0x3fe4951d07c00000 steady, 0xbff5b5717c200000 driven, block 0, moving parameter 0 at \
+         frame 32, from [-1.0] to [1.0]"
     );
     assert_eq!(
         refused(&heard::<UNWRITTEN>()),
@@ -334,10 +404,16 @@ impl<S: Sample> audio_core::Dispatch<S> for Refusing<S> {
 #[test]
 fn refuses_an_instance_refusing_its_own_values() {
     assert_eq!(
-        check_event_laws::<Refusing<Binary64>, Refusing<audio_core::Binary32>>(&HEARD_KEPT)
-            .err()
-            .map(|law| law.starts_with("in binary64, at 8000 Hz, ")
-                && law.contains("the instance refused its own values, block 0")),
+        check_event_laws::<
+            Refusing<Binary64>,
+            Box<dyn BoxInstance<Binary64, 16>>,
+            Refusing<audio_core::Binary32>,
+            Box<dyn BoxInstance<audio_core::Binary32, 16>>,
+            16,
+        >(&HEARD_KEPT)
+        .err()
+        .map(|law| law.starts_with("in binary64, at 8000 Hz, ")
+            && law.contains("the instance refused its own values, block 0")),
         Some(true)
     );
 }
@@ -410,5 +486,83 @@ fn reads_what_a_box_sent_through_the_outbox_it_lent_and_for_its_arrivals_alone()
         Err(String::from(
             "the law's outbox: 0 answer counts for 1 events received, one per event needed"
         )),
+    );
+}
+
+#[test]
+fn counts_the_moving_case_s_regime_only_where_the_values_move() {
+    assert_eq!(
+        reached(true, 0),
+        Err(String::from(
+            "the moving values met no block with an event on each side of their motion"
+        ))
+    );
+    assert_eq!(reached(true, 1), Ok(()), "one block reached");
+    assert_eq!(
+        reached(false, 0),
+        Ok(()),
+        "no motion within a block to reach"
+    );
+}
+
+/// The event laws of `spec` at the engine block `N`, the moving case's reference in blocks of
+/// 16 frames.
+fn laws_at<const N: usize>(spec: &Spec) -> Result<(), String> {
+    check_event_laws_at::<
+        Box<dyn BoxInstance<Binary64, N>>,
+        Box<dyn BoxInstance<Binary64, 16>>,
+        Box<dyn BoxInstance<audio_core::Binary32, N>>,
+        Box<dyn BoxInstance<audio_core::Binary32, 16>>,
+        N,
+        16,
+    >(spec)
+}
+
+#[test]
+fn holds_and_refuses_the_frozen_body_at_every_engine_block_above_the_fine_one() {
+    // The moving case at every engine block of the matrix the virtual table builds, but the
+    // fine one, 16 frames, where the values move only at a block's start (finding C03 of the
+    // deep review of the event delivery): the kept box held, the frozen driven event body
+    // refused by the moving case at each.
+    let frozen = heard::<FROZEN>();
+    for (block, kept, refused) in [
+        (32_usize, laws_at::<32>(&HEARD_KEPT), laws_at::<32>(&frozen)),
+        (64, laws_at::<64>(&HEARD_KEPT), laws_at::<64>(&frozen)),
+        (128, laws_at::<128>(&HEARD_KEPT), laws_at::<128>(&frozen)),
+        (256, laws_at::<256>(&HEARD_KEPT), laws_at::<256>(&frozen)),
+        (512, laws_at::<512>(&HEARD_KEPT), laws_at::<512>(&frozen)),
+        (
+            1_024,
+            laws_at::<1_024>(&HEARD_KEPT),
+            laws_at::<1_024>(&frozen),
+        ),
+    ] {
+        assert_eq!(kept, Ok(()), "kept at {block} frames");
+        assert_eq!(
+            refused.map_err(|law| law.starts_with(
+                "in binary64, at 8000 Hz, moving, the event \
+                                                   bodies write other bits at sample "
+            )),
+            Err(true),
+            "frozen at {block} frames"
+        );
+    }
+    // At the fine block itself, the values move only at a block's start, which held values
+    // already show: the frozen body passes there, as it would without the moving case.
+    assert_eq!(laws_at::<16>(&frozen), Ok(()), "no motion within 16 frames");
+}
+
+#[test]
+fn refuses_a_fine_block_that_does_not_divide_the_engine_block() {
+    assert_eq!(
+        check_event_laws_at::<
+            Box<dyn BoxInstance<Binary64, 64>>,
+            Box<dyn BoxInstance<Binary64, 48>>,
+            Box<dyn BoxInstance<audio_core::Binary32, 64>>,
+            Box<dyn BoxInstance<audio_core::Binary32, 48>>,
+            64,
+            48,
+        >(&HEARD_KEPT),
+        Err(String::from("a fine block of 48 frames does not divide 64"))
     );
 }
