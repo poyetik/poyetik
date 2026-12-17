@@ -74,6 +74,11 @@ fn sixty() -> ImageRate {
     ImageRate::new(60, 1).expect("a valid rate")
 }
 
+/// Thirty images a second: half of [`sixty`], so that an instant of one is an image of both.
+fn thirty() -> ImageRate {
+    ImageRate::new(30, 1).expect("a valid rate")
+}
+
 #[test]
 fn reproduces_the_known_answer_vectors_of_the_specification() {
     // If one changes, every reference hash changes: the scheme needs a new tag.
@@ -216,58 +221,72 @@ fn names_the_mismatched_image() {
     );
 }
 
-/// Writes `index × 0.25 + offset` in every value of image `index`, a different image for
-/// every index, so that a hash of the wrong images or in the wrong order differs.
+/// Writes its instant's numerator and denominator and its offset in every pixel, a different
+/// image for every instant, so that a hash of the wrong images or in the wrong order differs;
+/// it reads its instant alone, as a box that renders its instant alone must, never its context.
 #[derive(Debug)]
 struct Ramp(f32);
 
-/// The image index `at` is at `context`'s rate: exact for the instants of the rate's images.
-fn index_of(at: Instant, context: &RenderContext) -> u64 {
-    let rate = context.rate();
-    let seconds_times_rate = at.numerator().saturating_mul(u128::from(rate.numerator()));
-    let divisor = u128::from(at.denominator()).saturating_mul(u128::from(rate.denominator()));
-    let images = seconds_times_rate
-        .checked_div(divisor)
-        .expect("a nonzero divisor");
-    u64::try_from(images).expect("an index")
-}
-
 impl VisualBox for Ramp {
-    fn render(&mut self, at: Instant, context: &RenderContext, output: &mut Image) {
-        let index = index_of(at, context);
-        let level = f32::from(u16::try_from(index).expect("a small index")) * 0.25 + self.0;
+    fn render(&mut self, at: Instant, _context: &RenderContext, output: &mut Image) {
+        let numerator = f32::from(u16::try_from(at.numerator()).expect("a small numerator"));
+        let denominator = f32::from(u16::try_from(at.denominator()).expect("a small denominator"));
         for row in output.rows_mut() {
-            row.fill(level);
+            for pixel in row.as_chunks_mut::<{ Image::CHANNELS }>().0 {
+                *pixel = [numerator, denominator, self.0, 1.0];
+            }
         }
     }
 }
 
 #[test]
+fn ramp_renders_its_instant_alone() {
+    // The instant 1/30 s is image 2 at 60 images a second and image 1 at 30: a box that renders
+    // its instant alone gives the same bits in both contexts.
+    let at = Instant::new(1, 30).expect("a valid instant");
+    let mut sixty_images = Image::try_new(size(2, 1)).expect("room for the image");
+    let mut thirty_images = Image::try_new(size(2, 1)).expect("room for the image");
+    Ramp(0.5).render(at, &RenderContext::live(sixty()), &mut sixty_images);
+    Ramp(0.5).render(at, &RenderContext::live(thirty()), &mut thirty_images);
+    let bits = |image: &Image| -> Vec<u32> {
+        image.values().iter().map(|value| value.to_bits()).collect()
+    };
+    assert_eq!(
+        bits(&sixty_images),
+        bits(&thirty_images),
+        "the same instant"
+    );
+}
+
+#[test]
 fn hashes_a_rendered_sequence_as_adding_each_image() {
     let size = size(3, 2);
-    for (first, count) in [(0_u64, 0_u64), (0, 1), (5, 3), (2, 4)] {
-        let mut separately = ImageHasher::new(sixty(), size, ENCODING);
-        for offset in 0..count {
-            let mut one = Image::try_new(size).expect("room for the image");
-            let index = ImageIndex(first + offset);
-            Ramp(0.5).render(
-                Instant::of_image(sixty(), index),
-                &RenderContext::live(sixty()),
-                &mut one,
+    // At two rates, so that each image is rendered at the instant of the context's rate.
+    for rate in [sixty(), thirty()] {
+        for (first, count) in [(0_u64, 0_u64), (0, 1), (5, 3), (2, 4)] {
+            let mut separately = ImageHasher::new(rate, size, ENCODING);
+            for offset in 0..count {
+                let mut one = Image::try_new(size).expect("room for the image");
+                let index = ImageIndex(first + offset);
+                Ramp(0.5).render(
+                    Instant::of_image(rate, index),
+                    &RenderContext::live(rate),
+                    &mut one,
+                );
+                separately.add(&one).expect("same size");
+            }
+            let mut image = Image::try_new(size).expect("room for the image");
+            assert_eq!(
+                hash_sequence(
+                    &mut Ramp(0.5),
+                    &RenderContext::live(rate),
+                    ImageRange::new(ImageIndex(first), count).expect("a valid range"),
+                    &mut image
+                ),
+                Ok(separately.finish()),
+                "{count} images from {first} at {rate:?}"
             );
-            separately.add(&one).expect("same size");
         }
-        let mut image = Image::try_new(size).expect("room for the image");
-        assert_eq!(
-            hash_sequence(
-                &mut Ramp(0.5),
-                &RenderContext::live(sixty()),
-                ImageRange::new(ImageIndex(first), count).expect("a valid range"),
-                &mut image
-            ),
-            Ok(separately.finish()),
-            "{count} images from {first}"
-        );
     }
     let mut image = Image::try_new(size).expect("room for the image");
     let at = |visual: &mut Ramp, into: &mut Image, first: u64| {
@@ -285,15 +304,20 @@ fn hashes_a_rendered_sequence_as_adding_each_image() {
         "from another image"
     );
     assert_ne!(base, at(&mut Ramp(0.75), &mut image, 1), "other values");
-    assert_ne!(
-        base,
+    // Image 2 at 60 a second and image 1 at 30 are the same instant, so the same bits: the
+    // hashes differ by the rate the header records alone.
+    let one_image = |rate: ImageRate, first: u64, into: &mut Image| {
         hash_sequence(
             &mut Ramp(0.5),
-            &RenderContext::live(ImageRate::new(30, 1).expect("a valid rate")),
-            ImageRange::new(ImageIndex(1), 2).expect("a valid range"),
-            &mut image
-        ),
-        "another rate"
+            &RenderContext::live(rate),
+            ImageRange::new(ImageIndex(first), 1).expect("a valid range"),
+            into,
+        )
+    };
+    assert_ne!(
+        one_image(sixty(), 2, &mut image),
+        one_image(thirty(), 1, &mut image),
+        "the same instant at another rate"
     );
 }
 
@@ -326,6 +350,10 @@ fn hashes_a_live_sequence_as_the_checked_one_in_the_live_context() {
 #[test]
 fn refuses_an_open_shutter_for_a_box_that_renders_its_instant_alone() {
     let mut image = Image::try_new(size(1, 1)).expect("room for the image");
+    // A value no render writes, so that an image rendered before the refusal shows.
+    for row in image.rows_mut() {
+        row.fill(-1.0);
+    }
     assert_eq!(
         hash_sequence(
             &mut Ramp(0.5),
@@ -337,8 +365,10 @@ fn refuses_an_open_shutter_for_a_box_that_renders_its_instant_alone() {
             numerator: 1,
             denominator: 2
         }),
-        "before any image"
+        "the refusal"
     );
+    let bits: Vec<u32> = image.values().iter().map(|value| value.to_bits()).collect();
+    assert_eq!(bits, [(-1.0_f32).to_bits(); 4], "before any image");
 }
 
 #[test]
