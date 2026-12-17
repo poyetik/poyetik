@@ -728,30 +728,49 @@ const HELD_AT_A_SECOND: Counts = Counts {
 };
 
 #[test]
-fn counts_the_bytes_of_counts_clamped_to_the_pointer_width() {
-    // `audio-core`'s unit tests cannot build for a 32-bit target (#24 step 159), so the
-    // width is given to the sizing as the most a `usize` holds, both widths as literals.
-    // Worked by hand: a pool of (2 + 1) * 64 + 25,165,440,000 = 25,165,440,192, an arena of
-    // 2 * 25,165,440,192 + 25,165,440,000 * 2 = 100,661,760,384, a room of 64 sends; so
-    // 100,661,760,384 * 48 + 25,165,440,192 * 114 + 25,165,440,000 * 96 + 64 * 16 + 64 * 24
-    // + 2 * 16 + 2 * 12 bytes.
-    let wide = sizes(HELD_AT_A_SECOND, u64::MAX);
+fn reserves_the_same_bytes_at_both_pointer_widths() {
+    // The sizing holds no pointer-wide type, so a 32-bit target counts what a 64-bit one
+    // does; `audio-core`'s unit tests cannot build for a 32-bit target (#24 step 159), so
+    // this is the one literal both must give, where a clamp of each count to 4,294,967,295
+    // gave 1,108,101,564,726 bytes at 32 bits. Worked by hand: a pool of
+    // (2 + 1) * 64 + 25,165,440,000 = 25,165,440,192, an arena of 2 * 25,165,440,192
+    // + 25,165,440,000 * 2 = 100,661,760,384, a room of 64 sends; so 100,661,760,384 * 48
+    // + 25,165,440,192 * 114 + 25,165,440,000 * 96 + 64 * 16 + 64 * 24 + 2 * 16 + 2 * 12
+    // bytes.
     assert_eq!(
-        wide,
+        sizes(HELD_AT_A_SECOND),
         Sizes {
             pool: 25_165_440_192,
             backlog: 25_165_440_000,
             arena: 100_661_760_384,
             room: 64,
             bytes: 10_116_506_922_936,
-        },
-        "at 64 bits"
+        }
     );
-    // Each count clamped to 4,294,967,295 before the bytes are counted: a pool, a backlog
-    // and an arena of that many, so 4,294,967,295 * (48 + 114 + 96) + 2,616 bytes, which a
-    // 64-bit target never reports for the same patch.
-    let narrow = sizes(HELD_AT_A_SECOND, u64::from(u32::MAX));
-    assert_eq!(narrow.bytes, 1_108_101_564_726, "at 32 bits");
+}
+
+#[test]
+fn counts_the_largest_count_for_every_larger_one() {
+    // Every count at the most a `u64` holds: each size and the bytes saturate, never wrap.
+    let most = Counts {
+        inlets: u64::MAX,
+        fanned: u64::MAX,
+        most_sends: u64::MAX,
+        depth: u64::MAX,
+        ports: u64::MAX,
+        frames: u64::MAX,
+        backlog: u64::MAX,
+    };
+    assert_eq!(
+        sizes(most),
+        Sizes {
+            pool: u64::MAX,
+            backlog: u64::MAX,
+            arena: u64::MAX,
+            room: u64::MAX,
+            bytes: u64::MAX,
+        }
+    );
 }
 
 #[test]

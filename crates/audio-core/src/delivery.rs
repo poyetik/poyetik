@@ -563,10 +563,10 @@ struct Sizes {
     bytes: u64,
 }
 
-/// The sizes of a delivery of `counts`, each count past `largest` taken as `largest`, the most
-/// a `usize` of the target holds, in saturating arithmetic: the largest count stands for
-/// every larger one.
-fn sizes(counts: Counts, largest: u64) -> Sizes {
+/// The sizes of a delivery of `counts`, in saturating `u64`: the largest count stands for
+/// every larger one. No pointer-wide type enters it, so that its sizes and bytes are the same
+/// on every target; each room becomes a `usize` only when it is reserved.
+fn sizes(counts: Counts) -> Sizes {
     let Counts {
         inlets,
         fanned,
@@ -576,14 +576,10 @@ fn sizes(counts: Counts, largest: u64) -> Sizes {
         frames,
         backlog,
     } = counts;
-    let narrow = |count: u64| count.min(largest);
-    let pool = narrow(
-        inlets
-            .saturating_add(fanned)
-            .saturating_mul(frames)
-            .saturating_add(backlog),
-    );
-    let backlog = narrow(backlog);
+    let pool = inlets
+        .saturating_add(fanned)
+        .saturating_mul(frames)
+        .saturating_add(backlog);
     // Every entry of a block's arena is one of four kinds, each bounded: the root of an own
     // send down at least one cable (a send no cable carries makes none), at most `fanned` a
     // frame; the root of a host event accepted (a refused one makes none), at most `inlets`
@@ -591,10 +587,10 @@ fn sizes(counts: Counts, largest: u64) -> Sizes {
     // carried path copied in, at most `depth` entries for each of the `backlog` carried. The
     // first two together are at most `pool`, so the arena's room holds every entry a block
     // makes, and none is lost within the declarations.
-    let arena = narrow(
-        narrow(pool.saturating_mul(2)).saturating_add(narrow(backlog.saturating_mul(depth))),
-    );
-    let room = narrow(most_sends.saturating_mul(frames));
+    let arena = pool
+        .saturating_mul(2)
+        .saturating_add(backlog.saturating_mul(depth));
+    let room = most_sends.saturating_mul(frames);
     let items = ITEM_BYTES;
     let queued = u64::from(QUEUED_EVENT_BYTES);
     // Per event of a block: pending, the box's own, its arrival, cause, event into a
@@ -987,18 +983,17 @@ impl Events {
             arena,
             room,
             bytes: reserved,
-        } = sizes(
-            Counts {
-                inlets,
-                fanned,
-                most_sends: sends.iter().copied().max().unwrap_or(0),
-                depth,
-                ports: wide(ports),
-                frames: wide(frames),
-                backlog: limits.backlog,
-            },
-            wide(usize::MAX),
-        );
+        } = sizes(Counts {
+            inlets,
+            fanned,
+            most_sends: sends.iter().copied().max().unwrap_or(0),
+            depth,
+            ports: wide(ports),
+            frames: wide(frames),
+            backlog: limits.backlog,
+        });
+        // A room past what the target addresses is asked as the most it can, which its
+        // allocator refuses ([`crate::CoreError::EventMemoryRefused`]): never a smaller room.
         let size = |count: u64| usize::try_from(count).unwrap_or(usize::MAX);
         let (pool, backlog, arena, room, depth) = (
             size(pool),

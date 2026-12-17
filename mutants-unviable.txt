@@ -4,7 +4,7 @@
 # wrong implementation impossible, and that no legitimate variant of it escapes the tests.
 # Format: `<file>.rs: <mutant> -- <reason>` (line numbers are ignored).
 # `cargo xtask check` fails on any unreviewed mutant and on any stale entry.
-crates/audio-core/src/delivery.rs: replace sizes -> Sizes with Default::default() -- Sizes has no Default: every size is computed from a delivery's counts; wrong sizes are killed by counts_the_bytes_of_counts_clamped_to_the_pointer_width
+crates/audio-core/src/delivery.rs: replace sizes -> Sizes with Default::default() -- Sizes has no Default: every size is computed from a delivery's counts; wrong sizes are killed by reserves_the_same_bytes_at_both_pointer_widths
 crates/audio-core/src/inbox.rs: replace <impl From<Breach> for SendError>::from -> Self with Default::default() -- SendError has no Default: an error always names its cause; another error is killed by converts_each_breach_into_the_send_error_that_carries_it
 crates/audio-boxes/src/lib.rs: replace signal_only -> bool with false -- a `const _` asserts the premise for each built-in box type, so a body that answers false fails to compile; the answer true for every spec is killed by holds_the_built_in_event_bodies_premise_for_every_registered_box
 crates/audio-boxes/src/lib.rs: replace signals_only -> bool with false -- a `const _` asserts the premise for each built-in box type, so a body that answers false fails to compile; the answer true for every port is killed by holds_the_built_in_event_bodies_premise_for_every_registered_box
