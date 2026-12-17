@@ -6,7 +6,7 @@ The visual library mirrors the audio library's design principles (`engine-design
 
 ## Words
 
-The words of the visual library (image, image rate, image index, instant, render context, shutter, temporal support, shown log, visual box, subpixel unit, coverage, image hash, visual box laws, trace, placement, display encoding, display corpus, page module) are those of `GLOSSARY.md`, section Visuals, defined there once.
+The words of the visual library are those of `GLOSSARY.md`, section Visuals, defined there once.
 
 ---
 
@@ -145,7 +145,7 @@ Time is the host's in live work and exact offline: a live host maps its clock to
 
 **Laws.** At shutter 0, every box gives its point bits; under a shutter above 0, every entry that renders in a context refuses a point box alike, the GPU renderer as the CPU sequence, with the same error; a sampled box gives the same bits on every target; two renders of one instant give the same bits, at every rate of the test matrix.
 
-**Status.** Built in part by #35 step 21: the instant, the render context and its shutter, each box's declared temporal support (a point for every box so far) and the refusal of a point box under an open shutter at every entry that renders in a context, through its one check; the square, its laws and `visual-gpu`'s call move in one step, the corpus keeping its format and its references, none blessed again, which proves that the move changes no bit; the host's log of the images shown, each under the setup that rendered it (`visual-host`'s `ShownLog`), and the law that replays a live session from it bit for bit. Every output still renders with its shutter closed. The interval supports (exact and sampled), the shutter configurable per output with its ½ editing and offline preset, and an instant wide enough to hold a sampled box's sub-instants (an `Instant`'s denominator is 32 bits, and a sub-instant's can reach 2 × `K` × the shutter's denominator × the rate's numerator): #35 step 30, built after step 28. The C interface, the drivers and the page call the log with the events, #35 step 15 (section 17).
+**Status.** Built in part by #35 step 21: the instant, the render context and its shutter, each box's declared temporal support (a point for every box so far) and the refusal of a point box under an open shutter at every entry that renders in a context, through its one check; the square, its laws and `visual-gpu`'s call move in one step, the corpus keeping its format and its references, none blessed again, which proves that the move changes no bit; the host's log of the images shown, each under the setup that rendered it (`visual-host`'s `ShownLog`), as runs of consecutive images, a held image logged once, with a gap counted where it could not log (its memory refused, or an image named a setup it does not hold), and the law that replays a live session from it bit for bit. Every output still renders with its shutter closed. The interval supports (exact and sampled), the shutter configurable per output with its ½ editing and offline preset, and an instant wide enough to hold a sampled box's sub-instants (an `Instant`'s denominator is 32 bits, and a sub-instant's can reach 2 × `K` × the shutter's denominator × the rate's numerator): #35 step 30, built after step 28. The C interface, the drivers and the page call the log with the events, #35 step 15 (section 17).
 
 ## 12. Rates and pull
 
