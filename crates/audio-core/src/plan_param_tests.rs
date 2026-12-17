@@ -592,6 +592,31 @@ fn takes_the_host_s_changes_of_a_frame_first_then_its_box_events() {
 }
 
 #[test]
+fn takes_each_parameter_s_changes_apart_when_both_sources_set_one_box() {
+    // The echo's events into the pair's `a`, the host's changes of `a` and `b`, the pair
+    // writing a + 100 b (finding C14 of the deep review of block 4 part 3): at frame 20 the
+    // host sets a to 2 and b to 3 and a box event sets a to 6, after the host's: 6 + 300; at
+    // frame 30 the host sets b to -1 and a box event sets a to 1: 1 - 100; at frame 40 the
+    // host sets a to 4 alone: 4 - 100. A merge taking the box event into every parameter
+    // would set b to 6 at frame 20, one dropping its filter by parameter would apply b's
+    // changes to a, and one taking the box events first would keep the host's a = 2.
+    let mut plan = pair_plan(1, "a").expect("a plan");
+    let first = plan.param(NodeId(2), "a").expect("its first parameter");
+    let second = plan.param(NodeId(2), "b").expect("its second parameter");
+    let changes = [
+        Change::at(20, first, 2.0_f64, None),
+        Change::at(20, second, 3.0_f64, None),
+        Change::at(30, second, -1.0_f64, None),
+        Change::at(40, first, 4.0_f64, None),
+    ];
+    let events = [echoed(20, 6.0_f64), echoed(30, 1.0_f64)];
+    assert_eq!(
+        render(&mut plan, &changes, &events),
+        levels(&[(20, 306.0_f64), (30, -99.0_f64), (40, -96.0_f64)])
+    );
+}
+
+#[test]
 fn acts_a_box_event_at_its_exact_frame_whatever_the_quantum() {
     let quantum = EventQuantum::of(16).expect("a grid");
     let mut plan = plan("clock~", quantum);
