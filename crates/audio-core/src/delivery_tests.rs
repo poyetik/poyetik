@@ -6,9 +6,10 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use super::{
-    Admitted, Arena, Bounded, Counts, Delivery, EventCapacity, EventOverflow, EventReport,
-    ITEM_BYTES, Limits, MAX_EVENT_BYTES, QUEUED_EVENT_BYTES, QUEUED_EVENT_SIZE, Queued, Sizes,
-    admit, cause_of, filled, order, refused, room_for, sizes, within_budget,
+    Admitted, Arena, Bounded, Counts, Delivery, EventBudget, EventCapacity, EventOverflow,
+    EventReport, ITEM_BYTES, LARGEST_OFFERED, Limits, PastBudget, QUEUED_EVENT_BYTES,
+    QUEUED_EVENT_SIZE, Queued, Sizes, admit, cause_of, filled, order, past, refused, room_for,
+    sizes,
 };
 use crate::host::Raw as _;
 use crate::{Binary64, Cause, DEFAULT_CEILING_BYTES, Sent};
@@ -774,14 +775,47 @@ fn counts_the_largest_count_for_every_larger_one() {
 }
 
 #[test]
-fn takes_a_reservation_at_its_budget_and_refuses_one_byte_past_it() {
-    assert_eq!(MAX_EVENT_BYTES, 1_073_741_824, "a quarter of 4 GiB");
-    assert_eq!(within_budget(1_073_741_824), Ok(1_073_741_824));
+fn warns_of_a_need_one_byte_past_its_budget_and_not_at_it() {
+    let budget = EventBudget::of(5_000);
+    assert_eq!(past(5_000, budget, 1_024), None, "at the budget");
+    assert_eq!(past(0, budget, 1_024), None, "nothing needed");
     assert_eq!(
-        within_budget(1_073_741_825),
-        Err(crate::CoreError::EventMemoryPastBudget(1_073_741_825))
+        past(5_001, budget, 2_048),
+        Some(PastBudget {
+            need: 5_001,
+            budget: 5_000,
+            block: 2_048,
+        }),
+        "one byte past it"
     );
-    assert_eq!(within_budget(0), Ok(0));
+    // A budget of 0 warns of every delivery that needs a byte.
+    assert_eq!(
+        past(1, EventBudget::of(0), 16),
+        Some(PastBudget {
+            need: 1,
+            budget: 0,
+            block: 16,
+        })
+    );
+}
+
+#[test]
+fn takes_the_common_budget_by_default() {
+    assert_eq!(
+        crate::DEFAULT_EVENT_BYTES,
+        1_073_741_824,
+        "a quarter of 4 GiB"
+    );
+    assert_eq!(EventBudget::default(), EventBudget::COMMON);
+    assert_eq!(EventBudget::COMMON.bytes(), 1_073_741_824);
+    assert_eq!(EventBudget::of(7).bytes(), 7);
+}
+
+#[test]
+fn judges_a_need_at_the_largest_block_the_patcher_offers() {
+    // `ENGINE_BLOCKS` from 16 to 1,024 frames: the largest is its last.
+    assert_eq!(LARGEST_OFFERED, 1_024);
+    assert_eq!(crate::ENGINE_BLOCKS.iter().max(), Some(&LARGEST_OFFERED));
 }
 
 #[test]

@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 use core::iter;
 
 use crate::delivery::{
-    Delivery, EventCable, EventReport, Events, Gathered, HostEvent, delivery_of,
+    Delivery, EventBudget, EventCable, EventReport, Events, Gathered, HostEvent, delivery_of,
 };
 use crate::drive::{Change, Drive, EventQuantum, ParamEvent, ParamRef};
 use crate::math::{Lanes, add_two, sum_blocks};
@@ -584,12 +584,21 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
         rate: SampleRate,
         mode: ExecutionMode,
     ) -> Result<Self, CoreError> {
-        Self::build_with(patch, registry, rate, mode, Delivery::default())
+        Self::build_with(
+            patch,
+            registry,
+            rate,
+            mode,
+            Delivery::default(),
+            EventBudget::COMMON,
+        )
     }
 
     /// Builds the plan as [`Plan::build`] does, delivering its events as `delivery` sets: a
     /// frame's capacity of box events, what happens past it, and the longest deferral
-    /// (`spec/engine-design.md`, decision 4).
+    /// (`spec/engine-design.md`, decision 4); the host's `budget` judges what the delivery
+    /// needs, a plan past it loading with a warning ([`crate::EventReport::past_budget`]),
+    /// never another render.
     ///
     /// # Errors
     ///
@@ -601,6 +610,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
         rate: SampleRate,
         mode: ExecutionMode,
         delivery: Delivery,
+        budget: EventBudget,
     ) -> Result<Self, CoreError> {
         crate::block::engine_block::<N>();
         let delivery = delivery.checked()?;
@@ -696,7 +706,13 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             .map(|drive| drive.values().spec())
             .max_by_key(|spec| spec.params().len())
             .map(|spec| DrivenValues::scratch(spec, spec.params().len()));
-        let events = delivery_of(&specs, &order, &event_cables, delivery, (rate.hz(), N))?;
+        let events = delivery_of(
+            &specs,
+            &order,
+            &event_cables,
+            (delivery, budget),
+            (rate.hz(), N),
+        )?;
         Ok(Self {
             instances,
             bus: vec![S::ZERO; bus_len.saturating_mul(N)],

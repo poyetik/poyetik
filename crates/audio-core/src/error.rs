@@ -33,11 +33,10 @@ pub enum CoreError {
     /// A delivery defers events longer than [`crate::MAX_DEFERRAL_MICROSECONDS`]: the
     /// deferral set, in microseconds.
     DeferralPastLimit(u32),
-    /// A plan's delivery of events would reserve more than [`crate::MAX_EVENT_BYTES`]: the
-    /// bytes it would reserve, counted at the largest size each item takes on any target.
-    EventMemoryPastBudget(u64),
-    /// The allocator refused the memory of a plan's delivery of events, within its budget:
-    /// the bytes it would reserve.
+    /// The target refused the memory of a plan's delivery of events, its real limit: its
+    /// allocator refused one of the delivery's buffers, or a buffer is past what the target
+    /// addresses. The bytes the whole delivery reserves, counted at the largest size each
+    /// item takes on any target; a host's budget never refuses ([`crate::EventBudget`]).
     EventMemoryRefused(u64),
     /// A box uses a box type that is not in the registry.
     UnknownObject {
@@ -164,15 +163,6 @@ const DEFERRAL_RANGE: Range = (
     crate::MAX_DEFERRAL_MICROSECONDS,
 );
 
-/// Writes that a plan's delivery of events would reserve `bytes`, past its budget.
-fn past_budget(formatter: &mut fmt::Formatter<'_>, bytes: u64) -> fmt::Result {
-    write!(
-        formatter,
-        "the delivery of events would reserve {bytes} bytes, past its budget of {} bytes",
-        crate::MAX_EVENT_BYTES
-    )
-}
-
 /// Writes that the allocator refused the `bytes` of a plan's delivery of events.
 fn refused_memory(formatter: &mut fmt::Formatter<'_>, bytes: u64) -> fmt::Result {
     write!(
@@ -215,7 +205,6 @@ impl fmt::Display for CoreError {
             }
             Self::CapacityPastLimit(capacity) => past(f, CAPACITY_RANGE, *capacity),
             Self::DeferralPastLimit(deferral) => past(f, DEFERRAL_RANGE, *deferral),
-            Self::EventMemoryPastBudget(bytes) => past_budget(f, *bytes),
             Self::EventMemoryRefused(bytes) => refused_memory(f, *bytes),
             Self::UnknownObject { node, kind } => write!(f, "{node}: unknown box type \"{kind}\""),
             Self::InletPastLimit { connection } => write!(

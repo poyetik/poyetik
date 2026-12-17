@@ -744,6 +744,7 @@ mod tests {
             rate,
             audio_core::ExecutionMode::Offline,
             delivery,
+            audio_core::EventBudget::COMMON,
         )
         .map_err(|error| TestCaseError::fail(error.to_string()))?;
         let host = host_events(events);
@@ -819,6 +820,7 @@ mod tests {
                 rate,
                 audio_core::ExecutionMode::Offline,
                 delivery,
+                audio_core::EventBudget::COMMON,
             )
         })
         .map_err(|error| TestCaseError::fail(format!("{error:?}")))?;
@@ -850,7 +852,7 @@ mod tests {
                 proptest::prop_assert_eq!(bytes, reported, "kept and reported apart");
             }
             for (reported, _) in [kept::<16>(&boxes, one)?, kept::<64>(&boxes, other)?] {
-                proptest::prop_assert!(reported <= audio_core::MAX_EVENT_BYTES);
+                proptest::prop_assert!(reported <= audio_core::DEFAULT_EVENT_BYTES);
             }
             varied.set(varied.get().saturating_add(u32::from(one != other)));
             Ok(())
@@ -919,6 +921,7 @@ mod tests {
             rate,
             audio_core::ExecutionMode::Offline,
             Delivery::default(),
+            audio_core::EventBudget::COMMON,
         )
         .map_err(|error| TestCaseError::fail(error.to_string()))?;
         let host = host_events(events);
@@ -1108,6 +1111,7 @@ mod tests {
             rate,
             audio_core::ExecutionMode::Offline,
             Delivery::default(),
+            audio_core::EventBudget::COMMON,
         )
         .map_err(|error| TestCaseError::fail(error.to_string()))?;
         let given: Vec<audio_core::Change> = changes

@@ -14,9 +14,9 @@ use crate::host::Raw as _;
 use crate::tests::splitmix::Draws;
 use crate::{
     AlgorithmVersion, Arrival, BLOCK_SIZE, Binary64, Block, BoxInstance, Breach, Capability, Cause,
-    Change, Connection, CoreError, Create, Delivery, Driven, Driving, EventCapacity, EventOverflow,
-    EventQuantum, EventReport, HostEvent, Inlet, Node, NodeId, Object, ObjectSpec, Outbox,
-    ParamSpec, Patch, Plan, PortSpec, Sample, SampleRate, Sent, Spec, Values,
+    Change, Connection, CoreError, Create, Delivery, Driven, Driving, EventBudget, EventCapacity,
+    EventOverflow, EventQuantum, EventReport, HostEvent, Inlet, Node, NodeId, Object, ObjectSpec,
+    Outbox, ParamSpec, PastBudget, Patch, Plan, PortSpec, Sample, SampleRate, Sent, Spec, Values,
 };
 
 /// The value of an event to which [`Tally`] also sends two of its own.
@@ -460,6 +460,7 @@ fn plan_on(
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         delivery,
+        EventBudget::COMMON,
     )
     .expect("a valid plan")
 }
@@ -676,11 +677,17 @@ fn chain_worst_case(count: u32) -> u64 {
         .flat_map(|id| [0, 1].map(|inlet| (NodeId(id), 1, NodeId(id.saturating_add(1)), inlet)))
         .collect();
     let delivery = Delivery::of(EventCapacity::Fixed(0), EventOverflow::Drop, 0);
-    crate::delivery::delivery_of(&specs, &order, &cables, delivery, (48_000, 1))
-        .expect("a delivery in its budget")
-        .expect("a delivery")
-        .report
-        .worst_case
+    crate::delivery::delivery_of(
+        &specs,
+        &order,
+        &cables,
+        (delivery, EventBudget::COMMON),
+        (48_000, 1),
+    )
+    .expect("a delivery in its budget")
+    .expect("a delivery")
+    .report
+    .worst_case
 }
 
 #[test]
@@ -703,11 +710,16 @@ fn counts_a_parameter_s_events_once_never_as_heard() {
         (Delivery::default(), [8, 12]),
     ] {
         let worst = |cables: &[crate::delivery::EventCable]| {
-            let report =
-                crate::delivery::delivery_of(&specs, &order, cables, delivery, (48_000, 1))
-                    .expect("a delivery in its budget")
-                    .expect("a delivery")
-                    .report;
+            let report = crate::delivery::delivery_of(
+                &specs,
+                &order,
+                cables,
+                (delivery, EventBudget::COMMON),
+                (48_000, 1),
+            )
+            .expect("a delivery in its budget")
+            .expect("a delivery")
+            .report;
             (report.worst_case, report.capacity)
         };
         assert_eq!(
@@ -881,6 +893,7 @@ fn renders_a_ramped_block_by_the_driven_event_body() {
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         Delivery::default(),
+        EventBudget::COMMON,
     )
     .expect("a valid plan");
     let gain = plan.param(NodeId(1), "gain").expect("its gain");
@@ -1254,6 +1267,7 @@ fn unconnected<const N: usize>(
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         Delivery::default(),
+        EventBudget::COMMON,
     )
     .expect("a valid plan")
 }
@@ -1333,6 +1347,7 @@ fn builds_no_delivery_for_a_plan_without_event_ports() {
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         limited(EventOverflow::Defer, 1_000),
+        EventBudget::COMMON,
     )
     .expect("a valid plan");
     assert!(plan.events.is_none(), "no delivery");
@@ -1360,6 +1375,7 @@ fn refuses_and_counts_every_host_event_a_plan_without_event_ports_takes() {
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         limited(EventOverflow::Defer, 1_000),
+        EventBudget::COMMON,
     )
     .expect("a valid plan");
     let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
@@ -1410,6 +1426,7 @@ fn into_sink<const N: usize>(source: &str, events: &[HostEvent]) -> (Vec<f64>, E
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         Delivery::default(),
+        EventBudget::COMMON,
     )
     .expect("a valid plan");
     let mut counts = Vec::new();
@@ -1510,6 +1527,7 @@ fn last_of(events: &[HostEvent]) -> (Vec<f64>, u64) {
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         Delivery::default(),
+        EventBudget::COMMON,
     )
     .expect("a valid plan");
     let mut written = Vec::new();
@@ -1701,6 +1719,7 @@ fn compared<const N: usize>(
             EventOverflow::Defer,
             crate::DEFAULT_MAXIMUM_DEFERRAL_MICROSECONDS,
         ),
+        EventBudget::COMMON,
     )
     .expect("a valid plan");
     let mut seen = Compared::default();
@@ -1846,6 +1865,7 @@ fn built_under(delivery: Delivery, hz: u32, events: bool) -> Result<EventReport,
         SampleRate::new(hz)?,
         crate::ExecutionMode::Offline,
         delivery,
+        EventBudget::COMMON,
     )
     .map(|plan| plan.event_report())
 }
@@ -1942,6 +1962,7 @@ fn reserved_by(nodes: &[(u32, &str)], cables: &[(u32, usize, u32, u16)]) -> u64 
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         Delivery::of(EventCapacity::Fixed(2), EventOverflow::Defer, 1_000),
+        EventBudget::COMMON,
     )
     .expect("a valid plan")
     .event_bytes()
@@ -2108,6 +2129,7 @@ fn flood_report<const N: usize>(patch: &Patch, events: &[HostEvent], capacity: u
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         Delivery::of(EventCapacity::Fixed(capacity), EventOverflow::Drop, 0),
+        EventBudget::COMMON,
     )
     .expect("a valid plan");
     let mut out = [[Binary64::ZERO; N]; 0];
@@ -2259,6 +2281,7 @@ fn heard_past_a_replaced_outbox<const SWAP: bool>() -> (f64, EventReport) {
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         Delivery::default(),
+        EventBudget::COMMON,
     )
     .expect("a valid plan");
     let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
@@ -2378,6 +2401,7 @@ fn broken<const KIND: u8>() -> EventReport {
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         Delivery::default(),
+        EventBudget::COMMON,
     )
     .expect("a valid plan");
     let block = u64::try_from(BLOCK_SIZE).expect("a block");
@@ -2446,56 +2470,176 @@ fn reports_the_first_stop_with_its_box_its_block_and_its_refusal_for_every_kind(
     assert_eq!(places, [0, 1, 2, 3, 4, 5]);
 }
 
-/// The bytes the delivery of 64 floods reserves at `hz` and the default delivery, each cabled
-/// to the next four, or its refusal.
-fn relays_at(hz: u32) -> Result<u64, CoreError> {
-    let nodes = (1..=64)
-        .map(|id| Node {
-            id: NodeId(id),
-            kind: String::from("flood~"),
-            params: BTreeMap::new(),
-        })
-        .collect();
-    let mut cables = Vec::new();
-    for from in 1..=64_u32 {
-        for to in from.saturating_add(1)..=from.saturating_add(4).min(64) {
-            cables.push(Connection {
-                from: NodeId(from),
-                outlet: 0,
-                to: NodeId(to),
-                inlet: Inlet::Port(0),
-            });
-        }
-    }
-    Plan::<Binary64, Box<dyn BoxInstance<Binary64>>>::build_with(
-        &Patch::new(nodes, cables)?,
-        &flood_specs(),
-        SampleRate::new(hz)?,
-        crate::ExecutionMode::Offline,
-        Delivery::default(),
+/// One `metro~` cabled into a `sink~` read by the output, at `hz`, a frame's capacity of 1
+/// deferring at most a millisecond, built at an engine block of `N` frames under a host's
+/// budget of `budget` bytes: the bytes its delivery reserves, and its warning.
+fn metronome_memory<const N: usize>(hz: u32, budget: u64) -> (u64, Option<PastBudget>) {
+    let patch = Patch::new(
+        vec![node(1, "metro~"), node(2, "sink~"), node(3, "out~")],
+        vec![wire(1, 0, 2, 0), wire(2, 0, 3, 0)],
     )
-    .map(|plan| plan.event_bytes())
+    .expect("a valid patch");
+    let plan: Plan<Binary64, Box<dyn BoxInstance<Binary64, N>>, N> = Plan::build_with(
+        &patch,
+        &registry(),
+        SampleRate::new(hz).expect("a valid rate"),
+        crate::ExecutionMode::Offline,
+        Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, 1_000),
+        EventBudget::of(budget),
+    )
+    .expect("a plan past its budget loads");
+    (plan.event_bytes(), plan.event_report().past_budget)
 }
 
 #[test]
-fn refuses_a_delivery_past_its_memory_budget_before_reserving_it() {
-    // Worked by hand (finding C06 of the deep review of block 4 part 3): 64 floods (2 events
-    // for each received, 1 of their own), each cabled to the next four, 246 cables, at the
-    // engine block of 64 frames. Their worst case saturates, so the capacity is the
-    // ceiling's 1,024. Down the cables, 3 * 246 for the host's events and their own, and
-    // the capacity once, for the widest reached box, 2 * 4 * 1,024: 8,930. 64 inlets; a
-    // chain of 63 cables, a path of 64 entries; a room of (2 * 1,025 + 1) * 64 sends.
-    assert_eq!(BLOCK_SIZE, 64, "the block below");
-    // At 48 kHz, a backlog of 1,024 * 48: a pool of (64 + 8,930) * 64 + 49,152 = 624,768, an
-    // arena of 2 * 624,768 + 49,152 * 64 = 4,395,264, so 2 * 4,395,264 * 24
-    // + 624,768 * 114 + 3 * 49,152 * 32 + 64 * 16 + 131,264 * 24 + 64 * 16 + 64 * 12 bytes.
-    assert_eq!(relays_at(48_000), Ok(290_067_968), "within the budget");
-    // At 384 kHz, a backlog of 1,024 * 384 = 393,216: a pool of 968,832, an arena of
-    // 27,103,488, past the budget of 2^30 bytes, refused before anything is reserved.
+fn warns_alike_at_every_size_the_patcher_offers() {
+    // Worked by hand (the maintainer's decision of 2026-12-17: a budget warns, judged at the
+    // largest block the patcher offers). The metronome sends one event a frame into the
+    // sink's one inlet, which hears one host event a frame: at a block of F frames, with a
+    // backlog of b = 1 * 48 events at 48 kHz, a pool of 2F + b, an arena of 2(2F + b) + 2b,
+    // a room of F sends, one inlet and a path of 2 entries, so 48(4F + 4b) + 114(2F + b)
+    // + 96b + 16F + 24F + 16 + 24 = 460F + 402b + 40 bytes: 460F + 19,336.
+    assert_eq!(crate::ENGINE_BLOCKS, [16, 32, 64, 128, 256, 512, 1_024]);
+    let each = [
+        (
+            metronome_memory::<16>(48_000, 490_375),
+            metronome_memory::<16>(48_000, 490_376),
+        ),
+        (
+            metronome_memory::<32>(48_000, 490_375),
+            metronome_memory::<32>(48_000, 490_376),
+        ),
+        (
+            metronome_memory::<64>(48_000, 490_375),
+            metronome_memory::<64>(48_000, 490_376),
+        ),
+        (
+            metronome_memory::<128>(48_000, 490_375),
+            metronome_memory::<128>(48_000, 490_376),
+        ),
+        (
+            metronome_memory::<256>(48_000, 490_375),
+            metronome_memory::<256>(48_000, 490_376),
+        ),
+        (
+            metronome_memory::<512>(48_000, 490_375),
+            metronome_memory::<512>(48_000, 490_376),
+        ),
+        (
+            metronome_memory::<1_024>(48_000, 490_375),
+            metronome_memory::<1_024>(48_000, 490_376),
+        ),
+    ];
+    // What each block reserves, and so what a warning judged at its own block would judge:
+    // below the budget at every size but 1,024 frames, the cheat this law refuses.
+    let reserved = [26_696, 34_056, 48_776, 78_216, 137_096, 254_856, 490_376];
+    for (((bytes, warned), (also, within)), expected) in each.into_iter().zip(reserved) {
+        assert_eq!(
+            (bytes, also),
+            (expected, expected),
+            "reserved at its own block"
+        );
+        // Judged at 1,024 frames: 460 * 1,024 + 19,336 = 490,376 bytes needed.
+        assert_eq!(
+            warned,
+            Some(PastBudget {
+                need: 490_376,
+                budget: 490_375,
+                block: 1_024,
+            }),
+            "one byte past the need, at {expected} bytes reserved"
+        );
+        assert_eq!(
+            within, None,
+            "a budget of the need, at {expected} bytes reserved"
+        );
+    }
+}
+
+#[test]
+fn judges_a_delivery_s_need_at_its_rate() {
+    // At 96 kHz a millisecond is 96 frames, a backlog of 96 (decision 4: the need follows the
+    // rate through the backlog): 460 * 1,024 + 402 * 96 + 40 = 509,672 bytes needed, and at
+    // 64 frames 460 * 64 + 38,632 = 68,072 reserved.
     assert_eq!(
-        relays_at(384_000),
-        Err(CoreError::EventMemoryPastBudget(1_452_316_160)),
-        "past the budget"
+        metronome_memory::<64>(96_000, 509_671),
+        (
+            68_072,
+            Some(PastBudget {
+                need: 509_672,
+                budget: 509_671,
+                block: 1_024,
+            })
+        )
+    );
+    assert_eq!(metronome_memory::<64>(96_000, 509_672), (68_072, None));
+}
+
+/// What two metronomes cabled into one sink deliver over four blocks at 48 kHz, the default
+/// delivery (the automatic capacity), under a host's budget of `budget` bytes: the sink's
+/// count at every frame, and the report.
+fn metronomes_under(budget: EventBudget) -> (Vec<f64>, EventReport) {
+    let patch = Patch::new(
+        vec![
+            node(1, "metro~"),
+            node(2, "metro~"),
+            node(3, "sink~"),
+            node(4, "out~"),
+        ],
+        vec![wire(1, 0, 3, 0), wire(2, 0, 3, 0), wire(3, 0, 4, 0)],
+    )
+    .expect("a valid patch");
+    let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64>>> = Plan::build_with(
+        &patch,
+        &registry(),
+        SampleRate::new(48_000).expect("a valid rate"),
+        crate::ExecutionMode::Offline,
+        Delivery::default(),
+        budget,
+    )
+    .expect("a valid plan");
+    let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
+    let mut counts = Vec::new();
+    for _ in 0..4_u32 {
+        let _taken = plan.process_with(&mut out, &[], &[]);
+        counts.extend(out.iter().flatten().map(|sample| sample.raw()));
+    }
+    (counts, plan.event_report())
+}
+
+#[test]
+fn renders_alike_under_any_budget() {
+    // A budget is read by no capacity and no room (the maintainer's decision of 2026-12-17):
+    // the same patch renders the same samples and counts under a budget that warns of it.
+    let (common, within) = metronomes_under(EventBudget::COMMON);
+    let (none, warned) = metronomes_under(EventBudget::of(0));
+    assert_eq!(within.past_budget, None, "within the common budget");
+    // Two metronomes, each sending one event a frame down one cable into the sink: a
+    // capacity of 2 and a backlog of 2 * 48 = 96 at 48 kHz; at 1,024 frames a pool of
+    // 3 * 1,024 + 96, an arena of 2(3 * 1,024 + 96) + 2 * 96, so 670 * 1,024 + 402 * 96 + 40
+    // = 724,712 bytes needed.
+    assert_eq!(
+        warned.past_budget,
+        Some(PastBudget {
+            need: 724_712,
+            budget: 0,
+            block: 1_024,
+        })
+    );
+    // A budget that fed the capacity would defer one of the two events of each frame.
+    assert_eq!(
+        (warned.capacity, warned.deferred),
+        (2, 0),
+        "nothing deferred"
+    );
+    assert_eq!(none, common, "the same samples");
+    assert_eq!(
+        EventReport {
+            past_budget: None,
+            ..warned
+        },
+        within,
+        "the same counts"
     );
 }
 
@@ -2519,6 +2663,7 @@ fn metronomes_at(hz: u32, micros: u32, frames: usize) -> (Vec<f64>, EventReport)
         SampleRate::new(hz).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, micros),
+        EventBudget::COMMON,
     )
     .expect("a valid plan");
     let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
@@ -2602,6 +2747,7 @@ fn grid_counts<const N: usize>(quantum: u64) -> (Vec<f64>, u64) {
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         Delivery::default(),
+        EventBudget::COMMON,
     )
     .expect("a valid plan");
     let events: Vec<HostEvent> = GRID_EVENTS
@@ -2756,6 +2902,7 @@ fn late_at<const N: usize>(events: &[HostEvent]) -> u64 {
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         Delivery::default(),
+        EventBudget::COMMON,
     )
     .expect("a valid plan");
     let mut out = vec![[Binary64::ZERO; N]];

@@ -499,6 +499,7 @@ fn plan_capped(
             capacity: EventCapacity::Fixed(capacity),
             ..Delivery::default()
         },
+        crate::EventBudget::COMMON,
     )
     .expect("a valid plan")
 }
@@ -550,6 +551,7 @@ fn pair_plan_from(
         SampleRate::new(48_000)?,
         crate::ExecutionMode::Offline,
         Delivery::default(),
+        crate::EventBudget::COMMON,
     )
 }
 
@@ -904,6 +906,7 @@ fn glide_plan<S: Sample>(
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         Delivery::default(),
+        crate::EventBudget::COMMON,
     )
     .expect("a valid plan")
 }
@@ -1145,6 +1148,7 @@ fn refuses_a_cable_from_an_outlet_numbered_past_a_u16_and_builds_with_the_last()
             SampleRate::new(48_000).expect("a rate"),
             crate::ExecutionMode::Offline,
             Delivery::default(),
+            crate::EventBudget::COMMON,
         )
         .map(|_| ())
     };
@@ -1353,6 +1357,7 @@ fn rendered_as<I: crate::Dispatch<Binary64>>(hz: u32) -> Vec<f64> {
         SampleRate::new(hz).expect("a rate of the matrix"),
         crate::ExecutionMode::Offline,
         Delivery::default(),
+        crate::EventBudget::COMMON,
     )
     .expect("a valid plan");
     let level = |id: u32| plan.param(NodeId(id), "level").expect("a level");

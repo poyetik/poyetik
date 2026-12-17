@@ -1927,7 +1927,7 @@
           "done": false
         },
         {
-          "title": "Settle the default of a plan's event-memory budget (the common one, provisionally a quarter of wasm32's address space, 1 GiB, audio_core::MAX_EVENT_BYTES), which a host may change, from the reservations of real event patches at every rate and engine block, and whether the delivery's reservation should stop growing with the engine block, before #3 step 8",
+          "title": "Settle the default of a plan's event-memory budget (the common one, provisionally a quarter of wasm32's address space, 1 GiB, audio_core::DEFAULT_EVENT_BYTES), which a host may change, from the reservations of real event patches at every rate and engine block, and whether the delivery's reservation should stop growing with the engine block, before #3 step 8",
           "done": false
         },
         {
@@ -1936,7 +1936,7 @@
         },
         {
           "title": "Make the delivery's memory budget a host setting that warns: `Plan::build_with` takes the budget (the common 1 GiB by default, or a number the host sets); a delivery past it, judged at the largest engine block the build holds and at the rate, loads with a warning in the plan's report naming the need, the budget and the block; a delivery is refused only at the target's real limit, what it addresses or what its allocator refuses; held by laws that the warning is the same at every size the build holds, that a render is the same under two budgets that load it, and at the budget and one byte past it",
-          "done": false
+          "done": true
         },
         {
           "title": "Resolve an automatic event-memory budget in each shell (the native renderer, the WebAssembly engine, the plugin wrappers as they land) once before a plan is built, from what its context can give, never while it plays, the core taking only the resolved number",

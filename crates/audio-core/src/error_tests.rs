@@ -20,10 +20,6 @@ fn errors_of_a_delivery() -> Vec<(CoreError, &'static str)> {
             "a deferral of 2000000 microseconds is past its range, at most 1000000",
         ),
         (
-            CoreError::EventMemoryPastBudget(1_073_741_825),
-            "the delivery of events would reserve 1073741825 bytes, past its budget of 1073741824 bytes",
-        ),
-        (
             CoreError::EventMemoryRefused(5_000),
             "the memory refused the 5000 bytes of the delivery of events",
         ),
@@ -303,23 +299,22 @@ const fn place(error: &CoreError) -> usize {
         CoreError::RenderTooLong(_) => 5,
         CoreError::CapacityPastLimit(_) => 6,
         CoreError::DeferralPastLimit(_) => 7,
-        CoreError::EventMemoryPastBudget(_) => 8,
-        CoreError::EventMemoryRefused(_) => 9,
-        CoreError::UnknownObject { .. } => 10,
-        CoreError::InletPastLimit { .. } => 11,
-        CoreError::UnknownParam { .. } => 12,
-        CoreError::KindMismatch { .. } => 13,
-        CoreError::ParamOutOfRange { .. } => 14,
-        CoreError::UnknownNode(_) => 15,
-        CoreError::InvalidOutlet { .. } => 16,
-        CoreError::InvalidInlet { .. } => 17,
-        CoreError::Cycle(_) => 18,
-        CoreError::TooManyChannels { .. } => 19,
-        CoreError::OfflineOnly { .. } => 20,
-        CoreError::Unbuilt { .. } => 21,
-        CoreError::StageChannels { .. } => 22,
-        CoreError::UsedStage => 23,
-        CoreError::PastTheEnd { .. } => 24,
+        CoreError::EventMemoryRefused(_) => 8,
+        CoreError::UnknownObject { .. } => 9,
+        CoreError::InletPastLimit { .. } => 10,
+        CoreError::UnknownParam { .. } => 11,
+        CoreError::KindMismatch { .. } => 12,
+        CoreError::ParamOutOfRange { .. } => 13,
+        CoreError::UnknownNode(_) => 14,
+        CoreError::InvalidOutlet { .. } => 15,
+        CoreError::InvalidInlet { .. } => 16,
+        CoreError::Cycle(_) => 17,
+        CoreError::TooManyChannels { .. } => 18,
+        CoreError::OfflineOnly { .. } => 19,
+        CoreError::Unbuilt { .. } => 20,
+        CoreError::StageChannels { .. } => 21,
+        CoreError::UsedStage => 22,
+        CoreError::PastTheEnd { .. } => 23,
     }
 }
 
@@ -335,5 +330,5 @@ fn describes_every_variant_in_one_of_its_tests() {
         .collect();
     places.sort_unstable();
     places.dedup();
-    assert_eq!(places, (0..25).collect::<Vec<usize>>());
+    assert_eq!(places, (0..24).collect::<Vec<usize>>());
 }

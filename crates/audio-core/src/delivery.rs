@@ -39,16 +39,74 @@ pub const DEFAULT_CEILING_BYTES: u32 = 32 * 1024;
 /// jitter found to degrade musicians' ratings and timing.
 pub const DEFAULT_MAXIMUM_DEFERRAL_MICROSECONDS: u32 = 1_000;
 
-/// The most bytes a plan's delivery of events may reserve.
+/// The bytes of the common event-memory budget, a host's default ([`EventBudget::COMMON`]).
 ///
-/// They are counted at the largest size each of its items takes on any target
-/// ([`crate::Plan::event_bytes`]), so that a patch loads or is refused alike everywhere: a
-/// plan past it is refused ([`crate::CoreError::EventMemoryPastBudget`]) before anything is
-/// reserved. A quarter of
-/// the 4 GiB a 32-bit WebAssembly memory can address, so that the delivery never takes the
-/// whole of a module's memory; provisional (decision 4, decided 2026-12-15), settled by
-/// #24 step 320.
-pub const MAX_EVENT_BYTES: u64 = 1 << 30;
+/// A quarter of the 4 GiB a 32-bit WebAssembly memory can address, so that a delivery within
+/// it never takes the whole of a module's memory, and a patch within it loads alike on every
+/// target, without a warning; provisional (decision 4, decided 2026-12-15 and 2026-12-17),
+/// settled by #24 step 320.
+pub const DEFAULT_EVENT_BYTES: u64 = 1 << 30;
+
+/// The largest engine block the patcher and the web engine offer ([`crate::ENGINE_BLOCKS`]),
+/// which a delivery's need is judged at when its own block is smaller (decision 2), so that a
+/// host's choice among them never changes whether a patch is past its budget.
+const LARGEST_OFFERED: usize = match crate::ENGINE_BLOCKS.last() {
+    Some(&largest) => largest,
+    None => 1,
+};
+
+/// What a host lets a plan's delivery of events need before the plan warns of it (decision 4).
+///
+/// A setting of the host, never of the patch, read by no capacity and no room, so that no
+/// budget changes a bit of a render. A delivery past it loads, its warning in the plan's report
+/// ([`EventReport::past_budget`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EventBudget {
+    /// Its bytes.
+    bytes: u64,
+}
+
+impl EventBudget {
+    /// The common budget, [`DEFAULT_EVENT_BYTES`], every host's default.
+    pub const COMMON: Self = Self {
+        bytes: DEFAULT_EVENT_BYTES,
+    };
+
+    /// A budget of `bytes`, any number a host or its user sets: 0 warns of every delivery.
+    #[must_use]
+    pub const fn of(bytes: u64) -> Self {
+        Self { bytes }
+    }
+
+    /// Its bytes.
+    #[must_use]
+    pub const fn bytes(self) -> u64 {
+        self.bytes
+    }
+}
+
+impl Default for EventBudget {
+    fn default() -> Self {
+        Self::COMMON
+    }
+}
+
+/// A delivery past its host's budget, as a plan's report keeps it
+/// ([`EventReport::past_budget`]): a warning, the plan loading and rendering as it would
+/// within any budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PastBudget {
+    /// The bytes the delivery needs at [`PastBudget::block`], counted at the largest size
+    /// each of its items takes on any target, so the same on every target.
+    pub need: u64,
+    /// The budget's bytes.
+    pub budget: u64,
+    /// The engine block the need is judged at, in frames: the plan's own, or the largest the
+    /// patcher and the web engine offer when that is larger, so that a host's choice of block
+    /// among them never changes the warning.
+    pub block: u32,
+}
 
 /// The largest capacity a frame may be set to, in box events (decision 4, decided
 /// 2026-12-15): a plan refuses one past it ([`crate::CoreError::CapacityPastLimit`]).
@@ -214,6 +272,9 @@ pub struct EventReport {
     /// The first stop since the plan was built, with its box and refusal: the later ones are
     /// counted in [`EventReport::stopped`] alone.
     pub first_stop: Option<FirstStop>,
+    /// The delivery past its host's budget, when it is: a load-time warning, the same at every
+    /// engine block the patcher offers, which changes nothing of what the plan renders.
+    pub past_budget: Option<PastBudget>,
 }
 
 /// A box stopped for a block, as a plan's report keeps its first ([`EventReport::first_stop`]).
@@ -642,16 +703,17 @@ fn filled<T: Clone>(count: usize, value: T) -> Result<Vec<T>, TryReserveError> {
     Ok(items)
 }
 
-/// The bytes `reserved` a delivery reserves, when they are within [`MAX_EVENT_BYTES`].
-///
-/// # Errors
-///
-/// [`crate::CoreError::EventMemoryPastBudget`] past it.
-const fn within_budget(reserved: u64) -> Result<u64, crate::CoreError> {
-    if reserved > MAX_EVENT_BYTES {
-        Err(crate::CoreError::EventMemoryPastBudget(reserved))
+/// The warning of a delivery needing `need` bytes at an engine block of `block` frames under
+/// `budget`: none at the budget or within it.
+const fn past(need: u64, budget: EventBudget, block: u32) -> Option<PastBudget> {
+    if need > budget.bytes {
+        Some(PastBudget {
+            need,
+            budget: budget.bytes,
+            block,
+        })
     } else {
-        Ok(reserved)
+        None
     }
 }
 
@@ -953,18 +1015,19 @@ pub(crate) struct Events {
 
 impl Events {
     /// The delivery of a plan of `boxes`, each frame of a block of `frames` frames admitting
-    /// `limits`, room being made for `inlets` host events per frame.
+    /// `limits`, room being made for `inlets` host events per frame, its need judged against
+    /// `budget` at the larger of `frames` and [`LARGEST_OFFERED`]: past it, the report warns.
     ///
     /// # Errors
     ///
-    /// [`crate::CoreError::EventMemoryPastBudget`] when its buffers would take more than
-    /// [`MAX_EVENT_BYTES`], checked before any is reserved, and
-    /// [`crate::CoreError::EventMemoryRefused`] when the allocator refuses one of them.
+    /// [`crate::CoreError::EventMemoryRefused`] when the allocator refuses one of its buffers,
+    /// or a room past what the target addresses: the target's real limit, which may depend on
+    /// the machine and the engine block. A budget never refuses.
     pub(crate) fn of(
         mut boxes: Vec<Option<EventBox>>,
         limits: Limits,
-        frames: usize,
-        inlets: u64,
+        (frames, inlets): (usize, u64),
+        budget: EventBudget,
     ) -> Result<Self, crate::CoreError> {
         let mut ports = 0_usize;
         for event_box in boxes.iter_mut().flatten() {
@@ -977,13 +1040,7 @@ impl Events {
             fanned,
             depth,
         } = Self::shape(&boxes, limits.capacity);
-        let Sizes {
-            pool,
-            backlog,
-            arena,
-            room,
-            bytes: reserved,
-        } = sizes(Counts {
+        let counts = Counts {
             inlets,
             fanned,
             most_sends: sends.iter().copied().max().unwrap_or(0),
@@ -991,7 +1048,20 @@ impl Events {
             ports: wide(ports),
             frames: wide(frames),
             backlog: limits.backlog,
-        });
+        };
+        let judged = frames.max(LARGEST_OFFERED);
+        let need = sizes(Counts {
+            frames: wide(judged),
+            ..counts
+        })
+        .bytes;
+        let Sizes {
+            pool,
+            backlog,
+            arena,
+            room,
+            bytes: reserved,
+        } = sizes(counts);
         // A room past what the target addresses is asked as the most it can, which its
         // allocator refuses ([`crate::CoreError::EventMemoryRefused`]): never a smaller room.
         let size = |count: u64| usize::try_from(count).unwrap_or(usize::MAX);
@@ -1002,10 +1072,13 @@ impl Events {
             size(room),
             size(depth),
         );
-        let refusal = refused(within_budget(reserved)?);
+        let refusal = refused(reserved);
         Ok(Self {
             limits,
-            report: EventReport::default(),
+            report: EventReport {
+                past_budget: past(need, budget, u32::try_from(judged).unwrap_or(u32::MAX)),
+                ..EventReport::default()
+            },
             boxes,
             arena: Arena::with_room(arena).map_err(&refusal)?,
             spare: Arena::with_room(arena).map_err(&refusal)?,
@@ -1397,15 +1470,17 @@ pub(crate) fn reach(ports: usize, inlet: u16) -> crate::Reach {
 /// [`crate::worst_case`]), each event inlet counted as receiving one host event per frame
 /// until the control boundary's quota bounds the host's (#12 step 17).
 ///
+/// Its need is judged against the host's `budget` ([`Events::of`]).
+///
 /// # Errors
 ///
-/// What [`Events::of`] refuses: a delivery past [`MAX_EVENT_BYTES`], or memory the
-/// allocator refuses.
+/// What [`Events::of`] refuses: memory the allocator refuses, or past what the target
+/// addresses.
 pub(crate) fn delivery_of(
     specs: &[crate::Spec],
     order: &[crate::NodeId],
     cables: &[EventCable],
-    delivery: Delivery,
+    (delivery, budget): (Delivery, EventBudget),
     (hz, frames): (u32, usize),
 ) -> Result<Option<Events>, crate::CoreError> {
     let eventful = |spec: &crate::Spec| {
@@ -1508,7 +1583,7 @@ pub(crate) fn delivery_of(
         deferral,
         backlog: u64::from(capacity).saturating_mul(deferral),
     };
-    let mut events = Events::of(boxes, limits, frames, inlets)?;
+    let mut events = Events::of(boxes, limits, (frames, inlets), budget)?;
     events.report.capacity = capacity;
     events.report.worst_case = worst;
     events.places = places;
