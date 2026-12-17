@@ -130,14 +130,23 @@ shared with other work.
 - **Stack a level, by construct** (2026-11-30 18:47, Apple M2 Pro, macOS 26.5.2, rustc 1.99.1,
   load 1.8 to 2.4, naga and wgpu 30.0.2 at the tools' lock): the least stack each source
   returns on, by bisection to 16 KiB from 16 KiB to 512 MiB, a probe of its own process each
-  run, only a stack overflow moving the bisection (any other end reported). In a debug build,
-  what `Kernel::new` takes a level of an expression of operators, a link of `else if` (four
-  levels), a brace and a declaration of constants, and the most at depth 0 (before a chain of
-  `else if`), is the table `MEASURED` of wgsl-test's depth tests, which derives each weight
-  from it; beside it, a declaration of functions took 710 bytes, of structures 534 and of
-  inferred types 33, and `validate` alone 7,345 an operator and the same for links and
-  braces. A brace, above half of the 64 KiB a level,
-  counts two levels (`WEIGHT_BRACE`); the floor of 2 MiB is more than twice that fixed cost.
+  run, only a stack overflow moving the bisection (any other end reported). The probe, not
+  versioned, runs on that thread what `Kernel::new` runs on naga's: naga's parse and its
+  validation (every rule, default capabilities), then wgpu's own parse of the source and its
+  compute pipeline, with wgpu's default instance flags and wgpu-hal as published; it leaves
+  out what `Kernel::new` also runs there, its check of loops with no way out, its reading of
+  the bindings and naga's compaction of the module, and the flags `Kernel::new` gives its
+  instance. In a debug build, what that path takes a level of an expression of operators, a
+  link of `else if` (four levels), a brace and a declaration of constants, and the most at
+  depth 0 (before a chain of `else if`), is the table `MEASURED` of wgsl-test's depth tests,
+  which derives each weight from it; beside it, a declaration of functions took 710 bytes, of
+  structures 534 and of inferred types 33, and `validate` alone 7,345 an operator and the same
+  for links and braces. This record and "Stack of a source's base" disagree: there, each stage
+  of naga took at most 6.5 KB a level of an expression, run alone; here, the probe's path took
+  25,693 bytes, about four times more, though the stages run one after the other. Which part
+  of the path takes the rest, and what `Kernel::new` as it ships takes, is not measured (#46
+  step 48). A brace, above half of the 64 KiB a level, counts two levels (`WEIGHT_BRACE`); the
+  floor of 2 MiB is more than twice that fixed cost.
   Sized by the sum of their constructs' levels, a brace then counting one, 125 braces around
   an expression of 127 operators and 31 links read on 6.43 MB of 24.6 MB (a margin of 3.8),
   32 braces, 32 operators and 8 links on 1.75 MB of 6.29 MB (3.5); under the code's sizing, a
