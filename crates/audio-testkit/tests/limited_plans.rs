@@ -661,10 +661,18 @@ mod tests {
         (43.0_f64 * lookahead + 3.0_f64) * UNIT
     }
 
-    /// The most the held need can exceed the steady need, `D_b`: the error but what the
-    /// stages leave after them (`ρ'`), the slow stage's stall and the remainder.
+    /// What the error holds beyond the need's own, the release's edge: what the stages leave
+    /// after them (`ρ'`), the slow stage's stall and the remainder, summed first, as the
+    /// oracle's `released` and `heldExcessOf` compute it.
+    fn release_edge(rate: f64, lookahead: f64) -> f64 {
+        after_stages(lookahead) + slow_stall(rate) + release_remainder(lookahead)
+    }
+
+    /// The most the held need can exceed the steady need, `D_b`: the error but the release's
+    /// edge ([`release_edge`]), one subtraction, so that the plan's excess, the release's
+    /// domain and its room all take the same value.
     fn held_excess_bound(error: f64, rate: f64, lookahead: f64) -> f64 {
-        error - after_stages(lookahead) - slow_stall(rate) - release_remainder(lookahead)
+        error - release_edge(rate, lookahead)
     }
 
     /// The most the slow stage can stall above a falling held need: `2u·(τ + 1)`.
@@ -700,8 +708,8 @@ mod tests {
     /// above what the stages leave after them, their stall and the remainder, and a held
     /// excess from 0 to `D_b`.
     fn assert_release_domain(error: f64, rate: f64, lookahead: f64, excess: f64) {
-        let edge = after_stages(lookahead) + slow_stall(rate) + release_remainder(lookahead);
-        let largest = error - edge;
+        let edge = release_edge(rate, lookahead);
+        let largest = held_excess_bound(error, rate, lookahead);
         assert!(
             error > edge && excess >= 0.0_f64 && excess <= largest,
             "the release takes an error above {edge} and a held excess from 0 to {largest}: got {error} and {excess}"
@@ -1552,6 +1560,25 @@ mod tests {
                 other.clone()
             }
         }
+    }
+
+    #[test]
+    fn takes_the_held_excess_bound_into_the_release_s_domain_at_every_rounding() {
+        // Light review of catch-up run 10, finding L2-1: D_b written as three subtractions
+        // rounded above the domain's one, error - (ρ' + σ + t), and the release refused its
+        // own plan's excess. The forms differ only where the error's unit in the last place
+        // exceeds the edge's terms (found by a sweep, 2026-12-17; no plan's error is that
+        // large); this error at 8 kHz with a lookahead of one frame is one such.
+        let (error, rate, lookahead) = (21.778_478_667_044_446_f64, 8_000.0_f64, 1.0_f64);
+        let sequential =
+            error - after_stages(lookahead) - slow_stall(rate) - release_remainder(lookahead);
+        assert!(sequential > error - release_edge(rate, lookahead));
+        let excess = held_excess_bound(error, rate, lookahead);
+        assert_eq!(
+            excess.to_bits(),
+            (error - release_edge(rate, lookahead)).to_bits()
+        );
+        assert_release_domain(error, rate, lookahead, excess);
     }
 
     #[test]
