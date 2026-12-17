@@ -625,7 +625,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-16",
+      "updatedAt": "2026-12-17",
       "tasks": [
         {
           "title": "Patch reading: the format version is read first, so that a patch of another version is refused for its version, never for a field it names otherwise; and audio-cli, visual-cli and the oracle refuse every file of a folder of cases or patches that is not a .json file, but those operating systems write (.DS_Store, ._*, Thumbs.db, desktop.ini), instead of skipping it in silence",
@@ -1776,6 +1776,46 @@
         },
         {
           "title": "Measure @poyetik/config's imports.ts and inferred.ts without merging the native copy's V8 ranges into the text Vite transformed: a branch the native copy runs lands on other code (an if's else counted -4 in references() once the rule reported a subpath import), so coverage depends on where the code sits",
+          "done": false
+        },
+        {
+          "title": "The equalities by bits of audio-core and audio-host, completed: each compares every field by construction, so that a field added later does not compile until it is compared; the types compared by their bits implement Eq, held reflexive over NaN values; the limiter's settings and refusals, a limiter stage and rendered blocks compare by their bits (Breaking)",
+          "done": false
+        },
+        {
+          "title": "The float-equality gate: read its register strictly, with one review per type; read a type's fields past its generics and where clause; see floats behind derived float types and aliases; read test code too, a measurement's refusal compared by its bits (Breaking); hold the register's reasons to files and code that exist; refuse a derived ordering over raw floats unless reviewed",
+          "done": false
+        },
+        {
+          "title": "The exported-names gate: hold the register of shared names to what it reviews, refusing a stale review and a blank reason (the inexact-errors list's too), and name every crate that exports a shared name in its message",
+          "done": false
+        },
+        {
+          "title": "The math layer step: refuse cargo metadata the indirect math gate does not read and run that gate on real cargo metadata; word the libm gates' remedies and errors by their cause; capture the resolved metadata once, run every gate of a step whatever another's input, end the libm walk at its first shortest path, and derive the box crates, their cores and roots from their roles; a test requires each action's doc to name the gates it runs",
+          "done": false
+        },
+        {
+          "title": "The oracle's vectors and spectral check: judge the settling vectors by their fewest frames; bound the spectral check's floors and controls by its own comparisons, its rounding counts derived, and state in the spec what it holds each level to; share the error of 2π rounded to binary64 between the measurement tests; remove from the spec the slow-stage refusal the oracle does not make; bound the vector generator's search for a case's frames by its probe, and name the errors it passes on; date what the slow-release settling vector costs the tests",
+          "done": false
+        },
+        {
+          "title": "Before the first box that scales a signal lands (#12), the conformance check ties every expectation's `cables` to its patch: a case whose patch is not a sum of that many full-scale sines is refused (fixture: one osc~ times a gain, expected as `cables: 4`)",
+          "done": false
+        },
+        {
+          "title": "The time limits written in the oracle's tests are derived from measurements, each with its dated record, in place of 60 s limits set from one measurement under load",
+          "done": false
+        },
+        {
+          "title": "Benchmark a plan's delivery of events in both precisions: the instructions of blocks of a patch whose boxes receive and send events at representative rates, deferring and not, so that a change of the delivery's types or paths is measured, as its plan loading is today",
+          "done": false
+        },
+        {
+          "title": "Narrow the released pointer-wide port numbers at the next breaking window: `CoreError::InvalidInlet`'s inlet and `Connection::outlet` take a `u16`, the patch format's range, as an event's inlet and outlet do, so that an index the format cannot name is refused by the type on every target",
+          "done": false
+        },
+        {
+          "title": "Teach the commit-citation gate every kind of review named in full, whatever its kind (`<ordinal> deep review`, `<ordinal> light review`, `<ordinal> catch-up review`): its findings resolved as a deep review's are, the qualified form the first time a commit cites that review, then its short ids (L1-2), a short id of a review the message has not qualified refused, and a D<n> id cited after such a review's name read as that review's finding, not a bare decision. The citation rule in CLAUDE.md names every kind of review in the same words, and the gate's fixtures hold each form, qualified and bare, refused and accepted, with the two messages that met it.",
           "done": false
         }
       ]
