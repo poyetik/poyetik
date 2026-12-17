@@ -98,9 +98,10 @@ pub struct Change {
     pub(crate) ramp: Option<u64>,
 }
 
-/// Two changes are equal only when every field is, a float by its bits: so that two equal values render
-/// the same bits (a zero's sign included, which a product carries to the samples), the
-/// project's identity rule. A NaN equals itself; two NaNs of different payloads do not.
+/// Two changes are equal only when every field is, a float by its bits, so that two equal
+/// changes render the same bits (a zero's sign included, which a product carries to the
+/// samples); a NaN equals itself, and two NaNs of different payloads do not. It compares its
+/// floats by their bits (`float_equality_gate` of xtask).
 impl PartialEq for Change {
     fn eq(&self, other: &Self) -> bool {
         let key = |change: &Self| {

@@ -44,9 +44,10 @@ pub struct Node {
     pub params: BTreeMap<String, f64>,
 }
 
-/// Two boxes are equal only when every field is, a float by its bits: so that two equal values render
-/// the same bits (a zero's sign included, which a product carries to the samples), the
-/// project's identity rule. A NaN equals itself; two NaNs of different payloads do not.
+/// Two boxes are equal only when every field is, a float by its bits, so that two equal boxes
+/// render the same bits (a zero's sign included, which a product carries to the samples); a
+/// NaN equals itself, and two NaNs of different payloads do not. It compares its floats by
+/// their bits (`float_equality_gate` of xtask).
 impl PartialEq for Node {
     fn eq(&self, other: &Self) -> bool {
         /// A parameter's name, and its value's bits.

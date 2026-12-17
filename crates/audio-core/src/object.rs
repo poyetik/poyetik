@@ -97,9 +97,10 @@ pub struct ParamSpec {
     pub(crate) kind: ParamKind,
 }
 
-/// Two parameter specifications are equal when every field is, a float by its bits: so that two equal values render
-/// the same bits (a zero's sign included, which a product carries to the samples), the
-/// project's identity rule.
+/// Two parameter specifications are equal only when every field is, a float by its bits, so
+/// that two equal specifications render the same bits (a zero's sign included, which a
+/// product carries to the samples). It compares its floats by their bits
+/// (`float_equality_gate` of xtask).
 impl PartialEq for ParamSpec {
     fn eq(&self, other: &Self) -> bool {
         let key = |spec: &Self| {

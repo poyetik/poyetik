@@ -134,9 +134,10 @@ pub struct Ramp {
     shape: Shape,
 }
 
-/// Two shapes are equal when of one kind and when every field is, a float by its bits: so that two equal values render
-/// the same bits (a zero's sign included, which a product carries to the samples), the
-/// project's identity rule.
+/// Two shapes are equal only when of one kind and when every field is, a float by its bits, so
+/// that two equal shapes render the same bits (a zero's sign included, which a product
+/// carries to the samples). It compares its floats by their bits (`float_equality_gate` of
+/// xtask).
 impl PartialEq for Shape {
     fn eq(&self, other: &Self) -> bool {
         self.key() == other.key()
@@ -177,9 +178,9 @@ impl Shape {
     }
 }
 
-/// Two ramps are equal when every field is, a float by its bits: so that two equal values render
-/// the same bits (a zero's sign included, which a product carries to the samples), the
-/// project's identity rule.
+/// Two ramps are equal only when every field is, a float by its bits, so that two equal ramps
+/// render the same bits (a zero's sign included, which a product carries to the samples). It
+/// compares its floats by their bits (`float_equality_gate` of xtask).
 impl PartialEq for Ramp {
     fn eq(&self, other: &Self) -> bool {
         let key = |ramp: &Self| {

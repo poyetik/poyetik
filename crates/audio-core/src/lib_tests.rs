@@ -464,7 +464,7 @@ pub(crate) fn list(items: &[Vec<u8>]) -> Vec<u8> {
 }
 
 #[test]
-fn tells_changes_apart_by_every_field_a_value_by_its_bits() {
+fn tells_changes_apart_by_every_field_a_float_by_its_bits() {
     let param = crate::ParamRef {
         node: crate::NodeId(1),
         instance: 0,
@@ -535,7 +535,7 @@ fn compares_patches_and_nans_by_their_bits() {
 }
 
 #[test]
-fn tells_boxes_apart_by_every_field_a_value_by_its_bits() {
+fn tells_boxes_apart_by_every_field_a_float_by_its_bits() {
     let node = |id: u32, kind: &str, params: &[(&str, f64)]| crate::Node {
         id: crate::NodeId(id),
         kind: kind.into(),

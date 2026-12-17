@@ -75,7 +75,7 @@ pub struct Received {
 /// What the reference rendered: the events each box received, in order, and its samples.
 ///
 /// Two traces are equal when they hold the same events and the same samples bit for bit, a
-/// zero's sign included, the project's identity rule.
+/// zero's sign included.
 #[derive(Debug, Clone)]
 pub struct Trace {
     /// For each box, the events it received, in the order it received them, those of its
