@@ -1305,6 +1305,66 @@ mod tests {
         )
     }
 
+    /// The most cables a summed sine is summed from: the oracle's `MAX_CABLES`, the bound its
+    /// parser and its reader of the vectors hold (`spec/measurements.md`).
+    const MAX_CABLES: f64 = 64.0_f64;
+
+    /// The count of cables of a vector's `input`, absent for one sine: read as the oracle's
+    /// reader of the vectors reads it (`settling-vectors.test.ts`, `inputOf`), whole, from 2 to
+    /// [`MAX_CABLES`], its amplitude that count; the same two refusals, in the same words.
+    ///
+    /// # Errors
+    ///
+    /// When the cables are not a whole number from 2 to [`MAX_CABLES`], or the amplitude is not
+    /// their count.
+    fn cables_of(input: &Value) -> Result<Option<f64>, String> {
+        let Some(cables) = input.get("cables") else {
+            return Ok(None);
+        };
+        let count = cables
+            .as_f64()
+            .filter(|&count| {
+                (2.0_f64..=MAX_CABLES).contains(&count)
+                    && libm::trunc(count).to_bits() == count.to_bits()
+            })
+            .ok_or_else(|| "a count of cables out of the parser's range".to_owned())?;
+        let amplitude = number(input, "amplitude");
+        if amplitude.to_bits() != count.to_bits() {
+            return Err(format!(
+                "a summed sine's amplitude, {amplitude}, is not its count of cables, {count}"
+            ));
+        }
+        Ok(Some(count))
+    }
+
+    #[test]
+    fn reads_a_summed_sines_cables_only_from_2_to_max_cables_whole_its_amplitude_their_count() {
+        let input = |amplitude: f64, cables: Value| serde_json::json!({ "amplitude": amplitude, "cables": cables });
+        assert_eq!(
+            cables_of(&serde_json::json!({ "amplitude": 0.5_f64 })),
+            Ok(None)
+        );
+        for whole in [2.0_f64, 4.0_f64, 64.0_f64] {
+            assert_eq!(cables_of(&input(whole, whole.into())), Ok(Some(whole)));
+        }
+        for cables in [
+            Value::from(1.0_f64),
+            Value::from(65.0_f64),
+            Value::from(2.5_f64),
+            Value::from("4"),
+        ] {
+            let amplitude = cables.as_f64().unwrap_or(4.0_f64);
+            assert_eq!(
+                cables_of(&input(amplitude, cables)),
+                Err("a count of cables out of the parser's range".to_owned())
+            );
+        }
+        assert_eq!(
+            cables_of(&input(3.0_f64, 4.0_f64.into())),
+            Err("a summed sine's amplitude, 3, is not its count of cables, 4".to_owned())
+        );
+    }
+
     /// Every vector's name, input and plan (or refusal).
     fn vectors() -> Vec<(String, Input, Value)> {
         let root: Value = serde_json::from_str(VECTORS).expect("the vectors read");
@@ -1329,15 +1389,7 @@ mod tests {
                         frequency: number(input, "frequency"),
                         amplitude: number(input, "amplitude"),
                         phase: number(input, "phase"),
-                        cables: input.get("cables").map(|cables| {
-                            let count = cables.as_f64().expect("a count of cables");
-                            assert_eq!(
-                                count.to_bits(),
-                                number(input, "amplitude").to_bits(),
-                                "a sum's amplitude is its cables' count"
-                            );
-                            count
-                        }),
+                        cables: cables_of(input).unwrap_or_else(|error| panic!("{error}")),
                         frames: number(input, "frames"),
                     },
                     vector["plan"].clone(),

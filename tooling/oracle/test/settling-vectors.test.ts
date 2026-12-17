@@ -88,7 +88,12 @@ function detector(json: unknown): (typeof DETECTORS)[number] {
   return found;
 }
 
-/** A vector's input, read as the generator writes it. */
+/**
+ * A vector's input, read as the generator writes it: a summed sine's cables a count the
+ * oracle's parser accepts, from 2 to `MAX_CABLES`, whole, and its amplitude that count.
+ * @throws {TypeError} When a field is missing or of another type, the cables out of that
+ * range, or the amplitude not their count.
+ */
 function inputOf(vector: unknown): SettlingInput {
   const input = field(vector, "input");
   const read = { rate: num(input, "rate"), detector: detector(input), lookahead_ms: num(input, "lookahead_ms"), frequency: num(input, "frequency"), amplitude: num(input, "amplitude"), phase: num(input, "phase") };
@@ -99,11 +104,26 @@ function inputOf(vector: unknown): SettlingInput {
   if (!isCables(cables)) {
     throw new TypeError("a count of cables out of the parser's range");
   }
+  if (read.amplitude !== cables) {
+    throw new TypeError(`a summed sine's amplitude, ${String(read.amplitude)}, is not its count of cables, ${String(cables)}`);
+  }
   return { ...read, cables, frames: num(input, "frames") };
 }
 
 describe("the shared limited-settling vectors", { timeout: 60_000 }, () => {
   const vectors = readVectors(TEXT);
+
+  test("reads a summed sine's cables only from 2 to MAX_CABLES, whole, its amplitude their count", () => {
+    const vector = (amplitude: number, cables: unknown): unknown => ({
+      input: { rate: 48_000, detector: "precise", lookahead_ms: 1.5, frequency: 1000, amplitude, phase: 0, cables, frames: 4271 },
+    });
+    expect(inputOf(vector(4, 4))).toStrictEqual({ rate: 48_000, detector: "precise", lookahead_ms: 1.5, frequency: 1000, amplitude: 4, phase: 0, cables: 4, frames: 4271 });
+    expect(inputOf(vector(64, 64)).cables).toBe(64);
+    for (const cables of [1, 65, 2.5, "4"]) {
+      expect(() => inputOf(vector(4, cables))).toThrow(new TypeError("a count of cables out of the parser's range"));
+    }
+    expect(() => inputOf(vector(3, 4))).toThrow(new TypeError("a summed sine's amplitude, 3, is not its count of cables, 4"));
+  });
 
   test("are each named once", () => {
     const names = vectors.map((vector) => text(vector, "name"));
