@@ -1487,6 +1487,22 @@ struct Compared {
     tied: u64,
 }
 
+/// An order of two events a box receives at one frame, as the engine's
+/// (`crate::delivery::order`) or a cheat of it.
+type Order = fn(&Arena, &crate::delivery::Queued, &crate::delivery::Queued) -> core::cmp::Ordering;
+
+/// The cheat the totality law keeps (finding C02 of the deep review of the event delivery):
+/// a frame's events ordered by their frame and their deferrals alone, their paths left out.
+fn by_frame_and_deferrals(
+    _: &Arena,
+    one: &crate::delivery::Queued,
+    other: &crate::delivery::Queued,
+) -> core::cmp::Ordering {
+    one.frame
+        .cmp(&other.frame)
+        .then(other.deferrals.cmp(&one.deferrals))
+}
+
 /// A patch drawn from `state`: two to five boxes among `metro~`, `hold~` and `tally~`, each
 /// cabled into the sink (the last box with events in execution order, so that the block it
 /// sorts last is the one [`Events::mine`](crate::delivery::Events) keeps) and at random into
@@ -1579,7 +1595,12 @@ fn drawn_patch(state: &mut u64) -> (Patch, Vec<HostEvent>, u32) {
 
 /// The law on `patch` at the engine block `N` over 96 frames: after each block, every
 /// adjacent pair of the sink's sorted block strictly ordered.
-fn compared<const N: usize>(patch: &Patch, events: &[HostEvent], capacity: u32) -> Compared {
+fn compared<const N: usize>(
+    patch: &Patch,
+    events: &[HostEvent],
+    capacity: u32,
+    order: Order,
+) -> Compared {
     let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64, N>>, N> = Plan::build_with(
         patch,
         &registry(),
@@ -1607,8 +1628,7 @@ fn compared<const N: usize>(patch: &Patch, events: &[HostEvent], capacity: u32) 
                 if one.frame == other.frame && one.deferrals == other.deferrals {
                     seen.by_path = seen.by_path.saturating_add(1);
                 }
-                if crate::delivery::order(&delivery.arena, one, other) != core::cmp::Ordering::Less
-                {
+                if order(&delivery.arena, one, other) != core::cmp::Ordering::Less {
                     seen.tied = seen.tied.saturating_add(1);
                 }
             }
@@ -1632,13 +1652,13 @@ fn orders_every_box_event_of_a_frame_strictly_at_every_block() {
     for _ in 0..64_u8 {
         let (patch, events, capacity) = drawn_patch(&mut state);
         for seen in [
-            compared::<16>(&patch, &events, capacity),
-            compared::<32>(&patch, &events, capacity),
-            compared::<64>(&patch, &events, capacity),
-            compared::<128>(&patch, &events, capacity),
-            compared::<256>(&patch, &events, capacity),
-            compared::<512>(&patch, &events, capacity),
-            compared::<1_024>(&patch, &events, capacity),
+            compared::<16>(&patch, &events, capacity, crate::delivery::order),
+            compared::<32>(&patch, &events, capacity, crate::delivery::order),
+            compared::<64>(&patch, &events, capacity, crate::delivery::order),
+            compared::<128>(&patch, &events, capacity, crate::delivery::order),
+            compared::<256>(&patch, &events, capacity, crate::delivery::order),
+            compared::<512>(&patch, &events, capacity, crate::delivery::order),
+            compared::<1_024>(&patch, &events, capacity, crate::delivery::order),
         ] {
             assert_eq!(seen.tied, 0, "{patch:?} {events:?} {capacity}: {seen:?}");
             total.pairs = total.pairs.saturating_add(seen.pairs);
@@ -1647,6 +1667,30 @@ fn orders_every_box_event_of_a_frame_strictly_at_every_block() {
     }
     // The regime the law was written for, reached: many pairs ordered by their paths alone.
     assert!(total.by_path >= 1_000, "{total:?}");
+}
+
+#[test]
+fn refuses_the_totality_law_s_kept_cheat() {
+    // The totality law's kept cheat (finding C02 of the deep review of the event delivery):
+    // over the law's own drawn patches, an order of a frame's events by their frame and
+    // deferrals alone, their paths left out, leaves pairs tied, which the law refuses; at the
+    // engine block of 16 frames, as the law's every block draws the same patches.
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let (mut tied, mut by_path) = (0_u64, 0_u64);
+    for _ in 0..64_u8 {
+        let (patch, events, capacity) = drawn_patch(&mut state);
+        let seen = compared::<16>(&patch, &events, capacity, by_frame_and_deferrals);
+        tied = tied.saturating_add(seen.tied);
+        by_path = by_path.saturating_add(seen.by_path);
+    }
+    // Every pair only its path would order is tied, and nothing else: as many as the law
+    // counts ordered by their paths alone, at least the law's own floor at this one block
+    // (9,507 measured on 2026-12-17).
+    assert_eq!(
+        tied, by_path,
+        "every pair of one frame and one count of deferrals tied"
+    );
+    assert!(by_path >= 1_000, "{by_path} by their paths alone");
 }
 
 /// The report of a plan of a `metro~` sending into a sink read by the output, built at `hz`
@@ -2479,10 +2523,15 @@ fn grid_counts<const N: usize>(quantum: u64) -> (Vec<f64>, u64) {
 /// inlet, a later one into the same inlet at the same frame refused, and the tally echoes
 /// each it takes once, at that frame.
 fn grid_reference(quantum: u64) -> (Vec<f64>, u64) {
+    grid_reference_by(|stamp| stamp.div_ceil(quantum).saturating_mul(quantum))
+}
+
+/// [`grid_reference`], each event acting at the frame `acting_at` gives its stamp.
+fn grid_reference_by(acting_at: impl Fn(u64) -> u64) -> (Vec<f64>, u64) {
     let mut taken: Vec<(u64, u16)> = Vec::new();
     let mut refused = 0_u64;
     for &(stamp, inlet) in &GRID_EVENTS {
-        let acting = stamp.div_ceil(quantum).saturating_mul(quantum);
+        let acting = acting_at(stamp);
         if taken.contains(&(acting, inlet)) {
             refused = refused.saturating_add(1);
         } else {
@@ -2521,5 +2570,45 @@ fn acts_the_host_s_events_on_their_grid_alike_at_every_engine_block() {
     assert!(
         refusals.iter().any(|&refused| refused > 0),
         "some refused on a coarser grid: {refusals:?}"
+    );
+}
+
+#[test]
+fn refuses_the_rate_and_grid_laws_kept_cheats() {
+    // The two laws' kept cheats (finding C02 of the deep review of the event delivery). A plan
+    // that defers as at 48 kHz whatever its rate, rendered at 48 kHz deferring 1 ms, differs
+    // from the render the deferral law expects at every other rate of the matrix.
+    let at_48 = metronomes_at(48_000, 1_000, 2_048);
+    let mut refused = 0_usize;
+    for hz in matrix_rates().into_iter().filter(|&hz| hz != 48_000) {
+        let frames = u64::from(hz).div_ceil(1_000);
+        let micros = u32::try_from(frames.saturating_mul(125) / 6).expect("below a second");
+        let expected = metronomes_at(48_000, micros, 2_048);
+        let report = |(_, report): &(Vec<f64>, EventReport)| {
+            (report.deferred, report.dropped, report.overloaded)
+        };
+        assert_ne!(
+            report(&at_48),
+            report(&expected),
+            "a plan reading 48 kHz at {hz} Hz"
+        );
+        refused = refused.saturating_add(1);
+    }
+    assert_eq!(
+        refused,
+        matrix_rates().len().saturating_sub(1),
+        "every other rate"
+    );
+    // A grid counted from each block's start, `start + quantum · ⌈(t - start) / quantum⌉`, the
+    // reference's rule otherwise, differs from the engine's counts at an engine block no
+    // multiple of the grid.
+    let from_block = grid_reference_by(|stamp| {
+        let start = stamp / 16 * 16;
+        start.saturating_add(stamp.saturating_sub(start).div_ceil(7).saturating_mul(7))
+    });
+    assert_ne!(
+        grid_counts::<16>(7),
+        from_block,
+        "a grid of 7 counted from each block of 16"
     );
 }
