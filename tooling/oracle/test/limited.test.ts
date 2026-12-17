@@ -417,6 +417,28 @@ describe("the release from the onset", () => {
     expect(released(1, 0.5, 1e-3, 48_000, 84, LOOKAHEAD, 1e-3 - edge)).toBe(Math.max(fastFrames(1, 0.5, 1e-3), slowFrames(1, 0.5, 1e-3, 84, 1e-3 - edge)));
   });
 
+  test("refuses an infinite error, with an infinite excess too, where the frames would be NaN", () => {
+    // ρ' + σ + t at 48 kHz and 72 frames, written apart, as above.
+    const edge = (3096 + 9602 + 3099) * 2 ** -53;
+    const infinite = Number.POSITIVE_INFINITY;
+    for (const excess of [0, infinite]) {
+      expect(() => released(1, 0, infinite, 48_000, 84, LOOKAHEAD, excess)).toThrow(
+        new RangeError(`the release takes an error above ${String(edge)}, its stall and what the stages leave after them, and a held excess from 0 to Infinity: got Infinity and ${String(excess)}`),
+      );
+    }
+  });
+
+  test("refuses a steady need that is not a finite need, rather than starting at once", () => {
+    // A NaN steady need made `onset > steady` false: 0 frames, an early start with nothing
+    // raised. An onset of 1 needs a release over any steady need from 0 to below 1.
+    for (const steady of [Number.NaN, -1e-12, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(() => released(1, steady, 1e-3, 48_000, 84, LOOKAHEAD, 0)).toThrow(
+        new RangeError(`the release takes a finite steady need of 0 or more: got ${String(steady)}`),
+      );
+    }
+    expect(released(1, 0, 1e-3, 48_000, 84, LOOKAHEAD, 0)).toBeGreaterThan(0);
+  });
+
   test("leaves ρ' to the Hann mean and the gain where the fast stage decides, to the frame", () => {
     // An onset of 1e-7 over a steady need of 1e-10, an error of 2e-12, one frame settled: the
     // slow stage rises to about 2e-11, below steady, and takes no frame; the fast stage's target,

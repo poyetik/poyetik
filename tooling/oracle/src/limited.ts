@@ -371,19 +371,26 @@ export function slowStall(rate: number): number {
  * ({@link slowFallKeep}) and its roundings able to hold it `σ` above ({@link slowStall}): it is
  * within once `(a - D)⁺·k^j ≤ D_b - D + t`, `t` the remainder the error holds for it
  * ({@link releaseRemainder}). Each takes the fewest whole frames; the later decides.
- * @throws {RangeError} When `error` is not above `ρ' + σ + t`, or `heldExcess` is outside
- * `[0, D_b]`: whatever the onset, the targets and the room would not be positive; and when an
+ * @throws {RangeError} When `error` is not finite or not above `ρ' + σ + t`, or `heldExcess` is
+ * outside `[0, D_b]`: whatever the onset, the targets and the room would not be positive and
+ * finite; when `steady` is not a finite need of 0 or more; and when an
  * onset above the steady need leaves the slow stage risen by `settled` beyond
  * {@link riseShare}, past {@link riseFrames}, where its rise is not derived.
  */
 export function released(onset: number, steady: number, error: number, rate: number, settled: number, lookahead: number, heldExcess: number): number {
   // What the error holds beyond the need's own: ρ', the stall and the remainder. Below it the
   // stages' targets and the slow stage's room are no longer positive, and the frames NaN,
-  // infinite or 0 as if settled: refused, whatever the onset.
+  // infinite or 0 as if settled: refused, whatever the onset; and so is an infinite error,
+  // whose targets and room are infinite and frames NaN.
   const edge = afterStages(lookahead) + slowStall(rate) + releaseRemainder(lookahead);
   const largest = error - edge;
-  if (!(error > edge && heldExcess >= 0 && heldExcess <= largest)) {
+  if (!(Number.isFinite(error) && error > edge && heldExcess >= 0 && heldExcess <= largest)) {
     throw new RangeError(`the release takes an error above ${String(edge)}, its stall and what the stages leave after them, and a held excess from 0 to ${String(largest)}: got ${String(error)} and ${String(heldExcess)}`);
+  }
+  // A steady need is a need: finite, 0 or more. A NaN one would make the onset not above it,
+  // 0 frames, a start at once with nothing raised.
+  if (!(Number.isFinite(steady) && steady >= 0)) {
+    throw new RangeError(`the release takes a finite steady need of 0 or more: got ${String(steady)}`);
   }
   if (!(onset > steady)) {
     return 0;

@@ -704,14 +704,14 @@ mod tests {
         keep(RELEASE_MS, rate) + 4.0_f64 * UNIT
     }
 
-    /// Asserts the release's domain, as the oracle's `released` refuses outside it: an error
-    /// above what the stages leave after them, their stall and the remainder, and a held
+    /// Asserts the release's domain, as the oracle's `released` refuses outside it: a finite
+    /// error above what the stages leave after them, their stall and the remainder, and a held
     /// excess from 0 to `D_b`.
     fn assert_release_domain(error: f64, rate: f64, lookahead: f64, excess: f64) {
         let edge = release_edge(rate, lookahead);
         let largest = held_excess_bound(error, rate, lookahead);
         assert!(
-            error > edge && excess >= 0.0_f64 && excess <= largest,
+            error.is_finite() && error > edge && excess >= 0.0_f64 && excess <= largest,
             "the release takes an error above {edge} and a held excess from 0 to {largest}: got {error} and {excess}"
         );
     }
@@ -747,6 +747,11 @@ mod tests {
         excess: f64,
     ) -> f64 {
         assert_release_domain(error, rate, lookahead, excess);
+        // A steady need is a need, finite and 0 or more, as the oracle's `released` refuses.
+        assert!(
+            steady.is_finite() && steady >= 0.0_f64,
+            "the release takes a finite steady need of 0 or more: got {steady}"
+        );
         // Written as the oracle's `!(onset > steady)`: a NaN onset takes no release.
         if onset.partial_cmp(&steady) != Some(core::cmp::Ordering::Greater) {
             return 0.0_f64;
@@ -1646,6 +1651,50 @@ mod tests {
             (48_000.0_f64, 84.0_f64, 72.0_f64),
             1e-3_f64,
         );
+    }
+
+    /// The whole message `run` panics with, or `None` when it returns: a refusal asserted
+    /// whole, never by a prefix every refusal shares.
+    fn panic_message<R>(run: impl FnOnce() -> R + core::panic::UnwindSafe) -> Option<String> {
+        let payload = std::panic::catch_unwind(run).err()?;
+        payload.downcast_ref::<String>().cloned().or_else(|| {
+            payload
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_owned())
+        })
+    }
+
+    #[test]
+    fn refuses_an_infinite_error_with_an_infinite_excess_too() {
+        // Light review of catch-up run 10, finding L1-3: an infinite error passed the domain,
+        // its targets and room infinite, and the release's frames NaN.
+        let at = (48_000.0_f64, 84.0_f64, 72.0_f64);
+        let edge = release_edge(at.0, at.2);
+        assert_eq!(edge.to_bits(), (15_797.0_f64 * UNIT).to_bits());
+        for excess in [0.0_f64, f64::INFINITY] {
+            assert_eq!(
+                panic_message(|| released(1.0_f64, 0.0_f64, f64::INFINITY, at, excess)),
+                Some(format!(
+                    "the release takes an error above {edge} and a held excess from 0 to inf: got inf and {excess}"
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_steady_need_that_is_not_a_finite_need() {
+        // Light review of catch-up run 10, finding L1-3: a NaN steady need made the onset not
+        // above it, 0 frames, a start at once with nothing raised.
+        let at = (48_000.0_f64, 84.0_f64, 72.0_f64);
+        for steady in [f64::NAN, -1e-12_f64, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(
+                panic_message(|| released(1.0_f64, steady, 1e-3_f64, at, 0.0_f64)),
+                Some(format!(
+                    "the release takes a finite steady need of 0 or more: got {steady}"
+                ))
+            );
+        }
+        assert!(released(1.0_f64, 0.0_f64, 1e-3_f64, at, 0.0_f64) > 0.0_f64);
     }
 
     #[test]
