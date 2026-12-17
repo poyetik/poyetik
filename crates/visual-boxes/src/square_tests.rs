@@ -605,14 +605,44 @@ fn renders_every_pixel_as_its_exact_reference_at_the_extreme_terms() {
     // to the largest, and the widest row, whose travel is near 2^26 subpixel units; the
     // smaller terms of the matrix's largest rate too. Every pixel equals its reference.
     let scale = f64::from(1_u32 << 24_u32).recip();
-    for (rate, cycle) in [
+    let terms = [
         ((4_294_967_291, 4_294_968), (4_294_967_295, 4_294_967_291)),
         ((30_000, 1001), (4_294_967_295, 1)),
         ((1, 1), (4_294_967_295, 1)),
-        // The largest elapsed product: both denominators near 2^32 and the last index, so
-        // `index × q × b` comes within 3·2^96 of 2^128 and must not saturate.
+        // The largest elapsed product: both denominators near 2^32 and the last indices
+        // coprime with the rate's numerator (`u64::MAX - 1`, `u64::MAX - 47`; `u64::MAX` itself
+        // reduces by 2^32 - 1), so `index × q × b` comes within 3·2^96 of 2^128 and must not
+        // saturate.
         ((4_294_967_295, 4_294_967_294), (1, 4_294_967_295)),
-    ] {
+    ];
+    let indices = [0, 1, 1 << 40_u32, u64::MAX - 47, u64::MAX - 1, u64::MAX];
+    // The cases that reach that regime, counted apart from the square: the instant of image
+    // `index`, `index × q / p` reduced by their greatest common divisor, times `b`.
+    let gcd = |mut left: u128, mut right: u128| {
+        while right != 0 {
+            (left, right) = (right, left % right);
+        }
+        left
+    };
+    let reached = terms
+        .iter()
+        .flat_map(|&((numerator, denominator), (_, cycle_denominator))| {
+            indices.iter().map(move |&index| {
+                let product = u128::from(index)
+                    .checked_mul(u128::from(denominator))
+                    .expect("below 2^96");
+                let reduced = product
+                    .checked_div(gcd(product, u128::from(numerator)))
+                    .unwrap_or(0);
+                reduced
+                    .checked_mul(u128::from(cycle_denominator))
+                    .expect("below 2^128")
+            })
+        })
+        .filter(|&elapsed| elapsed >= 1_u128 << 127_u32)
+        .count();
+    assert_eq!(reached, 2, "two cases past 2^127");
+    for (rate, cycle) in terms {
         for (width, height) in [(ImageSize::MAX_SIDE, 1), (64, 36), (5, 3)] {
             for side in [1, 30_000, Square::FULL_SIDE] {
                 let mut visual = square(
@@ -620,7 +650,7 @@ fn renders_every_pixel_as_its_exact_reference_at_the_extreme_terms() {
                     side,
                     cycle,
                 );
-                for index in [0, 1, 1 << 40_u32, u64::MAX - 47, u64::MAX - 1, u64::MAX] {
+                for index in indices {
                     let image = rendered(&mut visual, index, width, height);
                     for (at, &red) in reds(&image).iter().enumerate() {
                         let at = u32::try_from(at).expect("small");
