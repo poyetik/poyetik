@@ -11,10 +11,10 @@ use alloc::vec::Vec;
 
 use crate::host::Raw as _;
 use crate::{
-    AlgorithmVersion, Arrival, BLOCK_SIZE, Binary64, Block, BoxInstance, Capability, Cause, Change,
-    Connection, CoreError, Create, Delivery, Driven, Driving, EventCapacity, EventQuantum,
-    EventReport, HostEvent, Inlet, Node, NodeId, Object, ObjectSpec, Outbox, ParamKind, ParamSpec,
-    Patch, Plan, PortKind, PortSpec, Sample, SampleRate, Spec, Values,
+    AlgorithmVersion, Arrival, BLOCK_SIZE, Binary32, Binary64, Block, BoxInstance, Capability,
+    Cause, Change, Connection, CoreError, Create, Delivery, Driven, Driving, EventCapacity,
+    EventQuantum, EventReport, HostEvent, Inlet, Node, NodeId, Object, ObjectSpec, Outbox,
+    ParamKind, ParamSpec, Patch, Plan, PortKind, PortSpec, Sample, SampleRate, Spec, Values,
 };
 
 /// A signal port.
@@ -339,6 +339,88 @@ impl Create<0> for Out {
         _: Values<0>,
     ) -> impl Driven<S, N, 0> + 'static {
         Self
+    }
+}
+
+/// A box of no event port that writes its one parameter, continuous, frame by frame: linear
+/// over [`GLIDE_MICROSECONDS`] for `CURVE` 0, exponential over [`SWELL_MICROSECONDS`] for 1.
+#[derive(Debug)]
+struct Glide<const CURVE: u8>(f64);
+
+/// The own ramp of `glide~`'s level, in microseconds: 48 frames at 48 kHz, different from
+/// every ramp a test asks for, so that a test sees which ramp a change took.
+const GLIDE_MICROSECONDS: u64 = 1_000;
+
+/// The own ramp of `swell~`'s level, in microseconds: 96 frames at 48 kHz.
+const SWELL_MICROSECONDS: u64 = 2_000;
+
+impl<S: Sample, const N: usize, const CURVE: u8> Object<S, N> for Glide<CURVE> {
+    fn process(&mut self, _inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
+        for output in outputs {
+            output.fill(S::from_binary64(Binary64::new(self.0)));
+        }
+    }
+}
+
+impl<S: Sample, const N: usize, const CURVE: u8> Driven<S, N, 1> for Glide<CURVE> {
+    fn set(&mut self, values: Values<1>) {
+        let [level] = values.get();
+        self.0 = level.raw();
+    }
+
+    fn process_driven(
+        &mut self,
+        _inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        driving: Driving<'_, N, 1>,
+    ) {
+        let [levels] = driving.blocks();
+        for output in outputs {
+            for (sample, level) in output.iter_mut().zip(levels) {
+                *sample = S::from_binary64(*level);
+            }
+        }
+        self.0 = levels.last().map_or(self.0, |level| level.raw());
+    }
+}
+
+impl Create<1> for Glide<0> {
+    const BOX_MODE: crate::BoxMode = crate::BoxMode::LiveCapable;
+    const PARAMS: &'static [ParamSpec; 1] = &[crate::param!(
+        "level",
+        "the level written, ramped linearly",
+        0.0_f64,
+        -8.0_f64,
+        8.0_f64,
+        ParamKind::linear(GLIDE_MICROSECONDS)
+    )];
+
+    fn create<S: Sample, const N: usize>(
+        _: SampleRate,
+        values: Values<1>,
+    ) -> impl Driven<S, N, 1> + 'static {
+        let [level] = values.get();
+        Self(level.raw())
+    }
+}
+
+impl Create<1> for Glide<1> {
+    const BOX_MODE: crate::BoxMode = crate::BoxMode::LiveCapable;
+    const PARAMS: &'static [ParamSpec; 1] = &[crate::param!(
+        "level",
+        "the level written, ramped exponentially",
+        1.0_f64,
+        0.25_f64,
+        16.0_f64,
+        ParamKind::exponential(SWELL_MICROSECONDS, None)
+    )];
+
+    fn create<S: Sample, const N: usize>(
+        _: SampleRate,
+        values: Values<1>,
+    ) -> impl Driven<S, N, 1> + 'static {
+        let [level] = values.get();
+        Self(level.raw())
     }
 }
 
@@ -707,4 +789,263 @@ fn delivers_into_a_parameter_numbered_at_the_limit_and_no_other() {
         );
         assert_eq!(plan.event_report().refused, 0, "into {param}");
     }
+}
+
+/// The plan of box 1, of type `source` (`echo~` or `clock~`), box 2 of type `receiver`
+/// (`glide~` or `swell~`), read by box 3, the output, at 48 kHz in the precision `S`, the
+/// host's events and changes acting on `quantum`; box 1 sends into box 2's level when
+/// `cabled`, else into nothing, so that both plans hold the same boxes.
+fn glide_plan<S: Sample>(
+    (source, receiver): (&str, &str),
+    cabled: bool,
+    quantum: EventQuantum,
+) -> Plan<S, Box<dyn BoxInstance<S>>> {
+    let node = |id: u32, kind: &str| Node {
+        id: NodeId(id),
+        kind: String::from(kind),
+        params: BTreeMap::new(),
+    };
+    let mut types = registry().to_vec();
+    types.push(Spec::new(ObjectSpec::new::<Glide<0>, 1>(
+        "glide~",
+        "writes its level, ramped linearly",
+        &[],
+        &[SIGNAL],
+        &[],
+        AlgorithmVersion::FIRST,
+    )));
+    types.push(Spec::new(ObjectSpec::new::<Glide<1>, 1>(
+        "swell~",
+        "writes its level, ramped exponentially",
+        &[],
+        &[SIGNAL],
+        &[],
+        AlgorithmVersion::FIRST,
+    )));
+    let mut connections = vec![Connection {
+        from: NodeId(2),
+        outlet: 0,
+        to: NodeId(3),
+        inlet: Inlet::Port(0),
+    }];
+    if cabled {
+        connections.push(Connection {
+            from: NodeId(1),
+            outlet: 0,
+            to: NodeId(2),
+            inlet: Inlet::Param("level".into()),
+        });
+    }
+    let patch = Patch::new(
+        vec![node(1, source), node(2, receiver), node(3, "out~")],
+        connections,
+    )
+    .expect("a valid patch")
+    .quantized(quantum);
+    Plan::build_with(
+        &patch,
+        &types,
+        SampleRate::new(48_000).expect("a valid rate"),
+        crate::ExecutionMode::Offline,
+        Delivery::default(),
+    )
+    .expect("a valid plan")
+}
+
+/// Changes of a level, each a frame and a value, in frame order.
+type Steps<'steps> = &'steps [(u64, f64)];
+
+/// The frames [`glided`] renders: four blocks.
+const GLIDED_FRAMES: usize = 4 * BLOCK_SIZE;
+
+/// What a plan of [`glide_plan`] writes over [`GLIDED_FRAMES`] frames, each sample widened to
+/// binary64: given the host's changes of the level `host` and the box events `boxes` (a
+/// frame and a value each, in frame order) when `cabled`, through the echo, or of the
+/// clock's own; or, when not, `boxes` given as host changes too, each after the host's of
+/// its frame, with the ramp `ramp` (none for the level's own).
+fn glided<S: Sample>(
+    (source, receiver, quantum): (&str, &str, EventQuantum),
+    (host, boxes): (Steps<'_>, Steps<'_>),
+    cabled: bool,
+    ramp: Option<u64>,
+) -> Vec<f64> {
+    let mut plan = glide_plan::<S>((source, receiver), cabled, quantum);
+    let level = plan.param(NodeId(2), "level").expect("its level");
+    let mut changes: Vec<(u64, u8, Change)> = host
+        .iter()
+        .map(|&(frame, value)| (frame, 0, Change::at(frame, level, value, None)))
+        .collect();
+    let mut events = Vec::new();
+    for &(frame, value) in boxes {
+        if cabled {
+            if source == "echo~" {
+                events.push(echoed(frame, value));
+            }
+        } else {
+            changes.push((frame, 1, Change::at(frame, level, value, ramp)));
+        }
+    }
+    changes.sort_by_key(|&(frame, origin, _)| (frame, origin));
+    let changes: Vec<Change> = changes.into_iter().map(|(_, _, change)| change).collect();
+    let (mut later, mut rest): (&[Change], &[HostEvent]) = (&changes, &events);
+    let mut out = vec![[S::ZERO; BLOCK_SIZE]];
+    let mut written = Vec::new();
+    for _ in 0..GLIDED_FRAMES / BLOCK_SIZE {
+        let taken = plan.process_with(&mut out, later, rest);
+        later = later.get(taken.changes..).unwrap_or_default();
+        rest = rest.get(taken.events..).unwrap_or_default();
+        written.extend(
+            out.iter()
+                .flatten()
+                .map(|sample| sample.to_binary64().raw()),
+        );
+    }
+    written
+}
+
+/// The frames of a ramp of `microseconds` at 48 kHz, counted here apart from the engine:
+/// the nearest whole count, a tie away from zero.
+fn frames_of(microseconds: u64) -> usize {
+    let frames = microseconds
+        .saturating_mul(48_000)
+        .saturating_add(500_000)
+        .div_euclid(1_000_000);
+    usize::try_from(frames).expect("a count of frames")
+}
+
+/// The value written at `frame`.
+fn at(written: &[f64], frame: usize) -> f64 {
+    written.get(frame).copied().unwrap_or(f64::NAN)
+}
+
+/// A box event into a continuous parameter takes the parameter's own ramp (finding C13 of the
+/// deep review of block 4 part 3), in the precision `S`: for a linear and an exponential
+/// level, box events alone, one inside a host change's ramp, one whose ramp crosses a
+/// block's end, and one off the grid of a quantum of 16 frames, render the bits the same
+/// values give as host changes without a ramp of their own (decision 4: "a host change's in
+/// all but its source"); each ramp reaches its target at its last frame, counted here, and
+/// is strictly between its ends at its second; and the same values as host changes that
+/// step (a ramp of 0), the cheat of a box event taking no ramp, render other bits.
+fn takes_the_own_ramp_in<S: Sample>() {
+    let off_grid = EventQuantum::of(16).expect("a grid");
+    for (receiver, microseconds, start) in [
+        ("glide~", GLIDE_MICROSECONDS, 0.0_f64),
+        ("swell~", SWELL_MICROSECONDS, 1.0_f64),
+    ] {
+        let ramp = frames_of(microseconds);
+        assert!(
+            ramp > 2 && ramp.saturating_add(60) < GLIDED_FRAMES,
+            "{receiver}: {ramp} frames"
+        );
+        let ticks: Vec<(u64, f64)> = (0..GLIDED_FRAMES / BLOCK_SIZE)
+            .map(|block| {
+                let frame = block.saturating_mul(BLOCK_SIZE).saturating_add(TICK);
+                (u64::try_from(frame).expect("a frame"), TICKED)
+            })
+            .collect();
+        for (case, source, quantum, host, boxes) in [
+            (
+                "alone",
+                "echo~",
+                EventQuantum::FRAME,
+                &[][..],
+                &[(10_u64, 4.0_f64), (150_u64, 2.0_f64)][..],
+            ),
+            (
+                "in a host ramp",
+                "echo~",
+                EventQuantum::FRAME,
+                &[(10_u64, 4.0_f64)][..],
+                &[(30_u64, 0.5_f64)][..],
+            ),
+            (
+                "across a block",
+                "echo~",
+                EventQuantum::FRAME,
+                &[][..],
+                &[(60_u64, 3.0_f64)][..],
+            ),
+            (
+                "off the grid",
+                "clock~",
+                off_grid,
+                &[][..],
+                ticks.get(..).unwrap_or_default(),
+            ),
+        ] {
+            let what = alloc::format!("{receiver}, {case}");
+            let given = glided::<S>((source, receiver, quantum), (host, boxes), true, None);
+            let replayed = glided::<S>(
+                (source, receiver, EventQuantum::FRAME),
+                (host, boxes),
+                false,
+                None,
+            );
+            let bits = |values: &[f64]| {
+                values
+                    .iter()
+                    .map(|value| value.to_bits())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(bits(&given), bits(&replayed), "{what}: as host changes");
+            let stepped = glided::<S>(
+                (source, receiver, EventQuantum::FRAME),
+                (host, boxes),
+                false,
+                Some(0),
+            );
+            assert_ne!(bits(&given), bits(&stepped), "{what}: a step is refused");
+            anchors(&what, &given, boxes, (start, ramp));
+        }
+    }
+}
+
+/// The anchors of [`takes_the_own_ramp_in`]'s case `what`: in `given`, each ramp of `boxes`
+/// from another value than its target is strictly between its ends at its second frame,
+/// and, when no later event restarts it within the render, at its target at its last, a
+/// ramp lasting `ramp` frames from `start`, the level's value before any.
+fn anchors(what: &str, given: &[f64], boxes: Steps<'_>, (start, ramp): (f64, usize)) {
+    // Each ramp from another value: the clock's later ticks set the level it holds.
+    for &(frame, target) in boxes {
+        let first = usize::try_from(frame).expect("a frame");
+        let before = if first == 0 {
+            start
+        } else {
+            at(given, first.saturating_sub(1))
+        };
+        if before.to_bits() == target.to_bits() {
+            continue;
+        }
+        let second = at(given, first.saturating_add(1));
+        let (low, high) = if before < target {
+            (before, target)
+        } else {
+            (target, before)
+        };
+        assert!(
+            low < second && second < high,
+            "{what}: strictly between {before} and {target} at {}: {second}",
+            first.saturating_add(1)
+        );
+        // A ramp no later event restarts, ending within the render: the clock's next
+        // tick, 64 frames on, restarts the exponential one, 96 frames long, toward the
+        // same target.
+        let last = first.saturating_add(ramp).saturating_sub(1);
+        let restarted = boxes.iter().any(|&(later, _)| {
+            usize::try_from(later).is_ok_and(|later| first < later && later <= last)
+        });
+        if !restarted && last < GLIDED_FRAMES {
+            assert_eq!(
+                at(given, last).to_bits(),
+                target.to_bits(),
+                "{what}: the target at the ramp's last frame, {last}"
+            );
+        }
+    }
+}
+
+#[test]
+fn takes_a_continuous_parameter_s_own_ramp_for_a_box_event_in_either_precision() {
+    takes_the_own_ramp_in::<Binary64>();
+    takes_the_own_ramp_in::<Binary32>();
 }
