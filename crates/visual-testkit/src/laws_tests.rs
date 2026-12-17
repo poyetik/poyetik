@@ -618,6 +618,196 @@ fn verdict(fault: Fault) -> Result<(), String> {
     })
 }
 
+/// The faults of a box that changes with the size of its output, each with the whole message of the
+/// law that refuses it.
+const SIZE_FAULTS: [(Fault, &str); 3] = [
+    (
+        Fault::NotANumberAfterAnotherSize,
+        "size change: rendering at another size first changes the bits at rate 1/1, size 2x3, image 0",
+    ),
+    (
+        Fault::TraceFromTheLastSize,
+        "size change: (0, 0) of size 2x3 traces differently after size 1x1 at rate 1/1, size 1x1, image 0",
+    ),
+    (
+        Fault::TraceAfterAnotherSize,
+        "size change: (0, 0) of size 2x3 traces differently after size 1x1 at rate 1/1, size 1x1, image 0",
+    ),
+];
+
+/// The faults of a box that reads its context or fails off the grid, each with the whole message of
+/// the law that refuses it: the contexts' and the off-grid instants' laws come last, at the first
+/// context or instant that shows it.
+const CONTEXT_FAULTS: [(Fault, &str); 10] = [
+    (
+        Fault::ReadsTheShutter,
+        "temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, image 0",
+    ),
+    (
+        Fault::TraceReadsTheShutter,
+        "temporal support: (0, 0) traces differently in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, image 0",
+    ),
+    (
+        Fault::ReadsTheRate,
+        "temporal support: a box that renders its instant alone renders other bits in the context of rate 24000/1001, shutter 0/1 at rate 1/1, size 1x1, image 0",
+    ),
+    (
+        Fault::NotANumberOffTheGrid,
+        "finite values: a value is NaN or infinite at rate 1/1, size 1x1, instant 1/7",
+    ),
+    (
+        Fault::PerInstanceOffTheGrid,
+        "determinism: two fresh instances differ, the second over other values, at rate 1/1, size 1x1, instant 1/7",
+    ),
+    (
+        Fault::TracesPerInstanceOffTheGrid,
+        "pure trace: (0, 0) traces differently at rate 1/1, size 1x1, instant 1/7",
+    ),
+    (
+        Fault::ImpureTraceOffTheGrid,
+        "pure trace: (0, 0) traces differently at rate 1/1, size 1x1, instant 1/7",
+    ),
+    (
+        Fault::StatefulOffTheGrid,
+        "random access: rendering other instants first changes the bits at rate 1/1, size 1x1, instant 18446744073709551617/999983",
+    ),
+    (
+        Fault::ReadsTheShutterOffTheGrid,
+        "temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, instant 1/7",
+    ),
+    (
+        Fault::TraceReadsTheShutterOffTheGrid,
+        "temporal support: (0, 0) traces differently in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, instant 1/7",
+    ),
+];
+
+/// The faults that break each law at the values of the matrix, each with the whole message of the
+/// law that refuses it.
+const BROKEN_LAWS: [(Fault, &str); 24] = [
+    (
+        Fault::Stateful,
+        "random access: rendering other images first changes the bits at rate 1/1, size 1x1, image 18446744073709551615",
+    ),
+    (
+        Fault::PerInstance,
+        "determinism: two fresh instances differ at rate 1/1, size 1x1, image 0",
+    ),
+    (
+        Fault::Allocates,
+        "no heap operation: 2 while rendering at rate 1/1, size 1x1, image 2",
+    ),
+    (
+        Fault::NotANumber(0),
+        "finite values: a value is NaN or infinite at rate 1/1, size 1x1, image 59",
+    ),
+    (
+        Fault::NotANumber(1),
+        "finite values: a value is NaN or infinite at rate 1/1, size 1x1, image 59",
+    ),
+    (
+        Fault::NotANumber(2),
+        "finite values: a value is NaN or infinite at rate 1/1, size 1x1, image 59",
+    ),
+    (
+        Fault::NotANumber(3),
+        "finite values: a value is NaN or infinite at rate 1/1, size 1x1, image 59",
+    ),
+    (
+        Fault::Subnormal,
+        "finite values: a subnormal value at rate 1/1, size 1x1, image 59",
+    ),
+    (
+        Fault::NegativeZero,
+        "finite values: a negative zero at rate 1/1, size 1x1, image 59",
+    ),
+    (
+        Fault::Infinite,
+        "finite values: a value is NaN or infinite at rate 1/1, size 1x1, image 59",
+    ),
+    (
+        Fault::AlphaAbove,
+        "finite values: alpha 1.5 outside [0, 1] at rate 1/1, size 1x1, image 0",
+    ),
+    (
+        Fault::AlphaBelow,
+        "finite values: alpha -0.25 outside [0, 1] at rate 1/1, size 1x1, image 0",
+    ),
+    (
+        Fault::KeepsAValue,
+        "overwrite: a value kept from before rendering at rate 1/1, size 1x1, image 0",
+    ),
+    (
+        Fault::ImpureTrace,
+        "pure trace: (0, 0) traces differently at rate 1/1, size 1x1, image 18446744073709551615",
+    ),
+    (
+        Fault::ImpureTraceAtCenter,
+        "pure trace: (2048, 2048) traces differently at rate 1/1, size 1x1, image 18446744073709551615",
+    ),
+    (
+        Fault::TraceAfterRendering,
+        "pure trace: (0, 0) traces differently at rate 1/1, size 1x1, image 18446744073709551615",
+    ),
+    (
+        Fault::TraceAfterSixImages,
+        "pure trace: (0, 0) traces differently at rate 1/1, size 1x1, image 18446744073709551615",
+    ),
+    (
+        Fault::AllocatesSeekingBack,
+        "no heap operation: 2 while rendering, other images first, at rate 1/1, size 1x1, image 1000000",
+    ),
+    (
+        Fault::SkipsARepeat,
+        "random access: rendering the images in another order, each twice, changes the bits at rate 1/1, size 1x1, image 0",
+    ),
+    (
+        Fault::NotANumberAtTheHighestRate,
+        "finite values: a value is NaN or infinite at rate 1000/1, size 1x1, image 1",
+    ),
+    (
+        Fault::NotANumberWhenWidest,
+        "finite values: a value is NaN or infinite at rate 1/1, size 16384x1, image 0",
+    ),
+    (
+        Fault::NotANumberWhenTallest,
+        "finite values: a value is NaN or infinite at rate 1/1, size 1x16384, image 0",
+    ),
+    (
+        Fault::ImpureTraceAtTheLastSubpixel,
+        "pure trace: (4095, 4095) traces differently at rate 1/1, size 1x1, image 18446744073709551615",
+    ),
+    (
+        Fault::NotANumberForwardAfterGoingBack,
+        "random access: rendering the images in another order, each twice, changes the bits at rate 1/1, size 1x1, image 1000000",
+    ),
+];
+
+/// The faults that appear only at a rate, a size, a shutter, an instant or an index the matrix does
+/// not hold, each with the whole message of the random cases that find it: the simplest case that
+/// shows it.
+const OFF_THE_MATRIX_FAULTS: [(Fault, &str); 5] = [
+    (
+        Fault::NotANumberOffTheMatrixRates,
+        "Test failed: finite values: a value is NaN or infinite at rate 2/1, size 1x1, image 0, images drawn [0, 0].",
+    ),
+    (
+        Fault::NotANumberOffTheMatrixSizes,
+        "Test failed: finite values: a value is NaN or infinite at rate 1/1, size 1x2, image 0, images drawn [0, 0].",
+    ),
+    (
+        Fault::ReadsTheShutterOffTheMatrix,
+        "Test failed: temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/4294967295 at rate 1/1, size 1x1, instant 0/1, images drawn [0, 0].",
+    ),
+    (
+        Fault::NotANumberOffTheMatrixInstants,
+        "Test failed: finite values: a value is NaN or infinite at rate 1/1, size 1x1, instant 1/4294967294, images drawn [0, 0].",
+    ),
+    (
+        Fault::NotANumberOffTheMatrixIndices,
+        "Test failed: finite values: a value is NaN or infinite at rate 1/1, size 1x1, image 4294967295, images drawn [4294967295, 0].",
+    ),
+];
+
 #[test]
 fn a_correct_box_passes_every_law() {
     assert_eq!(check_laws(&good), Ok(()), "every law holds");
@@ -625,20 +815,7 @@ fn a_correct_box_passes_every_law() {
 
 #[test]
 fn catches_a_box_that_changes_with_the_size() {
-    for (fault, law) in [
-        (
-            Fault::NotANumberAfterAnotherSize,
-            "size change: rendering at another size first changes the bits at rate 1/1, size 2x3, image 0",
-        ),
-        (
-            Fault::TraceFromTheLastSize,
-            "size change: (0, 0) of size 2x3 traces differently after size 1x1 at rate 1/1, size 1x1, image 0",
-        ),
-        (
-            Fault::TraceAfterAnotherSize,
-            "size change: (0, 0) of size 2x3 traces differently after size 1x1 at rate 1/1, size 1x1, image 0",
-        ),
-    ] {
+    for (fault, law) in SIZE_FAULTS {
         assert_eq!(verdict(fault), Err(law.to_owned()), "{fault:?}");
     }
 }
@@ -657,154 +834,14 @@ fn catches_a_box_whose_bits_change_once_it_has_rendered() {
 
 #[test]
 fn catches_a_box_that_reads_its_context_or_fails_off_the_grid() {
-    // Each refused by the law it breaks, the contexts' and the off-grid instants' laws coming
-    // last: at the first context or instant that shows it.
-    for (fault, law) in [
-        (
-            Fault::ReadsTheShutter,
-            "temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, image 0",
-        ),
-        (
-            Fault::TraceReadsTheShutter,
-            "temporal support: (0, 0) traces differently in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, image 0",
-        ),
-        (
-            Fault::ReadsTheRate,
-            "temporal support: a box that renders its instant alone renders other bits in the context of rate 24000/1001, shutter 0/1 at rate 1/1, size 1x1, image 0",
-        ),
-        (
-            Fault::NotANumberOffTheGrid,
-            "finite values: a value is NaN or infinite at rate 1/1, size 1x1, instant 1/7",
-        ),
-        (
-            Fault::PerInstanceOffTheGrid,
-            "determinism: two fresh instances differ, the second over other values, at rate 1/1, size 1x1, instant 1/7",
-        ),
-        (
-            Fault::TracesPerInstanceOffTheGrid,
-            "pure trace: (0, 0) traces differently at rate 1/1, size 1x1, instant 1/7",
-        ),
-        (
-            Fault::ImpureTraceOffTheGrid,
-            "pure trace: (0, 0) traces differently at rate 1/1, size 1x1, instant 1/7",
-        ),
-        (
-            Fault::StatefulOffTheGrid,
-            "random access: rendering other instants first changes the bits at rate 1/1, size 1x1, instant 18446744073709551617/999983",
-        ),
-        (
-            Fault::ReadsTheShutterOffTheGrid,
-            "temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, instant 1/7",
-        ),
-        (
-            Fault::TraceReadsTheShutterOffTheGrid,
-            "temporal support: (0, 0) traces differently in the context of rate 1/1, shutter 1/2 at rate 1/1, size 1x1, instant 1/7",
-        ),
-    ] {
+    for (fault, law) in CONTEXT_FAULTS {
         assert_eq!(verdict(fault), Err(law.to_owned()), "{fault:?}");
     }
 }
 
 #[test]
 fn catches_each_broken_law() {
-    for (fault, law) in [
-        (
-            Fault::Stateful,
-            "random access: rendering other images first changes the bits at rate 1/1, size 1x1, image 18446744073709551615",
-        ),
-        (
-            Fault::PerInstance,
-            "determinism: two fresh instances differ at rate 1/1, size 1x1, image 0",
-        ),
-        (
-            Fault::Allocates,
-            "no heap operation: 2 while rendering at rate 1/1, size 1x1, image 2",
-        ),
-        (
-            Fault::NotANumber(0),
-            "finite values: a value is NaN or infinite at rate 1/1, size 1x1, image 59",
-        ),
-        (
-            Fault::NotANumber(1),
-            "finite values: a value is NaN or infinite at rate 1/1, size 1x1, image 59",
-        ),
-        (
-            Fault::NotANumber(2),
-            "finite values: a value is NaN or infinite at rate 1/1, size 1x1, image 59",
-        ),
-        (
-            Fault::NotANumber(3),
-            "finite values: a value is NaN or infinite at rate 1/1, size 1x1, image 59",
-        ),
-        (
-            Fault::Subnormal,
-            "finite values: a subnormal value at rate 1/1, size 1x1, image 59",
-        ),
-        (
-            Fault::NegativeZero,
-            "finite values: a negative zero at rate 1/1, size 1x1, image 59",
-        ),
-        (
-            Fault::Infinite,
-            "finite values: a value is NaN or infinite at rate 1/1, size 1x1, image 59",
-        ),
-        (
-            Fault::AlphaAbove,
-            "finite values: alpha 1.5 outside [0, 1] at rate 1/1, size 1x1, image 0",
-        ),
-        (
-            Fault::AlphaBelow,
-            "finite values: alpha -0.25 outside [0, 1] at rate 1/1, size 1x1, image 0",
-        ),
-        (
-            Fault::KeepsAValue,
-            "overwrite: a value kept from before rendering at rate 1/1, size 1x1, image 0",
-        ),
-        (
-            Fault::ImpureTrace,
-            "pure trace: (0, 0) traces differently at rate 1/1, size 1x1, image 18446744073709551615",
-        ),
-        (
-            Fault::ImpureTraceAtCenter,
-            "pure trace: (2048, 2048) traces differently at rate 1/1, size 1x1, image 18446744073709551615",
-        ),
-        (
-            Fault::TraceAfterRendering,
-            "pure trace: (0, 0) traces differently at rate 1/1, size 1x1, image 18446744073709551615",
-        ),
-        (
-            Fault::TraceAfterSixImages,
-            "pure trace: (0, 0) traces differently at rate 1/1, size 1x1, image 18446744073709551615",
-        ),
-        (
-            Fault::AllocatesSeekingBack,
-            "no heap operation: 2 while rendering, other images first, at rate 1/1, size 1x1, image 1000000",
-        ),
-        (
-            Fault::SkipsARepeat,
-            "random access: rendering the images in another order, each twice, changes the bits at rate 1/1, size 1x1, image 0",
-        ),
-        (
-            Fault::NotANumberAtTheHighestRate,
-            "finite values: a value is NaN or infinite at rate 1000/1, size 1x1, image 1",
-        ),
-        (
-            Fault::NotANumberWhenWidest,
-            "finite values: a value is NaN or infinite at rate 1/1, size 16384x1, image 0",
-        ),
-        (
-            Fault::NotANumberWhenTallest,
-            "finite values: a value is NaN or infinite at rate 1/1, size 1x16384, image 0",
-        ),
-        (
-            Fault::ImpureTraceAtTheLastSubpixel,
-            "pure trace: (4095, 4095) traces differently at rate 1/1, size 1x1, image 18446744073709551615",
-        ),
-        (
-            Fault::NotANumberForwardAfterGoingBack,
-            "random access: rendering the images in another order, each twice, changes the bits at rate 1/1, size 1x1, image 1000000",
-        ),
-    ] {
+    for (fault, law) in BROKEN_LAWS {
         assert_eq!(verdict(fault), Err(law.to_owned()), "{fault:?}");
     }
 }
@@ -814,84 +851,50 @@ fn catches_each_broken_law() {
 /// image, on a grid or not, the rate and the shutter of its context, the size of its output and
 /// the size a traced point belongs to, each with a fault the laws must refuse: a box keeping
 /// state across a change of instant or of size, reading its context, or right only at some
-/// values of the matrix. A new input of the contract comes with its
-/// fault here (a convention, reviewed: no tool lists the contract's inputs).
-const CONTRACT_INPUTS: [(&str, Fault, &str); 8] = [
-    (
-        "instant on no image grid",
-        Fault::NotANumberOffTheGrid,
-        "finite values: ",
-    ),
-    (
-        "context's shutter",
-        Fault::ReadsTheShutter,
-        "temporal support: ",
-    ),
-    (
-        "instant",
-        Fault::NotANumberForwardAfterGoingBack,
-        "random access: ",
-    ),
-    ("context's rate", Fault::ReadsTheRate, "temporal support: "),
+/// values of the matrix. Each fault is a row of one of the tables above, whose test asserts the
+/// whole message that refuses it. A new input of the contract comes with its fault here (a
+/// convention, reviewed: no tool lists the contract's inputs).
+const CONTRACT_INPUTS: [(&str, Fault); 8] = [
+    ("instant on no image grid", Fault::NotANumberOffTheGrid),
+    ("context's shutter", Fault::ReadsTheShutter),
+    ("instant", Fault::NotANumberForwardAfterGoingBack),
+    ("context's rate", Fault::ReadsTheRate),
     (
         "context's shutter, off the matrix",
         Fault::ReadsTheShutterOffTheMatrix,
-        "Test failed: temporal support: ",
     ),
     (
         "instant, off the matrix",
         Fault::NotANumberOffTheMatrixInstants,
-        "Test failed: finite values: ",
     ),
-    (
-        "size",
-        Fault::NotANumberAfterAnotherSize,
-        "size change: rendering ",
-    ),
-    (
-        "traced point's size",
-        Fault::TraceFromTheLastSize,
-        "size change: (0, 0) of size ",
-    ),
+    ("size", Fault::NotANumberAfterAnotherSize),
+    ("traced point's size", Fault::TraceFromTheLastSize),
 ];
 
 #[test]
 fn refuses_a_box_wrong_along_any_input_of_the_contract() {
-    for (input, fault, law) in CONTRACT_INPUTS {
-        let refused = verdict(fault);
-        assert!(
-            refused.as_ref().is_err_and(|said| said.starts_with(law)),
-            "{input}: {fault:?} refused by the law it breaks, {law}: {refused:?}"
-        );
+    // Each input's fault is a row of a table whose test asserts the whole message of the law
+    // that refuses it, so that every input of the contract is refused, by its law, in full.
+    for (input, fault) in CONTRACT_INPUTS {
+        let tables: [&[(Fault, &str)]; 4] = [
+            &SIZE_FAULTS,
+            &CONTEXT_FAULTS,
+            &BROKEN_LAWS,
+            &OFF_THE_MATRIX_FAULTS,
+        ];
+        let rows: Vec<&str> = tables
+            .into_iter()
+            .flatten()
+            .filter(|&&(listed, _)| listed == fault)
+            .map(|&(_, law)| law)
+            .collect();
+        assert_eq!(rows.len(), 1, "{input}: {fault:?} in one table, {rows:?}");
     }
 }
 
 #[test]
 fn catches_a_box_right_only_at_the_values_of_the_matrix() {
-    // Each fault appears only at a rate, a size or an index the matrix does not hold: the
-    // random cases find it, and report the simplest case that shows it.
-    for (fault, law) in [
-        (
-            Fault::NotANumberOffTheMatrixRates,
-            "Test failed: finite values: a value is NaN or infinite at rate 2/1, size 1x1, image 0, images drawn [0, 0].",
-        ),
-        (
-            Fault::NotANumberOffTheMatrixSizes,
-            "Test failed: finite values: a value is NaN or infinite at rate 1/1, size 1x2, image 0, images drawn [0, 0].",
-        ),
-        (
-            Fault::ReadsTheShutterOffTheMatrix,
-            "Test failed: temporal support: a box that renders its instant alone renders other bits in the context of rate 1/1, shutter 1/4294967295 at rate 1/1, size 1x1, instant 0/1, images drawn [0, 0].",
-        ),
-        (
-            Fault::NotANumberOffTheMatrixInstants,
-            "Test failed: finite values: a value is NaN or infinite at rate 1/1, size 1x1, instant 1/4294967294, images drawn [0, 0].",
-        ),
-        (
-            Fault::NotANumberOffTheMatrixIndices,
-            "Test failed: finite values: a value is NaN or infinite at rate 1/1, size 1x1, image 4294967295, images drawn [4294967295, 0].",
-        ),
-    ] {
+    for (fault, law) in OFF_THE_MATRIX_FAULTS {
         assert_eq!(verdict(fault), Err(law.to_owned()), "{fault:?}");
     }
 }

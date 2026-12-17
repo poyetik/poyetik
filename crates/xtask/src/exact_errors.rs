@@ -24,7 +24,7 @@ const PARTIAL: [&str; 3] = ["starts_with", "ends_with", "contains"];
 /// Its words are another program's, which its version decides, or hold what the test does not
 /// know (a sampled case, a scratch directory), or the error is asserted whole beside, by the
 /// same test or another.
-pub const INEXACT_ERRORS: [(&str, &str, &str); 11] = [
+pub const INEXACT_ERRORS: [(&str, &str, &str); 10] = [
     (
         "crates/audio-cli/src/lib_tests.rs",
         "check_names_no_refused_command_while_the_battery_differs",
@@ -42,12 +42,6 @@ pub const INEXACT_ERRORS: [(&str, &str, &str); 11] = [
         "refuses_a_square_without_the_heap_and_keeps_every_message_whole",
         "the result is taken while the allocations are counted; the message is compared whole \
          beside, from the same refusal",
-    ),
-    (
-        "crates/visual-testkit/src/laws_tests.rs",
-        "refuses_a_box_wrong_along_any_input_of_the_contract",
-        "the law that refuses each fault is asserted by its name; the case of the matrix it \
-         reports after it depends on the sampled cases",
     ),
     (
         "crates/xtask/src/actions_tests.rs",
