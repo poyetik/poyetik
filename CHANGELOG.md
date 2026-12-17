@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The docs of the bitwise equalities of `Change`, `Node` and `Patch` state their one direction: two values are equal only when every field is, a float by its bits, so two equal values render the same bits, while two that render the same bits may still be unequal (two boxes of different ids). A NaN equals itself, two NaNs of different payloads do not, and `Patch` compares its boxes through `Node`'s equality; 0.38.0's Breaking entry said "equal exactly when they render the same bits" and did not name `Patch`.
 - The oracle's `heldIsZero` takes the held need as zero only where the steady peak plus the largest estimate error lies at or below the lowest ceiling the engine compares a need with in any render format (`lowestCeiling`: the engine's binary64 ceiling at its lowest, rounded toward zero in binary32 as a binary32 render's is), where it took the oracle's ceiling less `4u`, above which a binary32 render's held need could still exceed zero; `audio-testkit`'s twin of the plans compares the same.
 
 ## [0.48.2] - 2026-12-27

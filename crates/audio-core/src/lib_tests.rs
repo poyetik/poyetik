@@ -496,6 +496,44 @@ fn tells_changes_apart_by_every_field_a_value_by_its_bits() {
     }
 }
 
+/// The equalities of changes, boxes and patches hold in one direction only, a float by its bits
+/// (finding C07 of the deep review of catch-up run 10): two patches whose boxes differ by a zero's
+/// sign are unequal; a NaN change and a NaN box, each built twice, equal themselves; and two NaNs
+/// of different payloads do not. Each assertion fails on IEEE equality.
+#[test]
+fn compares_patches_and_nans_by_their_bits() {
+    let node = |value: f64| crate::Node {
+        id: crate::NodeId(1),
+        kind: "osc~".into(),
+        params: core::iter::once(("frequency".into(), value)).collect(),
+    };
+    let patch = |value: f64| crate::Patch::new(vec![node(value)], Vec::new()).expect("a patch");
+    assert_ne!(
+        patch(0.0_f64),
+        patch(-0.0_f64),
+        "a patch, a zero of the other sign"
+    );
+    assert_eq!(patch(f64::NAN), patch(f64::NAN), "a NaN patch, built twice");
+    assert_eq!(node(f64::NAN), node(f64::NAN), "a NaN box, built twice");
+    let other = f64::from_bits(f64::NAN.to_bits() | 1);
+    assert!(other.is_nan(), "another NaN payload is a NaN");
+    assert_ne!(node(f64::NAN), node(other), "two NaN payloads");
+    let param = crate::ParamRef {
+        node: crate::NodeId(1),
+        instance: 0,
+        param: 0,
+    };
+    let change = |value: f64| crate::Change::at(64, param, value, Some(20));
+    assert_eq!(
+        change(f64::NAN),
+        change(f64::NAN),
+        "a NaN change, built twice"
+    );
+    let other_f64 = f64::from_bits(f64::NAN.to_bits() | 1);
+    assert!(other_f64.is_nan(), "another NaN payload is a NaN");
+    assert_ne!(change(f64::NAN), change(other_f64), "two NaN payloads");
+}
+
 #[test]
 fn tells_boxes_apart_by_every_field_a_value_by_its_bits() {
     let node = |id: u32, kind: &str, params: &[(&str, f64)]| crate::Node {

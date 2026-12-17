@@ -44,9 +44,9 @@ pub struct Node {
     pub params: BTreeMap<String, f64>,
 }
 
-/// Two boxes are equal when every field is, a float by its bits: so that two equal values render
+/// Two boxes are equal only when every field is, a float by its bits: so that two equal values render
 /// the same bits (a zero's sign included, which a product carries to the samples), the
-/// project's identity rule.
+/// project's identity rule. A NaN equals itself; two NaNs of different payloads do not.
 impl PartialEq for Node {
     fn eq(&self, other: &Self) -> bool {
         /// A parameter's name, and its value's bits.
@@ -120,6 +120,10 @@ impl fmt::Display for Connection {
 ///
 /// Box types, parameters, ports and cycles are validated against a registry when a
 /// [`crate::Plan`] is built from it.
+///
+/// Two patches are equal only when their boxes and cables are, a box's parameters by their
+/// bits ([`Node`]'s equality): two equal patches render the same bits, and two whose values
+/// differ only by a zero's sign are unequal.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Patch {
     /// Boxes, by id.
