@@ -2571,7 +2571,7 @@ fn math_layer_rules() -> Vec<Rule> {
         (
             "indirect_math_gate",
             Action::MathLayerGate,
-            "step: no crate reaches libm but through the math layer's crates: audio-boxes reaches libm through audio-boxes -> num-traits -> libm: its arithmetic must go through the math layer of audio-core",
+            "step: no crate reaches libm but through the crates of CrateRole::Libm: audio-boxes reaches libm through audio-boxes -> num-traits -> libm: its arithmetic must go through the math layer of audio-core",
             |fake| {
                 swap(
                     fake,

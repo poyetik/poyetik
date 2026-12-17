@@ -791,7 +791,7 @@ fn reads_what_real_cargo_metadata_says_of_the_box_crates() {
 /// What [`crate::indirect_math_gate`] says of `problems`.
 fn indirect_refused(problems: &[&str]) -> Result<(), Failure> {
     crate::steps::verdict(
-        "no crate reaches libm but through the math layer's crates",
+        "no crate reaches libm but through the crates of CrateRole::Libm",
         problems.iter().map(|&problem| problem.to_owned()).collect(),
     )
 }

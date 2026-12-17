@@ -280,15 +280,22 @@ pub fn box_dependencies_gate(metadata: &str) -> Result<(), Failure> {
     )
 }
 
-/// Checks that no crate of the workspace outside [`CrateRole::Libm`] reaches `libm` through
-/// a crate of another project.
+/// Checks that no crate of the root workspace outside [`CrateRole::Libm`] reaches `libm`
+/// through a crate of another project.
 ///
-/// It walks the resolved dependency graph (`resolved`, the output of
-/// [`resolved_metadata_command`](crate::dependencies::resolved_metadata_command)) along
-/// normal and build dependencies, as resolved with their features, never entering a crate of
-/// [`CrateRole::Libm`], whose arithmetic is the math layer's. So `libm` reached through
-/// `num-traits`, or turned on by a feature of another dependency, is refused, with the
-/// shortest path that reaches it; a direct dependency is [`math_layer_gate`]'s.
+/// It walks the root workspace's resolved dependency graph (`resolved`, the output of
+/// [`resolved_metadata_command`](crate::dependencies::resolved_metadata_command), which
+/// resolves each member with its default features, as cargo metadata does without
+/// `--features`) along normal and build dependencies, starting from every crate but those of
+/// [`CrateRole::Libm`] and never entering one, whose arithmetic is the math layer's. So
+/// `libm` reached through `num-traits`, or turned on by a feature of another dependency, is
+/// refused, with the shortest path that reaches it; a direct dependency is
+/// [`math_layer_gate`]'s.
+///
+/// Its scope, and no more: the root workspace only (the GPU renderer's workspace turns
+/// `libm`'s features on through wgpu's tree by the maintainer's decision, its CPU reference
+/// held by `cpu_reference_gate`); and `libm` only, not the floating-point functions of `std`,
+/// which the Clippy bans and the dependency register hold.
 ///
 /// # Errors
 ///
@@ -394,7 +401,7 @@ pub fn indirect_math_gate(resolved: &str) -> Result<(), Failure> {
         }
     }
     verdict(
-        "no crate reaches libm but through the math layer's crates",
+        "no crate reaches libm but through the crates of CrateRole::Libm",
         problems,
     )
 }

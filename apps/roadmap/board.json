@@ -645,7 +645,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-20",
+      "updatedAt": "2026-12-24",
       "tasks": [
         {
           "title": "Patch reading: the format version is read first, so that a patch of another version is refused for its version, never for a field it names otherwise; and audio-cli, visual-cli and the oracle refuse every file of a folder of cases or patches that is not a .json file, but those operating systems write (.DS_Store, ._*, Thumbs.db, desktop.ini), instead of skipping it in silence",
@@ -968,7 +968,7 @@
           "done": true
         },
         {
-          "title": "Math layer gate: it sees only a direct libm dependency of a box crate; also refuse audio-testkit as a normal dependency of a box crate, and math reached through other crates (num-traits, a libm feature of another dependency)",
+          "title": "Math layer gate: it sees only a direct libm dependency of a box crate; also refuse audio-testkit as a normal dependency of a box crate, and libm reached through other crates of the root workspace (num-traits, a libm feature of another dependency)",
           "done": true
         },
         {
