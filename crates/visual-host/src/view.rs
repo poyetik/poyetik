@@ -405,13 +405,13 @@ impl View {
         }
     }
 
-    /// Where the square is in image `index`, as a GPU renders it ([`Square::placement_at`]): its
+    /// Where the square is in image `index`, as a GPU renders it ([`Square::placement`]): its
     /// left, right, top and bottom edges in subpixel units, exact; `None` when no square is
     /// set up.
     pub fn placement(&mut self, index: u64) -> Option<&[u32; 4]> {
         let prepared = self.prepared.as_ref()?;
         let at = prepared.context().instant_of(ImageIndex(index));
-        let placed = prepared.square.placement_at(at, prepared.image.size());
+        let placed = prepared.square.placement(at, prepared.image.size());
         self.placed = [placed.left(), placed.right(), placed.top(), placed.bottom()];
         Some(&self.placed)
     }

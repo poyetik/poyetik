@@ -3,7 +3,7 @@
 //! reference renderer, and any image encoded for display by the library's display shader
 //! ([`DISPLAY_WGSL`]), byte for byte the CPU's display encoding.
 //!
-//! Where the square is comes from the CPU ([`Square::placement_at`], exact, 32-bit edges); the
+//! Where the square is comes from the CPU ([`Square::placement`], exact, 32-bit edges); the
 //! shader only fills the pixels, in integers, then converts each coverage to a float without
 //! rounding, so that every GPU following WGSL's rules gives the CPU reference's bits. The
 //! same shader runs in browsers through WebGPU. An image larger than the GPU's buffers is
@@ -1085,7 +1085,7 @@ impl GpuSquare {
         output: &mut Image,
     ) -> Result<Option<u64>, GpuError> {
         let size = output.size();
-        let placed = square.placement_at(at, size);
+        let placed = square.placement(at, size);
         let row_bytes = u64::from(size.width()).saturating_mul(Image::PIXEL_BYTES);
         let band_rows = band_rows(size, self.band_bytes);
         let band_bytes = render_band_bytes(size, self.band_bytes);

@@ -2,7 +2,7 @@
 //!
 //! The corpus is the only test of the renderers that only replay it (the WebAssembly
 //! modules, the host modes): a value of the arithmetic no case reaches is a mistake no
-//! hash can see there. Each case's images are placed by [`Square::placement_at`], the
+//! hash can see there. Each case's images are placed by [`Square::placement`], the
 //! placement every renderer draws, and the coverages its pixels take are computed here,
 //! independently of the renderer.
 
@@ -137,7 +137,7 @@ mod tests {
             for index in case.range().indices() {
                 reach.add(
                     case.square()
-                        .placement_at(case.context().instant_of(index), case.size()),
+                        .placement(case.context().instant_of(index), case.size()),
                     case.size(),
                 );
             }

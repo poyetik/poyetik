@@ -13,7 +13,7 @@ use crate::BoxError;
 /// The WGSL source of the square on a GPU (`square.wgsl`).
 ///
 /// Given with the box so that every GPU interface (wgpu natively, WebGPU in browsers) runs
-/// this one: the CPU reference's bits, the square placed by [`Square::placement_at`].
+/// this one: the CPU reference's bits, the square placed by [`Square::placement`].
 pub const SQUARE_WGSL: &str = include_str!("square.wgsl");
 
 /// Where the square is in one image, in subpixel units.
@@ -126,7 +126,7 @@ impl Square {
     /// Where the square is at instant `at` in an image of `size`, exactly as it renders and
     /// traces it: the same at an instant whatever the rate it is reached at.
     #[must_use]
-    pub fn placement_at(&self, at: Instant, size: ImageSize) -> Placement {
+    pub fn placement(&self, at: Instant, size: ImageSize) -> Placement {
         // Elapsed cycles: the instant's numerator × the cycle's denominator / (the instant's
         // denominator × the cycle's numerator); only its fractional part matters. The numerator is
         // below 2⁹⁶ and the cycle's denominator below 2³², so the product is below 2¹²⁸: it never
@@ -142,7 +142,7 @@ impl Square {
     }
 
     /// The square's placement in an image of `size` when `elapsed / period` cycles have passed:
-    /// [`Square::placement_at`]'s body, which its tests also run with the elapsed cycles and the
+    /// [`Square::placement`]'s body, which its tests also run with the elapsed cycles and the
     /// period of the index formula the instant replaced (#35 step 21): over the instant of image
     /// `n`, those are the index's own divided by their common divisor, so the remainder's share
     /// of the period, and the placement, are the same.
@@ -177,7 +177,7 @@ impl Square {
 impl VisualBox for Square {
     fn render(&mut self, at: Instant, _context: &RenderContext, output: &mut Image) {
         let size = output.size();
-        let placed = self.placement_at(at, size);
+        let placed = self.placement(at, size);
         let unit = u64::from(SUBPIXELS);
         let mut row_start = 0_u64;
         for row in output.rows_mut() {
@@ -199,7 +199,7 @@ impl VisualBox for Square {
 
     fn trace(&self, at: Instant, _context: &RenderContext, point: SubpixelPoint) -> Trace {
         let size = point.size();
-        let placed = self.placement_at(at, size);
+        let placed = self.placement(at, size);
         if (u64::from(placed.left)..u64::from(placed.right)).contains(&point.x())
             && (u64::from(placed.top)..u64::from(placed.bottom)).contains(&point.y())
         {

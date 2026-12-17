@@ -1,5 +1,5 @@
 // The square's pixels on the GPU, one source for every GPU interface (wgpu natively, WebGPU
-// in browsers). Where the square is comes from the CPU, exactly (`Square::placement_at`); each
+// in browsers). Where the square is comes from the CPU, exactly (`Square::placement`); each
 // pixel's value is the exact area the square covers, computed in 32-bit integers as the CPU
 // reference does, then converted to a float without rounding (a coverage of at most 2^24,
 // scaled by 2^-24, a power of two): the CPU reference's bits, on any GPU that follows WGSL's

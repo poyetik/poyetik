@@ -120,3 +120,4 @@ retire `refused by a context with a shutter above 0` -- every entry that renders
 retire `coverage over a linear sweep` -- the square's edges move in subpixel steps (section 6), so its coverage is piecewise constant in time: section 11 says so, and names the floor sum its exact interval needs (deep review of #35 step 21, M2c-54)
 retire `The C interface and the page will call` -- the step that calls the shown log is worded once, as section 11 and section 17 have it: "the C interface, the drivers and the page" (deep review of #35 step 21, M2c-07)
 retire `are section 11 of that specification (#35 step 21)` -- a shutter configurable per output and boxes that integrate over it are #35 step 30, which builds them; step 21 builds neither (deep review of #35 step 21, M2c-07)
+retire `placement_at` -- the square's placement takes an instant under its name, `Square::placement`: no sibling by index remains for a suffix to tell apart (deep review of #35 step 21, M2c-78)

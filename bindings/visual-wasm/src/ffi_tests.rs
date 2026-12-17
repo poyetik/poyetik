@@ -163,7 +163,7 @@ fn follows_the_protocol() {
             "image {index}, both halves of the index"
         );
         display.encode(&image).expect("the same size");
-        let edges = square.placement_at(Instant::of_image(rate, ImageIndex(index)), image.size());
+        let edges = square.placement(Instant::of_image(rate, ImageIndex(index)), image.size());
         assert_eq!(
             placed(index),
             Some([edges.left(), edges.right(), edges.top(), edges.bottom()]),

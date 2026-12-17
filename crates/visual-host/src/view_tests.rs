@@ -444,7 +444,7 @@ fn places_the_square_as_it_renders_it() {
     assert!(set_up(&mut view), "valid values");
     let (square, image, _) = direct();
     for index in [0, 1, 23, u64::from(u32::MAX) + 5, u64::MAX] {
-        let placed = square.placement_at(
+        let placed = square.placement(
             Instant::of_image(direct().2, ImageIndex(index)),
             image.size(),
         );

@@ -43,7 +43,7 @@ impl Rated {
 
     /// Where the square is in image `index` of `size`.
     fn placement(&self, index: ImageIndex, size: ImageSize) -> Placement {
-        self.square.placement_at(self.at(index), size)
+        self.square.placement(self.at(index), size)
     }
 
     /// Renders image `index` into `output`.
@@ -145,8 +145,8 @@ fn holds_no_rate_one_instant_placing_it_alike_whatever_rate_reaches_it() {
     for (top, index) in [(30, 3), (60, 6), (10, 1)] {
         let rate = ImageRate::new(top, 1).expect("a valid rate");
         assert_eq!(
-            visual.placement_at(Instant::of_image(rate, ImageIndex(index)), size),
-            visual.placement_at(tenth, size),
+            visual.placement(Instant::of_image(rate, ImageIndex(index)), size),
+            visual.placement(tenth, size),
             "image {index} at {top} a second"
         );
     }
@@ -867,7 +867,7 @@ fn placed_alike((rate, side, cycle, index, (width, height)): Drawn) -> Result<()
     let by_index = placed_by_index(&visual.square, image_rate, ImageIndex(index), image_size);
     let by_instant = visual
         .square
-        .placement_at(Instant::of_image(image_rate, ImageIndex(index)), image_size);
+        .placement(Instant::of_image(image_rate, ImageIndex(index)), image_size);
     if by_instant == by_index {
         Ok(())
     } else {
