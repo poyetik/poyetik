@@ -47,7 +47,7 @@ import {
   type LimitedPlan,
 } from "../src/limited.ts";
 import { MAX_FRAMES, measure, sineBounds } from "../src/measure.ts";
-import { ideal, type Sine } from "../src/signal.ts";
+import { cablesOf, ideal, type Sine } from "../src/signal.ts";
 import { limit } from "./limiter-model.ts";
 import { LOOKAHEADS, matrixRates } from "../src/settling.ts";
 import { upTo } from "./repository.ts";
@@ -254,12 +254,12 @@ describe("the allowance of each render format", () => {
     ["binary64-as-binary32", 1.123_192_972_799_328_15e-7, 4.671_465_247_678_662e-8],
     ["binary32", 7.980_055_424_797_564_03e-7, 6.429_939_306_800_577e-7],
   ])("counts each term of %s", (format, below, above) => {
-    const allowed = allowance(within, -2, 1e-9, 3e-9, 4000, format);
+    const allowed = allowance(within, { amplitude: -2 }, 1e-9, 3e-9, 4000, format);
     expect(allowed.below / below).toBeCloseTo(1, 12);
     expect(allowed.above / above).toBeCloseTo(1, 12);
     // Silence through no limiter: the flush alone.
     const flushed = format === "binary64" ? 2 ** -1022 : 2 ** -126;
-    expect(allowance({ lowest: 0, highest: 0 }, 0, 0, 0, 4000, format)).toStrictEqual({ below: flushed, above: flushed });
+    expect(allowance({ lowest: 0, highest: 0 }, { amplitude: 0 }, 0, 0, 4000, format)).toStrictEqual({ below: flushed, above: flushed });
   });
 
   test("adds the engine's margin to every need: 64 units of 2^-53 per frame of the case's lookahead, its maximum too", () => {
@@ -289,19 +289,19 @@ describe("the allowance of each render format", () => {
   test("errs on the estimate by each flushed product and sum, and by coefficients that are not binary32 values", () => {
     // Silence: only the flush of the 2·T products and sums below the normal range, the
     // smallest normal number of the computing precision each.
-    expect(estimateError(interpolatorOf("standard"), 0, 4000, "binary32")).toBe(24 * 2 ** -126);
-    expect(estimateError(interpolatorOf("standard"), 0, 4000, "binary64-as-binary32")).toBe(24 * 2 ** -1022);
-    expect(estimateError(interpolatorOf("standard"), 0, 4000, "binary64")).toBe(24 * 2 ** -1022);
+    expect(estimateError(interpolatorOf("standard"), { amplitude: 0 }, 4000, "binary32")).toBe(24 * 2 ** -126);
+    expect(estimateError(interpolatorOf("standard"), { amplitude: 0 }, 4000, "binary64-as-binary32")).toBe(24 * 2 ** -1022);
+    expect(estimateError(interpolatorOf("standard"), { amplitude: 0 }, 4000, "binary64")).toBe(24 * 2 ** -1022);
     // One coefficient of one phase that is not a binary32 value is enough for the
     // coefficients' rounding, 2^-24·H·A (H = 1 for both interpolators), in binary32 only.
     const exact = { exact: false, taps: 2, phases: [[0.5, 0.5], [0.5, 0.25]] };
     const mixed = { exact: false, taps: 2, phases: [[0.5, 0.5], [0.5, 0.1]] };
-    expect(estimateError(mixed, 1, 4000, "binary32") - estimateError(exact, 1, 4000, "binary32")).toBe(2 ** -24);
-    expect(estimateError(mixed, 1, 4000, "binary64")).toBe(estimateError(exact, 1, 4000, "binary64"));
+    expect(estimateError(mixed, { amplitude: 1 }, 4000, "binary32") - estimateError(exact, { amplitude: 1 }, 4000, "binary32")).toBe(2 ** -24);
+    expect(estimateError(mixed, { amplitude: 1 }, 4000, "binary64")).toBe(estimateError(exact, { amplitude: 1 }, 4000, "binary64"));
     // A table of exact coefficients carries no coefficient error: 2·T·(T + 14)·u·A less, at
     // two taps and A = 2, 2·2·16·2^-53·2, in every format.
     for (const format of RENDER_FORMATS) {
-      expect(estimateError(exact, 2, 4000, format) - estimateError({ ...exact, exact: true }, 2, 4000, format)).toBe(128 * 2 ** -53);
+      expect(estimateError(exact, { amplitude: 2 }, 4000, format) - estimateError({ ...exact, exact: true }, { amplitude: 2 }, 4000, format)).toBe(128 * 2 ** -53);
     }
   });
 
@@ -321,7 +321,7 @@ describe("the allowance of each render format", () => {
     RENDER_FORMATS.forEach((format, index) => {
       // The literals predate the release's remainder t = (43L + 3)u (catch-up run 10, C02),
       // written apart here and taken off.
-      expect((controlError(interpolator, amplitude, 4000, format, lookahead, rate) - (43 * lookahead + 3) * 2 ** -53) / (expected[index] ?? 0)).toBeCloseTo(1, 12);
+      expect((controlError(interpolator, { amplitude }, 4000, format, lookahead, rate) - (43 * lookahead + 3) * 2 ** -53) / (expected[index] ?? 0)).toBeCloseTo(1, 12);
     });
   });
 
@@ -331,8 +331,8 @@ describe("the allowance of each render format", () => {
     // units of 2^-53 in every format, the estimate and the slow stage the same at both
     // (written apart: a literal, not the oracle's expression).
     RENDER_FORMATS.forEach((format) => {
-      const shortest = controlError(interpolatorOf("precise"), 1, 4000, format, 1, 384_000);
-      const longest = controlError(interpolatorOf("precise"), 1, 4000, format, 1920, 384_000);
+      const shortest = controlError(interpolatorOf("precise"), { amplitude: 1 }, 4000, format, 1, 384_000);
+      const longest = controlError(interpolatorOf("precise"), { amplitude: 1 }, 4000, format, 1920, 384_000);
       expect((longest - shortest) / (165_034 * 2 ** -53)).toBeCloseTo(1, 6);
     });
   });
@@ -454,12 +454,12 @@ describe("the release from the onset", () => {
   test("takes the largest estimate error over the formats, a sum's cables counted", () => {
     const interpolator = interpolatorOf("standard");
     const one = { frequency: 1000, amplitude: 1, phase: 0 };
-    const summed = { frequency: 1000, amplitude: 4, phase: 0, cables: 4 };
+    const summed = { frequency: 1000, phase: 0, cables: cablesOf(4) };
     // Binary32's error is the largest; a sum of four cables is bounded as four.
-    expect(largestEstimateError(interpolator, one, 4000)).toBe(estimateError(interpolator, 1, 4000, "binary32"));
-    expect(largestEstimateError(interpolator, one, 4000)).toBeGreaterThan(estimateError(interpolator, 1, 4000, "binary64"));
-    expect(largestEstimateError(interpolator, summed, 4000)).toBe(estimateError(interpolator, 4, 4000, "binary32", 4));
-    expect(largestEstimateError(interpolator, summed, 4000)).not.toBe(estimateError(interpolator, 4, 4000, "binary32", 1));
+    expect(largestEstimateError(interpolator, one, 4000)).toBe(estimateError(interpolator, one, 4000, "binary32"));
+    expect(largestEstimateError(interpolator, one, 4000)).toBeGreaterThan(estimateError(interpolator, one, 4000, "binary64"));
+    expect(largestEstimateError(interpolator, summed, 4000)).toBe(estimateError(interpolator, summed, 4000, "binary32"));
+    expect(largestEstimateError(interpolator, summed, 4000)).not.toBe(estimateError(interpolator, { amplitude: 4 }, 4000, "binary32"));
   });
 
   test("lets the fast stage decide where the slow stage is within its room already, and only there", () => {
@@ -668,15 +668,15 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
     // those of the sum's error, each assembled here from the exported bounds with the cables.
     const output: ProtectedOutput = { ...OUTPUT, detector: "precise" };
     const margin = needMargin(output, 48_000);
-    const summed = limitedPlan(output, 48_000, 4800, { frequency: 1000, amplitude: 4, phase: 0, cables: 4 }, margin);
+    const summed = limitedPlan(output, 48_000, 4800, { frequency: 1000, phase: 0, cables: cablesOf(4) }, margin);
     const single = limitedPlan(output, 48_000, 4800, { frequency: 1000, amplitude: 4, phase: 0 }, margin);
     if (typeof summed === "string" || typeof single === "string") {
       throw new Error("refused");
     }
     const interpolator = interpolatorOf("precise");
     for (const format of RENDER_FORMATS) {
-      const error = controlError(interpolator, 4, 4800, format, 72, 48_000, 4);
-      expect(summed.allowances[format]).toStrictEqual(allowance(summed.within, 4, error, margin, 4800, format, 4));
+      const error = controlError(interpolator, { cables: cablesOf(4) }, 4800, format, 72, 48_000);
+      expect(summed.allowances[format]).toStrictEqual(allowance(summed.within, { cables: cablesOf(4) }, error, margin, 4800, format));
       expect(summed.allowances[format].above).toBeGreaterThan(single.allowances[format].above);
     }
   });
@@ -721,7 +721,7 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
         throw new Error(plan);
       }
       const own = RENDER_FORMATS.map((format) => {
-        const error = controlError(interpolatorOf("standard"), amplitude, 20_000, format, 72, 48_000) + margin;
+        const error = controlError(interpolatorOf("standard"), { amplitude }, 20_000, format, 72, 48_000) + margin;
         const excess = error - afterStages(72) - slowStall(48_000) - releaseRemainder(72);
         const decayed = released(plan.onset, plan.steady, error, 48_000, 84, 72, excess);
         return Math.max(plan.latency, 83 + decayed + 71);
@@ -753,7 +753,7 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
         throw new Error(plan);
       }
       const largest = largestEstimateError(interpolator, sine, 120_000);
-      const errors = RENDER_FORMATS.map((format) => controlError(interpolator, amplitude, 120_000, format, 72, 48_000) + margin);
+      const errors = RENDER_FORMATS.map((format) => controlError(interpolator, { amplitude }, 120_000, format, 72, 48_000) + margin);
       const startOf = (decayed: number): number => Math.max(plan.latency, 83 + decayed + 71);
       const framesAt = (error: number): number => released(plan.onset, plan.steady, error, 48_000, 84, 72, heldExcessOf(plan.steady, amplitude * high, largest, error, 48_000, 72));
       const own = errors.map((error) => startOf(framesAt(error)));
@@ -994,7 +994,7 @@ function planted(rate: number, ms: number, zero: boolean): Planted {
   const output: ProtectedOutput = { ...OUTPUT, lookahead: ms };
   const interpolator = interpolatorOf(output.detector);
   const settled = interpolator.taps - 2 + lookahead + 2;
-  const error = controlError(interpolator, 1, 48_000, "binary64", lookahead, rate) + needMargin(output, rate);
+  const error = controlError(interpolator, { amplitude: 1 }, 48_000, "binary64", lookahead, rate) + needMargin(output, rate);
   // The held need's excess over steady: at most D_b, what ε holds but the rounding after the
   // stages (ρ'), the slow stage's stall and the remainder t.
   const largest = error - afterStages(lookahead) - slowStall(rate) - releaseRemainder(lookahead);

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { channel, ideal, inputErrorBound, MAX_EXACT_FRAMES, sineError, sineErrorBound, summedSineErrorBound } from "../src/signal.ts";
+import { amplitudeOf, cablesOf, channel, ideal, inputErrorBound, isCables, MAX_CABLES, MAX_EXACT_FRAMES, sineError, sineErrorBound, summedSineErrorBound } from "../src/signal.ts";
 import { splitMix } from "./split-mix.ts";
 import { parseWav } from "../src/wav.ts";
 import { makeWav, sineSamples } from "./fixtures.ts";
@@ -375,17 +375,17 @@ test("bounds a sum of cables term by term, and one cable as a sine", () => {
   // Four cables over 4,096 frames, computed apart: acc = 2π·4096·2^-52 + 2^-48.
   const acc = 2 * Math.PI * 4096 * 2 ** -52 + 2 ** -48;
   const cable32 = 2 ** -22 + 2 ** -33 + 2 ** -25 + acc;
-  expect(summedSineErrorBound(4, 4096, "binary32")).toBe(4 * cable32 + 2 ** -24 * (1 + cable32) * 7);
+  expect(summedSineErrorBound(cablesOf(4), 4096, "binary32")).toBe(4 * cable32 + 2 ** -24 * (1 + cable32) * 7);
   const cable64 = 2 ** -54 + acc;
-  expect(summedSineErrorBound(4, 4096, "binary64")).toBe(4 * cable64 + 2 ** -53 * (1 + cable64) * 7);
-  expect(summedSineErrorBound(4, 4096, "binary64-as-binary32")).toBe(4 * cable64 + 2 ** -53 * (1 + cable64) * 7 + 2 ** -23);
+  expect(summedSineErrorBound(cablesOf(4), 4096, "binary64")).toBe(4 * cable64 + 2 ** -53 * (1 + cable64) * 7);
+  expect(summedSineErrorBound(cablesOf(4), 4096, "binary64-as-binary32")).toBe(4 * cable64 + 2 ** -53 * (1 + cable64) * 7 + 2 ** -23);
   // The flush, below the smallest normal, lies within each absolute term: a cable's is above it.
   expect(cable64).toBeGreaterThan(2 ** -126);
   // Two cables: one exact addition, no rounded sum; given as binary32, the delivery's half ulp of
   // the binade below 2, 2^-24.
-  expect(summedSineErrorBound(2, 4096, "binary32")).toBe(2 * cable32);
-  expect(summedSineErrorBound(2, 4096, "binary64")).toBe(2 * cable64);
-  expect(summedSineErrorBound(2, 4096, "binary64-as-binary32")).toBe(2 * cable64 + 2 ** -24);
+  expect(summedSineErrorBound(cablesOf(2), 4096, "binary32")).toBe(2 * cable32);
+  expect(summedSineErrorBound(cablesOf(2), 4096, "binary64")).toBe(2 * cable64);
+  expect(summedSineErrorBound(cablesOf(2), 4096, "binary64-as-binary32")).toBe(2 * cable64 + 2 ** -24);
   // Counts that are not a power of two, and the most, in each format: 3 + … + k is 3, 12 and
   // 2,077; the delivery, 2^(⌈log2 k⌉ − 25), is 2^-23, 2^-22 and 2^-19.
   for (const [cables, partials, delivered] of [
@@ -393,15 +393,36 @@ test("bounds a sum of cables term by term, and one cable as a sine", () => {
     [5, 12, 2 ** -22],
     [64, 2077, 2 ** -19],
   ] as const) {
-    expect(summedSineErrorBound(cables, 4096, "binary32")).toBe(cables * cable32 + 2 ** -24 * (1 + cable32) * partials);
-    expect(summedSineErrorBound(cables, 4096, "binary64")).toBe(cables * cable64 + 2 ** -53 * (1 + cable64) * partials);
-    expect(summedSineErrorBound(cables, 4096, "binary64-as-binary32")).toBe(cables * cable64 + 2 ** -53 * (1 + cable64) * partials + delivered);
+    expect(summedSineErrorBound(cablesOf(cables), 4096, "binary32")).toBe(cables * cable32 + 2 ** -24 * (1 + cable32) * partials);
+    expect(summedSineErrorBound(cablesOf(cables), 4096, "binary64")).toBe(cables * cable64 + 2 ** -53 * (1 + cable64) * partials);
+    expect(summedSineErrorBound(cablesOf(cables), 4096, "binary64-as-binary32")).toBe(cables * cable64 + 2 ** -53 * (1 + cable64) * partials + delivered);
   }
   // The sum's bound exceeds a single sine of the same amplitude's, a gain's in binary32: the
   // additions round more than one product.
-  expect(summedSineErrorBound(4, 4096, "binary32")).toBeGreaterThan(sineErrorBound(4, 4096, "binary32"));
-  // One cable is a sine; more, a sum.
+  expect(summedSineErrorBound(cablesOf(4), 4096, "binary32")).toBeGreaterThan(sineErrorBound(4, 4096, "binary32"));
+  // A single sine is bounded as a sine; a sum, by its cables.
   expect(inputErrorBound({ amplitude: 0.5 }, 4096, "binary32")).toBe(sineErrorBound(0.5, 4096, "binary32"));
-  expect(inputErrorBound({ amplitude: 0.5, cables: 1 }, 4096, "binary32")).toBe(sineErrorBound(0.5, 4096, "binary32"));
-  expect(inputErrorBound({ amplitude: 4, cables: 4 }, 4096, "binary64")).toBe(summedSineErrorBound(4, 4096, "binary64"));
+  expect(inputErrorBound({ cables: cablesOf(4) }, 4096, "binary64")).toBe(summedSineErrorBound(cablesOf(4), 4096, "binary64"));
+});
+
+test("takes as cables only a whole count from two to the most, through its one constructor", () => {
+  expect(MAX_CABLES).toBe(64);
+  for (const count of [2, 3, 64]) {
+    expect(isCables(count), String(count)).toBe(true);
+    expect(cablesOf(count)).toBe(count);
+  }
+  for (const value of [1, 65, 0, -2, 2.5, Number.NaN, Number.POSITIVE_INFINITY, "4", null, undefined]) {
+    expect(isCables(value), String(value)).toBe(false);
+  }
+  for (const count of [1, 65, 2.5, Number.NaN]) {
+    expect(() => cablesOf(count)).toThrow(new RangeError(`a sine is summed from a whole number of cables from 2 to 64: got ${String(count)}`));
+  }
+});
+
+test("derives a summed sine's amplitude from its cables, and keeps a single sine's", () => {
+  expect(amplitudeOf({ cables: cablesOf(4) })).toBe(4);
+  expect(amplitudeOf({ amplitude: -0.5 })).toBe(-0.5);
+  // The sum's bound reads its cables, never an amplitude given beside them.
+  expect(inputErrorBound({ cables: cablesOf(4) }, 4096, "binary32")).toBe(summedSineErrorBound(cablesOf(4), 4096, "binary32"));
+  expect(inputErrorBound({ amplitude: 4 }, 4096, "binary32")).toBe(sineErrorBound(4, 4096, "binary32"));
 });

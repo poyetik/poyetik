@@ -7,7 +7,7 @@
 
 import { MAX_FRAMES, MeasureError, hasMargin, measure, sineBounds, sineFitConditioning, sineFitRefusal, type Bounds, type Measurements } from "./measure.ts";
 import { RENDER_FORMATS, type RenderFormat } from "./format.ts";
-import { ideal, inputErrorBound, type Sine } from "./signal.ts";
+import { amplitudeOf, ideal, inputErrorBound, type Sine } from "./signal.ts";
 
 /** The levels of a channel, in dB relative to its fundamental. */
 export interface Levels {
@@ -77,8 +77,8 @@ export function judgeQuality(samples: readonly number[], rate: number, sine: Sin
   }
   // Decided from the expectation alone: the harmonic fit's conditioning depends on its
   // frequencies and frames, never on the samples.
-  const harmonicMargin = levels.harmonics instanceof MeasureError || hasMargin(sine.amplitude, bound, levels.harmonics.quality.conditioning);
-  return hold(levels, sineBounds(sine.amplitude, bound, levels), harmonicMargin);
+  const harmonicMargin = levels.harmonics instanceof MeasureError || hasMargin(amplitudeOf(sine), bound, levels.harmonics.quality.conditioning);
+  return hold(levels, sineBounds(amplitudeOf(sine), bound, levels), harmonicMargin);
 }
 
 /**
@@ -106,7 +106,7 @@ function isMeasured(sine: Sine, rate: number, frames: number, bound: number): bo
     return false;
   }
   const conditioning = sineFitConditioning(fundamental, rate, frames);
-  return conditioning instanceof MeasureError || hasMargin(sine.amplitude, bound, conditioning);
+  return conditioning instanceof MeasureError || hasMargin(amplitudeOf(sine), bound, conditioning);
 }
 
 /**

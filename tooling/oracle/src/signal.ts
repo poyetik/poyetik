@@ -3,19 +3,77 @@
 import type { RenderFormat } from "./format.ts";
 import type { Wav } from "./wav.ts";
 
-/** A sine wave: `amplitude × sin(2π × frequency × t + phase)`. */
-export interface Sine {
+/** The most cables a sine may be summed from ({@link Cables}): the additions' bound, a majorant of every order, grows with the square of their count. */
+export const MAX_CABLES = 64;
+
+/** The brand of {@link Cables}, a type only: no value holds it. */
+declare const CABLES: unique symbol;
+
+/**
+ * How many full-scale sines of one frequency and phase the engine sums into a channel, one
+ * per cable: a whole number from 2 to {@link MAX_CABLES}, obtained only through
+ * {@link isCables} or {@link cablesOf}, so that no bound is taken for a count outside it.
+ */
+export type Cables = number & { readonly [CABLES]: true };
+
+/** Whether `value` is a count of {@link Cables}: a whole number from 2 to {@link MAX_CABLES}. */
+export function isCables(value: unknown): value is Cables {
+  // Whole by `% 1`, not `Number.isInteger`, which refuses a string by itself: the type's test
+  // alone then keeps "4" out, which `>=`, `<=` and `%` read as 4.
+  return typeof value === "number" && value >= 2 && value <= MAX_CABLES && value % 1 === 0;
+}
+
+/**
+ * `count` as {@link Cables}.
+ * @throws {RangeError} When `count` is not a whole number from 2 to {@link MAX_CABLES}.
+ */
+export function cablesOf(count: number): Cables {
+  if (!isCables(count)) {
+    throw new RangeError(`a sine is summed from a whole number of cables from 2 to ${String(MAX_CABLES)}: got ${String(count)}`);
+  }
+  return count;
+}
+
+/** A sine wave of one oscillator: `amplitude × sin(2π × frequency × t + phase)`. */
+export interface SingleSine {
   /** In hertz. */
   readonly frequency: number;
   /** Peak value, in sample units (1 is full scale). */
   readonly amplitude: number;
   /** In radians, at the first sample. */
   readonly phase: number;
-  /**
-   * How many full-scale sines of this frequency and phase the engine sums into it, one per
-   * cable, its amplitude their count ({@link summedSineErrorBound}); one when absent.
-   */
-  readonly cables?: number;
+  /** None: a single sine is not summed. */
+  readonly cables?: never;
+}
+
+/**
+ * A sine summed from `cables` full-scale sines of one frequency and phase, one per cable:
+ * its amplitude is their count ({@link amplitudeOf}), never given beside it, and its error
+ * the sum's ({@link summedSineErrorBound}).
+ */
+export interface SummedSine {
+  /** In hertz. */
+  readonly frequency: number;
+  /** In radians, at the first sample. */
+  readonly phase: number;
+  /** How many full-scale sines the engine sums into it. */
+  readonly cables: Cables;
+  /** None: derived from `cables`. */
+  readonly amplitude?: never;
+}
+
+/** A sine wave: one oscillator's, or a sum of full-scale ones from cables. */
+export type Sine = SingleSine | SummedSine;
+
+/** What a sine's level and its error bound read: its amplitude, or the cables it is summed from. */
+export type SineLevel = Pick<SingleSine, "amplitude" | "cables"> | Pick<SummedSine, "amplitude" | "cables">;
+
+/** The peak value of `sine`, in sample units: its amplitude, or its cables' count. */
+export function amplitudeOf(sine: SineLevel): number {
+  if (sine.cables !== undefined) {
+    return sine.cables;
+  }
+  return sine.amplitude;
 }
 
 /** The samples of one channel, as numbers (binary32 samples exactly, as binary64 ones). */
@@ -34,7 +92,7 @@ export function channel(wav: Wav, index: number): number[] {
  * {@link MAX_EXACT_FRAMES}): the reference loses no precision however long the case.
  */
 export function ideal(sine: Sine, rate: number, index: number): number {
-  return sine.amplitude * Math.sin((2 * Math.PI * ((sine.frequency * index) % rate)) / rate + sine.phase);
+  return amplitudeOf(sine) * Math.sin((2 * Math.PI * ((sine.frequency * index) % rate)) / rate + sine.phase);
 }
 
 /**
@@ -190,7 +248,7 @@ export function sineErrorBound(amplitude: number, frames: number, format: Render
  * order and holds every sum's distance from `k` times the sample within the additions' term;
  * the engine's own order is held to the rule by `ordered_sum`'s tests in `audio-core`.
  */
-export function summedSineErrorBound(cables: number, frames: number, format: RenderFormat): number {
+export function summedSineErrorBound(cables: Cables, frames: number, format: RenderFormat): number {
   const accumulated = accumulationTerm(frames);
   const cable = format === "binary32" ? BINARY32_EVALUATION + accumulated : 2 ** -54 + accumulated;
   const unit = format === "binary32" ? 2 ** -24 : 2 ** -53;
@@ -202,9 +260,9 @@ export function summedSineErrorBound(cables: number, frames: number, format: Ren
 
 /**
  * The largest distance from the ideal of `sine` over `frames` samples of a render of `format`:
- * {@link sineErrorBound} of its amplitude for one cable, {@link summedSineErrorBound} for more.
+ * {@link sineErrorBound} of its amplitude for a single sine, {@link summedSineErrorBound} of
+ * its cables for a sum.
  */
-export function inputErrorBound(sine: Pick<Sine, "amplitude" | "cables">, frames: number, format: RenderFormat): number {
-  const cables = sine.cables ?? 1;
-  return cables === 1 ? sineErrorBound(sine.amplitude, frames, format) : summedSineErrorBound(cables, frames, format);
+export function inputErrorBound(sine: SineLevel, frames: number, format: RenderFormat): number {
+  return sine.cables === undefined ? sineErrorBound(sine.amplitude, frames, format) : summedSineErrorBound(sine.cables, frames, format);
 }

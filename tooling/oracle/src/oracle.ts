@@ -10,7 +10,7 @@ import { renderHash, STRICT } from "./hash.ts";
 import { InputError, parseCase, parseExpectations, parseReferences, type Case, type Expectation } from "./inputs.ts";
 import { describe, judgeQuality, UNMEASURED, worst, type Levels } from "./quality.ts";
 import { aboveCeiling, judgeLimited, latency, limitedPlan, needMargin, unsilenced, type LimitedPlan } from "./limited.ts";
-import { channel, inputErrorBound, sineError, type Sine } from "./signal.ts";
+import { amplitudeOf, channel, inputErrorBound, sineError, type Sine } from "./signal.ts";
 import { Lines, notBlessed, type Verdict } from "./verdict.ts";
 import { WavError, parseWav, type Wav } from "./wav.ts";
 
@@ -74,9 +74,13 @@ interface Render {
  */
 export type Joined = { readonly plans: readonly LimitedPlan[] } | { readonly sines: readonly Sine[] } | { readonly silent: number };
 
-/** A sine's frequency, amplitude and phase, as one key: two sines are the same exactly when their keys are. */
+/**
+ * A sine's frequency, amplitude, phase and cables (none for a single sine), as one key: two
+ * sines are the same exactly when their keys are, a sum of cables never the same as one
+ * oscillator of its amplitude, since their bounds differ.
+ */
 function sineKey(sine: Sine): string {
-  return JSON.stringify([sine.frequency, sine.amplitude, sine.phase]);
+  return JSON.stringify([sine.frequency, amplitudeOf(sine), sine.phase, sine.cables ?? null]);
 }
 
 /**

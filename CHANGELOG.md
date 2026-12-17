@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The oracle refuses, as a fault of the corpus, a protected case whose linked channels hold the same sine summed from different counts of cables (`sineKey` keys a sine by its cables as well as its frequency, amplitude and phase), since their bounds differ; and a sine's cables are a whole count from 2 to `MAX_CABLES` its parser alone reads (`Cables`, `cablesOf`), a summed sine's amplitude derived from them (`amplitudeOf`), so that no bound is taken for a sum of one cable or for an amplitude given beside its cables.
 - The docs of a lookahead set live (`onLookaheadApplied`, the `lookaheadApplied` message, `WasmEngine.lookaheadPending`, `engine_lookahead_pending`, `audio_host::Engine::pending_lookahead`, `audio_core::TruePeakLimiter::pending_lookahead`) named one cause of its wait, a set while the input needs a reduction, and `onLookaheadApplied` said a lookahead was told applied at once when in force after the command: any lookahead other than the one in force is pending until the limiter's next rest, the next frame for a limiter at rest, else `K` frames after the later of its last need and a release or an adaptivity set since, and one set at rest is told applied after the quantum in which it takes effect.
 
 ## [0.42.0] - 2026-12-18

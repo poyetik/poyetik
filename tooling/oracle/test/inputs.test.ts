@@ -227,7 +227,8 @@ describe("parseExpectations", () => {
   test("reads a sine summed from cables, from two to the most, its amplitude their count", () => {
     for (const cables of [2, 4, MAX_CABLES]) {
       const limited = { frequency: 1000, amplitude: cables, phase: 0, cables };
-      expect(parseExpectations({ a: { sample_rate: 48_000, frames: 4000, channels: [{ limited }] } })).toStrictEqual(new Map([["a", { rate: 48_000, frames: 4000, channels: [{ limited }] }]]));
+      // Read as a summed sine, its amplitude derived from its cables rather than kept.
+      expect(parseExpectations({ a: { sample_rate: 48_000, frames: 4000, channels: [{ limited }] } })).toStrictEqual(new Map([["a", { rate: 48_000, frames: 4000, channels: [{ limited: { frequency: 1000, phase: 0, cables } }] }]]));
     }
     expect(MAX_CABLES).toBe(64);
   });

@@ -5,7 +5,7 @@
 
 import { RENDER_FORMATS, type RenderFormat } from "./format.ts";
 import { unmeasurable } from "./quality.ts";
-import { MAX_EXACT_FRAMES, type Sine } from "./signal.ts";
+import { isCables, MAX_CABLES, MAX_EXACT_FRAMES, type Sine } from "./signal.ts";
 import { isSha256 } from "./verdict.ts";
 
 /** Thrown when a conformance file does not have the expected shape. */
@@ -370,14 +370,14 @@ function parseChannel(value: unknown, rate: number, where: string): ChannelExpec
   return kind === "limited" ? { limited: parsed } : { sine: parsed };
 }
 
-/** The most cables a sine of an expectation may be summed from ({@link parseSine}): the additions' bound, a majorant of every order, grows with the square of their count. */
-export const MAX_CABLES = 64;
+/** The most cables a sine of an expectation may be summed from ({@link parseSine}), as `signal.ts` defines it. */
+export { MAX_CABLES };
 
 /**
  * Reads the sine of a channel expectation, named `where`: its frequency, amplitude and phase,
  * and optionally `cables`, how many full-scale sines of that frequency and phase the engine
- * sums into it, a whole number from 2 to {@link MAX_CABLES}, the amplitude then equal to it
- * (`summedSineErrorBound`).
+ * sums into it, a whole number from 2 to {@link MAX_CABLES}, the amplitude then equal to it;
+ * read as a summed sine, whose amplitude its cables give (`summedSineErrorBound`).
  */
 function parseSine(value: unknown, rate: number, where: string): Sine {
   const sine = onlyKeys(value, ["frequency", "amplitude", "phase", "cables"], where);
@@ -394,14 +394,13 @@ function parseSine(value: unknown, rate: number, where: string): Sine {
     return read;
   }
   const cables = field(sine, "cables");
-  const whole = (candidate: unknown): candidate is number => Number.isInteger(candidate);
-  if (!whole(cables) || cables < 2 || cables > MAX_CABLES) {
+  if (!isCables(cables)) {
     throw new InputError(`${where}.cables is not a whole number from 2 to ${String(MAX_CABLES)}`);
   }
   if (read.amplitude !== cables) {
     throw new InputError(`${where}.amplitude is not its cables' count, ${String(cables)}: each cable is a full-scale sine`);
   }
-  return { ...read, cables };
+  return { frequency: read.frequency, phase: read.phase, cables };
 }
 
 /**

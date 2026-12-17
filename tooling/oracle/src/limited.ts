@@ -17,7 +17,7 @@ import { RENDER_FORMATS, type RenderFormat } from "./format.ts";
 import type { DETECTORS, ProtectedOutput } from "./inputs.ts";
 import { MAX_FRAMES, MeasureError, hasMargin, measure, sineBounds, sineFitConditioning, type Measurements } from "./measure.ts";
 import { fold } from "./quality.ts";
-import { ideal, inputErrorBound, type Sine } from "./signal.ts";
+import { amplitudeOf, ideal, inputErrorBound, type Sine, type SineLevel } from "./signal.ts";
 
 /** The interpolator of ITU-R BS.1770-4, Annex 2, as the standard prints it: twelve rows of the four phases. */
 export const BS1770: readonly (readonly [number, number, number, number])[] = [
@@ -493,7 +493,7 @@ export function responseError(taps: number, spreading: number): number {
 }
 
 /**
- * The error of the peak estimate the engine computes, absolute, for a sine of `amplitude`
+ * The error of the peak estimate the engine computes, absolute, for `sine` (its amplitude or cables)
  * rendered in `format` over `frames` frames, through `interpolator`, each rounding step
  * with the precision it runs in (`spec/engine-design.md`, decision 12: the estimate in the
  * computing precision `S` of unit `u_S`, 2^-24 for a binary32 render and 2^-53 otherwise;
@@ -517,15 +517,15 @@ export function responseError(taps: number, spreading: number): number {
  *   ({@link kaiser}): `2·T·(T + 14)·u·A`, for a computed interpolator only (BS.1770's table
  *   is exact, {@link Interpolator.exact}).
  */
-export function estimateError(interpolator: Interpolator, amplitude: number, frames: number, format: RenderFormat, cables = 1): number {
+export function estimateError(interpolator: Interpolator, sine: SineLevel, frames: number, format: RenderFormat): number {
   const taps = interpolator.taps;
   const spreading = spread(interpolator);
-  const magnitude = Math.abs(amplitude);
+  const magnitude = Math.abs(amplitudeOf(sine));
   const narrowed = format === "binary32" && interpolator.phases.some((phase) => phase.some((coefficient) => Math.fround(coefficient) !== coefficient)) ? BINARY32_UNIT : 0;
   const smallest = computing(format) === "binary32" ? 2 ** -126 : 2 ** -1022;
   const coefficients = interpolator.exact ? 0 : 2 * taps * (taps + 14) * UNIT;
   const summed = ((reductionRoundings(taps) + 1) * computingUnit(format) + narrowed) * spreading + responseError(taps, spreading) + coefficients;
-  return spreading * inputErrorBound({ amplitude: magnitude, cables }, frames, computing(format)) + summed * magnitude + 2 * taps * smallest;
+  return spreading * inputErrorBound(sine, frames, computing(format)) + summed * magnitude + 2 * taps * smallest;
 }
 
 /**
@@ -570,7 +570,7 @@ export function heldIsZero(peak: number, error: number): boolean {
 
 /** The largest error of the peak estimate of `sine` over `frames` frames through `interpolator`, over the render formats ({@link estimateError}): what decides whether the held need is zero in every one. */
 export function largestEstimateError(interpolator: Interpolator, sine: Sine, frames: number): number {
-  return Math.max(...RENDER_FORMATS.map((format) => estimateError(interpolator, sine.amplitude, frames, format, sine.cables ?? 1)));
+  return Math.max(...RENDER_FORMATS.map((format) => estimateError(interpolator, sine, frames, format)));
 }
 
 /**
@@ -587,7 +587,7 @@ export function heldExcessOf(steady: number, peak: number, largest: number, erro
 }
 
 /**
- * The error of the need the engine computes, absolute, for a sine of `amplitude` rendered
+ * The error of the need the engine computes, absolute, for `sine` (its amplitude or cables) rendered
  * in `format` over `frames` frames, through `interpolator` with a lookahead of `lookahead`
  * frames at `rate`, each rounding step with the precision it runs in (the control path from
  * the need on in binary64, `u = 2^-53`):
@@ -602,12 +602,12 @@ export function heldExcessOf(steady: number, peak: number, largest: number, erro
  * - the remainder `t` ({@link releaseRemainder}) the release stages end within, beyond the
  *   held need's own excess (step 5 of {@link limitedPlan}).
  */
-export function controlError(interpolator: Interpolator, amplitude: number, frames: number, format: RenderFormat, lookahead: number, rate: number, cables = 1): number {
-  return estimateError(interpolator, amplitude, frames, format, cables) / ceiling() + controlRounding(lookahead) + slowStall(rate) + releaseRemainder(lookahead);
+export function controlError(interpolator: Interpolator, sine: SineLevel, frames: number, format: RenderFormat, lookahead: number, rate: number): number {
+  return estimateError(interpolator, sine, frames, format) / ceiling() + controlRounding(lookahead) + slowStall(rate) + releaseRemainder(lookahead);
 }
 
 /**
- * The {@link Allowance} of a limited sine of `amplitude` in `within` rendered in `format`,
+ * The {@link Allowance} of the limited `sine` (its amplitude or cables) in `within` rendered in `format`,
  * whose need errs by at most `error` ({@link controlError}), term by term, `u_S` the unit
  * roundoff of the precision that computes it (`2^-24` for a binary32 render, `2^-53`
  * otherwise), `u_C` that of the format it is given in (`2^-53` for binary64, `2^-24` for the
@@ -629,13 +629,13 @@ export function controlError(interpolator: Interpolator, amplitude: number, fram
  * - a sample flushed to zero below the smallest normal number, `2^-1022` given in binary64,
  *   `2^-126` in binary32, either way.
  */
-export function allowance(within: Range, amplitude: number, error: number, margin: number, frames: number, format: RenderFormat, cables = 1): Allowance {
+export function allowance(within: Range, sine: SineLevel, error: number, margin: number, frames: number, format: RenderFormat): Allowance {
   const sample = computingUnit(format);
   const given = format === "binary64" ? UNIT : BINARY32_UNIT;
   const delivered = format === "binary64-as-binary32" ? BINARY32_UNIT : 0;
   const flushed = format === "binary64" ? 2 ** -1022 : 2 ** -126;
-  const magnitude = Math.abs(amplitude);
-  const input = inputErrorBound({ amplitude: magnitude, cables }, frames, computing(format));
+  const magnitude = Math.abs(amplitudeOf(sine));
+  const input = inputErrorBound(sine, frames, computing(format));
   return {
     below: input + magnitude * (error + margin) + within.lowest * (5 * UNIT + 2 * given) + within.highest * (3 * sample + delivered) + flushed,
     above: input + magnitude * error + within.highest * (5 * UNIT + sample + delivered) + flushed,
@@ -706,14 +706,14 @@ export function limitedPlan(output: ProtectedOutput, rate: number, frames: numbe
     return `a period of the sine (${String(rate / frequency)} frames) does not fit the limiter's window (${String(span)} frames)`;
   }
   const read = underRead((2 * Math.PI * frequency) / rate, interpolator);
-  const within = range(read, sine.amplitude);
+  const within = range(read, amplitudeOf(sine));
   const signal = (frame: number): number => (frame < 0 ? 0 : ideal(sine, rate, frame));
   const taps = interpolator.taps;
   const onset = Math.max(...Array.from({ length: taps - 1 }, (_frame, frame) => need(estimate(interpolator, signal, frame))));
   // The steady sine's peak estimate: its need, and whether the held need is zero, read it.
-  const peak = Math.abs(sine.amplitude) * read.high;
+  const peak = Math.abs(amplitudeOf(sine)) * read.high;
   const steady = need(peak);
-  const errorOf = (format: RenderFormat): number => controlError(interpolator, sine.amplitude, frames, format, lookahead, rate, sine.cables ?? 1);
+  const errorOf = (format: RenderFormat): number => controlError(interpolator, sine, frames, format, lookahead, rate);
   const settled = taps - 2 + span;
   // The smallest error: every condition of the release is hardest there, so the start holds
   // for every format. The held need is zero only if even the largest error leaves the steady
@@ -732,7 +732,7 @@ export function limitedPlan(output: ProtectedOutput, rate: number, frames: numbe
   if (conditioning instanceof MeasureError) {
     return `it cannot be measured from frame ${String(start)}, where the limiter has settled: ${conditioning.message}`;
   }
-  const allowed = (format: RenderFormat): Allowance => allowance(within, sine.amplitude, errorOf(format), margin, frames, format, sine.cables ?? 1);
+  const allowed = (format: RenderFormat): Allowance => allowance(within, sine, errorOf(format), margin, frames, format);
   const allowances = { binary64: allowed("binary64"), "binary64-as-binary32": allowed("binary64-as-binary32"), binary32: allowed("binary32") };
   if (!RENDER_FORMATS.every((format) => hasMargin((within.lowest + within.highest) / 2, limitedError(within, allowances[format]), conditioning))) {
     return "its range leaves the fundamental no margin to be measured";

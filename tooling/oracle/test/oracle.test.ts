@@ -387,6 +387,8 @@ describe("judge, a limited case", () => {
     ["two limited sines of another frequency", [LIMITED, { limited: { ...LIMITED.limited, frequency: 1001 } }], undefined, "a protected output links its channels: every channel must be the same limited sine"],
     ["two limited sines of another amplitude", [LIMITED, { limited: { ...LIMITED.limited, amplitude: 2 } }], undefined, "a protected output links its channels: every channel must be the same limited sine"],
     ["two limited sines of another phase", [LIMITED, { limited: { ...LIMITED.limited, phase: 1 } }], undefined, "a protected output links its channels: every channel must be the same limited sine"],
+    // Both at amplitude 4, one summed from four cables, the other one oscillator: their bounds differ.
+    ["two limited sines of another count of cables", [{ limited: { frequency: 1000, amplitude: 4, phase: 0, cables: 4 } }, { limited: { frequency: 1000, amplitude: 4, phase: 0 } }], undefined, "a protected output links its channels: every channel must be the same limited sine"],
   ])("refuses %s once, as a fault of the corpus", (_case, channels, output, refusal) => {
     expect(joined(channels, output)).toStrictEqual({
       lines: [`FAIL     limited: invalid conformance input: ${refusal}: make the case and its expectations agree, or restore both (see: git checkout HEAD -- /repo/conf/cases/limited.json /repo/conf/expectations.json)`],
