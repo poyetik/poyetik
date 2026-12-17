@@ -412,7 +412,7 @@ fn tells_each_refusal_in_words() {
     let each = [
         (
             SendError::Breach(Breach::NotEventOutlet { outlet: 3 }),
-            "outlet 3 is no event outlet",
+            "outlet 3 is not an event outlet",
         ),
         (
             SendError::Breach(Breach::PastBlock { offset: 9 }),

@@ -310,7 +310,7 @@ fn resolve<'patch>(
 /// [`CoreError::UnknownNode`], [`CoreError::InvalidOutlet`] and [`CoreError::InvalidInlet`]
 /// for a box or a port it lacks, [`CoreError::UnknownParam`] for a parameter its box type
 /// lacks, [`CoreError::InletPastLimit`] for a parameter numbered past a `u16`, and
-/// [`CoreError::Kinds`] for a cable joining a signal to events.
+/// [`CoreError::KindMismatch`] for a cable joining a signal to events.
 fn source_slot(
     connection: &Connection,
     nodes: &BTreeMap<NodeId, Resolved<'_>>,
@@ -360,7 +360,7 @@ fn source_slot(
             // A parameter takes events: a signal cabled to one joins two kinds, the cause named
             // before its number is read.
             if outlet != PortKind::Event {
-                return Err(CoreError::Kinds {
+                return Err(CoreError::KindMismatch {
                     connection: connection.clone(),
                     outlet,
                     inlet: PortKind::Event,
@@ -392,7 +392,7 @@ fn source_slot(
             inlet: signals_before(to.params.spec().inlets(), usize::from(*index)),
         }),
         (PortKind::Event, PortKind::Event, _) => Ok(Carried::Events(number)),
-        (outlet, inlet, _) => Err(CoreError::Kinds {
+        (outlet, inlet, _) => Err(CoreError::KindMismatch {
             connection: connection.clone(),
             outlet,
             inlet,

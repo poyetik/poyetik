@@ -1678,7 +1678,7 @@ fn compared<const N: usize>(
         Delivery::of(
             EventCapacity::Fixed(capacity),
             EventOverflow::Defer,
-            crate::MAXIMUM_DEFERRAL_MICROSECONDS,
+            crate::DEFAULT_MAXIMUM_DEFERRAL_MICROSECONDS,
         ),
     )
     .expect("a valid plan");
@@ -1834,7 +1834,7 @@ fn refuses_a_fixed_capacity_past_its_range_before_anything_else() {
     // At most 65,535 box events a frame (decided 2026-12-15), whatever the rest of the
     // delivery: one past it refused, with or without events, before the deferral's range
     // (finding C06 of the deep review of block 4 part 3).
-    assert_eq!(crate::MOST_FIXED_CAPACITY, 65_535);
+    assert_eq!(crate::MAX_FIXED_CAPACITY, 65_535);
     let fixed = |capacity: u32, deferral: u32| {
         Delivery::of(
             EventCapacity::Fixed(capacity),
@@ -1865,7 +1865,7 @@ fn refuses_a_fixed_capacity_past_its_range_before_anything_else() {
 fn refuses_a_deferral_past_its_range_at_every_rate() {
     // At most a second (decided 2026-12-15): one microsecond past it refused at every rate of
     // the matrix, with or without events; at it, the plan builds.
-    assert_eq!(crate::MOST_DEFERRAL_MICROSECONDS, 1_000_000);
+    assert_eq!(crate::MAX_DEFERRAL_MICROSECONDS, 1_000_000);
     let deferring =
         |deferral: u32| Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, deferral);
     let rates = crate::tests::matrix_rates();

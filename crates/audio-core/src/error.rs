@@ -27,13 +27,13 @@ pub enum CoreError {
     /// An offline render asks for more samples than memory can hold: the frames it asks
     /// for, as asked, on every target.
     RenderTooLong(u64),
-    /// A delivery sets a frame's capacity past [`crate::MOST_FIXED_CAPACITY`]: the capacity
+    /// A delivery sets a frame's capacity past [`crate::MAX_FIXED_CAPACITY`]: the capacity
     /// set.
     CapacityPastLimit(u32),
-    /// A delivery defers events longer than [`crate::MOST_DEFERRAL_MICROSECONDS`]: the
+    /// A delivery defers events longer than [`crate::MAX_DEFERRAL_MICROSECONDS`]: the
     /// deferral set, in microseconds.
     DeferralPastLimit(u32),
-    /// A plan's delivery of events would reserve more than [`crate::MOST_EVENT_BYTES`]: the
+    /// A plan's delivery of events would reserve more than [`crate::MAX_EVENT_BYTES`]: the
     /// bytes it would reserve, counted at the largest size each item takes on any target.
     EventMemoryPastBudget(u64),
     /// The allocator refused the memory of a plan's delivery of events, within its budget:
@@ -49,7 +49,7 @@ pub enum CoreError {
     /// A cable of events ends on a parameter whose number, after every inlet of its box
     /// (decided 2026-12-13), is past the last a `u16` holds: numbered so, it would collide with
     /// another. A cable from a signal outlet to a parameter is refused before, as joining two
-    /// kinds ([`CoreError::Kinds`]).
+    /// kinds ([`CoreError::KindMismatch`]).
     InletPastLimit {
         /// The cable, ending on the parameter.
         connection: Connection,
@@ -63,7 +63,7 @@ pub enum CoreError {
     },
     /// A cable joins a signal to events: an outlet of one kind to an inlet of the other, a
     /// parameter being an event inlet (decided 2026-12-13).
-    Kinds {
+    KindMismatch {
         /// The cable.
         connection: Connection,
         /// What its outlet carries.
@@ -149,18 +149,18 @@ pub enum CoreError {
 /// A delivery setting with a range: its name, its unit and the most it may be.
 type Range = (&'static str, &'static str, u32);
 
-/// A frame's capacity, in box events, at most [`crate::MOST_FIXED_CAPACITY`].
+/// A frame's capacity, in box events, at most [`crate::MAX_FIXED_CAPACITY`].
 const CAPACITY_RANGE: Range = (
     "a frame's capacity",
     "box events",
-    crate::MOST_FIXED_CAPACITY,
+    crate::MAX_FIXED_CAPACITY,
 );
 
-/// The longest deferral, in microseconds, at most [`crate::MOST_DEFERRAL_MICROSECONDS`].
+/// The longest deferral, in microseconds, at most [`crate::MAX_DEFERRAL_MICROSECONDS`].
 const DEFERRAL_RANGE: Range = (
     "a deferral",
     "microseconds",
-    crate::MOST_DEFERRAL_MICROSECONDS,
+    crate::MAX_DEFERRAL_MICROSECONDS,
 );
 
 /// Writes that a plan's delivery of events would reserve `bytes`, past its budget.
@@ -168,7 +168,7 @@ fn past_budget(formatter: &mut fmt::Formatter<'_>, bytes: u64) -> fmt::Result {
     write!(
         formatter,
         "the delivery of events would reserve {bytes} bytes, past its budget of {} bytes",
-        crate::MOST_EVENT_BYTES
+        crate::MAX_EVENT_BYTES
     )
 }
 
@@ -223,7 +223,7 @@ impl fmt::Display for CoreError {
                 u16::MAX
             ),
             Self::UnknownParam { node, name } => write!(f, "{node}: unknown parameter \"{name}\""),
-            Self::Kinds {
+            Self::KindMismatch {
                 connection,
                 outlet,
                 inlet,

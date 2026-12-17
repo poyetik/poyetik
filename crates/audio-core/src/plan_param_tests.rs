@@ -751,7 +751,7 @@ fn refuses_a_signal_cable_into_a_parameter_by_its_kinds_whatever_its_number() {
     for (inlets, param) in [(1, "a"), (65_536, "b")] {
         assert_eq!(
             pair_plan_from("level~", inlets, param).err(),
-            Some(CoreError::Kinds {
+            Some(CoreError::KindMismatch {
                 connection: Connection {
                     from: NodeId(1),
                     outlet: 0,

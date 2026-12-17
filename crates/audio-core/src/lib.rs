@@ -71,9 +71,9 @@ mod subnormals;
 
 pub use block::{BLOCK_SIZE, Block, MAX_ENGINE_BLOCK, NAMED_ENGINE_BLOCK};
 pub use delivery::{
-    CEILING_BYTES, Delivery, EventCapacity, EventOverflow, EventReport, FirstStop, HostEvent,
-    MAXIMUM_DEFERRAL_MICROSECONDS, MOST_DEFERRAL_MICROSECONDS, MOST_EVENT_BYTES,
-    MOST_FIXED_CAPACITY, QUEUED_EVENT_BYTES,
+    DEFAULT_CEILING_BYTES, DEFAULT_MAXIMUM_DEFERRAL_MICROSECONDS, Delivery, EventCapacity,
+    EventOverflow, EventReport, FirstStop, HostEvent, MAX_DEFERRAL_MICROSECONDS, MAX_EVENT_BYTES,
+    MAX_FIXED_CAPACITY, QUEUED_EVENT_BYTES,
 };
 pub use description::PortKind;
 pub use drive::{Change, EventQuantum, ParamRef};

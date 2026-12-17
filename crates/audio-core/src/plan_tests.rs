@@ -1051,7 +1051,7 @@ fn rejects_invalid_connections<S: Bits>() {
     let kinds = |cable: Connection, outlet, inlet| {
         (
             cable.clone(),
-            Err(CoreError::Kinds {
+            Err(CoreError::KindMismatch {
                 connection: cable,
                 outlet,
                 inlet,

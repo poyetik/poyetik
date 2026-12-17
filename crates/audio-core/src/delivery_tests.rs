@@ -7,11 +7,11 @@ use core::cmp::Ordering;
 
 use super::{
     Admitted, Arena, Bounded, Delivery, EventCapacity, EventOverflow, EventReport, ITEM_BYTES,
-    Limits, MOST_EVENT_BYTES, QUEUED_EVENT_BYTES, QUEUED_EVENT_SIZE, Queued, admit, cause_of,
+    Limits, MAX_EVENT_BYTES, QUEUED_EVENT_BYTES, QUEUED_EVENT_SIZE, Queued, admit, cause_of,
     filled, order, refused, room_for, within_budget,
 };
 use crate::host::Raw as _;
-use crate::{Binary64, CEILING_BYTES, Cause, Sent};
+use crate::{Binary64, Cause, DEFAULT_CEILING_BYTES, Sent};
 
 #[test]
 fn orders_paths_by_their_steps_from_the_root() {
@@ -127,7 +127,7 @@ fn takes_its_capacity_from_the_worst_case_or_the_patch() {
     assert_eq!(
         Delivery::of(
             EventCapacity::Auto {
-                ceiling: CEILING_BYTES
+                ceiling: DEFAULT_CEILING_BYTES
             },
             EventOverflow::Defer,
             1_000
@@ -714,7 +714,7 @@ fn copies_a_path_into_an_arena_full_at_its_last_step_and_none_past() {
 
 #[test]
 fn takes_a_reservation_at_its_budget_and_refuses_one_byte_past_it() {
-    assert_eq!(MOST_EVENT_BYTES, 1_073_741_824, "a quarter of 4 GiB");
+    assert_eq!(MAX_EVENT_BYTES, 1_073_741_824, "a quarter of 4 GiB");
     assert_eq!(within_budget(1_073_741_824), Ok(1_073_741_824));
     assert_eq!(
         within_budget(1_073_741_825),

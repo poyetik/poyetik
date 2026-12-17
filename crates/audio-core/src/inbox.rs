@@ -156,7 +156,7 @@ pub enum Breach {
 impl fmt::Display for Breach {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::NotEventOutlet { outlet } => write!(f, "outlet {outlet} is no event outlet"),
+            Self::NotEventOutlet { outlet } => write!(f, "outlet {outlet} is not an event outlet"),
             Self::PastBlock { offset } => write!(f, "frame {offset} is past the block"),
             Self::NoCause { index } => write!(f, "event {index} was not received in the block"),
             Self::AwayFromCause { offset, cause } => {

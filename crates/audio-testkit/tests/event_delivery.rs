@@ -837,7 +837,7 @@ mod tests {
                 proptest::prop_assert_eq!(bytes, reported, "kept and reported apart");
             }
             for (reported, _) in [kept::<16>(&boxes, one)?, kept::<64>(&boxes, other)?] {
-                proptest::prop_assert!(reported <= audio_core::MOST_EVENT_BYTES);
+                proptest::prop_assert!(reported <= audio_core::MAX_EVENT_BYTES);
             }
             varied.set(varied.get().saturating_add(u32::from(one != other)));
             Ok(())
@@ -924,7 +924,7 @@ mod tests {
         let report = plan.event_report();
         let unchanged = |_: usize, received: &[Received]| levels(received, &[], true, frames);
         let worst = worst_case(boxes);
-        let ceiling = u64::from(audio_core::CEILING_BYTES / audio_core::QUEUED_EVENT_BYTES);
+        let ceiling = u64::from(audio_core::DEFAULT_CEILING_BYTES / audio_core::QUEUED_EVENT_BYTES);
         proptest::prop_assert_eq!(
             (report.worst_case, u64::from(report.capacity)),
             (worst, worst.min(ceiling)),
@@ -983,7 +983,8 @@ mod tests {
                 .iter()
                 .any(|test_box| test_box.cables.iter().any(|cable| cable.inlet == LEVEL));
             into_levels.set(into_levels.get().saturating_add(u32::from(levels)));
-            let ceiling = u64::from(audio_core::CEILING_BYTES / audio_core::QUEUED_EVENT_BYTES);
+            let ceiling =
+                u64::from(audio_core::DEFAULT_CEILING_BYTES / audio_core::QUEUED_EVENT_BYTES);
             below.set(
                 below
                     .get()

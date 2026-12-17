@@ -33,11 +33,11 @@ use crate::{
 pub const QUEUED_EVENT_BYTES: u32 = 32;
 
 /// The default ceiling of memory per frame of the automatic capacity, in bytes (decision 4).
-pub const CEILING_BYTES: u32 = 32 * 1024;
+pub const DEFAULT_CEILING_BYTES: u32 = 32 * 1024;
 
 /// The default maximum deferral, in microseconds (decision 4): a design margin below the
 /// jitter found to degrade musicians' ratings and timing.
-pub const MAXIMUM_DEFERRAL_MICROSECONDS: u32 = 1_000;
+pub const DEFAULT_MAXIMUM_DEFERRAL_MICROSECONDS: u32 = 1_000;
 
 /// The most bytes a plan's delivery of events may reserve.
 ///
@@ -48,15 +48,15 @@ pub const MAXIMUM_DEFERRAL_MICROSECONDS: u32 = 1_000;
 /// the 4 GiB a 32-bit WebAssembly memory can address, so that the delivery never takes the
 /// whole of a module's memory; provisional (decision 4, decided 2026-12-15), settled by
 /// #24 step 320.
-pub const MOST_EVENT_BYTES: u64 = 1 << 30;
+pub const MAX_EVENT_BYTES: u64 = 1 << 30;
 
 /// The largest capacity a frame may be set to, in box events (decision 4, decided
 /// 2026-12-15): a plan refuses one past it ([`crate::CoreError::CapacityPastLimit`]).
-pub const MOST_FIXED_CAPACITY: u32 = 65_535;
+pub const MAX_FIXED_CAPACITY: u32 = 65_535;
 
 /// The longest an event may be deferred, in microseconds (decision 4, decided 2026-12-15): a
 /// plan refuses a delivery deferring longer ([`crate::CoreError::DeferralPastLimit`]).
-pub const MOST_DEFERRAL_MICROSECONDS: u32 = 1_000_000;
+pub const MAX_DEFERRAL_MICROSECONDS: u32 = 1_000_000;
 
 /// How a frame's capacity of box events is set (decision 4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +69,7 @@ pub enum EventCapacity {
         ceiling: u32,
     },
     /// A capacity the user sets, never changed by the engine, at most
-    /// [`MOST_FIXED_CAPACITY`].
+    /// [`MAX_FIXED_CAPACITY`].
     Fixed(u32),
 }
 
@@ -93,20 +93,20 @@ pub struct Delivery {
     /// What happens past it.
     pub overflow: EventOverflow,
     /// The longest an event may be deferred, in microseconds, as frames rounded up at the
-    /// plan's rate: at most [`MOST_DEFERRAL_MICROSECONDS`].
+    /// plan's rate: at most [`MAX_DEFERRAL_MICROSECONDS`].
     pub maximum_deferral: u32,
 }
 
 impl Default for Delivery {
-    /// The patch's worst case capped at [`CEILING_BYTES`], deferring, at most
-    /// [`MAXIMUM_DEFERRAL_MICROSECONDS`].
+    /// The patch's worst case capped at [`DEFAULT_CEILING_BYTES`], deferring, at most
+    /// [`DEFAULT_MAXIMUM_DEFERRAL_MICROSECONDS`].
     fn default() -> Self {
         Self {
             capacity: EventCapacity::Auto {
-                ceiling: CEILING_BYTES,
+                ceiling: DEFAULT_CEILING_BYTES,
             },
             overflow: EventOverflow::Defer,
-            maximum_deferral: MAXIMUM_DEFERRAL_MICROSECONDS,
+            maximum_deferral: DEFAULT_MAXIMUM_DEFERRAL_MICROSECONDS,
         }
     }
 }
@@ -133,15 +133,15 @@ impl Delivery {
     /// # Errors
     ///
     /// [`crate::CoreError::CapacityPastLimit`] for a fixed capacity past
-    /// [`MOST_FIXED_CAPACITY`], then [`crate::CoreError::DeferralPastLimit`] for a deferral
-    /// past [`MOST_DEFERRAL_MICROSECONDS`].
+    /// [`MAX_FIXED_CAPACITY`], then [`crate::CoreError::DeferralPastLimit`] for a deferral
+    /// past [`MAX_DEFERRAL_MICROSECONDS`].
     pub(crate) const fn checked(self) -> Result<Self, crate::CoreError> {
         if let EventCapacity::Fixed(capacity) = self.capacity
-            && capacity > MOST_FIXED_CAPACITY
+            && capacity > MAX_FIXED_CAPACITY
         {
             return Err(crate::CoreError::CapacityPastLimit(capacity));
         }
-        if self.maximum_deferral > MOST_DEFERRAL_MICROSECONDS {
+        if self.maximum_deferral > MAX_DEFERRAL_MICROSECONDS {
             return Err(crate::CoreError::DeferralPastLimit(self.maximum_deferral));
         }
         Ok(self)
@@ -575,13 +575,13 @@ fn filled<T: Clone>(count: usize, value: T) -> Result<Vec<T>, TryReserveError> {
     Ok(items)
 }
 
-/// The bytes `reserved` a delivery reserves, when they are within [`MOST_EVENT_BYTES`].
+/// The bytes `reserved` a delivery reserves, when they are within [`MAX_EVENT_BYTES`].
 ///
 /// # Errors
 ///
 /// [`crate::CoreError::EventMemoryPastBudget`] past it.
 const fn within_budget(reserved: u64) -> Result<u64, crate::CoreError> {
-    if reserved > MOST_EVENT_BYTES {
+    if reserved > MAX_EVENT_BYTES {
         Err(crate::CoreError::EventMemoryPastBudget(reserved))
     } else {
         Ok(reserved)
@@ -885,7 +885,7 @@ impl Events {
     /// # Errors
     ///
     /// [`crate::CoreError::EventMemoryPastBudget`] when its buffers would take more than
-    /// [`MOST_EVENT_BYTES`], checked before any is reserved, and
+    /// [`MAX_EVENT_BYTES`], checked before any is reserved, and
     /// [`crate::CoreError::EventMemoryRefused`] when the allocator refuses one of them.
     pub(crate) fn of(
         mut boxes: Vec<Option<EventBox>>,
@@ -1329,7 +1329,7 @@ pub(crate) fn reach(ports: usize, inlet: u16) -> crate::Reach {
 ///
 /// # Errors
 ///
-/// What [`Events::of`] refuses: a delivery past [`MOST_EVENT_BYTES`], or memory the
+/// What [`Events::of`] refuses: a delivery past [`MAX_EVENT_BYTES`], or memory the
 /// allocator refuses.
 ///
 /// The capacity is taken from the worst case of the boxes' declarations (decision 4,

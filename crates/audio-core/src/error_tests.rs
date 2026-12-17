@@ -159,7 +159,7 @@ fn errors_of_a_cable() -> Vec<(CoreError, &'static str)> {
             "the cable from box 1 outlet 0 to box 2 parameter \"frequency\" is listed twice",
         ),
         (
-            CoreError::Kinds {
+            CoreError::KindMismatch {
                 connection: Connection {
                     from: NodeId(1),
                     outlet: 0,
@@ -172,7 +172,7 @@ fn errors_of_a_cable() -> Vec<(CoreError, &'static str)> {
             "the cable from box 1 outlet 0 to box 6 parameter \"frequency\" joins an outlet of kind signal to an inlet of kind event",
         ),
         (
-            CoreError::Kinds {
+            CoreError::KindMismatch {
                 connection: Connection {
                     from: NodeId(3),
                     outlet: 2,
@@ -308,7 +308,7 @@ const fn place(error: &CoreError) -> usize {
         CoreError::UnknownObject { .. } => 10,
         CoreError::InletPastLimit { .. } => 11,
         CoreError::UnknownParam { .. } => 12,
-        CoreError::Kinds { .. } => 13,
+        CoreError::KindMismatch { .. } => 13,
         CoreError::ParamOutOfRange { .. } => 14,
         CoreError::UnknownNode(_) => 15,
         CoreError::InvalidOutlet { .. } => 16,
