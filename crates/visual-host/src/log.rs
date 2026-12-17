@@ -181,8 +181,8 @@ type Contexts = Vec<(Setup, RenderContext)>;
 /// no run spans the gap. A run grows without the heap; a reservation the memory refuses is not
 /// tried smaller (each smaller one would copy the whole log on the way to the screen), so that
 /// from there each run that starts is counted lost until the host drains the runs
-/// ([`ShownLog::drain`]). A host bounds the log by draining it as often as it stores or sends the
-/// runs: draining keeps the room reserved, so a log drained before it fills logs every later run
+/// ([`ShownLog::drain`], through its view [`View::drain_log`](crate::View::drain_log)). A host bounds the log by
+/// draining it as often as it stores or sends the runs: draining keeps the room reserved, so a log drained before it fills logs every later run
 /// without the heap.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ShownLog {

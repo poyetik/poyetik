@@ -10,7 +10,7 @@ use visual_core::{
 };
 use visual_hash::hash_live_sequence;
 
-use crate::log::{Setup, ShownLog};
+use crate::log::{Run, Setup, ShownLog};
 
 /// A WGSL shader of the library, which a GPU host compiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -430,6 +430,13 @@ impl View {
     #[must_use]
     pub const fn log(&self) -> &ShownLog {
         &self.log
+    }
+
+    /// Takes the runs out of the log ([`ShownLog::drain`]), in the order shown, for a host to
+    /// store or send: a host bounds the log by draining it as often as it stores or sends the
+    /// runs, the room they took staying reserved for the runs logged next.
+    pub fn drain_log(&mut self) -> impl Iterator<Item = Run> + '_ {
+        self.log.drain()
     }
 
     /// Renders `count` images from image `first` and returns their image hash

@@ -962,3 +962,36 @@ fn logs_a_run_start_on_the_heap_only_without_room() {
     );
     assert_eq!(view.log().runs().len(), 64, "every run logged");
 }
+
+#[test]
+fn drains_its_log_and_logs_a_steady_drop_without_the_heap() {
+    // A used view (it rendered and logged before) drains its log: the runs in order, then
+    // every other image at 60 Hz for an hour, drained each second, in the room the first
+    // second reserved, so that a host bounds the log through the view alone.
+    let mut view = View::new();
+    assert!(set_up(&mut view), "valid values");
+    assert!(!view.render(3).is_empty(), "a render first");
+    for index in [0_u64, 1, 5, 9] {
+        view.log_shown(1, index);
+    }
+    let runs: Vec<(u64, u64, u64)> = view
+        .drain_log()
+        .map(|run| (run.setup().number(), run.first().0, run.last().0))
+        .collect();
+    assert_eq!(runs, vec![(1, 0, 1), (1, 5, 5), (1, 9, 9)], "in order");
+    assert_eq!(view.log().runs(), &[], "drained");
+    let mut index = 10_u64;
+    let mut second = |host: &mut View| {
+        for _ in 0..60_u32 {
+            host.log_shown(1, index);
+            index = index.checked_add(2).expect("an hour of images");
+        }
+        host.drain_log().count()
+    };
+    assert_eq!(second(&mut view), 60, "the first second's runs");
+    let (drained, operations) =
+        heap_operations_during(|| (1..3600_u32).map(|_| second(&mut view)).sum::<usize>())
+            .expect("the counting allocator is installed");
+    assert_eq!(drained, 60 * 3599, "every later second's runs");
+    assert_eq!(operations, 0, "logged and drained without the heap");
+}
