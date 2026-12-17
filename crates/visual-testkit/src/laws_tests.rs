@@ -1038,10 +1038,12 @@ fn refuses_each_allocation_and_count_where_it_comes() {
     // for twice), then the pass rendering each image alone one an index: the third refused
     // is the first pass's image of other values, the allocation 4n + 1 the jumping pass's,
     // and the allocation 6n the first image rendered alone; then the contexts pass one an
-    // index and context (each shutter, then the next rate), the allocation 7n its first; then
-    // the off-grid instants two an instant, the allocation 12n its first image, and 12n + 1
-    // that instant's image of other values.
+    // index and context (each shutter of the matrix, then the next rate), the allocation 7n its
+    // first; then the off-grid instants two an instant, the allocation (7 + c)n its first image,
+    // c the contexts an index renders in, and (7 + c)n + 1 that instant's image of other values.
     let indices = u32::try_from(crate::matrix::image_indices().len()).expect("a count");
+    let contexts = u32::try_from(crate::matrix::shutters().len() + 1).expect("a count");
+    let off_grid_first = (7 + contexts) * indices;
     let off_grid = "rate 1/1, size 1x1, instant 1/7";
     for (refused, how, place) in [
         (2, " over other values", first.as_str()),
@@ -1052,9 +1054,9 @@ fn refuses_each_allocation_and_count_where_it_comes() {
             ", in the context of rate 1/1, shutter 0/1,",
             first.as_str(),
         ),
-        (12 * indices, "", off_grid),
+        (off_grid_first, "", off_grid),
         (
-            12 * indices + 1,
+            off_grid_first + 1,
             ", a second instance over other values,",
             off_grid,
         ),
