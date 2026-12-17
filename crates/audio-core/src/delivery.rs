@@ -1341,14 +1341,14 @@ pub(crate) fn reach(ports: usize, inlet: u16) -> crate::Reach {
 /// canonical cable order), each frame of a block of `frames` frames at `hz` admitting what
 /// `delivery` sets; none when no box takes or sends events, which then costs nothing.
 ///
+/// The capacity is taken from the worst case of the boxes' declarations (decision 4,
+/// [`crate::worst_case`]), each event inlet counted as receiving one host event per frame
+/// until the control boundary's quota bounds the host's (#12 step 17).
+///
 /// # Errors
 ///
 /// What [`Events::of`] refuses: a delivery past [`MAX_EVENT_BYTES`], or memory the
 /// allocator refuses.
-///
-/// The capacity is taken from the worst case of the boxes' declarations (decision 4,
-/// [`crate::worst_case`]), each event inlet counted as receiving one host event per frame
-/// until the control boundary's quota bounds the host's (#12 step 17).
 pub(crate) fn delivery_of(
     specs: &[crate::Spec],
     order: &[crate::NodeId],
