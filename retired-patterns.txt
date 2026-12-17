@@ -186,3 +186,7 @@ retire `::MAXIMUM_DEFERRAL_MICROSECONDS` -- a default read as a bound by its pat
 retire `::CEILING_BYTES` -- a default read as a bound by its path (code and doc links naming it the compiler and rustdoc refuse; prose, which the old name ends the new one in, review only): `DEFAULT_CEILING_BYTES`, whose name the old one ends (finding C86 of the deep review of block 4 part 3)
 retire `is no event outlet` -- the message of `Breach::NotEventOutlet`, now "is not an event outlet" (finding C86 of the deep review of block 4 part 3)
 retire `CoreError::Kinds` -- a variant named by a bare plural, its siblings naming their fault: `CoreError::KindMismatch` (finding C86 of the deep review of block 4 part 3)
+retire `as a change does, so that` -- a host event given out of order acts at one running maximum over the whole list, where a change follows only its own parameter's: the order is not a change's (finding C17 of the deep review of the event delivery)
+retire `in any order across frames` -- the reference acts an event given after a later one at that one's frame, as the engine does (finding C64 of the deep review of the event delivery)
+retire `The grid its changes act on` -- the event quantum is the grid of the host's events too (finding C43 of the deep review of the event delivery)
+retire `applies its changes (decision 4` -- the event quantum is the grid of the host's events too (finding C43 of the deep review of the event delivery)

@@ -30,15 +30,17 @@ pub struct ParamRef {
     pub(crate) param: usize,
 }
 
-/// The grid on which a patch applies its changes (decision 4 of `spec/engine-design.md`,
-/// "Event quantum"): `N` frames, 1 by default, every change at its exact frame.
+/// The grid on which a patch applies the host's changes and events (decision 4 of
+/// `spec/engine-design.md`, "Event quantum"): `N` frames, 1 by default, every change and host
+/// event at its exact frame.
 ///
-/// With `N > 1`, a change stamped at frame `t` acts at the first multiple of `N` at or after
+/// With `N > 1`, a change or a host event stamped at frame `t` acts at the first multiple of `N` at or after
 /// it, `N · ⌈t / N⌉` ([`EventQuantum::acting`]), the multiples counted from frame 0 of the
 /// render, never from an engine block's or a host buffer's boundary, so that a render
 /// stays the same whatever its blocks and buffers. Its effect is delayed, not late: a change
-/// is late only when that grid frame was processed before it was given
-/// ([`crate::Plan::late`]). A patch holds one ([`crate::Patch::quantized`]); each subpatch's
+/// or a host event is late only when that grid frame was processed before it was given
+/// ([`crate::Plan::late`] counts the changes, [`crate::EventReport::late`] the host's
+/// events). A patch holds one ([`crate::Patch::quantized`]); each subpatch's
 /// own comes with subpatches (#12 step 26).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EventQuantum(NonZeroU64);

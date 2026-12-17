@@ -187,8 +187,11 @@ pub enum CascadeError {
     },
 }
 
-/// The render of `boxes` over `frames` frames, given `events` (in the host's order within a
-/// frame, in any order across frames), each event delivered depth first.
+/// The render of `boxes` over `frames` frames, given `events` in the host's order, each
+/// delivered depth first.
+///
+/// Each event acts at its frame or at the latest frame of an event given before it (`acted`),
+/// as the engine acts them.
 ///
 /// # Errors
 ///

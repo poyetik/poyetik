@@ -205,7 +205,7 @@ pub struct Plan<S: Sample, I, const N: usize = BLOCK_SIZE> {
     rate: SampleRate,
     /// The absolute frame of the next block's first frame.
     frame: u64,
-    /// The grid its changes act on, its patch's ([`Patch::quantum`]).
+    /// The grid its changes and the host's events act on, its patch's ([`Patch::quantum`]).
     quantum: EventQuantum,
     /// The changes applied after the frame they act at, at the first frame still to be
     /// processed.
@@ -851,7 +851,8 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     /// Runs every box once, as [`Plan::process_changes`] does with `changes`, delivering the
     /// leading host events of `events` acting before the block's end, and returns how many of
     /// each it took ([`Taken`]): the caller keeps the rest for a later block. A host event acting before
-    /// one given earlier acts at that one's frame, as a change does, so that an unsorted list
+    /// one given earlier acts at the latest frame of those given before it, one running maximum
+    /// over the whole list, where a change follows only its own parameter's, so that an unsorted list
     /// is delivered in the order given, and what follows an event past the block's end waits
     /// with it.
     ///
