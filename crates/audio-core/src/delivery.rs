@@ -1465,9 +1465,9 @@ pub(crate) fn delivery_of(
 
 /// A box's events gathered and admitted for its block ([`Events::gather_block`]), until it
 /// runs: the only way to run a box through the delivery, consumed by its run, so that a box
-/// runs only once gathered, and only with its own events, its own room and its own place
-/// (finding C80 of the deep review of block 4 part 3). Neither `Clone` nor `Copy`, its fields
-/// private: no other module can make one. Two scalars, which a call passes in registers.
+/// runs only once gathered, and only with its own events, its own room and its own place.
+/// Neither `Clone` nor `Copy`, its fields private: no other module can make one. Two scalars,
+/// which a call passes in registers.
 #[derive(Debug)]
 pub(crate) struct Gathered<'events> {
     /// The delivery that gathered the box, held until it runs.
@@ -1505,7 +1505,7 @@ impl Gathered<'_> {
             let answered = arrivals.len().min(events.answers.len());
             let answers = events.answers.get_mut(..answered).unwrap_or_default();
             // What the box sent is read from the ledger the plan lent, never from the outbox
-            // its body may have replaced (finding C34 of the deep review of block 4 part 3).
+            // its body may have replaced.
             let mut ledger = crate::Ledger::default();
             let mut outbox = crate::Outbox::lent(
                 event_box.spec.outlets(),
