@@ -393,7 +393,7 @@ fn by_naga(source: &str) -> Result<(Module, ModuleInfo), Invalid> {
     let info = Validator::new(ValidationFlags::all(), Capabilities::default())
         .validate(&module)
         .map_err(|error| {
-            let at = narrowest(error.spans().map(|&(span, _)| span));
+            let at = narrowest(&error.spans().map(|&(span, _)| span).collect::<Vec<_>>());
             Invalid {
                 stage: Stage::Validation,
                 location: at.map(|span| Location::from(span.location(source))),
@@ -587,12 +587,13 @@ fn location_of(source: &str, at: usize) -> Location {
 /// naga gives a validation error the spans of what holds the fault, most often from the
 /// widest (the function) to the narrowest (the expression at fault), but not always (a
 /// texture store gives its value's span before its statement's): the narrowest, measured,
-/// is where to look.
-fn narrowest(spans: impl Iterator<Item = Span>) -> Option<Span> {
+/// is where to look. Not generic, so that coverage measures one instance of it.
+fn narrowest(spans: &[Span]) -> Option<Span> {
     spans
+        .iter()
         .filter_map(|span| span.to_range().map(|range| (range.len(), span)))
         .reduce(|kept, next| if next.0 <= kept.0 { next } else { kept })
-        .map(|(_, span)| span)
+        .map(|(_, &span)| span)
 }
 
 /// `error` and the causes it chains, joined by `: `, made safe to show ([`safe_message`]).

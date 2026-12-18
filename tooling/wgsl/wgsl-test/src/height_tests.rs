@@ -592,7 +592,7 @@ fn bounds_an_operand_not_yet_measured_by_the_arena_s_length() {
         naga::Expression::Literal(naga::Literal::U32(3)),
         naga::Span::UNDEFINED,
     );
-    assert_eq!(super::arena_height(&arena, |_| false), 3);
+    assert_eq!(super::arena_height(&arena, &[]), 3);
 }
 
 #[test]
@@ -753,4 +753,35 @@ fn bounds_the_chains_by_the_links_of_the_depth_and_naga_s_braces() {
         (true, true),
         "past a quarter of the depth, within the bound"
     );
+}
+
+#[test]
+fn says_which_part_of_naga_s_tree_is_past_its_bound() {
+    for (past, said) in [
+        (
+            Past::Values {
+                height: 7,
+                bound: 6,
+            },
+            "naga's tree of a value, 7 tall, past the 6 the source's counts allow",
+        ),
+        (
+            Past::Globals {
+                height: 9,
+                bound: 8,
+            },
+            "naga's tree of the module's own expressions, 9 tall, past the 8 the source's counts \
+             allow",
+        ),
+        (
+            Past::Functions {
+                height: 11,
+                bound: 10,
+            },
+            "naga's tree of a function's expressions, 11 tall, past the 10 the source's counts \
+             allow",
+        ),
+    ] {
+        assert_eq!(past.to_string(), said);
+    }
 }

@@ -381,14 +381,13 @@ impl<'gpu> Buffers<'gpu> {
                 }
             });
         }
-        let kinds = kinds_after(
-            self.held.iter().map(|(_, kind, _)| *kind).collect(),
-            &effects,
-        )?;
-        let proofs = proofs_after(
-            self.held.iter().map(|(_, _, proof)| *proof).collect(),
-            &effects,
-        )?;
+        let (held_kinds, held_proofs): (Vec<Kind>, Vec<Option<Tier>>) = self
+            .held
+            .iter()
+            .map(|&(_, kind, proof)| (kind, proof))
+            .unzip();
+        let kinds = kinds_after(held_kinds, &effects)?;
+        let proofs = proofs_after(held_proofs, &effects)?;
         let gpu = self.gpu;
         gpu.scoped(&mut || {
             let mut encoder = gpu

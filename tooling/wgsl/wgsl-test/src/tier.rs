@@ -110,27 +110,27 @@ struct Comment<'line> {
 /// comment is its text.
 fn comments<'line>(line: &'line str, open: &mut u32) -> Vec<Comment<'line>> {
     let mut found = Vec::new();
-    let mut block = (*open > 0).then_some(0);
-    // Whether the block comment `block` holds began on an earlier line.
+    // Where the block comment open on this line starts, read only while one is open
+    // (`*open > 0`): the line's start for one an earlier line opened.
+    let mut block = 0;
+    // Whether the block comment starting at `block` began on an earlier line.
     let mut continued = *open > 0;
     let mut at = 0;
     while let Some(rest) = line.get(at..).filter(|rest| !rest.is_empty()) {
         if *open > 0 && rest.starts_with("*/") {
             *open = open.saturating_sub(1);
             at = at.saturating_add(2);
-            if *open == 0
-                && let Some(start) = block.take()
-            {
+            if *open == 0 {
                 found.push(Comment {
-                    start,
-                    written: line.get(start..at).unwrap_or_default(),
+                    start: block,
+                    written: line.get(block..at).unwrap_or_default(),
                     misplaced: Some(block_cause(continued)),
                 });
                 continued = false;
             }
         } else if rest.starts_with("/*") {
             if *open == 0 {
-                block = Some(at);
+                block = at;
                 continued = false;
             }
             *open = open.saturating_add(1);
@@ -158,10 +158,10 @@ fn comments<'line>(line: &'line str, open: &mut u32) -> Vec<Comment<'line>> {
             at = at.saturating_add(rest.chars().next().map_or(1, char::len_utf8));
         }
     }
-    if let Some(start) = block {
+    if *open > 0 {
         found.push(Comment {
-            start,
-            written: line.get(start..).unwrap_or_default(),
+            start: block,
+            written: line.get(block..).unwrap_or_default(),
             misplaced: Some(block_cause(continued)),
         });
     }

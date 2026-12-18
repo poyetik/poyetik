@@ -207,7 +207,7 @@ fn places_a_validation_error_at_its_narrowest_span_in_any_order() {
             "the last of a tie",
         ),
     ] {
-        assert_eq!(narrowest(spans.into_iter()), expected, "{why}");
+        assert_eq!(narrowest(&spans), expected, "{why}");
     }
 }
 
@@ -689,6 +689,10 @@ fn refuses_every_form_of_a_loop_with_no_way_out() {
             "its only break that of a switch",
         ),
         (
+            "fn f(c: bool) {\n    loop { loop { if c { break; } } }\n}\n",
+            "its only break in an if of a nested loop",
+        ),
+        (
             "@fragment\nfn main() {\n    loop { discard; }\n}\n",
             "a discard, whose behavior is to go on",
         ),
@@ -726,6 +730,10 @@ fn accepts_every_loop_that_has_a_way_out() {
         (
             "fn f(x: u32) { loop { switch x { default { return; } } } }",
             "a return in a switch",
+        ),
+        (
+            "fn f(c: bool) { loop { loop { if c { return; } } } }",
+            "a return in an if of a nested loop",
         ),
         (
             "fn f() { while true {} }",

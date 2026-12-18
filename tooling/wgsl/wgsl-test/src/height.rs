@@ -216,7 +216,7 @@ pub(crate) fn naga_held_within(
 
 /// How tall naga's tree `module` is.
 pub(crate) fn of(module: &Module) -> NagaHeight {
-    let global = arena_heights(&module.global_expressions, |_| false);
+    let global = arena_heights(&module.global_expressions, &[]);
     // The values of the constants, and every expression inside one, apart from the rest of
     // the module's own arena: marked from each value down to its operands, in the arena's
     // reverse order, where an operand comes after what reads it.
@@ -245,10 +245,12 @@ pub(crate) fn of(module: &Module) -> NagaHeight {
         .chain(module.entry_points.iter().map(|entry| &entry.function));
     let (mut expressions, mut if_chain) = (0_u32, 0_u32);
     for function in functions {
-        let named = &function.named_expressions;
-        expressions = expressions.max(arena_height(&function.expressions, |operand| {
-            named.contains_key(&operand)
-        }));
+        let named: Vec<bool> = function
+            .expressions
+            .iter()
+            .map(|(handle, _)| function.named_expressions.contains_key(&handle))
+            .collect();
+        expressions = expressions.max(arena_height(&function.expressions, &named));
         if_chain = if_chain.max(longest_chain(&function.body));
         values = values.max(value_height(&function.expressions));
     }
@@ -261,10 +263,11 @@ pub(crate) fn of(module: &Module) -> NagaHeight {
 }
 
 /// The height of naga's tree of the expressions of `arena`: each one more than its tallest
-/// operand, an operand `named` (one a function's `let` statements name) a leaf of 1, as
-/// naga's writers read its name, computed in the arena's order, where every operand comes
-/// before what reads it, so with no recursion.
-fn arena_height(arena: &Arena<Expression>, named: impl Fn(Handle<Expression>) -> bool) -> u32 {
+/// operand, an operand `named` (one a function's `let` statements name, by its index; one past
+/// `named` is not) a leaf of 1, as naga's writers read its name, computed in the arena's order,
+/// where every operand comes before what reads it, so with no recursion. Not generic, so that
+/// coverage measures one instance of it.
+fn arena_height(arena: &Arena<Expression>, named: &[bool]) -> u32 {
     arena_heights(arena, named).into_iter().max().unwrap_or(0)
 }
 
@@ -298,16 +301,13 @@ fn value_height(arena: &Arena<Expression>) -> u32 {
 }
 
 /// The height of each expression of `arena`, in its order, as [`arena_height`] counts it.
-fn arena_heights(
-    arena: &Arena<Expression>,
-    named: impl Fn(Handle<Expression>) -> bool,
-) -> Vec<u32> {
+fn arena_heights(arena: &Arena<Expression>, named: &[bool]) -> Vec<u32> {
     let mut heights: Vec<u32> = Vec::with_capacity(arena.len());
     for (_, expression) in arena.iter() {
         let tallest = operands(expression)
             .into_iter()
             .map(|operand| {
-                if named(operand) {
+                if named.get(operand.index()).copied().unwrap_or(false) {
                     1
                 } else {
                     // An operand after what reads it, which naga's validator refuses
