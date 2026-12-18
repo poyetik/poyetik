@@ -611,8 +611,8 @@ fn renders_every_pixel_as_its_exact_reference_at_the_extreme_terms() {
         ((1, 1), (4_294_967_295, 1)),
         // The largest elapsed product: both denominators near 2^32 and the last indices
         // coprime with the rate's numerator (`u64::MAX - 1`, `u64::MAX - 47`; `u64::MAX` itself
-        // reduces by 2^32 - 1), so `index × q × b` comes within 3·2^96 of 2^128 and must not
-        // saturate.
+        // reduces by 2^32 - 1), so `index × q × b` comes within 2^98 of 2^128 (about 3·2^96
+        // below it, computed below) and must not saturate.
         ((4_294_967_295, 4_294_967_294), (1, 4_294_967_295)),
     ];
     let indices = [0, 1, 1 << 40_u32, u64::MAX - 47, u64::MAX - 1, u64::MAX];
@@ -624,7 +624,7 @@ fn renders_every_pixel_as_its_exact_reference_at_the_extreme_terms() {
         }
         left
     };
-    let reached = terms
+    let reached: Vec<(u64, u128)> = terms
         .iter()
         .flat_map(|&((numerator, denominator), (_, cycle_denominator))| {
             indices.iter().map(move |&index| {
@@ -634,14 +634,27 @@ fn renders_every_pixel_as_its_exact_reference_at_the_extreme_terms() {
                 let reduced = product
                     .checked_div(gcd(product, u128::from(numerator)))
                     .unwrap_or(0);
-                reduced
+                let elapsed = reduced
                     .checked_mul(u128::from(cycle_denominator))
-                    .expect("below 2^128")
+                    .expect("below 2^128");
+                (index, elapsed)
             })
         })
-        .filter(|&elapsed| elapsed >= 1_u128 << 127_u32)
-        .count();
-    assert_eq!(reached, 2, "two cases past 2^127");
+        .filter(|&(_, elapsed)| elapsed >= 1_u128 << 127_u32)
+        .collect();
+    let indices_past: Vec<u64> = reached.iter().map(|&(index, _)| index).collect();
+    assert_eq!(
+        indices_past,
+        [u64::MAX - 47, u64::MAX - 1],
+        "the two last coprime indices of the last terms, past 2^127"
+    );
+    // Within 2^98 of 2^128: `u128::MAX - elapsed`, 2^128 - 1 - elapsed, is below 2^98.
+    let far: Vec<u128> = reached
+        .iter()
+        .map(|&(_, elapsed)| u128::MAX - elapsed)
+        .filter(|&below| below >= 1_u128 << 98_u32)
+        .collect();
+    assert_eq!(far, Vec::<u128>::new(), "within 2^98 of 2^128");
     for (rate, cycle) in terms {
         for (width, height) in [(ImageSize::MAX_SIDE, 1), (64, 36), (5, 3)] {
             for side in [1, 30_000, Square::FULL_SIDE] {
