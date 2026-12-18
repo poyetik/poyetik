@@ -40,8 +40,8 @@
 //! exact sums and **renders from then on bit for bit what a limiter always at the new
 //! lookahead renders**, given the same signal and the same release, adaptivity and ceiling
 //! (`spec/measurements.md`, "The true-peak limiter", step 6;
-//! `renders_from_each_rest_as_limiters_always_at_its_lookaheads`), with no click: the
-//! reduction is zero on both sides of the switch; until then it is pending
+//! `renders_from_each_rest_as_limiters_always_at_its_lookaheads`), with no click (the
+//! same step 6, *The rest*); until then it is pending
 //! ([`TruePeakLimiter::pending_lookahead`]). While its input keeps needing a reduction it
 //! waits, and so it does in a switchable stage switched to raw or crossfading, whose
 //! limiter runs on unheard so that protecting again finds the state of a limiter always at

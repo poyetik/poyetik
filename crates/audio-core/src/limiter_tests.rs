@@ -1,5 +1,6 @@
 //! Tests of the true-peak limiter.
 
+use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -3572,46 +3573,386 @@ fn releases_the_slow_stage_of_a_binary32_limiter_in_binary64() {
     }
 }
 
+/// The format a click measurement renders in.
+#[derive(Clone, Copy, Debug)]
+enum Format {
+    /// Binary64 throughout.
+    Binary64,
+    /// Binary32 throughout: the gain rounded toward zero in binary32, the output too.
+    Binary32,
+    /// Computed in binary64 and given as binary32 by the output stage
+    /// (`OutputStage::apply_narrowing`): the output rounded to binary32.
+    GivenAsBinary32,
+}
+
+impl Format {
+    /// Every format a limiter's output is given in.
+    const ALL: [Self; 3] = [Self::Binary64, Self::Binary32, Self::GivenAsBinary32];
+
+    /// The unit roundoff of the gain the limiter applies (`2^-53` in binary64, `2^-24` in
+    /// binary32) and of the output it gives.
+    fn units(self) -> (f64, f64) {
+        let (double, single) = (libm::exp2(-53.0_f64), libm::exp2(-24.0_f64));
+        match self {
+            Self::Binary64 => (double, double),
+            Self::Binary32 => (single, single),
+            Self::GivenAsBinary32 => (double, single),
+        }
+    }
+}
+
+/// The frames of one engine block before `frame`'s block: where a change set at the start of
+/// a block (as [`click_gains`] sets it) is first in force.
+fn block_start(frame: usize) -> usize {
+    frame.saturating_sub(frame % BLOCK_SIZE)
+}
+
+/// The gains, frame by frame from the latency on, of a limiter in `format` at `rate` with
+/// `detector`, a maximum lookahead of `most` ms and `first` applied to a constant input
+/// `level` for `frames` frames: each output over its delayed input, `change` giving the
+/// settings set before the block that starts at a frame, if any.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a click measurement's environment, every dimension the code receives"
+)]
+fn click_gains(
+    format: Format,
+    rate: SampleRate,
+    detector: super::Detector,
+    most: f64,
+    first: LimiterSettings,
+    frames: usize,
+    level: f64,
+    change: &dyn Fn(usize) -> Option<LimiterSettings>,
+) -> Vec<f64> {
+    /// The limiter of `S` the measurement runs.
+    fn built<S: Sample>(
+        rate: SampleRate,
+        detector: super::Detector,
+        most: f64,
+        first: LimiterSettings,
+    ) -> TruePeakLimiter<S> {
+        let limiter = TruePeakLimiter::<S>::new(
+            rate,
+            1,
+            value(most),
+            detector,
+            first,
+            LimiterMode::Protected,
+        )
+        .expect("a limiter");
+        assert_eq!(
+            limiter.latency(),
+            latency_of(most, rate, detector),
+            "counted apart"
+        );
+        limiter
+    }
+    /// The output of each block of a constant `level`, through `apply`, which sets the
+    /// settings `change` gives before the block and gives the block's output in binary64.
+    fn run(
+        frames: usize,
+        level: f64,
+        change: &dyn Fn(usize) -> Option<LimiterSettings>,
+        mut apply: impl FnMut(Option<LimiterSettings>) -> Vec<f64>,
+    ) -> Vec<f64> {
+        (0..frames.div_ceil(BLOCK_SIZE))
+            .flat_map(|index| apply(change(index.saturating_mul(BLOCK_SIZE))))
+            .take(frames)
+            .map(|output| output / level)
+            .collect()
+    }
+    /// The block of `S` that holds `level` in every frame.
+    fn constant<S: Sample>(level: f64) -> [Block<S>; 1] {
+        [core::array::from_fn::<_, BLOCK_SIZE, _>(|_| of::<S>(level))]
+    }
+    let latency = latency_of(most, rate, detector);
+    let ratios = match format {
+        Format::Binary64 => {
+            let mut limiter = built::<Binary64>(rate, detector, most, first);
+            run(frames, level, change, |set| {
+                if let Some(settings) = set {
+                    limiter.set(settings).expect("within its ranges");
+                }
+                let mut blocks = constant::<Binary64>(level);
+                limiter.apply(&mut blocks);
+                blocks[0].iter().map(|sample| sample.raw()).collect()
+            })
+        }
+        Format::Binary32 => {
+            let mut limiter = built::<Binary32>(rate, detector, most, first);
+            run(frames, level, change, |set| {
+                if let Some(settings) = set {
+                    limiter.set(settings).expect("within its ranges");
+                }
+                let mut blocks = constant::<Binary32>(level);
+                limiter.apply(&mut blocks);
+                blocks[0]
+                    .iter()
+                    .map(|sample| sample.to_binary64().raw())
+                    .collect()
+            })
+        }
+        Format::GivenAsBinary32 => {
+            let mut stage = crate::OutputStage::<_, f32>::limited(built::<Binary64>(
+                rate, detector, most, first,
+            ));
+            run(frames, level, change, |set| {
+                if let Some(settings) = set {
+                    stage.set_limiter(settings).expect("within its ranges");
+                }
+                let blocks = constant::<Binary64>(level);
+                stage.apply_narrowing(|computed| computed.copy_from_slice(&blocks))[0]
+                    .iter()
+                    .map(|sample| sample.to_binary64().raw())
+                    .collect()
+            })
+        }
+    };
+    ratios.into_iter().skip(latency).collect()
+}
+
+/// The share of itself the fast release stage closes per frame under `release` ms and
+/// `adaptivity` at `rate`, computed apart: `1 - exp(-1 / f)`, `f` the fast release in frames,
+/// `release × (1 - adaptivity) + release / 10 × adaptivity` milliseconds
+/// (`spec/measurements.md`, "The true-peak limiter", step 6).
+fn fast_share(release: f64, adaptivity: f64, rate: SampleRate) -> f64 {
+    let milliseconds = release * (1.0_f64 - adaptivity) + release / 10.0_f64 * adaptivity;
+    let frames = milliseconds * f64::from(rate.hz()) / 1_000.0_f64;
+    -libm::expm1(-1.0_f64 / frames)
+}
+
+/// The ceiling of `decibels` as an amplitude, computed apart.
+fn amplitude_of(decibels: f64) -> f64 {
+    libm::pow(10.0_f64, decibels / 20.0_f64)
+}
+
+/// The click measurement in `format` at `rate` with `detector` and a maximum lookahead of
+/// `most` ms: a constant input of 2.0, above every ceiling, under live changes of the ceiling
+/// (lowered from -1 to -6 dBTP, raised back, lowered again), the release (100 then 10 ms),
+/// the adaptivity (0.5 then 1) and the lookahead (set to 0.5 ms while the input needs a
+/// reduction, so pending, decision 12), one every 10 ms from 40 ms, each at the start of a
+/// block. On every frame from the first whose window held the steady need alone, the gain
+/// moves by at most:
+/// - the change of the need a lowered ceiling makes, `Δ = (c_a - c_b) / 2`, times the
+///   window's largest Hann weight, `2 / (L + 1)` (`L` the lookahead in force in frames,
+///   counted apart): a lower ceiling enters the window held and is smoothed by it;
+/// - plus the reduction, below `1 + m` (`m` the margin), times the share the fast release
+///   stage closes per frame under the pace in force on that frame or the one before
+///   ([`fast_share`]): a higher one is released by the fast stage, the faster of the two;
+/// - plus the rounding of the two gains compared: each the gain rounded toward zero in the
+///   format the gain is applied in (below 2 of its units), the output rounded to nearest in
+///   the format it is given in (1 unit) and the ratio in binary64 (1 unit of `2^-53`).
+///
+/// A ceiling lowered at once, bypassing the window, moves the gain by `Δ` in one frame, above
+/// that bound at every rate, maximum and detector.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "frame counts of a few tens of thousands, far from overflow"
+)]
+fn moves_its_gain_without_a_click_in(
+    format: Format,
+    rate: SampleRate,
+    detector: super::Detector,
+    most: f64,
+) {
+    let level = 2.0_f64;
+    let context = format!(
+        "{format:?}, {} Hz, {detector:?}, {most} ms at most",
+        rate.hz()
+    );
+    let at = |milliseconds: f64| block_start(frames_of_duration(milliseconds, rate));
+    let (lower, higher) = (-6.0_f64, -1.0_f64);
+    let first = settings(higher, most, 100.0_f64, 0.5_f64);
+    let mut events = vec![(0_usize, first)];
+    for (milliseconds, ceiling, release, adaptivity, lookahead) in [
+        (40.0_f64, lower, 100.0_f64, 0.5_f64, most),
+        (50.0_f64, higher, 100.0_f64, 0.5_f64, most),
+        (60.0_f64, higher, 10.0_f64, 0.5_f64, most),
+        (70.0_f64, higher, 10.0_f64, 1.0_f64, most),
+        (80.0_f64, lower, 10.0_f64, 1.0_f64, most),
+        (90.0_f64, lower, 10.0_f64, 1.0_f64, 0.5_f64),
+    ] {
+        events.push((
+            at(milliseconds),
+            settings(ceiling, lookahead, release, adaptivity),
+        ));
+    }
+    let frames = at(100.0_f64);
+    let change = |frame: usize| {
+        events
+            .iter()
+            .skip(1)
+            .find(|(when, _)| *when == frame)
+            .map(|(_, settings)| *settings)
+    };
+    let measured = click_gains(format, rate, detector, most, first, frames, level, &change);
+    let latency = latency_of(most, rate, detector);
+    let window = frames_of_duration(most, rate);
+    let delta = (amplitude_of(higher) - amplitude_of(lower)) / level;
+    let attack = delta * 2.0_f64 / f64::from(u32::try_from(window + 1).expect("small"));
+    let (gain_unit, output_unit) = format.units();
+    let slack = 2.0_f64 * (2.0_f64 * gain_unit + output_unit + libm::exp2(-53.0_f64));
+    let reduction = 1.0_f64 + margin_of(window);
+    let pace_at = |frame: usize| {
+        let (_, settings) = events
+            .iter()
+            .rev()
+            .find(|(when, _)| *when <= frame)
+            .expect("the first settings at 0");
+        fast_share(settings.release().raw(), settings.adaptivity().raw(), rate)
+    };
+    // The first frame whose window, the detector's delay included, held the steady need
+    // alone, counted from the control frame: the latency, then the window.
+    let start = latency + window + 1;
+    assert!(
+        start + latency < events[1].0,
+        "{context}: steady before the first change"
+    );
+    let mut steps = 0_usize;
+    for (index, pair) in measured.windows(2).enumerate().skip(start) {
+        let control = index + 1 + latency;
+        let release = reduction * larger(pace_at(control), pace_at(control - 1));
+        let bound = attack + release + slack;
+        let step = (pair[1] - pair[0]).abs();
+        assert!(
+            step <= bound,
+            "{context}: a step of {step} at frame {control}, {bound} allowed"
+        );
+        if step > 0.0_f64 {
+            steps += 1;
+        }
+    }
+    assert!(steps > 0, "{context}: the gain moved");
+}
+
 #[test]
 fn moves_its_gain_without_a_click_when_a_setting_changes_live() {
-    // A constant input of 2.0 above the ceiling; the ceiling changes live from -1 to -6
-    // dBTP, then back, then the lookahead is set from 1.5 to 0.5 ms, pending while the
-    // constant is limited (decision 12). A lower ceiling enters the
-    // window held and is smoothed by the Hann window: per frame, the gain moves by at most
-    // the change of the reduction times the window's largest weight, 2 / (lookahead + 1).
-    // A higher one is released by the fast stage: per frame, by at most the reduction
-    // times 1 - its keep, 1 - exp(-1 / 2,640) at a release of 100 ms and an adaptivity of
-    // 0.5 (55 ms). The reductions: 0.554 at -1 dBTP, 0.749 at -6.
-    let lower = settings(-6.0_f64, 1.5_f64, 100.0_f64, 0.5_f64);
-    let higher = settings(-1.0_f64, 1.5_f64, 100.0_f64, 0.5_f64);
-    let shorter = settings(-1.0_f64, 0.5_f64, 100.0_f64, 0.5_f64);
-    let measured = gains(
-        higher,
-        96_000,
-        |_| 2.0_f64,
-        |frame, limiter| {
-            let set = match frame {
-                24_000 => Some(lower),
-                48_000 => Some(higher),
-                72_000 => Some(shorter),
-                _ => None,
-            };
-            if let Some(settings) = set {
-                limiter.set(settings).expect("within its ranges");
+    // The click measurement of a setting changed live (decision 12): at every rate, in each
+    // format a limiter's output is given in, each pair with one detector in turn, at maxima of
+    // 0.5, 1.5 and 5 ms ([`moves_its_gain_without_a_click_in`]); and a lookahead taken at the limiter's
+    // rest, shorter and longer, the longer to the maximum on a frame that needs a reduction
+    // ([`takes_the_maximum_at_rest_on_a_frame_that_needs_one_in`]).
+    // Each pair of a rate and a format with one detector, shifted by one from a rate to the
+    // next, so that each format and each rate meets every detector, at a third of the cost of
+    // crossing all three: the detector moves the latency and the peak's delay, not the bound.
+    let mut met = BTreeSet::new();
+    for (shift, rate) in rates().into_iter().enumerate() {
+        for (index, format) in Format::ALL.into_iter().enumerate() {
+            let detector = *DETECTORS
+                .get((shift + index) % DETECTORS.len())
+                .expect("within the detectors");
+            let _: bool = met.insert((format!("{format:?}"), format!("{detector:?}")));
+            for most in [0.5_f64, 1.5_f64, 5.0_f64] {
+                moves_its_gain_without_a_click_in(format, rate, detector, most);
             }
-        },
-    );
-    let attack = (0.749_f64 - 0.554_f64) * 2.0_f64 / 73.0_f64;
-    let release = 0.749_f64 * (1.0_f64 - libm::exp(-1.0_f64 / 2_640.0_f64));
-    let bound = larger(attack, release) * (1.0_f64 + 1e-6_f64);
-    // From a frame after the start, when the first need has entered.
-    for (frame, pair) in measured.windows(2).enumerate().skip(400) {
-        assert!(
-            (pair[1] - pair[0]).abs() <= bound,
-            "a step of {} at frame {frame}",
-            pair[1] - pair[0]
-        );
+        }
     }
+    assert_eq!(
+        met.len(),
+        Format::ALL.len() * DETECTORS.len(),
+        "each format with every detector"
+    );
+    takes_the_maximum_at_rest_on_a_frame_that_needs_one_in::<Binary64>();
+    takes_the_maximum_at_rest_on_a_frame_that_needs_one_in::<Binary32>();
+}
+
+/// A lookahead taken at the limiter's rest in `S`, at every rate and every maximum of
+/// [`maxima`] above its least: a limiter `A` at the maximum, at rest (its input never needed a
+/// reduction), takes 0.5 ms on the next frame with its gain 1 on both sides; then, set back to
+/// the maximum, takes it on the next frame, whose own peak needs a reduction. That frame's
+/// reduction is not zero: its gain is below 1, the window's first Hann weight times its need,
+/// within the window's largest weight `2 / (M + 1)` of 1 (`M` the maximum in frames, counted
+/// apart), and equal, bit for bit, to the gain of a limiter always at the maximum fed the same
+/// peaks and commands, on that frame and the window after it (`spec/measurements.md`, "The
+/// true-peak limiter", step 6, *The rest*: the start of the attack that limiter makes too).
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "frame counts of a few thousand, far from overflow"
+)]
+fn takes_the_maximum_at_rest_on_a_frame_that_needs_one_in<S: Sample>() {
+    let (least, _) = Setting::MaximumLookahead.range();
+    let mut reached = 0_usize;
+    for rate in rates() {
+        for most in maxima().into_iter().filter(|most| *most > least.raw()) {
+            let context = format!(
+                "{} Hz, {most} ms at most, binary{}",
+                rate.hz(),
+                S::PRECISION.bits()
+            );
+            let maximum = frames_of_duration(most, rate);
+            let shortest = frames_of_duration(least.raw(), rate);
+            let at = |lookahead: f64| settings(-1.0_f64, lookahead, 100.0_f64, 0.5_f64);
+            let built = || {
+                TruePeakLimiter::<S>::new(
+                    rate,
+                    1,
+                    value(most),
+                    super::Detector::Standard,
+                    at(most),
+                    LimiterMode::Protected,
+                )
+                .expect("a limiter")
+            };
+            let (mut limiter, mut always) = (built(), built());
+            assert_eq!(limiter.maximum, maximum, "{context}: counted apart");
+            let quiet = |used: &mut TruePeakLimiter<S>, fixed_at: &mut TruePeakLimiter<S>| {
+                for frame in 0..=maximum {
+                    let (gain, fixed) = (gain_in(used, 0.25_f64), gain_in(fixed_at, 0.25_f64));
+                    assert_eq!(
+                        (gain.to_bits(), fixed.to_bits()),
+                        (1.0_f64.to_bits(), 1.0_f64.to_bits()),
+                        "{context}, quiet frame {frame}: no reduction on either side"
+                    );
+                }
+            };
+            quiet(&mut limiter, &mut always);
+            limiter.set(at(least.raw())).expect("within the maximum");
+            quiet(&mut limiter, &mut always);
+            assert_eq!(
+                limiter.path.lookahead, shortest,
+                "{context}: the shorter taken"
+            );
+            limiter.set(at(most)).expect("within the maximum");
+            let gain = gain_in(&mut limiter, 2.0_f64);
+            let fixed = gain_in(&mut always, 2.0_f64);
+            assert_eq!(
+                limiter.path.lookahead, maximum,
+                "{context}: the maximum taken"
+            );
+            assert!(
+                newest_need(&limiter) > Binary64::ZERO,
+                "{context}: the switch frame needs a reduction"
+            );
+            let largest = 2.0_f64 / f64::from(u32::try_from(maximum + 1).expect("small"));
+            assert!(
+                gain < 1.0_f64 && 1.0_f64 - gain <= largest,
+                "{context}: the switch frame's gain {gain}, within {largest} of 1 and below it"
+            );
+            assert_eq!(
+                gain.to_bits(),
+                fixed.to_bits(),
+                "{context}: the switch frame as a limiter always at the maximum"
+            );
+            for frame in 1..=maximum {
+                let (later, later_fixed) = (
+                    gain_in(&mut limiter, 2.0_f64),
+                    gain_in(&mut always, 2.0_f64),
+                );
+                assert_eq!(
+                    later.to_bits(),
+                    later_fixed.to_bits(),
+                    "{context}, frame {frame} after the switch"
+                );
+            }
+            reached += 1;
+        }
+    }
+    assert!(
+        reached > 0,
+        "binary{}: the regime reached",
+        S::PRECISION.bits()
+    );
 }
 
 /// What [`Rest`] keeps of the last frame for the sets after it, its fields named so that two
@@ -3884,7 +4225,8 @@ fn path_as(path: &super::Path, always: &super::Path, all: bool, context: &str) {
 /// under a release of 300 ms or more, and before it ever limited (trivial); paces set at rest,
 /// which count nothing; frames with one pending on which the limiter at it gives another gain
 /// (taking it then would change a bit), and frames after a switch on which the limiter at the
-/// old one gives another gain (the switch changed bits).
+/// old one gives another gain (the switch changed bits); lookaheads that take effect at the
+/// maximum on a frame that needs a reduction.
 #[derive(Default)]
 struct Switches {
     /// Longer lookaheads taken after the first need.
@@ -3905,6 +4247,10 @@ struct Switches {
     pending_apart: usize,
     /// Frames after a switch on which the old lookahead's limiter gives another gain.
     switched_apart: usize,
+    /// Lookaheads that take effect at the maximum on a frame that needs a reduction, whose
+    /// gain is then below 1 (`spec/measurements.md`, "The true-peak limiter", step 6, *The
+    /// rest*).
+    maximum_needed: usize,
 }
 
 impl Switches {
@@ -3923,6 +4269,7 @@ impl Switches {
         self.paces_at_rest += other.paces_at_rest;
         self.pending_apart += other.pending_apart;
         self.switched_apart += other.switched_apart;
+        self.maximum_needed += other.maximum_needed;
     }
 }
 
@@ -4175,6 +4522,9 @@ fn always_at_its_lookahead_from_each_rest<S: Sample>(
                 switches.switched_apart += 1;
             }
             let need = newest_need(&limiter);
+            if taken && rest.in_force == maximum && need > Binary64::ZERO {
+                switches.maximum_needed += 1;
+            }
             needed_once |= need > Binary64::ZERO;
             rest.end(need);
             frame += 1;
@@ -4220,6 +4570,7 @@ fn renders_from_each_rest_as_limiters_always_at_its_lookaheads_in<S: Sample>() {
         paces_at_rest,
         pending_apart,
         switched_apart,
+        maximum_needed,
     } = reached;
     assert!(
         [
@@ -4230,14 +4581,16 @@ fn renders_from_each_rest_as_limiters_always_at_its_lookaheads_in<S: Sample>() {
             long_release,
             paces_at_rest,
             pending_apart,
-            switched_apart
+            switched_apart,
+            maximum_needed
         ]
         .iter()
         .all(|count| *count > 0),
         "binary{}: after limiting {longer} longer, {shorter} shorter, {loud_bound} from the \
          last need, {release_bound} from a release, {long_release} under 300 ms or more; \
          {trivial} before; {paces_at_rest} paces set at rest; {pending_apart} pending frames \
-         apart, {switched_apart} switched frames apart",
+         apart, {switched_apart} switched frames apart; {maximum_needed} at the maximum on a \
+         frame that needs a reduction",
         S::PRECISION.bits(),
     );
 }
@@ -4257,7 +4610,8 @@ fn renders_from_each_rest_as_limiters_always_at_its_lookaheads() {
     // limited: lookaheads taken longer and shorter, rests counted from the last need and
     // from a release set after it, under a release of 300 ms or more, paces set at rest,
     // frames with one pending on which taking it would have changed the gain, and frames
-    // after a switch on which keeping the old one would have.
+    // after a switch on which keeping the old one would have, and switches to the maximum on
+    // a frame that needs a reduction.
     renders_from_each_rest_as_limiters_always_at_its_lookaheads_in::<Binary64>();
     renders_from_each_rest_as_limiters_always_at_its_lookaheads_in::<Binary32>();
 }
