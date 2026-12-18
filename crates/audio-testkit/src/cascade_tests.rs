@@ -939,6 +939,69 @@ fn refuses_each_kept_cheat_of_its_laws() {
     assert!(refused.iter().all(|&count| count >= 16), "{refused:?}");
 }
 
+/// The times an event was deferred are its own, whatever a cheat does to its order: worked by
+/// hand, under a capacity of one box event a frame deferred at most one frame. A relay sends
+/// two events into box 1 at frames 0 and 1. Honest: one of frame 0's is deferred to frame 1,
+/// delivered there before frame 1's two, both deferred; at frame 2 one is delivered and the
+/// other, deferred a second time, overloads: 3 deferred, 1 overloaded. With deferred events
+/// last, frame 1 delivers one of its own, defers the other and overloads frame 0's, deferred a
+/// second time: 2 deferred, 1 overloaded; a count read from the order's key never overloaded
+/// it (4 deferred, none overloaded). Two boxes sending their own event into box 2 at frame 0,
+/// own sends before the host's: one delivered, the other deferred once, never overloaded as if
+/// deferred before (1 deferred, none overloaded, as honest).
+#[test]
+fn counts_each_event_s_deferrals_whatever_its_order() {
+    let limit = Some(Limit {
+        capacity: 1,
+        overflow: Overflow::Defer,
+        deferral: 1,
+        backlog: u64::MAX,
+        one_per_inlet: false,
+    });
+    let counts = |trace: Result<Trace, CascadeError>| {
+        trace.map(|trace| (trace.deferred, trace.dropped, trace.overloaded))
+    };
+    let boxes = [relay(1, &[(1, 0), (1, 0)]), relay(0, &[])];
+    let host = [event(0, 0, 0, 1.0), event(1, 0, 0, 2.0)];
+    assert_eq!(
+        counts(limited(&boxes, &host, 4, block(1), limit)),
+        Ok((3, 0, 1))
+    );
+    assert_eq!(
+        counts(cheated(
+            &boxes,
+            &host,
+            4,
+            block(1),
+            limit,
+            Cheat::DeferredLast
+        )),
+        Ok((2, 0, 1))
+    );
+    let every = core::num::NonZeroU32::new(1);
+    let own = |to| TestBox {
+        sends: 0,
+        sends_every: every,
+        cables: vec![Cable { to, inlet: 0 }],
+    };
+    let senders = [own(2), own(2), relay(0, &[])];
+    assert_eq!(
+        counts(limited(&senders, &[], 1, block(1), limit)),
+        Ok((1, 0, 0))
+    );
+    assert_eq!(
+        counts(cheated(
+            &senders,
+            &[],
+            1,
+            block(1),
+            limit,
+            Cheat::OwnBeforeHost
+        )),
+        Ok((1, 0, 0))
+    );
+}
+
 /// The cheat of a deferral to the next block delivers each event deferred past a frame's
 /// capacity at the next block's first frame, wherever in its block it was deferred from:
 /// worked by hand on the graph of

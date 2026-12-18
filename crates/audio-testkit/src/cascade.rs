@@ -440,7 +440,7 @@ fn run(
                         let value = relayed(message.value, send_index);
                         let mut key = message.key.clone();
                         key.push(usize::from(send_index));
-                        pending.extend(sent(node.spec, &key, frame, value));
+                        pending.extend(sent(node.spec, (&key, message.deferrals), frame, value));
                     }
                 }
                 node.samples.push(node.sum);
@@ -450,7 +450,12 @@ fn run(
                     .is_some_and(|every| frame.is_multiple_of(u64::from(every.get())))
                 {
                     // Sent after every cascade of the host's events at that frame, in box order.
-                    pending.extend(sent(node.spec, &[own_sent(cheat), at], frame, node.sum));
+                    pending.extend(sent(
+                        node.spec,
+                        (&[own_sent(cheat), at], 0),
+                        frame,
+                        node.sum,
+                    ));
                 }
                 // Deferred within the block: before every event of the next frame; past it,
                 // to the next block's; past the render, never delivered.
@@ -513,6 +518,7 @@ fn hosted<'events>(
                 to: event.to,
                 frame: event.frame,
                 key: alloc::vec![HOST, place],
+                deferrals: 0,
                 host: true,
                 inlet: event.inlet,
                 value: event.value,
@@ -606,9 +612,8 @@ fn admitted(
         let (deferred, dropped, overloaded) = overflowed;
         match limit.overflow {
             Overflow::Defer => {
-                // The times it was deferred: the zeros its key opens with.
-                let times = message.key.iter().take_while(|&&part| part == 0).count();
-                let times = u64::try_from(times).unwrap_or(u64::MAX).saturating_add(1);
+                // The times it was deferred, this one included.
+                let times = message.deferrals.saturating_add(1);
                 if times > limit.deferral || *held >= limit.backlog {
                     *overloaded = overloaded.saturating_add(1);
                     return None;
@@ -620,6 +625,7 @@ fn admitted(
                 later.push(Pending {
                     frame: message.frame.saturating_add(1),
                     key,
+                    deferrals: times,
                     ..message
                 });
             }
@@ -640,6 +646,9 @@ struct Pending {
     /// Its path in the cascade: its order among the events of its frame, opened by 0 for an
     /// event deferred to it, 1 for a host event and 2 for a box's own send.
     key: Vec<usize>,
+    /// The times it, or the event it answers, was deferred, counted apart from its path, so
+    /// that a cheat on the order changes the order alone.
+    deferrals: u64,
     /// Whether the host gave it, which no frame's capacity counts.
     host: bool,
     /// The inlet it reaches.
@@ -649,10 +658,10 @@ struct Pending {
 }
 
 /// The events `value` makes down each cable of `spec`, in their order, the cable's place
-/// ending each one's key, after `key`.
+/// ending each one's key, after `key`, each carrying `deferrals`, those of its cause.
 fn sent<'cables>(
     spec: &'cables TestBox,
-    key: &'cables [usize],
+    (key, deferrals): (&'cables [usize], u64),
     frame: u64,
     value: f64,
 ) -> impl Iterator<Item = Pending> + 'cables {
@@ -663,6 +672,7 @@ fn sent<'cables>(
             to: cable.to,
             frame,
             key: path,
+            deferrals,
             host: false,
             inlet: cable.inlet,
             value,
