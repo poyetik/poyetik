@@ -1897,6 +1897,10 @@
         {
           "title": "Probe lavapipe's threads under XTASK_JOBS on CI's Linux runner (one WGSL test process while a kernel test runs); then either xtask sets LP_NUM_THREADS to the command's share, an exception to the refused LP_ prefix with a test that it changes no output, or the measured excess is recorded in JOBS_VARIABLE's doc",
           "done": false
+        },
+        {
+          "title": "exact_errors_gate holds the WGSL test library's tests (tooling/wgsl/wgsl-test) to comparing an expected error whole, as it does the root workspace's crates",
+          "done": false
         }
       ]
     },
@@ -2854,7 +2858,7 @@
           "block": 1
         },
         {
-          "title": "Reword the WGSL proof suite's commit messages that its fourth catch-up review found wrong, before the merge, once no branch is built on them",
+          "title": "Rewrite the WGSL proof suite's history before the merge, once no branch is built on it, as one pass: reword the commit messages its fourth catch-up review found wrong (steps cited by numbers that now name other steps, reviews and their findings cited by labels the citations gate cannot read, a test named for a finding it does not hold), fold each later commit's repair of an earlier one into the commit it repairs so that every commit passes the checks, split the commit that holds two logical changes and scope each commit by the part it changes, land each unviable mutant's review in the commit that creates the mutant, and restore the text of a ticked step a commit rewrote, or file the difference as a step",
           "done": false,
           "block": 1
         },
