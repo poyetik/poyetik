@@ -716,9 +716,10 @@ fn reports_the_first_rule_a_send_breaks_in_the_order_they_are_listed() {
             }
         }
     }
-    // The regime the test is for: sends breaking several rules at once, at least 100 of the
-    // 640 (388 measured on 2026-12-17).
-    assert!(several >= 100, "{several}");
+    // The regime the test is for: sends breaking several rules at once. The sweep is
+    // exhaustive and `several` is counted by the test's own rules alone, never by the
+    // outbox, so its count is a fixed fact of the sweep: 388 of the 640 sends.
+    assert_eq!(several, 388, "sends breaking several rules");
 }
 
 #[test]

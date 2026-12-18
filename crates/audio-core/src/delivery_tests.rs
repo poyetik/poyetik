@@ -1107,8 +1107,9 @@ type Ranged = (
 );
 
 /// The settings with a range checked where a delivery is made, each at its limit and one past
-/// it, so that one added without its check is seen missing here: an automatic capacity's
-/// ceiling and the deferral (findings C12 and C14 of the deep review of the event delivery).
+/// it: an automatic capacity's ceiling and the deferral (findings C12 and C14 of the deep
+/// review of the event delivery). A setting added to `Delivery::of` breaks the calls below,
+/// so that its range is decided here; one added another way is seen by review only.
 #[test]
 fn holds_each_ranged_setting_at_its_limit_and_one_past() {
     let settings: [Ranged; 2] = [

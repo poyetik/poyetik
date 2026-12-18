@@ -335,6 +335,15 @@ const fn place(error: &CoreError) -> usize {
 }
 
 #[test]
+fn gives_each_variant_its_own_place_in_the_order_written() {
+    // Each place is the arm's rank: no two variants share one, so that a test collecting
+    // every place holds every variant (one value each), a new variant unlisted included.
+    const SOURCE: &str = include_str!("error_tests.rs");
+    let places = crate::tests::arm_places(SOURCE, "place");
+    assert_eq!(places, Ok((0..24).collect::<Vec<usize>>()));
+}
+
+#[test]
 fn describes_every_variant_in_one_of_its_tests() {
     // The tests named "every" together hold each variant of the error, by its place.
     let mut places: Vec<usize> = errors_of_a_delivery()

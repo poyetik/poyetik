@@ -5,6 +5,8 @@
 #[global_allocator]
 static ALLOCATOR: alloc_counter::CountingAllocator = alloc_counter::CountingAllocator;
 
+use alloc::format;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -327,6 +329,62 @@ pub(crate) const fn send_error_place(refused: &crate::SendError) -> usize {
         crate::SendError::NoRoom => 6,
         crate::SendError::Stopped => 7,
     }
+}
+
+/// The places a function's exhaustive match gives, in the order its arms are written, read
+/// from `source` between the function's `name` and the next line holding only `}`; or why
+/// they are not one arm per variant: an arm of several patterns or a wildcard.
+pub(crate) fn arm_places(source: &str, name: &str) -> Result<Vec<usize>, String> {
+    let start = source
+        .find(&format!("const fn {name}("))
+        .ok_or_else(|| format!("no `{name}`"))?;
+    let body = source.get(start..).unwrap_or_default();
+    let end = body
+        .find("\n}\n")
+        .ok_or_else(|| format!("no end of `{name}`"))?;
+    let mut places = Vec::new();
+    for line in body.get(..end).unwrap_or_default().lines() {
+        let Some((pattern, place)) = line.trim().split_once(" => ") else {
+            continue;
+        };
+        if pattern.contains(" | ") || pattern.starts_with('_') {
+            return Err(format!("`{name}`: `{pattern}` is not one variant"));
+        }
+        if let Some(Ok(place)) = place.strip_suffix(',').map(str::parse::<usize>) {
+            places.push(place);
+        }
+    }
+    Ok(places)
+}
+
+#[test]
+fn reads_each_arm_s_place_and_refuses_an_arm_of_several_variants() {
+    const SOURCE: &str = include_str!("lib_tests.rs");
+    // Each breach's place is its arm's rank, and a send error's follow them: no two share one.
+    assert_eq!(
+        arm_places(SOURCE, "breach_place"),
+        Ok((0..6).collect::<Vec<usize>>())
+    );
+    assert_eq!(arm_places(SOURCE, "send_error_place"), Ok(vec![6, 7]));
+    // A wildcard or an arm of two variants is refused, never read as one place; two arms of
+    // one place are read as written, which the order above refuses.
+    assert_eq!(
+        arm_places("const fn f(x) {\n    A | B => 0,\n}\n", "f"),
+        Err(String::from("`f`: `A | B` is not one variant"))
+    );
+    assert_eq!(
+        arm_places("const fn f(x) {\n    _ => 0,\n}\n", "f"),
+        Err(String::from("`f`: `_` is not one variant"))
+    );
+    assert_eq!(
+        arm_places("const fn f(x) {\n    A => 0,\n    B => 0,\n}\n", "f"),
+        Ok(vec![0, 0])
+    );
+    assert_eq!(arm_places("", "f"), Err(String::from("no `f`")));
+    assert_eq!(
+        arm_places("const fn f(x) {", "f"),
+        Err(String::from("no end of `f`"))
+    );
 }
 
 /// The place of `breach`'s variant among [`crate::Breach`]'s, in the order an outbox checks

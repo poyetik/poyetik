@@ -1454,8 +1454,7 @@ mod tests {
     /// changes the delivery's sizing.
     #[test]
     fn defers_a_flood_as_the_reference_does_at_every_engine_block() {
-        let mut overloaded = 0_u32;
-        let mut deferred = 0_u32;
+        let mut seen = Vec::new();
         // The corners: two relays and four, a capacity of 1 and of 4, a deferral of 1 frame and
         // one longer than the render.
         for count in [2_usize, 4] {
@@ -1473,17 +1472,30 @@ mod tests {
                         AT_FRAMES,
                     )
                     .expect("as the reference at 32 frames a block");
-                    deferred = deferred.saturating_add(u32::from(at_16.0 && at_32.0));
-                    overloaded = overloaded.saturating_add(u32::from(at_16.2 && at_32.2));
+                    assert_eq!(
+                        (at_16.0, at_16.2),
+                        (at_32.0, at_32.2),
+                        "alike at both blocks"
+                    );
+                    seen.push((count, capacity, short, at_16.0, at_16.2));
                 }
             }
         }
-        // Every flood defers, its demand past any capacity of 4; at least the four deferring at
-        // most 1 frame overload (6 of the 8 measured on 2026-12-17, two of the long deferrals
-        // overloading by their backlog too).
-        assert!(
-            deferred == 8 && overloaded >= 4,
-            "{deferred} deferred, {overloaded} overloaded"
+        // Every flood defers, its demand past any capacity of 4; each deferring at most 1 frame
+        // overloads by age, and the four relays' floods deferred past the render overload by
+        // their backlog, which the two relays' never fill: each corner by what binds it.
+        assert_eq!(
+            seen,
+            [
+                (2, 1, Some(1), true, true),
+                (2, 1, None, true, false),
+                (2, 4, Some(1), true, true),
+                (2, 4, None, true, false),
+                (4, 1, Some(1), true, true),
+                (4, 1, None, true, true),
+                (4, 4, Some(1), true, true),
+                (4, 4, None, true, true),
+            ]
         );
     }
 

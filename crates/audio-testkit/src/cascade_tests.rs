@@ -667,6 +667,24 @@ fn defers_a_frame_s_box_events_past_its_capacity_before_the_next_frame_s_host_ev
 /// overloaded by age (the backlog not binding), overloaded with the backlog binding, and
 /// refused by the quota. Keeps the cheat of a backlog counted per block, refused at some block
 /// in a counted share.
+/// Whether `alone`, the render under `limit` at one frame a block, overloads by its backlog:
+/// more than the same render under an unbounded backlog, so that a backlog that binds is told
+/// from one that only could.
+fn by_its_backlog(
+    boxes: &[TestBox],
+    events: &[Event],
+    frames: u64,
+    limit: Option<Limit>,
+    alone: &Trace,
+) -> bool {
+    let unbounded = limit.map(|limit| Limit {
+        backlog: u64::MAX,
+        ..limit
+    });
+    limited(boxes, events, frames, block(1), unbounded)
+        .is_ok_and(|trace| alone.overloaded > trace.overloaded)
+}
+
 #[test]
 fn defers_and_drops_alike_at_every_block() {
     use proptest::strategy::ValueTree as _;
@@ -676,11 +694,12 @@ fn defers_and_drops_alike_at_every_block() {
         proptest::collection::vec((0_u64..20, 0_usize..5, 0_u8..=1, 0_u8..8), 0..12),
         0_u64..=4,
         proptest::bool::ANY,
-        (0_u64..=6, 0_u64..=4, proptest::bool::ANY),
+        (0_u64..=6, 1_u64..=4, proptest::bool::ANY),
     );
     let mut runner = TestRunner::deterministic();
-    // Deferred, dropped, overloaded by age, overloaded with the backlog binding, refused, and
-    // the per-block backlog's cheat refused.
+    // Deferred, dropped, overloaded by age (as many overloads under an unbounded backlog),
+    // overloaded with the backlog binding (more overloads than under an unbounded backlog),
+    // refused, and the per-block backlog's cheat refused.
     let mut seen = [0_u32; 6];
     let tick = |count: &mut u32| *count = count.saturating_add(1);
     for _ in 0_u32..512 {
@@ -731,7 +750,11 @@ fn defers_and_drops_alike_at_every_block() {
             tick(dropped);
         }
         if alone.overloaded > 0 {
-            tick(if backlog < full { by_backlog } else { by_age });
+            tick(if by_its_backlog(&boxes, &events, frames, limit, &alone) {
+                by_backlog
+            } else {
+                by_age
+            });
         }
         if alone.refused > 0 {
             tick(refused);
@@ -764,7 +787,7 @@ fn defers_and_drops_alike_at_every_block() {
         );
     }
     // Each regime and the cheat in at least 16 of the 512 cases, as the engine's law counts
-    // its regimes; measured on 2026-12-17, in the order of `seen`: 63, 133, 56, 47, 146 and 54.
+    // its regimes.
     assert!(seen.iter().all(|&count| count >= 16), "{seen:?}");
 }
 
@@ -933,8 +956,7 @@ fn refuses_each_kept_cheat_of_its_laws() {
     });
     assert_eq!(result.map_err(|error| error.to_string()), Ok(()));
     // Each cheat refused in at least 16 of the 512 cases, as the engine's law counts its
-    // regimes; measured on 2026-12-17, in the order of `refused`: 143, 136, 213, 237, 120, 57
-    // and 377.
+    // regimes.
     let refused = refused.map(core::cell::Cell::into_inner);
     assert!(refused.iter().all(|&count| count >= 16), "{refused:?}");
 }

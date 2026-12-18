@@ -876,9 +876,13 @@ impl Create<1> for Ramped {
 #[test]
 fn renders_a_ramped_block_by_the_driven_event_body() {
     // A ramp of the gain from 1 to 2 over its own 1 ms, from frame 0, and one host event at
-    // frame 6: the driven event body writes the event times the gain at each frame, strictly
-    // between 1 and 2 from frame 6 to the ramp's end; the steady one, the gain it held, 1
-    // (finding C51 of the deep review of the event delivery).
+    // frame 6: the driven event body writes the event times the gain at each frame, the
+    // steady one would write the gain it held, 1 (finding C51 of the deep review of the event
+    // delivery). The gain at each frame is computed apart, at every rate of the matrix, where
+    // the ramp's length in frames changes it: decision 5's ramp of round(hz / 1000) frames,
+    // a tie away from zero, whose frame k is 1 + 1 · (k / length), each operation rounded
+    // once (the product by 1 exact), and its target from its length on; a sample takes the
+    // ramp's value at the frame after it.
     let mut types = registry().to_vec();
     types.push(Spec::new(ObjectSpec::new::<Ramped, 1>(
         "ramped~",
@@ -893,38 +897,44 @@ fn renders_a_ramped_block_by_the_driven_event_body() {
         vec![wire(1, 0, 2, 0)],
     )
     .expect("a valid patch");
-    let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64>>> = Plan::build_with(
-        &patch,
-        &types,
-        SampleRate::new(48_000).expect("a valid rate"),
-        crate::ExecutionMode::Offline,
-        Delivery::default(),
-        EventBudget::COMMON,
-    )
-    .expect("a valid plan");
-    let gain = plan.param(NodeId(1), "gain").expect("its gain");
-    let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
-    let _taken = plan.process_with(
-        &mut out,
-        &[Change::at(0, gain, 2.0, None)],
-        &[host(6, 1, 0, 1.0)],
-    );
-    let written: Vec<f64> = out.iter().flatten().map(|sample| sample.raw()).collect();
-    assert_eq!(written.get(..6), Some(&[0.0_f64; 6][..]), "no event yet");
-    // The ramp's 48 frames at 48 kHz: frames 6 to 46 are inside it, 47 its target.
-    let outside: Vec<f64> = written
-        .get(6..47)
-        .unwrap_or_default()
-        .iter()
-        .copied()
-        .filter(|&value| !(1.0_f64 < value && value < 2.0_f64))
-        .collect();
-    assert_eq!(
-        outside,
-        Vec::<f64>::new(),
-        "the gain at each frame, strictly between its ends"
-    );
-    assert_eq!(written.get(47).copied(), Some(2.0_f64), "the ramp's target");
+    let rates = crate::tests::matrix_rates();
+    assert!(rates.len() >= 2, "{rates:?}");
+    for hz in rates {
+        let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64>>> = Plan::build_with(
+            &patch,
+            &types,
+            SampleRate::new(hz).expect("a valid rate"),
+            crate::ExecutionMode::Offline,
+            Delivery::default(),
+            EventBudget::COMMON,
+        )
+        .expect("a valid plan");
+        let gain = plan.param(NodeId(1), "gain").expect("its gain");
+        let mut out = vec![[Binary64::ZERO; BLOCK_SIZE]];
+        let _taken = plan.process_with(
+            &mut out,
+            &[Change::at(0, gain, 2.0, None)],
+            &[host(6, 1, 0, 1.0)],
+        );
+        let written: Vec<u64> = out
+            .iter()
+            .flatten()
+            .map(|sample| sample.raw().to_bits())
+            .collect();
+        let length = hz.saturating_add(500) / 1_000;
+        let expected: Vec<u64> = (0..u32::try_from(BLOCK_SIZE).expect("a block in u32"))
+            .map(|frame| {
+                let next = frame.saturating_add(1);
+                let level = if next >= length {
+                    2.0_f64
+                } else {
+                    1.0_f64 + f64::from(next) / f64::from(length)
+                };
+                if frame < 6 { 0.0_f64 } else { level }.to_bits()
+            })
+            .collect();
+        assert_eq!(written, expected, "at {hz} Hz, a ramp of {length} frames");
+    }
 }
 
 #[test]
@@ -1670,6 +1680,42 @@ struct Compared {
     /// The adjacent events of the box's admitted block out of decision 4's order, by frame,
     /// then deferred more first, then by path: none.
     misordered: u64,
+    /// The adjacent admitted events of one frame deferred a different number of times, which
+    /// their deferrals order.
+    admitted_by_deferrals: u64,
+    /// The adjacent admitted events of one frame and one count of deferrals, which only their
+    /// paths order.
+    admitted_by_path: u64,
+    /// The adjacent admitted events out of order once each frame's run is reversed, the
+    /// admission's kept cheat: every pair of one frame, for a strict order.
+    reversed_misordered: u64,
+}
+
+/// The adjacent pairs of `keyed` (each admitted event's frame, deferrals and path) out of
+/// decision 4's order: by frame, then deferred more first, then by path in `arena`.
+fn misordered_pairs(arena: &Arena, keyed: &[(u32, u32, u32)]) -> u64 {
+    let mut misordered = 0_u64;
+    for pair in keyed.windows(2) {
+        if let [(at, more, path), (next_at, next_more, next_path)] = *pair {
+            let ordered = at
+                .cmp(&next_at)
+                .then(next_more.cmp(&more))
+                .then_with(|| arena.order(path, next_path));
+            if ordered != core::cmp::Ordering::Less {
+                misordered = misordered.saturating_add(1);
+            }
+        }
+    }
+    misordered
+}
+
+/// `keyed` with each run of one frame reversed: the cheat of an admission that gives a
+/// frame's events backwards.
+fn reversed_by_frame(keyed: &[(u32, u32, u32)]) -> Vec<(u32, u32, u32)> {
+    keyed
+        .chunk_by(|one, other| one.0 == other.0)
+        .flat_map(|run| run.iter().rev().copied())
+        .collect()
 }
 
 /// An order of two events a box receives at one frame, as the engine's
@@ -1824,16 +1870,23 @@ fn compared<const N: usize>(
             .map(|(arrival, &(path, deferrals))| (arrival.offset(), deferrals, path))
             .collect();
         for pair in keyed.windows(2) {
-            if let [(at, more, path), (next_at, next_more, next_path)] = *pair {
-                let ordered = at
-                    .cmp(&next_at)
-                    .then(next_more.cmp(&more))
-                    .then_with(|| delivery.flow.arena.order(path, next_path));
-                if ordered != core::cmp::Ordering::Less {
-                    seen.misordered = seen.misordered.saturating_add(1);
+            if let [(at, more, _), (next_at, next_more, _)] = *pair
+                && at == next_at
+            {
+                if more == next_more {
+                    seen.admitted_by_path = seen.admitted_by_path.saturating_add(1);
+                } else {
+                    seen.admitted_by_deferrals = seen.admitted_by_deferrals.saturating_add(1);
                 }
             }
         }
+        let arena = &delivery.flow.arena;
+        seen.misordered = seen
+            .misordered
+            .saturating_add(misordered_pairs(arena, &keyed));
+        seen.reversed_misordered = seen
+            .reversed_misordered
+            .saturating_add(misordered_pairs(arena, &reversed_by_frame(&keyed)));
     }
     seen
 }
@@ -1878,6 +1931,18 @@ fn orders_every_box_event_of_a_frame_strictly_at_every_block() {
                 (0, 0),
                 "{patch:?} {events:?} {capacity}: {seen:?}"
             );
+            // The admission's kept cheat: each frame's run reversed misorders every pair of
+            // one frame, and only those, which the admission check refuses.
+            assert_eq!(
+                seen.reversed_misordered,
+                seen.admitted_by_deferrals
+                    .saturating_add(seen.admitted_by_path),
+                "{patch:?} {events:?} {capacity}: {seen:?}"
+            );
+            total.admitted_by_deferrals = total
+                .admitted_by_deferrals
+                .saturating_add(seen.admitted_by_deferrals);
+            total.admitted_by_path = total.admitted_by_path.saturating_add(seen.admitted_by_path);
             total.pairs = total.pairs.saturating_add(seen.pairs);
             total.by_path = total.by_path.saturating_add(seen.by_path);
             if let Some(count) = lasts.get_mut(last) {
@@ -1886,10 +1951,13 @@ fn orders_every_box_event_of_a_frame_strictly_at_every_block() {
         }
     }
     // The regime the law was written for, reached: many pairs ordered by their paths alone,
-    // at each kind of last box as well (measured on 2026-12-17, sink, tally, hold: 35,271,
-    // 48,822 and 28,281).
+    // at each kind of last box as well.
     assert!(total.by_path >= 1_000, "{total:?}");
     assert!(lasts.iter().all(|&count| count >= 1_000), "{lasts:?}");
+    // The admission's regimes, reached: admitted pairs of one frame ordered by their
+    // deferrals, and others by their paths alone.
+    assert!(total.admitted_by_deferrals >= 16, "{total:?}");
+    assert!(total.admitted_by_path >= 16, "{total:?}");
 }
 
 #[test]
@@ -1911,8 +1979,7 @@ fn refuses_the_totality_law_s_kept_cheat() {
         by_path = by_path.saturating_add(seen.by_path);
     }
     // Every pair only its path would order is tied, and nothing else: as many as the law
-    // counts ordered by their paths alone, at least the law's own floor at this one block
-    // (8,891 measured on 2026-12-17, from the crate's one generator).
+    // counts ordered by their paths alone, at least the law's own floor at this one block.
     assert_eq!(
         tied, by_path,
         "every pair of one frame and one count of deferrals tied"
@@ -3251,7 +3318,6 @@ fn counts_the_late_events_given_at_once_alike_at_every_engine_block() {
             cheat = cheat.saturating_add(1);
         }
     }
-    // The cheat refused, its count following the block, in at least 16 of the 128 cases (35
-    // measured on 2026-12-17).
+    // The cheat refused, its count following the block, in at least 16 of the 128 cases.
     assert!(cheat >= 16, "{cheat} cases of 128");
 }
