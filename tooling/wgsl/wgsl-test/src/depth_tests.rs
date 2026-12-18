@@ -1814,8 +1814,20 @@ fn lowered_expression(choices: &mut Choices, budget: usize, lets: &[&str]) -> St
     let below = budget.saturating_sub(1);
     let mut words = vec!["\u{2118}", "e\u{301}", "a\u{203f}b", "x"];
     words.extend_from_slice(lets);
-    match choices.below(10) {
+    match choices.below(11) {
         0 => format!("o[{}]", lowered_expression(choices, below, lets)),
+        // Matrices built from their elements, nested one to four deep through their
+        // determinants: naga's column vectors a level of its tree no token pays for at each,
+        // past the room the bound leaves a load from two on. Reduced to a scalar again through
+        // a comparison, which no value overflows.
+        10 => {
+            let matrix = choices.of(&["mat2x2", "mat2x2f", "mat2x2<f32>"]);
+            let mut nested = format!("f32({})", lowered_expression(choices, below, lets));
+            for _ in 0..=choices.below(4) {
+                nested = format!("determinant({matrix}({nested}, 1.0, 1.0, 1.0))");
+            }
+            format!("u32({nested} != 0.0)")
+        }
         1 => format!("l[{} & 3u]", lowered_expression(choices, below, lets)),
         2 => format!("(*p)[{} & 3u]", lowered_expression(choices, below, lets)),
         3 => format!("~({})", lowered_expression(choices, below, lets)),
@@ -1910,7 +1922,9 @@ fn nested_indices(expression: &str) -> u32 {
 /// (findings C4b-04, C4b-05 and C4b-77 of that pass), storage bindings, references, nested indices,
 /// identifiers `char::is_alphanumeric` misses (findings M04 and M05 of the fourth catch-up deep
 /// review of the WGSL proof suite), chains of `let`, each reading the ones before, a `<` right
-/// after such a word in an argument list a comma continues, a template, and blanks and comments,
+/// after such a word in an argument list a comma continues, a template, matrices built from
+/// their elements nested through their determinants, constants of nested structs a module-scope
+/// initializer reads, and blanks and comments,
 /// some holding characters no word holds, between every two tokens (findings L4-1, L4-6 and L4-12
 /// of the light review of that review's fixes), each counted so that the law cannot pass by never
 /// reaching it. Planted, the old word rule (`char::is_alphanumeric` to start and continue a word)
@@ -1918,9 +1932,7 @@ fn nested_indices(expression: &str) -> u32 {
 #[test]
 fn never_counts_less_than_naga_lowers_whatever_the_source() {
     let mut choices = Choices(0x2545_f491_4f6c_dd1d);
-    let (mut indices, mut nested, mut words, mut chained) = (0_u32, 0_u32, 0_u32, 0_u32);
-    let (mut templated, mut at_bound) = (0_u32, 0_u32);
-    let (mut loaded, mut copied, mut splat, mut assigned) = (0_u32, 0_u32, 0_u32, 0_u32);
+    let mut reached = Reached::default();
     let mut failures = Vec::new();
     let names = ["k0", "k1", "k2"];
     for _ in 0..400_u32 {
@@ -1950,7 +1962,7 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
         if !shallow && choices.below(2) == 0 {
             let value = lowered_expression(&mut choices, budget, &names[..count]);
             writeln!(lets, "v += {value};").expect("written");
-            assigned += 1;
+            reached.assigned += 1;
         }
         let products = choices.below(4);
         if products > 0 {
@@ -1958,58 +1970,50 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
         }
         let written = lowered_expression(&mut choices, budget, &names[..count]);
         let expression = spaced(&mut choices, &written);
+        // Constants of structs nested up to six deep, the last read by a module-scope
+        // initializer, through which naga's constant evaluator sees to the value's tree: deep
+        // enough that the module's own tree passes the function's deepest expression.
+        let nesting = choices.below(7);
+        let globals = nested_structs(nesting);
         let source = format!(
-            "{STORAGE}\
+            "{STORAGE}{globals}\
              const w = vec4(vec3(vec2(1, 2), 3), 4);\n\
              fn f(\u{2118}: u32, e\u{301}: u32, a\u{203f}b: u32, x: u32) -> u32 {{\n\
              var l: array<u32, 4>;\nlet p = &l;\nvar v = 1u;\n{lets}return {expression};\n}}\n"
         );
-        chained += u32::from(reads_a_let);
+        reached.chained += u32::from(reads_a_let);
         let body = format!("{lets}{expression}");
-        loaded += u32::from(
+        reached.loaded += u32::from(
             body.split(|character: char| !character.is_ascii_alphanumeric())
                 .any(|word| word == "v"),
         );
-        copied += u32::from(body.contains("w[x]"));
-        splat += u32::from(body.contains("dot("));
+        reached.copied += u32::from(body.contains("w[x]"));
+        reached.splat += u32::from(body.contains("dot("));
+        reached.matrices += u32::from(body.contains("determinant("));
+        reached.matrices_nested += u32::from(body.matches("determinant(").count() >= 3);
+        reached.seen_through += u32::from(nesting > 1);
         let module = naga::front::wgsl::parse_str(&source).expect("a source naga lowers");
         let height = crate::height::of(&module);
-        indices += u32::from(expression.contains('['));
-        nested += u32::from(nested_indices(&expression) > 1);
-        templated += u32::from(
+        reached.indices += u32::from(expression.contains('['));
+        reached.nested += u32::from(nested_indices(&expression) > 1);
+        reached.templated += u32::from(
             ["\u{2118} <", "e\u{301} <", "a\u{203f}b <"]
                 .iter()
                 .any(|word| written.contains(word)),
         );
-        words += u32::from(!expression.is_ascii());
+        reached.words += u32::from(!expression.is_ascii());
         match counted(&source, Depth::MOST.levels(), Breadth::MOST) {
             Ok(counted) => {
                 if let Err(past) = crate::height::held(height, counted) {
                     failures.push(format!("{past}: {source:?}"));
                 }
-                at_bound += u32::from(height.tallest_expression() > counted.expression + 1);
+                reached.at_bound += u32::from(height.tallest_expression() > counted.expression + 1);
+                reached.globals_past += u32::from(height.globals() > counted.expression + 1);
             }
             Err(deep) => failures.push(format!("refused at the most depth, {deep:?}: {source:?}")),
         }
     }
-    assert!(
-        indices >= 100
-            && nested >= 50
-            && words >= 100
-            && chained >= 50
-            && templated >= 50
-            && loaded >= 50
-            && copied >= 50
-            && splat >= 50
-            && assigned >= 50
-            // Sources whose tree passes the scan's deepest count and one, the old bound: the law
-            // reaches the room the bound leaves a load and a copy.
-            && at_bound >= 5,
-        "reached: {indices} with an index, {nested} nested, {words} with a word naga reads, \
-         {chained} with a let reading another, {templated} with a < after such a word, \
-         {loaded} reading a variable, {copied} a constant, {splat} a splat, {assigned} \
-         assigning by an operator, {at_bound} past the scan's count and one"
-    );
+    reached.assert_reached();
     let shown: Vec<&String> = failures.iter().take(3).collect();
     assert_eq!(
         failures.len(),
@@ -2017,6 +2021,108 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
         "{} failures, the first: {shown:#?}",
         failures.len()
     );
+}
+
+/// What the naga-height law's sources reached, each counted so that the law cannot pass by
+/// never reaching it.
+#[derive(Default)]
+struct Reached {
+    /// Sources with an index.
+    indices: u32,
+    /// With nested indices.
+    nested: u32,
+    /// With a word naga reads and `char::is_alphanumeric` misses.
+    words: u32,
+    /// With a `let` reading another.
+    chained: u32,
+    /// With a `<` right after such a word.
+    templated: u32,
+    /// Reading a variable.
+    loaded: u32,
+    /// Copying a constant.
+    copied: u32,
+    /// Adding a vector and a scalar.
+    splat: u32,
+    /// Assigning by an operator.
+    assigned: u32,
+    /// With a matrix built from its elements.
+    matrices: u32,
+    /// With three or more of them.
+    matrices_nested: u32,
+    /// Reading constants of nested structs at module scope.
+    seen_through: u32,
+    /// Whose functions' tree passes the scan's deepest count and one.
+    at_bound: u32,
+    /// Whose module-scope tree passes it.
+    globals_past: u32,
+}
+
+impl Reached {
+    /// Asserts that the law reached each case it was written for.
+    fn assert_reached(&self) {
+        assert!(
+            self.indices >= 100
+                && self.nested >= 50
+                && self.words >= 100
+                && self.chained >= 50
+                && self.templated >= 50
+                && self.loaded >= 50
+                && self.copied >= 50
+                && self.splat >= 50
+                && self.assigned >= 50
+                && self.matrices >= 50
+                && self.matrices_nested >= 20
+                && self.seen_through >= 50
+                // Sources whose tree passes the scan's deepest count and one, the old bound:
+                // the law reaches the room the bound leaves a load and a copy.
+                && self.at_bound >= 5
+                // And sources whose module-scope tree passes it: the room the values give it.
+                && self.globals_past >= 5,
+            "reached: {} with an index, {} nested, {} with a word naga reads, \
+             {} with a let reading another, {} with a < after such a word, \
+             {} reading a variable, {} a constant, {} a splat, {} \
+             assigning by an operator, {} a matrix built from its elements, \
+             {} three or more, \
+             {} a module-scope read of nested structs, {} past the scan's \
+             count and one, {} a module-scope tree past it",
+            self.indices,
+            self.nested,
+            self.words,
+            self.chained,
+            self.templated,
+            self.loaded,
+            self.copied,
+            self.splat,
+            self.assigned,
+            self.matrices,
+            self.matrices_nested,
+            self.seen_through,
+            self.at_bound,
+            self.globals_past
+        );
+    }
+}
+
+/// Constants of `nesting` structs nested in each other, the last read by a module-scope
+/// initializer (none at 0).
+fn nested_structs(nesting: usize) -> String {
+    let mut globals = String::new();
+    for (previous, level) in (1..=nesting).enumerate() {
+        let (field, value) = if previous == 0 {
+            ("u32".to_owned(), "1u".to_owned())
+        } else {
+            (format!("S{previous}"), format!("c{previous}"))
+        };
+        writeln!(
+            globals,
+            "struct S{level} {{ s: {field} }}\nconst c{level} = S{level}({value});"
+        )
+        .expect("written");
+    }
+    if nesting > 0 {
+        writeln!(globals, "var<private> g = array(c{nesting});").expect("written");
+    }
+    globals
 }
 
 /// The law of the chains against naga itself (pass 4b of the fourth deep review of the WGSL
