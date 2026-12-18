@@ -110,6 +110,9 @@ pub struct PastBudget {
 
 /// The largest capacity a frame may be set to, in box events (decision 4, decided
 /// 2026-12-15): a plan refuses one past it ([`crate::CoreError::CapacityPastLimit`]).
+///
+/// An estimate, to check, settled by #24 step 320: within it, a delivery may still be past the
+/// host's budget, and loads with its warning.
 pub const MAX_FIXED_CAPACITY: u32 = 65_535;
 
 /// The largest ceiling of the automatic capacity, in bytes (decision 4).
@@ -124,6 +127,9 @@ pub const MAX_CEILING_BYTES: u32 = MAX_FIXED_CAPACITY
 
 /// The longest an event may be deferred, in microseconds (decision 4, decided 2026-12-15): a
 /// plan refuses a delivery deferring longer ([`crate::CoreError::DeferralPastLimit`]).
+///
+/// An estimate, to check, settled by #24 step 320: within it, a delivery may still be past the
+/// host's budget, and loads with its warning.
 pub const MAX_DEFERRAL_MICROSECONDS: u32 = 1_000_000;
 
 /// How a frame's capacity of box events is set (decision 4).

@@ -8,8 +8,8 @@ use core::cmp::Ordering;
 use super::{
     Admitted, Arena, Bounded, Counts, Delivery, EventBudget, EventCapacity, EventOverflow,
     EventReport, ITEM_BYTES, LARGEST_OFFERED, Limits, PastBudget, QUEUED_EVENT_BYTES,
-    QUEUED_EVENT_SIZE, Queued, Sizes, admit, cause_of, filled, order, past, refused, room_for,
-    sizes,
+    QUEUED_EVENT_SIZE, Queued, Sizes, admit, cause_of, filled, limits_of, order, past, refused,
+    room_for, sizes,
 };
 use crate::host::Raw as _;
 use crate::{Binary64, Cause, DEFAULT_CEILING_BYTES, Sent};
@@ -881,4 +881,79 @@ fn tells_parameter_events_apart_by_the_bits_of_their_values() {
     };
     assert_ne!(event(0.0_f64), event(-0.0_f64), "a zero by its sign");
     assert_eq!(event(f64::NAN), event(f64::NAN), "a NaN by its bits");
+}
+
+/// The bytes a delivery needs at a fixed capacity of `capacity` and a deferral of
+/// `deferral` frames, for a patch of one event inlet fed by one box sending one event a frame
+/// down one cable (a path of two entries), judged at an engine block of `frames`: written term
+/// by term from each item's bytes as literals, in `u128`, where none of these counts comes
+/// near saturating, apart from `sizes`' `u64` arithmetic and its constants.
+fn need_by_hand(capacity: u128, deferral: u128, frames: u128) -> u128 {
+    let carried = capacity.saturating_mul(deferral);
+    // One host event and one box event a frame, then every carried one.
+    let pending = frames.saturating_mul(2).saturating_add(carried);
+    // Two entries per pending event, two per carried path.
+    let entries = pending.saturating_add(carried).saturating_mul(2);
+    // Two arenas of 24-byte entries; per pending event two queued events of 32 bytes, an
+    // arrival of 16, a cause of 8, an event into a parameter of 24 and an answer count of 2;
+    // three queued events per carried one; a frame's counts of 16 and a box's send of 24 per
+    // frame; one taken inlet of 16; two steps of 12.
+    entries
+        .saturating_mul(2 * 24)
+        .saturating_add(pending.saturating_mul(32 + 32 + 16 + 8 + 24 + 2))
+        .saturating_add(carried.saturating_mul(3 * 32))
+        .saturating_add(frames.saturating_mul(16 + 24))
+        .saturating_add(16 + 2 * 12)
+}
+
+/// Sizing, not loading: at the largest fixed capacity and the default deferral of 1 ms, the
+/// delivery's need passes the common budget from 44.1 kHz up, although both settings are
+/// within their ranges, so that a plan there loads with the budget's warning (finding C13 of
+/// the deep review of the event delivery; the two ranges are estimates, settled by #24 step
+/// 254). The need is checked at every rate of the matrix against `need_by_hand`, and a sizing
+/// that drops the carried events' term (the planted cheat) is refused by the same comparison.
+#[test]
+fn sizes_the_largest_fixed_capacity_past_the_common_budget_from_44_1_khz() {
+    let delivery = Delivery {
+        capacity: EventCapacity::Fixed(crate::MAX_FIXED_CAPACITY),
+        overflow: EventOverflow::Defer,
+        maximum_deferral: crate::DEFAULT_MAXIMUM_DEFERRAL_MICROSECONDS,
+    };
+    let frames = u64::try_from(LARGEST_OFFERED).expect("a block in u64");
+    let counts = |backlog: u64| Counts {
+        inlets: 1,
+        fanned: 1,
+        most_sends: 1,
+        depth: 2,
+        ports: 1,
+        frames,
+        backlog,
+    };
+    let need = |hz: u32| {
+        let (capacity, limits) = limits_of(delivery, u64::MAX, hz);
+        assert_eq!(capacity, 65_535, "{hz}");
+        sizes(counts(limits.backlog)).bytes
+    };
+    let cheat = |_: u32| sizes(counts(0)).bytes;
+    let past_common = |bytes_of: &dyn Fn(u32) -> u64| -> Vec<u32> {
+        crate::tests::matrix_rates()
+            .into_iter()
+            .filter(|&hz| bytes_of(hz) > 1_073_741_824)
+            .collect()
+    };
+    for hz in crate::tests::matrix_rates() {
+        // The deferral's frames at 1 ms, rounded up.
+        let deferral = u128::from(hz).div_ceil(1_000);
+        let by_hand = need_by_hand(65_535, deferral, 1_024);
+        assert_eq!(u128::from(need(hz)), by_hand, "{hz}");
+        assert_ne!(u128::from(cheat(hz)), by_hand, "the cheat at {hz}");
+    }
+    assert_eq!(
+        past_common(&need),
+        vec![44_100, 48_000, 96_000, 384_000],
+        "past the common budget"
+    );
+    assert_eq!(past_common(&cheat), Vec::<u32>::new(), "the cheat's");
+    // The largest rate's need, about 9.4 GiB, worked out apart.
+    assert_eq!(need(384_000), 10_116_977_960);
 }

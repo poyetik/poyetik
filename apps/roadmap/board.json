@@ -1927,7 +1927,7 @@
           "done": false
         },
         {
-          "title": "Settle the default of a plan's event-memory budget (the common one, provisionally a quarter of wasm32's address space, 1 GiB, audio_core::DEFAULT_EVENT_BYTES), which a host may change, from the reservations of real event patches at every rate and engine block, and whether the delivery's reservation should stop growing with the engine block, before #3 step 8",
+          "title": "Settle the default of a plan's event-memory budget (the common one, provisionally a quarter of wasm32's address space, 1 GiB, audio_core::DEFAULT_EVENT_BYTES), which a host may change, from the reservations of real event patches at every rate and engine block, and whether the delivery's reservation should stop growing with the engine block, before #3 step 8; and settle, from the same reservations, the ranges of a frame's fixed capacity and of the maximum deferral (audio_core::MAX_FIXED_CAPACITY and MAX_DEFERRAL_MICROSECONDS, the automatic ceiling's range following the capacity's), estimates until then, within which a delivery can be past the common budget (at the largest capacity and the default deferral, from 44.1 kHz up)",
           "done": false
         },
         {
