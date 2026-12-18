@@ -264,23 +264,27 @@ fn validate_spawned(
     breadth: Breadth,
     spawn: Spawn,
 ) -> Result<(), Invalid> {
-    checked_spawned(source, depth, breadth, spawn).map(drop)
+    checked_spawned(source, depth, breadth, spawn, |_| ())
 }
 
-/// The module naga makes of `source` once it is scanned within `depth` and `breadth`,
-/// parsed and validated on a thread whose stack the levels it reaches size, started by
-/// `spawn`: the one path of [`validate_within`] and
-/// [`naga_height_within`](crate::naga_height_within).
+/// What `after` computes from the module naga makes of `source` once it is scanned within
+/// `depth` and `breadth`, parsed and validated on a thread whose stack the levels it reaches
+/// size, started by `spawn`: the one path of [`validate_within`] and
+/// [`naga_height_within`](crate::naga_height_within). The module never leaves that thread:
+/// it is dropped there, by a recursion as deep as its tree, so that a caller on a small
+/// stack is never asked for it (finding C4b-01 of pass 4b of the fourth deep review of the
+/// WGSL trains' catch-up).
 ///
 /// # Errors
 ///
 /// Returns what [`validate_within`] returns, [`Stage::Thread`] when `spawn` refuses.
-pub(crate) fn checked_spawned(
+pub(crate) fn checked_spawned<T: Send>(
     source: &str,
     depth: Depth,
     breadth: Breadth,
     spawn: Spawn,
-) -> Result<Module, Invalid> {
+    after: fn(&Module) -> T,
+) -> Result<T, Invalid> {
     let reached = scanned(source, depth, breadth)?;
     // Replaced by the validation's outcome, as the thread's work stores it: an error until
     // then, never a validation it has not made.
@@ -292,7 +296,7 @@ pub(crate) fn checked_spawned(
     on_deep_stack(
         reached,
         &mut || {
-            outcome = naga_checked(source).map(|(module, _)| module);
+            outcome = naga_checked(source).map(|(module, _)| after(&module));
         },
         spawn,
     )

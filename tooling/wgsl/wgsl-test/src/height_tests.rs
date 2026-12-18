@@ -89,8 +89,8 @@ fn counts_the_chains_of_if_along_their_else_branches_alone() {
 
 #[test]
 fn measures_trees_taller_than_a_recursion_would_hold() {
-    // At the default depth's limit, as tall as naga builds them, on the caller's stack of a
-    // test thread: the walks hold no recursion.
+    // At the default depth's limit, as tall as naga builds them, measured on naga's own
+    // thread, which the source's levels size, where the module is dropped too.
     let chain = format!(
         "fn f(x: u32) -> u32 {{ return x{}; }}",
         " + x".repeat(4_096)

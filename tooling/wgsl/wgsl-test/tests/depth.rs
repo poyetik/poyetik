@@ -122,6 +122,67 @@ mod tests {
         );
     }
 
+    /// A thread far smaller than any naga needs for a deep source, its size explicit so that
+    /// no `RUST_MIN_STACK` changes it: 256 KiB, the stack on which the pass 4b review's probe
+    /// saw naga's module, dropped there, overflow.
+    const SMALL: usize = 256 << 10_u32;
+
+    /// The longest chain of `else if` `Depth::MOST` accepts, 4,096 links: naga's tree of it,
+    /// one `if` in the `else` block of the one before, is dropped by a recursion as deep.
+    fn longest_chain() -> String {
+        let links = " else if x == 1u { return 1u; }".repeat(4_096);
+        format!("fn f(x: u32) -> u32 {{ if x == 0u {{ return 0u; }}{links} return 2u; }}\n")
+    }
+
+    #[test]
+    fn validates_the_longest_chain_from_a_small_thread_in_a_child() {
+        // Finding C4b-01 of pass 4b of the fourth deep review of the WGSL trains' catch-up:
+        // naga's module was handed out of naga's thread and dropped on the caller's, so that a
+        // caller on a small stack aborted on a source the scan accepts. Validated here from
+        // such a thread: all of naga's work, the drop of its tree included, is on its own.
+        let status = in_child(
+            "tests::validates_the_longest_chain_from_a_small_thread_in_a_child",
+            || {
+                let caller = std::thread::Builder::new()
+                    .stack_size(SMALL)
+                    .spawn(|| validate_within(&longest_chain(), Depth::MOST, Breadth::MOST))
+                    .expect("a thread");
+                assert_eq!(caller.join().expect("no panic"), Ok(()));
+            },
+        );
+        if let Some(status) = status {
+            assert!(status.success(), "the child ended {status}, not normally");
+        }
+    }
+
+    #[test]
+    fn naga_s_module_dropped_on_a_small_thread_aborts_in_a_child() {
+        // The control of the test above: the module naga makes of the same source, parsed on a
+        // large stack and dropped on a thread of `SMALL`, aborts the child, so that the test
+        // above is known to catch a module handed out of naga's thread.
+        let status = in_child(
+            "tests::naga_s_module_dropped_on_a_small_thread_aborts_in_a_child",
+            || {
+                let reader = std::thread::Builder::new()
+                    .stack_size(64 << 20_u32)
+                    .spawn(|| naga::front::wgsl::parse_str(&longest_chain()))
+                    .expect("a thread");
+                let module = reader
+                    .join()
+                    .expect("no panic")
+                    .expect("a source naga parses");
+                let dropper = std::thread::Builder::new()
+                    .stack_size(SMALL)
+                    .spawn(move || drop(module))
+                    .expect("a thread");
+                drop(dropper.join());
+            },
+        );
+        if let Some(status) = status {
+            assert!(!status.success(), "the child ended {status}, normally");
+        }
+    }
+
     #[test]
     fn naga_alone_aborts_on_a_deep_chain_in_a_child() {
         // The control: the same depth, read by naga with no scan on a stack of 4 MiB, aborts

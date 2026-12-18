@@ -71,7 +71,7 @@ pub fn naga_height_within(
     depth: Depth,
     breadth: Breadth,
 ) -> Result<NagaHeight, Invalid> {
-    checked_spawned(source, depth, breadth, spawned).map(|module| of(&module))
+    checked_spawned(source, depth, breadth, spawned, of)
 }
 
 /// How tall naga's tree `module` is.
