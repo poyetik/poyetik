@@ -815,8 +815,8 @@ pub fn breaking_spellings_gate(changelog: &str) -> Result<(), Failure> {
             if unpaired(&entry) {
                 return Some(format!(
                     "{CHANGELOG}:{line}: an entry holds an odd count of straight quotes (`\"`), \
-                     which pair from one to the next: write an inch as `12-inch` or in a code \
-                     span, or close the quotation"
+                     which pair from one to the next: write an inch as `12-inch`, or close the \
+                     quotation"
                 ));
             }
             let lower = entry.to_ascii_lowercase();

@@ -1044,8 +1044,8 @@ fn refuses_a_breaking_entry_spelled_otherwise_than_the_gates_read_it() {
 fn refuses_an_entry_whose_straight_quotes_do_not_pair() {
     let unpaired = failed(
         "the breaking entries of the changelog: CHANGELOG.md:5: an entry holds an odd count of \
-         straight quotes (`\"`), which pair from one to the next: write an inch as `12-inch` or \
-         in a code span, or close the quotation",
+         straight quotes (`\"`), which pair from one to the next: write an inch as `12-inch`, \
+         or close the quotation",
     );
     for (entry, form) in [
         (
@@ -1332,6 +1332,38 @@ fn accepts_every_class_of_the_changelog_s_other_uses_of_break() {
             crate::breaking_spellings_gate(&unreleased_with(entry)),
             Ok(()),
             "{class}"
+        );
+    }
+}
+
+#[test]
+fn accepts_an_unpaired_quote_once_its_remedy_is_applied() {
+    // Finding A13 of the fifth catch-up review of xtask and CI: the refusal offered a code
+    // span, which it still refuses. Each remedy it gives, applied, makes the entry accepted.
+    let unpaired = failed(
+        "the breaking entries of the changelog: CHANGELOG.md:5: an entry holds an odd count of \
+         straight quotes (`\"`), which pair from one to the next: write an inch as `12-inch`, \
+         or close the quotation",
+    );
+    for (refused, remedied) in [
+        (
+            "- The 12\" panel changed.\n",
+            "- The 12-inch panel changed.\n",
+        ),
+        (
+            "- The gate reads \"a, \"b\" and \"c\".\n",
+            "- The gate reads \"a\", \"b\" and \"c\".\n",
+        ),
+    ] {
+        assert_eq!(
+            crate::breaking_spellings_gate(&unreleased_with(refused)),
+            unpaired,
+            "{refused}"
+        );
+        assert_eq!(
+            crate::breaking_spellings_gate(&unreleased_with(remedied)),
+            Ok(()),
+            "{remedied}"
         );
     }
 }
