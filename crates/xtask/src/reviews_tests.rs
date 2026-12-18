@@ -2522,37 +2522,78 @@ fn reads_the_reasons_of_the_zero_tests_register() {
         }),
         "a line of the zero tests register"
     );
-    // A reason of the zero tests register may name a function another of its keys names (a
-    // dependency's, which no tracked code holds), never a word of its own key alone.
+    // A reason may cite
+    // a dependency's function, which no tracked code holds, only by the whole key of another
+    // review, never by a last segment several keys share, nor by its own key.
     assert_eq!(
         keyed(
-            "dep::floor::floor | oeq | zero | 1 -- `rem_large`'s inlined floor, `grow`, `limit`\n\
+            "dep::floor::floor | oeq | zero | 1 -- `dep::rem_large::rem_large`'s inlined floor, \
+             `<dep::Stream<dep::B>>::limit::<128>`, `mul_then_add::mul_then_add`\n\
              dep::rem_large::rem_large | oeq | zero | 2 -- `z == 0`\n\
-             dep::Vec::<u8>::grow | olt | zero | 1 -- the end\n\
              <dep::Stream<dep::B>>::limit::<128> | ogt | zero | 1 -- the share\n"
         ),
         Ok(()),
-        "a function another key names, its generic arguments apart"
+        "another review's whole key, generic arguments included, and a path of held names"
     );
+    let named = |line: usize, name: &str| {
+        format!(
+            "r.txt:{line}: the reason names `{name}`, which is neither another review's key nor \
+             a path of names the tracked code holds: cite what exists"
+        )
+    };
+    let unheld = |line: usize, name: &str| {
+        format!(
+            "r.txt:{line}: the reason names `{name}`, which no tracked code holds (an identifier \
+             in Rust, any word in a script): name what the code holds now"
+        )
+    };
     assert_eq!(
         keyed(
             "# dep::other::other | a comment -- of the form\n\
-             dep::floor::floor | oeq | zero | 1 -- `floor` and `other`\n"
+             dep::floor::floor | oeq | zero | 1 -- `floor`, `dep::floor::floor`, `rem_large`\n\
+             dep::floor::floor | olt | zero | 1 -- `dep::other::other`\n\
+             dep::rem_large::rem_large | oeq | zero | 2 -- `z == 0`\n"
         ),
         Err(Failure {
-            summary: "2 problems, listed above".to_owned(),
+            summary: "4 problems, listed above".to_owned(),
             details: vec![
-                "r.txt:2: the reason names `floor`, which no tracked code holds (an identifier \
-                 in Rust, any word in a script): name what the code holds now"
-                    .to_owned(),
-                "r.txt:2: the reason names `other`, which no tracked code holds (an identifier \
-                 in Rust, any word in a script): name what the code holds now"
-                    .to_owned(),
+                unheld(2, "floor"),
+                named(2, "dep::floor::floor"),
+                unheld(2, "rem_large"),
+                named(3, "dep::other::other"),
             ],
             usage: false,
         }),
-        "its own key's function, a name only a comment holds"
+        "its own function, its own key, another key's last segment, a key only a comment holds"
     );
+    // The names gate reads the register through its one
+    // reader, which refuses what it refuses.
+    for (text, line, why) in [
+        (
+            "dep::f::f | oeq | zero | 1\n",
+            1_usize,
+            "a review with no reason",
+        ),
+        (
+            "# a\n\ndep::f::f | oeq | zero | 1 -- `z`\n",
+            2,
+            "a review with no reason",
+        ),
+        (
+            "dep::f::f | oeq | zero -- `z`\n",
+            1,
+            "a review that is not four fields",
+        ),
+    ] {
+        assert_eq!(
+            keyed(text),
+            Err(Failure::from(format!(
+                "float-zero-tests.txt:{line}: {why}: the form is `<key> | <predicate> | <kind> | \
+                 <count> -- <reason>`"
+            ))),
+            "{text:?}"
+        );
+    }
 }
 
 #[test]

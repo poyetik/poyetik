@@ -42,16 +42,44 @@ pub(crate) const ZERO_TESTS_REGISTER: &str = "float-zero-tests.txt";
 type Reviewed = (String, String, String);
 
 /// The reviews of `register`, each what it names and how many such tests the function holds
-/// in the module that holds the most, one a line, as `<key> | <predicate> | <kind> | <count> --
-/// <reason>`, with lines starting `# ` (or a lone `#`) as comments.
+/// in the module that holds the most ([`review_lines`]).
+///
+/// # Errors
+///
+/// Returns the first line [`review_lines`] refuses.
+fn reviews(register: &str) -> Result<BTreeMap<Reviewed, u32>, Failure> {
+    Ok(review_lines(register)?
+        .into_iter()
+        .map(|review| (review.named, review.count))
+        .collect())
+}
+
+/// One review of the zero tests register, as [`review_lines`] reads it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Review<'a> {
+    /// Its line, from 1.
+    pub(crate) line: usize,
+    /// What it names: the function's key, the predicate and the kind.
+    pub(crate) named: Reviewed,
+    /// How many such tests the function holds in the module that holds the most.
+    pub(crate) count: u32,
+    /// Why the test answers alike on every host.
+    pub(crate) reason: &'a str,
+}
+
+/// The reviews of `register`, the one reader of its lines (the zero tests gate's, and the
+/// names gate's, [`register_names_gate`](crate::register_names_gate)): one a line, as
+/// `<key> | <predicate> | <kind> | <count> -- <reason>`, with lines starting `# ` (or a lone
+/// `#`) as comments.
 ///
 /// # Errors
 ///
 /// Returns, with its line number, a line in no other form: a blank line, a field missing or
 /// empty, a count that is not a positive decimal written as such (no sign, no leading zero),
 /// a reason missing, or a review repeated.
-fn reviews(register: &str) -> Result<BTreeMap<Reviewed, u32>, Failure> {
-    let mut found = BTreeMap::new();
+pub(crate) fn review_lines(register: &str) -> Result<Vec<Review<'_>>, Failure> {
+    let mut found = Vec::new();
+    let mut seen = BTreeSet::new();
     for (number, line) in (1_usize..).zip(register.lines()) {
         if line == "#" || line.starts_with("# ") {
             continue;
@@ -85,9 +113,15 @@ fn reviews(register: &str) -> Result<BTreeMap<Reviewed, u32>, Failure> {
             (*predicate).to_owned(),
             (*kind).to_owned(),
         );
-        if found.insert(named, count).is_some() {
+        if !seen.insert(named.clone()) {
             return Err(refused("a review repeated"));
         }
+        found.push(Review {
+            line: number,
+            named,
+            count,
+            reason,
+        });
     }
     Ok(found)
 }
