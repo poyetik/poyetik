@@ -1892,9 +1892,8 @@ fn escapes_a_refused_name_it_quotes() {
 
 #[test]
 fn refuses_a_shared_target_to_a_command_that_starts_cargo_mutants_alone() {
-    // An item the manager added to the light review of the fifth catch-up review's fixes
-    // (xtask and CI): an inherited `CARGO_TARGET_DIR` made the jobs of `cargo xtask mutants`
-    // build into one target, and a corpus run reported a caught mutant missed.
+    // An inherited `CARGO_TARGET_DIR` made the jobs of `cargo xtask mutants` build into one
+    // target, and a corpus run reported a caught mutant missed.
     let answers: Vec<Result<String, CommandFailure>> = crate::TOOLS
         .iter()
         .map(|tool| Ok(tool_answer(tool.program, tool.args.first().copied())))

@@ -193,8 +193,7 @@ fn passes_over_a_declaration_and_metadata_holding_fcmp() {
               \x20 ret void\n\
               }\n\
               !7 = !DISubprogram(name: \"fcmp_bits\", scope: !1)\n";
-    // A name holding
-    // `fcmp` is no comparison either.
+    // A name holding `fcmp` is no comparison either.
     assert_eq!(float_tests(ir), Ok(Vec::new()));
 }
 

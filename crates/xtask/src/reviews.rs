@@ -984,7 +984,7 @@ pub fn bypass_sources() -> Vec<&'static str> {
 
 /// What a line of a register of reviewed exceptions opens with, before its ` -- <reason>`
 /// ([`register_names_gate`]; each register's form is
-/// [`NAMED_REGISTERS`](crate::NAMED_REGISTERS)').
+/// [`NAMED_REGISTERS`](crate::NAMED_REGISTERS)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntryForm {
     /// `<path>: <what>`, a source's path first: a path its reason cites is read from the
@@ -1021,8 +1021,10 @@ fn key_shaped(name: &str) -> bool {
 /// word of the code: a dependency's function, which no tracked code holds, is cited by the
 /// whole key of the review that keeps it. That key exists because the zero tests gate refuses
 /// a review whose key no module holds (`zero_tests_gate`, a step of either check, not of
-/// `--gates`). So a reason citing a test file, a function or a review renamed or removed since
-/// is refused. A path without a `/`, and a test a reason names by its title, are not read
+/// `--gates`). So a reason citing a test file or a function renamed or removed since is
+/// refused; the key of a review removed since still passes while every name of it is a word
+/// of the code (`libm::math::floor::floor`), a path resolved to no item, seen by review only
+/// until #24 step 305. A path without a `/`, and a test a reason names by its title, are not read
 /// (only a review sees them).
 ///
 /// # Errors
@@ -1047,7 +1049,7 @@ pub fn register_names_gate(
                     Some((number, path, String::new(), reason))
                 })
                 .collect(),
-            EntryForm::Function => match crate::float_zero::review_lines(text) {
+            EntryForm::Function => match crate::float_zero::review_lines(register, text) {
                 Ok(reviews) => reviews
                     .into_iter()
                     .map(|review| (review.line, "", review.named.0, review.reason))

@@ -51,7 +51,7 @@ type Reviewed = (String, String, String);
 ///
 /// Returns the first line [`review_lines`] refuses.
 fn reviews(register: &str) -> Result<BTreeMap<Reviewed, u32>, Failure> {
-    Ok(review_lines(register)?
+    Ok(review_lines(ZERO_TESTS_REGISTER, register)?
         .into_iter()
         .map(|review| (review.named, review.count))
         .collect())
@@ -70,7 +70,7 @@ pub(crate) struct Review<'a> {
     pub(crate) reason: &'a str,
 }
 
-/// The reviews of `register`, the one reader of its lines (the zero tests gate's, and the
+/// The reviews of `register`, read from the file `path`, the one reader of its lines (the zero tests gate's, and the
 /// names gate's, [`register_names_gate`](crate::register_names_gate)): one a line, as
 /// `<key> | <predicate> | <kind> | <count> -- <reason>`, with lines starting `# ` (or a lone
 /// `#`) as comments.
@@ -80,7 +80,7 @@ pub(crate) struct Review<'a> {
 /// Returns, with its line number, a line in no other form: a blank line, a field missing or
 /// empty, a count that is not a positive decimal written as such (no sign, no leading zero),
 /// a reason missing, or a review repeated.
-pub(crate) fn review_lines(register: &str) -> Result<Vec<Review<'_>>, Failure> {
+pub(crate) fn review_lines<'a>(path: &str, register: &'a str) -> Result<Vec<Review<'a>>, Failure> {
     let mut found = Vec::new();
     let mut seen = BTreeSet::new();
     for (number, line) in (1_usize..).zip(register.lines()) {
@@ -89,7 +89,7 @@ pub(crate) fn review_lines(register: &str) -> Result<Vec<Review<'_>>, Failure> {
         }
         let refused = |why: &str| {
             Failure::from(format!(
-                "{ZERO_TESTS_REGISTER}:{number}: {why}: the form is `<key> | <predicate> | \
+                "{path}:{number}: {why}: the form is `<key> | <predicate> | \
                  <kind> | <count> -- <reason>`"
             ))
         };

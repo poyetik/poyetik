@@ -2522,9 +2522,9 @@ fn reads_the_reasons_of_the_zero_tests_register() {
         }),
         "a line of the zero tests register"
     );
-    // A reason may cite
-    // a dependency's function, which no tracked code holds, only by the whole key of another
-    // review, never by a last segment several keys share, nor by its own key.
+    // A reason may cite a dependency's function, which no tracked code holds, only by the
+    // whole key of another review, never by a last segment several keys share, nor by its
+    // own key.
     assert_eq!(
         keyed(
             "dep::floor::floor | oeq | zero | 1 -- `dep::rem_large::rem_large`'s inlined floor, \
@@ -2566,8 +2566,22 @@ fn reads_the_reasons_of_the_zero_tests_register() {
         }),
         "its own function, its own key, another key's last segment, a key only a comment holds"
     );
-    // The names gate reads the register through its one
-    // reader, which refuses what it refuses.
+}
+
+#[test]
+fn reads_the_zero_tests_register_through_its_one_reader() {
+    let tracked = alloc::collections::BTreeSet::new();
+    let words = alloc::collections::BTreeSet::new();
+    let keyed = |text: &str| {
+        crate::register_names_gate(
+            &[("r.txt", text, crate::EntryForm::Function)],
+            &tracked,
+            &words,
+        )
+    };
+    // The names gate read the register with a parser of its own, which passed over lines the
+    // zero tests gate refuses: it reads it through that gate's one reader, which refuses
+    // them, naming the register it reads.
     for (text, line, why) in [
         (
             "dep::f::f | oeq | zero | 1\n",
@@ -2584,11 +2598,16 @@ fn reads_the_reasons_of_the_zero_tests_register() {
             1,
             "a review that is not four fields",
         ),
+        (
+            "#dep::f::f | oeq | zero | 1\n",
+            1,
+            "a review with no reason",
+        ),
     ] {
         assert_eq!(
             keyed(text),
             Err(Failure::from(format!(
-                "float-zero-tests.txt:{line}: {why}: the form is `<key> | <predicate> | <kind> | \
+                "r.txt:{line}: {why}: the form is `<key> | <predicate> | <kind> | \
                  <count> -- <reason>`"
             ))),
             "{text:?}"
