@@ -242,7 +242,7 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Box arithmetic only through the math layer: libm in audio-core and audio-testkit only, no raw float in box code, no iterator reduction outside the math layer",
     "Supply-chain configuration as xtask defines it",
     "The CPU reference built in the GPU workspace as at the root",
-    "Packages and crates known to the checks",
+    "Packages and crates known to the checks, each module's crate of both kinds",
     "Every part described in a README",
     "Every roadmap step cited exists on the board, and the implementation order places each step of #12 once, in its review block's place",
     "No prose counts a typed list",
@@ -253,8 +253,7 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Every hint a message gives names a command a user can run",
     "Every place that starts a process is listed; every copy of git's variables is xtask's",
     "Every new of a crate is one call to a function mutation testing reaches",
-    "Every reason of the registers of proof bypasses, equivalent mutants and reviewed zero \
-     tests names what exists",
+    "Every reason of the registers NAMED_REGISTERS lists names what exists",
     "Every source of the CPU reference mutated against the visual corpus or left out with its reason",
     "One version everywhere, changelog well formed, released sections as on main",
     "Commit messages, and a changelog entry for each change of behavior",
@@ -1378,7 +1377,7 @@ fn reports_manifests_it_cannot_list() {
     assert_eq!(
         run_steps(&check_steps(CHANGES_MODE), &mut broken, &mut Vec::new()),
         failed(
-            "Packages and crates known to the checks: cannot list the *Cargo.toml files: `git ls-files -- *Cargo.toml` exited with code 128: fatal: not a git repository"
+            "Packages and crates known to the checks, each module's crate of both kinds: cannot list the *Cargo.toml files: `git ls-files -- *Cargo.toml` exited with code 128: fatal: not a git repository"
         ),
         "named"
     );
@@ -1387,7 +1386,7 @@ fn reports_manifests_it_cannot_list() {
     assert_eq!(
         run_steps(&check_steps(CHANGES_MODE), &mut unlisted, &mut Vec::new())
             .map_err(|failure| failure.summary),
-        Err("Packages and crates known to the checks: cannot list the *package.json files: `git ls-files -- *package.json` exited with code 128: fatal: not a git repository".to_owned()),
+        Err("Packages and crates known to the checks, each module's crate of both kinds: cannot list the *package.json files: `git ls-files -- *package.json` exited with code 128: fatal: not a git repository".to_owned()),
         "named"
     );
 }
@@ -1942,7 +1941,7 @@ fn reports_readme_problems_whatever_the_membership() {
     assert_eq!(
         run_steps(&step(&Action::MembershipGate), &mut fake, &mut Vec::new()),
         failed(
-            "Packages and crates known to the checks: the manifests differ from what xtask \
+            "Packages and crates known to the checks, each module's crate of both kinds: the manifests differ from what xtask \
              knows: apps/editor/package.json is not a package of PACKAGES: its checks and \
              reports would not run"
         ),
@@ -3288,7 +3287,7 @@ fn runs_the_static_gates_of_the_full_check_alone() {
              only, no raw float in box code, no iterator reduction outside the math layer",
             "Supply-chain configuration as xtask defines it",
             "The CPU reference built in the GPU workspace as at the root",
-            "Packages and crates known to the checks",
+            "Packages and crates known to the checks, each module's crate of both kinds",
             "Every part described in a README",
             "Every roadmap step cited exists on the board, and the implementation order places each step of #12 once, in its review block's place",
             "No prose counts a typed list",
@@ -3299,8 +3298,7 @@ fn runs_the_static_gates_of_the_full_check_alone() {
             "Every hint a message gives names a command a user can run",
             "Every place that starts a process is listed; every copy of git's variables is xtask's",
             "Every new of a crate is one call to a function mutation testing reaches",
-            "Every reason of the registers of proof bypasses, equivalent mutants and reviewed zero \
-     tests names what exists",
+            "Every reason of the registers NAMED_REGISTERS lists names what exists",
             "Every source of the CPU reference mutated against the visual corpus or left out with its reason",
             "One version everywhere, changelog well formed, released sections as on main",
             "Commit messages, and a changelog entry for each change of behavior",

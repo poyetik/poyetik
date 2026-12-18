@@ -223,7 +223,9 @@ pub enum Action {
     /// Require every bypass of coverage or mutation testing to be reviewed.
     BypassGate,
     /// Require the packages and crates known to xtask to be exactly those of the
-    /// repository, every crate on the workspace version.
+    /// repository, every crate on the workspace version ([`membership_gate`](crate::membership_gate)),
+    /// and each module's crate to declare both kinds of crate
+    /// (`module_crate_types_gate`).
     MembershipGate,
     /// Require every part to be described in the README of its folder, and every folder
     /// in the root README.
@@ -244,8 +246,8 @@ pub enum Action {
     /// name, which mutation testing reaches
     /// ([`delegating_new_gate`](crate::constructors::delegating_new_gate)).
     DelegatingNewGate,
-    /// Require the reasons of the registers of proof bypasses, equivalent mutants and reviewed
-    /// zero tests to name what exists ([`register_names_gate`](crate::reviews::register_names_gate)).
+    /// Require the reasons of the registers [`NAMED_REGISTERS`](crate::NAMED_REGISTERS) lists
+    /// to name what exists ([`register_names_gate`](crate::reviews::register_names_gate)).
     RegisterNamesGate,
     /// Require every source of the CPU reference's crates to be mutated against the visual
     /// corpus or left out with its reason
@@ -2235,8 +2237,7 @@ fn text_steps() -> [Step; 11] {
             action: Action::DelegatingNewGate,
         },
         Step {
-            name: "Every reason of the registers of proof bypasses, equivalent mutants and reviewed zero \
-                   tests names what exists"
+            name: "Every reason of the registers NAMED_REGISTERS lists names what exists"
                 .to_owned(),
             action: Action::RegisterNamesGate,
         },
@@ -2335,7 +2336,8 @@ pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
             action: Action::CpuReferenceGate,
         },
         Step {
-            name: "Packages and crates known to the checks".to_owned(),
+            name: "Packages and crates known to the checks, each module's crate of both kinds"
+                .to_owned(),
             action: Action::MembershipGate,
         },
         Step {

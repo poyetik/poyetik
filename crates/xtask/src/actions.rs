@@ -387,7 +387,7 @@ fn hermetic_git(runner: &mut dyn Runner) -> Result<(), Failure> {
 }
 
 /// The registers whose reasons [`register_names_gate`] holds to name what exists, each with
-/// the form its lines open with: proof bypasses, equivalent mutants and reviewed zero tests.
+/// the form its lines open with.
 pub const NAMED_REGISTERS: [(&str, crate::EntryForm); 3] = [
     (BYPASSES_REVIEWED, crate::EntryForm::Path),
     (EQUIVALENT_REVIEWED, crate::EntryForm::Path),
