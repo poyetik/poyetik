@@ -289,8 +289,12 @@ export function vectorOf(choice: Chosen, plan: (input: SettlingInput) => Settlin
   return held;
 }
 
-/** Whether `vector`'s plan starts early enough for its frames to hold the start plus {@link TAIL}; a refusal holds nothing. */
-function holdsItsTail(vector: SettlingVector): boolean {
+/**
+ * Whether `vector`'s plan starts early enough for its frames to hold the start plus {@link TAIL};
+ * a refusal holds nothing. It reads only the input and the plan, so that a caller judging frames
+ * names no vector.
+ */
+function holdsItsTail(vector: Pick<SettlingVector, "input" | "plan">): boolean {
   return "start" in vector.plan && vector.plan.start + TAIL <= vector.input.frames;
 }
 
@@ -303,7 +307,10 @@ function holdsItsTail(vector: SettlingVector): boolean {
  * of more frames starts no later: then no count below holds it either.
  */
 export function isFewest(input: SettlingInput, plan: (input: SettlingInput) => SettlingPlan): boolean {
-  const at = (frames: number): SettlingVector => ({ name: "", input: { ...input, frames }, plan: plan({ ...input, frames }) });
+  const at = (frames: number): Pick<SettlingVector, "input" | "plan"> => {
+    const counted = { ...input, frames };
+    return { input: counted, plan: plan(counted) };
+  };
   return holdsItsTail(at(input.frames)) && !holdsItsTail(at(input.frames - 1));
 }
 
