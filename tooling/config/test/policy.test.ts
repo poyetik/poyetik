@@ -36,7 +36,9 @@ function isOff(entry: Linter.RuleEntry | undefined): boolean {
 
 test("each rule of the policy rejects what it forbids, and only that", async () => {
   const eslint = new ESLint({ cwd: POLICY, overrideConfigFile: true, overrideConfig: strict(POLICY, ["ignored.ts"]) });
-  const results = await eslint.lintFiles(["*.ts", "*.tsx", "e2e/*.ts", "e2e/site/*.ts", "src/cli/*.ts", "test/*.ts", "testing/*.ts", "ts/*.ts"]);
+  // Every fixture, in any folder, by glob: a fixture added anywhere is linted, and the strict
+  // map below names every file, so that one never linted or one added unlisted fails here.
+  const results = await eslint.lintFiles(["**/*.ts", "**/*.tsx"]);
   const reported = Object.fromEntries(
     results.map((result) => [
       // Its path from the fixtures, without `.ts`: files of the same name apart.
@@ -60,6 +62,7 @@ test("each rule of the policy rejects what it forbids, and only that", async () 
     assertion: [assertions, "@typescript-eslint/no-unsafe-type-assertion"],
     "non-null": ["@typescript-eslint/no-non-null-assertion"],
     "explicit-any": [boundary, "@typescript-eslint/no-explicit-any"],
+    "nested/deeper/explicit-any-nested": [boundary, "@typescript-eslint/no-explicit-any"],
     "rest-any": ["@typescript-eslint/no-explicit-any"],
     "ts-ignore": [tsComment],
     "ts-expect-error": [tsComment],
