@@ -4,16 +4,21 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { visualConformance } from "../ts/testing/conformance.ts";
-import { MATRIX_KEYS, numberTexts, readVisualMatrix } from "../ts/testing/visual-matrix.ts";
+import { MATRIX_KEYS, MAX_PER_SECOND, MAX_PIXELS, MAX_SIDE, numberTexts, readVisualMatrix } from "../ts/testing/visual-matrix.ts";
 
 /** The real file's text. */
 function real(): string {
   return readFileSync(new URL("test-matrix.json", visualConformance(new URL(import.meta.url))), "utf8");
 }
 
+/** A file of the repository, by its path from the root. */
+function repository(path: string): string {
+  return readFileSync(new URL(`../../${path}`, visualConformance(new URL(import.meta.url))), "utf8");
+}
+
 /** The block of the spec's refusals: the first `json` block after its heading in section 7. */
 function refusalBlock(): string {
-  const spec = readFileSync(new URL("../../spec/visual-design.md", visualConformance(new URL(import.meta.url))), "utf8");
+  const spec = repository("spec/visual-design.md");
   const after = spec.split("**The matrix's refusals**")[1] ?? "";
   return after.split("```json\n")[1]?.split("\n```")[0] ?? "";
 }
@@ -24,7 +29,7 @@ const SMALL = {
   image_sizes: [[2, 3]],
   image_indices: ["18446744073709551615"],
   shutters: [[1, 2]],
-  instants: [["79228162514264337593543950335", 4_294_967_295]],
+  instants: [["79228162514264337593543950335", 4_294_967_294]],
 };
 
 /** `SMALL` with `key` set to `value`, as text. */
@@ -53,10 +58,13 @@ test("reads the largest values the layout writes", () => {
     sizes: [[2, 3]],
     indices: [2n ** 64n - 1n],
     shutters: [[1, 2]],
-    instants: [{ numerator: 2n ** 96n - 1n, denominator: 2 ** 32 - 1 }],
+    instants: [{ numerator: 2n ** 96n - 1n, denominator: 2 ** 32 - 2 }],
   });
-  expect(readVisualMatrix(changed("image_rates", [[2 ** 32 - 1, 1]])).rates).toStrictEqual([[2 ** 32 - 1, 1]]);
-  expect(readVisualMatrix(changed("image_sizes", [[16_384, 1]])).sizes).toStrictEqual([[16_384, 1]]);
+  // The rates with the largest terms, at the slowest and the fastest rate visual-core accepts.
+  const terms = [[2 ** 32 - 1, 2 ** 32 - 2], [4_294_966_999, 4_294_967], [1000, 1], [1, 1]];
+  expect(readVisualMatrix(changed("image_rates", terms)).rates).toStrictEqual(terms);
+  const sides = [[16_384, 1], [16_384, 2048], [2048, 16_384]];
+  expect(readVisualMatrix(changed("image_sizes", sides)).sizes).toStrictEqual(sides);
   expect(readVisualMatrix(changed("shutters", [[0, 1], [1, 1]])).shutters).toStrictEqual([[0, 1], [1, 1]]);
   expect(readVisualMatrix(changed("instants", [["0", 1]])).instants).toStrictEqual([{ numerator: 0n, denominator: 1 }]);
   expect(readVisualMatrix(changed("image_indices", ["0"])).indices).toStrictEqual([0n]);
@@ -67,18 +75,31 @@ test("refuses every document of the shared refusal corpus, each with its reason"
   // refuses too: both readers refuse the same documents.
   const refusals: unknown = Reflect.get(Object(JSON.parse(refusalBlock())), "refusals");
   expect(Array.isArray(refusals) && refusals.length >= 30, "the corpus read").toBe(true);
+  // Each is one edit of the real file's text, of a part that occurs once in it, so that each
+  // refusal is the edit's own: the unedited file is read (the control).
+  const file = real();
+  expect(readVisualMatrix(file).rates.length, "the real file read").toBe(7);
   const read = Array.isArray(refusals)
-    ? refusals.map((refusal: unknown): readonly [unknown, unknown] => {
-        const text: unknown = Reflect.get(Object(refusal), "text");
+    ? refusals.map((refusal: unknown): readonly [unknown, unknown, unknown] => {
+        const from: unknown = Reflect.get(Object(refusal), "from");
+        const to: unknown = Reflect.get(Object(refusal), "to");
         const reason: unknown = Reflect.get(Object(refusal), "reason");
-        return [text, reason];
+        return [from, to, reason];
       })
     : [];
-  const unread = read.filter(([text, reason]) => typeof text !== "string" || typeof reason !== "string");
+  const unread = read.filter(([from, to, reason]) => typeof from !== "string" || typeof to !== "string" || typeof reason !== "string" || file.split(from).length !== 2);
   expect(unread).toStrictEqual([]);
-  for (const [text, reason] of read) {
-    expect(() => readVisualMatrix(String(text)), String(text)).toThrow(new Error(String(reason)));
+  for (const [from, to, reason] of read) {
+    const text = file.replace(String(from), String(to));
+    expect(() => readVisualMatrix(text), text).toThrow(new Error(String(reason)));
   }
+});
+
+test("holds its limits to visual-core's constants", () => {
+  // Read from the Rust source that defines each, so that a limit changed there fails here.
+  const constant = (path: string, name: string): string => new RegExp(`pub const ${name}: \\w+ = ([^;]+);`, "u").exec(repository(path))?.[1] ?? "";
+  expect([constant("crates/visual-core/src/image.rs", "MAX_SIDE"), constant("crates/visual-core/src/image.rs", "MAX_PIXELS"), constant("crates/visual-core/src/rate.rs", "MAX_PER_SECOND")]).toStrictEqual(["16_384", "1 << 25", "1000"]);
+  expect([MAX_SIDE, MAX_PIXELS, MAX_PER_SECOND]).toStrictEqual([16_384, 2 ** 25, 1000]);
 });
 
 test("scans a number's text outside the strings, escapes included", () => {
@@ -97,6 +118,12 @@ test("refuses a key it does not read and a key missing, naming both sets", () =>
   expect(() => readVisualMatrix(JSON.stringify(missing))).toThrow(
     new Error("test-matrix.json: keys image_indices, image_rates, image_sizes, instants, not exactly image_indices, image_rates, image_sizes, instants, shutters"),
   );
+});
+
+test("refuses a text that is not JSON, in its own words", () => {
+  for (const text of ["", "{", '{"image_rates": [1,]}', "{} {}"]) {
+    expect(() => readVisualMatrix(text), text).toThrow(new Error("test-matrix.json is not JSON"));
+  }
 });
 
 test("refuses a file that is not a JSON object", () => {

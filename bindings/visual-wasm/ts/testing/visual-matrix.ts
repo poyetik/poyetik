@@ -3,8 +3,8 @@
 // ("The matrix's file"): every key named, each read whole, so that a key added to the file
 // fails here until it is read, a wide integer is exact past 2^53, and every number is read as
 // its text is written, by a scan of its own, never by a mechanism of one JavaScript version. The
-// Rust reader is `visual-testkit`'s `matches_the_shared_json_matrix`; both refuse every document
-// of the refusals section 7 of that specification gives. Test code, never built into dist/:
+// Rust reader is `visual-testkit`'s `read_visual_matrix`; both refuse every document of the
+// refusals section 7 of that specification gives, each an edit of the real file. Test code, never built into dist/:
 // measured and mutated as the package's sources are.
 
 /** A pair of 32-bit unsigned integers: a rate, a size or a shutter, numerator or width first. */
@@ -47,8 +47,14 @@ const NUMERATOR_BOUND = 2n ** 96n;
 /** A decimal string as the file writes a wide integer: no sign, no leading zero, digits only. */
 const DECIMAL = /^(?:0|[1-9]\d*)$/u;
 
-/** The largest side of an image, in pixels (`visual_core::ImageSize::MAX_SIDE`). */
-const MAX_SIDE = 16_384;
+/** The largest side of an image, in pixels (`visual_core::ImageSize::MAX_SIDE`, held to it by a test). */
+export const MAX_SIDE = 16_384;
+
+/** The most pixels of an image (`visual_core::ImageSize::MAX_PIXELS`, held to it by a test). */
+export const MAX_PIXELS = 2 ** 25;
+
+/** The most images a second (`visual_core::ImageRate::MAX_PER_SECOND`, held to it by a test). */
+export const MAX_PER_SECOND = 1000;
 
 /** The characters that can open a JSON number. */
 const NUMBER_START = /[-\d]/u;
@@ -85,6 +91,26 @@ export function numberTexts(text: string): string[] {
     }
   }
   return numbers;
+}
+
+/**
+ * The greatest common divisor of `left` and `right`, by Euclid's algorithm (of `left` and 0, `left`).
+ * @param left A nonnegative integer.
+ * @param right A nonnegative integer.
+ * @returns Their greatest common divisor.
+ */
+function gcd(left: bigint, right: bigint): bigint {
+  return right === 0n ? left : gcd(right, left % right);
+}
+
+/**
+ * Whether the fraction `numerator / denominator` is reduced: its terms have no common divisor but 1.
+ * @param numerator Its numerator.
+ * @param denominator Its denominator.
+ * @returns Whether it is reduced.
+ */
+function reduced(numerator: bigint | number, denominator: number): boolean {
+  return gcd(BigInt(numerator), BigInt(denominator)) === 1n;
 }
 
 /**
@@ -165,18 +191,19 @@ function pair(value: unknown, where: string): Pair {
 }
 
 /**
- * The rate `value`, a pair of 32-bit integers, neither 0.
+ * The rate `value`, as `visual_core::ImageRate::new` accepts one: a reduced fraction of images
+ * a second, from 1 to {@link MAX_PER_SECOND}.
  * @param value The value read.
  * @param where Where it is, for the errors.
  * @returns The rate's terms.
- * @throws {Error} As {@link pair} does, and when a term is 0.
+ * @throws {Error} As {@link pair} does, and when a term is 0, the fraction is not reduced, or the rate is outside 1 to {@link MAX_PER_SECOND} a second.
  */
 function rate(value: unknown, where: string): Pair {
-  const read = pair(value, where);
-  if (read[0] === 0 || read[1] === 0) {
-    throw new Error(`test-matrix.json: ${where} has a term of 0`);
+  const [numerator, denominator] = pair(value, where);
+  if (denominator === 0 || numerator < denominator || numerator > denominator * MAX_PER_SECOND || !reduced(numerator, denominator)) {
+    throw new Error(`test-matrix.json: ${where} is no reduced rate from 1 to ${String(MAX_PER_SECOND)} images a second`);
   }
-  return read;
+  return [numerator, denominator];
 }
 
 /**
@@ -184,12 +211,15 @@ function rate(value: unknown, where: string): Pair {
  * @param value The value read.
  * @param where Where it is, for the errors.
  * @returns The size.
- * @throws {Error} As {@link pair} does, and when a side is 0 or above {@link MAX_SIDE}.
+ * @throws {Error} As {@link pair} does, when a side is 0 or above {@link MAX_SIDE}, and when it has more than {@link MAX_PIXELS} pixels.
  */
 function size(value: unknown, where: string): Pair {
   const read = pair(value, where);
   if (read.some((side) => side === 0 || side > MAX_SIDE)) {
     throw new Error(`test-matrix.json: ${where} has a side outside 1 to ${String(MAX_SIDE)}`);
+  }
+  if (read[0] * read[1] > MAX_PIXELS) {
+    throw new Error(`test-matrix.json: ${where} has more than ${String(MAX_PIXELS)} pixels`);
   }
   return read;
 }
@@ -199,24 +229,39 @@ function size(value: unknown, where: string): Pair {
  * @param value The value read.
  * @param where Where it is, for the errors.
  * @returns The shutter's terms.
- * @throws {Error} As {@link pair} does, and when its denominator is 0 or below its numerator.
+ * @throws {Error} As {@link pair} does, and when its denominator is 0 or below its numerator, or the fraction is not reduced.
  */
 function shutter(value: unknown, where: string): Pair {
   const read = pair(value, where);
-  if (read[1] === 0 || read[0] > read[1]) {
-    throw new Error(`test-matrix.json: ${where} is no share from 0 to 1`);
+  if (read[1] === 0 || read[0] > read[1] || !reduced(read[0], read[1])) {
+    throw new Error(`test-matrix.json: ${where} is no reduced share from 0 to 1`);
   }
   return read;
+}
+
+/**
+ * The JSON text `text`, parsed.
+ * @param text The file's text.
+ * @returns Its value.
+ * @throws {Error} When it is not JSON, in the reader's own words, never the engine's.
+ */
+function parsed(text: string): unknown {
+  try {
+    const json: unknown = JSON.parse(text);
+    return json;
+  } catch {
+    throw new Error("test-matrix.json is not JSON");
+  }
 }
 
 /**
  * Reads the shared visual test matrix from its file's text.
  * @param text The file's text.
  * @returns Every key of it, read.
- * @throws {Error} When the text is not JSON, its keys are not exactly {@link MATRIX_KEYS}, or a value is not as the layout writes it.
+ * @throws {Error} When the text is not JSON, its keys are not exactly {@link MATRIX_KEYS}, a key is written twice, or a value is not as the layout writes it.
  */
 export function readVisualMatrix(text: string): VisualMatrix {
-  const json: unknown = JSON.parse(text);
+  const json = parsed(text);
   if (typeof json !== "object" || json === null || Array.isArray(json)) {
     throw new Error("test-matrix.json is not a JSON object");
   }
@@ -228,6 +273,12 @@ export function readVisualMatrix(text: string): VisualMatrix {
   if (keys.join(",") !== MATRIX_KEYS.join(",")) {
     throw new Error(`test-matrix.json: keys ${keys.join(", ")}, not exactly ${MATRIX_KEYS.join(", ")}`);
   }
+  // JSON.parse keeps the last of two equal keys: each key's quoted name occurs once in the text,
+  // since no value of the layout holds one.
+  const twice = MATRIX_KEYS.find((key) => text.split(`"${key}"`).length !== 2);
+  if (twice !== undefined) {
+    throw new Error(`test-matrix.json: the key ${twice} is written twice`);
+  }
   const read = (key: (typeof MATRIX_KEYS)[number]): unknown => Reflect.get(json, key);
   return {
     rates: list(read("image_rates"), "image_rates", rate),
@@ -237,8 +288,8 @@ export function readVisualMatrix(text: string): VisualMatrix {
     instants: list(read("instants"), "instants", (item, where) => {
       const [numerator, denominator] = two(item, where);
       const instant = { numerator: wide(numerator, NUMERATOR_BOUND - 1n, `${where}[0]`), denominator: word(denominator, `${where}[1]`) };
-      if (instant.denominator === 0) {
-        throw new Error(`test-matrix.json: ${where} has a denominator of 0`);
+      if (instant.denominator === 0 || !reduced(instant.numerator, instant.denominator)) {
+        throw new Error(`test-matrix.json: ${where} is no reduced instant with a nonzero denominator`);
       }
       return instant;
     }),

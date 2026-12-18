@@ -135,66 +135,73 @@ fn the_indices_include_the_first_and_the_last() {
     assert!(indices.contains(&u64::MAX), "last");
 }
 
-#[test]
-fn matches_the_shared_json_matrix() {
-    let json: serde_json::Value =
-        serde_json::from_str(include_str!("../../../conformance/visual/test-matrix.json"))
-            .expect("valid JSON");
-    let keys: Vec<&String> = json.as_object().expect("a JSON object").keys().collect();
-    assert_eq!(
-        keys,
-        [
-            "image_indices",
-            "image_rates",
-            "image_sizes",
-            "instants",
-            "shutters"
-        ],
-        "every key is read here"
-    );
-    assert_eq!(
-        json["shutters"],
-        serde_json::json!(SHUTTERS),
-        "same shutters"
-    );
-    // Integers wider than 32 bits as decimal strings, so that no reader rounds them, every
-    // other as a number (`spec/visual-design.md`, section 7, "The matrix's file").
-    let as_text: Vec<serde_json::Value> = INSTANTS
+/// Reads the text of `conformance/visual/test-matrix.json` (its layout: `spec/visual-design.md`,
+/// section 7, "The matrix's file"), and holds it to the matrix's constants: one JSON object of
+/// exactly the five keys, each written once, each the matrix's values as the layout writes them,
+/// integers wider than 32 bits as decimal strings and every other as a JSON integer (`serde_json`
+/// reads `1.0`, `6e1` and `-0` as floats, which equal no integer).
+///
+/// # Errors
+///
+/// Names the first part that differs: the text is not JSON, its keys are not the five, a key is
+/// written twice (each key's quoted name occurs once in the text, since no value of the layout
+/// holds one), or a key's values are not the matrix's.
+fn read_visual_matrix(text: &str) -> Result<(), String> {
+    // The file's keys, sorted, each with the matrix's values as the layout writes them: integers
+    // wider than 32 bits as decimal strings, so that no reader rounds them, every other as a
+    // number.
+    let instants: Vec<serde_json::Value> = INSTANTS
         .iter()
         .map(|(numerator, denominator)| serde_json::json!([numerator.to_string(), denominator]))
         .collect();
-    assert_eq!(
-        json["instants"],
-        serde_json::json!(as_text),
-        "same instants"
-    );
-    assert_eq!(
-        json["image_rates"],
-        serde_json::json!(IMAGE_RATES),
-        "same rates"
-    );
-    assert_eq!(
-        json["image_sizes"],
-        serde_json::json!(IMAGE_SIZES),
-        "same sizes"
-    );
     let indices: Vec<String> = IMAGE_INDICES.iter().map(ToString::to_string).collect();
+    let expected = [
+        ("image_indices", serde_json::json!(indices)),
+        ("image_rates", serde_json::json!(IMAGE_RATES)),
+        ("image_sizes", serde_json::json!(IMAGE_SIZES)),
+        ("instants", serde_json::json!(instants)),
+        ("shutters", serde_json::json!(SHUTTERS)),
+    ];
+    let names: Vec<&str> = expected.iter().map(|&(key, _)| key).collect();
+    let json: serde_json::Value = serde_json::from_str(text).map_err(|_| "not JSON".to_owned())?;
+    let keys: Vec<&str> = json
+        .as_object()
+        .ok_or_else(|| "not a JSON object".to_owned())?
+        .keys()
+        .map(String::as_str)
+        .collect();
+    if keys != names {
+        return Err(format!("keys {keys:?}"));
+    }
+    let twice: Vec<&str> = names
+        .into_iter()
+        .filter(|key| text.matches(&format!("\"{key}\"")).count() != 1)
+        .collect();
+    if !twice.is_empty() {
+        return Err(format!("written twice: {twice:?}"));
+    }
+    match expected.iter().find(|(key, values)| json[*key] != *values) {
+        Some((key, _)) => Err(format!("{key} is not the matrix's")),
+        None => Ok(()),
+    }
+}
+
+#[test]
+fn matches_the_shared_json_matrix() {
     assert_eq!(
-        json["image_indices"],
-        serde_json::json!(indices),
-        "same indices, as decimal strings"
+        read_visual_matrix(include_str!("../../../conformance/visual/test-matrix.json")),
+        Ok(())
     );
 }
 
 #[test]
 fn refuses_every_document_of_the_shared_refusal_corpus() {
     // The spec's refusals (`spec/visual-design.md`, section 7), which `@poyetik/visual-wasm`'s
-    // reader refuses each with its reason: this reader holds the file equal to the matrix's
-    // constants, so it refuses every document that does not parse to the real file's values,
-    // a number written `1e0`, `1.0` or `-0` included (serde_json reads them as floats).
-    let real: serde_json::Value =
-        serde_json::from_str(include_str!("../../../conformance/visual/test-matrix.json"))
-            .expect("valid JSON");
+    // reader refuses each with its reason: each is one edit of the real file's text, of a part
+    // that occurs once in it, so that the reader refuses it for the edit's own flaw; the
+    // unedited file is read (the control, in `matches_the_shared_json_matrix` too).
+    let real = include_str!("../../../conformance/visual/test-matrix.json");
+    assert_eq!(read_visual_matrix(real), Ok(()), "the real file read");
     let spec = include_str!("../../../spec/visual-design.md");
     let block = spec
         .split_once("**The matrix's refusals**")
@@ -205,26 +212,46 @@ fn refuses_every_document_of_the_shared_refusal_corpus() {
     let corpus: serde_json::Value = serde_json::from_str(block).expect("valid JSON");
     let refusals = corpus["refusals"].as_array().expect("a list of refusals");
     assert!(refusals.len() >= 30, "the corpus read");
-    let accepted: Vec<&str> = refusals
+    let accepted: Vec<String> = refusals
         .iter()
-        .map(|refusal| refusal["text"].as_str().expect("a document's text"))
-        .filter(|text| {
-            serde_json::from_str::<serde_json::Value>(text)
-                .ok()
-                .as_ref()
-                == Some(&real)
+        .map(|refusal| {
+            let from = refusal["from"].as_str().expect("the part edited");
+            let to = refusal["to"].as_str().expect("its replacement");
+            assert_eq!(real.matches(from).count(), 1, "{from} occurs once");
+            real.replacen(from, to, 1)
         })
+        .filter(|text| read_visual_matrix(text).is_ok())
         .collect();
-    assert_eq!(accepted, Vec::<&str>::new(), "every document refused");
-    // A positive control: the real file, written in another layout, is accepted.
-    let relaid = serde_json::to_string_pretty(&real).expect("a value writes");
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&relaid)
-            .ok()
-            .as_ref(),
-        Some(&real),
-        "the real file read back"
-    );
+    assert_eq!(accepted, Vec::<String>::new(), "every document refused");
+}
+
+#[test]
+fn names_each_part_the_matrix_reader_refuses() {
+    let real = include_str!("../../../conformance/visual/test-matrix.json");
+    let shutters = "  \"shutters\": [[0, 1], [1, 2], [1, 1], [1, 3]],\n";
+    assert_eq!(real.matches(shutters).count(), 1, "the shutters' line");
+    for (text, refusal) in [
+        ("{".to_owned(), "not JSON".to_owned()),
+        ("[]".to_owned(), "not a JSON object".to_owned()),
+        (
+            real.replacen(shutters, "", 1),
+            r#"keys ["image_indices", "image_rates", "image_sizes", "instants"]"#.to_owned(),
+        ),
+        (
+            real.replacen(shutters, &format!("{shutters}{shutters}"), 1),
+            r#"written twice: ["shutters"]"#.to_owned(),
+        ),
+        (
+            real.replacen("[25, 1]", "[25, 1.0]", 1),
+            "image_rates is not the matrix's".to_owned(),
+        ),
+        (
+            real.replacen("[[0, 1], [1, 2]", "[[-0, 1], [1, 2]", 1),
+            "shutters is not the matrix's".to_owned(),
+        ),
+    ] {
+        assert_eq!(read_visual_matrix(&text), Err(refusal), "{text}");
+    }
 }
 
 #[test]

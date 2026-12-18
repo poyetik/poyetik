@@ -85,132 +85,177 @@ Within a cycle the left edge advances by `⌊max(W − s, 0) × q b / (p a)⌋` 
 
 **Decision.** The visual library is split like the audio library: `visual-core` (the contract, images, exact time, the reference renderer), `visual-boxes` (the boxes), `visual-hash` (the image hash), `visual-host` (the safe square a host shows, which a C interface forwards to) and `visual-testkit` (the laws). Every visual box passes the **visual box laws** of `visual-testkit` at every image rate, size and index of the shared visual test matrix (`conformance/visual/test-matrix.json`), then at the random cases `RANDOM_CASES` counts (in `visual-testkit`'s laws), from a fixed seed (a rate of any terms, a size up to 64 pixels a side, two to eight indices, their edges often, a shutter and an instant, the instant rendered under the drawn shutter as in the live context), so that a box right only at the values of the matrix is caught: determinism (two fresh instances give the same bits), history (an instance that rendered the images before one gives the bits a fresh instance renders alone there), random access (an instance that rendered the other images first, in reverse order or jumping between both ends of the matrix, each twice in a row, gives the same bits), size change (an instance that rendered every other size of the matrix first gives the same bits, and traces the points of every size the same way), overwrite (rendering overwrites every value), finite values (no NaN or infinity, no subnormal value and no -0, alpha within [0, 1]), no heap operation while rendering (in every pass), a pure trace, the temporal support (an image's instant renders and traces alike under every shutter of the matrix and at another of its rates, the box rendering its instant alone, section 11), and any instant (instants on no image grid, to the largest terms, render and trace as an image's do). The matrix also holds those shutters and instants. Each law is proven to catch a box that breaks it, and each dimension of the matrix to matter (a box broken only at its last rate, width or height is caught), as the random cases are (a box broken only at a rate, a size or an index the matrix does not hold is caught). Every box calls the laws in its own tests: a convention, reviewed, until the registry of section 15 lists the visual boxes, as the audio boxes' does (#35 step 23).
 
-**The matrix's file.** `conformance/visual/test-matrix.json` is one JSON object of exactly five keys, each a list: `image_rates`, `image_sizes` and `shutters`, pairs of integers (numerator then denominator, or width then height); `image_indices`, the image indices; `instants`, pairs of a numerator and a denominator. An integer whose type is wider than 32 bits (an image index, an instant's numerator) is a decimal string, with no sign and no leading zero, so that no reader rounds it past 2^53; every other integer is a JSON number. Its readers are `visual-testkit`'s test `matches_the_shared_json_matrix` and `@poyetik/visual-wasm`'s `ts/testing/visual-matrix.ts`, each refusing a key it does not read. Both refuse every document of the refusals below, each given with the TypeScript reader's reason: a key other than the five or one missing; a number written otherwise than as a decimal integer (`1e0`, `1.0`, `-0`, `-1`); a wide integer written otherwise than as a decimal string, or past its bound (2^64 − 1 for an index, 2^96 − 1 for a numerator); another integer past 2^32 − 1 or written as a string; a rate with a term of 0; a size with a side outside 1 to 16 384; a shutter outside 0 to 1; an instant over 0; a pair of another length; a key that is no list. The Rust reader holds the file equal to the matrix's constants, so it refuses every document that does not parse to them; its test `refuses_every_document_of_the_shared_refusal_corpus` reads the same corpus.
+**The matrix's file.** `conformance/visual/test-matrix.json` is one JSON object of exactly five keys, each a list: `image_rates`, `image_sizes` and `shutters`, pairs of integers (numerator then denominator, or width then height); `image_indices`, the image indices; `instants`, pairs of a numerator and a denominator. An integer whose type is wider than 32 bits (an image index, an instant's numerator) is a decimal string, with no sign and no leading zero, so that no reader rounds it past 2^53; every other integer is a JSON number. Its readers are `visual-testkit`'s `read_visual_matrix` (in its matrix tests, which `matches_the_shared_json_matrix` runs on the file) and `@poyetik/visual-wasm`'s `ts/testing/visual-matrix.ts`, each refusing a key it does not read and a key written twice. Both refuse every document of the refusals below, each given with the TypeScript reader's reason: a key other than the five or one missing; a number written otherwise than as a decimal integer (`1e0`, `1.0`, `-0`, `-1`); a wide integer written otherwise than as a decimal string, or past its bound (2^64 − 1 for an index, 2^96 − 1 for a numerator); another integer past 2^32 − 1 or written as a string; a text that is not JSON; a key written twice; a rate that is no reduced fraction from 1 to 1000 images a second; a size with a side outside 1 to 16 384, or of more than 2^25 pixels; a shutter that is no reduced share from 0 to 1; an instant that is no reduced fraction, or with a denominator of 0; a pair of another length; a key that is no list. Each refusal is one edit of the real file's text, of a part that occurs once in it, so that it is refused for that edit's own flaw, and both readers' tests read the unedited file as the control: the TypeScript reader refuses each with the reason given, and the Rust reader, which holds the file equal to the matrix's constants (a number written `1.0`, `6e1` or `-0` reads as a float, equal to no integer), refuses each in its test `refuses_every_document_of_the_shared_refusal_corpus`, which fails when the reader accepts one.
 
-**The matrix's refusals**, the one corpus both readers' tests read (the first block of `json` after this line):
+**The matrix's refusals**, the one corpus both readers' tests read (the first block of `json` after this line), each an edit of `conformance/visual/test-matrix.json`'s text: `from`, a part that occurs once in it, replaced by `to`:
 
 ```json
 {
   "refusals": [
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]], \"durations\": []}",
-      "reason": "test-matrix.json: keys durations, image_indices, image_rates, image_sizes, instants, shutters, not exactly image_indices, image_rates, image_sizes, instants, shutters"
+      "from": "[[1, 1], [24000",
+      "to": "[[1, 1],, [24000",
+      "reason": "test-matrix.json is not JSON"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"18446744073709551615\"], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: keys image_indices, image_rates, image_sizes, instants, not exactly image_indices, image_rates, image_sizes, instants, shutters"
+      "from": "[144, 1]",
+      "to": "[144, 01]",
+      "reason": "test-matrix.json is not JSON"
     },
     {
-      "text": "[]",
-      "reason": "test-matrix.json is not a JSON object"
-    },
-    {
-      "text": "{\"image_rates\": [[60, 1e0]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: the number 1e0 is not written as a decimal integer"
-    },
-    {
-      "text": "{\"image_rates\": [[60, 1.0]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
+      "from": "[25, 1]",
+      "to": "[25, 1.0]",
       "reason": "test-matrix.json: the number 1.0 is not written as a decimal integer"
     },
     {
-      "text": "{\"image_rates\": [[60, -0]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
+      "from": "[60, 1]",
+      "to": "[6e1, 1]",
+      "reason": "test-matrix.json: the number 6e1 is not written as a decimal integer"
+    },
+    {
+      "from": "[[0, 1], [1, 2]",
+      "to": "[[-0, 1], [1, 2]",
       "reason": "test-matrix.json: the number -0 is not written as a decimal integer"
     },
     {
-      "text": "{\"image_rates\": [[60, -1]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: the number -1 is not written as a decimal integer"
+      "from": "[17, 9]",
+      "to": "[17, -9]",
+      "reason": "test-matrix.json: the number -9 is not written as a decimal integer"
     },
     {
-      "text": "{\"image_rates\": [[60, 60e0]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: the number 60e0 is not written as a decimal integer"
+      "from": "  \"shutters\": [[0, 1], [1, 2], [1, 1], [1, 3]],\n",
+      "to": "  \"shutters\": [[0, 1], [1, 2], [1, 1], [1, 3]],\n  \"shutters\": [[0, 1], [1, 2], [1, 1], [1, 3]],\n",
+      "reason": "test-matrix.json: the key shutters is written twice"
     },
     {
-      "text": "{\"image_rates\": [[60, 1E1]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: the number 1E1 is not written as a decimal integer"
+      "from": "  \"shutters\": [[0, 1], [1, 2], [1, 1], [1, 3]],\n",
+      "to": "",
+      "reason": "test-matrix.json: keys image_indices, image_rates, image_sizes, instants, not exactly image_indices, image_rates, image_sizes, instants, shutters"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[2, 3]], \"image_indices\": [7], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: image_indices[0] is not a decimal string"
+      "from": "  \"shutters\": [[0, 1], [1, 2], [1, 1], [1, 3]],\n",
+      "to": "  \"shutters\": [[0, 1], [1, 2], [1, 1], [1, 3]],\n  \"durations\": [],\n",
+      "reason": "test-matrix.json: keys durations, image_indices, image_rates, image_sizes, instants, shutters, not exactly image_indices, image_rates, image_sizes, instants, shutters"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"-1\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: image_indices[0] is not a decimal string"
+      "from": "[[1, 1], [24000, 1001], [25, 1], [30000, 1001], [60, 1], [144, 1], [1000, 1]]",
+      "to": "1",
+      "reason": "test-matrix.json: image_rates is not a list"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"+1\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: image_indices[0] is not a decimal string"
+      "from": "[[1, 1], [24000",
+      "to": "[[0, 1], [24000",
+      "reason": "test-matrix.json: image_rates[0] is no reduced rate from 1 to 1000 images a second"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"01\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: image_indices[0] is not a decimal string"
+      "from": "[24000, 1001]",
+      "to": "[24000]",
+      "reason": "test-matrix.json: image_rates[1] is not a pair"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"1.5\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: image_indices[0] is not a decimal string"
+      "from": "[25, 1]",
+      "to": "[50, 2]",
+      "reason": "test-matrix.json: image_rates[2] is no reduced rate from 1 to 1000 images a second"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"1e3\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: image_indices[0] is not a decimal string"
+      "from": "[30000, 1001]",
+      "to": "[30000, 30001]",
+      "reason": "test-matrix.json: image_rates[3] is no reduced rate from 1 to 1000 images a second"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[2, 3]], \"image_indices\": [\" 1\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: image_indices[0] is not a decimal string"
+      "from": "[60, 1]",
+      "to": "[60, 0]",
+      "reason": "test-matrix.json: image_rates[4] is no reduced rate from 1 to 1000 images a second"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: image_indices[0] is not a decimal string"
+      "from": "[144, 1]",
+      "to": "[4294967296, 1]",
+      "reason": "test-matrix.json: image_rates[5][0] is not a 32-bit unsigned integer"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"18446744073709551616\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: image_indices[0] is above 18446744073709551615"
+      "from": "[1000, 1]",
+      "to": "[1001, 1]",
+      "reason": "test-matrix.json: image_rates[6] is no reduced rate from 1 to 1000 images a second"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950336\", 1]]}",
-      "reason": "test-matrix.json: instants[0][0] is above 79228162514264337593543950335"
+      "from": "[2, 3]",
+      "to": "[2, \"3\"]",
+      "reason": "test-matrix.json: image_sizes[1][1] is not a 32-bit unsigned integer"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[2, 4294967296]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: image_sizes[0][1] is not a 32-bit unsigned integer"
+      "from": "[17, 9]",
+      "to": "[17, 0]",
+      "reason": "test-matrix.json: image_sizes[2] has a side outside 1 to 16384"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[2, \"3\"]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: image_sizes[0][1] is not a 32-bit unsigned integer"
+      "from": "[64, 36]",
+      "to": "[8192, 8192]",
+      "reason": "test-matrix.json: image_sizes[3] has more than 33554432 pixels"
     },
     {
-      "text": "{\"image_rates\": [[0, 1]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: image_rates[0] has a term of 0"
+      "from": "[1, 16384]",
+      "to": "[1, 16385]",
+      "reason": "test-matrix.json: image_sizes[4] has a side outside 1 to 16384"
     },
     {
-      "text": "{\"image_rates\": [[60, 0]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: image_rates[0] has a term of 0"
+      "from": "\"2\", \"59\"",
+      "to": "\"+2\", \"59\"",
+      "reason": "test-matrix.json: image_indices[2] is not a decimal string"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[0, 3]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: image_sizes[0] has a side outside 1 to 16384"
+      "from": "\"59\"",
+      "to": "59",
+      "reason": "test-matrix.json: image_indices[3] is not a decimal string"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[16385, 3]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: image_sizes[0] has a side outside 1 to 16384"
+      "from": "\"1000000\"",
+      "to": "\"01000000\"",
+      "reason": "test-matrix.json: image_indices[4] is not a decimal string"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": [[1, 0]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: shutters[0] is no share from 0 to 1"
+      "from": "\"18446744073709551615\"",
+      "to": "\"18446744073709551616\"",
+      "reason": "test-matrix.json: image_indices[5] is above 18446744073709551615"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": [[3, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: shutters[0] is no share from 0 to 1"
+      "from": "[[0, 1], [1, 2]",
+      "to": "[[0, 0], [1, 2]",
+      "reason": "test-matrix.json: shutters[0] is no reduced share from 0 to 1"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": [[1, 2]], \"instants\": [[\"1\", 0]]}",
-      "reason": "test-matrix.json: instants[0] has a denominator of 0"
+      "from": "[1, 2]",
+      "to": "[2, 1]",
+      "reason": "test-matrix.json: shutters[1] is no reduced share from 0 to 1"
     },
     {
-      "text": "{\"image_rates\": [[60]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": [[1, 2]], \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: image_rates[0] is not a pair"
+      "from": "[1, 3]",
+      "to": "[2, 6]",
+      "reason": "test-matrix.json: shutters[3] is no reduced share from 0 to 1"
     },
     {
-      "text": "{\"image_rates\": [[60, 1]], \"image_sizes\": [[2, 3]], \"image_indices\": [\"18446744073709551615\"], \"shutters\": {}, \"instants\": [[\"79228162514264337593543950335\", 4294967295]]}",
-      "reason": "test-matrix.json: shutters is not a list"
+      "from": "[\"1\", 7]",
+      "to": "[1, 7]",
+      "reason": "test-matrix.json: instants[0][0] is not a decimal string"
+    },
+    {
+      "from": "[\"1\", 7]",
+      "to": "[\"1\", 0]",
+      "reason": "test-matrix.json: instants[0] is no reduced instant with a nonzero denominator"
+    },
+    {
+      "from": "[\"79228162514264337593543950334\", 7]",
+      "to": "[\"79228162514264337593543950336\", 7]",
+      "reason": "test-matrix.json: instants[1][0] is above 79228162514264337593543950335"
+    },
+    {
+      "from": "[\"1\", 4294967295]",
+      "to": "[\"3\", 4294967295]",
+      "reason": "test-matrix.json: instants[3] is no reduced instant with a nonzero denominator"
+    },
+    {
+      "from": "999983]",
+      "to": "4294967296]",
+      "reason": "test-matrix.json: instants[4][1] is not a 32-bit unsigned integer"
     }
   ]
 }
