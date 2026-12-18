@@ -78,8 +78,8 @@ pub use commit_citations::{
 };
 pub use commits::{
     CI_MARKER, CI_MARKER_EXEMPT, CI_PARTS_MARKER, COMMIT_HEADER_MAX, COMMIT_SCOPE_EXTRAS,
-    COMMIT_TYPES, SCOPES_SINCE, ci_marker, ci_outputs, ci_parts, ci_parts_marker, commit_msg_gate,
-    commit_scopes, matrix_parts, named_parts,
+    COMMIT_TYPES, SCOPES_SINCE, SKIP_MARKER_EXEMPT, ci_marker, ci_outputs, ci_parts,
+    ci_parts_marker, commit_msg_gate, commit_scopes, matrix_parts, named_parts, skip_marker,
 };
 pub use conflicts::{GIT_ATTRIBUTES, MARKER_SIZE, binary_suffixes, conflict_marker_gate};
 pub use constructors::delegating_new_gate;

@@ -1786,7 +1786,9 @@ fn checks_the_pins_in_the_history_of_main() {
         "fed4560000000000000000000000000000000000\n\
              a6614dfa18a3b69634f7f581f711d3f509bb5115\n\
              431b8a141a99759fb5c2a5adefd4fc551c43276c\n\
-             ee04972235e158a000f4eec8a317cd5323a38944\n"
+             ee04972235e158a000f4eec8a317cd5323a38944\n\
+             a176a87156db34f2e08faa3b116868286907dfcf\n\
+             d05cf12df5b2bf72f466cf1a98076688377bba25\n"
             .to_owned(),
     );
     assert!(listed.is_some(), "the passing fake lists the pins");

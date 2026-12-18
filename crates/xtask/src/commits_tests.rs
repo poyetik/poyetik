@@ -221,6 +221,76 @@ fn confines_the_ci_marker_to_a_line_of_its_own() {
     );
 }
 
+#[test]
+fn refuses_github_s_skip_markers_in_any_case() {
+    // Finding A11 of the fifth catch-up review of xtask and CI: a skip marker GitHub documents
+    // passed both hooks, and in a pull request's last commit it skips the full check.
+    let refused = |marker: &str| {
+        format!(
+            "invalid commit message: it holds {marker}, with which GitHub skips the workflow \
+             runs of its commit, a pull request's full check included; reword it"
+        )
+    };
+    for (message, marker) in [
+        ("docs: x\n\nDone. [skip ci]\n", "[skip ci]"),
+        ("docs: x\n\n[SKIP CI]\n", "[skip ci]"),
+        ("docs: [no ci] x\n", "[no ci]"),
+        ("docs: x\n\n[No Ci]\n", "[no ci]"),
+        ("docs: x\n\n[skip actions]\n", "[skip actions]"),
+        ("docs: x\n\n[Skip Actions]\n", "[skip actions]"),
+        ("docs: x\n\n[actions skip]\n", "[actions skip]"),
+        ("docs: x\n\n[ACTIONS SKIP]\n", "[actions skip]"),
+        ("docs: x\n\n\nskip-checks: true\n", "skip-checks: true"),
+        ("docs: x\n\n\nskip-checks:true\n", "skip-checks: true"),
+        ("docs: x\n\n\n  Skip-Checks: TRUE\n", "skip-checks: true"),
+    ] {
+        assert_eq!(
+            commit_msg_gate(message).map_err(|failure| failure.summary),
+            Err(refused(marker)),
+            "{message:?}"
+        );
+    }
+    // `[ci skip]` holds the opening of a CI marker, whose rule refuses it first.
+    assert_eq!(
+        commit_msg_gate("docs: x\n\n[ci skip]\n").map_err(|failure| failure.summary),
+        Err(
+            "invalid commit message: [ci] asks CI to run, and `[ci <part> <part>…]` some parts \
+             of it (in the order the list gives, the final part apart (see: cargo xtask list \
+             --full --parts)); write one alone on a line, or none at all"
+                .to_owned()
+        ),
+        "[ci skip]"
+    );
+    for message in [
+        "docs: skip the slow tests in CI\n\nThe check may skip a step; no skip-checks here.\n",
+        "docs: x\n\n# [skip ci] in a comment git strips\n",
+    ] {
+        assert_eq!(commit_msg_gate(message), Ok(()), "{message:?}");
+    }
+    let record = |hash: &str, message: &str| format!("\u{1e}{hash}\u{1f}{message}");
+    let sentence = "docs: x\n\nWrite [skip ci] in the last commit, on request.\n";
+    assert_eq!(
+        crate::history_gate(
+            &record("1111111111111111111111111111111111111111", sentence),
+            "",
+            ""
+        )
+        .map_err(|failure| failure.summary),
+        Err(format!(
+            "the history breaks the commit rules: commit 1111111: {}",
+            refused("[skip ci]")
+        )),
+        "the history refuses it too"
+    );
+    for hash in crate::SKIP_MARKER_EXEMPT {
+        assert_eq!(
+            crate::history_gate(&record(hash, sentence), "", ""),
+            Ok(()),
+            "except the published commits that predate the rule"
+        );
+    }
+}
+
 /// The parts named by `names`, separated by spaces, as the matrix names them.
 fn parts_named(names: &str) -> Vec<crate::Part> {
     names

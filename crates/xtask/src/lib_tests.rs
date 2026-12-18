@@ -2752,7 +2752,7 @@ pub(crate) const MAIN_BASE: (&str, &str) = (
 
 /// The commits the history gate is pinned to, written out, each beside the name of the
 /// constant that holds it.
-pub(crate) const PINS: [(&str, &str); 5] = [
+pub(crate) const PINS: [(&str, &str); 7] = [
     ("SCOPES_SINCE", "8ff0722ec0273e176d23865891563e8bbe8a1c41"),
     (
         "CHANGELOG_SINCE",
@@ -2767,6 +2767,14 @@ pub(crate) const PINS: [(&str, &str); 5] = [
         "CI_MARKER_EXEMPT",
         "431b8a141a99759fb5c2a5adefd4fc551c43276c",
     ),
+    (
+        "SKIP_MARKER_EXEMPT",
+        "d05cf12df5b2bf72f466cf1a98076688377bba25",
+    ),
+    (
+        "SKIP_MARKER_EXEMPT",
+        "a176a87156db34f2e08faa3b116868286907dfcf",
+    ),
 ];
 
 /// How the fake lists the history of [`MAIN_BASE`], and what it answers: a commit of its
@@ -2777,7 +2785,9 @@ pub(crate) const PINS_LISTED: (&str, &str) = (
      8ff0722ec0273e176d23865891563e8bbe8a1c41\n\
      431b8a141a99759fb5c2a5adefd4fc551c43276c\n\
      a6614dfa18a3b69634f7f581f711d3f509bb5115\n\
-     ee04972235e158a000f4eec8a317cd5323a38944\n",
+     ee04972235e158a000f4eec8a317cd5323a38944\n\
+     a176a87156db34f2e08faa3b116868286907dfcf\n\
+     d05cf12df5b2bf72f466cf1a98076688377bba25\n",
 );
 
 /// How the fake lists the record of the conformance references at the base of the

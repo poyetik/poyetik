@@ -88,7 +88,9 @@ pub fn commit_msg_gate(message: &str) -> Result<(), Failure> {
         .collect();
     let text = text.join("\n");
     conventional(&text, true)?;
-    ci_marker(&text).map_or(Ok(()), |problem| Err(Failure::from(problem)))
+    ci_marker(&text)
+        .or_else(|| skip_marker(&text))
+        .map_or(Ok(()), |problem| Err(Failure::from(problem)))
 }
 
 /// The marker asking CI to run on a push: the workflow runs the check when the last
@@ -102,6 +104,52 @@ pub const CI_PARTS_MARKER: &str = "[ci ";
 /// Commits published before the marker was confined to a line of its own, whose message
 /// names it in a sentence: their history is not rewritten.
 pub const CI_MARKER_EXEMPT: [&str; 1] = ["431b8a141a99759fb5c2a5adefd4fc551c43276c"];
+
+/// Commits published before GitHub's skip markers were refused, whose message names one in
+/// a sentence ([`skip_marker`]): their history is not rewritten.
+pub const SKIP_MARKER_EXEMPT: [&str; 2] = [
+    "d05cf12df5b2bf72f466cf1a98076688377bba25",
+    "a176a87156db34f2e08faa3b116868286907dfcf",
+];
+
+/// The markers with which GitHub skips the workflow runs a commit would start, `[ci skip]`
+/// apart, which [`ci_marker`] refuses as a CI marker.
+///
+/// As GitHub's page "Skipping workflow runs" lists them
+/// (<https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs>, read
+/// on 2026-12-18).
+const SKIP_MARKERS: [&str; 4] = ["[skip ci]", "[no ci]", "[skip actions]", "[actions skip]"];
+
+/// The trailer with which GitHub skips the workflow runs of a commit, which that page writes
+/// `skip-checks:true` or `skip-checks: true`: a line opening with this, in any case.
+const SKIP_TRAILER: &str = "skip-checks:";
+
+/// Why `message` holds one of GitHub's skip markers, if it does.
+///
+/// A marker its page "Skipping workflow runs" lists (`SKIP_MARKERS`) anywhere, or a line
+/// opening with its trailer, `skip-checks:` (`SKIP_TRAILER`), each read in any case, since
+/// the page does not say GitHub's matching is case-sensitive.
+///
+/// In the last commit of a pull request, such a marker skips its run of the full check,
+/// which the merge rests on; on a push, the run a `[ci]` asks for. No honest commit needs
+/// one, so the message is refused, never read as asking nothing.
+#[must_use]
+pub fn skip_marker(message: &str) -> Option<String> {
+    let lowered = message.to_lowercase();
+    let marker = SKIP_MARKERS
+        .into_iter()
+        .find(|marker| lowered.contains(marker))
+        .or_else(|| {
+            lowered
+                .lines()
+                .any(|line| line.trim_start().starts_with(SKIP_TRAILER))
+                .then_some("skip-checks: true")
+        })?;
+    Some(format!(
+        "invalid commit message: it holds {marker}, with which GitHub skips the workflow runs \
+         of its commit, a pull request's full check included; reword it"
+    ))
+}
 
 /// The parts the workflow's matrix can run: every part of the full check but the final
 /// one, which runs only after all of them ([`workflow_text`](crate::workflow::workflow_text)).
