@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The crate of each shipped WebAssembly module is held to declare its library as both kinds of crate, `crate-type = ["cdylib", "rlib"]` under `[lib]`, the one form read, every other line naming a crate type refused and quoted (`module_crate_types_gate`, a gate of the membership step): the zero tests gate reads the IR of each crate of a module, which holds only while cargo builds them without LTO, as it builds a crate of both kinds, and a dated comment alone held that.
 - `EntryForm`, the form a register's lines open with (a source's path or a function's key), and `NAMED_REGISTERS`, the registers whose reasons `register_names_gate` reads, each with its form.
 
 ### Changed
@@ -21,7 +22,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The crate of each shipped WebAssembly module is held to declare its library as both kinds of crate, `crate-type = ["cdylib", "rlib"]` under `[lib]`, the one form read (`module_crate_types_gate`): the zero tests gate reads the IR of each crate of a module, which holds only while cargo builds them without LTO, as it builds a crate of both kinds, and a dated comment alone held that.
 - The reasons of `float-zero-tests.txt` are held to name what exists by `register_names_gate`, beside those of the other registers `NAMED_REGISTERS` lists: a test, a function or a file a reason cites and the tree lost was refused by no gate; its lines are read by the zero tests gate's one reader, its keys name functions, so a path its reasons cite is read from the root, and a path of names a reason quotes is another review's whole key, never its own, or names the tracked code holds.
 - A constrained comparison of the shipped modules' IR (`llvm.experimental.constrained.fcmp`, `fcmps`) is refused by `zero_tests_gate` as a form it does not read, like every `fcmp` it cannot read, where every comparison but the instruction followed by a space went unread; a name holding the letters (`@fcmp_helper`) is no comparison.
 - A failed optimized test build of the host-mode laws (`optimized_step`), or a failed fused test build of the math layer, keeps every line libtest wrote on stdout as its details, the test that failed and its message included, cargo's JSON messages apart, then every line of its error output, which names a test program stopped by a signal: it kept the reason of its error output alone, which names no test.

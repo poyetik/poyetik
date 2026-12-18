@@ -549,6 +549,98 @@ fn module_manifest(crate_types: &str) -> String {
     )
 }
 
+/// A line a manifest is refused at (none: the manifest itself), and what it says.
+type Refusal = (Option<usize>, String);
+
+/// The manifests of a module's crate that declare its crate types in another form than
+/// `one`, the one line, each with the lines refused and what each says (none: the manifest
+/// itself).
+fn other_crate_type_forms(one: &str) -> Vec<(String, Vec<Refusal>)> {
+    // The line of `module_manifest` that holds its crate types.
+    let at = Some(6);
+    let other = |line: &str| format!("`{line}` names a crate type in another form");
+    vec![
+        (
+            module_manifest("crate-type = [\"cdylib\"]"),
+            vec![(at, other("crate-type = [\"cdylib\"]"))],
+        ),
+        (
+            module_manifest("crate-type = [\"rlib\", \"cdylib\"]"),
+            vec![(at, other("crate-type = [\"rlib\", \"cdylib\"]"))],
+        ),
+        (
+            module_manifest("crate_type = [\"cdylib\", \"rlib\"]"),
+            vec![(at, other("crate_type = [\"cdylib\", \"rlib\"]"))],
+        ),
+        (
+            module_manifest("\"crate-type\" = [\"cdylib\", \"rlib\"]"),
+            vec![(at, other("\"crate-type\" = [\"cdylib\", \"rlib\"]"))],
+        ),
+        (
+            module_manifest("crate-type=[\"cdylib\",\"rlib\"]"),
+            vec![(at, other("crate-type=[\"cdylib\",\"rlib\"]"))],
+        ),
+        (
+            module_manifest("crate-type = [\"cdylib\", \"rlib\"] # both"),
+            vec![(at, other("crate-type = [\"cdylib\", \"rlib\"] # both"))],
+        ),
+        (
+            module_manifest("crate-type = [\n    \"cdylib\",\n    \"rlib\",\n]"),
+            vec![(at, other("crate-type = ["))],
+        ),
+        (
+            module_manifest(&format!("# {one} below\n{one}")),
+            vec![(at, other(&format!("# {one} below")))],
+        ),
+        (
+            module_manifest(&format!("{one}\n{one}")),
+            vec![(Some(7), "the crate types declared again".to_owned())],
+        ),
+        (
+            format!(
+                "{}lib.crate-type = [\"cdylib\", \"rlib\"]\n",
+                module_manifest("")
+            ),
+            vec![(Some(9), other("lib.crate-type = [\"cdylib\", \"rlib\"]"))],
+        ),
+        (
+            format!(
+                "lib.crate-type = [\"cdylib\", \"rlib\"]\n{}",
+                module_manifest("")
+            ),
+            vec![(Some(1), other("lib.crate-type = [\"cdylib\", \"rlib\"]"))],
+        ),
+        (
+            format!("lib = {{ {one} }}\n[package]\nname = \"m\"\n"),
+            vec![(Some(1), other(&format!("lib = {{ {one} }}")))],
+        ),
+        (
+            format!("[package]\nname = \"m\"\n\n[dependencies]\n{one}\n"),
+            vec![(Some(5), other(one))],
+        ),
+        (
+            format!("[package]\nname = \"m\"\n\n[[lib]]\n{one}\n"),
+            vec![(Some(5), other(one))],
+        ),
+        (
+            format!("[package]\nname = \"m\"\n\n[ lib ]\n{one}\n"),
+            vec![(Some(5), other(one))],
+        ),
+        (
+            format!("[package]\nname = \"m\"\n\n[lib] # the module\n{one}\n"),
+            vec![(Some(5), other(one))],
+        ),
+        (
+            module_manifest(""),
+            vec![(None, "no crate type".to_owned())],
+        ),
+        (
+            "[package]\nname = \"m\"\n".to_owned(),
+            vec![(None, "no crate type".to_owned())],
+        ),
+    ]
+}
+
 #[test]
 fn holds_each_module_crate_to_both_kinds_of_crate() {
     // Finding A3 of the fifth catch-up review of xtask and CI: the zero tests gate reads the IR
@@ -566,16 +658,20 @@ fn holds_each_module_crate_to_both_kinds_of_crate() {
         module_crate_types_gate(&manifests(&module_manifest(one))),
         Ok(())
     );
-    let refused = |problem: &str| -> Result<(), crate::steps::Failure> {
+    // Each module's manifest refused at the lines given, each with what it says.
+    let refused = |lines: &[(Option<usize>, &str)]| -> Result<(), crate::steps::Failure> {
         let details: Vec<String> = module_packages()
             .into_iter()
-            .map(|dir| {
-                format!(
-                    "{dir}/Cargo.toml: {problem}: declare `crate-type = [\"cdylib\", \"rlib\"]` \
-                     under `[lib]`, the one form read, since the zero tests gate reads the IR of \
-                     each crate of a module, which cargo builds without LTO for a crate of both \
-                     kinds"
-                )
+            .flat_map(|dir| {
+                lines.iter().map(move |(line, problem)| {
+                    let at = line.map_or_else(String::new, |line| format!(":{line}"));
+                    format!(
+                        "{dir}/Cargo.toml{at}: {problem}: declare `crate-type = [\"cdylib\", \
+                         \"rlib\"]` under `[lib]`, the one form read, since the zero tests gate \
+                         reads the IR of each crate of a module, which cargo builds without LTO \
+                         for a crate of both kinds"
+                    )
+                })
             })
             .collect();
         Err(crate::steps::Failure {
@@ -584,48 +680,14 @@ fn holds_each_module_crate_to_both_kinds_of_crate() {
             usage: false,
         })
     };
-    for (text, problem) in [
-        (
-            module_manifest("crate-type = [\"cdylib\"]"),
-            "a crate type in another form",
-        ),
-        (
-            module_manifest("crate-type = [\"rlib\", \"cdylib\"]"),
-            "a crate type in another form",
-        ),
-        (
-            module_manifest("crate_type = [\"cdylib\", \"rlib\"]"),
-            "a crate type in another form",
-        ),
-        (
-            module_manifest("crate-type=[\"cdylib\",\"rlib\"]"),
-            "a crate type in another form",
-        ),
-        (
-            module_manifest("crate-type = [\"cdylib\", \"rlib\"] # both"),
-            "a crate type in another form",
-        ),
-        (
-            format!(
-                "{}lib.crate-type = [\"cdylib\", \"rlib\"]\n",
-                module_manifest("")
-            ),
-            "a crate type in another form",
-        ),
-        (
-            module_manifest(&format!("{one}\n{one}")),
-            "a crate type in another form",
-        ),
-        (
-            format!("[package]\nname = \"m\"\n\n[dependencies]\n{one}\n"),
-            "a crate type in another form",
-        ),
-        (module_manifest(""), "no crate type"),
-        ("[package]\nname = \"m\"\n".to_owned(), "no crate type"),
-    ] {
+    for (text, lines) in other_crate_type_forms(one) {
+        let lines: Vec<(Option<usize>, &str)> = lines
+            .iter()
+            .map(|(line, problem)| (*line, problem.as_str()))
+            .collect();
         assert_eq!(
             module_crate_types_gate(&manifests(&text)),
-            refused(problem),
+            refused(&lines),
             "{text}"
         );
     }

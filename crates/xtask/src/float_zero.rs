@@ -207,14 +207,15 @@ const MODULE_CRATE_TYPES: &str = "crate-type = [\"cdylib\", \"rlib\"]";
 /// only while no link-time optimization merges them, and cargo builds a crate of both kinds,
 /// `cdylib` and `rlib`, without the workspace's LTO (the release profile's comment in
 /// `Cargo.toml`). `manifests` are the tracked manifests, path and text. Any other line naming
-/// a crate type, in the `[lib]` table or elsewhere, another spelling of the key, a dotted
-/// key, a comment after it or another list, is refused as another form, never read as
-/// absent.
+/// a crate type, in the `[lib]` table or elsewhere (`[[lib]]`, `[ lib ]`, `[lib] # …`, an
+/// inline `lib = { … }`, a dotted key), another spelling of the key (`crate_type`, quoted), a
+/// comment after it or naming it, another list or one written on several lines, is refused
+/// as another form, quoted, never read as absent; so is the one line written twice.
 ///
 /// # Errors
 ///
-/// Returns each module's crate whose manifest is missing, declares no crate type, or declares
-/// one in another form than the one line.
+/// Returns each module's crate whose manifest is missing or declares no crate type, and each
+/// line of one that names a crate type in another form than the one line, or names it again.
 pub(crate) fn module_crate_types_gate(manifests: &[(String, String)]) -> Result<(), Failure> {
     let mut problems = Vec::new();
     for dir in module_packages() {
@@ -223,33 +224,36 @@ pub(crate) fn module_crate_types_gate(manifests: &[(String, String)]) -> Result<
             problems.push(format!("{path}: no manifest of the module's crate"));
             continue;
         };
+        let remedy = format!(
+            ": declare `{MODULE_CRATE_TYPES}` under `[lib]`, the one form read, since the zero \
+             tests gate reads the IR of each crate of a module, which cargo builds without LTO \
+             for a crate of both kinds"
+        );
         let mut table = "";
-        let (mut held, mut other) = (0_usize, false);
-        for line in text.lines() {
+        // Whether the one line was read, and whether any line names a crate type.
+        let (mut held, mut named) = (false, false);
+        for (number, line) in (1_usize..).zip(text.lines()) {
             if line.starts_with('[') {
                 table = line;
             }
-            if line.contains("crate-type") || line.contains("crate_type") {
-                if table == "[lib]" && line == MODULE_CRATE_TYPES {
-                    held = held.saturating_add(1);
-                } else {
-                    other = true;
-                }
+            if !(line.contains("crate-type") || line.contains("crate_type")) {
+                continue;
+            }
+            named = true;
+            if table == "[lib]" && line == MODULE_CRATE_TYPES && !held {
+                held = true;
+            } else if table == "[lib]" && line == MODULE_CRATE_TYPES {
+                problems.push(format!(
+                    "{path}:{number}: the crate types declared again{remedy}"
+                ));
+            } else {
+                problems.push(format!(
+                    "{path}:{number}: `{line}` names a crate type in another form{remedy}"
+                ));
             }
         }
-        let problem = if other || held > 1 {
-            Some("a crate type in another form")
-        } else if held == 0 {
-            Some("no crate type")
-        } else {
-            None
-        };
-        if let Some(problem) = problem {
-            problems.push(format!(
-                "{path}: {problem}: declare `{MODULE_CRATE_TYPES}` under `[lib]`, the one form \
-                 read, since the zero tests gate reads the IR of each crate of a module, which \
-                 cargo builds without LTO for a crate of both kinds"
-            ));
+        if !named {
+            problems.push(format!("{path}: no crate type{remedy}"));
         }
     }
     crate::steps::step_verdict(problems)

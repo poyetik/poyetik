@@ -2015,13 +2015,13 @@ fn constructor_rules() -> Vec<Rule> {
 
 /// The rules of the gates the zero tests gate rests on: the names of its register's reasons,
 /// the crate kinds of the modules' crates.
-fn zero_tests_register_rules() -> Vec<Rule> {
+fn zero_tests_footing_rules() -> Vec<Rule> {
     vec![
         (
             // Finding A3 of the fifth catch-up review of xtask and CI.
             "module_crate_types_gate",
             Action::MembershipGate,
-            "step: bindings/audio-wasm/Cargo.toml: a crate type in another form: declare `crate-type = [\"cdylib\", \"rlib\"]` under `[lib]`, the one form read, since the zero tests gate reads the IR of each crate of a module, which cargo builds without LTO for a crate of both kinds",
+            "step: bindings/audio-wasm/Cargo.toml:7: `crate-type = [\"cdylib\"]` names a crate type in another form: declare `crate-type = [\"cdylib\", \"rlib\"]` under `[lib]`, the one form read, since the zero tests gate reads the IR of each crate of a module, which cargo builds without LTO for a crate of both kinds",
             |fake| {
                 swap(
                     fake,
@@ -2322,7 +2322,7 @@ fn rules() -> Vec<Rule> {
         math_layer_rules(),
         equality_rules(),
         register_and_list_rules(),
-        zero_tests_register_rules(),
+        zero_tests_footing_rules(),
         constructor_rules(),
         hint_rules(),
         changelog_and_machine_rules(),
