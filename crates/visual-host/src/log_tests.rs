@@ -466,3 +466,23 @@ fn logs_a_steady_drop_in_the_room_a_drain_keeps() {
     assert_eq!(drained, 60 * 3599, "every later second's runs");
     assert_eq!(operations, 0, "logged and drained without the heap");
 }
+
+#[test]
+fn starts_a_run_for_a_held_image_after_a_loss() {
+    // Image 2, then image 5 lost (a run's start the memory refused), then image 2 held on the
+    // screen: logged again, after the gap, in a run of its own, and once however long it is
+    // held after that.
+    let mut log = set_up_in(live(30, 1));
+    log.record(Setup::from(1), ImageIndex(1));
+    log.record(Setup::from(1), ImageIndex(2));
+    log.record_with(Setup::from(1), ImageIndex(5), refuse);
+    for _ in 0..3_u32 {
+        log.record(Setup::from(1), ImageIndex(2));
+    }
+    assert_eq!(
+        marks(&log),
+        vec![Ok(at30(1, 1)), Ok(at30(1, 2)), Err(1), Ok(at30(1, 2))],
+        "the held image after the gap, once"
+    );
+    assert_eq!(log.runs().len(), 2, "a run of its own");
+}
