@@ -1831,11 +1831,11 @@
           "done": false
         },
         {
-          "title": "Keep the untracked-files check's git command within the message bound: its pathspec names no path under a directory it already lists (conformance/visual/test-matrix.json under conformance/), or the error quotes the command shortened, so that the error quoting it stays under MAX_MESSAGE_CHARS with every crate's test data; a test at the bound and one path past it",
+          "title": "Keep the untracked-files check's git command within the message bound: its pathspec names no path under a directory it already lists (conformance/visual/test-matrix.json under conformance/), or the error quotes the command shortened, so that the error quoting it stays under MAX_MESSAGE_CHARS with every crate's test data; a test at the bound and one path past it. Then move the visual test matrix's refusals out of spec/visual-design.md, section 7, into a file of their own under conformance/visual/, declared as visual-testkit's test data, which the bound kept out of reach",
           "done": false
         },
         {
-          "title": "Read a pattern of retired-patterns.txt whole, backticks included, so that a retired phrase holding a backtick is retired exactly, not by a backtick-free fragment that its replacement also holds; test first, with a fixture of such a phrase refused and its replacement accepted",
+          "title": "Read a pattern of retired-patterns.txt whole, backticks included, so that a retired phrase holding a backtick is retired exactly, not by a backtick-free fragment that its replacement also holds; test first, with a fixture of such a phrase refused and its replacement accepted. Then retire the GPU bench's old doc wording \"Renders `index` of `square` into `output`\", which the limit kept out of the list",
           "done": false
         }
       ]
