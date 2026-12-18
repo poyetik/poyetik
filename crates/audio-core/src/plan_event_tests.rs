@@ -1905,6 +1905,88 @@ fn refuses_a_fixed_capacity_past_its_range_before_anything_else() {
 }
 
 #[test]
+fn refuses_an_automatic_ceiling_past_the_capacity_s_range() {
+    // An automatic capacity's ceiling gives at most a fixed capacity's 65,535 box events a
+    // frame: the largest ceiling 65,536 * 32 - 1 = 2,097,151 bytes, whose capacity rounds
+    // down to 65,535 (finding C12 of the deep review of the event delivery). One byte past
+    // it refused by its range, with or without events, before the deferral's; never as
+    // memory.
+    assert_eq!(crate::MAX_CEILING_BYTES, 2_097_151);
+    let auto = |ceiling: u32, deferral: u32| {
+        Delivery::of(
+            EventCapacity::Auto { ceiling },
+            EventOverflow::Defer,
+            deferral,
+        )
+    };
+    for events in [true, false] {
+        for ceiling in [2_097_152, u32::MAX] {
+            assert_eq!(
+                built_under(auto(ceiling, 0), 48_000, events),
+                Err(CoreError::CeilingPastLimit(ceiling)),
+                "{ceiling}, events {events}"
+            );
+        }
+        assert_eq!(
+            built_under(auto(2_097_152, u32::MAX), 48_000, events),
+            Err(CoreError::CeilingPastLimit(2_097_152)),
+            "both past, events {events}"
+        );
+    }
+    // At the limit, and at each ceiling of the capacity's lowest values, the plan builds at
+    // the patch's worst case, below the ceiling's capacity.
+    for ceiling in [0, 31, 32, 2_097_120, 2_097_151] {
+        assert_eq!(
+            built_under(auto(ceiling, 0), 48_000, true).map(|report| report.capacity),
+            Ok(match ceiling {
+                0 | 31 => 0,
+                _ => 1,
+            }),
+            "{ceiling}"
+        );
+    }
+}
+
+/// A setting with a range: the delivery that sets it to a value, its limit, and the refusal
+/// of one past it.
+type Ranged = (fn(u32) -> Delivery, u32, CoreError);
+
+/// The three settings with a range, each at its limit and one past it, so that a setting
+/// added without one is seen missing here: a fixed capacity, an automatic capacity's ceiling
+/// and the deferral (finding C12 of the deep review of the event delivery).
+#[test]
+fn holds_each_ranged_setting_at_its_limit_and_one_past() {
+    let settings: [Ranged; 3] = [
+        (
+            |capacity| Delivery::of(EventCapacity::Fixed(capacity), EventOverflow::Defer, 0),
+            65_535,
+            CoreError::CapacityPastLimit(65_536),
+        ),
+        (
+            |ceiling| Delivery::of(EventCapacity::Auto { ceiling }, EventOverflow::Defer, 0),
+            2_097_151,
+            CoreError::CeilingPastLimit(2_097_152),
+        ),
+        (
+            |deferral| Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, deferral),
+            1_000_000,
+            CoreError::DeferralPastLimit(1_000_001),
+        ),
+    ];
+    for (set, limit, past) in settings {
+        assert!(
+            built_under(set(limit), 48_000, false).is_ok(),
+            "{past:?} at the limit"
+        );
+        assert_eq!(
+            built_under(set(limit.saturating_add(1)), 48_000, false),
+            Err(past),
+            "one past"
+        );
+    }
+}
+
+#[test]
 fn refuses_a_deferral_past_its_range_at_every_rate() {
     // At most a second (decided 2026-12-15): one microsecond past it refused at every rate of
     // the matrix, with or without events; at it, the plan builds.

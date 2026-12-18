@@ -30,6 +30,9 @@ pub enum CoreError {
     /// A delivery sets a frame's capacity past [`crate::MAX_FIXED_CAPACITY`]: the capacity
     /// set.
     CapacityPastLimit(u32),
+    /// A delivery sets an automatic capacity's ceiling past [`crate::MAX_CEILING_BYTES`],
+    /// whose capacity would be past [`crate::MAX_FIXED_CAPACITY`]: the ceiling set, in bytes.
+    CeilingPastLimit(u32),
     /// A delivery defers events longer than [`crate::MAX_DEFERRAL_MICROSECONDS`]: the
     /// deferral set, in microseconds.
     DeferralPastLimit(u32),
@@ -156,6 +159,13 @@ const CAPACITY_RANGE: Range = (
     crate::MAX_FIXED_CAPACITY,
 );
 
+/// An automatic capacity's ceiling, in bytes, at most [`crate::MAX_CEILING_BYTES`].
+const CEILING_RANGE: Range = (
+    "an automatic capacity's ceiling",
+    "bytes",
+    crate::MAX_CEILING_BYTES,
+);
+
 /// The longest deferral, in microseconds, at most [`crate::MAX_DEFERRAL_MICROSECONDS`].
 const DEFERRAL_RANGE: Range = (
     "a deferral",
@@ -204,6 +214,7 @@ impl fmt::Display for CoreError {
                 write!(f, "cannot render {frames} frames: too long for memory")
             }
             Self::CapacityPastLimit(capacity) => past(f, CAPACITY_RANGE, *capacity),
+            Self::CeilingPastLimit(ceiling) => past(f, CEILING_RANGE, *ceiling),
             Self::DeferralPastLimit(deferral) => past(f, DEFERRAL_RANGE, *deferral),
             Self::EventMemoryRefused(bytes) => refused_memory(f, *bytes),
             Self::UnknownObject { node, kind } => write!(f, "{node}: unknown box type \"{kind}\""),

@@ -73,7 +73,8 @@ pub use block::{BLOCK_SIZE, Block, MAX_ENGINE_BLOCK, NAMED_ENGINE_BLOCK};
 pub use delivery::{
     DEFAULT_CEILING_BYTES, DEFAULT_EVENT_BYTES, DEFAULT_MAXIMUM_DEFERRAL_MICROSECONDS, Delivery,
     EventBudget, EventCapacity, EventOverflow, EventReport, FirstStop, HostEvent,
-    MAX_DEFERRAL_MICROSECONDS, MAX_FIXED_CAPACITY, PastBudget, QUEUED_EVENT_BYTES,
+    MAX_CEILING_BYTES, MAX_DEFERRAL_MICROSECONDS, MAX_FIXED_CAPACITY, PastBudget,
+    QUEUED_EVENT_BYTES,
 };
 pub use description::PortKind;
 pub use drive::{Change, EventQuantum, ParamRef};

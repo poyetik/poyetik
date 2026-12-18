@@ -150,6 +150,21 @@ fn takes_its_capacity_from_the_worst_case_or_the_patch() {
         ..auto
     };
     assert_eq!(small.capacity_for(9), 3, "100 bytes hold three");
+    // The ceiling's capacity rounds down, from no event below 32 bytes to 65,535 at the
+    // largest ceiling (finding C12 of the deep review of the event delivery).
+    for (ceiling, capacity) in [
+        (0, 0),
+        (31, 0),
+        (32, 1),
+        (2_097_120, 65_535),
+        (2_097_151, 65_535),
+    ] {
+        let set = Delivery {
+            capacity: EventCapacity::Auto { ceiling },
+            ..auto
+        };
+        assert_eq!(set.capacity_for(u64::MAX), capacity, "{ceiling}");
+    }
     let fixed = Delivery {
         capacity: EventCapacity::Fixed(5),
         ..auto

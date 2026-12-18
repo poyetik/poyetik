@@ -112,6 +112,16 @@ pub struct PastBudget {
 /// 2026-12-15): a plan refuses one past it ([`crate::CoreError::CapacityPastLimit`]).
 pub const MAX_FIXED_CAPACITY: u32 = 65_535;
 
+/// The largest ceiling of the automatic capacity, in bytes (decision 4).
+///
+/// The largest whose capacity, the ceiling divided by [`QUEUED_EVENT_BYTES`] and rounded down, is within
+/// [`MAX_FIXED_CAPACITY`], so that a frame's capacity has one range however it is set; a plan
+/// refuses a ceiling past it ([`crate::CoreError::CeilingPastLimit`]).
+pub const MAX_CEILING_BYTES: u32 = MAX_FIXED_CAPACITY
+    .saturating_add(1)
+    .saturating_mul(QUEUED_EVENT_BYTES)
+    .saturating_sub(1);
+
 /// The longest an event may be deferred, in microseconds (decision 4, decided 2026-12-15): a
 /// plan refuses a delivery deferring longer ([`crate::CoreError::DeferralPastLimit`]).
 pub const MAX_DEFERRAL_MICROSECONDS: u32 = 1_000_000;
@@ -123,7 +133,8 @@ pub enum EventCapacity {
     /// The patch's worst case, capped by a ceiling of memory per frame, in bytes.
     Auto {
         /// The ceiling, in bytes: the capacity is at most it divided by
-        /// [`QUEUED_EVENT_BYTES`].
+        /// [`QUEUED_EVENT_BYTES`], rounded down; a plan refuses one past
+        /// [`MAX_CEILING_BYTES`].
         ceiling: u32,
     },
     /// A capacity the user sets, never changed by the engine, at most
@@ -191,13 +202,19 @@ impl Delivery {
     /// # Errors
     ///
     /// [`crate::CoreError::CapacityPastLimit`] for a fixed capacity past
-    /// [`MAX_FIXED_CAPACITY`], then [`crate::CoreError::DeferralPastLimit`] for a deferral
-    /// past [`MAX_DEFERRAL_MICROSECONDS`].
+    /// [`MAX_FIXED_CAPACITY`], or [`crate::CoreError::CeilingPastLimit`] for an automatic
+    /// capacity's ceiling past [`MAX_CEILING_BYTES`]; then
+    /// [`crate::CoreError::DeferralPastLimit`] for a deferral past
+    /// [`MAX_DEFERRAL_MICROSECONDS`].
     pub(crate) const fn checked(self) -> Result<Self, crate::CoreError> {
-        if let EventCapacity::Fixed(capacity) = self.capacity
-            && capacity > MAX_FIXED_CAPACITY
-        {
-            return Err(crate::CoreError::CapacityPastLimit(capacity));
+        match self.capacity {
+            EventCapacity::Fixed(capacity) if capacity > MAX_FIXED_CAPACITY => {
+                return Err(crate::CoreError::CapacityPastLimit(capacity));
+            }
+            EventCapacity::Auto { ceiling } if ceiling > MAX_CEILING_BYTES => {
+                return Err(crate::CoreError::CeilingPastLimit(ceiling));
+            }
+            EventCapacity::Fixed(_) | EventCapacity::Auto { .. } => {}
         }
         if self.maximum_deferral > MAX_DEFERRAL_MICROSECONDS {
             return Err(crate::CoreError::DeferralPastLimit(self.maximum_deferral));

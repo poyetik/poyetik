@@ -602,8 +602,9 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     ///
     /// # Errors
     ///
-    /// [`CoreError::CapacityPastLimit`] or [`CoreError::DeferralPastLimit`] for a delivery
-    /// set past its ranges, before anything else, then as [`Plan::build`].
+    /// [`CoreError::CapacityPastLimit`], [`CoreError::CeilingPastLimit`] or
+    /// [`CoreError::DeferralPastLimit`] for a delivery set past its ranges, before anything
+    /// else, then as [`Plan::build`].
     pub fn build_with(
         patch: &Patch,
         registry: &[Spec],
