@@ -189,7 +189,8 @@ pub fn wgsl_gate(runner: &mut dyn Runner) -> Result<(), Failure> {
 
 /// The problem of the invalid fixture `shader`, refused by `wgsl-test` but not as one line
 /// of naga's validator at `at`: what `wgsl-test` wrote on `stdout`, quoted and escaped
-/// ([`safe_message`]), or that it wrote nothing, then the remedy.
+/// ([`safe_message`]), or that it wrote nothing, then the remedy: for a refusal of its tier,
+/// wgsl-test's own, which its line gives for each cause, deferred to rather than restated.
 fn refused_elsewhere(shader: &str, at: &str, stdout: &str) -> String {
     let wrote = if stdout.is_empty() {
         "nothing on stdout".to_owned()
@@ -200,7 +201,7 @@ fn refused_elsewhere(shader: &str, at: &str, stdout: &str) -> String {
         )
     };
     let remedy = if refused_for_its_tier(shader, stdout) {
-        "; declare its tier in the comments that open it, one line `// tier: <name>`".to_owned()
+        "; fix its tier as wgsl-test's line says, or change its place in INVALID_SHADERS".to_owned()
     } else {
         format!("; make it invalid at {at} again, or change its place in INVALID_SHADERS")
     };
