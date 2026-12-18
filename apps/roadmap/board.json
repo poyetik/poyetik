@@ -1651,7 +1651,7 @@
           "done": false
         },
         {
-          "title": "cargo xtask check --native and its messages: name the host it ran on, lint the aarch64 test code of the crates built in host mode, keep a failing optimized law's name and message, tell a git that ended otherwise from an unresolved revision, and give the pnpm mismatch, cargo update and git rm hints that run as written from any directory",
+          "title": "cargo xtask check --native and its messages: name the host it ran on and refuse any other, lint the aarch64 test code of the crates built in host mode, keep a failing optimized law's name and message, tell a git that ended otherwise from an unresolved revision, name both causes of a pnpm mismatch in its remedy, and give the cargo update and git rm hints that run as written from any directory",
           "done": false
         },
         {
@@ -1731,7 +1731,7 @@
           "done": false
         },
         {
-          "title": "The install remedies of the cargo-installed tools are hints that run as written, each followed by a test",
+          "title": "The install remedies of the cargo-installed tools and the pnpm mismatch are hints that run as written, each followed by a test (corepack enable writes its shims beside the corepack that which corepack finds, by corepack 0.36.0's corepack enable --help, read 2026-12-18; that its shim downloads the asked release unless cached is unobserved, to check)",
           "done": false
         },
         {
