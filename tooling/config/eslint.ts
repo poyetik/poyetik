@@ -1,5 +1,6 @@
 // The strict linting policy shared by every TypeScript package (see CLAUDE.md): no escape
 // hatch can weaken the type system. Each package's eslint.config.js calls `strict`.
+import path from "node:path";
 import js from "@eslint/js";
 import type { Linter } from "eslint";
 import { defineConfig, type Config } from "eslint/config";
@@ -130,18 +131,30 @@ const THROWN = [
 ].join(", ");
 
 /**
- * The members of the platform that parse a string as HTML into a live document, one family
- * (`CLAUDE.md`: neutralize and ban by family): a property assigned (`innerHTML`, `outerHTML`,
- * an iframe's `srcdoc`), a method called (`insertAdjacentHTML`, `setHTMLUnsafe`, a range's
- * `createContextualFragment`), a method of the document (`write`, `writeln`), and React's
- * attributes (`dangerouslySetInnerHTML`, `srcDoc`). Patch text and every other text from data
+ * The members of the platform that parse a string as HTML into a live document, or run it as
+ * script through markup, one family (`CLAUDE.md`: neutralize and ban by family): a property
+ * (`innerHTML`, `outerHTML`, an iframe's `srcdoc`) assigned or given as a key of an object (an
+ * `Object.assign`), a method called (`insertAdjacentHTML`, `setHTMLUnsafe`, a range's
+ * `createContextualFragment`), a method of the document (`write`, `writeln`), React's
+ * attributes (`dangerouslySetInnerHTML`, `srcDoc`) in JSX in any case or as a key of the
+ * factory's object, and an attribute set by name with `setAttribute` or `setAttributeNS`, in
+ * any case, as a string or a template's opening text: an iframe's `srcdoc`, and every event
+ * handler (`on…`), whose value runs as script. Patch text and every other text from data
  * reaches a page as text (`textContent`, a JSX child) or as elements built one by one, never
- * through them. Parsing into an inert document (`DOMParser`, `Document.parseHTMLUnsafe`), which
- * runs no script and shows nothing, is not one of them. A member reached through an alias, a
- * `Reflect` or `Object.assign` call, or a name computed at run time is beyond a syntax rule, as
- * a clock reached through one is.
+ * through them. The document's `execCommand` (`insertHTML`) is refused by
+ * `@typescript-eslint/no-deprecated`, the DOM's types marking it deprecated, not by this
+ * family. Parsing into an inert document (`DOMParser`, `Document.parseHTMLUnsafe`), which runs
+ * no script and shows nothing, is not one of them; moving what it parsed into the page
+ * afterwards (`replaceChildren(...parsed.body.childNodes)`) runs what that holds, and is left to
+ * review, since no syntax tells parsed content from elements built one by one. A member reached through an
+ * alias, a `Reflect` call or a name computed at run time is beyond a syntax rule, as a clock
+ * reached through one is, and `.astro` files are outside every rule of the policy (ESLint reads
+ * none until eslint-plugin-astro, #15 step 1).
  */
-export const RAW_HTML_SINKS: readonly { readonly name: string; readonly kind: "property" | "method" | "document method" | "attribute" }[] = [
+export const RAW_HTML_SINKS: readonly {
+  readonly name: string;
+  readonly kind: "property" | "method" | "document method" | "attribute" | "attribute set" | "handler attribute set";
+}[] = [
   { name: "innerHTML", kind: "property" },
   { name: "outerHTML", kind: "property" },
   { name: "srcdoc", kind: "property" },
@@ -152,6 +165,8 @@ export const RAW_HTML_SINKS: readonly { readonly name: string; readonly kind: "p
   { name: "writeln", kind: "document method" },
   { name: "dangerouslySetInnerHTML", kind: "attribute" },
   { name: "srcDoc", kind: "attribute" },
+  { name: "srcdoc", kind: "attribute set" },
+  { name: "on", kind: "handler attribute set" },
 ];
 
 /**
@@ -162,17 +177,40 @@ function named(name: string): string {
   return `[computed=false][property.name='${name}']`;
 }
 
+/** A key `name` of an object written in place, as a name or a string: what `Object.assign` or a factory reads. */
+function keyed(name: string): string {
+  return `ObjectExpression > Property[computed=false]:matches([key.name='${name}'], [key.value='${name}'])`;
+}
+
+/**
+ * A call of `setAttribute` or `setAttributeNS` whose attribute name (their first and second
+ * argument) matches `pattern`, a selector's regular expression, written as a string or as a
+ * template's opening text.
+ */
+function attributeSet(pattern: string): string {
+  return [
+    { method: "setAttribute", index: "0" },
+    { method: "setAttributeNS", index: "1" },
+  ]
+    .map(({ method, index }) => `CallExpression[callee.computed=false][callee.property.name='${method}']:matches([arguments.${index}.value=${pattern}], [arguments.${index}.quasis.0.value.cooked=${pattern}])`)
+    .join(", ");
+}
+
 /** The selector of each member of {@link RAW_HTML_SINKS}, used as its kind uses it. */
 const RAW_HTML_SELECTORS = RAW_HTML_SINKS.map(({ name, kind }) => {
   switch (kind) {
     case "property":
-      return `AssignmentExpression > MemberExpression.left${named(name)}`;
+      return `AssignmentExpression > MemberExpression.left${named(name)}, ${keyed(name)}`;
     case "method":
       return `CallExpression > MemberExpression.callee${named(name)}`;
     case "document method":
       return `CallExpression > MemberExpression.callee${named(name)}:matches([object.name='document'], [object.property.name='document'])`;
     case "attribute":
-      return `JSXAttribute[name.name='${name}']`;
+      return `JSXAttribute[name.name=/^${name}$/i], ${keyed(name)}`;
+    case "attribute set":
+      return attributeSet(`/^${name}$/i`);
+    case "handler attribute set":
+      return attributeSet(`/^${name}/i`);
   }
 });
 
@@ -289,12 +327,14 @@ const MANIFEST_MESSAGE =
  * reads them: a string or a part of a template that is `package.json` or ends with
  * `/package.json` (a file read, an import, a URL, a path joined), and every
  * `npm_package_` variable (`npm_package_version` above all), as a name or a string, and so in
- * a `define` of a bundler too. A path to the file computed otherwise, or a dependency
- * reading its consumer's manifest at run time, is beyond this rule.
+ * a `define` of a bundler too; the name may carry a bundler's query or a fragment
+ * (`package.json?raw`, `package.json#x`). A path to the file computed otherwise, a dependency
+ * reading its consumer's manifest at run time, and an `.astro` file's code, which ESLint does
+ * not read until eslint-plugin-astro (#15 step 1), are beyond this rule.
  */
 const MANIFEST_SYNTAX: readonly { readonly selector: string; readonly message: string }[] = [
-  { selector: "Literal[value=/(^|\\u002f)package\\.json$/]", message: MANIFEST_MESSAGE },
-  { selector: "TemplateElement[value.cooked=/(^|\\u002f)package\\.json$/]", message: MANIFEST_MESSAGE },
+  { selector: "Literal[value=/(^|\\u002f)package\\.json([?#].*)?$/]", message: MANIFEST_MESSAGE },
+  { selector: "TemplateElement[value.cooked=/(^|\\u002f)package\\.json([?#].*)?$/]", message: MANIFEST_MESSAGE },
   { selector: "Identifier[name=/^npm_package_/]", message: MANIFEST_MESSAGE },
   { selector: "Literal[value=/^npm_package_/]", message: MANIFEST_MESSAGE },
   { selector: "TemplateElement[value.cooked=/^npm_package_/]", message: MANIFEST_MESSAGE },
@@ -529,10 +569,14 @@ export const AUDIO_CLOCK_READERS: readonly string[] = ["**/audio-clock.ts"];
 
 /**
  * The files allowed to name a package's manifest ({@link MANIFEST_SYNTAX}): the one reader,
- * `@poyetik/config`'s `manifest.ts`, which hands out named fields and never the version.
- * Nowhere else.
+ * `@poyetik/config`'s `manifest.ts`, which hands out named fields and never the version,
+ * exempt only in the configuration of that package's own directory ({@link CONFIG_DIRECTORY}),
+ * so that a root `manifest.ts` of another package is linted like any file. Nowhere else.
  */
 export const MANIFEST_READERS: readonly string[] = ["manifest.ts"];
+
+/** The directory of `@poyetik/config`, the one whose configuration exempts {@link MANIFEST_READERS}. */
+const CONFIG_DIRECTORY = import.meta.dirname;
 
 /**
  * The code of the packages that drive a WebAssembly module (each binding's `ts/`, what it
@@ -582,8 +626,9 @@ export function strict(directory: string, ignores: readonly string[], ...extra: 
     { files: [...CLOCK_READERS], rules: restrictions("clock reader") },
     // An audio clock reader may read an audio clock: every other restriction stays.
     { files: [...AUDIO_CLOCK_READERS], rules: restrictions("audio clock reader") },
-    // The manifest reader may name a package's manifest: every other restriction stays.
-    { files: [...MANIFEST_READERS], rules: restrictions("manifest reader") },
+    // The manifest reader may name a package's manifest, in its own package only: every other
+    // restriction stays.
+    ...(path.resolve(directory) === CONFIG_DIRECTORY ? [{ files: [...MANIFEST_READERS], rules: restrictions("manifest reader") }] : []),
     // A module driver's code calls a module's export only through its boundary helper.
     { files: [...MODULE_DRIVERS], rules: restrictions("module driver") },
     ...extra,

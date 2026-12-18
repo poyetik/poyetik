@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The shared ESLint policy's raw HTML family (`RAW_HTML_SINKS`) also refuses an iframe's `srcdoc` and an event handler (`on…`) set by name through `setAttribute` or `setAttributeNS`, in any case, as a string or a template's opening text; `innerHTML`, `outerHTML`, `srcdoc`, `dangerouslySetInnerHTML` and `srcDoc` given as keys of an object written in place (an `Object.assign`, React's element factory); and React's attributes in JSX in any case (`srcdoc`, `SrcDoc`). Its doc names what stays outside it: the document's `execCommand`, refused as deprecated by another rule, what an inert parse made, moved into the page, left to review, and `.astro` files, which ESLint does not read until #15 step 1. The manifest rule refuses a `package.json` named with a bundler's query or a fragment (`package.json?raw`, `package.json#x`), and its one reader (`MANIFEST_READERS`) is exempt only in `@poyetik/config`'s own configuration, so that a root `manifest.ts` of another package is linted like any file.
+
 ## [0.44.0] - 2026-12-19
 
 ### Added

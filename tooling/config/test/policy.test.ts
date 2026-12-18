@@ -156,8 +156,8 @@ test("each rule of the policy rejects what it forbids, and only that", async () 
     "skipped-browser-test": ["no-restricted-syntax", "no-restricted-syntax"],
     // A rejection's reason dropped by a callback that takes none; a leading parameter unused.
     "catch-without-reason": ["no-restricted-syntax"],
-    "raw-html": [...Array<string>(2).fill("@typescript-eslint/no-deprecated"), ...Array<string>(8).fill("no-restricted-syntax")],
-    "raw-html-jsx": Array<string>(2).fill("no-restricted-syntax"),
+    "raw-html": [...Array<string>(3).fill("@typescript-eslint/no-deprecated"), ...Array<string>(15).fill("no-restricted-syntax")],
+    "raw-html-jsx": Array<string>(6).fill("no-restricted-syntax"),
     // An error class alone, in each matcher of what a call throws, a rejection's included, by
     // its name or a namespace's; `every` asserted true, with a message and without, on an
     // optional chain, two joined (each), and by each matcher of true; none for
@@ -183,12 +183,13 @@ test("each rule of the policy rejects what it forbids, and only that", async () 
     "ts/exported": [],
     "reflect-apply": [],
     // A package's manifest named in a static and a dynamic import, a URL, a template and a path
-    // joined, npm's variables from it by a string, a template and a name, and a bundler's define
-    // of the version; none for a name that only resembles one, nor in the one reader
-    // (MANIFEST_READERS), nor in the declaration of JSON modules.
-    "manifest-reads": Array<string>(9).fill("no-restricted-syntax"),
+    // joined, with a bundler's query or a fragment, npm's variables from it by a string, a
+    // template and a name, and a bundler's define of the version; a root manifest.ts of another
+    // package than the one reader's (MANIFEST_READERS); none for a name that only resembles
+    // one, nor in the declaration of JSON modules.
+    "manifest-reads": Array<string>(12).fill("no-restricted-syntax"),
     "manifest-free": [],
-    manifest: [],
+    manifest: ["no-restricted-syntax", "no-restricted-syntax"],
     "manifest-json.d": [],
     // A URL's pathname in an error's text, in a template, a sum and alone, in an error named
     // or reached through a namespace, with or without `new`; none for the path a user opens,
@@ -249,10 +250,36 @@ test("refuses each member of the raw HTML family in its fixtures, one report eac
       .filter((message) => message.message.startsWith("Never parse a string as HTML into the page (RAW_HTML_SINKS)"))
       .map((message) => (lines[message.line - 1] ?? "").slice(message.column - 1, message.line === message.endLine ? (message.endColumn ?? 0) - 1 : undefined));
   });
-  // A member's report is the member written (`x.name`, ending with it) or the attribute (`name=…`,
-  // opening with it): one report per member.
-  const unreported = RAW_HTML_SINKS.filter(({ name }) => reported.filter((code) => code.endsWith(`.${name}`) || code.startsWith(`${name}=`)).length !== 1);
-  expect([unreported, reported.length]).toStrictEqual([[], RAW_HTML_SINKS.length]);
+  // Each form the fixtures write, reported once, as the code it points at: a member assigned or
+  // called, an attribute set by name (either method, either case, a string or a template), a
+  // key of an object, a JSX attribute in any case.
+  expect(reported.toSorted()).toStrictEqual(
+    [
+      "element.innerHTML",
+      "element.outerHTML",
+      "frame.srcdoc",
+      "element.insertAdjacentHTML",
+      "element.setHTMLUnsafe",
+      "document.createRange().createContextualFragment",
+      'frame.setAttribute("srcdoc", text)',
+      'frame.setAttributeNS(null, "SrcDoc", text)',
+      'element.setAttribute("onclick", text)',
+      "element.setAttributeNS(null, `onerror`, text)",
+      "innerHTML: text",
+      '"outerHTML": text',
+      "srcdoc: text",
+      "document.write",
+      "globalThis.document.writeln",
+      "dangerouslySetInnerHTML={{ __html: text }}",
+      "srcDoc={text}",
+      "srcdoc={text}",
+      "SrcDoc={text}",
+      "dangerouslySetInnerHTML: { __html: text }",
+      '"srcDoc": text',
+    ].toSorted(),
+  );
+  // Every member of the family is written by one of them at least.
+  expect(RAW_HTML_SINKS.filter(({ name }) => !reported.some((code) => code.toLowerCase().includes(name.toLowerCase())))).toStrictEqual([]);
 });
 
 test("lets a test match part of an error's text only by a pattern reviewed once, with why", () => {
@@ -346,7 +373,10 @@ test("an audio clock reader keeps exactly the general restrictions but the reads
 test("the manifest reader keeps exactly the general restrictions but the names of a package's manifest", () => {
   const manifestMessage = "Read a package.json only through @poyetik/config/manifest";
   expect(MANIFEST_READERS).toStrictEqual(["manifest.ts"]);
-  const readers = strict(POLICY, []).find((config) => config.files?.includes("manifest.ts") === true);
+  // Only the configuration of @poyetik/config itself exempts its reader: another package's
+  // root manifest.ts is linted like any file (the policy fixture `manifest.ts`).
+  expect(strict(POLICY, []).filter((config) => config.files?.includes("manifest.ts") === true)).toStrictEqual([]);
+  const readers = strict(path.join(import.meta.dirname, ".."), []).find((config) => config.files?.includes("manifest.ts") === true);
   const general = RULES["no-restricted-syntax"];
   const kept = readers?.rules?.["no-restricted-syntax"];
   expect(Array.isArray(general) && Array.isArray(kept)).toBe(true);
