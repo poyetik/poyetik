@@ -7,7 +7,7 @@ import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import { ESLint } from "eslint";
 import { expect, onTestFinished, test, vi } from "vitest";
-import { RUNTIME_MESSAGES, strict } from "../eslint.ts";
+import { RUNNER_CONFIGS, RUNTIME_MESSAGES, strict } from "../eslint.ts";
 import { citations, uncited, unmatched } from "../gates.ts";
 import { repository } from "./repository.ts";
 
@@ -170,4 +170,22 @@ test("every rule a lint message cites is a title of CLAUDE.md", () => {
     "(CLAUDE.md: tests prove presence)",
   ]);
   expect(uncited(cited, readFileSync(path.join(repository(), "CLAUDE.md"), "utf8"))).toStrictEqual([]);
+});
+
+test("exempts from the test-code rule only runner configurations the tree holds, each fixture build run by its package's Playwright configuration", () => {
+  const root = repository();
+  const files = listed(root);
+  // Each exemption is a file's name in any folder (`**/<name>`), the one form read here.
+  const matches = RUNNER_CONFIGS.map((glob): [string, string[]] => [glob, files.filter((file) => `**/${path.posix.basename(file)}` === glob)]);
+  expect(matches.filter(([, found]) => found.length === 0)).toStrictEqual([]);
+  // Every file a fixture build's name matches, but in test code, which may import test code
+  // whatever its name (the policy's own fixtures), is built by the Playwright configuration
+  // beside it.
+  const builds = matches
+    .filter(([glob]) => glob !== "**/playwright.config.ts")
+    .flatMap(([, found]) => found)
+    .filter((file) => !file.split("/").includes("test"));
+  expect(builds).toStrictEqual(["apps/roadmap/astro.fixture.config.mjs", "apps/roadmap/astro.extra.config.mjs"]);
+  const unrun = builds.filter((file) => !readFileSync(path.join(root, path.dirname(file), "playwright.config.ts"), "utf8").includes(`--config ${path.posix.basename(file)}`));
+  expect(unrun).toStrictEqual([]);
 });

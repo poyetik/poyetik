@@ -275,6 +275,15 @@ test("lets exactly test code and the reviewed configurations of its runners impo
   ]);
 });
 
+test("lets a runner's fixture build import test code, and refuses it in a sibling module", async () => {
+  const eslint = new ESLint({ cwd: POLICY, overrideConfigFile: true, overrideConfig: strict(POLICY, []) });
+  const results = await eslint.lintFiles(["astro.extra.config.mjs", "astro.other.config.mjs"]);
+  expect(results.map((result) => [path.basename(result.filePath), result.messages.map((message) => message.ruleId ?? message.message)])).toStrictEqual([
+    ["astro.extra.config.mjs", []],
+    ["astro.other.config.mjs", ["poyetik/test-code-imports"]],
+  ]);
+});
+
 test("refuses exactly fetch and the timers of a sleep by scope, each entry in its order, the last matching one deciding", () => {
   const fetch = { name: "fetch", message: FETCH };
   const timers = [

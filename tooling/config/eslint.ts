@@ -490,10 +490,12 @@ export const TEST_FILES: readonly string[] = ["**/test/**", "**/testing/**", "**
  * nothing: each may import test code, which nothing else but test code may
  * ({@link TEST_FILES}, `imports.ts`):
  * - each package's Playwright configuration, which reads its matrix of projects or fixtures;
- * - the roadmap's fixture builds, which only its Playwright configuration builds and serves,
- *   each from end-to-end fixture boards into a directory of its own: the page of the fixture
- *   board (`astro.fixture.config.mjs`), and the page of two boards
- *   (`astro.extra.config.mjs`).
+ * - the fixture builds a package's Playwright configuration alone builds and serves, each by
+ *   its file name in any package, which only the roadmap holds (the tree's files of each name
+ *   are listed, and run by their package's Playwright configuration: `linted.test.ts`): the
+ *   page of the fixture board (`astro.fixture.config.mjs`), and the page of two boards
+ *   (`astro.extra.config.mjs`), each built from end-to-end fixture boards into a directory of
+ *   its own.
  */
 export const RUNNER_CONFIGS: readonly string[] = ["**/playwright.config.ts", "**/astro.fixture.config.mjs", "**/astro.extra.config.mjs"];
 
