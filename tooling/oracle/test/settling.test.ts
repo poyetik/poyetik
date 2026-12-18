@@ -256,9 +256,10 @@ describe("the limited-settling vectors' generator", () => {
     expect(() => kindOf("an unknown refusal")).toThrow(new TypeError("a refusal of no known kind: an unknown refusal"));
   });
 
-  test("writes the file as two-space JSON of its scheme, with a final newline", () => {
+  test("writes the file as two-space JSON of its scheme and the oracle's most cables, with a final newline", () => {
     const vector = { name: "a", input: input48k(1000, 1, 0, 4000), plan: { refused: "no-margin" } } as const;
-    expect(vectorsText([vector])).toBe(`{\n  "scheme": "${SCHEME}",\n  "vectors": [\n    {\n      "name": "a",\n      "input": {\n        "rate": 48000,\n        "detector": "standard",\n        "lookahead_ms": 1.5,\n        "frequency": 1000,\n        "amplitude": 1,\n        "phase": 0,\n        "frames": 4000\n      },\n      "plan": {\n        "refused": "no-margin"\n      }\n    }\n  ]\n}\n`);
+    expect(SCHEME).toBe("limited-settling/2");
+    expect(vectorsText([vector])).toBe(`{\n  "scheme": "limited-settling/2",\n  "max_cables": 64,\n  "vectors": [\n    {\n      "name": "a",\n      "input": {\n        "rate": 48000,\n        "detector": "standard",\n        "lookahead_ms": 1.5,\n        "frequency": 1000,\n        "amplitude": 1,\n        "phase": 0,\n        "frames": 4000\n      },\n      "plan": {\n        "refused": "no-margin"\n      }\n    }\n  ]\n}\n`);
   });
 
   test("reads the rates of a test matrix, and refuses what holds none", () => {

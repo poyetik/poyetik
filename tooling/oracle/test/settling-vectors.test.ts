@@ -156,16 +156,21 @@ describe("the shared limited-settling vectors", { timeout: 60_000 }, () => {
     expect(() => readVectors("")).toThrow(refusal("is not JSON"));
     expect(() => readVectors(TEXT.trimEnd())).toThrow(refusal("is not laid out as the generator writes it"));
     expect(() => readVectors(JSON.stringify(JSON.parse(TEXT)))).toThrow(refusal("is not laid out as the generator writes it"));
-    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/2", vectors: [] }, null, 2)}\n`)).toThrow(refusal("is not of the scheme limited-settling/1"));
-    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/1", vectors: [], more: 1 }, null, 2)}\n`)).toThrow(refusal("is not of the scheme limited-settling/1"));
-    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/1", vectors: {} }, null, 2)}\n`)).toThrow(refusal("is not of the scheme limited-settling/1"));
-    expect(() => readVectors("[]\n")).toThrow(refusal("is not of the scheme limited-settling/1"));
-    expect(() => readVectors("5\n")).toThrow(refusal("is not of the scheme limited-settling/1"));
-    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/1", vectors: [5] }, null, 2)}\n`)).toThrow(refusal("is not laid out as the generator writes it"));
-    expect(() => readVectors("null\n")).toThrow(refusal("is not of the scheme limited-settling/1"));
-    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/1", vectors: [null] }, null, 2)}\n`)).toThrow(refusal("is not laid out as the generator writes it"));
-    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/1", vectors: [{ name: "a", plan: {}, input: {} }] }, null, 2)}\n`)).toThrow(refusal("is not laid out as the generator writes it"));
-    expect(readVectors(`${JSON.stringify({ scheme: "limited-settling/1", vectors: [] }, null, 2)}\n`)).toStrictEqual([]);
+    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/1", max_cables: 64, vectors: [] }, null, 2)}\n`)).toThrow(refusal("is not of the scheme limited-settling/2"));
+    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/2", max_cables: 64, vectors: [], more: 1 }, null, 2)}\n`)).toThrow(refusal("is not of the scheme limited-settling/2"));
+    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/2", max_cables: 64, vectors: {} }, null, 2)}\n`)).toThrow(refusal("is not of the scheme limited-settling/2"));
+    expect(() => readVectors("[]\n")).toThrow(refusal("is not of the scheme limited-settling/2"));
+    expect(() => readVectors("5\n")).toThrow(refusal("is not of the scheme limited-settling/2"));
+    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/2", max_cables: 64, vectors: [5] }, null, 2)}\n`)).toThrow(refusal("is not laid out as the generator writes it"));
+    expect(() => readVectors("null\n")).toThrow(refusal("is not of the scheme limited-settling/2"));
+    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/2", max_cables: 64, vectors: [null] }, null, 2)}\n`)).toThrow(refusal("is not laid out as the generator writes it"));
+    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/2", max_cables: 64, vectors: [{ name: "a", plan: {}, input: {} }] }, null, 2)}\n`)).toThrow(refusal("is not laid out as the generator writes it"));
+    expect(readVectors(`${JSON.stringify({ scheme: "limited-settling/2", max_cables: 64, vectors: [] }, null, 2)}\n`)).toStrictEqual([]);
+    // The bound of cables is the oracle's, one source every reader reads: a file holding another
+    // is refused, and so is one without it.
+    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/2", max_cables: 65, vectors: [] }, null, 2)}\n`)).toThrow(refusal("holds 65 as the most cables, not the oracle's 64"));
+    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/2", max_cables: "64", vectors: [] }, null, 2)}\n`)).toThrow(refusal("holds no number as the most cables, not the oracle's 64"));
+    expect(() => readVectors(`${JSON.stringify({ scheme: "limited-settling/2", vectors: [] }, null, 2)}\n`)).toThrow(refusal("is not of the scheme limited-settling/2"));
   });
 
   test("holds the cases the generator chooses for the matrix, each at its fixed frames or at the fewest that hold its start plus the tail", () => {

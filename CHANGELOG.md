@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The limited-settling vectors (`spec/limited-settling-vectors.json`, now of the scheme `limited-settling/2`) hold the oracle's `MAX_CABLES` as `max_cables`, the one bound every reader holds a summed sine's cables to: the oracle's reader refuses a file holding another, and `audio-testkit`'s readers take theirs from the file.
 - A sine the oracle reads (`parseSine`) carries its cables, a whole count from 2 to `MAX_CABLES`, as a `Cables`, made only by one checked constructor and its guard (`cablesOf`, `isCables`), which the case parser and the settling vectors' generator call; a summed sine's amplitude is derived from them (`amplitudeOf`), never given beside them.
 
 ### Fixed

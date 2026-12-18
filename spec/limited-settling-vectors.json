@@ -1,5 +1,6 @@
 {
-  "scheme": "limited-settling/1",
+  "scheme": "limited-settling/2",
+  "max_cables": 64,
   "vectors": [
     {
       "name": "8000-standard-lowest-0.5ms",

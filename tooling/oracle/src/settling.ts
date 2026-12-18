@@ -7,10 +7,10 @@
 
 import { DETECTORS, LOOKAHEAD_MS } from "./inputs.ts";
 import { framesOf, limitedPlan, needMargin, type Detector } from "./limited.ts";
-import { cablesOf, type Cables, type Sine } from "./signal.ts";
+import { MAX_CABLES, cablesOf, type Cables, type Sine } from "./signal.ts";
 
 /** The scheme the file names. */
-export const SCHEME = "limited-settling/1";
+export const SCHEME = "limited-settling/2";
 
 /** The frames a case renders past its plan's start. */
 export const TAIL = 4096;
@@ -230,8 +230,9 @@ export function chosen(rates: readonly number[]): readonly Chosen[] {
  * them, and a later start follows from smaller ones): with more frames it starts no later, so a
  * case's frames hold its start plus the tail from some count on: the start over {@link PROBE}
  * frames plus the tail when that holds it (a count below it never does, as no plan of fewer
- * frames starts earlier), the probe's own plan when that count is the probe; else the first count above it, by gaps of {@link TAIL} doubled each
- * step below {@link PROBE}, that holds it, or {@link PROBE} itself, already planned and holding
+ * frames starts earlier), the probe's own plan when that count is the probe; else the first
+ * count above it, by gaps of {@link TAIL} doubled each step below {@link PROBE}, that holds
+ * it, or {@link PROBE} itself, already planned and holding
  * it, when none below it does (no plan at or past {@link PROBE} is asked again, so the search
  * ends whatever a plan of more frames says), then a bisection of the last gap: each plan asked
  * fits a short signal, where a bisection from {@link PROBE} would fit long ones.
@@ -306,9 +307,13 @@ export function isFewest(input: SettlingInput, plan: (input: SettlingInput) => S
   return holdsItsTail(at(input.frames)) && !holdsItsTail(at(input.frames - 1));
 }
 
-/** The file's text for `vectors`, as it is committed: two-space JSON and a final newline. */
+/**
+ * The file's text for `vectors`, as it is committed: two-space JSON and a final newline, the
+ * oracle's {@link MAX_CABLES} beside them, the one source of the bound every reader holds a
+ * summed sine's cables to.
+ */
 export function vectorsText(vectors: readonly SettlingVector[]): string {
-  return `${JSON.stringify({ scheme: SCHEME, vectors }, null, 2)}\n`;
+  return `${JSON.stringify({ scheme: SCHEME, max_cables: MAX_CABLES, vectors }, null, 2)}\n`;
 }
 
 /**
@@ -349,8 +354,8 @@ export const WRITE_COMMAND = "pnpm --filter @poyetik/oracle settling-vectors";
 
 /**
  * The vectors of the file's `text`, read only exactly as {@link vectorsText} writes them:
- * of its scheme, a list of vectors, each of a name, an input and a plan, laid out as the
- * generator lays them out.
+ * of its scheme, the oracle's {@link MAX_CABLES}, a list of vectors, each of a name, an input
+ * and a plan, laid out as the generator lays them out.
  * @throws {TypeError} When it is not, an emptied file among them, naming the command that
  * writes it.
  */
@@ -363,19 +368,23 @@ export function readVectors(text: string): readonly unknown[] {
     throw refused("is not JSON");
   }
   const record = asRecord(parsed);
-  if (record === undefined || Object.keys(record).join() !== "scheme,vectors") {
+  if (record === undefined || Object.keys(record).join() !== "scheme,max_cables,vectors") {
     throw refused(`is not of the scheme ${SCHEME}`);
   }
   const scheme: unknown = Reflect.get(record, "scheme");
+  const most: unknown = Reflect.get(record, "max_cables");
   const vectors: unknown = Reflect.get(record, "vectors");
   if (scheme !== SCHEME || !Array.isArray(vectors)) {
     throw refused(`is not of the scheme ${SCHEME}`);
+  }
+  if (most !== MAX_CABLES) {
+    throw refused(`holds ${typeof most === "number" ? String(most) : "no number"} as the most cables, not the oracle's ${String(MAX_CABLES)}`);
   }
   const shaped = vectors.filter((vector: unknown) => {
     const fields = asRecord(vector);
     return fields !== undefined && Object.keys(fields).join() === "name,input,plan";
   });
-  if (shaped.length !== vectors.length || `${JSON.stringify({ scheme, vectors }, null, 2)}\n` !== text) {
+  if (shaped.length !== vectors.length || `${JSON.stringify({ scheme, max_cables: most, vectors }, null, 2)}\n` !== text) {
     throw refused("is not laid out as the generator writes it");
   }
   return vectors;
