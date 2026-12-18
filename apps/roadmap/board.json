@@ -1879,7 +1879,7 @@
           "done": false
         },
         {
-          "title": "The light check runs the WGSL gate (wgsl-test validate over every tracked shader) when a .wgsl file changes, so that the pre-push hook refuses a shader naga does not validate, where today only the next full CI run does: the light check keeps only the static gates, and the WGSL gate, which runs a built binary, is not one",
+          "title": "The light check runs the WGSL gate (wgsl-test validate over every tracked shader) when a .wgsl file or the WGSL tools change, so that the pre-push hook refuses a shader naga does not validate, where today only a default or full check does: the light check keeps only the static gates, and the WGSL gate, which runs a built binary, is not one; the light check's doc names the fuzzing it leaves out",
           "done": false
         },
         {
@@ -2672,127 +2672,158 @@
       "tasks": [
         {
           "title": "The suite's Cargo workspace, tooling/wgsl/: its own lockfile and supply-chain policy, package fields and lints identical to the root's, wgpu and naga pinned to the GPU renderer's versions, all checked; known to xtask as a third workspace (lints, tests, coverage, mutants, supply chain)",
-          "done": true
+          "done": true,
+          "block": 1
         },
         {
           "title": "The validation gate: every .wgsl file of the repository validates with naga, the version wgpu uses, and a loop with no way out is refused, as WGSL refuses it and naga does not, in cargo xtask check, each error one line naming the file and the position; the invalid fixtures of its tests are each required refused, where they say; with its command line, `wgsl-test validate`, under the project's contract",
-          "done": true
+          "done": true,
+          "block": 1
         },
         {
           "title": "Run a compute shader from a test: a shader, typed input buffers, one dispatch, output buffers read back, every failure (no adapter, invalid shader, bad layout, read-back error) a typed error, never a panic",
-          "done": true
+          "done": true,
+          "block": 1
         },
         {
           "title": "Compare with a reference, bit for bit or within a stated tolerance carried with its derivation, and report the first difference: index, inputs, expected and actual values",
-          "done": true
+          "done": true,
+          "block": 1
         },
         {
           "title": "Headless on CI's runner: a software GPU in CI (lavapipe), the adapter recorded in every report, the same tests passing on every adapter; Windows in #53 step 2",
-          "done": false
+          "done": false,
+          "block": 1
         },
         {
           "title": "Chain kernels on buffers that stay on the GPU: several passes in one submission, each with its own workgroup counts, buffers written between submissions and copied between passes, any buffer read back between steps, every binding checked against its shader before the GPU, the one-dispatch run built on the same path; end of block 1: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
-          "done": false
+          "done": false,
+          "block": 1
         },
         {
           "title": "100% region coverage of every crate of the suite, under the same gate as the root's, each region no test can reach removed by construction",
-          "done": false
+          "done": false,
+          "block": 2
         },
         {
           "title": "Outputs filled with a canary pattern by default, so that an element a kernel never writes is reported, named by its index, even where the reference holds the value a zeroed buffer would; the padding of a layout left out of every comparison",
-          "done": false
+          "done": false,
+          "block": 2
         },
         {
           "title": "Structures packed and read by field name from the layout the shader declares (offsets and padding from naga), a missing, extra or mistyped field refused",
-          "done": false
+          "done": false,
+          "block": 2
         },
         {
           "title": "Batched property tests: many cases in one dispatch, sized from the device's limits, the edges in every batch (no element, one, a count that is not a multiple of the workgroup size, 0, -0, subnormals, the largest values, infinities, not-a-numbers), each failing case mapped back to its input, then shrunk alone; staging buffers reused, measured; the read-back decoded from the mapped range in one pass: no copy of a single buffer (Buffers::bytes' concatenation), no word copy before the typed values; end of block 2: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
-          "done": false
+          "done": false,
+          "block": 2
         },
         {
           "title": "Tolerances beyond one bound: an acceptance interval per element (the WGSL accuracy of each operation, composed for expressions), relative and absolute bounds together, a stated policy for flushed subnormals; aggregate measures (root mean square error, histogram distance); for nondeterministic kernels, order-insensitive comparisons and repeated runs that must agree bit for bit; a summary of every difference (count, largest error and where) beside the first ones; any not-a-number matching any other only where a test asks for it; which operations a translator may contract or reassociate (a product-add written plainly, a division repeated by one denominator), so that their results differ across translators and GPUs, measured per adapter, the explicit `fma()` and a hoisted division recorded as agreeing where measured (native and WebKit byte-identical on an interface glyph shader, 2026-11-29; Chromium and Firefox not yet run)",
-          "done": false
+          "done": false,
+          "block": 3
         },
         {
           "title": "The common case in three lines: a kernel checked against a reference function of each index and its inputs, output sizes and workgroup counts inferred where the shader makes them plain, large dispatches and buffers split into bands automatically (a band boundary proven to change no output), every advanced feature out of the way until it is used",
-          "done": false
+          "done": false,
+          "block": 3
         },
         {
           "title": "Tests written in WGSL beside the shader: every function named test_ in a test file is a test, run on the GPU with the shader's own functions, assertion functions (equal bit for bit, near within a stated tolerance) recording each failure with its line and both values, reported as the host-side comparisons are; runnable from the command line, so that a project in any language tests its shaders without Rust; end of block 3: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
-          "done": false
+          "done": false,
+          "block": 3
         },
         {
           "title": "Poyetik's GPU tests moved onto the harness: the shaders' bits of the square and the display encoding checked against the CPU reference through it; the renderer's own tests (bands, lost device, costs, timing) kept on the shipped path, with a small matrix of its bits",
-          "done": false
+          "done": false,
+          "block": 4
         },
         {
           "title": "Proof of the harness on a corpus of example shaders: known-correct ones pass, each known bug is caught with the right first difference, property tests over random buffers and dispatch sizes, fuzzing of every input it reads; end of block 4: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
-          "done": false
+          "done": false,
+          "block": 4
         },
         {
           "title": "Specialization and device features: override constants and entry points chosen per kernel, optional features and limits (f16, subgroups, immediates) declared by a test and asked when a device opens; a test the adapter cannot run is reported as unsupported, never as passed; expected failures stated per backend, vendor, adapter or driver with their reason, an expected failure that passes being an error",
-          "done": false
+          "done": false,
+          "block": 5
         },
         {
           "title": "Textures and samplers: storage and sampled textures of the common formats bound, written and read back like buffers, under the same checks",
-          "done": false
+          "done": false,
+          "block": 5
         },
         {
           "title": "Run a render pipeline from a test: a vertex and a fragment entry point drawn offscreen into one or several color targets and a depth target of stated formats and size, every target read back exactly (row padding removed), compared with a reference image through the same comparisons as buffers, every failure a typed error, a difference naming its pixel and channel; end of block 5: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
-          "done": false
+          "done": false,
+          "block": 5
         },
         {
           "title": "Fragment shaders alone: inputs chosen per pixel, every entry value the shader declares reachable, discarded pixels reported apart from written ones, several targets, derivatives tested on quads whose inputs vary linearly, compared with a reference function of the pixel and its inputs",
-          "done": false
+          "done": false,
+          "block": 6
         },
         {
           "title": "Vertex shaders alone: every output of each vertex read back as values (position, locations, builtins) before any rasterization, for chosen vertex and instance indices and attributes, compared bit for bit or within a stated tolerance; the code measured proven to be the shader's own",
-          "done": false
+          "done": false,
+          "block": 6
         },
         {
           "title": "Whole-pipeline images: the unmodified shaders drawn together and compared with a reference image; what WebGPU leaves to the GPU (coverage at edges, interpolation) stated, bounded and never claimed bit for bit; each adapter's result recorded, a reference image changed only through a dedicated command; end of block 6: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
-          "done": false
+          "done": false,
+          "block": 6
         },
         {
           "title": "GPU timing for benchmarks: timestamp queries where the adapter has them, the median after a warm-up, compared with a baseline per adapter, never part of a pass or fail of correctness",
-          "done": false
+          "done": false,
+          "block": 7
         },
         {
           "title": "The same tests in every browser: a kernel's suite run through Playwright in Chromium (Tint), Firefox (naga) and WebKit (WebKit's compiler), reading buffers back, each engine's result compared with the native reference",
-          "done": false
+          "done": false,
+          "block": 7
         },
         {
           "title": "The harness's command line: the commands the later steps add, beside `wgsl-test validate`, under the project's contract (exit codes, one-line errors naming the file, closed stdout), tested on the real binary; a shader read from standard input (`-`), up to a stated size, beyond which a typed refusal; a file beginning with a UTF-8 byte order mark read without it, as a browser's text decoder reads it, its positions still those of the file; end of block 7: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
-          "done": false
+          "done": false,
+          "block": 7
         },
         {
           "title": "A JavaScript and TypeScript package (npm): the same kernels, buffers, comparisons and WGSL tests in Node and in browsers, typed for TypeScript, held to the same proofs as the Rust library and checked against it on a shared corpus",
-          "done": false
+          "done": false,
+          "block": 8
         },
         {
           "title": "A Python package (wheels for each platform): the same kernels, buffers, comparisons and WGSL tests from Python, values exchanged as arrays, held to the same proofs and checked against the Rust library on the shared corpus",
-          "done": false
+          "done": false,
+          "block": 8
         },
         {
           "title": "A C interface, for C, C++ and game engines: a stable header over the same library, every error a code with its message, held to the same proofs and checked against the Rust library on the shared corpus; end of block 8: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
-          "done": false
+          "done": false,
+          "block": 8
         },
         {
           "title": "Documentation for outside users: a README that runs as written, a compiled example of the common case in the crate's documentation, every item documented, a changelog entry",
-          "done": false
+          "done": false,
+          "block": 9
         },
         {
           "title": "A corpus of real-world shaders from open-source projects whose license allows it (each file with its repository, commit, path and license, checked by a gate), with the expected result of each tool recorded as a reference, changed only through a dedicated command",
-          "done": false
+          "done": false,
+          "block": 9
         },
         {
           "title": "Configurable as its reference tools are: a configuration file and command-line options (what to include and exclude, per shader and per rule or operator, limits and timeouts, output formats), each option documented, validated at its boundary and proven by tests",
-          "done": false
+          "done": false,
+          "block": 9
         },
         {
           "title": "Long deep reviews in loops until they find nothing, the tool held to be both the most reliable and the fastest of its kind, measured against its reference tools; end of block 9: a deep review of the block, its fixes, the checks only the maintainer's Mac can run, then its pull request",
-          "done": false
+          "done": false,
+          "block": 9
         },
         {
           "title": "Exploratory fuzzing of the WGSL tools: a weekly scheduled workflow of its own (also started by hand, workflow_dispatch), apart from the check's workflow and never a required check, runs each target of the fuzzing workspace with a seed that changes from run to run, written first in its log, its corpus kept between runs; a crash fails its job visibly and keeps the crashing input as an artifact, and, once fixed, becomes a fixed-seed regression test of wgsl-test; its minutes per run stated when it lands",
@@ -2800,11 +2831,13 @@
         },
         {
           "title": "Measure the stack a link of `else if` takes when wgpu drops its own copy of a kernel's module (Metal and DirectX 12 keep it in the pipeline), at the longest chain each adapter compiles under `Depth::MOST`, on a thread of known stack in a child process; cap the chain where it would not fit a thread of 2 MiB",
-          "done": false
+          "done": false,
+          "block": 1
         },
         {
           "title": "Measure what running the WGSL tools workspace's mutants in `cargo xtask check --native` costs on the maintainer's Mac, recorded in crates/xtask/README.md, for the maintainer to decide whether its WGSL part runs them, as its GPU part does",
-          "done": false
+          "done": false,
+          "block": 1
         },
         {
           "title": "Size naga's thread from the depth a source reaches: measure the stack each construct takes per level (an expression, a link of else if, a brace, a declaration) and the fixed stack naga and wgpu take at depth 0, by a probe running validate and Kernel::new on sources of rising depth in a debug build, in one dated table the tests read; reserve exactly max(FLOOR, the sum over the constructs of weight times the levels each reaches) × 64 KiB, each weight ⌈2 × measured bytes / 64 KiB⌉ so that every level has at least twice its need, uncapped by the depth (Depth::stack giving that ceiling, about three times the depth's levels and 254 for braces; a reservation the system refuses is a refused thread, never an abort on a 64-bit host, tested), and FLOOR at least twice the fixed stack measured; run mixed sources whole within half the summed stack, record each one's margin against the stack the largest of its constructs alone would give, and prove the bound by a failing version: a planted kernel compiles on its stack and overflows on 90% of its measured need, the overflow shown to be naga's thread's, where the record was measured (aarch64, Metal), so that a system that commits a thread's stack validates an ordinary shader",
@@ -2812,67 +2845,83 @@
         },
         {
           "title": "The stack a level of a chain of nested indices measured where naga's writers recurse on its tree's height, Metal and DirectX 12 (two levels an index, a load of an access): the corpus's index chain at the limit run under the depth's stack on an Apple GPU and on WARP, its stack a level in the depth tests' table beside the other constructs, and the README's figures updated",
-          "done": false
+          "done": false,
+          "block": 1
         },
         {
-          "title": "Commit train C's fixes of the WGSL trains' second-block review, then have those fixes reviewed afresh by readers who did not write them",
-          "done": false
+          "title": "Commit the fixes of the reviews of the WGSL proof suite's proof tier and stack sizing (#46 steps 35 and 46), then have those fixes reviewed afresh by readers who did not write them",
+          "done": false,
+          "block": 1
         },
         {
-          "title": "Reword the WGSL trains' commit messages that the fourth catch-up review of the WGSL trains found wrong, once no branch is built on them",
-          "done": false
+          "title": "Reword the WGSL proof suite's commit messages that its fourth catch-up review found wrong, before the merge, once no branch is built on them",
+          "done": false,
+          "block": 1
         },
         {
-          "title": "Apply the code fixes the fourth catch-up review of the WGSL trains decided, each with its test first",
-          "done": false
+          "title": "Apply the code fixes the fourth catch-up review of the WGSL proof suite decided, each with its test first",
+          "done": false,
+          "block": 1
         },
         {
           "title": "File the roadmap changes those fixes call for in one roadmap commit",
-          "done": false
+          "done": false,
+          "block": 1
         },
         {
-          "title": "Run the WGSL suite on Windows (DirectX 12) once before the merge, and set its version after that run",
-          "done": false
+          "title": "Run the WGSL suite on Windows (DirectX 12) once before the merge, and set the project's version after that run, before merging the suite into main",
+          "done": false,
+          "block": 1
         },
         {
-          "title": "Review the WGSL trains' work since that review, the public naga_height measure included, in a full review of its own",
-          "done": false
+          "title": "Review the WGSL proof suite's work since its fourth catch-up review, the public naga_height measure included, in a full deep review",
+          "done": false,
+          "block": 1
         },
         {
-          "title": "Review the fixes of the fourth catch-up review of the WGSL trains in a light review by fresh readers",
-          "done": false
+          "title": "Review the fixes of the fourth catch-up review of the WGSL proof suite in a light review by fresh readers",
+          "done": false,
+          "block": 1
         },
         {
           "title": "Check that every fix that review decided landed, each named with its commit",
-          "done": false
+          "done": false,
+          "block": 1
         },
         {
           "title": "Backend validation layers in CI, pinned: the tests of the GPU and WGSL workspaces run a second, validated pass beside the plain one, wgpu's InstanceFlags set explicitly for that pass to the plain pass's flags with VALIDATION added (not DEBUG, which also compiles the shaders for debugging, without optimization, so that the validated pass would run other shaders than the plain one; if a layer needs it, the pass says so and what it changes), the plain pass keeping wgpu's release flags, VALIDATION_INDIRECT_CALL alone, in every build, so that no result depends on what a machine has installed; each backend's layer installed at a pinned version and named in the job's log (Vulkan's validation layers beside lavapipe on the Linux job; Direct3D 12's debug layer on the Windows job, after #53 step 2); a validation message fails the pass, naming the test that was running when the layer reported it (a layer may report it after that test's own call returns); the validated pass's cost recorded in crates/xtask/README.md",
-          "done": false
+          "done": false,
+          "block": 1
         },
         {
-          "title": "A proof tier declared in each shader's file (exact, measured or not guaranteed) and read by every tool: wgsl-test parses it, the WGSL gate requires it of every tracked shader, an exact shader is never compared within a tolerance, and a pipeline takes the weakest tier of its stages (with #46 step 18); which tier a shader outside the library may declare is decided with #35 step 4",
-          "done": false
+          "title": "A proof tier declared in each shader's file (exact, measured or not guaranteed) and read by every tool: wgsl-test parses it, the WGSL gate requires it of every tracked shader, an exact shader is never compared within a tolerance, a pipeline takes the weakest tier of its stages (with #46 step 18), and the GPU renderer's bit tests of the library's shaders read it; which tier a shader outside the library may declare is decided with #35 step 4",
+          "done": false,
+          "block": 1
         },
         {
           "title": "wgsl-test's exact tier closed on its last path: values read bare from an exact kernel (Outputs::f32s, Outputs::bytes, Buffers::bytes) carry its proof, or compare refuses a tolerance on them, as decided with #35 step 4's tiers, so that Outputs::check and Buffers::check are no longer the only places that enforce it; a fixture compares an exact kernel's bare values within a tolerance and is refused",
-          "done": false
+          "done": false,
+          "block": 1
         },
         {
-          "title": "The stack measured on Linux and Windows: Kernel::new's fixed cost and its stack a level, with lavapipe's compile on naga's thread (the Linux job) and DirectX 12's with FXC on WARP (the Windows job), recorded with their runs; the failing version of #46 step 35 (a planted kernel overflowing on 90% of its measured need, the overflow naga's thread's) run on each, FLOOR's margin over Kernel::new's fixed cost stated per platform",
-          "done": false
+          "title": "The stack measured on Linux and Windows: Kernel::new's fixed cost and its stack a level, with lavapipe's compile on naga's thread (the Linux job) and DirectX 12's with FXC on WARP (the Windows job), recorded with their runs; the failing version of #46 step 35 (a planted kernel overflowing on 90% of its measured need, the overflow naga's thread's) run on each, FLOOR's margin over Kernel::new's fixed cost stated per platform; and, widened for the fourth catch-up review of the WGSL proof suite, Kernel::new measured as it ships, per construct and per stage, by a versioned tool, on the Mac too, reconciling the README's two stack records (each stage of naga alone at most 6.5 KB a level of an expression, the probe's path 25,693 bytes a level)",
+          "done": false,
+          "block": 1
         },
         {
           "title": "The stack a level of short-circuit && and || measured, which naga lowers to nested if statements: a right-nested chain of each at rising depth, Kernel::new and validate, in the depth tests' table, its weight derived and the scan's count of it checked against what it costs",
-          "done": false
+          "done": false,
+          "block": 1
         },
         {
           "title": "The tier reader splits lines as WGSL does: a line feed, a lone carriage return, CR LF, and WGSL's other line breaks (U+000B, U+000C, U+0085, U+2028, U+2029), so that the first line of code and every position are the ones naga sees, a fixture for each break",
-          "done": false
+          "done": false,
+          "block": 1
         },
         {
-          "title": "#46 step 7's coverage measure settled, a gap found while working on the WGSL trains: the root's coverage gate counts lines, functions and branches, not regions, while #46 step 7 asks for 100% region coverage under the same gate as the root's, and no decision says which of the two it means; regions come to the root's gate with #45 step 3; the decision on #46 step 7 is the maintainer's, and #46 step 7 stays open with its text until it is made",
-          "done": false
+          "title": "#46 step 7's coverage measure settled, a gap found while working on the WGSL proof suite: the root's coverage gate counts lines, functions and branches, not regions, while #46 step 7 asks for 100% region coverage under the same gate as the root's, and no decision says which of the two it means; regions come to the root's gate with #45 step 3; the decision on #46 step 7 is the maintainer's, and #46 step 7 stays open with its text until it is made",
+          "done": false,
+          "block": 1
         }
       ]
     },
