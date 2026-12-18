@@ -31,6 +31,19 @@ fn ready<T>(future: impl Future<Output = T>) -> T {
     }
 }
 
+/// A storage array the kernels index, the prelude the tests of the lib target share.
+pub(crate) const STORAGE: &str = "@group(0) @binding(0) var<storage, read_write> o: array<u32>;\n";
+
+/// A function returning `body`.
+pub(crate) fn returning(body: &str) -> String {
+    format!("fn f(x: u32) -> u32 {{ return {body}; }}")
+}
+
+/// A chain of `operators` products of `x`.
+pub(crate) fn chain(operators: usize) -> String {
+    format!("x{}", " * x".repeat(operators))
+}
+
 /// The one binding of `main` in `source`, which must be valid: the one helper of the crate's
 /// tests that reads a kernel's single binding (finding A12-9 of the second deep review of
 /// WGSL block 1).

@@ -4,6 +4,7 @@
 use core::fmt::Write as _;
 
 use super::{BLANKS, BRACES, Breadth, Construct, Deep, Depth, LINE_BREAKS, counted};
+use crate::tests::{STORAGE, returning};
 
 /// The levels of stack `source` reaches within `depth` and `breadth` ([`counted`]), what most of
 /// these tests read of the scan.
@@ -19,11 +20,6 @@ fn at8(source: &str) -> Result<(), Deep> {
 /// The construct `source` passes its limit with under a depth of 8.
 fn passed(source: &str) -> Construct {
     at8(source).expect_err("past its limit").construct
-}
-
-/// A function returning `body`.
-fn returning(body: &str) -> String {
-    format!("fn f(x: u32) -> u32 {{ return {body}; }}")
 }
 
 #[test]
@@ -1765,9 +1761,10 @@ fn refuses_ordinary_shaders_under_the_small_depths_its_doc_names() {
     // fourth catch-up deep review of the WGSL trains) counted.
     let least =
         |source: &str| (1..=16_u32).find(|&depth| scan(source, depth, Breadth::MOST).is_ok());
-    let kernel = "@group(0) @binding(0) var<storage, read_write> o: array<u32>;\n\
-                  @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: \
-                  vec3<u32>) { o[id.x] = id.x; }";
+    let kernel = &format!(
+        "{STORAGE}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: \
+         vec3<u32>) {{ o[id.x] = id.x; }}"
+    );
     let else_if = "fn f(x: u32) -> u32 { if x == 0u { return 0u; } else if x == 1u { return 1u; } return 2u; }";
     assert_eq!(
         (least(else_if), least(kernel)),
@@ -1945,7 +1942,7 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
         let written = lowered_expression(&mut choices, budget, &names[..count]);
         let expression = spaced(&mut choices, &written);
         let source = format!(
-            "@group(0) @binding(0) var<storage, read_write> o: array<u32>;\n\
+            "{STORAGE}\
              const w = vec4(vec3(vec2(1, 2), 3), 4);\n\
              fn f(\u{2118}: u32, e\u{301}: u32, a\u{203f}b: u32, x: u32) -> u32 {{\n\
              var l: array<u32, 4>;\nlet p = &l;\nvar v = 1u;\n{lets}return {expression};\n}}\n"

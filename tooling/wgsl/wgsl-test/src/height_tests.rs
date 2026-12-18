@@ -6,27 +6,28 @@ use core::fmt::Write as _;
 
 use super::{NagaHeight, Past, held, naga_height, naga_height_within};
 use crate::depth::{Construct, Counted, Deep};
+use crate::tests::{STORAGE, chain, returning};
 use crate::{Breadth, Depth};
 
 /// The heights of `source`, which must be valid.
-fn height(source: &str) -> (u32, u32) {
-    let measured: NagaHeight = naga_height(source).expect("a valid source");
-    (measured.expressions(), measured.if_chain())
+fn height(source: &str) -> NagaHeight {
+    naga_height(source).expect("a valid source")
 }
-
-/// A storage array the kernels index.
-const STORAGE: &str = "@group(0) @binding(0) var<storage, read_write> o: array<u32>;\n";
 
 #[test]
 fn measures_each_expression_as_naga_lowers_it() {
-    assert_eq!(height("fn f() -> u32 { return 1u; }").0, 1, "a literal");
     assert_eq!(
-        height("fn f(x: u32) -> u32 { return x + x; }").0,
+        height("fn f() -> u32 { return 1u; }").expressions(),
+        1,
+        "a literal"
+    );
+    assert_eq!(
+        height("fn f(x: u32) -> u32 { return x + x; }").expressions(),
         2,
         "an addition"
     );
     assert_eq!(
-        height("fn f(x: u32) -> u32 { return x + x + x; }").0,
+        height("fn f(x: u32) -> u32 { return x + x + x; }").expressions(),
         3,
         "a chain, left to right"
     );
@@ -35,7 +36,7 @@ fn measures_each_expression_as_naga_lowers_it() {
     for (count, tall) in [(1_usize, 3_u32), (8, 17), (32, 65)] {
         let nested = format!("{}0u{}", "o[".repeat(count), "]".repeat(count));
         assert_eq!(
-            height(&format!("{STORAGE}fn f() -> u32 {{ return {nested}; }}")).0,
+            height(&format!("{STORAGE}fn f() -> u32 {{ return {nested}; }}")).expressions(),
             tall,
             "{count} nested indices"
         );
@@ -46,7 +47,7 @@ fn measures_each_expression_as_naga_lowers_it() {
             "fn f(x: u32) -> u32 { return x; }\n\
              @compute @workgroup_size(1) fn main() { var x = 1u; x = x + x + x + x; }"
         )
-        .0,
+        .expressions(),
         5,
         "an entry point's own expressions: a load of x, three additions, the store's value"
     );
@@ -55,13 +56,13 @@ fn measures_each_expression_as_naga_lowers_it() {
 #[test]
 fn counts_the_chains_of_if_along_their_else_branches_alone() {
     let body = |statements: &str| format!("fn f(x: u32) {{ {statements} }}");
-    assert_eq!(height(&body("var y = x;")).1, 0, "no if");
-    assert_eq!(height(&body("if x == 0u { }")).1, 1, "an if alone");
+    assert_eq!(height(&body("var y = x;")).if_chain(), 0, "no if");
+    assert_eq!(height(&body("if x == 0u { }")).if_chain(), 1, "an if alone");
     assert_eq!(
         height(&body(
             "if x == 0u { } else if x == 1u { } else if x == 2u { }"
         ))
-        .1,
+        .if_chain(),
         3,
         "a chain of two else if"
     );
@@ -69,12 +70,12 @@ fn counts_the_chains_of_if_along_their_else_branches_alone() {
         height(&body(
             "if x == 0u { } else { if x == 1u { } else { if x == 2u { } } }"
         ))
-        .1,
+        .if_chain(),
         3,
         "the same chain written with braces, which naga's tree does not tell apart"
     );
     assert_eq!(
-        height(&body("if x == 0u { if x == 1u { if x == 2u { } } }")).1,
+        height(&body("if x == 0u { if x == 1u { if x == 2u { } } }")).if_chain(),
         1,
         "nested in the branches taken, no chain"
     );
@@ -82,7 +83,7 @@ fn counts_the_chains_of_if_along_their_else_branches_alone() {
         height(&body(
             "loop { if x == 0u { break; } else if x == 1u { break; } }"
         ))
-        .1,
+        .if_chain(),
         2,
         "a chain inside a loop, which starts none"
     );
@@ -137,7 +138,7 @@ fn counts_the_levels_naga_inserts_that_no_token_writes() {
             Some(depth),
             "{what}: the least depth accepted"
         );
-        let measured = height(&source).0;
+        let measured = height(&source).expressions();
         assert_eq!(measured, tall, "{what}: naga's tree");
         assert!(
             measured <= depth + 2,
@@ -180,10 +181,7 @@ fn measures_trees_taller_than_a_recursion_would_hold() {
         usize::try_from(levels).expect("a count"),
         usize::try_from(within).expect("a count"),
     );
-    let chain = format!(
-        "fn f(x: u32) -> u32 {{ return x{}; }}",
-        " * x".repeat(products)
-    );
+    let chain = returning(&chain(products));
     assert_eq!(measured(chain).expressions(), 4_097, "4,096 products");
     let blocks = " else if x == 1u { }".repeat(links);
     assert_eq!(
@@ -213,7 +211,11 @@ fn reaches_a_chain_inside_each_statement_that_holds_a_block() {
         ),
         ("an accept block", format!("if x == 3u {{ {pair} }}")),
     ] {
-        assert_eq!(height(&format!("fn f(x: u32) {{ {body} }}")).1, 2, "{what}");
+        assert_eq!(
+            height(&format!("fn f(x: u32) {{ {body} }}")).if_chain(),
+            2,
+            "{what}"
+        );
     }
 }
 
@@ -243,7 +245,7 @@ fn reads_a_let_s_name_as_naga_s_writers_read_it() {
     // A name read inside an expression is a leaf of it, and the expression it names keeps
     // its own height: three additions over a `let` of two.
     assert_eq!(
-        height("fn f(x: u32) -> u32 { let a = x + x + x; return a + a + a + a; }").0,
+        height("fn f(x: u32) -> u32 { let a = x + x + x; return a + a + a + a; }").expressions(),
         4,
         "a let's own height, and three additions over its name"
     );
@@ -283,7 +285,11 @@ fn measures_every_operand_an_image_expression_holds() {
              { return textureSampleGrad(t, s, c, d, g + g + g); }",
         ),
     ] {
-        assert_eq!(height(&format!("{IMAGES}{body}")).0, 4, "{what}");
+        assert_eq!(
+            height(&format!("{IMAGES}{body}")).expressions(),
+            4,
+            "{what}"
+        );
     }
 }
 
@@ -377,7 +383,8 @@ fn measures_each_arm_as_naga_lowers_it() {
             (2, 1),
         ),
     ] {
-        assert_eq!(height(&format!("{images}{body}")), expected, "{what}");
+        let found = height(&format!("{images}{body}"));
+        assert_eq!((found.expressions(), found.if_chain()), expected, "{what}");
     }
     // The cooperative matrices, which validation refuses without their capability, read from
     // the front end's module: a pointer `&a[0]` is 2, a stride x + x + x 3, a load over them
@@ -595,12 +602,7 @@ fn passes_on_what_validation_refuses() {
     // a wrapper re-wrapping, truncating or re-staging it fails.
     let eight = Depth::at_most(8).expect("a depth");
     let narrow = Breadth::at_most(8).expect("a breadth");
-    let products = |count: usize| {
-        format!(
-            "fn f(x: u32) -> u32 {{ return x{}; }}",
-            " * x".repeat(count)
-        )
-    };
+    let products = |count: usize| returning(&chain(count));
     for (what, source, depth, breadth, line) in [
         (
             "a parse error",
