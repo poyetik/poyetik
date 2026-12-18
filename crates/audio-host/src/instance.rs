@@ -364,9 +364,9 @@ impl Instance {
 
     /// Whether the loaded engine's limiter has a lookahead pending
     /// ([`Engine::pending_lookahead`]): from the set until the limiter's next rest, the next
-    /// frame when it is at rest, else `K` frames, about 71 release time constants, after its
-    /// last need (decision 12); false when none is loaded or its stage is built raw, without a
-    /// limiter. Does not use the heap.
+    /// frame when it is at rest, else `K` frames after the later of its last need and a
+    /// release or an adaptivity of another pace set since (decision 12); false when none is
+    /// loaded or its stage is built raw, without a limiter. Does not use the heap.
     #[must_use]
     pub fn lookahead_pending(&self) -> bool {
         self.engine

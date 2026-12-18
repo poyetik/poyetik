@@ -279,11 +279,13 @@ export interface LimitedHandlers extends RawHandlers {
    * Receives the lookahead in force, in milliseconds, each time one set live
    * ({@link ProtectedEngineNode.setLimiter}) takes effect: at once when the command asks for
    * the frames already in force (a pending one set back); otherwise at the limiter's next
-   * rest, where it takes it bit for bit as a limiter always at it (`spec/engine-design.md`,
-   * decision 12), told after the quantum that takes it: the next one for a limiter at rest,
-   * else the one `K` frames, about 71 release time constants, after its last need (a
-   * switchable stage's switched to raw too), seconds after the gain is back to 1, so that
-   * "applied" can come long after limiting is no longer heard. Between the command and then,
+   * rest, where it takes effect bit for bit as a limiter always at it
+   * (`spec/engine-design.md`, decision 12), told after the quantum in which it takes effect:
+   * the next one for a limiter at rest, else the one `K` frames after the later of its last
+   * need and a release or an adaptivity of another pace set since (a switchable stage's
+   * switched to raw too), some time after the gain is back to 1 (seconds at the default
+   * release; `spec/measurements.md`, step 6, *When*), so that "applied" can come after
+   * limiting is no longer heard. Between the command and then,
    * it is pending. At most once per accepted command; none for a command that keeps the
    * lookahead asked for. Milliseconds that count the frames of the lookahead in force are told
    * applied with no change to the signal. What an interface shows as "pending" then

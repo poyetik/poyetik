@@ -260,9 +260,9 @@ pub extern "C" fn engine_latency() -> usize {
 /// Whether the loaded engine's limiter has a lookahead pending: 1 if it has, else 0.
 ///
 /// 0 also when none is loaded or its stage is built raw, without a limiter. Pending from the
-/// set until the limiter's next rest, the next frame when it is at rest, else `K` frames,
-/// about 71 release time constants, after its last need (`spec/engine-design.md`, decision
-/// 12). Does not use the heap.
+/// set until the limiter's next rest, the next frame when it is at rest, else `K` frames
+/// after the later of its last need and a release or an adaptivity of another pace set since
+/// (`spec/engine-design.md`, decision 12). Does not use the heap.
 #[unsafe(no_mangle)]
 pub extern "C" fn engine_lookahead_pending() -> u32 {
     u32::from(instance().lookahead_pending())

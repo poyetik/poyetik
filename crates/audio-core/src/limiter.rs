@@ -21,10 +21,10 @@
 //! input delayed by the latency, bit for bit).
 //!
 //! **The lookahead** (up to the maximum: the output stays delayed by the maximum, only the
-//! window the limiter looks ahead through changes) is held **pending** while its input
-//! needs a reduction, and **takes effect at its next rest**, the last one set by then (any
-//! number of sets between two frames acting as the last one alone, one set back to the
-//! lookahead in force dropping the change). Its rest is a frame by which a count certifies
+//! window the limiter looks ahead through changes) is held **pending** from the set and
+//! **takes effect at its next rest**, the next frame for a limiter at rest, the last one set
+//! by then (any number of sets between two frames acting as the last one alone, one set back
+//! to the lookahead in force dropping the change). Its rest is a frame by which a count certifies
 //! its whole control state that of a limiter at rest **whatever its lookahead**: no window
 //! of any lookahead up to the maximum holds a need once none of the last `maximum + 2`
 //! frames is above zero, and from then on, under one release, every release stage of every
@@ -720,9 +720,10 @@ impl<S: Sample> TruePeakLimiter<S> {
     }
 
     /// The lookahead asked for last, in milliseconds, while it is pending: from the set until
-    /// the limiter's next rest, the next frame when it is at rest, else `K` frames, about 71
-    /// release time constants, after its last need, counted again from a release or an
-    /// adaptivity set meanwhile, so seconds after its gain is back to 1 (see the module's doc).
+    /// the limiter's next rest, the next frame when it is at rest, else `K` frames after the
+    /// later of its last need and a release or an adaptivity of another pace set since, some
+    /// time after its gain is back to 1 (seconds at the default release; `spec/measurements.md`,
+    /// step 6, *When*; see the module's doc).
     /// None once it is in force, and none when the milliseconds asked for count as many frames
     /// as the lookahead in force, [`Self::settings`]' lookahead then differing from it in
     /// milliseconds alone. What a host shows as "pending" until it is applied; no heap.

@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The docs of a lookahead set live (`onLookaheadApplied`, the `lookaheadApplied` message, `WasmEngine.lookaheadPending`, `engine_lookahead_pending`, `audio_host::Engine::pending_lookahead`, `audio_core::TruePeakLimiter::pending_lookahead`) named one cause of its wait, a set while the input needs a reduction, and `onLookaheadApplied` said a lookahead was told applied at once when in force after the command: any lookahead other than the one in force is pending until the limiter's next rest, the next frame for a limiter at rest, else `K` frames after its last need, and one set at rest is told applied after the quantum in which it takes effect.
+- The docs of a lookahead set live (`onLookaheadApplied`, the `lookaheadApplied` message, `WasmEngine.lookaheadPending`, `engine_lookahead_pending`, `audio_host::Engine::pending_lookahead`, `audio_core::TruePeakLimiter::pending_lookahead`) named one cause of its wait, a set while the input needs a reduction, and `onLookaheadApplied` said a lookahead was told applied at once when in force after the command: any lookahead other than the one in force is pending until the limiter's next rest, the next frame for a limiter at rest, else `K` frames after the later of its last need and a release or an adaptivity set since, and one set at rest is told applied after the quantum in which it takes effect.
 
 ## [0.42.0] - 2026-12-18
 

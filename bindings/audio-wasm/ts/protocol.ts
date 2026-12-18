@@ -208,8 +208,9 @@ export type EngineMessage =
   | { readonly type: "malformed"; readonly detail: string }
   /**
    * The lookahead asked for last, in milliseconds, is in force: one set is pending until the
-   * limiter's next rest, the next frame when it is at rest, else `K` frames, about 71 release
-   * time constants, after its last need (`spec/engine-design.md`, decision 12).
+   * limiter's next rest, the next frame when it is at rest, else `K` frames after the later of
+   * its last need and a release or an adaptivity of another pace set since
+   * (`spec/engine-design.md`, decision 12).
    */
   | { readonly type: "lookaheadApplied"; readonly lookahead: number };
 

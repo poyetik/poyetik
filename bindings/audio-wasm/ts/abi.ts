@@ -130,9 +130,9 @@ export interface Exports {
   /**
    * `engine_lookahead_pending()`: 1 when the loaded engine's limiter has a lookahead pending
    * (from the set until the limiter's next rest, the next frame when it is at rest, else `K`
-   * frames, about 71 release time constants, after its last need: `spec/engine-design.md`,
-   * decision 12), 0 when not, or when none is loaded or its stage is built raw, without a
-   * limiter.
+   * frames after the later of its last need and a release or an adaptivity of another pace
+   * set since: `spec/engine-design.md`, decision 12), 0 when not, or when none is loaded or
+   * its stage is built raw, without a limiter.
    */
   readonly lookaheadPending: Exported0;
   /**
