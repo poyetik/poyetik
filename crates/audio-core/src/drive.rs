@@ -290,7 +290,7 @@ impl Drive {
     #[inline]
     pub(crate) fn touch_by(&mut self, events: &[ParamEvent]) {
         for event in events {
-            self.touch(event.place);
+            self.touch(usize::from(event.place));
         }
     }
 
@@ -318,8 +318,9 @@ impl Drive {
     /// the block's first, one acting before a change given earlier in `changes` at that
     /// change's frame), in the order given, then `events`, the box events into its
     /// parameters, each a parameter's place, its absolute frame and its value, acting at its
-    /// exact frame in the order given, after the changes of its frame (decision 4, "Events
-    /// into a parameter"): several at one frame, the last finite one wins its value (one that
+    /// exact frame in the order given, in decision 4's order at one frame: those deferred
+    /// into it before the host's changes of that frame, the others after them (decision 4,
+    /// "Events into a parameter"): several at one frame, the last finite one wins its value (one that
     /// is not finite is ignored), each starting from the value at the frame before, a box
     /// event taking the parameter's own ramp. Returns whether every value
     /// holds through the block, every block constant, so that the box may be given them
@@ -367,21 +368,25 @@ impl Drive {
                     step((quantum.acting(change.frame), change.value, change.ramp));
                 }
             } else {
-                // By frame, the host's first at one frame: each box event before a host
-                // change's frame taken before it, the rest after the last.
+                // By frame, in decision 4's order at one frame: the box events deferred into
+                // it, then the host's changes, then its other box events. Each box event
+                // before a host change's frame, or deferred into it, is taken before it, the
+                // rest after the last.
                 let mut boxes = events
                     .iter()
-                    .filter(|event| event.place == place)
-                    .map(|event| (event.frame, event.value.raw(), None))
+                    .filter(|event| usize::from(event.place) == place)
+                    .map(|event| (event.frame, event.deferred, event.value.raw()))
                     .peekable();
                 for change in hosts {
                     let acting = quantum.acting(change.frame);
-                    while let Some(event) = boxes.next_if(|event| event.0 < acting) {
-                        step(event);
+                    while let Some(event) = boxes.next_if(|&(frame, deferred, _)| {
+                        frame < acting || (frame == acting && deferred)
+                    }) {
+                        step((event.0, event.2, None));
                     }
                     step((acting, change.value, change.ramp));
                 }
-                boxes.for_each(&mut step);
+                boxes.for_each(|(frame, _, value)| step((frame, value, None)));
             }
             last = param.write(
                 block.get_mut(written..).unwrap_or_default(),
@@ -408,11 +413,15 @@ impl Drive {
 }
 
 /// A box event into a parameter of its box (decision 4, "Events into a parameter"): the
-/// parameter's place among the box's parameters, the event's absolute frame and its value.
+/// parameter's place among the box's parameters, whether it was deferred into its frame, the
+/// event's absolute frame and its value.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ParamEvent {
-    /// The parameter's place among its box's.
-    pub(crate) place: usize,
+    /// The parameter's place among its box's, within the `u16` that numbers an inlet.
+    pub(crate) place: u16,
+    /// Whether it was deferred into its frame, so that it acts before the host's changes of
+    /// that frame (decision 4, "Order of events within one frame").
+    pub(crate) deferred: bool,
     /// The absolute frame the event acts at, its own.
     pub(crate) frame: u64,
     /// Its value, taken at the parameter's boundary as a host change's.
@@ -422,7 +431,14 @@ pub(crate) struct ParamEvent {
 /// Equal by bits, as [`crate::Arrival`].
 impl PartialEq for ParamEvent {
     fn eq(&self, other: &Self) -> bool {
-        let key = |event: &Self| (event.place, event.frame, event.value.raw().to_bits());
+        let key = |event: &Self| {
+            (
+                event.place,
+                event.deferred,
+                event.frame,
+                event.value.raw().to_bits(),
+            )
+        };
         key(self) == key(other)
     }
 }

@@ -961,11 +961,24 @@ fn tells_parameter_events_apart_by_the_bits_of_their_values() {
     // The project's identity rule, as for a change: a zero's sign counts, a NaN equals itself.
     let event = |value: f64| crate::drive::ParamEvent {
         place: 0,
+        deferred: false,
         frame: 7,
         value: Binary64::new(value),
     };
     assert_ne!(event(0.0_f64), event(-0.0_f64), "a zero by its sign");
     assert_eq!(event(f64::NAN), event(f64::NAN), "a NaN by its bits");
+    // Every other field counts: its place, whether it was deferred and its frame.
+    let one = event(1.0_f64);
+    for other in [
+        crate::drive::ParamEvent { place: 1, ..one },
+        crate::drive::ParamEvent {
+            deferred: true,
+            ..one
+        },
+        crate::drive::ParamEvent { frame: 8, ..one },
+    ] {
+        assert_ne!(one, other, "{other:?}");
+    }
 }
 
 /// The bytes a delivery needs at a fixed capacity of `capacity` and a deferral of

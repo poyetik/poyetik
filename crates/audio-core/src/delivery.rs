@@ -1435,12 +1435,16 @@ impl Events {
         let ports = event_box.spec.inlets().len();
         let Admitted { arrivals, causes } = &mut flow.admitted;
         flow.params.clear();
-        for arrival in arrivals
+        for (arrival, &(_, deferrals)) in arrivals
             .iter()
-            .filter(|arrival| reach(ports, arrival.inlet()) == crate::Reach::Parameter)
+            .zip(causes.iter())
+            .filter(|(arrival, _)| reach(ports, arrival.inlet()) == crate::Reach::Parameter)
         {
             flow.params.push(ParamEvent {
-                place: usize::from(arrival.inlet()).saturating_sub(ports),
+                place: arrival
+                    .inlet()
+                    .saturating_sub(u16::try_from(ports).unwrap_or(u16::MAX)),
+                deferred: deferrals > 0,
                 frame: start.saturating_add(u64::from(arrival.offset())),
                 value: arrival.value(),
             });

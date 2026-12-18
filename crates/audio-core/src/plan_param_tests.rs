@@ -713,6 +713,42 @@ fn takes_the_host_s_changes_of_a_frame_first_then_its_box_events() {
 }
 
 #[test]
+fn takes_the_events_deferred_into_a_frame_before_the_host_s_changes_of_it() {
+    // Decision 4's order within a frame, events into a parameter included: the events
+    // deferred into it first, then the host's, then the frame's box events. Under a capacity
+    // of 2 box events a frame, the echo's third event of frame 10 is deferred to frame 11,
+    // where the host also changes the level: the deferred event acts first and the host's
+    // change, after it, wins; at frame 30, a box event of its own frame acts after the
+    // host's change and wins.
+    let mut plan = plan_capped("echo~", "level~", EventQuantum::FRAME, 2);
+    let level = plan.param(NodeId(2), "level").expect("its parameter");
+    let changes = [
+        Change::at(11, level, 3.0_f64, None),
+        Change::at(30, level, -2.0_f64, None),
+    ];
+    let events = [
+        echoed_into(10, 0, 1.0_f64),
+        echoed_into(10, 1, 2.0_f64),
+        echoed_into(10, 2, 4.0_f64),
+        echoed_into(30, 0, 5.0_f64),
+    ];
+    assert_eq!(
+        render(&mut plan, &changes, &events),
+        levels(&[(10, 2.0_f64), (11, 3.0_f64), (30, 5.0_f64)])
+    );
+    assert_eq!(
+        plan.event_report(),
+        EventReport {
+            capacity: 2,
+            worst_case: 3,
+            deferred: 1,
+            ..EventReport::default()
+        },
+        "one event deferred, into the host's frame"
+    );
+}
+
+#[test]
 fn takes_each_parameter_s_changes_apart_when_both_sources_set_one_box() {
     // The echo's events into the pair's `a`, the host's changes of `a` and `b`, the pair
     // writing a + 100 b (finding C14 of the deep review of block 4 part 3): at frame 20 the
