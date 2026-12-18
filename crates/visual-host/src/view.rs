@@ -433,8 +433,9 @@ impl View {
     }
 
     /// Takes the runs out of the log ([`ShownLog::drain`]), in the order shown, for a host to
-    /// store or send: a host bounds the log by draining it as often as it stores or sends the
-    /// runs, the room they took staying reserved for the runs logged next.
+    /// store or send: a host bounds the runs by draining them as often as it stores or sends
+    /// them, the room they took staying reserved for the runs logged next. The setups' contexts
+    /// stay, one per setup ([`ShownLog`]).
     pub fn drain_log(&mut self) -> impl Iterator<Item = Run> + '_ {
         self.log.drain()
     }

@@ -55,9 +55,10 @@ impl From<u64> for Setup {
 ///
 /// A run, not an instant per image, so that a session showing every image in turn, the common
 /// case, is one entry however long it lasts, its held images logged once ([`ShownLog::record`]);
-/// a dropped, repeated or sought image starts the next. A run holds its setup's context, so that a run drained from the log
-/// ([`ShownLog::drain`]) says alone what made its images, and what the log lost just before it
-/// ([`Run::lost_before`]), so that a replay knows where its gaps are.
+/// a dropped, repeated or sought image starts the next. A run holds its setup's context, so
+/// that a run drained from the log ([`ShownLog::drain`]) says alone what made its images, and
+/// what the log lost just before it ([`Run::lost_before`]), so that a replay knows where its
+/// gaps are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Run {
     /// The setup the images were rendered under ([`ShownLog::set_up`]).
@@ -181,9 +182,11 @@ type Contexts = Vec<(Setup, RenderContext)>;
 /// no run spans the gap. A run grows without the heap; a reservation the memory refuses is not
 /// tried smaller (each smaller one would copy the whole log on the way to the screen), so that
 /// from there each run that starts is counted lost until the host drains the runs
-/// ([`ShownLog::drain`], through its view [`View::drain_log`](crate::View::drain_log)). A host bounds the log by
-/// draining it as often as it stores or sends the runs: draining keeps the room reserved, so a log drained before it fills logs every later run
-/// without the heap.
+/// ([`ShownLog::drain`], through its view [`View::drain_log`](crate::View::drain_log)). A host
+/// bounds the runs by draining them as often as it stores or sends them: draining keeps their
+/// room reserved, so a log drained before it fills logs every later run without the heap. The
+/// setups' contexts are not drained: the log keeps one per setup for as long as it lives, so a
+/// session that sets up often grows by one context each time, however often it is drained.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ShownLog {
     /// The runs, in the order shown, since the last drain.
