@@ -967,7 +967,8 @@ fn logs_a_run_start_on_the_heap_only_without_room() {
 fn drains_its_log_and_logs_a_steady_drop_without_the_heap() {
     // A used view (it rendered and logged before) drains its log: the runs in order, then
     // every other image at 60 Hz for an hour, drained each second, in the room the first
-    // second reserved, so that a host bounds the log through the view alone.
+    // second reserved, so that a host bounds the log's runs through the view alone (the
+    // setups' contexts stay, one per setup).
     let mut view = View::new();
     assert!(set_up(&mut view), "valid values");
     assert!(!view.render(3).is_empty(), "a render first");

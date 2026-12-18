@@ -74,7 +74,7 @@ test("refuses every document of the shared refusal corpus, each with its reason"
   // The spec's refusals (`spec/visual-design.md`, section 7), which visual-testkit's Rust test
   // refuses too: both readers refuse the same documents.
   const refusals: unknown = Reflect.get(Object(JSON.parse(refusalBlock())), "refusals");
-  expect(Array.isArray(refusals) && refusals.length >= 30, "the corpus read").toBe(true);
+  expect(Array.isArray(refusals) && refusals.length, "every entry of the corpus read").toBe(33);
   // Each is one edit of the real file's text, of a part that occurs once in it, so that each
   // refusal is the edit's own: the unedited file is read (the control).
   const file = real();

@@ -211,7 +211,7 @@ fn refuses_every_document_of_the_shared_refusal_corpus() {
         .expect("the refusals' block");
     let corpus: serde_json::Value = serde_json::from_str(block).expect("valid JSON");
     let refusals = corpus["refusals"].as_array().expect("a list of refusals");
-    assert!(refusals.len() >= 30, "the corpus read");
+    assert_eq!(refusals.len(), 33, "every entry of the corpus read");
     let accepted: Vec<String> = refusals
         .iter()
         .map(|refusal| {
