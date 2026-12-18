@@ -57,7 +57,7 @@ pub const SNAPSHOT: &str = "20261115T000000Z";
 ///
 /// They come from [`TREE`]: `pulseaudio`, the audio server through which Firefox plays live on a runner
 /// with no sound card (`AUDIO_SINK`), and `mesa-vulkan-drivers`, whose lavapipe is the
-/// software GPU the GPU workspace's tests render on (`SOFTWARE_GPU`).
+/// software GPU the tests of the workspaces apart render on (`SOFTWARE_GPU`).
 pub const SNAPSHOT_PACKAGES: [(&str, &str); 2] = [
     ("pulseaudio", "1:16.1+dfsg1-2ubuntu10.1"),
     ("mesa-vulkan-drivers", "25.2.8-0ubuntu0.24.04.4"),
