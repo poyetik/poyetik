@@ -1535,7 +1535,7 @@
           "block": 1
         },
         {
-          "title": "The exact errors gate reads an error judged by `matches!` on its variant (`matches!(outcome, Err(Kind(_)))`, with a wildcard or a guard on the text), as it reads `is_err` and `contains`: each such use asserts the error whole or is reviewed in `INEXACT_ERRORS` with why its text cannot be known (another program's words, such as wgpu's in `crates/visual-gpu/src/lib_tests.rs`), with a fixture of each form the macro allows (a single pattern, alternatives, a guard, a reference)",
+          "title": "The exact errors gate reads an error judged by `matches!` on its variant (`matches!(outcome, Err(Kind(_)))`, with a wildcard or a guard on the text), as it reads `is_err` and `contains`, and an outcome accepted either way (`outcome.is_ok() || matches!(outcome, Err(Kind { .. }))`): each such use asserts the error whole or is reviewed in `INEXACT_ERRORS` with why its text cannot be known (another program's words, such as wgpu's in `crates/visual-gpu/src/lib_tests.rs`), with a fixture of each form the macro allows (a single pattern, alternatives, a guard, a reference, a struct pattern `Kind { .. }`) and a fixture of that disjunction",
           "done": false
         },
         {
