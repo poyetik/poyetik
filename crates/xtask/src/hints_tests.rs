@@ -465,7 +465,7 @@ fn accepts_only_the_git_commands_a_hint_may_name() {
     // switch that it restores from the index, and accepted a restore of nothing.
     let no_form = "is no git command a hint may name: write one of git checkout HEAD --, git \
                    restore --worktree --, git add --, git add --force --, git add --renormalize \
-                   --, git rm --, then its paths, or one of git -C \"$(git rev-parse --show-toplevel)\" \
+                   --, git rm --force --, then its paths, or one of git -C \"$(git rev-parse --show-toplevel)\" \
                    update-index, git -C \"$(git rev-parse --show-toplevel)\" check-attr, git \
                    diff, git log, git rev-parse, git show";
     for command in [
@@ -482,6 +482,14 @@ fn accepts_only_the_git_commands_a_hint_may_name() {
         "git -C \"$(git rev-parse --show-toplevel)\" checkout HEAD -- :/a",
         "git -C sub update-index --no-skip-worktree -- 'a'",
         "git logs",
+        // Every
+        // other spelling of a removal, the one form being `git rm --force --`.
+        "git rm -- ':/a'",
+        "git rm -f -- ':/a'",
+        "git rm --cached -- ':/a'",
+        "git rm -r -- ':/a'",
+        "git rm ':/a'",
+        "git rm --force ':/a'",
     ] {
         assert_eq!(
             runnable_hints_gate(&[source(
@@ -498,7 +506,7 @@ fn accepts_only_the_git_commands_a_hint_may_name() {
         ("git checkout HEAD -- :/a '/b c' x", relative("x")),
         ("git restore --worktree -- a", relative("a")),
         ("git add --force -- 'a b'", relative("'a b'")),
-        ("git rm -- 'a b'", relative("'a b'")),
+        ("git rm --force -- 'a b'", relative("'a b'")),
         // Finding MC-3 of the seventh: a read form's paths were not read at all.
         ("git diff -- :/a b", relative("b")),
         ("git log --stat HEAD -- './a'", relative("'./a'")),
@@ -539,8 +547,8 @@ fn accepts_only_the_git_commands_a_hint_may_name() {
             source(
                 "d.rs",
                 "\"{see}git restore --worktree -- ':/a'), or {see}git add -- ':/a'), or {see}git add \
-                 --force -- ':/{a}'), or {see}git add --renormalize -- ':/a'), or {see}git rm -- \
-                 ':/a')\""
+                 --force -- ':/{a}'), or {see}git add --renormalize -- ':/a'), or {see}git rm \
+                 --force -- ':/a')\""
             ),
             source("e.rs", "\"{see}git checkout HEAD --\""),
             source(
@@ -977,14 +985,25 @@ fn follows_both_update_hints_from_every_directory() {
 fn follows_the_removal_hint_of_a_file_a_run_wrote() {
     // Finding A10 of the fifth catch-up review of xtask and CI: the hint was `git add --
     // <path>`, unanchored and unquoted, so it staged nothing from a subdirectory and broke on a
-    // quote. Followed by a shell from every directory of the shared test matrix and the
-    // file's own, in a repository whose path holds a space and a quote: the file is gone from
-    // the index and the disk.
+    // quote. A
+    // plain `git rm` refuses an output staged but never committed, which `git add -A` gives.
+    // Followed by a shell from every directory of the shared test matrix and the file's own,
+    // in a repository whose path holds a space and a quote, with the output committed or only
+    // staged: the output is gone from the index and the disk, an untracked file beside it and
+    // a committed source kept.
     let matrix: serde_json::Value =
         serde_json::from_str(include_str!("../../../conformance/test-matrix.json")).expect("JSON");
     let root = scratch(matrix["hint_repository"].as_str().expect("a name"));
-    let path = "crates/it's a/run.profraw";
+    let (path, kept, untracked) = (
+        "crates/it's a/run.profraw",
+        "crates/it's a/kept.rs",
+        "crates/it's a/run.profraw.bak",
+    );
     let _init = hermetic_git(&root, &["init", "--quiet"]);
+    std::fs::create_dir_all(root.join("crates/it's a")).expect("the file's directory");
+    std::fs::write(root.join(kept), "kept\n").expect("a source beside it");
+    let _source = hermetic_git(&root, &["add", "--", kept]);
+    let _first = hermetic_git(&root, &["commit", "--quiet", "-m", "a source"]);
     let directories = matrix["hint_directories"]
         .as_array()
         .expect("directories")
@@ -993,31 +1012,38 @@ fn follows_the_removal_hint_of_a_file_a_run_wrote() {
         .chain(["crates/it's a".to_owned()]);
     for directory in directories {
         let below = root.join(&directory);
-        std::fs::create_dir_all(root.join("crates/it's a")).expect("the file's directory");
         std::fs::create_dir_all(&below).expect("a directory");
-        std::fs::write(root.join("crates/it's a/kept.rs"), "kept\n").expect("a source beside it");
-        std::fs::write(root.join(path), "profile\n").expect("an output");
-        let _add = hermetic_git(&root, &["add", "--", path, "crates/it's a/kept.rs"]);
-        let _commit = hermetic_git(
-            &root,
-            &[
-                "commit",
-                "--quiet",
-                "--allow-empty",
-                "-m",
-                "an output committed (its removal by the last round left staged)",
-            ],
-        );
-        let refused = crate::source_kinds_gate(&[path.to_owned()]).expect_err("a run's output");
-        let hints = hints_of(&refused);
-        assert_eq!(hints.len(), 1, "{refused:?}");
-        for hint in &hints {
-            run_in(&below, &root, hint);
+        for staged in matrix["hint_staged"].as_array().expect("states") {
+            std::fs::write(root.join(path), "profile\n").expect("an output");
+            std::fs::write(root.join(untracked), "mine\n").expect("an untracked file");
+            let _output = hermetic_git(&root, &["add", "--", path]);
+            if staged == false {
+                let _committed =
+                    hermetic_git(&root, &["commit", "--quiet", "-m", "an output committed"]);
+            }
+            let refused = crate::source_kinds_gate(&[path.to_owned()]).expect_err("a run's output");
+            let hints = hints_of(&refused);
+            assert_eq!(hints.len(), 1, "{refused:?}");
+            for hint in &hints {
+                run_in(&below, &root, hint);
+            }
+            assert_eq!(
+                (
+                    hermetic_git(&root, &["ls-files"]),
+                    root.join(path).exists(),
+                    std::fs::read_to_string(root.join(untracked)).expect("kept"),
+                ),
+                (
+                    "crates/it's a/kept.rs\n".to_owned(),
+                    false,
+                    "mine\n".to_owned()
+                ),
+                "{directory}, staged only: {staged}: {hints:?} removes the output, and only it"
+            );
+            if staged == false {
+                let _removed =
+                    hermetic_git(&root, &["commit", "--quiet", "-m", "the output removed"]);
+            }
         }
-        assert_eq!(
-            (hermetic_git(&root, &["ls-files"]), root.join(path).exists()),
-            ("crates/it's a/kept.rs\n".to_owned(), false),
-            "{directory}: {hints:?} removes the output, and only it"
-        );
     }
 }

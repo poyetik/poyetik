@@ -520,7 +520,7 @@ fn refuses_a_file_a_run_writes_whatever_kind_its_path_matches() {
     let written = |path: &str| {
         format!(
             "{path}: a file a run writes (a coverage profile), never a source: remove it and its \
-             entry in the index (see: git rm -- ':/{path}')"
+             entry in the index (see: git rm --force -- ':/{path}')"
         )
     };
     let paths = vec![

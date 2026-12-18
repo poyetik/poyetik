@@ -102,14 +102,15 @@ fn placeholder(command: &str) -> Option<&str> {
 /// name that change a file or the index: a restore from the last commit, never from the index,
 /// which may hold the damage staged; the preflight's, of a file a stopped mutation run left,
 /// from the index, which keeps what was staged; an addition, which loses nothing; and the
-/// removal of a file a run wrote (`workspace::source_kinds_gate`), which is no work.
+/// removal of a file a run wrote (`workspace::source_kinds_gate`), forced, since a run's
+/// output staged and never committed is refused by a plain `git rm`, and holds no work.
 const GIT_WITH_PATHS: [&str; 6] = [
     "git checkout HEAD --",
     "git restore --worktree --",
     "git add --",
     "git add --force --",
     "git add --renormalize --",
-    "git rm --",
+    "git rm --force --",
 ];
 
 /// The other git commands of a hint: those that read a path from where they run, whatever its
@@ -182,9 +183,9 @@ fn relative(word: &str) -> String {
 
 /// What is wrong with `command`, a git command of a hint, if anything: one that is none of
 /// those a hint may name (as a prefix, its options unread), so that no form a hint runs can
-/// lose work but the restores it names and the removal of a file a run wrote (`git rm`,
-/// which git refuses for a file whose staged content differs from both its commit and the
-/// disk); a path that does not run from any directory, or none
+/// lose work but the restores it names and the removal of a file a run wrote (`git rm
+/// --force`, which removes it from the index and the disk whether it was committed or only
+/// staged, and is named only for a run's output, which holds no work); a path that does not run from any directory, or none
 /// in a hint `closed`, whose literal goes on past its paths; a path of a read form, after `--`
 /// or as `<rev>:./`, that git reads from where it runs; a pathspec (any word starting with
 /// `:`) in a form started at the root, which reads its paths from there.
