@@ -8,7 +8,9 @@
 //! It reads only the lines it needs: a function's `define` line, which names the function,
 //! its closing `}`, every `fcmp` instruction and every call of `llvm.is.fpclass`. Any other
 //! line holding `fcmp` it cannot read is refused, never skipped, so that a form of the IR it
-//! does not know (a vector comparison, a constant expression) cannot hide a comparison.
+//! does not know (a vector comparison, a constant expression, a constrained comparison)
+//! cannot hide a comparison; only a declaration and metadata (a line opening with `!`),
+//! which hold no instruction, are passed over.
 //!
 //! It reads the forms the pinned toolchain's LLVM writes, all of them seen in the IR of the
 //! shipped modules on 2026-11-30: a value (`%x`), a decimal (`0.000000e+00`), an infinity
@@ -141,7 +143,11 @@ pub(crate) fn float_tests(ir: &str) -> Result<Vec<FloatTest>, String> {
         let trimmed = line.trim_start();
         let instruction = trimmed.split_once(" = ").map_or(trimmed, |(_, rest)| rest);
         let class = line.contains("@llvm.is.fpclass.") && !line.starts_with("declare ");
-        let comparison = line.contains("fcmp ");
+        // Every line holding `fcmp` but a declaration and metadata, which hold no instruction:
+        // a constrained comparison (`llvm.experimental.constrained.fcmp`, `fcmps`) included,
+        // refused below as a form the gate does not read.
+        let comparison =
+            line.contains("fcmp") && !line.starts_with("declare ") && !line.starts_with('!');
         if !class && !comparison {
             continue;
         }
