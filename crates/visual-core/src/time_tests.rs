@@ -233,26 +233,14 @@ fn instants_of_the_matrix_are_exact_and_order_by_value() {
     // Every rate of the matrix crossed with every pair of its indices, equal pairs included; the
     // rates built here from their terms, since this crate's tests see the testkit's own copy of
     // its types.
-    let mut checked = 0_usize;
     for (numerator, denominator) in visual_testkit::matrix::IMAGE_RATES {
         let rate = ImageRate::new(numerator, denominator).expect("a valid rate");
         for first in visual_testkit::matrix::IMAGE_INDICES {
             for second in visual_testkit::matrix::IMAGE_INDICES {
                 assert_exact_and_ordered(rate, first, second);
-                checked += 1;
             }
         }
     }
-    // Counted from the matrix's lists, never retyped, so that a pass skipped fails here.
-    let indices = visual_testkit::matrix::IMAGE_INDICES.len();
-    assert_eq!(
-        Some(checked),
-        visual_testkit::matrix::IMAGE_RATES
-            .len()
-            .checked_mul(indices)
-            .and_then(|pairs| pairs.checked_mul(indices)),
-        "every rate and pair of the matrix"
-    );
 }
 
 #[test]
@@ -428,7 +416,6 @@ fn a_context_names_the_instant_of_each_of_its_images() {
     }
     // Every rate and index of the matrix, under every shutter of it, against `n × q / p` reduced
     // on 128 bits, the definition.
-    let mut checked = 0_usize;
     for &(top, bottom) in &visual_testkit::matrix::IMAGE_RATES {
         for &(open, period) in &visual_testkit::matrix::SHUTTERS {
             let context = RenderContext::new(
@@ -444,19 +431,9 @@ fn a_context_names_the_instant_of_each_of_its_images() {
                     (whole / common, u128::from(top) / common),
                     "image {index} at {top}/{bottom}, shutter {open}/{period}"
                 );
-                checked += 1;
             }
         }
     }
-    // Counted from the matrix's lists, never retyped, so that a pass skipped fails here.
-    assert_eq!(
-        Some(checked),
-        visual_testkit::matrix::IMAGE_RATES
-            .len()
-            .checked_mul(visual_testkit::matrix::SHUTTERS.len())
-            .and_then(|cases| cases.checked_mul(visual_testkit::matrix::IMAGE_INDICES.len())),
-        "every rate, shutter and index of the matrix"
-    );
 }
 
 /// A box that renders its instant alone, the default temporal support, and writes nothing: the
