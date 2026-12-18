@@ -963,25 +963,36 @@ const CONTRACT_INPUTS: [(&str, Fault); 8] = [
     ("traced point's size", Fault::TraceFromTheLastSize),
 ];
 
+/// The laws' messages the tables above give `fault`, one per row that holds it.
+fn rows_of(fault: Fault) -> Vec<&'static str> {
+    let tables: [&[(Fault, &str)]; 4] = [
+        &SIZE_FAULTS,
+        &CONTEXT_FAULTS,
+        &BROKEN_LAWS,
+        &OFF_THE_MATRIX_FAULTS,
+    ];
+    tables
+        .into_iter()
+        .flatten()
+        .filter(|&&(listed, _)| listed == fault)
+        .map(|&(_, law)| law)
+        .collect()
+}
+
 #[test]
 fn refuses_a_box_wrong_along_any_input_of_the_contract() {
     // Each input's fault is a row of a table whose test asserts the whole message of the law
     // that refuses it, so that every input of the contract is refused, by its law, in full.
     for (input, fault) in CONTRACT_INPUTS {
-        let tables: [&[(Fault, &str)]; 4] = [
-            &SIZE_FAULTS,
-            &CONTEXT_FAULTS,
-            &BROKEN_LAWS,
-            &OFF_THE_MATRIX_FAULTS,
-        ];
-        let rows: Vec<&str> = tables
-            .into_iter()
-            .flatten()
-            .filter(|&&(listed, _)| listed == fault)
-            .map(|&(_, law)| law)
-            .collect();
+        let rows = rows_of(fault);
         assert_eq!(rows.len(), 1, "{input}: {fault:?} in one table, {rows:?}");
     }
+    // A fault in no table gives no row, so an input paired with it fails the check above.
+    assert_eq!(
+        rows_of(Fault::ChangesInTheMiddleAfterRendering),
+        Vec::<&str>::new(),
+        "a fault no table holds"
+    );
 }
 
 #[test]
