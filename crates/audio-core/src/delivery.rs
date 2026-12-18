@@ -42,8 +42,10 @@ pub const DEFAULT_MAXIMUM_DEFERRAL_MICROSECONDS: u32 = 1_000;
 /// The bytes of the common event-memory budget, a host's default ([`EventBudget::COMMON`]).
 ///
 /// A quarter of the 4 GiB a 32-bit WebAssembly memory can address, so that a delivery within
-/// it never takes the whole of a module's memory, and a patch within it loads alike on every
-/// target, without a warning; provisional (decision 4, decided 2026-12-15 and 2026-12-17),
+/// it never takes the whole of a module's memory. Whether a patch is past it is the same on
+/// every target and at every engine block the patcher offers, for its rate; within it, the
+/// target's allocator may still refuse the delivery ([`crate::CoreError::EventMemoryRefused`]),
+/// which depends on the machine. Provisional (decision 4, decided 2026-12-15 and 2026-12-17),
 /// settled by #24 step 320.
 pub const DEFAULT_EVENT_BYTES: u64 = 1 << 30;
 

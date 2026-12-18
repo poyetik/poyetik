@@ -2804,11 +2804,9 @@ fn judges_a_delivery_s_need_at_its_rate() {
     assert_eq!(metronome_memory::<64>(96_000, 509_672), (68_072, None));
 }
 
-/// What two metronomes cabled into one sink deliver over four blocks at 48 kHz, the default
-/// delivery (the automatic capacity), under a host's budget of `budget` bytes: the sink's
-/// count at every frame, and the report.
-fn metronomes_under(budget: EventBudget) -> (Vec<f64>, EventReport) {
-    let patch = Patch::new(
+/// Two metronomes cabled into one sink read by the output.
+fn two_metronomes() -> Patch {
+    Patch::new(
         vec![
             node(1, "metro~"),
             node(2, "metro~"),
@@ -2817,7 +2815,65 @@ fn metronomes_under(budget: EventBudget) -> (Vec<f64>, EventReport) {
         ],
         vec![wire(1, 0, 3, 0), wire(2, 0, 3, 0), wire(3, 0, 4, 0)],
     )
-    .expect("a valid patch");
+    .expect("a valid patch")
+}
+
+/// The bytes `plan` reserves for its events and its report.
+fn reserved_and_reported(
+    plan: &Plan<Binary64, Box<dyn BoxInstance<Binary64>>>,
+) -> (u64, EventReport) {
+    (plan.event_bytes(), plan.event_report())
+}
+
+#[test]
+fn builds_with_the_default_delivery_under_the_common_budget() {
+    // `Plan::build`'s doc: its events delivered as the default delivery sets, judged against
+    // the common budget. Each half is attacked by a build that differs in it alone: a fixed
+    // capacity of 1 reserves other bytes, and a budget of 0 warns where the common one does not.
+    let rate = SampleRate::new(48_000).expect("a valid rate");
+    let with = |delivery: Delivery, budget: EventBudget| {
+        let plan: Plan<Binary64, Box<dyn BoxInstance<Binary64>>> = Plan::build_with(
+            &two_metronomes(),
+            &registry(),
+            rate,
+            crate::ExecutionMode::Offline,
+            delivery,
+            budget,
+        )
+        .expect("a valid plan");
+        reserved_and_reported(&plan)
+    };
+    let built: Plan<Binary64, Box<dyn BoxInstance<Binary64>>> = Plan::build(
+        &two_metronomes(),
+        &registry(),
+        rate,
+        crate::ExecutionMode::Offline,
+    )
+    .expect("a valid plan");
+    let built = reserved_and_reported(&built);
+    assert_eq!(built, with(Delivery::default(), EventBudget::COMMON));
+    // The automatic capacity of the two metronomes' worst case, as `renders_alike_under_any_budget`
+    // derives it.
+    assert_eq!((built.1.capacity, built.1.past_budget), (2, None));
+    let fixed = Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, 1_000)
+        .expect("within its ranges");
+    assert_ne!(
+        built.0,
+        with(fixed, EventBudget::COMMON).0,
+        "a fixed capacity of 1"
+    );
+    assert_ne!(
+        built.1.past_budget,
+        with(Delivery::default(), EventBudget::of(0)).1.past_budget,
+        "a budget of 0"
+    );
+}
+
+/// What two metronomes cabled into one sink deliver over four blocks at 48 kHz, the default
+/// delivery (the automatic capacity), under a host's budget of `budget` bytes: the sink's
+/// count at every frame, and the report.
+fn metronomes_under(budget: EventBudget) -> (Vec<f64>, EventReport) {
+    let patch = two_metronomes();
     let mut plan: Plan<Binary64, Box<dyn BoxInstance<Binary64>>> = Plan::build_with(
         &patch,
         &registry(),

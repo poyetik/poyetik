@@ -549,7 +549,9 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     /// Validates `patch` against `registry` and builds its execution plan, computing in
     /// `S`.
     ///
-    /// The plan runs in `mode` (decision 20): a live plan holds live-capable boxes only.
+    /// The plan runs in `mode` (decision 20): a live plan holds live-capable boxes only. Its
+    /// events are delivered as [`Delivery::default`] sets, judged against
+    /// [`EventBudget::COMMON`], as [`Plan::build_with`] does with them.
     ///
     /// # Errors
     ///
@@ -557,8 +559,10 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     /// parameter, out-of-range parameter, invalid connection (a cable of events into a
     /// parameter numbered past a `u16` among them, [`CoreError::InletPastLimit`]) or cycle,
     /// an offline-only box
-    /// in a live plan ([`CoreError::OfflineOnly`]), or a box its instance type cannot create
-    /// ([`CoreError::Unbuilt`]).
+    /// in a live plan ([`CoreError::OfflineOnly`]), a box its instance type cannot create
+    /// ([`CoreError::Unbuilt`]), or memory for the delivery of events its target refuses
+    /// ([`CoreError::EventMemoryRefused`]). A delivery past the host's budget is no error: the
+    /// plan loads with a warning ([`crate::EventReport::past_budget`]).
     ///
     /// Compiles for an engine block `N` of 1 to [`crate::MAX_ENGINE_BLOCK`] frames only
     /// (decision 2), neither 0 nor one more:

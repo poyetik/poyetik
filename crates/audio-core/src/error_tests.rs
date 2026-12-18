@@ -13,15 +13,15 @@ fn errors_of_a_delivery() -> Vec<(CoreError, &'static str)> {
     vec![
         (
             CoreError::CeilingPastLimit(2_097_152),
-            "an automatic capacity's ceiling of 2097152 bytes is past its range, at most 2097151",
+            "an automatic capacity's ceiling of 2097152 bytes is past its range (at most 2097151)",
         ),
         (
             CoreError::DeferralPastLimit(2_000_000),
-            "a deferral of 2000000 microseconds is past its range, at most 1000000",
+            "the longest deferral of 2000000 microseconds is past its range (at most 1000000)",
         ),
         (
             CoreError::EventMemoryRefused(5_000),
-            "the memory refused the 5000 bytes of the delivery of events",
+            "the allocator refused memory for the delivery of events, which reserves 5000 bytes",
         ),
     ]
 }
@@ -29,6 +29,21 @@ fn errors_of_a_delivery() -> Vec<(CoreError, &'static str)> {
 #[test]
 fn describes_every_error_of_a_delivery() {
     described(errors_of_a_delivery());
+}
+
+#[test]
+fn writes_every_range_of_the_crate_in_one_form() {
+    // Each error past a range the crate states ends with the range's bound, in the one form
+    // its siblings write it, the bound a literal.
+    for (error, most) in [
+        (CoreError::TooManyNodes(70_000), "(at most 65536)"),
+        (CoreError::TooManyConnections(300_000), "(at most 262144)"),
+        (CoreError::CeilingPastLimit(2_097_152), "(at most 2097151)"),
+        (CoreError::DeferralPastLimit(2_000_000), "(at most 1000000)"),
+    ] {
+        let message = error.to_string();
+        assert!(message.ends_with(most), "{message:?} ends with {most:?}");
+    }
 }
 
 /// The errors of a patch and its plan, each with its message.

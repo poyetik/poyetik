@@ -30,8 +30,8 @@ pub enum CoreError {
     /// [`crate::Delivery::of`] is given an automatic capacity's ceiling past [`crate::MAX_CEILING_BYTES`],
     /// whose capacity would be past [`crate::MAX_FIXED_CAPACITY`]: the ceiling set, in bytes.
     CeilingPastLimit(u32),
-    /// [`crate::Delivery::of`] is given a deferral longer than
-    /// [`crate::MAX_DEFERRAL_MICROSECONDS`]: the deferral set, in microseconds.
+    /// [`crate::Delivery::of`] is given a longest deferral past
+    /// [`crate::MAX_DEFERRAL_MICROSECONDS`]: the longest deferral set, in microseconds.
     DeferralPastLimit(u32),
     /// The target refused the memory of a plan's delivery of events, its real limit: its
     /// allocator refused one of the delivery's buffers, or a buffer is past what the target
@@ -156,18 +156,20 @@ const CEILING_RANGE: Range = (
     crate::MAX_CEILING_BYTES,
 );
 
-/// The longest deferral, in microseconds, at most [`crate::MAX_DEFERRAL_MICROSECONDS`].
+/// The longest deferral, the setting, in microseconds, at most
+/// [`crate::MAX_DEFERRAL_MICROSECONDS`].
 const DEFERRAL_RANGE: Range = (
-    "a deferral",
+    "the longest deferral",
     "microseconds",
     crate::MAX_DEFERRAL_MICROSECONDS,
 );
 
-/// Writes that the allocator refused the `bytes` of a plan's delivery of events.
+/// Writes that the allocator refused memory for a plan's delivery of events, which reserves
+/// `bytes` in all: not the bytes of the one buffer it refused.
 fn refused_memory(formatter: &mut fmt::Formatter<'_>, bytes: u64) -> fmt::Result {
     write!(
         formatter,
-        "the memory refused the {bytes} bytes of the delivery of events"
+        "the allocator refused memory for the delivery of events, which reserves {bytes} bytes"
     )
 }
 
@@ -175,7 +177,7 @@ fn refused_memory(formatter: &mut fmt::Formatter<'_>, bytes: u64) -> fmt::Result
 fn past(formatter: &mut fmt::Formatter<'_>, (what, unit, most): Range, value: u32) -> fmt::Result {
     write!(
         formatter,
-        "{what} of {value} {unit} is past its range, at most {most}"
+        "{what} of {value} {unit} is past its range (at most {most})"
     )
 }
 
