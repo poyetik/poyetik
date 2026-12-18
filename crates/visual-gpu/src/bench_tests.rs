@@ -2402,17 +2402,23 @@ fn only_line<'text>(text: &'text str, start: &str) -> Option<&'text str> {
 }
 
 /// The sizes of `SIZES` in `text`, one line each between its opening and its closing line,
-/// `[width, height],` or `LARGEST,` (its one declaration, `const LARGEST = [width, height] as
-/// const;`); none when it is written otherwise, which fails the test rather than skip a size.
+/// `[width, height],` or a size by its name, `NAME,` (capitals and `_`, its one declaration,
+/// `const NAME = [width, height] as const;`, exported or not); none when it is written
+/// otherwise, which fails the test rather than skip a size.
 fn suite_sizes(text: &str) -> Option<Vec<(u32, u32)>> {
     let size = |pair: &str| {
         let (width, height) = pair.split_once(", ")?;
         Some((width.parse().ok()?, height.parse().ok()?))
     };
-    let largest = || {
-        only_line(text, "const LARGEST = ")?
-            .strip_prefix("const LARGEST = [")?
-            .strip_suffix("] as const;")
+    let named = |name: &str| {
+        let plain = format!("const {name} = [");
+        let exported = format!("export {plain}");
+        let mut declared = text.lines().filter_map(|line| {
+            line.strip_prefix(exported.as_str())
+                .or_else(|| line.strip_prefix(plain.as_str()))
+        });
+        let pair = declared.next()?.strip_suffix("] as const;")?;
+        declared.next().is_none().then_some(pair)
     };
     let mut lines = text.lines().skip_while(|line| {
         *line != "export const SIZES: readonly (readonly [number, number])[] = ["
@@ -2423,8 +2429,18 @@ fn suite_sizes(text: &str) -> Option<Vec<(u32, u32)>> {
         if line == "];" {
             return Some(sizes);
         }
-        let pair = match line {
-            "  LARGEST," => largest()?,
+        let pair = match line
+            .strip_prefix("  ")
+            .and_then(|rest| rest.strip_suffix(','))
+        {
+            Some(name)
+                if !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_uppercase() || byte == b'_') =>
+            {
+                named(name)?
+            }
             _ => line.strip_prefix("  [")?.strip_suffix("],")?,
         };
         sizes.push(size(pair)?);
@@ -2506,10 +2522,19 @@ fn reads_the_cost_benchmarks_only_as_they_are_written() {
         Some(vec![(1, 2), (3, 4)]),
         "the largest by its name"
     );
+    // The first size by its name too, exported, which this read as no size at all.
+    assert_eq!(
+        sizes("  SMALLEST,\n  [1, 2],\n];\nexport const SMALLEST = [5, 6] as const;\n"),
+        Some(vec![(5, 6), (1, 2)]),
+        "the smallest by its name, exported"
+    );
     for declared in [
         "",
         "const LARGEST = [3, 4];\n",
         "const LARGEST = [3, 4] as const;\n".repeat(2).as_str(),
+        "const LARGEST = [3, 4] as const;\nexport const LARGEST = [3, 4] as const;\n",
+        "const LARGEST_ = [3, 4] as const;\n",
+        "let LARGEST = [3, 4] as const;\n",
     ] {
         assert_eq!(
             named(declared),
@@ -2525,6 +2550,8 @@ fn reads_the_cost_benchmarks_only_as_they_are_written() {
         "  [1, 2.5],\n];\n",
         "  [x, 2],\n];\n",
         "  [1, 2], // a size\n];\n",
+        "  largest,\n];\nconst largest = [1, 2] as const;\n",
+        "  ,\n];\n",
     ] {
         assert_eq!(sizes(other), None, "{other:?}");
     }

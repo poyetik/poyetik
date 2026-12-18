@@ -10,6 +10,9 @@
 import { type Benchmarks, call, countedInstance, exact, forBenchmark, type Measurement } from "@poyetik/wasm-build/bench";
 import { instrument } from "@poyetik/wasm-build/instrument";
 
+/** The smallest size measured, a thumbnail, the first of {@link SIZES}, where the placement at its slowest inputs is measured. */
+export const SMALLEST = [64, 36] as const;
+
 /** The largest size measured, HD, the last of {@link SIZES}, whose cost a pixel the others' are compared with. */
 const LARGEST = [1280, 720] as const;
 
@@ -19,7 +22,7 @@ const LARGEST = [1280, 720] as const;
  * and hash measure in well under a second.
  */
 export const SIZES: readonly (readonly [number, number])[] = [
-  [64, 36],
+  SMALLEST,
   [320, 180],
   [640, 360],
   LARGEST,
@@ -68,9 +71,35 @@ export const MEASURED = ["render", "render and display", "render and hash"] as c
 /** What is measured at each size besides {@link MEASURED}: the square's placement in the image, whose cost the size does not change. */
 export const PLACEMENT = "placement";
 
+/** The name of the placement measured at its slowest inputs, {@link WORST}. */
+export const WORST_PLACEMENT = "placement at its worst instant";
+
+/**
+ * The placement's slowest inputs, as the first deep review of #35 step 21 derived them (its
+ * finding M2c-16): the rate 2 971 215 073 / 2 971 215 072 and the cycle 4 294 967 295 /
+ * 4 294 967 291, so that the placement's elapsed time spans 128 bits and its period 64, and
+ * image 2^64 − 1 − 1 997 158 216, whose remainder modulo the period makes its reduction take
+ * Euclid's most steps; the index given as its low and high 32 bits. Measured at the smallest
+ * size, since the size does not change the placement's cost.
+ */
+export const WORST = { rate: [2_971_215_073, 2_971_215_072], side: SQUARE.side, cycle: [4_294_967_295, 4_294_967_291], index: [2_297_809_079, 4_294_967_295] } as const;
+
 /** The name of a measurement of `what` at `width` × `height`. */
 export function sizeName(what: (typeof MEASURED)[number] | typeof PLACEMENT, width: number, height: number): string {
   return `${what} ${String(width)}x${String(height)}`;
+}
+
+/**
+ * A fresh counted instance of `module` with `square` set up at `width` × `height`, not counted.
+ * @throws {Error} when the module refuses the square.
+ */
+function setUp(module: WebAssembly.Module, width: number, height: number, square: { readonly rate: readonly [number, number]; readonly side: number; readonly cycle: readonly [number, number] }): ReturnType<typeof countedInstance> {
+  const instance = countedInstance(module);
+  const { rate, side, cycle } = square;
+  if (call(instance.exports, "visual_setup", width, height, rate[0], rate[1], side, cycle[0], cycle[1]) !== 1) {
+    throw new Error("the module refused the square");
+  }
+  return instance;
 }
 
 /**
@@ -86,14 +115,7 @@ export function measure(wasm: Uint8Array): Measurement[] {
   const measurements: Measurement[] = [];
   for (const [width, height] of SIZES) {
     const render = sizeName("render", width, height);
-    const { exports, counted } = forBenchmark(render, () => {
-      const instance = countedInstance(module);
-      const { rate, side, cycle } = SQUARE;
-      if (call(instance.exports, "visual_setup", width, height, rate[0], rate[1], side, cycle[0], cycle[1]) !== 1) {
-        throw new Error("the module refused the square");
-      }
-      return instance;
-    });
+    const { exports, counted } = forBenchmark(render, () => setUp(module, width, height, SQUARE));
     const rendered = forBenchmark(render, () => exact(counted(() => call(exports, "visual_render", IMAGE, 0))));
     const displayed = forBenchmark(sizeName("render and display", width, height), () => exact(counted(() => call(exports, "visual_display", IMAGE, 0))));
     const hashed = forBenchmark(sizeName("render and hash", width, height), () => exact(counted(() => call(exports, "visual_hash", IMAGE, 0, 1))));
@@ -105,7 +127,9 @@ export function measure(wasm: Uint8Array): Measurement[] {
       { name: sizeName(PLACEMENT, width, height), value: placed, unit: "instructions" },
     );
   }
-  measurements.push({ name: MODULE_NAME, value: wasm.length, unit: "bytes" });
+  const { exports: worst, counted: countedWorst } = forBenchmark(WORST_PLACEMENT, () => setUp(module, SMALLEST[0], SMALLEST[1], WORST));
+  const worstPlaced = forBenchmark(WORST_PLACEMENT, () => exact(countedWorst(() => call(worst, "visual_placement", WORST.index[0], WORST.index[1]))));
+  measurements.push({ name: WORST_PLACEMENT, value: worstPlaced, unit: "instructions" }, { name: MODULE_NAME, value: wasm.length, unit: "bytes" });
   return measurements;
 }
 

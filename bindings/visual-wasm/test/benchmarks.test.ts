@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { assemble } from "@poyetik/wasm-build/testing/assemble";
 import { describe, expect, test } from "vitest";
 import { VISUAL_MODULE } from "../scripts/module.ts";
-import { LAW_FROM, LINEAR_PERCENT, linearityProblems, MEASURED, measure, MODULE_NAME, PLACEMENT, placementProblems, SIZES, sizeName, TOLERANCE_PERCENT, VISUAL_BENCHMARKS, visualLaws } from "../benchmarks/suite.ts";
+import { LAW_FROM, LINEAR_PERCENT, linearityProblems, MEASURED, measure, MODULE_NAME, PLACEMENT, placementProblems, SIZES, sizeName, SMALLEST, TOLERANCE_PERCENT, VISUAL_BENCHMARKS, visualLaws, WORST_PLACEMENT } from "../benchmarks/suite.ts";
 
 /** The visual module as `pnpm build:wasm` built it. */
 function built(): Uint8Array<ArrayBuffer> {
@@ -10,7 +10,7 @@ function built(): Uint8Array<ArrayBuffer> {
 }
 
 /** The names of the measurements, in their order. */
-const NAMES = [...SIZES.flatMap(([width, height]) => [...MEASURED.map((what) => sizeName(what, width, height)), sizeName(PLACEMENT, width, height)]), MODULE_NAME];
+const NAMES = [...SIZES.flatMap(([width, height]) => [...MEASURED.map((what) => sizeName(what, width, height)), sizeName(PLACEMENT, width, height)]), WORST_PLACEMENT, MODULE_NAME];
 
 /**
  * The export of the module each benchmark counts, by the measurement that counts it: the work
@@ -59,11 +59,17 @@ describe("the visual benchmarks", () => {
     expect(first.filter(({ value }) => !(Number.isSafeInteger(value) && value > 0))).toStrictEqual([]);
     expect(measure(wasm), "deterministic").toStrictEqual(first);
     expect(visualLaws(first)).toStrictEqual([]);
-    // The placement, a few integer operations: the same count at every size, and far below
-    // a render's.
+    // The placement, a few integer operations: the same count at every size, dearer at its
+    // slowest inputs than at image 7 (the measurement reaches its long divisions), and even
+    // there below what rendering one row of the smallest image costs, the least work a render
+    // grows by (M2c-16 of the first deep review of #35 step 21: below 1000 at image 7 only).
     const placements = SIZES.map(([width, height]) => first.find(({ name }) => name === sizeName(PLACEMENT, width, height))?.value);
     expect(new Set(placements).size, `one count: ${String(placements)}`).toBe(1);
-    expect((placements[0] ?? Number.POSITIVE_INFINITY) < 1000, `${String(placements[0])} instructions`).toBe(true);
+    const [smallestWidth, smallestHeight] = SMALLEST;
+    const worst = first.find(({ name }) => name === WORST_PLACEMENT)?.value ?? Number.POSITIVE_INFINITY;
+    const row = (first.find(({ name }) => name === sizeName("render", smallestWidth, smallestHeight))?.value ?? 0) / smallestHeight;
+    expect(worst > (placements[0] ?? Number.POSITIVE_INFINITY), `${String(worst)} instructions at its slowest, ${String(placements[0])} at image 7`).toBe(true);
+    expect(worst < row, `${String(worst)} instructions at its slowest, ${String(row)} a row of the smallest render`).toBe(true);
     // Encoding an image, or hashing it, costs more than rendering it: their counts include
     // the render; the hash costs more than the encoding.
     for (const [width, height] of SIZES) {
