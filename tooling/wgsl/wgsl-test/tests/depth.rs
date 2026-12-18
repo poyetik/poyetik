@@ -111,14 +111,31 @@ mod tests {
         // source: one left-associative chain of 1,800 segments, each 13 `+ x` and a
         // `+ ℘<y, z>`, 25,200 operators for naga, accepted at the default depth, and naga's
         // thread overflowed.
-        let segment = format!("{} * \u{2118}<y, z>", " * x".repeat(13));
-        let source = format!(
-            "fn f(x: u32, y: u32, z: u32) -> u32 {{ return x{}; }}\n",
-            segment.repeat(1_800)
-        );
         refused_in_child(
             "tests::refuses_templates_on_an_identifier_naga_reads_as_a_letter_in_a_child",
-            &source,
+            &letter_templates(),
+        );
+    }
+
+    /// The probe's source of finding M04 of the fourth catch-up deep review of the WGSL proof
+    /// suite: 1,800 segments, each 13 `* x` and a `* ℘<y, z>`.
+    fn letter_templates() -> String {
+        let segment = format!("{} * \u{2118}<y, z>", " * x".repeat(13));
+        format!(
+            "fn f(x: u32, y: u32, z: u32) -> u32 {{ return x{}; }}\n",
+            segment.repeat(1_800)
+        )
+    }
+
+    #[test]
+    fn naga_alone_aborts_on_templates_on_a_letter_in_a_child() {
+        // The control of the test above (finding L4-10 of the light review of the fixes of that
+        // review): its own source, read by naga with no scan on a stack of 4 MiB, aborts the
+        // child, so that its refusal is known to protect a child at risk.
+        naga_alone_aborts(
+            "tests::naga_alone_aborts_on_templates_on_a_letter_in_a_child",
+            letter_templates(),
+            4 << 20_u32,
         );
     }
 
@@ -320,17 +337,23 @@ mod tests {
     fn naga_alone_aborts_on_a_deep_chain_in_a_child() {
         // The control: the same depth, read by naga with no scan on a stack of 4 MiB, aborts
         // the child, so that a child the scan protects is known to have been at risk.
-        let status = in_child(
+        naga_alone_aborts(
             "tests::naga_alone_aborts_on_a_deep_chain_in_a_child",
-            || {
-                let source = returning(&chain(60_000));
-                let reader = std::thread::Builder::new()
-                    .stack_size(4 << 20_u32)
-                    .spawn(move || drop(naga::front::wgsl::parse_str(&source)))
-                    .expect("a thread");
-                drop(reader.join());
-            },
+            returning(&chain(60_000)),
+            4 << 20_u32,
         );
+    }
+
+    /// Asserts that naga alone, with no scan, reading `source` on a thread of `stack` bytes,
+    /// aborts the child of the test `name` on a stack overflow.
+    fn naga_alone_aborts(name: &str, source: String, stack: usize) {
+        let status = in_child(name, || {
+            let reader = std::thread::Builder::new()
+                .stack_size(stack)
+                .spawn(move || drop(naga::front::wgsl::parse_str(&source)))
+                .expect("a thread");
+            drop(reader.join());
+        });
         if let Some(status) = status {
             assert!(!status.success(), "the child ended normally: {status}");
             #[cfg(unix)]

@@ -502,13 +502,16 @@ fn gives_no_accepted_source_more_than_its_depth_s_ceiling() {
     // promises the most a source within the depth is given. Sources mixing declarations,
     // braces, a chain of `else if` and an expression, each at random up to the depth, are
     // scanned at it, and every one accepted reaches at most `Stack::ceiling`; the control
-    // counts those accepted and those reaching above twice the depth, the regime of mixes.
+    // counts those accepted, those reaching above twice the depth, the regime of mixes, and
+    // those holding more than 40 braces, up to the `BRACES` the ceiling reserves (finding L4-8
+    // of the light review of the fixes of the fourth catch-up review of the WGSL proof suite).
     let mut choices = Choices(0x5eed_ce11_ab0e_d2d2);
-    let (mut accepted, mut mixed) = (0_u32, 0_u32);
+    let (mut accepted, mut mixed, mut past_forty) = (0_u32, 0_u32, 0_u32);
+    let most_braces = usize::try_from(BRACES).expect("a count");
     for _ in 0..400_u32 {
-        let depth = 4 + choices.below(60);
+        let depth = 4 + choices.below(160);
         let functions = choices.below(depth);
-        let braces = choices.below(depth.min(40));
+        let braces = choices.below(depth.min(most_braces) + 1);
         let links = choices.below(depth / 4 + 1);
         let operators = choices.below(depth);
         let mut source = String::new();
@@ -530,6 +533,7 @@ fn gives_no_accepted_source_more_than_its_depth_s_ceiling() {
             if levels > 2 * depth {
                 mixed += 1;
             }
+            past_forty += u32::from(braces > 40);
             assert!(
                 levels <= super::Stack::ceiling(depth).0,
                 "{levels} levels at depth {depth}, above its ceiling: {source:?}"
@@ -538,6 +542,10 @@ fn gives_no_accepted_source_more_than_its_depth_s_ceiling() {
     }
     assert!(accepted >= 100, "{accepted} sources accepted, of 400");
     assert!(mixed >= 20, "{mixed} reached above twice their depth");
+    assert!(
+        past_forty >= 100,
+        "{past_forty} accepted with more than 40 braces"
+    );
 }
 
 #[test]
@@ -1690,20 +1698,34 @@ fn reads_every_word_naga_reads_however_it_is_written() {
         .map(ToString::to_string)
         .collect();
     words.extend(["a\u{b7}b", "e\u{301}", "a\u{203f}b"].map(str::to_owned));
-    let accepted: Vec<&String> = words
+    // Each refusal compared whole, as the ASCII word's, which the scan always read (finding
+    // L4-9 of the light review of the fixes of the fourth catch-up review of the WGSL proof
+    // suite): an expression past 16, at the first product of the second segment, the source's
+    // fifteenth `*`, wherever the word's bytes move it, since each word is one leaf.
+    let refused_elsewhere: Vec<(String, Result<u32, Deep>)> = words
         .iter()
-        .filter(|word| scan(&segments(word), 16, Breadth::MOST).is_ok())
+        .map(String::as_str)
+        .chain(["x"])
+        .map(|word| (word.to_owned(), segments(word)))
+        .filter_map(|(word, source)| {
+            let at = source
+                .match_indices('*')
+                .nth(14)
+                .map(|(at, _)| at)
+                .expect("a fifteenth product");
+            let refused = scan(&source, 16, Breadth::MOST);
+            let expected = Err(Deep {
+                construct: Construct::Expression,
+                limit: 16,
+                at,
+            });
+            (refused != expected).then_some((word, refused))
+        })
         .collect();
     assert_eq!(
-        accepted,
-        Vec::<&String>::new(),
-        "every word read, every chain refused"
-    );
-    // The control: an ASCII word, which the scan always read, is refused the same way.
-    assert_eq!(
-        scan(&segments("x"), 16, Breadth::MOST).map_err(|deep| deep.construct),
-        Err(Construct::Expression),
-        "the ASCII word's chain refused, as an expression too deep"
+        refused_elsewhere,
+        Vec::new(),
+        "every word read as one, every chain refused where the ASCII word's is"
     );
 }
 
