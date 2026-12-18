@@ -398,3 +398,32 @@ fn requires_each_copy_identical_to_its_original() {
         );
     }
 }
+
+#[test]
+fn reads_a_tier_refusal_at_a_place_of_two_numbers_or_none_alone() {
+    // A fixture per place form the tier refusal is read at or not (the light review of the
+    // fixes of the fourth deep review of the WGSL proof suite's catch-up, its finding L4-19):
+    // a place is a line and a column, each of at least one digit, then a colon; any other form
+    // is no tier refusal, its remedy the place's.
+    let shader = "tooling/wgsl/wgsl-test/tests/fixtures/invalid.wgsl";
+    let read = |rest: &str| super::refused_for_its_tier(shader, &format!("{shader}{rest}\n"));
+    let misread: Vec<(&str, bool)> = [
+        (": tier: x", true),
+        (":5:12: tier: x", true),
+        (":123:4: tier: x", true),
+        ("::12: tier: x", false),
+        (":5:: tier: x", false),
+        ("::: tier: x", false),
+        (":: tier: x", false),
+        (":5: tier: x", false),
+        (":a:12: tier: x", false),
+        (":5:1b: tier: x", false),
+        (":5:12 tier: x", false),
+        (":5:12: tier:x", false),
+        (":5:12: invalid: x", false),
+    ]
+    .into_iter()
+    .filter(|&(rest, tier)| read(rest) != tier)
+    .collect();
+    assert_eq!(misread, Vec::new(), "each form read as it is");
+}
