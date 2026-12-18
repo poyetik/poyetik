@@ -207,8 +207,9 @@ export type EngineMessage =
   /** The processor could not read a command of the main thread (a {@link CommandError}, from plain JavaScript); `detail` says what is wrong with it. It renders on. */
   | { readonly type: "malformed"; readonly detail: string }
   /**
-   * The lookahead asked for last, in milliseconds, is in force: one set while the limiter
-   * limits is pending until the limiter's next rest (`spec/engine-design.md`, decision 12).
+   * The lookahead asked for last, in milliseconds, is in force: one set is pending until the
+   * limiter's next rest, the next frame when it is at rest, else `K` frames, about 71 release
+   * time constants, after its last need (`spec/engine-design.md`, decision 12).
    */
   | { readonly type: "lookaheadApplied"; readonly lookahead: number };
 

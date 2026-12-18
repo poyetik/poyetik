@@ -414,11 +414,12 @@ impl<const N: usize> Engine<N> {
         }
     }
 
-    /// The lookahead its limiter asked for last, in milliseconds, while it is pending: a
-    /// lookahead set while its input needs a reduction (a switchable stage's switched to raw
-    /// too, its limiter running unheard) takes effect at its next rest
-    /// (`audio_core::TruePeakLimiter::pending_lookahead`); none once in force, or for a stage
-    /// built raw, which has no limiter. Does not use the heap.
+    /// The lookahead its limiter asked for last, in milliseconds, while it is pending: from
+    /// the set until the limiter's next rest, the next frame when it is at rest, else `K`
+    /// frames, about 71 release time constants, after its last need, seconds after its gain is
+    /// back to 1 (a switchable stage's switched to raw too, its limiter running unheard;
+    /// `audio_core::TruePeakLimiter::pending_lookahead`, decision 12); none once in force, or
+    /// for a stage built raw, which has no limiter. Does not use the heap.
     #[must_use]
     pub fn pending_lookahead(&self) -> Option<Binary64> {
         match &self.rendering {

@@ -707,10 +707,13 @@ impl<S: Sample> TruePeakLimiter<S> {
         self.settings
     }
 
-    /// The lookahead asked for last, in milliseconds, while it is pending: set while its
-    /// input needs a reduction, it takes effect at its next rest (see the module's doc); none once it
-    /// is in force, or when it counts the frames of the lookahead in force. What a host shows
-    /// as "pending" until it is applied; no heap.
+    /// The lookahead asked for last, in milliseconds, while it is pending: from the set until
+    /// the limiter's next rest, the next frame when it is at rest, else `K` frames, about 71
+    /// release time constants, after its last need, counted again from a release or an
+    /// adaptivity set meanwhile, so seconds after its gain is back to 1 (see the module's doc).
+    /// None once it is in force, and none when the milliseconds asked for count as many frames
+    /// as the lookahead in force, [`Self::settings`]' lookahead then differing from it in
+    /// milliseconds alone. What a host shows as "pending" until it is applied; no heap.
     #[must_use]
     pub const fn pending_lookahead(&self) -> Option<Binary64> {
         if self.wanted == self.path.lookahead {

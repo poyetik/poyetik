@@ -690,11 +690,13 @@ export class WasmEngine<A extends Samples> {
   }
 
   /**
-   * Whether its limiter has a lookahead pending (`engine_lookahead_pending`): one set while
-   * its input needs a reduction (a switchable stage's switched to raw too, its limiter running
-   * unheard) takes effect at its next rest, bit for bit as a limiter always at it
-   * (`spec/engine-design.md`, decision 12), and is pending until then; false when it is in
-   * force, and for a stage built raw, without a limiter. Reading it allocates nothing.
+   * Whether its limiter has a lookahead pending (`engine_lookahead_pending`): from the set
+   * until the limiter's next rest, the next frame when it is at rest, else `K` frames, about
+   * 71 release time constants, after its last need, seconds after its gain is back to 1 (a
+   * switchable stage's switched to raw too, its limiter running unheard), where it takes
+   * effect bit for bit as a limiter always at it (`spec/engine-design.md`, decision 12); false
+   * when it is in force, and for a stage built raw, without a limiter. Reading it allocates
+   * nothing.
    * @throws {ModuleError} when the module answers neither 1 nor 0; the engine is then dead.
    * @throws {EngineTrap} when the module traps, or failed before.
    */

@@ -940,6 +940,61 @@ fn tells_a_lookahead_pending_while_it_limits_then_taken_at_the_rest_after() {
 }
 
 #[test]
+fn tells_a_lookahead_set_in_the_tail_pending_until_the_rest() {
+    // In every format, in blocks of 64 frames: the ceiling raised to 0 dBTP over the beating
+    // sine at block 20 with a release of 10 ms, so that no frame needs a reduction from then
+    // on; a lookahead of 1 ms set at block 60, 2,560 frames (32 release time constants) into
+    // the tail, is pending from that block, through block 108, and taken in block 109, the
+    // rest `K + 1` frames after block 20 starts, `K = 5,718` frames for 10 ms at 8 kHz, as
+    // `tells_a_lookahead_pending_while_it_limits_then_taken_at_the_rest_after` derives it:
+    // pending is not "limiting" (decision 12).
+    let with = |ceiling: f64, lookahead: f64, release: f64| {
+        audio_core::LimiterSettings::new(
+            Binary64::new(ceiling),
+            Binary64::new(lookahead),
+            Binary64::new(release),
+            Binary64::new(0.5),
+        )
+        .expect("settings")
+    };
+    let stage = Output::Protected(LimiterStage {
+        limiter: with(-20.0_f64, 1.5_f64, 100.0_f64),
+        ..limiter_stage()
+    });
+    for format in RenderFormat::ALL {
+        let mut engine =
+            Engine::<64>::new(BEATING.as_bytes(), 8_000, format, stage).expect("valid");
+        for block in 0_usize..140 {
+            if block == 20 {
+                assert_eq!(
+                    engine.set_limiter(with(0.0_f64, 1.5_f64, 10.0_f64)),
+                    Ok(()),
+                    "{format}: raised over the signal"
+                );
+            }
+            if block == 60 {
+                assert_eq!(
+                    engine.set_limiter(with(0.0_f64, 1.0_f64, 10.0_f64)),
+                    Ok(()),
+                    "{format}: set in the tail"
+                );
+                assert_eq!(
+                    engine.pending_lookahead(),
+                    Some(Binary64::new(1.0_f64)),
+                    "{format}: pending as soon as it is set"
+                );
+            }
+            let _: Blocks<'_, 64> = engine.process();
+            assert_eq!(
+                engine.pending_lookahead(),
+                (60..109).contains(&block).then_some(Binary64::new(1.0_f64)),
+                "{format}, block {block}"
+            );
+        }
+    }
+}
+
+#[test]
 fn changes_its_limiter_live_and_refuses_without_one() {
     let mut raw =
         Engine::<ENGINE_BLOCK>::new(LOUD.as_bytes(), 48_000, RenderFormat::Binary32, Output::Raw)

@@ -6017,6 +6017,91 @@ fn takes_a_pending_lookahead_at_its_rest_in_any_block() {
     takes_a_pending_lookahead_at_its_rest_in_blocks_of::<Binary32, 1024>(3);
 }
 
+/// [`holds_a_lookahead_set_in_the_tail_pending_until_its_rest`] in `S`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "frame counts far from overflow"
+)]
+fn a_lookahead_set_in_the_tail<S: Sample>() {
+    let (release, _) = Setting::Release.range();
+    let (shortest, _) = Setting::Lookahead.range();
+    let (_, most) = Setting::MaximumLookahead.range();
+    for rate in rates() {
+        let context = format!("{} Hz, binary{}", rate.hz(), S::PRECISION.bits());
+        let at = |lookahead: f64| settings(-1.0_f64, lookahead, release.raw(), 0.5_f64);
+        let mut limiter = TruePeakLimiter::<S>::new(
+            rate,
+            1,
+            most,
+            super::Detector::Standard,
+            at(most.raw()),
+            LimiterMode::Protected,
+        )
+        .expect("a limiter");
+        let maximum = frames_of_duration(most.raw(), rate);
+        let count = libm::round(71.0_f64 / slow_share(release.raw(), rate)) + 2.0_f64;
+        let frames_k = usize::try_from(
+            (0_u32..=u32::MAX)
+                .find(|each| f64::from(*each) >= count)
+                .expect("a count"),
+        )
+        .expect("small");
+        // Peaks of 2 over the ceiling of -1 dBTP (0.891) for two windows, each needing a
+        // reduction, then of 0.5 under it, needing none: the last need the last loud frame.
+        let loud = 2 * maximum;
+        let last_need = loud - 1;
+        let taken = last_need + frames_k + 1;
+        let mut frame = 0_usize;
+        let mut gain = 0.0_f64;
+        while frame < loud || frame < last_need + maximum + 2 || gain.to_bits() != 1.0_f64.to_bits()
+        {
+            assert!(
+                frame < taken,
+                "{context}: the gain back to 1 before the rest"
+            );
+            gain = gain_in(&mut limiter, if frame < loud { 2.0_f64 } else { 0.5_f64 });
+            frame += 1;
+        }
+        // In the tail: no need in any window, the gain exactly 1, the rest still ahead.
+        assert!(
+            frame < taken,
+            "{context}: set at frame {frame}, before the rest at {taken}"
+        );
+        limiter.set(at(shortest.raw())).expect("within the maximum");
+        assert_eq!(
+            limiter.pending_lookahead().map(|ms| ms.raw().to_bits()),
+            Some(shortest.raw().to_bits()),
+            "{context}: pending as soon as it is set, at frame {frame}"
+        );
+        while frame <= taken {
+            let quiet = gain_in(&mut limiter, 0.5_f64);
+            assert_eq!(
+                quiet.to_bits(),
+                1.0_f64.to_bits(),
+                "{context}: frame {frame}"
+            );
+            assert_eq!(
+                limiter.pending_lookahead().is_some(),
+                frame < taken,
+                "{context}: pending after frame {frame} while it is before the rest at {taken}"
+            );
+            frame += 1;
+        }
+    }
+}
+
+#[test]
+fn holds_a_lookahead_set_in_the_tail_pending_until_its_rest() {
+    // A lookahead set after the last need, in the release's tail, no window holding a need
+    // and the gain exactly 1 (the control: the regime reached), is pending from the set and on
+    // every frame until the rest `K + 1` frames after the last need, `K = round(71 / c) + 2`
+    // counted apart ([`slow_share`]), then taken on that frame: pending is not "limiting"
+    // (decision 12; the module's doc), at every rate in both precisions, at the shortest
+    // release.
+    a_lookahead_set_in_the_tail::<Binary64>();
+    a_lookahead_set_in_the_tail::<Binary32>();
+}
+
 #[test]
 fn takes_a_lookahead_held_back_by_a_release_shortened_late_in_its_tail() {
     // The regime where only the release's count holds a pending lookahead back (`spec/
