@@ -75,14 +75,16 @@ export const PLACEMENT = "placement";
 export const WORST_PLACEMENT = "placement at its worst instant";
 
 /**
- * The placement's slowest inputs, as the first deep review of #35 step 21 derived them (its
- * finding M2c-16): the rate 2 971 215 073 / 2 971 215 072 and the cycle 4 294 967 295 /
- * 4 294 967 291, so that the placement's elapsed time spans 128 bits and its period 64, and
- * image 2^64 − 1 − 1 997 158 216, whose remainder modulo the period makes its reduction take
- * Euclid's most steps; the index given as its low and high 32 bits. Measured at the smallest
- * size, since the size does not change the placement's cost.
+ * The placement's slowest inputs a recorded search found (`spec/benchmarks.md`, "Visual
+ * library"; finding M2c-16 of the first deep review of #35 step 21): the rate 2 971 215 073 /
+ * 2 971 215 072, whose numerator is the Fibonacci number F47, and the cycle 4 294 967 295 /
+ * 4 294 967 291, so that the elapsed cycles' numerator spans 128 bits and their denominator
+ * 64; and image 2^64 − 1 − 7 939 588 362, whose remainder modulo the rate's numerator is F46,
+ * so that reducing its instant takes Euclid's most steps for terms of 32 bits, and whose share
+ * of a cycle spans 63 bits. The index is given as its low and high 32 bits. Its count does not
+ * depend on the image's size (the same at 1×1, 64×36, 1280×720 and 16 384×2048, 2026-12-18).
  */
-export const WORST = { rate: [2_971_215_073, 2_971_215_072], side: SQUARE.side, cycle: [4_294_967_295, 4_294_967_291], index: [2_297_809_079, 4_294_967_295] } as const;
+export const WORST = { rate: [2_971_215_073, 2_971_215_072], side: SQUARE.side, cycle: [4_294_967_295, 4_294_967_291], index: [650_346_229, 4_294_967_294] } as const;
 
 /** The name of a measurement of `what` at `width` × `height`. */
 export function sizeName(what: (typeof MEASURED)[number] | typeof PLACEMENT, width: number, height: number): string {
@@ -131,6 +133,77 @@ export function measure(wasm: Uint8Array): Measurement[] {
   const worstPlaced = forBenchmark(WORST_PLACEMENT, () => exact(countedWorst(() => call(worst, "visual_placement", WORST.index[0], WORST.index[1]))));
   measurements.push({ name: WORST_PLACEMENT, value: worstPlaced, unit: "instructions" }, { name: MODULE_NAME, value: wasm.length, unit: "bytes" });
   return measurements;
+}
+
+/** The largest 32-bit term: an edge of every term of the search. */
+const TOP = 4_294_967_295;
+
+/** The largest image index, 2^64 − 1. */
+const LAST_INDEX = 2n ** 64n - 1n;
+
+/** The Fibonacci numbers F46 and F47, the 32-bit pair that takes Euclid's most steps. */
+const [F46, F47] = [1_836_311_903n, 2_971_215_073n] as const;
+
+/**
+ * The search that found {@link WORST} (finding M2c-16 of the first deep review of #35 step
+ * 21; `spec/benchmarks.md`, "Visual library"): every rate crossed with every cycle, the
+ * module refusing some pairs, each at every index; then, at WORST's rate and cycle, the first
+ * {@link PLACEMENT_SEARCH}.classIndices indices of WORST's class downward from the largest.
+ * The rates and cycles: the matrix's own, the Fibonacci pairs, and the 32-bit edges; the
+ * indices: the matrix's edges and those whose remainder modulo a Fibonacci rate's numerator
+ * is the Fibonacci number below it, as M2c-16 derived for Euclid's most steps.
+ */
+export const PLACEMENT_SEARCH = {
+  rates: [[1, 1], [24_000, 1001], [25, 1], [30_000, 1001], [60, 1], [144, 1], [1000, 1], [2_971_215_073, 2_971_215_072], [1_836_311_903, 1_134_903_170], [TOP, TOP - 1], [TOP, 1], [1, TOP], [TOP - 1, TOP], [4_294_967_291, 4_294_967_279]],
+  cycles: [[1001, 1000], [1, 1], [TOP, TOP - 4], [TOP, 1], [1, TOP], [TOP, TOP - 1], [4_294_967_291, 4_294_967_279]],
+  indices: [0n, 1n, 2n, 59n, 1_000_000n, LAST_INDEX, LAST_INDEX - 1_997_158_216n, 2n ** 63n, 2n ** 32n - 1n, ...[F47, F46].flatMap((numerator) => [0n, 1n, 2n].map((step) => LAST_INDEX - ((LAST_INDEX - F46) % numerator) - step * numerator))],
+  classIndices: 400,
+} as const;
+
+/** The slowest placement a search found: its count, how many placements it counted, and where. */
+export interface SlowestPlacement {
+  /** The placement's instructions there. */
+  readonly count: number;
+  /** How many placements the search counted. */
+  readonly runs: number;
+  /** The rate's numerator and denominator. */
+  readonly rate: readonly [number, number];
+  /** The cycle's numerator and denominator. */
+  readonly cycle: readonly [number, number];
+  /** The image index. */
+  readonly index: bigint;
+}
+
+/**
+ * Runs {@link PLACEMENT_SEARCH} on the visual module `wasm`, each placement counted in an
+ * instance set up at {@link SMALLEST} with {@link WORST}'s side, not counted: the slowest
+ * placement found, the first of equal counts.
+ */
+export function slowestPlacement(wasm: Uint8Array): SlowestPlacement {
+  const module = new WebAssembly.Module(instrument(wasm));
+  let slowest: SlowestPlacement = { count: -1, runs: 0, rate: [0, 0], cycle: [0, 0], index: 0n };
+  let runs = 0;
+  const place = (rate: readonly [number, number], cycle: readonly [number, number], indices: readonly bigint[]): void => {
+    const { exports, counted } = countedInstance(module);
+    if (call(exports, "visual_setup", SMALLEST[0], SMALLEST[1], rate[0], rate[1], WORST.side, cycle[0], cycle[1]) !== 1) {
+      return;
+    }
+    for (const index of indices) {
+      const count = exact(counted(() => call(exports, "visual_placement", Number(index & 0xffff_ffffn), Number(index >> 32n))));
+      runs += 1;
+      if (count > slowest.count) {
+        slowest = { count, runs: 0, rate, cycle, index };
+      }
+    }
+  };
+  for (const rate of PLACEMENT_SEARCH.rates) {
+    for (const cycle of PLACEMENT_SEARCH.cycles) {
+      place(rate, cycle, PLACEMENT_SEARCH.indices);
+    }
+  }
+  const top = LAST_INDEX - ((LAST_INDEX - F46) % F47);
+  place(WORST.rate, WORST.cycle, Array.from({ length: PLACEMENT_SEARCH.classIndices }, (_unused, step) => top - BigInt(step) * F47));
+  return { ...slowest, runs };
 }
 
 /** The pixels of {@link LARGEST}, the last of {@link SIZES}, whose count `linearityProblems` takes as the largest's. */
@@ -188,9 +261,38 @@ export function placementProblems(measurements: readonly Measurement[]): string[
   });
 }
 
-/** Every law of the visual benchmarks: {@link linearityProblems}, then {@link placementProblems}. */
+/**
+ * The law of the placement at its slowest inputs ({@link WORST_PLACEMENT}): above the
+ * placement's count at the largest size, so that the measurement reaches the long divisions,
+ * and below rendering one column of the smallest image (its render's count over its
+ * {@link SMALLEST} width, compared exactly in integers), the least work a render grows by,
+ * where the placement's work is the same whatever the image. A ceiling of structure, behind
+ * the baseline's ±{@link TOLERANCE_PERCENT}%, chosen after the placement's first measurement
+ * at those inputs (`spec/benchmarks.md`). One problem a bound broken, or each count missing.
+ */
+export function worstPlacementProblems(measurements: readonly Measurement[]): string[] {
+  const values = new Map(measurements.map(({ name, value }) => [name, value]));
+  const worst = values.get(WORST_PLACEMENT);
+  const placed = values.get(sizeName(PLACEMENT, LARGEST[0], LARGEST[1]));
+  const render = values.get(sizeName("render", SMALLEST[0], SMALLEST[1]));
+  const missing = [[WORST_PLACEMENT, worst], [sizeName(PLACEMENT, LARGEST[0], LARGEST[1]), placed], [sizeName("render", SMALLEST[0], SMALLEST[1]), render]] as const;
+  const absent = missing.filter(([, value]) => value === undefined).map(([name]) => `${name}: not measured`);
+  if (worst === undefined || placed === undefined || render === undefined) {
+    return absent;
+  }
+  const problems: string[] = [];
+  if (worst <= placed) {
+    problems.push(`${WORST_PLACEMENT}: ${String(worst)} instructions, ${String(placed)} at image ${String(IMAGE)}: the slowest inputs must cost more`);
+  }
+  if (BigInt(worst) * BigInt(SMALLEST[0]) >= BigInt(render)) {
+    problems.push(`${WORST_PLACEMENT}: ${String(worst)} instructions, not below a column of the smallest render (${String(render)} for ${String(SMALLEST[0])} columns)`);
+  }
+  return problems;
+}
+
+/** Every law of the visual benchmarks: {@link linearityProblems}, {@link placementProblems}, then {@link worstPlacementProblems}. */
 export function visualLaws(measurements: readonly Measurement[]): string[] {
-  return [...linearityProblems(measurements), ...placementProblems(measurements)];
+  return [...linearityProblems(measurements), ...placementProblems(measurements), ...worstPlacementProblems(measurements)];
 }
 
 /** The visual library's benchmarks, for the shared command. */

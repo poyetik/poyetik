@@ -1837,6 +1837,10 @@
         {
           "title": "Read a pattern of retired-patterns.txt whole, backticks included, so that a retired phrase holding a backtick is retired exactly, not by a backtick-free fragment that its replacement also holds; test first, with a fixture of such a phrase refused and its replacement accepted. Then retire the GPU bench's old doc wording \"Renders `index` of `square` into `output`\", which the limit kept out of the list",
           "done": false
+        },
+        {
+          "title": "Give the visual benchmarks a profile command, as the engine's have (#24 step 165 moves those onto the shared harness): a benchmark's count split by function through the shared profile of @poyetik/wasm-build, so that a per-function record in spec/benchmarks.md (the instant's admission, #35 step 21) names the command that redoes it",
+          "done": false
         }
       ]
     },

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { assemble } from "@poyetik/wasm-build/testing/assemble";
 import { describe, expect, test } from "vitest";
 import { VISUAL_MODULE } from "../scripts/module.ts";
-import { LAW_FROM, LINEAR_PERCENT, linearityProblems, MEASURED, measure, MODULE_NAME, PLACEMENT, placementProblems, SIZES, sizeName, SMALLEST, TOLERANCE_PERCENT, VISUAL_BENCHMARKS, visualLaws, WORST_PLACEMENT } from "../benchmarks/suite.ts";
+import { LAW_FROM, LINEAR_PERCENT, linearityProblems, MEASURED, measure, MODULE_NAME, PLACEMENT, placementProblems, SIZES, sizeName, TOLERANCE_PERCENT, VISUAL_BENCHMARKS, slowestPlacement, visualLaws, WORST, WORST_PLACEMENT, worstPlacementProblems } from "../benchmarks/suite.ts";
 
 /** The visual module as `pnpm build:wasm` built it. */
 function built(): Uint8Array<ArrayBuffer> {
@@ -59,17 +59,10 @@ describe("the visual benchmarks", () => {
     expect(first.filter(({ value }) => !(Number.isSafeInteger(value) && value > 0))).toStrictEqual([]);
     expect(measure(wasm), "deterministic").toStrictEqual(first);
     expect(visualLaws(first)).toStrictEqual([]);
-    // The placement, a few integer operations: the same count at every size, dearer at its
-    // slowest inputs than at image 7 (the measurement reaches its long divisions), and even
-    // there below what rendering one row of the smallest image costs, the least work a render
-    // grows by (M2c-16 of the first deep review of #35 step 21: below 1000 at image 7 only).
+    // The placement, a few integer operations: the same count at every size; its slowest
+    // inputs are held by `worstPlacementProblems`, among the laws above.
     const placements = SIZES.map(([width, height]) => first.find(({ name }) => name === sizeName(PLACEMENT, width, height))?.value);
     expect(new Set(placements).size, `one count: ${String(placements)}`).toBe(1);
-    const [smallestWidth, smallestHeight] = SMALLEST;
-    const worst = first.find(({ name }) => name === WORST_PLACEMENT)?.value ?? Number.POSITIVE_INFINITY;
-    const row = (first.find(({ name }) => name === sizeName("render", smallestWidth, smallestHeight))?.value ?? 0) / smallestHeight;
-    expect(worst > (placements[0] ?? Number.POSITIVE_INFINITY), `${String(worst)} instructions at its slowest, ${String(placements[0])} at image 7`).toBe(true);
-    expect(worst < row, `${String(worst)} instructions at its slowest, ${String(row)} a row of the smallest render`).toBe(true);
     // Encoding an image, or hashing it, costs more than rendering it: their counts include
     // the render; the hash costs more than the encoding.
     for (const [width, height] of SIZES) {
@@ -137,8 +130,70 @@ describe("the visual benchmarks", () => {
     expect(placementProblems(placed([681, 681, 681, 681]).filter(({ name }) => name !== "placement 1280x720" && name !== "placement 320x180")), "each missing size").toStrictEqual(["placement 320x180: not measured", "placement 1280x720: not measured"]);
     // Every law, the linearity's first.
     const linear = SIZES.flatMap(([width, height]) => MEASURED.map((what) => ({ name: sizeName(what, width, height), value: 100 * width * height, unit: "instructions" })));
-    expect(visualLaws([...linear, ...placed([681, 681, 681, 682])])).toStrictEqual(SIZES.slice(0, -1).map(([width, height]) => `${sizeName(PLACEMENT, width, height)}: 681 instructions, 682 at the largest size: an image's placement costs the same at every size`));
+    const slowest = [{ name: WORST_PLACEMENT, value: 2239, unit: "instructions" }];
+    expect(visualLaws([...linear, ...placed([681, 681, 681, 682]), ...slowest])).toStrictEqual(SIZES.slice(0, -1).map(([width, height]) => `${sizeName(PLACEMENT, width, height)}: 681 instructions, 682 at the largest size: an image's placement costs the same at every size`));
     expect(visualLaws(placed([681, 681, 681, 681]))[0]).toBe("render 64x36: not measured");
+  });
+
+  test("hold the placement at its slowest inputs above image 7's and below a column of the smallest render", () => {
+    const counts = (worst: number, placement: number, render: number) => [
+      { name: WORST_PLACEMENT, value: worst, unit: "instructions" },
+      { name: "placement 1280x720", value: placement, unit: "instructions" },
+      { name: "render 64x36", value: render, unit: "instructions" },
+    ];
+    // At the bounds: one column of 64 is the render over 64, compared exactly.
+    expect(worstPlacementProblems(counts(2239, 879, 203_382))).toStrictEqual([]);
+    expect(worstPlacementProblems(counts(880, 879, 64 * 880 + 1))).toStrictEqual([]);
+    // A measurement that misses the slow paths costs no more than image 7's.
+    expect(worstPlacementProblems(counts(879, 879, 203_382))).toStrictEqual(["placement at its worst instant: 879 instructions, 879 at image 7: the slowest inputs must cost more"]);
+    // A placement as dear as a column of the smallest render.
+    expect(worstPlacementProblems(counts(3000, 879, 64 * 3000))).toStrictEqual(["placement at its worst instant: 3000 instructions, not below a column of the smallest render (192000 for 64 columns)"]);
+    expect(worstPlacementProblems(counts(3000, 3000, 64 * 3000))).toStrictEqual([
+      "placement at its worst instant: 3000 instructions, 3000 at image 7: the slowest inputs must cost more",
+      "placement at its worst instant: 3000 instructions, not below a column of the smallest render (192000 for 64 columns)",
+    ]);
+    // Each count missing, named.
+    expect(worstPlacementProblems([])).toStrictEqual(["placement at its worst instant: not measured", "placement 1280x720: not measured", "render 64x36: not measured"]);
+    expect(worstPlacementProblems(counts(2239, 879, 203_382).slice(1))).toStrictEqual(["placement at its worst instant: not measured"]);
+    expect(worstPlacementProblems(counts(2239, 879, 203_382).filter(({ name }) => name !== "placement 1280x720"))).toStrictEqual(["placement 1280x720: not measured"]);
+    expect(worstPlacementProblems(counts(2239, 879, 203_382).slice(0, 2))).toStrictEqual(["render 64x36: not measured"]);
+  });
+
+  test("find no placement slower than WORST in the search that found it", () => {
+    // The search is the record that redoes it: 77 rate and cycle pairs the module takes, of
+    // 98, each at 15 indices, then 400 indices of WORST's class (112 ms on 2026-12-18). Its
+    // slowest count is the one the committed baseline holds, read apart from the suite.
+    const held: unknown = JSON.parse(readFileSync(new URL("../../../spec/visual-benchmark-baseline.json", import.meta.url), "utf8"));
+    const worst = typeof held === "object" && held !== null && WORST_PLACEMENT in held ? held[WORST_PLACEMENT] : undefined;
+    expect(typeof worst, "the baseline's count").toBe("number");
+    expect(slowestPlacement(built())).toStrictEqual({
+      count: worst,
+      runs: 77 * 15 + 400,
+      rate: WORST.rate,
+      cycle: WORST.cycle,
+      index: (BigInt(WORST.index[1]) << 32n) + BigInt(WORST.index[0]),
+    });
+  });
+
+  test("give the placement's slowest inputs the regime they claim, computed from them", () => {
+    const [rateNumerator, rateDenominator] = WORST.rate.map(BigInt);
+    const [cycleNumerator, cycleDenominator] = WORST.cycle.map(BigInt);
+    const index = (BigInt(WORST.index[1]) << 32n) + BigInt(WORST.index[0]);
+    const gcd = (left: bigint, right: bigint): bigint => (right === 0n ? left : gcd(right, left % right));
+    const steps = (left: bigint, right: bigint): number => (right === 0n ? 0 : 1 + steps(right, left % right));
+    const fibonacci = [0n, 1n];
+    while (fibonacci.length < 49) {
+      fibonacci.push((fibonacci.at(-1) ?? 0n) + (fibonacci.at(-2) ?? 0n));
+    }
+    expect(index < 2n ** 64n, "an image index").toBe(true);
+    expect([rateNumerator, index % (rateNumerator ?? 1n)], "F47 and its remainder F46").toStrictEqual([fibonacci[47], fibonacci[46]]);
+    // Lamé: no pair of terms below F48 takes more of Euclid's steps than F47 and F46.
+    expect(steps(rateNumerator ?? 0n, index % (rateNumerator ?? 1n))).toBe(45);
+    expect((fibonacci[48] ?? 0n) > 2n ** 32n, "every 32-bit pair below F48").toBe(true);
+    const common = gcd(index * (rateDenominator ?? 0n), rateNumerator ?? 1n);
+    const elapsed = ((index * (rateDenominator ?? 0n)) / common) * (cycleDenominator ?? 0n);
+    const period = ((rateNumerator ?? 0n) / common) * (cycleNumerator ?? 0n);
+    expect([elapsed.toString(2).length, period.toString(2).length, (elapsed % period).toString(2).length], "the bits of the elapsed cycles, their period and its share").toStrictEqual([128, 64, 63]);
   });
 
   test("name the benchmark a module cannot measure", () => {
