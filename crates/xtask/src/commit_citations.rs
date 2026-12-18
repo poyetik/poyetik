@@ -211,7 +211,8 @@ pub fn commit_hashes_gate(
 /// commit message, and one is refused aloud wherever no review was named before it, never
 /// passed silently; its author rewords it.
 ///
-/// A bare id with no `-` (`M46`, `G4`, `M03`) is knowingly not read: `M1`, `G4` and `L2` are
+/// A bare id with no `-` (`M46`, `G4`, `M03`), or one of a single capital before its `-`
+/// and a digit after it (`M-1`), is knowingly not read: `M1`, `G4` and `L2` are
 /// ordinary words too, so reading one needs the qualifying word beside it, as a decision's
 /// (#24 step 242). Nor is the id of a light review's finding, two capitals or a capital, a
 /// digit and a capital before its `-` (`LA-1`, `L2B-1`), knowingly: a light review is no deep

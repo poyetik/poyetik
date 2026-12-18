@@ -1434,7 +1434,7 @@
           "done": false
         },
         {
-          "title": "Short ids keyed per review in citations_gate: a short id of a deep review's finding passes only after its own review is named in full, keyed on the review it names, never after another review's; one review named in a message lets every later short id pass until then",
+          "title": "Short ids keyed per review in citations_gate: a short id of a deep review's finding passes only after its own review is named in full, keyed on the review it names, never after another review's; one review named in a message lets every later short id pass until then (the other shapes of id are step 242's)",
           "done": false
         },
         {
@@ -1599,7 +1599,7 @@
           "done": false
         },
         {
-          "title": "Read a review's bare finding ids (M46, G4) in commit messages when a qualifying word stands beside them, and read a review named \"the catch-up review of …\", with or without an ordinal (\"the fifth catch-up review of …\"), as a review named in full, as a deep review is, so that the commits of main that cite such a review stay accepted; the gate's doc names both forms. Done with #24 step 296, which teaches the gate every kind of review named in full",
+          "title": "Read a review's bare finding ids (M46, G4) and its other shapes of id (a cluster's A9, M-1) in commit messages when a qualifying word stands beside them, and drop from the citations sentence of CLAUDE.md what the gate then reads; and read a review named \"the catch-up review of …\", with or without an ordinal (\"the fifth catch-up review of …\"), as a review named in full, as a deep review is, so that the commits of main that cite such a review stay accepted; the gate's doc names both forms. Done with #24 step 296, which teaches the gate every kind of review named in full",
           "done": false
         },
         {
