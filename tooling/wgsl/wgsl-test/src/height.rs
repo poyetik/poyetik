@@ -104,7 +104,8 @@ pub enum Past {
         /// The bound.
         bound: u32,
     },
-    /// The tallest expression of the module's own arena, past the deepest expression and one.
+    /// The tallest expression of the module's own arena, past the deepest expression and the
+    /// larger of 1 and the values' height.
     Globals {
         /// Its height.
         height: u32,
@@ -139,9 +140,10 @@ impl fmt::Display for Past {
 /// give: its value trees at most its declarations and [`UNPAID`] (a value's tree follows its
 /// type's nesting, each level of which a declaration or an `array` pays for, but a matrix of
 /// vectors composed of vectors), the module's own
-/// expressions at most its deepest expression and one (an override read is a leaf), and its
-/// functions' expressions at most its deepest expression and the larger of 2 and its
-/// values' height. Every level naga builds above a leaf is a level the scan counts (an
+/// expressions at most its deepest expression and the larger of 1 and its values' height (an
+/// override read is a leaf, and naga's constant evaluator sees through a constant to its
+/// value's tree), and its functions' expressions at most its deepest expression and the
+/// larger of 2 and its values' height. Every level naga builds above a leaf is a level the scan counts (an
 /// operator, `+ - / %` and an assignment by an operator two, an index two, a bracket); the
 /// leaves the scan counts none of are a variable's load (2: a load of the variable) and a
 /// constant's value, copied whole into the function that reads it.
@@ -157,7 +159,7 @@ pub(crate) fn held(height: NagaHeight, counted: Counted) -> Result<(), Past> {
             bound: values,
         });
     }
-    let globals = counted.expression.saturating_add(1);
+    let globals = counted.expression.saturating_add(height.values.max(1));
     if height.globals > globals {
         return Err(Past::Globals {
             height: height.globals,

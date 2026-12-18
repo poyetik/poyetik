@@ -421,7 +421,8 @@ fn measures_each_arm_as_naga_lowers_it() {
 #[test]
 fn holds_each_part_to_its_bound_at_its_edge() {
     // Counts of a deepest expression of 3 and one declaration: values at most 1 + 5, the
-    // module's own at most 3 + 1, a function's at most 3 + the larger of 2 and the values'.
+    // module's own at most 3 + the larger of 1 and the values', a function's at most 3 + the
+    // larger of 2 and the values'; each larger taken on both of its sides.
     let counted = Counted {
         reached: 0,
         expression: 3,
@@ -433,24 +434,39 @@ fn holds_each_part_to_its_bound_at_its_edge() {
         values,
         if_chain: 0,
     };
-    assert_eq!(held(at(9, 4, 6), counted), Ok(()), "each at its bound");
-    assert_eq!(held(at(5, 4, 1), counted), Ok(()), "a function's at 3 + 2");
     assert_eq!(
-        held(at(9, 4, 7), counted),
+        held(at(9, 9, 6), counted),
+        Ok(()),
+        "each at its bound, values 6"
+    );
+    assert_eq!(
+        held(at(5, 4, 1), counted),
+        Ok(()),
+        "at 3 + 2 and 3 + 1, values 1"
+    );
+    assert_eq!(
+        held(at(9, 9, 7), counted),
         Err(Past::Values {
             height: 7,
             bound: 6
         })
     );
     assert_eq!(
-        held(at(9, 5, 6), counted),
+        held(at(9, 10, 6), counted),
+        Err(Past::Globals {
+            height: 10,
+            bound: 9
+        })
+    );
+    assert_eq!(
+        held(at(5, 5, 1), counted),
         Err(Past::Globals {
             height: 5,
             bound: 4
         })
     );
     assert_eq!(
-        held(at(10, 4, 6), counted),
+        held(at(10, 9, 6), counted),
         Err(Past::Functions {
             height: 10,
             bound: 9
@@ -821,4 +837,21 @@ fn holds_a_matrix_built_by_elements_to_its_counts() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn holds_the_module_s_own_expressions_to_the_values_they_see_through_to() {
+    // The source with which the targeted review of the fixes of the fourth deep review of
+    // the WGSL proof suite found that naga 30.0.2's constant evaluator sees through a constant
+    // to its value's tree in the module's own arena (its `proc/constant_evaluator.rs`), so
+    // that an initializer reading a constant of nested structs stood 5 tall against a bound
+    // of 4, the deepest expression and one.
+    let source = "struct A { a: u32 }\nstruct B { b: A }\nstruct C { c: B }\n\
+                  const k1 = A(1u);\nconst k2 = B(k1);\nconst k3 = C(k2);\n\
+                  var<private> g = array(k3);\n";
+    assert_eq!(
+        super::naga_held_within(source, Depth::MOST, Breadth::DEFAULT).map(|(_, held)| held),
+        Ok(Ok(())),
+        "{source}"
+    );
 }
