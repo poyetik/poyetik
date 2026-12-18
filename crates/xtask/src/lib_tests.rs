@@ -1183,6 +1183,16 @@ impl Runner for Fake {
                 Failed::NotStarted("not found".to_owned()),
             ));
         }
+        // A command set to be killed ends by its signal, as `run` ends it.
+        if self.killed.as_deref() == Some(line.as_str()) {
+            return Err(CommandFailure::of(
+                cmd,
+                Failed::Ended {
+                    exit: Exit::Signal(9_i32),
+                    reason: None,
+                },
+            ));
+        }
         // A command set to fail ends in failure saying nothing, before any answer the fake
         // would give (a tool's version included).
         if self.fails(line.as_str()) {

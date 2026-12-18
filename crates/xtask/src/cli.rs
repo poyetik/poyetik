@@ -191,16 +191,17 @@ fn usage_error(summary: String) -> Failure {
 /// older git is #24 step 153), with `name`.
 ///
 /// Git is first asked where the repository is (`git rev-parse --git-dir`): once it answers,
-/// git runs on a repository, so its refusal of the name is the user's, whatever its exit
-/// code (1 for a name it does not know; 1 or 128 for `nope@{upstream}` or `HEAD@{99999}`,
-/// by git's version), and
-/// its reason is kept, or said absent when it wrote none (`--quiet` keeps most quiet).
+/// git runs on a repository, so its refusal of the name, an exit with a code, is the
+/// user's, whatever the code (1 for a name it does not know; 1 or 128 for `nope@{upstream}`
+/// or `HEAD@{99999}`, by git's version), and its reason is kept, or said absent when it wrote
+/// none (`--quiet` keeps most quiet). A git stopped by a signal refused nothing: that is a
+/// failure of the work.
 ///
 /// # Errors
 ///
 /// Returns the usage error naming it when git, on a repository, resolves no commit from it;
 /// a failure of the work, with git's own failure, when git did not start, runs on no
-/// repository, or wrote what is not text.
+/// repository, was stopped by a signal, or wrote what is not text.
 pub(crate) fn revision(runner: &mut dyn Runner, name: &str) -> Result<Revision, Failure> {
     let unresolved =
         |failure: CommandFailure| Failure::from(format!("cannot resolve {name:?}: {failure}"));
@@ -225,13 +226,22 @@ pub(crate) fn revision(runner: &mut dyn Runner, name: &str) -> Result<Revision, 
             commit: commit.trim().to_owned(),
         })
         .map_err(|failure| match failure.failed {
-            Failed::Ended { reason: None, .. } => usage_error(format!(
+            Failed::Ended {
+                exit: Exit::Code(_),
+                reason: None,
+            } => usage_error(format!(
                 "{name:?} names no commit git resolves: {failure} (no reason written by git)"
             )),
-            Failed::Ended { .. } => {
-                usage_error(format!("{name:?} names no commit git resolves: {failure}"))
+            Failed::Ended {
+                exit: Exit::Code(_),
+                ..
+            } => usage_error(format!("{name:?} names no commit git resolves: {failure}")),
+            Failed::Ended {
+                exit: Exit::Signal(_),
+                ..
             }
-            Failed::NotStarted(_) | Failed::NotText => unresolved(failure),
+            | Failed::NotStarted(_)
+            | Failed::NotText => unresolved(failure),
         })
 }
 

@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A failed optimized test build of the host-mode laws (`optimized_step`), or a failed fused test build of the math layer, keeps every line libtest wrote on stdout as its details, the test that failed and its message included, cargo's JSON messages apart: it kept the reason of its error output alone, which names no test.
+- `cargo xtask mutants --changed <revision>` tells a git stopped by a signal while it resolves the revision as a failure of the work (exit 1), where it read it as git refusing the name, a usage error; an exit with any code stays git's refusal, since git exits with 1 or 128 for a name it cannot resolve, by its version.
 
 ## [0.43.0] - 2026-12-19
 

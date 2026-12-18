@@ -2583,6 +2583,50 @@ fn refuses_each_name_as_the_git_run_does(runner: &mut SystemRunner, dir: &std::p
 }
 
 #[test]
+fn tells_a_git_stopped_by_a_signal_from_an_unresolved_revision() {
+    // Finding B40 of the fifth catch-up review of xtask and CI: a git rev-parse stopped by a
+    // signal was read as git refusing the name, a usage error. Git refuses a name by exiting
+    // with a code (1, or 128 by its version: held with real git by
+    // `resolves_a_revision_and_proposes_the_upstream_with_real_git`), never by a signal, so
+    // a stopped git is a failure of the work.
+    let line = "git rev-parse --verify --quiet --end-of-options work^{commit}";
+    let mut fake = Fake::default();
+    let _repository = fake.files.insert(
+        "capture git rev-parse --git-dir".to_owned(),
+        ".git\n".to_owned(),
+    );
+    fake.killed = Some(line.to_owned());
+    assert_eq!(
+        super::revision(&mut fake, "work"),
+        Err(Failure {
+            summary: format!("cannot resolve \"work\": `{line}` was stopped by signal 9 (SIGKILL)"),
+            details: Vec::new(),
+            usage: false,
+        })
+    );
+    let mut err = Vec::new();
+    fake.ran.clear();
+    assert_eq!(
+        run_cli(
+            &[
+                "mutants".to_owned(),
+                "--changed".to_owned(),
+                "work".to_owned()
+            ],
+            &mut fake,
+            &mut Vec::new(),
+            &mut err
+        ),
+        1,
+        "a failure of the work, not a usage error"
+    );
+    assert_eq!(
+        String::from_utf8(err).expect("UTF-8"),
+        format!("error: cannot resolve \"work\": `{line}` was stopped by signal 9 (SIGKILL)\n")
+    );
+}
+
+#[test]
 fn resolves_a_revision_and_proposes_the_upstream_with_real_git() {
     let dir = scratch("revision");
     let _init = hermetic_git(&dir, &["init", "--quiet", "--initial-branch=main"]);
