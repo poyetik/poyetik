@@ -1678,9 +1678,10 @@ fn counts_the_edges_naga_reads_without_a_bracket_or_a_template() {
 fn reads_every_word_naga_reads_however_it_is_written() {
     // Finding M04 of the fourth catch-up deep review of the WGSL proof suite: naga's lexer starts a
     // word at `_` or any XID_Start character and continues it with XID_Continue ones. The
-    // characters `char::is_alphanumeric` misses there are the Other_ID_Start ones naga reads
-    // as a word's start (U+1885, U+1886, U+2118, U+212E), and the marks and
-    // connectors of XID_Continue (U+00B7, U+0301, U+203F) inside one. Each word opens a
+    // characters `char::is_alphanumeric` misses there are two of the Other_ID_Start ones naga
+    // reads as a word's start (U+2118, U+212E; U+1885 and U+1886, the other two, are
+    // alphabetic, read either way), and the marks and connectors of XID_Continue (U+00B7,
+    // U+0301, U+203F) inside one. Each word opens a
     // template, `<word><y, z>`, whose comma must not reset the count: 300 segments of 13
     // products are a chain far past a depth of 16.
     let segments = |word: &str| {
@@ -1692,7 +1693,8 @@ fn reads_every_word_naga_reads_however_it_is_written() {
     };
     // Of the six Other_ID_Start characters, U+309B and U+309C are left out of XID_Start
     // (their compatibility forms begin with a space), so that naga refuses them as it starts a
-    // word, and the scan need not read them: the other four.
+    // word, and the scan need not read them: the other four. That naga refuses them is held
+    // below.
     let mut words: Vec<String> = ['\u{1885}', '\u{1886}', '\u{2118}', '\u{212e}']
         .iter()
         .map(ToString::to_string)
@@ -1727,6 +1729,19 @@ fn reads_every_word_naga_reads_however_it_is_written() {
         Vec::new(),
         "every word read as one, every chain refused where the ASCII word's is"
     );
+    // U+309B and U+309C, which the scan reads as no word, naga refuses as a word's start, so
+    // that no source the scan misreads for them reaches naga's tree (the light review of the
+    // fixes of the fourth deep review of the WGSL proof suite's catch-up, its nit R1-6).
+    for mark in ['\u{309b}', '\u{309c}'] {
+        assert_eq!(
+            crate::validate(&format!("fn f({mark}: u32) -> u32 {{ return 0u; }}"))
+                .map_err(|refused| refused.to_string()),
+            Err(format!(
+                "1:6: parse error: expected identifier, found \"{mark}\""
+            )),
+            "{mark:?}"
+        );
+    }
 }
 
 #[test]

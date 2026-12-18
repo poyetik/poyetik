@@ -21,7 +21,7 @@ does (the choice tested on Windows is roadmap #53 step 3).
 
 | Crate | Contents |
 |---|---|
-| `wgsl-test` | Test WGSL shaders from Rust: validate them with naga, refusing sources too deep or broad for it, hold each to its proof tier, measure naga's tree of a valid one, run compute kernels on wgpu, alone or chained on GPU buffers, and compare their buffers to a reference, exactly or within a tolerance (the detail in its crate doc) |
+| `wgsl-test` | Test WGSL shaders from Rust: validate them with naga, refusing sources too deep or broad for it, hold each to its proof tier, measure naga's tree of a valid one, run compute kernels on wgpu, alone or chained on GPU buffers, and compare buffers to a reference, exactly or within a stated tolerance (the detail in its crate doc) |
 
 ## Fuzzing
 
@@ -108,8 +108,8 @@ shared with other work.
   inferred types and constants (the run was cut by its time limit), the drop of a kernel's module by
   wgpu, and the stack a level of a chain of nested indices, which the MSL and HLSL writers recurse
   on as naga's tree, two levels an index (#46 step 36), on the deepest chain naga parses: naga's
-  parser refuses past 200 nested levels, below the depth's limit, so that no chain of indices
-  at the limit exists. The tests at the limits, which the coverage
+  parser refuses past 200 nested levels, below the limit of the default depth, so that no chain
+  of indices at that limit, or a deeper one's, exists. The tests at the limits, which the coverage
   step and CI's lavapipe run too, observe on each platform that the stack holds.
 - **Stack of a source's base** (2026-12-08). CI's first run of the suite on its x86_64 Linux
   runner (run 48002960240) aborted the unit tests with a stack overflow of naga's thread, in

@@ -2220,7 +2220,7 @@ fn holds_a_planted_kernel_on_its_stack_and_overflows_under_its_measured_need() {
         _ => {}
     }
     let child = |run: &str| {
-        std::process::Command::new(std::env::current_exe().expect("the test program"))
+        let output = std::process::Command::new(std::env::current_exe().expect("the test program"))
             .args([
                 "run::tests::holds_a_planted_kernel_on_its_stack_and_overflows_under_its_measured_need",
                 "--exact",
@@ -2228,7 +2228,16 @@ fn holds_a_planted_kernel_on_its_stack_and_overflows_under_its_measured_need() {
             ])
             .env(STACK_CHILD, run)
             .output()
-            .expect("the child runs")
+            .expect("the child runs");
+        // The child ran this test, not none: a renamed test would leave it running nothing
+        // and passing (the light review of the fixes of the fourth deep review of the WGSL
+        // proof suite's catch-up, its nit R1-7, a sibling of `tests/depth.rs`'s).
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            said.contains("\nrunning 1 test\n"),
+            "the {run} child ran no test of this name: {said:?}"
+        );
+        output
     };
     let bound = child("bound");
     assert!(
@@ -2236,8 +2245,10 @@ fn holds_a_planted_kernel_on_its_stack_and_overflows_under_its_measured_need() {
         "on its bound: {}",
         String::from_utf8_lossy(&bound.stderr)
     );
-    // The record was measured on an Apple M2 Pro through Metal: the run under it holds
-    // there only; on Linux and Windows, #46 step 48 measures it.
+    // The record was measured on an Apple M2 Pro through Metal, in a debug build: the run
+    // under it holds there only, in the debug builds the checks test in (no check tests a
+    // release build, which needs less: its nit R3-12); on Linux and Windows, #46 step 48
+    // measures it.
     if gpu().adapter().ends_with("(metal)") && cfg!(target_arch = "aarch64") {
         let under = child("under");
         let said = String::from_utf8_lossy(&under.stderr);

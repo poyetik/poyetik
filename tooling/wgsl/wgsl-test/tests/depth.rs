@@ -16,20 +16,43 @@ mod tests {
 
     /// Runs `work` in a child: this test program again, filtered on the test `name`, with
     /// [`CHILD`] set to it; in the child, runs `work` itself. Gives the child's status, in the
-    /// parent; in the child, `None`.
+    /// parent, once the child said it runs one test, so that a name that matches none (a test
+    /// renamed) fails rather than passing on a child that ran nothing; in the child, `None`.
     fn in_child(name: &str, work: impl FnOnce()) -> Option<ExitStatus> {
         if std::env::var(CHILD).as_deref() == Ok(name) {
             work();
             return None;
         }
-        Some(
-            Command::new(std::env::current_exe().expect("the test program"))
-                .args([name, "--exact", "--test-threads=1"])
-                .env(CHILD, name)
-                .output()
-                .expect("the child runs")
-                .status,
-        )
+        let output = Command::new(std::env::current_exe().expect("the test program"))
+            .args([name, "--exact", "--test-threads=1"])
+            .env(CHILD, name)
+            .output()
+            .expect("the child runs");
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            said.contains("\nrunning 1 test\n"),
+            "the child of {name} ran no test of that name: {said:?}"
+        );
+        Some(output.status)
+    }
+
+    #[test]
+    fn refuses_a_child_that_runs_no_test_of_its_name() {
+        // The light review of the fixes of the fourth deep review of the WGSL proof suite's
+        // catch-up, its nit R1-7: a child filtered on a name that matches no test ran nothing,
+        // ended normally, and its test passed.
+        let refused = std::panic::catch_unwind(|| in_child("tests::no_test_of_this_name", || ()));
+        assert_eq!(
+            refused
+                .map_err(|panic| panic.downcast_ref::<String>().cloned())
+                .err()
+                .flatten()
+                .map(|message| message.starts_with(
+                    "the child of tests::no_test_of_this_name ran no test of that name"
+                )),
+            Some(true),
+            "refused, naming the test"
+        );
     }
 
     /// A function returning `body`.
