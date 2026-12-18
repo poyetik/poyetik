@@ -1994,12 +1994,20 @@ fn write_diff(runner: &mut dyn Runner, path: &str, diff: &str) -> Result<(), Fai
 /// # Errors
 ///
 /// Returns the first path of a kept section's header that is not below `dir` (a file
-/// moved across it).
+/// moved across it), and the first `diff --git` line with a quoted path (`core.quotePath`
+/// quotes a path holding a byte out of printable ASCII), whose section it cannot tell below
+/// `dir` or not, never left out unseen.
 pub(crate) fn within(dir: &str, diff: &str) -> Result<String, Failure> {
     let mut written = String::with_capacity(diff.len());
     let (mut header, mut kept) = (false, false);
     for line in diff.split_inclusive('\n') {
         if line.starts_with("diff --git ") {
+            if line.split(' ').any(|word| word.starts_with('"')) {
+                return Err(Failure::from(format!(
+                    "git wrote `{}`, a header whose path cannot be read (quoted)",
+                    line.trim_end()
+                )));
+            }
             header = true;
             kept = names_below(dir, line);
         } else if line.starts_with("@@") {

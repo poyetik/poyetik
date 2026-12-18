@@ -1072,6 +1072,46 @@ fn reads_the_changed_lines_whatever_git_attributes_say() {
 }
 
 #[test]
+fn takes_a_diff_git_wrote_from_its_directory_and_refuses_a_quoted_path() {
+    // The GPU workspace's sections of a diff real git wrote, each path from its directory;
+    // then a quoted header, git's for a path out of printable ASCII, refused rather than
+    // left out as of no crate of the workspace.
+    let dir = scratch("gpu-sections");
+    let (path, odd) = (
+        "crates/visual-gpu/src/lib.rs",
+        "crates/visual-gpu/src/\u{e9}.rs",
+    );
+    std::fs::create_dir_all(dir.join("crates/visual-gpu/src")).expect("its directory");
+    std::fs::write(dir.join(path), "a\n").expect("a file");
+    std::fs::write(dir.join(odd), "a\n").expect("a file of an odd name");
+    let _init = hermetic_git(&dir, &["init", "--quiet", "--initial-branch=main"]);
+    let _add = hermetic_git(&dir, &["add", "."]);
+    let _commit = hermetic_git(&dir, &["commit", "--quiet", "-m", "first"]);
+    std::fs::write(dir.join(path), "b\n").expect("a change");
+    let mut runner = system(dir.path());
+    let diff = crate::changes::diff_since(&mut runner, "HEAD", &[], &[]).expect("a diff");
+    assert_eq!(
+        crate::changes::within("crates/visual-gpu", &diff),
+        Ok(String::from(
+            "diff --git a/src/lib.rs b/src/lib.rs\nindex 7898192..6178079 100644\n--- \
+             a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-a\n+b\n"
+        )),
+        "{diff}"
+    );
+    std::fs::write(dir.join(odd), "b\n").expect("a change of the odd name");
+    let quoted_diff = crate::changes::diff_since(&mut runner, "HEAD", &[], &[]).expect("a diff");
+    let quoted = "diff --git \"a/crates/visual-gpu/src/\\303\\251.rs\" \
+                  \"b/crates/visual-gpu/src/\\303\\251.rs\"";
+    assert!(quoted_diff.contains(quoted), "git quotes it: {quoted_diff}");
+    assert_eq!(
+        crate::changes::within("crates/visual-gpu", &quoted_diff),
+        Err(crate::Failure::from(format!(
+            "git wrote `{quoted}`, a header whose path cannot be read (quoted)"
+        )))
+    );
+}
+
+#[test]
 fn refuses_a_diff_that_is_not_every_change_in_text() {
     let (first, second) = ("crates/a/src/b.rs", "crates/a/src/c.rs");
     let one = one_line_change(first);
