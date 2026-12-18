@@ -209,24 +209,21 @@ pub(crate) fn vendored_gate(runner: &mut dyn Runner, vendored: &[Vendored]) -> R
             |other: &&Vendored| (other.name, other.version) == (krate.name, krate.version);
         if !vendored.iter().take(index).any(|other| release(&other)) {
             let copies: Vec<&Vendored> = vendored.iter().filter(release).collect();
-            // One release has one archive: a copy pinning another checksum is refused, not
-            // checked against the first copy's.
-            problems.extend(
-                copies
+            // One release has one archive: copies pinning several checksums are refused,
+            // each pin named, since the gate cannot tell which is the published one.
+            if copies.iter().any(|copy| copy.checksum != krate.checksum) {
+                let pins: Vec<String> = copies
                     .iter()
-                    .filter(|copy| copy.checksum != krate.checksum)
-                    .map(|copy| {
-                        format!(
-                            "{}: pins the checksum {} of {}@{}, where {} pins {}",
-                            copy.dir,
-                            copy.checksum,
-                            krate.name,
-                            krate.version,
-                            krate.dir,
-                            krate.checksum
-                        )
-                    }),
-            );
+                    .map(|copy| format!("{}: {}", copy.dir, copy.checksum))
+                    .collect();
+                problems.push(format!(
+                    "VENDORED_CRATES pins more than one checksum for {}@{} ({}): one release has \
+                     one archive; pin every copy to the published .crate's SHA-256",
+                    krate.name,
+                    krate.version,
+                    pins.join("; ")
+                ));
+            }
             problems.extend(copy_problems(runner, krate, &copies)?);
         }
     }

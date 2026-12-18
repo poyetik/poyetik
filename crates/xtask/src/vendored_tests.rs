@@ -943,7 +943,9 @@ fn checks_each_release_the_copies_hold_once_and_each_copy_against_it() {
         ),
         "the second release fetched for itself, which the fake does not answer"
     );
-    // Two copies of one release pinning two archives: one of them is wrong.
+    // Two copies of one release pinning two archives: one of them is wrong, which the gate
+    // cannot tell, and the pins are xtask's table's, not the directories' (pass 4b of the
+    // fourth deep review of the WGSL proof suite's catch-up, its finding C4b-42).
     let drifted = Vendored {
         checksum: "00",
         ..wgsl
@@ -951,9 +953,30 @@ fn checks_each_release_the_copies_hold_once_and_each_copy_against_it() {
     assert_eq!(
         vendored_gate(&mut passing(), &[gpu, drifted]),
         refused(&[format!(
-            "tooling/wgsl/vendor/wgpu-hal: pins the checksum 00 of wgpu-hal@30.0.2, where \
-             crates/visual-gpu/vendor/wgpu-hal pins {}",
+            "VENDORED_CRATES pins more than one checksum for wgpu-hal@30.0.2 \
+             (crates/visual-gpu/vendor/wgpu-hal: {}; tooling/wgsl/vendor/wgpu-hal: 00): one \
+             release has one archive; pin every copy to the published .crate's SHA-256",
             gpu.checksum
         )])
+    );
+    // The release fetched, unpacked and checked against the advisories once for both of
+    // its copies, as the gate's doc promises: a gate fetching it again for each copy passes
+    // every check twice the same, which only a count sees.
+    let mut once = passing();
+    assert_eq!(
+        vendored_gate(&mut once, &[gpu, wgsl]),
+        Ok(()),
+        "both copies held"
+    );
+    let count = |what: &str| once.ran.iter().filter(|line| line.contains(what)).count();
+    assert_eq!(
+        [
+            count("cargo metadata --format-version 1 --manifest-path target/xtask/vendored/"),
+            count("tar -xzf"),
+            count("cargo deny --manifest-path target/xtask/vendored/"),
+        ],
+        [1, 1, 1],
+        "once each: {:?}",
+        once.ran
     );
 }
