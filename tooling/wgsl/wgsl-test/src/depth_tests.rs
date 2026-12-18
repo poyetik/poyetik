@@ -746,6 +746,13 @@ const TEMPLATE_NAMES: [&str; 5] = ["array", "\u{2118}", "e\u{301}", "a\u{203f}b"
 
 /// An expression the law renders, which knows the height naga's tree of it has: a leaf is 1,
 /// and each operation one more than its tallest operand; parentheses make none.
+///
+/// The height is tied to naga's own tree only where naga lowers the source: on the typed
+/// twin of the generator ([`typed`]), whose operations are those of [`expression`] on `u32`
+/// values and vectors of them (`ties_the_model_to_naga_s_tree_where_naga_lowers_it`). The
+/// families [`expression`] alone draws, members on scalars, operands of mixed types and
+/// template lists on words that name no type, are invalid by design, so naga builds no tree
+/// of them: for those, this model is the only reference.
 #[derive(Debug, Clone)]
 enum Expr {
     /// A parameter or a literal.
@@ -857,6 +864,77 @@ impl Expr {
                 out.push(")".to_owned());
             }
         }
+    }
+}
+
+/// An expression at most `budget` levels tall, drawn from `choices`, of the operations
+/// naga lowers on `u32` values: the parameters `x` and `y` as leaves, never a literal,
+/// which naga would fold with its neighbors into a constant; `~` the one prefix; an index
+/// and a member on a vector, `vec2(a, b)`; no template list. The twin of [`expression`].
+fn typed(choices: &mut Choices, budget: usize) -> Expr {
+    if budget <= 1 {
+        return Expr::Leaf(choices.of(&["x", "y"]));
+    }
+    let below = budget.saturating_sub(1);
+    let vector =
+        |drawn: &mut Choices| Expr::Call("vec2", typed_operands(drawn, 2, below.saturating_sub(1)));
+    match choices.below(7) {
+        0 => {
+            let count = choices.below(4).saturating_add(2);
+            Expr::Chain(
+                choices.of(&["+", "*", "&", "|", "^"]),
+                (0..count)
+                    .map(|_| {
+                        let shorter = choices.below(budget).min(below);
+                        typed(choices, budget.saturating_sub(shorter))
+                    })
+                    .collect(),
+            )
+        }
+        1 => Expr::Prefix("~", Box::new(typed(choices, below))),
+        2 => Expr::Member(Box::new(vector(choices))),
+        3 => Expr::Index(Box::new(vector(choices))),
+        4 => {
+            let (name, count) = [("max", 2), ("min", 2), ("abs", 1)][choices.below(3)];
+            Expr::Call(name, typed_operands(choices, count, below))
+        }
+        5 => Expr::Paren(Box::new(typed(choices, budget))),
+        _ => Expr::Chain("+", typed_operands(choices, 2, below)),
+    }
+}
+
+/// `count` operands of [`typed`]: one as tall as `budget` allows, the others leaves, so that
+/// the tree grows by about one operand a level, as [`expression`]'s does, and not twice.
+fn typed_operands(choices: &mut Choices, count: usize, budget: usize) -> Vec<Expr> {
+    let tall = choices.below(count);
+    (0..count)
+        .map(|index| {
+            if index == tall {
+                typed(choices, budget)
+            } else {
+                Expr::Leaf(choices.of(&["x", "y"]))
+            }
+        })
+        .collect()
+}
+
+/// How many operations of each kind `expression` holds, in the order Chain, Prefix, Call,
+/// Paren, Index, Member.
+fn operations(expression: &Expr, counts: &mut [usize; 6]) {
+    let (slot, inner): (usize, Vec<&Expr>) = match expression {
+        Expr::Leaf(_) => return,
+        Expr::Chain(_, operands) => (0, operands.iter().collect()),
+        Expr::Prefix(_, inner) => (1, vec![&**inner]),
+        Expr::Call(_, arguments) => (2, arguments.iter().collect()),
+        Expr::Paren(inner) => (3, vec![&**inner]),
+        Expr::Index(inner) => (4, vec![&**inner]),
+        Expr::Member(inner) | Expr::Template(_, inner) => (5, vec![&**inner]),
+    };
+    if let Some(count) = counts.get_mut(slot) {
+        *count = count.saturating_add(1);
+    }
+    for each in inner {
+        operations(each, counts);
     }
 }
 
@@ -1064,6 +1142,60 @@ fn never_counts_less_than_naga_recurses_whatever_the_source() {
         failures.len(),
         0,
         "{} failures, by family {failing:?}, the first: {shown:#?}",
+        failures.len()
+    );
+}
+
+#[test]
+fn ties_the_model_to_naga_s_tree_where_naga_lowers_it() {
+    // The model's heights are naga's own on the sources naga lowers, the typed twin's (pass
+    // 4b of the fourth deep review of the WGSL trains' catch-up, its finding C4b-36): naga
+    // lowers each source the twin draws (measured 2026-12-18 at this seed: 1,000 of 1,000),
+    // and each kind of operation is reached, so that a model wrong on any of them fails.
+    let mut choices = Choices(0x9e37_79b9_7f4a_7c15);
+    let mut reached = [0_usize; 6];
+    let mut parsed = 0_u32;
+    let mut failures = Vec::new();
+    let mut trivia = Vec::new();
+    for _ in 0..1_000_u32 {
+        let budget = 3 + choices.below(30);
+        let tree = Expr::Chain("+", vec![typed(&mut choices, budget), Expr::Leaf("x")]);
+        operations(&tree, &mut reached);
+        let mut tokens = vec![
+            "fn", "f", "(", "x", ":", "u32", ",", "y", ":", "u32", ")", "->", "u32", "{", "return",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+        tree.tokens(&mut tokens);
+        tokens.push(";".to_owned());
+        tokens.push("}".to_owned());
+        let source = rendered(&tokens, &mut choices, &mut trivia);
+        let Ok(module) = naga::front::wgsl::parse_str(&source) else {
+            continue;
+        };
+        parsed += 1;
+        let lowered = crate::height::of(&module).expressions();
+        let height = tree.height();
+        if usize::try_from(lowered).ok() != Some(height) {
+            failures.push(format!(
+                "the model's {height}, naga's {lowered}: {source:?}"
+            ));
+        }
+    }
+    assert!(
+        parsed >= 900,
+        "naga lowered {parsed} of the 1,000 sources drawn"
+    );
+    assert!(
+        reached.iter().all(|&count| count >= 50),
+        "operations reached, Chain, Prefix, Call, Paren, Index, Member: {reached:?}"
+    );
+    let shown: Vec<&String> = failures.iter().take(5).collect();
+    assert_eq!(
+        failures.len(),
+        0,
+        "{} of {parsed} differ, the first: {shown:#?}",
         failures.len()
     );
 }
