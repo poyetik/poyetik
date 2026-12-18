@@ -175,13 +175,26 @@ export interface SlowestPlacement {
 }
 
 /**
+ * The indices of {@link WORST}'s class the search counts at its rate and cycle: those whose
+ * remainder modulo F47 is F46, {@link PLACEMENT_SEARCH}.classIndices of them downward from the
+ * largest below 2^64.
+ * @returns The indices, largest first.
+ */
+export function worstClassIndices(): bigint[] {
+  const top = LAST_INDEX - ((LAST_INDEX - F46) % F47);
+  return Array.from({ length: PLACEMENT_SEARCH.classIndices }, (_unused, step) => top - BigInt(step) * F47);
+}
+
+/**
  * Runs {@link PLACEMENT_SEARCH} on the visual module `wasm`, each placement counted in an
  * instance set up at {@link SMALLEST} with {@link WORST}'s side, not counted: the slowest
  * placement found, the first of equal counts.
+ * @throws {Error} When the module sets up no rate and cycle of the search, so that it counts
+ * no placement.
  */
 export function slowestPlacement(wasm: Uint8Array): SlowestPlacement {
   const module = new WebAssembly.Module(instrument(wasm));
-  let slowest: SlowestPlacement = { count: -1, runs: 0, rate: [0, 0], cycle: [0, 0], index: 0n };
+  let slowest: Omit<SlowestPlacement, "runs"> | undefined;
   let runs = 0;
   const place = (rate: readonly [number, number], cycle: readonly [number, number], indices: readonly bigint[]): void => {
     const { exports, counted } = countedInstance(module);
@@ -191,8 +204,8 @@ export function slowestPlacement(wasm: Uint8Array): SlowestPlacement {
     for (const index of indices) {
       const count = exact(counted(() => call(exports, "visual_placement", Number(index & 0xffff_ffffn), Number(index >> 32n))));
       runs += 1;
-      if (count > slowest.count) {
-        slowest = { count, runs: 0, rate, cycle, index };
+      if (slowest === undefined || count > slowest.count) {
+        slowest = { count, rate, cycle, index };
       }
     }
   };
@@ -201,8 +214,10 @@ export function slowestPlacement(wasm: Uint8Array): SlowestPlacement {
       place(rate, cycle, PLACEMENT_SEARCH.indices);
     }
   }
-  const top = LAST_INDEX - ((LAST_INDEX - F46) % F47);
-  place(WORST.rate, WORST.cycle, Array.from({ length: PLACEMENT_SEARCH.classIndices }, (_unused, step) => top - BigInt(step) * F47));
+  place(WORST.rate, WORST.cycle, worstClassIndices());
+  if (slowest === undefined) {
+    throw new Error("placement search: the module set up no rate and cycle");
+  }
   return { ...slowest, runs };
 }
 

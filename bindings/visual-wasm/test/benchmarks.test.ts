@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { assemble } from "@poyetik/wasm-build/testing/assemble";
 import { describe, expect, test } from "vitest";
 import { VISUAL_MODULE } from "../scripts/module.ts";
-import { LAW_FROM, LINEAR_PERCENT, linearityProblems, MEASURED, measure, MODULE_NAME, PLACEMENT, placementProblems, SIZES, sizeName, TOLERANCE_PERCENT, VISUAL_BENCHMARKS, slowestPlacement, visualLaws, WORST, WORST_PLACEMENT, worstPlacementProblems } from "../benchmarks/suite.ts";
+import { LAW_FROM, LINEAR_PERCENT, linearityProblems, MEASURED, measure, MODULE_NAME, PLACEMENT, PLACEMENT_SEARCH, placementProblems, SIZES, sizeName, TOLERANCE_PERCENT, VISUAL_BENCHMARKS, slowestPlacement, visualLaws, WORST, WORST_PLACEMENT, worstClassIndices, worstPlacementProblems } from "../benchmarks/suite.ts";
 
 /** The visual module as `pnpm build:wasm` built it. */
 function built(): Uint8Array<ArrayBuffer> {
@@ -173,6 +173,24 @@ describe("the visual benchmarks", () => {
       cycle: WORST.cycle,
       index: (BigInt(WORST.index[1]) << 32n) + BigInt(WORST.index[0]),
     });
+  });
+
+  test("search WORST's class downward from the largest index it holds", () => {
+    // The indices whose remainder modulo F47 is F46, each the next below the last, from the
+    // largest below 2^64, as M2c-16 derived; the first and last as Python computed them.
+    const [f46, f47, last] = [1_836_311_903n, 2_971_215_073n, 2n ** 64n - 1n];
+    const indices = worstClassIndices();
+    expect([indices.length, indices[0], indices.at(-1)]).toStrictEqual([400, 18_446_744_071_712_393_399n, 18_446_742_886_197_579_272n]);
+    expect(indices.filter((index) => index % f47 !== f46 || index > last), "an index outside the class or past 2^64 - 1").toStrictEqual([]);
+    expect(indices.filter((index, step) => step > 0 && (indices[step - 1] ?? 0n) - index !== f47), "an index not the next below").toStrictEqual([]);
+    expect((indices[0] ?? 0n) + f47 > last, "the largest of the class").toBe(true);
+    // The search's own indices are image indices too, the last of them the largest.
+    expect([PLACEMENT_SEARCH.indices.filter((index) => index < 0n || index > last), PLACEMENT_SEARCH.indices.includes(last)], "the search's indices").toStrictEqual([[], true]);
+  });
+
+  test("count no placement of a module that sets up no rate and cycle", () => {
+    const refusing = assemble({ functions: [{ params: 7, result: true, locals: [0], code: [0x41, 0x00, 0x0b], exported: "visual_setup" }] });
+    expect(() => slowestPlacement(refusing)).toThrow(new Error("placement search: the module set up no rate and cycle"));
   });
 
   test("give the placement's slowest inputs the regime they claim, computed from them", () => {
