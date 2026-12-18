@@ -386,25 +386,35 @@ fn hermetic_git(runner: &mut dyn Runner) -> Result<(), Failure> {
     hermetic_git_gate(&read_all(runner, paths)?)
 }
 
-/// Reads the tracked files, the words of the tracked code and the registers of proof bypasses
-/// and equivalent mutants, then checks that each reason names what exists
-/// ([`register_names_gate`]).
+/// The registers whose reasons [`register_names_gate`] holds to name what exists, each with
+/// the form its lines open with: proof bypasses, equivalent mutants and reviewed zero tests.
+pub const NAMED_REGISTERS: [(&str, crate::EntryForm); 3] = [
+    (BYPASSES_REVIEWED, crate::EntryForm::Path),
+    (EQUIVALENT_REVIEWED, crate::EntryForm::Path),
+    (
+        crate::float_zero::ZERO_TESTS_REGISTER,
+        crate::EntryForm::Function,
+    ),
+];
+
+/// Reads the tracked files, the words of the tracked code and each of [`NAMED_REGISTERS`],
+/// then checks that each reason names what exists ([`register_names_gate`]).
 fn register_names(runner: &mut dyn Runner) -> Result<(), Failure> {
     let tracked = list_tracked(runner, &["*"], "the tracked files")?
         .into_iter()
         .collect();
     let paths = list_tracked(runner, &code_sources(), "the code files")?;
     let words = code_words(&read_all(runner, paths)?);
-    let bypasses = read_file(runner, BYPASSES_REVIEWED)?;
-    let equivalent = read_file(runner, EQUIVALENT_REVIEWED)?;
-    register_names_gate(
-        &[
-            (BYPASSES_REVIEWED, &bypasses),
-            (EQUIVALENT_REVIEWED, &equivalent),
-        ],
-        &tracked,
-        &words,
-    )
+    let texts = NAMED_REGISTERS
+        .iter()
+        .map(|&(path, _)| read_file(runner, path))
+        .collect::<Result<Vec<_>, _>>()?;
+    let registers: Vec<(&str, &str, crate::EntryForm)> = NAMED_REGISTERS
+        .iter()
+        .zip(&texts)
+        .map(|(&(path, form), text)| (path, text.as_str(), form))
+        .collect();
+    register_names_gate(&registers, &tracked, &words)
 }
 
 /// Reads every source that may bypass a proof and the reviewed register, and checks them

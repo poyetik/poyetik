@@ -59,7 +59,7 @@ mod vocabulary;
 mod workflow;
 mod workspace;
 
-pub use actions::{duration_text, readme_gate, run_steps, run_steps_then};
+pub use actions::{NAMED_REGISTERS, duration_text, readme_gate, run_steps, run_steps_then};
 pub use apt::{
     PARTIAL, PREFERENCE, SNAPSHOT, SNAPSHOT_PACKAGES, SOURCE_FILE, TREE, UPDATE, apt_install,
     asked_packages, snapshot_url, source_line,
@@ -149,12 +149,13 @@ pub use release::{
 };
 pub use retired::{RETIRED_EXEMPT, RETIRED_PATTERNS, RETIRED_TESTS, retired_patterns_gate};
 pub use reviews::{
-    BYPASSES_REVIEWED, CONFORMANCE_RUNNERS, Disable, LinkedModule, POLICY_FIXTURES, SCOPE_REVIEWS,
-    STRYKER_CONFIG, STRYKER_KEYS, STRYKER_SCRIPT, Scope, bypass_gate, bypass_sources, check_script,
-    code_words, equivalent_gate, linked_conformance_gate, membership_gate, merged_halves,
-    mutants_list_command, package_check_gate, package_order_gate, register_names_gate, scope_gate,
-    shared_constants_gate, stryker_config_gate, stryker_scripts_gate, test_exports_gate,
-    testing_helpers_gate, ts_mutation_gate, unviable_gate, unviable_reviews_gate,
+    BYPASSES_REVIEWED, CONFORMANCE_RUNNERS, Disable, EntryForm, LinkedModule, POLICY_FIXTURES,
+    SCOPE_REVIEWS, STRYKER_CONFIG, STRYKER_KEYS, STRYKER_SCRIPT, Scope, bypass_gate,
+    bypass_sources, check_script, code_words, equivalent_gate, linked_conformance_gate,
+    membership_gate, merged_halves, mutants_list_command, package_check_gate, package_order_gate,
+    register_names_gate, scope_gate, shared_constants_gate, stryker_config_gate,
+    stryker_scripts_gate, test_exports_gate, testing_helpers_gate, ts_mutation_gate, unviable_gate,
+    unviable_reviews_gate,
 };
 pub use runner::{
     CommandFailure, Exit, Failed, GIT_KEYS_NO_GATE_READS, GIT_OUTPUT_FAMILIES, HERMETIC_GIT,

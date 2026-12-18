@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `EntryForm`, the form a register's lines open with (a source's path or a function's key), and `NAMED_REGISTERS`, the registers whose reasons `register_names_gate` reads, each with its form.
+
 ### Changed
 
+- **Breaking (`xtask`):** `register_names_gate` takes each register's form beside its path and text (`&[(&str, &str, EntryForm)]`, where it took `&[(&str, &str)]`), so that it reads the zero tests register, whose lines open with a function's key, beside those that open with a path.
 - The zero tests gate (`zero_tests_gate`) says in its step's name and its summary what it reads, comparisons with a zero, a subnormal or the smallest normal and class tests of a zero or a subnormal, where both claimed every float test a flushing host can answer otherwise; its doc names what it leaves to decision 11's flush points and the host-mode laws (a comparison of two values) and its known limits.
 - The checks lint for each of `NATIVE_TARGETS` the crates whose tests force a host's floating-point mode (`HOST_MODE_PACKAGES`) beside the native shell and `fpenv` (`native_linted`), their tests included, and the loaded-files gate checks them for each target: their test code for one architecture alone was linted on no host but its own, and aarch64's on none in CI.
 - `cargo xtask check --native` names the host it checks on, the target triple `rustc -vV` gives, in its line saying what it checks, since what it proves beyond CI is that host's; a rustc that cannot be read, or names its host other than once, fails the check before any part runs.
@@ -16,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The reasons of `float-zero-tests.txt` are held to name what exists by `register_names_gate`, beside those of the registers of proof bypasses and equivalent mutants: a test, a function or a file a reason cites and the tree lost was refused by no gate; its keys name functions, so a path its reasons cite is read from the root, and a name may be the function another of its keys names, a dependency's included.
 - A constrained comparison of the shipped modules' IR (`llvm.experimental.constrained.fcmp`, `fcmps`) is refused by `zero_tests_gate` as a form it does not read, like every line holding `fcmp` but a declaration and metadata, where every such line without a space after `fcmp` went unread.
 - A failed optimized test build of the host-mode laws (`optimized_step`), or a failed fused test build of the math layer, keeps every line libtest wrote on stdout as its details, the test that failed and its message included, cargo's JSON messages apart, then every line of its error output, which names a test program stopped by a signal: it kept the reason of its error output alone, which names no test.
 - `cargo xtask mutants --changed <revision>` tells a git stopped by a signal while it resolves the revision as a failure of the work (exit 1), where it read it as git refusing the name, a usage error; an exit with any code stays git's refusal, since git exits with 1 or 128 for a name it cannot resolve, by its version, though a fault of the repository itself (a corrupt pack, a ref it cannot read) also exits 128 and is read so, git's own line kept.

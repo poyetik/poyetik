@@ -253,7 +253,8 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Every hint a message gives names a command a user can run",
     "Every place that starts a process is listed; every copy of git's variables is xtask's",
     "Every new of a crate is one call to a function mutation testing reaches",
-    "Every reason of the registers of proof bypasses and equivalent mutants names what exists",
+    "Every reason of the registers of proof bypasses, equivalent mutants and reviewed zero \
+     tests names what exists",
     "Every source of the CPU reference mutated against the visual corpus or left out with its reason",
     "One version everywhere, changelog well formed, released sections as on main",
     "Commit messages, and a changelog entry for each change of behavior",
@@ -1056,8 +1057,10 @@ fn runs_every_step_and_reports_success() {
         + 1
         // The zero tests step: the module each package's IR build prints, then its register,
         // which one gate reading every tracked text file reads too, the count of the fake's
-        // files above following the others (counted on a run, 2026-11-30).
+        // files above following the others (counted on a run, 2026-11-30), and the names gate
+        // of the registers' reasons.
         + 3
+        + 1
         + 1
         + 1
         // Each file the math layer gate names, held by the fake as the gate requires it,
@@ -1585,7 +1588,11 @@ fn delegating_new_refusals() -> Vec<String> {
 
 /// The summary of a refusal of the register names gate: a reason citing a file gone.
 fn register_names_refusals() -> Vec<String> {
-    let register = [("r.txt", "a.ts: x -- see gone/b.ts\n")];
+    let register = [(
+        "r.txt",
+        "a.ts: x -- see gone/b.ts\n",
+        crate::EntryForm::Path,
+    )];
     vec![
         crate::register_names_gate(
             &register,
@@ -3292,7 +3299,8 @@ fn runs_the_static_gates_of_the_full_check_alone() {
             "Every hint a message gives names a command a user can run",
             "Every place that starts a process is listed; every copy of git's variables is xtask's",
             "Every new of a crate is one call to a function mutation testing reaches",
-            "Every reason of the registers of proof bypasses and equivalent mutants names what exists",
+            "Every reason of the registers of proof bypasses, equivalent mutants and reviewed zero \
+     tests names what exists",
             "Every source of the CPU reference mutated against the visual corpus or left out with its reason",
             "One version everywhere, changelog well formed, released sections as on main",
             "Commit messages, and a changelog entry for each change of behavior",

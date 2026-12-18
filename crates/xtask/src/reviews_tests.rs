@@ -2490,6 +2490,72 @@ fn accepts_one_package_s_copies_re_exports_other_values_and_what_is_no_literal()
 }
 
 #[test]
+fn reads_the_reasons_of_the_zero_tests_register() {
+    let tracked: alloc::collections::BTreeSet<String> =
+        ["spec/engine-design.md"].map(str::to_owned).into();
+    let words: alloc::collections::BTreeSet<String> = ["mul_then_add"].map(str::to_owned).into();
+    let keyed = |text: &str| {
+        crate::register_names_gate(
+            &[("r.txt", text, crate::EntryForm::Function)],
+            &tracked,
+            &words,
+        )
+    };
+    // Finding A8 of the fifth catch-up review of xtask and CI: a line of the zero tests
+    // register names a function, not a path, so its reason's paths are read from the root.
+    assert_eq!(
+        keyed(
+            "<a::B<c::D>>::e::<128> | oeq | zero | 2 -- `mul_then_add`, spec/engine-design.md\n\
+             <a::B>::f | olt | subnormal | 1 -- `gone`, spec/gone.md\n"
+        ),
+        Err(Failure {
+            summary: "2 problems, listed above".to_owned(),
+            details: vec![
+                "r.txt:2: the reason cites spec/gone.md, which no tracked file is (from the root): \
+                 cite the file as it is now"
+                .to_owned(),
+                "r.txt:2: the reason names `gone`, which no tracked code holds (an identifier in \
+                 Rust, any word in a script): name what the code holds now"
+                    .to_owned(),
+            ],
+            usage: false,
+        }),
+        "a line of the zero tests register"
+    );
+    // A reason of the zero tests register may name a function another of its keys names (a
+    // dependency's, which no tracked code holds), never a word of its own key alone.
+    assert_eq!(
+        keyed(
+            "dep::floor::floor | oeq | zero | 1 -- `rem_large`'s inlined floor, `grow`, `limit`\n\
+             dep::rem_large::rem_large | oeq | zero | 2 -- `z == 0`\n\
+             dep::Vec::<u8>::grow | olt | zero | 1 -- the end\n\
+             <dep::Stream<dep::B>>::limit::<128> | ogt | zero | 1 -- the share\n"
+        ),
+        Ok(()),
+        "a function another key names, its generic arguments apart"
+    );
+    assert_eq!(
+        keyed(
+            "# dep::other::other | a comment -- of the form\n\
+             dep::floor::floor | oeq | zero | 1 -- `floor` and `other`\n"
+        ),
+        Err(Failure {
+            summary: "2 problems, listed above".to_owned(),
+            details: vec![
+                "r.txt:2: the reason names `floor`, which no tracked code holds (an identifier \
+                 in Rust, any word in a script): name what the code holds now"
+                    .to_owned(),
+                "r.txt:2: the reason names `other`, which no tracked code holds (an identifier \
+                 in Rust, any word in a script): name what the code holds now"
+                    .to_owned(),
+            ],
+            usage: false,
+        }),
+        "its own key's function, a name only a comment holds"
+    );
+}
+
+#[test]
 fn requires_the_reasons_of_the_registers_to_name_what_exists() {
     // Finding H12-12 of the fifth deep review of visual block 2 (#34): the reasons of
     // `mutants-equivalent.txt` and `proof-bypasses.txt` cited test files and functions no gate
@@ -2504,7 +2570,10 @@ fn requires_the_reasons_of_the_registers_to_name_what_exists() {
     .into();
     let words: alloc::collections::BTreeSet<String> =
         ["caseHashes", "mul_then_add"].map(str::to_owned).into();
-    let gate = |text: &str| crate::register_names_gate(&[("r.txt", text)], &tracked, &words);
+    let gate = |text: &str| {
+        crate::register_names_gate(&[("r.txt", text, crate::EntryForm::Path)], &tracked, &words)
+    };
+
     assert_eq!(
         gate(
             "# A comment -- tooling/gone.ts\n\n\

@@ -2013,6 +2013,25 @@ fn constructor_rules() -> Vec<Rule> {
     )]
 }
 
+/// The rules of the names gate over the zero tests register.
+fn zero_tests_register_rules() -> Vec<Rule> {
+    vec![(
+        // Finding A8 of the fifth catch-up review of xtask and CI: the reasons of the
+        // zero tests register were read by no names gate.
+        "register_names_gate",
+        Action::RegisterNamesGate,
+        "step: float-zero-tests.txt:2: the reason names `gone_law`, which no tracked code holds (an identifier in Rust, any word in a script): name what the code holds now",
+        |fake| {
+            put(fake, "crates/a/src/law.rs", "fn held_law() {}\n");
+            add(
+                fake,
+                crate::float_zero::ZERO_TESTS_REGISTER,
+                "<a::B<c::D>>::e::<128> | oeq | zero | 1 -- `held_law` and `gone_law`\n",
+            );
+        },
+    )]
+}
+
 /// The rules of the gates over typed lists, registers, git, kinds of files and wordings.
 fn register_and_list_rules() -> Vec<Rule> {
     vec![
@@ -2286,6 +2305,7 @@ fn rules() -> Vec<Rule> {
         math_layer_rules(),
         equality_rules(),
         register_and_list_rules(),
+        zero_tests_register_rules(),
         constructor_rules(),
         hint_rules(),
         changelog_and_machine_rules(),
@@ -2917,10 +2937,11 @@ fn stops_each_gate_at_whichever_read_fails() {
     // gate's listing of the JSON files and its read of each fail one way each. The math layer
     // step's capture of the root's resolved metadata fails two ways. The register of float
     // equality, read by the test code step and by each gate reading every tracked text file,
-    // adds six (counted on a run, 2026-12-09).
+    // adds six (counted on a run, 2026-12-09). The names gate of the registers' reasons
+    // reading the zero tests register adds one, a read refused (2026-12-18).
     assert_eq!(
         calls,
-        1588 + 12 * crate::tests::extra_fake_sources() + crate::tests::decimals_gate_operations(),
+        1589 + 12 * crate::tests::extra_fake_sources() + crate::tests::decimals_gate_operations(),
         "every way each gate's calls fail"
     );
 }

@@ -244,8 +244,8 @@ pub enum Action {
     /// name, which mutation testing reaches
     /// ([`delegating_new_gate`](crate::constructors::delegating_new_gate)).
     DelegatingNewGate,
-    /// Require the reasons of the registers of proof bypasses and equivalent mutants to name
-    /// what exists ([`register_names_gate`](crate::reviews::register_names_gate)).
+    /// Require the reasons of the registers of proof bypasses, equivalent mutants and reviewed
+    /// zero tests to name what exists ([`register_names_gate`](crate::reviews::register_names_gate)).
     RegisterNamesGate,
     /// Require every source of the CPU reference's crates to be mutated against the visual
     /// corpus or left out with its reason
@@ -2235,7 +2235,9 @@ fn text_steps() -> [Step; 11] {
             action: Action::DelegatingNewGate,
         },
         Step {
-            name: "Every reason of the registers of proof bypasses and equivalent mutants names what exists".to_owned(),
+            name: "Every reason of the registers of proof bypasses, equivalent mutants and reviewed zero \
+                   tests names what exists"
+                .to_owned(),
             action: Action::RegisterNamesGate,
         },
         Step {

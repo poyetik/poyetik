@@ -982,15 +982,42 @@ pub fn bypass_sources() -> Vec<&'static str> {
         .collect()
 }
 
+/// What a line of a register of reviewed exceptions opens with, before its ` -- <reason>`
+/// ([`register_names_gate`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryForm {
+    /// `<path>: <what>`, a source's path first ([`BYPASSES_REVIEWED`],
+    /// [`EQUIVALENT_REVIEWED`]): a path its reason cites is read from the root or from a
+    /// directory above that path.
+    Path,
+    /// `<key> | <predicate> | <kind> | <count>`, a function's key first, no path (the zero
+    /// tests register, `float-zero-tests.txt`): a path its reason cites is read from the
+    /// root, and a name may be the function another of its lines' keys names (a
+    /// dependency's, which no tracked code holds), the last segment of that key.
+    Function,
+}
+
+/// The function `line` of a register of [`EntryForm::Function`] reviews: the last segment of
+/// its key, its generic arguments apart (`smooth` of `<a::Path>::smooth`, `limit` of
+/// `a::limit::<128>`).
+fn reviewed_function(line: &str) -> Option<&str> {
+    let (key, _) = line.split_once(" | ")?;
+    let key = key
+        .rsplit_once("::<")
+        .filter(|(_, generics)| generics.ends_with('>'))
+        .map_or(key, |(path, _)| path);
+    key.rsplit_once("::").map(|(_, last)| last)
+}
+
 /// Checks that the reasons of a register of reviewed exceptions name what exists.
 ///
-/// `registers` are each register's path and text (lines `<path>: <what> -- <reason>`,
-/// comments `#` and blank lines apart: [`BYPASSES_REVIEWED`] and
-/// [`EQUIVALENT_REVIEWED`]), `tracked` every tracked
+/// `registers` are each register's path, text and the form its lines open with
+/// ([`EntryForm`]; comments `#` and blank lines apart: those of
+/// [`NAMED_REGISTERS`](crate::NAMED_REGISTERS)), `tracked` every tracked
 /// file, and `words` the words of the tracked code ([`code_words`]). In a reason, a path (a
-/// word holding a `/` and ending with an extension) names a tracked file, from the root or
-/// from a directory above the entry's own path (`test/runner.test.ts` beside its package's
-/// sources); and a name in code quotes that is an identifier (`caseHashes`, `mul_then_add`)
+/// word holding a `/` and ending with an extension) names a tracked file, from the root or,
+/// for an entry opening with a path, from a directory above it (`test/runner.test.ts` beside
+/// its package's sources); and a name in code quotes that is an identifier (`caseHashes`, `mul_then_add`)
 /// is a word of the code, so that a reason citing a test file or a function renamed or
 /// removed since is refused. A path without a `/`, and a test a reason names by its title, are
 /// not read (only a review sees them).
@@ -999,18 +1026,30 @@ pub fn bypass_sources() -> Vec<&'static str> {
 ///
 /// Returns every path and every name a reason cites that does not exist, at its line.
 pub fn register_names_gate(
-    registers: &[(&str, &str)],
+    registers: &[(&str, &str, EntryForm)],
     tracked: &BTreeSet<String>,
     words: &BTreeSet<String>,
 ) -> Result<(), Failure> {
     let mut problems = Vec::new();
-    for (register, text) in registers {
+    for &(register, text, form) in registers {
+        let reviewed: Vec<(usize, &str)> = match form {
+            EntryForm::Path => Vec::new(),
+            EntryForm::Function => text
+                .lines()
+                .enumerate()
+                .filter(|(_, line)| !line.starts_with('#'))
+                .filter_map(|(index, line)| Some((index, reviewed_function(line)?)))
+                .collect(),
+        };
         for (index, line) in text.lines().enumerate() {
             let Some((entry, reason)) = line.split_once(" -- ").filter(|_| !line.starts_with('#'))
             else {
                 continue;
             };
-            let entry_path = entry.split_once(": ").map_or(entry, |(path, _)| path);
+            let entry_path = match form {
+                EntryForm::Path => entry.split_once(": ").map_or(entry, |(path, _)| path),
+                EntryForm::Function => "",
+            };
             let at = format!("{register}:{}", index.saturating_add(1));
             for path in reason
                 .split(|character: char| character.is_whitespace() || "`(),;".contains(character))
@@ -1035,9 +1074,15 @@ pub fn register_names_gate(
                     )
                     .any(|dir| tracked.contains(&format!("{dir}{path}")));
                 if !found {
+                    let from = match form {
+                        EntryForm::Path => {
+                            format!("from the root or a directory above {entry_path}")
+                        }
+                        EntryForm::Function => "from the root".to_owned(),
+                    };
                     problems.push(format!(
-                        "{at}: the reason cites {path}, which no tracked file is (from the root or \
-                         a directory above {entry_path}): cite the file as it is now"
+                        "{at}: the reason cites {path}, which no tracked file is ({from}): cite \
+                         the file as it is now"
                     ));
                 }
             }
@@ -1047,7 +1092,10 @@ pub fn register_names_gate(
                         .chars()
                         .all(|character| character.is_ascii_alphanumeric() || character == '_')
             }) {
-                if !words.contains(name) {
+                let another = reviewed
+                    .iter()
+                    .any(|&(other, function)| other != index && function == name);
+                if !words.contains(name) && !another {
                     problems.push(format!(
                         "{at}: the reason names `{name}`, which no tracked code holds (an \
                          identifier in Rust, any word in a script): name what the code holds now"
