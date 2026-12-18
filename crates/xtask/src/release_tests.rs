@@ -893,6 +893,17 @@ fn refuses_two_entries_of_one_change_by_their_opening_or_their_names() {
         Ok(()),
         "two changes each"
     );
+    // The longest opening two entries of a released section share (0.22.0): 7 words.
+    assert_eq!(
+        gate(
+            "- The history gate holds each commit after the merge base with `main` to the \
+             changelog's released sections (`released_history_gate`, #24 step 199).\n\
+             - The history gate holds each commit after `CITATIONS_SINCE` whose header carries \
+             `!` to its changelog (`breaking_marks_gate`, #24 step 147).\n"
+        ),
+        Ok(()),
+        "seven words alike, from a released section"
+    );
 }
 
 #[test]
@@ -1642,7 +1653,7 @@ fn reports_every_gate_of_the_version_step_that_fails() {
 fn refuses_two_entries_sharing_a_long_run_of_words() {
     let context = "the entries of [Unreleased]";
     let gate = |entries: &str| crate::duplicate_entries_gate(&unreleased_with(entries));
-    assert_eq!(crate::SAME_RUN, 16, "as measured");
+    assert_eq!(crate::SAME_RUN, 20, "as chosen");
     // The pair a block kept (second deep review of visual block 2, B7-2): its added entry, then its
     // breaking one, worded from the same sentence, with different openings and one span alike.
     assert_eq!(
@@ -1659,9 +1670,27 @@ fn refuses_two_entries_sharing_a_long_run_of_words() {
         ),
         failed(format!(
             "{context}: {}",
-            repeated(6, 5, "both hold the same run of 16 words")
+            repeated(6, 5, "both hold the same run of 20 words")
         )),
         "a sentence kept in two entries"
+    );
+    // The longest run two distinct entries of a released section share (0.1.0, the old name
+    // of the native tool apart): 18 words, one rule applied to two tools.
+    assert_eq!(
+        gate(
+            "- The oracle prints every verdict and error line safely, like the native tool: \
+             what it quotes from the corpus (a case name or JSON key, a WAV chunk id, the JSON \
+             parser's excerpt of a file) has its control, bidirectional and line-separator \
+             characters escaped as `\\u{..}` and is cut after 1,000 characters (`oneLine`). A \
+             crafted key or chunk id can no longer drive the terminal or split a `FAIL` verdict \
+             into two lines.\n\
+             - The roadmap CLI prints every error as one safe line, like the native tool: what \
+             it quotes (an argument, a field of `board.json`, the JSON parser's excerpt of the \
+             file) has its control, bidirectional and line-separator characters escaped as \
+             `\\u{..}` and is cut after 1,000 characters (`oneLine`).\n"
+        ),
+        Ok(()),
+        "two entries of one rule"
     );
     // At the threshold, and one below, the run inside each entry.
     let run = |words: usize| {
@@ -1671,14 +1700,14 @@ fn refuses_two_entries_sharing_a_long_run_of_words() {
             "- First: {shared} then one.\n- Second, otherwise: {shared} and two.\n"
         ))
     };
-    assert_eq!(run(15), Ok(()), "fifteen words alike");
+    assert_eq!(run(19), Ok(()), "nineteen words alike");
     assert_eq!(
-        run(16),
+        run(20),
         failed(format!(
             "{context}: {}",
-            repeated(6, 5, "both hold the same run of 16 words")
+            repeated(6, 5, "both hold the same run of 20 words")
         )),
-        "sixteen"
+        "twenty"
     );
 }
 

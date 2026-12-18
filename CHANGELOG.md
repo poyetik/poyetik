@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The duplicate entries gate (`duplicate_entries_gate`) takes two entries of `[Unreleased]` for one change from a run of 20 words alike (`SAME_RUN`), where it took 16: the longest run two distinct entries of a released section share is 18 words, measured over the changelog of version 0.41.0, so 16 refused an honest pair, and the copy a block kept shares 31.
 - **Breaking (`xtask`):** `register_names_gate` takes each register's form beside its path and text (`&[(&str, &str, EntryForm)]`, where it took `&[(&str, &str)]`), so that it reads the zero tests register, whose lines open with a function's key, beside those that open with a path.
 - The zero tests gate (`zero_tests_gate`) says in its step's name and its summary what it reads, comparisons with a zero, a subnormal or the smallest normal and class tests of a zero or a subnormal, where both claimed every float test a flushing host can answer otherwise; its doc names what it leaves to decision 11's flush points and the host-mode laws (a comparison of two values) and its known limits.
 - The checks lint for each of `NATIVE_TARGETS` the crates whose tests force a host's floating-point mode (`HOST_MODE_PACKAGES`) beside the native shell and `fpenv` (`native_linted`), their tests included, and the loaded-files gate checks them for each target: their test code for one architecture alone was linted on no host but its own, and aarch64's on none in CI.

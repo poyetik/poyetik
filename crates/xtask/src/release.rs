@@ -406,7 +406,11 @@ pub(crate) fn changed_entries(changelog: &str) -> Vec<(usize, Vec<String>)> {
 /// take them for one change.
 ///
 /// Entries of two changes of one function have opened alike for fewer, the copies a rebase
-/// kept for many more (the cases of its tests, taken from the history of the changelog).
+/// kept for more (the cases of its tests, taken from the history of the changelog).
+/// Measured on 2026-12-18 over every pair of entries of each released section of the
+/// changelog of version 0.41.0, across their kinds as the gate reads them: the longest
+/// opening two entries share is 7 words, in 0.22.0 and in 0.38.0, and the copy a rebase kept
+/// opens with 10 words alike.
 pub const SAME_OPENING: usize = 8;
 
 /// The code spans two entries of `[Unreleased]` cite alike for [`duplicate_entries_gate`]
@@ -420,12 +424,13 @@ pub const SAME_NAMES: usize = 3;
 /// The run of consecutive words two entries of `[Unreleased]` share for
 /// [`duplicate_entries_gate`] to take them for one change, wherever it stands in each.
 ///
-/// Measured on 2026-11-20 over every pair of entries of each section of the changelog: the
-/// pair a block kept (one sentence in an added entry and in its breaking rewrite) shares
-/// 31 words, while the closest distinct pairs of `[Unreleased]` share 13, 12 and 10, and
-/// those of 0.7.0 and 0.6.0 at most 8 and 7: 16 refuses the first with a margin above all
-/// the others.
-pub const SAME_RUN: usize = 16;
+/// Measured on 2026-12-18 over every pair of entries of each released section of the
+/// changelog of version 0.41.0, across their kinds as the gate reads them: the pair a block
+/// kept (one sentence in an added entry and in its breaking rewrite) shares 31 words, while
+/// the longest runs two distinct entries share are 18 words, in 0.1.0 (two entries of one
+/// rule applied to two tools), then 15, in 0.9.0 and in 0.1.0. 20, chosen by the maintainer
+/// between 18 and 31, refuses the first with a margin above all the others.
+pub const SAME_RUN: usize = 20;
 
 /// The kinds of change of Keep a Changelog, the headings `### <kind>` of `[Unreleased]`.
 pub const CHANGE_KINDS: [&str; 6] = [
