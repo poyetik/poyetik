@@ -2988,9 +2988,13 @@ fn escapes_and_bounds_the_host_it_refuses() {
     let opening = "the native check runs on aarch64-apple-darwin, the host CI cannot run, not on ";
     let long = "x".repeat(2_000);
     let kept = 999 - opening.chars().count();
+    // The line at the bound, 1,000 characters, is shown whole; one more is cut.
+    let (at_bound, past) = ("x".repeat(kept + 1), "x".repeat(kept + 2));
     for (host, shown) in [
         ("x86\u{1b}[2J-linux", "x86\\u{1b}[2J-linux".to_owned()),
         (long.as_str(), format!("{}…", "x".repeat(kept))),
+        (at_bound.as_str(), at_bound.clone()),
+        (past.as_str(), format!("{}…", "x".repeat(kept))),
     ] {
         let mut fake = crate::tests::native_fake(&["crates/fpenv/src/lib.rs"]);
         let _host = fake.files.insert(
