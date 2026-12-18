@@ -21,7 +21,8 @@ fn errors_of_a_delivery() -> Vec<(CoreError, &'static str)> {
         ),
         (
             CoreError::EventMemoryRefused(5_000),
-            "the allocator refused memory for the delivery of events, which reserves 5000 bytes",
+            "the target refused memory for the delivery of events (its allocator, or past what it \
+             addresses), which reserves 5000 bytes",
         ),
     ]
 }

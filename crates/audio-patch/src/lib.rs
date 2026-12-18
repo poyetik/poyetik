@@ -375,7 +375,8 @@ pub fn parse_patch(json: &str) -> Result<Patch, PatchError> {
 // of every program that reads only released patches: it did on 2026-12-12, the WebAssembly
 // engine's module smaller by the draft's reader, for no cost (spec/benchmarks.md, "The
 // draft's reader left out of the engine"). An inlining hint is no guarantee, and nothing
-// asserts the reader's absence: only the module size's tolerance would see it return.
+// asserts the reader's absence: only the module size's tolerance would see it return, until
+// #3 step 15 leaves it out by structure.
 #[inline]
 pub fn read_patch(json: &str, read: Read) -> Result<Patch, PatchError> {
     if json.len() > MAX_PATCH_BYTES {

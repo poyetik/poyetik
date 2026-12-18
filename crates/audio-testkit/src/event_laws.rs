@@ -56,8 +56,8 @@ where
 /// from -1 to 1, so that a body ignoring them, reading another frame or answering otherwise
 /// differs from the other.
 ///
-/// Then with values that move, as the driven laws move them (finding C03 of the deep review
-/// of the event delivery): each block moves one parameter, in turn, from one end of its range
+/// Then with values that move, as the driven laws move them, so that a body reading a frozen
+/// value is refused: each block moves one parameter, in turn, from one end of its range
 /// to the other at a frame drawn on the grid of `R` frames, after the block's first fine block
 /// when the block holds two. The driven event body takes the values frame by frame; the
 /// reference is the steady event body run block of `R` frames by block, given the values of
@@ -515,8 +515,7 @@ fn arrivals<const N: usize>(inlets: &[u16], state: &mut u64) -> Vec<Arrival> {
 }
 
 /// The draw `draw` reduced below `bound`, 0 for a bound of 0: reduced in `u64` before it is a
-/// `usize`, so that it is the same at every pointer width (finding C76 of the deep review of
-/// the event delivery).
+/// `usize`, so that it is the same at every pointer width.
 fn below(draw: u64, bound: usize) -> usize {
     u64::try_from(bound)
         .ok()

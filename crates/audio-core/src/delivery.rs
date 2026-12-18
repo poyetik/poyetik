@@ -663,9 +663,9 @@ struct ItemBytes {
 
 const _: () = assert!(
     size_of::<Entry>() <= 24
-        && size_of::<Arrival>() <= 24
+        && size_of::<Arrival>() <= 16
         && size_of::<ParamEvent>() <= 24
-        && size_of::<Sent>() <= 40
+        && size_of::<Sent>() <= 24
         && size_of::<Lineage>() <= 8
         && size_of::<AnswerCount>() <= 2
         && size_of::<FrameCount>() <= 16
@@ -1221,8 +1221,9 @@ impl Events {
                 // a box is gathered, within the room `filled` gives them here. Held by
                 // `fills_the_pool_bounded_buffers_to_the_pool_exactly_without_the_heap`. The
                 // buffers bounded by the backlog's counters, which no chain holds, are
-                // `Bounded`: a counting push costs a few instructions per event, measured, and
-                // these take every event, so a type would cost them most.
+                // `Bounded`: a counting push costs a few instructions per event, and these take
+                // every event, so a type would cost them most (spec/benchmarks.md, "The
+                // delivery's buffers held to their rooms").
                 mine: granted(grant, || room_for(pool)).map_err(&refusal)?,
                 deferrals: Deferrals {
                     later: granted(grant, || Bounded::with_room(backlog)).map_err(&refusal)?,

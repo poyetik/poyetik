@@ -164,12 +164,14 @@ const DEFERRAL_RANGE: Range = (
     crate::MAX_DEFERRAL_MICROSECONDS,
 );
 
-/// Writes that the allocator refused memory for a plan's delivery of events, which reserves
+/// Writes that the target refused memory for a plan's delivery of events, by its allocator or
+/// past what it addresses, which reserves
 /// `bytes` in all: not the bytes of the one buffer it refused.
 fn refused_memory(formatter: &mut fmt::Formatter<'_>, bytes: u64) -> fmt::Result {
     write!(
         formatter,
-        "the allocator refused memory for the delivery of events, which reserves {bytes} bytes"
+        "the target refused memory for the delivery of events (its allocator, or past what it \
+         addresses), which reserves {bytes} bytes"
     )
 }
 
