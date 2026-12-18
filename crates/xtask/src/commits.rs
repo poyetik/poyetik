@@ -75,12 +75,14 @@ pub const COMMIT_HEADER_MAX: usize = 72;
 /// git's comments, removed before the commit is recorded, and are ignored. Every message
 /// follows the convention, those git writes for merges and reverts included (`Merge …`,
 /// `Revert "…"`): write `revert: …`. The marker [`CI_MARKER`] may only stand alone on a
-/// line ([`ci_marker`]).
+/// line ([`ci_marker`]), and no skip marker GitHub documents may appear at all
+/// ([`skip_marker`]).
 ///
 /// # Errors
 ///
-/// Returns a message explaining the expected format, or that the message names
-/// [`CI_MARKER`] other than alone on a line.
+/// Returns a message explaining the expected format, that the message names
+/// [`CI_MARKER`] other than alone on a line, or that it holds a skip marker GitHub
+/// documents.
 pub fn commit_msg_gate(message: &str) -> Result<(), Failure> {
     let text: Vec<&str> = message
         .lines()
@@ -105,8 +107,10 @@ pub const CI_PARTS_MARKER: &str = "[ci ";
 /// names it in a sentence: their history is not rewritten.
 pub const CI_MARKER_EXEMPT: [&str; 1] = ["431b8a141a99759fb5c2a5adefd4fc551c43276c"];
 
-/// Commits published before GitHub's skip markers were refused, whose message names one in
-/// a sentence ([`skip_marker`]): their history is not rewritten.
+/// Commits published before GitHub's skip markers were refused ([`skip_marker`]).
+///
+/// Each holds `[skip ci]` alone on a line, with which GitHub skipped the workflow runs of its
+/// commit: their history is not rewritten.
 pub const SKIP_MARKER_EXEMPT: [&str; 2] = [
     "d05cf12df5b2bf72f466cf1a98076688377bba25",
     "a176a87156db34f2e08faa3b116868286907dfcf",
@@ -130,6 +134,10 @@ const SKIP_TRAILER: &str = "skip-checks:";
 /// opening with its trailer, `skip-checks:` (`SKIP_TRAILER`), each read in any case, since
 /// the page does not say GitHub's matching is case-sensitive.
 ///
+/// It lowercases the message, where the reader of [`CI_MARKER`] uppercases it: the two read
+/// a few letters apart (a dotless `ı`), which only a deliberate evasion writes in a marker,
+/// outside the scope of either.
+///
 /// In the last commit of a pull request, such a marker skips its run of the full check,
 /// which the merge rests on; on a push, the run a `[ci]` asks for. No honest commit needs
 /// one, so the message is refused, never read as asking nothing.
@@ -138,16 +146,21 @@ pub fn skip_marker(message: &str) -> Option<String> {
     let lowered = message.to_lowercase();
     let marker = SKIP_MARKERS
         .into_iter()
-        .find(|marker| lowered.contains(marker))
+        .map(|marker| (marker, "with which GitHub skips"))
+        .find(|(marker, _)| lowered.contains(marker))
         .or_else(|| {
             lowered
                 .lines()
                 .any(|line| line.trim_start().starts_with(SKIP_TRAILER))
-                .then_some("skip-checks: true")
+                .then_some((
+                    "a skip-checks: trailer",
+                    "which, set true, makes GitHub skip",
+                ))
         })?;
+    let (marker, effect) = marker;
     Some(format!(
-        "invalid commit message: it holds {marker}, with which GitHub skips the workflow runs \
-         of its commit, a pull request's full check included; reword it"
+        "invalid commit message: it holds {marker}, {effect} the workflow runs of its commit, \
+         a pull request's full check included; reword it"
     ))
 }
 

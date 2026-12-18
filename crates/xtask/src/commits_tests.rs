@@ -223,12 +223,18 @@ fn confines_the_ci_marker_to_a_line_of_its_own() {
 
 #[test]
 fn refuses_github_s_skip_markers_in_any_case() {
+    const TRAILER: &str = "a skip-checks: trailer";
     // Finding A11 of the fifth catch-up review of xtask and CI: a skip marker GitHub documents
     // passed both hooks, and in a pull request's last commit it skips the full check.
     let refused = |marker: &str| {
+        let effect = if marker == TRAILER {
+            "which, set true, makes GitHub skip"
+        } else {
+            "with which GitHub skips"
+        };
         format!(
-            "invalid commit message: it holds {marker}, with which GitHub skips the workflow \
-             runs of its commit, a pull request's full check included; reword it"
+            "invalid commit message: it holds {marker}, {effect} the workflow runs of its \
+             commit, a pull request's full check included; reword it"
         )
     };
     for (message, marker) in [
@@ -240,9 +246,10 @@ fn refuses_github_s_skip_markers_in_any_case() {
         ("docs: x\n\n[Skip Actions]\n", "[skip actions]"),
         ("docs: x\n\n[actions skip]\n", "[actions skip]"),
         ("docs: x\n\n[ACTIONS SKIP]\n", "[actions skip]"),
-        ("docs: x\n\n\nskip-checks: true\n", "skip-checks: true"),
-        ("docs: x\n\n\nskip-checks:true\n", "skip-checks: true"),
-        ("docs: x\n\n\n  Skip-Checks: TRUE\n", "skip-checks: true"),
+        ("docs: x\n\n\nskip-checks: true\n", TRAILER),
+        ("docs: x\n\n\nskip-checks:true\n", TRAILER),
+        ("docs: x\n\n\n  Skip-Checks: TRUE\n", TRAILER),
+        ("docs: x\n\n\nskip-checks: false\n", TRAILER),
     ] {
         assert_eq!(
             commit_msg_gate(message).map_err(|failure| failure.summary),
@@ -250,17 +257,19 @@ fn refuses_github_s_skip_markers_in_any_case() {
             "{message:?}"
         );
     }
-    // `[ci skip]` holds the opening of a CI marker, whose rule refuses it first.
-    assert_eq!(
-        commit_msg_gate("docs: x\n\n[ci skip]\n").map_err(|failure| failure.summary),
+    // `[ci skip]` holds the opening of a CI marker, whose rule refuses it first, in any case.
+    for message in ["docs: x\n\n[ci skip]\n", "docs: x\n\n[CI SKIP]\n"] {
+        assert_eq!(
+        commit_msg_gate(message).map_err(|failure| failure.summary),
         Err(
             "invalid commit message: [ci] asks CI to run, and `[ci <part> <part>…]` some parts \
              of it (in the order the list gives, the final part apart (see: cargo xtask list \
              --full --parts)); write one alone on a line, or none at all"
                 .to_owned()
         ),
-        "[ci skip]"
+        "{message:?}"
     );
+    }
     for message in [
         "docs: skip the slow tests in CI\n\nThe check may skip a step; no skip-checks here.\n",
         "docs: x\n\n# [skip ci] in a comment git strips\n",
