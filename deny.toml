@@ -7,8 +7,8 @@ all-features = true
 allow = [
   "MIT",
   "Apache-2.0",
-  # unicode-ident (a build-time dependency of serde's derive macros): the permissive
-  # license of the Unicode data tables.
+  # unicode-ident (the Unicode identifier tables of the Rust and WGSL tokenizers, at
+  # build time and at run time): the permissive license of the Unicode data tables.
   "Unicode-3.0",
 ]
 confidence-threshold = 0.93
