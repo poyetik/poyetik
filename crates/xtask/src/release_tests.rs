@@ -1056,7 +1056,7 @@ fn refuses_an_entry_whose_straight_quotes_do_not_pair() {
     let unpaired = failed(
         "the breaking entries of the changelog: CHANGELOG.md:5: an entry holds an odd count of \
          straight quotes (`\"`), which pair from one to the next: write an inch as `12-inch`, \
-         or close the quotation",
+         close the quotation, or name a lone quote in words, a double quote",
     );
     for (entry, form) in [
         (
@@ -1354,7 +1354,7 @@ fn accepts_an_unpaired_quote_once_its_remedy_is_applied() {
     let unpaired = failed(
         "the breaking entries of the changelog: CHANGELOG.md:5: an entry holds an odd count of \
          straight quotes (`\"`), which pair from one to the next: write an inch as `12-inch`, \
-         or close the quotation",
+         close the quotation, or name a lone quote in words, a double quote",
     );
     for (refused, remedied) in [
         (
@@ -1364,6 +1364,10 @@ fn accepts_an_unpaired_quote_once_its_remedy_is_applied() {
         (
             "- The gate reads \"a, \"b\" and \"c\".\n",
             "- The gate reads \"a\", \"b\" and \"c\".\n",
+        ),
+        (
+            "- The reader refuses a lone `\"` in a name.\n",
+            "- The reader refuses a lone double quote in a name.\n",
         ),
     ] {
         assert_eq!(
@@ -1691,7 +1695,9 @@ fn reports_every_gate_of_the_version_step_that_fails() {
 fn refuses_two_entries_sharing_a_long_run_of_words() {
     let context = "the entries of [Unreleased]";
     let gate = |entries: &str| crate::duplicate_entries_gate(&unreleased_with(entries));
-    assert_eq!(crate::SAME_RUN, 20, "as chosen");
+    // Pins the run decided on 2026-12-10, between the 18 words two distinct entries shared
+    // and the 31 of the pair a block kept: changing it changes that decision.
+    assert_eq!(crate::SAME_RUN, 20, "decided on 2026-12-10");
     // The pair a block kept (second deep review of visual block 2, B7-2): its added entry, then its
     // breaking one, worded from the same sentence, with different openings and one span alike.
     assert_eq!(

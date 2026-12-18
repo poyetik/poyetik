@@ -410,7 +410,8 @@ pub(crate) fn changed_entries(changelog: &str) -> Vec<(usize, Vec<String>)> {
 /// Measured on 2026-12-18 over every pair of entries of each released section of the
 /// changelog of version 0.41.0, across their kinds as the gate reads them: the longest
 /// opening two entries share is 7 words, in 0.22.0 and in 0.38.0, and the copy a rebase kept
-/// opens with 10 words alike.
+/// opens with 10 words alike. Like [`SAME_RUN`]'s, that measurement cannot be redone as it
+/// was made: its script was never versioned.
 pub const SAME_OPENING: usize = 8;
 
 /// The code spans two entries of `[Unreleased]` cite alike for [`duplicate_entries_gate`]
@@ -428,8 +429,10 @@ pub const SAME_NAMES: usize = 3;
 /// changelog of version 0.41.0, across their kinds as the gate reads them: the pair a block
 /// kept (one sentence in an added entry and in its breaking rewrite) shares 31 words, while
 /// the longest runs two distinct entries share are 18 words, in 0.1.0 (two entries of one
-/// rule applied to two tools), then 15, in 0.9.0 and in 0.1.0. 20, chosen by the maintainer
-/// between 18 and 31, refuses the first with a margin above all the others.
+/// rule applied to two tools), then 15, in 0.9.0 and in 0.1.0. 20, decided on 2026-12-10
+/// between 18 and 31, refuses the first with a margin above all the others. That measurement
+/// cannot be redone as it was made: the script that made it was never versioned, and no test
+/// recomputes it; a measure of a later changelog is a new measurement.
 pub const SAME_RUN: usize = 20;
 
 /// The kinds of change of Keep a Changelog, the headings `### <kind>` of `[Unreleased]`.
@@ -855,8 +858,8 @@ pub fn breaking_spellings_gate(changelog: &str) -> Result<(), Failure> {
             if unpaired(&entry) {
                 return Some(format!(
                     "{CHANGELOG}:{line}: an entry holds an odd count of straight quotes (`\"`), \
-                     which pair from one to the next: write an inch as `12-inch`, or close the \
-                     quotation"
+                     which pair from one to the next: write an inch as `12-inch`, close the \
+                     quotation, or name a lone quote in words, a double quote"
                 ));
             }
             let lower = entry.to_ascii_lowercase();
