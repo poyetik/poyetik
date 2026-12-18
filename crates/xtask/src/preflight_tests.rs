@@ -2078,10 +2078,12 @@ fn runs_pnpm_only_at_the_release_package_manager_names() {
     // Finding B39 of the fifth catch-up review of xtask and CI: the remedy was `corepack
     // enable`, bare after a colon, which does not cure another pnpm first on PATH, the cause
     // of a mismatch while corepack is on. The prose names both causes; its hint is left to
-    // the step that gives the install remedies one shape (#24 step 275).
+    // the step that gives the install remedies one shape (#24 step 275). Corepack writes its pnpm
+    // beside the corepack PATH finds, which the remedy names as that step does.
     let remedy = "another pnpm comes first on PATH, or corepack is off: remove that pnpm, or \
-                  put Node.js's directory first on PATH, then enable corepack if it is off, \
-                  whose pnpm runs the release packageManager names";
+                  put first on PATH the directory of the corepack PATH finds, then enable \
+                  corepack if it is off, which writes there the pnpm that runs the release \
+                  packageManager names";
     for pnpm in ["1.2.4", "1.2.2", "10.18.3", "1.2", "v1.2.3", "garbage"] {
         assert_eq!(
             preflight_gate(

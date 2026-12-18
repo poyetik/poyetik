@@ -1333,9 +1333,9 @@ fn pnpm_problem(version: &str, manifest: &str) -> Option<String> {
                 format!(
                     "pnpm {version} is installed, the checks need {release} of packageManager \
                      in {ROOT_PACKAGE_JSON}: another pnpm comes first on PATH, or corepack is \
-                     off: remove that pnpm, or put Node.js's directory first on PATH, then \
-                     enable corepack if it is off, whose pnpm runs the release packageManager \
-                     names"
+                     off: remove that pnpm, or put first on PATH the directory of the \
+                     corepack PATH finds, then enable corepack if it is off, which writes \
+                     there the pnpm that runs the release packageManager names"
                 )
             })
         },

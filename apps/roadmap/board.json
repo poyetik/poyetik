@@ -1652,7 +1652,7 @@
         },
         {
           "title": "cargo xtask check --native and its messages: name the host it ran on and refuse any other, lint the aarch64 test code of the crates built in host mode, keep a failing optimized law's name and message, tell a git that ended otherwise from an unresolved revision, name both causes of a pnpm mismatch in its remedy, and give the cargo update and git rm hints that run as written from any directory",
-          "done": false
+          "done": true
         },
         {
           "title": "Mutation runs and CI: record the doc-test pass's field-deletion mutants and their cost, say that the final part reads the unviable mutants of every mutation part and the oracle's report, derive the mutation jobs' CI timeout from the slowest part measured, and run last the tests the shards measured slow (measured on an idle machine first)",

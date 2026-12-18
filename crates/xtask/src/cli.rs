@@ -51,8 +51,8 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         workspace; the network needed): part of every targeted check
   check --native        run here what CI's x86_64 Linux runner cannot, on
                         aarch64-apple-darwin only (another host is a usage error),
-                        on committed work only: each part a change since the merge base with
-                        origin/main, else main, reaches, every part when what
+                        on committed work only: each part a change since the merge
+                        base with origin/main, else main, reaches, every part when what
                         decides xtask's checks changes (its sources, the unviable
                         reviews, the Cargo configuration, its build) (every test of
                         the root workspace on this machine's architecture; the audio
