@@ -113,8 +113,9 @@ fn comments<'line>(line: &'line str, open: &mut u32) -> Vec<Comment<'line>> {
     // Where the block comment open on this line starts, read only while one is open
     // (`*open > 0`): the line's start for one an earlier line opened.
     let mut block = 0;
-    // Whether the block comment starting at `block` began on an earlier line.
-    let mut continued = *open > 0;
+    // Whether the block comment starting at `block` began on an earlier line: true for one an
+    // earlier line opened, and set false where this line opens one, before any is read.
+    let mut continued = true;
     let mut at = 0;
     while let Some(rest) = line.get(at..).filter(|rest| !rest.is_empty()) {
         if *open > 0 && rest.starts_with("*/") {
