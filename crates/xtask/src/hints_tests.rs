@@ -548,7 +548,11 @@ fn accepts_only_the_git_commands_a_hint_may_name() {
                 "d.rs",
                 "\"{see}git restore --worktree -- ':/a'), or {see}git add -- ':/a'), or {see}git add \
                  --force -- ':/{a}'), or {see}git add --renormalize -- ':/a'), or {see}git rm \
-                 --force -- ':/a')\""
+                 --force -- ':/a.profraw' ':/b c.profdata')\""
+            ),
+            source(
+                "crates/xtask/src/workspace.rs",
+                "\"{see}git rm --force -- ':/{}')\""
             ),
             source("e.rs", "\"{see}git checkout HEAD --\""),
             source(
@@ -566,6 +570,59 @@ fn accepts_only_the_git_commands_a_hint_may_name() {
         "each form of the list, a path quoted or interpolated, a literal that ends before its \
          paths"
     );
+}
+
+#[test]
+fn forces_the_removal_of_a_run_s_output_alone() {
+    // The
+    // forced removal, accepted in any hint, could drop a source's staged work, which a plain
+    // `git rm` refuses. It removes a literal run's output, or is the one hint of the gate that
+    // names a run's output, interpolated.
+    let no_output = |word: &str| {
+        format!(
+            "forces the removal of `{word}`, which is no file a run writes (a path ending with \
+             .profraw or .profdata, or the hint of crates/xtask/src/workspace.rs that names one): \
+             remove a run's output alone"
+        )
+    };
+    for (path, command, word) in [
+        (
+            "a.rs",
+            "git rm --force -- ':/crates/a/src/lib.rs'",
+            "':/crates/a/src/lib.rs'",
+        ),
+        (
+            "a.rs",
+            "git rm --force -- ':/a.profraw' ':/b.rs'",
+            "':/b.rs'",
+        ),
+        (
+            "a.rs",
+            "git rm --force -- ':/a.profraw.rs'",
+            "':/a.profraw.rs'",
+        ),
+        ("a.rs", "git rm --force -- ':/{}'", "':/{}'"),
+        (
+            "crates/xtask/src/workspace.rs",
+            concat!("git rm --force -- ':/{", "path}'"),
+            concat!("':/{", "path}'"),
+        ),
+        (
+            "crates/xtask/src/workspace.rs",
+            "git rm --force -- ':/{}' ':/b.rs'",
+            "':/{}'",
+        ),
+    ] {
+        assert_eq!(
+            runnable_hints_gate(&[source(path, &format!("\"{{see}}{command})\""))]),
+            Err(Failure::from(refused(
+                &format!("{path}:1"),
+                command,
+                &no_output(word)
+            ))),
+            "{path}: {command}"
+        );
+    }
 }
 
 #[test]

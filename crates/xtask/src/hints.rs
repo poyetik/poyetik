@@ -103,7 +103,8 @@ fn placeholder(command: &str) -> Option<&str> {
 /// which may hold the damage staged; the preflight's, of a file a stopped mutation run left,
 /// from the index, which keeps what was staged; an addition, which loses nothing; and the
 /// removal of a file a run wrote (`workspace::source_kinds_gate`), forced, since a run's
-/// output staged and never committed is refused by a plain `git rm`, and holds no work.
+/// output staged and never committed is refused by a plain `git rm`, and holds no work: named
+/// for a run's output alone ([`forced_problem`]).
 const GIT_WITH_PATHS: [&str; 6] = [
     "git checkout HEAD --",
     "git restore --worktree --",
@@ -112,6 +113,16 @@ const GIT_WITH_PATHS: [&str; 6] = [
     "git add --renormalize --",
     "git rm --force --",
 ];
+
+/// The forced removal of [`GIT_WITH_PATHS`], which drops what the index holds: named only for
+/// a run's output ([`forced_problem`]).
+const FORCED_REMOVAL: &str = "git rm --force --";
+
+/// The one hint that forces the removal of a path it interpolates, and the source that holds
+/// it: the source kinds gate's, whose path is always a run's output
+/// (`workspace::source_kinds_gate`, [`OUTPUT_SUFFIXES`](crate::OUTPUT_SUFFIXES)).
+const INTERPOLATED_REMOVAL: (&str, &str) =
+    ("crates/xtask/src/workspace.rs", "git rm --force -- ':/{}'");
 
 /// The other git commands of a hint: those that read a path from where they run, whatever its
 /// form, started at the repository's root, then reads.
@@ -172,6 +183,32 @@ fn shell_words(text: &str) -> Vec<&str> {
     words
 }
 
+/// Why `command`, a hint of `source` whose paths are `words`, is refused if it forces a
+/// removal ([`FORCED_REMOVAL`]) of what may be no run's output: each path a literal ending with
+/// one of [`OUTPUT_SUFFIXES`](crate::OUTPUT_SUFFIXES), or the command the one hint
+/// [`INTERPOLATED_REMOVAL`] names, in its source.
+fn forced_problem(source: &str, command: &str, words: &[&str]) -> Option<String> {
+    if continued(command, FORCED_REMOVAL).is_none() || (source, command) == INTERPOLATED_REMOVAL {
+        return None;
+    }
+    words
+        .iter()
+        .find(|word| {
+            let unquoted = word.trim_matches(['\'', '"']);
+            !crate::OUTPUT_SUFFIXES
+                .iter()
+                .any(|suffix| unquoted.ends_with(suffix))
+        })
+        .map(|word| {
+            format!(
+                "forces the removal of `{word}`, which is no file a run writes (a path ending \
+                 with {}, or the hint of {} that names one): remove a run's output alone",
+                crate::OUTPUT_SUFFIXES.join(" or "),
+                INTERPOLATED_REMOVAL.0
+            )
+        })
+}
+
 /// Why `word`, a path `command` names, is refused.
 fn relative(word: &str) -> String {
     format!(
@@ -185,11 +222,12 @@ fn relative(word: &str) -> String {
 /// those a hint may name (as a prefix, its options unread), so that no form a hint runs can
 /// lose work but the restores it names and the removal of a file a run wrote (`git rm
 /// --force`, which removes it from the index and the disk whether it was committed or only
-/// staged, and is named only for a run's output, which holds no work); a path that does not run from any directory, or none
+/// staged, held to a run's output, which holds no work: [`forced_problem`]); a path that does
+/// not run from any directory, or none
 /// in a hint `closed`, whose literal goes on past its paths; a path of a read form, after `--`
 /// or as `<rev>:./`, that git reads from where it runs; a pathspec (any word starting with
 /// `:`) in a form started at the root, which reads its paths from there.
-fn git_problem(command: &str, closed: bool) -> Option<String> {
+fn git_problem(source: &str, command: &str, closed: bool) -> Option<String> {
     if !command.starts_with("git ") {
         return None;
     }
@@ -202,9 +240,10 @@ fn git_problem(command: &str, closed: bool) -> Option<String> {
             closed.then(|| "names no path".to_owned())
         } else {
             words
-                .into_iter()
+                .iter()
                 .find(|word| !anchored(word, ":/"))
-                .map(relative)
+                .map(|word| relative(word))
+                .or_else(|| forced_problem(source, command, &words))
         };
     }
     let Some(form) = GIT_OTHERS
@@ -495,7 +534,7 @@ pub fn runnable_hints_gate(sources: &[(String, String)]) -> Result<(), Failure> 
                 if runnable {
                     let closed = command.len() < rest.len();
                     for problem in [
-                        git_problem(command, closed),
+                        git_problem(path, command, closed),
                         path_problem(command),
                         bless_problem(command),
                     ]
