@@ -1829,6 +1829,14 @@
         {
           "title": "A gate comparing the public signatures of the library crates between the merge base and the branch: a Breaking entry that does not name each changed one is refused",
           "done": false
+        },
+        {
+          "title": "Keep the untracked-files check's git command within the message bound: its pathspec names no path under a directory it already lists (conformance/visual/test-matrix.json under conformance/), or the error quotes the command shortened, so that the error quoting it stays under MAX_MESSAGE_CHARS with every crate's test data; a test at the bound and one path past it",
+          "done": false
+        },
+        {
+          "title": "Read a pattern of retired-patterns.txt whole, backticks included, so that a retired phrase holding a backtick is retired exactly, not by a backtick-free fragment that its replacement also holds; test first, with a fixture of such a phrase refused and its replacement accepted",
+          "done": false
         }
       ]
     },
