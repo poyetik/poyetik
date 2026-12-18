@@ -1631,7 +1631,7 @@
           "done": true
         },
         {
-          "title": "Sines summed from cables, typed: make a summed sine's cables unrepresentable outside the oracle's case parser, and key a linked sine by its cables as well as its frequency, so that two sums of different cables are never read as one",
+          "title": "Sines summed from cables, typed: make a summed sine's cables unrepresentable but through one checked constructor of the oracle and its guard (which its case parser and the settling vectors' generator call), and key a linked sine by its cables as well as its frequency, so that two sums of different cables are never read as one",
           "done": true
         },
         {

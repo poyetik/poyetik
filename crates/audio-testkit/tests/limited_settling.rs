@@ -27,9 +27,11 @@
 //! computed the same way), holds.
 //!
 //! A vector of a sine summed from `cables` (its `amplitude` their count) is fed as one sine
-//! of that amplitude: its error is within one sine's bound, below the sum's, which its plan's
-//! allowances count, so the check stays sound, if looser than for a real sum; the engine's
-//! sum itself is held by the conformance corpus, whose case it plans.
+//! of that amplitude: its error is within one sine's bound, at most the sum's in every format
+//! for every count (but two cables in binary32, where one sine of amplitude 2 errs by twice a
+//! cable, its product exact, which is the sum's bound; the oracle's `signal.test.ts` holds
+//! both), which its plan's allowances count, so the check stays sound, if looser than for a
+//! real sum; the engine's sum itself is held by the conformance corpus, whose case it plans.
 //!
 //! # Its law and its control
 //!

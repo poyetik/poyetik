@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { DETECTORS, LOOKAHEAD_MS } from "../src/inputs.ts";
-import { REFUSALS, chosen, isFewest, matrixRates, planOf, readVectors, type SettlingInput } from "../src/settling.ts";
+import { REFUSALS, asRecord, chosen, isFewest, matrixRates, planOf, readVectors, type SettlingInput } from "../src/settling.ts";
 import { isCables } from "../src/signal.ts";
 import { upTo } from "./repository.ts";
 
@@ -123,6 +123,27 @@ describe("the shared limited-settling vectors", { timeout: 60_000 }, () => {
       expect(() => inputOf(vector(4, cables))).toThrow(new TypeError("a count of cables out of the parser's range"));
     }
     expect(() => inputOf(vector(3, 4))).toThrow(new TypeError("a summed sine's amplitude, 3, is not its count of cables, 4"));
+  });
+
+  test("hold the sum of four cables at the conformance case's parameters, the case it stands for", () => {
+    // The case and its expectation, as the corpus holds them: its rate, its output's lookahead
+    // and detector, and each channel's limited sine, the vector's but for the frames it takes.
+    const name = "sine-1000-from-4-cables-limited-precise-at-48k";
+    const conformance: unknown = JSON.parse(readFileSync(upTo(`conformance/cases/${name}.json`), "utf8"));
+    const expectation = field(JSON.parse(readFileSync(upTo("conformance/expectations.json"), "utf8")), name);
+    const output = field(conformance, "output");
+    const channels = field(expectation, "channels");
+    if (!Array.isArray(channels)) {
+      throw new TypeError("the expectation's channels are not a list");
+    }
+    const vector = vectors.find((each) => text(each, "name") === "48000-precise-from-4-cables-1.5ms");
+    const { frames, ...input } = inputOf(vector);
+    expect(frames).toBeGreaterThan(0);
+    expect(num(expectation, "sample_rate")).toBe(num(conformance, "sample_rate"));
+    expect(text(output, "mode")).toBe("protected");
+    // Each channel's sine holds exactly these four keys, none the reader would drop.
+    expect(channels.map((channel) => Object.keys(asRecord(field(channel, "limited")) ?? {}).sort())).toStrictEqual([["amplitude", "cables", "frequency", "phase"], ["amplitude", "cables", "frequency", "phase"]]);
+    expect(channels.map((channel) => ({ rate: num(conformance, "sample_rate"), detector: text(output, "detector"), lookahead_ms: num(output, "lookahead"), frequency: num(field(channel, "limited"), "frequency"), amplitude: num(field(channel, "limited"), "amplitude"), phase: num(field(channel, "limited"), "phase"), cables: num(field(channel, "limited"), "cables") }))).toStrictEqual([input, input]);
   });
 
   test("are each named once", () => {

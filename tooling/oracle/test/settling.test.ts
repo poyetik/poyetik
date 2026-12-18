@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { limitedPlan, needMargin } from "../src/limited.ts";
+import { RENDER_FORMATS } from "../src/format.ts";
+import { limitedPlan, needMargin, type LimitedPlan } from "../src/limited.ts";
 import { PROBE, REFUSALS, REFUSAL_KINDS, SCHEME, TAIL, asRecord, chosen, isFewest, kindOf, matrixRates, planOf, readVectors, settlingVectors, vectorOf, vectorsText, type Chosen, type SettlingInput, type SettlingPlan } from "../src/settling.ts";
 import { cablesOf, type Sine } from "../src/signal.ts";
 
@@ -42,8 +43,19 @@ describe("the limited-settling vectors' generator", () => {
     const summed = planOf({ ...single, cables: cablesOf(4) });
     expect(summed).toStrictEqual(plan({ frequency: 1000, phase: 0, cables: cablesOf(4) }));
     expect(planOf(single)).toStrictEqual(plan({ frequency: 1000, amplitude: 4, phase: 0 }));
-    // The sum's bound is wider: its allowances differ, its start does not.
-    expect(summed).not.toStrictEqual(planOf(single));
+    // The sum's bound is wider: its start the same, each allowance of each format wider.
+    const typed = (sine: Sine): LimitedPlan => {
+      const planned = limitedPlan(output, 48_000, 4800, sine, needMargin(output, 48_000));
+      if (typeof planned === "string") {
+        throw new Error(planned);
+      }
+      return planned;
+    };
+    const wide = typed({ frequency: 1000, phase: 0, cables: cablesOf(4) });
+    const one = typed({ frequency: 1000, amplitude: 4, phase: 0 });
+    expect(wide.start).toBe(one.start);
+    const narrower = RENDER_FORMATS.flatMap((format) => (["below", "above"] as const).filter((side) => !(wide.allowances[format][side] > one.allowances[format][side])).map((side) => `${format} ${side}`));
+    expect(narrower).toStrictEqual([]);
   });
 
   test("chooses three sines per rate and detector, the five slow releases, a sum of cables, then one refusal of each kind and one ending before it settles, each named once", () => {
