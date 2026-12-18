@@ -665,14 +665,9 @@ fn keeps_box_state_across_blocks<S: Bits>() {
 fn passes_the_sample_rate_to_boxes<S: Bits>() {
     // Every rate of the shared test matrix: a plan that hands boxes a fixed rate fails at
     // all of them but one.
-    let json: serde_json::Value =
-        serde_json::from_str(include_str!("../../../conformance/test-matrix.json"))
-            .expect("valid JSON");
-    let rates: Vec<u32> = json["sample_rates"]
-        .as_array()
-        .expect("a list of rates")
-        .iter()
-        .map(|hz| u32::try_from(hz.as_u64().expect("a whole number")).expect("a u32"))
+    let rates: Vec<u32> = crate::tests::rates()
+        .into_iter()
+        .map(SampleRate::hz)
         .collect();
     assert_eq!(
         rates,

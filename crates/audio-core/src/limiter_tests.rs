@@ -8,7 +8,7 @@ use super::{LimiterError, LimiterSettings, Setting, TruePeakLimiter};
 use crate::LimiterMode;
 use crate::host::Raw;
 use crate::math::{Kept, Share};
-use crate::tests::{exact_steady, larger, margin_of};
+use crate::tests::{exact_steady, larger, margin_of, rates};
 use crate::{BLOCK_SIZE, Binary32, Binary64, Block, Sample, SampleRate};
 
 /// 10^(-1/20), the default ceiling of -1 dBTP as an amplitude, computed apart: a value of
@@ -90,22 +90,6 @@ const DETECTORS: [super::Detector; 3] = [
     super::Detector::Standard,
     super::Detector::Mastering,
 ];
-
-/// Every rate of the shared test matrix.
-fn rates() -> Vec<SampleRate> {
-    let json: serde_json::Value =
-        serde_json::from_str(include_str!("../../../conformance/test-matrix.json"))
-            .expect("valid JSON");
-    json["sample_rates"]
-        .as_array()
-        .expect("a list of rates")
-        .iter()
-        .map(|hz| {
-            SampleRate::new(u32::try_from(hz.as_u64().expect("a whole number")).expect("a u32"))
-                .expect("a supported rate")
-        })
-        .collect()
-}
 
 /// A binary64 setting value.
 const fn value(raw: f64) -> Binary64 {

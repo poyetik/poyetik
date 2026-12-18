@@ -30,6 +30,26 @@ macro_rules! in_both_precisions {
 
 pub(crate) use in_both_precisions;
 
+/// Every rate of the shared test matrix (`conformance/test-matrix.json`'s `sample_rates`), the
+/// one reader of them in the crate's unit tests: `passes_the_sample_rate_to_boxes` pins its
+/// output to the matrix's literal list.
+pub(crate) fn rates() -> Vec<crate::SampleRate> {
+    let json: serde_json::Value =
+        serde_json::from_str(include_str!("../../../conformance/test-matrix.json"))
+            .expect("valid JSON");
+    json["sample_rates"]
+        .as_array()
+        .expect("a list of rates")
+        .iter()
+        .map(|hz| {
+            crate::SampleRate::new(
+                u32::try_from(hz.as_u64().expect("a whole number")).expect("a u32"),
+            )
+            .expect("a supported rate")
+        })
+        .collect()
+}
+
 /// The larger of two numbers, the first when they compare equal: `f64::max` is banned
 /// (`clippy.toml`), since it may return either zero when they are `+0` and `-0`, a sign that
 /// would differ between targets.

@@ -7,25 +7,10 @@ use alloc::vec::Vec;
 
 use super::{MAX_RAMP_FRAMES, Ramp, RampError, Shape, ramp_frames};
 use crate::SampleRate;
+use crate::tests::rates;
 
 /// A frame of a ramp and its value.
 type Frame = (u64, f64);
-
-/// Every rate of the shared test matrix.
-fn rates() -> Vec<SampleRate> {
-    let json: serde_json::Value =
-        serde_json::from_str(include_str!("../../../conformance/test-matrix.json"))
-            .expect("valid JSON");
-    json["sample_rates"]
-        .as_array()
-        .expect("a list of rates")
-        .iter()
-        .map(|hz| {
-            SampleRate::new(u32::try_from(hz.as_u64().expect("a whole number")).expect("a u32"))
-                .expect("a supported rate")
-        })
-        .collect()
-}
 
 /// Ends a ramp is built with: zeros of both signs, the least normal binary32 magnitude, a
 /// subnormal one (flushed), small and large values of both signs, and the widest pair whose
