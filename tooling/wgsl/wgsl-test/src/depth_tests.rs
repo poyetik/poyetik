@@ -2105,3 +2105,35 @@ fn never_measures_a_chain_past_its_source_s_bound() {
         failures.len()
     );
 }
+
+#[test]
+fn counts_a_matrix_built_by_elements_as_the_column_level_naga_builds() {
+    // The targeted review of the fixes of the fourth deep review of the WGSL proof suite found
+    // that naga 30.0.2 lowers a matrix built from its elements to a matrix of column vectors
+    // (its `front/wgsl/lower/construction.rs`), a level no token pays for. The scan counts a matrix type's word as one level more, its bracket on top;
+    // every other word, and a word that only starts like a matrix type, counts none.
+    let expression = |written: &str| {
+        counted(
+            &format!("fn f(x: f32) {{ let m = {written}; }}"),
+            Depth::MOST.levels(),
+            Breadth::MOST,
+        )
+        .map(|counted| counted.expression)
+    };
+    for (written, expected) in [
+        ("mat2x2(x, x, x, x)", 2),
+        ("mat3x4f(x, x, x, x, x, x, x, x, x, x, x, x)", 2),
+        ("mat4x4h(x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x)", 2),
+        ("mat2x3(x, x, x, x, x, x)", 2),
+        // A template list's `<` and `>` count a level each, as everywhere.
+        ("mat2x2<f32>(x, x, x, x)", 4),
+        ("vec2(x, x)", 1),
+        ("material(x)", 1),
+        ("mat2x2a(x)", 1),
+        ("mat5x5(x)", 1),
+        ("mat2x2fh(x)", 1),
+        ("mat2x(x)", 1),
+    ] {
+        assert_eq!(expression(written), Ok(expected), "{written}");
+    }
+}

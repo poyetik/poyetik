@@ -168,7 +168,9 @@ impl Default for Breadth {
 /// (margins of 3.8 and 3.5 with a brace counting one level, 5.1 and 4.7 under
 /// [`WEIGHT_BRACE`]), where the stack of their largest construct alone would leave 1.2 and
 /// 1.1 with a brace counting one level, 2.5 and 2.3 under [`WEIGHT_BRACE`], each rounded
-/// down to tenths.
+/// down to tenths. A level of an expression is at most one of naga's tree's, each level naga's
+/// lowering adds that no token pays for (an index's load, a splat, a matrix's columns)
+/// counted by the scan, so that no construct takes more of the stack than it was measured at.
 pub(crate) const STACK_PER_LEVEL: usize = 64 * 1024;
 
 /// The levels of [`STACK_PER_LEVEL`] one level of an expression counts for: one, its
@@ -534,6 +536,19 @@ enum Token<'source> {
     Other,
 }
 
+/// Whether `word` names a matrix type: `mat`, a column count and a row count each from 2
+/// to 4 parted by `x`, and an optional `f` or `h`, as WGSL's matrix types and their
+/// predeclared aliases are spelled.
+fn is_matrix(word: &str) -> bool {
+    let sizes =
+        |columns: u8, rows: u8| (b'2'..=b'4').contains(&columns) && (b'2'..=b'4').contains(&rows);
+    match word.as_bytes() {
+        [b'm', b'a', b't', columns, b'x', rows]
+        | [b'm', b'a', b't', columns, b'x', rows, b'f' | b'h'] => sizes(*columns, *rows),
+        _ => false,
+    }
+}
+
 /// The words that declare something or build a type, each a level of naga's walks over
 /// declarations and types.
 const DECLARING: [&str; 9] = [
@@ -739,6 +754,11 @@ impl Counts {
                 self.most.links = self.most.links.max(self.links);
                 limited(Construct::ElseIf, self.links, self.else_ifs, at)
             }
+            // A matrix type's word: naga 30.0.2 lowers a matrix built from its elements to a
+            // matrix of column vectors (its `front/wgsl/lower/construction.rs`), a level no
+            // token pays for, counted here whatever follows, so that a matrix built from its
+            // columns, or the type named alone, counts one more than naga builds.
+            Token::Word(word) if is_matrix(word) => self.level(at),
             Token::Word(word) if DECLARING.contains(&word) => {
                 self.declared = self.declared.saturating_add(1);
                 limited(Construct::Declarations, self.declared, self.depth, at)

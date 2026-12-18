@@ -804,3 +804,21 @@ fn gives_0_for_a_module_whose_functions_hold_no_expression() {
         assert_eq!(height(source).tallest_expression(), 0, "{why}");
     }
 }
+
+#[test]
+fn holds_a_matrix_built_by_elements_to_its_counts() {
+    // The two sources with which the targeted review of the fixes of the fourth deep review of
+    // the WGSL proof suite found that naga 30.0.2 builds a column level under a matrix built
+    // from its elements, which the scan did not count, so that its tree passed the bound its
+    // counts gave (4 past 3, and 7 past 6 nested in a determinant).
+    for source in [
+        "fn f() { var v = 1.0; let m = mat2x2(v, v, v, v); }",
+        "fn f(x: f32) -> f32 { return determinant(mat2x2(determinant(mat2x2(x, x, x, x)), x, x, x)); }",
+    ] {
+        assert_eq!(
+            super::naga_held_within(source, Depth::MOST, Breadth::DEFAULT).map(|(_, held)| held),
+            Ok(Ok(())),
+            "{source}"
+        );
+    }
+}
