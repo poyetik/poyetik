@@ -59,6 +59,11 @@
 # the heap 20.7 and 21.4 CPU-s, in, and the live vector, in (its cost recorded in
 # crates/xtask/README.md, "What the live vector's parameter regimes cost the tests, dated");
 # the changes stamped at every engine block 0.45 twice, out.
+# And with the visual library's exact instants (2026-12-18, three runs of the four visual
+# crates' tests, nextest with four jobs, wall time at loads of 4.7 to 16): the square's exact
+# references at extreme instants in, 0.65 to 0.94 s; visual-testkit's refusal along every
+# input of the contract out, 0.008 to 0.019 s (their record in crates/xtask/README.md, "What
+# exact instants cost the visual tests, dated").
 
 [[profile.default.overrides]]
 filter = 'binary_id(=audio-boxes) & test(=osc::tests::measures_within_its_derived_thresholds_at_every_rate)'
@@ -374,6 +379,10 @@ priority = -1
 
 [[profile.default.overrides]]
 filter = 'binary_id(=visual-boxes) & test(=square::tests::holds_its_properties_at_random_terms_sizes_and_indices)'
+priority = -1
+
+[[profile.default.overrides]]
+filter = 'binary_id(=visual-boxes) & test(=square::tests::renders_every_pixel_as_its_exact_reference_at_extreme_instants)'
 priority = -1
 
 [[profile.default.overrides]]
