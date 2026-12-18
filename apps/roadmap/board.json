@@ -1889,6 +1889,10 @@
         {
           "title": "Derive WGSL_MUTANT_MEMORY_LIMIT's margin from measurements: the address space of the WGSL tools' tests at the depth limit under lavapipe on CI's Linux runner over several runs of the probe, its run-to-run spread giving the margin; and move the deep-stack tests' separation from their lock on the test program (deep_stack_alone) to a nextest test group of one thread, once the nextest configuration gate allows one",
           "done": false
+        },
+        {
+          "title": "`fuzz_targets_gate` holds every fuzz target of the WGSL tools to one shape: decode its input, then one call into a tested function of `wgsl-test` (a hidden `fuzzing` module), so that no assertion, limit or arithmetic of a target lives outside coverage and mutation testing; its failing fixture is a target holding its own oracle, as the `validate` target did before its oracle moved into `wgsl-test`.",
+          "done": false
         }
       ]
     },
@@ -2660,7 +2664,7 @@
       "column": "doing",
       "milestone": "M3 Visuals",
       "createdAt": "2026-11-25",
-      "updatedAt": "2026-12-17",
+      "updatedAt": "2026-12-18",
       "tasks": [
         {
           "title": "The suite's Cargo workspace, tooling/wgsl/: its own lockfile and supply-chain policy, package fields and lints identical to the root's, wgpu and naga pinned to the GPU renderer's versions, all checked; known to xtask as a third workspace (lints, tests, coverage, mutants, supply chain)",
