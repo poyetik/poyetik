@@ -173,9 +173,9 @@ pub enum Action {
     /// (`corpus_mutants`); in [`Mode::Changes`] only when a change reaches it
     /// ([`corpus_reached`](crate::corpus::corpus_reached)).
     CorpusMutants(Mode),
-    /// Run cargo-mutants on the Rust lines changed since the merge base of `HEAD` with a
-    /// revision only, not widened (`cargo xtask mutants --changed <revision>`); nothing when
-    /// no Rust line changed.
+    /// Run cargo-mutants on the root's Rust lines changed since the merge base of `HEAD` with
+    /// a revision, not widened, and on every mutant of a workspace apart that changed
+    /// (`cargo xtask mutants --changed <revision>`); nothing when no Rust line changed.
     RustMutantsOfChangedLines {
         /// The number of cargo-mutants jobs.
         jobs: NonZeroUsize,

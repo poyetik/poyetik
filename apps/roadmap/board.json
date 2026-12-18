@@ -1875,7 +1875,7 @@
           "done": false
         },
         {
-          "title": "cargo xtask mutants --changed passes cargo-mutants' --in-diff for a workspace apart mutated in copies (the WGSL tools'), its diff's paths from that workspace's root, as for the root, where it mutates that whole workspace; the GPU workspace, mutated in place, keeps its whole run; a test asserts the command line",
+          "title": "cargo xtask mutants --changed passes cargo-mutants' --in-diff for a workspace apart mutated in copies (the WGSL tools'), its diff's paths from that workspace's root, as for the root, where it mutates that whole workspace; the GPU workspace, mutated in place, keeps its whole run; a test asserts the command line; the usage of cargo xtask help and the docs of Target::ChangedLines and Action::RustMutantsOfChangedLines, which say a changed workspace apart is mutated whole, are reworded for the WGSL copy in the same commit",
           "done": false
         },
         {
