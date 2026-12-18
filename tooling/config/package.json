@@ -2,7 +2,7 @@
   "name": "@poyetik/config",
   "private": true,
   "license": "MIT OR Apache-2.0",
-  "version": "0.41.0",
+  "version": "0.42.0",
   "type": "module",
   "description": "The TypeScript policy of every package: strict settings (tsconfig.base.json), the ESLint configuration (eslint.ts), its rules (imports.ts, inferred.ts) and gates (gates.ts), and the modules packages share (one-line.ts, playwright.ts, manifest.ts); each fixture refused by exactly the rule it breaks",
   "scripts": {
