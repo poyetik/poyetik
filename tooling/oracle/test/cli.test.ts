@@ -346,20 +346,64 @@ describe("main, visual", () => {
   });
 });
 
+// The time limit of the settling-vectors test, derived like with like from the figures below,
+// whose commits, CI jobs, runner models and commands are in `crates/xtask/README.md` ("The CLI
+// test's limit, derived like with like"): a guard against a hang, never a tolerance. Every figure
+// is in milliseconds, as the tool printed it, rounded to the nearest.
+
 /**
- * The time limit of the settling-vectors test, derived (`crates/xtask/README.md`, the record of
- * the CLI test's limit, dated 2026-12-18): the Mac's bound under Stryker, the instrumented dry
- * run of this whole file at most 19,654 ms of two; times CI's coverage time of the test, 3,464 ms
- * on an AMD EPYC 9V74, over the Mac's, at least 2,419 ms of two; times a margin of 2, which holds
- * the AMD runner's own ratio of its Stryker dry run to its coverage run (9.1, against the Mac's
- * 6.0 for this file) with room to spare. A guard against a hang, never a tolerance.
+ * This file alone in a Stryker dry run, the larger of two on the maintainer's Mac at rest, with
+ * half 0 of the oracle's mutation parts instrumented (xtask's `mutation_halves`, the slower
+ * half): a bound of the test under the instrumentation a mutation job runs it with.
  */
-const SETTLING_VECTORS_LIMIT_MS = Math.ceil((2 * 19_654 * 3464) / 2419);
+const MAC_FILE_DRY_RUN_MS = 17_961;
+
+/** The test under coverage on the Mac at rest, at the commit CI's figures below were taken at, the smaller of two. */
+const MAC_COVERAGE_MS = 2_308;
+
+/** The oracle's whole suite in a Stryker dry run on the Mac at rest, at that commit, half 0 then half 1, the smaller of two each. */
+const MAC_DRY_RUN_MS = [294_634, 38_379] as const;
+
+/** The test under coverage in four `tooling-oracle` jobs of CI, each on its runner's model. */
+const CI_COVERAGE_MS = [3_323, 3_191, 5_246, 4_973] as const;
+
+/** The whole suite's Stryker dry run, net, in four jobs of each mutation half of CI, half 0 then half 1. */
+const CI_DRY_RUN_MS = [
+  [285_518, 233_456, 288_744, 328_470],
+  [60_217, 53_213, 37_216, 52_593],
+] as const;
+
+/**
+ * How much slower than the Mac at rest each CI job ran, by one definition for every figure: a
+ * job's time over the Mac's for the same measure at the same commit.
+ */
+const RUNNER_RATIOS = [
+  ...CI_COVERAGE_MS.map((ms) => ms / MAC_COVERAGE_MS),
+  ...CI_DRY_RUN_MS[0].map((ms) => ms / MAC_DRY_RUN_MS[0]),
+  ...CI_DRY_RUN_MS[1].map((ms) => ms / MAC_DRY_RUN_MS[1]),
+].toSorted((left, right) => left - right);
+
+/** The slowest runner seen, by its ratio. */
+const SLOWEST_RATIO = Math.max(...RUNNER_RATIOS);
+
+/** The median of the ratios: the middle one, or the mean of the two middle ones of an even count. */
+const MEDIAN_RATIO = (Number(RUNNER_RATIOS[Math.floor((RUNNER_RATIOS.length - 1) / 2)]) + Number(RUNNER_RATIOS[Math.floor(RUNNER_RATIOS.length / 2)])) / 2;
+
+/**
+ * The margin over the slowest runner seen: the slowest's ratio over the median, the spread of
+ * the draws seen, allowed once more above the slowest.
+ */
+const MARGIN = SLOWEST_RATIO / MEDIAN_RATIO;
+
+/** The limit: the Mac's bound of the test, as slow as the slowest runner seen, with the margin. */
+const SETTLING_VECTORS_LIMIT_MS = Math.ceil(MAC_FILE_DRY_RUN_MS * SLOWEST_RATIO * MARGIN);
 
 describe("main, settling-vectors", () => {
   // Each plan scans the under-read and conditions a fit, and each case's fewest frames are found by
-  // `vectorOf`'s upward search from its start plus the tail, by doubled gaps and then a bisection of
-  // the last, a few plans a case: slow under Stryker's instrumentation, given its time.
+  // `vectorOf`'s upward search from its start plus the tail, by doubled gaps and then a bisection
+  // of the last: one plan past the probe for a start that does not move, and for a slow release up
+  // to the budget the generator's test derives; slow under Stryker's instrumentation, given its
+  // time.
   test("prints the vectors of the matrix's rates, line by line, the file's final newline the last line's", () => {
     // One generation only, read back as the file is read: the layout the generator writes, the
     // cases chosen for the rate in their order (each plan held to the oracle's by the vectors'

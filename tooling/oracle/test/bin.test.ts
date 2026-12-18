@@ -220,7 +220,8 @@ const NAMES_8K = chosen([8000]).map((choice) => choice.name);
 
 // Each plan scans the under-read and conditions a fit, and each case's fewest frames are found by
 // `vectorOf`'s upward search from its start plus the tail, by doubled gaps and then a bisection of
-// the last, a few plans a case: slow under Stryker's instrumentation, given its time.
+// the last: one plan past the probe for a start that does not move, and for a slow release up to
+// the budget the generator's test derives; slow under Stryker's instrumentation, given its time.
 test("prints the settling vectors of a matrix on disk", async () => {
   const matrix = { sample_rates: [8000] };
   const file = join(dir, "matrix.json");

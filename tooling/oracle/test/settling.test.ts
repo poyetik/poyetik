@@ -297,8 +297,10 @@ describe("the limited-settling vectors' generator", () => {
   });
 
   // Each plan scans the under-read and conditions a fit, and each case's fewest frames are found by
-  // `vectorOf`'s upward search from its start plus the tail, by doubled gaps and then a bisection of
-  // the last, a few plans a case: slow under Stryker's instrumentation, given its time.
+  // `vectorOf`'s upward search from its start plus the tail, by doubled gaps and then a bisection
+  // of the last: one plan past the probe for a start that does not move, and for a slow release up
+  // to the budget the generator's test derives; slow under Stryker's instrumentation, given its
+  // time.
   test("writes, for one rate, its nine cases, the five slow releases, the sum of cables and the six refusals, each planned by the oracle and read back as written", () => {
     const vectors = readVectors(settlingVectors({ sample_rates: [8000] }));
     const names = vectors.map((vector): unknown => (typeof vector === "object" && vector !== null ? Reflect.get(vector, "name") : undefined));
