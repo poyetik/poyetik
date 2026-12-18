@@ -187,6 +187,47 @@ fn matches_the_shared_json_matrix() {
 }
 
 #[test]
+fn refuses_every_document_of_the_shared_refusal_corpus() {
+    // The spec's refusals (`spec/visual-design.md`, section 7), which `@poyetik/visual-wasm`'s
+    // reader refuses each with its reason: this reader holds the file equal to the matrix's
+    // constants, so it refuses every document that does not parse to the real file's values,
+    // a number written `1e0`, `1.0` or `-0` included (serde_json reads them as floats).
+    let real: serde_json::Value =
+        serde_json::from_str(include_str!("../../../conformance/visual/test-matrix.json"))
+            .expect("valid JSON");
+    let spec = include_str!("../../../spec/visual-design.md");
+    let block = spec
+        .split_once("**The matrix's refusals**")
+        .and_then(|(_, after)| after.split_once("```json\n"))
+        .and_then(|(_, block)| block.split_once("\n```"))
+        .map(|(block, _)| block)
+        .expect("the refusals' block");
+    let corpus: serde_json::Value = serde_json::from_str(block).expect("valid JSON");
+    let refusals = corpus["refusals"].as_array().expect("a list of refusals");
+    assert!(refusals.len() >= 30, "the corpus read");
+    let accepted: Vec<&str> = refusals
+        .iter()
+        .map(|refusal| refusal["text"].as_str().expect("a document's text"))
+        .filter(|text| {
+            serde_json::from_str::<serde_json::Value>(text)
+                .ok()
+                .as_ref()
+                == Some(&real)
+        })
+        .collect();
+    assert_eq!(accepted, Vec::<&str>::new(), "every document refused");
+    // A positive control: the real file, written in another layout, is accepted.
+    let relaid = serde_json::to_string_pretty(&real).expect("a value writes");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&relaid)
+            .ok()
+            .as_ref(),
+        Some(&real),
+        "the real file read back"
+    );
+}
+
+#[test]
 fn matches_where_a_hint_runs_in_the_shared_json_matrix() {
     let json: serde_json::Value =
         serde_json::from_str(include_str!("../../../conformance/test-matrix.json"))

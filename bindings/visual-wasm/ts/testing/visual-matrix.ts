@@ -1,8 +1,10 @@
 // The one TypeScript reader of the shared visual test matrix
 // (`conformance/visual/test-matrix.json`), whose layout `spec/visual-design.md` section 7 writes
 // ("The matrix's file"): every key named, each read whole, so that a key added to the file
-// fails here until it is read, and a wide integer is exact past 2^53. The Rust reader is
-// `visual-testkit`'s `matches_the_shared_json_matrix`. Test code, never built into dist/:
+// fails here until it is read, a wide integer is exact past 2^53, and every number is read as
+// its text is written, by a scan of its own, never by a mechanism of one JavaScript version. The
+// Rust reader is `visual-testkit`'s `matches_the_shared_json_matrix`; both refuse every document
+// of the refusals section 7 of that specification gives. Test code, never built into dist/:
 // measured and mutated as the package's sources are.
 
 /** A pair of 32-bit unsigned integers: a rate, a size or a shutter, numerator or width first. */
@@ -45,15 +47,56 @@ const NUMERATOR_BOUND = 2n ** 96n;
 /** A decimal string as the file writes a wide integer: no sign, no leading zero, digits only. */
 const DECIMAL = /^(?:0|[1-9]\d*)$/u;
 
+/** The largest side of an image, in pixels (`visual_core::ImageSize::MAX_SIDE`). */
+const MAX_SIDE = 16_384;
+
+/** The characters that can open a JSON number. */
+const NUMBER_START = /[-\d]/u;
+
+/** The characters a JSON number is written with. */
+const NUMBER_PART = /[-+.\deE]/u;
+
+/**
+ * Every number of the JSON text `text` as it is written, outside its strings: read by a scan of
+ * the text itself, so that no reader of any JavaScript version decides it (JSON.parse gives `1e0`,
+ * `1.0` and `-0` as the number 1 or 0, which the file never writes).
+ * @param text A JSON text, already parsed.
+ * @returns Its numbers' texts, in order.
+ */
+export function numberTexts(text: string): string[] {
+  const numbers: string[] = [];
+  let at = 0;
+  while (at < text.length) {
+    const character = text.charAt(at);
+    if (character === '"') {
+      at += 1;
+      while (at < text.length && text.charAt(at) !== '"') {
+        at += text.charAt(at) === "\\" ? 2 : 1;
+      }
+      at += 1;
+    } else if (NUMBER_START.test(character)) {
+      const start = at;
+      while (at < text.length && NUMBER_PART.test(text.charAt(at))) {
+        at += 1;
+      }
+      numbers.push(text.slice(start, at));
+    } else {
+      at += 1;
+    }
+  }
+  return numbers;
+}
+
 /**
  * The 32-bit unsigned integer `value`, as the file writes one: a JSON number.
  * @param value The value read.
  * @param where Where it is, for the error.
  * @returns The integer.
- * @throws {Error} When it is not a number that is an integer from 0 to 2^32 - 1.
+ * @throws {Error} When it is not a number up to 2^32 - 1: every number of the file is already
+ * written as a decimal integer ({@link numberTexts}), so none is negative or a fraction.
  */
 function word(value: unknown, where: string): number {
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > WORD) {
+  if (typeof value !== "number" || value > WORD) {
     throw new Error(`test-matrix.json: ${where} is not a 32-bit unsigned integer`);
   }
   return value;
@@ -122,6 +165,51 @@ function pair(value: unknown, where: string): Pair {
 }
 
 /**
+ * The rate `value`, a pair of 32-bit integers, neither 0.
+ * @param value The value read.
+ * @param where Where it is, for the errors.
+ * @returns The rate's terms.
+ * @throws {Error} As {@link pair} does, and when a term is 0.
+ */
+function rate(value: unknown, where: string): Pair {
+  const read = pair(value, where);
+  if (read[0] === 0 || read[1] === 0) {
+    throw new Error(`test-matrix.json: ${where} has a term of 0`);
+  }
+  return read;
+}
+
+/**
+ * The size `value`, a width and a height each from 1 to {@link MAX_SIDE}.
+ * @param value The value read.
+ * @param where Where it is, for the errors.
+ * @returns The size.
+ * @throws {Error} As {@link pair} does, and when a side is 0 or above {@link MAX_SIDE}.
+ */
+function size(value: unknown, where: string): Pair {
+  const read = pair(value, where);
+  if (read.some((side) => side === 0 || side > MAX_SIDE)) {
+    throw new Error(`test-matrix.json: ${where} has a side outside 1 to ${String(MAX_SIDE)}`);
+  }
+  return read;
+}
+
+/**
+ * The shutter `value`, a share of the image period from 0 to 1.
+ * @param value The value read.
+ * @param where Where it is, for the errors.
+ * @returns The shutter's terms.
+ * @throws {Error} As {@link pair} does, and when its denominator is 0 or below its numerator.
+ */
+function shutter(value: unknown, where: string): Pair {
+  const read = pair(value, where);
+  if (read[1] === 0 || read[0] > read[1]) {
+    throw new Error(`test-matrix.json: ${where} is no share from 0 to 1`);
+  }
+  return read;
+}
+
+/**
  * Reads the shared visual test matrix from its file's text.
  * @param text The file's text.
  * @returns Every key of it, read.
@@ -132,19 +220,27 @@ export function readVisualMatrix(text: string): VisualMatrix {
   if (typeof json !== "object" || json === null || Array.isArray(json)) {
     throw new Error("test-matrix.json is not a JSON object");
   }
+  const written = numberTexts(text).find((number) => !DECIMAL.test(number));
+  if (written !== undefined) {
+    throw new Error(`test-matrix.json: the number ${written} is not written as a decimal integer`);
+  }
   const keys = Object.keys(json).sort();
   if (keys.join(",") !== MATRIX_KEYS.join(",")) {
     throw new Error(`test-matrix.json: keys ${keys.join(", ")}, not exactly ${MATRIX_KEYS.join(", ")}`);
   }
   const read = (key: (typeof MATRIX_KEYS)[number]): unknown => Reflect.get(json, key);
   return {
-    rates: list(read("image_rates"), "image_rates", pair),
-    sizes: list(read("image_sizes"), "image_sizes", pair),
+    rates: list(read("image_rates"), "image_rates", rate),
+    sizes: list(read("image_sizes"), "image_sizes", size),
     indices: list(read("image_indices"), "image_indices", (item, where) => wide(item, LAST_INDEX, where)),
-    shutters: list(read("shutters"), "shutters", pair),
+    shutters: list(read("shutters"), "shutters", shutter),
     instants: list(read("instants"), "instants", (item, where) => {
       const [numerator, denominator] = two(item, where);
-      return { numerator: wide(numerator, NUMERATOR_BOUND - 1n, `${where}[0]`), denominator: word(denominator, `${where}[1]`) };
+      const instant = { numerator: wide(numerator, NUMERATOR_BOUND - 1n, `${where}[0]`), denominator: word(denominator, `${where}[1]`) };
+      if (instant.denominator === 0) {
+        throw new Error(`test-matrix.json: ${where} has a denominator of 0`);
+      }
+      return instant;
     }),
   };
 }

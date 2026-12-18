@@ -4,11 +4,18 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { visualConformance } from "../ts/testing/conformance.ts";
-import { MATRIX_KEYS, readVisualMatrix } from "../ts/testing/visual-matrix.ts";
+import { MATRIX_KEYS, numberTexts, readVisualMatrix } from "../ts/testing/visual-matrix.ts";
 
 /** The real file's text. */
 function real(): string {
   return readFileSync(new URL("test-matrix.json", visualConformance(new URL(import.meta.url))), "utf8");
+}
+
+/** The block of the spec's refusals: the first `json` block after its heading in section 7. */
+function refusalBlock(): string {
+  const spec = readFileSync(new URL("../../spec/visual-design.md", visualConformance(new URL(import.meta.url))), "utf8");
+  const after = spec.split("**The matrix's refusals**")[1] ?? "";
+  return after.split("```json\n")[1]?.split("\n```")[0] ?? "";
 }
 
 /** A matrix of one value per key, each as the layout writes it, which the fixtures below change one at a time. */
@@ -48,8 +55,37 @@ test("reads the largest values the layout writes", () => {
     shutters: [[1, 2]],
     instants: [{ numerator: 2n ** 96n - 1n, denominator: 2 ** 32 - 1 }],
   });
-  expect(readVisualMatrix(changed("image_rates", [[0, 2 ** 32 - 1]])).rates).toStrictEqual([[0, 2 ** 32 - 1]]);
+  expect(readVisualMatrix(changed("image_rates", [[2 ** 32 - 1, 1]])).rates).toStrictEqual([[2 ** 32 - 1, 1]]);
+  expect(readVisualMatrix(changed("image_sizes", [[16_384, 1]])).sizes).toStrictEqual([[16_384, 1]]);
+  expect(readVisualMatrix(changed("shutters", [[0, 1], [1, 1]])).shutters).toStrictEqual([[0, 1], [1, 1]]);
+  expect(readVisualMatrix(changed("instants", [["0", 1]])).instants).toStrictEqual([{ numerator: 0n, denominator: 1 }]);
   expect(readVisualMatrix(changed("image_indices", ["0"])).indices).toStrictEqual([0n]);
+});
+
+test("refuses every document of the shared refusal corpus, each with its reason", () => {
+  // The spec's refusals (`spec/visual-design.md`, section 7), which visual-testkit's Rust test
+  // refuses too: both readers refuse the same documents.
+  const refusals: unknown = Reflect.get(Object(JSON.parse(refusalBlock())), "refusals");
+  expect(Array.isArray(refusals) && refusals.length >= 30, "the corpus read").toBe(true);
+  const read = Array.isArray(refusals)
+    ? refusals.map((refusal: unknown): readonly [unknown, unknown] => {
+        const text: unknown = Reflect.get(Object(refusal), "text");
+        const reason: unknown = Reflect.get(Object(refusal), "reason");
+        return [text, reason];
+      })
+    : [];
+  const unread = read.filter(([text, reason]) => typeof text !== "string" || typeof reason !== "string");
+  expect(unread).toStrictEqual([]);
+  for (const [text, reason] of read) {
+    expect(() => readVisualMatrix(String(text)), String(text)).toThrow(new Error(String(reason)));
+  }
+});
+
+test("scans a number's text outside the strings, escapes included", () => {
+  expect(numberTexts('{"a\\"1": [1, -0, 1.5e3], "b": "2 \\" 3", "c": 40}')).toStrictEqual(["1", "-0", "1.5e3", "40"]);
+  expect(numberTexts("7")).toStrictEqual(["7"]);
+  expect(numberTexts('"unclosed 9')).toStrictEqual([]);
+  expect(numberTexts("[1E+2,0]")).toStrictEqual(["1E+2", "0"]);
 });
 
 test("refuses a key it does not read and a key missing, naming both sets", () => {
@@ -83,11 +119,13 @@ test("refuses a wide integer past its bound", () => {
 
 test("refuses a 32-bit integer written otherwise than as one", () => {
   const where = "test-matrix.json: image_sizes[0][1] is not a 32-bit unsigned integer";
-  for (const height of ["3", -1, 1.5, 2 ** 32, Number.NaN, null]) {
+  for (const height of ["3", 2 ** 32, 1e20, null]) {
     expect(() => readVisualMatrix(changed("image_sizes", [[2, height]])), String(height)).toThrow(new Error(where));
   }
   expect(() => readVisualMatrix(changed("instants", [["1", "7"]]))).toThrow(new Error("test-matrix.json: instants[0][1] is not a 32-bit unsigned integer"));
-  expect(() => readVisualMatrix(changed("shutters", [[-1, 2]]))).toThrow(new Error("test-matrix.json: shutters[0][0] is not a 32-bit unsigned integer"));
+  for (const [height, written] of [[-1, "-1"], [1.5, "1.5"], [-0.5, "-0.5"]] as const) {
+    expect(() => readVisualMatrix(changed("image_sizes", [[2, height]])), written).toThrow(new Error(`test-matrix.json: the number ${written} is not written as a decimal integer`));
+  }
   expect(() => readVisualMatrix(changed("image_rates", [[60, 2 ** 32]]))).toThrow(new Error("test-matrix.json: image_rates[0][1] is not a 32-bit unsigned integer"));
 });
 
