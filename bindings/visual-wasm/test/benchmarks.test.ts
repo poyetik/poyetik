@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { assemble } from "@poyetik/wasm-build/testing/assemble";
 import { describe, expect, test } from "vitest";
 import { VISUAL_MODULE } from "../scripts/module.ts";
+import { visualConformance } from "../ts/testing/conformance.ts";
 import { LAW_FROM, LINEAR_PERCENT, linearityProblems, MEASURED, measure, MODULE_NAME, PLACEMENT, PLACEMENT_SEARCH, placementProblems, SIZES, sizeName, TOLERANCE_PERCENT, VISUAL_BENCHMARKS, slowestPlacement, visualLaws, WORST, WORST_PLACEMENT, worstClassIndices, worstPlacementProblems } from "../benchmarks/suite.ts";
 
 /** The visual module as `pnpm build:wasm` built it. */
@@ -162,8 +163,11 @@ describe("the visual benchmarks", () => {
   test("find no placement slower than WORST in the search that found it", () => {
     // The search is the record that redoes it: 77 rate and cycle pairs the module takes, of
     // 98, each at 15 indices, then 400 indices of WORST's class (112 ms on 2026-12-18). Its
-    // slowest count is the one the committed baseline holds, read apart from the suite.
-    const held: unknown = JSON.parse(readFileSync(new URL("../../../spec/visual-benchmark-baseline.json", import.meta.url), "utf8"));
+    // slowest count is the one the committed baseline holds, read apart from the suite, from
+    // the repository found by walking up, since Stryker runs this file from a sandbox deeper
+    // in the package.
+    const baseline = new URL("../../spec/visual-benchmark-baseline.json", visualConformance(new URL(import.meta.url)));
+    const held: unknown = JSON.parse(readFileSync(baseline, "utf8"));
     const worst = typeof held === "object" && held !== null && WORST_PLACEMENT in held ? held[WORST_PLACEMENT] : undefined;
     expect(typeof worst, "the baseline's count").toBe("number");
     expect(slowestPlacement(built())).toStrictEqual({
