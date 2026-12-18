@@ -1683,6 +1683,30 @@ fn refuses_what_changes_how_a_runtime_runs_the_checks() {
 }
 
 #[test]
+fn refuses_the_standard_librarys_stack_variable() {
+    // Rust's standard library sizes every thread spawned without a size from it, libtest's
+    // test threads included: set, it hides an overflow CI sees or makes one CI does not (pass
+    // 4b of the fourth deep review of the WGSL trains' catch-up, its finding C4b-34). Its
+    // neighbors, the width variable and a name cut short, stay accepted.
+    assert_eq!(
+        ["RUST_MIN_STACK", "RUST_TEST_THREADS", "RUST_MIN"].map(crate::refused_variable),
+        [true, false, false]
+    );
+    let mut fake = passing();
+    fake.environment.variables = vec!["RUST_MIN_STACK".to_owned()];
+    assert_eq!(
+        run_steps(&check_steps(CHANGES_MODE), &mut fake, &mut Vec::new()),
+        failed(
+            "Tools and platform: the checks cannot run here: RUST_MIN_STACK is set, which \
+             changes how Rust's standard library runs the Rust tests and the programs they \
+             start (the stack of every thread spawned without a size, libtest's test threads \
+             included): unset it"
+        ),
+        "the check reads the environment of its runner"
+    );
+}
+
+#[test]
 fn reads_the_families_of_the_checks_other_tools_by_name() {
     // Each family's members refused, and the names beside them (a prefix cut short, another
     // case, another tool's, a width variable) accepted.

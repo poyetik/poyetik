@@ -1009,7 +1009,8 @@ pub const RUST_TOOLCHAIN_FILE: &str = "rust-toolchain.toml";
 ///
 /// Set outside the repository, they would make a local check differ from CI (lints lifted,
 /// another target, profile or compiler wrapper, another `clippy.toml`, a compiler acting as
-/// a nightly one, which changes what a dependency's build script enables). The doc tests
+/// a nightly one, which changes what a dependency's build script enables). The variable of
+/// Rust's standard library at run time is among [`REFUSED_RUNTIME_VARIABLES`]. The doc tests
 /// whose error codes are checked set [`BOOTSTRAP_VARIABLE`](crate::steps::BOOTSTRAP_VARIABLE)
 /// for themselves alone.
 pub const REFUSED_VARIABLES: [&str; 10] = [
@@ -1048,12 +1049,16 @@ pub const REFUSED_VARIABLE_PREFIXES: [&str; 5] = [
 /// Each reaches every TypeScript check and every process their tests start, so that a
 /// local check would differ from CI: Node.js's options (a preloaded module, an inspector, a
 /// flag), its mode (`NODE_ENV`) and where and how it finds modules (`NODE_PATH`,
-/// `NODE_PRESERVE_SYMLINKS`); and what moves npm's global configuration file (`PREFIX`,
-/// `DESTDIR`); each with its runtime and what it changes. Node.js's other variables are
+/// `NODE_PRESERVE_SYMLINKS`); what moves npm's global configuration file (`PREFIX`,
+/// `DESTDIR`); and the stack Rust's standard library gives every thread spawned without a
+/// size (`RUST_MIN_STACK`), which decides whether a test overflows, where
+/// `RUST_TEST_THREADS` (a width variable) only changes how many run at once; each with its
+/// runtime and what it changes. Node.js's other variables are
 /// refused by their prefix, `NODE_`, but the reviewed `NODE_VARIABLE_EXCEPTIONS`. The
-/// runtimes covered: Node.js, npm, pnpm and wgpu ([`REFUSED_RUNTIME_PREFIXES`]); the Rust
-/// toolchain's variables are [`REFUSED_VARIABLES`] and [`REFUSED_VARIABLE_PREFIXES`].
-pub const REFUSED_RUNTIME_VARIABLES: [(&str, &str, &str); 6] = [
+/// runtimes covered: Node.js, npm, pnpm and wgpu ([`REFUSED_RUNTIME_PREFIXES`]), and Rust's
+/// standard library at run time; the Rust toolchain's variables are [`REFUSED_VARIABLES`]
+/// and [`REFUSED_VARIABLE_PREFIXES`].
+pub const REFUSED_RUNTIME_VARIABLES: [(&str, &str, &str); 7] = [
     (
         "NODE_OPTIONS",
         "Node.js",
@@ -1084,7 +1089,16 @@ pub const REFUSED_RUNTIME_VARIABLES: [(&str, &str, &str); 6] = [
         "npm",
         "the staging root above its prefix, where its global configuration file is",
     ),
+    (
+        "RUST_MIN_STACK",
+        STD_RUNTIME,
+        "the stack of every thread spawned without a size, libtest's test threads included",
+    ),
 ];
+
+/// The runtime of the Rust programs the checks build and run, whose variable changes how the
+/// Rust tests run rather than how a TypeScript check runs.
+const STD_RUNTIME: &str = "Rust's standard library";
 
 /// The prefixes of the variables npm, pnpm and wgpu read their settings from.
 ///
@@ -1508,13 +1522,18 @@ const GPU_RUNTIME: &str = "wgpu";
 
 /// What the preflight says of the variable `name`, already escaped and bounded
 /// ([`safe_message`](crate::safe_message)), which `runtime` reads to change `what`:
-/// how a TypeScript check runs, or, for wgpu, which GPU the tests of the workspaces apart
-/// open.
+/// how a TypeScript check runs, for wgpu which GPU the tests of the workspaces apart open,
+/// and for Rust's standard library how the Rust tests run.
 fn runtime_refusal(name: &str, runtime: &str, what: &str) -> String {
     if runtime == GPU_RUNTIME {
         format!(
             "{name} is set, which changes the GPU the tests of the workspaces apart open \
              through {runtime} ({what}): unset it"
+        )
+    } else if runtime == STD_RUNTIME {
+        format!(
+            "{name} is set, which changes how {runtime} runs the Rust tests and the programs \
+             they start ({what}): unset it"
         )
     } else {
         format!(
