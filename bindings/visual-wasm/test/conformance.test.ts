@@ -99,7 +99,10 @@ test("renders every value of the square as the spec places it, across the visual
       return (whole / gcd(whole, BigInt(numerator))) * BigInt(cycle[1]);
     }),
   );
-  expect(elapsed.reduce((largest, value) => (value > largest ? value : largest), 0n).toString(2).length, "bits of the largest elapsed").toBe(81);
+  const bits = elapsed.reduce((largest, value) => (value > largest ? value : largest), 0n).toString(2).length;
+  expect(bits, "bits of the largest elapsed").toBe(81);
+  const limitations = readFileSync(new URL("../../spec/limitations.md", conformance()), "utf8");
+  expect(limitations, "the limitation states it").toContain(`its matrix test reaches lies from 2^${String(bits - 1)} to 2^${String(bits)},`);
   for (const rate of rates) {
     for (const [width, height] of sizes) {
       const module = await VisualModule.instantiate(wasm(), { width, height, rate, side, cycle });

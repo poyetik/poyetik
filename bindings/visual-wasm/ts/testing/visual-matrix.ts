@@ -82,7 +82,8 @@ export function numberTexts(text: string): string[] {
       at += 1;
     } else if (NUMBER_START.test(character)) {
       const start = at;
-      while (at < text.length && NUMBER_PART.test(text.charAt(at))) {
+      // `charAt` past the end gives "", which no number part matches: the loop ends there.
+      while (NUMBER_PART.test(text.charAt(at))) {
         at += 1;
       }
       numbers.push(text.slice(start, at));
