@@ -188,9 +188,13 @@ fn passes_over_a_declaration_and_metadata_holding_fcmp() {
     let ir = "declare i1 @llvm.experimental.constrained.fcmp.f64(double, double, metadata, \
               metadata)\n\
               define void @f() {\n\
+              \x20 call void @fcmp_helper()\n\
+              \x20 %r = call i1 @a.fcmp_bits(double %x)\n\
               \x20 ret void\n\
               }\n\
               !7 = !DISubprogram(name: \"fcmp_bits\", scope: !1)\n";
+    // A name holding
+    // `fcmp` is no comparison either.
     assert_eq!(float_tests(ir), Ok(Vec::new()));
 }
 

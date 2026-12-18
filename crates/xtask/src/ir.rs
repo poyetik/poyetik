@@ -143,11 +143,15 @@ pub(crate) fn float_tests(ir: &str) -> Result<Vec<FloatTest>, String> {
         let trimmed = line.trim_start();
         let instruction = trimmed.split_once(" = ").map_or(trimmed, |(_, rest)| rest);
         let class = line.contains("@llvm.is.fpclass.") && !line.starts_with("declare ");
-        // Every line holding `fcmp` but a declaration and metadata, which hold no instruction:
-        // a constrained comparison (`llvm.experimental.constrained.fcmp`, `fcmps`) included,
-        // refused below as a form the gate does not read.
-        let comparison =
-            line.contains("fcmp") && !line.starts_with("declare ") && !line.starts_with('!');
+        // Every line holding the instruction `fcmp`, a word of its own, or a constrained
+        // comparison (`llvm.experimental.constrained.fcmp`, `fcmps`), refused below as a form
+        // the gate does not read; never a declaration or metadata, which hold no instruction,
+        // nor a name that holds the letters (`@fcmp_helper`).
+        let comparison = !line.starts_with("declare ")
+            && !line.starts_with('!')
+            && line
+                .split_whitespace()
+                .any(|token| token == "fcmp" || token.contains("constrained.fcmp"));
         if !class && !comparison {
             continue;
         }
