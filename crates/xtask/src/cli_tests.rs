@@ -2881,6 +2881,61 @@ fn refuses_to_run_the_native_check_on_uncommitted_changes() {
 }
 
 #[test]
+fn refuses_the_native_check_off_its_host_before_any_work() {
+    // Choice 8 of the fifth catch-up review of xtask and CI (decided on
+    // 2026-12-10): the native check proves what CI's x86_64 Linux runner cannot, on the
+    // maintainer's Mac, so another host is a usage error, said after the opening gates (the
+    // preflight every command starting tools runs first, and the check that no mutant is left
+    // in place), before any other read.
+    for host in [
+        "x86_64-unknown-linux-gnu",
+        "x86_64-apple-darwin",
+        "aarch64-unknown-linux-gnu",
+    ] {
+        let mut fake = crate::tests::native_fake(&["crates/fpenv/src/lib.rs"]);
+        let _host = fake.files.insert(
+            format!("capture {}", crate::tests::HOST.0),
+            crate::tests::HOST
+                .1
+                .replace("host: aarch64-apple-darwin", &format!("host: {host}")),
+        );
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        assert_eq!(
+            run_cli(
+                &["check".to_owned(), "--native".to_owned()],
+                &mut fake,
+                &mut out,
+                &mut err
+            ),
+            2,
+            "{host}"
+        );
+        assert_eq!(
+            (
+                String::from_utf8(out).expect("UTF-8"),
+                String::from_utf8(err).expect("UTF-8")
+            ),
+            (
+                "▶ [1/2] Tools and platform\n  done in 1.5 s\n▶ [2/2] No mutant left in place \
+                 in the GPU workspace\n  done in 1.5 s\n✔ all 2 checks passed in 3.0 s\n"
+                    .to_owned(),
+                format!(
+                    "error: the native check runs on aarch64-apple-darwin, the host CI cannot \
+                     run, not on {host} (see: cargo xtask help)\n"
+                )
+            ),
+            "{host}"
+        );
+        assert_eq!(
+            fake.ran.last().map(String::as_str),
+            Some("capture rustc -vV"),
+            "{host}: nothing after the host read: {:?}",
+            fake.ran
+        );
+    }
+}
+
+#[test]
 fn says_when_no_native_part_is_reached() {
     let mut fake = crate::tests::native_fake(&["README.md"]);
     let (mut out, mut err) = (Vec::new(), Vec::new());

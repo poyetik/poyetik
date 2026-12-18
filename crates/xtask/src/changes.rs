@@ -1832,27 +1832,51 @@ pub(crate) fn native_reached(
     })
 }
 
-/// The parts of `cargo xtask check --native` the changes of `commit` since the merge base
-/// with `main` ([`main_base`]) reach ([`native_reached`]), said first with the host they are
-/// checked on (`rustc -vV`), then each part on `out` with the path that selects it and why, or
-/// as not run. Its caller refuses a working tree with
-/// changes not committed first, so the changes are the committed work's.
+/// The one host `cargo xtask check --native` runs on: the maintainer's Mac, whose
+/// architecture CI's `x86_64` Linux runner cannot run.
+pub(crate) const NATIVE_HOST: &str = "aarch64-apple-darwin";
+
+/// The host of `rustc -vV`, which the native check runs on, refused unless it is
+/// [`NATIVE_HOST`].
 ///
 /// # Errors
 ///
-/// Returns why the base, the changes, the crates or the host cannot be read, or stdout cannot
-/// be written.
+/// Returns why the host cannot be read, or, as a usage error, that it is another host.
+pub(crate) fn native_host(runner: &mut dyn Runner) -> Result<String, Failure> {
+    let host = crate::proof_record::rustc_host(runner)?;
+    if host == NATIVE_HOST {
+        Ok(host)
+    } else {
+        Err(Failure {
+            usage: true,
+            ..Failure::from(format!(
+                "the native check runs on {NATIVE_HOST}, the host CI cannot run, not on {host}"
+            ))
+        })
+    }
+}
+
+/// The parts of `cargo xtask check --native` the changes of `commit` since the merge base
+/// with `main` ([`main_base`]) reach ([`native_reached`]), said first with `host`, the one
+/// they are checked on ([`native_host`]), then each part on `out` with the path that selects
+/// it and why, or as not run. Its caller refuses a working tree with changes not committed
+/// first, so the changes are the committed work's.
+///
+/// # Errors
+///
+/// Returns why the base, the changes or the crates cannot be read, or stdout cannot be
+/// written.
 pub(crate) fn native_parts(
     runner: &mut dyn Runner,
     out: &mut dyn Write,
     commit: &str,
+    host: &str,
 ) -> Result<Vec<NativePart>, Failure> {
     let (base, against) = main_base(runner, "the changes of the native check")?;
     let changed = changed_since(runner, &base)?;
     let builds = crate_builds(&crates_metadata(runner)?)?;
     let reach = reach(runner, &base, changed.iter().map(String::as_str), &builds);
     // What the native check proves is this host's: said with what it checks.
-    let host = crate::proof_record::rustc_host(runner)?;
     say(
         out,
         &safe_message(&format!(

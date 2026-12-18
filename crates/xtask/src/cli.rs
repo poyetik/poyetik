@@ -12,7 +12,7 @@ use crate::{
         unshared_targets,
     },
     apt::apt_install,
-    changes::{native_parts, rust_test_code, spent_base},
+    changes::{native_host, native_parts, rust_test_code, spent_base},
     commits::{ci_outputs, ci_parts, commit_msg_gate},
     corpus::corpus_steps,
     light::{light_selection, light_steps},
@@ -49,8 +49,9 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         cargo-deny, the frozen JavaScript install, pnpm audit,
                         cargo-mutants' list; the loaded-files gate builds the
                         workspace; the network needed): part of every targeted check
-  check --native        run here what CI's x86_64 Linux runner cannot, on committed
-                        work only: each part a change since the merge base with
+  check --native        run here what CI's x86_64 Linux runner cannot, on
+                        aarch64-apple-darwin only (another host is a usage error),
+                        on committed work only: each part a change since the merge base with
                         origin/main, else main, reaches, every part when what
                         decides xtask's checks changes (its sources, the unviable
                         reviews, the Cargo configuration, its build) (every test of
@@ -961,18 +962,7 @@ pub fn cli(
         Task::CheckGates => run_steps_then(&gates_steps(), runner, out, OnFailure::RunTheRest),
         // What is checked is what is committed, as the pre-push hook requires of its check:
         // the push that follows carries the commits, never the working tree.
-        Task::CheckNative => run_steps(&opening_gates(), runner, out)
-            .and_then(|()| committed(runner, &[], "the native check cannot run"))
-            .and_then(|commit| native_parts(runner, out, &commit))
-            .and_then(|parts| {
-                // With no part, the tree's framing proves nothing: said as what happened.
-                if parts.is_empty() {
-                    say(out, NOTHING_NATIVE)
-                } else {
-                    let steps = native_steps(&parts);
-                    unshared_targets(&steps, runner).and_then(|()| run_steps(&steps, runner, out))
-                }
-            }),
+        Task::CheckNative => native(runner, out),
         Task::CheckLight => light(runner, out),
         Task::CheckPart(part) => {
             run_steps_then(&part_steps(part, jobs), runner, out, OnFailure::RunTheRest)
@@ -1033,6 +1023,23 @@ pub fn cli(
         }
     };
     result.map_or_else(|failure| report(&failure, out, err), |()| 0)
+}
+
+/// `cargo xtask check --native`: the opening gates, then the host, a wrong one refused before
+/// any other work ([`native_host`]), then the refusal of changes not committed, then the
+/// parts the changes reach ([`native_parts`]), or that none is ([`NOTHING_NATIVE`]).
+fn native(runner: &mut dyn Runner, out: &mut dyn Write) -> Result<(), Failure> {
+    run_steps(&opening_gates(), runner, out)?;
+    let host = native_host(runner)?;
+    let commit = committed(runner, &[], "the native check cannot run")?;
+    let parts = native_parts(runner, out, &commit, &host)?;
+    // With no part, the tree's framing proves nothing: said as what happened.
+    if parts.is_empty() {
+        say(out, NOTHING_NATIVE)
+    } else {
+        let steps = native_steps(&parts);
+        unshared_targets(&steps, runner).and_then(|()| run_steps(&steps, runner, out))
+    }
 }
 
 /// Writes `failure` as every command-line tool of the repository does, and returns its exit
