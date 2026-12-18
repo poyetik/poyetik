@@ -346,64 +346,98 @@ describe("main, visual", () => {
   });
 });
 
-// The time limit of the settling-vectors test, derived like with like from the figures below,
-// whose commits, CI jobs, runner models and commands are in `crates/xtask/README.md` ("The CLI
-// test's limit, derived like with like"): a guard against a hang, never a tolerance. Every figure
-// is in milliseconds, as the tool printed it, rounded to the nearest.
+// The time limit of the settling-vectors test, from the figures below, whose commits, CI runs,
+// loads and exact commands are in `crates/xtask/README.md` ("The CLI test's limit, derived like
+// with like"): a guard against a hang, never a tolerance. Every figure is in milliseconds, as the
+// tool printed it, rounded to the nearest; each Mac figure is the one of two runs that makes the
+// limit longer.
 
 /**
- * This file alone in a Stryker dry run, the larger of two on the maintainer's Mac at rest, with
- * half 0 of the oracle's mutation parts instrumented (xtask's `mutation_halves`, the slower
- * half): a bound of the test under the instrumentation a mutation job runs it with.
+ * This file alone in a Stryker dry run on the maintainer's Mac at rest, with half 0 of the oracle's
+ * mutation parts instrumented (xtask's `mutation_halves`, the slower half), at the commit that
+ * derived this limit first ("derive the CLI test's limit and date the proofs' cost"), whose
+ * oracle this one changes by one argument of `isFewest`'s search: a bound of the test under the
+ * instrumentation a mutation job runs it with, one Vitest worker, as Stryker runs it.
  */
 const MAC_FILE_DRY_RUN_MS = 17_961;
 
-/** The test under coverage on the Mac at rest, at the commit CI's figures below were taken at, the smaller of two. */
-const MAC_COVERAGE_MS = 2_308;
+/**
+ * The test on the Mac at rest as CI's TypeScript part runs it, at the commit CI's figures were
+ * taken at ("version 0.41.0"): the package's whole suite under coverage with Vitest's default for
+ * CI's 4 CPUs, 3 workers.
+ */
+const MAC_COVERAGE_MS = 2_343;
 
-/** The oracle's whole suite in a Stryker dry run on the Mac at rest, at that commit, half 0 then half 1, the smaller of two each. */
+/** The oracle's whole suite in a Stryker dry run on the Mac at rest, at that commit, one worker as on CI: half 0, then half 1. */
 const MAC_DRY_RUN_MS = [294_634, 38_379] as const;
 
-/** The test under coverage in four `tooling-oracle` jobs of CI, each on its runner's model. */
-const CI_COVERAGE_MS = [3_323, 3_191, 5_246, 4_973] as const;
+/** One figure of a CI job, read from its log: the job, its runner's CPU model as the log prints it, and the time. */
+interface CiFigure {
+  /** The job's id. */
+  readonly job: number;
+  /** The runner's CPU model. */
+  readonly model: string;
+  /** The time, in milliseconds. */
+  readonly ms: number;
+}
 
-/** The whole suite's Stryker dry run, net, in four jobs of each mutation half of CI, half 0 then half 1. */
-const CI_DRY_RUN_MS = [
-  [285_518, 233_456, 288_744, 328_470],
-  [60_217, 53_213, 37_216, 52_593],
-] as const;
+/** The test under coverage in the jobs of the oracle's TypeScript part, each running the whole suite with 3 workers. */
+const CI_COVERAGE: readonly CiFigure[] = [
+  { job: 154_894_356_599, model: "Intel Xeon 6975P-C", ms: 3_323 },
+  { job: 154_939_981_371, model: "AMD EPYC 9V45", ms: 3_191 },
+  { job: 155_033_425_477, model: "AMD EPYC 9V74", ms: 5_246 },
+  { job: 154_939_940_025, model: "AMD EPYC 7763", ms: 4_973 },
+];
+
+/** The whole suite's Stryker dry run, net, in the jobs of the oracle's mutation part of each half: half 0, then half 1. */
+const CI_DRY_RUN: readonly [readonly CiFigure[], readonly CiFigure[]] = [
+  [
+    { job: 154_894_356_748, model: "Intel Xeon 6975P-C", ms: 285_518 },
+    { job: 154_997_496_865, model: "AMD EPYC 9V45", ms: 233_456 },
+    { job: 155_047_310_122, model: "Intel Xeon 6975P-C", ms: 288_744 },
+    { job: 154_939_939_897, model: "AMD EPYC 9V74", ms: 328_470 },
+  ],
+  [
+    { job: 154_894_356_595, model: "AMD EPYC 7763", ms: 60_217 },
+    { job: 154_984_768_732, model: "Intel Xeon Platinum 8573C", ms: 53_213 },
+    { job: 155_035_944_728, model: "Intel Xeon 6975P-C", ms: 37_216 },
+    { job: 154_939_940_000, model: "AMD EPYC 9V45", ms: 52_593 },
+  ],
+];
 
 /**
- * How much slower than the Mac at rest each CI job ran, by one definition for every figure: a
- * job's time over the Mac's for the same measure at the same commit.
+ * How much slower than the Mac at rest each CI job ran: a job's time over the Mac's for the same
+ * measure, run the same way (the same command, workers and commit).
  */
 const RUNNER_RATIOS = [
-  ...CI_COVERAGE_MS.map((ms) => ms / MAC_COVERAGE_MS),
-  ...CI_DRY_RUN_MS[0].map((ms) => ms / MAC_DRY_RUN_MS[0]),
-  ...CI_DRY_RUN_MS[1].map((ms) => ms / MAC_DRY_RUN_MS[1]),
+  ...CI_COVERAGE.map(({ ms }) => ms / MAC_COVERAGE_MS),
+  ...CI_DRY_RUN[0].map(({ ms }) => ms / MAC_DRY_RUN_MS[0]),
+  ...CI_DRY_RUN[1].map(({ ms }) => ms / MAC_DRY_RUN_MS[1]),
 ].toSorted((left, right) => left - right);
 
-/** The slowest runner seen, by its ratio. */
+/** The slowest job seen, by its ratio. */
 const SLOWEST_RATIO = Math.max(...RUNNER_RATIOS);
 
 /** The median of the ratios: the middle one, or the mean of the two middle ones of an even count. */
 const MEDIAN_RATIO = (Number(RUNNER_RATIOS[Math.floor((RUNNER_RATIOS.length - 1) / 2)]) + Number(RUNNER_RATIOS[Math.floor(RUNNER_RATIOS.length / 2)])) / 2;
 
 /**
- * The margin over the slowest runner seen: the slowest's ratio over the median, the spread of
- * the draws seen, allowed once more above the slowest.
+ * The margin over the slowest job seen, a chosen rule, not a derivation: the slowest's ratio over
+ * the median, the spread of the jobs seen above their middle, allowed once more above the
+ * slowest, for a runner slower than any seen. Its precondition, that the jobs seen span the
+ * runners CI draws, is not proven by so few.
  */
 const MARGIN = SLOWEST_RATIO / MEDIAN_RATIO;
 
-/** The limit: the Mac's bound of the test, as slow as the slowest runner seen, with the margin. */
+/** The limit: the Mac's bound of the test, as slow as the slowest job seen, with the margin. */
 const SETTLING_VECTORS_LIMIT_MS = Math.ceil(MAC_FILE_DRY_RUN_MS * SLOWEST_RATIO * MARGIN);
 
 describe("main, settling-vectors", () => {
   // Each plan scans the under-read and conditions a fit, and each case's fewest frames are found by
   // `vectorOf`'s upward search from its start plus the tail, by doubled gaps and then a bisection
-  // of the last: one plan past the probe for a start that does not move, and for a slow release up
-  // to the budget the generator's test derives; slow under Stryker's instrumentation, given its
-  // time.
+  // of the last: at most one plan past the probe for a start that does not move, and for a slow
+  // release up to the budget the generator's test derives; slow under Stryker's instrumentation,
+  // given its time.
   test("prints the vectors of the matrix's rates, line by line, the file's final newline the last line's", () => {
     // One generation only, read back as the file is read: the layout the generator writes, the
     // cases chosen for the rate in their order (each plan held to the oracle's by the vectors'
