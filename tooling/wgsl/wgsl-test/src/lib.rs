@@ -89,6 +89,8 @@ extern crate alloc;
 pub mod cli;
 mod compare;
 mod depth;
+#[doc(hidden)]
+pub mod fuzzing;
 mod height;
 mod layout;
 mod mapped;

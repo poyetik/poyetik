@@ -32,18 +32,19 @@ AddressSanitizer, are libFuzzer's programs over the tools' public interface:
 
 | Target | What it holds |
 |---|---|
-| `validate` | `validate` over any source, and `validate_within` at small limits derived from its length and bytes: never a panic or an abort, and a source accepted within limits at most the defaults is accepted at them |
+| `validate` | `validate` over any source, and naga's measure within small limits derived from its length and bytes (`wgsl_test::fuzzing::validate_holds`): never a panic or an abort, a source accepted within limits at most the defaults accepted at them, and naga's own tree of it no taller than its depth promises |
 | `kernel` | `Kernel::new` over any source, on one device: a kernel or an error, never a panic |
 
-`cargo xtask check` checks its formatting, lints, supply chain and manifest, that it builds
-the tools' wgsl-test with the very packages beneath it, and that the check fuzzes each of its
-programs (`fuzz_targets_gate`); it has no tests of its own, its logic being wgsl-test's. Both
-modes of the check run each target of xtask's `FUZZ_TARGETS` on its budget of inputs, from a
-fixed seed, every tracked shader a seed input, the inputs it finds and its crashes kept below
-the root's build directory (`fuzz_command`; cargo-fuzz still makes an empty `artifacts/`
-directory per target in `fuzz/`, which git does not see); a crash fails the check, its input
-kept, and once fixed becomes a test of wgsl-test. In the full check the fuzzing is a part of
-its own; to run it, from the root:
+`cargo xtask check` checks its formatting, lints, supply chain and manifest, that it builds the
+tools' wgsl-test with the very packages beneath it, and that the check fuzzes each of its
+programs (`fuzz_targets_gate`); it has no tests of its own: each target decodes its input and
+makes one call into wgsl-test, `validate`'s into its hidden `fuzzing` module, whose tests that
+crate's coverage and mutants measure. Both modes of the check run each target of xtask's
+`FUZZ_TARGETS` on its budget of inputs, from a fixed seed, every tracked shader a seed input,
+the inputs it finds and its crashes kept below the root's build directory (`fuzz_command`;
+cargo-fuzz still makes an empty `artifacts/` directory per target in `fuzz/`, which git does not
+see); a crash fails the check, its input kept, and once fixed becomes a test of wgsl-test. In
+the full check the fuzzing is a part of its own; to run it, from the root:
 
 ```sh
 cargo xtask check --full --part fuzz

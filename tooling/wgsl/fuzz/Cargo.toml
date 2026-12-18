@@ -1,9 +1,9 @@
 # The fuzzing of the WGSL tools: a Cargo workspace of its own (CLAUDE.md, "Repository
 # structure"), so that libFuzzer's crate, its C++ build and its license stay out of the tools'
-# own builds and policy. Its targets are libFuzzer's programs, run by cargo-fuzz on the
-# pinned nightly; their logic is wgsl-test's, which its own tests measure. xtask checks this
-# workspace as it checks the root: its package fields and its lints below are exactly the
-# root's (checked).
+# own builds and policy. Its targets are libFuzzer's programs, run by cargo-fuzz on the pinned
+# nightly; each makes one call into wgsl-test (`validate`'s into its hidden `fuzzing` module),
+# whose tests measure it. xtask checks this workspace as it checks the root: its package fields
+# and its lints below are exactly the root's (checked).
 [workspace]
 resolver = "3"
 members = ["."]

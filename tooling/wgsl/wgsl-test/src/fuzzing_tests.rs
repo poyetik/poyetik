@@ -1,0 +1,219 @@
+//! Tests of the fuzz targets' oracle: each verdict reached through fakes of naga's two calls,
+//! asserted whole, the limits derived from an input's length and bytes at their edges, and the
+//! real calls on sources whose verdict is known.
+
+use core::cell::RefCell;
+
+use super::{Broken, holds_with, validate_holds};
+use crate::{Breadth, Depth, Invalid};
+
+/// The largest limits the target derives, as `validate_holds` passes them.
+const LARGEST: (u32, u32) = (64, 4_096);
+
+/// A refusal of the real `validate`, for the fakes to return.
+fn refusal() -> Invalid {
+    crate::validate("fn f( {").expect_err("a parse error")
+}
+
+/// What a run of [`holds_with`] called its fakes with: the sources `validate` read, and the
+/// limits naga's measure was given, each as its levels and tokens.
+#[derive(Debug, Default)]
+struct Calls {
+    /// Each source `validate` was called on.
+    validated: RefCell<Vec<String>>,
+    /// The depth and breadth of each measure.
+    measured: RefCell<Vec<(u32, u32)>>,
+}
+
+/// [`holds_with`] over `data` at `largest`, `validate` answering `at_defaults` and the measure
+/// `measure`, with the calls it made.
+fn run(
+    data: &[u8],
+    largest: (u32, u32),
+    at_defaults: &Result<(), Invalid>,
+    measure: &Result<(u32, u32), Invalid>,
+) -> (Result<(), Broken>, Calls) {
+    let calls = Calls::default();
+    let verdict = holds_with(
+        data,
+        largest,
+        |source| {
+            calls.validated.borrow_mut().push(source.to_owned());
+            at_defaults.clone()
+        },
+        |_, depth: Depth, breadth: Breadth| {
+            calls
+                .measured
+                .borrow_mut()
+                .push((depth.levels(), breadth.tokens()));
+            measure.clone()
+        },
+    );
+    (verdict, calls)
+}
+
+#[test]
+fn holds_where_naga_s_tree_is_within_the_depth_and_the_defaults_accept() {
+    // "abc": a depth of 3 % 64 + 1 = 4, a breadth of (97 + 98 + 99) % 4,096 + 1 = 295.
+    let (verdict, calls) = run(b"abc", LARGEST, &Ok(()), &Ok((5, 129)));
+    assert_eq!(
+        verdict,
+        Ok(()),
+        "at the depth and one, and the longest chain allowed"
+    );
+    assert_eq!(
+        *calls.validated.borrow(),
+        ["abc"],
+        "validated at the defaults"
+    );
+    assert_eq!(
+        *calls.measured.borrow(),
+        [(4, 295)],
+        "measured within the limits derived"
+    );
+}
+
+#[test]
+fn breaks_where_the_defaults_refuse_what_smaller_limits_accept() {
+    let (verdict, _) = run(b"abc", LARGEST, &Err(refusal()), &Ok((1, 0)));
+    assert_eq!(verdict, Err(Broken::RefusedAtDefaults(refusal())));
+}
+
+#[test]
+fn breaks_where_naga_s_tree_is_taller_than_the_depth_and_one() {
+    // A depth of 4: 5 holds, 6 breaks.
+    let (verdict, _) = run(b"abc", LARGEST, &Ok(()), &Ok((6, 0)));
+    assert_eq!(
+        verdict,
+        Err(Broken::Taller {
+            expressions: 6,
+            levels: 4
+        })
+    );
+}
+
+#[test]
+fn breaks_where_a_chain_of_if_is_longer_than_the_depth_allows() {
+    // A depth of 4: a quarter of it as links, the first `if`, and naga's 127 braces, 129;
+    // 129 holds (above), 130 breaks.
+    let (verdict, _) = run(b"abc", LARGEST, &Ok(()), &Ok((1, 130)));
+    assert_eq!(
+        verdict,
+        Err(Broken::Longer {
+            branches: 130,
+            bound: 129
+        })
+    );
+}
+
+#[test]
+fn says_nothing_of_a_source_refused_within_the_limits() {
+    // Refused within the limits, whatever the defaults say: no verdict.
+    for at_defaults in [Ok(()), Err(refusal())] {
+        let (verdict, calls) = run(b"abc", LARGEST, &at_defaults, &Err(refusal()));
+        assert_eq!(verdict, Ok(()), "{at_defaults:?}");
+        assert_eq!(calls.measured.borrow().len(), 1, "measured once");
+    }
+}
+
+#[test]
+fn reads_nothing_of_an_input_that_is_not_utf_8() {
+    let (verdict, calls) = run(&[0x61, 0xff], LARGEST, &Err(refusal()), &Ok((99, 999)));
+    assert_eq!(verdict, Ok(()));
+    assert_eq!(calls.validated.borrow().len(), 0, "never validated");
+    assert_eq!(calls.measured.borrow().len(), 0, "never measured");
+}
+
+#[test]
+fn derives_the_least_limits_from_a_length_and_a_sum_their_largest_divides() {
+    // 64 bytes of `@` (64): a length of 64 and a sum of 4,096, each a multiple of its
+    // largest, so the least limits, 1 and 1.
+    let data = [b'@'; 64];
+    let (_, calls) = run(&data, LARGEST, &Ok(()), &Ok((1, 0)));
+    assert_eq!(*calls.measured.borrow(), [(1, 1)]);
+}
+
+#[test]
+fn derives_the_breadth_from_a_sum_that_wraps() {
+    // 33,818,641 bytes of DEL (127): a sum of 4,294,967,407, past u32::MAX by 112, which
+    // wraps to 111, so a breadth of 112 (a sum held at u32::MAX would give 4,096); a length
+    // of 33,818,641 = 64 × 528,416 + 17, so a depth of 18.
+    let data = vec![0x7f_u8; 33_818_641];
+    let (_, calls) = run(&data, LARGEST, &Ok(()), &Ok((1, 0)));
+    assert_eq!(*calls.measured.borrow(), [(18, 112)]);
+}
+
+#[test]
+fn tries_no_limits_where_none_is_derived() {
+    // A largest of 0 derives no limit, and a limit past what the type allows is none: the
+    // defaults are still validated, nothing is measured.
+    let past = Depth::MOST.levels() + 1;
+    for largest in [(0, 4_096), (64, 0), (past, 4_096)] {
+        let data = vec![b' '; usize::try_from(past - 1).expect("a length")];
+        let (verdict, calls) = run(&data, largest, &Err(refusal()), &Ok((99, 999)));
+        assert_eq!(verdict, Ok(()), "{largest:?}");
+        assert_eq!(calls.validated.borrow().len(), 1, "{largest:?}: validated");
+        assert_eq!(
+            calls.measured.borrow().len(),
+            0,
+            "{largest:?}: never measured"
+        );
+    }
+}
+
+#[test]
+fn holds_through_naga_on_sources_within_their_bound() {
+    // Through the real calls: an empty input, a shader, and a chain of `let`s each a product
+    // of the one before (the light review of the fixes of the fourth deep review of the WGSL
+    // trains' catch-up, its finding L4-1: 2 tall, as naga's writers read a name).
+    let lets = "fn f(x: u32) -> u32 { let a = x * x; let b = a * a; let c = b * b; return c; }";
+    for source in ["", "@compute @workgroup_size(1) fn main() { }", lets] {
+        assert_eq!(validate_holds(source.as_bytes()), Ok(()), "{source}");
+    }
+    // At a depth of 1 (a largest of 1), and a breadth of the bytes' sum and one: measured 2
+    // tall, within the depth and one.
+    let measured = RefCell::new(Vec::new());
+    assert_eq!(
+        holds_with(
+            lets.as_bytes(),
+            (1, Breadth::MOST.tokens()),
+            crate::validate,
+            |source, depth, breadth| {
+                let height = crate::naga_height_within(source, depth, breadth)
+                    .map(|height| (height.expressions(), height.branches()));
+                measured.borrow_mut().push(height.clone());
+                height
+            }
+        ),
+        Ok(()),
+        "at a depth of 1"
+    );
+    assert_eq!(*measured.borrow(), [Ok((2, 0))], "measured, not refused");
+}
+
+#[test]
+fn says_what_broke_in_words() {
+    assert_eq!(
+        Broken::Taller {
+            expressions: 6,
+            levels: 4
+        }
+        .to_string(),
+        "naga's tallest expression, 6, past a depth of 4 and one"
+    );
+    assert_eq!(
+        Broken::Longer {
+            branches: 130,
+            bound: 129
+        }
+        .to_string(),
+        "a chain of 130 if past the 129 its depth allows"
+    );
+    assert_eq!(
+        Broken::RefusedAtDefaults(refusal()).to_string(),
+        format!(
+            "accepted within smaller limits, refused at the defaults: {}",
+            refusal()
+        )
+    );
+}
