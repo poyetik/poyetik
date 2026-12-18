@@ -6,10 +6,10 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use super::{
-    Admitted, Arena, Bounded, Counts, Delivery, EventBudget, EventCapacity, EventOverflow,
-    EventReport, ITEM_BYTES, LARGEST_OFFERED, Limits, PastBudget, QUEUED_EVENT_BYTES,
-    QUEUED_EVENT_SIZE, Queued, Sizes, admit, cause_of, filled, limits_of, order, past, refused,
-    room_for, sizes,
+    Admitted, Arena, Bounded, Counts, Deferrals, Delivery, EventBudget, EventCapacity,
+    EventOverflow, EventReport, ITEM_BYTES, LARGEST_OFFERED, Limits, PastBudget,
+    QUEUED_EVENT_BYTES, QUEUED_EVENT_SIZE, Queued, Sizes, admit, cause_of, filled, limits_of,
+    order, past, refused, room_for, sizes,
 };
 use crate::host::Raw as _;
 use crate::{Binary64, Cause, DEFAULT_CEILING_BYTES, Sent};
@@ -239,7 +239,11 @@ fn admitted_in(
         arrivals: Vec::with_capacity(16),
         causes: Vec::with_capacity(16),
     };
-    let (mut later, mut next, mut carried) = (room(deferred), room(deferred), room(deferred));
+    let mut deferrals = Deferrals {
+        later: room(deferred),
+        next: room(deferred),
+        carried: room(deferred),
+    };
     let mut report = EventReport::default();
     let ((), operations) = alloc_counter::heap_operations_during(|| {
         admit(
@@ -249,7 +253,7 @@ fn admitted_in(
             counts,
             limits,
             &mut taken,
-            (&mut later, &mut next, &mut carried),
+            &mut deferrals,
             &mut report,
         );
     })
@@ -260,7 +264,8 @@ fn admitted_in(
             .iter()
             .map(|arrival| (arrival.offset(), arrival.value().raw()))
             .collect(),
-        carried
+        deferrals
+            .carried
             .as_slice()
             .iter()
             .map(|event| (event.frame, u64::from(event.deferrals)))

@@ -790,6 +790,7 @@ fn keeps_a_cause_for_each_event_of_a_box_s_ports_alone() {
         .events
         .as_ref()
         .expect("a plan of event cables")
+        .flow
         .admitted;
     let values: Vec<f64> = admitted
         .arrivals

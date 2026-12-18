@@ -627,13 +627,13 @@ const ITEM_BYTES: ItemBytes = ItemBytes {
 /// name for the field, the reservation's count and its check.
 pub(crate) type Lineage = (u32, u32);
 
-/// A frame's box events delivered so far and those deferred from it ([`Events::counts`]).
+/// A frame's box events delivered so far and those deferred from it ([`Flow::counts`]).
 pub(crate) type FrameCount = (u64, u64);
 
-/// The answers a box sent for one arrival ([`Events::answers`]).
+/// The answers a box sent for one arrival ([`Flow::answers`]).
 pub(crate) type AnswerCount = u16;
 
-/// The frame the last host event an inlet took acts at, if any ([`Events::taken`]).
+/// The frame the last host event an inlet took acts at, if any ([`Flow::taken`]).
 pub(crate) type LastHost = Option<u64>;
 
 /// The bytes per item of a delivery's buffers ([`ITEM_BYTES`]).
@@ -861,6 +861,19 @@ pub(crate) struct Admitted {
     pub(crate) causes: Vec<Lineage>,
 }
 
+/// The events a box's admission defers, each buffer by its name, so that no two of the three
+/// can be given to it swapped: each holds at most the backlog, the events deferred from one
+/// frame.
+#[derive(Debug)]
+pub(crate) struct Deferrals {
+    /// The events deferred within a block to the frame being admitted.
+    pub(crate) later: Bounded<Queued>,
+    /// The events deferred from the frame being admitted, swapped with `later` after it.
+    pub(crate) next: Bounded<Queued>,
+    /// The events deferred past the last block, into this one.
+    pub(crate) carried: Bounded<Queued>,
+}
+
 /// The limits a box's admission applies: a frame's capacity, the overflow, the longest
 /// deferral and the most events deferred from a frame, every box's together.
 #[derive(Debug, Clone, Copy)]
@@ -878,8 +891,8 @@ pub(crate) struct Limits {
 /// Admits the events `mine` of one box, sorted ([`order`]), over the frames `start..end` of a
 /// block, counting each frame's box events in `counts` (one per frame, shared by the boxes in
 /// execution order: the box events it delivered, and those deferred from it); the admitted
-/// go into `admitted`, the deferred past the block into `carried`, and `later` and `next` are
-/// the scratch of the events deferred within it. Every deferral, drop and overload is counted
+/// go into `admitted`, the deferred past the block into `buffers`' `carried`, and its `later` and
+/// `next` are the scratch of the events deferred within it. Every deferral, drop and overload is counted
 /// into `report`.
 ///
 /// The backlog bounds the events deferred from each frame, every box's together, so that an
@@ -896,13 +909,14 @@ pub(crate) fn admit(
     counts: &mut [(u64, u64)],
     limits: Limits,
     admitted: &mut Admitted,
-    (later, next, carried): (
-        &mut Bounded<Queued>,
-        &mut Bounded<Queued>,
-        &mut Bounded<Queued>,
-    ),
+    buffers: &mut Deferrals,
     report: &mut EventReport,
 ) {
+    let Deferrals {
+        later,
+        next,
+        carried,
+    } = buffers;
     admitted.arrivals.clear();
     admitted.causes.clear();
     later.clear();
@@ -1071,26 +1085,31 @@ impl EventBox {
 /// preallocated when the plan is built.
 #[derive(Debug)]
 pub(crate) struct Events {
+    /// The boxes of the plan in execution order: those that take or send events.
+    pub(crate) boxes: Vec<Option<EventBox>>,
+    /// Everything else, which a gathered box changes while it reads its own entry of
+    /// `boxes`: a borrow of each apart, so that the box is found once, where it is gathered.
+    pub(crate) flow: Flow,
+}
+
+/// A plan's delivery of events but its boxes: its limits, its report, and the buffers of a
+/// block, all preallocated when the plan is built.
+#[derive(Debug)]
+pub(crate) struct Flow {
     /// Its limits.
     pub(crate) limits: Limits,
     /// What it counted.
     pub(crate) report: EventReport,
-    /// The boxes of the plan in execution order: those that take or send events.
-    pub(crate) boxes: Vec<Option<EventBox>>,
     /// The block's arena of paths.
     pub(crate) arena: Arena,
     /// The last block's, from which the events deferred past it are copied.
     pub(crate) spare: Arena,
     /// The block's events not yet delivered.
     pub(crate) pending: Bounded<Queued>,
-    /// The events deferred past the last block, into this one.
-    pub(crate) carried: Bounded<Queued>,
     /// The scratch of a box's events, its deferrals and its admission.
     pub(crate) mine: Vec<Queued>,
-    /// The scratch of the events deferred within a block.
-    pub(crate) later: Bounded<Queued>,
-    /// The scratch of the events deferred within a block, swapped with `later`.
-    pub(crate) next: Bounded<Queued>,
+    /// The events deferred within a block and past it, each buffer by its name.
+    pub(crate) deferrals: Deferrals,
     /// A box's arrivals and their causes, its event inlets' alone.
     pub(crate) admitted: Admitted,
     /// A box's events into its parameters, split from its arrivals (decision 4, "Events into
@@ -1103,7 +1122,7 @@ pub(crate) struct Events {
     pub(crate) counts: Vec<FrameCount>,
     /// The room of a box's sends.
     pub(crate) room: Vec<Sent>,
-    /// The count of a box's answers per arrival.
+    /// The count of a box's answers per arrival, one per arrival of the box gathered last.
     pub(crate) answers: Vec<AnswerCount>,
     /// Each box and its place in execution order, sorted by box id.
     pub(crate) places: Vec<(crate::NodeId, u32)>,
@@ -1182,40 +1201,46 @@ impl Events {
         );
         let refusal = refused(reserved);
         Ok(Self {
-            limits,
-            report: EventReport {
-                past_budget: past(need, budget, u32::try_from(judged).unwrap_or(u32::MAX)),
-                ..EventReport::default()
-            },
             boxes,
-            arena: granted(grant, || Arena::with_room(arena)).map_err(&refusal)?,
-            spare: granted(grant, || Arena::with_room(arena)).map_err(&refusal)?,
-            pending: granted(grant, || Bounded::with_room(pool)).map_err(&refusal)?,
-            carried: granted(grant, || Bounded::with_room(backlog)).map_err(&refusal)?,
-            // Four buffers are bounded by the pool through a chain, never by a check: `mine`
-            // is filled only from `pending`, a `Bounded` of room `pool`; `admit` clears
-            // `later` before its loop, so the arrivals and their causes come only from `mine`,
-            // each event admitted once; and the events into parameters are split from the
-            // arrivals. Held by `fills_the_pool_bounded_buffers_to_the_pool_exactly_without_the_heap`.
-            // The buffers bounded by the backlog's counters, which no chain holds, are
-            // `Bounded`: a counting push costs a few instructions per event, measured, and
-            // these four take every event, so a type would cost them most.
-            mine: granted(grant, || room_for(pool)).map_err(&refusal)?,
-            later: granted(grant, || Bounded::with_room(backlog)).map_err(&refusal)?,
-            next: granted(grant, || Bounded::with_room(backlog)).map_err(&refusal)?,
-            admitted: Admitted {
-                arrivals: granted(grant, || room_for(pool)).map_err(&refusal)?,
-                causes: granted(grant, || room_for(pool)).map_err(&refusal)?,
+            flow: Flow {
+                limits,
+                report: EventReport {
+                    past_budget: past(need, budget, u32::try_from(judged).unwrap_or(u32::MAX)),
+                    ..EventReport::default()
+                },
+                arena: granted(grant, || Arena::with_room(arena)).map_err(&refusal)?,
+                spare: granted(grant, || Arena::with_room(arena)).map_err(&refusal)?,
+                pending: granted(grant, || Bounded::with_room(pool)).map_err(&refusal)?,
+                // Five buffers are bounded by the pool through a chain, never by a check:
+                // `mine` is filled only from `pending`, a `Bounded` of room `pool`; `admit`
+                // clears `later` before its loop, so the arrivals and their causes come only
+                // from `mine`, each event admitted once; the events into parameters are split
+                // from the arrivals; and the answers' counts are resized to the arrivals where
+                // a box is gathered, within the room `filled` gives them here. Held by
+                // `fills_the_pool_bounded_buffers_to_the_pool_exactly_without_the_heap`. The
+                // buffers bounded by the backlog's counters, which no chain holds, are
+                // `Bounded`: a counting push costs a few instructions per event, measured, and
+                // these take every event, so a type would cost them most.
+                mine: granted(grant, || room_for(pool)).map_err(&refusal)?,
+                deferrals: Deferrals {
+                    later: granted(grant, || Bounded::with_room(backlog)).map_err(&refusal)?,
+                    next: granted(grant, || Bounded::with_room(backlog)).map_err(&refusal)?,
+                    carried: granted(grant, || Bounded::with_room(backlog)).map_err(&refusal)?,
+                },
+                admitted: Admitted {
+                    arrivals: granted(grant, || room_for(pool)).map_err(&refusal)?,
+                    causes: granted(grant, || room_for(pool)).map_err(&refusal)?,
+                },
+                params: granted(grant, || room_for(pool)).map_err(&refusal)?,
+                granted: 0,
+                counts: granted(grant, || filled(frames, (0, 0))).map_err(&refusal)?,
+                room: granted(grant, || filled(room, Sent::UNWRITTEN)).map_err(&refusal)?,
+                answers: granted(grant, || filled(pool, 0)).map_err(&refusal)?,
+                places: Vec::new(),
+                taken: granted(grant, || filled(ports, None)).map_err(&refusal)?,
+                steps: granted(grant, || Bounded::with_room(depth)).map_err(&refusal)?,
+                reserved,
             },
-            params: granted(grant, || room_for(pool)).map_err(&refusal)?,
-            granted: 0,
-            counts: granted(grant, || filled(frames, (0, 0))).map_err(&refusal)?,
-            room: granted(grant, || filled(room, Sent::UNWRITTEN)).map_err(&refusal)?,
-            answers: granted(grant, || filled(pool, 0)).map_err(&refusal)?,
-            places: Vec::new(),
-            taken: granted(grant, || filled(ports, None)).map_err(&refusal)?,
-            steps: granted(grant, || Bounded::with_room(depth)).map_err(&refusal)?,
-            reserved,
         })
     }
 
@@ -1298,10 +1323,11 @@ impl Events {
     /// The place in execution order of the box `node`, if it takes or sends events.
     fn place_of(&self, node: crate::NodeId) -> Option<u32> {
         let found = self
+            .flow
             .places
             .binary_search_by_key(&node, |&(id, _)| id)
             .ok()?;
-        self.places.get(found).map(|&(_, place)| place)
+        self.flow.places.get(found).map(|&(_, place)| place)
     }
 
     /// Opens the block starting at `start`: the events deferred past the last block copied into
@@ -1313,18 +1339,18 @@ impl Events {
     /// line, so that a plan without events pays only the check that it has none.
     #[inline(never)]
     pub(crate) fn open(&mut self, (start, quantum): (u64, EventQuantum), events: &[HostEvent]) {
-        core::mem::swap(&mut self.arena, &mut self.spare);
-        self.arena.clear();
-        self.pending.clear();
-        self.counts.fill((0, 0));
-        let (arena, spare, steps) = (&mut self.arena, &self.spare, &mut self.steps);
-        for event in self.carried.drain() {
+        core::mem::swap(&mut self.flow.arena, &mut self.flow.spare);
+        self.flow.arena.clear();
+        self.flow.pending.clear();
+        self.flow.counts.fill((0, 0));
+        let (arena, spare, steps) = (&mut self.flow.arena, &self.flow.spare, &mut self.flow.steps);
+        for event in self.flow.deferrals.carried.drain() {
             // The pending room first, so that an event it cannot hold makes no path.
-            if !self.pending.push_with(|| {
+            if !self.flow.pending.push_with(|| {
                 let path = arena.copied(spare, event.path, steps)?;
                 Some(Queued { path, ..event })
             }) {
-                self.report.overloaded = self.report.overloaded.saturating_add(1);
+                self.flow.report.overloaded = self.flow.report.overloaded.saturating_add(1);
             }
         }
         let (mut frame, mut place, mut latest) = (start, 0_u32, 0_u64);
@@ -1349,7 +1375,7 @@ impl Events {
             let port = event_box
                 .and_then(|event_box| event_box.first.checked_add(usize::from(event.inlet)));
             let inlet = event.inlet;
-            let last = port.and_then(|port| self.taken.get_mut(port));
+            let last = port.and_then(|port| self.flow.taken.get_mut(port));
             // Its path made only once it is accepted, so that a refused event takes no room.
             match (to, last) {
                 // An inlet's first host event at its frame, frames taken in order.
@@ -1357,8 +1383,8 @@ impl Events {
                     // Its inlet's frame taken even if the arena or the pending room is full, an
                     // engine limit, so that what the quota refuses never depends on the room.
                     *last = Some(acting);
-                    let paths = &mut self.arena;
-                    if !self.pending.push_with(|| {
+                    let paths = &mut self.flow.arena;
+                    if !self.flow.pending.push_with(|| {
                         Some(Queued {
                             frame: acting,
                             value: event.value,
@@ -1369,14 +1395,14 @@ impl Events {
                             host: true,
                         })
                     }) {
-                        self.report.overloaded = self.report.overloaded.saturating_add(1);
+                        self.flow.report.overloaded = self.flow.report.overloaded.saturating_add(1);
                     } else if late {
                         // Late only when delivered: a refused or overloaded event is counted
                         // as such alone.
-                        self.report.late = self.report.late.saturating_add(1);
+                        self.flow.report.late = self.flow.report.late.saturating_add(1);
                     }
                 }
-                _ => self.report.refused = self.report.refused.saturating_add(1),
+                _ => self.flow.report.refused = self.flow.report.refused.saturating_add(1),
             }
         }
     }
@@ -1395,19 +1421,23 @@ impl Events {
         frames: usize,
     ) -> Option<Gathered<'_>> {
         let place = u32::try_from(index).unwrap_or(u32::MAX);
-        self.granted = self.gather(place, (start, Self::end_of(start, frames)), frames)?;
-        let ports = self
-            .boxes
-            .get(index)
-            .and_then(Option::as_ref)
-            .map_or(0, |event_box| event_box.spec.inlets().len());
-        let Admitted { arrivals, causes } = &mut self.admitted;
-        self.params.clear();
+        let Self { boxes, flow } = self;
+        // Found once, here: the gathered box carries it to its run and its routing.
+        let event_box = boxes.get(index)?.as_ref()?;
+        flow.granted = flow.gather(
+            event_box,
+            place,
+            (start, Self::end_of(start, frames)),
+            frames,
+        );
+        let ports = event_box.spec.inlets().len();
+        let Admitted { arrivals, causes } = &mut flow.admitted;
+        flow.params.clear();
         for arrival in arrivals
             .iter()
             .filter(|arrival| reach(ports, arrival.inlet()) == crate::Reach::Parameter)
         {
-            self.params.push(ParamEvent {
+            flow.params.push(ParamEvent {
                 place: usize::from(arrival.inlet()).saturating_sub(ports),
                 frame: start.saturating_add(u64::from(arrival.offset())),
                 value: arrival.value(),
@@ -1418,8 +1448,12 @@ impl Events {
             .map(|arrival| reach(ports, arrival.inlet()) == crate::Reach::Inlet);
         causes.retain(|_| ported.next().unwrap_or(true));
         arrivals.retain(|arrival| reach(ports, arrival.inlet()) == crate::Reach::Inlet);
+        // One count of answers per arrival, within the pool's room as the arrivals are.
+        flow.answers.clear();
+        flow.answers.resize(arrivals.len(), 0);
         Some(Gathered {
-            events: self,
+            event_box,
+            flow,
             place,
         })
     }
@@ -1427,131 +1461,6 @@ impl Events {
     /// The frame `frames` frames after `start`, the last one at most: a block's end.
     fn end_of(start: u64, frames: usize) -> u64 {
         u64::try_from(frames).map_or(u64::MAX, |frames| start.saturating_add(frames))
-    }
-
-    /// Gathers the events of the box at `place` for the block `start..end` of `frames` frames
-    /// and admits them: the room of its sends, none when it takes and sends no event.
-    fn gather(&mut self, place: u32, (start, end): (u64, u64), frames: usize) -> Option<usize> {
-        let event_box = self.boxes.get(usize::try_from(place).ok()?)?.as_ref()?;
-        self.mine.clear();
-        let mine = &mut self.mine;
-        self.pending.retain(|event| {
-            let ours = event.to == place;
-            if ours {
-                mine.push(*event);
-            }
-            !ours
-        });
-        let arena = &self.arena;
-        self.mine
-            .sort_unstable_by(|one, other| order(arena, one, other));
-        admit(
-            &self.arena,
-            &self.mine,
-            (start, end),
-            &mut self.counts,
-            self.limits,
-            &mut self.admitted,
-            (&mut self.later, &mut self.next, &mut self.carried),
-            &mut self.report,
-        );
-        // Within the room the plan reserved, from the same declarations.
-        let wanted = usize::from(event_box.declared.per_event)
-            .saturating_mul(self.admitted.arrivals.len())
-            .saturating_add(usize::from(event_box.declared.per_frame).saturating_mul(frames));
-        Some(wanted.min(self.room.len()))
-    }
-
-    /// Routes what the box at `place` sent in the block starting at `start`, `sent` saying
-    /// which send its outbox refused, if one did, how many it kept and how many it lost for
-    /// want of room, each counted as an overload: each kept one down every cable of its
-    /// outlet, to the box it reaches, under its cause's path.
-    fn route(
-        &mut self,
-        place: u32,
-        start: u64,
-        (refused, kept, lost): (Option<crate::Breach>, usize, usize),
-    ) {
-        // The box's cables by outlet: it takes or sends events, as its gathering found.
-        let event_box = self
-            .boxes
-            .get(usize::try_from(place).unwrap_or(usize::MAX))
-            .and_then(Option::as_ref);
-        let outlets = event_box.map_or(&[][..], |event_box| event_box.routes.as_slice());
-        if let Some((refusal, event_box)) = refused.zip(event_box) {
-            self.report.stopped = self.report.stopped.saturating_add(1);
-            let _first: &mut FirstStop = self.report.first_stop.get_or_insert(FirstStop {
-                node: event_box.node,
-                frame: start,
-                refusal,
-            });
-        }
-        self.report.overloaded = self
-            .report
-            .overloaded
-            .saturating_add(u64::try_from(lost).unwrap_or(u64::MAX));
-        // Each answer's place among its cause's, counted afresh for the block's arrivals
-        // alone, the only causes an answer names (the outbox refuses any other), so that the
-        // work follows the events, never the room reserved for them; each own send's
-        // among the box's own at its frame.
-        for count in self.answers.iter_mut().take(self.admitted.arrivals.len()) {
-            *count = 0;
-        }
-        let (mut frame, mut own) = (u64::MAX, 0_u32);
-        for sent in self.room.get(..kept).unwrap_or_default() {
-            let absolute = start.saturating_add(u64::from(sent.offset));
-            let (own_place, send) = match sent.cause {
-                Cause::Own => {
-                    let own_place = if absolute == frame { own } else { 0 };
-                    (frame, own) = (absolute, own_place.saturating_add(1));
-                    (own_place, 0)
-                }
-                Cause::Received(index) => {
-                    let send =
-                        self.answers
-                            .get_mut(crate::inbox::place(index))
-                            .map_or(0, |count| {
-                                let send = *count;
-                                *count = count.saturating_add(1);
-                                send
-                            });
-                    (0, u32::from(send))
-                }
-            };
-            // A send no cable carries makes no path and is lost to no one: nothing counted.
-            let routes = outlets
-                .get(usize::from(sent.outlet))
-                .map_or(&[][..], Vec::as_slice);
-            if routes.is_empty() {
-                continue;
-            }
-            let Some((cause, deferrals)) = cause_of(
-                &mut self.arena,
-                sent,
-                &self.admitted.causes,
-                (place, own_place),
-            ) else {
-                self.report.overloaded = self.report.overloaded.saturating_add(1);
-                continue;
-            };
-            for (cable, &(to, inlet)) in (0_u32..).zip(routes) {
-                // The pending room first, so that a send it cannot hold makes no path.
-                let arena = &mut self.arena;
-                if !self.pending.push_with(|| {
-                    Some(Queued {
-                        frame: absolute,
-                        value: sent.value,
-                        path: arena.sent(cause, send, cable)?,
-                        to,
-                        inlet,
-                        deferrals,
-                        host: false,
-                    })
-                }) {
-                    self.report.overloaded = self.report.overloaded.saturating_add(1);
-                }
-            }
-        }
     }
 }
 
@@ -1612,9 +1521,9 @@ pub(crate) fn delivery_of(
         return Ok(None);
     };
     let mut events = Events::of(boxes, limits, (frames, inlets), budget, grant)?;
-    events.report.capacity = capacity;
-    events.report.worst_case = worst;
-    events.places = places;
+    events.flow.report.capacity = capacity;
+    events.flow.report.worst_case = worst;
+    events.flow.places = places;
     Ok(Some(events))
 }
 
@@ -1763,15 +1672,140 @@ fn limits_of(delivery: Delivery, worst: u64, hz: u32) -> (u32, Limits) {
     )
 }
 
+impl Flow {
+    /// Gathers the events of `event_box`, at `place`, for the block `start..end` of `frames`
+    /// frames and admits them: the room of its sends.
+    fn gather(
+        &mut self,
+        event_box: &EventBox,
+        place: u32,
+        (start, end): (u64, u64),
+        frames: usize,
+    ) -> usize {
+        self.mine.clear();
+        let mine = &mut self.mine;
+        self.pending.retain(|event| {
+            let ours = event.to == place;
+            if ours {
+                mine.push(*event);
+            }
+            !ours
+        });
+        let arena = &self.arena;
+        self.mine
+            .sort_unstable_by(|one, other| order(arena, one, other));
+        admit(
+            &self.arena,
+            &self.mine,
+            (start, end),
+            &mut self.counts,
+            self.limits,
+            &mut self.admitted,
+            &mut self.deferrals,
+            &mut self.report,
+        );
+        // Within the room the plan reserved, from the same declarations.
+        let wanted = usize::from(event_box.declared.per_event)
+            .saturating_mul(self.admitted.arrivals.len())
+            .saturating_add(usize::from(event_box.declared.per_frame).saturating_mul(frames));
+        wanted.min(self.room.len())
+    }
+
+    /// Routes what `event_box`, at `place`, sent in the block starting at `start`, its `ledger`
+    /// saying which send its outbox refused, if one did, how many it kept and how many it lost
+    /// for want of room, each counted as an overload: each kept one down every cable of its
+    /// outlet, to the box it reaches, under its cause's path. The counts are read by name from
+    /// the ledger itself, so that no two of them can be passed swapped.
+    fn route(&mut self, event_box: &EventBox, place: u32, start: u64, ledger: &crate::Ledger) {
+        let (refused, kept, lost) = (ledger.refused(), ledger.kept(), ledger.lost());
+        // The box's cables by outlet.
+        let outlets = event_box.routes.as_slice();
+        if let Some(refusal) = refused {
+            self.report.stopped = self.report.stopped.saturating_add(1);
+            let _first: &mut FirstStop = self.report.first_stop.get_or_insert(FirstStop {
+                node: event_box.node,
+                frame: start,
+                refusal,
+            });
+        }
+        self.report.overloaded = self
+            .report
+            .overloaded
+            .saturating_add(u64::try_from(lost).unwrap_or(u64::MAX));
+        // Each answer's place among its cause's, counted afresh for the block's arrivals
+        // alone, the only causes an answer names (the outbox refuses any other), so that the
+        // work follows the events, never the room reserved for them; each own send's
+        // among the box's own at its frame.
+        self.answers.fill(0);
+        let (mut frame, mut own) = (u64::MAX, 0_u32);
+        for sent in self.room.get(..kept).unwrap_or_default() {
+            let absolute = start.saturating_add(u64::from(sent.offset));
+            let (own_place, send) = match sent.cause {
+                Cause::Own => {
+                    let own_place = if absolute == frame { own } else { 0 };
+                    (frame, own) = (absolute, own_place.saturating_add(1));
+                    (own_place, 0)
+                }
+                Cause::Received(index) => {
+                    let send =
+                        self.answers
+                            .get_mut(crate::inbox::place(index))
+                            .map_or(0, |count| {
+                                let send = *count;
+                                *count = count.saturating_add(1);
+                                send
+                            });
+                    (0, u32::from(send))
+                }
+            };
+            // A send no cable carries makes no path and is lost to no one: nothing counted.
+            let routes = outlets
+                .get(usize::from(sent.outlet))
+                .map_or(&[][..], Vec::as_slice);
+            if routes.is_empty() {
+                continue;
+            }
+            let Some((cause, deferrals)) = cause_of(
+                &mut self.arena,
+                sent,
+                &self.admitted.causes,
+                (place, own_place),
+            ) else {
+                self.report.overloaded = self.report.overloaded.saturating_add(1);
+                continue;
+            };
+            for (cable, &(to, inlet)) in (0_u32..).zip(routes) {
+                // The pending room first, so that a send it cannot hold makes no path.
+                let arena = &mut self.arena;
+                if !self.pending.push_with(|| {
+                    Some(Queued {
+                        frame: absolute,
+                        value: sent.value,
+                        path: arena.sent(cause, send, cable)?,
+                        to,
+                        inlet,
+                        deferrals,
+                        host: false,
+                    })
+                }) {
+                    self.report.overloaded = self.report.overloaded.saturating_add(1);
+                }
+            }
+        }
+    }
+}
+
 /// A box's events gathered and admitted for its block ([`Events::gather_block`]), until it
 /// runs: the only way to run a box through the delivery, consumed by its run, so that a box
 /// runs only once gathered, and only with its own events, its own room and its own place.
-/// Neither `Clone` nor `Copy`, its fields private: no other module can make one. Two scalars,
-/// which a call passes in registers.
+/// Neither `Clone` nor `Copy`, its fields private: no other module can make one. Three
+/// scalars, which a call passes in registers.
 #[derive(Debug)]
 pub(crate) struct Gathered<'events> {
-    /// The delivery that gathered the box, held until it runs.
-    events: &'events mut Events,
+    /// The box, found where it was gathered.
+    event_box: &'events EventBox,
+    /// The rest of the delivery that gathered the box, held until it runs.
+    flow: &'events mut Flow,
     /// The box's place in execution order.
     place: u32,
 }
@@ -1780,7 +1814,7 @@ impl Gathered<'_> {
     /// The box's events into its parameters, split from its arrivals: each its parameter's
     /// place, its absolute frame and its value, in delivery order.
     pub(crate) fn params(&self) -> &[ParamEvent] {
-        &self.events.params
+        &self.flow.params
     }
 
     /// Runs the box over the block from `start`: its events given to `body` with an outbox of
@@ -1793,34 +1827,28 @@ impl Gathered<'_> {
     ) {
         // No branch here, where each body is an instantiation of its own: the gathering and
         // the routing, which hold them, are not generic.
-        let Self { events, place } = self;
-        // Its box is an event box: gathered.
-        let event_box = events
-            .boxes
-            .get(usize::try_from(place).unwrap_or(usize::MAX))
-            .and_then(Option::as_ref);
-        let sent = event_box.map(|event_box| {
-            let arrivals = &events.admitted.arrivals;
-            let room = events.room.get_mut(..events.granted).unwrap_or_default();
-            let answered = arrivals.len().min(events.answers.len());
-            let answers = events.answers.get_mut(..answered).unwrap_or_default();
+        let Self {
+            event_box,
+            flow,
+            place,
+        } = self;
+        let ledger = {
+            let room = flow.room.get_mut(..flow.granted).unwrap_or_default();
             // What the box sent is read from the ledger the plan lent, never from the outbox
             // its body may have replaced.
             let mut ledger = crate::Ledger::default();
             let mut outbox = crate::Outbox::lent(
                 event_box.spec.outlets(),
                 event_box.declared,
-                arrivals.get(..answered).unwrap_or_default(),
+                &flow.admitted.arrivals,
                 room,
-                answers,
+                &mut flow.answers,
                 &mut ledger,
             );
-            body(arrivals, &mut outbox);
-            (ledger.refused(), ledger.kept(), ledger.lost())
-        });
-        for told in Option::into_iter(sent) {
-            events.route(place, start, told);
-        }
+            body(&flow.admitted.arrivals, &mut outbox);
+            ledger
+        };
+        flow.route(event_box, place, start, &ledger);
     }
 
     /// Runs the box `object` gathered for the block of `N` frames from `start` by its event

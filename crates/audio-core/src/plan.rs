@@ -924,7 +924,9 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     /// and at most that on a 32-bit one; the per-box tables of the plan's structure are apart.
     #[must_use]
     pub fn event_bytes(&self) -> u64 {
-        self.events.as_ref().map_or(0, |events| events.reserved)
+        self.events
+            .as_ref()
+            .map_or(0, |events| events.flow.reserved)
     }
 
     /// What the delivery of events counted since the plan was built, with the capacity it runs
@@ -937,7 +939,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
                 refused: self.unrouted,
                 ..EventReport::default()
             },
-            |events| events.report,
+            |events| events.flow.report,
         )
     }
 

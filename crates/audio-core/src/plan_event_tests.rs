@@ -688,6 +688,7 @@ fn chain_worst_case(count: u32) -> u64 {
     )
     .expect("a delivery in its budget")
     .expect("a delivery")
+    .flow
     .report
     .worst_case
 }
@@ -723,6 +724,7 @@ fn counts_a_parameter_s_events_once_never_as_heard() {
             )
             .expect("a delivery in its budget")
             .expect("a delivery")
+            .flow
             .report;
             (report.worst_case, report.capacity)
         };
@@ -953,8 +955,8 @@ fn delivery(
 fn overloads_what_sends_past_the_arena_s_room() {
     // Room for the host's event alone: its echo's path past it, and its two own events' roots.
     let mut plan = plan(Delivery::default());
-    delivery(&mut plan).arena = Arena::with_room(1).expect("a room");
-    delivery(&mut plan).spare = Arena::with_room(1).expect("a room");
+    delivery(&mut plan).flow.arena = Arena::with_room(1).expect("a room");
+    delivery(&mut plan).flow.spare = Arena::with_room(1).expect("a room");
     assert_eq!(
         render(&mut plan, &[], &[host(2, 1, 0, OWN)]).0,
         step_at(0.0, 0, 0.0)
@@ -967,7 +969,7 @@ fn makes_no_path_for_a_refused_host_event() {
     // Room for one path: a refused host event takes none of it, so the next one is kept.
     let mut plan = plan(Delivery::default());
     // The block's arena is the last one's spare.
-    delivery(&mut plan).spare = Arena::with_room(1).expect("a room");
+    delivery(&mut plan).flow.spare = Arena::with_room(1).expect("a room");
     let events = [host(2, 3, 0, 1.0), host(2, 1, 4, 1.0), host(2, 2, 0, 1.0)];
     assert_eq!(
         render(&mut plan, &[], &events).0,
@@ -982,7 +984,7 @@ fn overloads_a_host_event_past_the_arena_s_room_and_takes_its_inlet_s_frame() {
     // No room for a path: the first event lost as an overload, the second into the same
     // inlet at the same frame still refused by the quota, as were the first kept.
     let mut plan = plan(Delivery::default());
-    delivery(&mut plan).spare = Arena::with_room(0).expect("a room");
+    delivery(&mut plan).flow.spare = Arena::with_room(0).expect("a room");
     let events = [host(2, 1, 0, 1.0), host(2, 1, 0, 1.0)];
     assert_eq!(render(&mut plan, &[], &events).0, step_at(0.0, 2, 0.0));
     assert_eq!(
@@ -1010,7 +1012,7 @@ fn refuses_a_host_event_at_a_parameter_s_number() {
 fn overloads_what_sends_past_the_pending_room() {
     // Room for one pending event: the host's, then the echo; the two own past it.
     let mut plan = plan(Delivery::default());
-    delivery(&mut plan).pending = Bounded::with_room(1).expect("a room");
+    delivery(&mut plan).flow.pending = Bounded::with_room(1).expect("a room");
     assert_eq!(
         render(&mut plan, &[], &[host(2, 1, 0, OWN)]).0,
         step_at(0.0, 2, 1.0)
@@ -1018,7 +1020,7 @@ fn overloads_what_sends_past_the_pending_room() {
     assert_eq!(overflowed(&plan), (0, 0, 2));
     // No room at all: the host's event, which the quota accepts, an overload, an engine
     // limit, never refused as the host's fault.
-    delivery(&mut plan).pending = Bounded::with_room(0).expect("a room");
+    delivery(&mut plan).flow.pending = Bounded::with_room(0).expect("a room");
     let _rendered: (Vec<f64>, usize) = render(&mut plan, &[], &[host(0, 1, 0, 1.0)]);
     // The whole report (finding C50 of the deep review of the event delivery): the two
     // overloads of the first block kept, the host's event a third, never late as well.
@@ -1033,7 +1035,7 @@ fn overloads_what_a_box_sends_past_its_room_and_stops_it_not() {
     // Room for one send: the echo kept, the two own lost as overloads, the box not stopped,
     // so that its next answer goes through.
     let mut plan = plan(Delivery::default());
-    delivery(&mut plan).room = vec![Sent::UNWRITTEN; 1];
+    delivery(&mut plan).flow.room = vec![Sent::UNWRITTEN; 1];
     assert_eq!(
         render(&mut plan, &[], &[host(2, 1, 0, OWN)]).0,
         step_at(0.0, 2, 1.0)
@@ -1057,8 +1059,8 @@ fn overloads_what_it_carries_past_the_next_block_s_room() {
         let _rendered: (Vec<f64>, usize) = render(&mut plan, &[], &two(last));
         assert_eq!(overflowed(&plan), (1, 0, 0), "one carried");
         // The next block's arena is this one's spare.
-        delivery(&mut plan).spare = Arena::with_room(arena).expect("a room");
-        delivery(&mut plan).pending = Bounded::with_room(pending).expect("a room");
+        delivery(&mut plan).flow.spare = Arena::with_room(arena).expect("a room");
+        delivery(&mut plan).flow.pending = Bounded::with_room(pending).expect("a room");
         assert_eq!(
             render(&mut plan, &[], &[]).0,
             step_at(1.0, 0, 1.0),
@@ -1079,8 +1081,8 @@ fn place_of(plan: &Plan<Binary64, Box<dyn BoxInstance<Binary64>>>, id: u32) -> u
         .expect("a box of the plan")
 }
 
-/// The four buffers bounded by the pool through a chain (`Events::of`), `mine`, the arrivals,
-/// their causes and the events into parameters, each reach the pool exactly, never past it and
+/// The buffers bounded by the pool through a chain (`Events::of`), `mine`, the arrivals, their
+/// causes, the events into parameters and the answers' counts, each reach the pool exactly, never past it and
 /// without the heap, when the block's pending events fill their room, all to one box (finding
 /// C26 of the deep review of the event delivery, its option 2): host events into the tally's
 /// first event inlet, then into the inlet past its ports, a parameter's.
@@ -1093,21 +1095,30 @@ fn fills_the_pool_bounded_buffers_to_the_pool_exactly_without_the_heap() {
         let queue = delivery(&mut plan);
         let mut pool = 0_usize;
         let frames = u64::try_from(BLOCK_SIZE).expect("a block");
-        while queue.pending.has_room() {
-            let path = queue.arena.host(place).expect("an arena past the pool");
+        while queue.flow.pending.has_room() {
+            let path = queue
+                .flow
+                .arena
+                .host(place)
+                .expect("an arena past the pool");
             let frame = u64::try_from(pool)
                 .expect("a count")
                 .checked_rem(frames)
                 .unwrap_or(0);
-            assert!(queue.pending.push_with(|| Some(crate::delivery::Queued {
-                frame,
-                value: Binary64::new(1.0),
-                path,
-                to: place,
-                inlet,
-                deferrals: 0,
-                host: true,
-            })));
+            assert!(
+                queue
+                    .flow
+                    .pending
+                    .push_with(|| Some(crate::delivery::Queued {
+                        frame,
+                        value: Binary64::new(1.0),
+                        path,
+                        to: place,
+                        inlet,
+                        deferrals: 0,
+                        host: true,
+                    }))
+            );
             pool = pool.saturating_add(1);
         }
         let (gathered, operations) = alloc_counter::heap_operations_during(|| {
@@ -1120,13 +1131,14 @@ fn fills_the_pool_bounded_buffers_to_the_pool_exactly_without_the_heap() {
         let params = if into_params { pool } else { 0 };
         assert_eq!(
             (
-                queue.mine.len(),
-                queue.admitted.arrivals.len(),
-                queue.admitted.causes.len(),
-                queue.params.len(),
-                queue.report.overloaded,
+                queue.flow.mine.len(),
+                queue.flow.admitted.arrivals.len(),
+                queue.flow.admitted.causes.len(),
+                queue.flow.params.len(),
+                queue.flow.answers.len(),
+                queue.flow.report.overloaded,
             ),
-            (pool, arrivals, arrivals, params, 0),
+            (pool, arrivals, arrivals, params, arrivals, 0),
             "inlet {inlet}"
         );
         assert!(pool > BLOCK_SIZE, "a pool past one event a frame: {pool}");
@@ -1209,10 +1221,11 @@ fn delivers_a_host_event_at_the_frame_it_acts_at_on_the_quantum() {
 fn sink_paths(plan: &mut Plan<Binary64, Box<dyn BoxInstance<Binary64>>>) -> Vec<(u32, f64)> {
     let events = delivery(plan);
     events
+        .flow
         .admitted
         .causes
         .iter()
-        .zip(&events.admitted.arrivals)
+        .zip(&events.flow.admitted.arrivals)
         .map(|(&(path, _), arrival)| (path, arrival.value().raw()))
         .collect()
 }
@@ -1223,7 +1236,7 @@ fn ordered(
     first: u32,
     second: u32,
 ) -> core::cmp::Ordering {
-    delivery(plan).arena.order(first, second)
+    delivery(plan).flow.arena.order(first, second)
 }
 
 #[test]
@@ -1676,12 +1689,12 @@ fn by_frame_and_deferrals(
 }
 
 /// The kinds the totality law observes last in turn: the box whose block the delivery keeps
-/// sorted after the others ([`Events::mine`](crate::delivery::Events)).
+/// sorted after the others ([`Flow::mine`](crate::delivery::Flow)).
 const LASTS: [&str; 3] = ["sink~", "tally~", "hold~"];
 
 /// A patch drawn from `state`: two to five boxes among `metro~`, `hold~` and `tally~`, each
 /// cabled into the sink (the last box with events in execution order, so that the block it
-/// sorts last is the one [`Events::mine`](crate::delivery::Events) keeps) and at random into
+/// sorts last is the one [`Flow::mine`](crate::delivery::Flow) keeps) and at random into
 /// later ones, the sink read by the output; with up to twelve host events into their event
 /// inlets, unsorted, of distinct values, over 96 frames, and a capacity of one to three.
 fn drawn_patch(state: &mut Draws, last: &str) -> (Patch, Vec<HostEvent>, u32) {
@@ -1790,20 +1803,20 @@ fn compared<const N: usize>(
         let Some(delivery) = plan.events.as_ref() else {
             continue;
         };
-        for pair in delivery.mine.windows(2) {
+        for pair in delivery.flow.mine.windows(2) {
             if let [one, other] = pair {
                 seen.pairs = seen.pairs.saturating_add(1);
                 if one.frame == other.frame && one.deferrals == other.deferrals {
                     seen.by_path = seen.by_path.saturating_add(1);
                 }
-                if order(&delivery.arena, one, other) != core::cmp::Ordering::Less {
+                if order(&delivery.flow.arena, one, other) != core::cmp::Ordering::Less {
                     seen.tied = seen.tied.saturating_add(1);
                 }
             }
         }
         // What the box's admission gave it, in decision 4's order (finding C20 of the deep
         // review of the event delivery).
-        let admitted = &delivery.admitted;
+        let admitted = &delivery.flow.admitted;
         let keyed: Vec<(u32, u32, u32)> = admitted
             .arrivals
             .iter()
@@ -1815,7 +1828,7 @@ fn compared<const N: usize>(
                 let ordered = at
                     .cmp(&next_at)
                     .then(next_more.cmp(&more))
-                    .then_with(|| delivery.arena.order(path, next_path));
+                    .then_with(|| delivery.flow.arena.order(path, next_path));
                 if ordered != core::cmp::Ordering::Less {
                     seen.misordered = seen.misordered.saturating_add(1);
                 }
@@ -2236,7 +2249,7 @@ fn places_an_answer_among_its_cause_s_afresh_at_every_block() {
     for frame in [0, block] {
         let (_samples, given) = render(&mut plan, &[], &[host(frame, 1, 0, 1.0)]);
         assert_eq!(given, 1, "the host's event taken");
-        let arena = alloc::format!("{:?}", delivery(&mut plan).arena);
+        let arena = alloc::format!("{:?}", delivery(&mut plan).flow.arena);
         assert_eq!(
             arena.split(", room: ").next(),
             Some(first),
@@ -2604,7 +2617,7 @@ fn keeps_on_the_heap_exactly_the_bytes_it_reserves() {
             let events = events.expect("every room granted");
             assert_eq!(
                 u64::try_from(kept),
-                Ok(events.reserved),
+                Ok(events.flow.reserved),
                 "case {case}, {count} boxes, {} cables, at {frames} frames",
                 cables.len()
             );
@@ -2679,7 +2692,7 @@ fn refuses_each_reservation_the_allocator_refuses_by_the_delivery_s_bytes() {
     .expect("every reservation granted")
     .expect("a delivery");
     assert_eq!(
-        (built.reserved, asked),
+        (built.flow.reserved, asked),
         (48_776, 15),
         "each room asked once"
     );
