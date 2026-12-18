@@ -378,7 +378,7 @@ fn covered(steps: &[Step]) -> Vec<&'static str> {
 
 #[test]
 fn runs_the_gates_formatting_lints_and_coverage_control_alone_when_nothing_is_reached() {
-    let steps = light_steps(&BTreeSet::new(), &[]);
+    let steps = light_steps(&BTreeSet::new(), &[], false);
     let opening = crate::steps::opening_gates();
     let gates: Vec<Step> = crate::gates_steps()
         .into_iter()
@@ -456,7 +456,7 @@ fn runs_the_gates_formatting_lints_and_coverage_control_alone_when_nothing_is_re
 #[test]
 fn tests_documents_and_covers_the_reached_crates_of_each_workspace_alone() {
     let reached = BTreeSet::from(["xtask", "audio-core", "visual-gpu"]);
-    let steps = light_steps(&reached, &[]);
+    let steps = light_steps(&reached, &[], false);
     let lines = lines(&steps);
     for expected in [
         "cargo test --package audio-core --package xtask --locked -- --include-ignored",
@@ -489,7 +489,7 @@ fn tests_documents_and_covers_the_reached_crates_of_each_workspace_alone() {
 #[test]
 fn runs_no_mutation_testing_no_miri_and_no_conformance() {
     let every: BTreeSet<&str> = crate::RUST_CRATES.iter().map(|krate| krate.name).collect();
-    let steps = light_steps(&every, &PACKAGES);
+    let steps = light_steps(&every, &PACKAGES, false);
     for step in &steps {
         let line = command(step).map_or_else(|| format!("{:?}", step.action), crate::Cmd::line);
         assert!(!line.contains("mutants"), "{}: {line}", step.name);
@@ -531,7 +531,7 @@ fn runs_the_conformance_export_before_the_oracle_s_checks() {
         .copied()
         .filter(|package| package.dir == "tooling/oracle")
         .collect();
-    let steps = light_steps(&BTreeSet::new(), &oracle);
+    let steps = light_steps(&BTreeSet::new(), &oracle, false);
     let fresh = position(&steps, |step| {
         step.action
             == Action::FreshDirs(vec![
@@ -572,7 +572,7 @@ fn runs_the_conformance_export_before_the_oracle_s_checks() {
 #[test]
 fn builds_the_reached_crates_for_every_target_they_are_proven_on() {
     let builds = |reached: &[&str]| -> Vec<String> {
-        lines(&light_steps(&reached.iter().copied().collect(), &[]))
+        lines(&light_steps(&reached.iter().copied().collect(), &[], false))
             .into_iter()
             .filter(|line| line.starts_with("cargo build") || line.starts_with("cargo run"))
             .collect()
@@ -603,7 +603,7 @@ fn builds_the_reached_crates_for_every_target_they_are_proven_on() {
 
 #[test]
 fn proves_rustdoc_checks_the_codes_once_before_the_reached_crates_doc_tests() {
-    let steps = light_steps(&BTreeSet::from(["xtask", "visual-gpu"]), &[]);
+    let steps = light_steps(&BTreeSet::from(["xtask", "visual-gpu"]), &[], false);
     let controls: Vec<usize> = steps
         .iter()
         .enumerate()
@@ -624,14 +624,14 @@ fn proves_rustdoc_checks_the_codes_once_before_the_reached_crates_doc_tests() {
             .all(|control| doc_tests.iter().all(|doc| control < doc)),
         "{controls:?} {doc_tests:?}"
     );
-    let gpu_alone = light_steps(&BTreeSet::from(["visual-gpu"]), &[]);
+    let gpu_alone = light_steps(&BTreeSet::from(["visual-gpu"]), &[], false);
     let control = position(&gpu_alone, |step| step.action == Action::DocCodesChecked);
     let doc = position(&gpu_alone, |step| {
         command(step).is_some_and(|cmd| cmd.args.contains(&"--doc".to_owned()))
     });
     assert!(control < doc, "the GPU workspace's alone: {control} {doc}");
     assert!(
-        !light_steps(&BTreeSet::new(), &[])
+        !light_steps(&BTreeSet::new(), &[], false)
             .iter()
             .any(|step| step.action == Action::DocCodesChecked),
         "no doc test, no control"
@@ -645,7 +645,7 @@ fn requires_the_coverage_of_each_reached_package_after_its_checks() {
         .copied()
         .filter(|package| package.dir == "apps/roadmap")
         .collect();
-    let steps = light_steps(&BTreeSet::new(), &roadmap);
+    let steps = light_steps(&BTreeSet::new(), &roadmap, false);
     let gates: Vec<usize> = steps
         .iter()
         .enumerate()
@@ -671,7 +671,7 @@ fn requires_the_coverage_of_each_reached_package_after_its_checks() {
         "no gate reading a mutation report"
     );
     assert!(
-        !light_steps(&BTreeSet::new(), &[])
+        !light_steps(&BTreeSet::new(), &[], false)
             .iter()
             .any(|step| matches!(step.action, Action::TypeScriptCoverageGate(_))),
         "no package, no coverage gate"
@@ -706,7 +706,7 @@ fn runs_each_reached_package_s_checks_after_the_builds_it_reads() {
             .collect()
     };
     let playground = only("apps/playground");
-    let ran = pnpm(&light_steps(&BTreeSet::new(), &playground));
+    let ran = pnpm(&light_steps(&BTreeSet::new(), &playground, false));
     let at = |args: &str, dir: &str| {
         ran.iter()
             .position(|(known, at)| known == args && *at == dir)
@@ -736,7 +736,7 @@ fn runs_each_reached_package_s_checks_after_the_builds_it_reads() {
         checks.len(),
         "{ran:?}"
     );
-    let roadmap = pnpm(&light_steps(&BTreeSet::new(), &only("apps/roadmap")));
+    let roadmap = pnpm(&light_steps(&BTreeSet::new(), &only("apps/roadmap"), false));
     assert!(
         roadmap
             .iter()
@@ -812,7 +812,7 @@ fn selected(paths: &[&str]) -> (BTreeSet<&'static str>, Vec<&'static str>, Strin
         diff,
     );
     let mut out = Vec::new();
-    let (crates, packages) = super::light_selection(&mut fake, &mut out).expect("selected");
+    let (crates, packages, _wgsl) = super::light_selection(&mut fake, &mut out).expect("selected");
     (
         crates,
         packages.iter().map(|package| package.dir).collect(),
@@ -936,7 +936,7 @@ fn selected_files(
         }
     }
     let mut out = Vec::new();
-    let (crates, packages) = super::light_selection(&mut fake, &mut out).expect("selected");
+    let (crates, packages, _wgsl) = super::light_selection(&mut fake, &mut out).expect("selected");
     (
         crates,
         packages.iter().map(|package| package.dir).collect(),
@@ -1153,4 +1153,70 @@ fn reaches_as_before_when_a_package_version_commit_changes_anything_else() {
             "{path}: {said}"
         );
     }
+}
+
+/// Whether `steps` hold the full check's WGSL gate, once.
+fn runs_the_wgsl_gate(steps: &[Step]) -> bool {
+    let gates = steps
+        .iter()
+        .filter(|step| step.action == Action::WgslGate)
+        .count();
+    assert!(gates <= 1, "the WGSL gate run {gates} times");
+    gates == 1
+}
+
+#[test]
+fn runs_the_wgsl_gate_when_a_shader_or_the_wgsl_tools_change_and_only_then() {
+    // #24 step 309 (pass 4b of the fourth deep review of the WGSL proof suite's catch-up, its
+    // finding C4b-20): two seeds without a tier passed every gate the light check ran, and
+    // only a full check's WGSL gate would have refused them.
+    assert!(
+        runs_the_wgsl_gate(&light_steps(&BTreeSet::new(), &[], true)),
+        "a shader changed"
+    );
+    assert!(
+        !runs_the_wgsl_gate(&light_steps(&BTreeSet::from(["xtask"]), &[], false)),
+        "the control: neither"
+    );
+    let (_crates, _packages, said, wgsl) = selected_wgsl(&["crates/visual-gpu/src/square.wgsl"]);
+    assert_eq!(
+        (
+            wgsl,
+            said.contains("  crates/visual-gpu/src/square.wgsl changed: the WGSL gate runs\n")
+        ),
+        (true, true),
+        "a shader changed: {said}"
+    );
+    assert!(
+        !said.contains("no change reaches"),
+        "the WGSL gate is more than the gates, formatting and lints: {said}"
+    );
+    let (tools, _, reader, gate) = selected_wgsl(&["tooling/wgsl/wgsl-test/src/tier.rs"]);
+    assert_eq!(
+        (tools.contains("wgsl-test"), gate),
+        (true, true),
+        "the tier reader changed, which can refuse an unchanged shader: {reader}"
+    );
+    assert!(!selected_wgsl(&["README.md"]).3, "the control: neither");
+}
+
+/// [`selected`], and whether the light check runs the WGSL gate.
+fn selected_wgsl(paths: &[&str]) -> (BTreeSet<&'static str>, Vec<&'static str>, String, bool) {
+    let mut fake = crate::tests::passing();
+    let diff: String = paths
+        .iter()
+        .map(|path| crate::tests::one_line_change(path))
+        .collect();
+    let _diff = fake.files.insert(
+        crate::tests::diff_since(crate::tests::MAIN_BASE.1.trim()),
+        diff,
+    );
+    let mut out = Vec::new();
+    let (crates, packages, wgsl) = super::light_selection(&mut fake, &mut out).expect("selected");
+    (
+        crates,
+        packages.iter().map(|package| package.dir).collect(),
+        String::from_utf8(out).expect("UTF-8"),
+        wgsl,
+    )
 }

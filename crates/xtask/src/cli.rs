@@ -68,9 +68,10 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         tests and coverage of the crates the tracked files changed
                         since the merge base with origin/main, else main, reach, and
                         of every crate depending on them, and the checks and
-                        coverage of the TypeScript packages they reach; no mutation
-                        testing, which a pull request's full CI run proves before
-                        main; stopping at the first failure
+                        coverage of the TypeScript packages they reach, and the WGSL
+                        gate when a shader or the WGSL tools changed; no mutation
+                        testing and no fuzzing, which a pull request's full CI run
+                        proves before main; stopping at the first failure
   list [--full]         list the checks of `check` (or `check --full`), in order; with
                         --full --parts, the parts of `check --full`
   mutants <target>      run every mutant of one target: a crate (its name), a Rust file
@@ -844,9 +845,9 @@ impl Task {
 fn light(runner: &mut dyn Runner, out: &mut dyn Write) -> Result<(), Failure> {
     run_steps(&opening_gates(), runner, out)
         .and_then(|()| light_selection(runner, out))
-        .and_then(|(crates, packages)| {
+        .and_then(|(crates, packages, wgsl)| {
             run_steps_then(
-                &light_steps(&crates, &packages),
+                &light_steps(&crates, &packages, wgsl),
                 runner,
                 out,
                 OnFailure::Stop,

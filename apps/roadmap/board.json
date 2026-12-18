@@ -1880,7 +1880,7 @@
         },
         {
           "title": "The light check runs the WGSL gate (wgsl-test validate over every tracked shader) when a .wgsl file or the WGSL tools change, so that the pre-push hook refuses a shader naga does not validate, where today only a default or full check does: the light check keeps only the static gates, and the WGSL gate, which runs a built binary, is not one; the light check's doc names the fuzzing it leaves out",
-          "done": false
+          "done": true
         },
         {
           "title": "visual-gpu's usage hint followed by a binary test from a subdirectory of a repository whose path holds a space and a quote, as its check hints are",

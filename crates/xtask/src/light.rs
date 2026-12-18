@@ -8,9 +8,9 @@
 //! tests with each `compile_fail` code checked, and their coverage; and, for the TypeScript
 //! packages they reach ([`reached_packages`]), every setup they need (the builds they read,
 //! the conformance export), their checks, and their coverage with every source measured or
-//! reviewed. It runs no mutation testing, Rust or TypeScript, no Miri, no conformance, no
-//! fused build and no GPU time benchmark: a pull request's full CI run proves them before
-//! `main`. So a green light check proves the changed parts' static checks, builds, tests and
+//! reviewed; and the WGSL gate when a shader or the WGSL tools changed. It runs no mutation
+//! testing, Rust or TypeScript, no Miri, no conformance, no fused build, no GPU time benchmark
+//! and no fuzzing of the WGSL tools: a pull request's full CI run proves them before `main`. So a green light check proves the changed parts' static checks, builds, tests and
 //! coverage, and **no mutant**.
 //!
 //! It selects crates by `--package`, so cargo unifies their features over the selection,
@@ -45,9 +45,10 @@ use crate::{
         Action, Cmd, Failure, Step, checked_doc_tests, full_order, gates_steps, opening_gates,
         safe_message, tests_step, tree_recorded_step, tree_unchanged_step,
     },
+    wgsl::SHADERS,
     workspace::{
-        CargoWorkspace, Mode, PACKAGES, Package, RUST_CRATES, WASM_PACKAGES, pathspec_matches,
-        ts_sources,
+        ApartWorkspace, CargoWorkspace, Mode, PACKAGES, Package, RUST_CRATES, WASM_PACKAGES,
+        pathspec_matches, ts_sources,
     },
 };
 
@@ -278,7 +279,9 @@ pub(crate) fn package_uses(
 
 /// The crates and packages the changes since the merge base with `main` reach
 /// ([`reached_crates`], [`reached_packages`]), each said on `out` with the path that reaches
-/// it, or that none is. The changes are those of the working tree against the base,
+/// it, or that none is; and whether the WGSL gate runs: a tracked `.wgsl` file changed, each
+/// said, or a crate of the WGSL tools workspace is reached, whose reader can refuse a shader
+/// unchanged. The changes are those of the working tree against the base,
 /// committed or not, of tracked files (`changes::changed_since`): the pre-push hook checks
 /// committed work only, refusing anything else first.
 ///
@@ -289,7 +292,7 @@ pub(crate) fn package_uses(
 pub(crate) fn light_selection(
     runner: &mut dyn Runner,
     out: &mut dyn Write,
-) -> Result<(BTreeSet<&'static str>, Vec<Package>), Failure> {
+) -> Result<(BTreeSet<&'static str>, Vec<Package>, bool), Failure> {
     let (base, against) = main_base(runner, "the changes of the light check")?;
     let changed = changed_since(runner, &base)?;
     let builds = crate_builds(&crates_metadata(runner)?)?;
@@ -321,7 +324,24 @@ pub(crate) fn light_selection(
     for (package, why) in &packages {
         say(out, &safe_message(&format!("  {}: {why}", package.dir)))?;
     }
-    if crates.is_empty() && packages.is_empty() {
+    // A shader changed, or the tools that read one, which can refuse a shader unchanged (a
+    // tier reader made stricter): the WGSL gate runs.
+    let shaders: Vec<&String> = changed
+        .iter()
+        .filter(|path| pathspec_matches(SHADERS, path))
+        .collect();
+    for path in &shaders {
+        say(
+            out,
+            &safe_message(&format!("  {path} changed: the WGSL gate runs")),
+        )?;
+    }
+    let wgsl = !shaders.is_empty()
+        || RUST_CRATES.iter().any(|krate| {
+            krate.workspace == CargoWorkspace::Apart(ApartWorkspace::Wgsl)
+                && crates.contains_key(krate.name)
+        });
+    if crates.is_empty() && packages.is_empty() && !wgsl {
         say(
             out,
             "  no change reaches a crate or a package: the gates, formatting and lints only",
@@ -330,6 +350,7 @@ pub(crate) fn light_selection(
     Ok((
         crates.into_keys().collect(),
         packages.into_iter().map(|(package, _)| package).collect(),
+        wgsl,
     ))
 }
 
@@ -337,7 +358,8 @@ pub(crate) fn light_selection(
 /// tree recorded; the static gates ([`gates_steps`], but the opening gates, which the light
 /// check ran first); the formatting and lints of each workspace; the builds of the full
 /// check's Rust part that build a crate of `crates` (the libraries for each portability
-/// target, the native code for each architecture); for the crates of each workspace in
+/// target, the native code for each architecture); the WGSL gate when `wgsl`
+/// ([`Action::WgslGate`]); for the crates of each workspace in
 /// `crates`, their tests ([`tests_step`] narrowed to them), then, after the proof
 /// that rustdoc checks the error codes ([`Action::DocCodesChecked`]), their doc tests with
 /// each `compile_fail` code checked; the coverage of `crates`; the JavaScript setup and every
@@ -345,7 +367,7 @@ pub(crate) fn light_selection(
 /// and their coverage, every source measured or reviewed ([`Action::TypeScriptCoverageGate`]);
 /// the tree unchanged.
 #[must_use]
-pub(crate) fn light_steps(crates: &BTreeSet<&str>, packages: &[Package]) -> Vec<Step> {
+pub(crate) fn light_steps(crates: &BTreeSet<&str>, packages: &[Package], wgsl: bool) -> Vec<Step> {
     let full = full_order(Mode::Full {
         jobs: core::num::NonZeroUsize::MIN,
     });
@@ -371,6 +393,15 @@ pub(crate) fn light_steps(crates: &BTreeSet<&str>, packages: &[Package]) -> Vec<
             })
             .map(|(_, step)| step.clone()),
     );
+    // The WGSL gate, which builds and runs wgsl-test, so that no static gate holds it: the
+    // full check's step.
+    if wgsl {
+        steps.extend(
+            full.iter()
+                .filter(|(_, step)| step.action == Action::WgslGate)
+                .map(|(_, step)| step.clone()),
+        );
+    }
     let mut codes_checked = false;
     for workspace in CargoWorkspace::ALL {
         let names: Vec<&str> = RUST_CRATES

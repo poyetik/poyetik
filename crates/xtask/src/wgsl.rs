@@ -111,6 +111,10 @@ pub fn wgsl_command(files: &[&str]) -> Cmd {
     Cmd::new("cargo", &args, Dir::Root)
 }
 
+/// The git pathspec of the WGSL shaders: every tracked `.wgsl` file, which the WGSL gate
+/// validates and whose change makes the light check run it.
+pub(crate) const SHADERS: &str = "*.wgsl";
+
 /// Checks every tracked WGSL shader (`*.wgsl`).
 ///
 /// The shaders but [`INVALID_SHADERS`] are validated together ([`wgsl_command`]), each
@@ -131,7 +135,7 @@ pub fn wgsl_command(files: &[&str]) -> Cmd {
 /// Returns why the shaders cannot be listed, the failure of the validation of the valid
 /// ones, and each invalid fixture untracked, accepted or refused otherwise.
 pub fn wgsl_gate(runner: &mut dyn Runner) -> Result<(), Failure> {
-    let tracked = list_tracked(runner, &["*.wgsl"], "the WGSL shaders")?;
+    let tracked = list_tracked(runner, &[SHADERS], "the WGSL shaders")?;
     let valid: Vec<&str> = tracked
         .iter()
         .map(String::as_str)
