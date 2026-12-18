@@ -1462,6 +1462,54 @@ fn reads_a_denied_breaking_phrasing_as_no_claim() {
 }
 
 #[test]
+fn reads_a_denial_through_emphasis_and_its_own_words_only() {
+    // A denial in emphasis was refused, a denial whose words a code span parted was read,
+    // a `t` with no apostrophe was read as one, and the compatibility path still read a
+    // denial across punctuation.
+    let refused = failed(
+        "the breaking entries of the changelog: CHANGELOG.md:5: a breaking entry opens \
+         `- **Breaking:**` or `- **Breaking (<part>):**`, the forms the gates of breaking \
+         changes read",
+    );
+    for entry in [
+        "- `x` changed, which is *not* a breaking change.",
+        "- `x` changed, which is _not_ a breaking change.",
+        "- `x` changed, which is **not** a breaking change.",
+        "- `x` changed, which is not *a breaking change*.",
+        "- `x` changed, which is no _longer_ a breaking change.",
+        "- `x` changed, which isn\u{2019}t a breaking change.",
+        "- `x` returns `Result`, not `Plan`: backward compatible for callers.",
+    ] {
+        assert_eq!(
+            crate::breaking_spellings_gate(&unreleased_with(&format!("{entry}\n"))),
+            Ok(()),
+            "{entry}"
+        );
+    }
+    for entry in [
+        "- `x` changed, which is *not*: a breaking change.",
+        "- `x` changed, which is no `y` longer a breaking change.",
+        "- `x` changed, which is no, longer a breaking change.",
+        "- `x` changed over T a breaking change.",
+        "- `x` changed, which is not backward compatible.",
+        "- `x` changed, which is *not* backward compatible.",
+        "- `x` changed, which isn\u{2019}t backward-compatible.",
+        "- `x` changed, which is no longer backwards compatible.",
+    ] {
+        let rewrapped = crate::tests::rewraps("CHANGELOG.md", entry)
+            .into_iter()
+            .filter(|text| !text.starts_with("-\n"));
+        for text in core::iter::once(entry.to_owned()).chain(rewrapped) {
+            assert_eq!(
+                crate::breaking_spellings_gate(&unreleased_with(&format!("{text}\n"))),
+                refused,
+                "{text:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn refuses_every_line_of_unreleased_its_gates_do_not_read() {
     let refused = |lines: &[u8]| {
         let problems: Vec<String> = lines

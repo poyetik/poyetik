@@ -703,10 +703,10 @@ pub(crate) const NOT_COMPATIBLE: [&[&str]; 4] = [
 ];
 
 /// The words that deny a compatibility of [`NOT_COMPATIBLE`], or a phrasing of
-/// [`BREAKING_PHRASES`] they come right before, whitespace alone between: "not", "no
-/// longer", and the `t` an apostrophe, straight or typographic, splits off "n't" ("isn't",
-/// "is no longer", "is not"). A denial a comma, a colon or a code span parts from the
-/// phrasing denies nothing: "is not, however, a breaking change" claims one.
+/// [`BREAKING_PHRASES`] they come right before: "not", "no longer", and the `t` an
+/// apostrophe, straight or typographic, splits off "n't" ("isn't", "is no longer", "is
+/// not"). What may part a denial from the phrasing, and its words from each other, is
+/// [`says_it_breaks`]' rule.
 pub(crate) const DENIALS: [&[&str]; 3] = [&["not"], &["no", "longer"], &["t"]];
 
 /// What [`unquoted`] leaves in place of a code span or a quotation: neither a word nor a
@@ -765,10 +765,15 @@ fn unpaired(entry: &str) -> bool {
 /// [`unquoted`] keeps), in lower case and across the lines it is wrapped on (a word holds
 /// letters, digits, `-` and `_`, so that a name such as `breaking_names_gate` is one word,
 /// its emphasis `_` dropped at its ends), hold a phrasing of [`BREAKING_PHRASES`] that no
-/// one of [`DENIALS`] comes right before, whitespace alone between them, line breaks
-/// included ("is not a breaking change" claims nothing; "is not, however, a breaking
-/// change" and "not `Plan`: a breaking change" claim one), or one of [`DENIALS`] then one of
-/// [`NOT_COMPATIBLE`].
+/// one of [`DENIALS`] comes right before, or one of [`NOT_COMPATIBLE`] that one comes right
+/// before.
+///
+/// A denial comes right before a phrasing when only whitespace, line breaks included, and
+/// emphasis (`*`, `_`) part its words from each other and from the phrasing, and its `t`
+/// follows an apostrophe alone, straight or typographic: "is not a breaking change", "is
+/// *not* a breaking change" and "isn't a breaking change" claim nothing; "is not, however,
+/// a breaking change", "not `Plan`: a breaking change" and "no `x` longer a breaking
+/// change" claim one, as do "is not backward compatible" and "isn't backward-compatible".
 fn says_it_breaks(entry: &str) -> bool {
     let lower = unquoted(entry).to_ascii_lowercase();
     // Each word with where it starts and ends in `lower`.
@@ -796,23 +801,31 @@ fn says_it_breaks(entry: &str) -> bool {
         })
         .collect();
     let words: Vec<&str> = located.iter().map(|(word, _, _)| *word).collect();
-    let holds = |phrase: &[&str]| words.windows(phrase.len()).any(|run| run == phrase);
-    // Whether whitespace alone stands between the word at `at` and the one before it.
-    let joined = |at: usize| {
+    // What stands between the word at `at` and the one before it.
+    let gap = |at: usize| {
         at.checked_sub(1)
             .and_then(|before| located.get(before))
             .zip(located.get(at))
             .and_then(|((_, _, end), (_, begin, _))| lower.get(*end..*begin))
-            .is_some_and(|gap| gap.chars().all(char::is_whitespace))
     };
-    // Whether one of DENIALS ends right before the word at `at`, whitespace alone between.
+    // Whether only whitespace and emphasis stand there.
+    let blank = |at: usize| {
+        gap(at).is_some_and(|between| {
+            between
+                .chars()
+                .all(|character| character.is_whitespace() || matches!(character, '*' | '_'))
+        })
+    };
+    // Whether one of DENIALS comes right before the word at `at`, by the rule of the doc.
     let denied = |at: usize| {
-        joined(at)
-            && DENIALS.iter().any(|denial| {
-                at.checked_sub(denial.len())
-                    .and_then(|from| words.get(from..at))
-                    .is_some_and(|before| before == *denial)
+        DENIALS.iter().any(|denial| {
+            at.checked_sub(denial.len()).is_some_and(|from| {
+                words.get(from..at).is_some_and(|before| before == *denial)
+                    && (from.saturating_add(1)..=at).all(blank)
+                    && (*denial != ["t"]
+                        || gap(from).is_some_and(|mark| ["'", "\u{2019}"].contains(&mark)))
             })
+        })
     };
     // A phrasing of BREAKING_PHRASES no denial comes right before: "not a breaking change"
     // claims nothing.
@@ -822,12 +835,15 @@ fn says_it_breaks(entry: &str) -> bool {
             .enumerate()
             .any(|(at, run)| run == phrase && !denied(at))
     };
+    // A compatibility of NOT_COMPATIBLE a denial comes right before.
+    let incompatible = |phrase: &[&str]| {
+        words
+            .windows(phrase.len())
+            .enumerate()
+            .any(|(at, run)| run == phrase && denied(at))
+    };
     BREAKING_PHRASES.iter().any(|phrase| claims(phrase))
-        || DENIALS.iter().any(|denial| {
-            NOT_COMPATIBLE
-                .iter()
-                .any(|phrase| holds(&[*denial, phrase].concat()))
-        })
+        || NOT_COMPATIBLE.iter().any(|phrase| incompatible(phrase))
 }
 
 /// Checks that every entry of `[Unreleased]` that says it breaks opens in one of the two
