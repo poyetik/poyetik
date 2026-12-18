@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use super::to_binary32;
 use crate::host::{Delivered, Raw};
-use crate::tests::{hann_sums_bounds, larger};
+use crate::tests::{frames_of_duration, hann_sums_bounds, larger, longest_window, rates};
 use crate::{AlgorithmVersion, ObjectSpec, ParamSpec, ParamValues, Spec};
 use crate::{
     ArithmeticMode, ArithmeticOption, BLOCK_SIZE, Binary32, Binary64, Block, Create, Driven,
@@ -1425,6 +1425,14 @@ fn derives_the_limiter_margin_from_the_window() {
         [1_usize, 4, 72, 1_920],
         "the windows"
     );
+    assert!(
+        roundings
+            .iter()
+            .map(frames_of)
+            .any(|frames| frames == longest_window()),
+        "the vectors reach the longest window, {}",
+        longest_window()
+    );
     for vector in roundings {
         let frames = frames_of(vector);
         // In units of 2^-53, an integer, so that no decimal is parsed.
@@ -1725,14 +1733,15 @@ fn keeps_no_value_below_the_least_and_says_where_it_lies() {
 #[test]
 fn turns_no_phasor_part_below_two_to_the_minus_55_up_to_the_longest_window() {
     // The least factors of the limiter's control path (`spec/measurements.md`, "The
-    // true-peak limiter", step 7): every part of every phasor a window of up to 1,920 frames
-    // (5 ms at 384 kHz, the longest) turns, its step's included (one step of the window), is
+    // true-peak limiter", step 7): every part of every phasor a window of up to the longest
+    // ([`longest_window`], the largest maximum lookahead at the highest rate) turns, its step's included (one step of the window), is
     // zero or at least `2^-55` in magnitude, the nearest a computed angle comes to a quarter
     // or a half turn, and neither part of a step is zero; and the least Hann weight of the
-    // longest window,
-    // `(1 - cos(2π / 1,921)) / 1,921`, computed apart, is above `2^-29`.
+    // longest window `L`, `(1 - cos(2π / (L + 1))) / (L + 1)`, computed apart, is above
+    // `2^-29`.
     let least = libm::exp2(-55.0_f64);
-    for length in 1..=1_920 {
+    let longest = longest_window();
+    for length in 1..=longest {
         for steps in 1..=length {
             let (cos, sin) = super::limiter::turned(steps, length);
             // The bits of `libm`'s cosine and sine of the angle computed in plain binary64,
@@ -1760,7 +1769,7 @@ fn turns_no_phasor_part_below_two_to_the_minus_55_up_to_the_longest_window() {
             }
         }
     }
-    let span = 1_921.0_f64;
+    let span = f64::from(u32::try_from(longest + 1).expect("small"));
     let weight = (1.0_f64 - libm::cos(core::f64::consts::TAU / span)) / span;
     assert!(weight > libm::exp2(-29.0_f64), "{weight:e}");
 }
@@ -1768,6 +1777,7 @@ fn turns_no_phasor_part_below_two_to_the_minus_55_up_to_the_longest_window() {
 #[test]
 fn counts_the_frames_of_a_release_to_zero() {
     use super::limiter::{keep, rest_frames, step};
+    use crate::Setting;
     // `71 / share` rounded to the nearest, plus 2, written apart; none for no share.
     assert_eq!(rest_frames(super::Binary64(0.5_f64)), 144, "142 and 2");
     assert_eq!(
@@ -1780,16 +1790,44 @@ fn counts_the_frames_of_a_release_to_zero() {
         u64::MAX,
         "no share: never"
     );
-    // At the shortest release at the lowest rate (10 ms at 8 kHz) and the longest at the
-    // highest (1,000 ms at 384 kHz), a slow stage and a fast stage at the same share, from the
-    // largest value a stage holds, `1 + 2^-30` (`spec/measurements.md`, "The true-peak
-    // limiter", step 2), reach zero within those frames less twice the longest maximum
-    // lookahead there (5 ms: 40 and 1,920 frames, counted apart), the frames a hold and a
-    // window's released reductions outlast a need, the slack the rest's count leaves (step 6);
-    // and not within nine tenths of them (the count is not loose by more).
-    for (release, hz, maximum) in [(10.0_f64, 8_000_u32, 40_u64), (1_000.0_f64, 384_000, 1_920)] {
+    // The premise of step 6's slack (`spec/measurements.md`, "The true-peak limiter"), at
+    // every rate of the matrix, from the settings' ranges (the domain, read from the code on
+    // purpose; the decay below is the test's own): `(2M - 1.5)c < 1` and
+    // `(K - 2M)(c - 5u) > ln((1 + 2^-30)·2^100)`, `M` the largest maximum lookahead in frames
+    // (counted apart), `c = 1 - exp(-1/f)` the share of the shortest release, `f` its frames,
+    // computed apart, `K` the rest's count and `u = 2^-53`. A maximum lookahead widened to
+    // 10 ms against a 10 ms release breaks the first.
+    let unit = libm::exp2(-53.0_f64);
+    let needed = libm::log((1.0_f64 + libm::exp2(-30.0_f64)) * libm::exp2(100.0_f64));
+    let (shortest, longest) = Setting::Release.range();
+    let (_, most) = Setting::MaximumLookahead.range();
+    for rate in rates() {
+        let hz = rate.hz();
+        let maximum =
+            f64::from(u32::try_from(frames_of_duration(most.raw(), rate)).expect("small"));
+        let release = f64::from(hz) * shortest.raw() / 1_000.0_f64;
+        let share = 1.0_f64 - libm::exp(-1.0_f64 / release);
+        let product = (2.0_f64 * maximum - 1.5_f64) * share;
+        assert!(product < 1.0_f64, "{hz} Hz: (2M - 1.5)c = {product}");
+        let count = rest_frames(step(keep(shortest, rate)));
+        let count = f64::from(u32::try_from(count).expect("a count"));
+        let slack = (count - 2.0_f64 * maximum) * (share - 5.0_f64 * unit);
+        assert!(
+            slack > needed,
+            "{hz} Hz: n(c - 5u) = {slack} against {needed}"
+        );
+    }
+    // At the shortest release at the lowest rate and the longest at the highest (from the
+    // ranges: 10 ms at 8 kHz and 1,000 ms at 384 kHz today), a slow stage and a fast stage at
+    // the same share, from the largest value a stage holds, `1 + 2^-30` (step 2), reach zero
+    // within those frames less twice the largest maximum lookahead there (5 ms today, its
+    // frames counted apart), the frames a hold and a window's released reductions outlast a
+    // need, the slack the rest's count leaves (step 6); and not within nine tenths of them
+    // (the count is not loose by more).
+    for (release, hz) in [(shortest, SampleRate::MIN), (longest, SampleRate::MAX)] {
         let rate = SampleRate::new(hz).expect("a rate");
-        let kept = keep(super::Binary64(release), rate);
+        let maximum = u64::try_from(frames_of_duration(most.raw(), rate)).expect("small");
+        let kept = keep(release, rate);
         let share = step(kept);
         let frames = rest_frames(share) - 2 * maximum;
         let largest = super::Kept(super::Binary64(1.0_f64 + libm::exp2(-30.0_f64)));
@@ -1800,14 +1838,14 @@ fn counts_the_frames_of_a_release_to_zero() {
             if frame == frames * 9 / 10 {
                 assert!(
                     slow.0.0 > 0.0_f64 && fast.0.0 > 0.0_f64,
-                    "{release} ms at {hz} Hz: not zero at {frame}"
+                    "{release:?} at {hz} Hz: not zero at {frame}"
                 );
             }
         }
         assert_eq!(
             (slow.0.0.to_bits(), fast.0.0.to_bits()),
             (0, 0),
-            "{release} ms at {hz} Hz: zero within {frames} frames"
+            "{release:?} at {hz} Hz: zero within {frames} frames"
         );
     }
 }

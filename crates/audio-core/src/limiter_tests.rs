@@ -8,7 +8,9 @@ use super::{LimiterError, LimiterSettings, Setting, TruePeakLimiter};
 use crate::LimiterMode;
 use crate::host::Raw;
 use crate::math::{Kept, Share};
-use crate::tests::{exact_steady, larger, margin_of, rates};
+use crate::tests::{
+    exact_steady, frames_of_duration, larger, longest_window, margin_of, rates, shortest_window,
+};
 use crate::{BLOCK_SIZE, Binary32, Binary64, Block, Sample, SampleRate};
 
 /// 10^(-1/20), the default ceiling of -1 dBTP as an amplitude, computed apart: a value of
@@ -90,6 +92,14 @@ const DETECTORS: [super::Detector; 3] = [
     super::Detector::Standard,
     super::Detector::Mastering,
 ];
+
+/// The maximum lookaheads the rest laws run at, in milliseconds: both ends of the maximum
+/// lookahead's range (0.5 and 5 ms today), read from the code so that a widened range is
+/// proven at its new end, and 1 ms between them.
+fn maxima() -> [f64; 3] {
+    let (least, most) = Setting::MaximumLookahead.range();
+    [least.raw(), 1.0_f64, most.raw()]
+}
 
 /// A binary64 setting value.
 const fn value(raw: f64) -> Binary64 {
@@ -191,26 +201,6 @@ fn limited<S: Sample>(
 /// The sample of `channel` at `frame` of `blocks`.
 fn at<S: Sample>(blocks: &[Vec<Block<S>>], frame: usize, channel: usize) -> S {
     blocks[frame / BLOCK_SIZE][channel][frame % BLOCK_SIZE]
-}
-
-/// Frames in `milliseconds` at `rate`, rounded to the nearest, at least one: the test's
-/// own reference, counting whole frames until the next would pass the exact duration less
-/// half a frame; a duration that is not a number, negative or past what a `u32` counts
-/// refused before any count. Its twin of the same name, `audio_testkit::frames_of_duration`,
-/// which every test outside this crate uses, is a copy (this crate cannot depend on that
-/// one): a fix of either is made to both.
-fn frames_of_duration(milliseconds: f64, rate: SampleRate) -> usize {
-    let exact = milliseconds * f64::from(rate.hz()) / 1_000.0_f64;
-    assert!(
-        exact >= 0.0_f64 && exact <= f64::from(u32::MAX),
-        "a duration of {milliseconds} ms at {} Hz: not a number, negative or past the count",
-        rate.hz()
-    );
-    // Every count whose next half frame is still within the duration: the count itself.
-    (0_u32..=u32::MAX)
-        .take_while(|count| f64::from(*count) + 0.5_f64 <= exact)
-        .count()
-        .max(1)
 }
 
 /// The latency of a limiter with `maximum` milliseconds of maximum lookahead and `detector`
@@ -1879,20 +1869,24 @@ fn zero_or_normal(value: Binary64) -> bool {
 /// The least magnitude the control path computes, other than zero, by the derivation of
 /// `spec/measurements.md` ("The true-peak limiter", step 7), computed from its chain, about
 /// `2^-546.4`: a part of a turning sum at least `2^-110` of a magnitude of at least `2^-259`,
-/// kept through single-part slides by at least `cos(2π/5)^3` (the shortest window, 4
-/// frames) and turned by at least `sin(2π/1921)` (the longest, 1,920); the mean, `2^-53`
+/// kept through single-part slides by at least `cos(2π/(S + 1))^3` (the shortest window `S`,
+/// [`shortest_window`], 4 frames today) and turned by at least `sin(2π/(L + 1))` (the longest
+/// `L`, [`longest_window`], 1,920 today); the mean, `2^-53`
 /// and the scale `2^-11` of it; and a share of at least `T = 2^-100` of that.
 fn least_computed() -> f64 {
     let turn = core::f64::consts::TAU;
+    let span = |window: usize| {
+        f64::from(u32::try_from(window.checked_add(1).expect("small")).expect("small"))
+    };
     libm::exp2(-110.0_f64 - 259.0_f64 - 53.0_f64 - 11.0_f64 - 100.0_f64)
-        * libm::pow(libm::cos(turn / 5.0_f64), 3.0_f64)
-        * libm::sin(turn / 1_921.0_f64)
+        * libm::pow(libm::cos(turn / span(shortest_window())), 3.0_f64)
+        * libm::sin(turn / span(longest_window()))
 }
 
-/// Whether `value` is zero or at least [`least_computed`] in magnitude: far above the
-/// subnormal numbers, so that no host reads it as another.
-fn zero_or_above_the_least_computed(value: Binary64) -> bool {
-    value.raw() == 0.0_f64 || value.raw().abs() >= least_computed()
+/// Whether `value` is zero or at least `least` in magnitude, [`least_computed`] computed once
+/// by the caller: far above the subnormal numbers, so that no host reads it as another.
+fn zero_or_above_the_least_computed(value: Binary64, least: f64) -> bool {
+    value.raw() == 0.0_f64 || value.raw().abs() >= least
 }
 
 #[test]
@@ -2597,6 +2591,7 @@ fn no_subnormal_value_through_a_release_to_zero<S: Sample>(most: f64) {
     // `ln 2^10` releases where the state lies in `(0, 2^-90)`.
     let reached = (1.0_f64 - CEILING / 2.0_f64) * -libm::expm1(-0.25_f64 * most);
     let near = libm::log(libm::exp2(98.0_f64) * reached);
+    let least = least_computed();
     for rate in rates() {
         let context = format!(
             "{} Hz, {most} ms at most, binary{}",
@@ -2647,7 +2642,7 @@ fn no_subnormal_value_through_a_release_to_zero<S: Sample>(most: f64) {
             );
             written_values(&limiter, |value| {
                 assert!(
-                    zero_or_above_the_least_computed(value),
+                    zero_or_above_the_least_computed(value, least),
                     "{context}, frame {frame}: {value:?}, below the least computed"
                 );
             });
@@ -4189,8 +4184,8 @@ fn always_at_its_lookahead_from_each_rest<S: Sample>(
     switches
 }
 
-/// [`renders_from_each_rest_as_limiters_always_at_its_lookaheads`] in `S`: every rate, maxima
-/// of 0.5, 1 and 5 ms, one seeded sequence each; the counts of what they reached at maxima
+/// [`renders_from_each_rest_as_limiters_always_at_its_lookaheads`] in `S`: every rate, the
+/// maxima of [`maxima`], one seeded sequence each; the counts of what they reached at maxima
 /// above 0.5 ms (one lookahead only below), each regime reached in this precision.
 #[expect(
     clippy::arithmetic_side_effects,
@@ -4199,7 +4194,7 @@ fn always_at_its_lookahead_from_each_rest<S: Sample>(
 fn renders_from_each_rest_as_limiters_always_at_its_lookaheads_in<S: Sample>() {
     let mut reached = Switches::default();
     for rate in rates() {
-        for most in [0.5_f64, 1.0_f64, 5.0_f64] {
+        for most in maxima() {
             let switches = always_at_its_lookahead_from_each_rest::<S>(
                 rate,
                 most,
@@ -5007,7 +5002,7 @@ fn every_window_at_rest_where_it_rests<S: Sample>(rate: SampleRate, most: f64) -
 #[test]
 fn rests_only_where_every_window_is_at_rest() {
     // The premise of a lookahead's rest (`spec/measurements.md`, "The true-peak limiter",
-    // step 6): at every rate, maxima of 0.5, 1 and 5 ms, in both precisions, on every frame
+    // step 6): at every rate, the maxima of [`maxima`], in both precisions, on every frame
     // its rule ([`Rest`]) calls a rest, its own path and those of limiters always at windows
     // from the shortest to the maximum, fed the same peaks and commands, hold nothing but
     // zeros: rests counted from the last need, after loud stretches whose needs are about 1
@@ -5015,7 +5010,7 @@ fn rests_only_where_every_window_is_at_rest() {
     // 8 kHz under 300 and 1,000 ms; and counted from an adaptivity changed within a release
     // tail. The control: frames at rest reached in each run in both regimes.
     for rate in rates() {
-        for most in [0.5_f64, 1.0_f64, 5.0_f64] {
+        for most in maxima() {
             for (loud_bound, release_bound) in [
                 every_window_at_rest_where_it_rests::<Binary64>(rate, most),
                 every_window_at_rest_where_it_rests::<Binary32>(rate, most),

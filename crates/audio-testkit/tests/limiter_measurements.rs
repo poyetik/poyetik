@@ -468,6 +468,28 @@ mod tests {
         if below { unit / 2.0_f64 } else { unit }
     }
 
+    /// The longest window the limiter keeps: its largest maximum lookahead
+    /// (`Setting::MaximumLookahead`'s range) at the highest rate (`SampleRate::MAX`), in
+    /// frames, rounded to the nearest and counted apart from the library's own count
+    /// (`audio_testkit::frames_of_duration`), so that
+    /// a widened range widens the sweep below; `pins_the_longest_window_to_its_figure` holds
+    /// it to the figure the pinned references below are computed at.
+    fn longest_window() -> u32 {
+        let highest = SampleRate::new(SampleRate::MAX).expect("a rate");
+        let frames = audio_testkit::frames_of_duration(
+            audio_core::Setting::MaximumLookahead.range().1.raw(),
+            highest,
+        );
+        u32::try_from(frames).expect("a count")
+    }
+
+    #[test]
+    fn pins_the_longest_window_to_its_figure() {
+        // 5 ms at 384 kHz, written apart: the pinned cosines and sines below are computed at
+        // it, so a range widened or narrowed fails here first.
+        assert_eq!(longest_window(), 1_920, "5 ms at 384 kHz");
+    }
+
     /// How far `computed` is from the exact `value`, in its ulps.
     fn ulps(computed: f64, value: Double) -> f64 {
         ((computed - value.high) - value.low).abs() / ulp(value)
@@ -631,12 +653,13 @@ mod tests {
     fn turns_every_phasor_part_within_an_ulp_up_to_the_longest_window() {
         // The premise of the limiter's Hann mean (`spec/measurements.md`, "The true-peak
         // limiter", step 4): `libm`'s cosine and sine within an ulp of the exact cosine and
-        // sine of every angle `2π steps / (length + 1)` a window of up to 1,920 frames turns,
+        // sine of every angle `2π steps / (length + 1)` a window of up to the longest
+        // ([`longest_window`]) turns,
         // computed as `turned` computes it (audio-core's
         // `turns_no_phasor_part_below_two_to_the_minus_55_up_to_the_longest_window` holds
         // `turned` to these bits), held against the double-double reference with a slack of
         // `2^-40` ulp, far above the reference's own error (at most `2^-47` ulp, above).
-        let (parts, worst) = (1_u32..=1_920)
+        let (parts, worst) = (1_u32..=longest_window())
             .flat_map(|length| (1..=length).map(move |steps| (steps, length)))
             .fold((0_u32, 0.0_f64), |(parts, worst), (steps, length)| {
                 let angle = core::f64::consts::TAU * f64::from(steps) / f64::from(length + 1);

@@ -25,6 +25,7 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 #[test]
 fn counts_the_frames_of_a_duration_to_the_nearest_and_at_least_one() {
+    use audio_core::host::Raw as _;
     let at = |hz| audio_core::SampleRate::new(hz).expect("a rate");
     for (hz, milliseconds, frames) in [
         (48_000, 1.5_f64, 72),
@@ -35,6 +36,8 @@ fn counts_the_frames_of_a_duration_to_the_nearest_and_at_least_one() {
         (48_000, 1.5_f64 / 48.0_f64, 2),
         (44_100, 5.0_f64, 221),
         (44_100, 1.5_f64, 66),
+        // The ends of the windows: the smallest lookahead at the lowest rate and the largest
+        // maximum lookahead at the highest, as the ranges give them (held below).
         (8_000, 0.5_f64, 4),
         (384_000, 5.0_f64, 1_920),
         // None: at least one.
@@ -46,6 +49,20 @@ fn counts_the_frames_of_a_duration_to_the_nearest_and_at_least_one() {
             "{milliseconds} ms at {hz} Hz"
         );
     }
+    // The rows of the windows' ends are those of the code's ranges: a range or a rate bound
+    // changed fails here, and the rows are to be recomputed.
+    let lookahead = audio_core::Setting::Lookahead.range().0.raw();
+    let maximum = audio_core::Setting::MaximumLookahead.range().1.raw();
+    assert_eq!(
+        (audio_core::SampleRate::MIN, lookahead.to_bits()),
+        (8_000, 0.5_f64.to_bits()),
+        "the shortest window's row"
+    );
+    assert_eq!(
+        (audio_core::SampleRate::MAX, maximum.to_bits()),
+        (384_000, 5.0_f64.to_bits()),
+        "the longest window's row"
+    );
 }
 
 #[test]

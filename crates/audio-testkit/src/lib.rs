@@ -74,7 +74,8 @@ pub fn sample_of<S: Sample>(value: f64) -> S {
 /// The tests' own count of a duration (a limiter's lookahead, its latency), counting whole
 /// frames until the next would pass the exact duration less half a frame, apart from the
 /// code under test. The one copy of the tests outside audio-core, whose own tests cannot
-/// depend on this crate and keep their twin of the same name in its limiter's tests.
+/// depend on this crate and keep their twin of the same name in its shared unit-test module
+/// (`lib_tests.rs`).
 ///
 /// # Panics
 ///

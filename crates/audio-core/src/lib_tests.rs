@@ -50,6 +50,52 @@ pub(crate) fn rates() -> Vec<crate::SampleRate> {
         .collect()
 }
 
+/// Frames in `milliseconds` at `rate`, rounded to the nearest, at least one: the test's
+/// own reference, counting whole frames until the next would pass the exact duration less
+/// half a frame; a duration that is not a number, negative or past what a `u32` counts
+/// refused before any count. Its twin of the same name, `audio_testkit::frames_of_duration`,
+/// which every test outside this crate uses, is a copy (this crate cannot depend on that
+/// one): a fix of either is made to both.
+pub(crate) fn frames_of_duration(milliseconds: f64, rate: crate::SampleRate) -> usize {
+    let exact = milliseconds * f64::from(rate.hz()) / 1_000.0_f64;
+    assert!(
+        exact >= 0.0_f64 && exact <= f64::from(u32::MAX),
+        "a duration of {milliseconds} ms at {} Hz: not a number, negative or past the count",
+        rate.hz()
+    );
+    // Every count whose next half frame is still within the duration: the count itself.
+    (0_u32..=u32::MAX)
+        .take_while(|count| f64::from(*count) + 0.5_f64 <= exact)
+        .count()
+        .max(1)
+}
+
+/// The longest window the limiter keeps: its largest maximum lookahead
+/// (`Setting::MaximumLookahead`'s range) at the highest rate (`SampleRate::MAX`), counted
+/// apart, so that a test bounded by it follows a widened range instead of holding a typed
+/// figure. [`counts_the_windows_of_the_ranges_as_the_record_gives_them`] pins it.
+pub(crate) fn longest_window() -> usize {
+    use crate::host::Raw as _;
+    let highest = crate::SampleRate::new(crate::SampleRate::MAX).expect("a rate");
+    frames_of_duration(crate::Setting::MaximumLookahead.range().1.raw(), highest)
+}
+
+/// The shortest window: the smallest lookahead (`Setting::Lookahead`'s range) at the lowest
+/// rate (`SampleRate::MIN`), counted apart.
+pub(crate) fn shortest_window() -> usize {
+    use crate::host::Raw as _;
+    let lowest = crate::SampleRate::new(crate::SampleRate::MIN).expect("a rate");
+    frames_of_duration(crate::Setting::Lookahead.range().0.raw(), lowest)
+}
+
+#[test]
+fn counts_the_windows_of_the_ranges_as_the_record_gives_them() {
+    // The figures the specification and the limiter's proofs state (5 ms at 384 kHz, 0.5 ms at
+    // 8 kHz), written apart: a range widened or narrowed changes them, and this test says so.
+    assert_eq!(longest_window(), 1_920, "5 ms at 384 kHz");
+    assert_eq!(shortest_window(), 4, "0.5 ms at 8 kHz");
+}
+
 /// The larger of two numbers, the first when they compare equal: `f64::max` is banned
 /// (`clippy.toml`), since it may return either zero when they are `+0` and `-0`, a sign that
 /// would differ between targets.
@@ -123,10 +169,9 @@ pub(crate) fn hann_sums_bounds(length: usize, largest: f64) -> (f64, f64) {
 #[test]
 fn carries_the_turning_sums_within_their_factor_up_to_the_longest_window() {
     // The precondition of `hann_sums_bounds`' factor `1 + 2^-37`: `29(L - 1) < 2^16` for the
-    // longest window, the largest maximum lookahead (5 ms, 1,920 frames) at the highest rate
-    // of the matrix (384 kHz), in integers.
-    let longest = 5 * 384_000 / 1_000;
-    assert_eq!(longest, 1_920, "5 ms at 384 kHz");
+    // longest window, the largest maximum lookahead at the highest rate, read from the ranges
+    // ([`longest_window`]), in integers.
+    let longest = longest_window();
     assert!(29 * (longest - 1) < 1_usize << 16_u32, "{longest} frames");
 }
 
@@ -148,7 +193,12 @@ fn bounds_the_hann_sums_by_their_derivation() {
             "{length} frames"
         );
     }
-    let (plain, turning) = hann_sums_bounds(1_920, 2.0_f64);
+    assert_eq!(
+        longest_window(),
+        1_920,
+        "the longest window these figures are for"
+    );
+    let (plain, turning) = hann_sums_bounds(longest_window(), 2.0_f64);
     for (got, wanted) in [
         (plain, 14_741_758.0_f64),
         (turning, 147_530_843.001_046_33_f64),
