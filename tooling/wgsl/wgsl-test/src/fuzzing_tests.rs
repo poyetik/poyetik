@@ -55,7 +55,7 @@ fn run(
 #[test]
 fn holds_where_naga_s_tree_is_within_the_depth_and_the_defaults_accept() {
     // "abc": a depth of 3 % 64 + 1 = 4, a breadth of (97 + 98 + 99) % 4,096 + 1 = 295.
-    let (verdict, calls) = run(b"abc", LARGEST, &Ok(()), &Ok((Ok(()), 129)));
+    let (verdict, calls) = run(b"abc", LARGEST, &Ok(()), &Ok((Ok(()), 128)));
     assert_eq!(verdict, Ok(()), "held, and the longest chain allowed");
     assert_eq!(
         *calls.validated.borrow(),
@@ -87,14 +87,14 @@ fn breaks_where_naga_s_tree_is_past_the_scan_s_counts() {
 
 #[test]
 fn breaks_where_a_chain_of_if_is_longer_than_the_depth_allows() {
-    // A depth of 4: a quarter of it as links, the first `if`, and naga's 127 braces, 129;
-    // 129 holds (above), 130 breaks.
-    let (verdict, _) = run(b"abc", LARGEST, &Ok(()), &Ok((Ok(()), 130)));
+    // A depth of 4: a quarter of it as links, and one `if` for each of naga's braces, 128;
+    // 128 holds (above), 129 breaks.
+    let (verdict, _) = run(b"abc", LARGEST, &Ok(()), &Ok((Ok(()), 129)));
     assert_eq!(
         verdict,
         Err(Broken::Longer {
-            if_chain: 130,
-            bound: 129
+            if_chain: 129,
+            bound: 128
         })
     );
 }

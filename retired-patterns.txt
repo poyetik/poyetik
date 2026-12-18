@@ -166,3 +166,4 @@ retire `the large stack` -- naga's thread is given the stack of the levels a sou
 retire `each level at least twice the stack` -- a brace took more than half of a level: "each construct measured at most half the stack of the levels it counts" (fourth catch-up review of the WGSL trains, M27 and M93)
 retire `the deepest source accepted may need` -- a source is given the stack of the levels it reaches, not the depth's: `Depth::stack` gives the most (fourth catch-up review of the WGSL trains, M27)
 retire `a stack sized for its depth` -- a source is given the stack of the levels it reaches, not the depth's (fourth catch-up review of the WGSL trains, M27)
+retire `each of the 127 braces naga nests` -- the chain bound retyped 127 beside its constant and counted the first `if` twice: one `if` for each brace naga nests, `UNLINKED_IFS`, reached by its test (pass 4b of the fourth deep review of the WGSL trains' catch-up, C4b-07 and C4b-74)

@@ -68,15 +68,14 @@ impl Depth {
     }
 
     /// The longest chain of `if` along their `else` branches that naga's tree of a source
-    /// within this depth may hold ([`NagaHeight::if_chain`](crate::NagaHeight::if_chain)): a
-    /// quarter of the depth, rounded down, as links of `else if`, the first `if`, and one
-    /// more for each brace naga lets nest (its limit on nested braces), as `else { if … }`,
-    /// which naga's tree does not tell from `else if` and the scan bounds by its braces.
+    /// within this depth holds ([`NagaHeight::if_chain`](crate::NagaHeight::if_chain)),
+    /// exactly: a quarter of the depth, rounded down, as links of `else if`, and one `if` more
+    /// for each brace naga lets nest, the `if`s no link pays for, as `else { if … }`, which
+    /// naga's tree does not tell from `else if` and the scan bounds by its braces, the
+    /// innermost a short-circuit `&&` or `||`.
     #[must_use]
     pub const fn if_chain(self) -> u32 {
-        links_within(self.0)
-            .saturating_add(1)
-            .saturating_add(BRACES)
+        links_within(self.0).saturating_add(UNLINKED_IFS)
     }
 
     /// The most stack naga's thread is given for a source within this depth, in bytes: the
@@ -489,6 +488,13 @@ impl Spread {
 /// `parse/mod.rs`): a source deeper is refused by naga too, so refusing it here costs no
 /// source naga accepts, and bounds the scan's memory.
 pub(crate) const BRACES: u32 = 127;
+
+/// The `if`s of a chain along `else` branches no link of `else if` pays for: the first, in a
+/// function's body (one brace); one in each `else` block naga nests between the body's brace
+/// and the innermost block's ([`BRACES`] less those two); and one in the innermost block,
+/// a short-circuit `&&` or `||`, which naga lowers to an `if`. One for each brace, so
+/// [`BRACES`], reached by `reaches_the_longest_chain_a_depth_allows`.
+pub(crate) const UNLINKED_IFS: u32 = BRACES;
 
 /// A token, as far as depth goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

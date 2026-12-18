@@ -5,7 +5,7 @@
 use core::fmt::Write as _;
 
 use super::{NagaHeight, Past, held, naga_height, naga_height_within};
-use crate::depth::Counted;
+use crate::depth::{Construct, Counted, Deep};
 use crate::{Breadth, Depth, Stage};
 
 /// The heights of `source`, which must be valid.
@@ -566,16 +566,79 @@ fn passes_on_what_validation_refuses() {
 }
 
 #[test]
-fn bounds_the_chains_by_the_links_of_the_depth_and_naga_s_braces() {
-    // `Depth::if_chain`, from the scan's own constants: a quarter of the depth as `else if`,
-    // the first `if`, and one more a brace naga nests.
-    for levels in [1_u32, 4, 16, 4_096, Depth::MOST.levels()] {
+fn reaches_the_longest_chain_a_depth_allows() {
+    // Pass 4b of the fourth deep review of the WGSL trains' catch-up, its finding C4b-07: the
+    // longest chain naga's tree of a source within a depth holds is the depth's links, its
+    // quarter, then 127: the first `if` in the function's body (a brace open), 125 `else`
+    // blocks nested in turn (naga nests 127 braces, the body's and the innermost's apart),
+    // and in the innermost a short-circuit `&&`, which naga lowers to one `if` more.
+    let chain = |blocks: usize, links: usize| {
+        let mut inner = format!(
+            "if p {{ }} {}else {{ let t = p && q; }}",
+            "else if q { } ".repeat(links)
+        );
+        for _ in 0..blocks {
+            inner = format!("if p {{ }} else {{ {inner} }}");
+        }
+        format!("fn f(p: bool, q: bool) {{ {inner} }}")
+    };
+    for (levels, links, longest) in [(1_u32, 0, 127_u32), (4, 1, 128), (8, 2, 129)] {
         let depth = Depth::at_most(levels).expect("a depth");
         assert_eq!(
-            depth.if_chain(),
-            levels / 4 + 1 + crate::depth::BRACES,
-            "at {levels} levels"
+            (
+                naga_height_within(&chain(125, links), depth, Breadth::DEFAULT)
+                    .map(NagaHeight::if_chain),
+                depth.if_chain(),
+            ),
+            (Ok(longest), longest),
+            "at {levels} levels: reached, and the bound"
         );
+    }
+    // One `else` block more: refused by the scan at the brace that opens a 128th level.
+    let past = chain(126, 1);
+    let mut open = 0_u32;
+    let brace = past
+        .char_indices()
+        .find(|&(_, character)| {
+            match character {
+                '{' => open += 1,
+                '}' => open -= 1,
+                _ => {}
+            }
+            open == 128
+        })
+        .map(|(at, _)| at)
+        .expect("a brace opening a 128th level");
+    assert_eq!(
+        crate::depth::counted(&past, 4, Breadth::DEFAULT).map(|counted| counted.reached),
+        Err(Deep {
+            construct: Construct::Braces,
+            limit: 127,
+            at: brace,
+        }),
+        "one block more"
+    );
+}
+
+#[test]
+fn bounds_the_chains_by_the_links_of_the_depth_and_naga_s_braces() {
+    // `Depth::if_chain`: a quarter of the depth, rounded down, as `else if`, and 127 (the
+    // first `if`, 125 `else` blocks, a short-circuit), at every residue of four and at both
+    // ends, typed as derived.
+    for (levels, longest) in [
+        (1_u32, 127_u32),
+        (2, 127),
+        (3, 127),
+        (4, 128),
+        (5, 128),
+        (7, 128),
+        (8, 129),
+        (16, 131),
+        (4_096, 1_151),
+        (16_384, 4_223),
+    ] {
+        let depth = Depth::at_most(levels).expect("a depth");
+        assert_eq!(depth.if_chain(), longest, "at {levels} levels");
     }
     // Why the braces count (finding D16-n4 of the fourth catch-up deep review of the WGSL
     // trains, its bound widened): naga's tree cannot tell `else { if … }` from `else if`,
@@ -590,7 +653,7 @@ fn bounds_the_chains_by_the_links_of_the_depth_and_naga_s_braces() {
     let measured = naga_height_within(&source, sixteen, Breadth::DEFAULT).map(NagaHeight::if_chain);
     assert_eq!(measured, Ok(10), "accepted, a chain of 10");
     assert_eq!(
-        (16_u32 / 4 + 1 < 10, 10_u32 <= sixteen.if_chain()),
+        (16_u32 / 4 < 10, 10_u32 <= sixteen.if_chain()),
         (true, true),
         "past a quarter of the depth, within the bound"
     );
