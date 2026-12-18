@@ -274,11 +274,9 @@ fn check_moving<
         let param = block.checked_rem(count).unwrap_or(0);
         let after = at_end(spec, param, block.is_multiple_of(2))?;
         // On the grid of `R`, after the first fine block when the block holds two.
-        let drawn_at = usize::try_from(splitmix64(state)).unwrap_or(0);
+        let drawn_at = below(splitmix64(state), fine.saturating_sub(1));
         let moved = if fine > 1 {
-            R.saturating_mul(
-                1_usize.saturating_add(drawn_at.checked_rem(fine.saturating_sub(1)).unwrap_or(0)),
-            )
+            R.saturating_mul(1_usize.saturating_add(drawn_at))
         } else {
             0
         };
@@ -507,17 +505,24 @@ fn arrivals<const N: usize>(inlets: &[u16], state: &mut u64) -> Vec<Arrival> {
         .unwrap_or(0);
     let mut arrivals: Vec<Arrival> = (0..count)
         .filter_map(|_| {
-            let frame = usize::try_from(splitmix64(state))
-                .unwrap_or(0)
-                .checked_rem(N)
-                .unwrap_or(0);
-            let pick = usize::try_from(splitmix64(state)).unwrap_or(0);
-            let inlet = *inlets.get(pick.checked_rem(inlets.len()).unwrap_or(0))?;
+            let frame = below(splitmix64(state), N);
+            let inlet = *inlets.get(below(splitmix64(state), inlets.len()))?;
             Some(Arrival::at(narrow(frame), inlet, drawn(state)))
         })
         .collect();
     arrivals.sort_by_key(|arrival| arrival.offset());
     arrivals
+}
+
+/// The draw `draw` reduced below `bound`, 0 for a bound of 0: reduced in `u64` before it is a
+/// `usize`, so that it is the same at every pointer width (finding C76 of the deep review of
+/// the event delivery).
+fn below(draw: u64, bound: usize) -> usize {
+    u64::try_from(bound)
+        .ok()
+        .and_then(|bound| draw.checked_rem(bound))
+        .and_then(|reduced| usize::try_from(reduced).ok())
+        .unwrap_or(0)
 }
 
 /// A value from -1 to 1, drawn from `state` on a grid of 2^-31.

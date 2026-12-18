@@ -629,3 +629,16 @@ fn refuses_a_body_changing_a_zero_s_sign_it_echoes() {
         ))
     );
 }
+
+#[test]
+fn reduces_a_draw_in_64_bits_before_it_is_a_pointer_wide_index() {
+    // Draws past 2^32 keep their remainder, which a conversion to a 32-bit `usize` before
+    // the reduction would lose (finding C76 of the deep review of the event delivery); a bound
+    // of 0 gives 0, as one of 1 does.
+    assert_eq!(super::below((1_u64 << 32) + 5, 64), 5);
+    assert_eq!(super::below((1_u64 << 63) + 7, 64), 7);
+    assert_eq!(super::below(u64::MAX, 10), 5);
+    assert_eq!(super::below(41, 0), 0);
+    assert_eq!(super::below(41, 1), 0);
+    assert_eq!(super::below(41, 7), 6);
+}
