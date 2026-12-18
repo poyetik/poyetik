@@ -2075,8 +2075,13 @@ fn runs_pnpm_only_at_the_release_package_manager_names() {
         Ok(()),
         "the release of packageManager"
     );
-    let hint =
-        "corepack enable (which gives the pnpm release packageManager names in package.json)";
+    // Finding B39 of the fifth catch-up review of xtask and CI: the remedy was `corepack
+    // enable`, bare after a colon, which does not cure another pnpm first on PATH, the cause
+    // of a mismatch while corepack is on. The prose names both causes; its hint is left to
+    // the step that gives the install remedies one shape (#24 step 275).
+    let remedy = "another pnpm comes first on PATH, or corepack is off: remove that pnpm, or \
+                  put Node.js's directory first on PATH, then enable corepack if it is off, \
+                  whose pnpm runs the release packageManager names";
     for pnpm in ["1.2.4", "1.2.2", "10.18.3", "1.2", "v1.2.3", "garbage"] {
         assert_eq!(
             preflight_gate(
@@ -2092,7 +2097,7 @@ fn runs_pnpm_only_at_the_release_package_manager_names() {
                 "the checks cannot run here",
                 &[format!(
                     "pnpm {pnpm} is installed, the checks need 1.2.3 of packageManager in \
-                     package.json: {hint}"
+                     package.json: {remedy}"
                 )]
             ),
             "{pnpm}"

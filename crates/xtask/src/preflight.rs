@@ -1316,7 +1316,11 @@ pub const PACKAGE_MANAGER_HASH_DIGITS: usize = 128;
 
 /// What is wrong with pnpm answering `version` when the root manifest is `manifest`: a
 /// manifest naming no release, or another release than its; nothing when it is that one.
-fn pnpm_problem(version: &str, manifest: &str, install: Install) -> Option<String> {
+///
+/// Corepack's pnpm runs the release `packageManager` names, so a mismatch means another pnpm
+/// comes first on `PATH`, or corepack is off: the remedy names both, in prose, since enabling
+/// corepack cures only the second, and its hint waits for #24 step 275.
+fn pnpm_problem(version: &str, manifest: &str) -> Option<String> {
     package_manager_release(manifest).map_or_else(
         || {
             Some(format!(
@@ -1328,7 +1332,10 @@ fn pnpm_problem(version: &str, manifest: &str, install: Install) -> Option<Strin
             (Version::parse(version) != Some(release)).then(|| {
                 format!(
                     "pnpm {version} is installed, the checks need {release} of packageManager \
-                     in {ROOT_PACKAGE_JSON}: {install}"
+                     in {ROOT_PACKAGE_JSON}: another pnpm comes first on PATH, or corepack is \
+                     off: remove that pnpm, or put Node.js's directory first on PATH, then \
+                     enable corepack if it is off, whose pnpm runs the release packageManager \
+                     names"
                 )
             })
         },
@@ -1444,7 +1451,7 @@ pub fn preflight_gate(
                     ));
                 }
             }
-            Need::PackageManager => problems.extend(pnpm_problem(version, manifest, install)),
+            Need::PackageManager => problems.extend(pnpm_problem(version, manifest)),
             Need::Toolchain => match toolchain_channel(toolchain) {
                 None => problems.push(format!(
                     "{RUST_TOOLCHAIN_FILE} must pin one release: channel = \"X.Y.Z\""
