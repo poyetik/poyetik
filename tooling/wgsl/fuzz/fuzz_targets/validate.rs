@@ -9,9 +9,9 @@
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    assert_eq!(
-        wgsl_test::fuzzing::validate_holds(data),
-        Ok(()),
-        "what the validate target holds"
+    let verdict = wgsl_test::fuzzing::validate_holds(data);
+    assert!(
+        verdict.is_ok(),
+        "what the validate target holds: {verdict:?}"
     );
 });

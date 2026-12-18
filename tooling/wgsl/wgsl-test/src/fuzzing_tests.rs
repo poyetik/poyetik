@@ -4,7 +4,7 @@
 
 use core::cell::RefCell;
 
-use super::{Broken, Past, holds_with, validate_holds};
+use super::{Broken, Held, Past, holds_with, validate_holds};
 use crate::{Breadth, Depth, Invalid};
 
 /// The largest limits the target derives, as `validate_holds` passes them.
@@ -32,7 +32,7 @@ fn run(
     largest: (u32, u32),
     at_defaults: &Result<(), Invalid>,
     measure: &Result<(Result<(), Past>, u32), Invalid>,
-) -> (Result<(), Broken>, Calls) {
+) -> (Result<Held, Broken>, Calls) {
     let calls = Calls::default();
     let verdict = holds_with(
         data,
@@ -56,7 +56,11 @@ fn run(
 fn holds_where_naga_s_tree_is_within_the_depth_and_the_defaults_accept() {
     // "abc": a depth of 3 % 64 + 1 = 4, a breadth of (97 + 98 + 99) % 4,096 + 1 = 295.
     let (verdict, calls) = run(b"abc", LARGEST, &Ok(()), &Ok((Ok(()), 128)));
-    assert_eq!(verdict, Ok(()), "held, and the longest chain allowed");
+    assert_eq!(
+        verdict,
+        Ok(Held::Measured),
+        "held, and the longest chain allowed"
+    );
     assert_eq!(
         *calls.validated.borrow(),
         ["abc"],
@@ -104,7 +108,7 @@ fn says_nothing_of_a_source_refused_within_the_limits() {
     // Refused within the limits, whatever the defaults say: no verdict.
     for at_defaults in [Ok(()), Err(refusal())] {
         let (verdict, calls) = run(b"abc", LARGEST, &at_defaults, &Err(refusal()));
-        assert_eq!(verdict, Ok(()), "{at_defaults:?}");
+        assert_eq!(verdict, Ok(Held::Refused), "{at_defaults:?}");
         assert_eq!(calls.measured.borrow().len(), 1, "measured once");
     }
 }
@@ -123,7 +127,7 @@ fn reads_nothing_of_an_input_that_is_not_utf_8() {
             999,
         )),
     );
-    assert_eq!(verdict, Ok(()));
+    assert_eq!(verdict, Ok(Held::NotText));
     assert_eq!(calls.validated.borrow().len(), 0, "never validated");
     assert_eq!(calls.measured.borrow().len(), 0, "never measured");
 }
@@ -166,7 +170,7 @@ fn tries_no_limits_where_none_is_derived() {
                 999,
             )),
         );
-        assert_eq!(verdict, Ok(()), "{largest:?}");
+        assert_eq!(verdict, Ok(Held::Unlimited), "{largest:?}");
         assert_eq!(calls.validated.borrow().len(), 1, "{largest:?}: validated");
         assert_eq!(
             calls.measured.borrow().len(),
@@ -183,8 +187,15 @@ fn holds_through_naga_on_sources_within_their_bound() {
     // trains' catch-up, its finding L4-1: 2 tall, as naga's writers read a name).
     let lets = "fn f(x: u32) -> u32 { let a = x * x; let b = a * a; let c = b * b; return c; }";
     for source in ["", "@compute @workgroup_size(1) fn main() { }", lets] {
-        assert_eq!(validate_holds(source.as_bytes()), Ok(()), "{source}");
+        assert_eq!(
+            validate_holds(source.as_bytes()),
+            Ok(Held::Measured),
+            "{source}"
+        );
     }
+    // What it could not measure, said: bytes that are not UTF-8, and a source naga refuses.
+    assert_eq!(validate_holds(&[0x61, 0xff]), Ok(Held::NotText));
+    assert_eq!(validate_holds(b"fn"), Ok(Held::Refused));
     // At a depth of 1 (a largest of 1), and a breadth of the bytes' sum and one: held, with no
     // chain of `if`.
     let measured = RefCell::new(Vec::new());
@@ -200,7 +211,7 @@ fn holds_through_naga_on_sources_within_their_bound() {
                 height
             }
         ),
-        Ok(()),
+        Ok(Held::Measured),
         "at a depth of 1"
     );
     assert_eq!(

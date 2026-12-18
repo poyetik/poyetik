@@ -18,6 +18,22 @@ const DEPTHS: u32 = 64;
 /// The largest breadth tried, as small for the same reason.
 const BREADTHS: u32 = 4_096;
 
+/// What the `validate` target held of an input: what it could check of it, so that a run that
+/// checked nothing is told from one that held all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Held {
+    /// Not UTF-8: no source to read.
+    NotText,
+    /// No limit derived from it (a largest of 0, or a value no limit takes).
+    Unlimited,
+    /// A source naga's measure refused within the limits derived from it.
+    Refused,
+    /// A source accepted within those limits, then at the defaults, and its tree held to the
+    /// scan's counts of it.
+    Measured,
+}
+
 /// What a source broke of what the `validate` target holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -67,8 +83,8 @@ impl fmt::Display for Broken {
 /// # Errors
 ///
 /// Returns what the source broke ([`Broken`]); an input that is not UTF-8, or a source refused
-/// within the limits, holds.
-pub fn validate_holds(data: &[u8]) -> Result<(), Broken> {
+/// within the limits, holds, and says so ([`Held`]).
+pub fn validate_holds(data: &[u8]) -> Result<Held, Broken> {
     holds_with(
         data,
         (DEPTHS, BREADTHS),
@@ -90,9 +106,9 @@ pub(crate) fn holds_with(
     largest: (u32, u32),
     validate: impl Fn(&str) -> Result<(), Invalid>,
     measure: impl Fn(&str, Depth, Breadth) -> Result<(Result<(), Past>, u32), Invalid>,
-) -> Result<(), Broken> {
+) -> Result<Held, Broken> {
     let Ok(source) = core::str::from_utf8(data) else {
-        return Ok(());
+        return Ok(Held::NotText);
     };
     let at_defaults = validate(source);
     let length = u32::try_from(data.len()).unwrap_or(u32::MAX);
@@ -103,10 +119,10 @@ pub(crate) fn holds_with(
         limit(length, largest.0).and_then(Depth::at_most),
         limit(sum, largest.1).and_then(Breadth::at_most),
     ) else {
-        return Ok(());
+        return Ok(Held::Unlimited);
     };
     let Ok((held, if_chain)) = measure(source, depth, breadth) else {
-        return Ok(());
+        return Ok(Held::Refused);
     };
     if let Err(invalid) = at_defaults {
         return Err(Broken::RefusedAtDefaults(invalid));
@@ -116,7 +132,7 @@ pub(crate) fn holds_with(
     if if_chain > bound {
         return Err(Broken::Longer { if_chain, bound });
     }
-    Ok(())
+    Ok(Held::Measured)
 }
 
 /// A limit from 1 to `largest` derived from `value`; none where `largest` is 0.
