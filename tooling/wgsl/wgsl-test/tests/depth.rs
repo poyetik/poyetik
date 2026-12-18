@@ -104,7 +104,7 @@ mod tests {
 
     #[test]
     fn refuses_templates_on_an_identifier_naga_reads_as_a_letter_in_a_child() {
-        // Finding M04 (A4-1) of the fourth catch-up deep review of the WGSL trains, reproduced
+        // Finding M04 (A4-1) of the fourth catch-up deep review of the WGSL proof suite, reproduced
         // by its probe: `℘` (U+2118) is XID_Start, a letter to naga's lexer, but no
         // alphanumeric character, so a scan reading words as `char::is_alphanumeric` skipped
         // it, missed `℘<y, z>` as a template, and let each comma reset its count. The probe's
@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn validates_the_longest_chain_from_a_small_thread_in_a_child() {
-        // Finding C4b-01 of pass 4b of the fourth deep review of the WGSL trains' catch-up:
+        // Finding C4b-01 of pass 4b of the fourth deep review of the WGSL proof suite's catch-up:
         // naga's module was handed out of naga's thread and dropped on the caller's, so that a
         // caller on a small stack aborted on a source the scan accepts. Validated here from
         // such a thread: all of naga's work, the drop of its tree included, is on its own.
@@ -294,7 +294,7 @@ mod tests {
     #[test]
     fn a_recursive_walk_of_naga_s_tallest_expression_overflows_a_small_thread_in_a_child() {
         // The control of `measures_trees_taller_than_a_recursion_would_hold`'s products (pass
-        // 4b of the fourth deep review of the WGSL trains' catch-up, its finding C4b-33): a
+        // 4b of the fourth deep review of the WGSL proof suite's catch-up, its finding C4b-33): a
         // walk recursing over the same tree, on the same stack, aborts.
         recursion_overflows_in_child(
             "tests::a_recursive_walk_of_naga_s_tallest_expression_overflows_a_small_thread_in_a_child",

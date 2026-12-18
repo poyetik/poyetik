@@ -682,7 +682,7 @@ impl Counts {
             }
             Token::Open => self.open(1, at),
             // An index is two levels of naga's tree, a load of an access (finding M05 of the
-            // fourth catch-up deep review of the WGSL trains): counted so, its bracket on top.
+            // fourth catch-up deep review of the WGSL proof suite): counted so, its bracket on top.
             Token::Index => {
                 self.level(at)?;
                 self.level(at)?;

@@ -1686,7 +1686,7 @@ fn refuses_what_changes_how_a_runtime_runs_the_checks() {
 fn refuses_the_standard_librarys_stack_variable() {
     // Rust's standard library sizes every thread spawned without a size from it, libtest's
     // test threads included: set, it hides an overflow CI sees or makes one CI does not (pass
-    // 4b of the fourth deep review of the WGSL trains' catch-up, its finding C4b-34). Its
+    // 4b of the fourth deep review of the WGSL proof suite's catch-up, its finding C4b-34). Its
     // neighbors, the width variable and a name cut short, stay accepted.
     assert_eq!(
         ["RUST_MIN_STACK", "RUST_TEST_THREADS", "RUST_MIN"].map(crate::refused_variable),

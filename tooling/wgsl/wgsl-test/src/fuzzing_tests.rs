@@ -184,7 +184,7 @@ fn tries_no_limits_where_none_is_derived() {
 fn holds_through_naga_on_sources_within_their_bound() {
     // Through the real calls: an empty input, a shader, and a chain of `let`s each a product
     // of the one before (the light review of the fixes of the fourth deep review of the WGSL
-    // trains' catch-up, its finding L4-1: 2 tall, as naga's writers read a name).
+    // proof suite's catch-up, its finding L4-1: 2 tall, as naga's writers read a name).
     let lets = "fn f(x: u32) -> u32 { let a = x * x; let b = a * a; let c = b * b; return c; }";
     for source in ["", "@compute @workgroup_size(1) fn main() { }", lets] {
         assert_eq!(
@@ -300,7 +300,7 @@ fn refuses_a_chain_its_derived_depth_does_not_pay_for() {
     // 68 bytes: a depth of 68 % 64 + 1 = 5, which pays for one link of `else if`; the source
     // holds three. The scan refuses it, so the oracle measures nothing; a scan allowing a link
     // a level would accept it, and the oracle, its bound 5 / 4 + 1 and no `else` block, 2,
-    // breaks on naga's chain of 4 (pass 4b of the fourth deep review of the WGSL trains'
+    // breaks on naga's chain of 4 (pass 4b of the fourth deep review of the WGSL proof suite's
     // catch-up, its finding C4b-39, planted).
     let source = "fn f(p: bool) { if p { } else if p { } else if p { } else if p { } }";
     let data = format!("{source}{}", " ".repeat(68 - source.len()));

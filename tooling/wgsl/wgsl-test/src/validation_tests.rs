@@ -559,7 +559,7 @@ fn compiles_the_deepest_index_chain_naga_parses_as_its_backend_does() {
     // naga's parser stops at a recursion of 200 (naga 30.0.2, `Parser::track_recursion`), so
     // that no chain of nested indices reaches the depth's limit: the deepest it parses, two
     // levels of its tree an index (finding M05 of the fourth catch-up deep review of the WGSL
-    // trains), compiled and run by the backend's own compiler; one more refused by naga's
+    // proof suite), compiled and run by the backend's own compiler; one more refused by naga's
     // parse.
     let deepest = (1..=200_usize)
         .take_while(|&count| validate(&index_chain(count)).is_ok())

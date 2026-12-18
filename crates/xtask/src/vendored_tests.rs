@@ -904,7 +904,7 @@ fn a_change_to_the_wgsl_tools_copy_reaches_their_workspace_alone() {
         "mutated"
     );
     // Exactly one mutation run, the WGSL tools' workspace's whole (pass 4b of the fourth deep
-    // review of the WGSL trains' catch-up, its finding C4b-40): neither the GPU's nor the
+    // review of the WGSL proof suite's catch-up, its finding C4b-40): neither the GPU's nor the
     // root's over the copy's lines, third-party code no mutation gate of ours reads.
     let wgsl = crate::apart_mutants_command(crate::ApartWorkspace::Wgsl).line();
     let runs: Vec<&String> = fake

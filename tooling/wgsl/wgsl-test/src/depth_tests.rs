@@ -40,7 +40,7 @@ fn counts_a_chain_of_binary_operators() {
     }
     // Two levels each, the operation and the splat naga inserts under it where it mixes a
     // vector and a scalar (finding C4b-77 of pass 4b of the fourth deep review of the WGSL
-    // trains' catch-up): four within a depth of 8, refused at the fifth.
+    // proof suite's catch-up): four within a depth of 8, refused at the fifth.
     for operator in ["+", "-", "/", "%"] {
         assert_eq!(at8(&chain(operator, 4)), Ok(()), "4 {operator}");
         let past = chain(operator, 5);
@@ -258,7 +258,7 @@ fn says_where_the_first_limit_is_passed() {
 
 #[test]
 fn states_the_floor_s_margins_over_each_call_as_the_records_and_the_constant_give_them() {
-    // Finding M26 of the fourth catch-up review of the WGSL trains: each ratio of `FLOOR` is
+    // Finding M26 of the fourth catch-up review of the WGSL proof suite: each ratio of `FLOOR` is
     // over the call its record measured, rounded down to tenths: naga's parse and validation
     // on CI's `x86_64` Linux (`LINUX_FIXED`), and `Kernel::new` at depth 0 on an Apple M2 Pro
     // (`MEASURED`'s "depth 0"); `Kernel::new` on Linux is not measured.
@@ -315,7 +315,7 @@ fn gives_a_stack_the_levels_reached_at_least_the_floor() {
 
 #[test]
 fn states_the_floor_as_2_mib_where_the_docs_name_it() {
-    // Finding M27 of the fourth catch-up review of the WGSL trains: the public docs cannot
+    // Finding M27 of the fourth catch-up review of the WGSL proof suite: the public docs cannot
     // link the crate-private `FLOOR`, so they state its size, which this holds to it.
     assert_eq!(super::FLOOR.bytes(), 2 << 20_u32, "2 MiB");
     for (file, text) in [
@@ -478,7 +478,7 @@ fn derives_each_weight_and_the_floor_from_the_measured_table() {
         "each weight, from its measured bytes"
     );
     // Finding B5 of the deep review of the WGSL proof suite's third block and finding M25 of
-    // the fourth catch-up review of the WGSL trains: every margin the docs state, from
+    // the fourth catch-up review of the WGSL proof suite: every margin the docs state, from
     // `MIXES`, each the stack given over the stack read, in tenths rounded down: given the
     // sum of the constructs' levels, a brace at one level and at the code's
     // `WEIGHT_BRACE`, and given the levels of the largest construct alone, both ways.
@@ -625,7 +625,7 @@ fn at_every_limit(depth: usize, more: [usize; 4]) -> String {
 
 #[test]
 fn reaches_its_ceiling_with_every_limit_at_once_and_no_more() {
-    // Finding M24 of the fourth catch-up review of the WGSL trains: `Stack::ceiling` and the
+    // Finding M24 of the fourth catch-up review of the WGSL proof suite: `Stack::ceiling` and the
     // levels a scan reaches are one weighing, so a source at every limit at once reaches the
     // ceiling exactly (the levels by hand: `gives_a_depth_the_stack_of_every_limit_at_once`),
     // and one more of any construct is refused as that construct; a weight added to the
@@ -729,7 +729,7 @@ enum Family {
     ElseBlank,
     /// A template list on a name naga reads as a word, though no character of it but the
     /// first need be alphanumeric (finding M04 of the fourth catch-up deep review of the
-    /// WGSL trains).
+    /// WGSL proof suite).
     NonAsciiWord,
 }
 
@@ -1145,7 +1145,7 @@ fn never_counts_less_than_naga_recurses_whatever_the_source() {
 #[test]
 fn ties_the_model_to_naga_s_tree_where_naga_lowers_it() {
     // The model's heights are naga's own on the sources naga lowers, the typed twin's (pass
-    // 4b of the fourth deep review of the WGSL trains' catch-up, its finding C4b-36): naga
+    // 4b of the fourth deep review of the WGSL proof suite's catch-up, its finding C4b-36): naga
     // lowers each source the twin draws (measured 2026-12-18 at this seed: 1,000 of 1,000),
     // and each kind of operation is reached, so that a model wrong on any of them fails.
     let mut choices = Choices(0x9e37_79b9_7f4a_7c15);
@@ -1257,7 +1257,7 @@ fn bounds_what_it_holds_by_the_depth_and_naga_s_braces() {
     // Brackets nested count as levels, so that the stack of brackets never holds more than
     // the depth: refused, as soon as it opens, at the ninth `(` under a depth of 8, and at the
     // fifth `[`, an index counting two (finding M05 of the fourth catch-up deep review of the
-    // WGSL trains).
+    // WGSL proof suite).
     for (open, counted) in [("(", 8), ("[", 4)] {
         let source = returning(&format!("{}x", open.repeat(9)));
         assert_eq!(
@@ -1391,7 +1391,7 @@ fn counts_each_operator_its_tokens_and_words_exactly() {
     // At the limit and one past it, each counted exactly: a double operator as one level, an
     // assignment by an operator as two (naga's operation over a load of what it assigns, and
     // the splat it may insert: finding C4b-04 of pass 4b of the fourth deep review of the
-    // WGSL trains' catch-up), a number of any spelling as none.
+    // WGSL proof suite's catch-up), a number of any spelling as none.
     for operator in ["&&", "||", "<<", ">>"] {
         let at = |operators: usize| {
             returning(&format!("x{}", format!(" {operator} x").repeat(operators)))
@@ -1688,7 +1688,7 @@ fn counts_the_edges_naga_reads_without_a_bracket_or_a_template() {
 
 #[test]
 fn reads_every_word_naga_reads_however_it_is_written() {
-    // Finding M04 of the fourth catch-up deep review of the WGSL trains: naga's lexer starts a
+    // Finding M04 of the fourth catch-up deep review of the WGSL proof suite: naga's lexer starts a
     // word at `_` or any XID_Start character and continues it with XID_Continue ones. The
     // characters `char::is_alphanumeric` misses there are the Other_ID_Start ones naga reads
     // as a word's start (U+1885, U+1886, U+2118, U+212E), and the marks and
@@ -1729,7 +1729,7 @@ fn reads_every_word_naga_reads_however_it_is_written() {
 
 #[test]
 fn counts_a_nested_index_as_the_two_levels_naga_builds() {
-    // Finding M05 (A16-1) of the fourth catch-up deep review of the WGSL trains: naga lowers
+    // Finding M05 (A16-1) of the fourth catch-up deep review of the WGSL proof suite: naga lowers
     // `o[i]` on a storage array to a load of an access, two levels of its tree, so that n
     // nested indices are 2n + 1 tall (the review's probe: 8 gave 17, 32 gave 65), where the
     // scan counted n + 1. Under a depth of 8, four nested indices (counted 8, height 9) are
@@ -1758,7 +1758,7 @@ fn counts_a_nested_index_as_the_two_levels_naga_builds() {
 fn refuses_ordinary_shaders_under_the_small_depths_its_doc_names() {
     // `Depth`'s doc: below 4 levels any `else if`, and below 5 a kernel binding a storage
     // array and writing to it, its templates and its index (two levels, finding M05 of the
-    // fourth catch-up deep review of the WGSL trains) counted.
+    // fourth catch-up deep review of the WGSL proof suite) counted.
     let least =
         |source: &str| (1..=16_u32).find(|&depth| scan(source, depth, Breadth::MOST).is_ok());
     let kernel = &format!(
@@ -1781,7 +1781,7 @@ fn lowered_expression(choices: &mut Choices, budget: usize, lets: &[&str]) -> St
     if budget <= 1 {
         // `v` a variable, read as naga's load of it, and `w[x]` an abstract constant indexed
         // at run time, copied whole into the function (findings C4b-04 and C4b-05 of pass 4b
-        // of the fourth deep review of the WGSL trains' catch-up).
+        // of the fourth deep review of the WGSL proof suite's catch-up).
         let mut leaves = vec![
             "\u{2118}",
             "e\u{301}",
@@ -1887,17 +1887,17 @@ fn nested_indices(expression: &str) -> u32 {
 /// The law against naga itself: for every source drawn, the scan accepts it at the most depth, and
 /// naga's own tree of it (lowered, its heights computed in arena order, a `let`'s name a leaf as
 /// naga's writers read it) is held to the scan's counts of it ([`held`](crate::height::held): pass
-/// 4b of the fourth deep review of the WGSL trains' catch-up, its decided contract); and some
+/// 4b of the fourth deep review of the WGSL proof suite's catch-up, its decided contract); and some
 /// sources pass the scan's deepest count, into the room the bound leaves. Seeded; the sources hold
 /// a variable read and assigned by an operator, a constant copied, a vector and a scalar added
 /// (findings C4b-04, C4b-05 and C4b-77 of that pass), storage bindings, references, nested indices,
 /// identifiers `char::is_alphanumeric` misses (findings M04 and M05 of the fourth catch-up deep
-/// review of the WGSL trains), chains of `let`, each reading the ones before, a `<` right after
-/// such a word in an argument list a comma continues, a template, and blanks and comments, some
-/// holding characters no word holds, between every two tokens (findings L4-1, L4-6 and L4-12 of the
-/// light review of that review's fixes), each counted so that the law cannot pass by never reaching
-/// it. Planted, the old word rule (`char::is_alphanumeric` to start and continue a word) fails it,
-/// which the light review found it could not.
+/// review of the WGSL proof suite), chains of `let`, each reading the ones before, a `<` right
+/// after such a word in an argument list a comma continues, a template, and blanks and comments,
+/// some holding characters no word holds, between every two tokens (findings L4-1, L4-6 and L4-12
+/// of the light review of that review's fixes), each counted so that the law cannot pass by never
+/// reaching it. Planted, the old word rule (`char::is_alphanumeric` to start and continue a word)
+/// fails it, which the light review found it could not.
 #[test]
 fn never_counts_less_than_naga_lowers_whatever_the_source() {
     let mut choices = Choices(0x2545_f491_4f6c_dd1d);
@@ -2003,7 +2003,7 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
 }
 
 /// The law of the chains against naga itself (pass 4b of the fourth deep review of the WGSL
-/// trains' catch-up, its findings C4b-07 and C4b-39): for every chain drawn (links of
+/// proof suite's catch-up, its findings C4b-07 and C4b-39): for every chain drawn (links of
 /// `else if`, `else` blocks holding the next `if`, conditions and bodies with short-circuits,
 /// ending in nothing, an empty block or a block holding a short-circuit), accepted at the least
 /// depth the scan accepts it at, naga's longest chain is at most a quarter of that depth, the

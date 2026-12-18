@@ -276,7 +276,7 @@ fn validate_spawned(
 /// [`naga_height_within`](crate::naga_height_within). The module never leaves that thread:
 /// it is dropped there, by a recursion as deep as its tree, so that a caller on a small
 /// stack is never asked for it (finding C4b-01 of pass 4b of the fourth deep review of the
-/// WGSL trains' catch-up).
+/// WGSL proof suite's catch-up).
 ///
 /// # Errors
 ///
