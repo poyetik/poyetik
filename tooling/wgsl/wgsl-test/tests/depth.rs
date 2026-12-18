@@ -183,6 +183,139 @@ mod tests {
         }
     }
 
+    /// The stack `height_tests`'s `measures_trees_taller_than_a_recursion_would_hold` measures
+    /// naga's tallest trees on, explicit so that no `RUST_MIN_STACK` changes it.
+    const WALKED: usize = 64 << 10_u32;
+
+    /// The height of `handle`'s tree of operations in `arena`, by a recursion as deep as the
+    /// tree: the walk naga's height must not be.
+    fn recursive_height(
+        arena: &naga::Arena<naga::Expression>,
+        handle: naga::Handle<naga::Expression>,
+    ) -> usize {
+        match arena.try_get(handle) {
+            Ok(naga::Expression::Binary { left, right, .. }) => recursive_height(arena, *left)
+                .max(recursive_height(arena, *right))
+                .saturating_add(1),
+            _ => 1,
+        }
+    }
+
+    /// The longest chain of `if` in `block`, by a recursion as deep as the chain.
+    fn recursive_chain(block: &naga::Block) -> usize {
+        block
+            .iter()
+            .map(|statement| {
+                if let naga::Statement::If { accept, reject, .. } = statement {
+                    recursive_chain(accept)
+                        .max(recursive_chain(reject))
+                        .saturating_add(1)
+                } else {
+                    0
+                }
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The tallest tree of the one function of `module`, walked recursively.
+    fn walked_expressions(module: &naga::Module) -> usize {
+        module
+            .functions
+            .iter()
+            .map(|(_, function)| {
+                function
+                    .expressions
+                    .iter()
+                    .map(|(handle, _)| handle)
+                    .next_back()
+                    .map_or(0, |last| recursive_height(&function.expressions, last))
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The longest chain of `if` of the functions of `module`, walked recursively.
+    fn walked_chain(module: &naga::Module) -> usize {
+        module
+            .functions
+            .iter()
+            .map(|(_, function)| recursive_chain(&function.body))
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// What `walk` measures of naga's module of `source`, the module made and dropped on a
+    /// large thread and walked on one of `stack`.
+    fn walked_on(stack: usize, source: String, walk: fn(&naga::Module) -> usize) -> usize {
+        std::thread::Builder::new()
+            .stack_size(64 << 20_u32)
+            .spawn(move || {
+                let module = naga::front::wgsl::parse_str(&source).expect("a source naga parses");
+                std::thread::scope(|scope| {
+                    std::thread::Builder::new()
+                        .stack_size(stack)
+                        .spawn_scoped(scope, || walk(&module))
+                        .expect("a thread")
+                        .join()
+                        .expect("no panic")
+                })
+            })
+            .expect("a thread")
+            .join()
+            .expect("no panic")
+    }
+
+    /// Asserts that `walk`, recursive, measures `tall` of `source` on a large stack, in the
+    /// parent, and aborts on a thread of `WALKED`, in a child of the test `name`.
+    fn recursion_overflows_in_child(
+        name: &str,
+        source: &str,
+        walk: fn(&naga::Module) -> usize,
+        tall: usize,
+    ) {
+        let status = in_child(name, || {
+            assert_eq!(
+                walked_on(WALKED, source.to_owned(), walk),
+                tall,
+                "the small thread"
+            );
+        });
+        if let Some(status) = status {
+            assert_eq!(
+                walked_on(64 << 20_u32, source.to_owned(), walk),
+                tall,
+                "the walk measures the tree"
+            );
+            assert!(!status.success(), "the child ended {status}, normally");
+        }
+    }
+
+    #[test]
+    fn a_recursive_walk_of_naga_s_tallest_expression_overflows_a_small_thread_in_a_child() {
+        // The control of `measures_trees_taller_than_a_recursion_would_hold`'s products (pass
+        // 4b of the fourth deep review of the WGSL trains' catch-up, its finding C4b-33): a
+        // walk recursing over the same tree, on the same stack, aborts.
+        recursion_overflows_in_child(
+            "tests::a_recursive_walk_of_naga_s_tallest_expression_overflows_a_small_thread_in_a_child",
+            &returning(&chain(4_096)),
+            walked_expressions,
+            4_097,
+        );
+    }
+
+    #[test]
+    fn a_recursive_walk_of_naga_s_longest_chain_overflows_a_small_thread_in_a_child() {
+        // The control of the same test's chain of `if`.
+        let links = " else if x == 1u { }".repeat(1_024);
+        recursion_overflows_in_child(
+            "tests::a_recursive_walk_of_naga_s_longest_chain_overflows_a_small_thread_in_a_child",
+            &format!("fn f(x: u32) {{ if x == 0u {{ }}{links} }}"),
+            walked_chain,
+            1_025,
+        );
+    }
+
     #[test]
     fn naga_alone_aborts_on_a_deep_chain_in_a_child() {
         // The control: the same depth, read by naga with no scan on a stack of 4 MiB, aborts

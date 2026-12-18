@@ -2,9 +2,11 @@
 //! the source hold it to: the height of its tallest expression in each of naga's arenas, as
 //! naga lowers it and its writers recurse over it (a name a `let` gives read as a leaf), and
 //! the longest chain of `if` statements nested along their `else` branches. Every height is
-//! computed without recursion, so that a tree of any height is measured on any stack: an
-//! expression's height in the order of naga's arena of expressions, where every operand comes
-//! before what reads it, and the chains of `if` with a stack of blocks.
+//! computed with no recursion of its own, so that the walk's stack does not grow with the
+//! tree's height: an expression's height in the order of naga's arena of expressions, where
+//! every operand comes before what reads it, and the chains of `if` with a stack of blocks.
+//! It runs on naga's thread, where the module is made and dropped; its tests measure the
+//! tallest trees on a thread far smaller, where a recursive walk overflows.
 //!
 //! The depth scan ([`Depth`]) counts a source before naga reads it; this reads naga's tree
 //! after, and [`held`] holds the tree to the counts (its tests' law, and the fuzz target of

@@ -148,20 +148,54 @@ fn counts_the_levels_naga_inserts_that_no_token_writes() {
 
 #[test]
 fn measures_trees_taller_than_a_recursion_would_hold() {
-    // At the default depth's limit, as tall as naga builds them, measured on naga's own
-    // thread, which the source's levels size, where the module is dropped too.
+    // At the default depth's limit, as tall as naga builds them, the module made and dropped
+    // on a large thread and measured on one of `WALKED`, where a recursive walk of the same
+    // trees overflows (the controls of `tests/depth.rs`, `a_recursive_walk_of_naga_s_*`):
+    // pass 4b of the fourth deep review of the WGSL trains' catch-up, its finding C4b-33.
+    let measured = |source: String| {
+        std::thread::Builder::new()
+            .stack_size(64 << 20_u32)
+            .spawn(move || {
+                let module = naga::front::wgsl::parse_str(&source).expect("a source naga parses");
+                std::thread::scope(|scope| {
+                    std::thread::Builder::new()
+                        .stack_size(WALKED)
+                        .spawn_scoped(scope, || super::of(&module))
+                        .expect("a thread")
+                        .join()
+                        .expect("no panic")
+                })
+            })
+            .expect("a thread")
+            .join()
+            .expect("no panic")
+    };
+    // The default depth and its links pinned as literals before they size the sources, so
+    // that a change of either fails here, naming it, and never shrinks the trees unseen.
+    let levels = Depth::DEFAULT.levels();
+    assert_eq!(levels, 4_096, "the default depth");
+    let within = crate::depth::links_within(levels);
+    assert_eq!(within, 1_024, "the links the default depth allows");
+    let (products, links) = (
+        usize::try_from(levels).expect("a count"),
+        usize::try_from(within).expect("a count"),
+    );
     let chain = format!(
         "fn f(x: u32) -> u32 {{ return x{}; }}",
-        " * x".repeat(4_096)
+        " * x".repeat(products)
     );
-    assert_eq!(height(&chain).0, 4_097, "4,096 products");
-    let links = " else if x == 1u { }".repeat(1_024);
+    assert_eq!(measured(chain).expressions(), 4_097, "4,096 products");
+    let blocks = " else if x == 1u { }".repeat(links);
     assert_eq!(
-        height(&format!("fn f(x: u32) {{ if x == 0u {{ }}{links} }}")).1,
+        measured(format!("fn f(x: u32) {{ if x == 0u {{ }}{blocks} }}")).if_chain(),
         1_025,
         "1,024 links"
     );
 }
+
+/// The stack the walk is measured on, explicit so that no `RUST_MIN_STACK` changes it: the
+/// size `tests/depth.rs` gives its recursive walk, which overflows it.
+const WALKED: usize = 64 << 10_u32;
 
 #[test]
 fn reads_a_let_s_name_as_naga_s_writers_read_it() {
