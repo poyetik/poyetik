@@ -23,7 +23,10 @@
 //! - a test replaced by another of the same predicate and kind in the same function keeps
 //!   the count, and passes;
 //! - a count is of the copies a module holds, so it can move with inlining in a crate other
-//!   than the reviewed function's.
+//!   than the reviewed function's;
+//! - a rounding intrinsic (`llvm.floor`, `llvm.trunc` and the like) can answer a subnormal
+//!   operand otherwise on a flushing host (the floor of a negative one: -1, or -0 once
+//!   flushed), and is not read (#24 step 263).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -261,7 +264,7 @@ pub(crate) fn module_crate_types_gate(manifests: &[(String, String)]) -> Result<
 
 /// The packages that build a WebAssembly module: those of [`PACKAGES`] whose checks prove
 /// its build reproducible (`test:reproducible`), each of which has `test:ir` too, in order.
-fn module_packages() -> Vec<&'static str> {
+pub(crate) fn module_packages() -> Vec<&'static str> {
     PACKAGES
         .iter()
         .filter(|package| package.checks.contains(&"test:reproducible"))

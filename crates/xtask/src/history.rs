@@ -1,4 +1,9 @@
 //! The history gates: pinned commits, the history of the branch, and the pre-push gate.
+//!
+//! Git's listings are split on the bytes `0x1e` and `0x1f` (`--format=%x1e%H%x1f%B`): a
+//! message holding them, which only a deliberate evasion writes and which cannot change what
+//! the engine computes, is outside the gates' scope (CLAUDE.md, "A gate guards against honest
+//! mistakes"), and no code refuses it.
 
 use alloc::collections::BTreeMap;
 

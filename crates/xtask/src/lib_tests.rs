@@ -2445,13 +2445,7 @@ fn member_manifest(krate: &super::RustCrate) -> (String, &'static str) {
     let manifest = format!("{}/Cargo.toml", krate.dir);
     let text = if manifest == super::GPU_MANIFEST {
         GPU_CARGO
-    } else if [
-        "bindings/audio-wasm",
-        "bindings/visual-wasm",
-        "bindings/web-page",
-    ]
-    .contains(&krate.dir)
-    {
+    } else if crate::float_zero::module_packages().contains(&krate.dir) {
         MODULE_MEMBER
     } else {
         MEMBER
