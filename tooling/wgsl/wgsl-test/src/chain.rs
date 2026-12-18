@@ -101,11 +101,10 @@ pub struct Buffers<'gpu> {
     gpu: &'gpu Gpu,
     /// This set, for its ids and bindings.
     owner: u64,
-    /// Each buffer and what its values are made of, by index.
-    held: Vec<(wgpu::Buffer, Kind)>,
-    /// What may be said of each buffer's values, by index ([`proofs_after`]): exact for
-    /// values the test put there, none once a kernel that declares no tier wrote them.
-    proofs: Vec<Option<Tier>>,
+    /// Each buffer, what its values are made of, and what may be said of them
+    /// ([`proofs_after`]): exact for values the test put there, none once a kernel that
+    /// declares no tier wrote them; by index, so that a buffer and its proof are one place.
+    held: Vec<(wgpu::Buffer, Kind, Option<Tier>)>,
 }
 
 /// A kernel bound to buffers of one set, ready to be a pass of [`Buffers::dispatch`].
@@ -146,18 +145,16 @@ impl<'gpu> Buffers<'gpu> {
             gpu,
             owner: OWNERS.fetch_add(1, Ordering::Relaxed),
             held: Vec::new(),
-            proofs: Vec::new(),
         }
     }
 
     /// What may be said of the values of the buffer `id` names ([`proofs_after`]), none for
     /// an id of another set.
     pub(super) fn proof(&self, id: BufferId) -> Option<Tier> {
-        self.proofs
+        self.held
             .get(id.index)
             .filter(|_| id.owner == self.owner)
-            .copied()
-            .flatten()
+            .and_then(|&(_, _, proof)| proof)
     }
 
     /// The buffer `id` names and its kind.
@@ -165,10 +162,11 @@ impl<'gpu> Buffers<'gpu> {
     /// # Errors
     ///
     /// Returns [`RunError::BadBuffer`] when `id` was made by another set.
-    fn held(&self, id: BufferId) -> Result<&(wgpu::Buffer, Kind), RunError> {
+    fn held(&self, id: BufferId) -> Result<(&wgpu::Buffer, Kind), RunError> {
         self.held
             .get(id.index)
             .filter(|_| id.owner == self.owner)
+            .map(|(buffer, kind, _)| (buffer, *kind))
             .ok_or_else(foreign)
     }
 
@@ -215,8 +213,8 @@ impl<'gpu> Buffers<'gpu> {
             owner: self.owner,
             index: self.held.len(),
         };
-        self.held.push((created?, Kind::of(data)));
-        self.proofs.push(Some(Tier::Exact));
+        self.held
+            .push((created?, Kind::of(data), Some(Tier::Exact)));
         Ok(id)
     }
 
@@ -233,7 +231,7 @@ impl<'gpu> Buffers<'gpu> {
     pub fn write(&mut self, id: BufferId, data: Data<'_>) -> Result<(), RunError> {
         let gpu = self.gpu;
         let owner = self.owner;
-        let (buffer, kind) = self
+        let (buffer, kind, proof) = self
             .held
             .get_mut(id.index)
             .filter(|_| id.owner == owner)
@@ -258,9 +256,7 @@ impl<'gpu> Buffers<'gpu> {
             }
         })?;
         *kind = Kind::of(data);
-        if let Some(proof) = self.proofs.get_mut(id.index) {
-            *proof = Some(Tier::Exact);
-        }
+        *proof = Some(Tier::Exact);
         Ok(())
     }
 
@@ -385,8 +381,14 @@ impl<'gpu> Buffers<'gpu> {
                 }
             });
         }
-        let kinds = kinds_after(self.held.iter().map(|(_, kind)| *kind).collect(), &effects)?;
-        let proofs = proofs_after(self.proofs.clone(), &effects)?;
+        let kinds = kinds_after(
+            self.held.iter().map(|(_, kind, _)| *kind).collect(),
+            &effects,
+        )?;
+        let proofs = proofs_after(
+            self.held.iter().map(|(_, _, proof)| *proof).collect(),
+            &effects,
+        )?;
         let gpu = self.gpu;
         gpu.scoped(&mut || {
             let mut encoder = gpu
@@ -411,10 +413,12 @@ impl<'gpu> Buffers<'gpu> {
             let _submitted = gpu.queue.submit(encoder.finish());
         })?;
         drop(ready);
-        for ((_, kind), after) in self.held.iter_mut().zip(kinds) {
+        for ((_, kind, proof), (after, proven)) in
+            self.held.iter_mut().zip(kinds.into_iter().zip(proofs))
+        {
             *kind = after;
+            *proof = proven;
         }
-        self.proofs = proofs;
         Ok(())
     }
 
@@ -477,7 +481,7 @@ impl<'gpu> Buffers<'gpu> {
         checked(
             &bytes,
             self.proof(id),
-            *kind,
+            kind,
             expected,
             tolerance,
             inputs,
