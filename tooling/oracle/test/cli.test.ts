@@ -349,29 +349,32 @@ describe("main, visual", () => {
 // The time limit of the settling-vectors test, from the figures below, whose commits, CI runs,
 // loads and exact commands are in `crates/xtask/README.md` ("The CLI test's limit, derived like
 // with like"): a guard against a hang, never a tolerance. Every figure is in milliseconds, as the
-// tool printed it, rounded to the nearest; each Mac figure is the one of two runs that makes the
-// limit longer.
+// tool printed it, rounded to the nearest; each Mac figure is a pair, both runs, and the limit is
+// the longest any choice of one run per pair gives.
 
 /**
  * This file alone in a Stryker dry run on the maintainer's Mac at rest, with half 0 of the oracle's
- * mutation parts instrumented (xtask's `mutation_halves`, the slower half), at the commit that
- * derived this limit first ("derive the CLI test's limit and date the proofs' cost"), whose
- * oracle this one changes by one argument of `isFewest`'s search: a bound of the test under the
- * instrumentation a mutation job runs it with, one Vitest worker, as Stryker runs it.
+ * mutation parts instrumented (xtask's `mutation_halves`, the slower half for this file), at the
+ * commit that derived this limit first ("derive the CLI test's limit and date the proofs' cost"),
+ * whose oracle this one changes by one argument of `isFewest`'s search: a bound of the test under
+ * the instrumentation a mutation job runs it with, one Vitest worker, as Stryker runs it.
  */
-const MAC_FILE_DRY_RUN_MS = 17_961;
+const MAC_FILE_DRY_RUN_MS = [17_904, 17_961] as const;
 
 /**
  * The test on the Mac at rest as CI's TypeScript part runs it, at the commit CI's figures were
  * taken at ("version 0.41.0"): the package's whole suite under coverage with Vitest's default for
  * CI's 4 CPUs, 3 workers.
  */
-const MAC_COVERAGE_MS = 2_343;
+const MAC_COVERAGE_MS = [2_343, 2_367] as const;
 
 /** The oracle's whole suite in a Stryker dry run on the Mac at rest, at that commit, one worker as on CI: half 0, then half 1. */
-const MAC_DRY_RUN_MS = [294_634, 38_379] as const;
+const MAC_DRY_RUN_MS = [
+  [294_634, 297_674],
+  [38_379, 39_193],
+] as const;
 
-/** One figure of a CI job, read from its log: the job, its runner's CPU model as the log prints it, and the time. */
+/** One figure of a CI job, read from its log: the job, its runner's CPU model (shortened from the `Model name` its log's `lscpu` prints), and the time. */
 interface CiFigure {
   /** The job's id. */
   readonly job: number;
@@ -406,31 +409,32 @@ const CI_DRY_RUN: readonly [readonly CiFigure[], readonly CiFigure[]] = [
 ];
 
 /**
- * How much slower than the Mac at rest each CI job ran: a job's time over the Mac's for the same
- * measure, run the same way (the same command, workers and commit).
+ * The limit from one run of each Mac pair: the Mac's bound of the test (`file`), as slow as the
+ * slowest CI job seen, with a margin. Each ratio is a CI job's time over the Mac's for the same
+ * measure, run the same way (the same command, workers and commit): the test under coverage
+ * (`coverage`) or the whole suite's dry run of a half (`dryRuns`). The margin is a chosen rule,
+ * not a derivation: the slowest ratio over the median of all the ratios, both kinds pooled, the
+ * spread of the jobs seen above their middle, allowed once more above the slowest, for a runner
+ * slower than any seen; its precondition, that the jobs seen span the runners CI draws, is not
+ * proven by so few. A median that rises, slower typical runners, shrinks the limit.
  */
-const RUNNER_RATIOS = [
-  ...CI_COVERAGE.map(({ ms }) => ms / MAC_COVERAGE_MS),
-  ...CI_DRY_RUN[0].map(({ ms }) => ms / MAC_DRY_RUN_MS[0]),
-  ...CI_DRY_RUN[1].map(({ ms }) => ms / MAC_DRY_RUN_MS[1]),
-].toSorted((left, right) => left - right);
+function limitOf(file: number, coverage: number, dryRuns: readonly [number, number]): number {
+  const ratios = [
+    ...CI_COVERAGE.map(({ ms }) => ms / coverage),
+    ...CI_DRY_RUN[0].map(({ ms }) => ms / dryRuns[0]),
+    ...CI_DRY_RUN[1].map(({ ms }) => ms / dryRuns[1]),
+  ].toSorted((left, right) => left - right);
+  const slowest = Math.max(...ratios);
+  const median = (Number(ratios[Math.floor((ratios.length - 1) / 2)]) + Number(ratios[Math.floor(ratios.length / 2)])) / 2;
+  return Math.ceil(file * slowest * (slowest / median));
+}
 
-/** The slowest job seen, by its ratio. */
-const SLOWEST_RATIO = Math.max(...RUNNER_RATIOS);
-
-/** The median of the ratios: the middle one, or the mean of the two middle ones of an even count. */
-const MEDIAN_RATIO = (Number(RUNNER_RATIOS[Math.floor((RUNNER_RATIOS.length - 1) / 2)]) + Number(RUNNER_RATIOS[Math.floor(RUNNER_RATIOS.length / 2)])) / 2;
-
-/**
- * The margin over the slowest job seen, a chosen rule, not a derivation: the slowest's ratio over
- * the median, the spread of the jobs seen above their middle, allowed once more above the
- * slowest, for a runner slower than any seen. Its precondition, that the jobs seen span the
- * runners CI draws, is not proven by so few.
- */
-const MARGIN = SLOWEST_RATIO / MEDIAN_RATIO;
-
-/** The limit: the Mac's bound of the test, as slow as the slowest job seen, with the margin. */
-const SETTLING_VECTORS_LIMIT_MS = Math.ceil(MAC_FILE_DRY_RUN_MS * SLOWEST_RATIO * MARGIN);
+/** The limit: the longest {@link limitOf} gives over every choice of one run per Mac pair. */
+const SETTLING_VECTORS_LIMIT_MS = Math.max(
+  ...MAC_FILE_DRY_RUN_MS.flatMap((file) =>
+    MAC_COVERAGE_MS.flatMap((coverage) => MAC_DRY_RUN_MS[0].flatMap((half0) => MAC_DRY_RUN_MS[1].map((half1) => limitOf(file, coverage, [half0, half1])))),
+  ),
+);
 
 describe("main, settling-vectors", () => {
   // Each plan scans the under-read and conditions a fit, and each case's fewest frames are found by
