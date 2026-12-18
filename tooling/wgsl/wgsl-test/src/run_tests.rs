@@ -2116,7 +2116,7 @@ fn holds_a_kernel_s_exact_outputs_to_bit_for_bit() {
 
 #[test]
 fn refuses_a_kernel_whose_tier_is_malformed() {
-    // Finding T5 of the review of the proof tier in the WGSL proof suite's third block: the refusal asserted whole, its message
+    // Finding T5 of the review of the WGSL proof suite's proof tier (#46 step 46): the refusal asserted whole, its message
     // included, as the validation gives it.
     let source = format!("// tier: exactly\n{ADD}");
     assert_eq!(
@@ -2184,8 +2184,7 @@ const STACK_CHILD: &str = "WGSL_TEST_STACK_CHILD";
 
 #[test]
 fn holds_a_planted_kernel_on_its_stack_and_overflows_under_its_measured_need() {
-    // #46 step 35's failing version (finding C9 of the deep review of the WGSL proof suite's
-    // third block): a kernel of one expression of 250 operators, under Metal's bracket
+    // #46 step 35's failing version (finding C9 of the deep review of the WGSL proof suite's tier and stack sizing (#46 steps 35 and 46)): a kernel of one expression of 250 operators, under Metal's bracket
     // nesting of 256, compiles on the stack its levels give it, and on 90% of the stack the
     // record measured for it (a level of an expression and the most at depth 0, read from
     // `MEASURED`, so that a measurement the record takes resizes it; pass 4b of the fourth

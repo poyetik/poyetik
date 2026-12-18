@@ -428,7 +428,7 @@ const MIXES: [(u64, u64, u64, u64); 2] = [(125, 127, 31, 6_430_000), (32, 32, 8,
 
 #[test]
 fn derives_each_weight_and_the_floor_from_the_measured_table() {
-    // Finding S3 of the review of the stack's sizing in the WGSL proof suite's third block: a construct counts as many levels
+    // Finding S3 of the review of the WGSL proof suite's stack sizing (#46 step 35): a construct counts as many levels
     // as keep it within half of each, ⌈2·bytes / 64 KiB⌉, a link's per one of its four
     // levels; the floor is at least twice the most fixed cost measured, on the Mac and on
     // Linux.
@@ -457,7 +457,7 @@ fn derives_each_weight_and_the_floor_from_the_measured_table() {
         .map(u64::from),
         "each weight, from its measured bytes"
     );
-    // Finding B5 of the deep review of the WGSL proof suite's third block and finding M25 of
+    // Finding B5 of the deep review of the WGSL proof suite's tier and stack sizing (#46 steps 35 and 46) and finding M25 of
     // the fourth catch-up review of the WGSL proof suite: every margin the docs state, from
     // `MIXES`, each the stack given over the stack read, in tenths rounded down: given the
     // sum of the constructs' levels, a brace at one level and at the code's
@@ -498,7 +498,7 @@ fn derives_each_weight_and_the_floor_from_the_measured_table() {
 
 #[test]
 fn gives_no_accepted_source_more_than_its_depth_s_ceiling() {
-    // Finding B3 of the deep review of the WGSL proof suite's third block: `Depth::stack`
+    // Finding B3 of the deep review of the WGSL proof suite's tier and stack sizing (#46 steps 35 and 46): `Depth::stack`
     // promises the most a source within the depth is given. Sources mixing declarations,
     // braces, a chain of `else if` and an expression, each at random up to the depth, are
     // scanned at it, and every one accepted reaches at most `Stack::ceiling`; the control
@@ -542,7 +542,7 @@ fn gives_no_accepted_source_more_than_its_depth_s_ceiling() {
 
 #[test]
 fn gives_a_depth_the_stack_of_every_limit_at_once() {
-    // Findings S1 and S2 of the review of the stack's sizing in the WGSL proof suite's third block: the ceiling computed here
+    // Findings S1 and S2 of the review of the WGSL proof suite's stack sizing (#46 step 35): the ceiling computed here
     // from the limits and the weights, apart from `Stack::ceiling`, and the figures the docs
     // state. An expression and declarations at the depth, a chain of a quarter of it at four
     // levels a link, and naga's 127 braces at two levels each.
@@ -610,7 +610,7 @@ fn reaches_its_ceiling_with_every_limit_at_once_and_no_more() {
     // ceiling exactly (the levels by hand: `gives_a_depth_the_stack_of_every_limit_at_once`),
     // and one more of any construct is refused as that construct; a weight added to the
     // levels reached alone fails here, and so does the failing version of the sizing
-    // (finding C9 of the deep review of the WGSL proof suite's third block), by its largest
+    // (finding C9 of the deep review of the WGSL proof suite's tier and stack sizing (#46 steps 35 and 46)), by its largest
     // construct alone, which gives 254, 254 and 4,096 levels at these depths; that the stack
     // of the largest construct alone still holds the measured mixes is their margins' test,
     // `derives_each_weight_and_the_floor_from_the_measured_table`.

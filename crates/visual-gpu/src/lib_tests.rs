@@ -491,7 +491,7 @@ fn makes_its_instance_with_every_choice_explicit() {
 /// wgpu drops a backend it cannot make without an error, and picks another adapter where one
 /// answers, so a test asserts the adapter the shared GPU opened, by the name WARP gives
 /// itself and the API, rather than passing on another (the sibling of wgsl-test's, from the
-/// review of the fixes of the WGSL proof suite's second block, #53). The checks run on
+/// review of the fixes of the WGSL proof suite's Windows job, #53 step 2). The checks run on
 /// Windows only as CI's Windows part.
 #[cfg(windows)]
 #[test]

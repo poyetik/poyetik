@@ -103,7 +103,7 @@ fn reads_prose_about_tiers_as_no_declaration() {
 
 #[test]
 fn reads_near_declarations_without_the_key_and_colon_as_prose() {
-    // Finding A7 of the deep review of the WGSL proof suite's third block, decided: only
+    // Finding A7 of the deep review of the WGSL proof suite's tier and stack sizing (#46 steps 35 and 46), decided: only
     // `tier`, first in a comment, then a colon names a tier, so these near wordings declare
     // nothing, beside a valid line or alone; a gate cannot read every prose's intent.
     for near in ["// tier = exact", "// tier exact", "// Proof tier: exact"] {
@@ -158,7 +158,7 @@ fn refuses_each_malformed_declaration_at_its_line() {
 
 #[test]
 fn refuses_a_tier_in_any_other_form_of_comment_at_its_column() {
-    // Finding T1 of the review of the proof tier in the WGSL proof suite's third block: another form beside a valid line was
+    // Finding T1 of the review of the WGSL proof suite's proof tier (#46 step 46): another form beside a valid line was
     // skipped. Each is refused where its comment starts, before or after the valid line,
     // and alone, naming the one form; WGSL has no strings, so a marker always opens a comment.
     for (written, line, column, cause) in [
@@ -221,7 +221,7 @@ fn refuses_a_tier_in_any_other_form_of_comment_at_its_column() {
 
 #[test]
 fn refuses_a_tier_inside_any_comment_of_any_line() {
-    // Finding A1 of the deep review of the WGSL proof suite's third block: the reader read only a
+    // Finding A1 of the deep review of the WGSL proof suite's tier and stack sizing (#46 steps 35 and 46): the reader read only a
     // line's first comment, and no line inside a block comment, so these were skipped
     // beside a valid declaration. Each is refused where its piece starts.
     for (source, at, written, cause) in [
@@ -279,7 +279,7 @@ fn refuses_a_tier_inside_any_comment_of_any_line() {
 
 #[test]
 fn counts_a_first_line_byte_order_mark_in_the_column() {
-    // Finding A5 of the deep review of the WGSL proof suite's third block: naga counts the mark's
+    // Finding A5 of the deep review of the WGSL proof suite's tier and stack sizing (#46 steps 35 and 46): naga counts the mark's
     // three bytes on the first line as on any other.
     assert_eq!(
         read("\u{feff}/// tier: exact\n"),
@@ -290,7 +290,7 @@ fn counts_a_first_line_byte_order_mark_in_the_column() {
 
 #[test]
 fn refuses_a_malformed_declaration_at_its_column() {
-    // Finding T6 of the review of the proof tier in the WGSL proof suite's third block: an indented line is refused where its
+    // Finding T6 of the review of the WGSL proof suite's proof tier (#46 step 46): an indented line is refused where its
     // comment starts, and a plural key is read as a malformed declaration, not as prose.
     assert_eq!(
         read("// tier: exact\n   // tier:exact\n"),

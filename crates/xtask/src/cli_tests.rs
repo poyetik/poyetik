@@ -2234,7 +2234,7 @@ fn names_every_native_part_in_the_usage() {
 
 #[test]
 fn names_every_platform_part_in_the_usage() {
-    // The review of the fixes of the WGSL proof suite's second block (#53), from its
+    // The review of the fixes of the WGSL proof suite's Windows job (#53 step 2), from its
     // finding W3: an unknown part's hint is the usage, which must name the parts the list of
     // the matrix's does not give.
     let words = USAGE.split_whitespace().collect::<Vec<_>>().join(" ");

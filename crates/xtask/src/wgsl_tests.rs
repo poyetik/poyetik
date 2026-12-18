@@ -104,7 +104,7 @@ fn requires_each_invalid_fixture_tracked_and_refused() {
 
 #[test]
 fn defers_to_wgsl_test_s_remedy_for_an_invalid_fixture_refused_for_its_tier() {
-    // Finding T7 of the review of the proof tier in the WGSL proof suite's third block: a fixture refused for its tier, which
+    // Finding T7 of the review of the WGSL proof suite's proof tier (#46 step 46): a fixture refused for its tier, which
     // naga's validator never reached, is told to declare it, not to be made invalid again.
     let [_, (invalid, _)] = INVALID_SHADERS;
     let answer = |line: String| {
@@ -121,7 +121,7 @@ fn defers_to_wgsl_test_s_remedy_for_an_invalid_fixture_refused_for_its_tier() {
                  x\"; fix its tier as wgsl-test's line says, or change its place in \
                  INVALID_SHADERS"
             ),
-            "refused for declaring no tier (finding T7 of the review of the proof tier in the WGSL proof suite's third block)",
+            "refused for declaring no tier (finding T7 of the review of the WGSL proof suite's proof tier (#46 step 46))",
         ),
         (
             answer(format!(
@@ -156,8 +156,7 @@ fn defers_to_wgsl_test_s_remedy_for_an_invalid_fixture_refused_for_its_tier() {
                  INVALID_SHADERS lists it: wgsl-test wrote \"{invalid}:12 tier: x\"; make it \
                  invalid at 5:12 again, or change its place in INVALID_SHADERS"
             ),
-            "a place of another form, no tier refusal (finding A9 of the deep review of the \
-             WGSL proof suite's third block)",
+            "a place of another form, no tier refusal (finding A9 of the deep review of the WGSL proof suite's tier and stack sizing (#46 steps 35 and 46))",
         ),
     ] {
         assert_eq!(wgsl_gate(&mut fake), refused(&[problem]), "{why}");

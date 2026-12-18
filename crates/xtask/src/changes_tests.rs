@@ -5167,7 +5167,7 @@ fn runs_every_untracked_listing_within_half_a_message() {
 
 #[test]
 fn voids_a_proof_record_of_the_wgsl_tools_when_their_copy_changed_since() {
-    // Finding V7 of the light review of WGSL train A's post-review changes: a change to the
+    // Finding V7 of the light review of the WGSL proof suite's fixes up to #46 step 6: a change to the
     // WGSL tools' vendored copy reaches their crates (`Widening::Vendored`), so that a proof
     // record made before it no longer proves them, and their mutants run; one made after it
     // still does.
