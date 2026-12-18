@@ -24,11 +24,13 @@ mod tests;
 
 /// How deep a source may be, from one level to [`Depth::MOST`].
 ///
-/// Its expressions at most this deep, its chains of `else if` at most a quarter of it, its
-/// declarations and type constructors at most this many in all. So that a small depth
-/// refuses ordinary shaders too: below 4 levels any `else if`, and below 5 a kernel binding
-/// a storage array (`var<storage, read_write> o: array<u32>`) and writing to it, its
-/// templates and its index (two levels, a load of an access in naga's tree) counted.
+/// Its expressions at most this deep, an operator, a prefix, a postfix and a bracket one level
+/// each, `+ - / %` and an assignment by an operator two (the operation and the splat naga may
+/// insert under it), an index two (a load of an access); its chains of `else if` at most a quarter
+/// of it, its declarations and type constructors at most this many in all. So that a small depth
+/// refuses ordinary shaders too: below 4 levels any `else if`, and below 5 a kernel binding a
+/// storage array (`var<storage, read_write> o: array<u32>`) and writing to it, its templates and
+/// its index (two levels, a load of an access in naga's tree) counted.
 ///
 /// naga reads a source on a stack of 64 KiB a level it reaches, at least 2 MiB: the levels of its
 /// deepest expression, of its longest chain of `else if`, of its braces and of its declarations,
@@ -447,6 +449,7 @@ impl Spread {
             Token::Unbrace => self.braces = self.braces.saturating_sub(1),
             Token::Word(_)
             | Token::Level
+            | Token::Twice
             | Token::Less
             | Token::Greater
             | Token::Open
@@ -478,6 +481,11 @@ enum Token<'source> {
     Word(&'source str),
     /// An operator, a prefix or a postfix: one level of an expression.
     Level,
+    /// `+`, `-`, `/` or `%`, or an assignment by an operator (`+=`, `<<=`): two levels, the
+    /// operation and the splat naga 30.0.2 inserts under it where it mixes a vector and a
+    /// scalar (`binary_op_splat`, its `front/wgsl/lower/mod.rs`), a level no token of the
+    /// source pays for. A prefix `-` counts two as well, the scan not telling it apart.
+    Twice,
     /// A single `<`: one level, and, after a word, the start of a template list naga may
     /// discover.
     Less,
@@ -497,7 +505,7 @@ enum Token<'source> {
     Brace,
     /// `}`.
     Unbrace,
-    /// A number, an arrow, an assignment by an operator: nothing to count.
+    /// A number or an arrow: nothing to count.
     Other,
 }
 
@@ -634,6 +642,10 @@ impl Counts {
     ) -> Result<(), Deep> {
         match token {
             Token::Level => self.level(at),
+            Token::Twice => {
+                self.level(at)?;
+                self.level(at)
+            }
             Token::Less => {
                 if matches!(previous, Some(Token::Word(_))) {
                     let top = &mut self.top;
@@ -794,20 +806,18 @@ fn next_token<'source>(
         let found = match (first, second) {
             ('&', Some('&')) | ('|', Some('|')) | ('<', Some('<')) | ('>', Some('>')) => {
                 match rest.get(2..3) {
-                    Some("=") => Some((Token::Other, 3)),
+                    Some("=") => Some((Token::Twice, 3)),
                     _ => Some((Token::Level, 2)),
                 }
             }
             ('=' | '!' | '<' | '>', Some('=')) => Some((Token::Level, 2)),
-            ('-', Some('>')) | ('+' | '-' | '*' | '/' | '%' | '&' | '|' | '^', Some('=')) => {
-                Some((Token::Other, 2))
-            }
+            ('-', Some('>')) => Some((Token::Other, 2)),
+            ('+' | '-' | '*' | '/' | '%' | '&' | '|' | '^', Some('=')) => Some((Token::Twice, 2)),
             ('.', Some(digit)) if digit.is_ascii_digit() => Some(number(rest)),
             ('<', _) => Some((Token::Less, 1)),
             ('>', _) => Some((Token::Greater, 1)),
-            ('+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '!' | '~' | '.', _) => {
-                Some((Token::Level, 1))
-            }
+            ('+' | '-' | '/' | '%', _) => Some((Token::Twice, 1)),
+            ('*' | '&' | '|' | '^' | '!' | '~' | '.', _) => Some((Token::Level, 1)),
             ('(', _) => Some((Token::Open, 1)),
             ('[', _) => Some((Token::Index, 1)),
             (')' | ']', _) => Some((Token::Close, 1)),

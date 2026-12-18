@@ -214,10 +214,10 @@ fn places_a_validation_error_at_its_narrowest_span_in_any_order() {
 #[test]
 fn refuses_a_source_too_deep_for_naga_before_naga_reads_it() {
     // 4,097 operators: past the default depth, where naga would recurse 4,097 deep.
-    // The k-th `+` of line 2 is at column 4k + 10, after `    return x`.
+    // The k-th `*` of line 2 is at column 4k + 10, after `    return x`.
     let source = format!(
         "fn f(x: u32) -> u32 {{\n    return x{};\n}}\n",
-        " + x".repeat(4_097)
+        " * x".repeat(4_097)
     );
     let invalid = refusal(&source);
     assert_eq!(invalid.stage(), Stage::Depth, "{invalid}");
@@ -241,7 +241,7 @@ fn refuses_a_source_too_deep_for_naga_before_naga_reads_it() {
     // 2026-11-24); the depths up to the limit need the stack computed from it.
     let within = format!(
         "fn f(x: u32) -> u32 {{\n    return x{};\n}}\n",
-        " + x".repeat(100)
+        " * x".repeat(100)
     );
     assert_eq!(validate(&within), Ok(()), "100 deep, within the limit");
 }
@@ -256,7 +256,7 @@ pub(super) fn at_the_limit() -> [(&'static str, String); 8] {
     let previous = |index: u32| index.saturating_sub(1);
     [
         // 4,096 operators in one expression.
-        ("binary", format!("{main}x = x{}; }}", " + x".repeat(4_096))),
+        ("binary", format!("{main}x = x{}; }}", " * x".repeat(4_096))),
         ("prefix", format!("{main}x = {}x; }}", "~".repeat(4_096))),
         (
             "swizzle",
@@ -389,7 +389,7 @@ fn validates_within_the_depth_given() {
     let deep = |levels: usize| {
         format!(
             "fn f(x: u32) -> u32 {{ return x{}; }}",
-            " + x".repeat(levels)
+            " * x".repeat(levels)
         )
     };
     let eight = Depth::at_most(8).expect("a depth");
@@ -398,7 +398,7 @@ fn validates_within_the_depth_given() {
         Ok(()),
         "at it"
     );
-    // The ninth `+`, past the limit, is at column 4 × 9 + 28, after `{ return x`.
+    // The ninth `*`, past the limit, is at column 4 × 9 + 28, after `{ return x`.
     assert_eq!(
         super::validate_within(&deep(9), eight, crate::Breadth::DEFAULT)
             .map_err(|past| past.to_string()),
@@ -435,7 +435,7 @@ fn says_a_refused_thread_with_its_stack_and_the_system_s_words() {
          no\\u{a}room",
         "one line, the file named; a shallow shader asks the floor, whatever the depth"
     );
-    let reaching = format!("const a = 1{};", " + 1".repeat(100));
+    let reaching = format!("const a = 1{};", " * 1".repeat(100));
     assert_eq!(
         validate_spawned(&reaching, Depth::MOST, crate::Breadth::DEFAULT, refuse)
             .expect_err("refused")
@@ -537,7 +537,7 @@ fn deep_kernel(levels: usize) -> String {
     format!(
         "@group(0) @binding(0) var<storage, read_write> o: array<u32>;
 @compute @workgroup_size(1) fn main() {{ var x = o[0]; x = x{}; o[0] = x; }}",
-        " + x".repeat(levels)
+        " * x".repeat(levels)
     )
 }
 
@@ -860,7 +860,7 @@ fn gives_naga_the_stack_of_the_levels_a_source_reaches() {
     // Scanned on the caller's thread before naga's is started, so that an ordinary shader
     // reserves a few MiB, not the depth's (finding A2-1 of the second deep review of WGSL
     // block 1): at least the floor, the levels it reaches above it.
-    let operators = |count: usize| format!("const a = 1{};", " + 1".repeat(count));
+    let operators = |count: usize| format!("const a = 1{};", " * 1".repeat(count));
     for (source, depth, levels) in [
         // VALID: its expressions, braces and declarations added, within the floor.
         (VALID.to_owned(), Depth::DEFAULT, 32),
@@ -893,7 +893,7 @@ fn reads_an_expression_at_its_limit_inside_a_chain_at_its_own() {
     // Both at once (finding A16-6 of the second deep review of WGSL block 1): its stack is the
     // sum of the levels its constructs reach (#46 step 35), and the source reads within it in
     // the build that takes the most a level, a debug one.
-    let deepest = format!("x = x{};", " + x".repeat(4_096));
+    let deepest = format!("x = x{};", " * x".repeat(4_096));
     let links = (1..1_024_u32).fold(String::new(), |mut links, index| {
         // Writing to a String cannot fail.
         let _written = write!(links, " else if x == {index}u {{ x = 2u; }}");

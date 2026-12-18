@@ -1864,7 +1864,7 @@ fn compiles_a_kernel_within_the_depth_its_device_reads() {
         format!(
             "@group(0) @binding(0) var<storage, read_write> o: array<u32>;
 @compute @workgroup_size(1) fn main() {{ var x = o[0]; x = x{}; o[0] = x; }}",
-            " + x".repeat(levels)
+            " * x".repeat(levels)
         )
     };
     let opened = own_gpu(Limits::WebGpu);
@@ -2148,7 +2148,7 @@ fn compiles_a_mixed_kernel_on_the_sum_of_its_constructs_levels() {
          @compute @workgroup_size(1) fn main() {{ var x = o[1]; {} x = x{}; \
          if x == 0u {{ x = 1u; }}{links} {} o[0] = x; }}\n",
         "{".repeat(32),
-        " + x".repeat(32),
+        " * x".repeat(32),
         "}".repeat(32)
     );
     assert_eq!(
@@ -2195,7 +2195,7 @@ fn holds_a_planted_kernel_on_its_stack_and_overflows_under_its_measured_need() {
     let source = format!(
         "@group(0) @binding(0) var<storage, read_write> o: array<u32>;\n\
          @compute @workgroup_size(1) fn main() {{ var x = o[0]; x = x{}; o[0] = x; }}\n",
-        " + x".repeat(250)
+        " * x".repeat(250)
     );
     match std::env::var(STACK_CHILD).as_deref() {
         Ok("bound") => {

@@ -22,14 +22,41 @@ fn returning(body: &str) -> String {
 
 #[test]
 fn counts_a_chain_of_binary_operators() {
-    let chain = |operators: usize| returning(&format!("x{}", " + x".repeat(operators)));
-    assert_eq!(at8(&chain(8)), Ok(()), "8 deep");
-    assert_eq!(passed(&chain(9)), Construct::Expression, "9 deep");
+    let chain = |operator: &str, operators: usize| {
+        returning(&format!("x{}", format!(" {operator} x").repeat(operators)))
+    };
+    // One level each.
     for operator in [
-        "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "&&", "||", "==", "!=", "<=", ">=", "<", ">",
+        "*", "&", "|", "^", "<<", ">>", "&&", "||", "==", "!=", "<=", ">=", "<", ">",
     ] {
-        let source = returning(&format!("x{}", format!(" {operator} x").repeat(9)));
-        assert_eq!(passed(&source), Construct::Expression, "{operator}");
+        assert_eq!(at8(&chain(operator, 8)), Ok(()), "8 {operator}");
+        assert_eq!(
+            passed(&chain(operator, 9)),
+            Construct::Expression,
+            "9 {operator}"
+        );
+    }
+    // Two levels each, the operation and the splat naga inserts under it where it mixes a
+    // vector and a scalar (finding C4b-77 of pass 4b of the fourth deep review of the WGSL
+    // trains' catch-up): four within a depth of 8, refused at the fifth.
+    for operator in ["+", "-", "/", "%"] {
+        assert_eq!(at8(&chain(operator, 4)), Ok(()), "4 {operator}");
+        let past = chain(operator, 5);
+        let fifth = past
+            .match_indices(&format!(" {operator} "))
+            .nth(4)
+            .expect("five")
+            .0
+            .saturating_add(1);
+        assert_eq!(
+            at8(&past),
+            Err(Deep {
+                construct: Construct::Expression,
+                limit: 8,
+                at: fifth
+            }),
+            "5 {operator}, refused at the fifth"
+        );
     }
 }
 
@@ -68,21 +95,21 @@ fn counts_prefixes_and_postfixes() {
 #[test]
 fn adds_the_depth_inside_brackets_to_the_depth_around_them() {
     // A bracket counts one level (naga's call, or the parentheses it holds).
-    let inner = format!("({})", "x + ".repeat(4) + "x");
+    let inner = format!("({})", "x * ".repeat(4) + "x");
     assert_eq!(
-        at8(&returning(&format!("{inner} + {inner} + {inner} + x"))),
+        at8(&returning(&format!("{inner} * {inner} * {inner} * x"))),
         Ok(()),
         "3 around 4, and its parentheses"
     );
     assert_eq!(
         passed(&returning(&format!(
-            "{inner} + {inner} + {inner} + {inner} + x"
+            "{inner} * {inner} * {inner} * {inner} * x"
         ))),
         Construct::Expression,
         "4 around 4, and its parentheses"
     );
     assert_eq!(
-        passed(&returning(&format!("f(1, {})", "x + ".repeat(9) + "x"))),
+        passed(&returning(&format!("f(1, {})", "x * ".repeat(9) + "x"))),
         Construct::Expression,
         "in an argument"
     );
@@ -90,9 +117,9 @@ fn adds_the_depth_inside_brackets_to_the_depth_around_them() {
 
 #[test]
 fn keeps_the_deepest_bracket_of_an_expression() {
-    let deep = format!("({})", "x + ".repeat(5) + "x");
+    let deep = format!("({})", "x * ".repeat(5) + "x");
     assert_eq!(
-        passed(&returning(&format!("{deep} + (x) + x + x + x"))),
+        passed(&returning(&format!("{deep} * (x) * x * x * x"))),
         Construct::Expression,
         "5 inside, 4 around, a shallow bracket after the deep one"
     );
@@ -100,13 +127,13 @@ fn keeps_the_deepest_bracket_of_an_expression() {
 
 #[test]
 fn counts_a_flat_list_as_one_level() {
-    let table = format!("array({})", vec!["1u + 1u"; 10_000].join(", "));
+    let table = format!("array({})", vec!["1u * 1u"; 10_000].join(", "));
     assert_eq!(
         at8(&returning(&table)),
         Ok(()),
         "10,000 elements of depth 1"
     );
-    let statements = "x = x + 1u;\n".repeat(10_000);
+    let statements = "x = x * 1u;\n".repeat(10_000);
     assert_eq!(
         at8(&format!("fn f() {{ var x = 0u;\n{statements}}}")),
         Ok(()),
@@ -132,7 +159,7 @@ fn never_counts_comments_numbers_or_arrows() {
         &[
             "1e-5f", "2.5E+3", "0x1p-3f", "0x1.8P+4", "1e-5", "3E-2h", "0X2p+1", "0x1P-1",
         ]
-        .join(" + "),
+        .join(" * "),
     );
     assert_eq!(at8(&numbers), Ok(()), "signs inside numbers: 7 levels");
     assert_eq!(
@@ -206,10 +233,10 @@ fn counts_declarations_and_type_constructors() {
 fn says_where_the_first_limit_is_passed() {
     let source = format!(
         "fn f(x: u32) -> u32 {{\n    return x{};\n}}",
-        " + x".repeat(9)
+        " * x".repeat(9)
     );
     let deep = at8(&source).expect_err("too deep");
-    let ninth = source.match_indices('+').nth(8).expect("nine").0;
+    let ninth = source.match_indices('*').nth(8).expect("nine").0;
     assert_eq!(
         deep,
         Deep {
@@ -318,7 +345,7 @@ fn reaches_the_levels_of_its_constructs_added() {
     // The levels naga's thread is sized from (finding A2-1 of the second deep review of
     // WGSL block 1, summed by #46 step 35): an expression's levels, four a link of `else
     // if`, as their limits count them, the braces and the declarations, added.
-    let operators = |count: usize| format!("const a = 1{};", " + 1".repeat(count));
+    let operators = |count: usize| format!("const a = 1{};", " * 1".repeat(count));
     for count in [1, 5, 9] {
         assert_eq!(
             scan(&operators(count), 9, Breadth::MOST),
@@ -512,7 +539,7 @@ fn gives_no_accepted_source_more_than_its_depth_s_ceiling() {
         for link in 0..links {
             write!(source, " else if y == {link}u {{ y = 2u; }}").expect("written");
         }
-        write!(source, " y = y{};", " + y".repeat(operators)).expect("written");
+        write!(source, " y = y{};", " * y".repeat(operators)).expect("written");
         source.push_str(&" }".repeat(braces));
         source.push_str(" return y; }\n");
         let depth = u32::try_from(depth).expect("a depth");
@@ -585,7 +612,7 @@ fn at_every_limit(depth: usize, more: [usize; 4]) -> String {
     }
     source.push_str("fn f() { ");
     source.push_str(&"{ ".repeat(braces.saturating_add(125)));
-    let operators = " + 1u".repeat(depth.saturating_add(expression));
+    let operators = " * 1u".repeat(depth.saturating_add(expression));
     write!(source, "let y = 1u{operators};").expect("written");
     source.push_str(" if true {}");
     source.push_str(&" else if true {}".repeat((depth / 4).saturating_add(links)));
@@ -1040,7 +1067,7 @@ fn refuses_each_divergence_the_deep_reviews_found() {
     // Each source is 9 or more levels deep for naga, so past a depth of 8, and was accepted
     // by the scan as it read WGSL otherwise than naga (findings K1 and C6 of the deep reviews
     // of WGSL block 1 (#46)).
-    let chain = |operators: usize| format!("x{}", " + x".repeat(operators));
+    let chain = |operators: usize| format!("x{}", " * x".repeat(operators));
     let mut sources = Vec::new();
     for line_break in ["\r", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}"] {
         sources.push((
@@ -1055,12 +1082,12 @@ fn refuses_each_divergence_the_deep_reviews_found() {
         ),
         (
             "a deep argument before a comma".to_owned(),
-            returning(&format!("max({}, x) + {}", chain(5), chain(5))),
+            returning(&format!("max({}, x) * {}", chain(5), chain(5))),
         ),
         (
             "a template comma inside a chain".to_owned(),
             returning(&format!(
-                "{} + array<u32, 1>(x)[0] + {}",
+                "{} * array<u32, 1>(x)[0] * {}",
                 chain(5),
                 chain(5)
             )),
@@ -1131,7 +1158,7 @@ fn bounds_what_it_holds_by_the_depth_and_naga_s_braces() {
 
 #[test]
 fn folds_arguments_by_their_deepest_outside_any_template_list() {
-    let chain = |operators: usize| format!("x{}", " + x".repeat(operators));
+    let chain = |operators: usize| format!("x{}", " * x".repeat(operators));
     // Each argument as deep as its own chain: the call one level more than the deepest.
     assert_eq!(
         at8(&returning(&format!("max({}, {})", chain(6), chain(6)))),
@@ -1227,8 +1254,10 @@ fn holds_naga_s_brace_limit() {
 
 #[test]
 fn counts_each_operator_its_tokens_and_words_exactly() {
-    // At the limit and one past it, each counted exactly once: a double operator as one
-    // level, an assignment by an operator as none, a number of any spelling as none.
+    // At the limit and one past it, each counted exactly: a double operator as one level, an
+    // assignment by an operator as two (naga's operation over a load of what it assigns, and
+    // the splat it may insert: finding C4b-04 of pass 4b of the fourth deep review of the
+    // WGSL trains' catch-up), a number of any spelling as none.
     for operator in ["&&", "||", "<<", ">>"] {
         let at = |operators: usize| {
             returning(&format!("x{}", format!(" {operator} x").repeat(operators)))
@@ -1236,18 +1265,18 @@ fn counts_each_operator_its_tokens_and_words_exactly() {
         assert_eq!(at8(&at(8)), Ok(()), "8 {operator}");
         assert_eq!(passed(&at(9)), Construct::Expression, "9 {operator}");
     }
-    for assigning in ["<<=", ">>=", "+=", "&="] {
+    for assigning in ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="] {
         let body = |operators: usize| {
             format!(
                 "fn f(x: u32) {{ var y = x; y {assigning} x{}; }}",
-                " + x".repeat(operators)
+                " * x".repeat(operators)
             )
         };
-        assert_eq!(at8(&body(8)), Ok(()), "{assigning} counts nothing");
+        assert_eq!(at8(&body(6)), Ok(()), "{assigning} counts two, then 6");
         assert_eq!(
-            passed(&body(9)),
+            passed(&body(7)),
             Construct::Expression,
-            "{assigning} then 9"
+            "{assigning} then 7"
         );
     }
     for number in [
@@ -1262,27 +1291,28 @@ fn counts_each_operator_its_tokens_and_words_exactly() {
         let chain = |operators: usize| {
             returning(&format!(
                 "{number}{}",
-                format!(" + {number}").repeat(operators)
+                format!(" * {number}").repeat(operators)
             ))
         };
-        assert_eq!(at8(&chain(8)), Ok(()), "8 additions of {number}");
+        assert_eq!(at8(&chain(8)), Ok(()), "8 products of {number}");
         assert_eq!(
             passed(&chain(9)),
             Construct::Expression,
-            "9 additions of {number}"
+            "9 products of {number}"
         );
     }
-    // Numbers with no blank around the operators: each sign one level, not a number's.
-    assert_eq!(at8(&returning("1+2+3+4+5+6+7+8+9")), Ok(()), "8 signs");
+    // Numbers with no blank around the operators: each sign an operator's two levels, not a
+    // number's.
+    assert_eq!(at8(&returning("1+2+3+4+5")), Ok(()), "4 signs");
     assert_eq!(
-        passed(&returning("1+2+3+4+5+6+7+8+9+10")),
+        passed(&returning("1+2+3+4+5+6")),
         Construct::Expression,
-        "9 signs"
+        "5 signs"
     );
     // Words of letters, digits and `_`, and words that only begin like `else` or `if`.
     assert_eq!(
         at8(&returning(
-            "x_1 + y2 + x_1 + y2 + x_1 + y2 + x_1 + y2 + x_1"
+            "x_1 * y2 * x_1 * y2 * x_1 * y2 * x_1 * y2 * x_1"
         )),
         Ok(()),
         "8"
@@ -1293,7 +1323,7 @@ fn counts_each_operator_its_tokens_and_words_exactly() {
         "no chain of else if"
     );
     // A character no token starts with stands for nothing.
-    let unknown = |operators: usize| returning(&format!("x{}", " $ + # x".repeat(operators)));
+    let unknown = |operators: usize| returning(&format!("x{}", " $ * # x".repeat(operators)));
     assert_eq!(at8(&unknown(8)), Ok(()), "8 among unknown characters");
     assert_eq!(passed(&unknown(9)), Construct::Expression, "9 among them");
 }
@@ -1302,7 +1332,7 @@ fn counts_each_operator_its_tokens_and_words_exactly() {
 fn keeps_a_bracket_s_own_level_across_a_for_header_s_statements() {
     // A `for` header's parts are ended by `;` inside its bracket, whose own level stays.
     let header = |operators: usize| {
-        let chain = " + x".repeat(operators);
+        let chain = " * x".repeat(operators);
         format!("fn f(x: u32) {{ for (var i = 0u; x{chain}; i++) {{}} }}")
     };
     assert_eq!(at8(&header(7)), Ok(()), "7 in its bracket's level");
@@ -1317,7 +1347,7 @@ fn keeps_a_bracket_s_own_level_across_a_for_header_s_statements() {
 fn reads_every_token_of_a_source_of_one_byte_tokens() {
     // The scan reads at most as many tokens as the source has bytes: a source whose every
     // byte is a token is read to its last byte, which passes the limit.
-    for (open, construct) in [("(", Construct::Expression), ("-", Construct::Expression)] {
+    for (open, construct) in [("(", Construct::Expression), ("~", Construct::Expression)] {
         let source = open.repeat(9);
         assert_eq!(
             at8(&source),
@@ -1330,6 +1360,17 @@ fn reads_every_token_of_a_source_of_one_byte_tokens() {
         );
         assert_eq!(at8(&open.repeat(8)), Ok(()), "8 {open}");
     }
+    // A `-` of two levels: four within the depth, the fifth refused at its byte.
+    assert_eq!(
+        at8(&"-".repeat(5)),
+        Err(Deep {
+            construct: Construct::Expression,
+            limit: 8,
+            at: 4
+        }),
+        "the fifth of 5 -"
+    );
+    assert_eq!(at8(&"-".repeat(4)), Ok(()), "4 -");
 }
 
 #[test]
@@ -1469,7 +1510,7 @@ fn counts_the_edges_naga_reads_without_a_bracket_or_a_template() {
     // folds its argument as after a plain one; a `)` or a `}` that closes nothing counts
     // nothing; and a block comment never closed makes the rest of the source a comment,
     // however deep.
-    let long = "x + x + x + x + x + x";
+    let long = "x * x * x * x * x * x";
     let scanned = |source: String| scan(&source, 8, Breadth::MOST);
     assert_eq!(
         scanned(format!(
@@ -1479,8 +1520,8 @@ fn counts_the_edges_naga_reads_without_a_bracket_or_a_template() {
         "a comparison after a number, folded at its comma"
     );
     assert_eq!(
-        scanned("fn f(x: u32) -> u32 { return x) + x; }".to_owned()),
-        scanned("fn f(x: u32) -> u32 { return x + x; }".to_owned()),
+        scanned("fn f(x: u32) -> u32 { return x) * x; }".to_owned()),
+        scanned("fn f(x: u32) -> u32 { return x * x; }".to_owned()),
         "a `)` that closes no bracket"
     );
     assert_eq!(
@@ -1519,9 +1560,9 @@ fn reads_every_word_naga_reads_however_it_is_written() {
     // as a word's start (U+1885, U+1886, U+2118, U+212E), and the marks and
     // connectors of XID_Continue (U+00B7, U+0301, U+203F) inside one. Each word opens a
     // template, `<word><y, z>`, whose comma must not reset the count: 300 segments of 13
-    // additions are a chain far past a depth of 16.
+    // products are a chain far past a depth of 16.
     let segments = |word: &str| {
-        let segment = format!("{} + {word}<y, z>", " + x".repeat(13));
+        let segment = format!("{} * {word}<y, z>", " * x".repeat(13));
         format!(
             "fn f(x: u32, y: u32, z: u32) -> u32 {{ return x{}; }}",
             segment.repeat(300)
@@ -1568,12 +1609,12 @@ fn counts_a_nested_index_as_the_two_levels_naga_builds() {
         "five, height 11"
     );
     assert_eq!(
-        passed(&returning(&format!("o[0u]{}", " + x".repeat(7)))),
+        passed(&returning(&format!("o[0u]{}", " * x".repeat(7)))),
         Construct::Expression,
-        "an index's two levels and seven additions, counted 9, past the depth"
+        "an index's two levels and seven products, counted 9, past the depth"
     );
     assert_eq!(
-        at8(&returning(&format!("o[0u]{}", " + x".repeat(6)))),
+        at8(&returning(&format!("o[0u]{}", " * x".repeat(6)))),
         Ok(()),
         "and six, counted 8, within it"
     );

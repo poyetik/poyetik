@@ -91,22 +91,23 @@ shared with other work.
   when every pair of values was made before the first was looked at, and at 278 MB once they are
   paired one at a time (the commit "pair the values of a comparison one at a time"); the test
   took 1.9 s, then 2.3 s.
-- **Stack a level** (2026-11-25, on the branch's commit "never use a device again after a wait
-  timed out", load 4.6 to 7): the stack naga's walks
-  take for each level of a construct, by bisection to 1/64 of the depths that return on threads
-  of 8 MiB and of 32 MiB, in a child process each. In a debug build, `Kernel::new` takes 25,785
-  bytes a level of an expression of operators (24,966 of prefixes, 25,471 of swizzles) and
-  40,590 a link of `else if`, which the depth counts as four levels; `validate` alone, 7,384 and
-  40,590. In release, about 600 bytes a level of an expression and 1,748 a link. So the 64 KiB a
-  level of `STACK_PER_LEVEL` is 2.5 times an expression's level and 6.4 times a link's four
-  levels in a debug build (each rounded down to a tenth), declarations and braces not measured, and an
-  expression at the depth's limit inside a chain at its own needs 1.82 times less than the
-  depth's stack. Not measured: x86_64, Windows, the coverage build, the SPIR-V and HLSL back
-  ends, `Kernel::new` on inferred types and constants (the run was cut by its time limit),
-  the drop of a kernel's module by wgpu, and the stack a level of a chain of nested indices,
-  which the MSL and HLSL writers recurse on as naga's tree, two levels an index (#46 step
-  36). The tests at the limits, which the coverage step and
-  CI's lavapipe run too, observe on each platform that the stack holds.
+- **Stack a level** (2026-11-25, on the branch's commit "never use a device again after a wait timed
+  out", load 4.6 to 7): the stack naga's walks take for each level of a construct, by bisection to
+  1/64 of the depths that return on threads of 8 MiB and of 32 MiB, in a child process each. In a
+  debug build, `Kernel::new` takes 25,785 bytes a level of an expression of operators (24,966 of
+  prefixes, 25,471 of swizzles) and 40,590 a link of `else if`, which the depth counts as four
+  levels; `validate` alone, 7,384 and 40,590. In release, about 600 bytes a level of an expression
+  and 1,748 a link. Each of those levels is one expression of naga's tree; `+ - / %` and an
+  assignment by an operator, which may hold two (a splat naga inserts under the operation), count
+  two levels, so that no level counts more than one expression of its tree. So the 64 KiB a level of
+  `STACK_PER_LEVEL` is 2.5 times an expression's level and 6.4 times a link's four levels in a debug
+  build (each rounded down to a tenth), declarations and braces not measured, and an expression at
+  the depth's limit inside a chain at its own needs 1.82 times less than the depth's stack. Not
+  measured: x86_64, Windows, the coverage build, the SPIR-V and HLSL back ends, `Kernel::new` on
+  inferred types and constants (the run was cut by its time limit), the drop of a kernel's module by
+  wgpu, and the stack a level of a chain of nested indices, which the MSL and HLSL writers recurse
+  on as naga's tree, two levels an index (#46 step 36). The tests at the limits, which the coverage
+  step and CI's lavapipe run too, observe on each platform that the stack holds.
 - **Stack of a source's base** (2026-12-08). CI's first run of the suite on its x86_64 Linux
   runner (run 48002960240) aborted the unit tests with a stack overflow of naga's thread, in
   the debug and the coverage builds, where a stack of 64 KiB a level and no base had held on

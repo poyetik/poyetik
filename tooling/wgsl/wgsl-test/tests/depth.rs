@@ -37,9 +37,9 @@ mod tests {
         format!("fn f(x: u32) -> u32 {{ return {body}; }}")
     }
 
-    /// A chain of `operators` additions.
+    /// A chain of `operators` products.
     fn chain(operators: usize) -> String {
-        format!("x{}", " + x".repeat(operators))
+        format!("x{}", " * x".repeat(operators))
     }
 
     /// Asserts that `source`, far deeper than naga's stack allows, is refused as too deep by
@@ -81,7 +81,7 @@ mod tests {
     fn refuses_template_commas_inside_a_chain_in_a_child() {
         refused_in_child(
             "tests::refuses_template_commas_inside_a_chain_in_a_child",
-            &returning(&vec![chain(3_000); 20].join(" + array<u32, 1>(x)[0] + ")),
+            &returning(&vec![chain(3_000); 20].join(" * array<u32, 1>(x)[0] * ")),
         );
     }
 
@@ -111,7 +111,7 @@ mod tests {
         // source: one left-associative chain of 1,800 segments, each 13 `+ x` and a
         // `+ ℘<y, z>`, 25,200 operators for naga, accepted at the default depth, and naga's
         // thread overflowed.
-        let segment = format!("{} + \u{2118}<y, z>", " + x".repeat(13));
+        let segment = format!("{} * \u{2118}<y, z>", " * x".repeat(13));
         let source = format!(
             "fn f(x: u32, y: u32, z: u32) -> u32 {{ return x{}; }}\n",
             segment.repeat(1_800)

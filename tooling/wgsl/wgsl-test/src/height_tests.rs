@@ -88,14 +88,72 @@ fn counts_the_chains_of_if_along_their_else_branches_alone() {
 }
 
 #[test]
+fn counts_the_levels_naga_inserts_that_no_token_writes() {
+    // Findings C4b-04 and C4b-77 of pass 4b of the fourth deep review of the WGSL trains'
+    // catch-up: naga lowers `x op= e` to an operation over a load of `x`, and wraps the scalar
+    // of a vector's `+ - / %` in a splat, levels no token of the source wrote, so that the
+    // scan, counting such an operator one level and an assignment by one none, accepted at a
+    // depth trees taller than it by more than the load of a variable (heights from the
+    // review's probe). Counted two levels each, the least depth accepted rises with them, and
+    // naga's tree stays within two of it, the room a load of a variable takes.
+    let least = |source: &str| {
+        (1..=16_u32).find(|&depth| crate::depth::scan(source, depth, Breadth::MOST).is_ok())
+    };
+    let vectors = "fn f(v: vec2<f32>, s: f32) -> f32 { return ";
+    for (what, source, depth, tall) in [
+        // `+` two, a `dot` bracket one, around the inner `+`'s two: 2 + (1 + 2), and the
+        // outer bracket's one, 6; the signature's 3 within it.
+        (
+            "one round of a splat",
+            format!("{vectors}dot(v + dot(v + s, v), v); }}"),
+            6,
+            7,
+        ),
+        // One round more: 2 + (1 + 6), 9.
+        (
+            "two rounds of a splat",
+            format!("{vectors}dot(v + dot(v + dot(v + s, v), v), v); }}"),
+            9,
+            10,
+        ),
+        // `+=` two and `+` two.
+        (
+            "an assignment by an operator",
+            "fn f() { var x = 1u; x += x + x; }".to_owned(),
+            4,
+            4,
+        ),
+        // Three `+`, two each.
+        (
+            "the loads of a variable",
+            "@compute @workgroup_size(1) fn main() { var x = 1u; x = x + x + x + x; }".to_owned(),
+            6,
+            5,
+        ),
+    ] {
+        assert_eq!(
+            least(&source),
+            Some(depth),
+            "{what}: the least depth accepted"
+        );
+        let measured = height(&source).0;
+        assert_eq!(measured, tall, "{what}: naga's tree");
+        assert!(
+            measured <= depth + 2,
+            "{what}: {measured} within {depth} + 2"
+        );
+    }
+}
+
+#[test]
 fn measures_trees_taller_than_a_recursion_would_hold() {
     // At the default depth's limit, as tall as naga builds them, measured on naga's own
     // thread, which the source's levels size, where the module is dropped too.
     let chain = format!(
         "fn f(x: u32) -> u32 {{ return x{}; }}",
-        " + x".repeat(4_096)
+        " * x".repeat(4_096)
     );
-    assert_eq!(height(&chain).0, 4_097, "4,096 additions");
+    assert_eq!(height(&chain).0, 4_097, "4,096 products");
     let links = " else if x == 1u { }".repeat(1_024);
     assert_eq!(
         height(&format!("fn f(x: u32) {{ if x == 0u {{ }}{links} }}")).1,
@@ -110,12 +168,12 @@ fn reads_a_let_s_name_as_naga_s_writers_read_it() {
     // trains: naga's `let` keeps its initializer's handle, and each later use reads that
     // handle again, so its arena alone makes a chain of n lets n + 1 tall; naga's writers
     // print a name a `let` gives where it is read, a leaf, which is the height they recurse
-    // over and the one measured. A chain of lets each an addition of the one before is 2
-    // tall, accepted at a depth of 1.
+    // over and the one measured. A chain of lets each a product of the one before is 2 tall,
+    // accepted at a depth of 1.
     let chain = |lets: usize| {
-        let mut body = String::from("let a0 = x + x;");
+        let mut body = String::from("let a0 = x * x;");
         for index in 1..lets {
-            write!(body, " let a{index} = a{} + a{};", index - 1, index - 1).expect("written");
+            write!(body, " let a{index} = a{} * a{};", index - 1, index - 1).expect("written");
         }
         format!("fn f(x: u32) -> u32 {{ {body} return a{}; }}", lets - 1)
     };
@@ -347,7 +405,7 @@ fn passes_on_what_validation_refuses() {
     let eight = Depth::at_most(8).expect("a depth");
     assert_eq!(
         naga_height_within(
-            &format!("fn f(x: u32) -> u32 {{ return x{}; }}", " + x".repeat(9)),
+            &format!("fn f(x: u32) -> u32 {{ return x{}; }}", " * x".repeat(9)),
             eight,
             Breadth::DEFAULT
         )
@@ -357,7 +415,7 @@ fn passes_on_what_validation_refuses() {
     );
     assert_eq!(
         naga_height_within(
-            &format!("fn f(x: u32) -> u32 {{ return x{}; }}", " + x".repeat(8)),
+            &format!("fn f(x: u32) -> u32 {{ return x{}; }}", " * x".repeat(8)),
             eight,
             Breadth::DEFAULT
         )
