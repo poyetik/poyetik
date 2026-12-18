@@ -13,7 +13,9 @@
 #[path = "height_tests.rs"]
 mod tests;
 
-use naga::{Block, Expression, Function, Handle, Module, Statement};
+use naga::{
+    Arena, Block, CooperativeData, Expression, Handle, ImageQuery, Module, SampleLevel, Statement,
+};
 
 use crate::depth::spawned;
 use crate::validation::checked_spawned;
@@ -29,12 +31,12 @@ pub struct NagaHeight {
 }
 
 impl NagaHeight {
-    /// The height of the tallest expression of any of its functions and entry points, as
-    /// naga lowers it and its writers recurse over it: a literal, a variable or an argument is
-    /// 1, and every other expression one more than its tallest operand (`o[i]` on a storage
-    /// array is a load of an access, so 3 for a literal index), an operand a `let` names
-    /// counting 1, since naga's writers print its name where it is read; the expression the
-    /// `let` names keeps its own height.
+    /// The height of the tallest expression of any of its functions, its entry points and the
+    /// module itself (an override's or a constant's initializer), as naga lowers it and its writers
+    /// recurse over it: a literal, a variable or an argument is 1, and every other expression one
+    /// more than its tallest operand (`o[i]` on a storage array is a load of an access, so 3 for a
+    /// literal index), an operand a `let` names counting 1, since naga's writers print its name
+    /// where it is read; the expression the `let` names keeps its own height.
     #[must_use]
     pub const fn expressions(self) -> u32 {
         self.expressions
@@ -81,9 +83,15 @@ pub(crate) fn of(module: &Module) -> NagaHeight {
         .iter()
         .map(|(_, function)| function)
         .chain(module.entry_points.iter().map(|entry| &entry.function));
-    let (mut expressions, mut branches) = (0_u32, 0_u32);
+    // The module's own expressions too, an override's or a constant's initializer, where no
+    // `let` names anything.
+    let (mut expressions, mut branches) =
+        (arena_height(&module.global_expressions, |_| false), 0_u32);
     for function in functions {
-        expressions = expressions.max(arena_height(function));
+        let named = &function.named_expressions;
+        expressions = expressions.max(arena_height(&function.expressions, |operand| {
+            named.contains_key(&operand)
+        }));
         branches = branches.max(longest_chain(&function.body));
     }
     NagaHeight {
@@ -92,21 +100,26 @@ pub(crate) fn of(module: &Module) -> NagaHeight {
     }
 }
 
-/// The height of naga's tree of the expressions of `function`: each one more than its
-/// tallest operand, an operand its `let` statements name a leaf of 1, as naga's writers read
-/// its name, computed in the order of its arena of expressions, where every operand comes
+/// The height of naga's tree of the expressions of `arena`: each one more than its tallest
+/// operand, an operand `named` (one a function's `let` statements name) a leaf of 1, as
+/// naga's writers read its name, computed in the arena's order, where every operand comes
 /// before what reads it, so with no recursion.
-fn arena_height(function: &Function) -> u32 {
-    let named = &function.named_expressions;
-    let mut heights: Vec<u32> = Vec::with_capacity(function.expressions.len());
-    for (_, expression) in function.expressions.iter() {
+fn arena_height(arena: &Arena<Expression>, named: impl Fn(Handle<Expression>) -> bool) -> u32 {
+    let mut heights: Vec<u32> = Vec::with_capacity(arena.len());
+    for (_, expression) in arena.iter() {
         let tallest = operands(expression)
             .into_iter()
-            .filter_map(|operand| {
-                if named.contains_key(&operand) {
-                    Some(1)
+            .map(|operand| {
+                if named(operand) {
+                    1
                 } else {
-                    heights.get(operand.index()).copied()
+                    // An operand after what reads it, which naga's validator refuses
+                    // (`check_dep`) and its front end never writes: counted as the arena's
+                    // length, a height none in it passes, never as less.
+                    heights
+                        .get(operand.index())
+                        .copied()
+                        .unwrap_or_else(|| u32::try_from(arena.len()).unwrap_or(u32::MAX))
                 }
             })
             .max()
@@ -116,8 +129,15 @@ fn arena_height(function: &Function) -> u32 {
     heights.into_iter().max().unwrap_or(0)
 }
 
-/// The expressions `expression` reads, naga's operands of it: every variant named, so that a
-/// variant a later naga adds fails to compile here rather than counting as a leaf.
+/// The expressions `expression` reads, naga's operands of it: every variant named and every
+/// field of each, no `..`, so that a variant or a field a later naga adds fails to compile here
+/// rather than counting as a leaf (a rule of this function held by review; the exact-height
+/// tests hold each field it reads).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per variant of naga's expressions, every field named: one match, which \
+              the compiler holds exhaustive"
+)]
 fn operands(expression: &Expression) -> Vec<Handle<Expression>> {
     let present = |handles: &[Option<Handle<Expression>>]| {
         handles.iter().flatten().copied().collect::<Vec<_>>()
@@ -131,33 +151,51 @@ fn operands(expression: &Expression) -> Vec<Handle<Expression>> {
         | Expression::GlobalVariable(_)
         | Expression::LocalVariable(_)
         | Expression::CallResult(_)
-        | Expression::AtomicResult { .. }
-        | Expression::WorkGroupUniformLoadResult { .. }
+        | Expression::AtomicResult {
+            ty: _,
+            comparison: _,
+        }
+        | Expression::WorkGroupUniformLoadResult { ty: _ }
         | Expression::RayQueryProceedResult
         | Expression::SubgroupBallotResult
-        | Expression::SubgroupOperationResult { .. } => Vec::new(),
-        Expression::Compose { components, .. } => components.clone(),
+        | Expression::SubgroupOperationResult { ty: _ } => Vec::new(),
+        Expression::Compose { ty: _, components } => components.clone(),
         Expression::Access { base, index } => vec![*base, *index],
-        Expression::AccessIndex { base, .. } => vec![*base],
-        Expression::Splat { value, .. } => vec![*value],
-        Expression::Swizzle { vector, .. } => vec![*vector],
+        Expression::AccessIndex { base, index: _ } => vec![*base],
+        Expression::Splat { size: _, value } => vec![*value],
+        Expression::Swizzle {
+            size: _,
+            vector,
+            pattern: _,
+        } => vec![*vector],
         Expression::Load { pointer } => vec![*pointer],
         Expression::ImageSample {
             image,
             sampler,
+            gather: _,
             coordinate,
             array_index,
             offset,
+            level,
             depth_ref,
-            ..
-        } => present(&[
-            Some(*image),
-            Some(*sampler),
-            Some(*coordinate),
-            *array_index,
-            *offset,
-            *depth_ref,
-        ]),
+            clamp_to_edge: _,
+        } => {
+            let (first, second) = match *level {
+                SampleLevel::Auto | SampleLevel::Zero => (None, None),
+                SampleLevel::Exact(level) | SampleLevel::Bias(level) => (Some(level), None),
+                SampleLevel::Gradient { x, y } => (Some(x), Some(y)),
+            };
+            present(&[
+                Some(*image),
+                Some(*sampler),
+                Some(*coordinate),
+                *array_index,
+                *offset,
+                first,
+                second,
+                *depth_ref,
+            ])
+        }
         Expression::ImageLoad {
             image,
             coordinate,
@@ -171,28 +209,61 @@ fn operands(expression: &Expression) -> Vec<Handle<Expression>> {
             *sample,
             *level,
         ]),
-        Expression::ImageQuery { image, .. } => vec![*image],
-        Expression::Unary { expr, .. }
-        | Expression::Derivative { expr, .. }
-        | Expression::As { expr, .. }
-        | Expression::Relational { argument: expr, .. }
+        Expression::ImageQuery { image, query } => {
+            let level = match *query {
+                ImageQuery::Size { level } => level,
+                ImageQuery::NumLevels | ImageQuery::NumLayers | ImageQuery::NumSamples => None,
+            };
+            present(&[Some(*image), level])
+        }
+        Expression::Unary { op: _, expr }
+        | Expression::Derivative {
+            axis: _,
+            ctrl: _,
+            expr,
+        }
+        | Expression::As {
+            expr,
+            kind: _,
+            convert: _,
+        }
+        | Expression::Relational {
+            fun: _,
+            argument: expr,
+        }
         | Expression::ArrayLength(expr)
-        | Expression::RayQueryVertexPositions { query: expr, .. }
-        | Expression::RayQueryGetIntersection { query: expr, .. } => vec![*expr],
-        Expression::Binary { left, right, .. } => vec![*left, *right],
+        | Expression::RayQueryVertexPositions {
+            query: expr,
+            committed: _,
+        }
+        | Expression::RayQueryGetIntersection {
+            query: expr,
+            committed: _,
+        } => vec![*expr],
+        Expression::Binary { op: _, left, right } => vec![*left, *right],
         Expression::Select {
             condition,
             accept,
             reject,
         } => vec![*condition, *accept, *reject],
         Expression::Math {
+            fun: _,
             arg,
             arg1,
             arg2,
             arg3,
-            ..
         } => present(&[Some(*arg), *arg1, *arg2, *arg3]),
-        Expression::CooperativeLoad { data, .. } => vec![data.pointer, data.stride],
+        Expression::CooperativeLoad {
+            columns: _,
+            rows: _,
+            role: _,
+            data:
+                CooperativeData {
+                    pointer,
+                    stride,
+                    row_major: _,
+                },
+        } => vec![*pointer, *stride],
         Expression::CooperativeMultiplyAdd {
             a: first,
             b: second,

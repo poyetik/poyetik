@@ -136,6 +136,89 @@ fn reads_a_let_s_name_as_naga_s_writers_read_it() {
     );
 }
 
+/// A sampled texture and a sampler, for the image operands' tests.
+const IMAGES: &str = "@group(0) @binding(0) var t: texture_2d<f32>;\n\
+                      @group(0) @binding(1) var s: sampler;\n";
+
+#[test]
+fn measures_every_operand_an_image_expression_holds() {
+    // Finding C4b-06 of pass 4b of the fourth deep review of the WGSL trains' catch-up: the
+    // level of a sample and of a size query stood behind `..`, never measured. Each operand
+    // here is three operations tall, so that the image expression over it is 4.
+    for (what, body) in [
+        (
+            "a size query's level",
+            "fn f(x: u32) -> vec2<u32> { return textureDimensions(t, x + x + x); }",
+        ),
+        (
+            "a sample's exact level",
+            "fn f(c: vec2<f32>, x: f32) -> vec4<f32> { return textureSampleLevel(t, s, c, x + x + x); }",
+        ),
+        (
+            "a sample's bias",
+            "@fragment fn f(@location(0) c: vec2<f32>, @location(1) x: f32) -> @location(0) vec4<f32> \
+             { return textureSampleBias(t, s, c, x + x + x); }",
+        ),
+        (
+            "a sample's gradient in x",
+            "fn f(c: vec2<f32>, g: vec2<f32>, d: vec2<f32>) -> vec4<f32> \
+             { return textureSampleGrad(t, s, c, g + g + g, d); }",
+        ),
+        (
+            "a sample's gradient in y",
+            "fn f(c: vec2<f32>, g: vec2<f32>, d: vec2<f32>) -> vec4<f32> \
+             { return textureSampleGrad(t, s, c, d, g + g + g); }",
+        ),
+    ] {
+        assert_eq!(height(&format!("{IMAGES}{body}")).0, 4, "{what}");
+    }
+}
+
+#[test]
+fn measures_the_module_s_own_expressions() {
+    // Finding C4b-11 of the same pass: an override's initializer stays in the module's own
+    // arena, which was never measured. Five additions over an override: 6, whether a
+    // function reads it or not.
+    let overrides = "override a: u32 = 1u;\noverride b: u32 = a + a + a + a + a + a;\n";
+    for main in [
+        "@compute @workgroup_size(1) fn main() { }",
+        "@compute @workgroup_size(1) fn main() { _ = b; }",
+    ] {
+        assert_eq!(height(&format!("{overrides}{main}")).0, 6, "{main}");
+    }
+}
+
+#[test]
+fn bounds_an_operand_not_yet_measured_by_the_arena_s_length() {
+    // Finding C4b-44 of the same pass: an operand after what reads it, which naga's
+    // validator refuses and its front end never writes, counted 0, the one direction that
+    // hides a scan's undercount. Counted as the arena's length, a height none in it passes:
+    // an addition over the second of two expressions is 2 + 1.
+    let mut other = naga::Arena::new();
+    let _first = other.append(
+        naga::Expression::Literal(naga::Literal::U32(1)),
+        naga::Span::UNDEFINED,
+    );
+    let later = other.append(
+        naga::Expression::Literal(naga::Literal::U32(2)),
+        naga::Span::UNDEFINED,
+    );
+    let mut arena = naga::Arena::new();
+    let _sum = arena.append(
+        naga::Expression::Binary {
+            op: naga::BinaryOperator::Add,
+            left: later,
+            right: later,
+        },
+        naga::Span::UNDEFINED,
+    );
+    let _literal = arena.append(
+        naga::Expression::Literal(naga::Literal::U32(3)),
+        naga::Span::UNDEFINED,
+    );
+    assert_eq!(super::arena_height(&arena, |_| false), 3);
+}
+
 #[test]
 fn passes_on_what_validation_refuses() {
     let refused = |source: &str| naga_height(source).map_err(|invalid| invalid.stage());
