@@ -259,8 +259,9 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Commit messages, and a changelog entry for each change of behavior",
     "CI runs exactly the workflow xtask defines",
     "The parts of CI run every check of the full check once",
-    "Float tests of the shipped modules a flushing host can answer otherwise, each reviewed \
-     (built with their IR emitted, the same bytes)",
+    "Comparisons of the shipped modules' floats with a zero, a subnormal or the smallest \
+     normal, and their class tests of a zero or a subnormal, each reviewed (built with their \
+     IR emitted, the same bytes)",
     "JavaScript vulnerabilities",
     "JavaScript licenses",
     "Stryker configurations hide no mutant",

@@ -1,5 +1,6 @@
 //! The reader of LLVM's textual IR for the zero tests gate (#24 step 195): the float
-//! comparisons whose answer a host's flush mode can change, found in the IR the compiler
+//! comparisons with a zero, a subnormal or the smallest normal and the class tests of a zero
+//! or a subnormal, whose answer a host's flush mode can change, found in the IR the compiler
 //! wrote after optimizing, never in the source, since what the gate guards against is a
 //! rewrite the optimizer made (a test of a float's bits turned into a float comparison,
 //! `spec/engine-design.md`, decision 11).

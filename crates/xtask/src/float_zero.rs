@@ -1,6 +1,13 @@
 //! The zero tests gate (#24 step 195): every float test of the shipped WebAssembly modules
-//! that a host's flush mode can answer otherwise (`spec/engine-design.md`, decision 11) is
-//! reviewed in `float-zero-tests.txt`, and every review is current.
+//! a host's flush mode can answer otherwise against a constant (`spec/engine-design.md`,
+//! decision 11), a comparison with a zero, a subnormal or the smallest normal, or a class
+//! test of a zero or a subnormal, is reviewed in `float-zero-tests.txt`, and every review is
+//! current.
+//!
+//! It reads no comparison of two values, though a flush changes its answer when either is
+//! subnormal: what keeps that answer the same on every host is decision 11's flush points,
+//! which keep the engine's stored values out of the subnormal range, and the host-mode laws,
+//! which compare the state across hosts.
 //!
 //! The tests are found by [`float_tests`] in the IR each crate of a
 //! module was optimized to, kept only in the functions the module links
@@ -8,6 +15,15 @@
 //! ([`FloatTest::key`]). A review holds a test's key, its predicate, its kind and how many
 //! such tests the function holds in the module that holds the most, so that a new test of
 //! the same kind in a reviewed function is refused too.
+//!
+//! Its known limits, each left to review:
+//! - a review of a shared function that is not inlined (libm's `floor`, `sqrt`) rests on
+//!   the callers it was written for, which the gate does not read, so a new caller changes
+//!   no count (#24 step 265 keys those reviews by their call pairs);
+//! - a test replaced by another of the same predicate and kind in the same function keeps
+//!   the count, and passes;
+//! - a count is of the copies a module holds, so it can move with inlining in a crate other
+//!   than the reviewed function's.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -136,8 +152,8 @@ pub(crate) fn zero_tests_gate(
     } else {
         Err(Failure {
             summary: format!(
-                "{} float tests a flushing host can answer otherwise differ from their reviews \
-                 in {ZERO_TESTS_REGISTER}",
+                "{} float tests of a zero, a subnormal or the smallest normal differ from their \
+                 reviews in {ZERO_TESTS_REGISTER}",
                 problems.len()
             ),
             details: problems,

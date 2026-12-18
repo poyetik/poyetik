@@ -92,6 +92,20 @@ fn tells_each_constant_apart() {
 }
 
 #[test]
+fn leaves_a_comparison_of_two_values_to_the_flush_points_and_the_host_mode_laws() {
+    // Finding A1 of the fifth catch-up review of xtask and CI: the gate reads comparisons
+    // with a zero, a subnormal or the smallest normal and class tests of a zero or a
+    // subnormal, never a comparison of two values, though a flush can change its answer when
+    // either is subnormal. Excluded on purpose: decision 11's flush points keep the stored
+    // values out of the subnormal range, and the host-mode laws compare the state across
+    // hosts.
+    for kind in ["float", "double"] {
+        let ir = format!("define void @f() {{\n  %c = fcmp olt {kind} %a, %b\n}}\n");
+        assert_eq!(float_tests(&ir), Ok(Vec::new()), "{kind}");
+    }
+}
+
+#[test]
 fn takes_a_test_of_not_a_number_or_a_constant_answer_for_no_value_comparison() {
     for predicate in ["false", "ord", "uno", "true"] {
         let ir =

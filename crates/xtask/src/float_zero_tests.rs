@@ -99,7 +99,8 @@ fn refuses_a_test_no_review_names_and_a_count_that_changed_in_the_order_of_what_
     assert_eq!(
         failure.as_ref().map(|failure| failure.summary.as_str()),
         Some(
-            "6 float tests a flushing host can answer otherwise differ from their reviews in \
+            "6 float tests of a zero, a subnormal or the smallest normal differ from their \
+             reviews in \
              float-zero-tests.txt"
         )
     );
@@ -456,7 +457,8 @@ fn refuses_an_unreviewed_float_test_through_its_step() {
         zero_tests(&mut linked).map_err(|failure| (failure.summary, failure.details)),
         Err((
             String::from(
-                "1 float tests a flushing host can answer otherwise differ from their reviews in \
+                "1 float tests of a zero, a subnormal or the smallest normal differ from their \
+                 reviews in \
                  float-zero-tests.txt"
             ),
             vec![String::from(

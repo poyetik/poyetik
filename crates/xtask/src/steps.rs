@@ -336,9 +336,9 @@ pub enum Action {
     /// their law ([`optimized_gate`]).
     OptimizedBuild,
     /// Build every WebAssembly module again with the IR of its crates emitted, the same
-    /// bytes as its build, and hold the float tests of the functions it links that a
-    /// flushing host can answer otherwise to their reviews
-    /// (`float_zero::zero_tests`).
+    /// bytes as its build, and hold the float tests of the functions it links (comparisons
+    /// with a zero, a subnormal or the smallest normal, class tests of a zero or a
+    /// subnormal) to their reviews (`float_zero::zero_tests`).
     ZeroTests,
     /// Require every function a review of an unviable mutant names to exist
     /// ([`unviable_names_gate`](crate::test_code::unviable_names_gate)), each review to name
@@ -2361,8 +2361,9 @@ pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
             action: Action::PartsGate,
         },
         Step {
-            name: "Float tests of the shipped modules a flushing host can answer otherwise, \
-                   each reviewed (built with their IR emitted, the same bytes)"
+            name: "Comparisons of the shipped modules' floats with a zero, a subnormal or the \
+                   smallest normal, and their class tests of a zero or a subnormal, each \
+                   reviewed (built with their IR emitted, the same bytes)"
                 .to_owned(),
             action: Action::ZeroTests,
         },
