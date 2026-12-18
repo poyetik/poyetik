@@ -6,7 +6,7 @@ use core::fmt::Write as _;
 
 use super::{NagaHeight, Past, held, naga_height, naga_height_within};
 use crate::depth::{Construct, Counted, Deep};
-use crate::{Breadth, Depth, Stage};
+use crate::{Breadth, Depth};
 
 /// The heights of `source`, which must be valid.
 fn height(source: &str) -> (u32, u32) {
@@ -589,31 +589,70 @@ fn bounds_an_operand_not_yet_measured_by_the_arena_s_length() {
 
 #[test]
 fn passes_on_what_validation_refuses() {
-    let refused = |source: &str| naga_height(source).map_err(|invalid| invalid.stage());
-    assert_eq!(refused("fn f( {"), Err(Stage::Parse), "a parse error");
-    assert_eq!(
-        refused("fn f() { loop { } }"),
-        Err(Stage::Validation),
-        "a rule broken: a loop with no way out"
-    );
+    // Each refusal whole, as validation gives it (pass 4b of the fourth deep review of the
+    // WGSL trains' catch-up, its finding C4b-41): equal to `validate_within`'s for the same
+    // source and bounds, the documented promise, and its line as the user reads it, so that
+    // a wrapper re-wrapping, truncating or re-staging it fails.
     let eight = Depth::at_most(8).expect("a depth");
-    assert_eq!(
-        naga_height_within(
-            &format!("fn f(x: u32) -> u32 {{ return x{}; }}", " * x".repeat(9)),
-            eight,
-            Breadth::DEFAULT
+    let narrow = Breadth::at_most(8).expect("a breadth");
+    let products = |count: usize| {
+        format!(
+            "fn f(x: u32) -> u32 {{ return x{}; }}",
+            " * x".repeat(count)
         )
-        .map_err(|invalid| invalid.stage()),
-        Err(Stage::Depth),
-        "too deep for the depth given"
+    };
+    for (what, source, depth, breadth, line) in [
+        (
+            "a parse error",
+            "fn f( {".to_owned(),
+            Depth::DEFAULT,
+            Breadth::DEFAULT,
+            "1:7: parse error: expected identifier, found \"{\"",
+        ),
+        (
+            "a rule broken: a loop with no way out",
+            "fn f() { loop { } }".to_owned(),
+            Depth::DEFAULT,
+            Breadth::DEFAULT,
+            "1:10: invalid: a loop with no way out (no break of its own, break if or return), \
+             which WGSL refuses as obviously infinite",
+        ),
+        (
+            "too deep for the depth given",
+            products(9),
+            eight,
+            Breadth::DEFAULT,
+            "1:64: too deep: an expression deeper than 8 levels, past which naga may exhaust its \
+             stack",
+        ),
+        (
+            "too broad for the breadth given",
+            products(9),
+            Depth::DEFAULT,
+            narrow,
+            "1:42: too broad: more tokens in one function's body or in the module outside every \
+             function than 8, past which naga's parse slows with the square of them",
+        ),
+    ] {
+        let measured = naga_height_within(&source, depth, breadth);
+        assert_eq!(
+            measured.clone().map(drop),
+            crate::validate_within(&source, depth, breadth),
+            "{what}: what validation returns"
+        );
+        assert_eq!(
+            measured.map_err(|invalid| invalid.to_string()),
+            Err(line.to_owned()),
+            "{what}"
+        );
+    }
+    assert_eq!(
+        naga_height("fn f( {").map(drop),
+        crate::validate("fn f( {"),
+        "at the default bounds"
     );
     assert_eq!(
-        naga_height_within(
-            &format!("fn f(x: u32) -> u32 {{ return x{}; }}", " * x".repeat(8)),
-            eight,
-            Breadth::DEFAULT
-        )
-        .map(NagaHeight::expressions),
+        naga_height_within(&products(8), eight, Breadth::DEFAULT).map(NagaHeight::expressions),
         Ok(9),
         "within it, measured"
     );
