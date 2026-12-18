@@ -928,10 +928,12 @@ fn checks_each_release_the_copies_hold_once_and_each_copy_against_it() {
         "version = 4\n\n[[package]]\nname = \"wgpu-hal\"\nversion = \"30.0.3\"\n".to_owned(),
     );
     assert_eq!(
-        vendored_gate(&mut fake, &[gpu, other])
-            .map_err(|failure| failure.summary)
-            .map_err(|summary| summary.contains("wgpu-hal@30.0.3")),
-        Err(true),
+        vendored_gate(&mut fake, &[gpu, other]).map_err(|failure| failure.summary),
+        Err(
+            "cannot fetch wgpu-hal@30.0.3: `cargo metadata --format-version 1 --manifest-path \
+             target/xtask/vendored/wgpu-hal-30.0.3/Cargo.toml` exited with code 1: failed"
+                .to_owned()
+        ),
         "the second release fetched for itself, which the fake does not answer"
     );
     // Two copies of one release pinning two archives: one of them is wrong.
