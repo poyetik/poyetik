@@ -286,7 +286,7 @@ pub(crate) fn apart_manifest_gate_of(
             None => problems.push(format!("Cargo.toml has no {start} table followed by {end}")),
             Some(shared) if table(text, start, Some(next)) == Some(shared) => {}
             Some(_) => problems.push(format!(
-                "{path} does not hold the root's {start} table exactly"
+                "{path} does not hold the root's tables from {start} up to {end} exactly"
             )),
         }
     }

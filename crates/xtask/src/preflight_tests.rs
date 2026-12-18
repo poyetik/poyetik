@@ -1077,7 +1077,11 @@ const GPU_MANIFEST_TEXT: &str = "# Why.\n[workspace]\nresolver = \"3\"\nmembers 
 
 #[test]
 fn requires_the_gpu_workspace_to_share_the_roots_development_profile() {
-    let lints = "crates/visual-gpu/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly";
+    // The span the gate compares named, from the lints up to the release profile: a
+    // development profile apart is no difference in `[workspace.lints.rust]` (pass 4b of the
+    // fourth deep review of the WGSL proof suite's catch-up, its finding C4b-62).
+    let lints = "crates/visual-gpu/Cargo.toml does not hold the root's tables from \
+                 [workspace.lints.rust] up to [profile.release] exactly";
     for (edited, what) in [
         (
             GPU_MANIFEST_TEXT.replace("line-tables-only", "full"),
@@ -1122,9 +1126,8 @@ fn requires_the_gpu_workspace_to_share_the_roots_settings() {
         Ok(()),
         "its own dependencies, which Dependabot updates"
     );
-    let package =
-        "crates/visual-gpu/Cargo.toml does not hold the root's [workspace.package] table exactly";
-    let lints = "crates/visual-gpu/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly";
+    let package = "crates/visual-gpu/Cargo.toml does not hold the root's tables from [workspace.package] up to [workspace.dependencies] exactly";
+    let lints = "crates/visual-gpu/Cargo.toml does not hold the root's tables from [workspace.lints.rust] up to [profile.release] exactly";
     let sections = "crates/visual-gpu/Cargo.toml holds other sections than [workspace], \
                     [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], \
                     [workspace.lints.clippy], [profile.dev], [package], [dependencies], \
@@ -2623,7 +2626,7 @@ fn requires_the_fuzzing_workspace_to_share_the_roots_settings() {
             // The development profile its fuzz targets are built with.
             FUZZ_MANIFEST_TEXT.replace("debug = \"line-tables-only\"", "debug = \"full\""),
             &[
-                "tooling/wgsl/fuzz/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly",
+                "tooling/wgsl/fuzz/Cargo.toml does not hold the root's tables from [workspace.lints.rust] up to [profile.release] exactly",
             ][..],
         ),
         (
@@ -2699,7 +2702,7 @@ fn requires_the_wgsl_tools_workspace_to_share_the_roots_settings() {
             // The blank line that parts the root's table from its patch, missing.
             WGSL_MANIFEST_TEXT.replace("\n\n[patch.crates-io]", "\n[patch.crates-io]"),
             &[
-                "tooling/wgsl/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly",
+                "tooling/wgsl/Cargo.toml does not hold the root's tables from [workspace.lints.rust] up to [profile.release] exactly",
             ][..],
         ),
         (
@@ -2718,19 +2721,21 @@ fn requires_the_wgsl_tools_workspace_to_share_the_roots_settings() {
         (
             WGSL_MANIFEST_TEXT.replace("all = \"deny\"\n", "all = \"deny\"\nextra = \"allow\"\n"),
             &[
-                "tooling/wgsl/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly",
+                "tooling/wgsl/Cargo.toml does not hold the root's tables from [workspace.lints.rust] up to [profile.release] exactly",
             ][..],
         ),
         (
             // The development profile the root's tables end with, which its tests build with.
             WGSL_MANIFEST_TEXT.replace("debug = \"line-tables-only\"", "debug = \"full\""),
             &[
-                "tooling/wgsl/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly",
+                "tooling/wgsl/Cargo.toml does not hold the root's tables from [workspace.lints.rust] up to [profile.release] exactly",
             ][..],
         ),
         (
             WGSL_MANIFEST_TEXT.replace("version = \"1.0.0\"", "version = \"0.9.0\""),
-            &["tooling/wgsl/Cargo.toml does not hold the root's [workspace.package] table exactly"],
+            &[
+                "tooling/wgsl/Cargo.toml does not hold the root's tables from [workspace.package] up to [workspace.dependencies] exactly",
+            ],
         ),
         (
             WGSL_MANIFEST_TEXT.replace("[\"wgsl-test\"]", "[\"wgsl-test\", \"other\"]"),
@@ -2745,7 +2750,7 @@ fn requires_the_wgsl_tools_workspace_to_share_the_roots_settings() {
             ),
             &[
                 "tooling/wgsl/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], [patch.crates-io], in that order",
-                "tooling/wgsl/Cargo.toml does not hold the root's [workspace.lints.rust] table exactly",
+                "tooling/wgsl/Cargo.toml does not hold the root's tables from [workspace.lints.rust] up to [profile.release] exactly",
             ],
         ),
         (
@@ -2772,8 +2777,8 @@ fn requires_the_wgsl_tools_workspace_to_share_the_roots_settings() {
                  [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], \
                  [workspace.lints.clippy], [profile.dev], [patch.crates-io], in that order"
                     .to_owned(),
-                "tooling/wgsl/Cargo.toml does not hold the root's [workspace.lints.rust] table \
-                 exactly"
+                "tooling/wgsl/Cargo.toml does not hold the root's tables from \
+                 [workspace.lints.rust] up to [profile.release] exactly"
                     .to_owned(),
                 "tooling/wgsl/Cargo.toml: its [workspace] table is not exactly `resolver = \"3\"`, \
                  `members = [\"wgsl-test\"]` and `exclude = [\"vendor\"]`"
