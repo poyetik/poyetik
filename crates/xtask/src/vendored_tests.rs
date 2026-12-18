@@ -903,12 +903,19 @@ fn a_change_to_the_wgsl_tools_copy_reaches_their_workspace_alone() {
         Ok(()),
         "mutated"
     );
+    // Exactly one mutation run, the WGSL tools' workspace's whole (pass 4b of the fourth deep
+    // review of the WGSL trains' catch-up, its finding C4b-40): neither the GPU's nor the
+    // root's over the copy's lines, third-party code no mutation gate of ours reads.
     let wgsl = crate::apart_mutants_command(crate::ApartWorkspace::Wgsl).line();
-    let gpu = crate::apart_mutants_command(crate::ApartWorkspace::Gpu).line();
+    let runs: Vec<&String> = fake
+        .ran
+        .iter()
+        .filter(|line| line.starts_with("cargo mutants"))
+        .collect();
     assert_eq!(
-        (fake.ran.contains(&wgsl), fake.ran.contains(&gpu)),
-        (true, false),
-        "every mutant of the WGSL tools' workspace, none of the GPU's: {:?}",
+        runs,
+        [&wgsl],
+        "every mutant of the WGSL tools' workspace, and no other run: {:?}",
         fake.ran
     );
 }
