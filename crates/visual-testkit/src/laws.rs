@@ -359,8 +359,8 @@ fn check_sizes(
     for (&index, at_sizes) in indices.iter().zip(references) {
         for (size, reference) in at_sizes {
             let size = *size;
-            let at = place(rate, size, index);
-            let here = Pass::at(&at);
+            let location = place(rate, size, index);
+            let here = Pass::at(&location);
             let image = render_fresh(
                 seams,
                 rate,
@@ -372,7 +372,7 @@ fn check_sizes(
             let fresh = make();
             if !same_bits(&image, reference) {
                 return Err(format!(
-                    "size change: rendering at another size first changes the bits at {at}"
+                    "size change: rendering at another size first changes the bits at {location}"
                 ));
             }
             // Every size's points, not only this one's: a box answering from the geometry
@@ -383,7 +383,7 @@ fn check_sizes(
                         != trace_at_image(fresh.as_ref(), rate, index, point)
                     {
                         return Err(format!(
-                            "size change: ({}, {}) of size {}x{} traces differently after size {}x{} at {at}",
+                            "size change: ({}, {}) of size {}x{} traces differently after size {}x{} at {location}",
                             point.x(),
                             point.y(),
                             traced.width(),
@@ -417,10 +417,10 @@ fn check_at(
     let mut third = make();
     let mut references = Vec::new();
     for &index in indices {
-        let at = place(rate, size, index);
-        let here = Pass::at(&at);
+        let location = place(rate, size, index);
+        let here = Pass::at(&location);
         let image = render_fresh(seams, rate, first.as_mut(), size, index, here)?;
-        check_values(&image, &at)?;
+        check_values(&image, &location)?;
         let again = render_fresh(
             seams,
             rate,
@@ -430,7 +430,9 @@ fn check_at(
             here.with(", a second instance,"),
         )?;
         if !same_bits(&again, &image) {
-            return Err(format!("determinism: two fresh instances differ at {at}"));
+            return Err(format!(
+                "determinism: two fresh instances differ at {location}"
+            ));
         }
         let mut over = dirty(seams, size, here.with(" over other values"))?;
         render_image(
@@ -443,15 +445,15 @@ fn check_at(
         )?;
         if !same_bits(&over, &image) {
             return Err(format!(
-                "overwrite: a value kept from before rendering at {at}"
+                "overwrite: a value kept from before rendering at {location}"
             ));
         }
         references.push((index, image));
     }
     let mut shuffled = make();
     for (index, reference) in references.iter().rev() {
-        let at = place(rate, size, *index);
-        let here = Pass::at(&at);
+        let location = place(rate, size, *index);
+        let here = Pass::at(&location);
         let image = render_fresh(
             seams,
             rate,
@@ -462,7 +464,7 @@ fn check_at(
         )?;
         if !same_bits(&image, reference) {
             return Err(format!(
-                "random access: rendering other images first changes the bits at {at}"
+                "random access: rendering other images first changes the bits at {location}"
             ));
         }
         for point in points(size) {
@@ -473,7 +475,7 @@ fn check_at(
                 || trace_at_image(first.as_ref(), rate, *index, point) != expected
             {
                 return Err(format!(
-                    "pure trace: ({}, {}) traces differently at {at}",
+                    "pure trace: ({}, {}) traces differently at {location}",
                     point.x(),
                     point.y()
                 ));
@@ -485,8 +487,8 @@ fn check_at(
     // skips an image it rendered last.
     let mut jumping = make();
     for (index, reference) in from_both_ends(&references.iter().collect::<Vec<_>>()) {
-        let at = place(rate, size, *index);
-        let here = Pass::at(&at);
+        let location = place(rate, size, *index);
+        let here = Pass::at(&location);
         let once = render_fresh(
             seams,
             rate,
@@ -506,7 +508,7 @@ fn check_at(
         )?;
         if !same_bits(&once, reference) || !same_bits(&twice, reference) {
             return Err(format!(
-                "random access: rendering the images in another order, each twice, changes the bits at {at}"
+                "random access: rendering the images in another order, each twice, changes the bits at {location}"
             ));
         }
     }
@@ -588,8 +590,8 @@ fn check_contexts(
             TemporalSupport::Point => {}
         }
         for (index, reference) in references {
-            let at = place(rate, size, *index);
-            let here = Pass::at(&at);
+            let location = place(rate, size, *index);
+            let here = Pass::at(&location);
             let instant = Instant::of_image(rate, *index);
             let mut image = allocated(seams, size, here.with(&how))?;
             render_instant(
@@ -602,7 +604,7 @@ fn check_contexts(
             )?;
             if !same_bits(&image, reference) {
                 return Err(format!(
-                    "temporal support: a box that renders its instant alone renders other bits in the context of {named} than in its own, at {at}, instant {}/{}",
+                    "temporal support: a box that renders its instant alone renders other bits in the context of {named} than in its own, at {location}, instant {}/{}",
                     instant.numerator(),
                     instant.denominator()
                 ));
@@ -611,7 +613,7 @@ fn check_contexts(
                 let own = trace_at_image(elsewhere.as_ref(), rate, *index, point);
                 if elsewhere.trace(instant, &context, point) != own {
                     return Err(format!(
-                        "temporal support: ({}, {}) traces differently in the context of {named} than in its own, at {at}, instant {}/{}",
+                        "temporal support: ({}, {}) traces differently in the context of {named} than in its own, at {location}, instant {}/{}",
                         point.x(),
                         point.y(),
                         instant.numerator(),
@@ -661,11 +663,11 @@ fn check_instants(
     let mut third = make();
     let mut references = Vec::new();
     for &instant in instants {
-        let at = place_instant(rate, size, instant);
-        let here = Pass::at(&at);
+        let location = place_instant(rate, size, instant);
+        let here = Pass::at(&location);
         let mut image = allocated(seams, size, here)?;
         render_instant(seams, &context, first.as_mut(), &mut image, instant, here)?;
-        check_values(&image, &at)?;
+        check_values(&image, &location)?;
         let mut again = allocated(seams, size, here.with(", a second instance,"))?;
         render_instant(
             seams,
@@ -676,7 +678,9 @@ fn check_instants(
             here.with(", a second instance,"),
         )?;
         if !same_bits(&again, &image) {
-            return Err(format!("determinism: two fresh instances differ at {at}"));
+            return Err(format!(
+                "determinism: two fresh instances differ at {location}"
+            ));
         }
         let mut over = dirty(seams, size, here.with(" over other values"))?;
         render_instant(
@@ -689,7 +693,7 @@ fn check_instants(
         )?;
         if !same_bits(&over, &image) {
             return Err(format!(
-                "overwrite: a value kept from before rendering at {at}"
+                "overwrite: a value kept from before rendering at {location}"
             ));
         }
         for point in points(size) {
@@ -699,7 +703,7 @@ fn check_instants(
                 || second.trace(instant, &context, point) != once
             {
                 return Err(format!(
-                    "pure trace: ({}, {}) traces differently at {at}",
+                    "pure trace: ({}, {}) traces differently at {location}",
                     point.x(),
                     point.y()
                 ));
@@ -734,8 +738,8 @@ fn check_instants_orders(
     let context = RenderContext::live(rate);
     let mut reversed = make();
     for (instant, reference) in references.iter().rev() {
-        let at = place_instant(rate, size, *instant);
-        let here = Pass::at(&at);
+        let location = place_instant(rate, size, *instant);
+        let here = Pass::at(&location);
         let how = ", other instants first,";
         let mut image = allocated(seams, size, here.with(how))?;
         render_instant(
@@ -748,13 +752,13 @@ fn check_instants_orders(
         )?;
         if !same_bits(&image, reference) {
             return Err(format!(
-                "random access: rendering other instants first changes the bits at {at}"
+                "random access: rendering other instants first changes the bits at {location}"
             ));
         }
     }
     for (instant, reference) in references {
-        let at = place_instant(rate, size, *instant);
-        let here = Pass::at(&at);
+        let location = place_instant(rate, size, *instant);
+        let here = Pass::at(&location);
         let mut alone = make();
         let mut image = allocated(seams, size, here.with(", alone,"))?;
         render_instant(
@@ -767,14 +771,14 @@ fn check_instants_orders(
         )?;
         if !same_bits(&image, reference) {
             return Err(format!(
-                "history: rendering the instants before it changes the bits at {at}"
+                "history: rendering the instants before it changes the bits at {location}"
             ));
         }
     }
     let mut jumping = make();
     for (instant, reference) in from_both_ends(&references.iter().collect::<Vec<_>>()) {
-        let at = place_instant(rate, size, *instant);
-        let here = Pass::at(&at);
+        let location = place_instant(rate, size, *instant);
+        let here = Pass::at(&location);
         let mut once = allocated(seams, size, here.with(", jumping between instants,"))?;
         render_instant(
             seams,
@@ -795,7 +799,7 @@ fn check_instants_orders(
         )?;
         if !same_bits(&once, reference) || !same_bits(&twice, reference) {
             return Err(format!(
-                "random access: rendering the instants in another order, each twice, changes the bits at {at}"
+                "random access: rendering the instants in another order, each twice, changes the bits at {location}"
             ));
         }
     }
@@ -820,8 +824,8 @@ fn check_instants_elsewhere(
         let how = format!(", in the context of {named},");
         let mut elsewhere = make();
         for (instant, reference) in references {
-            let at = place_instant(rate, size, *instant);
-            let here = Pass::at(&at);
+            let location = place_instant(rate, size, *instant);
+            let here = Pass::at(&location);
             let mut image = allocated(seams, size, here.with(&how))?;
             render_instant(
                 seams,
@@ -833,14 +837,14 @@ fn check_instants_elsewhere(
             )?;
             if !same_bits(&image, reference) {
                 return Err(format!(
-                    "temporal support: a box that renders its instant alone renders other bits in the context of {named} than in its own, at {at}"
+                    "temporal support: a box that renders its instant alone renders other bits in the context of {named} than in its own, at {location}"
                 ));
             }
             for point in points(size) {
                 if elsewhere.trace(*instant, other, point) != first.trace(*instant, &context, point)
                 {
                     return Err(format!(
-                        "temporal support: ({}, {}) traces differently in the context of {named} than in its own, at {at}",
+                        "temporal support: ({}, {}) traces differently in the context of {named} than in its own, at {location}",
                         point.x(),
                         point.y()
                     ));
@@ -864,8 +868,8 @@ fn check_alone(
     references: &[(ImageIndex, Image)],
 ) -> Result<(), String> {
     for (index, reference) in references {
-        let at = place(rate, size, *index);
-        let here = Pass::at(&at);
+        let location = place(rate, size, *index);
+        let here = Pass::at(&location);
         let mut alone = make();
         let image = render_fresh(
             seams,
@@ -877,7 +881,7 @@ fn check_alone(
         )?;
         if !same_bits(&image, reference) {
             return Err(format!(
-                "history: rendering the images before it changes the bits at {at}"
+                "history: rendering the images before it changes the bits at {location}"
             ));
         }
     }

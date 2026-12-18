@@ -158,6 +158,9 @@ enum Fault {
     FirstRenderOffTheGrid,
     /// It writes nothing when asked again for the instant on no image grid it rendered last.
     SkipsARepeatOffTheGrid,
+    /// Its own value at the matrix's second instant on no image grid, rendered right after the
+    /// last: only an order that jumps between both ends of the instants shows it.
+    WrongAfterTheLastInstant,
 }
 
 /// The rates of the matrix, checked one by one with no heap operation, since the faults read
@@ -214,6 +217,8 @@ struct Faulty {
     last: Option<u128>,
     /// The instant of the last image rendered, if any.
     last_at: Option<Instant>,
+    /// The instant rendered before the last one, if any.
+    previous_at: Option<Instant>,
     /// Whether it ever rendered an image before the last one it rendered.
     went_back: bool,
     /// The size of the first image it rendered.
@@ -233,7 +238,8 @@ impl Faulty {
         output: &Image,
     ) -> Option<bool> {
         let last = self.last.replace(index);
-        let repeat = self.last_at.replace(at) == Some(at);
+        self.previous_at = self.last_at.replace(at);
+        let repeat = self.previous_at == Some(at);
         if self.fault == Fault::SkipsARepeatOffTheGrid && repeat && off_the_grid(at) {
             return None;
         }
@@ -297,6 +303,7 @@ impl Faulty {
             | Fault::StatefulOffTheGrid
             | Fault::FirstRenderOffTheGrid
             | Fault::SkipsARepeatOffTheGrid
+            | Fault::WrongAfterTheLastInstant
             | Fault::ReadsTheShutterOffTheGrid
             | Fault::TraceReadsTheShutterOffTheGrid
             | Fault::ReadsTheShutterOffTheMatrix
@@ -374,6 +381,7 @@ impl Faulty {
             | Fault::StatefulOffTheGrid
             | Fault::FirstRenderOffTheGrid
             | Fault::SkipsARepeatOffTheGrid
+            | Fault::WrongAfterTheLastInstant
             | Fault::ReadsTheShutterOffTheGrid
             | Fault::TraceReadsTheShutterOffTheGrid
             | Fault::ReadsTheShutterOffTheMatrix
@@ -439,6 +447,14 @@ impl Faulty {
             | Fault::AllocatesOffTheGrid
             | Fault::SkipsARepeatOffTheGrid
             | Fault::TraceReadsTheRate => None,
+            Fault::WrongAfterTheLastInstant => {
+                let terms = |instant: Option<Instant>| {
+                    instant.map(|instant| (instant.numerator(), instant.denominator()))
+                };
+                (terms(self.previous_at).as_ref() == INSTANTS.last()
+                    && terms(Some(at)).as_ref() == INSTANTS.get(1))
+                .then_some(0.75)
+            }
             Fault::StatefulOffTheGrid => {
                 off_the_grid(at).then(|| f32::from(u16::try_from(self.rendered).unwrap_or(0)))
             }
@@ -516,6 +532,7 @@ impl Faulty {
             | Fault::StatefulOffTheGrid
             | Fault::FirstRenderOffTheGrid
             | Fault::SkipsARepeatOffTheGrid
+            | Fault::WrongAfterTheLastInstant
             | Fault::ReadsTheShutterOffTheGrid
             | Fault::TraceReadsTheShutterOffTheGrid
             | Fault::ReadsTheShutterOffTheMatrix
@@ -660,6 +677,7 @@ impl VisualBox for Faulty {
             | Fault::StatefulOffTheGrid
             | Fault::FirstRenderOffTheGrid
             | Fault::SkipsARepeatOffTheGrid
+            | Fault::WrongAfterTheLastInstant
             | Fault::ReadsTheShutterOffTheGrid
             | Fault::TraceReadsTheShutterOffTheGrid
             | Fault::ReadsTheShutterOffTheMatrix
@@ -683,6 +701,7 @@ fn verdict(fault: Fault) -> Result<(), String> {
             traced: AtomicU32::new(0),
             last: None,
             last_at: None,
+            previous_at: None,
             went_back: false,
             first_size: None,
             last_size: None,
@@ -710,7 +729,11 @@ const SIZE_FAULTS: [(Fault, &str); 3] = [
 /// The faults of a box that reads its context or fails off the grid, each with the whole message of
 /// the law that refuses it: the contexts' and the off-grid instants' laws come last, at the first
 /// context or instant that shows it.
-const CONTEXT_FAULTS: [(Fault, &str); 15] = [
+const CONTEXT_FAULTS: [(Fault, &str); 16] = [
+    (
+        Fault::WrongAfterTheLastInstant,
+        "random access: rendering the instants in another order, each twice, changes the bits at rate 1/1, size 1x1, instant 79228162514264337593543950334/7",
+    ),
     (
         Fault::FirstRenderOffTheGrid,
         "history: rendering the instants before it changes the bits at rate 1/1, size 1x1, instant 79228162514264337593543950334/7",
@@ -963,16 +986,19 @@ const CONTRACT_INPUTS: [(&str, Fault); 8] = [
     ("traced point's size", Fault::TraceFromTheLastSize),
 ];
 
-/// The laws' messages the tables above give `fault`, one per row that holds it.
-fn rows_of(fault: Fault) -> Vec<&'static str> {
-    let tables: [&[(Fault, &str)]; 4] = [
-        &SIZE_FAULTS,
-        &CONTEXT_FAULTS,
-        &BROKEN_LAWS,
-        &OFF_THE_MATRIX_FAULTS,
-    ];
+/// The tables of faults above, each row a fault and the whole message of the law that refuses it.
+const FAULT_TABLES: [&[(Fault, &str)]; 4] = [
+    &SIZE_FAULTS,
+    &CONTEXT_FAULTS,
+    &BROKEN_LAWS,
+    &OFF_THE_MATRIX_FAULTS,
+];
+
+/// The laws' messages `tables` give `fault`, one per row that holds it.
+fn rows_of(tables: &[&[(Fault, &'static str)]], fault: Fault) -> Vec<&'static str> {
     tables
-        .into_iter()
+        .iter()
+        .copied()
         .flatten()
         .filter(|&&(listed, _)| listed == fault)
         .map(|&(_, law)| law)
@@ -984,14 +1010,21 @@ fn refuses_a_box_wrong_along_any_input_of_the_contract() {
     // Each input's fault is a row of a table whose test asserts the whole message of the law
     // that refuses it, so that every input of the contract is refused, by its law, in full.
     for (input, fault) in CONTRACT_INPUTS {
-        let rows = rows_of(fault);
+        let rows = rows_of(&FAULT_TABLES, fault);
         assert_eq!(rows.len(), 1, "{input}: {fault:?} in one table, {rows:?}");
     }
-    // A fault in no table gives no row, so an input paired with it fails the check above.
+    // A fault in no table gives no row, and one in two tables two, so an input paired with
+    // either fails the check above.
     assert_eq!(
-        rows_of(Fault::ChangesInTheMiddleAfterRendering),
+        rows_of(&FAULT_TABLES, Fault::ChangesInTheMiddleAfterRendering),
         Vec::<&str>::new(),
         "a fault no table holds"
+    );
+    let twice: [(Fault, &str); 1] = [(Fault::ReadsTheRate, "a second row")];
+    assert_eq!(
+        rows_of(&[&CONTEXT_FAULTS, &twice], Fault::ReadsTheRate).len(),
+        2,
+        "a fault two tables hold"
     );
 }
 

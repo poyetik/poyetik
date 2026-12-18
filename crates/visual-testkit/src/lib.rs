@@ -35,9 +35,11 @@
 //! - **temporal support**: a box renders its instant alone (`spec/visual-design.md`,
 //!   section 11), so each image's instant renders and traces under every shutter of the
 //!   matrix and at another of its rates as in its own context;
-//! - **any instant**: the matrix's instants on no image grid, and one drawn at random, are
-//!   held to every law above but size change, since a stateless box, every box until #35
-//!   step 8, renders any instant, not only an image's (`spec/visual-design.md`, section 14).
+//! - **any instant**: the matrix's instants on no image grid are held to every law above but
+//!   size change, and one drawn at random, alone in its case, to every law a single instant
+//!   can break (history and random access need two), since a stateless box, every box until
+//!   #35 step 8, renders any instant, not only an image's (`spec/visual-design.md`,
+//!   section 14).
 
 #![forbid(unsafe_code)]
 #![doc(test(attr(forbid(unsafe_code))))]
