@@ -987,7 +987,7 @@ pub(crate) fn assert_sized(fake: &Fake, kinds: &[&str]) {
                 (crate::Sizing::Mutants(count), Some(jobs)) => {
                     assert_eq!(count.get(), jobs, "its count: {line}");
                 }
-                (crate::Sizing::Mutants(_), None) => {}
+                (crate::Sizing::Mutants(_) | crate::Sizing::SerialMutants, None) => {}
                 (other, _) => panic!("a mutation run sized {other:?}: {line}"),
             }
             continue;

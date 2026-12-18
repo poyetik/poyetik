@@ -395,12 +395,12 @@ pub fn jobs_cap(
 
 /// The threads each process of `cmd` may use under a cap of `cap`.
 ///
-/// The cap, or, for a cargo-mutants run ([`Sizing::Mutants`]), the test threads of each
-/// job: the whole cap for one job, which never builds while it tests; for several, half the
-/// cap shared among the jobs, at least one, the rest of the cap going to the pool their
-/// builds share ([`jobserver_tasks`]), so that the builds and the tests of every job together
-/// stay within the cap (2 under a cap of 1, whose one job's build holds a token of its own
-/// beside the pool's one).
+/// The cap, or, for a cargo-mutants run ([`Sizing::Mutants`]), the test threads of each job (one
+/// for [`Sizing::SerialMutants`], whatever the cap): the whole cap for one job, which never builds
+/// while it tests; for several, half the cap shared among the jobs, at least one, the rest of the
+/// cap going to the pool their builds share ([`jobserver_tasks`]), so that the builds and the tests
+/// of every job together stay within the cap (2 under a cap of 1, whose one job's build holds a
+/// token of its own beside the pool's one).
 ///
 /// The jobs the checks run ([`mutation_jobs`](crate::mutation_jobs), half the cap) so test
 /// on one thread each from a cap of 4 on: half the cap to the tests is a choice, not a
@@ -411,6 +411,7 @@ pub fn jobs_cap(
 pub fn width(cmd: &Cmd, cap: NonZeroUsize) -> NonZeroUsize {
     match cmd.sizing {
         Sizing::Mutants(jobs) => test_threads(jobs, cap),
+        Sizing::SerialMutants => NonZeroUsize::MIN,
         Sizing::Plain | Sizing::Stryker => cap,
     }
 }
@@ -454,38 +455,40 @@ pub fn jobserver_tasks(jobs: NonZeroUsize, cap: NonZeroUsize) -> NonZeroUsize {
 
 /// The arguments `cmd` runs with under a cap of `cap`: its own, and those the cap adds.
 ///
-/// A cargo-mutants run ([`Sizing::Mutants`]) gains `--jobserver-tasks` at its
-/// [`jobserver_tasks`], right before its first `--`, past which its arguments go to the
-/// tests: cargo-mutants shares one GNU jobserver among the builds of every job, of as many
-/// tasks as the machine has threads by default (its `--help` at its pinned release,
-/// [`PINNED_TOOLS`](crate::PINNED_TOOLS)), and cargo sizes its builds by an inherited
-/// jobserver, never by `CARGO_BUILD_JOBS` (the source of the pinned toolchain's cargo,
-/// 1.99.1, `src/cargo/core/compiler/build_runner/mod.rs`: its build runner takes the client
-/// it inherits and reads its `jobs` only without one; read 2026-12-11; observed the same day:
-/// 6 compilers at once under 3 jobs of cargo-mutants given `--jobserver-tasks 3`, each with
-/// `CARGO_BUILD_JOBS=1`). Any other command gains [`width_args`] at its
-/// [`width`].
+/// A cargo-mutants run ([`Sizing::Mutants`], [`Sizing::SerialMutants`] as one job) gains
+/// `--jobserver-tasks` at its [`jobserver_tasks`], right before its first `--`, past which its
+/// arguments go to the tests: cargo-mutants shares one GNU jobserver among the builds of every job,
+/// of as many tasks as the machine has threads by default (its `--help` at its pinned release,
+/// [`PINNED_TOOLS`](crate::PINNED_TOOLS)), and cargo sizes its builds by an inherited jobserver,
+/// never by `CARGO_BUILD_JOBS` (the source of the pinned toolchain's cargo, 1.99.1,
+/// `src/cargo/core/compiler/build_runner/mod.rs`: its build runner takes the client it inherits and
+/// reads its `jobs` only without one; read 2026-12-11; observed the same day: 6 compilers at once
+/// under 3 jobs of cargo-mutants given `--jobserver-tasks 3`, each with `CARGO_BUILD_JOBS=1`). Any
+/// other command gains [`width_args`] at its [`width`].
 #[must_use]
 pub fn capped_args(cmd: &Cmd, cap: NonZeroUsize) -> Vec<String> {
-    if let Sizing::Mutants(jobs) = cmd.sizing {
-        let mut args: Vec<String> = cmd
-            .args
-            .iter()
-            .take_while(|arg| *arg != "--")
-            .cloned()
-            .collect();
-        let rest = cmd.args.iter().skip(args.len()).cloned();
-        args.extend([
-            "--jobserver-tasks".to_owned(),
-            jobserver_tasks(jobs, cap).to_string(),
-        ]);
-        args.extend(rest);
-        args
-    } else {
-        let mut args = cmd.args.clone();
-        args.extend(width_args(cmd, width(cmd, cap)));
-        args
-    }
+    let jobs = match cmd.sizing {
+        Sizing::Mutants(jobs) => jobs,
+        Sizing::SerialMutants => NonZeroUsize::MIN,
+        Sizing::Plain | Sizing::Stryker => {
+            let mut args = cmd.args.clone();
+            args.extend(width_args(cmd, width(cmd, cap)));
+            return args;
+        }
+    };
+    let mut args: Vec<String> = cmd
+        .args
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .cloned()
+        .collect();
+    let rest = cmd.args.iter().skip(args.len()).cloned();
+    args.extend([
+        "--jobserver-tasks".to_owned(),
+        jobserver_tasks(jobs, cap).to_string(),
+    ]);
+    args.extend(rest);
+    args
 }
 
 /// The arguments a cap adds to `cmd` at its `width`.
@@ -496,7 +499,7 @@ pub fn capped_args(cmd: &Cmd, cap: NonZeroUsize) -> Vec<String> {
 pub fn width_args(cmd: &Cmd, width: NonZeroUsize) -> Vec<String> {
     match cmd.sizing {
         Sizing::Stryker => vec!["--concurrency".to_owned(), width.to_string()],
-        Sizing::Plain | Sizing::Mutants(_) => Vec::new(),
+        Sizing::Plain | Sizing::Mutants(_) | Sizing::SerialMutants => Vec::new(),
     }
 }
 

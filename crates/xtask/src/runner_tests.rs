@@ -1236,13 +1236,68 @@ fn shares_a_cap_among_the_jobs_of_a_mutation_run_alone() {
 
 #[test]
 fn gives_each_workspace_apart_s_mutants_the_whole_cap_as_one_job() {
+    // One job each; the GPU workspace's tests take the whole cap, the WGSL tools' one thread
+    // (finding C4b-17 of pass 4b of the fourth deep review of the WGSL trains' catch-up).
     let width = |cmd: &Cmd| crate::width(cmd, threads(6)).get();
-    for workspace in crate::ApartWorkspace::ALL {
+    for (workspace, tests) in [
+        (crate::ApartWorkspace::Gpu, 6),
+        (crate::ApartWorkspace::Wgsl, 1),
+    ] {
         assert_eq!(
             width(&crate::apart_mutants_command(workspace)),
-            6,
+            tests,
             "the mutants of {}, one job",
             workspace.name()
+        );
+    }
+}
+
+#[test]
+fn runs_the_wgsl_tools_mutants_one_test_at_a_time_at_every_cap_and_uncapped() {
+    // Each test program of the WGSL tools' mutants may take `WGSL_MUTANT_MEMORY_LIMIT`, which
+    // two at once exceed on CI's runner: their tests run one at a time, under every cap, the
+    // threads a cap gives the tests one, and, uncapped, nextest told so on the command line,
+    // where no variable of the machine can change it. The GPU workspace's take the cap.
+    for scope in [
+        Vec::new(),
+        vec!["--file".to_owned(), "wgsl-test/src/depth.rs".to_owned()],
+    ] {
+        let wgsl = crate::scoped_apart_mutants_command(crate::ApartWorkspace::Wgsl, &scope);
+        let gpu = crate::scoped_apart_mutants_command(crate::ApartWorkspace::Gpu, &scope);
+        for cap in 1..=256_usize {
+            assert_eq!(
+                crate::width(&wgsl, threads(cap)).get(),
+                1,
+                "WGSL, a cap of {cap}"
+            );
+            assert_eq!(
+                crate::width(&gpu, threads(cap)).get(),
+                cap,
+                "GPU, a cap of {cap}"
+            );
+            let capped = crate::capped_args(&wgsl, threads(cap));
+            assert_eq!(
+                capped
+                    .iter()
+                    .filter(|arg| *arg == "--cargo-test-arg=--test-threads=1")
+                    .count(),
+                1,
+                "{capped:?}"
+            );
+        }
+        assert_eq!(
+            wgsl.args
+                .iter()
+                .filter(|arg| *arg == "--cargo-test-arg=--test-threads=1")
+                .count(),
+            1,
+            "given to nextest's test runs, uncapped: {:?}",
+            wgsl.args
+        );
+        assert!(
+            !gpu.args.iter().any(|arg| arg.starts_with("--test-threads")),
+            "{:?}",
+            gpu.args
         );
     }
 }

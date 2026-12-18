@@ -3098,6 +3098,28 @@ fn shows_untrusted_text_on_one_bounded_line() {
     assert!(safe_lines(&check_err, line_max), "one bounded error line");
 }
 
+/// The memory of the runner the mutants' CI jobs run on, in bytes: GitHub's standard Linux
+/// runner of a public repository, 16 GB (GitHub's documentation, "GitHub-hosted runners",
+/// "Standard GitHub-hosted runners for public repositories").
+const RUNNER_MEMORY: u64 = 16_000_000_000;
+
+#[test]
+fn holds_one_wgsl_test_program_at_its_limit_within_the_runner_and_not_two() {
+    // Finding C4b-17 of pass 4b of the fourth deep review of the WGSL trains' catch-up: the
+    // limit bounds each test program, so the WGSL tools' mutants test one at a time, the one
+    // test thread a cap gives them; one program at the limit fits the runner, two would not.
+    let wgsl = crate::apart_mutants_command(crate::ApartWorkspace::Wgsl);
+    for cap in 1..=256_usize {
+        let tests = crate::width(&wgsl, NonZeroUsize::new(cap).expect("a cap")).get();
+        let tests = u64::try_from(tests).expect("a count");
+        assert!(
+            crate::WGSL_MUTANT_MEMORY_LIMIT * tests <= RUNNER_MEMORY
+                && crate::WGSL_MUTANT_MEMORY_LIMIT * (tests + 1) > RUNNER_MEMORY,
+            "{tests} test programs at once under a cap of {cap}"
+        );
+    }
+}
+
 #[test]
 fn gives_the_wgsl_tools_mutants_the_memory_measured_for_them() {
     // The WGSL tools' test at the depth limit passes under lavapipe at 9,472 MiB of address

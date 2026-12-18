@@ -53,6 +53,10 @@ pub enum Sizing {
     Plain,
     /// A cargo-mutants run of this many jobs, each job building and testing at once.
     Mutants(NonZeroUsize),
+    /// A cargo-mutants run of one job whose tests run one at a time whatever the cap, as its
+    /// command tells its test tool: the WGSL tools', each of whose test programs may take
+    /// [`WGSL_MUTANT_MEMORY_LIMIT`], which two at once would take past CI's runner.
+    SerialMutants,
     /// A Stryker run, which reads no variable for its concurrency.
     Stryker,
 }
@@ -688,7 +692,9 @@ impl Action {
     #[must_use]
     pub const fn starts_cargo_mutants(&self) -> bool {
         match self {
-            Self::Run(cmd) | Self::ToolGate(cmd) => matches!(cmd.sizing, Sizing::Mutants(_)),
+            Self::Run(cmd) | Self::ToolGate(cmd) => {
+                matches!(cmd.sizing, Sizing::Mutants(_) | Sizing::SerialMutants)
+            }
             Self::ApartMutants(..)
             | Self::RustMutantsOfChanges { .. }
             | Self::RustMutantsOfChangedLines { .. }
@@ -1874,12 +1880,9 @@ pub const MUTANT_TEST_RUNNER: &str = "--cargo-arg=--config=target.'cfg(target_os
 /// 5% are 9,946 MiB: 10 GiB). The 5% is chosen, not derived: the two runs gave one figure,
 /// and its spread from run to run is roadmap #24 step 311. A mutant inflating a size within
 /// one test program still fails its allocation, as the root's limit makes it fail. The limit
-/// is each program's: nextest runs several at once in one mutant's tests, so the deep-stack
-/// tests, which take most of it (`compiles_each_construct_at_its_limit_as_its_backend_does`
-/// and `compiles_a_kernel_deeper_than_the_default_stack_holds_as_its_backend_does`, in
-/// wgsl-test's validation tests), hold an advisory lock on their test program
-/// (`deep_stack_alone`) that keeps them apart across processes, so that no two of them
-/// together approach the 16 GB runner.
+/// is each program's, and two programs at it would take more than CI's runner of 16 GB, so
+/// each mutant's tests run one at a time ([`Sizing::SerialMutants`]), whatever the cap: one
+/// program at the limit fits the runner, two would not (a test holds both).
 pub const WGSL_MUTANT_MEMORY_LIMIT: u64 = 10 << 30;
 
 /// The test runner of the WGSL tools' mutant builds on Linux: [`WGSL_MUTANT_MEMORY_LIMIT`],
@@ -2083,7 +2086,9 @@ pub(crate) fn mutants_args_to(out: &str) -> Vec<String> {
 /// rewrite in development dependencies): a run stopped before it restored its mutant leaves
 /// it in place, which every command starting the tools of the checks then refuses
 /// ([`Action::MutantLeftGate`]); nothing is copied, so the copy's `--gitignore` is dropped,
-/// which cargo-mutants refuses with `--in-place`. Elsewhere in copies, as the root's.
+/// which cargo-mutants refuses with `--in-place`. Elsewhere in copies, as the root's. The WGSL
+/// tools' tests run one at a time ([`Sizing::SerialMutants`]), the GPU workspace's on the
+/// whole cap.
 #[must_use]
 pub fn apart_mutants_command(workspace: ApartWorkspace) -> Cmd {
     scoped_apart_mutants_command(workspace, &[])
@@ -2095,6 +2100,7 @@ pub fn apart_mutants_command(workspace: ApartWorkspace) -> Cmd {
 #[must_use]
 pub fn scoped_apart_mutants_command(workspace: ApartWorkspace, scope: &[String]) -> Cmd {
     let in_place = workspace.mutated_in_place();
+    let serial = matches!(workspace, ApartWorkspace::Wgsl);
     let args = mutants_args_to(workspace.mutants_out());
     let args: Vec<&str> = args
         .iter()
@@ -2107,6 +2113,7 @@ pub fn scoped_apart_mutants_command(workspace: ApartWorkspace, scope: &[String])
             }
         })
         .filter(|&arg| !(in_place && arg == "--gitignore=true"))
+        .chain(serial.then_some(ONE_TEST_THREAD))
         .chain(workspace.manifest_args().iter().copied())
         .chain(scope.iter().map(String::as_str))
         .chain(in_place.then_some("--in-place"))
@@ -2116,8 +2123,17 @@ pub fn scoped_apart_mutants_command(workspace: ApartWorkspace, scope: &[String])
         &[&args[..], &["--", "--", INCLUDE_IGNORED]].concat(),
         Dir::Root,
     )
-    .sized(Sizing::Mutants(NonZeroUsize::MIN))
+    .sized(if serial {
+        Sizing::SerialMutants
+    } else {
+        Sizing::Mutants(NonZeroUsize::MIN)
+    })
 }
+
+/// nextest's argument that runs one test at a time, given to the test runs of the WGSL tools'
+/// mutants ([`Sizing::SerialMutants`]) as [`MUTANT_FAIL_FAST`] is: on the command line, where
+/// no variable of the machine or cap can change it.
+const ONE_TEST_THREAD: &str = "--cargo-test-arg=--test-threads=1";
 
 /// The list of every mutant of `workspace`, each path from that workspace's root.
 ///
