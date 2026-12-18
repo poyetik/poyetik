@@ -1953,6 +1953,10 @@
         {
           "title": "Control the fill of the delivery's rooms: compute the peak occupancy of each room the backlog sizes (the events deferred later, next and carried) from a formula apart from the engine's sizing, assert in the cascade laws that drawn patches reach it, and keep a cheat of a room one entry short that the laws refuse, once the delivery's sizing is settled (#24 step 320)",
           "done": false
+        },
+        {
+          "title": "Mutate the GPU workspace on a copy of the tree, not in place, in both of its mutation runs (the full check's and the unviable build of the changed lines the default and light checks run), so that a run killed before it restores a mutant cannot leave it in the working tree",
+          "done": false
         }
       ]
     },

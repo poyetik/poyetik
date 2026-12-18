@@ -3378,3 +3378,49 @@ fn says_that_mutants_changed_mutates_a_changed_workspace_apart_whole() {
         "{usage}"
     );
 }
+
+/// Every mutation run of a command starts behind the gate refusing a mutant a killed run left
+/// in place (`Action::MutantLeftGate`): the GPU workspace's in-place builds of the changed
+/// lines, which `cargo xtask check --gates` and the light check run, and every run the
+/// default and full checks start, so that none reads a source mutated by an earlier one.
+#[test]
+fn starts_every_mutation_run_behind_the_gate_of_a_mutant_left() {
+    let behind = |steps: &[Step], case: &str| {
+        let gate = steps
+            .iter()
+            .position(|step| step.action == Action::MutantLeftGate);
+        let runs: Vec<usize> = steps
+            .iter()
+            .enumerate()
+            .filter(|(_, step)| step.action.starts_cargo_mutants())
+            .map(|(index, _)| index)
+            .collect();
+        assert!(!runs.is_empty(), "{case}: a mutation run");
+        assert!(
+            gate.is_some_and(|gate| runs.iter().all(|&run| gate < run)),
+            "{case}: the gate at {gate:?}, the runs at {runs:?}"
+        );
+    };
+    let gates = crate::gates_steps();
+    assert!(
+        gates
+            .iter()
+            .any(|step| step.action == Action::UnviableOfChangedLines),
+        "the changed lines' builds among the gates"
+    );
+    behind(&gates, "cargo xtask check --gates");
+    behind(
+        &[
+            cli::light_opening(),
+            crate::light::light_steps(&alloc::collections::BTreeSet::new(), &[], false),
+        ]
+        .concat(),
+        "the light check",
+    );
+    let jobs = NonZeroUsize::MIN;
+    behind(
+        &check_steps(crate::Mode::Changes { jobs }),
+        "the default check",
+    );
+    behind(&check_steps(crate::Mode::Full { jobs }), "the full check");
+}

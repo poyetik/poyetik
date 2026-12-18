@@ -2129,7 +2129,8 @@ pub(crate) fn mutants_args_to(out: &str) -> Vec<String> {
 /// would lose its path dependencies on the visual library, which cargo-mutants does not
 /// rewrite in development dependencies): a run stopped before it restored its mutant leaves
 /// it in place, which every command starting the tools of the checks then refuses
-/// ([`Action::MutantLeftGate`]); nothing is copied, so the copy's `--gitignore` is dropped,
+/// ([`Action::MutantLeftGate`]), the user's own unstaged edits of its file kept beside it
+/// (`gpu_changes_check_command`); nothing is copied, so the copy's `--gitignore` is dropped,
 /// which cargo-mutants refuses with `--in-place`. Elsewhere in copies, as the root's. The WGSL
 /// tools' tests run one at a time ([`Sizing::SerialMutants`]), the GPU workspace's on the
 /// whole cap.
@@ -2261,6 +2262,13 @@ pub(crate) fn changes_check_command(jobs: NonZeroUsize) -> Cmd {
 /// [`GPU_CHANGES_DIFF`](crate::workspace::GPU_CHANGES_DIFF) holds (each path from that
 /// workspace's root) and tests none (`--check`), in place, as [`apart_mutants_command`]
 /// mutates it, its report in [`GPU_CHECKED_OUT`](crate::workspace::GPU_CHECKED_OUT).
+///
+/// A run killed before it restores its mutant (an interrupt lets cargo-mutants restore it,
+/// a kill does not) leaves the mutant in place with its marker, which every command
+/// starting the tools of the checks then refuses ([`Action::MutantLeftGate`]), each command
+/// that runs this one opening with that gate; a file that held the user's own unstaged
+/// edits keeps them beside the mutant, so that the gate's remedy restores it only when it
+/// holds no change of theirs. Mutating a copy instead is #24 step 327.
 #[must_use]
 pub(crate) fn gpu_changes_check_command() -> Cmd {
     let args = mutants_args_to(crate::workspace::GPU_CHECKED_OUT);

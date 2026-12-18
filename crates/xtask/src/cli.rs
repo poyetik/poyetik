@@ -842,6 +842,15 @@ impl Task {
     }
 }
 
+/// The steps the light check opens with: the opening gates, their preflight told of the
+/// cargo-mutants its gates start ([`mutation_preflighted`], over [`gates_steps`]).
+pub(crate) fn light_opening() -> Vec<Step> {
+    mutation_preflighted(&[opening_gates().as_slice(), &gates_steps()].concat())
+        .into_iter()
+        .take(opening_gates().len())
+        .collect()
+}
+
 /// The light check: the opening gates, their preflight told of the cargo-mutants its gates
 /// start ([`mutation_preflighted`], over [`gates_steps`], which every light check runs, so
 /// that a shared target is refused before any work), then what the changes reach
@@ -852,12 +861,7 @@ impl Task {
 ///
 /// Returns the first failure, or why the changes cannot be read.
 fn light(runner: &mut dyn Runner, out: &mut dyn Write) -> Result<(), Failure> {
-    let opening: Vec<Step> =
-        mutation_preflighted(&[opening_gates().as_slice(), &gates_steps()].concat())
-            .into_iter()
-            .take(opening_gates().len())
-            .collect();
-    run_steps(&opening, runner, out)
+    run_steps(&light_opening(), runner, out)
         .and_then(|()| light_selection(runner, out))
         .and_then(|(crates, packages, wgsl)| {
             run_steps_then(
