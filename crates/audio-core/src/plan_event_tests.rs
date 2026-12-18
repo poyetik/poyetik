@@ -1079,6 +1079,60 @@ fn place_of(plan: &Plan<Binary64, Box<dyn BoxInstance<Binary64>>>, id: u32) -> u
         .expect("a box of the plan")
 }
 
+/// The four buffers bounded by the pool through a chain (`Events::of`), `mine`, the arrivals,
+/// their causes and the events into parameters, each reach the pool exactly, never past it and
+/// without the heap, when the block's pending events fill their room, all to one box (finding
+/// C26 of the deep review of the event delivery, its option 2): host events into the tally's
+/// first event inlet, then into the inlet past its ports, a parameter's.
+#[test]
+fn fills_the_pool_bounded_buffers_to_the_pool_exactly_without_the_heap() {
+    for (inlet, into_params) in [(0_u16, false), (2, true)] {
+        let mut plan = plan(Delivery::default());
+        let tally = place_of(&plan, 1);
+        let place = u32::try_from(tally).expect("a place");
+        let queue = delivery(&mut plan);
+        let mut pool = 0_usize;
+        let frames = u64::try_from(BLOCK_SIZE).expect("a block");
+        while queue.pending.has_room() {
+            let path = queue.arena.host(place).expect("an arena past the pool");
+            let frame = u64::try_from(pool)
+                .expect("a count")
+                .checked_rem(frames)
+                .unwrap_or(0);
+            assert!(queue.pending.push_with(|| Some(crate::delivery::Queued {
+                frame,
+                value: Binary64::new(1.0),
+                path,
+                to: place,
+                inlet,
+                deferrals: 0,
+                host: true,
+            })));
+            pool = pool.saturating_add(1);
+        }
+        let (gathered, operations) = alloc_counter::heap_operations_during(|| {
+            queue.gather_block(tally, 0, BLOCK_SIZE).is_some()
+        })
+        .expect("counting");
+        assert!(gathered, "inlet {inlet}");
+        assert_eq!(operations, 0, "inlet {inlet}");
+        let arrivals = if into_params { 0 } else { pool };
+        let params = if into_params { pool } else { 0 };
+        assert_eq!(
+            (
+                queue.mine.len(),
+                queue.admitted.arrivals.len(),
+                queue.admitted.causes.len(),
+                queue.params.len(),
+                queue.report.overloaded,
+            ),
+            (pool, arrivals, arrivals, params, 0),
+            "inlet {inlet}"
+        );
+        assert!(pool > BLOCK_SIZE, "a pool past one event a frame: {pool}");
+    }
+}
+
 #[test]
 fn gathers_no_box_that_takes_and_sends_no_event() {
     // No box gathered, so none the delivery could run: the output box runs its own bodies.

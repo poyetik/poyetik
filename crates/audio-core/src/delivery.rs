@@ -362,7 +362,7 @@ pub(crate) struct Bounded<T> {
     /// The items, in the order they were pushed.
     items: Vec<T>,
     /// How many it holds at most.
-    room: u64,
+    room: usize,
 }
 
 impl<T> Bounded<T> {
@@ -374,13 +374,13 @@ impl<T> Bounded<T> {
     pub(crate) fn with_room(room: usize) -> Result<Self, TryReserveError> {
         Ok(Self {
             items: room_for(room)?,
-            room: u64::try_from(room).unwrap_or(u64::MAX),
+            room,
         })
     }
 
     /// Whether it can take one more item.
-    pub(crate) fn has_room(&self) -> bool {
-        u64::try_from(self.items.len()).is_ok_and(|len| len < self.room)
+    pub(crate) const fn has_room(&self) -> bool {
+        self.items.len() < self.room
     }
 
     /// Pushes the item `make` makes, if it has room for one: `make` runs only then, so that
@@ -392,9 +392,39 @@ impl<T> Bounded<T> {
         make().map(|item| self.items.push(item)).is_some()
     }
 
+    /// Pushes `item` if it has room for one, and otherwise counts it into `overflow`, never
+    /// growing past its room: whether it was pushed.
+    pub(crate) fn push_or_count(&mut self, item: T, overflow: &mut u64) -> bool {
+        if self.has_room() {
+            self.items.push(item);
+            true
+        } else {
+            *overflow = overflow.saturating_add(1);
+            false
+        }
+    }
+
+    /// Moves every item of `other` to its end, in order, as many as it has room for, counting
+    /// each other into `overflow`; `other` is left empty, its room kept.
+    pub(crate) fn append_from(&mut self, other: &mut Self, overflow: &mut u64) {
+        for item in other.items.drain(..) {
+            let _pushed: bool = self.push_or_count(item, overflow);
+        }
+    }
+
+    /// Takes every item out, in order, keeping the room.
+    pub(crate) fn drain(&mut self) -> alloc::vec::Drain<'_, T> {
+        self.items.drain(..)
+    }
+
     /// Forgets every item, keeping the room.
     pub(crate) fn clear(&mut self) {
         self.items.clear();
+    }
+
+    /// Its items, in order.
+    pub(crate) fn as_slice(&self) -> &[T] {
+        &self.items
     }
 
     /// How many items it holds.
@@ -866,7 +896,11 @@ pub(crate) fn admit(
     counts: &mut [(u64, u64)],
     limits: Limits,
     admitted: &mut Admitted,
-    (later, next, carried): (&mut Vec<Queued>, &mut Vec<Queued>, &mut Vec<Queued>),
+    (later, next, carried): (
+        &mut Bounded<Queued>,
+        &mut Bounded<Queued>,
+        &mut Bounded<Queued>,
+    ),
     report: &mut EventReport,
 ) {
     admitted.arrivals.clear();
@@ -880,7 +914,7 @@ pub(crate) fn admit(
     let mut mine = mine.iter().copied().peekable();
     for (frame, (count, held)) in (start..end).zip(counts.iter_mut()) {
         next.clear();
-        let mut deferred = later.iter().copied().peekable();
+        let mut deferred = later.as_slice().iter().copied().peekable();
         // The events deferred to this frame merged, in order, with the box's own of it.
         loop {
             let event = match (deferred.peek(), mine.peek()) {
@@ -911,14 +945,16 @@ pub(crate) fn admit(
                     let deferrals = event.deferrals.saturating_add(1);
                     if u64::from(deferrals) > limits.deferral || *held >= limits.backlog {
                         report.overloaded = report.overloaded.saturating_add(1);
-                    } else {
-                        *held = held.saturating_add(1);
-                        report.deferred = report.deferred.saturating_add(1);
-                        next.push(Queued {
+                    } else if next.push_or_count(
+                        Queued {
                             frame: frame.saturating_add(1),
                             deferrals,
                             ..event
-                        });
+                        },
+                        &mut report.overloaded,
+                    ) {
+                        *held = held.saturating_add(1);
+                        report.deferred = report.deferred.saturating_add(1);
                     }
                 }
             }
@@ -927,7 +963,7 @@ pub(crate) fn admit(
     }
     // Deferred past the block's last frame: to the next block's first, every box's within
     // the backlog of that frame.
-    carried.append(later);
+    carried.append_from(later, &mut report.overloaded);
 }
 
 /// The cause in `arena` of an event a box sent, with its deferrals: the path of the arrival it
@@ -1048,13 +1084,13 @@ pub(crate) struct Events {
     /// The block's events not yet delivered.
     pub(crate) pending: Bounded<Queued>,
     /// The events deferred past the last block, into this one.
-    pub(crate) carried: Vec<Queued>,
+    pub(crate) carried: Bounded<Queued>,
     /// The scratch of a box's events, its deferrals and its admission.
     pub(crate) mine: Vec<Queued>,
     /// The scratch of the events deferred within a block.
-    pub(crate) later: Vec<Queued>,
+    pub(crate) later: Bounded<Queued>,
     /// The scratch of the events deferred within a block, swapped with `later`.
-    pub(crate) next: Vec<Queued>,
+    pub(crate) next: Bounded<Queued>,
     /// A box's arrivals and their causes, its event inlets' alone.
     pub(crate) admitted: Admitted,
     /// A box's events into its parameters, split from its arrivals (decision 4, "Events into
@@ -1155,10 +1191,18 @@ impl Events {
             arena: granted(grant, || Arena::with_room(arena)).map_err(&refusal)?,
             spare: granted(grant, || Arena::with_room(arena)).map_err(&refusal)?,
             pending: granted(grant, || Bounded::with_room(pool)).map_err(&refusal)?,
-            carried: granted(grant, || room_for(backlog)).map_err(&refusal)?,
+            carried: granted(grant, || Bounded::with_room(backlog)).map_err(&refusal)?,
+            // Four buffers are bounded by the pool through a chain, never by a check: `mine`
+            // is filled only from `pending`, a `Bounded` of room `pool`; `admit` clears
+            // `later` before its loop, so the arrivals and their causes come only from `mine`,
+            // each event admitted once; and the events into parameters are split from the
+            // arrivals. Held by `fills_the_pool_bounded_buffers_to_the_pool_exactly_without_the_heap`.
+            // The buffers bounded by the backlog's counters, which no chain holds, are
+            // `Bounded`: a counting push costs a few instructions per event, measured, and
+            // these four take every event, so a type would cost them most.
             mine: granted(grant, || room_for(pool)).map_err(&refusal)?,
-            later: granted(grant, || room_for(backlog)).map_err(&refusal)?,
-            next: granted(grant, || room_for(backlog)).map_err(&refusal)?,
+            later: granted(grant, || Bounded::with_room(backlog)).map_err(&refusal)?,
+            next: granted(grant, || Bounded::with_room(backlog)).map_err(&refusal)?,
             admitted: Admitted {
                 arrivals: granted(grant, || room_for(pool)).map_err(&refusal)?,
                 causes: granted(grant, || room_for(pool)).map_err(&refusal)?,
@@ -1274,7 +1318,7 @@ impl Events {
         self.pending.clear();
         self.counts.fill((0, 0));
         let (arena, spare, steps) = (&mut self.arena, &self.spare, &mut self.steps);
-        for event in self.carried.drain(..) {
+        for event in self.carried.drain() {
             // The pending room first, so that an event it cannot hold makes no path.
             if !self.pending.push_with(|| {
                 let path = arena.copied(spare, event.path, steps)?;

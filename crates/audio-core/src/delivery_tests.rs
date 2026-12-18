@@ -213,38 +213,114 @@ fn admitted(
     limits: Limits,
     counts: &mut [(u64, u64); 3],
 ) -> Admission {
+    let (admission, operations) = admitted_in(arena, mine, limits, counts, 16);
+    assert_eq!(
+        operations, 0,
+        "an admission within its rooms touches no heap"
+    );
+    admission
+}
+
+/// An empty buffer of room for `count` items.
+fn room<T>(count: usize) -> Bounded<T> {
+    Bounded::with_room(count).expect("a room")
+}
+
+/// The admission of [`admitted`], its three buffers of deferred events of room `deferred`,
+/// with the heap operations the admission itself made.
+fn admitted_in(
+    arena: &Arena,
+    mine: &[Queued],
+    limits: Limits,
+    counts: &mut [(u64, u64); 3],
+    deferred: usize,
+) -> (Admission, usize) {
     let mut taken = Admitted {
         arrivals: Vec::with_capacity(16),
         causes: Vec::with_capacity(16),
     };
-    let (mut later, mut next, mut carried) = (
-        Vec::with_capacity(16),
-        Vec::with_capacity(16),
-        Vec::with_capacity(16),
-    );
+    let (mut later, mut next, mut carried) = (room(deferred), room(deferred), room(deferred));
     let mut report = EventReport::default();
-    admit(
-        arena,
-        mine,
-        (10, 13),
-        counts,
-        limits,
-        &mut taken,
-        (&mut later, &mut next, &mut carried),
-        &mut report,
-    );
-    (
+    let ((), operations) = alloc_counter::heap_operations_during(|| {
+        admit(
+            arena,
+            mine,
+            (10, 13),
+            counts,
+            limits,
+            &mut taken,
+            (&mut later, &mut next, &mut carried),
+            &mut report,
+        );
+    })
+    .expect("counting");
+    let admission = (
         taken
             .arrivals
             .iter()
             .map(|arrival| (arrival.offset(), arrival.value().raw()))
             .collect(),
         carried
+            .as_slice()
             .iter()
             .map(|event| (event.frame, u64::from(event.deferrals)))
             .collect(),
         report,
-    )
+    );
+    (admission, operations)
+}
+
+/// Deferred events of room 1 given three at the block's last frame, under a backlog of 4 that
+/// would let them pass, keep one, carried, and count two as overloads, never growing (finding
+/// C26 of the deep review of the event delivery).
+#[test]
+fn counts_a_deferral_past_its_room_and_never_allocates() {
+    let arena = Arena::with_room(16).expect("a room");
+    let thrice = [event(12, 0, 1.0), event(12, 0, 2.0), event(12, 0, 3.0)];
+    let mut counts = [(0, 0); 3];
+    let ((arrivals, carried, report), operations) = admitted_in(
+        &arena,
+        &thrice,
+        limits(0, EventOverflow::Defer),
+        &mut counts,
+        1,
+    );
+    assert_eq!(operations, 0);
+    assert_eq!((arrivals, carried), (Vec::new(), vec![(13, 1)]));
+    assert_eq!((report.overloaded, report.deferred), (2, 1));
+    assert_eq!(counts, [(0, 0), (0, 0), (0, 1)], "one held, as deferred");
+}
+
+/// A buffer's counting push and its move from another, at rooms of 0, 1 and 2: three items
+/// pushed, those past the room counted onto an overflow of 7.
+#[test]
+fn pushes_within_its_room_and_counts_the_rest() {
+    for (room, held, pushed, overflow) in [
+        (0, &[][..], [false, false, false], 10_u64),
+        (1, &[10_u32][..], [true, false, false], 9),
+        (2, &[10, 11][..], [true, true, false], 8),
+    ] {
+        let mut buffer = Bounded::with_room(room).expect("a room");
+        let mut counted = 7;
+        let each = [10_u32, 11, 12].map(|item| buffer.push_or_count(item, &mut counted));
+        assert_eq!(
+            (buffer.as_slice(), each, counted),
+            (held, pushed, overflow),
+            "room {room}"
+        );
+    }
+    let mut to = Bounded::with_room(3).expect("a room");
+    let mut from = Bounded::with_room(4).expect("a room");
+    let mut overflow = 0;
+    for item in [1_u32, 2, 3, 4] {
+        assert!(from.push_or_count(item, &mut overflow));
+    }
+    assert!(to.push_or_count(0, &mut overflow));
+    to.append_from(&mut from, &mut overflow);
+    assert_eq!(to.as_slice(), [0, 1, 2]);
+    assert_eq!(from.as_slice(), [0_u32; 0]);
+    assert_eq!(overflow, 2, "3 and 4 past the room");
+    assert!(from.push_or_count(5, &mut overflow), "the room kept");
 }
 
 /// Limits of capacity `capacity`, overflow `overflow`, deferral 2 frames and a backlog of 4.
