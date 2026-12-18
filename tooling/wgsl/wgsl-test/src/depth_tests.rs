@@ -1872,3 +1872,90 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
         failures.len()
     );
 }
+
+/// The law of the chains against naga itself (pass 4b of the fourth deep review of the WGSL
+/// trains' catch-up, its findings C4b-07 and C4b-39): for every chain drawn (links of
+/// `else if`, `else` blocks holding the next `if`, conditions and bodies with short-circuits,
+/// ending in nothing, an empty block or a block holding a short-circuit), accepted at the least
+/// depth the scan accepts it at, naga's longest chain is at most a quarter of that depth, the
+/// first `if` and one for each `else` block written, counted as drawn, apart from the scan and
+/// the oracle; the oracle's bound, `chain_bound`, is that same bound on these sources, which
+/// hold no other `else`. Seeded, each family counted, and the bound reached exactly by some.
+/// Planted, a scan allowing a link a level fails it.
+#[test]
+fn never_measures_a_chain_past_its_source_s_bound() {
+    let mut choices = Choices(0x9e37_79b9_7f4a_7c15);
+    let conditions = ["p", "q", "p && q", "!p || q", "(p)"];
+    let bodies = ["", "let t = p && q;"];
+    let (mut linked, mut blocked, mut short, mut reached) = (0_u32, 0_u32, 0_u32, 0_u32);
+    let mut failures = Vec::new();
+    for _ in 0..300_u32 {
+        let mut blocks = 0_u32;
+        let ending = match choices.below(3) {
+            0 => "",
+            1 => {
+                blocks += 1;
+                "else { }"
+            }
+            _ => {
+                blocks += 1;
+                short += 1;
+                "else { let t = p && q; }"
+            }
+        };
+        let mut chain = format!(
+            "if {} {{ {} }} {ending}",
+            choices.of(&conditions),
+            choices.of(&bodies)
+        );
+        let mut links = 0_u32;
+        for _ in 0..choices.below(12) {
+            let head = format!(
+                "if {} {{ {} }}",
+                choices.of(&conditions),
+                choices.of(&bodies)
+            );
+            chain = if choices.below(2) == 0 {
+                links += 1;
+                format!("{head} else {chain}")
+            } else {
+                blocks += 1;
+                format!("{head} else {{ {chain} }}")
+            };
+        }
+        linked += u32::from(links > 0);
+        blocked += u32::from(blocks > 0);
+        let source = format!("fn f(p: bool, q: bool) {{ {chain} }}");
+        let Some(levels) =
+            (1..=64_u32).find(|&levels| counted(&source, levels, Breadth::MOST).is_ok())
+        else {
+            failures.push(format!("refused at 64 levels: {source:?}"));
+            continue;
+        };
+        let depth = Depth::at_most(levels).expect("a depth");
+        let bound = levels / 4 + 1 + blocks;
+        match crate::height::naga_held_within(&source, depth, Breadth::MOST) {
+            Ok((height, _)) if height.if_chain() > bound => failures.push(format!(
+                "a chain of {} past {bound} at {levels} levels: {source:?}",
+                height.if_chain()
+            )),
+            Ok((height, _)) => reached += u32::from(height.if_chain() == bound),
+            Err(invalid) => failures.push(format!("{invalid}: {source:?}")),
+        }
+        if crate::fuzzing::chain_bound(&source, depth) != bound {
+            failures.push(format!("the oracle's bound is not {bound}: {source:?}"));
+        }
+    }
+    assert!(
+        linked >= 100 && blocked >= 100 && short >= 50 && reached >= 50,
+        "reached: {linked} with a link, {blocked} with a block, {short} ending in a \
+         short-circuit, {reached} at the bound"
+    );
+    let shown: Vec<&String> = failures.iter().take(3).collect();
+    assert_eq!(
+        failures.len(),
+        0,
+        "{} failures, the first: {shown:#?}",
+        failures.len()
+    );
+}

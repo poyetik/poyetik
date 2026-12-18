@@ -4,7 +4,7 @@
 
 use core::cell::RefCell;
 
-use super::{Broken, Held, Past, holds_with, validate_holds};
+use super::{Broken, Held, Past, chain_bound, else_blocks, holds_with, validate_holds};
 use crate::{Breadth, Depth, Invalid};
 
 /// The largest limits the target derives, as `validate_holds` passes them.
@@ -55,7 +55,7 @@ fn run(
 #[test]
 fn holds_where_naga_s_tree_is_within_the_depth_and_the_defaults_accept() {
     // "abc": a depth of 3 % 64 + 1 = 4, a breadth of (97 + 98 + 99) % 4,096 + 1 = 295.
-    let (verdict, calls) = run(b"abc", LARGEST, &Ok(()), &Ok((Ok(()), 128)));
+    let (verdict, calls) = run(b"abc", LARGEST, &Ok(()), &Ok((Ok(()), 2)));
     assert_eq!(
         verdict,
         Ok(Held::Measured),
@@ -91,14 +91,14 @@ fn breaks_where_naga_s_tree_is_past_the_scan_s_counts() {
 
 #[test]
 fn breaks_where_a_chain_of_if_is_longer_than_the_depth_allows() {
-    // A depth of 4: a quarter of it as links, and one `if` for each of naga's braces, 128;
-    // 128 holds (above), 129 breaks.
-    let (verdict, _) = run(b"abc", LARGEST, &Ok(()), &Ok((Ok(()), 129)));
+    // A depth of 4 and no `else`: a quarter of it as links and the first `if`, 2; 2 holds
+    // (above), 3 breaks.
+    let (verdict, _) = run(b"abc", LARGEST, &Ok(()), &Ok((Ok(()), 3)));
     assert_eq!(
         verdict,
         Err(Broken::Longer {
-            if_chain: 129,
-            bound: 128
+            if_chain: 3,
+            bound: 2
         })
     );
 }
@@ -246,4 +246,63 @@ fn says_what_broke_in_words() {
             refusal()
         )
     );
+}
+
+#[test]
+fn counts_each_else_that_opens_no_link() {
+    // An `else` before the word `if`, past ASCII blanks, is a link; every other is a block,
+    // where naga reads one or not, so that the count is never less than naga's.
+    for (source, blocks) in [
+        ("if a { } else if b { }", 0_u32),
+        ("if a { } else\n\t if b { }", 0),
+        ("if a { } else { }", 1),
+        ("if a { } else{ if b { } }", 1),
+        ("if a { } else ifx { }", 1),
+        ("if a { } else if_b { }", 1),
+        ("if a { } else /* */ if b { }", 1),
+        ("if a { } else\u{b}if b { }", 1),
+        ("let elsewhere = 1; // else", 2),
+        ("else", 1),
+        ("", 0),
+    ] {
+        assert_eq!(else_blocks(source), blocks, "{source:?}");
+    }
+}
+
+#[test]
+fn bounds_a_source_s_chain_by_its_else_blocks_at_most_as_the_depth() {
+    // The depth's links, the first `if`, and one `if` a block, at most the depth's bound.
+    let depth = |levels| Depth::at_most(levels).expect("a depth");
+    for (source, levels, bound) in [
+        ("", 1_u32, 1_u32),
+        ("", 4, 2),
+        ("", 7, 2),
+        ("", 8, 3),
+        ("else else", 8, 5),
+        ("else if", 64, 17),
+    ] {
+        assert_eq!(
+            chain_bound(source, depth(levels)),
+            bound,
+            "{source:?} at {levels}"
+        );
+    }
+    // 125 blocks and the innermost: 126, the most; one more counts nothing.
+    for (blocks, bound) in [(125_usize, 127_u32), (126, 128), (127, 128), (400, 128)] {
+        let source = "else { ".repeat(blocks);
+        assert_eq!(chain_bound(&source, depth(4)), bound, "{blocks} blocks");
+        assert!(bound <= depth(4).if_chain(), "within the depth's bound");
+    }
+}
+
+#[test]
+fn refuses_a_chain_its_derived_depth_does_not_pay_for() {
+    // 68 bytes: a depth of 68 % 64 + 1 = 5, which pays for one link of `else if`; the source
+    // holds three. The scan refuses it, so the oracle measures nothing; a scan allowing a link
+    // a level would accept it, and the oracle, its bound 5 / 4 + 1 and no `else` block, 2,
+    // breaks on naga's chain of 4 (pass 4b of the fourth deep review of the WGSL trains'
+    // catch-up, its finding C4b-39, planted).
+    let source = "fn f(p: bool) { if p { } else if p { } else if p { } else if p { } }";
+    let data = format!("{source}{}", " ".repeat(68 - source.len()));
+    assert_eq!(validate_holds(data.as_bytes()), Ok(Held::Refused));
 }

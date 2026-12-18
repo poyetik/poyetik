@@ -4,6 +4,7 @@
 
 use core::fmt;
 
+use crate::depth::{UNLINKED_IFS, links_within};
 pub use crate::height::Past;
 use crate::{Breadth, Depth, Invalid};
 
@@ -43,12 +44,12 @@ pub enum Broken {
     /// naga's tree of a source accepted within a depth, past the bound the scan's counts of
     /// the source give it.
     Taller(Past),
-    /// naga's longest chain of `if` of a source accepted within a depth, past
-    /// [`Depth::if_chain`].
+    /// naga's longest chain of `if` of a source accepted within a depth, past the bound its
+    /// `else` blocks give within that depth (`chain_bound`).
     Longer {
         /// naga's longest chain.
         if_chain: u32,
-        /// The depth's bound.
+        /// The source's bound within the depth.
         bound: u32,
     },
 }
@@ -76,7 +77,8 @@ impl fmt::Display for Broken {
 /// accepted at the defaults, and naga's own tree of it is held to the scan's counts of it (pass 4b
 /// of the fourth deep review of the WGSL trains' catch-up, its decided contract): each of its
 /// arenas within the bound those counts give, a name a `let` gives read as a leaf, as naga's
-/// writers read it, its chains of `if` along their `else` branches at most [`Depth::if_chain`].
+/// writers read it, its chains of `if` along their `else` branches within the bound its `else`
+/// blocks give (`chain_bound`).
 /// One run of naga within the limits, the one that measures, so that a source is read twice in
 /// all.
 ///
@@ -128,7 +130,7 @@ pub(crate) fn holds_with(
         return Err(Broken::RefusedAtDefaults(invalid));
     }
     held.map_err(Broken::Taller)?;
-    let bound = depth.if_chain();
+    let bound = chain_bound(source, depth);
     if if_chain > bound {
         return Err(Broken::Longer { if_chain, bound });
     }
@@ -141,4 +143,39 @@ const fn limit(value: u32, largest: u32) -> Option<u32> {
         Some(rest) => rest.checked_add(1),
         None => None,
     }
+}
+
+/// The longest chain of `if` along `else` branches naga's tree of `source` may hold within
+/// `depth`: the depth's links of `else if`, the first `if`, and one `if` in each `else` block
+/// the source may open ([`else_blocks`]), at most one for each brace naga nests but the body's,
+/// so never past [`Depth::if_chain`] (pass 4b of the fourth deep review of the WGSL trains'
+/// catch-up, its finding C4b-07: the depth's bound alone has a slack the oracle cannot fail
+/// on at the depths it tries).
+pub(crate) fn chain_bound(source: &str, depth: Depth) -> u32 {
+    let blocks = else_blocks(source).min(UNLINKED_IFS.saturating_sub(1));
+    links_within(depth.levels())
+        .saturating_add(1)
+        .saturating_add(blocks)
+}
+
+/// The `else` blocks `source` may open: every `else` not followed, past ASCII blanks, by the
+/// word `if`, which opens a link instead. Read from the text alone, apart from the scan, so
+/// that it only ever counts more than naga reads (an `else` in a comment or inside a word, one
+/// before `if` past a comment or a blank that is not ASCII), which only loosens the bound.
+pub(crate) fn else_blocks(source: &str) -> u32 {
+    let mut blocks = 0_u32;
+    for (at, _) in source.match_indices("else") {
+        let after = source.get(at.saturating_add(4)..).unwrap_or_default();
+        let next = after.trim_start_matches(|character: char| character.is_ascii_whitespace());
+        let link = next.strip_prefix("if").is_some_and(|rest| {
+            !rest
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_alphanumeric() || character == '_')
+        });
+        if !link {
+            blocks = blocks.saturating_add(1);
+        }
+    }
+    blocks
 }
