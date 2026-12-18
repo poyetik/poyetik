@@ -89,7 +89,10 @@ impl NagaHeight {
 /// composition and the scalar's own, the deepest naga 30.0.2's copy of a value builds of the
 /// five expressions it copies (`Literal`, `Constant`, `ZeroValue`, `Compose`, `Splat`) without
 /// a type the source declares. A reading of naga's source, held by
-/// `holds_the_deepest_value_no_declaration_pays_for`.
+/// `holds_the_deepest_value_no_declaration_pays_for`. No value is without the declaration
+/// that names it (a `const` or an `override`), which the scan counts too, so that the values'
+/// bound is never reached: a value stands one level below it at the least
+/// (`leaves_the_values_one_level_below_their_bound_at_the_least`).
 pub(crate) const UNPAID: u32 = 5;
 
 /// Where naga's tree of a source passed the bound the scan's counts of it give.

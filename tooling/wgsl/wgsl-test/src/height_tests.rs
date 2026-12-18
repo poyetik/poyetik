@@ -547,8 +547,8 @@ fn holds_the_trees_the_old_bound_did_not() {
 #[test]
 fn holds_the_deepest_value_no_declaration_pays_for() {
     // A matrix's column of a vector of a vector of a vector of a literal: five levels of a
-    // value whose only declaration is its `const`, the most `UNPAID` allows, abstract (copied
-    // into the function) and concrete (in the module's own arena) alike.
+    // value whose only declaration is its `const`, `UNPAID`, abstract (copied into the
+    // function) and concrete (in the module's own arena) alike.
     for matrix in ["mat4x4", "mat4x4f"] {
         let source = format!(
             "const m = {matrix}(vec4(vec3(vec2(1.0, 2.0), 3.0), 4.0), vec4(1.0), vec4(1.0), \
@@ -853,5 +853,37 @@ fn holds_the_module_s_own_expressions_to_the_values_they_see_through_to() {
         super::naga_held_within(source, Depth::MOST, Breadth::DEFAULT).map(|(_, held)| held),
         Ok(Ok(())),
         "{source}"
+    );
+}
+
+#[test]
+fn leaves_the_values_one_level_below_their_bound_at_the_least() {
+    // No value is without its declaration, which the scan counts: the deepest value
+    // `UNPAID` names, alone in its source with the `const` it needs, stands one level below
+    // the values' bound, the least slack that bound leaves. Concrete: naga keeps an abstract
+    // constant only as the copy a function reads (none alone), whose `fn` is one declaration
+    // more.
+    let measured = |matrix: &str| {
+        let source = format!(
+            "const m = {matrix}(vec4(vec3(vec2(1.0, 2.0), 3.0), 4.0), vec4(1.0), vec4(1.0), \
+             vec4(1.0));\n"
+        );
+        let module = naga::front::wgsl::parse_str(&source).expect("a source naga lowers");
+        let counted = crate::depth::counted(&source, Depth::MOST.levels(), Breadth::MOST)
+            .expect("within the most depth");
+        (
+            super::of(&module).values(),
+            counted.declared + super::UNPAID,
+        )
+    };
+    assert_eq!(
+        measured("mat4x4f"),
+        (5, 6),
+        "its value, and its one declaration's bound"
+    );
+    assert_eq!(
+        measured("mat4x4"),
+        (0, 6),
+        "abstract and read by no function: no value"
     );
 }

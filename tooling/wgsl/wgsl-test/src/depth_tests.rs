@@ -1964,7 +1964,10 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
             writeln!(lets, "v += {value};").expect("written");
             reached.assigned += 1;
         }
-        let products = choices.below(4);
+        // Up to seven: the storage binding's template lists count 4 levels of one statement,
+        // so that four products of loads or more, 6 tall or more, reach the functions' bound
+        // where the scan counts them deepest and no value is taller than a load.
+        let products = choices.below(8);
         if products > 0 {
             writeln!(lets, "v = v{};", " * v".repeat(products)).expect("written");
         }
@@ -1972,17 +1975,29 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
         let expression = spaced(&mut choices, &written);
         // Constants of structs nested up to six deep, the last read by a module-scope
         // initializer, through which naga's constant evaluator sees to the value's tree: deep
-        // enough that the module's own tree passes the function's deepest expression.
-        let nesting = choices.below(7);
+        // enough that the module's own tree passes the function's deepest expression. None
+        // in half the sources, whose values may then stay short enough for their functions'
+        // bound to be reached.
+        let nesting = if choices.below(2) == 0 {
+            0
+        } else {
+            1 + choices.below(6)
+        };
         let globals = nested_structs(nesting);
+        let body = format!("{lets}{expression}");
+        // `w` declared only where it is read, so that a source reading no constant has values
+        // too short to raise its functions' bound, which it may then reach.
+        let constant = if body.contains("w[x]") {
+            "const w = vec4(vec3(vec2(1, 2), 3), 4);\n"
+        } else {
+            ""
+        };
         let source = format!(
-            "{STORAGE}{globals}\
-             const w = vec4(vec3(vec2(1, 2), 3), 4);\n\
+            "{STORAGE}{globals}{constant}\
              fn f(\u{2118}: u32, e\u{301}: u32, a\u{203f}b: u32, x: u32) -> u32 {{\n\
              var l: array<u32, 4>;\nlet p = &l;\nvar v = 1u;\n{lets}return {expression};\n}}\n"
         );
         reached.chained += u32::from(reads_a_let);
-        let body = format!("{lets}{expression}");
         reached.loaded += u32::from(
             body.split(|character: char| !character.is_ascii_alphanumeric())
                 .any(|word| word == "v"),
@@ -2009,6 +2024,12 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
                 }
                 reached.at_bound += u32::from(height.tallest_expression() > counted.expression + 1);
                 reached.globals_past += u32::from(height.globals() > counted.expression + 1);
+                // The functions' bound `held` holds, written here from the contract. The
+                // module's own cannot be reached: its tree stands at most one above its
+                // tallest value, and every source's function holds an expression.
+                let values = height.values();
+                reached.functions_at_bound +=
+                    u32::from(height.tallest_expression() == counted.expression + values.max(2));
             }
             Err(deep) => failures.push(format!("refused at the most depth, {deep:?}: {source:?}")),
         }
@@ -2055,6 +2076,8 @@ struct Reached {
     at_bound: u32,
     /// Whose module-scope tree passes it.
     globals_past: u32,
+    /// Whose functions' tree stands exactly at its bound.
+    functions_at_bound: u32,
 }
 
 impl Reached {
@@ -2077,14 +2100,17 @@ impl Reached {
                 // the law reaches the room the bound leaves a load and a copy.
                 && self.at_bound >= 5
                 // And sources whose module-scope tree passes it: the room the values give it.
-                && self.globals_past >= 5,
+                && self.globals_past >= 5
+                // And sources at each bound exactly, so that a bound one lower fails the law.
+                && self.functions_at_bound >= 5,
             "reached: {} with an index, {} nested, {} with a word naga reads, \
              {} with a let reading another, {} with a < after such a word, \
              {} reading a variable, {} a constant, {} a splat, {} \
              assigning by an operator, {} a matrix built from its elements, \
              {} three or more, \
              {} a module-scope read of nested structs, {} past the scan's \
-             count and one, {} a module-scope tree past it",
+             count and one, {} a module-scope tree past it, {} a function's tree at the \
+             bound held",
             self.indices,
             self.nested,
             self.words,
@@ -2098,7 +2124,8 @@ impl Reached {
             self.matrices_nested,
             self.seen_through,
             self.at_bound,
-            self.globals_past
+            self.globals_past,
+            self.functions_at_bound
         );
     }
 }
