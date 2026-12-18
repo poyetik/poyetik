@@ -583,10 +583,9 @@ fn compiles_the_deepest_index_chain_naga_parses_as_its_backend_does() {
 }
 
 #[test]
-fn compiles_a_kernel_deeper_than_the_default_stack_holds_as_its_backend_does() {
-    // Deeper than the default depth's levels hold in a debug build (25,693 bytes a level,
-    // measured 2026-11-30, 256 MiB for about 10,400 levels): compiled on the stack of the
-    // levels it reaches, naga's writer
+fn compiles_a_kernel_past_the_default_depth_on_its_levels_as_its_backend_does() {
+    // Deeper than the default depth's levels (`Depth::DEFAULT`), each an expression's level
+    // of `MEASURED`: compiled on the stack of the levels it reaches, naga's writer
     // included, then refused by Metal's own compiler (measured on an Apple M2 Pro,
     // 2026-11-27), and expected compiled on every other backend (unproven until CI runs them).
     let deeper = crate::Gpu::open(wgpu::Backends::all(), crate::Limits::WebGpu)

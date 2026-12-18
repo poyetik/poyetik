@@ -31,6 +31,27 @@ fn ready<T>(future: impl Future<Output = T>) -> T {
     }
 }
 
+/// The stack each construct took, in bytes, in a debug build of `Kernel::new` on an Apple
+/// M2 Pro (2026-11-30, naga and wgpu 30.0.2, by bisection to 16 KiB; the WGSL tools
+/// workspace's README, "Stack a level, by construct", cites this table): a level of an
+/// expression of operators, a link of `else if` (four levels), a brace, the most of a
+/// declaration (constants), and the most at depth 0 (before a chain of `else if`). The one
+/// source of these figures: the depth tests derive the weights from it, the run tests size
+/// a planted kernel's stack from it, and the docs that state
+/// them are held to it.
+pub(crate) const MEASURED: [(&str, u64); 5] = [
+    ("expression", 25_693),
+    ("link", 40_495),
+    ("brace", 40_501),
+    ("declaration", 2_662),
+    ("depth 0", 118_039),
+];
+
+/// The most an ordinary source's parse and validation by naga took on a raw thread of CI's
+/// `x86_64` Linux runner, in bytes (2026-12-08, run 48022898963, by 1 KiB: two `else if`
+/// links; the README's "Stack of a source's base"); not `Kernel::new`'s fixed cost there.
+pub(crate) const LINUX_FIXED: u64 = 133 * 1_024;
+
 /// A storage array the kernels index, the prelude the tests of the lib target share.
 pub(crate) const STORAGE: &str = "@group(0) @binding(0) var<storage, read_write> o: array<u32>;\n";
 

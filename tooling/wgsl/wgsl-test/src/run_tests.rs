@@ -2187,8 +2187,10 @@ fn holds_a_planted_kernel_on_its_stack_and_overflows_under_its_measured_need() {
     // #46 step 35's failing version (finding C9 of the deep review of the WGSL proof suite's
     // third block): a kernel of one expression of 250 operators, under Metal's bracket
     // nesting of 256, compiles on the stack its levels give it, and on 90% of the stack the
-    // record measured for it (25,693 bytes a level of an expression and 118,039 fixed, the
-    // depth tests' `MEASURED`) naga's thread overflows: the need is real, and the bound,
+    // record measured for it (a level of an expression and the most at depth 0, read from
+    // `MEASURED`, so that a measurement the record takes resizes it; pass 4b of the fourth
+    // deep review of the WGSL proof suite's catch-up, its finding C4b-43) naga's thread
+    // overflows: the need is real, and the bound,
     // at least twice it a construct, is not loose past what the record says. Each run in a
     // child of its own, since an overflow aborts the process.
     let levels = 250_u64;
@@ -2206,7 +2208,13 @@ fn holds_a_planted_kernel_on_its_stack_and_overflows_under_its_measured_need() {
             return;
         }
         Ok("under") => {
-            UNDER.store((25_693 * levels + 118_039) * 9 / 10, Ordering::SeqCst);
+            let [(level, expression), .., (fixed, depth_0)] = crate::tests::MEASURED;
+            assert_eq!(
+                (level, fixed),
+                ("expression", "depth 0"),
+                "the record's ends"
+            );
+            UNDER.store((expression * levels + depth_0) * 9 / 10, Ordering::SeqCst);
             drop(Kernel::new_spawned(gpu(), &source, "main", spawned_under));
             return;
         }

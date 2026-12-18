@@ -140,8 +140,8 @@ shared with other work.
   the bindings and naga's compaction of the module, and the flags `Kernel::new` gives its
   instance. In a debug build, what that path takes a level of an expression of operators, a
   link of `else if` (four levels), a brace and a declaration of constants, and the most at
-  depth 0 (before a chain of `else if`), is the table `MEASURED` of wgsl-test's depth tests,
-  which derives each weight from it; beside it, a declaration of functions took 710 bytes, of
+  depth 0 (before a chain of `else if`), is the table `MEASURED` of wgsl-test's shared test
+  module (`lib_tests.rs`), from which its depth tests derive each weight; beside it, a declaration of functions took 710 bytes, of
   structures 534 and of inferred types 33, and `validate` alone 7,345 an operator and the same
   for links and braces. This record and "Stack of a source's base" disagree: there, each stage
   of naga took at most 6.5 KB a level of an expression, run alone; here, the probe's path took

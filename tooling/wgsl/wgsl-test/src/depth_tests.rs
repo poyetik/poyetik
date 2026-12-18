@@ -4,7 +4,7 @@
 use core::fmt::Write as _;
 
 use super::{BLANKS, BRACES, Breadth, Construct, Deep, Depth, LINE_BREAKS, counted};
-use crate::tests::{STORAGE, returning};
+use crate::tests::{LINUX_FIXED, MEASURED, STORAGE, returning};
 
 /// The levels of stack `source` reaches within `depth` and `breadth` ([`counted`]), what most of
 /// these tests read of the scan.
@@ -420,31 +420,11 @@ fn a_depth_is_from_one_level_to_the_most() {
     assert_eq!(Depth::default(), Depth::DEFAULT, "the default");
 }
 
-/// The stack each construct took, in bytes, in a debug build of `Kernel::new` on an Apple
-/// M2 Pro (2026-11-30, naga and wgpu 30.0.2, by bisection to 16 KiB; the WGSL tools
-/// workspace's README, "Stack a level, by construct", cites this table): a level of an
-/// expression of operators, a link of `else if` (four levels), a brace, the most of a
-/// declaration (constants), and the most at depth 0 (before a chain of `else if`). The one
-/// source of these figures: the weights are derived from it below, and the docs that state
-/// them are held to it.
-const MEASURED: [(&str, u64); 5] = [
-    ("expression", 25_693),
-    ("link", 40_495),
-    ("brace", 40_501),
-    ("declaration", 2_662),
-    ("depth 0", 118_039),
-];
-
 /// The mixes whose stack was measured (2026-11-30, the same build and machine as
-/// [`MEASURED`]; the WGSL tools workspace's README, "Stack a level, by construct", cites this
+/// [`MEASURED`](crate::tests::MEASURED); the WGSL tools workspace's README, "Stack a level, by construct", cites this
 /// table): their braces, operators and links of `else if`, nested in one source, and the
 /// stack `Kernel::new` read them on, in bytes.
 const MIXES: [(u64, u64, u64, u64); 2] = [(125, 127, 31, 6_430_000), (32, 32, 8, 1_750_000)];
-
-/// The most an ordinary source's parse and validation by naga took on a raw thread of CI's
-/// `x86_64` Linux runner, in bytes (2026-12-08, run 48022898963, by 1 KiB: two `else if`
-/// links; the README's "Stack of a source's base"); not `Kernel::new`'s fixed cost there.
-const LINUX_FIXED: u64 = 133 * 1_024;
 
 #[test]
 fn derives_each_weight_and_the_floor_from_the_measured_table() {
