@@ -1039,3 +1039,27 @@ fn refuses_a_read_of_the_version_rustc_records() {
         }
     }
 }
+
+#[test]
+fn checks_the_native_and_host_mode_crates_for_each_native_target() {
+    // The gate's
+    // commands for each native target could go back to the native shell and its mode alone
+    // with every test passing. The crates are written out: the native shell and its mode,
+    // then every crate whose tests force a host's mode, each once.
+    let lines: Vec<String> = crate::loaded_files_commands()
+        .iter()
+        .map(|command| command.cmd.line())
+        .collect();
+    for target in ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] {
+        let expected = format!(
+            "cargo check --package fpenv --package audio-cli --package audio-boxes --package \
+             audio-core --package visual-cli --lib --bins --tests --locked --target {target} \
+             --message-format=json-render-diagnostics"
+        );
+        assert_eq!(
+            lines.iter().filter(|line| **line == expected).count(),
+            1,
+            "{expected} in {lines:#?}"
+        );
+    }
+}
