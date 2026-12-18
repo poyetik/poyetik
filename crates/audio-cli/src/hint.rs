@@ -5,10 +5,11 @@
 //! command"). Its alternatives are separated by `, or ` or `; `, the steps of one by
 //! `, then `; a step is a `cargo xtask` command as a runnable hint, a file to remove, a file
 //! to restore with the git command that restores it ([`Restore`]), or a change of the code,
-//! a review, or what stands in a file's way, said in words. The tests follow every alternative of every variant from a
-//! state that gives it, and a variant without such a state does not compile: they enumerate
-//! the variants through `HintKind::ALL`, which they declare from the list that declares the
-//! enum (`with_hints`), and build each state in an exhaustive `match`.
+//! a review, or what stands in a file's way, said in words. The tests follow every
+//! alternative of every variant from a state that gives it, and a variant without such a
+//! state does not compile: they enumerate the variants through `HintKind::ALL`, which they
+//! declare from the list that declares the enum (`with_hints`), and build each state in an
+//! exhaustive `match`.
 
 use std::io::ErrorKind;
 use std::path::Path;

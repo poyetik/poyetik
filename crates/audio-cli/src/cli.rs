@@ -319,8 +319,8 @@ fn case_name(name: &str) -> bool {
 }
 
 /// The files an operating system writes into a folder it shows, passed over in a folder of
-/// cases or patches: macOS's `.DS_Store` and the files it keeps beside a copied file (`._` then its name),
-/// Windows's `Thumbs.db` and `desktop.ini`. The same list as `visual-cli`'s and the
+/// cases or patches: macOS's `.DS_Store` and the files it keeps beside a copied file (`._`
+/// then its name), Windows's `Thumbs.db` and `desktop.ini`. The same list as `visual-cli`'s and the
 /// oracle's, which their tests hold to the same names.
 const SYSTEM_FILES: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
 
@@ -1744,8 +1744,8 @@ fn blessed_text<T: Serialize>(value: &T) -> String {
 /// Returns why it cannot be read or is not as `bless` writes it, with what succeeds in
 /// that state: restoring it by git ([`crate::hint`]'s restore step) when it is missing, too
 /// large or invalid (bless compares with it), or for a new directory a first bless; moving a
-/// directory in its place away, or making it readable ([`read_hint`]); rewriting it by bless when it is valid but
-/// not in its written form.
+/// directory in its place away, or making it readable ([`read_hint`]); rewriting it by bless
+/// when it is valid but not in its written form.
 fn read_blessed<T: Serialize + DeserializeOwned>(
     files: &mut dyn Files,
     path: &Path,

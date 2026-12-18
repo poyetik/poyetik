@@ -463,9 +463,15 @@ const fn behind(index: usize, back: usize, length: usize) -> usize {
 /// use audio_core::{Binary64, Detector, LimiterMode, LimiterSettings, SampleRate, TruePeakLimiter};
 /// let rate = SampleRate::new(48_000).expect("a rate");
 /// let (settings, mode) = (LimiterSettings::DEFAULT, LimiterMode::Protected);
-/// let mut limiter =
-///     TruePeakLimiter::<Binary64>::new(rate, 1, Binary64::new(5.0), Detector::Precise, settings, mode)
-///         .expect("a limiter");
+/// let mut limiter = TruePeakLimiter::<Binary64>::new(
+///     rate,
+///     1,
+///     Binary64::new(5.0),
+///     Detector::Precise,
+///     settings,
+///     mode,
+/// )
+/// .expect("a limiter");
 /// limiter.apply::<64>(&mut [[Binary64::new(f64::NAN); 64]]);
 /// ```
 ///
@@ -477,9 +483,15 @@ const fn behind(index: usize, back: usize, length: usize) -> usize {
 /// };
 /// let rate = SampleRate::new(48_000).expect("a rate");
 /// let (settings, mode) = (LimiterSettings::DEFAULT, LimiterMode::Protected);
-/// let limiter =
-///     TruePeakLimiter::<Binary64>::new(rate, 1, Binary64::new(5.0), Detector::Precise, settings, mode)
-///         .expect("a limiter");
+/// let limiter = TruePeakLimiter::<Binary64>::new(
+///     rate,
+///     1,
+///     Binary64::new(5.0),
+///     Detector::Precise,
+///     settings,
+///     mode,
+/// )
+/// .expect("a limiter");
 /// let mut stage = OutputStage::<Binary64, f64>::limited(limiter);
 /// let nan = |blocks: &mut [[Binary64; 64]]| blocks[0].fill(Binary64::new(f64::NAN));
 /// for _ in 0..7 {
