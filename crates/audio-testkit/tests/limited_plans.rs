@@ -637,7 +637,8 @@ mod tests {
     }
 
     /// The remainder `t` the control error holds for the release stages to end within,
-    /// chosen as `ρ = (43L + 3)·u` (catch-up run 10, analysis N01, C02).
+    /// chosen as `ρ = (43L + 3)·u` (finding C02 of the catch-up review of the audio
+    /// hardening).
     fn release_remainder(lookahead: f64) -> f64 {
         (43.0_f64 * lookahead + 3.0_f64) * UNIT
     }
@@ -974,7 +975,8 @@ mod tests {
     /// product, the power and the subtractions, and the slow keep's own error raised to the
     /// frames settled: the oracle's `exp` and `libm::exp` each within an ulp (`u`, the keeps
     /// lying in [0.5, 1)) of exact, and `u` more for the `4u` shift, so the two keeps lie
-    /// within `3u` of each other (catch-up run 10, analysis N01, C30b), which moves
+    /// within `3u` of each other (finding C30b of the catch-up review of the audio
+    /// hardening), which moves
     /// `k^settled` by at most `settled·3u·(k + 3u)^(settled - 1)` (the mean value theorem,
     /// `k` the twin's keep), times the onset plus the error.
     fn slow_excess_bound(
@@ -1805,7 +1807,8 @@ mod tests {
 
     /// The steady need's bound: 0 where the steady peak lies below the ceiling by more than
     /// both bounds, the need exactly zero, its bound otherwise, the sum on the boundary
-    /// included (a declared extension of catch-up run 10's C30a: without it, the fast stage's
+    /// included (a declared extension of finding C30a of the catch-up review of the audio
+    /// hardening: without it, the fast stage's
     /// frames of a sine whose steady sine needs nothing took the steady need's bound over a
     /// target as small as the error).
     #[test]
