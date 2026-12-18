@@ -133,7 +133,7 @@ fn takes_its_capacity_from_the_worst_case_or_the_patch() {
             EventOverflow::Defer,
             1_000
         ),
-        auto,
+        Ok(auto),
         "the default, written out"
     );
     assert_eq!(auto.capacity_for(0), 0, "no box event, no capacity");
@@ -262,8 +262,12 @@ fn fits_the_longest_deferral_in_frames_below_the_deferral_count_s_last_value() {
     // The longest deferral the field's type holds, at the highest rate, past any a plan
     // accepts: below u32::MAX, which a queued event's count of deferrals would otherwise stop
     // at, and past u16::MAX.
-    let longest = Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, u32::MAX)
-        .deferral_frames(crate::SampleRate::MAX);
+    let longest = Delivery {
+        capacity: EventCapacity::Fixed(1),
+        overflow: EventOverflow::Defer,
+        maximum_deferral: u32::MAX,
+    }
+    .deferral_frames(crate::SampleRate::MAX);
     assert_eq!(longest, 1_649_267_442);
     assert!(longest < u64::from(u32::MAX) && longest > u64::from(u16::MAX));
 }
@@ -915,7 +919,7 @@ fn need_by_hand(capacity: u128, deferral: u128, frames: u128) -> u128 {
 #[test]
 fn sizes_the_largest_fixed_capacity_past_the_common_budget_from_44_1_khz() {
     let delivery = Delivery {
-        capacity: EventCapacity::Fixed(crate::MAX_FIXED_CAPACITY),
+        capacity: EventCapacity::Fixed(u16::MAX),
         overflow: EventOverflow::Defer,
         maximum_deferral: crate::DEFAULT_MAXIMUM_DEFERRAL_MICROSECONDS,
     };
@@ -956,4 +960,77 @@ fn sizes_the_largest_fixed_capacity_past_the_common_budget_from_44_1_khz() {
     assert_eq!(past_common(&cheat), Vec::<u32>::new(), "the cheat's");
     // The largest rate's need, about 9.4 GiB, worked out apart.
     assert_eq!(need(384_000), 10_116_977_960);
+}
+
+/// Each setting past its range is refused where the delivery is made, before any plan reads
+/// it: an automatic capacity's ceiling one byte past [`crate::MAX_CEILING_BYTES`] first, then
+/// a deferral one microsecond past [`crate::MAX_DEFERRAL_MICROSECONDS`], whatever the capacity;
+/// a fixed capacity past its range cannot be written (`EventCapacity::Fixed`'s `compile_fail`
+/// test). At each limit, the delivery keeps every setting as given (finding C14 of the deep
+/// review of the event delivery).
+#[test]
+fn refuses_each_setting_past_its_range_where_the_delivery_is_made() {
+    assert_eq!(crate::MAX_FIXED_CAPACITY, u32::from(u16::MAX));
+    assert_eq!(crate::MAX_CEILING_BYTES, 2_097_151);
+    assert_eq!(crate::MAX_DEFERRAL_MICROSECONDS, 1_000_000);
+    let auto = |ceiling: u32| EventCapacity::Auto { ceiling };
+    for ceiling in [2_097_152, u32::MAX] {
+        for deferral in [0, 1_000_001] {
+            assert_eq!(
+                Delivery::of(auto(ceiling), EventOverflow::Defer, deferral),
+                Err(crate::CoreError::CeilingPastLimit(ceiling)),
+                "{ceiling}, {deferral}"
+            );
+        }
+    }
+    for capacity in [EventCapacity::Fixed(u16::MAX), auto(2_097_151)] {
+        for deferral in [1_000_001, u32::MAX] {
+            assert_eq!(
+                Delivery::of(capacity, EventOverflow::Drop, deferral),
+                Err(crate::CoreError::DeferralPastLimit(deferral)),
+                "{capacity:?}, {deferral}"
+            );
+        }
+    }
+    for (capacity, overflow) in [
+        (EventCapacity::Fixed(u16::MAX), EventOverflow::Drop),
+        (auto(2_097_151), EventOverflow::Defer),
+    ] {
+        let made = Delivery::of(capacity, overflow, 1_000_000).expect("at the limits");
+        assert_eq!(
+            (made.capacity(), made.overflow(), made.maximum_deferral()),
+            (capacity, overflow, 1_000_000)
+        );
+    }
+}
+
+/// A setting with a range: the delivery made with it at a value, its limit, and the refusal
+/// of one past it.
+type Ranged = (
+    fn(u32) -> Result<Delivery, crate::CoreError>,
+    u32,
+    crate::CoreError,
+);
+
+/// The settings with a range checked where a delivery is made, each at its limit and one past
+/// it, so that one added without its check is seen missing here: an automatic capacity's
+/// ceiling and the deferral (findings C12 and C14 of the deep review of the event delivery).
+#[test]
+fn holds_each_ranged_setting_at_its_limit_and_one_past() {
+    let settings: [Ranged; 2] = [
+        (
+            |ceiling| Delivery::of(EventCapacity::Auto { ceiling }, EventOverflow::Defer, 0),
+            2_097_151,
+            crate::CoreError::CeilingPastLimit(2_097_152),
+        ),
+        (
+            |deferral| Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, deferral),
+            1_000_000,
+            crate::CoreError::DeferralPastLimit(1_000_001),
+        ),
+    ];
+    for (set, limit, past) in settings {
+        assert!(set(limit).is_ok(), "{past:?} at the limit");
+        assert_eq!(set(limit.saturating_add(1)), Err(past), "one past");
+    }
 }

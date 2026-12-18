@@ -27,14 +27,11 @@ pub enum CoreError {
     /// An offline render asks for more samples than memory can hold: the frames it asks
     /// for, as asked, on every target.
     RenderTooLong(u64),
-    /// A delivery sets a frame's capacity past [`crate::MAX_FIXED_CAPACITY`]: the capacity
-    /// set.
-    CapacityPastLimit(u32),
-    /// A delivery sets an automatic capacity's ceiling past [`crate::MAX_CEILING_BYTES`],
+    /// [`crate::Delivery::of`] is given an automatic capacity's ceiling past [`crate::MAX_CEILING_BYTES`],
     /// whose capacity would be past [`crate::MAX_FIXED_CAPACITY`]: the ceiling set, in bytes.
     CeilingPastLimit(u32),
-    /// A delivery defers events longer than [`crate::MAX_DEFERRAL_MICROSECONDS`]: the
-    /// deferral set, in microseconds.
+    /// [`crate::Delivery::of`] is given a deferral longer than
+    /// [`crate::MAX_DEFERRAL_MICROSECONDS`]: the deferral set, in microseconds.
     DeferralPastLimit(u32),
     /// The target refused the memory of a plan's delivery of events, its real limit: its
     /// allocator refused one of the delivery's buffers, or a buffer is past what the target
@@ -152,13 +149,6 @@ pub enum CoreError {
 /// A delivery setting with a range: its name, its unit and the most it may be.
 type Range = (&'static str, &'static str, u32);
 
-/// A frame's capacity, in box events, at most [`crate::MAX_FIXED_CAPACITY`].
-const CAPACITY_RANGE: Range = (
-    "a frame's capacity",
-    "box events",
-    crate::MAX_FIXED_CAPACITY,
-);
-
 /// An automatic capacity's ceiling, in bytes, at most [`crate::MAX_CEILING_BYTES`].
 const CEILING_RANGE: Range = (
     "an automatic capacity's ceiling",
@@ -213,7 +203,6 @@ impl fmt::Display for CoreError {
             Self::RenderTooLong(frames) => {
                 write!(f, "cannot render {frames} frames: too long for memory")
             }
-            Self::CapacityPastLimit(capacity) => past(f, CAPACITY_RANGE, *capacity),
             Self::CeilingPastLimit(ceiling) => past(f, CEILING_RANGE, *ceiling),
             Self::DeferralPastLimit(deferral) => past(f, DEFERRAL_RANGE, *deferral),
             Self::EventMemoryRefused(bytes) => refused_memory(f, *bytes),

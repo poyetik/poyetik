@@ -733,7 +733,10 @@ mod tests {
             .checked_div(u64::from(setting.hz))
             .and_then(|micros| u32::try_from(micros).ok())
             .unwrap_or(u32::MAX);
-        let delivery = Delivery::of(EventCapacity::Fixed(*capacity), overflow, longest);
+        let fixed =
+            u16::try_from(*capacity).map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let delivery = Delivery::of(EventCapacity::Fixed(fixed), overflow, longest)
+            .map_err(|error| TestCaseError::fail(error.to_string()))?;
         let rate =
             SampleRate::new(setting.hz).map_err(|error| TestCaseError::fail(error.to_string()))?;
         let quantum = audio_core::EventQuantum::of(setting.quantum)
@@ -812,7 +815,10 @@ mod tests {
         let patch = patch(boxes);
         let specs = [Spec::clone(&RELAY), Spec::clone(&TAPS)];
         let rate = SampleRate::new(HZ).map_err(|error| TestCaseError::fail(error.to_string()))?;
-        let delivery = Delivery::of(EventCapacity::Fixed(capacity), EventOverflow::Defer, 1_000);
+        let fixed =
+            u16::try_from(capacity).map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let delivery = Delivery::of(EventCapacity::Fixed(fixed), EventOverflow::Defer, 1_000)
+            .map_err(|error| TestCaseError::fail(error.to_string()))?;
         let (plan, bytes) = heap_bytes_during(|| {
             Plan::<Binary64, Box<dyn BoxInstance<Binary64, N>>, N>::build_with(
                 &patch,

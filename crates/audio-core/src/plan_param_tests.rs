@@ -495,10 +495,12 @@ fn plan_capped(
         &registry(),
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
-        Delivery {
-            capacity: EventCapacity::Fixed(capacity),
-            ..Delivery::default()
-        },
+        Delivery::of(
+            EventCapacity::Fixed(u16::try_from(capacity).expect("a capacity in u16")),
+            crate::EventOverflow::Defer,
+            crate::DEFAULT_MAXIMUM_DEFERRAL_MICROSECONDS,
+        )
+        .expect("within its ranges"),
         crate::EventBudget::COMMON,
     )
     .expect("a valid plan")

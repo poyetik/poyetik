@@ -565,8 +565,8 @@ fn two(frame: u64) -> [HostEvent; 2] {
 }
 
 /// A capacity of 1, overflowing as `overflow`, deferring at most `longest` microseconds.
-const fn limited(overflow: EventOverflow, longest: u32) -> Delivery {
-    Delivery::of(EventCapacity::Fixed(1), overflow, longest)
+fn limited(overflow: EventOverflow, longest: u32) -> Delivery {
+    Delivery::of(EventCapacity::Fixed(1), overflow, longest).expect("within its ranges")
 }
 
 #[test]
@@ -676,7 +676,8 @@ fn chain_worst_case(count: u32) -> u64 {
     let cables: Vec<crate::delivery::EventCable> = (1..count)
         .flat_map(|id| [0, 1].map(|inlet| (NodeId(id), 1, NodeId(id.saturating_add(1)), inlet)))
         .collect();
-    let delivery = Delivery::of(EventCapacity::Fixed(0), EventOverflow::Drop, 0);
+    let delivery =
+        Delivery::of(EventCapacity::Fixed(0), EventOverflow::Drop, 0).expect("within its ranges");
     crate::delivery::delivery_of(
         &specs,
         &order,
@@ -705,7 +706,8 @@ fn counts_a_parameter_s_events_once_never_as_heard() {
     // capacity is the worst case below the ceiling (finding C16 of the same review).
     for (delivery, capacity) in [
         (
-            Delivery::of(EventCapacity::Fixed(0), EventOverflow::Drop, 0),
+            Delivery::of(EventCapacity::Fixed(0), EventOverflow::Drop, 0)
+                .expect("within its ranges"),
             [0, 0],
         ),
         (Delivery::default(), [8, 12]),
@@ -1717,10 +1719,11 @@ fn compared<const N: usize>(
         SampleRate::new(hz).expect("a valid rate"),
         crate::ExecutionMode::Offline,
         Delivery::of(
-            EventCapacity::Fixed(capacity),
+            EventCapacity::Fixed(u16::try_from(capacity).expect("a capacity in u16")),
             EventOverflow::Defer,
             crate::DEFAULT_MAXIMUM_DEFERRAL_MICROSECONDS,
-        ),
+        )
+        .expect("within its ranges"),
         EventBudget::COMMON,
     )
     .expect("a valid plan");
@@ -1872,72 +1875,28 @@ fn built_under(delivery: Delivery, hz: u32, events: bool) -> Result<EventReport,
     .map(|plan| plan.event_report())
 }
 
+/// A plan builds at each setting's limit, with the capacity it sets: the largest fixed
+/// capacity, each automatic ceiling from the capacity's lowest values to its largest, and the
+/// longest deferral at every rate of the matrix (decided 2026-12-15). Their refusals one past
+/// come where a delivery is made, before any plan (`delivery_tests`'
+/// `refuses_each_setting_past_its_range_where_the_delivery_is_made`).
 #[test]
-fn refuses_a_fixed_capacity_past_its_range_before_anything_else() {
-    // At most 65,535 box events a frame (decided 2026-12-15), whatever the rest of the
-    // delivery: one past it refused, with or without events, before the deferral's range
-    // (finding C06 of the deep review of block 4 part 3).
-    assert_eq!(crate::MAX_FIXED_CAPACITY, 65_535);
-    let fixed = |capacity: u32, deferral: u32| {
-        Delivery::of(
-            EventCapacity::Fixed(capacity),
-            EventOverflow::Defer,
-            deferral,
-        )
+fn builds_at_each_setting_s_limit_with_the_capacity_it_sets() {
+    let of = |capacity: EventCapacity, deferral: u32| {
+        Delivery::of(capacity, EventOverflow::Defer, deferral).expect("within its ranges")
     };
-    for events in [true, false] {
-        assert_eq!(
-            built_under(fixed(65_536, 0), 48_000, events),
-            Err(CoreError::CapacityPastLimit(65_536)),
-            "one past, events {events}"
-        );
-        assert_eq!(
-            built_under(fixed(u32::MAX, u32::MAX), 48_000, events),
-            Err(CoreError::CapacityPastLimit(u32::MAX)),
-            "both past, events {events}"
-        );
-    }
     assert_eq!(
-        built_under(fixed(65_535, 0), 48_000, true).map(|report| report.capacity),
+        built_under(of(EventCapacity::Fixed(u16::MAX), 0), 48_000, true)
+            .map(|report| report.capacity),
         Ok(65_535),
-        "at the limit"
+        "the largest fixed capacity"
     );
-}
-
-#[test]
-fn refuses_an_automatic_ceiling_past_the_capacity_s_range() {
-    // An automatic capacity's ceiling gives at most a fixed capacity's 65,535 box events a
-    // frame: the largest ceiling 65,536 * 32 - 1 = 2,097,151 bytes, whose capacity rounds
-    // down to 65,535 (finding C12 of the deep review of the event delivery). One byte past
-    // it refused by its range, with or without events, before the deferral's; never as
-    // memory.
-    assert_eq!(crate::MAX_CEILING_BYTES, 2_097_151);
-    let auto = |ceiling: u32, deferral: u32| {
-        Delivery::of(
-            EventCapacity::Auto { ceiling },
-            EventOverflow::Defer,
-            deferral,
-        )
-    };
-    for events in [true, false] {
-        for ceiling in [2_097_152, u32::MAX] {
-            assert_eq!(
-                built_under(auto(ceiling, 0), 48_000, events),
-                Err(CoreError::CeilingPastLimit(ceiling)),
-                "{ceiling}, events {events}"
-            );
-        }
-        assert_eq!(
-            built_under(auto(2_097_152, u32::MAX), 48_000, events),
-            Err(CoreError::CeilingPastLimit(2_097_152)),
-            "both past, events {events}"
-        );
-    }
-    // At the limit, and at each ceiling of the capacity's lowest values, the plan builds at
-    // the patch's worst case, below the ceiling's capacity.
+    // At each ceiling, the patch's worst case of one event a frame, capped by the ceiling's
+    // capacity: none below 32 bytes.
     for ceiling in [0, 31, 32, 2_097_120, 2_097_151] {
         assert_eq!(
-            built_under(auto(ceiling, 0), 48_000, true).map(|report| report.capacity),
+            built_under(of(EventCapacity::Auto { ceiling }, 0), 48_000, true)
+                .map(|report| report.capacity),
             Ok(match ceiling {
                 0 | 31 => 0,
                 _ => 1,
@@ -1945,54 +1904,6 @@ fn refuses_an_automatic_ceiling_past_the_capacity_s_range() {
             "{ceiling}"
         );
     }
-}
-
-/// A setting with a range: the delivery that sets it to a value, its limit, and the refusal
-/// of one past it.
-type Ranged = (fn(u32) -> Delivery, u32, CoreError);
-
-/// The three settings with a range, each at its limit and one past it, so that a setting
-/// added without one is seen missing here: a fixed capacity, an automatic capacity's ceiling
-/// and the deferral (finding C12 of the deep review of the event delivery).
-#[test]
-fn holds_each_ranged_setting_at_its_limit_and_one_past() {
-    let settings: [Ranged; 3] = [
-        (
-            |capacity| Delivery::of(EventCapacity::Fixed(capacity), EventOverflow::Defer, 0),
-            65_535,
-            CoreError::CapacityPastLimit(65_536),
-        ),
-        (
-            |ceiling| Delivery::of(EventCapacity::Auto { ceiling }, EventOverflow::Defer, 0),
-            2_097_151,
-            CoreError::CeilingPastLimit(2_097_152),
-        ),
-        (
-            |deferral| Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, deferral),
-            1_000_000,
-            CoreError::DeferralPastLimit(1_000_001),
-        ),
-    ];
-    for (set, limit, past) in settings {
-        assert!(
-            built_under(set(limit), 48_000, false).is_ok(),
-            "{past:?} at the limit"
-        );
-        assert_eq!(
-            built_under(set(limit.saturating_add(1)), 48_000, false),
-            Err(past),
-            "one past"
-        );
-    }
-}
-
-#[test]
-fn refuses_a_deferral_past_its_range_at_every_rate() {
-    // At most a second (decided 2026-12-15): one microsecond past it refused at every rate of
-    // the matrix, with or without events; at it, the plan builds.
-    assert_eq!(crate::MAX_DEFERRAL_MICROSECONDS, 1_000_000);
-    let deferring =
-        |deferral: u32| Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, deferral);
     let rates = crate::tests::matrix_rates();
     assert_eq!(
         rates,
@@ -2003,16 +1914,12 @@ fn refuses_a_deferral_past_its_range_at_every_rate() {
     for hz in rates {
         for events in [true, false] {
             assert_eq!(
-                built_under(deferring(1_000_001), hz, events),
-                Err(CoreError::DeferralPastLimit(1_000_001)),
+                built_under(of(EventCapacity::Fixed(1), 1_000_000), hz, events)
+                    .map(|report| report.capacity),
+                Ok(u32::from(events)),
                 "{hz} Hz, events {events}"
             );
         }
-        assert_eq!(
-            built_under(deferring(1_000_000), hz, true).map(|report| report.capacity),
-            Ok(1),
-            "{hz} Hz, at the limit"
-        );
     }
 }
 
@@ -2045,7 +1952,8 @@ fn reserved_by(nodes: &[(u32, &str)], cables: &[(u32, usize, u32, u16)]) -> u64 
         &registry(),
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
-        Delivery::of(EventCapacity::Fixed(2), EventOverflow::Defer, 1_000),
+        Delivery::of(EventCapacity::Fixed(2), EventOverflow::Defer, 1_000)
+            .expect("within its ranges"),
         EventBudget::COMMON,
     )
     .expect("a valid plan")
@@ -2212,7 +2120,12 @@ fn flood_report<const N: usize>(patch: &Patch, events: &[HostEvent], capacity: u
         &flood_specs(),
         SampleRate::new(48_000).expect("a valid rate"),
         crate::ExecutionMode::Offline,
-        Delivery::of(EventCapacity::Fixed(capacity), EventOverflow::Drop, 0),
+        Delivery::of(
+            EventCapacity::Fixed(u16::try_from(capacity).expect("a capacity in u16")),
+            EventOverflow::Drop,
+            0,
+        )
+        .expect("within its ranges"),
         EventBudget::COMMON,
     )
     .expect("a valid plan");
@@ -2610,7 +2523,12 @@ fn keeps_on_the_heap_exactly_the_bytes_it_reserves() {
             EventOverflow::Drop
         };
         let micros = 1_u32.saturating_add(u32::try_from(below(&mut state, 1_000)).unwrap_or(0));
-        let delivery = Delivery::of(EventCapacity::Fixed(capacity), overflow, micros);
+        let delivery = Delivery::of(
+            EventCapacity::Fixed(u16::try_from(capacity).expect("a capacity in u16")),
+            overflow,
+            micros,
+        )
+        .expect("within its ranges");
         for frames in crate::ENGINE_BLOCKS {
             let crate::delivery::Shaped {
                 boxes,
@@ -2657,7 +2575,7 @@ fn metronome_delivery(
         &order,
         &[(NodeId(1), 0, NodeId(2), 0)],
         (
-            Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, 1_000),
+            Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, 1_000)?,
             EventBudget::COMMON,
         ),
         (48_000, 64),
@@ -2727,7 +2645,8 @@ fn metronome_memory<const N: usize>(hz: u32, budget: u64) -> (u64, Option<PastBu
         &registry(),
         SampleRate::new(hz).expect("a valid rate"),
         crate::ExecutionMode::Offline,
-        Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, 1_000),
+        Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, 1_000)
+            .expect("within its ranges"),
         EventBudget::of(budget),
     )
     .expect("a plan past its budget loads");
@@ -2905,7 +2824,8 @@ fn metronomes_at(hz: u32, micros: u32, frames: usize) -> (Vec<f64>, EventReport)
         &registry(),
         SampleRate::new(hz).expect("a valid rate"),
         crate::ExecutionMode::Offline,
-        Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, micros),
+        Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, micros)
+            .expect("within its ranges"),
         EventBudget::COMMON,
     )
     .expect("a valid plan");

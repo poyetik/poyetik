@@ -602,9 +602,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     ///
     /// # Errors
     ///
-    /// [`CoreError::CapacityPastLimit`], [`CoreError::CeilingPastLimit`] or
-    /// [`CoreError::DeferralPastLimit`] for a delivery set past its ranges, before anything
-    /// else, then as [`Plan::build`].
+    /// As [`Plan::build`]: the delivery is within its ranges by its type ([`Delivery::of`]).
     pub fn build_with(
         patch: &Patch,
         registry: &[Spec],
@@ -614,7 +612,6 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
         budget: EventBudget,
     ) -> Result<Self, CoreError> {
         crate::block::engine_block::<N>();
-        let delivery = delivery.checked()?;
         let mut nodes = BTreeMap::new();
         let mut bus_len = 0_usize;
         for node in patch.nodes() {
