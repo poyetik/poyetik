@@ -3282,6 +3282,50 @@ fn matches_a_mutant_by_its_whole_name_every_regex_character_escaped() {
 }
 
 #[test]
+fn gives_the_wgsl_tools_doc_tests_one_thread_as_their_harness_reads_it() {
+    // The WGSL tools' mutants run their tests one at a time through nextest's option, which
+    // `cargo test`, running the doc tests, refuses: their doc-test pass gives the harness its
+    // own, after the separator, so that its baseline runs (pass 4b of the fourth deep review
+    // of the WGSL trains' catch-up, its finding C4b-17's fix, whose doc-test pass failed its
+    // baseline on `--test-threads`).
+    let missed =
+        ["wgsl-test/src/fuzzing.rs:80:5: replace validate_holds -> Result<(), Broken> with Ok(())"];
+    let first = crate::apart_mutants_command(crate::ApartWorkspace::Wgsl);
+    assert!(
+        first
+            .args
+            .iter()
+            .any(|arg| arg == "--cargo-test-arg=--test-threads=1"),
+        "the first run, under nextest, one test at a time: {}",
+        first.line()
+    );
+    let pass = crate::steps::doc_test_pass_command(
+        &first,
+        &format!("{}/mutants.out", crate::WGSL_MUTANTS_OUT),
+        &missed,
+    );
+    assert_eq!(
+        pass.line(),
+        format!(
+            "cargo mutants --no-config --output=mutants.out/wgsl/mutants.out/doc-tests \
+             --cap-lints=true --gitignore=true --cargo-arg=--locked {} {} --manifest-path \
+             tooling/wgsl/Cargo.toml --cargo-test-arg=--doc \
+             --re=^wgsl\\-test/src/fuzzing\\.rs:80:5: replace validate_holds \\-> \
+             Result<\\(\\), Broken> with Ok\\(\\(\\)\\)$ -- -- --include-ignored \
+             --test-threads=1",
+            crate::MUTANT_BUILD_CONFIG,
+            crate::WGSL_MUTANT_TEST_RUNNER
+        ),
+        "nextest's thread option gone, the harness's after the separator"
+    );
+    assert_eq!(
+        (pass.program, pass.dir, pass.sizing),
+        (first.program, first.dir, first.sizing),
+        "as the first, sized as it under a cap"
+    );
+}
+
+#[test]
 fn tests_again_with_the_doc_tests_exactly_the_mutants_a_run_missed() {
     let missed = [
         "crates/audio-core/src/block.rs:61:5: replace engine_block with ()",

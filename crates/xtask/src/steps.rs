@@ -2026,7 +2026,8 @@ pub(crate) fn mutant_name_re(name: &str) -> String {
 /// Those mutants alone (`--re`, [`mutant_name_re`]), tested by `cargo test` on the doc tests
 /// alone ([`DOC_TESTS_ONLY`]), which nextest leaves out ([`MUTANT_TEST_TOOL`]): `first`'s arguments but the test
 /// tool, [`MUTANT_FAIL_FAST`] and [`MUTANT_NO_TESTS`], nextest's own, so that every test
-/// runs; but its shard (`--shard`,
+/// runs, and [`ONE_TEST_THREAD`], nextest's too, which `cargo test` refuses, given to the
+/// harness instead ([`HARNESS_ONE_TEST_THREAD`]); but its shard (`--shard`,
 /// `--sharding`), which would select among those mutants only some; and its report written
 /// to [`DOC_TEST_PASS`] below `first`'s, which the unviable gates read untouched. The tree,
 /// filters (`--in-diff`, `--package`, `--file`), memory limit, build settings and timeouts
@@ -2036,9 +2037,11 @@ pub(crate) fn doc_test_pass_command(first: &Cmd, report: &str, missed: &[&str]) 
     let mut all = first.args.iter();
     let mut options = all.by_ref().take_while(|arg| *arg != "--");
     let mut args: Vec<String> = Vec::new();
+    let mut serial = false;
     while let Some(arg) = options.next() {
         match arg.as_str() {
             MUTANT_TEST_TOOL | MUTANT_FAIL_FAST | MUTANT_NO_TESTS => {}
+            ONE_TEST_THREAD => serial = true,
             "--shard" => {
                 let _index = options.next();
             }
@@ -2057,6 +2060,9 @@ pub(crate) fn doc_test_pass_command(first: &Cmd, report: &str, missed: &[&str]) 
     );
     args.push("--".to_owned());
     args.extend(all.cloned());
+    if serial {
+        args.push(HARNESS_ONE_TEST_THREAD.to_owned());
+    }
     Cmd {
         args,
         ..first.clone()
@@ -2134,6 +2140,11 @@ pub fn scoped_apart_mutants_command(workspace: ApartWorkspace, scope: &[String])
 /// mutants ([`Sizing::SerialMutants`]) as [`MUTANT_FAIL_FAST`] is: on the command line, where
 /// no variable of the machine or cap can change it.
 const ONE_TEST_THREAD: &str = "--cargo-test-arg=--test-threads=1";
+
+/// The test harness's argument that runs one test at a time, which the doc-test pass of a run
+/// given [`ONE_TEST_THREAD`] gives `cargo test`'s doc tests after the separator
+/// ([`doc_test_pass_command`]).
+const HARNESS_ONE_TEST_THREAD: &str = "--test-threads=1";
 
 /// The list of every mutant of `workspace`, each path from that workspace's root.
 ///
