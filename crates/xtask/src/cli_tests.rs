@@ -2980,6 +2980,44 @@ fn refuses_the_native_check_off_its_host_before_any_work() {
 }
 
 #[test]
+fn escapes_and_bounds_the_host_it_refuses() {
+    // The host
+    // rustc names is untrusted text, read where the proof record's tests alone tried its
+    // edges. Refused, it is escaped and the line bounded (`spec/safe-message-vectors.json`:
+    // 1,000 characters, the last one cut marked `…`), the hint after the bound.
+    let opening = "the native check runs on aarch64-apple-darwin, the host CI cannot run, not on ";
+    let long = "x".repeat(2_000);
+    let kept = 999 - opening.chars().count();
+    for (host, shown) in [
+        ("x86\u{1b}[2J-linux", "x86\\u{1b}[2J-linux".to_owned()),
+        (long.as_str(), format!("{}…", "x".repeat(kept))),
+    ] {
+        let mut fake = crate::tests::native_fake(&["crates/fpenv/src/lib.rs"]);
+        let _host = fake.files.insert(
+            format!("capture {}", crate::tests::HOST.0),
+            crate::tests::HOST
+                .1
+                .replace("host: aarch64-apple-darwin", &format!("host: {host}")),
+        );
+        let mut err = Vec::new();
+        assert_eq!(
+            run_cli(
+                &["check".to_owned(), "--native".to_owned()],
+                &mut fake,
+                &mut Vec::new(),
+                &mut err
+            ),
+            2
+        );
+        assert_eq!(
+            String::from_utf8(err).expect("UTF-8"),
+            format!("error: {opening}{shown} (see: cargo xtask help)\n"),
+            "{host}"
+        );
+    }
+}
+
+#[test]
 fn says_when_no_native_part_is_reached() {
     let mut fake = crate::tests::native_fake(&["README.md"]);
     let (mut out, mut err) = (Vec::new(), Vec::new());
