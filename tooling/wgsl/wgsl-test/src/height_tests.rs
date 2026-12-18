@@ -175,6 +175,122 @@ fn measures_every_operand_an_image_expression_holds() {
 }
 
 #[test]
+fn measures_each_arm_as_naga_lowers_it() {
+    // Finding C4b-09 of pass 4b of the fourth deep review of the WGSL trains' catch-up: one
+    // row per arm of `operands` and `blocks` no other test reaches, each height derived by
+    // hand from naga's lowering (an argument or a global 1, each operation one more than its
+    // tallest operand), never read from the code.
+    let images = "@group(0) @binding(0) var t: texture_2d<f32>;\n\
+                  @group(0) @binding(1) var s: sampler;\n\
+                  @group(0) @binding(2) var d: texture_depth_2d;\n\
+                  @group(0) @binding(3) var sc: sampler_comparison;\n\
+                  @group(0) @binding(4) var ta: texture_2d_array<f32>;\n";
+    for (what, body, expected) in [
+        // x + x is 2, the vector over it 3, its component 4.
+        (
+            "a vector built",
+            "fn f(x: u32) -> u32 { return vec2(x, x + x).y; }",
+            (4, 0),
+        ),
+        (
+            "a vector splat",
+            "fn f(x: u32) -> u32 { return vec2<u32>(x + x).y; }",
+            (4, 0),
+        ),
+        // The vector 2, its swizzle 3, a component of that 4.
+        (
+            "a swizzle",
+            "fn f(x: u32) -> u32 { return vec2(x, x).yx.x; }",
+            (4, 0),
+        ),
+        // x + x and x == 0u are 2, the selection over them 3.
+        (
+            "a selection",
+            "fn f(x: u32) -> u32 { return select(x, x + x, x == 0u); }",
+            (3, 0),
+        ),
+        // The coordinate 2, the level 3, the load over them 4.
+        (
+            "a texel load's level",
+            "fn f(i: i32) -> vec4<f32> { return textureLoad(t, vec2<i32>(i, i), i + i + i); }",
+            (4, 0),
+        ),
+        // A query of the texture alone: the texture 1, the query 2.
+        (
+            "a query of levels",
+            "fn f() -> u32 { return textureNumLevels(t); }",
+            (2, 0),
+        ),
+        (
+            "a size query without a level",
+            "fn f() -> vec2<u32> { return textureDimensions(t); }",
+            (2, 0),
+        ),
+        // The coordinate 3, the sample 4: a sample at the base level.
+        (
+            "a sample at level zero",
+            "fn f(c: vec2<f32>) -> vec4<f32> { return textureSampleBaseClampToEdge(t, s, c + c + c); }",
+            (4, 0),
+        ),
+        (
+            "a sample's automatic level",
+            "@fragment fn f(@location(0) c: vec2<f32>) -> @location(0) vec4<f32> \
+             { return textureSample(t, s, c + c + c); }",
+            (4, 0),
+        ),
+        (
+            "a sample's depth reference",
+            "fn f(c: vec2<f32>, r: f32) -> f32 { return textureSampleCompareLevel(d, sc, c, r + r + r); }",
+            (4, 0),
+        ),
+        (
+            "a sample's array index",
+            "fn f(c: vec2<f32>, i: i32) -> vec4<f32> { return textureSampleLevel(ta, s, c, i + i + i, 0.0); }",
+            (4, 0),
+        ),
+        // An `if` in a bare block of an `else` starts a chain of its own: 1, not 2, as an
+        // `else if` would be.
+        (
+            "a bare block",
+            "fn f(x: u32) -> u32 { if x == 0u { return 1u; } else { { if x == 1u { return 2u; } } } \
+             return x; }",
+            (2, 1),
+        ),
+        // So does an `if` in a case of a `switch` in an `else`.
+        (
+            "a switch",
+            "fn f(x: u32) -> u32 { if x == 0u { return 1u; } else { switch x { default { \
+             if x == 1u { return 2u; } } } } return x; }",
+            (2, 1),
+        ),
+    ] {
+        assert_eq!(height(&format!("{images}{body}")), expected, "{what}");
+    }
+    // The cooperative matrices, which validation refuses without their capability, read from
+    // the front end's module: a pointer `&a[0]` is 2, a stride x + x + x 3, a load over them
+    // 4, a load with its stride inferred (a literal) 3, and their product over three loads 5.
+    let matrices = "enable wgpu_cooperative_matrix;\n\
+                    @group(0) @binding(0) var<storage, read_write> a: array<f32>;\n";
+    for (what, body, expected) in [
+        (
+            "a cooperative load",
+            "fn f(x: u32) { let m = coopLoad<coop_mat8x8<f32, A>>(&a[0], x + x + x); }",
+            4,
+        ),
+        (
+            "a cooperative product",
+            "fn f(x: u32) { let m = coopMultiplyAdd(coopLoad<coop_mat8x8<f32, A>>(&a[0], x + x + x), \
+             coopLoad<coop_mat8x8<f32, B>>(&a[0]), coopLoad<coop_mat8x8<f32, C>>(&a[0])); }",
+            5,
+        ),
+    ] {
+        let module = naga::front::wgsl::parse_str(&format!("{matrices}{body}"))
+            .unwrap_or_else(|error| panic!("{what}: {error}"));
+        assert_eq!(super::of(&module).expressions(), expected, "{what}");
+    }
+}
+
+#[test]
 fn measures_the_module_s_own_expressions() {
     // Finding C4b-11 of the same pass: an override's initializer stays in the module's own
     // arena, which was never measured. Five additions over an override: 6, whether a
