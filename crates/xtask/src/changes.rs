@@ -1050,35 +1050,35 @@ pub(crate) fn untracked_read(runner: &mut dyn Runner) -> Result<Vec<String>, Fai
     Ok(listed)
 }
 
-/// The longest command, in bytes (at least its characters), one listing of
-/// [`untracked_read`] runs: half the
-/// bound of a message ([`MAX_MESSAGE_CHARS`](crate::MAX_MESSAGE_CHARS)), so that a failure,
-/// which quotes the command whole with what it was doing and why it failed, stays within
-/// it however many paths the checks read.
-pub(crate) const LISTING_CHARS: usize = crate::MAX_MESSAGE_CHARS / 2;
+/// The longest command, in bytes, one listing of [`untracked_read`] runs: half the bound of
+/// a message ([`MAX_MESSAGE_CHARS`](crate::MAX_MESSAGE_CHARS)), whose characters are at
+/// most its bytes, so that a failure, which quotes the command whole with what it was doing
+/// and why it failed, stays within it however many paths the checks read, each shorter than
+/// a batch; a longer path is listed alone.
+pub(crate) const LISTING_BYTES: usize = crate::MAX_MESSAGE_CHARS / 2;
 
 /// `paths` in batches, in their order, each listed by one command of [`UNTRACKED_LISTING`]
-/// of at most [`LISTING_CHARS`] characters, as `git` and its arguments are written separated
-/// by spaces; a path too long for any batch is listed alone.
+/// of at most [`LISTING_BYTES`] bytes, as `git` and its arguments are written separated by
+/// spaces; a path too long for any batch is listed alone.
 pub(crate) fn listing_batches<'path>(paths: &[&'path str]) -> Vec<Vec<&'path str>> {
     let opening = UNTRACKED_LISTING
         .iter()
         .chain(&["--"])
-        .fold("git".len(), |chars, arg| {
-            chars.saturating_add(1).saturating_add(arg.len())
+        .fold("git".len(), |bytes, arg| {
+            bytes.saturating_add(1).saturating_add(arg.len())
         });
     let mut batches: Vec<Vec<&str>> = Vec::new();
-    let mut chars = opening;
+    let mut bytes = opening;
     for &path in paths {
-        let added = chars.saturating_add(1).saturating_add(path.len());
+        let added = bytes.saturating_add(1).saturating_add(path.len());
         match batches.last_mut() {
-            Some(batch) if added <= LISTING_CHARS => {
+            Some(batch) if added <= LISTING_BYTES => {
                 batch.push(path);
-                chars = added;
+                bytes = added;
             }
             _ => {
                 batches.push(vec![path]);
-                chars = opening.saturating_add(1).saturating_add(path.len());
+                bytes = opening.saturating_add(1).saturating_add(path.len());
             }
         }
     }

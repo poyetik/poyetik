@@ -5072,12 +5072,15 @@ fn leaves_out_a_package_version_commit_read_through_real_git_and_keeps_any_other
 
 #[test]
 fn lists_the_untracked_files_in_batches_under_half_a_message() {
-    use crate::changes::{LISTING_CHARS, listing_batches};
-    // `git ls-files -z --others --exclude-per-directory=.gitignore --`, 62 characters, then
-    // a space before each path.
+    use crate::changes::{LISTING_BYTES, listing_batches};
+    // `git ls-files -z --others --exclude-per-directory=.gitignore --`, 62 bytes, then a
+    // space before each path.
     let opening = 62_usize;
-    assert_eq!(LISTING_CHARS, 500, "half of a message's 1,000 characters");
-    let room = LISTING_CHARS - opening - 1;
+    assert_eq!(
+        LISTING_BYTES, 500,
+        "half of a message's 1,000 characters, in bytes"
+    );
+    let room = LISTING_BYTES - opening - 1;
     let filling = "f".repeat(room);
     let tail = "x".repeat(room - 2);
     assert_eq!(
@@ -5098,13 +5101,32 @@ fn lists_the_untracked_files_in_batches_under_half_a_message() {
     assert_eq!(
         listing_batches(&["ab", tail.as_str()]),
         vec![vec!["ab"], vec![tail.as_str()]],
-        "one character over: the next batch"
+        "one byte over: the next batch"
     );
-    let long = "l".repeat(LISTING_CHARS);
+    let long = "l".repeat(LISTING_BYTES);
     assert_eq!(
         listing_batches(&["a", long.as_str(), "b"]),
         vec![vec!["a"], vec![long.as_str()], vec!["b"]],
         "a path too long for any batch, alone, the order kept"
+    );
+    // Counted in bytes, as the name says (pass 4b of the fourth deep review of the WGSL
+    // proof suite's catch-up, its finding C4b-50): two paths of `é`, two bytes each, whose
+    // 314 characters with the opening fit a batch and whose 564 bytes do not.
+    let (first, second) = ("é".repeat(150), "é".repeat(100));
+    assert_eq!(
+        (
+            first.chars().count(),
+            first.len(),
+            second.chars().count(),
+            second.len()
+        ),
+        (150, 300, 100, 200),
+        "the paths' characters and bytes"
+    );
+    assert_eq!(
+        listing_batches(&[first.as_str(), second.as_str()]),
+        vec![vec![first.as_str()], vec![second.as_str()]],
+        "split by bytes, not characters"
     );
 }
 
@@ -5138,7 +5160,7 @@ fn runs_every_untracked_listing_within_half_a_message() {
     );
     let over: Vec<&&str> = listings
         .iter()
-        .filter(|line| line.len() > crate::changes::LISTING_CHARS)
+        .filter(|line| line.len() > crate::changes::LISTING_BYTES)
         .collect();
     assert_eq!(over, Vec::<&&str>::new(), "every listing within the bound");
 }
