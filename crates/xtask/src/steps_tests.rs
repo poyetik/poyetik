@@ -2405,7 +2405,9 @@ fn keeps_the_failing_tests_of_a_failed_test_build() {
     // Finding B38 of the fifth catch-up review of xtask and CI: a failed optimized build kept
     // only the reason on stderr, so the law that failed and its message, which libtest writes
     // on stdout, were lost; the fused build lost them alike. Each keeps every line of its
-    // stdout but cargo's JSON messages, as details.
+    // stdout but cargo's JSON messages, then its error output, as details. A test's own line
+    // opening with `{` was dropped as cargo's, and the error output, which names a test
+    // program stopped by a signal, was lost.
     let stdout = "{\"reason\":\"compiler-artifact\",\"package_id\":\"audio-core\"}\n\
                   running 1 test\n\
                   test object::tests::answers_alike_under_every_host_mode ... FAILED\n\
@@ -2415,7 +2417,12 @@ fn keeps_the_failing_tests_of_a_failed_test_build() {
                   ---- object::tests::answers_alike_under_every_host_mode stdout ----\n\
                   thread 'object::tests::answers_alike_under_every_host_mode' panicked at \
                   crates/audio-core/src/object_tests.rs:12:5:\n\
-                  the bits differ under flush-to-zero\n";
+                  the bits differ under flush-to-zero\n\
+                  {left: 1, right: 2}\n";
+    let stderr = "error: test failed, to rerun pass `-p audio-core --lib`\n\
+                  \n\
+                  Caused by:\n  process didn't exit successfully: (signal: 6, SIGABRT: process \
+                  abort signal)\n";
     let kept = [
         "running 1 test",
         "test object::tests::answers_alike_under_every_host_mode ... FAILED",
@@ -2426,6 +2433,11 @@ fn keeps_the_failing_tests_of_a_failed_test_build() {
         "thread 'object::tests::answers_alike_under_every_host_mode' panicked at \
          crates/audio-core/src/object_tests.rs:12:5:",
         "the bits differ under flush-to-zero",
+        "{left: 1, right: 2}",
+        "error: test failed, to rerun pass `-p audio-core --lib`",
+        "",
+        "Caused by:",
+        "  process didn't exit successfully: (signal: 6, SIGABRT: process abort signal)",
     ];
     for (action, command, what) in [
         (
@@ -2450,10 +2462,16 @@ fn keeps_the_failing_tests_of_a_failed_test_build() {
         let _said = fake
             .files
             .insert(format!("stdout {line}"), stdout.to_owned());
+        let _error = fake
+            .files
+            .insert(format!("stderr {line}"), stderr.to_owned());
         assert_eq!(
             run_steps(&steps, &mut fake, &mut Vec::new()),
             Err(Failure {
-                summary: format!("{what} failed: `{line}` exited with code 3"),
+                summary: format!(
+                    "{what} failed: `{line}` exited with code 3: error: test failed, to rerun \
+                     pass `-p audio-core --lib`"
+                ),
                 details: kept.map(str::to_owned).to_vec(),
                 usage: false,
             }),

@@ -1344,13 +1344,14 @@ pub(crate) fn optimized_build(runner: &mut dyn Runner) -> Result<(), Failure> {
 /// # Errors
 ///
 /// Returns `the <what> test build failed: <why>` when it fails, with every line of its stdout
-/// but cargo's JSON messages (each a line opening with `{`) as details: the tests that failed
-/// and their messages, which libtest writes on stdout, and the error output's reason alone
-/// cannot give.
+/// but cargo's JSON messages (each a line opening with `{"reason":`, the key cargo writes
+/// first), then every line of its error output, as details: the tests that failed and their
+/// messages, which libtest writes on stdout, and a test program stopped by a signal, which
+/// cargo names on stderr, that the error output's reason alone cannot give.
 fn test_build(runner: &mut dyn Runner, cmd: &Cmd, what: &str) -> Result<String, Failure> {
     let Ran {
         stdout,
-        stderr: _,
+        stderr,
         ended,
     } = runner.run_for_stdout(cmd);
     match ended {
@@ -1359,7 +1360,8 @@ fn test_build(runner: &mut dyn Runner, cmd: &Cmd, what: &str) -> Result<String, 
             summary: format!("the {what} test build failed: {failure}"),
             details: stdout
                 .lines()
-                .filter(|line| !line.starts_with('{'))
+                .filter(|line| !line.starts_with("{\"reason\":"))
+                .chain(stderr.lines())
                 .map(str::to_owned)
                 .collect(),
             usage: false,
