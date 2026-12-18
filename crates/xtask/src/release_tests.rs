@@ -1337,6 +1337,46 @@ fn accepts_every_class_of_the_changelog_s_other_uses_of_break() {
 }
 
 #[test]
+fn reads_a_denied_breaking_phrasing_as_no_claim() {
+    // Finding A12 of the fifth catch-up review of xtask and CI: "which is not a breaking
+    // change" was refused as a claim. Each denial right before a phrasing denies it.
+    for entry in [
+        "- `x` changed, which is not a breaking change.\n",
+        "- `x` changed, which isn't a breaking change.\n",
+        "- `x` changed, which is no longer a breaking change.\n",
+        "- `x` changed, and no longer breaks callers.\n",
+    ] {
+        assert_eq!(
+            crate::breaking_spellings_gate(&unreleased_with(entry)),
+            Ok(()),
+            "{entry}"
+        );
+    }
+    let refused = failed(
+        "the breaking entries of the changelog: CHANGELOG.md:5: a breaking entry opens \
+         `- **Breaking:**` or `- **Breaking (<part>):**`, the forms the gates of breaking \
+         changes read",
+    );
+    for (entry, form) in [
+        ("- `x` changed, which is a breaking change.\n", "no denial"),
+        (
+            "- `x` is not new, and is a breaking change.\n",
+            "a denial elsewhere in the sentence",
+        ),
+        (
+            "- `x` changed, not a fix but a breaking change.\n",
+            "a denial before other words",
+        ),
+    ] {
+        assert_eq!(
+            crate::breaking_spellings_gate(&unreleased_with(entry)),
+            refused,
+            "{form}"
+        );
+    }
+}
+
+#[test]
 fn refuses_every_line_of_unreleased_its_gates_do_not_read() {
     let refused = |lines: &[u8]| {
         let problems: Vec<String> = lines

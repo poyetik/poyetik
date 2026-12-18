@@ -694,8 +694,9 @@ pub(crate) const NOT_COMPATIBLE: [&[&str]; 4] = [
     &["backwards-compatible"],
 ];
 
-/// The words that deny a compatibility of [`NOT_COMPATIBLE`]: "not", "no longer", and the
-/// `t` an apostrophe splits off "n't" ("isn't", "is no longer", "is not").
+/// The words that deny a compatibility of [`NOT_COMPATIBLE`], or a phrasing of
+/// [`BREAKING_PHRASES`] they come right before: "not", "no longer", and the `t` an
+/// apostrophe splits off "n't" ("isn't", "is no longer", "is not").
 pub(crate) const DENIALS: [&[&str]; 3] = [&["not"], &["no", "longer"], &["t"]];
 
 /// `entry` with what it quotes blanked out: the text of each code span and of each quotation,
@@ -749,8 +750,9 @@ fn unpaired(entry: &str) -> bool {
 /// Whether `entry` marks itself breaking inside a sentence: the words of its prose (what
 /// [`unquoted`] keeps), in lower case and across the lines it is wrapped on (a word holds
 /// letters, digits, `-` and `_`, so that a name such as `breaking_names_gate` is one word,
-/// its emphasis `_` dropped at its ends), hold a phrasing of [`BREAKING_PHRASES`], or one of
-/// [`DENIALS`] then one of [`NOT_COMPATIBLE`].
+/// its emphasis `_` dropped at its ends), hold a phrasing of [`BREAKING_PHRASES`] that no
+/// one of [`DENIALS`] comes right before ("is not a breaking change" claims nothing), or one
+/// of [`DENIALS`] then one of [`NOT_COMPATIBLE`].
 fn says_it_breaks(entry: &str) -> bool {
     let lower = unquoted(entry).to_ascii_lowercase();
     let words: Vec<&str> = lower
@@ -761,7 +763,23 @@ fn says_it_breaks(entry: &str) -> bool {
         .filter(|word| !word.is_empty())
         .collect();
     let holds = |phrase: &[&str]| words.windows(phrase.len()).any(|run| run == phrase);
-    BREAKING_PHRASES.iter().any(|phrase| holds(phrase))
+    // Whether one of DENIALS ends right before the word at `at`.
+    let denied = |at: usize| {
+        DENIALS.iter().any(|denial| {
+            at.checked_sub(denial.len())
+                .and_then(|from| words.get(from..at))
+                .is_some_and(|before| before == *denial)
+        })
+    };
+    // A phrasing of BREAKING_PHRASES no denial comes right before: "not a breaking change"
+    // claims nothing.
+    let claims = |phrase: &[&str]| {
+        words
+            .windows(phrase.len())
+            .enumerate()
+            .any(|(at, run)| run == phrase && !denied(at))
+    };
+    BREAKING_PHRASES.iter().any(|phrase| claims(phrase))
         || DENIALS.iter().any(|denial| {
             NOT_COMPATIBLE
                 .iter()
