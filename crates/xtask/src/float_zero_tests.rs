@@ -4,7 +4,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{IrBuild, ir_builds, ir_command, module_packages, zero_tests, zero_tests_gate};
+use super::{
+    IrBuild, ir_builds, ir_command, module_crate_types_gate, module_packages, zero_tests,
+    zero_tests_gate,
+};
 use crate::ir::{FloatTest, Tested};
 use crate::steps::{Cmd, Dir};
 use crate::tests::Fake;
@@ -534,5 +537,108 @@ fn says_which_build_or_file_failed() {
             "pnpm test:ir in bindings/audio-wasm printed a line that is not a module's IR: \
              differs"
         ))
+    );
+}
+
+/// The manifest of a module's crate declaring its library as `crate_types`, a line of the
+/// `[lib]` table, below a comment.
+fn module_manifest(crate_types: &str) -> String {
+    format!(
+        "[package]\nname = \"m\"\n\n[lib]\n# cdylib: the module; rlib: its native tests.\n\
+         {crate_types}\n\n[dependencies]\n"
+    )
+}
+
+#[test]
+fn holds_each_module_crate_to_both_kinds_of_crate() {
+    // Finding A3 of the fifth catch-up review of xtask and CI: the zero tests gate reads the IR
+    // of each crate of a module, which holds only while cargo builds them without LTO, as it
+    // builds a crate of both kinds; a dated comment alone held that.
+    let one = "crate-type = [\"cdylib\", \"rlib\"]";
+    let manifests = |text: &str| -> Vec<(String, String)> {
+        module_packages()
+            .into_iter()
+            .map(|dir| (format!("{dir}/Cargo.toml"), text.to_owned()))
+            .chain([("crates/x/Cargo.toml".to_owned(), "[lib]\n".to_owned())])
+            .collect()
+    };
+    assert_eq!(
+        module_crate_types_gate(&manifests(&module_manifest(one))),
+        Ok(())
+    );
+    let refused = |problem: &str| -> Result<(), crate::steps::Failure> {
+        let details: Vec<String> = module_packages()
+            .into_iter()
+            .map(|dir| {
+                format!(
+                    "{dir}/Cargo.toml: {problem}: declare `crate-type = [\"cdylib\", \"rlib\"]` \
+                     under `[lib]`, the one form read, since the zero tests gate reads the IR of \
+                     each crate of a module, which cargo builds without LTO for a crate of both \
+                     kinds"
+                )
+            })
+            .collect();
+        Err(crate::steps::Failure {
+            summary: format!("{} problems, listed above", details.len()),
+            details,
+            usage: false,
+        })
+    };
+    for (text, problem) in [
+        (
+            module_manifest("crate-type = [\"cdylib\"]"),
+            "a crate type in another form",
+        ),
+        (
+            module_manifest("crate-type = [\"rlib\", \"cdylib\"]"),
+            "a crate type in another form",
+        ),
+        (
+            module_manifest("crate_type = [\"cdylib\", \"rlib\"]"),
+            "a crate type in another form",
+        ),
+        (
+            module_manifest("crate-type=[\"cdylib\",\"rlib\"]"),
+            "a crate type in another form",
+        ),
+        (
+            module_manifest("crate-type = [\"cdylib\", \"rlib\"] # both"),
+            "a crate type in another form",
+        ),
+        (
+            format!(
+                "{}lib.crate-type = [\"cdylib\", \"rlib\"]\n",
+                module_manifest("")
+            ),
+            "a crate type in another form",
+        ),
+        (
+            module_manifest(&format!("{one}\n{one}")),
+            "a crate type in another form",
+        ),
+        (
+            format!("[package]\nname = \"m\"\n\n[dependencies]\n{one}\n"),
+            "a crate type in another form",
+        ),
+        (module_manifest(""), "no crate type"),
+        ("[package]\nname = \"m\"\n".to_owned(), "no crate type"),
+    ] {
+        assert_eq!(
+            module_crate_types_gate(&manifests(&text)),
+            refused(problem),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        module_crate_types_gate(&[]),
+        Err(crate::steps::Failure {
+            summary: format!("{} problems, listed above", module_packages().len()),
+            details: module_packages()
+                .into_iter()
+                .map(|dir| format!("{dir}/Cargo.toml: no manifest of the module's crate"))
+                .collect(),
+            usage: false,
+        }),
+        "no manifest"
     );
 }

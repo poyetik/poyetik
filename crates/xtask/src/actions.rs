@@ -438,12 +438,17 @@ fn equivalents(runner: &mut dyn Runner) -> Result<(), Failure> {
 /// The READMEs, as a git pathspec: the root's and every part's.
 const README_FILES: &str = "*README.md";
 
-/// Lists the manifests tracked by git, then checks them.
+/// Lists the manifests tracked by git, then checks them ([`membership_gate`]) and the crate
+/// kinds of the modules' crates ([`module_crate_types_gate`](crate::float_zero::module_crate_types_gate)).
 pub(crate) fn membership(runner: &mut dyn Runner) -> Result<(), Failure> {
     let packages = list_tracked(runner, &["*package.json"], "the *package.json files")?;
     let ignores = list_tracked(runner, &["*.gitignore"], "the *.gitignore files")?;
     let manifests = list_tracked(runner, &["*Cargo.toml"], "the *Cargo.toml files")?;
-    membership_gate(&packages, &read_all(runner, manifests)?, &ignores)
+    let manifests = read_all(runner, manifests)?;
+    all_of([
+        membership_gate(&packages, &manifests, &ignores),
+        crate::float_zero::module_crate_types_gate(&manifests),
+    ])
 }
 
 /// Lists the parts (the packages and the crates) and the READMEs tracked by git, then checks

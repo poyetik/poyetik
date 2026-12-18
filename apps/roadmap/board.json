@@ -1418,7 +1418,7 @@
           "block": 2
         },
         {
-          "title": "Ship the WebAssembly modules with the release profile's fat LTO, measured first: build each module as a cdylib alone (the rlib kept for the native tests), so that the profile's lto = \"fat\" reaches it; measure the engine benchmarks of both builds in a measure window, each built in its own target directory, and require conformance bit-identical before and after; switch only if no benchmark regresses beyond noise (a regression goes to the maintainer), then read the zero tests gate's IR from the one post-LTO module",
+          "title": "Ship the WebAssembly modules with the release profile's fat LTO, measured first: build each module as a cdylib alone (the rlib kept for the native tests), so that the profile's lto = \"fat\" reaches it; measure the engine benchmarks of both builds in a measure window, each built in its own target directory, and require conformance bit-identical before and after; switch only if no benchmark regresses beyond noise (a regression goes to the maintainer), then read the zero tests gate's IR from the one post-LTO module, and change module_crate_types_gate, which holds each module's crate to both kinds of crate because the zero tests gate reads per-crate IR, in the same change",
           "done": false
         },
         {

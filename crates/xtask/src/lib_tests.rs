@@ -2439,12 +2439,20 @@ pub(crate) const RESOLVED_METADATA: &str = r#"{"packages":[{"id":"m","name":"lib
 /// The tree of the CPU reference in either workspace of a passing run: the same.
 const CPU_REFERENCE_TREE: &str = "visual-core v0.2.0 (/r/crates/visual-core)\n";
 
-/// The manifest of `krate` in a passing run: the GPU workspace's [`GPU_CARGO`], every
-/// other [`MEMBER`].
+/// The manifest of `krate` in a passing run: the GPU workspace's [`GPU_CARGO`], a module's
+/// crate's [`MODULE_MEMBER`], every other [`MEMBER`].
 fn member_manifest(krate: &super::RustCrate) -> (String, &'static str) {
     let manifest = format!("{}/Cargo.toml", krate.dir);
     let text = if manifest == super::GPU_MANIFEST {
         GPU_CARGO
+    } else if [
+        "bindings/audio-wasm",
+        "bindings/visual-wasm",
+        "bindings/web-page",
+    ]
+    .contains(&krate.dir)
+    {
+        MODULE_MEMBER
     } else {
         MEMBER
     };
@@ -2490,6 +2498,9 @@ static GPU_DENY: std::sync::LazyLock<String> = std::sync::LazyLock::new(crate::g
 
 /// The manifest of a crate that takes the workspace version.
 pub(crate) const MEMBER: &str = "[package]\ndescription = \"The part\"\nversion.workspace = true\nrepository.workspace = true\n\n[lints]\nworkspace = true\n";
+
+/// [`MEMBER`] building a WebAssembly module: a library of both kinds of crate.
+pub(crate) const MODULE_MEMBER: &str = "[package]\ndescription = \"The part\"\nversion.workspace = true\nrepository.workspace = true\n\n[lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n\n[lints]\nworkspace = true\n";
 
 pub(crate) const PACKAGE: &str = r#"{"name": "x", "description": "The part", "license": "MIT OR Apache-2.0", "version": "0.2.0", "engines": {"node": ">=22.18"}}"#;
 
