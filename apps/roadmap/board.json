@@ -1920,7 +1920,7 @@
         },
         {
           "title": "The light check and a block's step checks refuse an unviable mutant of the changed lines that `mutants-unviable.txt` does not review, so that no commit of a block leaves the full check red: they run cargo-mutants' `--check` mode (cargo-mutants 27.1.0) on the lines changed since the merge base (`--in-diff`, both workspaces), with no test run, and read the unviable mutants into `unviable_gate`'s refusal of unreviewed ones; its cost is measured and dated in `crates/xtask/README.md` before it lands (a cargo check per mutant of the changes), and a fixture holds a `const fn` with no Default review refused (the case of run 2c's V2-2 and pass 4b's A5-4).",
-          "done": false
+          "done": true
         },
         {
           "title": "Prove a series by mutation at its tip: each review of the unviable register lands no later than the series' last commit, and the review checklist names the commits whose own run was red and why",
