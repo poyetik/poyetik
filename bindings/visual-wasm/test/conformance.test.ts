@@ -66,6 +66,11 @@ function placed(width: number, height: number, rate: readonly [number, number], 
   return { left, right: left + edge, top, bottom: top + edge };
 }
 
+/** The greatest common divisor of `left` and `right`, by Euclid's algorithm; `right` is nonzero. */
+function gcd(left: bigint, right: bigint): bigint {
+  return right === 0n ? left : gcd(right, left % right);
+}
+
 /** How much of the cell from `start` (one pixel wide) lies between `from` and `to`, in subpixel units. */
 function overlap(from: bigint, to: bigint, start: bigint): bigint {
   const low = from > start ? from : start;
@@ -85,6 +90,16 @@ test("renders every value of the square as the spec places it, across the visual
   const { rates, sizes, indices } = visualMatrix();
   expect([rates.length, sizes.length, indices.length], "the whole matrix read").toStrictEqual([7, 6, 6]);
   expect(indices.at(-1), "exact past 2^53").toBe(18_446_744_073_709_551_615n);
+  // The largest elapsed cycles' numerator the matrix reaches here (`Square::placement`'s
+  // `elapsed`: the reduced instant's numerator × the cycle's denominator), which
+  // `spec/limitations.md` states: from 2^80 to 2^81, far from the 128-bit paths near 2^128.
+  const elapsed = rates.flatMap(([numerator, denominator]) =>
+    indices.map((index) => {
+      const whole = index * BigInt(denominator);
+      return (whole / gcd(whole, BigInt(numerator))) * BigInt(cycle[1]);
+    }),
+  );
+  expect(elapsed.reduce((largest, value) => (value > largest ? value : largest), 0n).toString(2).length, "bits of the largest elapsed").toBe(81);
   for (const rate of rates) {
     for (const [width, height] of sizes) {
       const module = await VisualModule.instantiate(wasm(), { width, height, rate, side, cycle });

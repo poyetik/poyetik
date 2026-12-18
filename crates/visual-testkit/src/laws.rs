@@ -250,8 +250,8 @@ fn check_values(image: &Image, place: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Checks every law on the box `make` creates over the shared visual matrix, then at 64 random
-/// cases (`RANDOM_CASES`).
+/// Checks every law on the box `make` creates over the shared visual matrix, then at the random
+/// cases `RANDOM_CASES` counts.
 ///
 /// Over the matrix: at every image rate, size and index, each image's instant also under every
 /// shutter of the matrix and at another of its rates, and at the matrix's instants on no image
