@@ -149,13 +149,11 @@ shared with other work.
   of the path takes the rest, and what `Kernel::new` as it ships takes, is not measured (#46
   step 48). A brace, above half of the 64 KiB a level, counts two levels (`WEIGHT_BRACE`); the
   floor of 2 MiB is more than twice that fixed cost.
-  Sized by the sum of their constructs' levels, a brace then counting one, 125 braces around
-  an expression of 127 operators and 31 links read on 6.43 MB of 24.6 MB (a margin of 3.8),
-  32 braces, 32 operators and 8 links on 1.75 MB of 6.29 MB (3.5); under the code's sizing, a
-  brace counting two, they are given 32.8 MB and 8.39 MB (5.1 and 4.7). The stack of their
-  largest construct alone would leave 1.2 and 1.1 with a brace counting one, 2.5 and 2.3
-  under the code's sizing, so the sum is kept. Each margin is rounded down to tenths, as the
-  depth tests derive them from their table `MIXES`. In release, most sources return on 16 KiB, a link
+  Sized by the sum of their constructs' levels, the two mixes measured (braces around an
+  expression and a chain of `else if`, the depth tests' table `MIXES`) keep a margin either
+  way a brace is counted, where the stack of their largest construct alone keeps less, so
+  the sum is kept: the margins are stated in `STACK_PER_LEVEL`'s doc, as the depth tests
+  derive them from `MIXES`. In release, most sources return on 16 KiB, a link
   about 1.7 KB. Metal's shader compiler refuses a bracket nesting past 256, whatever the
   stack: `Kernel::new` compiled expressions and chains to about 254 levels, structures to 527,
   constants to 127. Not measured: x86_64, Windows, the coverage build, the driver's own
