@@ -1803,7 +1803,7 @@
           "done": false
         },
         {
-          "title": "The time limits written in the oracle's tests are derived from measurements, each with its dated record, in place of 60 s limits set from one measurement under load",
+          "title": "The time limits written in the oracle's tests (the 60 s and 600 s limits and visual-differential's build and run limits) are derived from measurements on each runner model, each with its dated record, in place of values chosen by hand",
           "done": false
         },
         {
