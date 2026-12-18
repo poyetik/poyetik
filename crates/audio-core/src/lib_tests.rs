@@ -347,11 +347,10 @@ pub(crate) fn matrix_rates() -> Vec<u32> {
     rates().into_iter().map(crate::SampleRate::hz).collect()
 }
 
-/// Deterministic draws of 64-bit patterns, without a dependency: `SplitMix64` (Steele, Lea
-/// and Flood, 2014), as `spec/measurements.md` defines it. The one copy of this crate's
-/// tests (the math layer's, the reduction tests, the limiter's and the plan's event laws
-/// draw from it); `audio-core`
-/// cannot use the battery's (`audio_battery::splitmix64`), which depends on it.
+/// Deterministic draws of 64-bit patterns, without a dependency: `SplitMix64` (Steele, Lea and
+/// Flood, 2014), as `spec/measurements.md` defines it. The one copy of this crate's tests (the math
+/// layer's, the reduction tests, the limiter's and the plan's event laws draw from it);
+/// `audio-core` cannot use the battery's (`audio_battery::splitmix64`), which depends on it.
 pub(crate) mod splitmix {
     /// The state of the generator.
     pub(crate) struct Draws(pub(crate) u64);

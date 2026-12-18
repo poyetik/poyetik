@@ -69,7 +69,7 @@
           "done": false
         },
         {
-          "title": "Keep the draft's reader out of the engine by its structure, not an inlining hint: `parse_patch` reads released patches through a private shared prefix and never names the draft's reader, `read_patch` choosing between the two, with no public signature changed; the engine module's size measured before and after in one slot, and the record of \"The draft's reader left out of the engine\" rewritten from that measurement",
+          "title": "Keep the draft's reader out of the engine by its structure, not an inlining hint: `parse_patch` reads released patches through a private shared prefix and never names the draft's reader, `read_patch` choosing between the two, with no public signature changed; the engine module's size measured before and after on one machine, the same day, and the record of \"The draft's reader left out of the engine\" rewritten from that measurement",
           "done": false
         }
       ]
@@ -1907,7 +1907,7 @@
           "done": false
         },
         {
-          "title": "Weigh the engine module's parts (the delivery of events, core's unstable sort of each box's queue) and the loading and module drift between the last bless and the event delivery (loading 256 oscillators 3,967,766 to 4,022,632 instructions, the module 426,611 to 433,553 bytes), then cut what the measurements show can go. Judge the sort on its worst case, large bursts and many cables into one box, with a stress test of that case: keep core's sort when its cost is negligible, and replace it only for a measured gain, by a sort whose worst case on the audio thread stays bounded.",
+          "title": "Weigh the engine module's parts (the delivery of events, core's unstable sort of each box's queue) and the loading and module drift from the last bless to the end of the event delivery's review fixes (spec/benchmarks.md, the dated entries of \"The plan's per-block work and its loading\" that say a move is not located yet), locating each such move by building each commit, then cut what the measurements show can go. Judge the sort on its worst case, large bursts and many cables into one box, with a stress test of that case: keep core's sort when its cost is negligible, and replace it only for a measured gain, by a sort whose worst case on the audio thread stays bounded.",
           "done": false
         },
         {
@@ -1919,7 +1919,7 @@
           "done": false
         },
         {
-          "title": "The light check and a block's step checks refuse an unviable mutant of the changed lines that `mutants-unviable.txt` does not review, so that no commit of a block leaves the full check red: they run cargo-mutants' `--check` mode (cargo-mutants 27.1.0) on the lines changed since the merge base (`--in-diff`, both workspaces), with no test run, and read the unviable mutants into `unviable_gate`'s refusal of unreviewed ones; its cost is measured and dated in `crates/xtask/README.md` before it lands (a cargo check per mutant of the changes), and a fixture holds a `const fn` with no Default review refused (the case of run 2c's V2-2 and pass 4b's A5-4).",
+          "title": "The light check and a block's step checks refuse an unviable mutant of the changed lines that `mutants-unviable.txt` does not review, so that no commit of a block leaves the full check red: they run cargo-mutants' `--check` mode (cargo-mutants 27.1.0) on the lines changed since the merge base (`--in-diff`, both workspaces), with no test run, and read the unviable mutants into `unviable_gate`'s refusal of unreviewed ones; its cost is measured and dated in `crates/xtask/README.md` before it lands (a cargo check per mutant of the changes), and a fixture holds a `const fn` with no Default review refused (a `const fn` whose `Default::default()` replacement went unreviewed).",
           "done": true
         },
         {
@@ -1948,6 +1948,10 @@
         },
         {
           "title": "Measure what each determinism rule costs a native machine, against an engine free of it, in both precisions, so that decision 33's claim covers them: the deterministic FFT without fused multiply-add or run-time CPU dispatch, the software flush of subnormal numbers, binary64 against binary32, the pure-Rust math library against the platform's, the fixed order of sums; each cost dated in `spec/benchmarks.md`",
+          "done": false
+        },
+        {
+          "title": "Control the fill of the delivery's rooms: compute the peak occupancy of each room the backlog sizes (the events deferred later, next and carried) from a formula apart from the engine's sizing, assert in the cascade laws that drawn patches reach it, and keep a cheat of a room one entry short that the laws refuse, once the delivery's sizing is settled (#24 step 320)",
           "done": false
         }
       ]
@@ -2223,7 +2227,7 @@
           "block": 4
         },
         {
-          "title": "Box contract host, its loaded box types: a box type built at run time from a module's description, with a spec and a factory of its own (`ObjectSpec` and `Factory` are built-in and 'static today); a loaded box type's spec is 'static today (`ParamValues` holds a `&'static ObjectSpec`), so unloading one needs its own ownership decision; a module whose box type name is a built-in's or another loaded module's, refused or resolved by a rule stated in spec/box-contract.md, section 5; the driven-body law holding at every frame for a box type known only by its spec (a reference of one frame where today's is of 16); a loaded box type's driven body: a module receiving its parameters' changes while it processes, at their frames, held by the driven-body law",
+          "title": "Box contract host, its loaded box types: a box type built at run time from a module's description, with a spec and a factory of its own (`ObjectSpec` and `Factory` are built-in and 'static today); a loaded box type's spec is 'static today (`ParamValues` holds a `&'static ObjectSpec`), so unloading one needs its own ownership decision; a module whose box type name is a built-in's or another loaded module's, refused or resolved by a rule stated in spec/box-contract.md, section 5; the driven-body law holding at every frame for a box type known only by its spec (a reference of one frame where today's is of 16); a loaded box type's driven body: a module receiving its parameters' changes while it processes, at their frames, held by the driven-body law; a loaded box type's events: its event bodies, its outbox and its sends, their refusals as decision 25 lists them, its declarations of the events it sends (per event received and per frame) in its description, and their form at the C interface; a cable into a parameter of a loaded box type numbered past the u16 that numbers an inlet refused by CoreError::InletPastLimit, as a built-in's, tested at the limit and one past it",
           "done": false,
           "block": 4
         },
@@ -2266,6 +2270,11 @@
           "title": "Measure a box with many parameters and dense events into them, at two parameter counts, with a scaling law that fails when a box's work grows as its parameters times the events into them; if it does, group the box events and the host's changes by parameter once per block, in a stable order that keeps each frame's order, the event laws and conformance unchanged",
           "done": false,
           "block": 7
+        },
+        {
+          "title": "Cross-target conformance of the event delivery: conformance cases with event lists (event cables, events into a parameter, a deferral across blocks, an overload, a refusal), rendered natively and in WebAssembly with equal hashes and equal event reports, the case format's event list read alike by audio-cli and the oracle (shared vectors), before the first user path reaches the delivery",
+          "done": false,
+          "block": 5
         }
       ]
     },

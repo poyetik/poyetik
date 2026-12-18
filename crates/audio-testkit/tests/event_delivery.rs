@@ -1,11 +1,11 @@
 //! The law of a plan's delivery of events: over random graphs of relaying boxes, random host
-//! events, capacities and overflows, at two engine blocks, a plan renders the samples and
-//! delivers the events, in order, that the testkit's reference delivers
-//! ([`audio_testkit::cascade::limited`], decisions 4 and 19 of `spec/engine-design.md`), and
-//! counts the same deferrals, drops and overloads, from the first block of a fresh plan without the heap;
+//! events, capacities and overflows, at two engine blocks, a plan renders the samples and delivers
+//! the events, in order, that the testkit's reference delivers
+//! ([`audio_testkit::cascade::limited`], decisions 4 and 19 of `spec/engine-design.md`), and counts
+//! the same deferrals, drops and overloads, from the first block of a fresh plan without the heap;
 //! a cable may end on a box's parameter, its level ([`audio_testkit::cascade::LEVEL`]), whose
-//! events the plan delivers as changes of it at their frames, counted as any box event and
-//! never given to the box's bodies (decision 4, "Events into a parameter").
+//! events the plan delivers as changes of it at their frames, counted as any box event and never
+//! given to the box's bodies (decision 4, "Events into a parameter").
 
 #![forbid(unsafe_code)]
 
@@ -1321,14 +1321,13 @@ mod tests {
 
     /// The event law (findings C15 and C83 of the deep review of block 4 part 3): over random
     /// graphs, capacities, overflows and short deferrals, a plan renders and reports what the
-    /// reference renders and counts, and no event late (an offline render given every event at
-    /// once has none, so the law holds no late count: `audio-core`'s
-    /// `counts_the_late_events_given_at_once_alike_at_every_engine_block` does), at 16 frames
-    /// a block and at an
-    /// engine block drawn from [`BLOCKS`], in a precision drawn, at a rate of the test matrix
-    /// drawn and with the host's events on a grid drawn from [`QUANTA`], gridded apart from
-    /// the engine. Each value of each dimension is reached by a counted share of the cases,
-    /// so that a plan reading one rate, one grid or one precision for all fails.
+    /// reference renders and counts, and no event late (an offline render given every event at once
+    /// has none, so the law holds no late count: `audio-core`'s
+    /// `counts_the_late_events_given_at_once_alike_at_every_engine_block` does), at 16 frames a
+    /// block and at an engine block drawn from [`BLOCKS`], in a precision drawn, at a rate of the
+    /// test matrix drawn and with the host's events on a grid drawn from [`QUANTA`], gridded apart
+    /// from the engine. Each value of each dimension is reached by a counted share of the cases, so
+    /// that a plan reading one rate, one grid or one precision for all fails.
     #[test]
     fn delivers_the_events_the_reference_delivers_at_each_engine_block() {
         let shown: [core::cell::Cell<u32>; 13] = Default::default();

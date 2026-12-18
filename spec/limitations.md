@@ -51,6 +51,7 @@ What the project does not prove, or proves only in part, and the trade-offs it a
 ## Events
 
 - **A delivery refused at the target's real limit.** A plan's delivery of events past its host's budget loads with a warning, judged alike at every engine block the patcher offers ([`engine-design.md`](engine-design.md), decision 4); only memory the allocator refuses, or a room past what the target addresses, refuses it (`CoreError::EventMemoryRefused`), which depends on the machine, the target and the engine block. A plan at a block past 1,024 frames, an export's, is judged at its own block. The common budget's value is provisional (#24 step 320), and the shells take no automatic budget yet (#24 step 323).
+- **The delivery's conformance across targets.** The delivery of events is held by laws run natively (x86_64, and aarch64 on the maintainer's Mac); no conformance case carries an event list yet, so that a native render and a WebAssembly render of a patch with events are not compared (#12 step 57).
 - **One host event an inlet and a frame.** Until the control boundary bounds the host's events by its quota ([`engine-design.md`](engine-design.md), decision 19; #12 step 17), an event inlet takes at most one host event per frame: a chord into one inlet at one frame keeps its first note, and a late event into an inlet that took one at the block's first frame is refused too. Each refusal is counted (`EventReport::refused`) and is the same at every engine block; what a host may send into one inlet at one frame is what step 17 decides.
 
 ## Real time

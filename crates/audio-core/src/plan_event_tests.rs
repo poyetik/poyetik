@@ -1082,10 +1082,10 @@ fn place_of(plan: &Plan<Binary64, Box<dyn BoxInstance<Binary64>>>, id: u32) -> u
 }
 
 /// The buffers bounded by the pool through a chain (`Events::of`), `mine`, the arrivals, their
-/// causes, the events into parameters and the answers' counts, each reach the pool exactly, never past it and
-/// without the heap, when the block's pending events fill their room, all to one box (finding
-/// C26 of the deep review of the event delivery, its option 2): host events into the tally's
-/// first event inlet, then into the inlet past its ports, a parameter's.
+/// causes, the events into parameters and the answers' counts, each reach the pool exactly, never
+/// past it and without the heap, when the block's pending events fill their room, all to one box
+/// (finding C26 of the deep review of the event delivery, its option 2): host events into the
+/// tally's first event inlet, then into the inlet past its ports, a parameter's.
 #[test]
 fn fills_the_pool_bounded_buffers_to_the_pool_exactly_without_the_heap() {
     for (inlet, into_params) in [(0_u16, false), (2, true)] {
@@ -2054,12 +2054,12 @@ fn reserves_for_the_longest_chain_and_the_capacity_the_boxes_share() {
         153_352,
         "a tally fed by nothing"
     );
-    // The metro into two tallies, each into the sink: the tallies, both reached, share the
-    // frame's capacity of 2, so together they send for it what one sends for an event down
-    // its one cable, 1 * 2, never 2 each. Down the cables: the metro's 1 down two, each
-    // tally's own 1 * 2 + 2, and the capacity's 2: 12, where each box counting the capacity
-    // gives 14 (308,916 bytes). Five inlets, a pool of (5 + 12) * 64 + 96 = 1,184; two cables
-    // deep, an arena of 2 * 1,184 + 96 * 3 = 2,656; a room of (1 * (2 + 2) + 2) * 64 sends, a path of three steps.
+    // The metro into two tallies, each into the sink: the tallies, both reached, share the frame's
+    // capacity of 2, so together they send for it what one sends for an event down its one cable, 1
+    // * 2, never 2 each. Down the cables: the metro's 1 down two, each tally's own 1 * 2 + 2, and
+    // the capacity's 2: 12, where each box counting the capacity gives 14 (308,916 bytes). Five
+    // inlets, a pool of (5 + 12) * 64 + 96 = 1,184; two cables deep, an arena of 2 * 1,184 + 96 * 3
+    // = 2,656; a room of (1 * (2 + 2) + 2) * 64 sends, a path of three steps.
     let shared = [
         (1, "metro~"),
         (2, "sink~"),
@@ -2964,12 +2964,12 @@ fn metronomes_at(hz: u32, micros: u32, frames: usize) -> (Vec<f64>, EventReport)
 #[test]
 fn defers_an_event_at_most_the_deferral_at_each_rate_of_the_matrix() {
     // The maximum deferral is a time, so a delivery at `hz` deferring at most 1 ms must deliver
-    // exactly as one at 48 kHz deferring at most the same count of frames, ⌈hz / 1000⌉, the
-    // frames and their microseconds computed here apart from the engine, the counts compared
-    // with the engine's own at 48 kHz, whose rounding `delivery_tests.rs` pins by literals
-    // (finding C15 of the deep review of block 4 part 3): a plan reading 48 kHz for every
-    // rate defers 48 frames everywhere and fails at every other rate. 2,048 frames are past twice the longest deferral, 384 frames at 384 kHz, so
-    // that every rate overloads.
+    // exactly as one at 48 kHz deferring at most the same count of frames, ⌈hz / 1000⌉, the frames
+    // and their microseconds computed here apart from the engine, the counts compared with the
+    // engine's own at 48 kHz, whose rounding `delivery_tests.rs` pins by literals (finding C15 of
+    // the deep review of block 4 part 3): a plan reading 48 kHz for every rate defers 48 frames
+    // everywhere and fails at every other rate. 2,048 frames are past twice the longest deferral,
+    // 384 frames at 384 kHz, so that every rate overloads.
     const FRAMES: usize = 2_048;
     let mut overloads = Vec::new();
     for hz in crate::tests::matrix_rates() {

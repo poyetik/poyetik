@@ -968,17 +968,16 @@ mod tests {
         (margin.abs() <= bound).then(|| format!("the held need's zero, {margin} from the ceiling"))
     }
 
-    /// The bound of the slow stage's excess above the held need ([`slow_return`]), each input
-    /// given with its own bound: the onset's need, the steady need's bound, the smallest error with
-    /// the largest error's bound, and the rate with the frames settled. It sums the onset's
-    /// and the steady need's bounds, the error's, `8u` of the onset plus the error for the
-    /// product, the power and the subtractions, and the slow keep's own error raised to the
-    /// frames settled: the oracle's `exp` and `libm::exp` each within an ulp (`u`, the keeps
-    /// lying in [0.5, 1)) of exact, and `u` more for the `4u` shift, so the two keeps lie
-    /// within `3u` of each other (finding C30b of the catch-up review of the audio
-    /// hardening), which moves
-    /// `k^settled` by at most `settled·3u·(k + 3u)^(settled - 1)` (the mean value theorem,
-    /// `k` the twin's keep), times the onset plus the error.
+    /// The bound of the slow stage's excess above the held need ([`slow_return`]), each input given
+    /// with its own bound: the onset's need, the steady need's bound, the smallest error with the
+    /// largest error's bound, and the rate with the frames settled. It sums the onset's and the
+    /// steady need's bounds, the error's, `8u` of the onset plus the error for the product, the
+    /// power and the subtractions, and the slow keep's own error raised to the frames settled: the
+    /// oracle's `exp` and `libm::exp` each within an ulp (`u`, the keeps lying in [0.5, 1)) of
+    /// exact, and `u` more for the `4u` shift, so the two keeps lie within `3u` of each other
+    /// (finding C30b of the catch-up review of the audio hardening), which moves `k^settled` by at
+    /// most `settled·3u·(k + 3u)^(settled - 1)` (the mean value theorem, `k` the twin's keep),
+    /// times the onset plus the error.
     fn slow_excess_bound(
         (onset, onset_bound): (f64, f64),
         steady_bound: f64,
@@ -1805,12 +1804,11 @@ mod tests {
         assert_eq!(margin_decision(false, false, "binary64"), None);
     }
 
-    /// The steady need's bound: 0 where the steady peak lies below the ceiling by more than
-    /// both bounds, the need exactly zero, its bound otherwise, the sum on the boundary
-    /// included (a declared extension of finding C30a of the catch-up review of the audio
-    /// hardening: without it, the fast stage's
-    /// frames of a sine whose steady sine needs nothing took the steady need's bound over a
-    /// target as small as the error).
+    /// The steady need's bound: 0 where the steady peak lies below the ceiling by more than both
+    /// bounds, the need exactly zero, its bound otherwise, the sum on the boundary included (a
+    /// declared extension of finding C30a of the catch-up review of the audio hardening: without
+    /// it, the fast stage's frames of a sine whose steady sine needs nothing took the steady need's
+    /// bound over a target as small as the error).
     #[test]
     fn takes_a_steady_need_provably_zero_as_exact() {
         assert_eq!(
