@@ -461,10 +461,6 @@ filter = 'binary_id(=visual-testkit) & test(=laws::tests::catches_each_broken_la
 priority = -1
 
 [[profile.default.overrides]]
-filter = 'binary_id(=visual-testkit) & test(=laws::tests::refuses_a_box_wrong_along_any_input_of_the_contract)'
-priority = -1
-
-[[profile.default.overrides]]
 filter = 'binary_id(=xtask) & test(=actions::tests::pushes_an_annotated_tag_of_the_commit_checked_out)'
 priority = -1
 
