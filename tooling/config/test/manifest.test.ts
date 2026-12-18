@@ -58,6 +58,14 @@ test("refuses a manifest that is no JSON, and a package without one, naming the 
   expect(thrown(() => manifestScripts(missing))).toStrictEqual(new Error(`${fileURLToPath(absent)}: cannot be read`, { cause: thrown(() => readFileSync(absent)) }));
 });
 
+test("refuses a manifest opened by a byte order mark as no JSON, the mark kept for the parse, naming the file", () => {
+  const { directory, file } = packageWith("\uFEFF{}");
+  expect(readFileSync(file).subarray(0, 3)).toStrictEqual(Buffer.from([0xef, 0xbb, 0xbf]));
+  for (const read of [manifestScripts, manifestExports]) {
+    expect(thrown(() => read(directory))).toStrictEqual(new Error(`${file}: no JSON`, { cause: thrown(() => JSON.parse("\uFEFF{}")) }));
+  }
+});
+
 test("decodes a manifest as UTF-8", () => {
   const { directory } = packageWith('{"scripts": {"echo": "echo \u00e9\u2192\u{1f3b5}"}}');
   expect(manifestScripts(directory)).toStrictEqual({ echo: "echo é→🎵" });
@@ -114,4 +122,23 @@ test("names the manifest by the path a user opens, under a directory whose name 
   expect(() => manifestExports(scriptless.directory)).toThrow(new Error(`${scriptless.file}: no exports`));
   const missing = new URL("missing/", scriptless.directory);
   expect(() => manifestExports(missing)).toThrow(new Error(`${path.join(fileURLToPath(missing), MANIFEST)}: cannot be read`));
+});
+
+test("refuses a package directory whose URL does not end with /, naming it, before reading anything", () => {
+  const { directory } = packageWith('{"scripts": {}, "exports": "./x.js"}', "a b é");
+  const bare = new URL(directory.href.slice(0, -1));
+  for (const read of [manifestScripts, manifestExports]) {
+    expect(() => read(bare), read.name).toThrow(new Error(`${fileURLToPath(bare)}: a package's directory is a URL ending with /`));
+  }
+  // The same directory with its slash is read: the refusal is the slash's alone.
+  expect([manifestScripts(directory), manifestExports(directory)]).toStrictEqual([{}, ["."]]);
+});
+
+test("refuses a manifest that is no UTF-8, naming the file, the decoder's error its cause", () => {
+  const bytes = Uint8Array.of(0x7b, 0x22, 0xff, 0x22, 0x3a, 0x31, 0x7d);
+  const { directory, file } = packageWith("");
+  writeFileSync(file, bytes);
+  expect(thrown(() => manifestScripts(directory))).toStrictEqual(
+    new Error(`${file}: no UTF-8`, { cause: thrown(() => new TextDecoder("utf-8", { fatal: true }).decode(bytes)) }),
+  );
 });

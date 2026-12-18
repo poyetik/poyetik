@@ -57,7 +57,7 @@ test("bounds a line to a smaller length when given one, the mark and whole escap
   // An escape (`\u{a}`, 5 characters) never split: it fits or goes whole.
   expect([oneLine("ab\ncd", 7), oneLine("ab\ncd", 6), oneLine("ab\nc", 8)]).toStrictEqual(["ab…", "ab…", "ab\\u{a}c"]);
   // A bound no character fits leaves the mark alone.
-  expect([oneLine("abc", 1), oneLine("abc", 0)]).toStrictEqual(["…", "…"]);
+  expect([oneLine("abc", 1), oneLine("a", 1)]).toStrictEqual(["…", "a"]);
 });
 
 test("finds the first character a line must not hold", () => {
@@ -90,4 +90,12 @@ test.each([
 
 test("writes a relative path as the absolute one it names from where the process runs", () => {
   expect(shellWord("rel")).toBe(`${process.cwd()}/rel`);
+});
+
+test("refuses a bound that is not a positive integer, which no line could keep", () => {
+  for (const max of [0, -1, Number.NaN, 1.5, Number.POSITIVE_INFINITY, -0]) {
+    expect(() => oneLine("abc", max), String(max)).toThrow(new RangeError(`oneLine: a bound of ${String(max)} characters, not a positive integer`));
+  }
+  // Its edges and one past the documented length are kept.
+  expect([oneLine("ab", 1), oneLine("x".repeat(MAX_LINE_CHARS + 1), MAX_LINE_CHARS + 1)]).toStrictEqual(["…", "x".repeat(MAX_LINE_CHARS + 1)]);
 });

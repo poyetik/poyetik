@@ -9,21 +9,34 @@ import { fileURLToPath } from "node:url";
 /** The file name of a package's manifest: the one place the TypeScript of the repository writes it. */
 export const MANIFEST = "package.json";
 
+/** The manifest's decoder: UTF-8, refusing what is not, a byte order mark kept for the parse to refuse. */
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
 /**
- * The manifest of the package in `directory` (a URL ending with `/`), parsed: its file and its
- * JSON value, of any shape. Every error of this module names the file by its path, as a user
- * opens it (`fileURLToPath`), never by its URL's pathname, which encodes spaces and accents.
- * @throws {Error} naming the file, when it cannot be read or is no JSON (the error of the read
- * or of the parse its cause).
+ * The manifest of the package in `directory` (a URL ending with `/`, which a URL without it
+ * would resolve the manifest beside, not in), parsed: its file and its JSON value, of any
+ * shape. Every error of this module names the file by its path, as a user opens it
+ * (`fileURLToPath`), never by its URL's pathname, which encodes spaces and accents.
+ * @throws {Error} naming the directory when its URL does not end with `/`; naming the file
+ * when it cannot be read, is no UTF-8 or is no JSON (the error of the read, the decoder or the
+ * parse its cause).
  */
 function manifest(directory: URL): { readonly file: URL; readonly json: unknown } {
+  if (!directory.pathname.endsWith("/")) {
+    throw new Error(`${fileURLToPath(directory)}: a package's directory is a URL ending with /`);
+  }
   const file = new URL(MANIFEST, directory);
-  let text: string;
+  let bytes: Buffer;
   try {
-    // Decoded as UTF-8, Node's default.
-    text = readFileSync(file).toString();
+    bytes = readFileSync(file);
   } catch (error) {
     throw new Error(`${fileURLToPath(file)}: cannot be read`, { cause: error });
+  }
+  let text: string;
+  try {
+    text = UTF8.decode(bytes);
+  } catch (error) {
+    throw new Error(`${fileURLToPath(file)}: no UTF-8`, { cause: error });
   }
   try {
     return { file, json: JSON.parse(text) };
@@ -40,8 +53,9 @@ function objectField(json: unknown, key: string): object | undefined {
 
 /**
  * The scripts of the manifest of the package in `directory` (a URL ending with `/`), by name.
- * @throws {Error} naming the file, when it cannot be read or is no JSON (the error of the read
- * or of the parse its cause), or holds no object of scripts whose every value is a string.
+ * @throws {Error} naming the directory when its URL does not end with `/`; naming the file
+ * when it cannot be read, is no UTF-8 or is no JSON (the error of the read, the decoder or the
+ * parse its cause), or holds no object of scripts whose every value is a string.
  */
 export function manifestScripts(directory: URL): Readonly<Record<string, string>> {
   const { file, json } = manifest(directory);
@@ -64,8 +78,9 @@ export function manifestScripts(directory: URL): Readonly<Record<string, string>
  * read as Node reads its `exports`: an object whose every key starts with `.` exports its keys
  * (`./web`, `./engine-*.wasm`), in its order, none for `{}`; a string, an array of fallbacks
  * or an object of conditions (`{"types": …, "default": …}`) exports the one entry `.`.
- * @throws {Error} naming the file, when it cannot be read or is no JSON (the error of the read
- * or of the parse its cause), holds no exports (none, or null), or exports what Node refuses:
+ * @throws {Error} naming the directory when its URL does not end with `/`; naming the file
+ * when it cannot be read, is no UTF-8 or is no JSON (the error of the read, the decoder or the
+ * parse its cause), holds no exports (none, or null), or exports what Node refuses:
  * a number or a boolean, or an object mixing keys that start with `.` and keys that do not.
  */
 export function manifestExports(directory: URL): readonly string[] {

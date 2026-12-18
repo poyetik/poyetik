@@ -56,8 +56,13 @@ export function firstUnsafe(text: string): string | undefined {
  * given (an escape counted whole, never split), the text is cut and marked with `…`, which
  * counts in `max`. A smaller `max` bounds a reason before a remedy is added to it, so that
  * the line stays within {@link MAX_LINE_CHARS} with its remedy whole.
+ * @throws {RangeError} when `max` is not a positive integer: no line keeps a bound of 0 or
+ * less, since the mark alone takes one character, and NaN or a fraction is no count.
  */
 export function oneLine(text: string, max: number = MAX_LINE_CHARS): string {
+  if (!Number.isInteger(max) || max < 1) {
+    throw new RangeError(`oneLine: a bound of ${String(max)} characters, not a positive integer`);
+  }
   let safe = "";
   // Where to cut if the text is too long: after the last whole character (or escape)
   // that leaves room for the `…`.
