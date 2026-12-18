@@ -302,9 +302,18 @@ mod tests {
             taken > HELD && taken.saturating_add(SPAN) <= total,
             "{label}: taken at frame {taken}, after {HELD} and a span before the end, {total}"
         );
+        // The restarted sine's first need lands in the same block: it is over the ceiling of
+        // -6 dBTP by its first peak, a quarter of its period after the restart (50 periods a
+        // span, [`frequency`], so a quarter is 1024 / 200 frames, rounded up), and the detector sees it its delay later, so the rest leaves
+        // room for the restart, that quarter and the delay before the block's end.
+        let quarter = SPAN.div_ceil(200);
+        let room = quarter
+            .saturating_add(1)
+            .saturating_add(audio_testkit::detector_delay(Detector::Standard));
         assert!(
-            !taken.is_multiple_of(SPAN) && taken % SPAN != SPAN - 1,
-            "{label}: taken at frame {taken}, inside a block of {SPAN} frames, a frame after it"
+            !taken.is_multiple_of(SPAN) && (taken % SPAN).saturating_add(room) < SPAN,
+            "{label}: taken at frame {taken}, inside a block of {SPAN} frames, {room} frames \
+             before its end"
         );
         let restart = u64::try_from(taken.saturating_add(1)).expect("a frame");
         assert_eq!(single.restarted, Some(restart), "{label}: started again");
