@@ -293,7 +293,7 @@ fn alignment_remedy(
     for (version, target) in apart {
         if version_order(version, target).is_gt() {
             root.push(format!(
-                "(see: cargo update -p {name}@{target} --precise {version})"
+                "(see: cargo update --manifest-path \"$(git rev-parse --show-toplevel)/Cargo.toml\" -p {name}@{target} --precise {version})"
             ));
         } else {
             gpu.push(format!(

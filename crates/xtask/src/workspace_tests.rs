@@ -519,8 +519,8 @@ fn refuses_a_file_a_run_writes_whatever_kind_its_path_matches() {
     // them for sources: what a run writes is refused first, whatever pattern covers it.
     let written = |path: &str| {
         format!(
-            "{path}: a file a run writes (a coverage profile), never a source: delete it, then \
-             stage its removal (see: git add -- {path})"
+            "{path}: a file a run writes (a coverage profile), never a source: remove it and its \
+             entry in the index (see: git rm -- ':/{path}')"
         )
     };
     let paths = vec![

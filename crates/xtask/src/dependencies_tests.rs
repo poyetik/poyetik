@@ -6,7 +6,10 @@ use crate::{check_steps, run_steps};
 
 /// The hint updating `name` from `from` to `to` in the root's workspace.
 fn root_hint(name: &str, from: &str, to: &str) -> String {
-    format!("(see: cargo update -p {name}@{from} --precise {to})")
+    format!(
+        "(see: cargo update --manifest-path \"$(git rev-parse --show-toplevel)/Cargo.toml\" -p \
+         {name}@{from} --precise {to})"
+    )
 }
 
 /// The hint updating `name` from `from` to `to` in the GPU workspace.
