@@ -1,7 +1,7 @@
 //! Tests of the proof tier a shader declares: each name read, every malformed declaration
 //! refused at its line, and the order of the tiers.
 
-use super::Tier;
+use super::{Misplaced, Tier};
 use crate::validation::Stage;
 
 /// What `source` declares, as its refusal's stage and line when refused.
@@ -16,8 +16,43 @@ fn read(source: &str) -> Result<Tier, String> {
 }
 
 /// The forms a declaration takes, as every refusal says them.
-const FORMS: &str = "write one line of \"// tier: exact\", \"// tier: measured\", \
+const FORMS: &str = "write one line of \"// tier: exact\", \"// tier: measured\" or \
                      \"// tier: not-guaranteed\" in the comments that open the file";
+
+/// What the reader says of `written`, a tier named where no declaration can be, for `cause`:
+/// each cause its own words, all the forms the remedy (pass 4b of the fourth deep review of
+/// the WGSL proof suite's catch-up, its finding C4b-26: every one read "declares no tier",
+/// quoting a line in the very form the remedy asked for).
+fn misplaced(at: &str, written: &str, cause: Misplaced) -> String {
+    let said = match cause {
+        Misplaced::OtherForm => "names a tier in a comment other than a `//` line",
+        Misplaced::AfterText => "names a tier after other text on its line",
+        Misplaced::Inside => "names a tier inside another comment",
+    };
+    format!("{at}: tier: \"{written}\" {said}: {FORMS}")
+}
+
+#[test]
+fn words_each_cause_of_a_misplaced_tier_apart() {
+    // One source per cause, each refused in its own words: a cause added without a row
+    // does not compile here.
+    for cause in [
+        Misplaced::OtherForm,
+        Misplaced::AfterText,
+        Misplaced::Inside,
+    ] {
+        let (source, at, written) = match cause {
+            Misplaced::OtherForm => ("/// tier: exact\n", "1:1", "/// tier: exact"),
+            Misplaced::AfterText => ("fn f() {} // tier: exact\n", "1:11", "// tier: exact"),
+            Misplaced::Inside => ("/* see // tier: exact */\n", "1:8", "// tier: exact */"),
+        };
+        assert_eq!(
+            read(source),
+            Err(misplaced(at, written, cause)),
+            "{cause:?}"
+        );
+    }
+}
 
 #[test]
 fn reads_each_tier_by_its_one_name() {
@@ -126,14 +161,49 @@ fn refuses_a_tier_in_any_other_form_of_comment_at_its_column() {
     // Finding T1 of the review of the proof tier in the WGSL proof suite's third block: another form beside a valid line was
     // skipped. Each is refused where its comment starts, before or after the valid line,
     // and alone, naming the one form; WGSL has no strings, so a marker always opens a comment.
-    for (written, line, column) in [
-        ("/// tier: exact", "/// tier: exact", 1_u32),
-        ("//! tier: exact", "//! tier: exact", 1),
-        ("/* tier: exact */", "/* tier: exact */", 1),
-        ("/** tier: exact */", "/** tier: exact */", 1),
-        ("  /// tier: exact", "/// tier: exact", 3),
-        ("fn f() {} // tier: exact", "// tier: exact", 11),
-        ("fn f() {} /* tier: exact */", "/* tier: exact */", 11),
+    for (written, line, column, cause) in [
+        (
+            "/// tier: exact",
+            "/// tier: exact",
+            1_u32,
+            Misplaced::OtherForm,
+        ),
+        (
+            "//! tier: exact",
+            "//! tier: exact",
+            1,
+            Misplaced::OtherForm,
+        ),
+        (
+            "/* tier: exact */",
+            "/* tier: exact */",
+            1,
+            Misplaced::OtherForm,
+        ),
+        (
+            "/** tier: exact */",
+            "/** tier: exact */",
+            1,
+            Misplaced::OtherForm,
+        ),
+        (
+            "  /// tier: exact",
+            "/// tier: exact",
+            3,
+            Misplaced::OtherForm,
+        ),
+        (
+            "fn f() {} // tier: exact",
+            "// tier: exact",
+            11,
+            Misplaced::AfterText,
+        ),
+        (
+            "fn f() {} /* tier: exact */",
+            "/* tier: exact */",
+            11,
+            Misplaced::OtherForm,
+        ),
     ] {
         for (source, at) in [
             (format!("// tier: measured\n{written}\n"), 2_u32),
@@ -142,9 +212,7 @@ fn refuses_a_tier_in_any_other_form_of_comment_at_its_column() {
         ] {
             assert_eq!(
                 read(&source),
-                Err(format!(
-                    "{at}:{column}: tier: \"{line}\" declares no tier: {FORMS}"
-                )),
+                Err(misplaced(&format!("{at}:{column}"), line, cause)),
                 "{source:?}"
             );
         }
@@ -156,43 +224,47 @@ fn refuses_a_tier_inside_any_comment_of_any_line() {
     // Finding A1 of the deep review of the WGSL proof suite's third block: the reader read only a
     // line's first comment, and no line inside a block comment, so these were skipped
     // beside a valid declaration. Each is refused where its piece starts.
-    for (source, at, written) in [
+    for (source, at, written, cause) in [
         (
             "// tier: measured\n/**\n * tier: exact\n */\nfn f() {}\n",
             "3:2",
             "* tier: exact",
+            Misplaced::Inside,
         ),
         (
             "// tier: measured\n/* x */ /* tier: exact */\n",
             "2:9",
             "/* tier: exact */",
+            Misplaced::OtherForm,
         ),
         (
             "// tier: measured\n/* see // tier: exact */\n",
             "2:8",
             "// tier: exact */",
+            Misplaced::Inside,
         ),
         (
             "// tier: measured\n/* a */ // tier: exact\n",
             "2:9",
             "// tier: exact",
+            Misplaced::AfterText,
         ),
         (
             "// tier: measured\n/* outer /* inner */\ntier: exact */\n",
             "3:1",
             "tier: exact */",
+            Misplaced::Inside,
         ),
         (
             "// tier: measured\n// see // tier: exact\n",
             "2:8",
             "// tier: exact",
+            Misplaced::Inside,
         ),
     ] {
         assert_eq!(
             read(source),
-            Err(format!(
-                "{at}: tier: \"{written}\" declares no tier: {FORMS}"
-            )),
+            Err(misplaced(at, written, cause)),
             "{source:?}"
         );
     }
@@ -211,9 +283,7 @@ fn counts_a_first_line_byte_order_mark_in_the_column() {
     // three bytes on the first line as on any other.
     assert_eq!(
         read("\u{feff}/// tier: exact\n"),
-        Err(format!(
-            "1:4: tier: \"/// tier: exact\" declares no tier: {FORMS}"
-        )),
+        Err(misplaced("1:4", "/// tier: exact", Misplaced::OtherForm)),
         "past the mark"
     );
 }
@@ -238,9 +308,7 @@ fn refuses_a_malformed_declaration_at_its_column() {
     );
     assert_eq!(
         read("//* tier: exact\n"),
-        Err(format!(
-            "1:1: tier: \"//* tier: exact\" declares no tier: {FORMS}"
-        )),
+        Err(misplaced("1:1", "//* tier: exact", Misplaced::OtherForm)),
         "a star after the declaration's marker"
     );
 }
@@ -286,9 +354,7 @@ fn reads_a_declaration_after_a_byte_order_mark() {
     );
     assert_eq!(
         read("// A shader.\n\u{feff}// tier: exact\n"),
-        Err(format!(
-            "2:4: tier: \"// tier: exact\" declares no tier: {FORMS}"
-        )),
+        Err(misplaced("2:4", "// tier: exact", Misplaced::AfterText)),
         "only the file's first character may be one: past it, the mark opens the line, and the \
          comment after it is refused where it starts (its three bytes before it), never skipped"
     );

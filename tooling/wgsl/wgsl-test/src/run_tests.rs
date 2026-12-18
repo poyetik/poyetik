@@ -2125,7 +2125,7 @@ fn refuses_a_kernel_whose_tier_is_malformed() {
             .map_err(|refused| refused.to_string()),
         Err(
             "invalid shader: 1:1: tier: \"// tier: exactly\" declares no tier: write one line of \
-             \"// tier: exact\", \"// tier: measured\", \"// tier: not-guaranteed\" in the \
+             \"// tier: exact\", \"// tier: measured\" or \"// tier: not-guaranteed\" in the \
              comments that open the file"
                 .to_owned()
         ),

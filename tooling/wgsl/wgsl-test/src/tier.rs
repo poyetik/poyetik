@@ -46,6 +46,32 @@ fn names_a_tier(text: &str) -> bool {
         })
 }
 
+/// Why a comment that names a tier is no declaration, beside a malformed one: each cause
+/// its own words ([`Misplaced::said`]), so that none is told it "declares no tier" while it
+/// is written in a form the remedy names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Misplaced {
+    /// A comment of another form: `///`, `//!`, `//*`, or a block comment.
+    OtherForm,
+    /// A `//` comment after other text on its line: code, a block comment, a byte order
+    /// mark past the file's first character.
+    AfterText,
+    /// A piece inside another comment: after a `//` or `/*` within it, or on a line a block
+    /// comment continues.
+    Inside,
+}
+
+impl Misplaced {
+    /// What the refusal says of a comment misplaced for this cause.
+    const fn said(self) -> &'static str {
+        match self {
+            Self::OtherForm => "names a tier in a comment other than a `//` line",
+            Self::AfterText => "names a tier after other text on its line",
+            Self::Inside => "names a tier inside another comment",
+        }
+    }
+}
+
 /// A comment of a line: a `//` comment, a block comment, or the part of a block comment a
 /// line holds when the comment spans lines.
 struct Comment<'line> {
@@ -54,9 +80,9 @@ struct Comment<'line> {
     start: usize,
     /// The comment as the line writes it, from its start to its end or the line's.
     written: &'line str,
-    /// Whether it is the declaration's own form: a `//` comment opening the line outside any
-    /// block comment, neither `///`, `//!` nor `//*`.
-    own: bool,
+    /// Why it cannot declare a tier, none for the declaration's own form: a `//` comment
+    /// opening the line outside any block comment, neither `///`, `//!` nor `//*`.
+    misplaced: Option<Misplaced>,
 }
 
 /// The comments of `line`, in order; `open` is the nesting of block comments the line starts
@@ -66,6 +92,8 @@ struct Comment<'line> {
 fn comments<'line>(line: &'line str, open: &mut u32) -> Vec<Comment<'line>> {
     let mut found = Vec::new();
     let mut block = (*open > 0).then_some(0);
+    // Whether the block comment `block` holds began on an earlier line.
+    let mut continued = *open > 0;
     let mut at = 0;
     while let Some(rest) = line.get(at..).filter(|rest| !rest.is_empty()) {
         if *open > 0 && rest.starts_with("*/") {
@@ -77,12 +105,14 @@ fn comments<'line>(line: &'line str, open: &mut u32) -> Vec<Comment<'line>> {
                 found.push(Comment {
                     start,
                     written: line.get(start..at).unwrap_or_default(),
-                    own: false,
+                    misplaced: Some(block_cause(continued)),
                 });
+                continued = false;
             }
         } else if rest.starts_with("/*") {
             if *open == 0 {
                 block = Some(at);
+                continued = false;
             }
             *open = open.saturating_add(1);
             at = at.saturating_add(2);
@@ -96,7 +126,13 @@ fn comments<'line>(line: &'line str, open: &mut u32) -> Vec<Comment<'line>> {
             found.push(Comment {
                 start: at,
                 written: rest,
-                own: opening && !marked,
+                misplaced: if marked {
+                    Some(Misplaced::OtherForm)
+                } else if opening {
+                    None
+                } else {
+                    Some(Misplaced::AfterText)
+                },
             });
             return found;
         } else {
@@ -107,10 +143,20 @@ fn comments<'line>(line: &'line str, open: &mut u32) -> Vec<Comment<'line>> {
         found.push(Comment {
             start,
             written: line.get(start..).unwrap_or_default(),
-            own: false,
+            misplaced: Some(block_cause(continued)),
         });
     }
     found
+}
+
+/// Why a block comment, or the part a line holds of one, declares no tier: inside a comment
+/// when the line `continued` it from an earlier one, of another form otherwise.
+const fn block_cause(continued: bool) -> Misplaced {
+    if continued {
+        Misplaced::Inside
+    } else {
+        Misplaced::OtherForm
+    }
 }
 
 /// The pieces of the comment `written` that may name a tier, each with the byte it starts
@@ -182,7 +228,10 @@ impl Tier {
     /// `//` after any blanks, and blank lines), written `// tier: <name>`, the name one of
     /// [`Tier::NAMES`], one space after the colon and nothing after the name. A comment of
     /// any other form that names a tier (`///`, `//!`, `/* */`, a comment after code, `tiers:`)
-    /// is refused at its column, never skipped.
+    /// is refused at its column, never skipped, in words of its own: another form of comment,
+    /// after other text on its line, inside another comment, or a malformed declaration.
+    /// Lines end at a line feed only; WGSL's other line breaks are read as WGSL reads them by
+    /// roadmap #46 step 50.
     ///
     /// # Errors
     ///
@@ -232,11 +281,16 @@ impl Tier {
                     let byte = comment.start.saturating_add(offset).saturating_add(mark);
                     let column = u32::try_from(byte.saturating_add(1)).unwrap_or(u32::MAX);
                     let at = Some(Location::at(number, column));
-                    if !comment.own || offset > 0 {
+                    let cause = if offset > 0 {
+                        Some(Misplaced::Inside)
+                    } else {
+                        comment.misplaced
+                    };
+                    if let Some(cause) = cause {
                         let written = comment.written.get(offset..).unwrap_or_default().trim_end();
                         return Err(tier_refused(
                             at,
-                            &format!("\"{written}\" declares no tier: {}", expected()),
+                            &format!("\"{written}\" {}: {}", cause.said(), expected()),
                         ));
                     }
                     if !in_header {
@@ -279,12 +333,7 @@ fn malformed(text: &str) -> String {
 
 /// The forms a declaration takes.
 fn expected() -> String {
-    let names: Vec<String> = Tier::NAMES
-        .iter()
-        .map(|(_, name)| format!("\"// {KEY}: {name}\""))
-        .collect();
-    format!(
-        "write one line of {} in the comments that open the file",
-        names.join(", ")
-    )
+    // A tier added changes the array's length, and this sentence does not compile without it.
+    let [first, second, last] = Tier::NAMES.map(|(_, name)| format!("\"// {KEY}: {name}\""));
+    format!("write one line of {first}, {second} or {last} in the comments that open the file")
 }
