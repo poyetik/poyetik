@@ -5,9 +5,12 @@ import { configDefaults, defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     // The tests run under Node's own loader, as ESLint loads the policy in every package: the
-    // modules they import are the ones that ship, one copy each, and the coverage reads Node's
-    // own text. Vite's module runner gave them a second, transformed copy, whose text the
-    // coverage read the shipped copy's ranges against (#24 step 286).
+    // modules they import are the ones that ship, one copy each, and the coverage reads the
+    // text Node runs. A second copy, transformed by Vite's module runner, would have its ranges
+    // and the shipped copy's merged by their file onto one text, which miscounts branches
+    // (#24 step 286). The option is vitest 5.1.0's (`experimental`), and needs Node's module
+    // hooks (22.15) and its type stripping (22.18); test/imports.test.ts and
+    // test/inferred.test.ts fail if the tests and ESLint load two copies.
     experimental: { viteModuleRunner: false },
     // Refuse `.only` locally too: Vitest allows it unless `CI` is set (see test/runner.test.ts).
     allowOnly: false,

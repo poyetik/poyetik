@@ -23,7 +23,7 @@ function pluginRule(config: unknown, name: string): unknown {
  * the rule the policy ships: the very instance the tests import, since they run under Node's
  * own loader, never Vite's module runner (`vitest.config.ts`).
  */
-let shipped: Rule.RuleModule = inferredRule;
+let shipped: Rule.RuleModule | undefined;
 
 beforeAll(async () => {
   const eslint = new ESLint({ cwd: path.join(import.meta.dirname, "..") });
@@ -56,15 +56,24 @@ function reported(rule: Rule.RuleModule, code: string, file: string): string[] {
   });
 }
 
+/** The rule ESLint loaded, refused while the load has not run. */
+function loaded(): Rule.RuleModule {
+  if (shipped === undefined) {
+    throw new Error("the shipped rule was never loaded");
+  }
+  return shipped;
+}
+
 /** What the shipped rule reports in `code`. */
 function found(code: string, file = "probe.ts"): string[] {
-  return reported(shipped, code, file);
+  return reported(loaded(), code, file);
 }
 
 test("loads the shipped rule, the very one the tests import", () => {
   expect(shipped).toBe(inferredRule);
+  const rule = loaded();
   // A problem, taking no option (ESLint refuses one given), described as the policy states it.
-  expect(shipped.meta).toStrictEqual({
+  expect(rule.meta).toStrictEqual({
     type: "problem",
     schema: [],
     docs: { description: "Infer every type parameter of an exported callable from a required argument." },
@@ -254,24 +263,23 @@ test("reads no callable that is not exported, nor a method that is not public or
 });
 
 test("reports each finding at its parameter's name, with the policy's message", () => {
-  for (const rule of [shipped, inferredRule]) {
-    const linter = new Linter({ configType: "flat" });
-    const messages = linter.verify(
-      "const rate = 1;\nexport function loaded<Stage>(output?: Stage): Stage | number {\n  return output ?? rate;\n}\n",
-      { files: ["**/*.ts"], languageOptions: { parser: tseslint.parser }, plugins: { poyetik: { rules: { [INFERRED_RULE]: rule } } }, rules: { [`poyetik/${INFERRED_RULE}`]: "error" } },
-      "probe.ts",
-    );
-    expect(messages.map(({ ruleId, message, line, column, endLine, endColumn }) => ({ ruleId, message, line, column, endLine, endColumn }))).toStrictEqual([
-      {
-        ruleId: "poyetik/inferred-type-parameters",
-        message: inferredMessage("Stage", "loaded"),
-        line: 2,
-        column: 24,
-        endLine: 2,
-        endColumn: 29,
-      },
-    ]);
-  }
+  const rule = loaded();
+  const linter = new Linter({ configType: "flat" });
+  const messages = linter.verify(
+    "const rate = 1;\nexport function loaded<Stage>(output?: Stage): Stage | number {\n  return output ?? rate;\n}\n",
+    { files: ["**/*.ts"], languageOptions: { parser: tseslint.parser }, plugins: { poyetik: { rules: { [INFERRED_RULE]: rule } } }, rules: { [`poyetik/${INFERRED_RULE}`]: "error" } },
+    "probe.ts",
+  );
+  expect(messages.map(({ ruleId, message, line, column, endLine, endColumn }) => ({ ruleId, message, line, column, endLine, endColumn }))).toStrictEqual([
+    {
+      ruleId: "poyetik/inferred-type-parameters",
+      message: inferredMessage("Stage", "loaded"),
+      line: 2,
+      column: 24,
+      endLine: 2,
+      endColumn: 29,
+    },
+  ]);
   expect(inferredMessage("O", "loadPatch")).toBe(
     "Infer `O` of `loadPatch` from a required argument, or split the signature into overloads that name it only where one carries it, so that no caller names a type its value does not have.",
   );

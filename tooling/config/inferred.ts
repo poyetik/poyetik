@@ -119,12 +119,11 @@ function methods(declaration: ts.ClassDeclaration): Callable[] {
  * The callables `statement`, a statement among `statements`, declares under a name `wanted`
  * keeps (`default` for a default export without one).
  *
- * One chain of `else if`, never an early `return` in an `if` without `else`: this file is
- * loaded twice under the package's tests (by Vite, and by ESLint through each package's
- * configuration), and the coverage merges the two copies. On 2026-11-29, under vitest 5.1.0,
- * the merge gave the implicit `else` of such an `if` a negative count, which failed the
- * coverage gate on code every test runs; that run was not recorded, and the chain costs
- * nothing, so it is kept on that observation rather than measured again.
+ * One chain of `else if`, never an early `return` in an `if` without `else`: the form whose
+ * branches a merge of two copies of this file counted right, where it gave the implicit
+ * `else` of such an `if` a negative count (#24 step 286, under vitest 5.1.0). The package's
+ * tests load one copy (`vitest.config.ts`), so either form is measured; the chain costs
+ * nothing and stays measured should a second copy return.
  */
 function declared(statement: ts.Statement, statements: readonly ts.Statement[], wanted: (name: string) => boolean): Callable[] {
   if (ts.isFunctionDeclaration(statement)) {
