@@ -1139,6 +1139,22 @@ pub const UNVIABLE_UPLOAD: &str = "mutants.out/unviable*.txt";
 /// with the revision named. New Rust files are included in both.
 pub const CHANGES_DIFF: &str = "target/xtask/changes.diff";
 
+/// Where the GPU workspace's changed lines are written for
+/// [`gpu_changes_check_command`](crate::steps::gpu_changes_check_command), each path from
+/// that workspace's root, as its cargo-mutants reads them.
+pub(crate) const GPU_CHANGES_DIFF: &str = "target/xtask/changes-gpu.diff";
+
+/// Where the build-only pass over the changed lines writes the root's report
+/// ([`changes_check_command`](crate::steps::changes_check_command)): apart from
+/// [`MUTANTS_OUT`], which the mutation runs and their gates read, and emptied before each
+/// pass, so that its gate reads that pass's report only.
+pub(crate) const CHECKED_OUT: &str = "mutants.out-check";
+
+/// Where that pass writes the GPU workspace's report
+/// ([`gpu_changes_check_command`](crate::steps::gpu_changes_check_command)), below
+/// [`CHECKED_OUT`], so that emptying it empties both.
+pub(crate) const GPU_CHECKED_OUT: &str = "mutants.out-check/gpu";
+
 /// What the changes of the default check are measured against, in order.
 ///
 /// The merge base of `HEAD` with the first of these that git resolves: the branch's

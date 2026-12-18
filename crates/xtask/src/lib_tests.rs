@@ -2823,6 +2823,7 @@ pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
                 format!("wgsl fuzz {}", super::fuzz_command(*target, &[]).line())
             }
             Action::UnviableReviewsCurrent => "unviable reviews current".to_owned(),
+            Action::UnviableOfChangedLines => "unviable mutants of the changed lines".to_owned(),
             Action::EquivalentGate => "equivalent gate".to_owned(),
             Action::VersionGate => "version gate".to_owned(),
             Action::ReadmeGate => "readme gate".to_owned(),

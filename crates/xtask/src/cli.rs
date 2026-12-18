@@ -21,8 +21,8 @@ use crate::{
     runner::{CommandFailure, Exit, Failed, Runner},
     steps::{
         Action, Cmd, Dir, Failure, Sizing, Step, VISUAL_CONFORMANCE, cargo_step, check_steps,
-        gates_steps, native_steps, opening_gates, run, safe_message, stryker_command,
-        tested_mutants_command,
+        gates_steps, mutation_preflighted, native_steps, opening_gates, run, safe_message,
+        stryker_command, tested_mutants_command,
     },
     workspace::{
         ApartWorkspace, CargoWorkspace, Extent, MUTANTS_OUT, Mode, OnFailure, PACKAGES, Package,
@@ -50,7 +50,9 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
   check --gates         run the preflight and the static gates of either mode only,
                         every one whatever fails, their tool runs included (rustdoc,
                         cargo-deny, the frozen JavaScript install, pnpm audit,
-                        cargo-mutants' list; the loaded-files gate builds the
+                        cargo-mutants' list and its build of each mutant of the
+                        root's and the GPU workspace's lines changed since the
+                        merge base, none tested; the loaded-files gate builds the
                         workspace; the network needed): part of every targeted check
   check --native        run here what CI's x86_64 Linux runner cannot, on
                         aarch64-apple-darwin only (another host is a usage error),
@@ -70,9 +72,10 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         of every crate depending on them, and the checks and
                         coverage of the TypeScript packages they reach, and the WGSL
                         gate when a shader, the gate's own module or the WGSL tools
-                        changed; no mutation
-                        testing and no fuzzing, which a pull request's full CI run
-                        proves before main; stopping at the first failure
+                        changed; no mutant tested (the gates only build those of the
+                        changed lines, for their unviable reviews) and no fuzzing,
+                        which a pull request's full CI run proves before main;
+                        stopping at the first failure
   list [--full]         list the checks of `check` (or `check --full`), in order; with
                         --full --parts, the parts of `check --full`
   mutants <target>      run every mutant of one target: a crate (its name), a Rust file
@@ -783,7 +786,8 @@ pub(crate) enum Task {
     /// What the pre-push hook runs: the opening gates, then the steps of the light check
     /// ([`light_steps`]) for the crates and packages the changes since `main` reach
     /// ([`light_selection`]), read once the preflight passed, since reading them runs cargo;
-    /// stopping at the first failure. It runs no mutation testing.
+    /// stopping at the first failure. It tests no mutant: its gates build those of the
+    /// changed lines only, for their unviable reviews.
     CheckLight,
     /// The list of the checks: those of `check --full` if `true`.
     List(bool),
@@ -838,14 +842,22 @@ impl Task {
     }
 }
 
-/// The light check: the opening gates, then what the changes reach ([`light_selection`]),
-/// then its steps for them ([`light_steps`]), stopping at the first failure.
+/// The light check: the opening gates, their preflight told of the cargo-mutants its gates
+/// start ([`mutation_preflighted`], over [`gates_steps`], which every light check runs, so
+/// that a shared target is refused before any work), then what the changes reach
+/// ([`light_selection`]), then its steps for them ([`light_steps`]), stopping at the first
+/// failure.
 ///
 /// # Errors
 ///
 /// Returns the first failure, or why the changes cannot be read.
 fn light(runner: &mut dyn Runner, out: &mut dyn Write) -> Result<(), Failure> {
-    run_steps(&opening_gates(), runner, out)
+    let opening: Vec<Step> =
+        mutation_preflighted(&[opening_gates().as_slice(), &gates_steps()].concat())
+            .into_iter()
+            .take(opening_gates().len())
+            .collect();
+    run_steps(&opening, runner, out)
         .and_then(|()| light_selection(runner, out))
         .and_then(|(crates, packages, wgsl)| {
             run_steps_then(

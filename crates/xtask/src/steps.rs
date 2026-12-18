@@ -201,6 +201,13 @@ pub enum Action {
     /// Require every review of unviable mutants to name a mutant of the workspace
     /// ([`unviable_reviews_gate`](crate::reviews::unviable_reviews_gate)): the stale reviews a partial run cannot see.
     UnviableReviewsCurrent,
+    /// Build every mutant of the Rust lines changed since the merge base of
+    /// [`MUTATION_BASES`](crate::workspace::MUTATION_BASES), not widened, in both workspaces,
+    /// testing none (cargo-mutants' `--check`), and require each unviable one to be reviewed
+    /// ([`unviable_gate`](crate::reviews::unviable_gate)): the light check's and a block's
+    /// step checks' refusal of an unreviewed unviable mutant, which only a mutation run sees
+    /// otherwise (`unviable_of_changed_lines`).
+    UnviableOfChangedLines,
     /// Require every mutant of the mutation report of `package` to be killed
     /// ([`ts_mutation_gate`](crate::reviews::ts_mutation_gate)), after a run of `extent`.
     TypeScriptMutationGate {
@@ -431,8 +438,9 @@ impl Action {
     /// workspace to read rustc's record of what it loaded, rustdoc documents it, the license
     /// gate reads the JavaScript dependencies the frozen install put in place, cargo-deny and
     /// `pnpm audit` read the advisory databases (so `--gates` needs the network, and fails
-    /// without it), and the review of unviable mutants lists them (`cargo mutants --list`,
-    /// no build).
+    /// without it), the review of unviable mutants lists them (`cargo mutants --list`,
+    /// no build), and the review of the changed lines' unviable mutants builds each of them,
+    /// testing none ([`Action::UnviableOfChangedLines`]).
     #[must_use]
     pub const fn is_static_gate(&self) -> bool {
         match self {
@@ -479,7 +487,8 @@ impl Action {
             | Self::ToolGate(_)
             | Self::MutantLeftGate
             | Self::UnviableReviewsCurrent
-            | Self::WgslCopiesGate => true,
+            | Self::WgslCopiesGate
+            | Self::UnviableOfChangedLines => true,
             Self::Run(_)
             | Self::Coverage(_)
             | Self::CoverageLocality
@@ -533,6 +542,7 @@ impl Action {
             | Self::RustMutantsOfChangedLines { .. } => {
                 vec![Git, Cargo, Mutants, Nextest, Prlimit]
             }
+            Self::UnviableOfChangedLines => vec![Git, Cargo, Mutants],
             Self::WgslFuzz(_) => vec![Git, Cargo, Nightly, Fuzz],
             Self::LicenseGate | Self::ZeroTests => vec![Pnpm, Node],
             Self::FloatMethodGate => vec![Rustc, Nightly],
@@ -632,6 +642,7 @@ impl Action {
             | Self::MutationProofRecorded
             | Self::UnviableGate(_)
             | Self::UnviableReviewsCurrent
+            | Self::UnviableOfChangedLines
             | Self::TypeScriptMutationGate { .. }
             | Self::EquivalentGate
             | Self::VersionGate
@@ -690,8 +701,9 @@ impl Action {
         }
     }
 
-    /// Whether the action starts cargo-mutants to test mutants (its listings apart, which
-    /// build nothing): a command sized as one ([`Sizing::Mutants`]), or an action that runs one.
+    /// Whether the action starts cargo-mutants to build or test mutants (its listings apart,
+    /// which build nothing): a command sized as one ([`Sizing::Mutants`]), or an action that
+    /// runs one.
     ///
     /// Each action is classed here, with no wildcard, so that a new one does not compile
     /// before it is; the preflight of a command whose steps start one refuses what a mutation
@@ -706,7 +718,8 @@ impl Action {
             | Self::RustMutantsOfChanges { .. }
             | Self::RustMutantsOfChangedLines { .. }
             | Self::RustMutants(..)
-            | Self::CorpusMutants(..) => true,
+            | Self::CorpusMutants(..)
+            | Self::UnviableOfChangedLines => true,
             Self::Coverage(..)
             | Self::WgslGate
             | Self::WgslCopiesGate
@@ -836,6 +849,9 @@ pub fn preflighted(steps: Vec<Step>, windows: Windows) -> Vec<Step> {
 /// `steps`, each preflight among them told whether one of them starts cargo-mutants
 /// ([`Action::starts_cargo_mutants`]).
 ///
+/// A preflight already told that its command starts them is kept so, for a command that runs its preflight before it chooses the steps that
+/// start them (the light check's opening, told by its gates).
+///
 /// Every command's steps are, before they run ([`run_steps_then`](crate::run_steps_then)):
 /// what a command refuses for its mutation runs is derived from what it runs, never listed.
 #[must_use]
@@ -848,7 +864,12 @@ pub fn mutation_preflighted(steps: &[Step]) -> Vec<Step> {
     steps
         .iter()
         .map(|step| {
-            if let Action::Preflight(required, _) = &step.action {
+            if let Action::Preflight(required, told) = &step.action {
+                let mutation = if *told == MutationRun::Starts {
+                    *told
+                } else {
+                    mutation
+                };
                 Step {
                     action: Action::Preflight(required.clone(), mutation),
                     ..step.clone()
@@ -2213,6 +2234,51 @@ pub fn changes_list_command() -> Cmd {
     mutants_command(&["--workspace", "--in-diff", CHANGES_DIFF, "--list"])
 }
 
+/// The cargo-mutants command that builds, in `jobs` jobs, every mutant of the root's lines
+/// [`CHANGES_DIFF`] holds and tests none (`--check`), its report in
+/// [`CHECKED_OUT`](crate::workspace::CHECKED_OUT): every argument of the mutation runs, so
+/// that a mutant they find unviable is found unviable here.
+#[must_use]
+pub(crate) fn changes_check_command(jobs: NonZeroUsize) -> Cmd {
+    let args = mutants_args_to(crate::workspace::CHECKED_OUT);
+    let count = jobs.to_string();
+    let args: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .chain([
+            "--workspace",
+            "--in-diff",
+            CHANGES_DIFF,
+            "--check",
+            "--jobs",
+            &count,
+        ])
+        .collect();
+    Cmd::new("cargo", &args, Dir::Root).sized(Sizing::Mutants(jobs))
+}
+
+/// The cargo-mutants command that builds every mutant of the GPU workspace's lines
+/// [`GPU_CHANGES_DIFF`](crate::workspace::GPU_CHANGES_DIFF) holds (each path from that
+/// workspace's root) and tests none (`--check`), in place, as [`apart_mutants_command`]
+/// mutates it, its report in [`GPU_CHECKED_OUT`](crate::workspace::GPU_CHECKED_OUT).
+#[must_use]
+pub(crate) fn gpu_changes_check_command() -> Cmd {
+    let args = mutants_args_to(crate::workspace::GPU_CHECKED_OUT);
+    let args: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|&arg| arg != "--gitignore=true")
+        .chain(ApartWorkspace::Gpu.manifest_args().iter().copied())
+        .chain([
+            "--in-place",
+            "--in-diff",
+            crate::workspace::GPU_CHANGES_DIFF,
+            "--check",
+        ])
+        .collect();
+    Cmd::new("cargo", &args, Dir::Root).sized(Sizing::Mutants(NonZeroUsize::MIN))
+}
+
 /// The cargo-mutants command of [`Mode::Full`]: every mutant of the workspace in `jobs` jobs.
 ///
 /// With a `shard`, only its mutants (cargo-mutants' `--shard <index>/<count>`, mutant `i` on
@@ -3115,7 +3181,9 @@ pub fn check_steps(mode: Mode) -> Vec<Step> {
 /// They are every static gate of either mode ([`Action::is_static_gate`]): those of the full
 /// check, taken from its steps in their order, then those only the default check runs (the
 /// review of unviable mutants against cargo-mutants' list), so that a gate added to either
-/// check is among them by construction.
+/// check is among them by construction; then the review of the changed lines' unviable
+/// mutants ([`Action::UnviableOfChangedLines`]), which neither check runs, each of them
+/// building those mutants in its own mutation run, which its unviable gate reads.
 #[must_use]
 pub fn gates_steps() -> Vec<Step> {
     let jobs = NonZeroUsize::MIN;
@@ -3130,6 +3198,11 @@ pub fn gates_steps() -> Vec<Step> {
                 .chain(only_changes)
                 .filter(|step| step.action.is_static_gate()),
         )
+        .chain([Step {
+            name: "Rust unviable mutants of the changed lines reviewed, each built, none tested"
+                .to_owned(),
+            action: Action::UnviableOfChangedLines,
+        }])
         .collect()
 }
 

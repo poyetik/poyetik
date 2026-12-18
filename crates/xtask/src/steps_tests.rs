@@ -1614,6 +1614,7 @@ const fn carries_its_problems_alone(action: &Action) -> bool {
         | Action::LibraryLintsGate
         | Action::UnviableGate(_)
         | Action::UnviableReviewsCurrent
+        | Action::UnviableOfChangedLines
         | Action::ShardsUnviableGate(_)
         | Action::VersionGate
         | Action::VocabularyGate
@@ -3505,6 +3506,15 @@ fn reports_every_failure_of_independent_gates() {
 }
 
 #[test]
+fn runs_the_review_of_the_changed_lines_unviable_mutants_last_of_the_gates() {
+    assert_eq!(
+        crate::gates_steps().last().map(|step| &step.action),
+        Some(&Action::UnviableOfChangedLines),
+        "the changed lines' unviable mutants last"
+    );
+}
+
+#[test]
 fn runs_the_static_gates_of_the_full_check_alone() {
     let full = check_steps(Mode::Full {
         jobs: NonZeroUsize::MIN,
@@ -3572,14 +3582,21 @@ fn runs_the_static_gates_of_the_full_check_alone() {
             "Stryker configurations hide no mutant",
             "Each package's check runs exactly the scripts the checks time",
             "Rust unviable mutant reviews all current",
+            "Rust unviable mutants of the changed lines reviewed, each built, none tested",
         ],
         "the preflight, the static gates in the order of the full check, then those only the \
-         default check runs"
+         default check runs, then the review of the changed lines' unviable mutants, which \
+         neither check runs as a step of its own"
     );
     let changes = check_steps(Mode::Changes {
         jobs: NonZeroUsize::MIN,
     });
-    let rest: Vec<&Step> = gates.iter().skip(1).collect();
+    // The preflight first, the review of the changed lines' unviable mutants last.
+    let rest: Vec<&Step> = gates
+        .iter()
+        .skip(1)
+        .take(gates.len().saturating_sub(2))
+        .collect();
     let only_changes = changes
         .iter()
         .filter(|step| step.action.is_static_gate() && !full.contains(step));
@@ -4460,5 +4477,77 @@ fn tests_the_copies_the_gpu_workspace_patches_in_and_no_other() {
         super::gpu_copies(&crate::vendored::VENDORED_CRATES),
         ["--package", "wgpu-hal"],
         "the one copy of today's list the GPU workspace patches in"
+    );
+}
+
+#[test]
+fn tells_a_preflight_of_the_mutants_its_command_starts_and_keeps_it_told() {
+    let preflight = |mutation| Step {
+        name: "Tools and platform".to_owned(),
+        action: Action::Preflight(crate::Preflight::every(), mutation),
+    };
+    let gate = Step {
+        name: "No mutant left in place in the GPU workspace".to_owned(),
+        action: Action::MutantLeftGate,
+    };
+    let built = Step {
+        name: "Rust unviable mutants of the changed lines reviewed, each built, none tested"
+            .to_owned(),
+        action: Action::UnviableOfChangedLines,
+    };
+    for (steps, told, case) in [
+        (
+            vec![preflight(crate::MutationRun::Absent), gate.clone()],
+            crate::MutationRun::Absent,
+            "none started",
+        ),
+        (
+            vec![preflight(crate::MutationRun::Absent), gate.clone(), built],
+            crate::MutationRun::Starts,
+            "one started",
+        ),
+        (
+            vec![preflight(crate::MutationRun::Starts), gate],
+            crate::MutationRun::Starts,
+            "told by steps chosen later",
+        ),
+    ] {
+        assert_eq!(
+            crate::mutation_preflighted(&steps)
+                .first()
+                .map(|step| step.action.clone()),
+            Some(Action::Preflight(crate::Preflight::every(), told)),
+            "{case}"
+        );
+    }
+}
+
+/// The commands that build the changed lines' mutants, each its exact line, written out
+/// (`--check`: built, none tested), so that a command building other mutants, testing them
+/// or writing elsewhere fails here.
+#[test]
+fn builds_the_changed_lines_mutants_with_exactly_these_commands() {
+    let shared = "--cap-lints=true --cargo-arg=--locked \
+                  --cargo-arg=--config=profile.test.debug=false \
+                  --cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \
+                  \"--as=4294967296\"] --test-tool=nextest \
+                  --cargo-test-arg=--max-fail=1:immediate --cargo-test-arg=--no-tests=warn";
+    assert_eq!(
+        crate::steps::changes_check_command(FAKE_JOBS).line(),
+        format!(
+            "cargo mutants --no-config --output=mutants.out-check {} --workspace --in-diff \
+             target/xtask/changes.diff --check --jobs 3",
+            shared.replacen("--cap-lints=true", "--cap-lints=true --gitignore=true", 1)
+        ),
+        "the root's, in its jobs"
+    );
+    assert_eq!(
+        crate::steps::gpu_changes_check_command().line(),
+        format!(
+            "cargo mutants --no-config --output=mutants.out-check/gpu {shared} --manifest-path \
+             crates/visual-gpu/Cargo.toml --in-place --in-diff target/xtask/changes-gpu.diff \
+             --check"
+        ),
+        "the GPU workspace's, in place"
     );
 }

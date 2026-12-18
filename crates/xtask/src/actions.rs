@@ -1757,10 +1757,7 @@ pub(crate) fn run_action(
         Action::TypeScriptReportsGate(package) => typescript_reports(runner, *package),
         Action::TypeScriptCoverageGate(package) => typescript_coverage(runner, *package),
         Action::TypeScriptMutationGate { package, extent } => {
-            let disabled = disabled_mutants(runner)?;
-            let [_, mutation] = package.reports();
-            let report = read_file(runner, &format!("{mutation}/mutation.json"))?;
-            ts_mutation_gate(package.dir, &report, &disabled, *extent)
+            typescript_mutation(runner, *package, *extent)
         }
         Action::TypeScriptScopeGate(package) => scope(runner, *package, Mutated::Yes),
         Action::StrykerConfigGate => stryker_configs(runner),
@@ -1785,11 +1782,29 @@ pub(crate) fn run_action(
             unviable_gate(&report, *extent, &read_file(runner, UNVIABLE_REVIEWED)?)
         }
         Action::UnviableReviewsCurrent => unviable_reviews(runner),
+        Action::UnviableOfChangedLines => crate::changes::unviable_of_changed_lines(runner, out),
         Action::ShardsUnviableGate(reports) => shards_unviable(runner, reports),
         Action::SplitReportsGate(package, reports) => split_reports(runner, *package, reports),
         Action::SplitScopeGate(package, reports) => split_scope(runner, *package, reports),
         Action::PartsGate => parts_of_the_full_check(&full_parts(), &PLATFORM_PARTS),
     }
+}
+
+/// Requires every mutant of the mutation report of `package` to be killed after a run of
+/// `extent` ([`ts_mutation_gate`]), its disabled mutants read from the sources.
+///
+/// # Errors
+///
+/// Returns why the disabled mutants or the report cannot be read, or the gate's refusal.
+fn typescript_mutation(
+    runner: &mut dyn Runner,
+    package: Package,
+    extent: Extent,
+) -> Result<(), Failure> {
+    let disabled = disabled_mutants(runner)?;
+    let [_, mutation] = package.reports();
+    let report = read_file(runner, &format!("{mutation}/mutation.json"))?;
+    ts_mutation_gate(package.dir, &report, &disabled, extent)
 }
 
 /// Empties a directory through `runner`, naming it when it cannot.

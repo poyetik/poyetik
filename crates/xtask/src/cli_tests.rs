@@ -1439,7 +1439,8 @@ fn refuses_a_shared_target_to_the_commands_that_start_cargo_mutants_alone() {
     // a mutant under it, one that runs every step whatever fails included; every other
     // command runs with it. A row per action that starts cargo-mutants: the root's mutants
     // of the changes (`check`), of a crate, a file, the changed lines and a shard, the GPU
-    // workspace's and the corpus's (`mutation-visual`, a GPU crate).
+    // workspace's and the corpus's (`mutation-visual`, a GPU crate), and the changed lines'
+    // mutants built and none tested (`--gates`, `--light`).
     let refusal = "CARGO_TARGET_DIR is set, which makes the jobs of cargo-mutants, each in its \
                    own copy of the tree, build into one shared target, so that a job can test \
                    another job's build and report a mutant missed or caught wrongly: unset it";
@@ -1452,7 +1453,8 @@ fn refuses_a_shared_target_to_the_commands_that_start_cargo_mutants_alone() {
         (&["mutants", "crates/xtask/src/lib.rs"][..], true),
         (&["mutants", "--changed", "dsp/block-2"][..], true),
         (&["mutants", "visual-gpu"][..], true),
-        (&["check", "--gates"][..], false),
+        (&["check", "--gates"][..], true),
+        (&["check", "--light"][..], true),
         (&["check", "--full", "--part", "miri"][..], false),
         (&["mutants", "apps/roadmap"][..], false),
     ] {
@@ -1865,6 +1867,21 @@ fn light_said_in_order(said: &str) {
     assert!(order.is_sorted(), "{order:?}: {said}");
 }
 
+/// Asserts that the light check `fake` ran tested no mutant: the unviable reviews' gate
+/// only lists them, the changed lines' are only built, and no Stryker run.
+fn only_built(fake: &Fake) {
+    assert_eq!(
+        fake.ran
+            .iter()
+            .filter(|line| (line.starts_with("cargo mutants")
+                && !line.ends_with(" --list --workspace"))
+                || line.contains("stryker run"))
+            .collect::<Vec<_>>(),
+        [&crate::steps::changes_check_command(crate::tests::FAKE_JOBS).line()],
+        "no mutant tested"
+    );
+}
+
 #[test]
 fn runs_the_light_check_of_what_the_changes_reach() {
     let core = "crates/audio-core/src/lib.rs";
@@ -1892,13 +1909,7 @@ fn runs_the_light_check_of_what_the_changes_reach() {
         "the reached crates' tests: {:?}",
         fake.ran
     );
-    assert!(
-        fake.ran
-            .iter()
-            .all(|line| !line.starts_with("cargo mutants") && !line.contains("stryker run")),
-        "no mutation run: {:?}",
-        fake.ran
-    );
+    only_built(&fake);
 }
 
 /// What the fake ran for `check --light` on a diff changing `path`, once it succeeded.
@@ -2003,13 +2014,7 @@ fn checks_a_push_then_runs_the_light_check_of_what_it_reaches() {
         "the reached crates' tests: {:?}",
         fake.ran
     );
-    assert!(
-        fake.ran
-            .iter()
-            .all(|line| !line.starts_with("cargo mutants") && !line.contains("stryker run")),
-        "no mutation run (the unviable reviews' gate only lists the mutants): {:?}",
-        fake.ran
-    );
+    only_built(&fake);
     assert!(said.contains("✔ all "), "then every check: {said}");
     light_said_in_order(&said);
     let mut dirty = passing();
@@ -2859,7 +2864,8 @@ fn runs_the_static_gates_whatever_fails() {
             "JavaScript licenses: cannot list licenses: cannot run `pnpm licenses list --json \
              --recursive`: not found"
         ) && said.contains(&format!(
-            "▶ [{n}/{n}] Rust unviable mutant reviews all current\n",
+            "▶ [{n}/{n}] Rust unviable mutants of the changed lines reviewed, each built, none \
+             tested\n",
             n = gates.len()
         )),
         "the failure said, and the gates after it run: {said}"
@@ -2867,10 +2873,13 @@ fn runs_the_static_gates_whatever_fails() {
     assert!(
         !fake.ran.iter().any(|line| (line.starts_with("cargo test")
             && !line.contains(" --no-run "))
-            || (line.starts_with("cargo mutants") && !line.ends_with(" --list --workspace"))
+            || (line.starts_with("cargo mutants")
+                && !line.ends_with(" --list --workspace")
+                && *line != crate::steps::changes_check_command(crate::tests::FAKE_JOBS).line())
             || line.starts_with("pnpm run")),
-        "no test run (the loaded-files gate only builds them), no mutant (the review of \
-         unviable mutants only lists them), no package check: {:?}",
+        "no test run (the loaded-files gate only builds them), no mutant tested (the review of \
+         unviable mutants only lists them, the changed lines' only builds them), no package \
+         check: {:?}",
         fake.ran
     );
     let mut listed = Vec::new();

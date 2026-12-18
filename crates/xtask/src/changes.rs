@@ -7,8 +7,8 @@ use std::io::Write;
 
 use crate::{
     actions::{
-        apart_mutants, crates_metadata, git_output, list_tracked, mutants_with_doc_tests,
-        read_file, say,
+        apart_mutants, crates_metadata, fresh, from_the_root, git_output, list_tracked,
+        mutants_with_doc_tests, read_file, say, unviable_file,
     },
     cli::{Revision, file_at},
     licenses::{license_commands, license_gate, shipped_exceptions_gate},
@@ -19,11 +19,12 @@ use crate::{
         usable_proof,
     },
     release::CARGO_TOML,
+    reviews::unviable_gate,
     runner::Runner,
     rust_source::RustSource,
     steps::{
-        Cmd, Dir, Failure, NativePart, all_of, changes_list_command, changes_mutants_command,
-        safe_message, tested_mutants_command,
+        Cmd, Dir, Failure, NativePart, all_of, changes_check_command, changes_list_command,
+        changes_mutants_command, gpu_changes_check_command, safe_message, tested_mutants_command,
     },
     supply_chain::PNPM_SETTINGS_FILES,
     supply_chain::PNPM_WORKSPACE,
@@ -31,8 +32,9 @@ use crate::{
     test_code::{in_crate, under_root},
     unsafety::test_declarations,
     workspace::{
-        ApartWorkspace, CHANGES_DIFF, CargoWorkspace, CrateRole, MAIN_BASES, MUTATION_BASES,
-        RUST_CRATES, RustCrate, code_sources, package_jsons,
+        ApartWorkspace, CHANGES_DIFF, CHECKED_OUT, CargoWorkspace, CrateRole, Extent,
+        GPU_CHANGES_DIFF, GPU_CHECKED_OUT, GPU_WORKSPACE, MAIN_BASES, MUTATION_BASES, RUST_CRATES,
+        RustCrate, UNVIABLE_REVIEWED, code_sources, mutation_jobs, package_jsons,
     },
 };
 
@@ -1890,6 +1892,173 @@ pub(crate) fn rust_mutants_of_changed_lines(
         apart_mutants(runner, out, workspace, &[])?;
     }
     Ok(())
+}
+
+/// Builds every mutant of the Rust lines changed since the merge base of
+/// [`MUTATION_BASES`], testing none, and refuses each unviable one `mutants-unviable.txt`
+/// does not review ([`Action::UnviableOfChangedLines`](crate::steps::Action::UnviableOfChangedLines)).
+///
+/// The lines are those [`rust_mutants_of_changed_lines`] mutates, never widened: the changes
+/// of the tracked files, committed or not, and every new Rust file git does not ignore. The
+/// root's are built in [`mutation_jobs`] jobs ([`changes_check_command`]), the GPU
+/// workspace's in place ([`gpu_changes_check_command`]), each path from its root
+/// ([`within`]); each report is read as a partial run's ([`unviable_file`]), the GPU's paths
+/// from the repository's root ([`from_the_root`]), then given to [`unviable_gate`]. A mutant
+/// the full check would find unviable is found unviable here (the same arguments, the same
+/// tree), so a review missing from a commit is refused before its pull request: what only
+/// the default and full checks proved, after their mutation runs. A stale review stays theirs
+/// to refuse, the pass seeing the changed lines alone.
+///
+/// # Errors
+///
+/// Returns why the changes cannot be read or written, why a pass failed, or the gate's
+/// refusal.
+pub(crate) fn unviable_of_changed_lines(
+    runner: &mut dyn Runner,
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
+    shown_whole(runner)?;
+    let (base, against) = mutation_base(runner)?;
+    let measured = format!("{base} (merge base with {against})");
+    let new = new_rust_files(runner)?;
+    let tracked = changed_since(runner, &base)?;
+    let files = (tracked.as_slice(), new.as_slice());
+    let (root, apart): (Vec<RustCrate>, Vec<RustCrate>) = RUST_CRATES
+        .into_iter()
+        .partition(|krate| krate.workspace == CargoWorkspace::Root);
+    let root_diff = mutated_diff(runner, out, &base, files, Vec::new(), Vec::new(), &apart)?;
+    let gpu_diff = within(
+        GPU_WORKSPACE,
+        &mutated_diff(runner, out, &base, files, Vec::new(), Vec::new(), &root)?,
+    )?;
+    fresh(runner, CHECKED_OUT)?;
+    if root_diff.is_empty() && gpu_diff.is_empty() {
+        return say(
+            out,
+            &format!("  no Rust line changed since {measured}: no mutant to build"),
+        );
+    }
+    say(
+        out,
+        &format!("  the Rust lines changed since {measured}: each mutant built, none tested"),
+    )?;
+    let mut report = String::new();
+    if !root_diff.is_empty() {
+        write_diff(runner, CHANGES_DIFF, &root_diff)?;
+        let check = changes_check_command(mutation_jobs(runner.parallelism()));
+        runner
+            .run(&check)
+            .map_err(|failure| Failure::from(failure.to_string()))?;
+        report.push_str(&unviable_file(
+            runner,
+            &format!("{CHECKED_OUT}/mutants.out/unviable.txt"),
+            Extent::Partial,
+        )?);
+    }
+    if !gpu_diff.is_empty() {
+        write_diff(runner, GPU_CHANGES_DIFF, &gpu_diff)?;
+        runner
+            .run(&gpu_changes_check_command())
+            .map_err(|failure| Failure::from(failure.to_string()))?;
+        report.push_str(&from_the_root(
+            ApartWorkspace::Gpu,
+            &unviable_file(
+                runner,
+                &format!("{GPU_CHECKED_OUT}/mutants.out/unviable.txt"),
+                Extent::Partial,
+            )?,
+        ));
+    }
+    unviable_gate(
+        &report,
+        Extent::Partial,
+        &read_file(runner, UNVIABLE_REVIEWED)?,
+    )
+}
+
+/// Writes `diff` to `path` through `runner`, naming the file when it cannot.
+fn write_diff(runner: &mut dyn Runner, path: &str, diff: &str) -> Result<(), Failure> {
+    runner
+        .write(path, diff)
+        .map_err(|error| Failure::from(format!("cannot write {path}: {error}")))
+}
+
+/// The sections of `diff`, a diff git wrote from the repository's root, of the files below
+/// `dir`, with each of their paths from `dir`, as cargo-mutants of the workspace at `dir`
+/// reads them; the sections of every other file (one of no crate of that workspace, which
+/// the root's cargo-mutants takes or no crate holds) left out.
+///
+/// Only the header of each file's section is read, from its `diff --git` line to its
+/// first hunk (`@@`), so that a changed line reading like a path is never rewritten.
+///
+/// # Errors
+///
+/// Returns the first path of a kept section's header that is not below `dir` (a file
+/// moved across it).
+pub(crate) fn within(dir: &str, diff: &str) -> Result<String, Failure> {
+    let mut written = String::with_capacity(diff.len());
+    let (mut header, mut kept) = (false, false);
+    for line in diff.split_inclusive('\n') {
+        if line.starts_with("diff --git ") {
+            header = true;
+            kept = names_below(dir, line);
+        } else if line.starts_with("@@") {
+            header = false;
+        }
+        if !kept {
+            continue;
+        }
+        let rewritten = if header {
+            from_dir(dir, line)?
+        } else {
+            line.to_owned()
+        };
+        written.push_str(&rewritten);
+    }
+    Ok(written)
+}
+
+/// Whether the `diff --git` line `line` names a path below `dir` (`a/<path>`, `b/<path>`).
+fn names_below(dir: &str, line: &str) -> bool {
+    line.split(' ').any(|word| {
+        word.strip_prefix("a/")
+            .or_else(|| word.strip_prefix("b/"))
+            .and_then(|path| path.strip_prefix(dir))
+            .is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
+/// A line of a diff's header with each of its paths (`a/<path>`, `b/<path>`) from `dir`:
+/// unchanged when it names none (a mode, an index, `/dev/null`).
+///
+/// # Errors
+///
+/// Returns a path of the line that is not below `dir`.
+fn from_dir(dir: &str, line: &str) -> Result<String, Failure> {
+    let words: Vec<&str> = line.split(' ').collect();
+    let mut rewritten: Vec<String> = Vec::with_capacity(words.len());
+    let named =
+        line.starts_with("diff --git ") || line.starts_with("--- ") || line.starts_with("+++ ");
+    for word in words {
+        let path = word.strip_prefix("a/").or_else(|| word.strip_prefix("b/"));
+        match path {
+            Some(path) if named => {
+                let side = word.get(..2).unwrap_or_default();
+                let Some(inside) = path
+                    .strip_prefix(dir)
+                    .and_then(|rest| rest.strip_prefix('/'))
+                else {
+                    return Err(Failure::from(safe_message(&format!(
+                        "a diff of {dir} names a file outside it: {}",
+                        line.trim_end()
+                    ))));
+                };
+                rewritten.push(format!("{side}{inside}"));
+            }
+            _ => rewritten.push(word.to_owned()),
+        }
+    }
+    Ok(rewritten.join(" "))
 }
 
 /// The crates of every workspace but the root's: cargo-mutants of the root's workspace

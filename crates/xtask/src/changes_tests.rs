@@ -5211,3 +5211,296 @@ fn voids_a_proof_record_of_the_wgsl_tools_when_their_copy_changed_since() {
         "changed since the record: no longer proven, its workspace mutated whole"
     );
 }
+
+/// The step of `cargo xtask check --gates` and of the light check that builds the changed
+/// lines' mutants, testing none.
+fn unviable_of_changed_lines_step() -> Vec<Step> {
+    vec![Step {
+        name: "step".to_owned(),
+        action: crate::steps::Action::UnviableOfChangedLines,
+    }]
+}
+
+/// The fake with a change of the root's `crates/visual-core/src/image.rs` and of the GPU
+/// workspace's `src/lib.rs`, whose builds found `root` and `gpu` unviable.
+fn changed_in_both(root: &str, gpu: &str) -> Fake {
+    let mut fake = passing();
+    let _changes = fake.files.insert(
+        format!("capture {}", CHANGES.0),
+        format!(
+            "{}{}",
+            one_line_change("crates/visual-core/src/image.rs"),
+            one_line_change("crates/visual-gpu/src/lib.rs")
+        ),
+    );
+    for (path, text) in [
+        (
+            format!("{}/mutants.out/unviable.txt", crate::workspace::CHECKED_OUT),
+            root,
+        ),
+        (
+            format!(
+                "{}/mutants.out/unviable.txt",
+                crate::workspace::GPU_CHECKED_OUT
+            ),
+            gpu,
+        ),
+    ] {
+        let _report = fake.files.insert(path, text.to_owned());
+    }
+    fake
+}
+
+#[test]
+fn builds_the_changed_lines_mutants_of_both_workspaces_and_refuses_an_unreviewed_one() {
+    let reviewed_root =
+        "crates/visual-core/src/image.rs:3:5: replace f -> T with Default::default()\n";
+    let unreviewed_gpu = "src/lib.rs:1:1: replace f -> T with Default::default()\n";
+    let mut fake = changed_in_both(reviewed_root, unreviewed_gpu);
+    let mut out = Vec::new();
+    assert_eq!(
+        run_steps(&unviable_of_changed_lines_step(), &mut fake, &mut out),
+        Err(crate::Failure::from(
+            "step: unviable mutants must be reviewed in mutants-unviable.txt: not reviewed: \
+             crates/visual-gpu/src/lib.rs: replace f -> T with Default::default()"
+                .to_owned()
+        )),
+        "the GPU workspace's mutant, named from the root, refused"
+    );
+    let root = crate::steps::changes_check_command(FAKE_JOBS).line();
+    let gpu = crate::steps::gpu_changes_check_command().line();
+    let fresh = format!("fresh {}", crate::workspace::CHECKED_OUT);
+    let at = |line: &str| fake.ran.iter().position(|ran| ran == line);
+    assert!(
+        at(&fresh) < at(&root) && at(&root) < at(&gpu) && at(&fresh).is_some(),
+        "the reports emptied, then the root's lines built in half the threads, then the GPU's: \
+         {:?}",
+        fake.ran
+    );
+    assert_eq!(
+        (
+            fake.files.get(CHANGES_DIFF).map(String::as_str),
+            fake.files
+                .get(crate::workspace::GPU_CHANGES_DIFF)
+                .map(String::as_str)
+        ),
+        (
+            Some(one_line_change("crates/visual-core/src/image.rs").as_str()),
+            Some(one_line_change("src/lib.rs").as_str())
+        ),
+        "each workspace's lines, each path from its root"
+    );
+    let said = String::from_utf8(out).expect("UTF-8");
+    assert!(
+        said.contains(
+            "  the Rust lines changed since abc1230000000000000000000000000000000000 (merge \
+             base with @{upstream}): each mutant built, none tested\n"
+        ),
+        "what it builds said: {said}"
+    );
+    // Reviewed, it passes.
+    let mut reviewed = changed_in_both(reviewed_root, unreviewed_gpu);
+    let register = reviewed
+        .files
+        .get_mut(crate::UNVIABLE_REVIEWED)
+        .expect("the register");
+    register.push_str(
+        "crates/visual-gpu/src/lib.rs: replace f -> T with Default::default() -- T has no \
+         Default; killed by traces_a_point_of_its_image\n",
+    );
+    assert_eq!(
+        run_steps(
+            &unviable_of_changed_lines_step(),
+            &mut reviewed,
+            &mut Vec::new()
+        ),
+        Ok(()),
+        "every unviable mutant reviewed"
+    );
+}
+
+#[test]
+fn builds_only_the_workspace_whose_lines_changed() {
+    for (path, built, unbuilt) in [
+        (
+            "crates/visual-core/src/image.rs",
+            crate::steps::changes_check_command(FAKE_JOBS).line(),
+            crate::steps::gpu_changes_check_command().line(),
+        ),
+        (
+            "crates/visual-gpu/src/lib.rs",
+            crate::steps::gpu_changes_check_command().line(),
+            crate::steps::changes_check_command(FAKE_JOBS).line(),
+        ),
+    ] {
+        let mut fake = changed_in_both("", "");
+        let _changes = fake
+            .files
+            .insert(format!("capture {}", CHANGES.0), one_line_change(path));
+        assert_eq!(
+            run_steps(
+                &unviable_of_changed_lines_step(),
+                &mut fake,
+                &mut Vec::new()
+            ),
+            Ok(()),
+            "{path}"
+        );
+        assert!(
+            fake.ran.contains(&built) && !fake.ran.contains(&unbuilt),
+            "{path}: only its workspace built: {:?}",
+            fake.ran
+        );
+    }
+}
+
+#[test]
+fn builds_no_mutant_when_no_rust_line_changed() {
+    let mut fake = changed_in_both("", "");
+    let _changes = fake
+        .files
+        .insert(format!("capture {}", CHANGES.0), String::new());
+    let mut out = Vec::new();
+    assert_eq!(
+        run_steps(&unviable_of_changed_lines_step(), &mut fake, &mut out),
+        Ok(())
+    );
+    assert!(
+        !fake
+            .ran
+            .iter()
+            .any(|line| line.starts_with("cargo mutants")),
+        "no build: {:?}",
+        fake.ran
+    );
+    let said = String::from_utf8(out).expect("UTF-8");
+    assert!(
+        said.contains(
+            "\n  no Rust line changed since abc1230000000000000000000000000000000000 (merge base \
+             with @{upstream}): no mutant to build\n"
+        ),
+        "said: {said}"
+    );
+}
+
+#[test]
+fn fails_with_a_build_pass_that_fails() {
+    for pass in [
+        crate::steps::changes_check_command(FAKE_JOBS).line(),
+        crate::steps::gpu_changes_check_command().line(),
+    ] {
+        let mut fake = changed_in_both("", "");
+        fake.refuse = Some(pass.clone());
+        let failed = run_steps(
+            &unviable_of_changed_lines_step(),
+            &mut fake,
+            &mut Vec::new(),
+        );
+        assert_eq!(
+            failed,
+            Err(crate::Failure::from(format!(
+                "step: `{pass}` exited with code 2"
+            ))),
+            "{pass}"
+        );
+    }
+}
+
+#[test]
+fn takes_each_path_of_a_diff_from_its_directory_in_headers_only() {
+    let dir = "crates/visual-gpu";
+    let modified = one_line_change("crates/visual-gpu/src/lib.rs");
+    let added = crate::changes::new_file_diff("crates/visual-gpu/src/new.rs", "fn a() {}\n");
+    // A changed line that reads like a header is kept as it is.
+    let tricky = "diff --git a/crates/visual-gpu/src/x.rs b/crates/visual-gpu/src/x.rs\n--- \
+                  a/crates/visual-gpu/src/x.rs\n+++ b/crates/visual-gpu/src/x.rs\n@@ -1,2 +1,2 \
+                  @@\n--- a/crates/visual-gpu/kept\n+++ b/crates/visual-gpu/kept\n";
+    assert_eq!(
+        crate::changes::within(dir, &format!("{modified}{added}{tricky}")),
+        Ok(format!(
+            "{}{}diff --git a/src/x.rs b/src/x.rs\n--- a/src/x.rs\n+++ b/src/x.rs\n@@ -1,2 +1,2 \
+             @@\n--- a/crates/visual-gpu/kept\n+++ b/crates/visual-gpu/kept\n",
+            one_line_change("src/lib.rs"),
+            crate::changes::new_file_diff("src/new.rs", "fn a() {}\n")
+        ))
+    );
+    assert_eq!(crate::changes::within(dir, ""), Ok(String::new()));
+    // A file of no crate of the workspace (one of no crate at all, or of a folder whose name
+    // only starts like it) is left out, before, between and after the files kept.
+    let core = one_line_change("crates/visual-core/src/lib.rs");
+    let extra = one_line_change("crates/visual-gpu-extra/src/lib.rs");
+    let loose = one_line_change("crates/a/src/b.rs");
+    assert_eq!(
+        crate::changes::within(dir, &format!("{core}{modified}{extra}{added}{loose}")),
+        Ok(format!(
+            "{}{}",
+            one_line_change("src/lib.rs"),
+            crate::changes::new_file_diff("src/new.rs", "fn a() {}\n")
+        )),
+        "the files outside left out"
+    );
+    assert_eq!(
+        crate::changes::within(dir, &format!("{core}{extra}{loose}")),
+        Ok(String::new()),
+        "none below it"
+    );
+    // A file moved across the folder, either way, is refused, its path outside named.
+    for moved in [
+        "diff --git a/crates/visual-gpu/src/x.rs b/crates/visual-core/src/x.rs\n",
+        "diff --git a/crates/visual-core/src/x.rs b/crates/visual-gpu/src/x.rs\n",
+    ] {
+        assert_eq!(
+            crate::changes::within(dir, moved),
+            Err(crate::Failure::from(format!(
+                "a diff of crates/visual-gpu names a file outside it: {}",
+                moved.trim_end()
+            ))),
+            "{moved}"
+        );
+    }
+}
+
+/// The case two reviews found left unreviewed at the end of a block: a `const fn` whose
+/// return type has no `Default`, whose replacement by `Default::default()` cannot compile,
+/// reported unviable by the build of the changed lines as cargo-mutants writes it. Refused
+/// by the step that builds them, so that the commit that creates it cannot leave the full
+/// check red; reviewed, accepted.
+#[test]
+fn refuses_a_const_fn_s_default_replacement_until_it_is_reviewed() {
+    let mutant = "crates/visual-core/src/image.rs: replace Budget::of -> Self with \
+                  Default::default()";
+    let report = "crates/visual-core/src/image.rs:78:9: replace Budget::of -> Self with \
+                  Default::default()\n";
+    let mut fake = changed_in_both(report, "");
+    assert_eq!(
+        run_steps(
+            &unviable_of_changed_lines_step(),
+            &mut fake,
+            &mut Vec::new()
+        ),
+        Err(crate::Failure::from(format!(
+            "step: unviable mutants must be reviewed in mutants-unviable.txt: not reviewed: \
+             {mutant}"
+        ))),
+        "unreviewed"
+    );
+    let review = format!(
+        "{mutant} -- Budget::of is a const fn, where Default::default() cannot be called, and \
+         Budget has no Default; a wrong budget is killed by traces_a_point_of_its_image\n"
+    );
+    let mut reviewed = changed_in_both(report, "");
+    reviewed
+        .files
+        .get_mut(crate::UNVIABLE_REVIEWED)
+        .expect("the register")
+        .push_str(&review);
+    assert_eq!(
+        run_steps(
+            &unviable_of_changed_lines_step(),
+            &mut reviewed,
+            &mut Vec::new()
+        ),
+        Ok(()),
+        "reviewed"
+    );
+}

@@ -2824,7 +2824,9 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::TypeScriptCoverageGate(_) => &["ts_coverage_gate", "scope_gate"],
         Action::UnsafeGate => &["unsafe_gate"],
         Action::LibraryLintsGate => &["library_lints_gate", "no_std_portability_gate"],
-        Action::UnviableGate(_) | Action::ShardsUnviableGate(_) => &["unviable_gate"],
+        Action::UnviableGate(_)
+        | Action::ShardsUnviableGate(_)
+        | Action::UnviableOfChangedLines => &["unviable_gate"],
         Action::UnviableReviewsCurrent => &["unviable_reviews_gate"],
         Action::VersionGate => VERSION_GATES,
         Action::VocabularyGate => &["vocabulary_gate"],
