@@ -1996,6 +1996,10 @@ fn refusal(name: &str) -> String {
     )
 }
 
+/// The refusal of a command whose preflight refuses Windows, run there: every command but
+/// the Windows part, which runs natively ([`Windows`]).
+const OFF_PLATFORM: &str = "this command runs on macOS and Linux: on Windows, run it in WSL2";
+
 /// Checks the platform and the tools the checks need.
 ///
 /// `ask` asks one tool of [`TOOLS`] for its version, and the gate asks each tool `preflight`
@@ -2038,7 +2042,7 @@ pub fn preflight_gate(
     let os = environment.os;
     let mut problems = Vec::new();
     if os == "windows" && preflight.windows == Windows::Refused {
-        problems.push("the checks run on macOS and Linux: on Windows, run them in WSL2".to_owned());
+        problems.push(OFF_PLATFORM.to_owned());
     }
     let required = TOOLS
         .iter()

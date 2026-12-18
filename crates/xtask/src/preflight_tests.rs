@@ -119,7 +119,7 @@ fn checks_the_tools_and_the_platform_first() {
     assert_eq!(
         required(&missing, "22.23.4", TOOLCHAIN, MANIFEST, &crate::Environment { os: "windows", ..CLEAN }),
         found("the checks cannot run here", &[
-            "the checks run on macOS and Linux: on Windows, run them in WSL2".to_owned(),
+            "this command runs on macOS and Linux: on Windows, run it in WSL2".to_owned(),
             "`cargo mutants --version` exited with code 101: error: no such command: `mutants`; to install: cargo install --locked cargo-mutants@27.1.0".to_owned(),
         ]),
         "platform, and a missing tool with its own reason and how to install it"
