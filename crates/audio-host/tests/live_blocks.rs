@@ -1,14 +1,14 @@
-//! The output stage's live commands across engine blocks (#24 step 120): a limiter set
-//! live, a switchable stage switched to protected and back while its crossfade runs, and a
-//! lookahead held pending while the limiter limits then taken at its rest, a need following
-//! the take inside its block, rendered by the safe engine at every engine block a build offers and at 1 frame, in every render format,
-//! at every rate of the matrix. A command of the output stage takes no frame: it acts from
-//! the next block the engine processes, so a command given between blocks lands on a frame
-//! that depends on the engine block. Each command is therefore given before a frame that
+//! The output stage's live commands across engine blocks (#24 step 120): a limiter set live, a
+//! switchable stage switched to protected and back while its crossfade runs, and a lookahead held
+//! pending while the limiter limits then taken at its rest, a need following the take inside its
+//! block, rendered by the safe engine at every engine block a build offers and at 1 frame, in every
+//! render format, at every rate of the matrix. A command of the output stage takes no frame: it
+//! acts from the next block the engine processes, so a command given between blocks lands on a
+//! frame that depends on the engine block. Each command is therefore given before a frame that
 //! starts a block at every size (a multiple of the largest), where the engine-block law
-//! (`spec/engine-design.md`, decision 2) holds across them: the same bits at every engine
-//! block as in the largest. A host that splits engine blocks into buffers of its own and
-//! gives commands between them is another path, #24 step 225.
+//! (`spec/engine-design.md`, decision 2) holds across them: the same bits at every engine block as
+//! in the largest. A host that splits engine blocks into buffers of its own and gives commands
+//! between them is another path, #24 step 225.
 //!
 //! An integration test, so that no mutant of `audio-core` pays its renders; its cost is
 //! recorded in `crates/xtask/README.md`.
@@ -303,9 +303,10 @@ mod tests {
             "{label}: taken at frame {taken}, after {HELD} and a span before the end, {total}"
         );
         // The restarted sine's first need lands in the same block: it is over the ceiling of
-        // -6 dBTP by its first peak, a quarter of its period after the restart (50 periods a
-        // span, [`frequency`], so a quarter is 1024 / 200 frames, rounded up), and the detector sees it its delay later, so the rest leaves
-        // room for the restart, that quarter and the delay before the block's end.
+        // -6 dBTP by its first peak, a quarter of its period after the restart (50 periods a span,
+        // [`frequency`], so a quarter is 1024 / 200 frames, rounded up), and the detector sees it
+        // its delay later, so the rest leaves room for the restart, that quarter and the delay
+        // before the block's end.
         let quarter = SPAN.div_ceil(200);
         let room = quarter
             .saturating_add(1)

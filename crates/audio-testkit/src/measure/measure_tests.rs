@@ -772,12 +772,12 @@ fn measures_at_the_longest_length() {
 }
 
 /// `sin(π·r/q)`, `r` being `turns` and `q` `period` (above zero), computed apart from the
-/// measurement: `r` reduced modulo `2q` and folded by the sine's symmetries in integers, exactly, to an angle of `[0, π/4]`,
-/// whose sine or cosine `libm` takes. The angle is within three roundings (`π`, the product,
-/// the quotient) of its value, relatively, and on `[0, π/4]` a relative error `e` of the
-/// angle moves the sine and the cosine by at most `e` relatively (`x·cot x` and `x·tan x`
-/// are at most 1 there), so with `libm`'s rounding the result is within `4·2^-53` of
-/// `sin(π·r/q)`, relatively.
+/// measurement: `r` reduced modulo `2q` and folded by the sine's symmetries in integers, exactly,
+/// to an angle of `[0, π/4]`, whose sine or cosine `libm` takes. The angle is within three
+/// roundings (`π`, the product, the quotient) of its value, relatively, and on `[0, π/4]` a
+/// relative error `e` of the angle moves the sine and the cosine by at most `e` relatively (`x·cot
+/// x` and `x·tan x` are at most 1 there), so with `libm`'s rounding the result is within `4·2^-53`
+/// of `sin(π·r/q)`, relatively.
 ///
 /// Its integers stay far below `u32::MAX` at the test's values (`turns` below 2^20, `period`
 /// below 2^17), so their saturating operations are exact.
@@ -1354,8 +1354,13 @@ fn accepts_a_conditioning_of_one_half_and_no_more() {
     // Just above: `Ĝ - 1 = 0.5 + 2^-52` exactly (a difference of two values within a factor
     // 2 of each other is exact, Sterbenz), refused with that conditioning to the bit.
     let above = 1.5_f64 + libm::exp2(-52.0_f64);
-    assert!(
-        matches!(solve(&[sum_of(above)], &[sum_of(3.0_f64)], &[1.0_f64]), Err(MeasureError::Unresolvable { conditioning: refused }) if refused.to_bits() == (0.5_f64 + libm::exp2(-52.0_f64)).to_bits()),
+    // The error compared whole, its conditioning a positive normal number, equal exactly
+    // when its bits are.
+    assert_eq!(
+        solve(&[sum_of(above)], &[sum_of(3.0_f64)], &[1.0_f64]).err(),
+        Some(MeasureError::Unresolvable {
+            conditioning: 0.5_f64 + libm::exp2(-52.0_f64)
+        }),
         "just above"
     );
     // Two coupled unknowns, scaled: `G = [[4, 1], [1, 1]]`, scales 1/2 and 1: `Ĝ = [[1,
@@ -1380,8 +1385,11 @@ fn accepts_a_conditioning_of_one_half_and_no_more() {
     ]
     .map(sum_of);
     let ones = [1.0_f64; 3].map(sum_of);
-    assert!(
-        matches!(solve(&uneven, &ones, &[1.0_f64; 3]), Err(MeasureError::Unresolvable { conditioning: largest }) if largest.to_bits() == 0.6_f64.to_bits()),
+    assert_eq!(
+        solve(&uneven, &ones, &[1.0_f64; 3]).err(),
+        Some(MeasureError::Unresolvable {
+            conditioning: 0.6_f64
+        }),
         "the largest row"
     );
     // Tolerance: a 2 × 2 system with entries below 2 solved in a few roundings: within a few

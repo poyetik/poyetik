@@ -3926,14 +3926,14 @@ fn moves_its_gain_without_a_click_in(
 
 #[test]
 fn moves_its_gain_without_a_click_when_a_setting_changes_live() {
-    // The click measurement of a setting changed live (decision 12): at every rate, in each
-    // format a limiter's output is given in, each pair with one detector in turn, at maxima of
-    // 0.5, 1.5 and 5 ms ([`moves_its_gain_without_a_click_in`]); and a lookahead taken at the limiter's
+    // The click measurement of a setting changed live (decision 12): at every rate, in each format
+    // a limiter's output is given in, each pair with one detector in turn, at maxima of 0.5, 1.5
+    // and 5 ms ([`moves_its_gain_without_a_click_in`]); and a lookahead taken at the limiter's
     // rest, shorter and longer, the longer to the maximum on a frame that needs a reduction
-    // ([`takes_the_maximum_at_rest_on_a_frame_that_needs_one_in`]).
-    // Each pair of a rate and a format with one detector, shifted by one from a rate to the
-    // next, so that each format and each rate meets every detector, at a third of the cost of
-    // crossing all three: the detector moves the latency and the peak's delay, not the bound.
+    // ([`takes_the_maximum_at_rest_on_a_frame_that_needs_one_in`]). Each pair of a rate and a
+    // format with one detector, shifted by one from a rate to the next, so that each format and
+    // each rate meets every detector, at a third of the cost of crossing all three: the detector
+    // moves the latency and the peak's delay, not the bound.
     let mut met = BTreeSet::new();
     for (shift, rate) in rates().into_iter().enumerate() {
         for (index, format) in Format::ALL.into_iter().enumerate() {

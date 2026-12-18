@@ -1744,13 +1744,13 @@ fn keeps_no_value_below_the_least_and_says_where_it_lies() {
 
 #[test]
 fn turns_no_phasor_part_below_two_to_the_minus_55_up_to_the_longest_window() {
-    // The least factors of the limiter's control path (`spec/measurements.md`, "The
-    // true-peak limiter", step 7): every part of every phasor a window of up to the longest
-    // ([`longest_window`], the largest maximum lookahead at the highest rate) turns, its step's included (one step of the window), is
-    // zero or at least `2^-55` in magnitude, the nearest a computed angle comes to a quarter
-    // or a half turn, and neither part of a step is zero; and the least Hann weight of the
-    // longest window `L`, `(1 - cos(2π / (L + 1))) / (L + 1)`, computed apart, is above
-    // `2^-29`.
+    // The least factors of the limiter's control path (`spec/measurements.md`, "The true-peak
+    // limiter", step 7): every part of every phasor a window of up to the longest
+    // ([`longest_window`], the largest maximum lookahead at the highest rate) turns, its step's
+    // included (one step of the window), is zero or at least `2^-55` in magnitude, the nearest a
+    // computed angle comes to a quarter or a half turn, and neither part of a step is zero; and the
+    // least Hann weight of the longest window `L`, `(1 - cos(2π / (L + 1))) / (L + 1)`, computed
+    // apart, is above `2^-29`.
     let least = libm::exp2(-55.0_f64);
     let longest = longest_window();
     for length in 1..=longest {
