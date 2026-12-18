@@ -560,7 +560,8 @@ fn compiles_the_deepest_index_chain_naga_parses_as_its_backend_does() {
     // that no chain of nested indices reaches the depth's limit: the deepest it parses, two
     // levels of its tree an index (finding M05 of the fourth catch-up deep review of the WGSL
     // proof suite), compiled and run by the backend's own compiler; one more refused by naga's
-    // parse.
+    // parse. So #46 step 36 measures this chain, never one at the depth's limit, which naga
+    // refuses before any back end sees it.
     let deepest = (1..=200_usize)
         .take_while(|&count| validate(&index_chain(count)).is_ok())
         .last()
