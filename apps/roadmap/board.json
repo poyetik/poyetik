@@ -1253,7 +1253,7 @@
           "done": true
         },
         {
-          "title": "A preflight per xtask command: each command checks only the tools it starts (a bless needs neither cargo-mutants, cargo-deny, the coverage, Miri nor prlimit), the Vulkan driver included, required only by commands that run GPU code (a mutation run or a bless of targets that run none, and the gates, require it today), each tool tagged with the commands that start it and a gate keeping the tags true, and the least version of each tool the command needs where an option or a mechanism requires it (git 2.32 for GIT_CONFIG_GLOBAL, which keeps the tests from the user's configuration, and so for GIT_CONFIG_COUNT (2.31), which every git command of the checks relies on, older versions ignoring both silently; 2.30 for rev-parse --end-of-options; 2.37.1 (2.35.4 and 2.36.2 on their lines, whose words the test reads) for the test of @poyetik/config that reads a checkout as another owner's (GIT_TEST_ASSUME_DIFFERENT_OWNER, safe.directory = *); git 2.48 and 2.49 refused, whose git help --config lists no setting the family test reads), refused with the version found",
+          "title": "A preflight per xtask command: each command checks only the tools it starts (a bless needs neither cargo-mutants, cargo-deny, the coverage, Miri nor prlimit), the Vulkan driver included, required only by commands that run GPU code (a mutation run or a bless of targets that run none, and the gates, require it today), each tool tagged with the commands that start it and a gate keeping the tags true, and the least version of each tool the command needs where an option or a mechanism requires it (git 2.32 for GIT_CONFIG_GLOBAL, which keeps the tests from the user's configuration, and so for GIT_CONFIG_COUNT (2.31), which every git command of the checks relies on, older versions ignoring both silently; 2.30 for rev-parse --end-of-options; 2.37.1 (2.35.4 and 2.36.2 on their lines, whose words the test reads) for the test of @poyetik/config that reads a checkout as another owner's (GIT_TEST_ASSUME_DIFFERENT_OWNER, safe.directory = *); git 2.48 and 2.49 refused, whose git help --config lists no setting the family test reads), refused with the version found; each preflight's requirements, the tools, the driver, Windows and the mutation run's refusal of CARGO_TARGET_DIR, derived in one function, with no placeholder",
           "done": false
         },
         {
@@ -1892,6 +1892,10 @@
         },
         {
           "title": "`fuzz_targets_gate` holds every fuzz target of the WGSL tools to one shape: decode its input, then one call into a tested function of `wgsl-test` (a hidden `fuzzing` module), so that no assertion, limit or arithmetic of a target lives outside coverage and mutation testing; its failing fixture is a target holding its own oracle, as the `validate` target did before its oracle moved into `wgsl-test`.",
+          "done": false
+        },
+        {
+          "title": "Probe lavapipe's threads under XTASK_JOBS on CI's Linux runner (one WGSL test process while a kernel test runs); then either xtask sets LP_NUM_THREADS to the command's share, an exception to the refused LP_ prefix with a test that it changes no output, or the measured excess is recorded in JOBS_VARIABLE's doc",
           "done": false
         }
       ]

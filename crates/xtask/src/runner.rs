@@ -324,7 +324,10 @@ pub(crate) static CLOCK_ORIGIN: OnceLock<Instant> = OnceLock::new();
 /// commands alone. A tool that reads none of them
 /// sizes itself as its own default has it, under a cap too: llvm-cov's report (its
 /// `-num-threads`, whose default uses every thread, as its documentation states), esbuild
-/// and cargo-deny (not observed). A value it cannot read is refused by the commands that
+/// and cargo-deny (not observed), and on Linux Mesa's software GPU, lavapipe, under the
+/// tests that open a device: Mesa's list of environment variables documents
+/// `LP_NUM_THREADS`, which the preflight refuses, with a default of the number of CPU cores,
+/// not observed for lavapipe's compute (its probe and the cap's decision, #24 step 313). A value it cannot read is refused by the commands that
 /// start tools (`starts_tools` of the commands), and only those.
 pub const JOBS_VARIABLE: &str = "XTASK_JOBS";
 

@@ -1110,7 +1110,9 @@ pub(crate) fn untracked_changes(runner: &mut dyn Runner) -> Result<Vec<String>, 
 /// (`:(exclude)` pathspecs, literal for the files, whose names git would otherwise read as
 /// patterns): so that the diff holds no section of a crate or a file tested whole or of a
 /// crate proven, rather than a second one, none of a copy, and none of a file that is not
-/// Rust, whose bytes may not be text. Every file is shown as text (`--text`),
+/// Rust, whose bytes may not be text. Each copy is excluded whatever `left_out` holds, so
+/// that none reaches the root's diff even when the crate of its workspace is not left out;
+/// where that crate is, the copy's pathspec repeats its own, on purpose. Every file is shown as text (`--text`),
 /// whatever its `diff` or `binary` attribute says, which no gate reads ([`incomplete_diff`]), and every option of
 /// git's that changes which lines it writes or how is given, whatever the user's
 /// configuration or environment says (the context, the algorithm, the prefixes, an empty

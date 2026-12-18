@@ -403,7 +403,12 @@ pub enum Action {
     /// Require the tools the checks use that this names, at the versions they need, on a
     /// supported platform, and a Vulkan driver when this says so ([`preflighted`]), Windows
     /// only where it is accepted (the Windows part's, [`Part::Windows`]): checked first, so
-    /// that a missing tool is named before anything runs.
+    /// that a missing tool is named before anything runs. Its second field says whether a
+    /// step of the same run starts cargo-mutants ([`MutationRun`]), which refuses
+    /// `CARGO_TARGET_DIR`: the preflight step of every command writes
+    /// [`MutationRun::Absent`] until [`mutation_preflighted`] derives it from the run's steps,
+    /// before any of them runs; deriving both fields in one function, with no such
+    /// placeholder, is #24 step 153's.
     Preflight(Preflight, MutationRun),
     /// Require no source of the GPU workspace, which its mutation run mutates in place, to
     /// hold a mutant a stopped run left there (`preflight::mutant_left_gate`): checked right
@@ -1094,9 +1099,10 @@ pub(crate) fn tool_gate(name: &str, program: &'static str, args: &[&str], dir: D
 /// required even where the command starts only some of them (a bless runs neither
 /// cargo-mutants, cargo-deny, the coverage nor Miri): a machine that can bless or mutate can
 /// then also check what it produced. A preflight of only the tools each command starts is
-/// #24 step 153, of which the Vulkan driver is a first slice: each part of the full check,
-/// which CI runs as a job of its own, requires it only when its steps run code of the GPU
-/// workspace ([`preflighted`]).
+/// #24 step 153, of which the full check's parts are a first slice: each part, which CI
+/// runs as a job of its own, requires only the tools its steps run and what those need, and
+/// a Vulkan driver only when one of them runs code on a GPU ([`preflighted`],
+/// [`Action::runs_gpu_code`]).
 pub(crate) fn preflight_step() -> Step {
     Step {
         name: "Tools and platform".to_owned(),
@@ -1876,8 +1882,8 @@ pub const MUTANT_TEST_RUNNER: &str = "--cargo-arg=--config=target.'cfg(target_os
 /// a limit it does without. Of it, 6.8 to 8.0 GiB are resident (LLVM compiling the deepest
 /// shaders): memory used, not only reserved.
 ///
-/// The limit is the smallest whole GiB at least 5% above that passing edge (9,472 MiB and
-/// 5% are 9,946 MiB: 10 GiB). The 5% is chosen, not derived: the two runs gave one figure,
+/// The limit is the smallest whole GiB at least 5% above that passing edge, 10 GiB. The 5%
+/// is chosen, not derived: the two runs gave one figure,
 /// and its spread from run to run is roadmap #24 step 311. A mutant inflating a size within
 /// one test program still fails its allocation, as the root's limit makes it fail. The limit
 /// is each program's, and two programs at it would take more than CI's runner of 16 GB, so
@@ -2967,7 +2973,8 @@ pub(crate) fn roles(mode: Mode) -> Vec<(Role, Step)> {
 }
 
 /// Where the steps of a part come in the default check ([`cheapest_first`]): the gates on
-/// the repository, then the Rust checks, coverage, Miri, the TypeScript packages, and the
+/// the repository, then the Rust checks (on Windows too), coverage, Miri and the fuzzing,
+/// the TypeScript packages, and the
 /// Rust mutation testing, by far the longest, last. `None` for the steps every part frames
 /// itself with and for the preparation, which come where they are needed.
 pub(crate) const fn default_rank(role: Role) -> Option<u8> {
