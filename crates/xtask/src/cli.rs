@@ -195,7 +195,9 @@ fn usage_error(summary: String) -> Failure {
 /// user's, whatever the code (1 for a name it does not know; 1 or 128 for `nope@{upstream}`
 /// or `HEAD@{99999}`, by git's version), and its reason is kept, or said absent when it wrote
 /// none (`--quiet` keeps most quiet). A git stopped by a signal refused nothing: that is a
-/// failure of the work.
+/// failure of the work. Its one gap: a fault of the repository itself after `--git-dir`
+/// answered (a corrupt pack, a ref it cannot read) also exits 128, which this reads as a
+/// refused name, a usage error, git's own line kept beside it.
 ///
 /// # Errors
 ///
