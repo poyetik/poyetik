@@ -2529,8 +2529,8 @@ mod tests {
     /// The bytes a plan keeps for its boxes' parameters are bounded per parameter, all
     /// reserved when it is built: a box of four parameters adds to a plan at most
     /// `DRIVE_STATE` bytes per parameter more than the same box of one (a ramp's state and
-    /// the parameter's value, 128 bytes per parameter in either precision, the manager's
-    /// bound of 2026-11-30), counted on plans of 1 and 16 such boxes, so that the scratch
+    /// the parameter's value, 128 bytes per parameter in either precision, a bound decided
+    /// on 2026-11-30), counted on plans of 1 and 16 such boxes, so that the scratch
     /// the plan shares between them is in both; and driving every parameter of those boxes
     /// through ramps, retargets and steps then uses no heap.
     #[test]
