@@ -433,10 +433,11 @@ fn refuses_an_instance_refusing_its_own_values() {
             Box<dyn BoxInstance<audio_core::Binary32, 16>>,
             16,
         >(&HEARD_KEPT)
-        .err()
-        .map(|law| law.starts_with("in binary64, at 8000 Hz, ")
-            && law.contains("the instance refused its own values, block 0")),
-        Some(true)
+        .err(),
+        Some(String::from(
+            "in binary64, at 8000 Hz, from [-1.0], the instance refused its own values, block 0, \
+             with [-1.0]"
+        ))
     );
 }
 
@@ -547,27 +548,59 @@ fn holds_and_refuses_the_frozen_body_at_every_engine_block_above_the_fine_one() 
     // deep review of the event delivery): the kept box held, the frozen driven event body
     // refused by the moving case at each.
     let frozen = heard::<FROZEN>();
-    for (block, kept, refused) in [
-        (32_usize, laws_at::<32>(&HEARD_KEPT), laws_at::<32>(&frozen)),
-        (64, laws_at::<64>(&HEARD_KEPT), laws_at::<64>(&frozen)),
-        (128, laws_at::<128>(&HEARD_KEPT), laws_at::<128>(&frozen)),
-        (256, laws_at::<256>(&HEARD_KEPT), laws_at::<256>(&frozen)),
-        (512, laws_at::<512>(&HEARD_KEPT), laws_at::<512>(&frozen)),
+    // Each refusal whole: the runner is seeded, so each block's message is fixed.
+    for (block, kept, refused, law) in [
         (
-            1_024,
+            32_usize,
+            laws_at::<32>(&HEARD_KEPT),
+            laws_at::<32>(&frozen),
+            "in binary64, at 8000 Hz, moving, the event bodies write other bits at sample \
+             16: 0x3ff68cdd34000000 steady, 0xbfe2e64598000000 driven, block 0, \
+             moving parameter 0 at frame 16, from [-1.0] to [1.0]",
+        ),
+        (
+            64_usize,
+            laws_at::<64>(&HEARD_KEPT),
+            laws_at::<64>(&frozen),
+            "in binary64, at 8000 Hz, moving, the event bodies write other bits at sample \
+             32: 0x3fe4951d07c00000 steady, 0xbff5b5717c200000 driven, block 0, \
+             moving parameter 0 at frame 32, from [-1.0] to [1.0]",
+        ),
+        (
+            128_usize,
+            laws_at::<128>(&HEARD_KEPT),
+            laws_at::<128>(&frozen),
+            "in binary64, at 8000 Hz, moving, the event bodies write other bits at sample \
+             48: 0x3fe8f7761ac00000 steady, 0xbff38444f2a00000 driven, block 0, \
+             moving parameter 0 at frame 48, from [-1.0] to [1.0]",
+        ),
+        (
+            256_usize,
+            laws_at::<256>(&HEARD_KEPT),
+            laws_at::<256>(&frozen),
+            "in binary64, at 8000 Hz, moving, the event bodies write other bits at sample \
+             176: 0x3f547c7080000000 steady, 0xbffffae0e3e00000 driven, block 0, \
+             moving parameter 0 at frame 176, from [-1.0] to [1.0]",
+        ),
+        (
+            512_usize,
+            laws_at::<512>(&HEARD_KEPT),
+            laws_at::<512>(&frozen),
+            "in binary64, at 8000 Hz, moving, the event bodies write other bits at sample \
+             272: 0x3ffc703f8ca00000 steady, 0xbfcc7e039b000000 driven, block 0, \
+             moving parameter 0 at frame 272, from [-1.0] to [1.0]",
+        ),
+        (
+            1_024_usize,
             laws_at::<1_024>(&HEARD_KEPT),
             laws_at::<1_024>(&frozen),
+            "in binary64, at 8000 Hz, moving, the event bodies write other bits at sample \
+             272: 0x3ffc703f8ca00000 steady, 0xbfcc7e039b000000 driven, block 0, \
+             moving parameter 0 at frame 272, from [-1.0] to [1.0]",
         ),
     ] {
         assert_eq!(kept, Ok(()), "kept at {block} frames");
-        assert_eq!(
-            refused.map_err(|law| law.starts_with(
-                "in binary64, at 8000 Hz, moving, the event \
-                                                   bodies write other bits at sample "
-            )),
-            Err(true),
-            "frozen at {block} frames"
-        );
+        assert_eq!(refused, Err(String::from(law)), "frozen at {block} frames");
     }
     // At the fine block itself, the values move only at a block's start, which held values
     // already show: the frozen body passes there, as it would without the moving case.

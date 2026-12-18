@@ -568,6 +568,12 @@ fn reads_a_draft_s_values_once_to_binary64() {
             "1.00000000000000011102230246251565404236316680908203126",
             0x3ff0_0000_0000_0001,
         ),
+        // 1 + 3 * 2^-53, written exactly, the tie between 1 + 2^-52 (odd) and 1 + 2^-51
+        // (even): up, so that a reader rounding a fraction's exact tie down is refused.
+        (
+            "1.00000000000000033306690738754696212708950042724609375",
+            0x3ff0_0000_0000_0002,
+        ),
         // Either side of 2^-1075, the tie between 0 and the least subnormal, whose exact
         // decimal begins 2.47032822920623272: below it, 0; above it, 2^-1074.
         ("2.4703282292062327e-324", 0),

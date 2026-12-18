@@ -1100,6 +1100,25 @@ impl Create<0> for Chatty {
     }
 }
 
+/// A box type answering each event it receives with one event, as it declares, and sending
+/// none of its own: it needs an event outlet too.
+#[derive(Debug)]
+struct Answering;
+
+impl<S: Sample, const N: usize> Object<S, N> for Answering {
+    fn process(&mut self, _inputs: &[Block<S, N>], _outputs: &mut [Block<S, N>]) {}
+}
+
+impl Create<0> for Answering {
+    const BOX_MODE: audio_core::BoxMode = audio_core::BoxMode::LiveCapable;
+    const EVENTS_PER_EVENT: u16 = 1;
+    const PARAMS: &'static [ParamSpec; 0] = &[];
+
+    fn create<S: Sample, const N: usize>(_: SampleRate, _: Values<0>) -> impl Driven<S, N, 0> {
+        Self
+    }
+}
+
 /// An event outlet.
 static EVENT_OUT: [PortSpec; 1] = [PortSpec {
     name: Cow::Borrowed("events"),
@@ -1134,4 +1153,28 @@ fn refuses_a_declaration_of_sends_without_an_event_outlet() {
         AlgorithmVersion::FIRST,
     );
     assert_eq!(check_description(&sending), Ok(()), "an event outlet");
+    // Each declaration alone: one sent per event received, none of its own.
+    let answering = |outlets: &'static [PortSpec]| {
+        ObjectSpec::new::<Answering, 0>(
+            "answering~",
+            "answers each event it receives",
+            &[IN],
+            outlets,
+            &[],
+            AlgorithmVersion::FIRST,
+        )
+    };
+    assert_eq!(
+        check_description(&answering(&[OUT])),
+        Err(String::from(
+            "it declares 1 events sent per event received and 0 of its own a frame, but has no \
+             event outlet"
+        )),
+        "sends declared per event received"
+    );
+    assert_eq!(
+        check_description(&answering(&EVENT_OUT)),
+        Ok(()),
+        "sends declared per event received, through an event outlet"
+    );
 }

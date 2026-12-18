@@ -4743,38 +4743,53 @@ fn export_command_reports_errors() {
 
 #[test]
 fn export_leaves_out_and_the_files_written_before_an_invalid_case() {
-    // Its doc's promise: a case refused when it is prepared leaves `out` and the WAV files
-    // written before it, every format of each case before it. `a` sorts before `b`, whose
-    // case file is invalid: `out` and `a`'s files stay, and nothing of `b`'s is written.
-    let mut memory = Memory::with(&[
-        ("conf/cases/a.json", SINE),
-        ("conf/patches/a.json", PATCH),
-        ("conf/cases/b.json", "{}"),
-        ("conf/patches/b.json", PATCH),
-    ]);
-    assert_eq!(
-        run_with(&mut memory, &["export", "conf", "out"]).0,
-        Err(
-            "conf/cases/b.json: invalid case: missing field `sample_rate` at line 1 column 2"
-                .to_owned()
-        )
-    );
-    assert_eq!(memory.dirs, vec![PathBuf::from("out")], "out is left");
-    let left: Vec<String> = memory
-        .files
-        .keys()
-        .filter(|path| path.starts_with("out"))
-        .map(|path| path.display().to_string())
-        .collect();
-    assert_eq!(
-        left,
-        [
-            "out/a.binary32.wav",
-            "out/a.binary64-as-binary32.wav",
-            "out/a.binary64.wav",
-        ],
-        "every format of the case before it, nothing of its own"
-    );
+    // Its doc's promise: a case refused when it is prepared, by its case file or by its
+    // patch, leaves `out` and the WAV files of the cases before it. `a` sorts before `b`,
+    // invalid by one or the other: `out` and `a`'s files stay, and nothing of `b`'s is written.
+    let unknown = PATCH.replace("osc~", "foo~");
+    for (case, patch, error) in [
+        (
+            "{}",
+            PATCH,
+            "conf/cases/b.json: invalid case: missing field `sample_rate` at line 1 column 2",
+        ),
+        (
+            SINE,
+            unknown.as_str(),
+            "conf/patches/b.json: box 1: unknown box type \"foo~\"",
+        ),
+    ] {
+        let mut memory = Memory::with(&[
+            ("conf/cases/a.json", SINE),
+            ("conf/patches/a.json", PATCH),
+            ("conf/cases/b.json", case),
+            ("conf/patches/b.json", patch),
+        ]);
+        assert_eq!(
+            run_with(&mut memory, &["export", "conf", "out"]).0,
+            Err(error.to_owned())
+        );
+        assert_eq!(
+            memory.dirs,
+            vec![PathBuf::from("out")],
+            "out is left: {error}"
+        );
+        let left: Vec<String> = memory
+            .files
+            .keys()
+            .filter(|path| path.starts_with("out"))
+            .map(|path| path.display().to_string())
+            .collect();
+        assert_eq!(
+            left,
+            [
+                "out/a.binary32.wav",
+                "out/a.binary64-as-binary32.wav",
+                "out/a.binary64.wav",
+            ],
+            "every format of the case before it, nothing of its own: {error}"
+        );
+    }
 }
 
 #[test]

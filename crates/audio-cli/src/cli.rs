@@ -1832,7 +1832,7 @@ fn read_spent(files: &mut dyn Files, path: &Path, writer: &str) -> Result<Option
 /// independently of this engine. The corpus is listed and read whole before `out` is
 /// created, so that a corpus missing, empty, unpaired or unreadable leaves nothing behind;
 /// a case refused when it is prepared (an invalid case file or patch) leaves `out` and the
-/// WAV files written before it, its own earlier formats included. A render whose output
+/// WAV files of the cases before it. A render whose output
 /// stage replaced a non-finite sample (a box's defect, decision 12) is not written: its line
 /// is printed ([`conformant`]), every other render written, and the command fails once all
 /// are, naming how many it refused. Files already in `out` are kept, an earlier file of a
