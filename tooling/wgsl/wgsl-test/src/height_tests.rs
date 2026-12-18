@@ -17,17 +17,17 @@ fn height(source: &str) -> NagaHeight {
 #[test]
 fn measures_each_expression_as_naga_lowers_it() {
     assert_eq!(
-        height("fn f() -> u32 { return 1u; }").expressions(),
+        height("fn f() -> u32 { return 1u; }").tallest_expression(),
         1,
         "a literal"
     );
     assert_eq!(
-        height("fn f(x: u32) -> u32 { return x + x; }").expressions(),
+        height("fn f(x: u32) -> u32 { return x + x; }").tallest_expression(),
         2,
         "an addition"
     );
     assert_eq!(
-        height("fn f(x: u32) -> u32 { return x + x + x; }").expressions(),
+        height("fn f(x: u32) -> u32 { return x + x + x; }").tallest_expression(),
         3,
         "a chain, left to right"
     );
@@ -37,7 +37,7 @@ fn measures_each_expression_as_naga_lowers_it() {
     for (count, tall) in [(1_usize, 3_u32), (8, 17), (32, 65)] {
         let nested = format!("{}0u{}", "o[".repeat(count), "]".repeat(count));
         assert_eq!(
-            height(&format!("{STORAGE}fn f() -> u32 {{ return {nested}; }}")).expressions(),
+            height(&format!("{STORAGE}fn f() -> u32 {{ return {nested}; }}")).tallest_expression(),
             tall,
             "{count} nested indices"
         );
@@ -48,7 +48,7 @@ fn measures_each_expression_as_naga_lowers_it() {
             "fn f(x: u32) -> u32 { return x; }\n\
              @compute @workgroup_size(1) fn main() { var x = 1u; x = x + x + x + x; }"
         )
-        .expressions(),
+        .tallest_expression(),
         5,
         "an entry point's own expressions: a load of x, three additions, the store's value"
     );
@@ -139,7 +139,7 @@ fn counts_the_levels_naga_inserts_that_no_token_writes() {
             Some(depth),
             "{what}: the least depth accepted"
         );
-        let measured = height(&source).expressions();
+        let measured = height(&source).tallest_expression();
         assert_eq!(measured, tall, "{what}: naga's tree");
         assert!(
             measured <= depth + 2,
@@ -183,7 +183,11 @@ fn measures_trees_taller_than_a_recursion_would_hold() {
         usize::try_from(within).expect("a count"),
     );
     let chain = returning(&chain(products));
-    assert_eq!(measured(chain).expressions(), 4_097, "4,096 products");
+    assert_eq!(
+        measured(chain).tallest_expression(),
+        4_097,
+        "4,096 products"
+    );
     let blocks = " else if x == 1u { }".repeat(links);
     assert_eq!(
         measured(format!("fn f(x: u32) {{ if x == 0u {{ }}{blocks} }}")).if_chain(),
@@ -238,7 +242,8 @@ fn reads_a_let_s_name_as_naga_s_writers_read_it() {
     let one = Depth::at_most(1).expect("a depth");
     for lets in [1_usize, 3, 100] {
         assert_eq!(
-            naga_height_within(&chain(lets), one, Breadth::DEFAULT).map(NagaHeight::expressions),
+            naga_height_within(&chain(lets), one, Breadth::DEFAULT)
+                .map(NagaHeight::tallest_expression),
             Ok(2),
             "a chain of {lets} lets"
         );
@@ -246,7 +251,8 @@ fn reads_a_let_s_name_as_naga_s_writers_read_it() {
     // A name read inside an expression is a leaf of it, and the expression it names keeps
     // its own height: three additions over a `let` of two.
     assert_eq!(
-        height("fn f(x: u32) -> u32 { let a = x + x + x; return a + a + a + a; }").expressions(),
+        height("fn f(x: u32) -> u32 { let a = x + x + x; return a + a + a + a; }")
+            .tallest_expression(),
         4,
         "a let's own height, and three additions over its name"
     );
@@ -287,7 +293,7 @@ fn measures_every_operand_an_image_expression_holds() {
         ),
     ] {
         assert_eq!(
-            height(&format!("{IMAGES}{body}")).expressions(),
+            height(&format!("{IMAGES}{body}")).tallest_expression(),
             4,
             "{what}"
         );
@@ -385,7 +391,8 @@ fn measures_each_arm_as_naga_lowers_it() {
         ),
     ] {
         let found = height(&format!("{images}{body}"));
-        assert_eq!((found.expressions(), found.if_chain()), expected, "{what}");
+        let tallest = found.tallest_expression();
+        assert_eq!((tallest, found.if_chain()), expected, "{what}");
     }
     // The cooperative matrices, which validation refuses without their capability, read from
     // the front end's module: a pointer `&a[0]` is 2, a stride x + x + x 3, a load over them
@@ -407,7 +414,7 @@ fn measures_each_arm_as_naga_lowers_it() {
     ] {
         let module = naga::front::wgsl::parse_str(&format!("{matrices}{body}"))
             .unwrap_or_else(|error| panic!("{what}: {error}"));
-        assert_eq!(super::of(&module).expressions(), expected, "{what}");
+        assert_eq!(super::of(&module).tallest_expression(), expected, "{what}");
     }
 }
 
@@ -420,8 +427,8 @@ fn holds_each_part_to_its_bound_at_its_edge() {
         expression: 3,
         declared: 1,
     };
-    let at = |expressions, globals, values| NagaHeight {
-        expressions,
+    let at = |tallest_expression, globals, values| NagaHeight {
+        tallest_expression,
         globals,
         values,
         if_chain: 0,
@@ -509,7 +516,7 @@ fn holds_the_trees_the_old_bound_did_not() {
             .expect("within the most depth");
         assert_eq!(
             (
-                measured.expressions(),
+                measured.tallest_expression(),
                 measured.values(),
                 counted.expression
             ),
@@ -655,7 +662,8 @@ fn passes_on_what_validation_refuses() {
         "at the default bounds"
     );
     assert_eq!(
-        naga_height_within(&products(8), eight, Breadth::DEFAULT).map(NagaHeight::expressions),
+        naga_height_within(&products(8), eight, Breadth::DEFAULT)
+            .map(NagaHeight::tallest_expression),
         Ok(9),
         "within it, measured"
     );
@@ -783,5 +791,16 @@ fn says_which_part_of_naga_s_tree_is_past_its_bound() {
         ),
     ] {
         assert_eq!(past.to_string(), said);
+    }
+}
+
+#[test]
+fn gives_0_for_a_module_whose_functions_hold_no_expression() {
+    for (source, why) in [
+        ("", "no function"),
+        ("const c = 1u;", "a constant alone"),
+        ("fn f() {}", "a function with no expression"),
+    ] {
+        assert_eq!(height(source).tallest_expression(), 0, "{why}");
     }
 }

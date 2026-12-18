@@ -34,7 +34,7 @@ use crate::{Breadth, Depth, Invalid};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NagaHeight {
     /// The height of the tallest expression of its functions.
-    expressions: u32,
+    tallest_expression: u32,
     /// The height of the tallest expression of the module's own arena outside its constants.
     globals: u32,
     /// The height of its tallest value tree, of a constant or copied into a function.
@@ -50,9 +50,11 @@ impl NagaHeight {
     /// is a load of an access, so 3 for a literal index), an operand a `let` names counting 1,
     /// since naga's writers print its name where it is read; the expression the `let` names
     /// keeps its own height. A constant read in a function is a copy of its value's tree.
+    /// 0 for a module with no function and no entry point, or whose functions hold no
+    /// expression.
     #[must_use]
-    pub const fn expressions(self) -> u32 {
-        self.expressions
+    pub const fn tallest_expression(self) -> u32 {
+        self.tallest_expression
     }
 
     /// The height of the tallest expression of the module's own arena outside the values of its
@@ -163,9 +165,9 @@ pub(crate) fn held(height: NagaHeight, counted: Counted) -> Result<(), Past> {
         });
     }
     let functions = counted.expression.saturating_add(height.values.max(2));
-    if height.expressions > functions {
+    if height.tallest_expression > functions {
         return Err(Past::Functions {
-            height: height.expressions,
+            height: height.tallest_expression,
             bound: functions,
         });
     }
@@ -243,19 +245,19 @@ pub(crate) fn of(module: &Module) -> NagaHeight {
         .iter()
         .map(|(_, function)| function)
         .chain(module.entry_points.iter().map(|entry| &entry.function));
-    let (mut expressions, mut if_chain) = (0_u32, 0_u32);
+    let (mut tallest_expression, mut if_chain) = (0_u32, 0_u32);
     for function in functions {
         let named: Vec<bool> = function
             .expressions
             .iter()
             .map(|(handle, _)| function.named_expressions.contains_key(&handle))
             .collect();
-        expressions = expressions.max(arena_height(&function.expressions, &named));
+        tallest_expression = tallest_expression.max(arena_height(&function.expressions, &named));
         if_chain = if_chain.max(longest_chain(&function.body));
         values = values.max(value_height(&function.expressions));
     }
     NagaHeight {
-        expressions,
+        tallest_expression,
         globals,
         values,
         if_chain,

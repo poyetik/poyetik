@@ -22,7 +22,7 @@
 //! [`Gpu::reading_at_most`] and [`Gpu::reading_broad_at_most`] for a device's kernels), naga
 //! then reading it on a stack sized from the levels the source reaches, at least 2 MiB.
 //! How tall naga's own tree of a valid shader is, its tallest expression in each of its arenas
-//! and its longest chain of `else if`, is measured after, without recursion, and held to the
+//! and its longest chain of `if` along `else` branches, is measured after, without recursion, and held to the
 //! scan's counts of the source by this crate's tests and the `validate` fuzz target.
 //!
 //! Every shader declares how far its results are proven, in its own file ([`Tier`]: one line

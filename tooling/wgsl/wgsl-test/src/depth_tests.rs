@@ -1159,7 +1159,7 @@ fn ties_the_model_to_naga_s_tree_where_naga_lowers_it() {
             continue;
         };
         parsed += 1;
-        let lowered = crate::height::of(&module).expressions();
+        let lowered = crate::height::of(&module).tallest_expression();
         let height = tree.height();
         if usize::try_from(lowered).ok() != Some(height) {
             failures.push(format!(
@@ -1987,7 +1987,7 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
                 if let Err(past) = crate::height::held(height, counted) {
                     failures.push(format!("{past}: {source:?}"));
                 }
-                at_bound += u32::from(height.expressions() > counted.expression + 1);
+                at_bound += u32::from(height.tallest_expression() > counted.expression + 1);
             }
             Err(deep) => failures.push(format!("refused at the most depth, {deep:?}: {source:?}")),
         }
