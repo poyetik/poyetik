@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `cargo xtask check --native` names the host it checks on, the target triple `rustc -vV` gives, in its line saying what it checks, since what it proves beyond CI is that host's; a rustc that cannot be read, or names its host other than once, fails the check before any part runs.
 - **Breaking (`cargo xtask` command line):** `cargo xtask check --native` runs on `aarch64-apple-darwin` only, the host CI cannot run: on any other host, where it ran its parts and proved what CI already proves or what it was not written for, it is refused as a usage error (exit 2), after the opening gates (the preflight and the check that no mutant is left in place) and before anything reads, builds or tests the tree.
 
+### Fixed
+
+- A failed optimized test build of the host-mode laws (`optimized_step`), or a failed fused test build of the math layer, keeps every line libtest wrote on stdout as its details, the test that failed and its message included, cargo's JSON messages apart: it kept the reason of its error output alone, which names no test.
+
 ## [0.43.0] - 2026-12-19
 
 ### Added

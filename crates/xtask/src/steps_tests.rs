@@ -2276,20 +2276,23 @@ fn requires_the_fused_build_to_have_run_with_its_option() {
         .collect();
     assert_eq!(steps.len(), 1, "one fused build");
     let mut broken = passing();
-    let _removed = broken
+    broken.fail = Some(crate::fused_command().line());
+    // It failed writing nothing: what it writes is held by
+    // `keeps_the_failing_tests_of_a_failed_test_build`.
+    let _silent = broken
         .files
-        .remove(&format!("capture {}", crate::fused_command().line()));
+        .remove(&format!("stdout {}", crate::fused_command().line()));
     assert_eq!(
         run_steps(&steps, &mut broken, &mut Vec::new()),
         failed(format!(
-            "Boxes unchanged under the math layer's fused multiply-add option (a test build): the fused test build failed: `{}` exited with code 1: failed",
+            "Boxes unchanged under the math layer's fused multiply-add option (a test build): the fused test build failed: `{}` exited with code 3",
             crate::fused_command().line()
         )),
         "a build that failed"
     );
     let mut silent = passing();
     let _replaced = silent.files.insert(
-        format!("capture {}", crate::fused_command().line()),
+        format!("stdout {}", crate::fused_command().line()),
         "test result: ok.\n".to_owned(),
     );
     assert_eq!(
@@ -2398,6 +2401,68 @@ fn requires_the_optimized_build_at_its_level_with_its_law() {
 }
 
 #[test]
+fn keeps_the_failing_tests_of_a_failed_test_build() {
+    // Finding B38 of the fifth catch-up review of xtask and CI: a failed optimized build kept
+    // only the reason on stderr, so the law that failed and its message, which libtest writes
+    // on stdout, were lost; the fused build lost them alike. Each keeps every line of its
+    // stdout but cargo's JSON messages, as details.
+    let stdout = "{\"reason\":\"compiler-artifact\",\"package_id\":\"audio-core\"}\n\
+                  running 1 test\n\
+                  test object::tests::answers_alike_under_every_host_mode ... FAILED\n\
+                  \n\
+                  failures:\n\
+                  \n\
+                  ---- object::tests::answers_alike_under_every_host_mode stdout ----\n\
+                  thread 'object::tests::answers_alike_under_every_host_mode' panicked at \
+                  crates/audio-core/src/object_tests.rs:12:5:\n\
+                  the bits differ under flush-to-zero\n";
+    let kept = [
+        "running 1 test",
+        "test object::tests::answers_alike_under_every_host_mode ... FAILED",
+        "",
+        "failures:",
+        "",
+        "---- object::tests::answers_alike_under_every_host_mode stdout ----",
+        "thread 'object::tests::answers_alike_under_every_host_mode' panicked at \
+         crates/audio-core/src/object_tests.rs:12:5:",
+        "the bits differ under flush-to-zero",
+    ];
+    for (action, command, what) in [
+        (
+            Action::OptimizedBuild,
+            crate::optimized_command(),
+            "Host-mode laws unchanged on an optimized build (opt-level 2): the optimized test build",
+        ),
+        (
+            Action::FusedBuild,
+            crate::fused_command(),
+            "Boxes unchanged under the math layer's fused multiply-add option (a test build): the \
+             fused test build",
+        ),
+    ] {
+        let steps: Vec<Step> = check_steps(CHANGES_MODE)
+            .into_iter()
+            .filter(|step| step.action == action)
+            .collect();
+        let line = command.line();
+        let mut fake = passing();
+        fake.fail = Some(line.clone());
+        let _said = fake
+            .files
+            .insert(format!("stdout {line}"), stdout.to_owned());
+        assert_eq!(
+            run_steps(&steps, &mut fake, &mut Vec::new()),
+            Err(Failure {
+                summary: format!("{what} failed: `{line}` exited with code 3"),
+                details: kept.map(str::to_owned).to_vec(),
+                usage: false,
+            }),
+            "{line}"
+        );
+    }
+}
+
+#[test]
 fn refuses_a_failed_or_unoptimized_build_through_its_step() {
     let built: String = [
         "audio-boxes",
@@ -2415,20 +2480,23 @@ fn refuses_a_failed_or_unoptimized_build_through_its_step() {
         .collect();
     assert_eq!(steps.len(), 1, "one optimized build");
     let mut broken = passing();
-    let _removed = broken
+    broken.fail = Some(crate::optimized_command().line());
+    // It failed writing nothing: what it writes is held by
+    // `keeps_the_failing_tests_of_a_failed_test_build`.
+    let _silent = broken
         .files
-        .remove(&format!("capture {}", crate::optimized_command().line()));
+        .remove(&format!("stdout {}", crate::optimized_command().line()));
     assert_eq!(
         run_steps(&steps, &mut broken, &mut Vec::new()),
         failed(format!(
-            "Host-mode laws unchanged on an optimized build (opt-level 2): the optimized test build failed: `{}` exited with code 1: failed",
+            "Host-mode laws unchanged on an optimized build (opt-level 2): the optimized test build failed: `{}` exited with code 3",
             crate::optimized_command().line()
         )),
         "a build that failed"
     );
     let mut debug = passing();
     let _replaced = debug.files.insert(
-        format!("capture {}", crate::optimized_command().line()),
+        format!("stdout {}", crate::optimized_command().line()),
         format!("{built}{proof}\n"),
     );
     assert_eq!(

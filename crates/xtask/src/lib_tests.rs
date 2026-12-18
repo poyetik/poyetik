@@ -1635,7 +1635,7 @@ fn nextest_configs(fake: &mut Fake) {
 /// The fused test build's answer in a passing run: its one test, which proves the option.
 fn fused_answer(fake: &mut Fake) {
     let fused = fake.files.insert(
-        format!("capture {}", super::fused_command().line()),
+        format!("stdout {}", super::fused_command().line()),
         format!("running 1 test\n{}\n", super::FUSED_PROOF),
     );
     assert!(fused.is_none(), "fresh fake");
@@ -1654,7 +1654,7 @@ fn optimized_answer(fake: &mut Fake) {
         .collect::<Vec<_>>()
         .concat();
     let optimized = fake.files.insert(
-        format!("capture {}", super::optimized_command().line()),
+        format!("stdout {}", super::optimized_command().line()),
         format!("{built}running 1 test\n{}\n", super::OPTIMIZED_PROOF),
     );
     assert!(optimized.is_none(), "fresh fake");

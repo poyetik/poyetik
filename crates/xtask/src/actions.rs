@@ -65,7 +65,7 @@ use crate::{
         stryker_config_gate, stryker_scripts_gate, test_exports_gate, testing_helpers_gate,
         ts_mutation_gate, unviable_gate, unviable_reviews_gate,
     },
-    runner::{CommandFailure, Exit, Failed, Runner},
+    runner::{CommandFailure, Exit, Failed, Ran, Runner},
     rust_source::RustSource,
     steps::{
         Action, Cmd, DOC_CODES_FIXTURE, DOC_TEST_PASS, Dir, Failure, MUTANTS_MISSED_EXIT, Step,
@@ -1335,18 +1335,41 @@ fn list_counts(runner: &mut dyn Runner) -> Result<(), Failure> {
 /// the level and the law ([`optimized_gate`]); the crates it builds are held to the code that
 /// forces a host mode by the test code step ([`host_mode_crates_gate`]).
 pub(crate) fn optimized_build(runner: &mut dyn Runner) -> Result<(), Failure> {
-    let output = runner
-        .capture(&optimized_command())
-        .map_err(|failure| Failure::from(format!("the optimized test build failed: {failure}")))?;
-    optimized_gate(&output)
+    optimized_gate(&test_build(runner, &optimized_command(), "optimized")?)
+}
+
+/// Runs `cmd`, the `what` test build of a step, for its stdout (cargo's JSON messages, then
+/// libtest's own lines).
+///
+/// # Errors
+///
+/// Returns `the <what> test build failed: <why>` when it fails, with every line of its stdout
+/// but cargo's JSON messages (each a line opening with `{`) as details: the tests that failed
+/// and their messages, which libtest writes on stdout, and the error output's reason alone
+/// cannot give.
+fn test_build(runner: &mut dyn Runner, cmd: &Cmd, what: &str) -> Result<String, Failure> {
+    let Ran {
+        stdout,
+        stderr: _,
+        ended,
+    } = runner.run_for_stdout(cmd);
+    match ended {
+        Ok(()) => Ok(stdout),
+        Err(failure) => Err(Failure {
+            summary: format!("the {what} test build failed: {failure}"),
+            details: stdout
+                .lines()
+                .filter(|line| !line.starts_with('{'))
+                .map(str::to_owned)
+                .collect(),
+            usage: false,
+        }),
+    }
 }
 
 /// Runs the fused test build ([`fused_command`]) and checks its option was in force.
 pub(crate) fn fused_build(runner: &mut dyn Runner) -> Result<(), Failure> {
-    let output = runner
-        .capture(&fused_command())
-        .map_err(|failure| Failure::from(format!("the fused test build failed: {failure}")))?;
-    fused_gate(&output)
+    fused_gate(&test_build(runner, &fused_command(), "fused")?)
 }
 
 /// Runs the doc tests of [`DOC_CODES_FIXTURE`], which must fail for the error code their
