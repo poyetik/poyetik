@@ -3612,7 +3612,8 @@ fn block_start(frame: usize) -> usize {
 /// The gains, frame by frame from the latency on, of a limiter in `format` at `rate` with
 /// `detector`, a maximum lookahead of `most` ms and `first` applied to a constant input
 /// `level` for `frames` frames: each output over its delayed input, `change` giving the
-/// settings set before the block that starts at a frame, if any.
+/// settings set before the block that starts at a frame, if any. Each set, then the end of
+/// the run, adds to `seen` what the limiter then holds ([`Seen`]).
 #[expect(
     clippy::too_many_arguments,
     reason = "a click measurement's environment, every dimension the code receives"
@@ -3626,6 +3627,7 @@ fn click_gains(
     frames: usize,
     level: f64,
     change: &dyn Fn(usize) -> Option<LimiterSettings>,
+    seen: &mut Vec<Seen>,
 ) -> Vec<f64> {
     /// The limiter of `S` the measurement runs.
     fn built<S: Sample>(
@@ -3672,20 +3674,24 @@ fn click_gains(
     let ratios = match format {
         Format::Binary64 => {
             let mut limiter = built::<Binary64>(rate, detector, most, first);
-            run(frames, level, change, |set| {
+            let gains = run(frames, level, change, |set| {
                 if let Some(settings) = set {
                     limiter.set(settings).expect("within its ranges");
+                    seen.push(Seen::of(&limiter));
                 }
                 let mut blocks = constant::<Binary64>(level);
                 limiter.apply(&mut blocks);
                 blocks[0].iter().map(|sample| sample.raw()).collect()
-            })
+            });
+            seen.push(Seen::of(&limiter));
+            gains
         }
         Format::Binary32 => {
             let mut limiter = built::<Binary32>(rate, detector, most, first);
-            run(frames, level, change, |set| {
+            let gains = run(frames, level, change, |set| {
                 if let Some(settings) = set {
                     limiter.set(settings).expect("within its ranges");
+                    seen.push(Seen::of(&limiter));
                 }
                 let mut blocks = constant::<Binary32>(level);
                 limiter.apply(&mut blocks);
@@ -3693,25 +3699,106 @@ fn click_gains(
                     .iter()
                     .map(|sample| sample.to_binary64().raw())
                     .collect()
-            })
+            });
+            seen.push(Seen::of(&limiter));
+            gains
         }
         Format::GivenAsBinary32 => {
             let mut stage = crate::OutputStage::<_, f32>::limited(built::<Binary64>(
                 rate, detector, most, first,
             ));
-            run(frames, level, change, |set| {
+            let gains = run(frames, level, change, |set| {
                 if let Some(settings) = set {
                     stage.set_limiter(settings).expect("within its ranges");
+                    seen.push(Seen::of(stage.limiter().expect("a limited stage")));
                 }
                 let blocks = constant::<Binary64>(level);
                 stage.apply_narrowing(|computed| computed.copy_from_slice(&blocks))[0]
                     .iter()
                     .map(|sample| sample.to_binary64().raw())
                     .collect()
-            })
+            });
+            seen.push(Seen::of(stage.limiter().expect("a limited stage")));
+            gains
         }
     };
     ratios.into_iter().skip(latency).collect()
+}
+
+/// What a limiter of the click measurement holds after a set, or at the end of its run: the
+/// share its fast release stage keeps per frame, the share its slow stage closes, and the
+/// lookahead pending, if any. The measurement asserts each against the settings set, so that
+/// a change it measures took effect (or, for a lookahead, is pending) and a set that dropped
+/// one would not pass for a smooth change.
+#[derive(Debug, Clone, Copy)]
+struct Seen {
+    /// [`TruePeakLimiter::keep_fast`].
+    keep_fast: f64,
+    /// [`TruePeakLimiter::slow_attack`].
+    slow_attack: f64,
+    /// [`TruePeakLimiter::pending_lookahead`], in milliseconds.
+    pending: Option<f64>,
+}
+
+impl Seen {
+    /// What `limiter` holds now.
+    fn of<S: Sample>(limiter: &TruePeakLimiter<S>) -> Self {
+        Self {
+            keep_fast: limiter.keep_fast.raw(),
+            slow_attack: limiter.slow_attack.raw(),
+            pending: limiter.pending_lookahead().map(Binary64::raw),
+        }
+    }
+}
+
+/// Asserts that each change of the click measurement took effect, from `seen` (each set of
+/// `events` after the first, then the end of the run, [`Seen`]): the fast stage keeps, within
+/// 4ε, and the slow stage closes, bit for bit, the shares of the settings set, computed apart
+/// (the bound of `keeps_its_time_constants_in_milliseconds_at_every_rate`, and
+/// [`slow_share`]), and a lookahead other than the maximum `most` is pending from its set to
+/// the end, none before it.
+fn took_effect(
+    seen: &[Seen],
+    events: &[(usize, LimiterSettings)],
+    rate: SampleRate,
+    most: f64,
+    context: &str,
+) {
+    let hz = f64::from(rate.hz());
+    assert_eq!(
+        seen.len(),
+        events.len(),
+        "{context}: each set, then the end"
+    );
+    let last = *seen.last().expect("the end");
+    for (index, (state, (_, settings))) in seen
+        .iter()
+        .zip(events.iter().skip(1).chain(events.last()))
+        .enumerate()
+    {
+        let (release, adaptivity) = (settings.release().raw(), settings.adaptivity().raw());
+        let fast = release * (1.0_f64 - adaptivity) + release / 10.0_f64 * adaptivity;
+        let keep = libm::exp(-1_000.0_f64 / (fast * hz));
+        assert!(
+            (state.keep_fast - keep).abs() <= 4.0_f64 * f64::EPSILON,
+            "{context}, set {index}: the fast stage keeps {}, {keep} for {release} ms and \
+             {adaptivity}",
+            state.keep_fast
+        );
+        assert_eq!(
+            state.slow_attack.to_bits(),
+            slow_share(release, rate).to_bits(),
+            "{context}, set {index}: the slow stage's share of {release} ms"
+        );
+        let lookahead = settings.lookahead().raw();
+        let expected = (lookahead.to_bits() != most.to_bits()).then_some(lookahead);
+        assert_eq!(
+            state.pending, expected,
+            "{context}, set {index}: the lookahead pending"
+        );
+    }
+    let shorter = (most.to_bits() != 0.5_f64.to_bits()).then_some(0.5_f64);
+    assert_eq!(last.pending, shorter, "{context}: pending to the end");
 }
 
 /// The share of itself the fast release stage closes per frame under `release` ms and
@@ -3747,7 +3834,12 @@ fn amplitude_of(decibels: f64) -> f64 {
 ///   the format it is given in (1 unit) and the ratio in binary64 (1 unit of `2^-53`).
 ///
 /// A ceiling lowered at once, bypassing the window, moves the gain by `Δ` in one frame, above
-/// that bound at every rate, maximum and detector.
+/// that bound at the first lowering, under the slower pace, at every rate, maximum and
+/// detector (at the second, under a fast release of 1 ms, the release term alone can exceed
+/// `Δ` at 8 kHz with a maximum of 0.5 ms).
+///
+/// Each change took effect ([`took_effect`]), the lookahead set at 90 ms pending from its set
+/// to the end of the run unless it is the maximum already.
 #[expect(
     clippy::arithmetic_side_effects,
     reason = "frame counts of a few tens of thousands, far from overflow"
@@ -3788,7 +3880,11 @@ fn moves_its_gain_without_a_click_in(
             .find(|(when, _)| *when == frame)
             .map(|(_, settings)| *settings)
     };
-    let measured = click_gains(format, rate, detector, most, first, frames, level, &change);
+    let mut seen = Vec::new();
+    let measured = click_gains(
+        format, rate, detector, most, first, frames, level, &change, &mut seen,
+    );
+    took_effect(&seen, &events, rate, most, &context);
     let latency = latency_of(most, rate, detector);
     let window = frames_of_duration(most, rate);
     let delta = (amplitude_of(higher) - amplitude_of(lower)) / level;
@@ -3866,7 +3962,7 @@ fn moves_its_gain_without_a_click_when_a_setting_changes_live() {
 /// reduction is not zero: its gain is below 1, the window's first Hann weight times its need,
 /// within the window's largest weight `2 / (M + 1)` of 1 (`M` the maximum in frames, counted
 /// apart), and equal, bit for bit, to the gain of a limiter always at the maximum fed the same
-/// peaks and commands, on that frame and the window after it (`spec/measurements.md`, "The
+/// peaks, on that frame and the window after it (`spec/measurements.md`, "The
 /// true-peak limiter", step 6, *The rest*: the start of the attack that limiter makes too).
 #[expect(
     clippy::arithmetic_side_effects,
