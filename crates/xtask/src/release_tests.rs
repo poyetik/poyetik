@@ -1388,6 +1388,8 @@ fn reads_a_denied_breaking_phrasing_as_no_claim() {
         "- `x` changed, which isn't a breaking change.\n",
         "- `x` changed, which is no longer a breaking change.\n",
         "- `x` changed, and no longer breaks callers.\n",
+        "- `x` changed, which isn\u{2019}t a breaking change.\n",
+        "- `x` changed, which is not\n  a breaking change.\n",
     ] {
         assert_eq!(
             crate::breaking_spellings_gate(&unreleased_with(entry)),
@@ -1416,6 +1418,42 @@ fn reads_a_denied_breaking_phrasing_as_no_claim() {
             refused,
             "{form}"
         );
+    }
+    // A denial read across punctuation and code spans hid a claim the last version refused:
+    // whitespace alone may part a denial from what it denies, in every rewrap of the entry.
+    for (entry, form) in [
+        (
+            "- `Plan::new` returns `Result`, not `Plan`: a breaking change for callers.",
+            "a code span and a colon",
+        ),
+        (
+            "- `x` returns `Result`, not `Plan`. A breaking change for callers.",
+            "a period",
+        ),
+        (
+            "- `x` changed: not: a breaking change for callers.",
+            "a colon",
+        ),
+        (
+            "- `x` changed, which is not, however, a breaking change.",
+            "a comma",
+        ),
+        (
+            "- `x` changed, which is not `y` a breaking change.",
+            "a code span alone",
+        ),
+    ] {
+        // Every rewrap but the break after the list's `-`, which leaves no entry.
+        let rewrapped = crate::tests::rewraps("CHANGELOG.md", entry)
+            .into_iter()
+            .filter(|text| !text.starts_with("-\n"));
+        for text in core::iter::once(entry.to_owned()).chain(rewrapped) {
+            assert_eq!(
+                crate::breaking_spellings_gate(&unreleased_with(&format!("{text}\n"))),
+                refused,
+                "{form}: {text:?}"
+            );
+        }
     }
 }
 

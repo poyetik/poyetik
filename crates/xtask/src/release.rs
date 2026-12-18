@@ -700,11 +700,17 @@ pub(crate) const NOT_COMPATIBLE: [&[&str]; 4] = [
 ];
 
 /// The words that deny a compatibility of [`NOT_COMPATIBLE`], or a phrasing of
-/// [`BREAKING_PHRASES`] they come right before: "not", "no longer", and the `t` an
-/// apostrophe splits off "n't" ("isn't", "is no longer", "is not").
+/// [`BREAKING_PHRASES`] they come right before, whitespace alone between: "not", "no
+/// longer", and the `t` an apostrophe, straight or typographic, splits off "n't" ("isn't",
+/// "is no longer", "is not"). A denial a comma, a colon or a code span parts from the
+/// phrasing denies nothing: "is not, however, a breaking change" claims one.
 pub(crate) const DENIALS: [&[&str]; 3] = [&["not"], &["no", "longer"], &["t"]];
 
-/// `entry` with what it quotes blanked out: the text of each code span and of each quotation,
+/// What [`unquoted`] leaves in place of a code span or a quotation: neither a word nor a
+/// space, so that what it quoted still stands between the words around it.
+const QUOTED: char = '\u{1}';
+
+/// `entry` with what it quotes replaced by [`QUOTED`]: the text of each code span and of each quotation,
 /// between straight quotes (`"`) or typographic ones (`“` and `”`, `‘` and `’`), which names or
 /// cites words rather than saying them (the footer `BREAKING CHANGE:`, the phrasing "a
 /// breaking change"). A code span is read as Markdown reads it, a backslash before a backtick
@@ -735,7 +741,7 @@ fn unquoted(entry: &str) -> String {
             .and_then(<[_]>::split_first)
             .map(|(_, after)| after);
         if let Some(after) = after {
-            kept.push(' ');
+            kept.push(QUOTED);
             rest = after;
         } else {
             kept.extend(first);
@@ -756,25 +762,54 @@ fn unpaired(entry: &str) -> bool {
 /// [`unquoted`] keeps), in lower case and across the lines it is wrapped on (a word holds
 /// letters, digits, `-` and `_`, so that a name such as `breaking_names_gate` is one word,
 /// its emphasis `_` dropped at its ends), hold a phrasing of [`BREAKING_PHRASES`] that no
-/// one of [`DENIALS`] comes right before ("is not a breaking change" claims nothing), or one
-/// of [`DENIALS`] then one of [`NOT_COMPATIBLE`].
+/// one of [`DENIALS`] comes right before, whitespace alone between them, line breaks
+/// included ("is not a breaking change" claims nothing; "is not, however, a breaking
+/// change" and "not `Plan`: a breaking change" claim one), or one of [`DENIALS`] then one of
+/// [`NOT_COMPATIBLE`].
 fn says_it_breaks(entry: &str) -> bool {
     let lower = unquoted(entry).to_ascii_lowercase();
-    let words: Vec<&str> = lower
-        .split(|character: char| {
-            !(character.is_ascii_alphanumeric() || character == '-' || character == '_')
+    // Each word with where it starts and ends in `lower`.
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut start = None;
+    for (at, character) in lower.char_indices().chain([(lower.len(), ' ')]) {
+        let inside = character.is_ascii_alphanumeric() || character == '-' || character == '_';
+        match (inside, start) {
+            (true, None) => start = Some(at),
+            (false, Some(from)) => {
+                spans.push((from, at));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    let located: Vec<(&str, usize, usize)> = spans
+        .into_iter()
+        .filter_map(|(from, to)| {
+            let raw = lower.get(from..to)?;
+            let word = raw.trim_matches('_');
+            let lead = raw.len().saturating_sub(raw.trim_start_matches('_').len());
+            let begin = from.saturating_add(lead);
+            (!word.is_empty()).then(|| (word, begin, begin.saturating_add(word.len())))
         })
-        .map(|word| word.trim_matches('_'))
-        .filter(|word| !word.is_empty())
         .collect();
+    let words: Vec<&str> = located.iter().map(|(word, _, _)| *word).collect();
     let holds = |phrase: &[&str]| words.windows(phrase.len()).any(|run| run == phrase);
-    // Whether one of DENIALS ends right before the word at `at`.
+    // Whether whitespace alone stands between the word at `at` and the one before it.
+    let joined = |at: usize| {
+        at.checked_sub(1)
+            .and_then(|before| located.get(before))
+            .zip(located.get(at))
+            .and_then(|((_, _, end), (_, begin, _))| lower.get(*end..*begin))
+            .is_some_and(|gap| gap.chars().all(char::is_whitespace))
+    };
+    // Whether one of DENIALS ends right before the word at `at`, whitespace alone between.
     let denied = |at: usize| {
-        DENIALS.iter().any(|denial| {
-            at.checked_sub(denial.len())
-                .and_then(|from| words.get(from..at))
-                .is_some_and(|before| before == *denial)
-        })
+        joined(at)
+            && DENIALS.iter().any(|denial| {
+                at.checked_sub(denial.len())
+                    .and_then(|from| words.get(from..at))
+                    .is_some_and(|before| before == *denial)
+            })
     };
     // A phrasing of BREAKING_PHRASES no denial comes right before: "not a breaking change"
     // claims nothing.
