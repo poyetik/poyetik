@@ -72,12 +72,12 @@ const NUMBER_PART = /[-+.\deE]/u;
 export function numberTexts(text: string): string[] {
   const numbers: string[] = [];
   let at = 0;
-  while (at < text.length) {
-    const character = text.charAt(at);
+  // An index past the end reads `undefined`, which ends the scan, inside a string or out.
+  for (let character = text[at]; character !== undefined; character = text[at]) {
     if (character === '"') {
       at += 1;
-      while (at < text.length && text.charAt(at) !== '"') {
-        at += text.charAt(at) === "\\" ? 2 : 1;
+      for (let inside = text[at]; inside !== undefined && inside !== '"'; inside = text[at]) {
+        at += inside === "\\" ? 2 : 1;
       }
       at += 1;
     } else if (NUMBER_START.test(character)) {
@@ -201,7 +201,8 @@ function pair(value: unknown, where: string): Pair {
  */
 function rate(value: unknown, where: string): Pair {
   const [numerator, denominator] = pair(value, where);
-  if (denominator === 0 || numerator < denominator || numerator > denominator * MAX_PER_SECOND || !reduced(numerator, denominator)) {
+  // A zero denominator puts any numerator above the maximum, and 0/0 is not reduced (its divisor is 0).
+  if (numerator < denominator || numerator > denominator * MAX_PER_SECOND || !reduced(numerator, denominator)) {
     throw new Error(`test-matrix.json: ${where} is no reduced rate from 1 to ${String(MAX_PER_SECOND)} images a second`);
   }
   return [numerator, denominator];
@@ -234,7 +235,8 @@ function size(value: unknown, where: string): Pair {
  */
 function shutter(value: unknown, where: string): Pair {
   const read = pair(value, where);
-  if (read[1] === 0 || read[0] > read[1] || !reduced(read[0], read[1])) {
+  // A zero denominator puts any numerator above it, and 0/0 is not reduced (its divisor is 0).
+  if (read[0] > read[1] || !reduced(read[0], read[1])) {
     throw new Error(`test-matrix.json: ${where} is no reduced share from 0 to 1`);
   }
   return read;
