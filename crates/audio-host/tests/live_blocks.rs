@@ -341,9 +341,11 @@ mod tests {
         ];
         for (size, rendered) in others {
             holds_the_pending_trace(&rendered, &format!("{label} in blocks of {size}"));
-            assert!(
-                rendered.bits == largest.bits,
-                "{label}: blocks of {size} frames render the commands as blocks of 1024"
+            assert_eq!(
+                audio_testkit::first_difference(&rendered.bits, &largest.bits),
+                None,
+                "{label}: blocks of {size} frames render the commands as blocks of 1024 (the \
+                 first sample that differs: index, these blocks, 1024)"
             );
         }
     }
@@ -368,10 +370,14 @@ mod tests {
         );
         let channels = 2;
         let split = taken.saturating_mul(channels);
-        assert!(
-            largest.bits.get(..split) == set_back.bits.get(..split),
+        assert_eq!(
+            audio_testkit::first_difference(
+                largest.bits.get(..split).expect("rendered past the take"),
+                set_back.bits.get(..split).expect("rendered past the take"),
+            ),
+            None,
             "{format} at {rate} Hz: the same bits as the lookahead set back before the take, \
-             at frame {taken}"
+             at frame {taken} (the first sample that differs: index, set, set back)"
         );
         let after = taken.saturating_add(1).saturating_mul(channels);
         assert!(

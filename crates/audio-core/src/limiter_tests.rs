@@ -2047,7 +2047,9 @@ fn takes_no_result_as_flushed_under_a_host_that_keeps_subnormals() {
 
 /// The first index where `one` and `other` differ, with the value of each there (`None` past
 /// the end of the shorter); `None` when they are equal. A failing comparison of two control
-/// states then shows the stored value that diverged, not the whole of either.
+/// states then shows the stored value that diverged, not the whole of either. The twin of
+/// `audio_testkit::first_difference`, which this crate's tests cannot depend on: a fix of
+/// either is made to both.
 fn first_difference(one: &[u64], other: &[u64]) -> Option<(usize, Option<u64>, Option<u64>)> {
     (0..one.len().max(other.len()))
         .map(|index| (index, one.get(index).copied(), other.get(index).copied()))

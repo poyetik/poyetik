@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `audio_testkit::first_difference`: the first index at which two sequences of bits differ, with the value of each there (`None` past the end of the shorter), so that a failing comparison of two renders shows the sample that diverged rather than the whole of either (`audio-host`'s renders at every engine block).
+
 ### Fixed
 
 - The docs of a lookahead set live (`onLookaheadApplied`, the `lookaheadApplied` message, `WasmEngine.lookaheadPending`, `engine_lookahead_pending`, `audio_host::Engine::pending_lookahead`, `audio_core::TruePeakLimiter::pending_lookahead`) named one cause of its wait, a set while the input needs a reduction, and `onLookaheadApplied` said a lookahead was told applied at once when in force after the command: any lookahead other than the one in force is pending until the limiter's next rest, the next frame for a limiter at rest, else `K` frames after its last need, and one set at rest is told applied after the quantum in which it takes effect.

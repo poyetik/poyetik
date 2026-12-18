@@ -102,3 +102,35 @@ fn counts_each_detectors_delay_apart() {
         "standard, precise, mastering"
     );
 }
+
+#[test]
+fn finds_the_first_difference_of_two_renders() {
+    use super::first_difference;
+    assert_eq!(first_difference(&[], &[]), None, "both empty");
+    assert_eq!(first_difference(&[1, 2, 3], &[1, 2, 3]), None, "equal");
+    assert_eq!(
+        first_difference(&[7, 2, 3], &[8, 2, 3]),
+        Some((0, Some(7), Some(8))),
+        "the first"
+    );
+    assert_eq!(
+        first_difference(&[1, 2, 3], &[1, 2, 4]),
+        Some((2, Some(3), Some(4))),
+        "the last"
+    );
+    assert_eq!(
+        first_difference(&[1, 5, 3], &[1, 6, 4]),
+        Some((1, Some(5), Some(6))),
+        "the first of two"
+    );
+    assert_eq!(
+        first_difference(&[1, 2], &[1, 2, 9]),
+        Some((2, None, Some(9))),
+        "a longer second"
+    );
+    assert_eq!(
+        first_difference(&[1, 2, 9], &[1, 2]),
+        Some((2, Some(9), None)),
+        "a longer first"
+    );
+}

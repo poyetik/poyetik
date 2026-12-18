@@ -526,13 +526,25 @@ fn converts_and_flushes_in_each_precision() {
     );
     assert_eq!(Binary64::PRECISION, Precision::Binary64, "binary64");
     assert_eq!(Binary32::PRECISION, Precision::Binary32, "binary32");
-    assert!(
-        Binary64::SILENCE.iter().all(|sample| sample.bits() == 0),
-        "+0"
+    let loud64: Vec<u64> = Binary64::SILENCE
+        .iter()
+        .map(|sample| sample.bits())
+        .filter(|bits| *bits != 0)
+        .collect();
+    assert_eq!(
+        loud64,
+        Vec::<u64>::new(),
+        "binary64 silence: +0 in every frame"
     );
-    assert!(
-        Binary32::SILENCE.iter().all(|sample| sample.bits() == 0),
-        "+0"
+    let loud32: Vec<u64> = Binary32::SILENCE
+        .iter()
+        .map(|sample| sample.bits())
+        .filter(|bits| *bits != 0)
+        .collect();
+    assert_eq!(
+        loud32,
+        Vec::<u64>::new(),
+        "binary32 silence: +0 in every frame"
     );
 }
 

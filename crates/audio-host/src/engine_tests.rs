@@ -1238,9 +1238,11 @@ fn renders_every_conformance_case_alike_at_every_engine_block_of_the_matrix() {
                 rendered.push((LARGEST, render_case::<LARGEST>(case, format)));
             }
             for (frames, bits) in rendered {
-                assert!(
-                    bits == default,
-                    "{} in {format}: blocks of {frames} frames change the bits",
+                assert_eq!(
+                    audio_testkit::first_difference(&bits, &default),
+                    None,
+                    "{} in {format}: blocks of {frames} frames change the bits (the first \
+                     sample that differs: index, these blocks, the default)",
                     case.name
                 );
                 sizes.push(frames);

@@ -526,7 +526,10 @@ fn computes_each_exponential_frame_from_its_index() {
     assert!(ulps(ramp.value(1), 2.0) <= 2, "{}", ramp.value(1));
     // Equal ends hold the start.
     let held = Ramp::exponential(2.5, 2.5, 9, None).expect("a ramp");
-    assert!((0..9).all(|frame| held.value(frame).to_bits() == 2.5_f64.to_bits()));
+    let unheld: Vec<u64> = (0..9)
+        .filter(|frame| held.value(*frame).to_bits() != 2.5_f64.to_bits())
+        .collect();
+    assert_eq!(unheld, Vec::<u64>::new(), "the frames not held at 2.5");
 }
 
 #[test]

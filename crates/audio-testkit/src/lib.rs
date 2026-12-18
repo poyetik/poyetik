@@ -114,6 +114,19 @@ pub fn detector_delay(detector: Detector) -> usize {
     }
 }
 
+/// The first index where `one` and `other` differ, with the value of each there (`None` past
+/// the end of the shorter); `None` when they are equal.
+///
+/// A failing comparison of two renders or states then shows the value that diverged and
+/// where, not the whole of either. Its twin of the same name in `audio-core`'s limiter tests, which cannot depend on this crate, is
+/// the same function: a fix of either is made to both.
+#[must_use]
+pub fn first_difference(one: &[u64], other: &[u64]) -> Option<(usize, Option<u64>, Option<u64>)> {
+    (0..one.len().max(other.len()))
+        .map(|index| (index, one.get(index).copied(), other.get(index).copied()))
+        .find(|(_, left, right)| left != right)
+}
+
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
