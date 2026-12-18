@@ -3928,12 +3928,12 @@ fn moves_its_gain_without_a_click_in(
 fn moves_its_gain_without_a_click_when_a_setting_changes_live() {
     // The click measurement of a setting changed live (decision 12): at every rate, in each format
     // a limiter's output is given in, each pair with one detector in turn, at maxima of 0.5, 1.5
-    // and 5 ms ([`moves_its_gain_without_a_click_in`]); and a lookahead taken at the limiter's
-    // rest, shorter and longer, the longer to the maximum on a frame that needs a reduction
-    // ([`takes_the_maximum_at_rest_on_a_frame_that_needs_one_in`]). Each pair of a rate and a
-    // format with one detector, shifted by one from a rate to the next, so that each format and
-    // each rate meets every detector, at a third of the cost of crossing all three: the detector
-    // moves the latency and the peak's delay, not the bound.
+    // and 5 ms ([`moves_its_gain_without_a_click_in`]); and a lookahead that takes effect at the
+    // limiter's rest, shorter and longer, the longer to the maximum on a frame that needs a
+    // reduction ([`takes_the_maximum_at_rest_on_a_frame_that_needs_one_in`]). Each pair of a rate
+    // and a format with one detector, shifted by one from a rate to the next, so that each format
+    // and each rate meets every detector, at a third of the cost of crossing all three: the
+    // detector moves the latency and the peak's delay, not the bound.
     let mut met = BTreeSet::new();
     for (shift, rate) in rates().into_iter().enumerate() {
         for (index, format) in Format::ALL.into_iter().enumerate() {
@@ -3955,15 +3955,15 @@ fn moves_its_gain_without_a_click_when_a_setting_changes_live() {
     takes_the_maximum_at_rest_on_a_frame_that_needs_one_in::<Binary32>();
 }
 
-/// A lookahead taken at the limiter's rest in `S`, at every rate and every maximum of
+/// A lookahead that takes effect at the limiter's rest in `S`, at every rate and every maximum of
 /// [`maxima`] above its least: a limiter `A` at the maximum, at rest (its input never needed a
-/// reduction), takes 0.5 ms on the next frame with its gain 1 on both sides; then, set back to
-/// the maximum, takes it on the next frame, whose own peak needs a reduction. That frame's
-/// reduction is not zero: its gain is below 1, the window's first Hann weight times its need,
-/// within the window's largest weight `2 / (M + 1)` of 1 (`M` the maximum in frames, counted
+/// reduction), puts 0.5 ms in force on the next frame with its gain 1 on both sides; then, set back
+/// to the maximum, puts it in force on the next frame, whose own peak needs a reduction. That
+/// frame's reduction is not zero: its gain is below 1, the window's first Hann weight times its
+/// need, within the window's largest weight `2 / (M + 1)` of 1 (`M` the maximum in frames, counted
 /// apart), and equal, bit for bit, to the gain of a limiter always at the maximum fed the same
-/// peaks, on that frame and the window after it (`spec/measurements.md`, "The
-/// true-peak limiter", step 6, *The rest*: the start of the attack that limiter makes too).
+/// peaks, on that frame and the window after it (`spec/measurements.md`, "The true-peak limiter",
+/// step 6, *The rest*: the start of the attack that limiter makes too).
 #[expect(
     clippy::arithmetic_side_effects,
     reason = "frame counts of a few thousand, far from overflow"
@@ -4009,14 +4009,14 @@ fn takes_the_maximum_at_rest_on_a_frame_that_needs_one_in<S: Sample>() {
             quiet(&mut limiter, &mut always);
             assert_eq!(
                 limiter.path.lookahead, shortest,
-                "{context}: the shorter taken"
+                "{context}: the shorter in force"
             );
             limiter.set(at(most)).expect("within the maximum");
             let gain = gain_in(&mut limiter, 2.0_f64);
             let fixed = gain_in(&mut always, 2.0_f64);
             assert_eq!(
                 limiter.path.lookahead, maximum,
-                "{context}: the maximum taken"
+                "{context}: the maximum in force"
             );
             assert!(
                 newest_need(&limiter) > Binary64::ZERO,
@@ -5966,14 +5966,14 @@ fn detector_delays<S: Sample>(
     )
 }
 
-/// A lookahead set while the limiter limits, then taken at its rest, in `S`, in blocks of
+/// A lookahead set while the limiter limits, then in force from its rest, in `S`, in blocks of
 /// `N` frames through `apply`, at the rates of the matrix whose index is `which` modulo 4
 /// (each pair of a precision and an engine block two of them), each with one detector in turn,
 /// shorter and longer in turn, at the shortest release (its rest the soonest): the samples
 /// are, bit for bit, those of a limiter always at the old lookahead before the rest frame
 /// and those of one always at the new lookahead from it, both run in the same blocks. The
 /// rest frame lies one frame into a block, and a need follows it inside that same block, on
-/// its first frame, its middle or its last, in turn, so that a take moved to the block's
+/// its first frame, its middle or its last, in turn, so that a switch moved to the block's
 /// start or to the next block's would change bits (its positive control: the two limiters
 /// always at a lookahead give other bits inside that block).
 ///
@@ -6193,7 +6193,7 @@ fn holds_a_lookahead_set_in_the_tail_pending_until_its_rest() {
     // A lookahead set after the last need, in the release's tail, no window holding a need
     // and the gain exactly 1 (the control: the regime reached), is pending from the set and on
     // every frame until the rest `K + 1` frames after the last need, `K = round(71 / c) + 2`
-    // counted apart ([`slow_share`]), then taken on that frame: pending is not "limiting"
+    // counted apart ([`slow_share`]), then in force from that frame: pending is not "limiting"
     // (decision 12; the module's doc), at every rate in both precisions, at the shortest
     // release.
     a_lookahead_set_in_the_tail::<Binary64>();

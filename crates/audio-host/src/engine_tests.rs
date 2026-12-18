@@ -944,7 +944,7 @@ fn tells_a_lookahead_set_in_the_tail_pending_until_the_rest() {
     // In every format, in blocks of 64 frames: the ceiling raised to 0 dBTP over the beating
     // sine at block 20 with a release of 10 ms, so that no frame needs a reduction from then
     // on; a lookahead of 1 ms set at block 60, 2,560 frames (32 release time constants) into
-    // the tail, is pending from that block, through block 108, and taken in block 109, the
+    // the tail, is pending from that block, through block 108, and in force from block 109, the
     // rest `K + 1` frames after block 20 starts, `K = 5,718` frames for 10 ms at 8 kHz, as
     // `tells_a_lookahead_pending_while_it_limits_then_taken_at_the_rest_after` derives it:
     // pending is not "limiting" (decision 12).

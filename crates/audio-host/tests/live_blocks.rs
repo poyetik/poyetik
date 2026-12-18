@@ -1,9 +1,9 @@
 //! The output stage's live commands across engine blocks (#24 step 120): a limiter set live, a
 //! switchable stage switched to protected and back while its crossfade runs, and a lookahead held
-//! pending while the limiter limits then taken at its rest, a need following the take inside its
-//! block, rendered by the safe engine at every engine block a build offers and at 1 frame, in every
-//! render format, at every rate of the matrix. A command of the output stage takes no frame: it
-//! acts from the next block the engine processes, so a command given between blocks lands on a
+//! pending while the limiter limits then in force from its rest, a need following the switch inside
+//! its block, rendered by the safe engine at every engine block a build offers and at 1 frame, in
+//! every render format, at every rate of the matrix. A command of the output stage takes no frame:
+//! it acts from the next block the engine processes, so a command given between blocks lands on a
 //! frame that depends on the engine block. Each command is therefore given before a frame that
 //! starts a block at every size (a multiple of the largest), where the engine-block law
 //! (`spec/engine-design.md`, decision 2) holds across them: the same bits at every engine block as
@@ -57,7 +57,7 @@ mod tests {
     /// to protected, so that its crossfade runs across the blocks; the limiter set as it
     /// limits, its ceiling taken at once, its shorter lookahead held pending; switched to raw
     /// and back while each crossfade runs; then its ceiling raised to -6 dBTP as the sine
-    /// stops ([`SILENCE`]), after which it rests and takes the pending lookahead at a frame
+    /// stops ([`SILENCE`]), after which it rests and puts the pending lookahead in force at a frame
     /// inside a block, the sine restarting on the next frame ([`Restart`]), full scale, above
     /// that ceiling.
     const COMMANDS: [(usize, Command); 5] = [
@@ -69,8 +69,8 @@ mod tests {
     ];
 
     /// [`COMMANDS`] with the lookahead set back: each limiter command keeps the lookahead in
-    /// force, 1.5 ms ([`stage`]), so that none is ever pending. The control of the take:
-    /// its render is the same as [`COMMANDS`]' before the take and another after the restart.
+    /// force, 1.5 ms ([`stage`]), so that none is ever pending. The control of the switch:
+    /// its render is the same as [`COMMANDS`]' before the switch and another after the restart.
     const SET_BACK: [(usize, Command); 5] = [
         (1, Command::Protected(true)),
         (2, Command::Limiter(-14.0_f64, 1.5_f64)),
@@ -84,7 +84,7 @@ mod tests {
     enum Restart {
         /// It does not: silence to the end (the control of every command).
         Never,
-        /// On the frame after the pending lookahead is taken, found by the render itself
+        /// On the frame after the pending lookahead takes effect, found by the render itself
         /// from the lookahead pending after each block: in blocks of 1 frame only, where
         /// a block ends on every frame.
         AfterTheTake,
@@ -294,13 +294,13 @@ mod tests {
         );
         let total = frames(rate);
         let label = format!("{format} at {rate} Hz");
-        // The take's frame, and the sine started again on the next, inside the same block of
-        // the largest size, so that a take moved to a block's start would change bits.
+        // The switch's frame, and the sine started again on the next, inside the same block of
+        // the largest size, so that a switch moved to a block's start would change bits.
         let single = render::<1>(format, rate, &COMMANDS, total, Restart::AfterTheTake);
         let taken = taken_at(&single);
         assert!(
             taken > HELD && taken.saturating_add(SPAN) <= total,
-            "{label}: taken at frame {taken}, after {HELD} and a span before the end, {total}"
+            "{label}: in force from frame {taken}, after {HELD} and a span before the end, {total}"
         );
         // The restarted sine's first need lands in the same block: it is over the ceiling of
         // -6 dBTP by its first peak, a quarter of its period after the restart (50 periods a span,
@@ -313,7 +313,7 @@ mod tests {
             .saturating_add(audio_testkit::detector_delay(Detector::Standard));
         assert!(
             !taken.is_multiple_of(SPAN) && (taken % SPAN).saturating_add(room) < SPAN,
-            "{label}: taken at frame {taken}, inside a block of {SPAN} frames, {room} frames \
+            "{label}: in force from frame {taken}, inside a block of {SPAN} frames, {room} frames \
              before its end"
         );
         let restart = u64::try_from(taken.saturating_add(1)).expect("a frame");
@@ -360,11 +360,11 @@ mod tests {
         }
     }
 
-    /// The control of the take: `largest`, [`COMMANDS`] in blocks of 1024 frames with the
-    /// sine started again on the frame after the take (`taken`), renders, bit for bit, as
-    /// [`SET_BACK`] does before the take, a lookahead pending running at the one in force,
-    /// and differs from it after the restart, where the lookahead taken decides the gain: a
-    /// law of the same bits at every block whose input left the take unseen would fail it.
+    /// The control of the switch: `largest`, [`COMMANDS`] in blocks of 1024 frames with the
+    /// sine started again on the frame after the switch (`taken`), renders, bit for bit, as
+    /// [`SET_BACK`] does before the switch, a lookahead pending running at the one in force,
+    /// and differs from it after the restart, where the lookahead in force decides the gain: a
+    /// law of the same bits at every block whose input left the switch unseen would fail it.
     fn set_back_differs_only_after_the_take(
         format: RenderFormat,
         rate: u32,
@@ -382,11 +382,14 @@ mod tests {
         let split = taken.saturating_mul(channels);
         assert_eq!(
             audio_testkit::first_difference(
-                largest.bits.get(..split).expect("rendered past the take"),
-                set_back.bits.get(..split).expect("rendered past the take"),
+                largest.bits.get(..split).expect("rendered past the switch"),
+                set_back
+                    .bits
+                    .get(..split)
+                    .expect("rendered past the switch"),
             ),
             None,
-            "{format} at {rate} Hz: the same bits as the lookahead set back before the take, \
+            "{format} at {rate} Hz: the same bits as the lookahead set back before the switch, \
              at frame {taken} (the first sample that differs: index, set, set back)"
         );
         let after = taken.saturating_add(1).saturating_mul(channels);
