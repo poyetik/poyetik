@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The checks lint for each of `NATIVE_TARGETS` the crates whose tests force a host's floating-point mode (`HOST_MODE_PACKAGES`: `audio-core`, `audio-boxes`, `visual-cli`) beside the native shell and `fpenv` (`native_linted`), their tests included, and the loaded-files gate checks them for each target: their test code for one architecture alone was linted on no host but its own, and aarch64's on none in CI.
+- The checks lint for each of `NATIVE_TARGETS` the crates whose tests force a host's floating-point mode (`HOST_MODE_PACKAGES`) beside the native shell and `fpenv` (`native_linted`), their tests included, and the loaded-files gate checks them for each target: their test code for one architecture alone was linted on no host but its own, and aarch64's on none in CI.
 - `cargo xtask check --native` names the host it checks on, the target triple `rustc -vV` gives, in its line saying what it checks, since what it proves beyond CI is that host's; a rustc that cannot be read, or names its host other than once, fails the check before any part runs.
 - **Breaking (`cargo xtask` command line):** `cargo xtask check --native` runs on `aarch64-apple-darwin` only, the host CI cannot run: on any other host, where it ran its parts and proved what CI already proves or what it was not written for, it is refused as a usage error (exit 2), after the opening gates (the preflight and the check that no mutant is left in place) and before anything reads, builds or tests the tree.
 

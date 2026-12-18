@@ -1495,9 +1495,12 @@ pub(crate) fn portability_steps() -> Vec<Step> {
 /// The crates linted for each of [`NATIVE_TARGETS`], their tests included: those whose code
 /// differs by architecture, the native shell and its floating-point mode
 /// ([`NATIVE_PACKAGES`]), then every crate whose tests force a host's mode
-/// ([`HOST_MODE_PACKAGES`], which [`host_mode_crates_gate`] keeps listed), whose tests hold
-/// code for one architecture alone that no other host's Clippy sees. Each once, in that
-/// order. The loaded-files gate checks the same crates for each target.
+/// ([`HOST_MODE_PACKAGES`], which [`host_mode_crates_gate`] keeps to the crates naming
+/// `as_host`), whose tests hold code for one architecture alone that no other host's Clippy
+/// sees. Each once, in that order. The loaded-files gate checks the same crates for each
+/// target. Only those: a crate whose code holds `cfg(target_arch)` without forcing a host's
+/// mode is linted on its own host's architecture alone, until #24 step 272's gate refuses
+/// such a crate.
 #[must_use]
 pub(crate) fn native_linted() -> Vec<&'static str> {
     let mut linted = NATIVE_PACKAGES.to_vec();
