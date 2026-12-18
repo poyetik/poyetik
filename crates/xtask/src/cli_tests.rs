@@ -745,9 +745,12 @@ const fn preflight_ran(task: &super::Task) -> &'static [&'static str] {
 }
 
 /// What the gates part's preflight asks and reads in a passing fake: only the tools its steps
-/// run (its gates, cargo-deny, pnpm's audit and install, tar for the vendored crates),
-/// `.node-version`, the toolchain file and the root manifest.
+/// run (its gates, cargo-deny, pnpm's audit and install, tar for the vendored crates), after
+/// `.node-version`, the toolchain file and the root manifest it reads first.
 const GATES_PREFLIGHT_RAN: [&str; 11] = [
+    "read .node-version",
+    "read rust-toolchain.toml",
+    "read package.json",
     "capture git --version",
     "capture grep --version",
     "capture cargo --version",
@@ -756,14 +759,14 @@ const GATES_PREFLIGHT_RAN: [&str; 11] = [
     "capture pnpm --version",
     "capture rustc --version",
     "capture tar --version",
+];
+
+/// What the preflight reads and asks in a passing fake: `.node-version`, the toolchain file
+/// and the root manifest, then the tools.
+const PREFLIGHT_RAN: [&str; 18] = [
     "read .node-version",
     "read rust-toolchain.toml",
     "read package.json",
-];
-
-/// What the preflight asks and reads in a passing fake: the tools, `.node-version`, the
-/// toolchain file and the root manifest.
-const PREFLIGHT_RAN: [&str; 18] = [
     "capture git --version",
     "capture grep --version",
     "capture cargo --version",
@@ -779,9 +782,6 @@ const PREFLIGHT_RAN: [&str; 18] = [
     "capture prlimit --version",
     "capture rustc --version",
     "capture tar --version",
-    "read .node-version",
-    "read rust-toolchain.toml",
-    "read package.json",
 ];
 
 /// What the refusal of a mutant left in place runs in a passing fake: its search, which

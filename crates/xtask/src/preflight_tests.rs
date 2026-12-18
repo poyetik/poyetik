@@ -22,6 +22,23 @@ const CLEAN: crate::Environment = crate::Environment {
     foreign_library_dirs: Vec::new(),
 };
 
+/// Answers each tool the gate asks with the next of `answers`, in the order it asks them,
+/// and past their end with a failure naming the tool, which a test's exact expectation then
+/// shows.
+fn in_order(
+    answers: &[Result<String, CommandFailure>],
+) -> impl FnMut(&crate::Tool) -> Result<String, CommandFailure> + '_ {
+    let mut next = answers.iter();
+    move |tool| {
+        next.next().cloned().unwrap_or_else(|| {
+            Err(CommandFailure {
+                line: format!("{} past the answers", tool.program),
+                failed: Failed::NotStarted("not answered".to_owned()),
+            })
+        })
+    }
+}
+
 /// A root manifest naming the pnpm release the fake's `pnpm` answers ([`tool_answer`]).
 const MANIFEST: &str = r#"{"packageManager": "pnpm@1.2.3+sha512.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#;
 
@@ -34,7 +51,7 @@ fn required(
     environment: &crate::Environment,
 ) -> Result<(), Failure> {
     preflight_gate(
-        answers,
+        &mut in_order(answers),
         node_version,
         toolchain,
         manifest,
@@ -108,7 +125,7 @@ fn checks_the_tools_and_the_platform_first() {
         "platform, and a missing tool with its own reason and how to install it"
     );
     assert_eq!(
-        preflight_gate(&missing, "22.23.4", TOOLCHAIN, MANIFEST, &crate::Environment { os: "windows", ..CLEAN }, &crate::Preflight::of(
+        preflight_gate(&mut in_order(&missing), "22.23.4", TOOLCHAIN, MANIFEST, &crate::Environment { os: "windows", ..CLEAN }, &crate::Preflight::of(
                 &crate::TOOLS.map(|tool| tool.id),
                 crate::GpuDriver::Required,
                 crate::Windows::Accepted
@@ -123,6 +140,46 @@ fn checks_the_tools_and_the_platform_first() {
         (22, 18),
         "the engines of every package.json"
     );
+}
+
+#[test]
+fn asks_every_tool_the_preflight_requires_and_no_other() {
+    // Pass 4b of the fourth deep review of the WGSL proof suite's catch-up, its finding
+    // C4b-23: the gate zipped answers asked elsewhere with the tools it requires, so that
+    // answers one short passed, the last tool never checked. It asks each itself, in the
+    // order of the tools, and no other, every command's and one part's alike.
+    use crate::ToolId::{Cargo, Git, Pnpm};
+    let part = crate::Preflight::of(
+        &[Git, Pnpm, Cargo],
+        crate::GpuDriver::Unneeded,
+        crate::Windows::Refused,
+    );
+    for (preflight, what) in [
+        (crate::Preflight::every(), "every command's"),
+        (part, "a part's"),
+    ] {
+        let mut asked = Vec::new();
+        let result = preflight_gate(
+            &mut |tool| {
+                asked.push(tool.id);
+                Ok(tool_answer(tool.program, tool.args.first().copied()))
+            },
+            "22.23.4",
+            TOOLCHAIN,
+            MANIFEST,
+            &crate::Environment {
+                os: "macos",
+                ..CLEAN
+            },
+            &preflight,
+            crate::MutationRun::Absent,
+        );
+        assert_eq!(
+            (result, asked.as_slice()),
+            (Ok(()), preflight.tools()),
+            "{what}"
+        );
+    }
 }
 
 #[test]
@@ -224,7 +281,7 @@ fn requires_a_vulkan_driver_on_linux_only() {
     );
     assert_eq!(
         preflight_gate(
-            &answers,
+            &mut in_order(&answers),
             "22.23.4",
             TOOLCHAIN,
             MANIFEST,
@@ -1801,7 +1858,7 @@ fn refuses_the_settings_of_the_checks_other_tools() {
     };
     assert_eq!(
         preflight_gate(
-            &answers,
+            &mut in_order(&answers),
             "22.23.4",
             TOOLCHAIN,
             MANIFEST,
@@ -1899,7 +1956,7 @@ fn refuses_a_shared_target_to_a_command_that_starts_cargo_mutants_alone() {
         .collect();
     let gate = |variables: &[&str], mutation| {
         preflight_gate(
-            &answers,
+            &mut in_order(&answers),
             "22.23.4",
             TOOLCHAIN,
             MANIFEST,
@@ -3264,12 +3321,12 @@ fn requires_the_tools_it_names_with_what_each_needs_and_reads_no_other_answer() 
     };
     assert_eq!(
         preflight_gate(
-            &[
+            &mut in_order(&[
                 installed("git", &["--version"]),
                 installed("grep", &["--version"]),
                 installed("cargo", &["--version"]),
                 installed("rustc", &["--version"]),
-            ],
+            ]),
             "22.23.4",
             TOOLCHAIN,
             MANIFEST,
@@ -3282,12 +3339,12 @@ fn requires_the_tools_it_names_with_what_each_needs_and_reads_no_other_answer() 
     );
     assert_eq!(
         preflight_gate(
-            &[
+            &mut in_order(&[
                 installed("git", &["--version"]),
                 installed("grep", &["--version"]),
                 missing("node --version"),
                 missing("pnpm --version"),
-            ],
+            ]),
             "22.23.4",
             TOOLCHAIN,
             MANIFEST,

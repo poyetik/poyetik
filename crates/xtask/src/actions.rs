@@ -48,8 +48,8 @@ use crate::{
     },
     parts::{PLATFORM_PARTS, Part, full_parts, part_steps, parts_gate, preparation_steps},
     preflight::{
-        CARGO_CONFIG_FILE, GPU_LOCK, Preflight, RUST_TOOLCHAIN_FILE, TOOL_CONFIGS, TOOLS,
-        WGSL_LOCK, apart_manifest_gate, cargo_config_gate, fuzz_versions_gate, mutant_left_gate,
+        CARGO_CONFIG_FILE, GPU_LOCK, Preflight, RUST_TOOLCHAIN_FILE, TOOL_CONFIGS, WGSL_LOCK,
+        apart_manifest_gate, cargo_config_gate, fuzz_versions_gate, mutant_left_gate,
         mutant_search_command, nested_tool_configs_gate, preflight_gate, shared_gpu_versions_gate,
     },
     proof_record::{record_mutation_proof, tree_cleanliness},
@@ -220,24 +220,20 @@ pub(crate) fn history(runner: &mut dyn Runner) -> Result<(), Failure> {
     ])
 }
 
-/// Asks each tool of [`TOOLS`] that `required` names for its version, and no other, then
-/// checks them, a Vulkan driver too when it requires one.
+/// Asks each tool of [`TOOLS`](crate::TOOLS) that `required` names for its version, and no
+/// other, through the runner, as [`preflight_gate`] asks them, and checks them, a Vulkan
+/// driver too when it requires one.
 pub(crate) fn preflight(
     runner: &mut dyn Runner,
     required: &Preflight,
     mutation: crate::MutationRun,
 ) -> Result<(), Failure> {
-    let answers: Vec<Result<String, CommandFailure>> = TOOLS
-        .iter()
-        .filter(|tool| required.tools().contains(&tool.id))
-        .map(|tool| runner.capture(&Cmd::new(tool.program, tool.args, Dir::Root)))
-        .collect();
     let node_version = read_file(runner, NODE_VERSION_FILE)?;
     let toolchain = read_file(runner, RUST_TOOLCHAIN_FILE)?;
     let manifest = read_file(runner, ROOT_PACKAGE_JSON)?;
     let environment = runner.environment();
     preflight_gate(
-        &answers,
+        &mut |tool| runner.capture(&Cmd::new(tool.program, tool.args, Dir::Root)),
         &node_version,
         &toolchain,
         &manifest,

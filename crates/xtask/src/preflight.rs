@@ -1998,9 +1998,10 @@ fn refusal(name: &str) -> String {
 
 /// Checks the platform and the tools the checks need.
 ///
-/// `answers` holds what each tool of [`TOOLS`] that `preflight` requires
-/// ([`Preflight::tools`]) answered, in that order: its version line, or why asking failed
-/// (a missing program, a missing cargo subcommand or toolchain, a broken install). Every
+/// `ask` asks one tool of [`TOOLS`] for its version, and the gate asks each tool `preflight`
+/// requires ([`Preflight::tools`]), in that order, and no other, so that no answer can be
+/// missing or another tool's: it answers the version line, or why asking failed (a missing
+/// program, a missing cargo subcommand or toolchain, a broken install). Every
 /// one must answer (`prlimit` on Linux only, [`Need::PresentOnLinux`]), the Cargo tools at
 /// their pinned version and Node.js at exactly the release of `node_version` (the text of
 /// [`NODE_VERSION_FILE`], which CI installs, so that the local Node.js is CI's), and the Rust
@@ -2026,7 +2027,7 @@ fn refusal(name: &str) -> String {
 /// user's or the machine's, a Vulkan driver required and not found, or `CARGO_TARGET_DIR`
 /// set for a command that starts cargo-mutants.
 pub fn preflight_gate(
-    answers: &[Result<String, CommandFailure>],
+    ask: &mut dyn FnMut(&Tool) -> Result<String, CommandFailure>,
     node_version: &str,
     toolchain: &str,
     manifest: &str,
@@ -2042,12 +2043,13 @@ pub fn preflight_gate(
     let required = TOOLS
         .iter()
         .filter(|tool| preflight.tools.contains(&tool.id));
-    for (tool, answer) in required.zip(answers) {
+    for tool in required {
+        let answer = ask(tool);
         if tool.need == Need::PresentOnLinux && os != "linux" {
             continue;
         }
         let install = tool.install;
-        let version = match answer {
+        let version = match &answer {
             Err(failure) => {
                 problems.push(format!("{failure}; to install: {install}"));
                 continue;
