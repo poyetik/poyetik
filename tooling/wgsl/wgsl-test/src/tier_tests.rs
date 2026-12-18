@@ -90,33 +90,53 @@ fn reads_a_declaration_anywhere_in_the_opening_comments() {
 
 #[test]
 fn reads_prose_about_tiers_as_no_declaration() {
-    // A comment that only mentions tiers declares nothing: only `tier`, first, followed by a
-    // colon names one.
+    // A comment that only mentions tiers declares nothing: only `tier` or `tiers`, first or
+    // after `proof`, then an `=`, a colon or a tier's name names one.
     for source in [
         "// tiers of proof\n// tiered rendering\n// tier: exact\n",
         "// The tier: of this shader is exact.\n// tier: exact\n",
         "// tier\n// tier: exact\n",
+        "// tierexact\n// tier, exact\n// tier exactly\n// tier: exact\n",
+        "// The proof tier: exact\n// proof of tier: exact\n// proofs tier: exact\n// tier: exact\n",
+        "// proof\n// prooftier: exact\n// tier: exact\n",
     ] {
         assert_eq!(read(source), Ok(Tier::Exact), "{source:?}");
     }
 }
 
 #[test]
-fn reads_near_declarations_without_the_key_and_colon_as_prose() {
-    // Finding A7 of the deep review of the WGSL proof suite's tier and stack sizing (#46 steps 35 and 46), decided: only
-    // `tier`, first in a comment, then a colon names a tier, so these near wordings declare
-    // nothing, beside a valid line or alone; a gate cannot read every prose's intent.
-    for near in ["// tier = exact", "// tier exact", "// Proof tier: exact"] {
-        assert_eq!(
-            read(&format!("// tier: measured\n{near}\n")),
-            Ok(Tier::Measured),
-            "{near:?} beside a declaration"
-        );
-        assert_eq!(
-            read(&format!("{near}\n")),
-            Err(format!("tier: no tier declared: {FORMS}")),
-            "{near:?} alone"
-        );
+fn refuses_each_near_declaration_at_its_line() {
+    // Finding A7 of the deep review of the WGSL proof suite's tier and stack sizing (#46 steps
+    // 35 and 46), whose decided disposition is a refusal of each near form (finding L4-14 of
+    // the light review of the fixes of the fourth catch-up review of the WGSL proof suite): a
+    // comment whose first word, or the word after `proof`, is `tier` or `tiers`, then an `=`,
+    // a colon or a tier's name, means a declaration, and is refused as malformed, alone or
+    // beside a valid line, rather than read as prose.
+    for near in [
+        "tier = exact",
+        "tier=exact",
+        "Tier = measured",
+        "tier exact",
+        "tiers not-guaranteed",
+        "TIER Measured",
+        "Proof tier: exact",
+        "proof tier = exact",
+        "proof tiers exact",
+        "PROOF TIER: measured",
+    ] {
+        let said = format!("// {near}");
+        for (source, line) in [
+            (format!("// A shader.\n{said}\nfn f() {{}}\n"), 2_u32),
+            (format!("// tier: measured\n// A shader.\n{said}\n"), 3_u32),
+        ] {
+            assert_eq!(
+                read(&source),
+                Err(format!(
+                    "{line}:1: tier: \"{said}\" declares no tier: {FORMS}"
+                )),
+                "{near:?} in {source:?}"
+            );
+        }
     }
 }
 

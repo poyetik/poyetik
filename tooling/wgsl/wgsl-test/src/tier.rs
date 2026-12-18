@@ -34,15 +34,34 @@ pub enum Tier {
 /// What introduces the declaration, after `//` and any blanks.
 const KEY: &str = "tier";
 
-/// Whether the comment `text` names a tier, well or not: [`KEY`] in any case, an `s` or
-/// not, then a colon after any blanks, so that `Tier:exact` and `tiers: exact` are refused as
-/// malformed rather than read as prose.
+/// Whether the comment `text` names a tier, well or not: [`KEY`] in any case, an `s` or not,
+/// first or after the word `proof`, then after any blanks a colon or an `=`, or after a blank
+/// a tier's name in any case, so that `Tier:exact`, `tiers: exact`, `tier = exact`,
+/// `tier exact` and `Proof tier: exact` are refused as malformed rather than read as prose.
 fn names_a_tier(text: &str) -> bool {
-    text.get(..KEY.len())
-        .is_some_and(|key| key.eq_ignore_ascii_case(KEY))
-        && text.get(KEY.len()..).is_some_and(|rest| {
-            let rest = rest.strip_prefix(['s', 'S']).unwrap_or(rest).trim_start();
-            rest.starts_with(':')
+    /// What follows `word` opening `text`, in any case.
+    fn after<'text>(text: &'text str, word: &str) -> Option<&'text str> {
+        text.get(..word.len())
+            .filter(|opening| opening.eq_ignore_ascii_case(word))
+            .and_then(|_| text.get(word.len()..))
+    }
+    let keyed = |piece: &str| {
+        after(piece, KEY).is_some_and(|rest| {
+            let rest = rest.strip_prefix(['s', 'S']).unwrap_or(rest);
+            let value = rest.trim_start();
+            value.starts_with([':', '='])
+                || (value.len() < rest.len()
+                    && value.split_whitespace().next().is_some_and(|word| {
+                        Tier::NAMES
+                            .iter()
+                            .any(|(_, name)| name.eq_ignore_ascii_case(word))
+                    }))
+        })
+    };
+    keyed(text)
+        || after(text, "proof").is_some_and(|rest| {
+            let key = rest.trim_start();
+            key.len() < rest.len() && keyed(key)
         })
 }
 
