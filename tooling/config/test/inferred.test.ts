@@ -20,8 +20,8 @@ function pluginRule(config: unknown, name: string): unknown {
 /**
  * The rule as ESLint loads it, through this package's eslint.config.js, which calls `strict`
  * as every package's does: the instance every package lints with, so that these tests run
- * the rule the policy ships (and the one the coverage of this package measures, ESLint
- * loading its configuration natively, beside the copy the tests import).
+ * the rule the policy ships: the very instance the tests import, since they run under Node's
+ * own loader, never Vite's module runner (`vitest.config.ts`).
  */
 let shipped: Rule.RuleModule = inferredRule;
 
@@ -56,18 +56,13 @@ function reported(rule: Rule.RuleModule, code: string, file: string): string[] {
   });
 }
 
-/**
- * What the shipped rule reports in `code`, which the copy the tests import reports alike: both
- * run every case, so that each instance is measured whole.
- */
+/** What the shipped rule reports in `code`. */
 function found(code: string, file = "probe.ts"): string[] {
-  const shippedFinds = reported(shipped, code, file);
-  expect(reported(inferredRule, code, file)).toStrictEqual(shippedFinds);
-  return shippedFinds;
+  return reported(shipped, code, file);
 }
 
-test("loads the shipped rule, not the copy the tests import", () => {
-  expect(shipped).not.toBe(inferredRule);
+test("loads the shipped rule, the very one the tests import", () => {
+  expect(shipped).toBe(inferredRule);
   // A problem, taking no option (ESLint refuses one given), described as the policy states it.
   expect(shipped.meta).toStrictEqual({
     type: "problem",

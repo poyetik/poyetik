@@ -29,12 +29,10 @@ function pluginField(config: unknown, plugin: string, name: string): unknown {
 /**
  * The module as Node loads it natively, as ESLint does through each package's configuration:
  * the copy every package lints with, which ESLint hands over through `native.config.js`. The
- * coverage of this package merges this copy and the one Vite gives the tests by their file,
- * and reads the ranges of the native copy against the text of Vite's (observed on 2026-12-12
- * under vitest 5.1.0, from V8's raw coverage: a function the native copy never ran, in the
- * processes of other tests that only build the policy, counted as unrun code of Vite's copy);
- * so every test here runs both copies through each of its cases, and each is measured whole
- * (as `inferred.test.ts` does for its rule).
+ * tests run under Node's own loader, never Vite's module runner (`vitest.config.ts`), so the
+ * module they import is this very copy, and the coverage reads Node's own text: two copies, one
+ * transformed by Vite, had their ranges merged by their file onto Vite's text, an else counted
+ * below zero (#24 step 286).
  */
 const native: unknown = pluginField(
   await new ESLint({ cwd: path.join(import.meta.dirname, ".."), overrideConfigFile: path.join(import.meta.dirname, "native.config.js") }).calculateConfigForFile("x.ts"),
@@ -45,11 +43,8 @@ if (!isImports(native)) {
   throw new Error("native.config.js holds no copy of imports.ts");
 }
 
-/** Both copies of the module, each named. */
-const COPIES = [
-  ["imported", imported],
-  ["native", native],
-] as const;
+/** The module, the one copy both the tests and ESLint load. */
+const COPIES = [["shipped", native]] as const;
 
 /** The module references `copy` reads in `text`, read as the file `x.ts`, each with its line (from 1). */
 function read(copy: typeof imported, text: string): readonly { readonly specifier: string; readonly line: number }[] {
@@ -69,9 +64,10 @@ function reported(rule: Rule.RuleModule, text: string, file = "x.tsx"): readonly
   return linter.verify(text, config, file).map(({ ruleId, message, line, column, endLine, endColumn }) => ({ ruleId, message, line, column, endLine, endColumn }));
 }
 
-test("requires a copy of its own, apart from the one the tests import", () => {
-  expect(native).not.toBe(imported);
+test("tests the copy ESLint loads itself: the module the tests import is the shipped one", () => {
+  expect(native).toBe(imported);
 });
+
 
 describe.each(COPIES)("the %s copy", (_name, copy) => {
   test("reads every literal module reference a bundler or a runtime follows, from the syntax tree, with its line", () => {

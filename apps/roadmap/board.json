@@ -625,7 +625,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-17",
+      "updatedAt": "2026-12-18",
       "tasks": [
         {
           "title": "Patch reading: the format version is read first, so that a patch of another version is refused for its version, never for a field it names otherwise; and audio-cli, visual-cli and the oracle refuse every file of a folder of cases or patches that is not a .json file, but those operating systems write (.DS_Store, ._*, Thumbs.db, desktop.ini), instead of skipping it in silence",
@@ -1776,7 +1776,7 @@
         },
         {
           "title": "Measure @poyetik/config's imports.ts and inferred.ts without merging the native copy's V8 ranges into the text Vite transformed: a branch the native copy runs lands on other code (an if's else counted -4 in references() once the rule reported a subpath import), so coverage depends on where the code sits",
-          "done": false
+          "done": true
         },
         {
           "title": "The equalities by bits of audio-core and audio-host, completed: each compares every field by construction, so that a field added later does not compile until it is compared; the types compared by their bits implement Eq, held reflexive over NaN values; the limiter's settings and refusals, a limiter stage and rendered blocks compare by their bits (Breaking)",
