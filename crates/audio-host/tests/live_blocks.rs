@@ -21,8 +21,8 @@ mod tests {
     use audio_core::{Binary64, Detector, LimiterSettings, NodeId, RenderFormat};
     use audio_host::{Blocks, Engine, LimiterStage, Output};
 
-    /// A sine of `rate × 50 / 1024` Hz on both channels at `rate`: 50 whole periods in each
-    /// span of [`SPAN`] frames, its phase increment exactly 50/1024 in binary64 (the
+    /// A sine of `rate × 50 / 1024` Hz on both channels at `rate`: [`PERIODS`] whole periods in
+    /// each span of [`SPAN`] frames, its phase increment exactly 50/1024 in binary64 (the
     /// frequency and its quotient by the rate exact), so that its phase is exactly zero at the
     /// start of each span; full scale, above a ceiling of -20 dBTP at each period's peaks, so
     /// that the limiter limits; at most 18,750 Hz, at 384 kHz, within the oscillator's range.
@@ -34,10 +34,14 @@ mod tests {
         )
     }
 
-    /// The frequency of [`sine`] at `rate`, in hertz: `rate × 50 / 1024`, exact in binary64.
+    /// The frequency of [`sine`] at `rate`, in hertz: `rate × 50 / 1024`, [`PERIODS`] over
+    /// [`SPAN`], exact in binary64.
     fn frequency(rate: u32) -> f64 {
-        f64::from(rate) * 50.0_f64 / 1024.0_f64
+        f64::from(rate) * f64::from(PERIODS) / f64::from(u32::try_from(SPAN).expect("small"))
     }
+
+    /// The whole periods of [`sine`] in each span of [`SPAN`] frames.
+    const PERIODS: u32 = 50;
 
     /// The span between two frames where a command may be given: the largest engine block,
     /// so that each such frame starts a block at every engine block.
@@ -303,11 +307,11 @@ mod tests {
             "{label}: in force from frame {taken}, after {HELD} and a span before the end, {total}"
         );
         // The restarted sine's first need lands in the same block: it is over the ceiling of
-        // -6 dBTP by its first peak, a quarter of its period after the restart (50 periods a span,
-        // [`frequency`], so a quarter is 1024 / 200 frames, rounded up), and the detector sees it
-        // its delay later, so the rest leaves room for the restart, that quarter and the delay
+        // -6 dBTP by its first peak, a quarter of its period after the restart ([`PERIODS`] a
+        // span, so a quarter is `SPAN / (4 × PERIODS)` frames, rounded up), and the detector sees
+        // it its delay later, so the rest leaves room for the restart, that quarter and the delay
         // before the block's end.
-        let quarter = SPAN.div_ceil(200);
+        let quarter = SPAN.div_ceil(usize::try_from(PERIODS).expect("small").saturating_mul(4));
         let room = quarter
             .saturating_add(1)
             .saturating_add(audio_testkit::detector_delay(Detector::Standard));
