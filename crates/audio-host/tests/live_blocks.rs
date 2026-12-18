@@ -1,7 +1,7 @@
 //! The output stage's live commands across engine blocks (#24 step 120): a limiter set
 //! live, a switchable stage switched to protected and back while its crossfade runs, and a
-//! lookahead held pending while the limiter limits then taken at its rest, rendered by the
-//! safe engine at every engine block a build offers and at 1 frame, in every render format,
+//! lookahead held pending while the limiter limits then taken at its rest, a need following
+//! the take inside its block, rendered by the safe engine at every engine block a build offers and at 1 frame, in every render format,
 //! at every rate of the matrix. A command of the output stage takes no frame: it acts from
 //! the next block the engine processes, so a command given between blocks lands on a frame
 //! that depends on the engine block. Each command is therefore given before a frame that
@@ -27,11 +27,16 @@ mod tests {
     /// start of each span; full scale, above a ceiling of -20 dBTP at each period's peaks, so
     /// that the limiter limits; at most 18,750 Hz, at 384 kHz, within the oscillator's range.
     fn sine(rate: u32) -> String {
-        let frequency = f64::from(rate) * 50.0_f64 / 1024.0_f64;
+        let frequency = frequency(rate);
         format!(
             r#"{{"format":1,"nodes":[{{"id":1,"box":"osc~","params":{{"frequency":{frequency}}}}},
             {{"id":2,"box":"dac~"}}],"connections":[{{"from":[1,0],"to":[2,0]}},{{"from":[1,0],"to":[2,1]}}]}}"#
         )
+    }
+
+    /// The frequency of [`sine`] at `rate`, in hertz: `rate × 50 / 1024`, exact in binary64.
+    fn frequency(rate: u32) -> f64 {
+        f64::from(rate) * 50.0_f64 / 1024.0_f64
     }
 
     /// The span between two frames where a command may be given: the largest engine block,
@@ -51,16 +56,41 @@ mod tests {
     /// The commands, each with the span it is given before: the stage, built raw, switched
     /// to protected, so that its crossfade runs across the blocks; the limiter set as it
     /// limits, its ceiling taken at once, its shorter lookahead held pending; switched to raw
-    /// and back while each crossfade runs; then its ceiling raised as the sine stops
-    /// ([`SILENCE`]), after which it rests and takes the pending lookahead at a frame inside
-    /// a block.
+    /// and back while each crossfade runs; then its ceiling raised to -6 dBTP as the sine
+    /// stops ([`SILENCE`]), after which it rests and takes the pending lookahead at a frame
+    /// inside a block, the sine restarting on the next frame ([`Restart`]), full scale, above
+    /// that ceiling.
     const COMMANDS: [(usize, Command); 5] = [
         (1, Command::Protected(true)),
-        (2, Command::Limiter(-14.0_f64, 1.0_f64)),
+        (2, Command::Limiter(-14.0_f64, PENDING)),
         (3, Command::Protected(false)),
         (4, Command::Protected(true)),
-        (5, Command::Limiter(0.0_f64, 1.0_f64)),
+        (5, Command::Limiter(-6.0_f64, PENDING)),
     ];
+
+    /// [`COMMANDS`] with the lookahead set back: each limiter command keeps the lookahead in
+    /// force, 1.5 ms ([`stage`]), so that none is ever pending. The control of the take:
+    /// its render is the same as [`COMMANDS`]' before the take and another after the restart.
+    const SET_BACK: [(usize, Command); 5] = [
+        (1, Command::Protected(true)),
+        (2, Command::Limiter(-14.0_f64, 1.5_f64)),
+        (3, Command::Protected(false)),
+        (4, Command::Protected(true)),
+        (5, Command::Limiter(-6.0_f64, 1.5_f64)),
+    ];
+
+    /// Where the sine starts again after it stops at [`SILENCE`].
+    #[derive(Debug, Clone, Copy)]
+    enum Restart {
+        /// It does not: silence to the end (the control of every command).
+        Never,
+        /// On the frame after the pending lookahead is taken, found by the render itself
+        /// from the lookahead pending after each block: in blocks of 1 frame only, where
+        /// a block ends on every frame.
+        AfterTheTake,
+        /// On the given frame.
+        At(u64),
+    }
 
     /// The span the last command is given before.
     const LAST: usize = 5;
@@ -150,15 +180,19 @@ mod tests {
         bits: Vec<u64>,
         /// The frame each block ends at, and the lookahead pending after it.
         pending: Vec<(usize, Option<Binary64>)>,
+        /// The frame the sine starts again at, if it does.
+        restarted: Option<u64>,
     }
 
-    /// `total` frames of [`sine`] at `rate`, silent from [`SILENCE`] on, in `format`, in
-    /// engine blocks of `N` frames, through [`stage`], given `commands` before the blocks of their spans.
+    /// `total` frames of [`sine`] at `rate`, silent from [`SILENCE`] on until `restart`, in
+    /// `format`, in engine blocks of `N` frames, through [`stage`], given `commands` before
+    /// the blocks of their spans.
     fn render<const N: usize>(
         format: RenderFormat,
         rate: u32,
         commands: &[(usize, Command)],
         total: usize,
+        restart: Restart,
     ) -> Rendered {
         let mut engine =
             Engine::<N>::new(sine(rate).as_bytes(), rate, format, stage()).expect("valid patch");
@@ -175,7 +209,19 @@ mod tests {
         let mut rendered = Rendered {
             bits: Vec::new(),
             pending: Vec::new(),
+            restarted: None,
         };
+        let again = |restarted: &mut Engine<N>, frame: u64| {
+            assert_eq!(
+                restarted.change(frequency, frame, self::frequency(rate), Some(0)),
+                Ok(()),
+                "the sine started again"
+            );
+            frame
+        };
+        if let Restart::At(frame) = restart {
+            rendered.restarted = Some(again(&mut engine, frame));
+        }
         for block in 0..total.div_ceil(N) {
             let start = block.saturating_mul(N);
             for (span, command) in commands {
@@ -190,9 +236,18 @@ mod tests {
                 }
             }
             rendered.bits.extend(interleaved(&engine.process()));
-            rendered
-                .pending
-                .push((start.saturating_add(N), engine.pending_lookahead()));
+            let end = start.saturating_add(N);
+            let pending = engine.pending_lookahead();
+            rendered.pending.push((end, pending));
+            if matches!(restart, Restart::AfterTheTake)
+                && N == 1
+                && rendered.restarted.is_none()
+                && end > HELD
+                && pending.is_none()
+            {
+                let frame = u64::try_from(end).expect("a frame");
+                rendered.restarted = Some(again(&mut engine, frame));
+            }
         }
         rendered
     }
@@ -238,24 +293,51 @@ mod tests {
             "every engine block a build offers, each rendered below"
         );
         let total = frames(rate);
-        let largest = render::<1024>(format, rate, &COMMANDS, total);
         let label = format!("{format} at {rate} Hz");
-        holds_the_pending_trace(&largest, &label);
-        let single = render::<1>(format, rate, &COMMANDS, total);
+        // The take's frame, and the sine started again on the next, inside the same block of
+        // the largest size, so that a take moved to a block's start would change bits.
+        let single = render::<1>(format, rate, &COMMANDS, total, Restart::AfterTheTake);
         let taken = taken_at(&single);
-        assert_ne!(
-            taken % SPAN,
-            0,
-            "{label}: taken at frame {taken}, inside a block of {SPAN} frames"
+        assert!(
+            taken > HELD && taken.saturating_add(SPAN) <= total,
+            "{label}: taken at frame {taken}, after {HELD} and a span before the end, {total}"
         );
+        assert!(
+            !taken.is_multiple_of(SPAN) && taken % SPAN != SPAN - 1,
+            "{label}: taken at frame {taken}, inside a block of {SPAN} frames, a frame after it"
+        );
+        let restart = u64::try_from(taken.saturating_add(1)).expect("a frame");
+        assert_eq!(single.restarted, Some(restart), "{label}: started again");
+        let again = Restart::At(restart);
+        let largest = render::<1024>(format, rate, &COMMANDS, total, again);
+        holds_the_pending_trace(&largest, &label);
+        set_back_differs_only_after_the_take(format, rate, &largest, taken);
         let others = [
             (1_usize, single),
-            (16_usize, render::<16>(format, rate, &COMMANDS, total)),
-            (32_usize, render::<32>(format, rate, &COMMANDS, total)),
-            (64_usize, render::<64>(format, rate, &COMMANDS, total)),
-            (128_usize, render::<128>(format, rate, &COMMANDS, total)),
-            (256_usize, render::<256>(format, rate, &COMMANDS, total)),
-            (512_usize, render::<512>(format, rate, &COMMANDS, total)),
+            (
+                16_usize,
+                render::<16>(format, rate, &COMMANDS, total, again),
+            ),
+            (
+                32_usize,
+                render::<32>(format, rate, &COMMANDS, total, again),
+            ),
+            (
+                64_usize,
+                render::<64>(format, rate, &COMMANDS, total, again),
+            ),
+            (
+                128_usize,
+                render::<128>(format, rate, &COMMANDS, total, again),
+            ),
+            (
+                256_usize,
+                render::<256>(format, rate, &COMMANDS, total, again),
+            ),
+            (
+                512_usize,
+                render::<512>(format, rate, &COMMANDS, total, again),
+            ),
         ];
         for (size, rendered) in others {
             holds_the_pending_trace(&rendered, &format!("{label} in blocks of {size}"));
@@ -264,6 +346,38 @@ mod tests {
                 "{label}: blocks of {size} frames render the commands as blocks of 1024"
             );
         }
+    }
+
+    /// The control of the take: `largest`, [`COMMANDS`] in blocks of 1024 frames with the
+    /// sine started again on the frame after the take (`taken`), renders, bit for bit, as
+    /// [`SET_BACK`] does before the take, a lookahead pending running at the one in force,
+    /// and differs from it after the restart, where the lookahead taken decides the gain: a
+    /// law of the same bits at every block whose input left the take unseen would fail it.
+    fn set_back_differs_only_after_the_take(
+        format: RenderFormat,
+        rate: u32,
+        largest: &Rendered,
+        taken: usize,
+    ) {
+        let set_back = render::<1024>(
+            format,
+            rate,
+            &SET_BACK,
+            frames(rate),
+            Restart::At(u64::try_from(taken.saturating_add(1)).expect("a frame")),
+        );
+        let channels = 2;
+        let split = taken.saturating_mul(channels);
+        assert!(
+            largest.bits.get(..split) == set_back.bits.get(..split),
+            "{format} at {rate} Hz: the same bits as the lookahead set back before the take, \
+             at frame {taken}"
+        );
+        let after = taken.saturating_add(1).saturating_mul(channels);
+        assert!(
+            largest.bits.get(after..) != set_back.bits.get(after..),
+            "{format} at {rate} Hz: other bits than the lookahead set back after the restart"
+        );
     }
 
     #[test]
@@ -286,7 +400,7 @@ mod tests {
                 .into_iter()
                 .map(move |rate| (format, rate))
         }) {
-            let all = render::<1024>(format, rate.hz(), &COMMANDS, CONTROL);
+            let all = render::<1024>(format, rate.hz(), &COMMANDS, CONTROL, Restart::Never);
             for (index, (span, command)) in COMMANDS.iter().enumerate() {
                 let fewer: Vec<(usize, Command)> = COMMANDS
                     .iter()
@@ -294,7 +408,7 @@ mod tests {
                     .filter(|(other, _)| *other != index)
                     .map(|(_, given)| *given)
                     .collect();
-                let without = render::<1024>(format, rate.hz(), &fewer, CONTROL);
+                let without = render::<1024>(format, rate.hz(), &fewer, CONTROL, Restart::Never);
                 assert!(
                     without.bits != all.bits,
                     "{format}: {command:?} at span {span}, {} Hz: changes the render",

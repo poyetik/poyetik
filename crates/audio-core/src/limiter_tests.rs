@@ -5819,6 +5819,204 @@ fn a_lookahead_held_back_by_a_release_shortened_late<S: Sample>() {
     }
 }
 
+/// The input of [`takes_a_pending_lookahead_at_its_rest_in_blocks_of`], frame by frame:
+/// below every ceiling the law sets ([`QUIET`]) but over its loud stretches ([`LOUD`]).
+fn level_at(frame: usize, loud: &[(usize, usize)]) -> f64 {
+    if loud.iter().any(|(from, to)| (*from..*to).contains(&frame)) {
+        LOUD
+    } else {
+        QUIET
+    }
+}
+
+/// The quiet level of [`level_at`]: below the ceiling of -1 dBTP (0.891) with its
+/// overshoots, so that it needs no reduction, yet not zero, so that a gain changes its
+/// output's bits.
+const QUIET: f64 = 0.5;
+
+/// The loud level of [`level_at`]: above the ceiling, every frame of it needing a reduction.
+const LOUD: f64 = 2.0;
+
+/// The frames from the first loud sample of a stretch to its first need, and from its last
+/// to its last need, of a limiter of `S` with `detector`, a maximum of `most` ms and `settings`
+/// at `rate`, read on a short render of its own in blocks of one frame: a quiet stretch, a
+/// loud one and a quiet one, each of twice the latency, so that each fills the detector.
+fn detector_delays<S: Sample>(
+    rate: SampleRate,
+    detector: super::Detector,
+    most: Binary64,
+    settings: LimiterSettings,
+) -> (usize, usize) {
+    let mut limiter =
+        TruePeakLimiter::<S>::new(rate, 1, most, detector, settings, LimiterMode::Protected)
+            .expect("a limiter");
+    let stretch = limiter.latency().saturating_mul(2);
+    let loud = [(stretch, stretch.saturating_mul(2))];
+    let needs: Vec<usize> = (0..stretch.saturating_mul(3))
+        .filter(|frame| {
+            limiter.apply(&mut [[of::<S>(level_at(*frame, &loud))]]);
+            newest_need(&limiter) > Binary64::ZERO
+        })
+        .collect();
+    let (first, last) = (
+        needs.first().copied().expect("a need"),
+        needs.last().copied().expect("a need"),
+    );
+    (
+        first.saturating_sub(stretch),
+        last.saturating_sub(stretch.saturating_mul(2).saturating_sub(1)),
+    )
+}
+
+/// A lookahead set while the limiter limits, then taken at its rest, in `S`, in blocks of
+/// `N` frames through `apply`, at the rates of the matrix whose index is `which` modulo 4
+/// (each pair of a precision and an engine block two of them), each with one detector in turn,
+/// shorter and longer in turn, at the shortest release (its rest the soonest): the samples
+/// are, bit for bit, those of a limiter always at the old lookahead before the rest frame
+/// and those of one always at the new lookahead from it, both run in the same blocks. The
+/// rest frame lies one frame into a block, and a need follows it inside that same block, on
+/// its first frame, its middle or its last, in turn, so that a take moved to the block's
+/// start or to the next block's would change bits (its positive control: the two limiters
+/// always at a lookahead give other bits inside that block).
+///
+/// The rest frame is counted apart: `K + 1` frames after the last need,
+/// `K = round(71 / c) + 2`, `c` the slow stage's share ([`slow_share`]). The detector's
+/// delays ([`detector_delays`]) place the needs, each bounded first by the detector's delay
+/// that [`latency_of`] counts apart.
+#[expect(
+    clippy::too_many_lines,
+    clippy::arithmetic_side_effects,
+    reason = "one scenario, its plan and its checks where they run; frame counts far from overflow"
+)]
+fn takes_a_pending_lookahead_at_its_rest_in_blocks_of<S: Sample, const N: usize>(which: usize) {
+    let (release, _) = Setting::Release.range();
+    let (shortest, _) = Setting::Lookahead.range();
+    let (_, most) = Setting::MaximumLookahead.range();
+    let mut runs = 0_usize;
+    for (index, rate) in rates().into_iter().enumerate() {
+        if index % 4 != which {
+            continue;
+        }
+        let detector = *DETECTORS
+            .get(index % DETECTORS.len())
+            .expect("within the detectors");
+        let (old, new) = if (index / 4).is_multiple_of(2) {
+            (shortest.raw(), most.raw())
+        } else {
+            (most.raw(), shortest.raw())
+        };
+        let context = format!(
+            "{} Hz, {detector:?}, {old} ms to {new} ms, blocks of {N}, binary{}",
+            rate.hz(),
+            S::PRECISION.bits()
+        );
+        let at = |lookahead: f64| settings(-1.0_f64, lookahead, release.raw(), 0.5_f64);
+        let built = |lookahead: f64| {
+            TruePeakLimiter::<S>::new(
+                rate,
+                1,
+                most,
+                detector,
+                at(lookahead),
+                LimiterMode::Protected,
+            )
+            .expect("a limiter")
+        };
+        let (mut limiter, mut was, mut will) = (built(old), built(old), built(new));
+        let latency = latency_of(most.raw(), rate, detector);
+        assert_eq!(limiter.latency(), latency, "{context}: counted apart");
+        let delay = latency - frames_of_duration(most.raw(), rate);
+        let (up, down) = detector_delays::<S>(rate, detector, most, at(old));
+        assert!(
+            up <= delay && down <= delay,
+            "{context}: delays {up} and {down} within the detector's {delay}"
+        );
+        let count = libm::round(71.0_f64 / slow_share(release.raw(), rate)) + 2.0_f64;
+        let frames_k = usize::try_from(
+            (0_u32..=u32::MAX)
+                .find(|each| f64::from(*each) >= count)
+                .expect("a count"),
+        )
+        .expect("small");
+        // A loud stretch after a quiet one filling the detector; the lookahead set while it
+        // limits; the rest one frame into a block; a need after it in the same block.
+        let start = (2 * latency).next_multiple_of(N);
+        let set = (start + delay + 1).next_multiple_of(N);
+        let rest = (set + down + frames_k + 2).next_multiple_of(N) + 1;
+        let end = rest - frames_k - down;
+        let need = rest
+            + match index % 3 {
+                0 => 0,
+                1 => (N - 2) / 2,
+                _ => N - 2,
+            };
+        let block_end = rest.next_multiple_of(N);
+        assert!(
+            end > set && need - up > end + delay,
+            "{context}: the stretches apart"
+        );
+        let loud = [(start, end), (need - up, block_end + N)];
+        let mut differs = false;
+        for frame in (0..block_end + N).step_by(N) {
+            if frame == set {
+                limiter.set(at(new)).expect("within the maximum");
+                assert!(
+                    limiter.pending_lookahead().is_some(),
+                    "{context}: pending while it limits"
+                );
+            }
+            let input: [Block<S, N>; 1] = [core::array::from_fn(|each| {
+                of::<S>(level_at(frame + each, &loud))
+            })];
+            let (mut taking, mut before, mut after) = (input, input, input);
+            limiter.apply(&mut taking);
+            was.apply(&mut before);
+            will.apply(&mut after);
+            for (offset, ((sample, old_sample), new_sample)) in taking[0]
+                .iter()
+                .zip(before[0].iter())
+                .zip(after[0].iter())
+                .enumerate()
+            {
+                let each = frame + offset;
+                let bits = |of: &S| of.to_binary64().raw().to_bits();
+                let expected = if each < rest { old_sample } else { new_sample };
+                assert_eq!(
+                    bits(sample),
+                    bits(expected),
+                    "{context}: frame {each}, the rest at frame {rest}"
+                );
+                differs |=
+                    (rest..block_end).contains(&each) && bits(old_sample) != bits(new_sample);
+            }
+        }
+        assert!(
+            differs,
+            "{context}: the limiters always at each lookahead differ inside the rest's block"
+        );
+        runs += 1;
+    }
+    assert_eq!(
+        runs,
+        2,
+        "two rates of the matrix for binary{} in blocks of {N}",
+        S::PRECISION.bits()
+    );
+}
+
+#[test]
+fn takes_a_pending_lookahead_at_its_rest_in_any_block() {
+    // A lookahead held pending takes effect on the rest's frame whatever the engine block,
+    // inside a block too, a need following it in that block
+    // ([`takes_a_pending_lookahead_at_its_rest_in_blocks_of`]), in both precisions and in
+    // blocks of 16 and 1024 frames, each pair at two rates of the matrix, every rate once
+    // (decision 2, `spec/engine-design.md`).
+    takes_a_pending_lookahead_at_its_rest_in_blocks_of::<Binary64, 16>(0);
+    takes_a_pending_lookahead_at_its_rest_in_blocks_of::<Binary64, 1024>(1);
+    takes_a_pending_lookahead_at_its_rest_in_blocks_of::<Binary32, 16>(2);
+    takes_a_pending_lookahead_at_its_rest_in_blocks_of::<Binary32, 1024>(3);
+}
+
 #[test]
 fn takes_a_lookahead_held_back_by_a_release_shortened_late_in_its_tail() {
     // The regime where only the release's count holds a pending lookahead back (`spec/

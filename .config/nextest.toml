@@ -214,6 +214,10 @@ filter = 'binary_id(=audio-core) & test(=limiter::tests::takes_a_lookahead_set_o
 priority = -1
 
 [[profile.default.overrides]]
+filter = 'binary_id(=audio-core) & test(=limiter::tests::takes_a_pending_lookahead_at_its_rest_in_any_block)'
+priority = -1
+
+[[profile.default.overrides]]
 filter = 'binary_id(=audio-core) & test(=limiter::tests::takes_each_lookahead_of_the_heap_tests_phases)'
 priority = -1
 
