@@ -346,9 +346,20 @@ describe("main, visual", () => {
   });
 });
 
+/**
+ * The time limit of the settling-vectors test, derived (`crates/xtask/README.md`, the record of
+ * the CLI test's limit, dated 2026-12-18): the Mac's bound under Stryker, the instrumented dry
+ * run of this whole file at most 19,654 ms of two; times CI's coverage time of the test, 3,464 ms
+ * on an AMD EPYC 9V74, over the Mac's, at least 2,419 ms of two; times a margin of 2, which holds
+ * the AMD runner's own ratio of its Stryker dry run to its coverage run (9.1, against the Mac's
+ * 6.0 for this file) with room to spare. A guard against a hang, never a tolerance.
+ */
+const SETTLING_VECTORS_LIMIT_MS = Math.ceil((2 * 19_654 * 3464) / 2419);
+
 describe("main, settling-vectors", () => {
-  // Each plan scans the under-read and conditions a fit, the bisection of a slow release up to
-  // twenty of them: slow under Stryker's instrumentation, given its time.
+  // Each plan scans the under-read and conditions a fit, and each case's fewest frames are found by
+  // `vectorOf`'s upward search from its start plus the tail, by doubled gaps and then a bisection of
+  // the last, a few plans a case: slow under Stryker's instrumentation, given its time.
   test("prints the vectors of the matrix's rates, line by line, the file's final newline the last line's", () => {
     // One generation only, read back as the file is read: the layout the generator writes, the
     // cases chosen for the rate in their order (each plan held to the oracle's by the vectors'
@@ -362,7 +373,7 @@ describe("main, settling-vectors", () => {
     expect(io.lines.at(-1)).toBe("}");
     expect(io.errors).toStrictEqual([]);
     expect(io.limits).toStrictEqual(new Map([["matrix.json", 64 * 1024]]));
-  }, 60_000);
+  }, SETTLING_VECTORS_LIMIT_MS);
 
   test("refuses any count of arguments but one, as a usage error", () => {
     for (const args of [["settling-vectors"], ["settling-vectors", "a.json", "b.json"]]) {

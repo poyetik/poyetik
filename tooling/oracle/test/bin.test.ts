@@ -218,8 +218,9 @@ function vectorNames(text: string): unknown[] {
 /** The names of the cases chosen for 8 kHz, in their order. */
 const NAMES_8K = chosen([8000]).map((choice) => choice.name);
 
-// Each plan scans the under-read and conditions a fit, the bisection of a slow release up to
-// twenty of them: slow under Stryker's instrumentation, given its time.
+// Each plan scans the under-read and conditions a fit, and each case's fewest frames are found by
+// `vectorOf`'s upward search from its start plus the tail, by doubled gaps and then a bisection of
+// the last, a few plans a case: slow under Stryker's instrumentation, given its time.
 test("prints the settling vectors of a matrix on disk", async () => {
   const matrix = { sample_rates: [8000] };
   const file = join(dir, "matrix.json");
