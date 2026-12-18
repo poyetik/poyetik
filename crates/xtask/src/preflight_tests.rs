@@ -1137,7 +1137,7 @@ fn requires_the_gpu_workspace_to_share_the_roots_settings() {
     let own_lints =
         "crates/visual-gpu/Cargo.toml: its [lints] table is not exactly `workspace = true`";
     let patch = "crates/visual-gpu/Cargo.toml: its [patch.crates-io] table is not exactly one \
-                 line for each vendored crate: wgpu-hal = { path = \"vendor/wgpu-hal\" }";
+                 line for each vendored copy: wgpu-hal = { path = \"vendor/wgpu-hal\" }";
     for (edited, problems, what) in [
         (
             gpu.replace("1.0.0", "1.0.1"),
@@ -2530,7 +2530,7 @@ fn requires_the_gpu_manifest_to_patch_in_exactly_the_vendored_crates() {
     let own_lints =
         "crates/visual-gpu/Cargo.toml: its [lints] table is not exactly `workspace = true`";
     let patch = "crates/visual-gpu/Cargo.toml: its [patch.crates-io] table is not exactly one \
-                 line for each vendored crate: wgpu-hal = { path = \"vendor/wgpu-hal\" }";
+                 line for each vendored copy: wgpu-hal = { path = \"vendor/wgpu-hal\" }";
     for (edited, problems, what) in [
         (
             format!("{gpu}wgpu = {{ path = \"../w\" }}\n"),
@@ -2608,7 +2608,7 @@ fn requires_the_fuzzing_workspace_to_share_the_roots_settings() {
             // the fuzzing workspace's.
             FUZZ_MANIFEST_TEXT.replace("\"../vendor/wgpu-hal\"", "\"vendor/wgpu-hal\""),
             &[
-                "tooling/wgsl/fuzz/Cargo.toml: its [patch.crates-io] table is not exactly one line for each vendored crate: wgpu-hal = { path = \"../vendor/wgpu-hal\" }",
+                "tooling/wgsl/fuzz/Cargo.toml: its [patch.crates-io] table is not exactly one line for each vendored copy: wgpu-hal = { path = \"../vendor/wgpu-hal\" }",
             ][..],
         ),
         (
@@ -2619,7 +2619,7 @@ fn requires_the_fuzzing_workspace_to_share_the_roots_settings() {
             ),
             &[
                 "tooling/wgsl/fuzz/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], [package], [package.metadata], [dependencies], [lints], [[bin]], [[bin]], [patch.crates-io], in that order",
-                "tooling/wgsl/fuzz/Cargo.toml: its [patch.crates-io] table is not exactly one line for each vendored crate: wgpu-hal = { path = \"../vendor/wgpu-hal\" }",
+                "tooling/wgsl/fuzz/Cargo.toml: its [patch.crates-io] table is not exactly one line for each vendored copy: wgpu-hal = { path = \"../vendor/wgpu-hal\" }",
             ][..],
         ),
         (
@@ -2709,7 +2709,7 @@ fn requires_the_wgsl_tools_workspace_to_share_the_roots_settings() {
             // The patch of another crate, and none of the copy.
             WGSL_MANIFEST_TEXT.replace("wgpu-hal = { path", "naga = { path"),
             &[
-                "tooling/wgsl/Cargo.toml: its [patch.crates-io] table is not exactly one line for each vendored crate: wgpu-hal = { path = \"vendor/wgpu-hal\" }",
+                "tooling/wgsl/Cargo.toml: its [patch.crates-io] table is not exactly one line for each vendored copy: wgpu-hal = { path = \"vendor/wgpu-hal\" }",
             ][..],
         ),
         (

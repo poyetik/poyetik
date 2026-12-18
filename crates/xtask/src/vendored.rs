@@ -10,9 +10,10 @@
 //!
 //! # Where the copy is read, and where it is not
 //!
-//! Only the gates leave a copy out. Every reader of what changed keeps it, so that a change
-//! to a copy reaches the workspace that builds it, its tests and its mutants: the GPU
-//! renderer's copy as a file of its crate, the WGSL tools' through
+//! The gates and the root's mutation diff leave a copy out; every other reader of what
+//! changed keeps it, so that a change to a copy reaches the workspace that builds it, its
+//! tests and its mutants: the GPU renderer's copy as a file of its crate, the WGSL tools'
+//! through
 //! [`Widening::Vendored`](crate::changes::Widening::Vendored). Every git call of xtask, with
 //! what it does with a copy:
 //!
@@ -51,7 +52,9 @@ use crate::{
     steps::{Cmd, Dir, Failure, verdict},
 };
 
-/// One vendored crate: where it lies, what it was published as, and what of it differs.
+/// One vendored copy, the entry of a vendored crate that one workspace patches in: where it
+/// lies, what it was published as, and what of it differs. One release may have several
+/// copies, each held to the release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Vendored {
     /// Its directory, relative to the root, without a trailing `/`.
@@ -138,8 +141,8 @@ pub(crate) fn excluded_pathspecs(vendored: &[Vendored]) -> Vec<String> {
         .collect()
 }
 
-/// Where the gate writes, for each vendored crate, a package that depends on the published
-/// crate and the crate unpacked.
+/// Where the gate writes, for each release of a vendored crate, a package that depends on
+/// the published crate and the crate unpacked.
 pub(crate) const VENDORED_SCRATCH: &str = "target/xtask/vendored";
 
 /// The variables that change what `tar` or its `gzip` extract, set empty for it: GNU tar's

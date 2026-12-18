@@ -226,7 +226,7 @@ fn table<'text>(manifest: &'text str, start: &str, end: Option<&str>) -> Option<
 /// information their tests are built with), with nothing added after them; its `[workspace]`
 /// table, and the `[lints]` of the GPU crate and of the fuzzing crate, exactly its crates and
 /// the workspace's lints; and its `[patch.crates-io]` table, but comments and blank lines,
-/// exactly one line for each vendored crate of its part (`VENDORED_CRATES`), so that no
+/// exactly one line for each vendored copy of its part (`VENDORED_CRATES`), so that no
 /// patch brings other code. Its crates' fields and dependencies are their own.
 ///
 /// # Errors
@@ -316,7 +316,7 @@ pub(crate) fn apart_manifest_gate_of(
         if patched.as_ref() != Some(&lines) {
             problems.push(format!(
                 "{path}: its [patch.crates-io] table is not exactly one line for each vendored \
-                 crate: {}",
+                 copy: {}",
                 lines.join("; ")
             ));
         }

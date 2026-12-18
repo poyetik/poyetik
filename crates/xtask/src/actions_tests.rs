@@ -2032,7 +2032,7 @@ fn build_rules() -> Vec<Rule> {
         (
             "apart_manifest_gate",
             Action::CargoConfigGate,
-            "crates/visual-gpu/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], [package], [dependencies], [dev-dependencies], [lints], [patch.crates-io], in that order\ncrates/visual-gpu/Cargo.toml: its [patch.crates-io] table is not exactly one line for each vendored crate: wgpu-hal = { path = \"vendor/wgpu-hal\" }\nstep: the GPU workspace shares the root's package fields and lints: 2 problems, listed above",
+            "crates/visual-gpu/Cargo.toml holds other sections than [workspace], [workspace.package], [workspace.lints.rust], [workspace.lints.rustdoc], [workspace.lints.clippy], [profile.dev], [package], [dependencies], [dev-dependencies], [lints], [patch.crates-io], in that order\ncrates/visual-gpu/Cargo.toml: its [patch.crates-io] table is not exactly one line for each vendored copy: wgpu-hal = { path = \"vendor/wgpu-hal\" }\nstep: the GPU workspace shares the root's package fields and lints: 2 problems, listed above",
             |fake| add(fake, crate::GPU_MANIFEST, "[features]\n"),
         ),
     ]
