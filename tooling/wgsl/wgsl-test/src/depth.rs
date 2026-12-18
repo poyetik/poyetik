@@ -9,14 +9,14 @@
 //! reads the source's tokens once, with no recursion, and refuses a source past a depth, so
 //! that naga never meets one (finding C6 of the first deep review of WGSL block 1 (#46)).
 //!
-//! For a source naga parses, every expression naga lowers is at most the expression count plus one
-//! deep as naga's writers recurse over it, a name a `let` gives read as a leaf, every chain of
-//! `else if` at most the chain count long and every walk of declarations at most the declaration
-//! count deep, whatever follows: a source within them may be refused for less, never accepted for
-//! more. The scan reads WGSL's tokens as naga 30.0.2 reads them (its blanks, its line breaks, its
-//! nested block comments, numbers never past naga's), a count goes down only where naga's tree
-//! returns, and a law over generated sources holds it to naga
-//! (`never_counts_less_than_naga_recurses_whatever_the_source`).
+//! Every level naga 30.0.2's tree of an expression holds above its leaves is a level the scan
+//! counts (an operator, `+ - / %` and an assignment by an operator two, an index two, a bracket), a
+//! name a `let` gives read as a leaf; every chain of `else if` is at most the chain count long and
+//! every walk of declarations at most the declaration count deep, whatever follows: a source within
+//! them may be refused for less, never accepted for more. The scan reads WGSL's tokens as naga
+//! 30.0.2 reads them (its blanks, its line breaks, its nested block comments, numbers never past
+//! naga's), a count goes down only where naga's tree returns, and a law over generated sources
+//! holds it to naga (`never_counts_less_than_naga_recurses_whatever_the_source`).
 
 #[cfg(test)]
 #[path = "depth_tests.rs"]
@@ -68,12 +68,12 @@ impl Depth {
     }
 
     /// The longest chain of `if` along their `else` branches that naga's tree of a source
-    /// within this depth may hold ([`NagaHeight::branches`](crate::NagaHeight::branches)): a
+    /// within this depth may hold ([`NagaHeight::if_chain`](crate::NagaHeight::if_chain)): a
     /// quarter of the depth, rounded down, as links of `else if`, the first `if`, and one
     /// more for each brace naga lets nest (its limit on nested braces), as `else { if … }`,
     /// which naga's tree does not tell from `else if` and the scan bounds by its braces.
     #[must_use]
-    pub const fn branches(self) -> u32 {
+    pub const fn if_chain(self) -> u32 {
         links_within(self.0)
             .saturating_add(1)
             .saturating_add(BRACES)
@@ -162,7 +162,7 @@ impl Default for Breadth {
 /// level, which counts [`WEIGHT_BRACE`] (the WGSL tools workspace's README, "Measurements",
 /// "Stack a level": the figures, their date and machine, and what was not measured, among
 /// them `x86_64`, Windows and the coverage build). A source is given the stack of the levels
-/// its constructs reach, added ([`scan`]): sources mixing them read on less than half of it
+/// its constructs reach, added ([`counted`]): sources mixing them read on less than half of it
 /// (margins of 3.8 and 3.5 with a brace counting one level, 5.1 and 4.7 under
 /// [`WEIGHT_BRACE`]), where the stack of their largest construct alone would leave 1.2 and
 /// 1.1 with a brace counting one level, 2.5 and 2.3 under [`WEIGHT_BRACE`], each rounded
@@ -183,7 +183,7 @@ pub(crate) const fn links_within(depth: u32) -> u32 {
     depth / LEVELS_A_LINK
 }
 
-/// The levels of stack constructs reach, the one weighing of [`scan`] and of
+/// The levels of stack constructs reach, the one weighing of [`counted`] and of
 /// [`Stack::ceiling`]: an `expression` of so many levels, a chain of so many `links` of
 /// `else if` at [`LEVELS_A_LINK`] levels each, so many `braces` open and so many
 /// declarations (`declared`), each times its weight, added, as one source may nest them all
@@ -227,7 +227,7 @@ pub(crate) const WEIGHT_DECLARATION: u32 = 1;
 pub(crate) const FLOOR: Stack = Stack(32);
 
 /// The stack naga's thread is given, in levels of [`STACK_PER_LEVEL`]: those a source
-/// reaches, its constructs added ([`scan`]), with no bound but `u32`'s, which a source within
+/// reaches, its constructs added ([`counted`]), with no bound but `u32`'s, which a source within
 /// [`Depth::MOST`] never nears (about 3 × 16,384 levels).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Stack(pub(crate) u32);
@@ -239,7 +239,7 @@ impl Stack {
     }
 
     /// The most levels a source within `depth` reaches, each construct at its limit at once,
-    /// weighed as [`scan`] weighs what it read ([`weighed`]): its deepest expression and its
+    /// weighed as [`counted`] weighs what it read ([`weighed`]): its deepest expression and its
     /// declarations, each at most `depth`, a chain of `else if` of at most
     /// [`links_within`] `depth`, and [`BRACES`] braces; at least [`FLOOR`].
     pub(crate) fn ceiling(depth: u32) -> Self {
@@ -252,7 +252,7 @@ impl Stack {
     }
 }
 
-/// Runs `work` on a thread of `stack`, what a source needs ([`scan`]), which also
+/// Runs `work` on a thread of `stack`, what a source needs ([`counted`]), which also
 /// drops there whatever `work` builds and does not hand out, so that naga's recursion, in
 /// its walks and in the drop of what it builds, never meets the caller's smaller stack. What
 /// `work` hands out is dropped where its owner drops it, off this thread: a pipeline holds
@@ -343,15 +343,27 @@ pub(crate) struct Deep {
 /// chains of `else if` at most a quarter of it, declarations and type constructors at most
 /// `depth` in all, braces at most as deep as naga allows.
 ///
-/// Returns the levels of stack the source reaches ([`Counts::reached`]: its constructs
-/// added), from which naga's thread is sized: a source is given the stack of its own levels,
-/// above the floor, and reads at the margin of [`STACK_PER_LEVEL`] a source at the limit reads
-/// at.
+/// What the scan counted of a source within its limits ([`counted`]): the levels of stack it
+/// reaches, and the counts naga's tree of it is held to ([`held`](crate::height::held)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Counted {
+    /// The levels of stack its constructs reach ([`Counts::reached`]: its constructs added),
+    /// from which naga's thread is sized: a source is given the stack of its own levels, above
+    /// the floor, and reads at the margin of [`STACK_PER_LEVEL`] a source at the limit reads at.
+    pub(crate) reached: u32,
+    /// Its deepest expression, as the scan counts it.
+    pub(crate) expression: u32,
+    /// Its declarations and type constructors.
+    pub(crate) declared: u32,
+}
+
+/// Checks `source` within `depth` and `breadth`, in one pass with no recursion, and returns
+/// what it counted of it ([`Counted`]).
 ///
 /// # Errors
 ///
 /// Returns where the first limit is passed.
-pub(crate) fn scan(source: &str, depth: u32, breadth: Breadth) -> Result<u32, Deep> {
+pub(crate) fn counted(source: &str, depth: u32, breadth: Breadth) -> Result<Counted, Deep> {
     let mut counts = Counts::new(depth);
     let mut spread = Spread::new(breadth);
     let mut rest = source;
@@ -368,7 +380,11 @@ pub(crate) fn scan(source: &str, depth: u32, breadth: Breadth) -> Result<u32, De
         spread.read(token, at)?;
         previous = Some(token);
     }
-    Ok(counts.reached())
+    Ok(Counted {
+        reached: counts.reached(),
+        expression: counts.most.expression,
+        declared: counts.declared,
+    })
 }
 
 /// Whether `count` of `construct` is within `limit`, at byte `at`.

@@ -4,6 +4,7 @@
 
 use core::fmt;
 
+pub use crate::height::Past;
 use crate::{Breadth, Depth, Invalid};
 
 #[cfg(test)]
@@ -23,18 +24,14 @@ const BREADTHS: u32 = 4_096;
 pub enum Broken {
     /// Accepted within limits smaller than the defaults, refused at the defaults, as given.
     RefusedAtDefaults(Invalid),
-    /// naga's tallest expression of a source accepted within a depth, past the depth and one.
-    Taller {
-        /// naga's tallest expression.
-        expressions: u32,
-        /// The levels of the depth.
-        levels: u32,
-    },
+    /// naga's tree of a source accepted within a depth, past the bound the scan's counts of
+    /// the source give it.
+    Taller(Past),
     /// naga's longest chain of `if` of a source accepted within a depth, past
-    /// [`Depth::branches`].
+    /// [`Depth::if_chain`].
     Longer {
         /// naga's longest chain.
-        branches: u32,
+        if_chain: u32,
         /// The depth's bound.
         bound: u32,
     },
@@ -47,16 +44,10 @@ impl fmt::Display for Broken {
                 formatter,
                 "accepted within smaller limits, refused at the defaults: {invalid}"
             ),
-            Self::Taller {
-                expressions,
-                levels,
-            } => write!(
+            Self::Taller(past) => write!(formatter, "{past}"),
+            Self::Longer { if_chain, bound } => write!(
                 formatter,
-                "naga's tallest expression, {expressions}, past a depth of {levels} and one"
-            ),
-            Self::Longer { branches, bound } => write!(
-                formatter,
-                "a chain of {branches} if past the {bound} its depth allows"
+                "a chain of {if_chain} if past the {bound} its depth allows"
             ),
         }
     }
@@ -66,11 +57,12 @@ impl fmt::Display for Broken {
 ///
 /// `validate` over it never panics or aborts; within limits at most the defaults, derived from its
 /// length and its bytes so that every input is also tried within smaller ones, a source accepted is
-/// accepted at the defaults, and naga's own tree of it is no taller than the depth promises
-/// (findings M05 and D16-n4 of the fourth deep review of the WGSL trains' catch-up): its tallest
-/// expression at most the depth and one, a name a `let` gives read as a leaf, as naga's writers
-/// read it, its chains of `if` along their `else` branches at most [`Depth::branches`]. One run of
-/// naga within the limits, the one that measures, so that a source is read twice in all.
+/// accepted at the defaults, and naga's own tree of it is held to the scan's counts of it (pass 4b
+/// of the fourth deep review of the WGSL trains' catch-up, its decided contract): each of its
+/// arenas within the bound those counts give, a name a `let` gives read as a leaf, as naga's
+/// writers read it, its chains of `if` along their `else` branches at most [`Depth::if_chain`].
+/// One run of naga within the limits, the one that measures, so that a source is read twice in
+/// all.
 ///
 /// # Errors
 ///
@@ -82,21 +74,22 @@ pub fn validate_holds(data: &[u8]) -> Result<(), Broken> {
         (DEPTHS, BREADTHS),
         crate::validate,
         |source, depth, breadth| {
-            crate::naga_height_within(source, depth, breadth)
-                .map(|height| (height.expressions(), height.branches()))
+            crate::height::naga_held_within(source, depth, breadth)
+                .map(|(height, held)| (held, height.if_chain()))
         },
     )
 }
 
 /// [`validate_holds`] with the largest depth and breadth tried, `largest`, `validate` at the
-/// defaults and naga's measure within limits (its tallest expression and longest chain) given,
+/// defaults and naga's measure within limits (whether its tree is held to the scan's counts, and
+/// its longest chain of `if`) given,
 /// so that a test reaches each verdict: no limit is derived where a largest is 0 or the value
 /// derived is not one.
 pub(crate) fn holds_with(
     data: &[u8],
     largest: (u32, u32),
     validate: impl Fn(&str) -> Result<(), Invalid>,
-    measure: impl Fn(&str, Depth, Breadth) -> Result<(u32, u32), Invalid>,
+    measure: impl Fn(&str, Depth, Breadth) -> Result<(Result<(), Past>, u32), Invalid>,
 ) -> Result<(), Broken> {
     let Ok(source) = core::str::from_utf8(data) else {
         return Ok(());
@@ -112,22 +105,16 @@ pub(crate) fn holds_with(
     ) else {
         return Ok(());
     };
-    let Ok((expressions, branches)) = measure(source, depth, breadth) else {
+    let Ok((held, if_chain)) = measure(source, depth, breadth) else {
         return Ok(());
     };
     if let Err(invalid) = at_defaults {
         return Err(Broken::RefusedAtDefaults(invalid));
     }
-    let levels = depth.levels();
-    if expressions > levels.saturating_add(1) {
-        return Err(Broken::Taller {
-            expressions,
-            levels,
-        });
-    }
-    let bound = depth.branches();
-    if branches > bound {
-        return Err(Broken::Longer { branches, bound });
+    held.map_err(Broken::Taller)?;
+    let bound = depth.if_chain();
+    if if_chain > bound {
+        return Err(Broken::Longer { if_chain, bound });
     }
     Ok(())
 }

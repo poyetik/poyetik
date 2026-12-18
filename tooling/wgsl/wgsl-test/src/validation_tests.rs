@@ -371,12 +371,14 @@ fn holds_every_construct_of_the_corpus_exactly_at_its_limit() {
         at_the_limit().into_iter().zip(expected)
     {
         assert_eq!(
-            crate::depth::scan(&source, 4_096, crate::Breadth::MOST),
+            crate::depth::counted(&source, 4_096, crate::Breadth::MOST)
+                .map(|counted| counted.reached),
             Ok(reached),
             "{construct}: read at its limit, which it reaches with its other constructs"
         );
         assert_eq!(
-            crate::depth::scan(&source, 4_095, crate::Breadth::MOST)
+            crate::depth::counted(&source, 4_095, crate::Breadth::MOST)
+                .map(|counted| counted.reached)
                 .map_err(|deep| (deep.construct, deep.limit)),
             Err((counter, limit)),
             "{construct}: refused one below it, by its own counter"

@@ -4,13 +4,14 @@
 
 use core::fmt::Write as _;
 
-use super::{NagaHeight, naga_height, naga_height_within};
+use super::{NagaHeight, Past, held, naga_height, naga_height_within};
+use crate::depth::Counted;
 use crate::{Breadth, Depth, Stage};
 
 /// The heights of `source`, which must be valid.
 fn height(source: &str) -> (u32, u32) {
     let measured: NagaHeight = naga_height(source).expect("a valid source");
-    (measured.expressions(), measured.branches())
+    (measured.expressions(), measured.if_chain())
 }
 
 /// A storage array the kernels index.
@@ -97,7 +98,7 @@ fn counts_the_levels_naga_inserts_that_no_token_writes() {
     // review's probe). Counted two levels each, the least depth accepted rises with them, and
     // naga's tree stays within two of it, the room a load of a variable takes.
     let least = |source: &str| {
-        (1..=16_u32).find(|&depth| crate::depth::scan(source, depth, Breadth::MOST).is_ok())
+        (1..=16_u32).find(|&depth| crate::depth::counted(source, depth, Breadth::MOST).is_ok())
     };
     let vectors = "fn f(v: vec2<f32>, s: f32) -> f32 { return ";
     for (what, source, depth, tall) in [
@@ -349,16 +350,155 @@ fn measures_each_arm_as_naga_lowers_it() {
 }
 
 #[test]
+fn holds_each_part_to_its_bound_at_its_edge() {
+    // Counts of a deepest expression of 3 and one declaration: values at most 1 + 5, the
+    // module's own at most 3 + 1, a function's at most 3 + the larger of 2 and the values'.
+    let counted = Counted {
+        reached: 0,
+        expression: 3,
+        declared: 1,
+    };
+    let at = |expressions, globals, values| NagaHeight {
+        expressions,
+        globals,
+        values,
+        if_chain: 0,
+    };
+    assert_eq!(held(at(9, 4, 6), counted), Ok(()), "each at its bound");
+    assert_eq!(held(at(5, 4, 1), counted), Ok(()), "a function's at 3 + 2");
+    assert_eq!(
+        held(at(9, 4, 7), counted),
+        Err(Past::Values {
+            height: 7,
+            bound: 6
+        })
+    );
+    assert_eq!(
+        held(at(9, 5, 6), counted),
+        Err(Past::Globals {
+            height: 5,
+            bound: 4
+        })
+    );
+    assert_eq!(
+        held(at(10, 4, 6), counted),
+        Err(Past::Functions {
+            height: 10,
+            bound: 9
+        })
+    );
+    assert_eq!(
+        held(at(6, 4, 1), counted),
+        Err(Past::Functions {
+            height: 6,
+            bound: 5
+        })
+    );
+}
+
+#[test]
+fn holds_the_trees_the_old_bound_did_not() {
+    // Pass 4b of the fourth deep review of the WGSL trains' catch-up, its findings C4b-04 and
+    // C4b-05: a variable's load, and a constant's value copied into the function that reads
+    // it, taller than the scan's count and one. Each is held to the scan's counts of it, and
+    // passed the old bound, the deepest count and one. Heights and counts derived by hand:
+    // `x * x * x * x` three products over loads of `x`, 2 tall, so 5, the scan's 3 levels;
+    // `c[i]` an access of a copy of `c`'s abstract value, a vector of a vector of a vector of
+    // a literal, so 5, the index's 2 levels and its bracket; `let t = e` a copy of a value of
+    // four arrays over a vector of literals, so 6, the scan's 1 level; `array(c)[x].a.a` two
+    // members of an access of an array of a copy of `S2(S1(1i))`, so 7, the scan's 5 levels.
+    for (what, source, tall, value, deepest) in [
+        (
+            "a variable's loads",
+            "@compute @workgroup_size(1) fn main() { var x = 1u; x = x * x * x * x; }",
+            5,
+            1,
+            3,
+        ),
+        (
+            "an abstract vector of vectors, indexed",
+            "const c = vec4(vec3(vec2(1.0, 2.0), 3.0), 4.0);\n\
+             fn f(i: i32) -> f32 { return c[i]; }",
+            5,
+            4,
+            3,
+        ),
+        (
+            "an abstract array of arrays, each a declaration",
+            "const a = vec2(1.0, 2.0);\nconst b = array(a, a);\nconst c = array(b, b);\n\
+             const d = array(c, c);\nconst e = array(d, d);\n\
+             fn f() -> f32 { let t = e; return 0.0; }",
+            6,
+            6,
+            1,
+        ),
+        (
+            "a constant structure of a structure, in a constant expression",
+            "struct S1 { a: i32 }\nstruct S2 { a: S1 }\nconst c = S2(S1(1i));\n\
+             fn f(x: i32) -> i32 { return array(c)[x].a.a; }",
+            7,
+            4,
+            5,
+        ),
+    ] {
+        let module = naga::front::wgsl::parse_str(source).expect("a source naga lowers");
+        let measured = super::of(&module);
+        let counted = crate::depth::counted(source, Depth::MOST.levels(), Breadth::MOST)
+            .expect("within the most depth");
+        assert_eq!(
+            (
+                measured.expressions(),
+                measured.values(),
+                counted.expression
+            ),
+            (tall, value, deepest),
+            "{what}: naga's tree, its tallest value, the scan's deepest count"
+        );
+        assert_eq!(held(measured, counted), Ok(()), "{what}: held");
+        assert!(tall > deepest + 1, "{what}: past the old bound");
+    }
+}
+
+#[test]
+fn holds_the_deepest_value_no_declaration_pays_for() {
+    // A matrix's column of a vector of a vector of a vector of a literal: five levels of a
+    // value whose only declaration is its `const`, the most `UNPAID` allows, abstract (copied
+    // into the function) and concrete (in the module's own arena) alike.
+    for matrix in ["mat4x4", "mat4x4f"] {
+        let source = format!(
+            "const m = {matrix}(vec4(vec3(vec2(1.0, 2.0), 3.0), 4.0), vec4(1.0), vec4(1.0), \
+             vec4(1.0));\nfn f(i: i32) -> f32 {{ return m[i][i]; }}"
+        );
+        let module = naga::front::wgsl::parse_str(&source).expect("a source naga lowers");
+        let measured = super::of(&module);
+        let counted = crate::depth::counted(&source, Depth::MOST.levels(), Breadth::MOST)
+            .expect("within the most depth");
+        assert_eq!(
+            (measured.values(), counted.declared, super::UNPAID),
+            (5, 2, 5),
+            "{matrix}: its value, its declarations (`const` and `fn`), the levels unpaid"
+        );
+        assert_eq!(held(measured, counted), Ok(()), "{matrix}");
+    }
+}
+
+#[test]
 fn measures_the_module_s_own_expressions() {
     // Finding C4b-11 of the same pass: an override's initializer stays in the module's own
-    // arena, which was never measured. Five additions over an override: 6, whether a
+    // arena, which was never measured. Five additions over an override: 6, apart from the
+    // functions' and the constants', whether a
     // function reads it or not.
     let overrides = "override a: u32 = 1u;\noverride b: u32 = a + a + a + a + a + a;\n";
     for main in [
         "@compute @workgroup_size(1) fn main() { }",
         "@compute @workgroup_size(1) fn main() { _ = b; }",
     ] {
-        assert_eq!(height(&format!("{overrides}{main}")).0, 6, "{main}");
+        let measured = naga_height(&format!("{overrides}{main}")).expect("a valid source");
+        assert_eq!(
+            (measured.globals(), measured.values()),
+            (6, 1),
+            "{main}: the module's own, no value but a literal"
+        );
     }
 }
 
@@ -427,12 +567,12 @@ fn passes_on_what_validation_refuses() {
 
 #[test]
 fn bounds_the_chains_by_the_links_of_the_depth_and_naga_s_braces() {
-    // `Depth::branches`, from the scan's own constants: a quarter of the depth as `else if`,
+    // `Depth::if_chain`, from the scan's own constants: a quarter of the depth as `else if`,
     // the first `if`, and one more a brace naga nests.
     for levels in [1_u32, 4, 16, 4_096, Depth::MOST.levels()] {
         let depth = Depth::at_most(levels).expect("a depth");
         assert_eq!(
-            depth.branches(),
+            depth.if_chain(),
             levels / 4 + 1 + crate::depth::BRACES,
             "at {levels} levels"
         );
@@ -447,10 +587,10 @@ fn bounds_the_chains_by_the_links_of_the_depth_and_naga_s_braces() {
         chain = format!("if x == {link}u {{ x = 1u; }} else {{ {chain} }}");
     }
     let source = format!("fn f(y: u32) -> u32 {{ var x = y; {chain} return x; }}");
-    let measured = naga_height_within(&source, sixteen, Breadth::DEFAULT).map(NagaHeight::branches);
+    let measured = naga_height_within(&source, sixteen, Breadth::DEFAULT).map(NagaHeight::if_chain);
     assert_eq!(measured, Ok(10), "accepted, a chain of 10");
     assert_eq!(
-        (16_u32 / 4 + 1 < 10, 10_u32 <= sixteen.branches()),
+        (16_u32 / 4 + 1 < 10, 10_u32 <= sixteen.if_chain()),
         (true, true),
         "past a quarter of the depth, within the bound"
     );

@@ -21,9 +21,9 @@
 //! [`Depth::MOST`] and [`Breadth::MOST`] where a test asks ([`validate_within`], and
 //! [`Gpu::reading_at_most`] and [`Gpu::reading_broad_at_most`] for a device's kernels), naga
 //! then reading it on a stack sized from the levels the source reaches, at least 2 MiB.
-//! How tall naga's own tree of a valid shader is ([`naga_height`]: its tallest expression,
-//! and its longest chain of `else if`) is measured after, without recursion, so that the
-//! scan's bound can be held to it.
+//! How tall naga's own tree of a valid shader is, its tallest expression in each of its arenas
+//! and its longest chain of `else if`, is measured after, without recursion, and held to the
+//! scan's counts of the source by this crate's tests and the `validate` fuzz target.
 //!
 //! Every shader declares how far its results are proven, in its own file ([`Tier`]: one line
 //! of its opening comments, `// tier: exact`, `measured` or `not-guaranteed`): the command
@@ -106,6 +106,7 @@ mod tests;
 
 pub use compare::{Inputs, Mismatch, Place, Tolerance, Value, Values, compare};
 pub use depth::{Breadth, Depth};
+#[doc(hidden)]
 pub use height::{NagaHeight, naga_height, naga_height_within};
 pub use layout::{Access, Binding, Scalar, Size};
 pub use run::{

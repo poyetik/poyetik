@@ -1,54 +1,172 @@
-//! How tall naga's own tree of a shader is: the height of its tallest expression, as naga lowers it
-//! and its writers recurse over it (a name a `let` gives read as a leaf), and the longest chain of
-//! `if` statements nested along their `else` branches. Both are computed without recursion, so that
-//! a tree of any height is measured on any stack: an expression's height in the order of naga's
-//! arena of expressions, where every operand comes before what reads it, and the chains of `if`
-//! with a stack of blocks.
+//! How tall naga 30.0.2's own tree of a shader is, and the bound the depth scan's counts of
+//! the source hold it to: the height of its tallest expression in each of naga's arenas, as
+//! naga lowers it and its writers recurse over it (a name a `let` gives read as a leaf), and
+//! the longest chain of `if` statements nested along their `else` branches. Every height is
+//! computed without recursion, so that a tree of any height is measured on any stack: an
+//! expression's height in the order of naga's arena of expressions, where every operand comes
+//! before what reads it, and the chains of `if` with a stack of blocks.
 //!
-//! The depth scan ([`Depth`]) bounds these from the source, before naga reads
-//! it; this reads naga's tree after, so that the scan's bound can be held to it (its tests'
-//! law, and the fuzz target of `validate`).
+//! The depth scan ([`Depth`]) counts a source before naga reads it; this reads naga's tree
+//! after, and [`held`] holds the tree to the counts (its tests' law, and the fuzz target of
+//! `validate`). The heights follow naga's lowering at the version this crate pins: a test of
+//! each mechanism the bound covers fails by name when an update changes one. Test support,
+//! hidden from the documentation: the published crate promises nothing of naga's lowering.
 
 #[cfg(test)]
 #[path = "height_tests.rs"]
 mod tests;
 
+use alloc::collections::BTreeSet;
+use core::fmt;
+
 use naga::{
     Arena, Block, CooperativeData, Expression, Handle, ImageQuery, Module, SampleLevel, Statement,
 };
 
-use crate::depth::spawned;
+use crate::depth::{Counted, spawned};
 use crate::validation::checked_spawned;
 use crate::{Breadth, Depth, Invalid};
 
 /// How tall naga's tree of a shader is ([`naga_height`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NagaHeight {
-    /// The height of its tallest expression.
+    /// The height of the tallest expression of its functions.
     expressions: u32,
+    /// The height of the tallest expression of the module's own arena outside its constants.
+    globals: u32,
+    /// The height of its tallest value tree, of a constant or copied into a function.
+    values: u32,
     /// The longest chain of `if` nested along `else` branches.
-    branches: u32,
+    if_chain: u32,
 }
 
 impl NagaHeight {
-    /// The height of the tallest expression of any of its functions, its entry points and the
-    /// module itself (an override's or a constant's initializer), as naga lowers it and its writers
-    /// recurse over it: a literal, a variable or an argument is 1, and every other expression one
-    /// more than its tallest operand (`o[i]` on a storage array is a load of an access, so 3 for a
-    /// literal index), an operand a `let` names counting 1, since naga's writers print its name
-    /// where it is read; the expression the `let` names keeps its own height.
+    /// The height of the tallest expression of any of its functions and entry points, as naga
+    /// lowers it and its writers recurse over it: a literal, a variable or an argument is 1,
+    /// and every other expression one more than its tallest operand (`o[i]` on a storage array
+    /// is a load of an access, so 3 for a literal index), an operand a `let` names counting 1,
+    /// since naga's writers print its name where it is read; the expression the `let` names
+    /// keeps its own height. A constant read in a function is a copy of its value's tree.
     #[must_use]
     pub const fn expressions(self) -> u32 {
         self.expressions
+    }
+
+    /// The height of the tallest expression of the module's own arena outside the values of its
+    /// constants: an override's initializer, a variable's, a size.
+    #[must_use]
+    pub const fn globals(self) -> u32 {
+        self.globals
+    }
+
+    /// The height of its tallest value tree, in any arena: an expression of the five kinds naga's
+    /// constant evaluator copies (`Literal`, `Constant`, `ZeroValue`, `Compose`, `Splat`) over
+    /// operands of those kinds. It holds a constant's value in the module's own arena, and the
+    /// copy naga makes of it in a function where it is read in a constant expression or is
+    /// abstract (naga keeps no abstract constant in the module), as tall as the original.
+    #[must_use]
+    pub const fn values(self) -> u32 {
+        self.values
     }
 
     /// The longest chain of `if` statements each in the `else` branch of the one before:
     /// a chain of `else if`, or of `else { if … }`, which naga's tree does not tell apart.
     /// An `if` alone is 1; 0 when there is none.
     #[must_use]
-    pub const fn branches(self) -> u32 {
-        self.branches
+    pub const fn if_chain(self) -> u32 {
+        self.if_chain
     }
+}
+
+/// The levels of a constant's value no declaration of the source pays for, the scan counting
+/// a `const`, a `struct` and an `array` each one: a vector of a vector of a vector of a scalar
+/// in a matrix's column (`mat4x4(vec4(vec3(vec2(1.0, 2.0), 3.0), 4.0), …)`), four levels of
+/// composition and the scalar's own, the deepest naga 30.0.2's copy of a value builds of the
+/// five expressions it copies (`Literal`, `Constant`, `ZeroValue`, `Compose`, `Splat`) without
+/// a type the source declares. A reading of naga's source, held by
+/// `holds_the_deepest_value_no_declaration_pays_for`.
+pub(crate) const UNPAID: u32 = 5;
+
+/// Where naga's tree of a source passed the bound the scan's counts of it give.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Past {
+    /// The tallest value tree, past the declarations and the five levels no declaration pays
+    /// for.
+    Values {
+        /// Its height.
+        height: u32,
+        /// The bound.
+        bound: u32,
+    },
+    /// The tallest expression of the module's own arena, past the deepest expression and one.
+    Globals {
+        /// Its height.
+        height: u32,
+        /// The bound.
+        bound: u32,
+    },
+    /// The tallest expression of a function, past the deepest expression and the larger of 2,
+    /// a load of a variable, and the values' height, a constant's value copied.
+    Functions {
+        /// Its height.
+        height: u32,
+        /// The bound.
+        bound: u32,
+    },
+}
+
+impl fmt::Display for Past {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (what, height, bound) = match *self {
+            Self::Values { height, bound } => ("a value", height, bound),
+            Self::Globals { height, bound } => ("the module's own expressions", height, bound),
+            Self::Functions { height, bound } => ("a function's expressions", height, bound),
+        };
+        write!(
+            formatter,
+            "naga's tree of {what}, {height} tall, past the {bound} the source's counts allow"
+        )
+    }
+}
+
+/// Whether naga's tree `height` of a source is within the bound the scan's `counted` of it
+/// give: its value trees at most its declarations and [`UNPAID`] (a value's tree follows its
+/// type's nesting, each level of which a declaration or an `array` pays for, but a matrix of
+/// vectors composed of vectors), the module's own
+/// expressions at most its deepest expression and one (an override read is a leaf), and its
+/// functions' expressions at most its deepest expression and the larger of 2 and its
+/// values' height. Every level naga builds above a leaf is a level the scan counts (an
+/// operator, `+ - / %` and an assignment by an operator two, an index two, a bracket); the
+/// leaves the scan counts none of are a variable's load (2: a load of the variable) and a
+/// constant's value, copied whole into the function that reads it.
+///
+/// # Errors
+///
+/// Returns the first part past its bound ([`Past`]).
+pub(crate) fn held(height: NagaHeight, counted: Counted) -> Result<(), Past> {
+    let values = counted.declared.saturating_add(UNPAID);
+    if height.values > values {
+        return Err(Past::Values {
+            height: height.values,
+            bound: values,
+        });
+    }
+    let globals = counted.expression.saturating_add(1);
+    if height.globals > globals {
+        return Err(Past::Globals {
+            height: height.globals,
+            bound: globals,
+        });
+    }
+    let functions = counted.expression.saturating_add(height.values.max(2));
+    if height.expressions > functions {
+        return Err(Past::Functions {
+            height: height.expressions,
+            bound: functions,
+        });
+    }
+    Ok(())
 }
 
 /// How tall naga's tree of `source` is, once it is validated as [`validate`](crate::validate)
@@ -73,30 +191,69 @@ pub fn naga_height_within(
     depth: Depth,
     breadth: Breadth,
 ) -> Result<NagaHeight, Invalid> {
-    checked_spawned(source, depth, breadth, spawned, of)
+    checked_spawned(source, depth, breadth, spawned, |module, _| of(module))
+}
+
+/// [`naga_height_within`], and whether the height is [`held`] to the scan's counts of
+/// `source`, on naga's thread.
+///
+/// # Errors
+///
+/// Returns what [`validate_within`](crate::validate_within) returns for a source it refuses.
+pub(crate) fn naga_held_within(
+    source: &str,
+    depth: Depth,
+    breadth: Breadth,
+) -> Result<(NagaHeight, Result<(), Past>), Invalid> {
+    checked_spawned(source, depth, breadth, spawned, |module, counted| {
+        let height = of(module);
+        (height, held(height, counted))
+    })
 }
 
 /// How tall naga's tree `module` is.
 pub(crate) fn of(module: &Module) -> NagaHeight {
+    let global = arena_heights(&module.global_expressions, |_| false);
+    // The values of the constants, and every expression inside one, apart from the rest of
+    // the module's own arena: marked from each value down to its operands, in the arena's
+    // reverse order, where an operand comes after what reads it.
+    let mut inside: BTreeSet<usize> = module
+        .constants
+        .iter()
+        .map(|(_, constant)| constant.init.index())
+        .collect();
+    for (handle, expression) in module.global_expressions.iter().rev() {
+        if inside.contains(&handle.index()) {
+            inside.extend(operands(expression).iter().map(|operand| operand.index()));
+        }
+    }
+    let mut values = value_height(&module.global_expressions);
+    let globals = global
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !inside.contains(index))
+        .map(|(_, &height)| height)
+        .max()
+        .unwrap_or(0);
     let functions = module
         .functions
         .iter()
         .map(|(_, function)| function)
         .chain(module.entry_points.iter().map(|entry| &entry.function));
-    // The module's own expressions too, an override's or a constant's initializer, where no
-    // `let` names anything.
-    let (mut expressions, mut branches) =
-        (arena_height(&module.global_expressions, |_| false), 0_u32);
+    let (mut expressions, mut if_chain) = (0_u32, 0_u32);
     for function in functions {
         let named = &function.named_expressions;
         expressions = expressions.max(arena_height(&function.expressions, |operand| {
             named.contains_key(&operand)
         }));
-        branches = branches.max(longest_chain(&function.body));
+        if_chain = if_chain.max(longest_chain(&function.body));
+        values = values.max(value_height(&function.expressions));
     }
     NagaHeight {
         expressions,
-        branches,
+        globals,
+        values,
+        if_chain,
     }
 }
 
@@ -105,6 +262,43 @@ pub(crate) fn of(module: &Module) -> NagaHeight {
 /// naga's writers read its name, computed in the arena's order, where every operand comes
 /// before what reads it, so with no recursion.
 fn arena_height(arena: &Arena<Expression>, named: impl Fn(Handle<Expression>) -> bool) -> u32 {
+    arena_heights(arena, named).into_iter().max().unwrap_or(0)
+}
+
+/// The height of the tallest value tree of `arena` ([`NagaHeight::values`]): each expression
+/// of a value's kind one more than its tallest operand of such a kind, any other 0; in the
+/// arena's order, so with no recursion.
+fn value_height(arena: &Arena<Expression>) -> u32 {
+    let mut heights: Vec<u32> = Vec::with_capacity(arena.len());
+    for (_, expression) in arena.iter() {
+        let height = if matches!(
+            *expression,
+            Expression::Literal(_) | Expression::Constant(_) | Expression::ZeroValue(_)
+        ) {
+            1
+        } else if matches!(
+            *expression,
+            Expression::Compose { .. } | Expression::Splat { .. }
+        ) {
+            operands(expression)
+                .into_iter()
+                .map(|operand| heights.get(operand.index()).copied().unwrap_or(0))
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1)
+        } else {
+            0
+        };
+        heights.push(height);
+    }
+    heights.into_iter().max().unwrap_or(0)
+}
+
+/// The height of each expression of `arena`, in its order, as [`arena_height`] counts it.
+fn arena_heights(
+    arena: &Arena<Expression>,
+    named: impl Fn(Handle<Expression>) -> bool,
+) -> Vec<u32> {
     let mut heights: Vec<u32> = Vec::with_capacity(arena.len());
     for (_, expression) in arena.iter() {
         let tallest = operands(expression)
@@ -126,7 +320,7 @@ fn arena_height(arena: &Arena<Expression>, named: impl Fn(Handle<Expression>) ->
             .unwrap_or(0);
         heights.push(tallest.saturating_add(1));
     }
-    heights.into_iter().max().unwrap_or(0)
+    heights
 }
 
 /// The expressions `expression` reads, naga's operands of it: every variant named and every

@@ -11,7 +11,9 @@ use core::fmt;
 use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
 use naga::{Block, Module, Span, Statement};
 
-use crate::depth::{Breadth, Construct, Deep, Depth, Spawn, Stack, on_deep_stack, scan, spawned};
+use crate::depth::{
+    Breadth, Construct, Counted, Deep, Depth, Spawn, Stack, counted, on_deep_stack, spawned,
+};
 use crate::safe::safe_message;
 
 #[cfg(test)]
@@ -264,11 +266,11 @@ fn validate_spawned(
     breadth: Breadth,
     spawn: Spawn,
 ) -> Result<(), Invalid> {
-    checked_spawned(source, depth, breadth, spawn, |_| ())
+    checked_spawned(source, depth, breadth, spawn, |_, _| ())
 }
 
-/// What `after` computes from the module naga makes of `source` once it is scanned within
-/// `depth` and `breadth`, parsed and validated on a thread whose stack the levels it reaches
+/// What `after` computes from the module naga makes of `source` and the scan's counts of it
+/// ([`Counted`]) once it is scanned within `depth` and `breadth`, parsed and validated on a thread whose stack the levels it reaches
 /// size, started by `spawn`: the one path of [`validate_within`] and
 /// [`naga_height_within`](crate::naga_height_within). The module never leaves that thread:
 /// it is dropped there, by a recursion as deep as its tree, so that a caller on a small
@@ -283,9 +285,10 @@ pub(crate) fn checked_spawned<T: Send>(
     depth: Depth,
     breadth: Breadth,
     spawn: Spawn,
-    after: fn(&Module) -> T,
+    after: fn(&Module, Counted) -> T,
 ) -> Result<T, Invalid> {
-    let reached = scanned(source, depth, breadth)?;
+    let counted = scanned_counted(source, depth, breadth)?;
+    let reached = Stack::of(counted.reached);
     // Replaced by the validation's outcome, as the thread's work stores it: an error until
     // then, never a validation it has not made.
     let mut outcome = Err(Invalid {
@@ -296,7 +299,7 @@ pub(crate) fn checked_spawned<T: Send>(
     on_deep_stack(
         reached,
         &mut || {
-            outcome = naga_checked(source).map(|(module, _)| after(&module));
+            outcome = naga_checked(source).map(|(module, _)| after(&module, counted));
         },
         spawn,
     )
@@ -308,20 +311,31 @@ pub(crate) fn checked_spawned<T: Send>(
     outcome
 }
 
-/// Checks, on the caller's thread and before naga reads it, that naga can address `source`
-/// and that it is no deeper than `depth` and no broader than `breadth` (the scan has no
-/// recursion); returns the stack naga's thread is given for it, the levels it reaches
-/// ([`scan`]), at least [`FLOOR`](crate::depth::FLOOR): an ordinary shader reserves a few
-/// MiB of stack, not the depth's.
+/// Checks, on the caller's thread and before naga reads it, that naga can address `source` and that
+/// it is no deeper than `depth` and no broader than `breadth` (the scan has no recursion); returns
+/// the stack naga's thread is given for it, the levels it reaches ([`counted`]), at least
+/// [`FLOOR`](crate::depth::FLOOR): an ordinary shader reserves a few MiB of stack, not the depth's.
 ///
 /// # Errors
 ///
 /// Returns [`Stage::Size`], [`Stage::Depth`] or [`Stage::Breadth`] for the first limit the
 /// source passes.
 pub(crate) fn scanned(source: &str, depth: Depth, breadth: Breadth) -> Result<Stack, Invalid> {
+    scanned_counted(source, depth, breadth).map(|counted| Stack::of(counted.reached))
+}
+
+/// [`scanned`], with every count the scan keeps ([`Counted`]).
+///
+/// # Errors
+///
+/// Returns what [`scanned`] returns.
+pub(crate) fn scanned_counted(
+    source: &str,
+    depth: Depth,
+    breadth: Breadth,
+) -> Result<Counted, Invalid> {
     addressable(u64::try_from(source.len()).unwrap_or(u64::MAX))?;
-    let reached = scan(source, depth.levels(), breadth).map_err(|deep| too_deep(source, deep))?;
-    Ok(Stack::of(reached))
+    counted(source, depth.levels(), breadth).map_err(|deep| too_deep(source, deep))
 }
 
 /// What a value a work stores its result in holds until the work runs: an error, never a
