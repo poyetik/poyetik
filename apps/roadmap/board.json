@@ -1796,14 +1796,14 @@
         },
         {
           "title": "The oracle's vectors and spectral check: judge the settling vectors by their fewest frames; bound the spectral check's floors and controls by its own comparisons, its rounding counts derived, and state in the spec what it holds each level to; share the error of 2π rounded to binary64 between the measurement tests; remove from the spec the slow-stage refusal the oracle does not make; bound the vector generator's search for a case's frames by its probe, and name the errors it passes on; date what the slow-release settling vector costs the tests",
-          "done": false
+          "done": true
         },
         {
           "title": "Before the first box that scales a signal lands (#12), the conformance check ties every expectation's `cables` to its patch: a case whose patch is not a sum of that many full-scale sines is refused (fixture: one osc~ times a gain, expected as `cables: 4`)",
           "done": false
         },
         {
-          "title": "The time limits written in the oracle's tests (the 60 s and 600 s limits and visual-differential's build and run limits) are derived from measurements on each runner model, each with its dated record, in place of values chosen by hand",
+          "title": "The time limits written in the oracle's tests (the settling-vectors test's limit in cli.test.ts, the 60 s and 600 s limits and visual-differential's build and run limits) are derived from measurements on each runner model and at the loads a local check runs under, each with its dated record, in place of values chosen by hand, and the settling-vectors limit's margin rests on a proven precondition (that the jobs measured span the runners CI draws) or is replaced",
           "done": false
         },
         {
