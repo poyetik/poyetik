@@ -198,6 +198,26 @@ fn measures_trees_taller_than_a_recursion_would_hold() {
 const WALKED: usize = 64 << 10_u32;
 
 #[test]
+fn reaches_a_chain_inside_each_statement_that_holds_a_block() {
+    // A chain of two `if` read inside each block naga's statements hold, through the one
+    // classifier of them (pass 4b of the fourth deep review of the WGSL trains' catch-up, its
+    // finding C4b-35): a block that walk skipped leaves 1 or none.
+    let pair = "if x == 0u { } else if x == 1u { }";
+    for (what, body) in [
+        ("a bare block", format!("{{ {pair} }}")),
+        ("a case", format!("switch x {{ default {{ {pair} }} }}")),
+        ("a loop's body", format!("loop {{ {pair} break; }}")),
+        (
+            "a loop's continuing block",
+            format!("loop {{ if x == 2u {{ break; }} continuing {{ {pair} }} }}"),
+        ),
+        ("an accept block", format!("if x == 3u {{ {pair} }}")),
+    ] {
+        assert_eq!(height(&format!("fn f(x: u32) {{ {body} }}")).1, 2, "{what}");
+    }
+}
+
+#[test]
 fn reads_a_let_s_name_as_naga_s_writers_read_it() {
     // Finding L4-1 of the light review of the fourth catch-up review's fixes of the WGSL
     // trains: naga's `let` keeps its initializer's handle, and each later use reads that

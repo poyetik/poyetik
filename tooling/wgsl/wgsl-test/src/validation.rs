@@ -15,6 +15,7 @@ use crate::depth::{
     Breadth, Construct, Counted, Deep, Depth, Spawn, Stack, counted, on_deep_stack, spawned,
 };
 use crate::safe::safe_message;
+use crate::statements::{self, Role};
 
 #[cfg(test)]
 #[path = "validation_tests.rs"]
@@ -464,42 +465,19 @@ fn endless(module: &Module) -> Option<Span> {
         let mut pending: Vec<&Block> = vec![body];
         while let Some(block) = pending.pop() {
             for (statement, &span) in block.span_iter() {
-                match statement {
-                    Statement::Block(inner) => pending.push(inner),
-                    Statement::If { accept, reject, .. } => pending.extend([accept, reject]),
-                    Statement::Switch { cases, .. } => {
-                        pending.extend(cases.iter().map(|case| &case.body));
-                    }
-                    Statement::Loop {
-                        body: looped,
-                        continuing,
-                        break_if,
-                    } => {
-                        pending.extend([looped, continuing]);
-                        if break_if.is_none() && !exits(looped) {
-                            first = Some(earlier(first, span));
-                        }
-                    }
-                    // No block of statements in them, so no loop.
-                    Statement::Emit(_)
-                    | Statement::Break
-                    | Statement::Continue
-                    | Statement::Return { .. }
-                    | Statement::Kill
-                    | Statement::ControlBarrier(_)
-                    | Statement::MemoryBarrier(_)
-                    | Statement::Store { .. }
-                    | Statement::ImageStore { .. }
-                    | Statement::Atomic { .. }
-                    | Statement::ImageAtomic { .. }
-                    | Statement::WorkGroupUniformLoad { .. }
-                    | Statement::Call { .. }
-                    | Statement::RayQuery { .. }
-                    | Statement::RayPipelineFunction(_)
-                    | Statement::SubgroupBallot { .. }
-                    | Statement::SubgroupGather { .. }
-                    | Statement::SubgroupCollectiveOperation { .. }
-                    | Statement::CooperativeStore { .. } => {}
+                pending.extend(
+                    statements::blocks(statement)
+                        .into_iter()
+                        .map(|(inner, _)| inner),
+                );
+                if let Statement::Loop {
+                    body: looped,
+                    break_if: None,
+                    ..
+                } = statement
+                    && !exits(looped)
+                {
+                    first = Some(earlier(first, span));
                 }
             }
         }
@@ -522,41 +500,22 @@ fn exits(body: &Block) -> bool {
     let mut pending: Vec<(&Block, bool)> = vec![(body, true)];
     while let Some((block, own)) = pending.pop() {
         for statement in block {
-            match statement {
-                Statement::Return { .. } => return true,
-                Statement::Break if own => return true,
-                Statement::Block(inner) => pending.push((inner, own)),
-                Statement::If { accept, reject, .. } => {
-                    pending.extend([(accept, own), (reject, own)]);
-                }
-                Statement::Switch { cases, .. } => {
-                    pending.extend(cases.iter().map(|case| (&case.body, false)));
-                }
-                Statement::Loop {
-                    body: looped,
-                    continuing,
-                    ..
-                } => pending.extend([(looped, false), (continuing, false)]),
-                // No block of statements in them, so no way out but those above.
-                Statement::Emit(_)
-                | Statement::Break
-                | Statement::Continue
-                | Statement::Kill
-                | Statement::ControlBarrier(_)
-                | Statement::MemoryBarrier(_)
-                | Statement::Store { .. }
-                | Statement::ImageStore { .. }
-                | Statement::Atomic { .. }
-                | Statement::ImageAtomic { .. }
-                | Statement::WorkGroupUniformLoad { .. }
-                | Statement::Call { .. }
-                | Statement::RayQuery { .. }
-                | Statement::RayPipelineFunction(_)
-                | Statement::SubgroupBallot { .. }
-                | Statement::SubgroupGather { .. }
-                | Statement::SubgroupCollectiveOperation { .. }
-                | Statement::CooperativeStore { .. } => {}
+            if matches!(statement, Statement::Return { .. })
+                || (own && matches!(statement, Statement::Break))
+            {
+                return true;
             }
+            // A break in a nested loop or switch exits that one, not this loop.
+            pending.extend(
+                statements::blocks(statement)
+                    .into_iter()
+                    .map(|(inner, role)| {
+                        (
+                            inner,
+                            own && matches!(role, Role::Plain | Role::Accept | Role::Reject),
+                        )
+                    }),
+            );
         }
     }
     false

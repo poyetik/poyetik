@@ -26,6 +26,7 @@ use naga::{
 };
 
 use crate::depth::{Counted, spawned};
+use crate::statements::{self, Role};
 use crate::validation::checked_spawned;
 use crate::{Breadth, Depth, Invalid};
 
@@ -476,7 +477,12 @@ fn longest_chain(body: &Block) -> u32 {
     let mut pending: Vec<(&Block, u32)> = vec![(body, 0)];
     while let Some((block, chain)) = pending.pop() {
         for statement in block {
-            for (inner, continued) in blocks(statement, chain) {
+            for (inner, role) in statements::blocks(statement) {
+                let continued = if role == Role::Reject {
+                    chain.saturating_add(1)
+                } else {
+                    0
+                };
                 pending.push((inner, continued));
             }
             if matches!(statement, Statement::If { .. }) {
@@ -485,38 +491,4 @@ fn longest_chain(body: &Block) -> u32 {
         }
     }
     longest
-}
-
-/// The blocks `statement` holds, each with the chain of `if` it continues: an `if`'s `else`
-/// one more than `chain`, every other block none. Every variant named, as in [`operands`].
-fn blocks(statement: &Statement, chain: u32) -> Vec<(&Block, u32)> {
-    match statement {
-        Statement::Block(block) => vec![(block, 0)],
-        Statement::If { accept, reject, .. } => {
-            vec![(accept, 0), (reject, chain.saturating_add(1))]
-        }
-        Statement::Switch { cases, .. } => cases.iter().map(|case| (&case.body, 0)).collect(),
-        Statement::Loop {
-            body, continuing, ..
-        } => vec![(body, 0), (continuing, 0)],
-        Statement::Emit(_)
-        | Statement::Break
-        | Statement::Continue
-        | Statement::Return { .. }
-        | Statement::Kill
-        | Statement::ControlBarrier(_)
-        | Statement::MemoryBarrier(_)
-        | Statement::Store { .. }
-        | Statement::ImageStore { .. }
-        | Statement::Atomic { .. }
-        | Statement::ImageAtomic { .. }
-        | Statement::WorkGroupUniformLoad { .. }
-        | Statement::Call { .. }
-        | Statement::RayQuery { .. }
-        | Statement::RayPipelineFunction(_)
-        | Statement::SubgroupBallot { .. }
-        | Statement::SubgroupGather { .. }
-        | Statement::SubgroupCollectiveOperation { .. }
-        | Statement::CooperativeStore { .. } => Vec::new(),
-    }
 }
