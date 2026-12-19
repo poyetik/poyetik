@@ -100,20 +100,21 @@ const WGPU_HAL_PINNED: [(&str, &str); 4] = [
     ),
 ];
 
-/// A copy of wgpu-hal 30.0.2 in `dir`, patched in by the workspace whose lock is `lock`.
-const fn wgpu_hal(dir: &'static str, lock: &'static str) -> Vendored {
-    Vendored {
-        dir,
-        lock,
-        name: "wgpu-hal",
-        version: "30.0.2",
-        checksum: "a57452fe453658e141aafdb09de1028afa498805fab518238ddf372a518813ff",
-        pinned: &WGPU_HAL_PINNED,
-        removed: &["Cargo.lock"],
-        reason: "the Metal command buffer status fix (gfx-rs/wgpu #10875)",
-        removal: (35, 20),
-    }
-}
+/// What every copy of wgpu-hal 30.0.2 holds, each copy of [`VENDORED_CRATES`] adding where
+/// it lies and the lock of the workspace that patches it in: written as one constant rather
+/// than built by a function, which would run only at compile time, where no test measures it.
+/// Its own `dir` and `lock` are empty and read nowhere, every copy giving its own.
+const WGPU_HAL: Vendored = Vendored {
+    dir: "",
+    lock: "",
+    name: "wgpu-hal",
+    version: "30.0.2",
+    checksum: "a57452fe453658e141aafdb09de1028afa498805fab518238ddf372a518813ff",
+    pinned: &WGPU_HAL_PINNED,
+    removed: &["Cargo.lock"],
+    reason: "the Metal command buffer status fix (gfx-rs/wgpu #10875)",
+    removal: (35, 20),
+};
 
 /// The vendored crates of the repository.
 ///
@@ -127,8 +128,16 @@ const fn wgpu_hal(dir: &'static str, lock: &'static str) -> Vendored {
 /// as the GPU renderer does while their workspace depends on no other part; their fuzzing
 /// workspace patches in the same copy.
 pub(crate) const VENDORED_CRATES: [Vendored; 2] = [
-    wgpu_hal("crates/visual-gpu/vendor/wgpu-hal", GPU_LOCK),
-    wgpu_hal("tooling/wgsl/vendor/wgpu-hal", WGSL_LOCK),
+    Vendored {
+        dir: "crates/visual-gpu/vendor/wgpu-hal",
+        lock: GPU_LOCK,
+        ..WGPU_HAL
+    },
+    Vendored {
+        dir: "tooling/wgsl/vendor/wgpu-hal",
+        lock: WGSL_LOCK,
+        ..WGPU_HAL
+    },
 ];
 
 /// The git pathspecs that leave out every vendored directory of `vendored`, literal so that
