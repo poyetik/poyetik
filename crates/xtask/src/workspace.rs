@@ -1121,7 +1121,14 @@ pub const PACKAGES: [Package; 8] = [
     Package {
         dir: "apps/playground",
         step: "Playground checks",
-        checks: &["typecheck", "lint", "test", "test:allocation", "build", "test:e2e"],
+        checks: &[
+            "typecheck",
+            "lint",
+            "test",
+            "test:allocation",
+            "build",
+            "test:e2e",
+        ],
         shipped: true,
         outputs: &[],
         needs: &[
