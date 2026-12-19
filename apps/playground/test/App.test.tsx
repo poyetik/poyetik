@@ -3,7 +3,6 @@ import axe from "axe-core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Replaced, SubnormalArithmetic } from "@poyetik/audio-wasm/web";
 import { App, BUTTON_LABELS, FAILURE_DETAILS, FLUSHING, grouped, REFUSED, REPLACED, replacedNotice } from "../src/App.tsx";
-import { sineFrequency } from "../src/sine.ts";
 import { explain, type AudioFrame, type Failure, type Missing, type Player, type PlayerState, type Signal } from "../src/player.ts";
 import { stoppedMessage } from "../src/Oscilloscope.tsx";
 import { LIVE_REGIONS } from "./live-regions.ts";
@@ -136,7 +135,7 @@ afterEach(() => {
 });
 
 test("starts stopped", () => {
-  render(<App player={new FakePlayer()} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={new FakePlayer()} images={UNLOADED} />);
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Playground");
   expect(label()).toBe("Start");
   expect(button().getAttribute("aria-disabled")).toBe("false");
@@ -145,7 +144,7 @@ test("starts stopped", () => {
 });
 
 test("sizes the button by every label it can say, invisibly", () => {
-  render(<App player={new FakePlayer()} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={new FakePlayer()} images={UNLOADED} />);
   const sizers = [...button().querySelectorAll(":scope > span.sizer")];
   expect(sizers.map((sizer) => sizer.textContent)).toStrictEqual([...BUTTON_LABELS]);
   for (const sizer of sizers) {
@@ -155,7 +154,7 @@ test("sizes the button by every label it can say, invisibly", () => {
 });
 
 test("warns before the button that it plays a continuous tone", () => {
-  render(<App player={new FakePlayer()} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={new FakePlayer()} images={UNLOADED} />);
   const warning = screen.getByText("Plays a continuous tone: lower your volume first.");
   expect(warning.compareDocumentPosition(button()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
@@ -193,7 +192,7 @@ test.each([
   [{ kind: "unsupported", lacking: "web-audio" }, "Not supported", "Start", "true", undefined, explain("web-audio")],
 ] as const)("shows %o and acts on it", (state, shown, said, disabled, call, alert) => {
   const player = new FakePlayer();
-  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={player} images={UNLOADED} />);
   player.become(state);
   expect(status()).toBe(shown);
   expect(label()).toBe(said);
@@ -216,7 +215,7 @@ test.each([
 });
 
 test("ignores Enter and Space held down: a repeated key does not activate the button again", () => {
-  render(<App player={new FakePlayer()} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={new FakePlayer()} images={UNLOADED} />);
   // fireEvent returns false when the handler prevented the default action (the activation).
   expect(fireEvent.keyDown(button(), { key: "Enter", repeat: true })).toBe(false);
   expect(fireEvent.keyDown(button(), { key: " ", repeat: true })).toBe(false);
@@ -238,7 +237,7 @@ test("keeps the button focused through every transition, into every state", () =
     unsupported: { kind: "unsupported", lacking: "webassembly" },
   };
   const player = new FakePlayer();
-  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={player} images={UNLOADED} />);
   button().focus();
   for (const state of Object.values(every)) {
     player.become(state);
@@ -248,7 +247,7 @@ test("keeps the button focused through every transition, into every state", () =
 
 test("explains a failure next to the button, and describes the button with it; the detail only on demand", () => {
   const player = new FakePlayer();
-  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={player} images={UNLOADED} />);
   player.become({ kind: "failed", cause: "load", detail: "Error: cannot load the engine from engine.wasm (HTTP 404)" });
   const alert = screen.getByRole("alert");
   expect(alert.textContent).toBe(explain("load"));
@@ -268,7 +267,7 @@ test("explains a failure next to the button, and describes the button with it; t
 test("explains on load what the browser lacks, with no way to start", () => {
   const player = new FakePlayer();
   player.become({ kind: "unsupported", lacking: "secure-context" });
-  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={player} images={UNLOADED} />);
   expect(screen.getByRole("alert").textContent).toBe(explain("secure-context"));
   expect(button().getAttribute("aria-disabled")).toBe("true");
   expect(soundDetails()).toBeNull();
@@ -278,7 +277,7 @@ test("explains on load what the browser lacks, with no way to start", () => {
 
 test("says when the browser kept the audio paused after Resume, and only then", () => {
   const player = new FakePlayer();
-  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={player} images={UNLOADED} />);
   player.become({ kind: "suspended", refused: false });
   expect(screen.queryByRole("alert")).toBeNull();
   expect(button().hasAttribute("aria-describedby")).toBe(false);
@@ -315,14 +314,14 @@ const ONE_FLUSHED: readonly SubnormalArithmetic[] = [
 test.each([undefined, IEEE])("says nothing of the arithmetic when it is unknown or IEEE: %o", (subnormals) => {
   const player = new FakePlayer();
   player.subnormals = subnormals;
-  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={player} images={UNLOADED} />);
   player.become({ kind: "playing" });
   expect(screen.queryByText(FLUSHING)).toBeNull();
 });
 
 test.each(ONE_FLUSHED)("says that the tone is not guaranteed bit-identical when the browser flushes subnormals: %o", (subnormals) => {
   const player = new FakePlayer();
-  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={player} images={UNLOADED} />);
   player.become({ kind: "starting" });
   expect(screen.queryByText(FLUSHING)).toBeNull();
   player.subnormals = subnormals;
@@ -336,7 +335,7 @@ test.each(ONE_FLUSHED)("says that the tone is not guaranteed bit-identical when 
 test("is accessible with the note on the arithmetic shown", async () => {
   const player = new FakePlayer();
   player.subnormals = { binary32: { operands: false, results: false }, binary64: { operands: false, results: false } };
-  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={player} images={UNLOADED} />);
   player.become({ kind: "playing" });
   expect(screen.getByText(FLUSHING).tagName).toBe("P");
   expect(await audit()).toStrictEqual({ violations: [], incomplete: UNDECIDED });
@@ -379,15 +378,10 @@ test("never says on screen twice what the live region announces: the count conti
   }
 });
 
-test("says the frequency it is given, the played patch's", () => {
-  render(<App player={new FakePlayer()} images={UNLOADED} frequency={261.5} />);
-  expect(screen.getByText("A 261.5 Hz sine computed by the Rust engine, compiled to WebAssembly and running in your browser, played through the engine's true-peak limiter, at a ceiling of -1 dB true peak (dBTP).").tagName).toBe("P");
-});
-
-test("says that it plays through the engine's true-peak limiter, and at what ceiling", () => {
-  render(<App player={new FakePlayer()} images={UNLOADED} frequency={sineFrequency()} />);
+test("says that it plays through the engine's true-peak limiter, and at what ceiling, naming no frequency it would read from the patch", () => {
+  render(<App player={new FakePlayer()} images={UNLOADED} />);
   // The unit spelled out, for those who do not read "dBTP"; the hyphen-minus, which screen readers say "minus".
-  expect(screen.getByText("A 440 Hz sine computed by the Rust engine, compiled to WebAssembly and running in your browser, played through the engine's true-peak limiter, at a ceiling of -1 dB true peak (dBTP).").tagName).toBe("P");
+  expect(screen.getByText("A sine computed by the Rust engine, compiled to WebAssembly and running in your browser, played through the engine's true-peak limiter, at a ceiling of -1 dB true peak (dBTP); its frequency is measured below.").tagName).toBe("P");
 });
 
 test("says a count that reached the engine's largest, where it stops counting, is a lower bound", () => {
@@ -402,7 +396,7 @@ test("says a count that reached the engine's largest, where it stops counting, i
 
 test("announces once that the output stage replaced samples, and shows the count as it grows without announcing it again", () => {
   const player = new FakePlayer();
-  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={player} images={UNLOADED} />);
   player.become({ kind: "playing" });
   const region = screen.getByTestId("replaced");
   expect(region.getAttribute("aria-live")).toBe("polite");
@@ -426,7 +420,7 @@ test("announces once that the output stage replaced samples, and shows the count
 
 test("keeps the focus on the button as samples are replaced, counted on, forgotten and replaced again", () => {
   const player = new FakePlayer();
-  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={player} images={UNLOADED} />);
   player.become({ kind: "playing" });
   button().focus();
   const first = { count: 1, first: { frame: 4, channel: 1 } };
@@ -445,7 +439,7 @@ test("keeps the focus on the button as samples are replaced, counted on, forgott
 
 test("announces again the first replacement of a new start, in a new element of the live region", () => {
   const player = new FakePlayer();
-  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={player} images={UNLOADED} />);
   player.become({ kind: "playing" });
   const region = screen.getByTestId("replaced");
   player.replace({ count: 3, first: { frame: 10, channel: 0 } });
@@ -475,7 +469,7 @@ const AFTER_PLAYING: readonly (readonly [PlayerState, string])[] = [
 
 test.each(AFTER_PLAYING)("keeps the notices of replaced samples and of the arithmetic after playing, the count worded for the state, in %o", (after, counted) => {
   const player = new FakePlayer();
-  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={player} images={UNLOADED} />);
   player.become({ kind: "playing" });
   const report = { count: 3, first: { frame: 10, channel: 0 } };
   player.replace(report);
@@ -498,7 +492,7 @@ test("words a count once its session ended as a lower bound, the saturated one a
 
 test("is accessible with the replaced samples announced", async () => {
   const player = new FakePlayer();
-  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={player} images={UNLOADED} />);
   player.become({ kind: "playing" });
   player.replace({ count: 2, first: { frame: 1, channel: 1 } });
   expect(await audit()).toStrictEqual({ violations: [], incomplete: UNDECIDED });
@@ -507,7 +501,7 @@ test("is accessible with the replaced samples announced", async () => {
 test("repaints the oscilloscope only while playing", () => {
   vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
   const player = new FakePlayer();
-  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={player} images={UNLOADED} />);
   expect(vi.getTimerCount()).toBe(0);
   player.become({ kind: "playing" });
   expect(vi.getTimerCount()).toBe(1);
@@ -519,7 +513,7 @@ test("shows what the player plays", () => {
   vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
   const player = new FakePlayer();
   player.signal = { samples: new Float32Array([0.5, -0.5]), rate: 8000 };
-  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={player} images={UNLOADED} />);
   act(() => {
     vi.advanceTimersToNextFrame();
   });
@@ -533,8 +527,8 @@ test("follows a new player", () => {
   first.signal = { samples: new Float32Array([0.5]), rate: 8000 };
   const second = new FakePlayer();
   second.signal = { samples: new Float32Array([0.25]), rate: 16_000 };
-  const { rerender } = render(<App player={first} images={UNLOADED} frequency={sineFrequency()} />);
-  rerender(<App player={second} images={UNLOADED} frequency={sineFrequency()} />);
+  const { rerender } = render(<App player={first} images={UNLOADED} />);
+  rerender(<App player={second} images={UNLOADED} />);
   act(() => {
     vi.advanceTimersToNextFrame();
   });
@@ -544,8 +538,8 @@ test("follows a new player", () => {
 test("follows the state of a new player", () => {
   const first = new FakePlayer();
   const second = new FakePlayer();
-  const { rerender } = render(<App player={first} images={UNLOADED} frequency={sineFrequency()} />);
-  rerender(<App player={second} images={UNLOADED} frequency={sineFrequency()} />);
+  const { rerender } = render(<App player={first} images={UNLOADED} />);
+  rerender(<App player={second} images={UNLOADED} />);
   second.become({ kind: "playing" });
   expect(status()).toBe("Playing");
 });
@@ -603,7 +597,7 @@ async function audit(): Promise<{ violations: string[]; incomplete: string[] }> 
 
 test.each(Object.values(EVERY_STATE).flat())("is accessible in %o", async (state) => {
   const player = new FakePlayer();
-  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={player} images={UNLOADED} />);
   player.become(state);
   expect(await audit()).toStrictEqual({ violations: [], incomplete: UNDECIDED });
   // A failure also shows its detail on demand: audited open too.
@@ -651,7 +645,7 @@ test.each(Object.values(EVERY_STATE).flat())("is accessible in %o with every opt
   const player = new FakePlayer();
   player.broken = true;
   vi.spyOn(console, "error").mockImplementation(() => undefined);
-  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={player} images={UNLOADED} />);
   player.become(state);
   const on = Object.entries(OPTIONAL_BLOCKS).map(([name, turnOn]) => [name, turnOn(player)] as const);
   // The oscilloscope's details, and the sound's when it failed.
@@ -661,7 +655,7 @@ test.each(Object.values(EVERY_STATE).flat())("is accessible in %o with every opt
 
 test("finds a duplicate id, so that a clean audit proves something", async () => {
   const player = new FakePlayer();
-  render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
+  render(<App player={player} images={UNLOADED} />);
   player.become({ kind: "failed", cause: "load", detail: "Error: no network" });
   const copy = document.createElement("p");
   copy.id = "player-alert";
@@ -700,7 +694,7 @@ test("shows the square at the frame of the player's clock", async () => {
     },
   });
   try {
-    const { rerender } = render(<App player={player} images={load} frequency={sineFrequency()} />);
+    const { rerender } = render(<App player={player} images={load} />);
     await act(async () => {
       await Promise.resolve();
     });
@@ -708,7 +702,7 @@ test("shows the square at the frame of the player's clock", async () => {
     // Another player: the square follows its clock.
     const other = new FakePlayer();
     other.clock = { frame: 8820n, rate: 44_100 };
-    rerender(<App player={other} images={load} frequency={sineFrequency()} />);
+    rerender(<App player={other} images={load} />);
     expect(asked.at(-1)).toBe("8820 at 44100 Hz, 60/1 images a second");
     expect(screen.getByRole("region", { name: "Square" })).toBeDefined();
   } finally {

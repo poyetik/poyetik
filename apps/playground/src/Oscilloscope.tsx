@@ -21,7 +21,7 @@ export const WIDTH = 900;
 /** Height of the canvas, in pixels. */
 export const HEIGHT = 300;
 
-/** Duration shown across the canvas, in seconds: four periods and part of a fifth of the played sine (`sineFrequency` of sine.ts; its test computes it). */
+/** Duration shown across the canvas, in seconds: four periods and part of a fifth of the played sine (of the frequency the conformance expectations state for its patch; its test computes it). */
 export const WINDOW_SECONDS = 0.01;
 
 /** What the sound does in each state of the player, as the oscilloscope's texts say it. */

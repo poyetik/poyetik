@@ -13,13 +13,13 @@ import { keepGpuCanvases } from "./gpu-canvas.ts";
 import { BUTTON_LABELS, FAILURE_DETAILS as SOUND_DETAILS, REFUSED, REPLACED } from "../src/App.tsx";
 import { dashMeans, STOPPED_LOGGED, stoppedMessage } from "../src/Oscilloscope.tsx";
 import { explain } from "../src/player.ts";
-import { oscillatorFrequency } from "../src/patch.ts";
 import { MAX_FREQUENCY_RATIO } from "../src/scope.ts";
 import { COARSE_CLOCK_FROM, RENDER_QUANTUM, frameAt } from "../src/audio-clock.ts";
 import { SQUARE } from "../src/settings.ts";
 import { CAUSE, DRAWN_BY, FAILED, FAILURE_DETAILS as SQUARE_DETAILS, LOGGED, SWEEPING, NAMES, REMEDY, STILL, UNPLAYABLE } from "../src/Square.tsx";
 import { LOCALES, SAMPLE_RATES, TIME_ZONES } from "../test/matrix.ts";
 import { LIVE_REGIONS } from "../test/live-regions.ts";
+import { expectedSineFrequency } from "../test/sine-frequency.ts";
 import { MAX_REPLACED_COUNT, REPLACED_REPORT_SECONDS } from "@poyetik/audio-wasm/web";
 
 /**
@@ -190,8 +190,8 @@ function towardZero32(value: number): number {
   return result;
 }
 
-/** The frequency of the sine the page plays, in hertz, read from the corpus's patch as the page reads it. */
-const SINE_FREQUENCY = oscillatorFrequency(JSON.parse(readFileSync(new URL("../../../conformance/patches/sine-440.json", import.meta.url), "utf8")));
+/** The frequency of the sine the page plays, in hertz, as the conformance expectations state it. */
+const SINE_FREQUENCY = expectedSineFrequency();
 
 /** The readout of {@link SINE_FREQUENCY}, to a tenth of a hertz. */
 const SINE_HERTZ = `${SINE_FREQUENCY.toFixed(1)} Hz`;

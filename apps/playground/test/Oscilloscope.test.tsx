@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ScopeCanvas } from "../src/draw.ts";
 import type { PlayerState, Signal } from "../src/player.ts";
 import { dashMeans, HEIGHT, Oscilloscope, STOPPED_DETAILS, STOPPED_LOGGED, stoppedMessage, WIDTH, WINDOW_SECONDS, animationFrames } from "../src/Oscilloscope.tsx";
-import { sineFrequency } from "../src/sine.ts";
+import { expectedSineFrequency } from "./sine-frequency.ts";
 import { manual } from "./schedule.ts";
 
 /** A canvas counting the points drawn. */
@@ -282,7 +282,7 @@ describe("Oscilloscope", () => {
 
   test("shows four periods and part of a fifth of the played sine", () => {
     expect(WINDOW_SECONDS).toBe(0.01);
-    const periods = WINDOW_SECONDS * sineFrequency();
+    const periods = WINDOW_SECONDS * expectedSineFrequency();
     // Four whole periods, and a part of a fifth that is more than none.
     expect([Math.floor(periods), periods % 1 > 0]).toStrictEqual([4, true]);
     expect(WIDTH / HEIGHT).toBe(3);

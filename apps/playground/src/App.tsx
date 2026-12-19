@@ -133,10 +133,11 @@ function notice(state: PlayerState): string | null {
 }
 
 /**
- * The page, driving `player`, showing the square the page module `images` renders, and
- * saying the `frequency` of the sine the player plays, in hertz (read from its patch).
+ * The page, driving `player`, and showing the square the page module `images` renders. It
+ * names no frequency: the engine is the only reader of the patch it plays, and the readout
+ * measures what it plays.
  */
-export function App({ player, images, frequency }: { readonly player: Player; readonly images: () => Promise<SquareImages>; readonly frequency: number }): JSX.Element {
+export function App({ player, images }: { readonly player: Player; readonly images: () => Promise<SquareImages> }): JSX.Element {
   const subscribe = useCallback((listener: () => void) => player.subscribe(listener), [player]);
   const state = useSyncExternalStore(subscribe, () => player.state());
   const signal = useCallback(() => player.latest(), [player]);
@@ -149,7 +150,7 @@ export function App({ player, images, frequency }: { readonly player: Player; re
   return (
     <main>
       <h1>Playground</h1>
-      <p>{`A ${String(frequency)} Hz sine computed by the Rust engine, compiled to WebAssembly and running in your browser, played through the engine's true-peak limiter, at a ceiling of ${String(PLAYED_OUTPUT.limiter.ceiling)} dB true peak (dBTP).`}</p>
+      <p>{`A sine computed by the Rust engine, compiled to WebAssembly and running in your browser, played through the engine's true-peak limiter, at a ceiling of ${String(PLAYED_OUTPUT.limiter.ceiling)} dB true peak (dBTP); its frequency is measured below.`}</p>
       <p>Plays a continuous tone: lower your volume first.</p>
       <div className="controls">
         {/* aria-disabled, not disabled: the button keeps the keyboard focus during a transition. */}
