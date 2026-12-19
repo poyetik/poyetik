@@ -1879,7 +1879,7 @@
           "done": false
         },
         {
-          "title": "The light check runs the WGSL gate (wgsl-test validate over every tracked shader) when a .wgsl file or the WGSL tools change, so that the pre-push hook refuses a shader naga does not validate, where today only a default or full check does: the light check keeps only the static gates, and the WGSL gate, which runs a built binary, is not one; the light check's doc names the fuzzing it leaves out",
+          "title": "The light check runs the WGSL gate (wgsl-test validate over every tracked shader) when a .wgsl file or the WGSL tools change, so that the pre-push hook refuses a shader naga does not validate, where only a default or full check did: the light check keeps only the static gates, and the WGSL gate, which runs a built binary, is not one; the light check's doc names the fuzzing it leaves out",
           "done": true
         },
         {
@@ -2672,7 +2672,7 @@
       "column": "doing",
       "milestone": "M3 Visuals",
       "createdAt": "2026-11-25",
-      "updatedAt": "2026-12-18",
+      "updatedAt": "2026-12-19",
       "tasks": [
         {
           "title": "The suite's Cargo workspace, tooling/wgsl/: its own lockfile and supply-chain policy, package fields and lints identical to the root's, wgpu and naga pinned to the GPU renderer's versions, all checked; known to xtask as a third workspace (lints, tests, coverage, mutants, supply chain)",
@@ -2848,7 +2848,7 @@
           "done": true
         },
         {
-          "title": "The stack a level of a chain of nested indices measured where naga's writers recurse on its tree's height, Metal and DirectX 12 (two levels an index, a load of an access): the deepest index chain naga parses (naga refuses past 200 nested levels, below the depth's limit) run under the depth's stack on an Apple GPU and on WARP, its stack a level in the depth tests' table beside the other constructs, and the README's figures updated",
+          "title": "The stack a level of a chain of nested indices measured where naga's writers recurse on its tree's height, Metal and DirectX 12 (two levels an index, a load of an access): the deepest index chain naga parses (197 nested indices in its test's kernel at naga 30.0.2, whose parser stops at a recursion of 200, below the depth's limit) run under the depth's stack on an Apple GPU and on WARP, its stack a level in the depth tests' table beside the other constructs, and the README's figures updated",
           "done": false,
           "block": 1
         },
@@ -2878,7 +2878,7 @@
           "block": 1
         },
         {
-          "title": "Review the WGSL proof suite's work since its fourth catch-up review, the public naga_height measure included, in a full deep review",
+          "title": "Review the WGSL proof suite's work since its fourth catch-up review, the naga_height test-support measure included, in a full deep review",
           "done": false,
           "block": 1
         },
@@ -2888,7 +2888,7 @@
           "block": 1
         },
         {
-          "title": "Check that every fix that review decided landed, each named with its commit",
+          "title": "Check that every fix the full deep review of step 42 decided landed, each named with its commit",
           "done": false,
           "block": 1
         },

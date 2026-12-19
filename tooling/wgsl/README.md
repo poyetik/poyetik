@@ -107,9 +107,11 @@ shared with other work.
   measured: x86_64, Windows, the coverage build, the SPIR-V and HLSL back ends, `Kernel::new` on
   inferred types and constants (the run was cut by its time limit), the drop of a kernel's module by
   wgpu, and the stack a level of a chain of nested indices, which the MSL and HLSL writers recurse
-  on as naga's tree, two levels an index (#46 step 36), on the deepest chain naga parses: naga's
-  parser refuses past 200 nested levels, below the limit of the default depth, so that no chain
-  of indices at that limit, or a deeper one's, exists. The tests at the limits, which the coverage
+  on as naga's tree, two levels an index (#46 step 36), on the deepest chain naga parses: naga
+  30.0.2's parser stops at a recursion of 200 (`src/front/wgsl/parse/mod.rs`, line 348,
+  `recursion_depth >= 200`), and parses at most 197 nested indices in the test's kernel
+  (`compiles_the_deepest_index_chain_naga_parses_as_its_backend_does`), below the limit of the
+  default depth, so that no chain of indices at that limit, or a deeper one's, exists. The tests at the limits, which the coverage
   step and CI's lavapipe run too, observe on each platform that the stack holds.
 - **Stack of a source's base** (2026-12-08). CI's first run of the suite on its x86_64 Linux
   runner (run 48002960240) aborted the unit tests with a stack overflow of naga's thread, in
