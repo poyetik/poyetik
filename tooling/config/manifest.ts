@@ -9,9 +9,6 @@ import { fileURLToPath } from "node:url";
 /** The file name of a package's manifest: the one place the TypeScript of the repository writes it. */
 export const MANIFEST = "package.json";
 
-/** The manifest's decoder: UTF-8, refusing what is not, a byte order mark kept for the parse to refuse. */
-const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-
 /**
  * The manifest of the package in `directory` (a URL ending with `/`, which a URL without it
  * would resolve the manifest beside, not in), parsed: its file and its JSON value, of any
@@ -34,7 +31,9 @@ function manifest(directory: URL): { readonly file: URL; readonly json: unknown 
   }
   let text: string;
   try {
-    text = UTF8.decode(bytes);
+    // UTF-8, refusing what is not, a byte order mark kept for the parse to refuse; built at
+    // the read, so that a decoder that cannot be built fails the read that needs it.
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch (error) {
     throw new Error(`${fileURLToPath(file)}: no UTF-8`, { cause: error });
   }
