@@ -4,7 +4,7 @@
   "license": "MIT OR Apache-2.0",
   "version": "0.44.0",
   "type": "module",
-  "description": "The TypeScript policy of every package: strict settings (tsconfig.base.json), the ESLint configuration (eslint.ts), its rules (imports.ts, inferred.ts) and gates (gates.ts), and the modules packages share (one-line.ts, playwright.ts, manifest.ts); each fixture refused by exactly the rule it breaks",
+  "description": "The TypeScript policy of every package: strict settings (tsconfig.base.json), the ESLint configuration (eslint.ts) with its own rules and gates, the modules packages share (one-line.ts, playwright.ts, manifest.ts); each fixture refused by exactly the rules it breaks, near misses by none",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
