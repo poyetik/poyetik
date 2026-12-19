@@ -2734,6 +2734,40 @@ fn counts_a_matrix_built_by_elements_as_the_column_level_naga_builds() {
 }
 
 #[test]
+fn gathers_the_names_aliases_declare_only_within_the_breadth() {
+    // The first light review of the fixes of the fifth deep review of the WGSL proof suite: the
+    // pass gathering the names `alias` declares read the whole source before any limit, so that
+    // a source of aliases far past its breadth filled a set the breadth refused it before. It
+    // stops where the breadth refuses: 64 tokens of the module, so the 65th, the `alias` of the
+    // 17th declaration (four tokens each: `alias`, its name, `f32` and `;`, the `=` read as no
+    // token), at byte 262 (ten lines of 16 bytes and six of 17); the names of the first 16
+    // gathered, and the scan refusing there.
+    let mut source = String::new();
+    for index in 0..10_000_u32 {
+        writeln!(source, "alias a{index} = f32;").expect("written");
+    }
+    let breadth = Breadth::at_most(64).expect("a breadth");
+    let refused = Deep {
+        construct: Construct::Tokens,
+        limit: 64,
+        at: 262,
+    };
+    let names: Vec<String> = (0..16_u32).map(|index| format!("a{index}")).collect();
+    assert_eq!(
+        super::gathered(&source, breadth),
+        super::Gathered {
+            aliases: names.iter().map(String::as_str).collect(),
+            read: 65,
+            refused: Some(refused),
+        }
+    );
+    assert_eq!(
+        counted(&source, Depth::MOST.levels(), breadth),
+        Err(refused)
+    );
+}
+
+#[test]
 fn counts_a_name_alias_declares_as_a_matrix_type_s_word() {
     // Finding M1 of the fifth deep review of the WGSL proof suite: naga 30.0.2 resolves a
     // name `alias` declares to its type, and builds the column level under a matrix built from

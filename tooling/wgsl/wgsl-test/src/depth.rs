@@ -349,20 +349,25 @@ pub(crate) struct Counted {
 }
 
 /// Checks `source` within `depth` and `breadth`, in two passes with no recursion, and returns
-/// what it counted of it ([`Counted`]): the first gathers the names `alias` declares
-/// ([`aliases`]), the second counts.
+/// what it counted of it ([`Counted`]): the first holds the source to its breadth and gathers the
+/// names `alias` declares within it ([`gathered`]), so that no work or memory outgrows the
+/// breadth, the second counts the tokens the first read.
 ///
 /// # Errors
 ///
 /// Returns where the first limit is passed.
 pub(crate) fn counted(source: &str, depth: u32, breadth: Breadth) -> Result<Counted, Deep> {
-    let mut counts = Counts::new(depth, aliases(source));
-    let mut spread = Spread::new(breadth);
+    let gathered = gathered(source, breadth);
+    let mut counts = Counts::new(depth, gathered.aliases);
     let mut previous = None;
-    for (token, at) in tokens(source) {
+    // The tokens the first pass read, the one the breadth refused last: counted first, as a
+    // source passing two limits at one token is refused for its depth.
+    for (token, at) in tokens(source).take(gathered.read) {
         counts.read(token, at, previous)?;
-        spread.read(token, at)?;
         previous = Some(token);
+    }
+    if let Some(refused) = gathered.refused {
+        return Err(refused);
     }
     Ok(Counted {
         reached: counts.reached(),
@@ -385,22 +390,50 @@ fn tokens(source: &str) -> impl Iterator<Item = (Token<'_>, usize)> {
     .take(source.len())
 }
 
-/// The names `alias` declares in `source`, wherever they are declared: a name may be used
-/// before its declaration, and an alias may name another, which only a pass over the whole
-/// source sees. Each is read as a matrix type's word ([`is_matrix`]), whatever type it names,
-/// so that the scan never counts less than naga builds under a matrix an alias names (finding
-/// M1 of the fifth deep review of the WGSL proof suite): a name of another type counts a
+/// What the first pass of [`counted`] gathered of a source.
+#[derive(Debug, PartialEq, Eq)]
+struct Gathered<'source> {
+    /// The names `alias` declares among the tokens read.
+    aliases: BTreeSet<&'source str>,
+    /// The tokens read.
+    read: usize,
+    /// Where the breadth refused the source, if it did.
+    refused: Option<Deep>,
+}
+
+/// The names `alias` declares in `source` within `breadth`, and the tokens read until the breadth
+/// refused it, if it did (the first light review of the fixes of the fifth deep review of the WGSL
+/// proof suite: a source of aliases far past its breadth filled a set before the breadth refused
+/// it): a name may be used before its declaration, and an alias may name another, which only a pass
+/// over the source sees. A name declared past the breadth's refusal is not gathered, the source
+/// refused whatever it names. Each is read as a matrix type's word ([`is_matrix`]), whatever type
+/// it names, so that the scan never counts less than naga builds under a matrix an alias names
+/// (finding M1 of the fifth deep review of the WGSL proof suite): a name of another type counts a
 /// level more than naga builds, the side a count may err on.
-fn aliases(source: &str) -> BTreeSet<&str> {
-    let mut names = BTreeSet::new();
+fn gathered(source: &str, breadth: Breadth) -> Gathered<'_> {
+    let mut spread = Spread::new(breadth);
+    let mut aliases = BTreeSet::new();
     let mut previous = None;
-    for (token, _) in tokens(source) {
+    let mut read = 0_usize;
+    for (token, at) in tokens(source) {
+        read = read.saturating_add(1);
         if let (Some(Token::Word("alias")), Token::Word(name)) = (previous, token) {
-            let _ = names.insert(name);
+            let _ = aliases.insert(name);
+        }
+        if let Err(refused) = spread.read(token, at) {
+            return Gathered {
+                aliases,
+                read,
+                refused: Some(refused),
+            };
         }
         previous = Some(token);
     }
-    names
+    Gathered {
+        aliases,
+        read,
+        refused: None,
+    }
 }
 
 /// Whether `count` of `construct` is within `limit`, at byte `at`.
@@ -618,7 +651,7 @@ impl Bracket {
 /// naga's tree returns: a bracket closed, an argument ended by a comma outside any template
 /// list, a statement ended, a chain of `else if` ended.
 struct Counts<'source> {
-    /// The names `alias` declares in the source ([`aliases`]), each counted as a matrix
+    /// The names `alias` declares in the source ([`gathered`]), each counted as a matrix
     /// type's word.
     aliases: BTreeSet<&'source str>,
     /// The deepest expression allowed.
@@ -774,7 +807,7 @@ impl<'source> Counts<'source> {
             // matrix of column vectors (its `front/wgsl/lower/construction.rs`), a level no
             // token pays for, counted here whatever follows, so that a matrix built from its
             // columns, or the type named alone, counts one more than naga builds. A name an
-            // alias declares counts as one ([`aliases`]).
+            // alias declares counts as one ([`gathered`]).
             Token::Word(word) if is_matrix(word) || self.aliases.contains(word) => self.level(at),
             Token::Word(word) if DECLARING.contains(&word) => {
                 self.declared = self.declared.saturating_add(1);
