@@ -9,7 +9,7 @@
 mod tests {
     use std::process::{Command, ExitStatus};
 
-    use wgsl_test::{Breadth, Depth, Stage, validate_within};
+    use wgsl_test::{Breadth, Depth, NagaHeight, Stage, naga_height_within, validate_within};
 
     /// The variable that makes a test the child that does its work.
     const CHILD: &str = "WGSL_TEST_DEPTH_CHILD";
@@ -167,11 +167,48 @@ mod tests {
     /// saw naga's module, dropped there, overflow.
     const SMALL: usize = 256 << 10_u32;
 
-    /// The longest chain of `else if` `Depth::MOST` accepts, 4,096 links: naga's tree of it,
-    /// one `if` in the `else` block of the one before, is dropped by a recursion as deep.
+    /// The longest chain of `if` along `else` branches `Depth::MOST` accepts, 4,223: its
+    /// 4,096 links of `else if` (a quarter of its 16,384 levels) inside 125 `else` blocks
+    /// nested, the innermost a short-circuit, which naga lowers to an `if`, every brace naga
+    /// lets nest used. naga's tree of it, one `if` in the `else` block of the one before, is
+    /// dropped by a recursion as deep.
     fn longest_chain() -> String {
-        let links = " else if x == 1u { return 1u; }".repeat(4_096);
-        format!("fn f(x: u32) -> u32 {{ if x == 0u {{ return 0u; }}{links} return 2u; }}\n")
+        let mut inner = format!(
+            "if p {{ }} {}else {{ let t = p && q; }}",
+            "else if q { } ".repeat(4_096)
+        );
+        for _ in 0..125_u32 {
+            inner = format!("if p {{ }} else {{ {inner} }}");
+        }
+        format!("fn f(p: bool, q: bool) {{ {inner} }}\n")
+    }
+
+    /// Asserts that naga's tree of [`longest_chain`] holds its 4,223 `if`, at the edge of
+    /// `Depth::MOST`, whose levels are asserted first.
+    fn assert_the_longest_chain() {
+        assert_eq!(
+            Depth::MOST.levels(),
+            16_384,
+            "the levels the chain is sized from"
+        );
+        assert_eq!(
+            naga_height_within(&longest_chain(), Depth::MOST, Breadth::MOST)
+                .map(NagaHeight::if_chain),
+            Ok(4_223),
+            "the chain at the most depth"
+        );
+    }
+
+    /// Asserts that a child ended on a stack overflow: not normally and, on Unix, by
+    /// `SIGABRT`, so that a child failing for another reason (a panic, an exit) fails its
+    /// control.
+    fn assert_overflowed(status: ExitStatus) {
+        assert!(!status.success(), "the child ended normally: {status}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt as _;
+            assert_eq!(status.signal(), Some(6_i32), "SIGABRT, a stack overflow");
+        }
     }
 
     #[test]
@@ -183,6 +220,7 @@ mod tests {
         let status = in_child(
             "tests::validates_the_longest_chain_from_a_small_thread_in_a_child",
             || {
+                assert_the_longest_chain();
                 let caller = std::thread::Builder::new()
                     .stack_size(SMALL)
                     .spawn(|| validate_within(&longest_chain(), Depth::MOST, Breadth::MOST))
@@ -219,7 +257,8 @@ mod tests {
             },
         );
         if let Some(status) = status {
-            assert!(!status.success(), "the child ended {status}, normally");
+            assert_the_longest_chain();
+            assert_overflowed(status);
         }
     }
 
@@ -327,7 +366,7 @@ mod tests {
                 tall,
                 "the walk measures the tree"
             );
-            assert!(!status.success(), "the child ended {status}, normally");
+            assert_overflowed(status);
         }
     }
 
@@ -378,12 +417,7 @@ mod tests {
             drop(reader.join());
         });
         if let Some(status) = status {
-            assert!(!status.success(), "the child ended normally: {status}");
-            #[cfg(unix)]
-            {
-                use std::os::unix::process::ExitStatusExt as _;
-                assert_eq!(status.signal(), Some(6_i32), "SIGABRT, a stack overflow");
-            }
+            assert_overflowed(status);
         }
     }
 }
