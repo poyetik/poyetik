@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { collections } from "@poyetik/config/collections";
 import { expect, test } from "vitest";
 
@@ -15,8 +16,13 @@ const LIMIT_MS = 240_000;
 /** The command a refusal names, in the one form hints take. */
 const HINT = /\(see: (?<command>[^)]+)\)$/u;
 
-/** The directory of each vitest run a recursive pnpm script printed, from vitest's `RUN` line. */
-const RUN = /^\S+ test:allocation: {2}RUN {2}v\S+ (?<dir>.+)$/gmu;
+/**
+ * The directory of each vitest run a recursive pnpm script printed, from vitest's `RUN` line,
+ * read without its colors: behind pnpm's prefix (the project and the script), or bare where
+ * pnpm groups each project's output instead, as it does under GitHub Actions, whose colors it
+ * also forces.
+ */
+const RUN = /^(?:\S+ test:allocation: )? RUN {2}v\S+ (?<dir>.+)$/gmu;
 
 test("runs the collection counter's hint from a subdirectory: the allocation tests of the audio module and the playground, passing", () => {
   // The emulation took effect: these tests run without `--expose-gc`, so the counter refuses.
@@ -40,7 +46,7 @@ test("runs the collection counter's hint from a subdirectory: the allocation tes
       encoding: "utf8",
       timeout: LIMIT_MS,
     });
-    const ran = [...stdout.matchAll(RUN)].map((match) => match.groups?.["dir"] ?? "").map((dir) => dir.split("/").slice(-2).join("/"));
+    const ran = [...stripVTControlCharacters(stdout).replaceAll("\r", "").matchAll(RUN)].map((match) => match.groups?.["dir"] ?? "").map((dir) => dir.split("/").slice(-2).join("/"));
     expect([status, ran.sort(), stderr]).toStrictEqual([0, ["apps/playground", "bindings/audio-wasm"], ""]);
   } finally {
     rmSync(home, { recursive: true });
