@@ -37,11 +37,19 @@ function at(json: object, key: (typeof MATRIX_KEYS)[number]): unknown {
   return Reflect.get(json, key);
 }
 
+/** The refusal of a matrix, in `words`, after the file it was read from when one is named. */
+type Refuse = (words: string) => Error;
+
+/** The refusals of a matrix read from `file`, or from no file when it is undefined. */
+function refusalsOf(file: string | undefined): Refuse {
+  return (words) => new Error(file === undefined ? words : `${file}: ${words}`);
+}
+
 /** The list of `key` when every item passes `item`. */
-function listOf<T>(json: object, key: (typeof MATRIX_KEYS)[number], item: (value: unknown) => value is T, shape: string): readonly T[] {
+function listOf<T>(json: object, key: (typeof MATRIX_KEYS)[number], item: (value: unknown) => value is T, shape: string, refuse: Refuse): readonly T[] {
   const value = at(json, key);
   if (!Array.isArray(value) || !value.every(item)) {
-    throw new Error(`invalid test matrix: ${key} must be ${shape}`);
+    throw refuse(`invalid test matrix: ${key} must be ${shape}`);
   }
   return value;
 }
@@ -68,39 +76,43 @@ function isWidth(value: unknown): value is 32 | 64 {
 }
 
 /** The list of `key` when every item passes `item` and it holds one at least. */
-function filledListOf<T>(json: object, key: (typeof MATRIX_KEYS)[number], item: (value: unknown) => value is T, shape: string): readonly [T, ...T[]] {
-  const [first, ...rest] = listOf(json, key, item, shape);
+function filledListOf<T>(json: object, key: (typeof MATRIX_KEYS)[number], item: (value: unknown) => value is T, shape: string, refuse: Refuse): readonly [T, ...T[]] {
+  const [first, ...rest] = listOf(json, key, item, shape, refuse);
   if (first === undefined) {
-    throw new Error(`invalid test matrix: ${key} must be ${shape}`);
+    throw refuse(`invalid test matrix: ${key} must be ${shape}`);
   }
   return [first, ...rest];
 }
 
 /**
  * The test matrix `json` holds (the file's parsed text), each key checked.
+ * @param json The matrix, as the file's text parses.
+ * @param file The path of the file `json` was read from, which every refusal names first; none
+ * for a matrix read from no file.
  * @throws {Error} when it is no object, holds other keys than the matrix's, or a key of another
  * shape, naming the key.
  */
-export function parseTestMatrix(json: unknown): TestMatrix {
+export function parseTestMatrix(json: unknown, file?: string): TestMatrix {
+  const refuse = refusalsOf(file);
   if (typeof json !== "object" || json === null || Array.isArray(json)) {
-    throw new Error("the test matrix is no object");
+    throw refuse("the test matrix is no object");
   }
   if (Object.keys(json).sort().join() !== MATRIX_KEYS.join()) {
-    throw new Error(`the test matrix must have exactly the keys ${MATRIX_KEYS.join(", ")}`);
+    throw refuse(`the test matrix must have exactly the keys ${MATRIX_KEYS.join(", ")}`);
   }
   const repository = at(json, "hint_repository");
   if (typeof repository !== "string") {
-    throw new Error("invalid test matrix: hint_repository must be a string");
+    throw refuse("invalid test matrix: hint_repository must be a string");
   }
   return {
-    precisions: filledListOf(json, "precisions", isWidth, "a non-empty list of 32 and 64"),
-    sampleRates: filledListOf(json, "sample_rates", isCount, "a non-empty list of positive whole numbers"),
-    hostBufferSizes: filledListOf(json, "host_buffer_sizes", isCount, "a non-empty list of positive whole numbers"),
-    timeZones: filledListOf(json, "time_zones", isString, "a non-empty list of strings"),
-    locales: filledListOf(json, "locales", isString, "a non-empty list of strings"),
+    precisions: filledListOf(json, "precisions", isWidth, "a non-empty list of 32 and 64", refuse),
+    sampleRates: filledListOf(json, "sample_rates", isCount, "a non-empty list of positive whole numbers", refuse),
+    hostBufferSizes: filledListOf(json, "host_buffer_sizes", isCount, "a non-empty list of positive whole numbers", refuse),
+    timeZones: filledListOf(json, "time_zones", isString, "a non-empty list of strings", refuse),
+    locales: filledListOf(json, "locales", isString, "a non-empty list of strings", refuse),
     hintRepository: repository,
-    hintDirectories: listOf(json, "hint_directories", isString, "a list of strings"),
-    hintStaged: listOf(json, "hint_staged", isBoolean, "a list of booleans"),
+    hintDirectories: listOf(json, "hint_directories", isString, "a list of strings", refuse),
+    hintStaged: listOf(json, "hint_staged", isBoolean, "a list of booleans", refuse),
   };
 }
 
@@ -109,7 +121,7 @@ export function parseTestMatrix(json: unknown): TestMatrix {
  * {@link MATRIX_FILE}.
  * @throws {Error} when no checkout holds `from` or its root lacks the file ({@link inCheckout});
  * naming the file when it cannot be read, is not UTF-8 or is no JSON, the error its cause; or what
- * {@link parseTestMatrix} refuses.
+ * {@link parseTestMatrix} refuses, naming the file first.
  */
 export function testMatrix(from: URL = new URL(import.meta.url)): TestMatrix {
   const file = inCheckout(MATRIX_FILE, from);
@@ -121,5 +133,5 @@ export function testMatrix(from: URL = new URL(import.meta.url)): TestMatrix {
   } catch (error) {
     throw new Error(`${fileURLToPath(file)}: no JSON test matrix`, { cause: error });
   }
-  return parseTestMatrix(json);
+  return parseTestMatrix(json, fileURLToPath(file));
 }

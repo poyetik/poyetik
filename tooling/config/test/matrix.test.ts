@@ -33,7 +33,8 @@ test("reads every key of the matrix under its own name, in the file's order", ()
   expect(parseTestMatrix({ ...VALID, hint_directories: [], hint_staged: [] })).toMatchObject({ hintDirectories: [], hintStaged: [] });
 });
 
-test.each([
+/** Each matrix the parse refuses, named, and its refusal's message. */
+const REFUSED: readonly (readonly [string, unknown, string])[] = [
   ["a list", [], "the test matrix is no object"],
   ["null", null, "the test matrix is no object"],
   ["a number", 7, "the test matrix is no object"],
@@ -55,8 +56,22 @@ test.each([
   ["a repository as a list", { ...VALID, hint_repository: ["a"] }, "invalid test matrix: hint_repository must be a string"],
   ["a directory as a number", { ...VALID, hint_directories: [0] }, "invalid test matrix: hint_directories must be a list of strings"],
   ["a staged state as text", { ...VALID, hint_staged: ["true"] }, "invalid test matrix: hint_staged must be a list of booleans"],
-])("refuses %s", (_case, json, message) => {
+];
+
+test.each(REFUSED)("refuses %s", (_case, json, message) => {
   expect(() => parseTestMatrix(json)).toThrow(new Error(message));
+});
+
+test.each(REFUSED)("refuses a matrix file holding %s, naming the file", (_case, json, message) => {
+  const top = mkdtempSync(path.join(tmpdir(), "poyetik-matrix-"));
+  onTestFinished(() => {
+    rmSync(top, { recursive: true, force: true });
+  });
+  writeFileSync(path.join(top, "pnpm-workspace.yaml"), "");
+  mkdirSync(path.join(top, "conformance"));
+  const file = path.join(top, "conformance", "test-matrix.json");
+  writeFileSync(file, JSON.stringify(json));
+  expect(() => testMatrix(pathToFileURL(path.join(top, "x.ts")))).toThrow(new Error(`${file}: ${message}`));
 });
 
 test("reads the checkout's own matrix file, as its parse of the file's text", () => {
