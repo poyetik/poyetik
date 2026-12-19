@@ -4,6 +4,7 @@
 use core::fmt::Write as _;
 
 use super::{BLANKS, BRACES, Breadth, Construct, Deep, Depth, LINE_BREAKS, counted};
+use crate::Stage;
 use crate::tests::{LINUX_FIXED, MEASURED, STORAGE, returning};
 
 /// The levels of stack `source` reaches within `depth` and `breadth` ([`counted`]), what most of
@@ -1992,11 +1993,7 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
         } else {
             ""
         };
-        let source = format!(
-            "{STORAGE}{globals}{constant}\
-             fn f(\u{2118}: u32, e\u{301}: u32, a\u{203f}b: u32, x: u32) -> u32 {{\n\
-             var l: array<u32, 4>;\nlet p = &l;\nvar v = 1u;\n{lets}return {expression};\n}}\n"
-        );
+        let source = law_source(&format!("{globals}{constant}"), &lets, &expression);
         reached.chained += u32::from(reads_a_let);
         reached.loaded += u32::from(
             body.split(|character: char| !character.is_ascii_alphanumeric())
@@ -2164,44 +2161,16 @@ fn nested_structs(nesting: usize) -> String {
 #[test]
 fn never_measures_a_chain_past_its_source_s_bound() {
     let mut choices = Choices(0x9e37_79b9_7f4a_7c15);
-    let conditions = ["p", "q", "p && q", "!p || q", "(p)"];
-    let bodies = ["", "let t = p && q;"];
     let (mut linked, mut blocked, mut short, mut reached) = (0_u32, 0_u32, 0_u32, 0_u32);
     let mut failures = Vec::new();
     for _ in 0..300_u32 {
-        let mut blocks = 0_u32;
-        let ending = match choices.below(3) {
-            0 => "",
-            1 => {
-                blocks += 1;
-                "else { }"
-            }
-            _ => {
-                blocks += 1;
-                short += 1;
-                "else { let t = p && q; }"
-            }
-        };
-        let mut chain = format!(
-            "if {} {{ {} }} {ending}",
-            choices.of(&conditions),
-            choices.of(&bodies)
-        );
-        let mut links = 0_u32;
-        for _ in 0..choices.below(12) {
-            let head = format!(
-                "if {} {{ {} }}",
-                choices.of(&conditions),
-                choices.of(&bodies)
-            );
-            chain = if choices.below(2) == 0 {
-                links += 1;
-                format!("{head} else {chain}")
-            } else {
-                blocks += 1;
-                format!("{head} else {{ {chain} }}")
-            };
-        }
+        let Drawn {
+            chain,
+            links,
+            blocks,
+            short: ends_short,
+        } = drawn_chain(&mut choices);
+        short += u32::from(ends_short);
         linked += u32::from(links > 0);
         blocked += u32::from(blocks > 0);
         let source = format!("fn f(p: bool, q: bool) {{ {chain} }}");
@@ -2239,6 +2208,74 @@ fn never_measures_a_chain_past_its_source_s_bound() {
     );
 }
 
+/// A source of the naga-height law: `declared` at module scope after a storage binding, then
+/// a function of the words its expressions read, holding an array, a reference to it, a
+/// variable `v`, `lets` and returning `expression`.
+fn law_source(declared: &str, lets: &str, expression: &str) -> String {
+    format!(
+        "{STORAGE}{declared}\
+         fn f(\u{2118}: u32, e\u{301}: u32, a\u{203f}b: u32, x: u32) -> u32 {{\n\
+         var l: array<u32, 4>;\nlet p = &l;\nvar v = 1u;\n{lets}return {expression};\n}}\n"
+    )
+}
+
+/// A chain of `if` along `else` branches [`drawn_chain`] draws, and what it holds.
+struct Drawn {
+    /// The chain, a statement of a function taking `p` and `q`, both `bool`.
+    chain: String,
+    /// Its links of `else if`.
+    links: u32,
+    /// Its `else` blocks.
+    blocks: u32,
+    /// Whether it ends in an `else` block holding a short-circuit.
+    short: bool,
+}
+
+/// A chain of `if` along `else` branches in each form naga's tree does not tell apart: links
+/// of `else if`, an `if` alone in an `else` block, and a short-circuit.
+fn drawn_chain(choices: &mut Choices) -> Drawn {
+    let conditions = ["p", "q", "p && q", "!p || q", "(p)"];
+    let bodies = ["", "let t = p && q;"];
+    let mut blocks = 0_u32;
+    let ending = match choices.below(3) {
+        0 => "",
+        1 => {
+            blocks = blocks.saturating_add(1);
+            "else { }"
+        }
+        _ => {
+            blocks = blocks.saturating_add(1);
+            "else { let t = p && q; }"
+        }
+    };
+    let mut chain = format!(
+        "if {} {{ {} }} {ending}",
+        choices.of(&conditions),
+        choices.of(&bodies)
+    );
+    let mut links = 0_u32;
+    for _ in 0..choices.below(12) {
+        let head = format!(
+            "if {} {{ {} }}",
+            choices.of(&conditions),
+            choices.of(&bodies)
+        );
+        chain = if choices.below(2) == 0 {
+            links = links.saturating_add(1);
+            format!("{head} else {chain}")
+        } else {
+            blocks = blocks.saturating_add(1);
+            format!("{head} else {{ {chain} }}")
+        };
+    }
+    Drawn {
+        chain,
+        links,
+        blocks,
+        short: ending.contains("&&"),
+    }
+}
+
 #[test]
 fn counts_a_matrix_built_by_elements_as_the_column_level_naga_builds() {
     // The targeted review of the fixes of the fourth deep review of the WGSL proof suite found
@@ -2269,4 +2306,77 @@ fn counts_a_matrix_built_by_elements_as_the_column_level_naga_builds() {
     ] {
         assert_eq!(expression(written), Ok(expected), "{written}");
     }
+}
+
+#[test]
+fn gives_validation_s_verdict_on_every_source_the_laws_draw_and_the_corpus() {
+    // Finding C4b-14 of the fourth deep review of the WGSL proof suite: measuring naga's tree
+    // of a source gives the verdict validating it gives, refusals compared whole, over the
+    // sources both height laws draw, every fixture, each construct at its default limit and
+    // a few sources naga cannot parse, at three limits each.
+    let mut sources: Vec<String> = [
+        include_str!("../tests/fixtures/chains.wgsl"),
+        include_str!("../tests/fixtures/endless.wgsl"),
+        include_str!("../tests/fixtures/invalid.wgsl"),
+        include_str!("../tests/fixtures/let-chain.wgsl"),
+        include_str!("../tests/fixtures/nested-index.wgsl"),
+        include_str!("../tests/fixtures/valid.wgsl"),
+        include_str!("../tests/fixtures/xid-word.wgsl"),
+        "",
+        "fn f( {",
+        "fn f() -> u32 { return 1u",
+    ]
+    .iter()
+    .map(|&source| source.to_owned())
+    .collect();
+    sources.extend(
+        crate::tests::at_the_limit()
+            .into_iter()
+            .map(|(_, source)| source),
+    );
+    let mut choices = Choices(0x6a09_e667_f3bc_c908);
+    for _ in 0..200_u32 {
+        let budget = 1 + choices.below(12);
+        let written = lowered_expression(&mut choices, budget, &[]);
+        let expression = spaced(&mut choices, &written);
+        sources.push(law_source(
+            "const w = vec4(vec3(vec2(1, 2), 3), 4);\n",
+            "",
+            &expression,
+        ));
+        let chain = drawn_chain(&mut choices).chain;
+        sources.push(format!("fn f(p: bool, q: bool) {{ {chain} }}"));
+    }
+    let limits = [
+        (
+            Depth::at_most(1).expect("a depth"),
+            Breadth::at_most(8).expect("a breadth"),
+        ),
+        (Depth::at_most(8).expect("a depth"), Breadth::DEFAULT),
+        (Depth::DEFAULT, Breadth::DEFAULT),
+    ];
+    let mut stages = Vec::new();
+    for source in &sources {
+        for (depth, breadth) in limits {
+            let verdict = crate::validate_within(source, depth, breadth);
+            let measured = crate::naga_height_within(source, depth, breadth).map(drop);
+            assert_eq!(measured, verdict, "{source:?} at {}", depth.levels());
+            let stage = verdict.err().map(|invalid| invalid.stage());
+            if !stages.contains(&stage) {
+                stages.push(stage);
+            }
+        }
+    }
+    // Each verdict reached: accepted, and refused by depth, breadth, parse and validation.
+    let missing: Vec<_> = [
+        None,
+        Some(Stage::Depth),
+        Some(Stage::Breadth),
+        Some(Stage::Parse),
+        Some(Stage::Validation),
+    ]
+    .into_iter()
+    .filter(|stage| !stages.contains(stage))
+    .collect();
+    assert_eq!(missing, [], "verdicts never given, of {stages:?}");
 }

@@ -8,6 +8,7 @@ use super::{
     validate, validate_spawned,
 };
 use crate::Depth;
+use crate::tests::at_the_limit;
 
 /// A compute shader valid under naga's default capabilities.
 const VALID: &str = "@group(0) @binding(0) var<storage, read_write> data: array<u32>;
@@ -244,80 +245,6 @@ fn refuses_a_source_too_deep_for_naga_before_naga_reads_it() {
         " * x".repeat(100)
     );
     assert_eq!(validate(&within), Ok(()), "100 deep, within the limit");
-}
-
-/// Each construct exactly at its default limit, in a valid module, counted by hand: the
-/// entry point's `fn` and its two `var` are declarations too.
-pub(super) fn at_the_limit() -> [(&'static str, String); 8] {
-    let main = "@compute @workgroup_size(1) fn main() { var x = 0u; var v = vec4<u32>(x); ";
-    let joined = |range: core::ops::Range<u32>, line: &dyn Fn(u32) -> String| {
-        range.map(line).collect::<Vec<_>>().concat()
-    };
-    let previous = |index: u32| index.saturating_sub(1);
-    [
-        // 4,096 operators in one expression.
-        ("binary", format!("{main}x = x{}; }}", " * x".repeat(4_096))),
-        ("prefix", format!("{main}x = {}x; }}", "~".repeat(4_096))),
-        (
-            "swizzle",
-            format!("{main}v = v{}; }}", ".xyzw".repeat(4_096)),
-        ),
-        // 1,024 links, a quarter of the depth.
-        (
-            "else if",
-            format!(
-                "{main}if x == 0u {{ x = 1u; }}{} }}",
-                joined(1..1_025, &|index| format!(
-                    " else if x == {index}u {{ x = 2u; }}"
-                ))
-            ),
-        ),
-        // 4,093 functions, `main` and its two `var`.
-        (
-            "functions",
-            format!(
-                "{}fn f0() -> u32 {{ return 1u; }}\n{main}x = f4092(); }}",
-                joined(1..4_093, &|index| format!(
-                    "fn f{index}() -> u32 {{ return f{}(); }}\n",
-                    previous(index)
-                ))
-            ),
-        ),
-        // 4,092 structures, a global `var`, `main` and its two `var`.
-        (
-            "structures",
-            format!(
-                "struct S0 {{ a: u32 }}\n{}var<private> s: S4091;\n{main}x = 1u; }}",
-                joined(1..4_092, &|index| format!(
-                    "struct S{index} {{ a: S{} }}\n",
-                    previous(index)
-                ))
-            ),
-        ),
-        // 4,093 `array`, `main` and its two `var`.
-        (
-            "inferred types",
-            format!(
-                "{main}let a0 = array(x); {} }}",
-                joined(1..4_093, &|index| format!(
-                    "let a{index} = array(a{});",
-                    previous(index)
-                ))
-            ),
-        ),
-        // 2,046 `const` with an `array` each, one alone, `main` and its two `var`: each
-        // `const` of an array counting two, one alone completes the 4,096.
-        (
-            "constants",
-            format!(
-                "const Z = 0u;\nconst A0 = array(1u);\n{}{main}x = 1u; }}",
-                joined(1..2_046, &|index| format!(
-                    "const A{index} = array(A{});\n",
-                    previous(index)
-                ))
-            ),
-        ),
-    ]
 }
 
 #[test]

@@ -983,6 +983,8 @@ pub const RUST_CRATES: [RustCrate; 23] = [
                 "/wgsl-test/tests/data/safe-message-vectors.json"
             ),
             concat!(wgsl_workspace!(), "/wgsl-test/tests/data/test-matrix.json"),
+            // Its fixtures, which its unit tests read whole.
+            concat!(wgsl_workspace!(), "/wgsl-test/tests/fixtures/"),
         ],
         roles: &[],
         workspace: CargoWorkspace::Apart(ApartWorkspace::Wgsl),

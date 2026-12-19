@@ -738,13 +738,13 @@ pub(crate) const UNTRACKED_DATA: [(&str, &str); 3] = [
          spec/exp-ln-vectors.json spec/limited-settling-vectors.json conformance/ \
          bindings/audio-wasm/ts/blocks.ts \
          tooling/wgsl/wgsl-test/tests/data/safe-message-vectors.json \
-         tooling/wgsl/wgsl-test/tests/data/test-matrix.json .githooks/ \
-         .github/workflows/quality.yml crates/xtask/tests/fixtures/apt/",
+         tooling/wgsl/wgsl-test/tests/data/test-matrix.json \
+         tooling/wgsl/wgsl-test/tests/fixtures/ .githooks/",
         "",
     ),
     (
-        "git ls-files -z --others --exclude-per-directory=.gitignore -- spec/README.md *.npmrc \
-         *.pnpmfile.cjs *.pnpmfile.mjs",
+        "git ls-files -z --others --exclude-per-directory=.gitignore -- .github/workflows/quality.yml \
+         crates/xtask/tests/fixtures/apt/ spec/README.md *.npmrc *.pnpmfile.cjs *.pnpmfile.mjs",
         "",
     ),
 ];
