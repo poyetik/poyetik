@@ -6,6 +6,15 @@ export class SampleHistory {
   #next = 0;
   /** Number of samples received, capped at the ring size. */
   #filled = 0;
+  /**
+   * Writes `sample` into the ring, over the oldest. A render quantum longer than the ring is written
+   * whole, its last samples overwriting its first: the ring keeps the same samples as if
+   * only those were written, so no test could tell a skip of the first ones apart.
+   */
+  readonly #keep = (sample: number): void => {
+    this.#ring[this.#next] = sample;
+    this.#next = (this.#next + 1) % this.#ring.length;
+  };
 
   /**
    * Keeps the last `size` samples.
@@ -21,10 +30,8 @@ export class SampleHistory {
 
   /** Appends samples, dropping the oldest ones beyond the ring size. */
   push(samples: Float32Array): void {
-    for (const sample of samples.subarray(Math.max(0, samples.length - this.#ring.length))) {
-      this.#ring[this.#next] = sample;
-      this.#next = (this.#next + 1) % this.#ring.length;
-    }
+    // No view of the samples, no iterator, and a callback made once: nothing allocated.
+    samples.forEach(this.#keep);
     this.#filled = Math.min(this.#ring.length, this.#filled + samples.length);
   }
 

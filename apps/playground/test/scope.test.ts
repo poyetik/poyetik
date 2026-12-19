@@ -341,3 +341,35 @@ describe("scopeScene", () => {
     expect(scopeScene(new Float32Array([0.5]), 1, 30, 2).trace).toStrictEqual([{ x: 0, y: 1 - 0.45 }]);
   });
 });
+
+describe("frequency above its domain", () => {
+  test("is off by up to 1.24 Hz at 19 kHz and 48 kHz over the page's history, the worst of 64 phases, outside the third-order regime: measured nothing", () => {
+    const rate = 48_000;
+    const length = Math.round(HISTORY_SECONDS * rate);
+    expect(length).toBe(4080);
+    // h = 2π · 19/48 is 2.49 rad a sample, far from the small h the third-order bound needs.
+    let worst = 0;
+    for (let phase = 0; phase < 64; phase += 1) {
+      const samples = Float32Array.from({ length }, (_empty, index) => Math.sin((2 * Math.PI * 19_000 * index) / rate + (2 * Math.PI * phase) / 64));
+      const { periods, span } = crossingSpan(samples);
+      worst = Math.max(worst, Math.abs((periods * rate) / span - 19_000));
+      expect(frequency(samples, rate)).toBeUndefined();
+    }
+    expect(worst.toFixed(2)).toBe("1.24");
+  });
+
+  test("measures nothing at a rate that is not a finite positive number", () => {
+    const samples = Float32Array.from({ length: 4096 }, (_empty, index) => Math.sin((2 * Math.PI * 440 * index) / 48_000));
+    expect([48_000, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0, -0, -48_000, Number.MIN_VALUE].map((rate) => frequency(samples, rate)?.toFixed(1))).toStrictEqual([
+      "440.0",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      // The least positive rate is a rate: measured, its tiny frequency rounding to 0.
+      "0.0",
+    ]);
+  });
+});

@@ -99,11 +99,17 @@ export const MIN_SPAN_SECONDS = 1 / 250;
  * interpolated). Measured only within its domain: at least {@link MIN_PERIODS} periods
  * spanning at least {@link MIN_SPAN_SECONDS}, and at most {@link MAX_FREQUENCY_RATIO} of
  * the rate, where it is within 0.05 Hz of the truth for a sine at every rate (derived at
- * {@link MIN_SPAN_SECONDS}, tested over the rates of the test matrix). Above that ratio
- * the error grows as the cube of the ratio (1.3 Hz off at 19 kHz and 48 kHz):
- * undefined.
+ * {@link MIN_SPAN_SECONDS}, tested over the rates of the test matrix). Above that ratio,
+ * outside the regime of small `h` the third-order bound needs, the error is far larger (at
+ * 19 kHz and 48 kHz, `h` 2.49 rad a sample, up to 1.24 Hz over the page's history,
+ * `HISTORY_SECONDS`, the worst of 64 phases, tested; it grows with the length, 1.36 Hz over
+ * 4096 samples, measured 2026-12-19): undefined. A rate that is not a finite positive number
+ * measures nothing.
  */
 export function frequency(samples: Float32Array, rate: number): number | undefined {
+  if (!(Number.isFinite(rate) && rate > 0)) {
+    return undefined;
+  }
   const { periods, span } = crossingSpan(samples);
   if (periods < MIN_PERIODS || span < rate * MIN_SPAN_SECONDS) {
     return undefined;
@@ -113,7 +119,7 @@ export function frequency(samples: Float32Array, rate: number): number | undefin
   return measured <= rate * MAX_FREQUENCY_RATIO ? measured : undefined;
 }
 
-/** The largest absolute sample value; 0 for no samples. */
+/** The largest absolute sample value; 0 for no samples, NaN when any sample is NaN (`Math.max` keeps it). */
 export function peak(samples: Float32Array): number {
   return samples.reduce((largest, sample) => Math.max(largest, Math.abs(sample)), 0);
 }

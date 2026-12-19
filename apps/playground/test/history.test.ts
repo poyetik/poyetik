@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { SampleHistory } from "../src/history.ts";
 
 test("starts empty", () => {
@@ -46,4 +46,14 @@ test("refuses a size that is not a whole number of samples from 1, and keeps one
   history.push(new Float32Array([1, 2]));
   history.push(new Float32Array([3]));
   expect(history.snapshot()).toStrictEqual(new Float32Array([3]));
+});
+
+test("makes no view of the samples it is given: nothing allocated per render quantum", () => {
+  const history = new SampleHistory(4);
+  const views = vi.spyOn(Float32Array.prototype, "subarray");
+  history.push(new Float32Array([1, 2, 3, 4, 5, 6]));
+  history.push(new Float32Array([7]));
+  expect(views).not.toHaveBeenCalled();
+  views.mockRestore();
+  expect(history.snapshot()).toStrictEqual(new Float32Array([4, 5, 6, 7]));
 });
