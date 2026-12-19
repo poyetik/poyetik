@@ -749,3 +749,18 @@ describe("runEntryPoint", () => {
     expect(closed.events).toStrictEqual(["guard", "exit 0", "error: cannot write to stdout: EIO", "exit 1"]);
   });
 });
+
+describe("an empty CARGO_TARGET_DIR", () => {
+  // Cargo refuses it with this reason (cargo 1.99.1, 2026-12-10, `cargo metadata` and
+  // `cargo build`, the probe of the deep review of the apps and TypeScript tooling of
+  // 2026-12-10): read as no value, it would put the builds at the repository's root.
+  const REASON = "error: the target directory is set to an empty string in the `CARGO_TARGET_DIR` environment variable";
+  const module: WasmModule = { package: "demo-wasm", label: "demo module", file: "demo.wasm" };
+
+  test("is refused by build:wasm and test:ir with cargo's reason, before cargo runs", () => {
+    for (const main of [(io: Io): number => buildMain(io, [], "/pkg/dist", [module], PACKAGE), (io: Io): number => irMain(io, [], [module], PACKAGE)]) {
+      const { io, out, err, runs } = fakeIo(() => "", {}, { CARGO_TARGET_DIR: "" });
+      expect([main(io), out, err, runs.filter(({ command }) => command === "cargo")]).toStrictEqual([1, [], [REASON], []]);
+    }
+  });
+});

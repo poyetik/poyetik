@@ -177,9 +177,18 @@ function targetDirOf(io: Io, module: WasmModule): string {
   return join(cargoTargetOf(io), "wasm-build", module.file);
 }
 
-/** The directory cargo would use: `CARGO_TARGET_DIR`, relative to the repository, or the repository's `target`. */
+/**
+ * The directory cargo would use: `CARGO_TARGET_DIR`, relative to the repository, or the
+ * repository's `target`.
+ * @throws {BuildError} when `CARGO_TARGET_DIR` is empty, which cargo refuses (cargo 1.99.1),
+ * with cargo's reason: read as no value, it would put the builds at the repository's root.
+ */
 function cargoTargetOf(io: Io): string {
-  return resolve(io.repository, io.env["CARGO_TARGET_DIR"] ?? "target");
+  const configured = io.env["CARGO_TARGET_DIR"];
+  if (configured === "") {
+    throw new BuildError("the target directory is set to an empty string in the `CARGO_TARGET_DIR` environment variable");
+  }
+  return resolve(io.repository, configured ?? "target");
 }
 
 /**

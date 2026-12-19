@@ -103,6 +103,29 @@ describe("irFilesOf", () => {
   });
 });
 
+describe("the paths cargo reports", () => {
+  const artifact = (name: string, filenames: unknown): string => JSON.stringify({ reason: "compiler-artifact", target: { name }, filenames });
+  /** Each character that could break a line or drive a terminal, as one escapes it. */
+  const UNSAFE = [
+    ["\u001b[31m", "\\u{1b}[31m"],
+    ["\n", "\\u{a}"],
+    ["\u009b", "\\u{9b}"],
+    ["\u202e", "\\u{202e}"],
+    ["\u2028", "\\u{2028}"],
+  ] as const;
+
+  test.each(UNSAFE)("are refused, the module's or a library's, holding %j, the path escaped", (character, escaped) => {
+    const module = `/t/a${character}b/visual_wasm.wasm`;
+    expect(() => artifactPath(artifact("visual_wasm", [module]), OTHER)).toThrow(new BuildError(`cargo reported a path that could break a line or drive a terminal: /t/a${escaped}b/visual_wasm.wasm`));
+    const library = `/w/deps/liba${character}b.rlib`;
+    expect(() => irFilesOf(artifact("x", [library]), "/w/visual_wasm.wasm", OTHER)).toThrow(new BuildError(`cargo reported a path that could break a line or drive a terminal: /w/deps/liba${escaped}b.rlib`));
+  });
+
+  test("are read when they hold none: a space, a quote and letters beyond ASCII", () => {
+    expect(artifactPath(artifact("visual_wasm", ["/t/it's é/visual_wasm.wasm"]), OTHER)).toBe("/t/it's é/visual_wasm.wasm");
+  });
+});
+
 describe("irProblem", () => {
   test("names the module whose build with its IR emitted differs from its build", () => {
     expect(irProblem(new Uint8Array([1, 2]), new Uint8Array([1, 2]), OTHER)).toBeUndefined();
@@ -117,8 +140,20 @@ describe("sysrootOf", () => {
     expect(sysrootOf("/r/with space\n")).toBe("/r/with space");
   });
 
-  test.each(["", "\n", "/r/1.99.1", "/r/1.99.1\n\n", "/a\n/b\n", "/r/1.99.1\r\n", "/r/\u007f\n", "/r/\u0085\n", "/r/\u001b[31m\n"])("refuses anything else: %j", (printed) => {
-    expect(() => sysrootOf(printed)).toThrow(new BuildError(`rustc --print sysroot printed no single path: ${JSON.stringify(printed)}`));
+  test.each([
+    ["", ""],
+    ["\n", "\\u{a}"],
+    ["/r/1.99.1", "/r/1.99.1"],
+    ["/r/1.99.1\n\n", "/r/1.99.1\\u{a}\\u{a}"],
+    ["/a\n/b\n", "/a\\u{a}/b\\u{a}"],
+    ["/r/1.99.1\r\n", "/r/1.99.1\\u{d}\\u{a}"],
+    ["/r/\u007f\n", "/r/\\u{7f}\\u{a}"],
+    ["/r/\u0085\n", "/r/\\u{85}\\u{a}"],
+    ["/r/\u001b[31m\n", "/r/\\u{1b}[31m\\u{a}"],
+    ["/r/\u202e\n", "/r/\\u{202e}\\u{a}"],
+    ["/r/\u2028\n", "/r/\\u{2028}\\u{a}"],
+  ])("refuses anything else, quoting it escaped: %j", (printed, escaped) => {
+    expect(() => sysrootOf(printed)).toThrow(new BuildError(`rustc --print sysroot printed no single path: "${escaped}"`));
   });
 });
 
@@ -207,5 +242,9 @@ describe("each module", () => {
   test("is named in its reproducibility problems", () => {
     expect(reproducibilityProblems(new Uint8Array([1]), new Uint8Array([2]), [{ path: "/home", children: ["/"] }], OTHER)).toStrictEqual(["two builds of the visual module differ"]);
     expect(reproducibilityProblems(new TextEncoder().encode("/home/x"), new TextEncoder().encode("/home/x"), [{ path: "/home", children: ["/"] }], OTHER)).toStrictEqual(["the visual module contains the path /home"]);
+    // A path of the machine (a home directory) holding a newline and a terminal's escape is
+    // named escaped: it can forge no second line.
+    const leaked = new TextEncoder().encode("/ho\nme\u001b[2J/x");
+    expect(reproducibilityProblems(leaked, leaked, [{ path: "/ho\nme\u001b[2J", children: ["/"] }], OTHER)).toStrictEqual(["the visual module contains the path /ho\\u{a}me\\u{1b}[2J"]);
   });
 });

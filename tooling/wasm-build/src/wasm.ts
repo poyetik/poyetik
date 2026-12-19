@@ -6,6 +6,7 @@
 // committed digest is planned, #11 step 3). Pure functions, tested; cli.ts runs them.
 
 import { basename, dirname, join, resolve } from "node:path";
+import { firstUnsafe, oneLine } from "@poyetik/config/one-line";
 
 /** A WebAssembly module of the project: what builds it, and what it is called. */
 export interface WasmModule {
@@ -84,13 +85,13 @@ export class BuildError extends Error {
 
 /**
  * The sysroot `rustc --print sysroot` printed: one non-empty line, ended by a newline, with
- * no control character.
- * @throws {BuildError} when it printed anything else.
+ * no character that could break a line or drive a terminal (`firstUnsafe`).
+ * @throws {BuildError} when it printed anything else, quoting it escaped.
  */
 export function sysrootOf(printed: string): string {
   const path = printed.endsWith("\n") ? printed.slice(0, -1) : "";
-  if (path.length === 0 || /\p{Cc}/u.test(path)) {
-    throw new BuildError(`rustc --print sysroot printed no single path: ${JSON.stringify(printed)}`);
+  if (path.length === 0 || firstUnsafe(path) !== undefined) {
+    throw new BuildError(`rustc --print sysroot printed no single path: "${oneLine(printed)}"`);
   }
   return path;
 }
@@ -117,8 +118,10 @@ interface CompilerArtifact {
 
 /**
  * The `compiler-artifact` messages of cargo's JSON messages (one per line, the others
- * passed over), in order.
- * @throws {BuildError} when a line that should be one is not JSON.
+ * passed over), in order: the paths they report are printed (`pnpm test:ir`), so a path that
+ * could break a line or drive a terminal (`firstUnsafe`) is refused where it is read.
+ * @throws {BuildError} when a line that should be one is not JSON, or a path it reports holds
+ * such a character, naming the path escaped.
  */
 function compilerArtifacts(messages: string): CompilerArtifact[] {
   const found: CompilerArtifact[] = [];
@@ -135,6 +138,10 @@ function compilerArtifacts(messages: string): CompilerArtifact[] {
     const files: unknown = Reflect.get(Object(message), "filenames");
     if (Reflect.get(Object(message), "reason") === "compiler-artifact" && Array.isArray(files)) {
       const reported: readonly unknown[] = files;
+      const unsafe = reported.find((file) => typeof file === "string" && firstUnsafe(file) !== undefined);
+      if (typeof unsafe === "string") {
+        throw new BuildError(`cargo reported a path that could break a line or drive a terminal: ${oneLine(unsafe)}`);
+      }
       found.push({ name: Reflect.get(Object(Reflect.get(Object(message), "target")), "name"), files: reported });
     }
   }
@@ -263,7 +270,8 @@ export function privatePaths(repository: string, cargo: string, home: string, sy
 export function reproducibilityProblems(first: Uint8Array, second: Uint8Array, paths: readonly PrivatePath[], module: WasmModule): string[] {
   return [
     ...(identical(first, second) ? [] : [`two builds of the ${module.label} differ`]),
-    ...leakedPaths(first, paths).map((path) => `the ${module.label} contains the path ${path}`),
+    // A path of the machine (a home directory) may hold anything: named escaped.
+    ...leakedPaths(first, paths).map((path) => `the ${module.label} contains the path ${oneLine(path)}`),
   ];
 }
 
