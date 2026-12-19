@@ -315,7 +315,7 @@ fn refuses_a_chain_its_derived_depth_does_not_pay_for() {
 }
 
 #[test]
-fn measures_every_seed_of_the_validate_target() {
+fn measures_the_seeds_written_for_the_validate_target() {
     // The targeted review of the fixes of the fourth deep review of the WGSL proof suite
     // found the seeds read by the binary alone: each is measured by the target's oracle, and
     // the chains seed holds each form of chain it names, its chain of `if` and its `else`
