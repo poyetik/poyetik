@@ -3,8 +3,10 @@
 
 use core::fmt::Write as _;
 
-use super::{BLANKS, BRACES, Breadth, Construct, Deep, Depth, LINE_BREAKS, counted};
+use super::{BLANKS, BRACES, Breadth, Construct, Counted, Deep, Depth, LINE_BREAKS, counted};
+use crate::NagaHeight;
 use crate::Stage;
+use crate::height::Past;
 use crate::tests::{LINUX_FIXED, MEASURED, STORAGE, returning};
 
 /// The levels of stack `source` reaches within `depth` and `breadth` ([`counted`]), what most of
@@ -1790,11 +1792,105 @@ fn refuses_ordinary_shaders_under_the_small_depths_its_doc_names() {
     );
 }
 
+/// What [`lowered_expression`] drew, recorded as it draws, so that the naga-height law counts
+/// the cases it reached from the generator's own record, never from the text it wrote.
+#[derive(Debug, Clone, Copy, Default)]
+struct Lowered {
+    /// The indices open where the generator is drawing.
+    open: u32,
+    /// The deepest nesting of indices drawn, `w[x]` one.
+    indices: u32,
+    /// The deepest nesting of matrices built from their elements drawn, 0 for none.
+    matrices: u32,
+    /// The kinds drawn, one bit each ([`Drew::bit`]).
+    drew: u8,
+}
+
+/// A kind of construct [`lowered_expression`] draws.
+#[derive(Debug, Clone, Copy)]
+enum Drew {
+    /// A word naga reads and `char::is_alphanumeric` misses.
+    Word,
+    /// A `<` right after such a word.
+    Template,
+    /// A read of the variable `v`.
+    Load,
+    /// A copy of the constant `w`.
+    Copy,
+    /// A vector and a scalar added.
+    Splat,
+    /// A matrix built through a name `alias` declares.
+    Alias,
+    /// A read of the name of a `let`.
+    Let,
+}
+
+impl Drew {
+    /// Its bit in [`Lowered::drew`].
+    const fn bit(self) -> u8 {
+        match self {
+            Self::Word => 1,
+            Self::Template => 2,
+            Self::Load => 4,
+            Self::Copy => 8,
+            Self::Splat => 16,
+            Self::Alias => 32,
+            Self::Let => 64,
+        }
+    }
+}
+
+impl Lowered {
+    /// Records `kind` drawn, where `drawn`.
+    const fn note(&mut self, kind: Drew, drawn: bool) {
+        if drawn {
+            self.drew |= kind.bit();
+        }
+    }
+
+    /// Whether `kind` was drawn.
+    const fn has(self, kind: Drew) -> bool {
+        self.drew & kind.bit() != 0
+    }
+
+    /// Opens an index around the drawing of `inner`.
+    fn indexed(&mut self, inner: impl FnOnce(&mut Self) -> String) -> String {
+        self.open = self.open.saturating_add(1);
+        self.indices = self.indices.max(self.open);
+        let drawn = inner(self);
+        self.open = self.open.saturating_sub(1);
+        drawn
+    }
+
+    /// What `self` and `other` drew together.
+    const fn with(self, other: Self) -> Self {
+        Self {
+            open: self.open,
+            indices: if self.indices > other.indices {
+                self.indices
+            } else {
+                other.indices
+            },
+            matrices: if self.matrices > other.matrices {
+                self.matrices
+            } else {
+                other.matrices
+            },
+            drew: self.drew | other.drew,
+        }
+    }
+}
+
 /// An expression of type `u32` drawn from `choices`, at most `budget` levels of the grammar
 /// tall, for the naga-height law: parameters named by XID identifiers, literals, the names
 /// of the `lets` before it, indices of a storage array, of a local array and through a
-/// reference to it, and operators.
-fn lowered_expression(choices: &mut Choices, budget: usize, lets: &[&str]) -> String {
+/// reference to it, and operators; what it drew added to `drawn`.
+fn lowered_expression(
+    choices: &mut Choices,
+    budget: usize,
+    lets: &[&str],
+    drawn: &mut Lowered,
+) -> String {
     if budget <= 1 {
         // `v` a variable, read as naga's load of it, and `w[x]` an abstract constant indexed at run
         // time, copied whole into the function (findings C4b-04 and C4b-05 of the fourth deep
@@ -1809,13 +1905,24 @@ fn lowered_expression(choices: &mut Choices, budget: usize, lets: &[&str]) -> St
             "u32(w[x])",
         ];
         leaves.extend_from_slice(lets);
-        return choices.of(&leaves).to_owned();
+        let leaf = choices.of(&leaves);
+        drawn.note(Drew::Word, !leaf.is_ascii());
+        drawn.note(Drew::Load, leaf == "v");
+        if leaf == "u32(w[x])" {
+            drawn.note(Drew::Copy, true);
+            drawn.indices = drawn.indices.max(drawn.open.saturating_add(1));
+        }
+        drawn.note(Drew::Let, lets.contains(&leaf));
+        return leaf.to_owned();
     }
     let below = budget.saturating_sub(1);
     let mut words = vec!["\u{2118}", "e\u{301}", "a\u{203f}b", "x"];
     words.extend_from_slice(lets);
     match choices.below(11) {
-        0 => format!("o[{}]", lowered_expression(choices, below, lets)),
+        0 => {
+            let index = drawn.indexed(|drawn| lowered_expression(choices, below, lets, drawn));
+            format!("o[{index}]")
+        }
         // Matrices built from their elements, nested one to four deep through their
         // determinants: naga's column vectors a level of its tree no token pays for at each,
         // past the room the bound leaves a load from two on. Reduced to a scalar again through
@@ -1823,48 +1930,61 @@ fn lowered_expression(choices: &mut Choices, budget: usize, lets: &[&str]) -> St
         10 => {
             // `M` and `N` names `alias` declares ([`LAW_ALIASES`]), `N` through `M`.
             let matrix = choices.of(&["mat2x2", "mat2x2f", "mat2x2<f32>", "M", "N"]);
-            let mut nested = format!("f32({})", lowered_expression(choices, below, lets));
+            let mut nested = format!("f32({})", lowered_expression(choices, below, lets, drawn));
+            let mut nesting = 0_u32;
             for _ in 0..=choices.below(4) {
                 nested = format!("determinant({matrix}({nested}, 1.0, 1.0, 1.0))");
+                nesting = nesting.saturating_add(1);
             }
+            drawn.matrices = drawn.matrices.max(nesting);
+            drawn.note(Drew::Alias, matrix.len() == 1);
             format!("u32({nested} != 0.0)")
         }
-        1 => format!("l[{} & 3u]", lowered_expression(choices, below, lets)),
-        2 => format!("(*p)[{} & 3u]", lowered_expression(choices, below, lets)),
-        3 => format!("~({})", lowered_expression(choices, below, lets)),
+        1 => {
+            let index = drawn.indexed(|drawn| lowered_expression(choices, below, lets, drawn));
+            format!("l[{index} & 3u]")
+        }
+        2 => {
+            let index = drawn.indexed(|drawn| lowered_expression(choices, below, lets, drawn));
+            format!("(*p)[{index} & 3u]")
+        }
+        3 => format!("~({})", lowered_expression(choices, below, lets, drawn)),
         // A `<` right after a word, in an argument list a comma continues and no `>` closes: naga's
         // lexer discovers no template there, and the scan, which keeps a template it may discover
         // open, keeps counting across the comma only if it reads the word as naga does (the same
         // light review).
         5 => {
             let word = choices.of(&words);
-            format!(
-                "select({}, {}, any(vec2<bool>({word} < {}, true)))",
-                lowered_expression(choices, below, lets),
-                lowered_expression(choices, below, lets),
-                lowered_expression(choices, below, lets)
-            )
+            drawn.note(Drew::Word, !word.is_ascii());
+            drawn.note(Drew::Template, !word.is_ascii());
+            drawn.note(Drew::Let, lets.contains(&word));
+            let first = lowered_expression(choices, below, lets, drawn);
+            let second = lowered_expression(choices, below, lets, drawn);
+            let third = lowered_expression(choices, below, lets, drawn);
+            format!("select({first}, {second}, any(vec2<bool>({word} < {third}, true)))")
         }
-        6 => format!("bitcast<u32>({})", lowered_expression(choices, below, lets)),
-        // A vector and a scalar added, the scalar splat by naga (finding C4b-77 of the same
-        // pass), reduced to a scalar again.
-        7 => format!(
-            "dot(vec2<u32>({}, 1u) + {}, vec2(1u))",
-            lowered_expression(choices, below, lets),
-            lowered_expression(choices, below, lets)
+        6 => format!(
+            "bitcast<u32>({})",
+            lowered_expression(choices, below, lets, drawn)
         ),
-        4 => format!(
-            "max({}, {})",
-            lowered_expression(choices, below, lets),
-            lowered_expression(choices, below, lets)
-        ),
+        // A vector and a scalar added, the scalar splat by naga (finding C4b-77 of the fourth deep
+        // review of the WGSL proof suite), reduced to a scalar again.
+        7 => {
+            drawn.note(Drew::Splat, true);
+            let vector = lowered_expression(choices, below, lets, drawn);
+            let scalar = lowered_expression(choices, below, lets, drawn);
+            format!("dot(vec2<u32>({vector}, 1u) + {scalar}, vec2(1u))")
+        }
+        4 => {
+            let first = lowered_expression(choices, below, lets, drawn);
+            let second = lowered_expression(choices, below, lets, drawn);
+            format!("max({first}, {second})")
+        }
         _ => {
             let operator = choices.of(&["+", "*", "&", "|", "^"]);
-            format!(
-                "({} {operator} {})",
-                lowered_expression(choices, below, lets),
-                lowered_expression(choices, below, lets)
-            )
+            let first = lowered_expression(choices, below, lets, drawn);
+            let second = lowered_expression(choices, below, lets, drawn);
+            format!("({first} {operator} {second})")
         }
     }
 }
@@ -1898,36 +2018,26 @@ const LAW_TRIVIA: [&str; 2] = [
     "// \u{2118}\u{b7}\n",
 ];
 
-/// The deepest nesting of indices in `expression`: `[` inside `[`, never two side by side.
-fn nested_indices(expression: &str) -> u32 {
-    let (mut open, mut deepest) = (0_u32, 0_u32);
-    for character in expression.chars() {
-        match character {
-            '[' => {
-                open = open.saturating_add(1);
-                deepest = deepest.max(open);
-            }
-            ']' => open = open.saturating_sub(1),
-            _ => {}
-        }
-    }
-    deepest
-}
-
 /// The law against naga itself: for every source drawn, the scan accepts it at the most depth, and
 /// naga's own tree of it (lowered, its heights computed in arena order, a `let`'s name a leaf as
 /// naga's writers read it) is held to the scan's counts of it ([`held`](crate::height::held): the
-/// decided contract of the fourth deep review of the WGSL proof suite); and some sources pass the
-/// scan's deepest count, into the room the bound leaves. Seeded; the sources hold a variable read
-/// and assigned by an operator, a constant copied, a vector and a scalar added (findings C4b-04,
-/// C4b-05 and C4b-77 of that review), storage bindings, references, nested indices, identifiers
-/// `char::is_alphanumeric` misses (findings M04 and M05 of the fourth deep review of the WGSL proof
-/// suite), chains of `let`, each reading the ones before, a `<` right after such a word in an
-/// argument list a comma continues, a template, matrices built from their elements nested through
-/// their determinants, constants of nested structs a module-scope initializer reads, and blanks and
-/// comments, some holding characters no word holds, between every two tokens (the light review of
-/// that review's fixes), each counted so that the law cannot pass by never reaching it. The scan
-/// refuses each source one and two levels under the depth naga's tree of it needs. Its sources are
+/// decided contract of the fourth deep review of the WGSL proof suite); the scan refuses it one
+/// level under the depth naga's tree needs, and one level under its own count, accepting it there.
+/// Seeded; the sources hold a variable read and assigned by an operator, a constant copied, a
+/// vector and a scalar added (findings C4b-04, C4b-05 and C4b-77 of that review), storage bindings,
+/// references, nested indices, identifiers `char::is_alphanumeric` misses (findings M04 and M05 of
+/// the fourth deep review of the WGSL proof suite), chains of `let`, each reading the ones before,
+/// a `<` right after such a word in an argument list a comma continues, a template, matrices built
+/// from their elements nested through their determinants, some through names `alias` declares
+/// before or after the function that uses them (finding M1 of the fifth deep review of the WGSL
+/// proof suite), constants of nested structs a module-scope initializer reads, overrides of
+/// products, and blanks and comments, some holding characters no word holds, between every two
+/// tokens (the light review of the fourth deep review's fixes), each counted from the generator's
+/// own record ([`Lowered`]) so that the law cannot pass by never reaching it.
+///
+/// The cheats the law catches are kept and run over the same recorded draws ([`law_cheats`]), each
+/// asserted to fail the law on at least a floor of its sources: so that a change of the generator
+/// that left the law blind to one fails here (finding M2 of the fifth deep review). Its sources are
 /// valid, so that it cannot tell a scan reading fewer words than naga's lexer, which counts the
 /// same where no template list follows the word it misses: every `<` after a word with a `>` naga
 /// would close a template list with is a parse error after a word of the source
@@ -1935,8 +2045,14 @@ fn nested_indices(expression: &str) -> u32 {
 /// themselves are held where they are read (`reads_every_word_naga_reads_however_it_is_written`).
 #[test]
 fn never_counts_less_than_naga_lowers_whatever_the_source() {
-    let (reached, failures) = naga_law();
+    let draws = law_draws();
+    let mut reached = Reached::default();
+    for draw in &draws {
+        reached.read(draw);
+    }
     reached.assert_reached();
+    let all: Vec<&LawDraw> = draws.iter().collect();
+    let failures = law_failures(&all, None, Some(&counted), &crate::height::held);
     let shown: Vec<&String> = failures.iter().take(3).collect();
     assert_eq!(
         failures.len(),
@@ -1944,14 +2060,193 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
         "{} failures, the first: {shown:#?}",
         failures.len()
     );
+    law_cheats(&draws);
 }
 
-/// Runs the naga-height law over its seeded sources: what they reached, and every failure.
-fn naga_law() -> (Reached, Vec<String>) {
+/// The scan as the naga-height law runs it: a source, a depth and a breadth to its counts.
+type LawScan<'scan> = &'scan dyn Fn(&str, u32, Breadth) -> Result<Counted, Deep>;
+
+/// The bound as the naga-height law holds naga's tree to the scan's counts.
+type LawHeld<'held> = &'held dyn Fn(NagaHeight, Counted) -> Result<(), Past>;
+
+/// Asserts that each cheat the naga-height law was written against fails it on at least a floor
+/// of the recorded `draws` it runs over, half the count a run of the seeded law gave, rounded
+/// down (2026-12-19: 3, 12, 400, 10, 4 and 14): the scan's cheats, which scan again, on every
+/// draw reaching their case, and the bound's, which reuse the recorded counts, on every draw.
+fn law_cheats(draws: &[LawDraw]) {
+    let mut cheats = Vec::from(scan_cheats(draws));
+    cheats.extend(held_cheats(draws));
+    let missed: Vec<String> = cheats
+        .iter()
+        .filter(|&&(_, failures, floor)| failures < floor)
+        .map(|&(cheat, failures, floor)| format!("{cheat}: {failures} failures, under {floor}"))
+        .collect();
+    assert_eq!(
+        missed,
+        Vec::<String>::new(),
+        "cheats the law no longer catches"
+    );
+}
+
+/// The scan's cheats of [`law_cheats`], each named, with its failures over `draws` and its floor.
+fn scan_cheats(draws: &[LawDraw]) -> [(&'static str, usize, usize); 3] {
+    let first = |reaches: fn(&LawDraw) -> bool| -> Vec<&LawDraw> {
+        draws.iter().filter(|draw| reaches(draw)).collect()
+    };
+    let held = &crate::height::held;
+    [
+        (
+            // A matrix type's word counted as any word: the fix of the targeted review of the
+            // fixes of the fourth deep review of the WGSL proof suite, reverted.
+            "a matrix type's word not counted",
+            law_failures(
+                &first(|draw| draw.body.matrices > 0 && !draw.body.has(Drew::Alias)),
+                Some(&|source, depth, breadth| {
+                    counted(&source.replace("mat2x2", "mbt2x2"), depth, breadth)
+                }),
+                Some(&|source, depth, breadth| {
+                    counted(&source.replace("mat2x2", "mbt2x2"), depth, breadth)
+                }),
+                held,
+            )
+            .len(),
+            1,
+        ),
+        (
+            // The names `alias` declares not gathered: finding M1's fix, reverted.
+            "a name an alias declares not counted",
+            law_failures(
+                &first(|draw| draw.body.has(Drew::Alias)),
+                Some(&|source, depth, breadth| {
+                    counted(&source.replace("alias ", "aliaz "), depth, breadth)
+                }),
+                Some(&|source, depth, breadth| {
+                    counted(&source.replace("alias ", "aliaz "), depth, breadth)
+                }),
+                held,
+            )
+            .len(),
+            6,
+        ),
+        (
+            // The expression's limit checked a level late, every other limit with it: more than
+            // that one defect, so that the law is shown to catch at least it.
+            "a limit checked a level late",
+            law_failures(
+                &first(|_| true),
+                Some(&|source, depth, breadth| counted(source, depth.saturating_add(1), breadth)),
+                Some(&|source, depth, breadth| counted(source, depth.saturating_add(1), breadth)),
+                held,
+            )
+            .len(),
+            200,
+        ),
+    ]
+}
+
+/// The bound's cheats of [`law_cheats`], each named, with its failures over `draws` and its
+/// floor.
+fn held_cheats(draws: &[LawDraw]) -> [(&'static str, usize, usize); 3] {
+    let all: Vec<&LawDraw> = draws.iter().collect();
+    let held = &crate::height::held;
+    // A part of naga's tree past `bound`, the cheats' bounds written from the contract.
+    let part = |past: fn(u32, u32) -> Past, height: u32, bound: u32| {
+        if height > bound {
+            Err(past(height, bound))
+        } else {
+            Ok(())
+        }
+    };
+    let globals = |height, bound| Past::Globals { height, bound };
+    let functions = |height, bound| Past::Functions { height, bound };
+    [
+        (
+            // The module's own expressions held to the deepest expression and one, the bound
+            // before a constant's value was seen through.
+            "the globals' bound the deepest expression and one",
+            law_failures(&all, None, None, &|height, counted| {
+                held(height, counted).and_then(|()| {
+                    part(
+                        globals,
+                        height.globals(),
+                        counted.expression.saturating_add(1),
+                    )
+                })
+            })
+            .len(),
+            5,
+        ),
+        (
+            "the globals' bound one lower",
+            law_failures(&all, None, None, &|height, counted| {
+                held(height, counted).and_then(|()| {
+                    part(
+                        globals,
+                        height.globals(),
+                        counted
+                            .expression
+                            .saturating_add(height.values().max(1))
+                            .saturating_sub(1),
+                    )
+                })
+            })
+            .len(),
+            2,
+        ),
+        (
+            "the functions' bound one lower",
+            law_failures(&all, None, None, &|height, counted| {
+                held(height, counted).and_then(|()| {
+                    part(
+                        functions,
+                        height.tallest_expression(),
+                        counted
+                            .expression
+                            .saturating_add(height.values().max(2))
+                            .saturating_sub(1),
+                    )
+                })
+            })
+            .len(),
+            7,
+        ),
+    ]
+}
+
+/// One source the naga-height law drew, what naga built of it and what the scan counted of it,
+/// with what its generator drew.
+struct LawDraw {
+    /// The source.
+    source: String,
+    /// naga's tree of it.
+    height: NagaHeight,
+    /// The scan's counts of it at the most depth and breadth.
+    counted: Result<Counted, Deep>,
+    /// What its `let`s, its assignment and its expression drew together.
+    body: Lowered,
+    /// What its expression drew alone.
+    expression: Lowered,
+    /// Whether a `let` reads another.
+    chained: bool,
+    /// Whether it assigns `v` by an operator.
+    assigned: bool,
+    /// Its products of loads of `v`.
+    products: usize,
+    /// How deep its constants of structs nest.
+    nesting: usize,
+    /// The products of its override, 0 for none.
+    overrides: usize,
+    /// Whether its aliases are declared after the function.
+    aliases_after: bool,
+}
+
+/// The naga-height law's seeded sources, each parsed and measured once.
+fn law_draws() -> Vec<LawDraw> {
     let mut choices = Choices(0x2545_f491_4f6c_dd1d);
-    let mut reached = Reached::default();
-    let mut failures = Vec::new();
+    // A stream of its own for the overrides, so that every other draw stays as it was.
+    let mut overriding = Choices(0x9e37_79b9_7f4a_7c15);
     let names = ["k0", "k1", "k2"];
+    let mut draws = Vec::new();
     for drawn in 0..400_u32 {
         // A quarter shallow, with no `let` and no assignment by an operator, so that a load or
         // a copy, not a deep expression, decides how far naga's tree passes the scan's count.
@@ -1962,24 +2257,24 @@ fn naga_law() -> (Reached, Vec<String>) {
             choices.below(12).saturating_add(3)
         };
         let mut lets = String::new();
-        let mut reads_a_let = false;
+        let mut body = Lowered::default();
         let count = if shallow {
             0
         } else {
             choices.below(names.len().saturating_add(1))
         };
         for (index, name) in names.iter().enumerate().take(count) {
-            let before = &names[..index];
-            let value = lowered_expression(&mut choices, budget, before);
-            reads_a_let |= before.iter().any(|earlier| value.contains(earlier));
+            let value = lowered_expression(&mut choices, budget, &names[..index], &mut body);
             writeln!(lets, "let {name} = {value};").expect("written");
         }
+        // Only the `let`s are drawn so far: a name of a `let` read is one `let` reading another.
+        let chained = body.has(Drew::Let);
         // An assignment by an operator, naga's operation over a load of what it assigns, and
         // a product of loads with no parenthesis, each load a level the scan does not count.
-        if !shallow && choices.below(2) == 0 {
-            let value = lowered_expression(&mut choices, budget, &names[..count]);
+        let assigned = !shallow && choices.below(2) == 0;
+        if assigned {
+            let value = lowered_expression(&mut choices, budget, &names[..count], &mut body);
             writeln!(lets, "v += {value};").expect("written");
-            tally(&mut reached.assigned, true);
         }
         // Up to seven: the storage binding's template lists count 4 levels of one statement,
         // so that four products of loads or more, 6 tall or more, reach the functions' bound
@@ -1988,8 +2283,10 @@ fn naga_law() -> (Reached, Vec<String>) {
         if products > 0 {
             writeln!(lets, "v = v{};", " * v".repeat(products)).expect("written");
         }
-        let written = lowered_expression(&mut choices, budget, &names[..count]);
-        let expression = spaced(&mut choices, &written);
+        let mut expression = Lowered::default();
+        let written = lowered_expression(&mut choices, budget, &names[..count], &mut expression);
+        body = body.with(expression);
+        let spaced = spaced(&mut choices, &written);
         // Constants of structs nested up to six deep, the last read by a module-scope
         // initializer, through which naga's constant evaluator sees to the value's tree: deep
         // enough that the module's own tree passes the function's deepest expression. None
@@ -2000,11 +2297,26 @@ fn naga_law() -> (Reached, Vec<String>) {
         } else {
             choices.below(6).saturating_add(1)
         };
-        let globals = nested_structs(nesting);
-        let body = format!("{lets}{expression}");
+        // An override of one to seven products of another in a quarter of the sources, read by
+        // no function: the module's own tree as tall as its operators, past its deepest
+        // expression and one where the products are the deepest expression (finding H5-3 of the
+        // fifth deep review of the WGSL proof suite).
+        let overrides = if overriding.below(4) == 0 {
+            overriding.below(7).saturating_add(1)
+        } else {
+            0
+        };
+        let overridden = if overrides > 0 {
+            format!(
+                "override o0: u32 = 1u;\noverride o1: u32 = o0{};\n",
+                " * o0".repeat(overrides)
+            )
+        } else {
+            String::new()
+        };
         // `w` declared only where it is read, so that a source reading no constant has values
         // too short to raise its functions' bound, which it may then reach.
-        let constant = if body.contains("w[x]") {
+        let constant = if body.has(Drew::Copy) {
             "const w = vec4(vec3(vec2(1, 2), 3), 4);\n"
         } else {
             ""
@@ -2013,59 +2325,81 @@ fn naga_law() -> (Reached, Vec<String>) {
         // declaration there.
         let aliases_after = drawn % 2 == 1;
         let source = law_source(
-            &format!("{globals}{constant}"),
+            &format!("{overridden}{}{constant}", nested_structs(nesting)),
             &lets,
-            &expression,
+            &spaced,
             aliases_after,
         );
-        reached.read(&body, &written, &expression, reads_a_let, nesting);
-        let aliased = ["determinant(M(", "determinant(N("]
-            .iter()
-            .any(|used| body.contains(used));
-        tally(&mut reached.aliased, aliased && !aliases_after);
-        tally(&mut reached.aliased_after, aliased && aliases_after);
         let module = naga::front::wgsl::parse_str(&source).expect("a source naga lowers");
-        let height = crate::height::of(&module);
-        match counted(&source, Depth::MOST.levels(), Breadth::MOST) {
-            Ok(counted) => {
-                if let Err(past) = crate::height::held(height, counted) {
-                    failures.push(format!("{past}: {source:?}"));
-                }
-                // The depth naga's tree needs of the scan's count, the bound read backwards:
-                // refused one and two levels under it.
-                let needs = height
-                    .tallest_expression()
-                    .saturating_sub(height.values().max(2));
-                for under in [1_u32, 2] {
-                    let depth = needs.saturating_sub(under);
-                    if depth > 0 && super::counted(&source, depth, Breadth::MOST).is_ok() {
-                        failures.push(format!(
-                            "{needs} levels naga's tree needs, accepted at {depth}: {source:?}"
-                        ));
-                    }
-                }
-                tally(&mut reached.refused_below, needs > 2);
-                tally(
-                    &mut reached.at_bound,
-                    height.tallest_expression() > counted.expression.saturating_add(1),
-                );
-                tally(
-                    &mut reached.globals_past,
-                    height.globals() > counted.expression.saturating_add(1),
-                );
-                // The functions' bound `held` holds, written here from the contract. The
-                // module's own cannot be reached: its tree stands at most one above its
-                // tallest value, and every source's function holds an expression.
-                let values = height.values();
-                tally(
-                    &mut reached.functions_at_bound,
-                    height.tallest_expression() == counted.expression.saturating_add(values.max(2)),
-                );
+        draws.push(LawDraw {
+            height: crate::height::of(&module),
+            counted: counted(&source, Depth::MOST.levels(), Breadth::MOST),
+            source,
+            body,
+            expression,
+            chained,
+            assigned,
+            products,
+            nesting,
+            overrides,
+            aliases_after,
+        });
+    }
+    draws
+}
+
+/// The failures of the naga-height law over `draws`, the scan's counts of each from `counts`
+/// (the recorded ones where it is `None`) held to naga's tree by `held`, and, where `under` is
+/// given, each refused by it one level under the depth naga's tree needs, and one under its own
+/// count (the largest of its deepest expression and its declarations, its sources holding no
+/// `else`), accepted there.
+fn law_failures(
+    draws: &[&LawDraw],
+    counts: Option<LawScan<'_>>,
+    under: Option<LawScan<'_>>,
+    held: LawHeld<'_>,
+) -> Vec<String> {
+    let mut failures = Vec::new();
+    for draw in draws {
+        let source = &draw.source;
+        let scanned = counts.map_or(draw.counted, |scan| {
+            scan(source, Depth::MOST.levels(), Breadth::MOST)
+        });
+        let counted = match scanned {
+            Ok(counted) => counted,
+            Err(deep) => {
+                failures.push(format!("refused at the most depth, {deep:?}: {source:?}"));
+                continue;
             }
-            Err(deep) => failures.push(format!("refused at the most depth, {deep:?}: {source:?}")),
+        };
+        if let Err(past) = held(draw.height, counted) {
+            failures.push(format!("{past}: {source:?}"));
+        }
+        let Some(scan) = under else {
+            continue;
+        };
+        // The depth naga's tree needs of the scan's count, the bound read backwards.
+        let needs = draw
+            .height
+            .tallest_expression()
+            .saturating_sub(draw.height.values().max(2));
+        let below = needs.saturating_sub(1);
+        if below > 0 && scan(source, below, Breadth::MOST).is_ok() {
+            failures.push(format!(
+                "{needs} levels naga's tree needs, accepted at {below}: {source:?}"
+            ));
+        }
+        let own = counted.expression.max(counted.declared);
+        if let Err(deep) = scan(source, own, Breadth::MOST) {
+            failures.push(format!(
+                "refused at its own count {own}, {deep:?}: {source:?}"
+            ));
+        }
+        if own > 1 && scan(source, own.saturating_sub(1), Breadth::MOST).is_ok() {
+            failures.push(format!("accepted under its own count {own}: {source:?}"));
         }
     }
-    (reached, failures)
+    failures
 }
 
 /// Counts one more in `slot` when `reached` holds.
@@ -2073,8 +2407,8 @@ fn tally(slot: &mut u32, reached: bool) {
     *slot = slot.saturating_add(u32::from(reached));
 }
 
-/// What the naga-height law's sources reached, each counted so that the law cannot pass by
-/// never reaching it.
+/// What the naga-height law's sources reached, each counted from the generator's record so
+/// that the law cannot pass by never reaching it.
 #[derive(Default)]
 struct Reached {
     /// Sources with an index.
@@ -2095,9 +2429,9 @@ struct Reached {
     splat: u32,
     /// Assigning by an operator.
     assigned: u32,
-    /// With a matrix built from its elements.
+    /// Building a matrix from its elements.
     matrices: u32,
-    /// With three or more of them.
+    /// Three or more of them nested.
     matrices_nested: u32,
     /// Building one through a name `alias` declares before the function.
     aliased: u32,
@@ -2105,51 +2439,51 @@ struct Reached {
     aliased_after: u32,
     /// Reading constants of nested structs at module scope.
     seen_through: u32,
-    /// Whose functions' tree passes the scan's deepest count and one.
-    at_bound: u32,
-    /// Whose module-scope tree passes it.
-    globals_past: u32,
-    /// Whose functions' tree stands exactly at its bound.
-    functions_at_bound: u32,
-    /// Refused one and two levels under the depth naga's tree needs, more than 2.
+    /// With an override of five products or more, the module's own tree at least as tall as
+    /// the products naga's expression of six operands builds.
+    overrides: u32,
+    /// Whose functions' tree needs more than 2 levels of the scan's count.
     refused_below: u32,
+    /// Whose deepest expression is more than its declarations, so that its own count is the
+    /// expression's limit.
+    expression_decides: u32,
 }
 
 impl Reached {
-    /// Counts what the text of a source reached: its `body` of `let`s and expression, the
-    /// expression as `written` and as spaced (`expression`), whether a `let` reads another,
-    /// and how deep its structs nest.
-    fn read(
-        &mut self,
-        body: &str,
-        written: &str,
-        expression: &str,
-        reads_a_let: bool,
-        nesting: usize,
-    ) {
-        tally(&mut self.chained, reads_a_let);
+    /// Counts what `draw` reached.
+    fn read(&mut self, draw: &LawDraw) {
+        let (body, expression) = (draw.body, draw.expression);
+        tally(&mut self.indices, expression.indices > 0);
+        tally(&mut self.nested, expression.indices > 1);
+        tally(&mut self.words, expression.has(Drew::Word));
+        tally(&mut self.chained, draw.chained);
+        tally(&mut self.templated, expression.has(Drew::Template));
         tally(
             &mut self.loaded,
-            body.split(|character: char| !character.is_ascii_alphanumeric())
-                .any(|word| word == "v"),
+            body.has(Drew::Load) || draw.assigned || draw.products > 0,
         );
-        tally(&mut self.copied, body.contains("w[x]"));
-        tally(&mut self.splat, body.contains("dot("));
-        tally(&mut self.matrices, body.contains("determinant("));
+        tally(&mut self.copied, body.has(Drew::Copy));
+        tally(&mut self.splat, body.has(Drew::Splat));
+        tally(&mut self.assigned, draw.assigned);
+        tally(&mut self.matrices, body.matrices > 0);
+        tally(&mut self.matrices_nested, body.matrices >= 3);
+        let aliased = body.has(Drew::Alias);
+        tally(&mut self.aliased, aliased && !draw.aliases_after);
+        tally(&mut self.aliased_after, aliased && draw.aliases_after);
+        tally(&mut self.seen_through, draw.nesting > 1);
+        tally(&mut self.overrides, draw.overrides >= 5);
         tally(
-            &mut self.matrices_nested,
-            body.matches("determinant(").count() >= 3,
+            &mut self.refused_below,
+            draw.height
+                .tallest_expression()
+                .saturating_sub(draw.height.values().max(2))
+                > 2,
         );
-        tally(&mut self.seen_through, nesting > 1);
-        tally(&mut self.indices, expression.contains('['));
-        tally(&mut self.nested, nested_indices(expression) > 1);
         tally(
-            &mut self.templated,
-            ["\u{2118} <", "e\u{301} <", "a\u{203f}b <"]
-                .iter()
-                .any(|word| written.contains(word)),
+            &mut self.expression_decides,
+            draw.counted
+                .is_ok_and(|counted| counted.expression > counted.declared),
         );
-        tally(&mut self.words, !expression.is_ascii());
     }
 
     /// Asserts that the law reached each case it was written for.
@@ -2169,22 +2503,17 @@ impl Reached {
                 && self.aliased >= 60
                 && self.aliased_after >= 60
                 && self.seen_through >= 50
-                // Sources whose tree passes the scan's deepest count and one, the old bound:
-                // the law reaches the room the bound leaves a load and a copy.
-                && self.at_bound >= 5
-                // And sources whose module-scope tree passes it: the room the values give it.
-                && self.globals_past >= 5
-                // And sources at each bound exactly, so that a bound one lower fails the law.
-                && self.functions_at_bound >= 5
-                && self.refused_below >= 100,
+                && self.overrides >= 19
+                && self.refused_below >= 100
+                && self.expression_decides >= 147,
             "reached: {} with an index, {} nested, {} with a word naga reads, \
              {} with a let reading another, {} with a < after such a word, \
              {} reading a variable, {} a constant, {} a splat, {} \
              assigning by an operator, {} a matrix built from its elements, \
              {} three or more, {} through an alias before the function, {} after it, \
-             {} a module-scope read of nested structs, {} past the scan's \
-             count and one, {} a module-scope tree past it, {} a function's tree at the \
-             bound held, {} refused under the depth naga's tree needs",
+             {} a module-scope read of nested structs, {} an override of five products or \
+             more, {} refused under the depth naga's tree needs, {} whose deepest expression \
+             decides its own count",
             self.indices,
             self.nested,
             self.words,
@@ -2199,10 +2528,9 @@ impl Reached {
             self.aliased,
             self.aliased_after,
             self.seen_through,
-            self.at_bound,
-            self.globals_past,
-            self.functions_at_bound,
-            self.refused_below
+            self.overrides,
+            self.refused_below,
+            self.expression_decides
         );
     }
 }
@@ -2476,7 +2804,7 @@ fn gives_validation_s_verdict_on_every_source_the_laws_draw_and_the_corpus() {
     let mut choices = Choices(0x6a09_e667_f3bc_c908);
     for drawn in 0..200_u32 {
         let budget = 1 + choices.below(12);
-        let written = lowered_expression(&mut choices, budget, &[]);
+        let written = lowered_expression(&mut choices, budget, &[], &mut Lowered::default());
         let expression = spaced(&mut choices, &written);
         sources.push(law_source(
             "const w = vec4(vec3(vec2(1, 2), 3), 4);\n",
