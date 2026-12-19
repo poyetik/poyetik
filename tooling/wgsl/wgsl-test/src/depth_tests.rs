@@ -1823,6 +1823,8 @@ enum Drew {
     Alias,
     /// A read of the name of a `let`.
     Let,
+    /// A matrix built through a matrix type's own word.
+    Matrix,
 }
 
 impl Drew {
@@ -1836,6 +1838,7 @@ impl Drew {
             Self::Splat => 16,
             Self::Alias => 32,
             Self::Let => 64,
+            Self::Matrix => 128,
         }
     }
 }
@@ -1938,6 +1941,7 @@ fn lowered_expression(
             }
             drawn.matrices = drawn.matrices.max(nesting);
             drawn.note(Drew::Alias, matrix.len() == 1);
+            drawn.note(Drew::Matrix, matrix.len() > 1);
             format!("u32({nested} != 0.0)")
         }
         1 => {
@@ -2071,8 +2075,9 @@ type LawHeld<'held> = &'held dyn Fn(NagaHeight, Counted) -> Result<(), Past>;
 
 /// Asserts that each cheat the naga-height law was written against fails it on at least a floor
 /// of the recorded `draws` it runs over, half the count a run of the seeded law gave, rounded
-/// down (2026-12-19: 3, 12, 400, 10, 4 and 14): the scan's cheats, which scan again, on every
-/// draw reaching their case, and the bound's, which reuse the recorded counts, on every draw.
+/// down (2026-12-19: 7, 12, 400, 10, 4 and 14): the scan's cheats, which scan again, on every
+/// draw reaching their case, and the bound's, which reuse the recorded counts, on every draw but
+/// the globals' bound one lower, on the draws only an override's products can raise.
 fn law_cheats(draws: &[LawDraw]) {
     let mut cheats = Vec::from(scan_cheats(draws));
     cheats.extend(held_cheats(draws));
@@ -2100,7 +2105,7 @@ fn scan_cheats(draws: &[LawDraw]) -> [(&'static str, usize, usize); 3] {
             // fixes of the fourth deep review of the WGSL proof suite, reverted.
             "a matrix type's word not counted",
             law_failures(
-                &first(|draw| draw.body.matrices > 0 && !draw.body.has(Drew::Alias)),
+                &first(|draw| draw.body.has(Drew::Matrix)),
                 Some(&|source, depth, breadth| {
                     counted(&source.replace("mat2x2", "mbt2x2"), depth, breadth)
                 }),
@@ -2110,7 +2115,7 @@ fn scan_cheats(draws: &[LawDraw]) -> [(&'static str, usize, usize); 3] {
                 held,
             )
             .len(),
-            1,
+            3,
         ),
         (
             // The names `alias` declares not gathered: finding M1's fix, reverted.
@@ -2148,6 +2153,13 @@ fn scan_cheats(draws: &[LawDraw]) -> [(&'static str, usize, usize); 3] {
 /// floor.
 fn held_cheats(draws: &[LawDraw]) -> [(&'static str, usize, usize); 3] {
     let all: Vec<&LawDraw> = draws.iter().collect();
+    // The sources whose module-scope tree only an override's products can raise: no constant of
+    // structs read at module scope, so that the cheat's failures are the override's (finding
+    // H5-3 of the fifth deep review of the WGSL proof suite).
+    let overridden: Vec<&LawDraw> = draws
+        .iter()
+        .filter(|draw| draw.overrides > 0 && draw.nesting == 0)
+        .collect();
     let held = &crate::height::held;
     // A part of naga's tree past `bound`, the cheats' bounds written from the contract.
     let part = |past: fn(u32, u32) -> Past, height: u32, bound: u32| {
@@ -2177,8 +2189,8 @@ fn held_cheats(draws: &[LawDraw]) -> [(&'static str, usize, usize); 3] {
             5,
         ),
         (
-            "the globals' bound one lower",
-            law_failures(&all, None, None, &|height, counted| {
+            "the globals' bound one lower, under an override alone",
+            law_failures(&overridden, None, None, &|height, counted| {
                 held(height, counted).and_then(|()| {
                     part(
                         globals,
