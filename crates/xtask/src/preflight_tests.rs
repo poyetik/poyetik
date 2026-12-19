@@ -2269,8 +2269,8 @@ fn checks_each_library_path_entry_where_it_resolves() {
 
 #[test]
 fn resolves_library_path_entries_on_the_file_system() {
-    // The manager's fixture on a real file system: `..` out of the target and a link out of
-    // it, both refused once resolved, the target's own directory accepted.
+    // A fixture on a real file system: `..` out of the target and a link out of it, both
+    // refused once resolved, the target's own directory accepted.
     use std::os::unix::fs::symlink;
     let dir = scratch("library-paths");
     for directory in ["repo/target/debug", "opt/sdk/lib"] {
