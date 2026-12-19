@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-19
+
 ### Added
 
 - The crate of each shipped WebAssembly module is held to declare its library as both kinds of crate, `crate-type = ["cdylib", "rlib"]` under `[lib]`, the one form read, every other line naming a crate type refused and quoted (`module_crate_types_gate`, a gate of the membership step): the zero tests gate reads the IR of each crate of a module, which holds only while cargo builds them without LTO, as it builds a crate of both kinds, and a dated comment alone held that.
