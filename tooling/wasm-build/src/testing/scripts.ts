@@ -35,9 +35,20 @@ export interface Scripts {
   /**
    * Runs `hint` (a command a hint of the scripts names) as a user would: by a POSIX shell, from
    * a subdirectory of a workspace whose path holds a space and quotes, the package linked into
-   * it, with a home of the workspace's own, where pnpm finds no user configuration.
+   * it, with a home of the workspace's own, where pnpm finds no user configuration, and none of
+   * the outer pnpm's settings ({@link withoutPackageSettings}).
    */
   readonly runHint: (hint: string) => Ran;
+}
+
+/**
+ * `env` without the variables through which an outer pnpm or npm passes its settings and its
+ * package to the commands it runs (`npm_*`, `pnpm_*`, in either case), which pnpm reads as
+ * configuration: a hint run by a test sees no setting of the run that started the test, as a
+ * user's shell would. `PNPM_HOME`, where pnpm itself is installed, is kept.
+ */
+export function withoutPackageSettings(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !/^(npm|pnpm)_/i.test(name) || name === "PNPM_HOME"));
 }
 
 /** The folder a scratch workspace holds the package in, as its `pnpm-workspace.yaml` lists it. */
@@ -64,7 +75,7 @@ export function scriptsOf(root: URL): Scripts {
         symlinkSync(fileURLToPath(root), join(workspace, LINKED, "package"));
         const { status, stdout, stderr } = spawnSync("sh", ["-c", hint], {
           cwd: subdirectory,
-          env: { ...process.env, HOME: workspace, XDG_CONFIG_HOME: workspace },
+          env: { ...withoutPackageSettings(process.env), HOME: workspace, XDG_CONFIG_HOME: workspace },
           encoding: "utf8",
           timeout: LIMIT_MS,
         });

@@ -6,9 +6,9 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { MANIFEST } from "@poyetik/config/manifest";
-import { afterAll, describe, expect, test } from "vitest";
+import { afterAll, describe, expect, test, vi } from "vitest";
 import { assemble, bump, charge, COUNTER_ENTRY, I32_GLOBAL, leb, name, nameMap, nameSubsection, SCRATCH_ENTRY, section } from "../src/testing/assemble.ts";
-import { LIMIT_MS, scriptsOf } from "../src/testing/scripts.ts";
+import { LIMIT_MS, scriptsOf, withoutPackageSettings } from "../src/testing/scripts.ts";
 
 describe("assemble", () => {
   test("encodes a subsection of the name section and a name map byte for byte, its entries in the order given", () => {
@@ -100,6 +100,24 @@ describe("scriptsOf", () => {
     // The package is linked into that workspace: pnpm finds it by its name, and runs its script there.
     const filtered = scripts.runHint("pnpm --filter @poyetik/probe probe 0 y");
     expect([filtered.status, filtered.stdout.endsWith("\n0 y unset\n")], filtered.stderr).toStrictEqual([0, true]);
+  });
+
+  test("runs a hint with none of the outer pnpm's or npm's settings, in either case, pnpm's home kept", () => {
+    const planted = { npm_config_registry: "http://planted.invalid/", NPM_CONFIG_STORE_DIR: "/planted", pnpm_config_verify_deps_before_run: "false", npm_lifecycle_event: "planted", PNPM_PACKAGE_NAME: "planted", npm_command: "exec" };
+    const kept = process.env["PNPM_HOME"];
+    for (const [variable, value] of Object.entries(planted)) {
+      vi.stubEnv(variable, value);
+    }
+    try {
+      const seen = scripts.runHint("env | grep -iE '^(npm|pnpm)_' | sort; exit 0");
+      expect(seen).toStrictEqual({ status: 0, stdout: kept === undefined ? "" : `PNPM_HOME=${kept}\n`, stderr: "" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  test("keeps every variable but the settings of npm and pnpm, and pnpm's home", () => {
+    expect(withoutPackageSettings({ PATH: "/bin", PNPM_HOME: "/home", pnpm_home: "/lower", npm_config_x: "1", NPM_X: "2", Pnpm_Y: "3", npmrc: "4", XNPM_Z: "5", "npm-x": "6" })).toStrictEqual({ PATH: "/bin", PNPM_HOME: "/home", npmrc: "4", XNPM_Z: "5", "npm-x": "6" });
   });
 
   test("bounds every process to half a minute", () => {
