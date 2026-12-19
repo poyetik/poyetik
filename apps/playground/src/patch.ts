@@ -1,7 +1,8 @@
 import { PROTECTED_OUTPUT, type ProtectedOutput } from "@poyetik/audio-wasm/web";
 /**
- * The frequency of the oscillator of `patch` (a parsed patch), in hertz: its first `osc~`
- * box's `frequency` parameter.
+ * The frequency of the oscillator of `patch` (a parsed patch), in hertz: the `frequency`
+ * parameter of its first `osc~` box that gives a numeric one (an `osc~` box keeping its
+ * default frequency, or giving another kind of value, is passed over).
  * @throws {RangeError} when no `osc~` box of `patch` gives a numeric frequency.
  */
 export function oscillatorFrequency(patch: unknown): number {

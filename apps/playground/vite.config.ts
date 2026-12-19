@@ -15,7 +15,7 @@ export default defineConfig({
     },
   ],
   // `@corpus/` is the repository's conformance corpus, found from this file's folder: the page
-  // imports the bytes of the patch it plays (src/patch.ts), and so do its tests, from the
+  // imports the bytes of the patch it plays (src/sine.ts), and so do its tests, from the
   // mutation testing sandbox too, deeper in the repository.
   resolve: { alias: { "@corpus/": `${searchForWorkspaceRoot(import.meta.dirname)}/conformance/` } },
   // The engine processors run in an AudioWorklet: bundled as one ES module.

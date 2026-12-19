@@ -89,6 +89,14 @@ test.each([
   expect(backingStore(css, density, 900, 300)).toStrictEqual(expected);
 });
 
+test.each([Number.NaN, 0, -0, -2, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])("takes a density of %d, which no screen has, as one device pixel per CSS pixel", (density) => {
+  expect(backingStore(450, density, 900, 300)).toStrictEqual({ width: 450, height: 150, scale: 0.5, pixel: 2 });
+});
+
+test.each([Number.NaN, Number.POSITIVE_INFINITY, -450])("takes a CSS width of %d, which no laid out canvas has, as not laid out yet: the scene size", (css) => {
+  expect(backingStore(css, 2, 900, 300)).toStrictEqual({ width: 1800, height: 600, scale: 2, pixel: 1 });
+});
+
 test("never gives an empty backing store", () => {
   expect(backingStore(0.1, 1, 900, 300)).toMatchObject({ width: 1, height: 1 });
 });

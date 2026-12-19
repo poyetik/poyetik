@@ -5,7 +5,7 @@ import { oscillatorFrequency } from "../src/patch.ts";
 import { SINE_440, sineFrequency } from "../src/sine.ts";
 import { findUp } from "./repository.ts";
 
-test("is the sine-440 patch of the conformance corpus, whose render has a reference hash, byte for byte", () => {
+test("is the sine-440 patch of the conformance corpus, byte for byte", () => {
   // Compared as numbers: the page's bytes come from jsdom's realm, the file's from Node's.
   expect([...SINE_440]).toStrictEqual([...readFileSync(findUp("conformance/patches/sine-440.json"))]);
 });

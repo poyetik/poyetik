@@ -23,11 +23,13 @@ export const NATURAL: View = { scale: 1, pixel: 1 };
  * The backing store of a canvas shown `cssWidth` CSS pixels wide at `density` device
  * pixels per CSS pixel, for a scene `sceneWidth` × `sceneHeight`: one backing pixel per
  * device pixel, so that the trace is sharp on every screen. A canvas not laid out yet
- * (width 0) is taken at the scene size.
+ * (width 0, or a width no laid out canvas has: not a finite positive number) is taken at the
+ * scene size; a density no screen has (not a finite positive number) as 1, one device pixel
+ * per CSS pixel.
  */
 export function backingStore(cssWidth: number, density: number, sceneWidth: number, sceneHeight: number): View & { readonly width: number; readonly height: number } {
-  const css = cssWidth > 0 ? cssWidth : sceneWidth;
-  const width = Math.max(1, Math.round(css * density));
+  const css = Number.isFinite(cssWidth) && cssWidth > 0 ? cssWidth : sceneWidth;
+  const width = Math.max(1, Math.round(css * (Number.isFinite(density) && density > 0 ? density : 1)));
   return { width, height: Math.max(1, Math.round((width * sceneHeight) / sceneWidth)), scale: width / sceneWidth, pixel: sceneWidth / css };
 }
 
