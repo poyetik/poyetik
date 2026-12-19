@@ -616,6 +616,22 @@ fn bounds_an_operand_not_yet_measured_by_the_arena_s_length() {
         naga::Span::UNDEFINED,
     );
     assert_eq!(super::arena_height(&arena, &[]), 3);
+    // And a value's tree, which the same fallback holds (the targeted review of the fixes of
+    // the fourth deep review of the WGSL proof suite found it counted 0 there): a splat over
+    // the second of two expressions is 2 + 1.
+    let mut values = naga::Arena::new();
+    let _splat = values.append(
+        naga::Expression::Splat {
+            size: naga::VectorSize::Bi,
+            value: later,
+        },
+        naga::Span::UNDEFINED,
+    );
+    let _value = values.append(
+        naga::Expression::Literal(naga::Literal::U32(3)),
+        naga::Span::UNDEFINED,
+    );
+    assert_eq!(super::value_height(&values), 3);
 }
 
 #[test]

@@ -295,7 +295,7 @@ fn value_height(arena: &Arena<Expression>) -> u32 {
         ) {
             operands(expression)
                 .into_iter()
-                .map(|operand| heights.get(operand.index()).copied().unwrap_or(0))
+                .map(|operand| measured(&heights, operand, arena.len()))
                 .max()
                 .unwrap_or(0)
                 .saturating_add(1)
@@ -305,6 +305,17 @@ fn value_height(arena: &Arena<Expression>) -> u32 {
         heights.push(height);
     }
     heights.into_iter().max().unwrap_or(0)
+}
+
+/// The height of `operand` among the `heights` measured so far of an arena of `length`
+/// expressions: an operand after what reads it, which naga's validator refuses (`check_dep`)
+/// and its front end never writes, counted as the arena's length, a height none in it passes,
+/// never as less.
+fn measured(heights: &[u32], operand: Handle<Expression>, length: usize) -> u32 {
+    heights
+        .get(operand.index())
+        .copied()
+        .unwrap_or_else(|| u32::try_from(length).unwrap_or(u32::MAX))
 }
 
 /// The height of each expression of `arena`, in its order, as [`arena_height`] counts it.
@@ -317,13 +328,7 @@ fn arena_heights(arena: &Arena<Expression>, named: &[bool]) -> Vec<u32> {
                 if named.get(operand.index()).copied().unwrap_or(false) {
                     1
                 } else {
-                    // An operand after what reads it, which naga's validator refuses
-                    // (`check_dep`) and its front end never writes: counted as the arena's
-                    // length, a height none in it passes, never as less.
-                    heights
-                        .get(operand.index())
-                        .copied()
-                        .unwrap_or_else(|| u32::try_from(arena.len()).unwrap_or(u32::MAX))
+                    measured(&heights, operand, arena.len())
                 }
             })
             .max()
