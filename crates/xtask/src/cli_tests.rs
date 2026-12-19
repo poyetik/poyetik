@@ -3364,7 +3364,7 @@ fn says_that_mutants_changed_mutates_a_changed_workspace_apart_whole() {
         usage.contains(
             "--changed <revision>: the root's Rust lines changed since the merge base of HEAD \
              with <revision> (a commit, branch or tag), not widened, and every mutant of a \
-             workspace apart that changed;"
+             workspace apart any file of which changed;"
         ),
         "{usage}"
     );

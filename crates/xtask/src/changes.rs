@@ -1822,20 +1822,17 @@ pub(crate) fn rust_mutants_of_changed_lines(
     let new = new_rust_files(runner)?;
     let tracked = changed_since(runner, &base)?;
     // The root's cargo-mutants does not see the other workspaces' crates: git leaves them
-    // out of its diff, and a change of a workspace apart mutates that workspace whole.
+    // out of its diff, and a change of a workspace apart mutates that workspace whole: any
+    // file under its root, its manifest, lock and vendored copies with its crates.
     let others = other_workspaces_crates();
     let apart: Vec<ApartWorkspace> = ApartWorkspace::ALL
         .into_iter()
         .filter(|&workspace| {
-            others
+            let root = format!("{}/", workspace.dir());
+            tracked
                 .iter()
-                .filter(|krate| krate.workspace == CargoWorkspace::Apart(workspace))
-                .any(|krate| {
-                    tracked
-                        .iter()
-                        .chain(&new)
-                        .any(|path| krate.holds(path).is_some())
-                })
+                .chain(&new)
+                .any(|path| path.starts_with(&root))
         })
         .collect();
     let diff = mutated_diff(

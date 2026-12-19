@@ -3588,6 +3588,18 @@ fn mutates_each_workspace_apart_whole_when_its_lines_changed() {
     }
 }
 
+#[test]
+fn mutates_each_workspace_apart_whole_when_a_file_outside_its_crates_changed() {
+    // The targeted review of the fixes of the fourth deep review of the WGSL proof suite: a
+    // change of the WGSL tools' vendored copy, manifest or lock, outside the directory of any
+    // of its crates, mutated nothing, said as no Rust line changed.
+    for (workspace, dir, _, _, name, _, _) in APART {
+        for file in ["Cargo.toml", "Cargo.lock", "vendor/wgpu-hal/src/lib.rs"] {
+            mutates_whole_when_its_lines_changed(workspace, dir, &format!("{dir}/{file}"), name);
+        }
+    }
+}
+
 /// The law of [`mutates_each_workspace_apart_whole_when_its_lines_changed`] for `workspace`,
 /// in `dir`, named `name`, a line of `source` changed.
 fn mutates_whole_when_its_lines_changed(

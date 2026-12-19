@@ -80,7 +80,7 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         sources (their paths from the root); --changed <revision>:
                         the root's Rust lines changed since the merge base of HEAD
                         with <revision> (a commit, branch or tag), not widened, and
-                        every mutant of a workspace apart that changed;
+                        every mutant of a workspace apart any file of which changed;
                         conformance/visual: the CPU reference's code that writes image
                         bytes, with the visual corpus's check as the only test (a step of
                         the full check, and of the default one when a change reaches its
@@ -151,7 +151,8 @@ pub enum Target {
         source: String,
     },
     /// The root's Rust lines changed since the merge base of `HEAD` with a revision, not
-    /// widened, and every mutant of a workspace apart that changed (`--changed <revision>`).
+    /// widened, and every mutant of a workspace apart any file of which changed, its
+    /// manifest, lock and vendored copies with its crates (`--changed <revision>`).
     ChangedLines(Revision),
     /// The CPU reference's code that writes image bytes, with the visual corpus's check as
     /// the only test
