@@ -688,6 +688,9 @@ describe("ignoreClosedReader", () => {
     closed.fail(Object.assign(new Error("write EIO"), { code: "EIO" }));
     closed.fail(new Error("broken"));
     expect(failures).toStrictEqual(["error: cannot write to stdout: EIO", "error: cannot write to stdout: Error: broken"]);
+    // A runtime's text, a newline in it and longer than a line: one line of 1000 characters.
+    closed.fail(new Error(`a\nb${"x".repeat(2000)}`));
+    expect(failures.at(-1)).toBe(`error: cannot write to stdout: Error: a\\u{a}b${"x".repeat(954)}…`);
   });
 });
 

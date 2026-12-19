@@ -1020,6 +1020,9 @@ describe("guardStreams", () => {
     stdout.emit(new Error("broken"));
     expect(stderr.written.at(-1)).toBe("error: cannot write to stdout: broken\n");
     expect(failures()).toBe(2);
+    // A runtime's text, a newline in it and longer than a line: one line of 1000 characters.
+    stdout.emit(new Error(`a\nb${"x".repeat(2000)}`));
+    expect(stderr.written.at(-1)).toBe(`error: cannot write to stdout: a\\u{a}b${"x".repeat(961)}…\n`);
   });
 
   it("ignores every stderr failure", () => {

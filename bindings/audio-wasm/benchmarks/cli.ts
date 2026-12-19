@@ -169,7 +169,7 @@ function verdict(io: BenchIo, problems: readonly string[], what: string): number
   for (const problem of problems) {
     io.out(oneLine(problem));
   }
-  io.err(`error: ${what} (${String(problems.length)} problem(s); see spec/benchmarks.md)`);
+  io.err(boundedLine("error: ", what, ` (${String(problems.length)} problem(s); see spec/benchmarks.md)`));
   return 1;
 }
 

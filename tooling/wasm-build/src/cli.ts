@@ -352,7 +352,7 @@ export function irMain(io: Io, args: readonly string[], modules: Modules, packag
 export function ignoreClosedReader(stream: ErrorEvents, fail: (line: string) => void): void {
   stream.on("error", (error) => {
     if (why(error) !== "EPIPE") {
-      fail(`error: cannot write to stdout: ${why(error)}`);
+      fail(boundedLine("error: ", `cannot write to stdout: ${why(error)}`));
     }
   });
 }

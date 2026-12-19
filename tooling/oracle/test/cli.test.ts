@@ -635,6 +635,11 @@ describe("guardStreams", () => {
     guard(numbered);
     numbered.stdout.emit("error", Object.assign(new Error("odd"), { code: 5 }));
     expect(numbered.written).toStrictEqual(["error: cannot write to stdout: odd\n"]);
+    // A runtime's text, a newline in it and longer than a line: one line of 1000 characters.
+    const long = streams();
+    guard(long);
+    long.stdout.emit("error", new Error(`a\nb${"x".repeat(2000)}`));
+    expect(long.written).toStrictEqual([`error: cannot write to stdout: a\\u{a}b${"x".repeat(961)}…\n`]);
   });
 
   test("ignores a broken stderr: the exit code still tells", () => {

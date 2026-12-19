@@ -276,7 +276,7 @@ export function guardStreams(stdout: Failing, stderr: Failing & { readonly write
     if (code === "EPIPE") {
       return;
     }
-    stderr.write(`error: cannot write to stdout: ${code ?? error.message}\n`);
+    stderr.write(`${boundedLine("error: ", `cannot write to stdout: ${code ?? error.message}`)}\n`);
     failed();
   });
 }
