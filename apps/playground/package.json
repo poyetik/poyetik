@@ -29,6 +29,7 @@
     "@axe-core/playwright": "catalog:",
     "@poyetik/config": "workspace:*",
     "@playwright/test": "catalog:",
+    "@poyetik/oracle": "workspace:*",
     "@poyetik/visual-wasm": "workspace:*",
     "@stryker-mutator/core": "catalog:",
     "@stryker-mutator/vitest-runner": "catalog:",

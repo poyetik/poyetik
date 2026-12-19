@@ -74,6 +74,9 @@ importers:
       '@poyetik/config':
         specifier: workspace:*
         version: link:../../tooling/config
+      '@poyetik/oracle':
+        specifier: workspace:*
+        version: link:../../tooling/oracle
       '@poyetik/visual-wasm':
         specifier: workspace:*
         version: link:../../bindings/visual-wasm

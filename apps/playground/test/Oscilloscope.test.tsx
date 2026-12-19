@@ -69,7 +69,6 @@ describe("Oscilloscope", () => {
     expect(described, "the readout, then the note").toStrictEqual(["DL", "P"]);
   });
 
-
   test("shows dashes before the first frame", () => {
     const { schedule } = manual();
     render(<Oscilloscope sound="playing" signal={() => SQUARE} context={() => counter().canvas} schedule={schedule} />);
