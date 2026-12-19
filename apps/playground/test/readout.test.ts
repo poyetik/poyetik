@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { INFINITE_PEAK, NONE, NOT_A_NUMBER, SILENT_PEAK, formatFrequency, formatPeak, formatRate } from "../src/readout.ts";
+import { INFINITE_PEAK, NONE, NOT_A_NUMBER, SILENT_PEAK, formatFrequency, formatPeak, formatRate, peakTenths } from "../src/readout.ts";
 
 /** A sine of `hertz` at 48 kHz, over 4096 samples. */
 function sine(hertz: number): { samples: Float32Array; rate: number } {
@@ -66,25 +66,36 @@ test("shows a rate that is no number, or infinite, in words of its own, and meas
   ]);
 });
 
-test("reaches no exact tie of a tenth of a decibel in the binary32 levels around every half-tenth from -60 to 0 dB", () => {
-  // The doc of formatPeak states that no level reaches a tie (a search of every positive
-  // finite binary32 level): held here on 513 neighbors of each half-tenth level, its own
-  // expression read from the doc.
+test("reaches no exact tie of a tenth of a decibel in the binary32 levels around every half-tenth from -60 to 0 dB, and shows each as its tenths round", () => {
+  // The doc of formatPeak states that no level of this grid reaches a tie: held here on 513
+  // neighbors of each half-tenth level, through the tenths formatPeak rounds.
   const bits = new Uint32Array(1);
   const level = new Float32Array(bits.buffer);
   const ties: number[] = [];
+  const shown: string[] = [];
   // A tie is a level of (2k + 1) / 20 dB, that is 10^((2k + 1) / 400) of full scale.
   for (let odd = -1199; odd <= -1; odd += 2) {
-    level[0] = 10 ** (odd / 400);
+    // The tie in binary64, finer than a binary32 step by about 2^29: each level is on one side of it.
+    const tie = 10 ** (odd / 400);
+    level[0] = tie;
     const [center = 0] = bits;
     for (let step = -256; step <= 256; step += 1) {
       bits[0] = center + step;
       const [value = 0] = level;
-      const product = 20 * Math.log10(value) * 10;
-      if (product - Math.floor(product) === 0.5) {
+      const tenths = peakTenths(value);
+      if (tenths - Math.floor(tenths) === 0.5) {
         ties.push(value);
+      }
+      // Each side of the half-tenth shows its own tenth: the one below it, or the one above.
+      const expected = `${((value < tie ? Math.floor(tenths) : Math.ceil(tenths)) / 10).toFixed(1)} dBFS`;
+      if (formatPeak({ samples: new Float32Array([value]), rate: 1 }) !== expected) {
+        shown.push(`${String(value)}: ${expected}`);
       }
     }
   }
-  expect(ties).toStrictEqual([]);
+  expect([ties, shown]).toStrictEqual([[], []]);
+});
+
+test("gives a level's tenths of a decibel unrounded, at exact levels", () => {
+  expect([1, 0.1, 0.01, 10].map(peakTenths)).toStrictEqual([0, -200, -400, 200]);
 });

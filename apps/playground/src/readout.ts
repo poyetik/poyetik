@@ -29,12 +29,12 @@ export const SILENT_PEAK = "-∞ dBFS";
  * The peak level of the signal, in decibels relative to full scale (a sample of 1), to a
  * tenth of a decibel; {@link SILENT_PEAK} when every sample is zero, {@link INFINITE_PEAK}
  * when one is infinite, {@link NOT_A_NUMBER} when one is no number. A level that rounds to
- * zero is shown "0.0", never "-0.0". The tenths are rounded once, after the roundings of
- * `Math.log10` and of two products, so a level within a few units in the last place of a
- * tie could show either tenth, and another engine's `Math.log10`, which ECMAScript does not
- * require to be correctly rounded, could differ there; no binary32 level reaches an exact
- * tie (a search of every positive finite one on 2026-12-10, Node 22; held on a grid around
- * every tie from -60 to 0 dB by `readout.test.ts`).
+ * zero is shown "0.0", never "-0.0". The tenths ({@link peakTenths}) are rounded once, after
+ * the roundings of `Math.log10` and of two products, so a level within a few units in the last
+ * place of a tie could show either tenth, and another engine's `Math.log10`, which ECMAScript
+ * does not require to be correctly rounded, could differ there; no binary32 level of the
+ * 513 around each tie from -60 to 0 dB reaches an exact tie, each showing the tenth of its side
+ * (held by `readout.test.ts`; the other levels are not searched).
  */
 export function formatPeak(signal: Signal | undefined): string {
   if (signal === undefined || signal.samples.length === 0) {
@@ -52,7 +52,15 @@ export function formatPeak(signal: Signal | undefined): string {
   }
   // Rounded to the nearest tenth; a level just under full scale rounds to -0, which
   // `toFixed` writes without its sign.
-  return `${(Math.round(20 * Math.log10(level) * 10) / 10).toFixed(1)} dBFS`;
+  return `${(Math.round(peakTenths(level)) / 10).toFixed(1)} dBFS`;
+}
+
+/**
+ * The tenths of a decibel of a positive `level` relative to full scale, unrounded, as
+ * {@link formatPeak} rounds them: `20 * Math.log10(level)`, then times 10, in that order.
+ */
+export function peakTenths(level: number): number {
+  return 20 * Math.log10(level) * 10;
 }
 
 /** How an infinite rate is written. */
