@@ -1187,9 +1187,17 @@ fn runs_the_wgsl_gate_when_a_shader_or_the_wgsl_tools_change_and_only_then() {
         (true, true),
         "a shader changed: {said}"
     );
+    // A shader of no crate and no package: the WGSL gate alone runs beyond the gates,
+    // formatting and lints, so the light check does not say that nothing is reached.
+    let (crates, packages, alone, runs_alone) = selected_wgsl(&["example.wgsl"]);
+    assert_eq!(
+        (crates.is_empty(), packages.is_empty(), runs_alone),
+        (true, true, true),
+        "a shader of no crate nor package: {alone}"
+    );
     assert!(
-        !said.contains("no change reaches"),
-        "the WGSL gate is more than the gates, formatting and lints: {said}"
+        !alone.contains("no change reaches"),
+        "the WGSL gate is more than the gates, formatting and lints: {alone}"
     );
     let (tools, _, reader, gate) = selected_wgsl(&["tooling/wgsl/wgsl-test/src/tier.rs"]);
     assert_eq!(
