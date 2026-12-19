@@ -95,9 +95,10 @@ export function oneLine(text: string, max: number = MAX_LINE_CHARS): string {
  * and cut to the room `prefix` and `remedy` leave, so that every tool's line keeps one
  * bound. `prefix` (such as `error: `) and `remedy` (a hint naming the command to run) are the
  * tool's own text, kept whole: a cut command no longer runs. A remedy that leaves no room
- * for the reason keeps its line past the bound, the reason cut to its mark.
+ * for the reason keeps its line past the bound, the reason cut to its mark. A line without
+ * a remedy passes `""`, never nothing, so that a remedy computed as nothing shows in it.
  */
-export function boundedLine(prefix: string, reason: string, remedy = ""): string {
+export function boundedLine(prefix: string, reason: string, remedy: string): string {
   const room = MAX_LINE_CHARS - Array.from(prefix).length - Array.from(remedy).length;
   return `${prefix}${oneLine(reason, Math.max(1, room))}${remedy}`;
 }

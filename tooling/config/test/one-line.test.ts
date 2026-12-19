@@ -112,10 +112,10 @@ test("bounds the whole printed line, its prefix and its remedy included, at MAX_
   expect(boundedLine("error: ", "x".repeat(room), remedy)).toBe(`error: ${"x".repeat(room)}${remedy}`);
   expect(boundedLine("error: ", "x".repeat(room + 1), remedy)).toBe(`error: ${"x".repeat(room - 1)}…${remedy}`);
   expect(chars(boundedLine("error: ", "é".repeat(3 * MAX_LINE_CHARS), remedy))).toBe(MAX_LINE_CHARS);
-  // An escape counts whole, as `oneLine` counts it, and no remedy means none.
-  expect([boundedLine("error: ", "a\nb"), boundedLine("error: ", "a\nb", "")]).toStrictEqual(["error: a\\u{a}b", "error: a\\u{a}b"]);
+  // An escape counts whole, as `oneLine` counts it, and an empty remedy adds nothing.
+  expect(boundedLine("error: ", "a\nb", "")).toBe("error: a\\u{a}b");
   // Escapes of 5 characters: 198 of them and the mark fit the 993 left after "error: " (991).
-  expect(boundedLine("error: ", "\n".repeat(MAX_LINE_CHARS))).toBe(`error: ${"\\u{a}".repeat(198)}…`);
+  expect(boundedLine("error: ", "\n".repeat(MAX_LINE_CHARS), "")).toBe(`error: ${"\\u{a}".repeat(198)}…`);
 });
 
 test("keeps a remedy whole that leaves no room for the reason, which is cut to its mark", () => {

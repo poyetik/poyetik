@@ -619,7 +619,7 @@ export function guardStreams(stdout: ErrorSource, stderr: ErrorSource & { readon
     if ("code" in error && error.code === "EPIPE") {
       return;
     }
-    stderr.write(`${boundedLine("error: ", `cannot write to stdout: ${failure(error)}`)}\n`);
+    stderr.write(`${boundedLine("error: ", `cannot write to stdout: ${failure(error)}`, "")}\n`);
     failed();
   });
 }

@@ -289,7 +289,7 @@ export function benchMain(io: BenchIo, args: readonly string[], suite: Suite = S
     try {
       return profiled(io, suite, name, profiler);
     } catch (error) {
-      io.err(boundedLine("error: ", words(error)));
+      io.err(boundedLine("error: ", words(error), ""));
       return 1;
     }
   }
@@ -312,7 +312,7 @@ export function benchMain(io: BenchIo, args: readonly string[], suite: Suite = S
         return bless(io, suite);
     }
   } catch (error) {
-    io.err(boundedLine("error: ", words(error)));
+    io.err(boundedLine("error: ", words(error), ""));
     return 1;
   }
 }

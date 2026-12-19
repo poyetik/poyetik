@@ -180,7 +180,7 @@ export function main(args: readonly string[], io: Io): number {
       }
       return 0;
     } catch (error) {
-      io.err(boundedLine("error: ", `settling vectors not written from ${matrix}: ${error instanceof Error ? error.message : String(error)}`));
+      io.err(boundedLine("error: ", `settling vectors not written from ${matrix}: ${error instanceof Error ? error.message : String(error)}`, ""));
       return 1;
     }
   }
@@ -243,12 +243,12 @@ function report(io: Io, failed: string, judgement: () => Verdict): number {
       io.out(oneLine(line));
     }
     if (verdict.failures > 0) {
-      io.err(boundedLine("error: ", `${failed}: ${String(verdict.failures)} problem(s)`));
+      io.err(boundedLine("error: ", `${failed}: ${String(verdict.failures)} problem(s)`, ""));
       return 1;
     }
     return 0;
   } catch (error) {
-    io.err(boundedLine("error: ", error instanceof Error ? error.message : String(error)));
+    io.err(boundedLine("error: ", error instanceof Error ? error.message : String(error), ""));
     return 1;
   }
 }
@@ -276,7 +276,7 @@ export function guardStreams(stdout: Failing, stderr: Failing & { readonly write
     if (code === "EPIPE") {
       return;
     }
-    stderr.write(`${boundedLine("error: ", `cannot write to stdout: ${code ?? error.message}`)}\n`);
+    stderr.write(`${boundedLine("error: ", `cannot write to stdout: ${code ?? error.message}`, "")}\n`);
     failed();
   });
 }
