@@ -309,10 +309,11 @@ importers:
         version: 5.1.0(@types/node@22.18.13)(@vitest/coverage-v8@5.1.0)(jsdom@31.0.0)(vite@8.3.7(@types/node@22.18.13)(yaml@2.9.1))
 
   tooling/oracle:
-    devDependencies:
+    dependencies:
       '@poyetik/config':
         specifier: workspace:*
         version: link:../config
+    devDependencies:
       '@stryker-mutator/core':
         specifier: 'catalog:'
         version: 10.1.1(@types/node@22.18.13)

@@ -5,6 +5,7 @@
  * as the file holds them. `node src/bin.ts settling-vectors <test matrix>` prints the file.
  */
 
+import { inTurn } from "@poyetik/config/playwright";
 import { DETECTORS, LOOKAHEAD_MS } from "./inputs.ts";
 import { framesOf, limitedPlan, needMargin, type Detector } from "./limited.ts";
 import { MAX_CABLES, cablesOf, type Cables, type Sine } from "./signal.ts";
@@ -125,16 +126,6 @@ export function planOf(input: SettlingInput): SettlingPlan {
 /** `value` as an object, `undefined` when it is none (a primitive or `null`). */
 export function asRecord(value: unknown): object | undefined {
   return typeof value === "object" && value !== null ? value : undefined;
-}
-
-/**
- * The `index`-th of `values`, taken in turn (index modulo their count). The oracle's own copy of
- * `@poyetik/config`'s `inTurn`, which it cannot import, holding that package as a development
- * dependency only: a test holds the two equal (settling.test.ts).
- */
-export function inTurn<T>(values: readonly [T, ...T[]], index: number): T {
-  const at = index % values.length;
-  return values.reduce((picked, value, place) => (place === at ? value : picked), values[0]);
 }
 
 /**
