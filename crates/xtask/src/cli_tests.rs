@@ -1901,6 +1901,57 @@ fn runs_the_light_check_of_what_the_changes_reach() {
     );
 }
 
+/// What the fake ran for `check --light` on a diff changing `path`, once it succeeded.
+fn light_ran(path: &str) -> Vec<String> {
+    let mut fake = passing();
+    let _diff = fake.files.insert(
+        crate::tests::diff_since(MAIN_BASE.1.trim()),
+        crate::tests::one_line_change(path),
+    );
+    let (mut out, mut errors) = (Vec::new(), Vec::new());
+    let args = ["check".to_owned(), "--light".to_owned()];
+    assert_eq!(
+        run_cli(&args, &mut fake, &mut out, &mut errors),
+        0,
+        "{path}: {}{}",
+        String::from_utf8_lossy(&out),
+        String::from_utf8_lossy(&errors)
+    );
+    fake.ran
+}
+
+#[test]
+fn runs_the_wgsl_gate_through_the_light_check_when_a_shader_changes() {
+    // The targeted review of the fixes of the fourth deep review of the WGSL proof suite: the
+    // light check's selection and its steps were each tested, never the command that wires
+    // them, so that a flag dropped between them passed every test.
+    let validate = "cargo run --manifest-path tooling/wgsl/Cargo.toml --package wgsl-test --locked \
+                    --quiet -- validate ";
+    let expected: Vec<String> = [
+        "crates/visual-core/src/display.wgsl",
+        "tooling/wgsl/wgsl-test/tests/fixtures/endless.wgsl",
+        "tooling/wgsl/wgsl-test/tests/fixtures/invalid.wgsl",
+    ]
+    .into_iter()
+    .map(|shader| format!("{validate}{shader}"))
+    .collect();
+    let validated = |ran: Vec<String>| -> Vec<String> {
+        ran.into_iter()
+            .filter(|line| line.contains(" validate "))
+            .collect()
+    };
+    assert_eq!(
+        validated(light_ran("crates/visual-gpu/src/square.wgsl")),
+        expected,
+        "a shader changed: the valid shaders together, each invalid fixture alone"
+    );
+    assert_eq!(
+        validated(light_ran("README.md")),
+        Vec::<String>::new(),
+        "the control: no shader changed"
+    );
+}
+
 #[test]
 fn checks_a_push_then_runs_the_light_check_of_what_it_reaches() {
     let head = "1111111111111111111111111111111111111111";
