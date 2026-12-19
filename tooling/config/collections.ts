@@ -8,14 +8,15 @@ import { GCProfiler } from "node:v8";
  * Counts the garbage collections `action` causes, from a fully collected heap: V8's
  * profiler records each collection between its start and its stop, synchronously, so the
  * count waits on nothing (as a `PerformanceObserver`, which reports them later, would).
- * @throws {Error} when Node runs without `--expose-gc`, which the full collection needs.
+ * @throws {Error} when Node runs without `--expose-gc`, which the full collection needs, naming
+ * the command that runs every package's allocation tests under it.
  */
 export function collections(action: () => void): number {
   // Start from a fully collected heap: garbage left by earlier code must not be collected
   // during `action`.
   const collect: unknown = Reflect.get(globalThis, "gc");
   if (typeof collect !== "function") {
-    throw new Error("collections needs Node run with --expose-gc, as every package's test:allocation runs it");
+    throw new Error("collections needs Node run with --expose-gc (see: pnpm -r test:allocation)");
   }
   Reflect.apply(collect, undefined, []);
   const profiler = new GCProfiler();

@@ -1,6 +1,9 @@
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
+import { checkoutRoot } from "../checkout.ts";
+import { manifestScripts } from "../manifest.ts";
 import { collections, repeat } from "../collections.ts";
 
 // The tests run in worker threads (Stryker's), which refuse `--expose-gc` on their command line:
@@ -57,7 +60,7 @@ test("counts no collection for an action that allocates nothing", () => {
 
 test("refuses to count without Node's gc, which a fully collected heap needs", () => {
   expect(Reflect.get(globalThis, "gc")).toBeUndefined();
-  expect(() => collections(() => undefined)).toThrow(new Error("collections needs Node run with --expose-gc, as every package's test:allocation runs it"));
+  expect(() => collections(() => undefined)).toThrow(new Error("collections needs Node run with --expose-gc (see: pnpm -r test:allocation)"));
 });
 
 test("calls an action as many times as asked, and none for 0", () => {
@@ -65,4 +68,29 @@ test("calls an action as many times as asked, and none for 0", () => {
   repeat(3, () => calls.push(calls.length));
   repeat(0, () => calls.push(-1));
   expect(calls).toStrictEqual([0, 1, 2]);
+});
+
+test("names a hint that runs the allocation tests of every package whose tests count collections", () => {
+  const root = checkoutRoot(new URL(import.meta.url));
+  const packages = ["apps/", "bindings/", "tooling/"].flatMap((folder) =>
+    readdirSync(new URL(folder, root), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => new URL(`${folder}${entry.name}/`, root)),
+  );
+  const counting = packages.filter((dir) => {
+    const tests = new URL("test/allocation/", dir);
+    return (
+      existsSync(tests) &&
+      readdirSync(tests).some((file) => readFileSync(new URL(file, tests), "utf8").includes('from "@poyetik/config/collections"'))
+    );
+  });
+  // `pnpm -r test:allocation` runs the script of that name in every package that has one.
+  const scripts = counting.map((dir) => {
+    const declared = manifestScripts(dir)["test:allocation"];
+    return [dir.href.slice(root.href.length), declared?.startsWith("vitest run --config vitest.allocation.config.ts") === true];
+  });
+  expect(scripts).toStrictEqual([
+    ["apps/playground/", true],
+    ["bindings/audio-wasm/", true],
+  ]);
 });
